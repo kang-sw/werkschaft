@@ -26,6 +26,60 @@ type Profile struct {
 	RemoteBinPath     string   `json:"remote_bin_path,omitempty"`
 	SyncExcludes      []string `json:"sync_excludes,omitempty"`
 	OSHint            string   `json:"os_hint,omitempty"`
+
+	// Wave 2b additive fields. Lenient reads let older daemons ignore them.
+	SyncDriver        string `json:"sync_driver,omitempty"`
+	SyncExternalCmd   string `json:"sync_external_cmd,omitempty"`
+	SymlinkPolicy     string `json:"symlink_policy,omitempty"`
+	PruneTTLHours     int    `json:"prune_ttl_hours,omitempty"`
+	PruneMaxBytes     int64  `json:"prune_max_bytes,omitempty"`
+	ProbeCPUPercent   int    `json:"probe_cpu_percent,omitempty"`
+	ProbeCPUWindowSec int    `json:"probe_cpu_window_sec,omitempty"`
+}
+
+// Wave 2b profile defaults applied when the field is zero.
+const (
+	DefaultPruneTTLHours     = 168
+	DefaultProbeCPUPercent   = 150
+	DefaultProbeCPUWindowSec = 10
+	MaxProbeTimeoutSec       = 3600
+)
+
+// EffectiveSyncDriver returns the configured driver or SyncDriverAuto.
+func (p Profile) EffectiveSyncDriver() string {
+	if p.SyncDriver == "" {
+		return SyncDriverAuto
+	}
+	return p.SyncDriver
+}
+
+// EffectiveSymlinkPolicy returns the configured policy or SymlinkPreserve.
+func (p Profile) EffectiveSymlinkPolicy() string {
+	if p.SymlinkPolicy == "" {
+		return SymlinkPreserve
+	}
+	return p.SymlinkPolicy
+}
+
+// EffectivePruneTTLHours returns the configured idle TTL or the 168h default.
+func (p Profile) EffectivePruneTTLHours() int {
+	if p.PruneTTLHours == 0 {
+		return DefaultPruneTTLHours
+	}
+	return p.PruneTTLHours
+}
+
+// EffectiveProbeCPU returns the probe breaker threshold (percent of one core)
+// and rolling window in seconds, applying the 150% / 10s defaults.
+func (p Profile) EffectiveProbeCPU() (percent, windowSec int) {
+	percent, windowSec = p.ProbeCPUPercent, p.ProbeCPUWindowSec
+	if percent == 0 {
+		percent = DefaultProbeCPUPercent
+	}
+	if windowSec == 0 {
+		windowSec = DefaultProbeCPUWindowSec
+	}
+	return percent, windowSec
 }
 
 var profileName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
@@ -67,7 +121,8 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 		}
 		for field, value := range fields {
 			switch field {
-			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint":
+			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
+				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec":
 				if string(value) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
@@ -160,6 +215,35 @@ func (p Profile) validate() error {
 		if s == "" || len(s) > 256 || strings.ContainsAny(s, "\r\n\x00") {
 			return fmt.Errorf("sync_excludes entries must be 1..256 bytes without newline or NUL")
 		}
+	}
+	switch p.SyncDriver {
+	case "", SyncDriverAuto, SyncDriverRsync, SyncDriverSftp, SyncDriverTar, SyncDriverNone, SyncDriverExternal:
+	default:
+		return fmt.Errorf("sync_driver must be auto, rsync, sftp, tar, none, or external")
+	}
+	if p.SyncDriver == SyncDriverExternal {
+		if p.SyncExternalCmd == "" || len(p.SyncExternalCmd) > 4096 || strings.ContainsAny(p.SyncExternalCmd, "\r\n\x00") {
+			return fmt.Errorf("sync_external_cmd must be 1..4096 bytes without newline or NUL when sync_driver is external")
+		}
+	} else if p.SyncExternalCmd != "" {
+		return fmt.Errorf("sync_external_cmd requires sync_driver external")
+	}
+	switch p.SymlinkPolicy {
+	case "", SymlinkPreserve, SymlinkSkip, SymlinkError:
+	default:
+		return fmt.Errorf("symlink_policy must be preserve, skip, or error")
+	}
+	if p.PruneTTLHours < 0 || p.PruneTTLHours > 87600 {
+		return fmt.Errorf("prune_ttl_hours must be 0 (default 168) or 1..87600")
+	}
+	if p.PruneMaxBytes < 0 {
+		return fmt.Errorf("prune_max_bytes must be 0 (TTL only) or positive")
+	}
+	if p.ProbeCPUPercent != 0 && (p.ProbeCPUPercent < 10 || p.ProbeCPUPercent > 12800) {
+		return fmt.Errorf("probe_cpu_percent must be 0 (default 150) or 10..12800")
+	}
+	if p.ProbeCPUWindowSec != 0 && (p.ProbeCPUWindowSec < 2 || p.ProbeCPUWindowSec > 600) {
+		return fmt.Errorf("probe_cpu_window_sec must be 0 (default 10) or 2..600")
 	}
 	return nil
 }

@@ -1,0 +1,448 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+type remotePruneOptions struct {
+	Root, LockRoot string
+	TTLHours       int
+	MaxBytes       int64
+	Now            func() time.Time
+	SettleInterval time.Duration
+	Settle         func(time.Duration)
+	// Deterministic boundary and failure injection, absent in production.
+	BeforeAdmission func()
+	AfterRename     func()
+	Remove          func(string) error
+	Snapshot        func() (map[string]bool, error)
+}
+
+type remotePruneCandidate struct {
+	path, project, name string
+	info                os.FileInfo
+	used                time.Time
+	bytes               int64
+	auxiliary           bool
+	staging             bool
+}
+
+func remotePruneLive(lockRoot string) (map[string]bool, error) {
+	lanes, err := wslock.ListLanes(lockRoot)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]bool)
+	for _, lane := range lanes {
+		dir, err := wslock.LaneDir(lockRoot, lane)
+		if err != nil {
+			return nil, err
+		}
+		l, err := wslock.New(dir, wslock.Options{})
+		if err != nil {
+			return nil, err
+		}
+		snap, err := l.Snapshot(context.Background())
+		_ = l.Close()
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range snap.Attempts {
+			w := a.Workspace
+			// Include unknown/dead records too: uncertainty must never grant deletion.
+			if w == nil || wslock.ValidateLane(w.Project) != nil || wslock.ValidateLane(w.WorktreeKey) != nil || wslock.ValidateLane(w.Lane) != nil {
+				return nil, fmt.Errorf("prune skipped: lock record %s lacks workspace identity", a.ID)
+			}
+			live[remoteWorkspaceID(w.Project, w.WorktreeKey+"__"+w.Lane)] = true
+		}
+	}
+	return live, nil
+}
+
+func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []string, error) {
+	projects := filepath.Join(o.Root, "Projects")
+	info, err := os.Lstat(projects)
+	if os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("unsafe Projects directory")
+	}
+	entries, err := os.ReadDir(projects)
+	if os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var candidates []remotePruneCandidate
+	var trash []string
+	add := func(path, project, name string, aux bool) error {
+		if err := remotePruneConfined(o.Root, path); err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		c := remotePruneCandidate{path: path, project: project, name: name, info: info, used: info.ModTime(), auxiliary: aux, staging: filepath.Base(filepath.Dir(path)) == ".ws-staging"}
+		if !aux {
+			c.used, err = remoteWorkspaceLastUse(o.Root, project, name, c.used)
+			if err != nil {
+				return err
+			}
+		}
+		if o.MaxBytes > 0 && (!aux || c.staging) {
+			c.bytes, err = remotePruneSize(path)
+			if err != nil {
+				return err
+			}
+		}
+		candidates = append(candidates, c)
+		return nil
+	}
+	addStaging := func(work, project, name string) error {
+		staging := filepath.Join(work, ".ws-staging")
+		if err := remotePruneConfined(o.Root, staging); os.IsNotExist(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		dirs, err := os.ReadDir(staging)
+		if err != nil {
+			return err
+		}
+		for _, d := range dirs {
+			if !d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			if err := add(filepath.Join(staging, d.Name()), project, name, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, p := range entries {
+		if !p.IsDir() || wslock.ValidateLane(p.Name()) != nil {
+			continue
+		}
+		project := filepath.Join(projects, p.Name())
+		if err := remotePruneConfined(o.Root, filepath.Join(project, ".ws-prune-trash")); err == nil {
+			trash = append(trash, filepath.Join(project, ".ws-prune-trash"))
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		children, err := os.ReadDir(project)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, child := range children {
+			if !child.IsDir() || child.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			path := filepath.Join(project, child.Name())
+			if child.Name() == ".ws-ephemeral" {
+				if err := remotePruneConfined(o.Root, path); err != nil {
+					return nil, nil, err
+				}
+				dirs, err := os.ReadDir(path)
+				if err != nil {
+					return nil, nil, err
+				}
+				for _, d := range dirs {
+					at := strings.LastIndex(d.Name(), "__")
+					if !d.IsDir() || at < 0 || !remoteWorkspaceName(d.Name()[:at]) {
+						continue
+					}
+					if err := add(filepath.Join(path, d.Name()), p.Name(), d.Name()[:at], true); err != nil {
+						return nil, nil, err
+					}
+					if err := addStaging(filepath.Join(path, d.Name()), p.Name(), d.Name()[:at]); err != nil {
+						return nil, nil, err
+					}
+				}
+			} else if remoteWorkspaceName(child.Name()) {
+				if err := add(path, p.Name(), child.Name(), false); err != nil {
+					return nil, nil, err
+				}
+				if err := addStaging(path, p.Name(), child.Name()); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
+	return candidates, trash, nil
+}
+
+// One detached process owns the hourly pass. The admission gate covers only
+// live-set refresh and renames; recursive size walks and removal run outside it.
+// A start with omitted fields (including Wave 2a controllers) prunes with 168h/0:
+// the worker owns its disk, independently of controller feature negotiation.
+func remotePrune(o remotePruneOptions) error {
+	if err := remotePruneSafeRoot(o.Root); err != nil {
+		return err
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.SettleInterval == 0 {
+		o.SettleInterval = 3 * time.Second
+	}
+	if o.Settle == nil {
+		o.Settle = time.Sleep
+	}
+	if o.TTLHours == 0 {
+		o.TTLHours = wslockremote.DefaultPruneTTLHours
+	}
+	if o.TTLHours < 0 || o.TTLHours > 87600 || o.MaxBytes < 0 || o.SettleInterval < 0 {
+		return fmt.Errorf("invalid prune limits")
+	}
+	if o.Remove == nil {
+		o.Remove = os.RemoveAll
+	}
+	if o.Snapshot == nil {
+		o.Snapshot = func() (map[string]bool, error) { return remotePruneLive(o.LockRoot) }
+	}
+	lock := flock.New(filepath.Join(o.Root, ".ws-prune.lock"))
+	ok, err := lock.TryLock()
+	if err != nil || !ok {
+		return err
+	}
+	defer lock.Close()
+	now := o.Now()
+	stamp := filepath.Join(o.Root, ".ws-prune-last")
+	info, err := os.Lstat(stamp)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unsafe prune timestamp")
+		}
+		if now.Sub(info.ModTime()) < time.Hour {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// The stamp is a type-5 cross-process gate, not a daemon projection. Failed
+	// sweeps also consume the hour, so repeated failures cannot churn the disk.
+	f, err := os.OpenFile(stamp, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Chtimes(stamp, now, now); err != nil {
+		return err
+	}
+	candidates, trash, err := remotePruneCandidates(o)
+	if err != nil {
+		return err
+	}
+	if o.BeforeAdmission != nil {
+		o.BeforeAdmission()
+	}
+	admission := flock.New(filepath.Join(o.Root, ".ws-prune-admission.lock"))
+	ok, err = admission.TryLock()
+	if err != nil || !ok {
+		return err
+	}
+	defer admission.Close()
+	live, err := o.Snapshot()
+	if err != nil {
+		return err
+	}
+	var idle []remotePruneCandidate
+	var total int64
+	for _, c := range candidates {
+		if live[remoteWorkspaceID(c.project, c.name)] {
+			continue
+		}
+		if err := remotePruneConfined(o.Root, c.path); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		info, err := os.Lstat(c.path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(c.info, info) {
+			continue
+		}
+		used := info.ModTime()
+		if !c.auxiliary {
+			used, err = remoteWorkspaceLastUse(o.Root, c.project, c.name, used)
+			if err != nil {
+				return err
+			}
+		}
+		// Admission may have completed during the pre-scan. Ignore any changed
+		// last-use marker; its precomputed size no longer describes this generation.
+		if !used.Equal(c.used) {
+			continue
+		}
+		idle = append(idle, c)
+		if !c.auxiliary {
+			total += c.bytes
+		}
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].used.Before(idle[j].used) })
+	var errs []error
+	sizes := make(map[string]int64)
+	moved := make(map[string]bool)
+	type movedWorkspace struct {
+		original, trash, id string
+	}
+	var quarantined []movedWorkspace
+	for _, c := range idle {
+		if !c.auxiliary {
+			sizes[remoteWorkspaceID(c.project, c.name)] = c.bytes
+		}
+	}
+	quarantine := func(c remotePruneCandidate) {
+		if moved[c.path] {
+			return
+		}
+		// A workspace rename may already have moved this candidate's staging dir.
+		if _, err := os.Lstat(c.path); os.IsNotExist(err) {
+			return
+		}
+		dir := filepath.Join(o.Root, "Projects", c.project, ".ws-prune-trash")
+		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			errs = append(errs, err)
+			return
+		}
+		if err := remotePruneConfined(o.Root, dir); err != nil {
+			errs = append(errs, err)
+			return
+		}
+		destination := filepath.Join(dir, uuid.NewString())
+		if err := os.Rename(c.path, destination); err != nil {
+			errs = append(errs, err)
+			return
+		}
+		moved[c.path] = true
+		trash = append(trash, dir)
+		id := remoteWorkspaceID(c.project, c.name)
+		quarantined = append(quarantined, movedWorkspace{c.path, destination, id})
+		if !c.auxiliary {
+			total -= sizes[id]
+			sizes[id] = 0
+		} else if c.staging {
+			// A stale staging rename frees bytes already included in its workspace.
+			// Charge that delta before the budget pass, once even if its parent moves.
+			freed := min(c.bytes, sizes[id])
+			total -= freed
+			sizes[id] -= freed
+		}
+	}
+	// TTL cleanup precedes budget eviction, including transfer debris that may
+	// reduce an otherwise over-budget workspace to within the configured cap.
+	for _, c := range idle {
+		ttl := time.Duration(o.TTLHours) * time.Hour
+		if c.auxiliary {
+			ttl = 24 * time.Hour
+		}
+		if now.Sub(c.used) > ttl {
+			quarantine(c)
+		}
+	}
+	if o.MaxBytes > 0 {
+		for _, c := range idle {
+			if total <= o.MaxBytes {
+				break
+			}
+			if !c.auxiliary {
+				quarantine(c)
+			}
+		}
+	}
+	// Never keep starting jobs waiting for recursive deletion.
+	if err := admission.Close(); err != nil {
+		return err
+	}
+	if o.AfterRename != nil {
+		o.AfterRename()
+	}
+	if len(trash) == 0 {
+		return errors.Join(errs...)
+	}
+	// Legacy workers do not take the admission gate. Give publications that
+	// raced quarantine a settling window, then restore any newly live workspace.
+	// Residual mixed-version window: an old worker can mkdir before rename but
+	// publish after this second snapshot. Only an admission-aware worker closes it.
+	o.Settle(o.SettleInterval)
+	liveAfter, snapshotErr := o.Snapshot()
+	// Any snapshot uncertainty (including an identity-less legacy record) restores
+	// the whole pass and skips all deletion, retaining the first-snapshot fail-safe.
+	keepTrash := make(map[string]bool)
+	sort.Slice(quarantined, func(i, j int) bool { return len(quarantined[i].original) < len(quarantined[j].original) })
+	for _, moved := range quarantined {
+		if snapshotErr == nil && !liveAfter[moved.id] {
+			continue
+		}
+		keepTrash[moved.trash] = true
+		if err := remotePruneConfined(o.Root, moved.original); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s: %w", moved.original, err))
+			continue
+		}
+		if _, err := os.Lstat(moved.original); err == nil {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s exists; retained %s for next sweep", moved.original, moved.trash))
+			continue
+		} else if !os.IsNotExist(err) {
+			errs = append(errs, err)
+			continue
+		}
+		if err := os.Rename(moved.trash, moved.original); err != nil {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s: %w", moved.original, err))
+		}
+	}
+	if snapshotErr != nil {
+		return errors.Join(append(errs, snapshotErr)...)
+	}
+	seen := make(map[string]bool)
+	for _, dir := range trash {
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if err := remotePruneConfined(o.Root, dir); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, e := range entries {
+			path := filepath.Join(dir, e.Name())
+			if keepTrash[path] {
+				continue
+			}
+			if err := remotePruneConfined(o.Root, path); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if err := o.Remove(path); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

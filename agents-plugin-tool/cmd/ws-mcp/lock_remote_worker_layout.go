@@ -18,6 +18,9 @@ import (
 func remoteLayout(s wslockremote.Control) (common, work string, err error) {
 	common = filepath.Join(s.RemoteRoot, "Common", s.Project)
 	work = filepath.Join(s.RemoteRoot, "Projects", s.Project, s.WorktreeKey+"__"+s.Lane)
+	if s.SyncMode == "ephemeral" {
+		work = filepath.Join(s.RemoteRoot, "Projects", s.Project, ".ws-ephemeral")
+	}
 	// Reject symlinks below remote_root, including a stale workspace root.
 	for _, p := range []string{common, work} {
 		if err = os.MkdirAll(s.RemoteRoot, 0755); err != nil {
@@ -46,6 +49,9 @@ func remoteLayout(s wslockremote.Control) (common, work string, err error) {
 				return
 			}
 		}
+	}
+	if s.SyncMode == "ephemeral" {
+		work, err = os.MkdirTemp(work, s.WorktreeKey+"__"+s.Lane+"__")
 	}
 	return
 }

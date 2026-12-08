@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wskey"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // Launch approves req for its owner, starts it under a new holder, and
@@ -40,6 +41,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		if req.StdinSet || len(req.Stdin) != 0 {
 			return HostedView{}, errors.New("stdin_open: true cannot be used with stdin. Omit stdin to send input with exec.write")
 		}
+	}
+	if err := h.prepareProbe(&req); err != nil {
+		return HostedView{}, err
 	}
 	domain, err := h.prepareLock(&req)
 	if err != nil {
@@ -61,7 +65,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	if err != nil {
 		return HostedView{}, err
 	}
-	if req.Lock != nil && req.Lock.Profile != "" && !withinLaunchRoots(realRoot, realCwd, nil) {
+	if (req.Probe != nil || req.Lock != nil && req.Lock.Profile != "") && !withinLaunchRoots(realRoot, realCwd, nil) {
 		return HostedView{}, errors.New("exec.locked: remote cwd must be inside session root")
 	}
 	if req.ReadOnly && !withinLaunchRoots(realRoot, realCwd, req.ExtraRoots) {
@@ -70,10 +74,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// The program resolves before the approval, so the prompt names the
 	// binary that starts.
 	argv := append([]string(nil), req.Argv...)
-	remote := req.Lock != nil && req.Lock.Profile != ""
+	remote := req.Probe != nil || req.Lock != nil && req.Lock.Profile != ""
+	remotePayload := req.Probe != nil || remote && req.Lock.Mode != wslockremote.ModeHold
 	bin := argv[0]
 	var lookErr error
-	if !remote {
+	if !remotePayload {
 		bin, lookErr = lookProgram(argv[0], req.Environ)
 	}
 	if lookErr != nil && !req.Legacy {
@@ -156,11 +161,15 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
+			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
 			j.row.LockSync = append([]string(nil), req.Lock.Sync...)
 			j.row.LockFetch = append([]string(nil), req.Lock.Fetch...)
 			j.row.LockProfile, j.row.LockETA, j.row.LockNotice = req.Lock.Profile, req.Lock.ETA, req.Lock.Notice
 			j.row.LockExclusive, j.row.LockPriority, j.row.LockJobBreakaway = req.Lock.Exclusive, req.Lock.Priority, req.Lock.JobBreakaway
+		}
+		if req.Probe != nil {
+			j.row.ProbeID, j.row.ProbeProfile, j.row.ProbeLane = newProbeID(), req.Probe.Profile, req.Probe.Lane
 		}
 		err = h.admit(j)
 		if err == nil {
@@ -237,7 +246,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j.remoteCancelAddress, j.remoteCancelToken = address, token
 		h.mu.Unlock()
 	}
-	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken, LockExclusive: j.row.LockExclusive, LockPriority: j.row.LockPriority, LockJobBreakaway: j.row.LockJobBreakaway})
+	session, _ := json.Marshal(hostedHolderSession{ProbeID: j.row.ProbeID, ProbeProfile: j.row.ProbeProfile, Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken, LockExclusive: j.row.LockExclusive, LockPriority: j.row.LockPriority, LockJobBreakaway: j.row.LockJobBreakaway})
 	exitCopy := h.exitCopyPath(id)
 	if retained, ok := h.opts.Holders.(interface{ RetainsExits() bool }); ok && retained.RetainsExits() {
 		exitCopy = ""
@@ -336,7 +345,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
-	if !remote && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+	if !remotePayload && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
 		// Serialize script creation with terminal cleanup. Stops already wait for
 		// the spawn hand-over; a holder exit must not remove a half-written script.
 		h.mu.Lock()
@@ -360,7 +369,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	launchRow := j.row
 	h.mu.Unlock()
 	argv = h.lockedArgv(launchRow, argv, req.Lock)
-	if remote {
+	if req.Probe != nil {
+		argv = h.probeArgv(launchRow, argv, req.Probe, j.remoteCancelAddress, j.remoteCancelToken)
+	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
@@ -701,7 +712,7 @@ func lookProgram(name string, environ []string) (string, error) {
 // approvalCall is req as its approval shows it, starting program.
 func approvalCall(req HostedLaunch, program string) HostedCall {
 	call := HostedCall{Tool: req.Tool, Command: req.Display, Cwd: req.Cwd, Program: program, StdinBytes: len(req.Stdin)}
-	if req.Lock != nil && req.Lock.Profile != "" {
+	if req.Lock != nil && req.Lock.Profile != "" && req.Lock.Mode != wslockremote.ModeHold {
 		call.Command = "[remote profile: " + req.Lock.Profile + "] " + call.Command
 	}
 	for name, value := range req.Env {

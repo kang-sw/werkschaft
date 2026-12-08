@@ -62,10 +62,15 @@ const hostedStoreSchema = `CREATE TABLE IF NOT EXISTS exec_jobs (
 // and INSERT name only its own columns and ignore them, and its upsert's
 // UPDATE SET leaves them as they are (release-compatibility T0).
 var hostedStoreAddedColumns = []struct{ name, sql string }{
+	{"probe_id", `probe_id TEXT NOT NULL DEFAULT ''`},
+	{"probe_profile", `probe_profile TEXT NOT NULL DEFAULT ''`},
+	{"probe_lane", `probe_lane TEXT NOT NULL DEFAULT ''`},
+	{"probe_result", `probe_result TEXT NOT NULL DEFAULT ''`},
 	{"real_root", `real_root TEXT NOT NULL DEFAULT ''`},
 	{"real_cwd", `real_cwd TEXT NOT NULL DEFAULT ''`},
 	{"lock_domain", `lock_domain TEXT NOT NULL DEFAULT ''`},
 	{"lock_lane", `lock_lane TEXT NOT NULL DEFAULT ''`},
+	{"lock_mode", `lock_mode TEXT NOT NULL DEFAULT ''`},
 	{"lock_profile", `lock_profile TEXT NOT NULL DEFAULT ''`},
 	{"lock_eta", `lock_eta TEXT NOT NULL DEFAULT ''`},
 	{"lock_notice", `lock_notice TEXT NOT NULL DEFAULT ''`},
@@ -86,10 +91,10 @@ const hostedStoreColumns = `id, legacy, owner, gen, tool, root, cwd, argv, comma
 	written_stderr, tail_combined, tail_stdout, tail_stderr, real_root, real_cwd,
 	lock_domain, lock_lane, lock_profile, lock_eta, lock_notice,
 	lock_timeout_sec, lock_outcome, lock_fetch_status, lock_sync, lock_fetch, remote_cleanup_state,
-	lock_exclusive, lock_priority, lock_job_breakaway`
+	lock_exclusive, lock_priority, lock_job_breakaway, lock_mode, probe_id, probe_profile, probe_lane, probe_result`
 
 const hostedStorePut = `INSERT INTO exec_jobs (` + hostedStoreColumns + `)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	legacy = excluded.legacy, owner = excluded.owner, gen = excluded.gen,
 	tool = excluded.tool, root = excluded.root, cwd = excluded.cwd,
@@ -112,7 +117,7 @@ ON CONFLICT(id) DO UPDATE SET
 	lock_sync = excluded.lock_sync, lock_fetch = excluded.lock_fetch,
 	remote_cleanup_state = excluded.remote_cleanup_state,
 	lock_exclusive = excluded.lock_exclusive, lock_priority = excluded.lock_priority,
-	lock_job_breakaway = excluded.lock_job_breakaway`
+	lock_job_breakaway = excluded.lock_job_breakaway, lock_mode = excluded.lock_mode, probe_id = excluded.probe_id, probe_profile = excluded.probe_profile, probe_lane = excluded.probe_lane, probe_result = excluded.probe_result`
 
 // SQLiteHostedStore is the HostedStore over one SQLite database the daemon
 // holds open for its life (performance.md storage type 2, Rule 4): each Put
@@ -264,7 +269,7 @@ func scanHostedRow(rows *sql.Rows) (HostedJobRow, error) {
 		&r.Written[StreamStderr], &tailC, &tailO, &tailE, &r.RealRoot, &r.RealCwd,
 		&r.LockDomain, &r.LockLane, &r.LockProfile, &r.LockETA, &r.LockNotice,
 		&r.LockTimeoutSec, &r.LockOutcome, &r.LockFetchStatus, &lockSync, &lockFetch, &r.RemoteCleanupState,
-		&r.LockExclusive, &r.LockPriority, &r.LockJobBreakaway); err != nil {
+		&r.LockExclusive, &r.LockPriority, &r.LockJobBreakaway, &r.LockMode, &r.ProbeID, &r.ProbeProfile, &r.ProbeLane, &r.ProbeResult); err != nil {
 		return HostedJobRow{}, err
 	}
 	if err := json.Unmarshal([]byte(argv), &r.Argv); err != nil {
@@ -345,7 +350,7 @@ func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
 			row.RealRoot, row.RealCwd,
 			row.LockDomain, row.LockLane, row.LockProfile, row.LockETA, row.LockNotice,
 			row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch), row.RemoteCleanupState,
-			row.LockExclusive, row.LockPriority, row.LockJobBreakaway)
+			row.LockExclusive, row.LockPriority, row.LockJobBreakaway, row.LockMode, row.ProbeID, row.ProbeProfile, row.ProbeLane, row.ProbeResult)
 		return err
 	})
 	if err != nil {

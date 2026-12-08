@@ -73,7 +73,9 @@ func TestRemoteWorkerValidation(t *testing.T) {
 	}
 }
 
-func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) {
+func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) { remoteWorkerLayoutFlow(t, false) }
+func TestLockRemoteEphemeralFullRun(t *testing.T)          { remoteWorkerLayoutFlow(t, true) }
+func remoteWorkerLayoutFlow(t *testing.T, ephemeral bool) {
 	root := t.TempDir()
 	locks, cache, local := filepath.Join(root, "locks"), filepath.Join(root, "cache"), t.TempDir()
 	profile := filepath.Join(root, "remote-profile.json")
@@ -90,6 +92,9 @@ func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) {
 				code = 17
 			}
 			s := remoteStart(t, cache, pair[0], pair[1], "echo", code)
+			if ephemeral {
+				s.SyncMode = "ephemeral"
+			}
 			s.Cwd = "tree"
 			s.KeepaliveSec = 60
 			s.Env["WS_SYS_LOCK_COMMON_DIR"] = "ignored override"
@@ -105,8 +110,14 @@ func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) {
 			if notice.Text == "" {
 				t.Fatal("no remote profile notice")
 			}
-			p.state(t, "syncing")
+			state := p.state(t, "syncing")
 			work := filepath.Join(cache, "Projects", "project", pair[0]+"__"+pair[1])
+			if ephemeral {
+				work = state.WorkDir
+				if !strings.Contains(work, ".ws-ephemeral") {
+					t.Fatal(work)
+				}
+			}
 			works = append(works, work)
 			if info, err := os.Stat(common); err != nil || !info.IsDir() {
 				t.Fatalf("common=%v %v", info, err)
@@ -168,6 +179,11 @@ func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) {
 				t.Fatal(exit)
 			}
 			p.wait(t, 0)
+			if ephemeral {
+				if _, err := os.Stat(filepath.Dir(work)); !os.IsNotExist(err) {
+					t.Fatal("ephemeral parent remains", err)
+				}
+			}
 			remoteEmpty(t, locks, pair[1], s.Domain)
 		})
 	}

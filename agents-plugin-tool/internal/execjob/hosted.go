@@ -775,6 +775,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	if j.row.RemoteCleanupProven() {
 		j.remoteCleanupPending = true
 	}
+	h.settleProbeLocked(j)
 	h.settleLockOutcomeLocked(j)
 	if j.scriptPath != "" {
 		_ = os.Remove(j.scriptPath)
@@ -992,7 +993,8 @@ func (h *Hosted) exitCopyPath(id string) string {
 // HostedLaunch is one launch.
 type HostedLaunch struct {
 	// Lock wraps the approved payload in a holder-owned controller.
-	Lock *LockSpec
+	Lock  *LockSpec
+	Probe *ProbeSpec
 	// Owner is the conversation the connection's trusted binding names.
 	Owner string
 	Tool  string

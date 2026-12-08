@@ -72,7 +72,7 @@ func (r *remoteRun) route() {
 			case wslockremote.ControlOpen:
 				r.mu.Lock()
 				allowed := req.Channel >= wslockremote.FirstDynamicChannel &&
-					(r.phase == "syncing" && (req.Kind == "tar_push" || req.Kind == "rsync") ||
+					(r.phase == "syncing" && (req.Kind == "tar_push" || req.Kind == "rsync" || req.Kind == "rsync_prepare" || req.Kind == "sftp_push") ||
 						r.phase == "fetching" && req.Kind == "tar_pull")
 				if req.Kind == "rsync" && !wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync) {
 					allowed = false
@@ -88,7 +88,7 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {
@@ -99,7 +99,7 @@ func (r *remoteRun) route() {
 				}()
 			case wslockremote.ControlRun, wslockremote.ControlFinish:
 				r.mu.Lock()
-				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && r.phase == "fetching"
+				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && (r.phase == "fetching" || r.phase == "held")
 				if valid {
 					r.phase += "-draining"
 				}
@@ -140,6 +140,8 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 	return wslockremote.Control{
 		Type:         wslockremote.ControlState,
 		State:        phase,
+		WorkDir:      r.work,
+		HoldLeaseID:  r.start.Domain,
 		Code:         code,
 		Outcome:      outcome,
 		Capacity:     capacity,

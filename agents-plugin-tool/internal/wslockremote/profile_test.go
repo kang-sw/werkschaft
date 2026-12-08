@@ -132,3 +132,153 @@ func TestProfileDefaultTimeout(t *testing.T) {
 		}
 	}
 }
+
+func wave2bProfileJSON(fields map[string]any) string {
+	profile := map[string]any{"host": "build-host", "remote_root": "/srv/build"}
+	for field, value := range fields {
+		profile[field] = value
+	}
+	raw, _ := json.Marshal(map[string]any{"build": profile})
+	return string(raw)
+}
+
+func assertWave2bProfileRejected(t *testing.T, fields map[string]any) {
+	t.Helper()
+	raw := wave2bProfileJSON(fields)
+	if _, err := ParseProfiles(raw); err == nil {
+		t.Fatalf("lenient read accepted %s", raw)
+	}
+	if err := ValidateProfilesJSON(raw); err == nil {
+		t.Fatalf("strict read accepted %s", raw)
+	}
+}
+
+func TestWave2bProfileFields(t *testing.T) {
+	valid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"sync driver auto", map[string]any{"sync_driver": SyncDriverAuto}},
+		{"sync driver rsync", map[string]any{"sync_driver": SyncDriverRsync}},
+		{"sync driver sftp", map[string]any{"sync_driver": SyncDriverSftp}},
+		{"sync driver tar", map[string]any{"sync_driver": SyncDriverTar}},
+		{"sync driver none", map[string]any{"sync_driver": SyncDriverNone}},
+		{"sync driver external", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": "sync-tool push"}},
+		{"sync external command", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": strings.Repeat("x", 4096)}},
+		{"symlink policy preserve", map[string]any{"symlink_policy": SymlinkPreserve}},
+		{"symlink policy skip", map[string]any{"symlink_policy": SymlinkSkip}},
+		{"symlink policy error", map[string]any{"symlink_policy": SymlinkError}},
+		{"prune ttl default", map[string]any{"prune_ttl_hours": 0}},
+		{"prune ttl minimum", map[string]any{"prune_ttl_hours": 1}},
+		{"prune ttl maximum", map[string]any{"prune_ttl_hours": 87600}},
+		{"prune max bytes default", map[string]any{"prune_max_bytes": int64(0)}},
+		{"prune max bytes maximum", map[string]any{"prune_max_bytes": int64(9223372036854775807)}},
+		{"probe cpu percent default", map[string]any{"probe_cpu_percent": 0}},
+		{"probe cpu percent minimum", map[string]any{"probe_cpu_percent": 10}},
+		{"probe cpu percent maximum", map[string]any{"probe_cpu_percent": 12800}},
+		{"probe cpu window default", map[string]any{"probe_cpu_window_sec": 0}},
+		{"probe cpu window minimum", map[string]any{"probe_cpu_window_sec": 2}},
+		{"probe cpu window maximum", map[string]any{"probe_cpu_window_sec": 600}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := wave2bProfileJSON(tc.fields)
+			if _, err := ParseProfiles(raw); err != nil {
+				t.Fatalf("lenient read rejected %s: %v", raw, err)
+			}
+			if err := ValidateProfilesJSON(raw); err != nil {
+				t.Fatalf("strict read rejected %s: %v", raw, err)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"sync driver enum", map[string]any{"sync_driver": "bogus"}},
+		{"sync driver type", map[string]any{"sync_driver": 1}},
+		{"sync driver null", map[string]any{"sync_driver": nil}},
+		{"sync external command too long", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": strings.Repeat("x", 4097)}},
+		{"sync external command newline", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": "sync\n-tool"}},
+		{"sync external command type", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": 1}},
+		{"sync external command null", map[string]any{"sync_driver": SyncDriverExternal, "sync_external_cmd": nil}},
+		{"sync driver external missing command", map[string]any{"sync_driver": SyncDriverExternal}},
+		{"sync external command without external driver", map[string]any{"sync_external_cmd": "sync-tool"}},
+		{"symlink policy enum", map[string]any{"symlink_policy": "follow"}},
+		{"symlink policy type", map[string]any{"symlink_policy": 1}},
+		{"symlink policy null", map[string]any{"symlink_policy": nil}},
+		{"prune ttl below minimum", map[string]any{"prune_ttl_hours": -1}},
+		{"prune ttl above maximum", map[string]any{"prune_ttl_hours": 87601}},
+		{"prune ttl type", map[string]any{"prune_ttl_hours": 1.5}},
+		{"prune ttl null", map[string]any{"prune_ttl_hours": nil}},
+		{"prune max bytes negative", map[string]any{"prune_max_bytes": -1}},
+		{"prune max bytes overflow", map[string]any{"prune_max_bytes": json.Number("9223372036854775808")}},
+		{"prune max bytes type", map[string]any{"prune_max_bytes": "1"}},
+		{"prune max bytes null", map[string]any{"prune_max_bytes": nil}},
+		{"probe cpu percent below minimum", map[string]any{"probe_cpu_percent": 9}},
+		{"probe cpu percent above maximum", map[string]any{"probe_cpu_percent": 12801}},
+		{"probe cpu percent type", map[string]any{"probe_cpu_percent": 1.5}},
+		{"probe cpu percent null", map[string]any{"probe_cpu_percent": nil}},
+		{"probe cpu window below minimum", map[string]any{"probe_cpu_window_sec": 1}},
+		{"probe cpu window above maximum", map[string]any{"probe_cpu_window_sec": 601}},
+		{"probe cpu window type", map[string]any{"probe_cpu_window_sec": 1.5}},
+		{"probe cpu window null", map[string]any{"probe_cpu_window_sec": nil}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWave2bProfileRejected(t, tc.fields)
+		})
+	}
+}
+
+func TestWave2bProfileUnknownFieldsStrictVsLenient(t *testing.T) {
+	raw := wave2bProfileJSON(map[string]any{
+		"sync_driver":         SyncDriverTar,
+		"future_wave2b_field": map[string]any{"enabled": true},
+	})
+	profiles, err := ParseProfiles(raw)
+	if err != nil {
+		t.Fatalf("lenient read rejected unknown field: %v", err)
+	}
+	if profiles["build"].SyncDriver != SyncDriverTar {
+		t.Fatalf("lenient read lost known field: %#v", profiles["build"])
+	}
+	if err := ValidateProfilesJSON(raw); err == nil {
+		t.Fatal("strict read accepted unknown field")
+	}
+}
+
+func TestWave2bProfileEffectiveDefaultsAndOverrides(t *testing.T) {
+	var zero Profile
+	if got := zero.EffectiveSyncDriver(); got != SyncDriverAuto {
+		t.Fatalf("default sync driver = %q, want %q", got, SyncDriverAuto)
+	}
+	if got := (Profile{SyncDriver: SyncDriverSftp}).EffectiveSyncDriver(); got != SyncDriverSftp {
+		t.Fatalf("configured sync driver = %q", got)
+	}
+	if got := zero.EffectiveSymlinkPolicy(); got != SymlinkPreserve {
+		t.Fatalf("default symlink policy = %q, want %q", got, SymlinkPreserve)
+	}
+	if got := (Profile{SymlinkPolicy: SymlinkSkip}).EffectiveSymlinkPolicy(); got != SymlinkSkip {
+		t.Fatalf("configured symlink policy = %q", got)
+	}
+	if got := zero.EffectivePruneTTLHours(); got != DefaultPruneTTLHours {
+		t.Fatalf("default prune TTL = %d, want %d", got, DefaultPruneTTLHours)
+	}
+	if got := (Profile{PruneTTLHours: 24}).EffectivePruneTTLHours(); got != 24 {
+		t.Fatalf("configured prune TTL = %d", got)
+	}
+	if percent, window := zero.EffectiveProbeCPU(); percent != DefaultProbeCPUPercent || window != DefaultProbeCPUWindowSec {
+		t.Fatalf("default probe CPU = %d%%/%ds, want %d%%/%ds", percent, window, DefaultProbeCPUPercent, DefaultProbeCPUWindowSec)
+	}
+	if percent, window := (Profile{ProbeCPUPercent: 300, ProbeCPUWindowSec: 30}).EffectiveProbeCPU(); percent != 300 || window != 30 {
+		t.Fatalf("configured probe CPU = %d%%/%ds", percent, window)
+	}
+	if percent, window := (Profile{ProbeCPUPercent: 300}).EffectiveProbeCPU(); percent != 300 || window != DefaultProbeCPUWindowSec {
+		t.Fatalf("partial probe CPU override = %d%%/%ds", percent, window)
+	}
+	if percent, window := (Profile{ProbeCPUWindowSec: 30}).EffectiveProbeCPU(); percent != DefaultProbeCPUPercent || window != 30 {
+		t.Fatalf("partial probe CPU override = %d%%/%ds", percent, window)
+	}
+}

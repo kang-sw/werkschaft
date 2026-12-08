@@ -31,7 +31,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if shell {
 				payload = []string{"printf '%s' \"$VALUE\"; remote-only-tool"}
 			}
-			spec := &LockSpec{Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
+			spec := &LockSpec{SyncMode: "ephemeral", Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
 			req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: cwd, Argv: payload, Display: strings.Join(payload, " "), Async: true, Lock: spec}
 			if shell {
 				req.Command = payload[0]
@@ -51,7 +51,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if err != nil || session.CancelAddress == "" || session.CancelToken == "" || session.LockProfile != "builder" {
 				t.Fatalf("cancellation metadata: %+v %v", session, err)
 			}
-			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
+			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
 			if shell {
 				want = append(want, "--shell")
 			}
@@ -97,6 +97,19 @@ func TestHostedRemoteLockCwdAndPaths(t *testing.T) {
 	}
 }
 
+func TestHostedRemoteLockSyncRoot(t *testing.T) {
+	root := t.TempDir()
+	req := HostedLaunch{Root: root, Cwd: root}
+	spec := LockSpec{Profile: "builder", TimeoutSet: true, Sync: []string{"."}}
+	if err := prepareRemoteLock(&req, &spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Fetch = []string{"."}
+	if err := prepareRemoteLock(&req, &spec); err == nil {
+		t.Fatal("fetch root accepted")
+	}
+}
+
 func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	defer fx.h.Close()
@@ -137,4 +150,35 @@ func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
 		t.Fatalf("argv=%q want=%q", spawn.Argv, want)
 	}
 	fx.holders.exit(v.HolderID, 0)
+}
+
+func TestHostedRemoteLockHold(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	fx.h.opts.LockProfileFile = filepath.Join(t.TempDir(), "missing")
+	root := t.TempDir()
+	v, err := fx.h.Launch(context.Background(), make(chan struct{}), HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Environ: os.Environ(), Argv: []string{"echo", "held"}, Async: true, Lock: &LockSpec{Profile: "builder", Mode: "hold", Lane: "build"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := fx.holders.spawnOf(v.HolderID)
+	if !strings.Contains(strings.Join(spawn.Argv, " "), "--hold") || v.LockMode != "hold" {
+		t.Fatalf("%+v %q", v, spawn.Argv)
+	}
+	if stored, ok := fx.store.row(v.ID); !ok || stored.LockMode != "hold" {
+		t.Fatalf("stored=%+v", stored)
+	}
+	fx.holders.exit(v.HolderID, 0)
+}
+
+func TestHostedRemoteLockInvalidHold(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	for _, spec := range []*LockSpec{{Mode: "invalid"}, {Mode: "hold"}, {Mode: "hold", Profile: "builder", Sync: []string{"src"}}, {Mode: "hold", Profile: "builder", Fetch: []string{"out"}}, {Mode: "hold", Profile: "builder", JobBreakaway: true}} {
+		if _, err := fx.h.prepareLock(&HostedLaunch{Lock: spec}); err == nil {
+			t.Fatalf("accepted %+v", spec)
+		}
+	}
 }

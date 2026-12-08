@@ -48,7 +48,9 @@ func remoteDomainEmpty(t *testing.T, identity wslock.Identity) {
 	}
 }
 
-func TestRemoteWorkerCancelAndLoss(t *testing.T) {
+func TestRemoteWorkerCancelAndLoss(t *testing.T)        { remoteWorkerCancelAndLoss(t, false) }
+func TestLockRemoteEphemeralCancelAndLoss(t *testing.T) { remoteWorkerCancelAndLoss(t, true) }
+func remoteWorkerCancelAndLoss(t *testing.T, ephemeral bool) {
 	for _, phase := range []string{"queued", "syncing", "running", "fetching", "disconnect", "keepalive"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
@@ -60,6 +62,9 @@ func TestRemoteWorkerCancelAndLoss(t *testing.T) {
 			}
 			p := startRemoteWorker(t, locks, profile, phase == "keepalive")
 			s := remoteStart(t, cache, "target", "lane", "tree", 0)
+			if ephemeral {
+				s.SyncMode = "ephemeral"
+			}
 			never := filepath.Join(root, "payload-ran")
 			s.Env["REMOTE_FIXTURE_FILE"] = never
 			var identity wslock.Identity
@@ -90,9 +95,9 @@ func TestRemoteWorkerCancelAndLoss(t *testing.T) {
 			case "fetching":
 				s.Argv[2] = "echo"
 				s.StdinOpen = false
-				syncTestPut(t, filepath.Join(cache, "Projects", "project", "target__lane"), "tree/input", "x")
 				p.send(t, s)
-				p.state(t, "syncing")
+				state := p.state(t, "syncing")
+				syncTestPut(t, state.WorkDir, "tree/input", "x")
 				p.send(t, wslockremote.Control{Type: wslockremote.ControlRun})
 				p.state(t, "fetching")
 				identity = remoteIdentity(t, locks, "lane", s.Domain)
@@ -129,6 +134,11 @@ func TestRemoteWorkerCancelAndLoss(t *testing.T) {
 				}
 			}
 			p.wait(t, 0)
+			if ephemeral {
+				if _, err := os.Stat(filepath.Join(cache, "Projects", "project", ".ws-ephemeral")); !os.IsNotExist(err) {
+					t.Fatal("ephemeral remains", err)
+				}
+			}
 			remoteEmpty(t, locks, "lane", s.Domain)
 			remoteDomainEmpty(t, identity)
 			if phase == "queued" || phase == "syncing" {
