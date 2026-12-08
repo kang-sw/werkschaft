@@ -3,7 +3,17 @@ const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base,project,bridgePath]=process.argv.slice(2),bridge=fs.readFileSync(bridgePath,'utf8');
 const paths=['scroll.txt','scroll.md','scroll.diff','scroll.png','scroll.html'];
 const record={cards:paths.map((path,i)=>({id:'p'+i,kind:'preview',pinned:i+1,data:{path}})).concat([{id:'xp',kind:'explorer',pinned:6,data:{}}]),topics:[],gallery:{v:1,rev:1,active:'p0',pages:paths.map((_,i)=>({id:'p'+i,root:{card:'p'+i}})).concat([{id:'xp',root:{card:'xp'}}])}};
-async function settled(f,rid){await f.waitForFunction(id=>window.WsSessionState&&WsSessionState().rid===id&&WsCards.bound()&&!WsCards.gallery().hasAttribute('data-session-hold'),rid);}
+async function settled(f,rid){
+  await f.waitForFunction(id=>window.WsSessionState&&WsSessionState().rid===id&&WsCards.bound()&&!WsCards.gallery().hasAttribute('data-session-hold'),rid);
+  // WsCards can be ready before DOMContentLoaded. Install overflow fixtures in the
+  // actual session document on every bind (including F5), before testing ranges.
+  await f.evaluate(()=>{
+    if(document.getElementById('scroll-fixture'))return;
+    const css=document.createElement('style');css.id='scroll-fixture';
+    css.textContent='.pv-img img{max-width:none;width:2400px}.pv-md,.pv-diff{min-width:2400px}.pv-txt,.panel-card-doc:not(:has(.mockup-wrap)){min-width:2400px}';
+    document.head.append(css);
+  });
+}
 async function swap(f,rid){await f.evaluate(id=>parent.postMessage({wsShell:'nav',href:'/s/'+id,force:true},location.origin),rid);await settled(f,rid);}
 async function show(f,id){
   await f.locator('.gal-dot.page[data-page-id="'+id+'"]').evaluate(e=>e.click());
@@ -26,7 +36,6 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await ctx.addInitScript(record=>{try{void localStorage;}catch{return;}
    for(const id of ['livesession','livepeer'])if(!localStorage.getItem('ws.dashboard.cards.'+id))localStorage.setItem('ws.dashboard.cards.'+id,JSON.stringify(id==='livesession'?record:{cards:[],topics:[]}));
    if(!localStorage.getItem('ws.dashboard.bgal.cursor'))localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-   document.addEventListener('DOMContentLoaded',()=>{const css=document.createElement('style');css.textContent='.pv-img img{max-width:none;width:2400px}.pv-md,.pv-diff{min-width:2400px}.pv-txt,.panel-card-doc:not(:has(.mockup-wrap)){min-width:2400px}';document.head.append(css);});
   },record);
   const snap={rev:10,writable:true,presets:[],panels:[{id:'global',kind:'preview',data:{root:project,path:'scroll.txt'}}]};
   await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
