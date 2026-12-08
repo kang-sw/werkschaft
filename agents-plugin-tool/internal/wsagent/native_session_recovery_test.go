@@ -318,11 +318,7 @@ func TestMissingNativeSessionLargeMailHistory(t *testing.T) {
 	if !utf8.ValidString(note) || strings.Count(note, "</ws-restore>") != 1 {
 		t.Fatal("unsafe checkpoint")
 	}
-	start, end := strings.Index(note, "<dialog>"), strings.Index(note, "</dialog>")
-	if start < 0 || end < start {
-		t.Fatal("missing dialog")
-	}
-	dialog := note[start : end+len("</dialog>")]
+	dialog := checkpointDialogText(t, note)
 	if len(dialog) >= wscompact.DialogBytes {
 		t.Errorf("dialog bytes=%d", len(dialog))
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 func TestViewReadCache(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	for i := uint64(1); i <= 500; i++ {
 		ev := sourced("sess", i, wsaudit.KindToolCall)
 		ev.Meta = map[string]any{"nested": map[string]any{"x": "original"}}
@@ -62,7 +62,7 @@ func TestViewCacheLifecycle(t *testing.T) {
 	for _, action := range []string{"idle", "delete"} {
 		t.Run(action, func(t *testing.T) {
 			clock := &fakeClock{now: time.Now()}
-			s, _ := openTest(t, t.TempDir(), func(o *Options) { o.Now = clock.Now; o.IdleCheckInterval = -1 })
+			s, _ := openTest(t, tempRoot(t), func(o *Options) { o.Now = clock.Now; o.IdleCheckInterval = -1 })
 			mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 			flush(t, s)
 			_ = view(t, s, "sess")
@@ -88,7 +88,7 @@ func TestViewCacheLifecycle(t *testing.T) {
 }
 
 func TestViewCacheStoreBound(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	for i := 0; i < 12; i++ {
 		session := fmt.Sprintf("sess-%d", i)
 		s.PinCapture(session)

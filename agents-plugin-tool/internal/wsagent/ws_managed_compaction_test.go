@@ -372,7 +372,7 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 			}
 
 			// Verify continuation prompt carries RestoreBundle + XML-framed checkpoint + reread,
-			// with continuation instruction cleanly outside </compaction-checkpoint>, without duplicate children sections.
+			// Continuation stays outside the checkpoint, with one children section.
 			sends2, _ := procs[1].sent()
 			prompt := sends2[0]
 			for _, want := range []string{
@@ -383,10 +383,11 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 				"</lead-summary>",
 				"<exec-jobs>\n## Exec jobs",
 				"<rereads>\n## Required re-reads (inlined)\n<file path=\"notes.txt\">\ncarry me forward\n</file>\n</rereads>",
-				"<dialog>\n<message role=\"user\" timestamp=",
+				`<transcript format="jsonl">`,
+				`<message role=\"user\" timestamp=`,
 				"hello world",
-				"<message role=\"assistant\" timestamp=",
-				"\ninitial reply\n</message>\n</dialog>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
+				`<message role=\"assistant\" timestamp=`,
+				`initial reply\n</message>"}` + "\n</transcript>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("continuation prompt missing %q:\n%s", want, prompt)

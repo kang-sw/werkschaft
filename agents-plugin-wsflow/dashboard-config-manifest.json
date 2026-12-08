@@ -44,15 +44,23 @@
       "minimum": 4,
       "default": 256,
       "default_scope": "global",
-      "description": "Most disk space, in MiB, one daemon-hosted session's audit record may use. The audit record keeps every tool call, tool result and hidden harness event of a session the dashboard daemon hosts, with recognized secrets masked before they are written (masking is best-effort: a secret in an unrecognized shape is kept as written). When a session's record would grow past this size, its oldest records are removed first, a segment at a time. The value that applies is the smaller of this and dashboard.audit_total_cap_mib, and at least 4. The per-body cap must stay at most 1/16 of it: a write that breaks this is refused, and a stored set that breaks it is adjusted to the nearest valid values with a warning in the daemon log. Only the global value applies, since one daemon serves every session on the machine; read when the daemon starts."
+      "description": "Hard runaway valve in MiB for one session audit record. Oldest segments are removed first. The effective cap is the smaller of this and the total cap; the body cap must be at most 1/16 of it. Recognized secrets are masked before storage on a best-effort basis. Only the global value applies; read when the daemon starts."
     },
     {
       "key": "dashboard.audit_total_cap_mib",
       "type": "integer",
       "minimum": 4,
-      "default": 4096,
+      "default": 10240,
       "default_scope": "global",
-      "description": "Most disk space, in MiB, all sessions' audit records together may use. When a new record would pass this size, the daemon removes whole sessions' audit records, the least recently active first, keeping the session being written for last; that session alone keeps at least its newest segment. Only audit records are removed; conversations and their history stay. The same consistency rule as dashboard.audit_session_cap_mib applies. Only the global value applies; read when the daemon starts."
+      "description": "Physical total in MiB of RAW audit segments, compressed archives and accounted metadata across all sessions. Oldest segments are evicted globally when this cap is exceeded. Conversations are kept separately. Only the global value applies; read when the daemon starts."
+    },
+    {
+      "key": "dashboard.audit_raw_cap_mib",
+      "type": "integer",
+      "minimum": 1,
+      "default": 1024,
+      "default_scope": "global",
+      "description": "Aggregate uncompressed audit bytes in MiB across all sessions. Older unprotected sealed RAW segments are compressed once when this cap is exceeded. A live session’s current compaction window stays uncompressed, allowing soft RAW excess. Must fit at least one effective segment and not exceed the total cap. Only the global value applies; read when the daemon starts."
     },
     {
       "key": "dashboard.audit_body_cap_kib",
@@ -74,9 +82,9 @@
       "key": "dashboard.audit_retention_days",
       "type": "integer",
       "minimum": 1,
-      "default": 7,
+      "default": 180,
       "default_scope": "global",
-      "description": "Days a session's audit record is kept after the session was last seen (registered, heartbeating, ended or captured). After that the whole record is removed, even when the session's conversation is kept longer, and deleting a session removes its record at once. A record a session deleted by an older daemon left behind ages out by this period. A shorter period limits how long masked-but-imperfect secret handling keeps data on disk. Only the global value applies; read when the daemon starts and checked hourly."
+      "description": "Days unprotected audit segments are retained before expiring. A live session’s current compaction window stays protected. Only the global value applies; read when the daemon starts and checked hourly."
     },
     {
       "key": "dashboard.onboarding_completed",

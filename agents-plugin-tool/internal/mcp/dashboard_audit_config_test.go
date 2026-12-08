@@ -12,7 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
-// TestShippedAuditKnobsAreGlobalWithStoreDefaults pins the four audit config
+// TestShippedAuditKnobsAreGlobalWithStoreDefaults pins the audit config
 // keys in every package's dashboard manifest: global-only integers whose
 // defaults are the store's built-in limits, so an instance without the
 // manifest behaves the same.
@@ -21,6 +21,7 @@ func TestShippedAuditKnobsAreGlobalWithStoreDefaults(t *testing.T) {
 	want := map[string]int64{
 		wsauditstore.KeySessionCapMiB: def.SessionBytes >> 20,
 		wsauditstore.KeyTotalCapMiB:   def.TotalBytes >> 20,
+		wsauditstore.KeyRawCapMiB:     def.RawBytes >> 20,
 		wsauditstore.KeyBodyCapKiB:    def.BodyBytes >> 10,
 		wsauditstore.KeyRetentionDays: int64(def.Retention.Hours() / 24),
 	}

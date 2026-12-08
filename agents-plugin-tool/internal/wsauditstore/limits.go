@@ -36,39 +36,51 @@ const (
 	preferredSegmentBytes = 16 * mib
 )
 
-// Config keys of the four audit knobs. They are global-only daemon settings
+// Config keys of the audit knobs. They are global-only daemon settings
 // declared in the dashboard config manifests.
 const (
 	KeySessionCapMiB = "dashboard.audit_session_cap_mib"
 	KeyTotalCapMiB   = "dashboard.audit_total_cap_mib"
 	KeyBodyCapKiB    = "dashboard.audit_body_cap_kib"
 	KeyRetentionDays = "dashboard.audit_retention_days"
+	KeyRawCapMiB     = "dashboard.audit_raw_cap_mib"
 )
 
 // Keys lists the audit knob config keys.
 func Keys() []string {
-	return []string{KeySessionCapMiB, KeyTotalCapMiB, KeyBodyCapKiB, KeyRetentionDays}
+	return []string{KeySessionCapMiB, KeyTotalCapMiB, KeyBodyCapKiB, KeyRetentionDays, KeyRawCapMiB}
 }
 
 // Limits are the audit store's byte caps and retention period.
 type Limits struct {
-	// SessionBytes is the per-session byte cap; the oldest whole segment
-	// goes first.
+	// SessionBytes is the hard per-session runaway valve; oldest segments go first.
 	SessionBytes int64
-	// TotalBytes is the per-store byte cap; whole sessions' rings go in
-	// least-recently-used order.
+	// TotalBytes caps physical RAW, compressed and accounted metadata bytes;
+	// oldest segments are evicted globally.
 	TotalBytes int64
+	// RawBytes caps aggregate uncompressed segments before older unprotected
+	// sealed RAW segments are frozen. Zero disables a separate RAW tier:
+	// EffectiveRawBytes then equals TotalBytes, preserving literal Limits.
+	RawBytes int64
 	// BodyBytes caps each stored body's encoded bytes; a longer body keeps
 	// its head and tail halves.
 	BodyBytes int64
-	// Retention removes a session's ring this long after it was last seen.
+	// Retention expires unprotected segments older than this period.
 	Retention time.Duration
 }
 
-// DefaultLimits are the built-in knob values: 256 MiB per session, 4 GiB per
-// store, 1 MiB per body, 7 days after last seen.
+// DefaultLimits are 256 MiB per session, 10 GiB physical total, 1 GiB RAW,
+// 1 MiB per body and 180 days retention.
 func DefaultLimits() Limits {
-	return Limits{SessionBytes: 256 * mib, TotalBytes: 4096 * mib, BodyBytes: 1024 * kib, Retention: 7 * 24 * time.Hour}
+	return Limits{SessionBytes: 256 * mib, TotalBytes: 10240 * mib, RawBytes: 1024 * mib, BodyBytes: 1024 * kib, Retention: 180 * 24 * time.Hour}
+}
+
+// EffectiveRawBytes is the RAW tier cap, bounded by the physical total.
+func (l Limits) EffectiveRawBytes() int64 {
+	if l.RawBytes == 0 {
+		return l.TotalBytes
+	}
+	return min(l.RawBytes, l.TotalBytes)
 }
 
 // EffectiveSessionBytes is min(per-session cap, store total).
@@ -108,6 +120,9 @@ func (l Limits) Validate() error {
 	if l.MaxRecordBytes()+HeaderBound > l.SegmentBytes() || l.SegmentBytes() > l.EffectiveSessionBytes()/4 {
 		return fmt.Errorf("audit caps leave no segment that fits one record")
 	}
+	if l.RawBytes != 0 && (l.RawBytes < l.SegmentBytes() || l.RawBytes > l.TotalBytes) {
+		return fmt.Errorf("%s must fit one segment (%d bytes) and not exceed the total cap", KeyRawCapMiB, l.SegmentBytes())
+	}
 	return nil
 }
 
@@ -136,6 +151,16 @@ func (l Limits) Clamp() (Limits, []string) {
 		out.Retention = MinRetention
 		warnings = append(warnings, fmt.Sprintf("%s raised to 1 day", KeyRetentionDays))
 	}
+	if out.RawBytes != 0 {
+		if floor := (out.SegmentBytes() + mib - 1) / mib * mib; out.RawBytes < out.SegmentBytes() {
+			out.RawBytes = floor
+			warnings = append(warnings, fmt.Sprintf("%s raised to %d MiB to fit one segment", KeyRawCapMiB, floor/mib))
+		}
+		if out.RawBytes > out.TotalBytes {
+			out.RawBytes = out.TotalBytes
+			warnings = append(warnings, fmt.Sprintf("%s lowered to the total cap", KeyRawCapMiB))
+		}
+	}
 	return out, warnings
 }
 
@@ -158,6 +183,8 @@ func LimitsFromValues(values map[string]string) (Limits, []string) {
 	}
 	read(KeySessionCapMiB, mib, &l.SessionBytes)
 	read(KeyTotalCapMiB, mib, &l.TotalBytes)
+	l.RawBytes = min(l.RawBytes, l.TotalBytes)
+	read(KeyRawCapMiB, mib, &l.RawBytes)
 	read(KeyBodyCapKiB, kib, &l.BodyBytes)
 	days := int64(l.Retention / (24 * time.Hour))
 	read(KeyRetentionDays, 1, &days)

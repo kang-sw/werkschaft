@@ -110,9 +110,10 @@ func TestPooledSummaryFormattingReadsNoFiles(t *testing.T) {
 	r.SetCompactionSummary(CompactionSummaryWiring{State: func(string) string { return `{"agenda":{"work":"loaded"},"todos":[]}` }})
 	c := &conv{r: r, rec: Record{Backend: BackendWerk, Model: "self"}, summaryCache: compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true}, selfSupported: map[string]bool{BackendWerk: true}}}
 	in := externalRotationInput{summary: emptyWorkerSummary()}
+	c.captureSummaryState(&in)
 	before := wsstate.FileIOCounters()
 	for range 100 {
-		prompt := c.summaryPrompt(in)
+		prompt := c.summaryPrompt(in, 100)
 		if !strings.Contains(prompt, "loaded") {
 			t.Fatal(prompt)
 		}

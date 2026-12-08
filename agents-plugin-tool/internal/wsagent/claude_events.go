@@ -122,8 +122,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				out := append([]Event{{HarnessState: l.State}}, m.closeTurn(now)...)
 				status := m.status()
 				status.FinalUsage = true
-				out = append(out, status, Event{TurnEnd: true, TurnError: m.turnErr, TurnReason: m.turnReason, CompactRequested: m.leverEnd})
+				out = append(out, status, Event{TurnEnd: true, TurnError: m.turnErr, TurnErrorVal: m.turnErrVal, TurnReason: m.turnReason, CompactRequested: m.leverEnd})
 				m.turnErr, m.turnReason, m.leverEnd = "", "", false
+				m.turnErrVal = nil
 				return out
 			}
 		case "status":
@@ -301,10 +302,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		if m.states && m.background == 0 {
 			// The idle state that follows ends the turn.
 			m.turnErr, m.turnReason, m.leverEnd = claudeResultError(l), reason, lever
+			m.turnErrVal = claudeResultCause(l)
 			return append(out, Event{turnEnding: true})
 		}
 		m.ended, m.turnErr, m.turnReason, m.leverEnd = true, "", "", false
-		return append(out, Event{TurnEnd: true, TurnError: claudeResultError(l), TurnReason: reason, CompactRequested: lever})
+		m.turnErrVal = nil
+		return append(out, Event{TurnEnd: true, TurnError: claudeResultError(l), TurnErrorVal: claudeResultCause(l), TurnReason: reason, CompactRequested: lever})
 	}
 	return nil
 }

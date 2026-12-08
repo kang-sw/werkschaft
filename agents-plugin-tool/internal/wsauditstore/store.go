@@ -50,6 +50,12 @@ type Options struct {
 	// Root is the audit store directory; each session's ring is a
 	// subdirectory keyed by session ID.
 	Root string
+	// ArchiveRoot holds cold segments outside Root; empty selects its sibling
+	// named filepath.Base(Root)+"-archive".
+	ArchiveRoot string
+	// IsAlive reads an in-memory registry on the writer, with no store locks.
+	// Nil conservatively protects every known session; unknown IDs are closed.
+	IsAlive func(session string) bool
 	// Limits are the byte caps and retention; the zero value uses
 	// DefaultLimits. Invalid limits are clamped with a logged warning.
 	Limits Limits
@@ -107,6 +113,7 @@ const (
 	jobBarrier
 	jobApplyScanResult
 	jobScanComplete
+	jobReadHistory // RAM-only publication from explicit archive inspection
 )
 
 type job struct {
@@ -142,7 +149,11 @@ type sessionInfo struct {
 	scannedAtomic atomic.Bool
 	bytes         int64
 	lastSeen      time.Time
+	tailWritten   time.Time // writer clock of last successful RAW payload, not a heartbeat
 	recorded      time.Time
+	historyKnown  atomic.Bool                     // RAW provenance validated in this process
+	history       atomic.Pointer[historyEvidence] // immutable recovery metadata; survives unload
+	windowStart   atomic.Pointer[windowState]     // nil means unknown; survives unload
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,
 	// Retained, RecoverCompactionBaseline, pin, unpin) under Store.mu for
 	// idle unload, separate from persisted lastSeen (7-day disk retention).
@@ -161,17 +172,13 @@ type sessionInfo struct {
 	// newer is set once the ring is known to hold a newer format; age-out and
 	// capacity eviction leave it alone.
 	newer bool
-	// tombstone is set (under Store.mu) while the ring holds only the
-	// recovery state store-wide eviction left of it, and cleared by its next
-	// write: makeRoom never evicts it into another tombstone and removes it
-	// only as the last resort.
+	// tombstone records legacy whole-session recovery fixtures; ordinary
+	// retention preserves the newest recovery segment instead.
 	tombstone bool
-	// evictFailed is set (under Store.mu) once store-wide eviction of this
-	// ring failed (a segment it could not read or delete): makeRoom passes it
-	// over on later writes, which would otherwise retry the same failing
-	// reads and deletions on every append, and the next sweep clears it to
-	// retry once.
-	evictFailed bool
+	// evictFailed is writer-owned backoff after a read, freeze or deletion
+	// failure. Pressure writes preserve it; only a sweep permits another try.
+	evictFailed       bool
+	retentionMetadata *retentionMetadata // writer-owned validated recovery metadata
 
 	// gen and busy publish the writer's changes to the ring's files while a
 	// cold reader could be reading them — loading, eviction, trimming and
@@ -217,12 +224,19 @@ type Store struct {
 	pins     map[string]int            // refcounted active captures, by dir name
 	total    int64
 
-	inventoryReady bool // writer owned
-	sweepDeferred  bool // writer owned
-	scanCancel     context.CancelFunc
-	scanDone       chan struct{}
-	scanWG         sync.WaitGroup
-	scanErrors     atomic.Uint64
+	archiveTemps     map[string]int64 // failed private-temp cleanup, writer owned
+	archiveDeleted   map[string]bool  // explicit deletions fence in-flight archive scans
+	segments         *segmentInventory
+	retentionStarted bool            // registry startup gate, writer owned
+	retentionPending bool            // coalesced byte-pressure work, writer owned
+	retentionStall   *retentionStall // writer-owned no-progress RAW backoff
+	retentionPasses  uint64          // writer-owned diagnostic count
+	inventoryReady   bool            // writer owned
+	sweepDeferred    bool            // writer owned
+	scanCancel       context.CancelFunc
+	scanDone         chan struct{}
+	scanWG           sync.WaitGroup
+	scanErrors       atomic.Uint64
 
 	idx        *indexLog                 // writer goroutine only
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only
@@ -245,6 +259,11 @@ var _ wsaudit.SourcedSink = (*Store)(nil)
 func Open(opts Options) (*Store, error) {
 	if opts.Root == "" {
 		return nil, errors.New("wsauditstore: root is required")
+	}
+	var err error
+	opts.ArchiveRoot, err = archiveRoot(opts.Root, opts.ArchiveRoot)
+	if err != nil {
+		return nil, err
 	}
 	if opts.ScanPace == nil {
 		opts.ScanPace = time.After
@@ -286,8 +305,9 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		opts: opts, limits: limits,
-		wake: make(chan struct{}, 1), done: make(chan struct{}),
+		opts: opts, limits: limits, segments: newSegmentInventory(), archiveDeleted: map[string]bool{}, archiveTemps: map[string]int64{},
+		retentionStarted: !opts.DeferFirstSweep,
+		wake:             make(chan struct{}, 1), done: make(chan struct{}),
 		sessions: map[string]*sessionInfo{}, resident: map[*sessionInfo]struct{}{},
 		pins: map[string]int{}, idx: idx, dirty: map[*sessionInfo]struct{}{},
 	}
@@ -306,6 +326,10 @@ func Open(opts Options) (*Store, error) {
 			info.session = e.Name()
 		}
 		if rec, ok := recorded[e.Name()]; ok {
+			info.history.Store(rec.History)
+			if rec.Window != nil {
+				info.setWindow(*rec.Window)
+			}
 			if rec.Session != "" {
 				info.session = rec.Session
 			}
@@ -324,7 +348,7 @@ func Open(opts Options) (*Store, error) {
 	s.scanCancel, s.scanDone = cancel, make(chan struct{})
 	s.scanWG.Add(1)
 	go s.run()
-	go s.scanInventory(scanCtx, targets)
+	go s.scanInventory(scanCtx, targets, recorded)
 	return s, nil
 }
 
@@ -574,12 +598,12 @@ func (s *Store) RequestSweep() {
 
 // Sweep runs retention now and waits for it.
 func (s *Store) Sweep(ctx context.Context) error {
-	s.RequestSweep()
-	if err := s.WaitInventory(ctx); err != nil {
+	// Queue before waiting: this opens the registry gate and lets scan completion
+	// perform a deferred pass. A second sweep would retry failed victims twice.
+	if _, err := s.call(ctx, job{kind: jobSweep}); err != nil {
 		return err
 	}
-	_, err := s.call(ctx, job{kind: jobSweep})
-	return err
+	return s.WaitInventory(ctx)
 }
 
 // control queues a job that must not be dropped.

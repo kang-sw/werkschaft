@@ -16,7 +16,8 @@ func (r *ring) invalidateView() {
 // cloneView copies mutable decoded fields without parsing or duplicating body
 // strings. Meta is JSON-decoded, so its containers are maps and []any only.
 func cloneView(v View) View {
-	out := View{Cut: v.Cut}
+	out := View{Cut: v.Cut, HistoryUnknown: v.HistoryUnknown, ArchivedOmitted: v.ArchivedOmitted, InventoryRevision: v.InventoryRevision}
+	out.Origins = append([]EventOrigin(nil), v.Origins...)
 	if v.Events == nil {
 		return out
 	}

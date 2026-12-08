@@ -121,6 +121,7 @@ func (m *werkMapper) mapEvent(l werk.Line) []Event {
 			end.TurnReason = wslive.TurnAborted
 		case werk.ReasonError:
 			end.TurnError = l.Error
+			end.TurnErrorVal = &werk.FailedError{Code: l.ErrorCode, Message: l.Error}
 			if end.TurnError == "" {
 				end.TurnError = "the model request failed"
 			}

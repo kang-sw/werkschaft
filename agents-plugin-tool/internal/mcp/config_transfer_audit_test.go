@@ -116,6 +116,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.mailbox_undelivered_minutes":       "adapters/skip",
 		"dashboard.audit_session_cap_mib":             "adapters/portable",
 		"dashboard.audit_total_cap_mib":               "adapters/portable",
+		"dashboard.audit_raw_cap_mib":                 "adapters/portable",
 		"dashboard.audit_body_cap_kib":                "adapters/portable",
 		"dashboard.session_retention_days":            "adapters/portable",
 		"dashboard.audit_retention_days":              "adapters/portable",

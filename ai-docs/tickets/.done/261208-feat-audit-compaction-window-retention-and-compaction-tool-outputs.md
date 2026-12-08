@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 33a6263c9a6e9d88
 sage-review-completeness-reviewed: 33a6263c9a6e9d88
+completed: 2026-12-09
 ---
 
 # Audit compaction-window retention and compaction tool outputs
@@ -118,6 +119,22 @@ Implement rotation and representation-aware retention together, then expose the 
 
 **Verification and completion boundary:** Extend `internal/wsauditstore/store_test.go`, representation/recovery tests in that package, `internal/wsdashboard/audit_test.go`, `audit_routes_test.go`, `audit_live_test.go`, and `internal/wsagent/compaction_carryover_test.go`. Test first-event rotation/header order, pending controls, retry/torn tail, pre-first-cut windows, multiple size segments per window, alive/parked/closed/deleted transition, deferred startup, cross-session oldest-segment selection, age-before-total order, protection under pressure and session cap. Test freeze crash points, corrupt gzip, duplicate RAW/archive identity, collision after downgrade sequence reset, held-reader/unlink races and archive-only recovery. A baseline-old-reader fixture must run RAW recovery, makeRoom/trim and age removeAll, then new reopen and compare retained frozen event IDs/bodies. Assert current summary/baseline performs zero gzip opens, default search performs zero gzip opens, explicit cold read performs zero writes/temp creations, IsAlive performs zero file ops, steady loaded append retains its existing file-op count, and bounded memory does not scale with archive body volume. Record Windows/V3 before/after file operations and latency for append, freeze, summary lookup, RAW search and one cold inspection; Linux timing is supporting evidence only. Config/global-only and all 11 locale parity gates must pass. Use Phase 1 remote commands below; do not claim implementation tests ran during ticket drafting.
 
+### Result (24473c2fd) - 2026-12-09
+
+Landed in seven commits on `impl/develop/map-large-spiny` (base a4bdc88c3):
+
+- 5111d606e config parity: `Limits.RawBytes` + `dashboard.audit_raw_cap_mib` (default 1024 MiB; unset => min(1024 MiB, TotalBytes); Go-literal `RawBytes: 0` => `EffectiveRawBytes()==TotalBytes`), defaults 180 d / 10240 MiB only when unset, validate/clamp, manifest, settings catalog, all 11 locales, regenerated assets, unknown-key preservation regression through the audit set check.
+- 471ea9fea rotation before every admitted KindCompaction (pending controls drained first, header-only rotations skipped, duplicate/rejected checkpoints create no window, torn-write retry semantics kept); per-ring window bookkeeping (`ring.windowSeq`, additive `indexEntry.Window`). Ordinary appends keep one write per append.
+- d25ccfbb5 sibling `<Root>-archive/` root, writer-owned `segmentInventory` (RAW/gzip, generation, seal order, sizes, revision), transactional one-time gzip freeze (private temp, no-replace rename, unlink; dual-copy accounting), crash reconciliation, collision-safe archive names, dual-root `DeleteSession`, daemon `Options.IsAlive` (registry membership and not ended; RAM only, normalized ID).
+- 65ba3a3ab, dab766139 segment retention pass (RAW freeze -> age -> total, unprotected before protected, newest recoverable segment kept, RAW soft excess reported once per pass), closed-tail recovery snapshot before freeze, segment data age independent of heartbeats.
+- d0830e194 generation-bound optional history evidence in header/index so frozen prefixes are never reported as loss, while genuine gaps/archive deletions remain loss; RAM-only `historyState` accessor.
+- b426d4985 retention activated at writer batch/idle/barrier boundaries; ordinary whole-session makeRoom/enforceCaps/sweep is test-only; `Sweep` acknowledges exactly one ready-inventory pass. Each migrated legacy expectation (old -> new -> why) is listed in that commit's AI Context.
+- 24473c2fd `CurrentWindow`/`WindowReadLimits`/`CompactionWindow`, `LatestCompaction`, per-source baseline tail snapshots with old-ring RAW fallback, RAW-only `View` and default search (archive-omitted counts), on-demand archive page/event streaming with provenance and zero writes, `include_archived=1` search with cursors bound to inclusion + inventory revision, wsagent `AuditWindow` reader with `AuditSink` fallback and typed disabled result; `loadPriorCompactionSummary` uses `LatestCompaction`.
+
+Decisions: oversized pre-existing files did not grow (new code in new files); JSON data tables are exempt from the source-size rule. After an old binary's index rewrite drops freeze coverage, default reads stay zero-gzip and report `HistoryUnknown` (never a cut), and coverage is restored only by an explicit archive read (RAM memoization through the writer).
+
+Verification (macOS, every `WS_*` unset, from `agents-plugin-tool/`): `go test -short -count=1 ./internal/wsauditstore` PASS (106.9 s at head); `./internal/wsdashboard -run Audit` PASS; focused `-race` over window/archive/history/retention-policy/runtime/routes/carryover tests PASS (store 280.6 s + 16.0 s, dashboard 4.5 s, wsagent 2.3 s); native and `GOOS=windows` vet plus `GOOS=windows go test -c` for wsauditstore, wsdashboard, wsagent PASS; TestTestwaitRatchet PASS. Opt-in `-tags timing` (darwin, loaded host, supporting only): append 1 file op, freeze 26 ops, RAW View search 1 op, cold gzip inspection 4 ops with zero writes. Pre-existing failures reproduced identically at base a4bdc88c3: wsauditstore `-race` TestControlOnlyRingsAreEvictableAndTombstonesGoLast (timing fixture), mcp TestAuditKnobWriteBreakingTheSetIsRefused, and 40 wsagent `-short` failures (unknown agent profile cluster). Windows/V3 file-op and latency capture is deferred to the Windows host after landing.
+
 ### Phase 2: Unified tool evidence for all non-self-authored compaction and recovery
 
 Use Phase 1's window query; do not enlarge the `wslive` ring. Build one reusable bounded transcript assembly path in `wscompact`, with a wsagent audit adapter and Werk journal adapter. No package dependency from wscompact back to wsagent or mcp.
@@ -151,6 +168,53 @@ The final pool payload contains one interleaved JSONL transcript, never separate
 For non-overflow auth/network/5xx, retain the existing bounded fallback policy; do not run the five-step shrinking loop or label such failures overflow. Valid empty/clear summaries remain successful and cause no retry. No changes to self-authored summary semantics, tier routing settings, native SDK compaction internals or unrelated retention systems.
 
 **Verification and completion boundary:** Extend existing `internal/wsagent/pooled_compaction_test.go` (AttemptChain, FallbackEligibility, FormattingReadsNoFiles, ActionIODelta), `compaction_carryover_test.go`, `native_session_recovery_test.go`, `audit_store_test.go`, and the `internal/wscompact`/`internal/werk` compaction tests. Use all four hosted harness call/result fixtures, slow capture drain, equal/skewed timestamps, absent IDs/orphans, nested do calls and ring cap loss. Assert unified JSONL call-result-dialog order, separate encoded byte caps, failure retention priority, no old-window leakage, no tool-only starvation of dialog, one artifact passed inline with zero temp writes, redaction before truncation, UTF-8/escaping correctness and framing injection safety. Cover companion handoff, native missing-session restore, external mechanical rotation, pooled summarization, Werk pooled and primary fallback, zero-delta carry, unavailable audit and explicit self-authored summary. Test overflow versus auth/network/400/5xx/schema/empty success, switch-destination tuple (`summarySelfTuple`) versus compaction tier, same-window skip, exact fractions/max calls, dialog byte identity across shedding, sanitized errors, cancellation/supersession during every stage, deadline exhaustion and deterministic final fallback. Race the audit writer/freeze/eviction with the snapshot consumer; no loop lock may span disk decompression or inference. Record file-op counts and bounded heap/allocations at maximum body/record limits.
+
+### Result (205ad71eb) - 2026-12-09
+
+Landed in seven commits on `impl/develop/map-large-spiny` after the Phase 1 Result (327235676):
+
+- fea5366ba `wscompact` spine: `ToolEvidence`/`ToolEvidenceSet` with typed Available/Unavailable/Partial status; `BuildTranscript` returns an immutable `Transcript` with `JSONL(percent)`/`Section(percent)` and the 80/60/40/20/0 shedding steps. Also adds `BuildEvidenceFallbackSummary` and opt-in `CheckpointInput.Transcript`. Budgets are 64 KiB tool bodies (8 KiB per output, 16 KiB failure reservation), 16 KiB metadata and 128 records, charged on encoded bytes. Dialog keeps its existing independent selection. Ordering is a deterministic topological merge (call before result; journal ordinals are the only cross-source order). Unmatched results get orphan markers. Text is scrubbed before truncation, framing closes are neutralized, and media/base64 is excluded. Legacy callers and nil-transcript checkpoints are byte-identical.
+- b45500d65 wsagent audit adapter over `CurrentWindow` tool_call/tool_result (512 records / 4 MiB), normalizing failures for Claude, Codex, ACP, Werk and ws/do. A live-capture barrier has a 2 s budget; on timeout it degrades to Partial `capture-drain-timeout`. External rotation builds its checkpoint and summary transcripts once on the actor, before inference. `summaryPrompt(in, retainPercent)` sends one inline JSONL `transcript` string, with task/state/prior summary as separate fields. `Transcript.JSONLWithMail` keeps the legacy cross-field mail projection.
+- fec208a89 native missing-session recovery and companion handoff/forced rotation use the same immutable transcript for the deterministic fallback and the restore checkpoint, with no summarizer and no worktree rereads. A nil transcript is used only for Available with zero records, so empty checkpoints stay identical to legacy.
+- 115992c4e Werk journal adapter: decodes `function_call_output` and `call_id`, uses journal ordinals as shared order and resets evidence at checkpoint cuts. `CompactionSummaryRequest.Transcript` is shared by the pooled and primary-fallback routes, and the prompt is built by `werkSummaryPrompt(req, state, secret, retainPercent)`.
+- 9ab137df0 typed overflow classifier through adapter-owned error traits:
+  - Sources: Codex `codexErrorInfo`; Claude structured result error (plus its leading prompt-is-too-long phrase); Werk `ErrorCode` (`werk/error_context.go`); ACP/AGY explicit structured codes only.
+  - Never overflow: generic 400, bare numbers, auth, network, 5xx or schema errors.
+  - `runSummaryLadder` serves both routes, with at most 7 attempts and an identical-tuple skip via `summarySelfTuple`. The external route keeps per-attempt budgets with no outer deadline. The Werk route runs inside its single 3m30s context; exhaustion goes to the primary fallback with the original 100 % input.
+- 0b394f6c0 Round-1 lite fixes:
+  - Dialog previews are deduplicated only against admitted audit calls.
+  - Failure evidence is admitted before the newest-first fill.
+  - Werk uses a single-pass bounded collector (256 recent / 256 calls / 128 failures) with raw head/tail pre-cut, conservative edge omission and explicit-secret overlap masking. The wscompact suite dropped from 272 s to 33 s.
+- 205ad71eb Round-1 performance fix in wsauditstore: a writer-owned no-progress latch for accepted protected RAW excess, plus a per-session RAM validation cache. 20 stalled append batches now run zero retention passes and exactly 20 file ops.
+
+Decisions:
+- The Werk journal stores no failure flag, so Werk evidence keeps `Failed=false` instead of guessing from output text.
+- Legacy mail-projection behavior (task envelope + held list) is kept as is.
+- Pre-cut edge redaction is best-effort. The 16 KiB margin is context, not a maximum credential length, so uncertain edge tokens and PEM spans are dropped. The overflow contract is `BuildTranscript(frontier)`, not exact equivalence with the arbitrary stream (lead-approved).
+- The already-expired Werk slow fixture now expects zero pool calls (stop-before-inference guard).
+- `retireCompactionProcess` waitForAudit ordering is unchanged; only the new pre-snapshot barrier is bounded.
+
+Verification (macOS, every `WS_*` unset, TMPDIR resolved to its physical path, from `agents-plugin-tool/`):
+- Commands on 205ad71eb:
+  - `generate-package-assets.py --check` PASS; `--inventory` exit 0.
+  - `go test -short -race -count=1 -timeout 90m ./internal/wsauditstore ./internal/wscompact ./internal/werk ./internal/wsagent`: wscompact (704.9 s) and werk (57.9 s) PASS, zero data-race reports. The only failures also fail at base with the same messages: wsauditstore ControlOnlyRingsAreEvictableAndTombstonesGoLast ("tombstone lost its boundary"), wsagent ExecRolloutReadsTheConfigOnce (`exec_cutover_test.go:683`) and FSCutoverSwitchAndSafetyGates/pi-rpc (`fs_cutover_test.go:311`).
+  - Native and `GOOS=windows` vet plus `GOOS=windows go test -c` PASS for werk, wsauditstore, wscompact and wsagent; all eight changed packages also passed on 9ab137df0.
+  - `python3 -m unittest discover agents-plugin-wsflow/tests`: 208 tests, 1 baseline failure (`test_go_string_literals_downstream_neutral` on the untouched `wsdashboard/dev_swap.go:38`).
+  - `bash scripts/ci-test-shard.sh lite all`: every failure is pre-existing or load-flaky (classification below).
+- Leaf evidence:
+  - Durations: full wscompact 32.9 s and werk 8.7 s PASS; wsauditstore full `-short` PASS in 114.7 s; focused wsauditstore `-race` (Retention|Stall|Sweep|Freeze|Window) PASS in 526 s.
+  - Wrapped file ops: zero for prompt formatting.
+  - Memory: 514 outputs keep the same 896 slots and body bytes as 257.
+  - Darwin timing (supporting only): append 1 op, freeze 27, RAW search 1, cold read 4 with zero writes.
+- Baseline classification at a4bdc88c3 with the same environment:
+  - The full mcp `-short` run fails DashboardPointerLine, BoardMemoOff, ServerTimingBoardMemo, UnregisterRetries, DocReturnShape, WorkerForward, SessionCallUserHTTPFallback and CodeModeReadErrors; DocReturnShape and ReturnShapeExplicitContracts also fail in isolation.
+  - MiniTier, DoTrace and CompanionRemoteIdleTimeout are flaky at base (`-count=8`).
+  - AuditKnobWriteBreakingTheSetIsRefused and SessionRetentionSetting read the cached `wsconfig.GlobalOverrides` snapshot after a hand-written file. They fail only under full-shard load, pass 4/4 isolated `-race` on base and head, and this branch changes no wsconfig production code.
+  - ConfigListTierRoutingProjectParseError, ConfigTransferCatalogConcurrent, CodexModelProbeTimeout and DoComputerUseClamps fail only under full-shard load.
+  - Other packages: wsagent ExecRolloutReadsTheConfigOnce and FSCutoverSwitchAndSafetyGates/pi-rpc; wsdashboard BoardKeepWiring, ReadWithWordNavMissingBuildFallback and RemoteChatSchemas; wsi18n EveryUsedKey (remote-chat keys); wscomputeruse ResolveConfiguredCachePATHPrecedence (untouched package); wsauditstore `-race` ControlOnlyRingsAreEvictableAndTombstonesGoLast.
+- Correction to the Phase 1 Result: the "40 wsagent `-short` failures (unknown agent profile cluster)" were environmental. They came from macOS's symlinked TMPDIR and disappear at both base and head once TMPDIR is resolved.
+- Review (lite allocation plus performance): Round 1 found 4 Important and 0 Critical, all fixed in 0b394f6c0 and 205ad71eb; Round 2 code-review-lite and code-review-performance are both CLEAN.
+- Windows/V3 file-op and latency capture is deferred to the Windows host after landing.
 
 ## Verification Commands for Implementation
 

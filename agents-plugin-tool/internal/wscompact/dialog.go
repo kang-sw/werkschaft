@@ -47,7 +47,7 @@ var (
 	// elements (case-insensitively) so untrusted conversation, summary, or file
 	// payloads cannot terminate an enclosing framing block. Domain tags such as
 	// <wb:*> or <skill> are intentionally excluded.
-	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(tool-catalog|ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
+	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(tool-catalog|ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|transcript|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
 )
 
 // EscapeXMLAttr escapes text for safe inclusion inside a double-quoted XML
@@ -111,6 +111,10 @@ type ToolFoldCount struct {
 
 // DialogItem is a harness-agnostic conversation event rendered into <dialog>.
 type DialogItem struct {
+	// Order is optional source order, comparable to evidence Seq only when
+	// TranscriptInput.SharedOrder is true. ToolCallID is exact harness identity.
+	Order      uint64
+	ToolCallID string
 	Kind       DialogItemKind
 	Timestamp  time.Time
 	Completed  bool
@@ -196,6 +200,8 @@ func FoldToolRuns(items []DialogItem) []DialogItem {
 				})
 				out = append(out, DialogItem{
 					Kind:       DialogFold,
+					Timestamp:  folded[len(folded)-1].Timestamp,
+					Order:      folded[len(folded)-1].Order,
 					ToolFailed: failed,
 					FoldTotal:  total,
 					FoldCounts: sorted,
@@ -212,6 +218,8 @@ type renderedDialogEntry struct {
 	text            string
 	toolFamily      bool
 	projectionBytes int
+	timestamp       time.Time
+	order           uint64
 }
 
 // BuildDialog renders conversation items into a bounded ## Dialog section with
@@ -219,6 +227,10 @@ type renderedDialogEntry struct {
 // inside <dialog>...</dialog>. Selection runs newest-first by whole item so
 // the <dialog>...</dialog> block stays within budgetBytes.
 func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ...string) string {
+	return renderDialog(pointer, selectDialog(items, budgetBytes, secrets), secrets)
+}
+
+func selectDialog(items []DialogItem, budgetBytes int, secrets []string) []renderedDialogEntry {
 	folded := FoldToolRuns(items)
 	pairMailWakes(folded)
 	innerBudget := max(0, budgetBytes-dialogWrapperBytes)
@@ -229,6 +241,7 @@ func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ..
 		if !ok {
 			continue
 		}
+		entry.timestamp, entry.order = item.Timestamp, item.Order
 		rendered = append(rendered, entry)
 	}
 
@@ -251,7 +264,10 @@ func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ..
 		prevToolFamily = entry.toolFamily
 	}
 	slices.Reverse(selected)
+	return selected
+}
 
+func renderDialog(pointer string, selected []renderedDialogEntry, secrets []string) string {
 	var out strings.Builder
 	out.WriteString("## Dialog\n")
 	if ptr := strings.TrimSpace(pointer); ptr != "" {

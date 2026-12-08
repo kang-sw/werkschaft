@@ -151,7 +151,7 @@ func listSegments(dir string) ([]segment, time.Time, error) {
 		if err != nil {
 			continue
 		}
-		segs = append(segs, segment{seq: seq, size: info.Size()})
+		segs = append(segs, segment{seq: seq, size: info.Size(), modified: info.ModTime()})
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
@@ -170,12 +170,6 @@ func (r *ring) recover() error {
 	}
 	if err != nil {
 		return err
-	}
-	if len(segs) > 0 && segs[0].seq > 1 {
-		r.view.Lock()
-		r.invalidateView()
-		r.cut = true
-		r.view.Unlock()
 	}
 	for i := range segs {
 		newest := i == len(segs)-1
@@ -223,6 +217,7 @@ func (r *ring) recover() error {
 			break
 		}
 	}
+	r.restoreHistory(r.segs, nil)
 	r.led.mu.Lock()
 	r.led.forgot += r.led.fold() // headers' unions can run over the budget
 	r.led.mu.Unlock()
@@ -245,7 +240,7 @@ func (r *ring) recover() error {
 // nil when the ring cannot be listed or has no segment, and fails closed
 // (nil) when a segment of that tail cannot be read: it may alone carry a
 // boundary, and a snapshot taken without it would let a deletion lose it.
-func recoverTail(session, dir string) *ring {
+func recoverTail(session, dir string, evidence ...*historyEvidence) *ring {
 	segs, _, err := listSegments(dir)
 	if err != nil || len(segs) == 0 {
 		return nil
@@ -274,6 +269,11 @@ func recoverTail(session, dir string) *ring {
 		r.bytes += segs[i].size
 	}
 	r.segs = segs
+	var h *historyEvidence
+	if len(evidence) > 0 {
+		h = evidence[0]
+	}
+	r.restoreHistory(segs, h)
 	return r
 }
 
@@ -344,6 +344,7 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 			}
 		}
 		r.apply(ln, seg, int64(pos), next-pos)
+		seg.content = true
 		pos = next
 	}
 	return pos, false, header
@@ -351,6 +352,11 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 
 // seed merges a segment header's recovery state into the ring's.
 func (r *ring) seed(st *headerState) {
+	r.seedHistory(st.History)
+	r.seedBaselines(st.Baselines)
+	r.view.Lock()
+	r.windowLost = st.WindowLost
+	r.view.Unlock()
 	l := r.led
 	l.mu.Lock()
 	l.maxSeq = max(l.maxSeq, st.MaxSeq)
@@ -401,8 +407,17 @@ func (r *ring) apply(ln line, seg *segment, offset int64, size int) {
 func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID, entry eventIndex) {
 	r.view.Lock()
 	r.invalidateView()
+	if ev.Kind == wsaudit.KindCompaction {
+		r.windowSeq = entry.segment
+		r.windowLost = false
+	}
 	entry.ID, entry.CallID, entry.Kind = ev.ID, ev.CallID, ev.Kind
+	entry.ParentID, entry.At = ev.ParentID, ev.At
+	entry.Seq = ev.Seq
+	entry.Subkind = ev.Subkind
+	entry.RequestID, entry.RequestPrev, entry.RequestCtx = requestContext(ev)
 	entry.manualCut = ev.Kind == wsaudit.KindCompaction && ev.Meta["inferred_by"] == "command_end"
+	r.indexBaseline(entry, id)
 	r.events = append(r.events, entry)
 	r.ids = append(r.ids, id)
 	r.view.Unlock()
@@ -436,6 +451,9 @@ func (r *ring) markLost(id wsaudit.SourceID) bool {
 	}
 	l.addLost(id)
 	l.loss++
+	r.view.Lock()
+	r.windowLost = true
+	r.view.Unlock()
 	l.forgot += l.fold()
 	return true
 }
@@ -450,6 +468,11 @@ func (r *ring) replayLost(id wsaudit.SourceID, n uint64) {
 	_, lost := l.lost[id]
 	_, kept := l.retained[id]
 	fresh := !lost && !kept && !l.settled(id)
+	if fresh || n > l.loss {
+		r.view.Lock()
+		r.windowLost = true
+		r.view.Unlock()
+	}
 	if fresh {
 		l.addLost(id)
 	}

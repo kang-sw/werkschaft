@@ -27,45 +27,26 @@ func (r *Runner) auditViewer() AuditViewReader {
 	return nil
 }
 
-// loadPriorCompactionSummary reads replyID's newest KindCompaction audit event
-// (served from RAM when loaded or via coldRead from disk) and extracts its
-// structured summary snapshot, falling back to parsing Envelope.Out XML for
-// legacy or oversized checkpoints. Returned strings and slices are freshly
-// allocated; View.Events and Meta maps are never mutated.
+// loadPriorCompactionSummary reads only the latest RAW cut. Structured
+// metadata takes precedence over legacy XML, including an explicitly empty
+// summary. Unavailable evidence leaves deterministic recovery in control.
 func (r *Runner) loadPriorCompactionSummary(ctx context.Context, replyID string) *wscompact.LeadSummary {
 	if r == nil || strings.TrimSpace(replyID) == "" {
-		return nil
-	}
-	viewer := r.auditViewer()
-	if viewer == nil {
 		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	view, err := viewer.View(ctx, replyID)
-	if err != nil || len(view.Events) == 0 {
+	ev, ok, err := r.auditWindow().LatestCompaction(ctx, replyID)
+	if err != nil || !ok {
 		return nil
 	}
-	for i := len(view.Events) - 1; i >= 0; i-- {
-		ev := view.Events[i]
-		if ev.Kind != wsaudit.KindCompaction {
-			continue
+	if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
+		if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
+			return summary
 		}
-		if ev.Meta != nil {
-			if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
-				if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
-					return summary
-				}
-			}
-		}
-		// Legacy record without Meta["compaction_summary"], oversized caller
-		// summary omitted from Meta, or explicitly empty checkpoint: recover
-		// from rendered Envelope.Out XML and stop at this newest compaction
-		// boundary (single-snapshot replacement invariant).
-		return wscompact.ParseCheckpointSummary(ev.Out)
 	}
-	return nil
+	return wscompact.ParseCheckpointSummary(ev.Out)
 }
 
 func (c *conv) readRingRecords() []wslive.RingRecord {

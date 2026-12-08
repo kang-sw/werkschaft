@@ -90,6 +90,7 @@ var transferPortableKeys = map[string]string{
 	"agy.avoid_agy_subagent":                      "adapters",
 	"dashboard.audit_session_cap_mib":             "adapters",
 	"dashboard.audit_total_cap_mib":               "adapters",
+	"dashboard.audit_raw_cap_mib":                 "adapters",
 	"dashboard.audit_body_cap_kib":                "adapters",
 	"dashboard.session_retention_days":            "adapters",
 	"dashboard.audit_retention_days":              "adapters",

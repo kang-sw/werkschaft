@@ -108,7 +108,8 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
-			if mode == "self" || mode == "unwired" {
+			// An already-expired whole-ladder deadline stops before pool invocation.
+			if mode == "self" || mode == "unwired" || mode == "slow" {
 				expected = 0
 			}
 			if calls.Load() != expected {
@@ -186,7 +187,7 @@ func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 	}
 	c := h.runner.conv(id)
 	summarize := c.werkCompactionSummarizer()
-	req := werk.CompactionSummaryRequest{Evidence: "historical mail", Dialog: "historical mail"}
+	req := werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("historical mail")}
 	// Keep the callback fixture separate from process-global I/O measurement:
 	// this real runner may still append reports and scan its inbox after Wait.
 	for range 10 {
@@ -237,11 +238,11 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 			t.Error("state was omitted or not scrubbed")
 		}
 		var snapshot struct {
-			Recovery string `json:"recovery"`
+			State string `json:"state"`
 		}
 		parts := strings.SplitN(req.Prompt, "\n", 2)
 		if len(parts) != 2 || json.Unmarshal([]byte(parts[1]), &snapshot) != nil ||
-			strings.Count(snapshot.Recovery, "</session-state>") != 1 {
+			!strings.Contains(snapshot.State, "&lt;/session-state&gt;") {
 			t.Error("state framing was not escaped")
 		}
 		return `{"current_work":"ready"}`, nil
@@ -257,7 +258,7 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 	before := wsstate.FileIOCounters()
 	summarize := c.werkCompactionSummarizer()
 	for range 10 {
-		prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{Evidence: "dialog"})
+		prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("dialog")})
 		if err != nil || !handled || len(prose) != 7 {
 			t.Fatalf("summary=%v %v %v", prose, handled, err)
 		}
@@ -297,7 +298,7 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 	// 1. Partial delta update preserves sticky fields & concrete anchors, clears mood_rapport, omits stale reread_paths.
 	reply = `{"current_work":"New phase 2 work","mood_rapport":"","next_step":null}`
 	prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{
-		Dialog:       "post-cut dialog only",
+		Transcript:   werkSummaryTestTranscript("post-cut dialog only"),
 		PriorSummary: prior,
 	})
 	if err != nil || !handled || len(prose) != len(wscompact.ProseFields()) {
@@ -312,7 +313,7 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 
 	// 2. Empty {} preserves all prior prose without error.
 	reply = `{}`
-	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Dialog: "minor note", PriorSummary: prior})
+	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("minor note"), PriorSummary: prior})
 	if err != nil || !handled || prose[0] != "Sticky pref" || prose[5] != "Transient mood" {
 		t.Fatalf("noop {} = (%v, %v, %v)", prose, handled, err)
 	}
@@ -320,7 +321,7 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 	// 3. Clearing the last remaining field succeeds (handled=true, err=nil, all-empty prose).
 	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient mood", ""}}
 	reply = `{"mood_rapport":""}`
-	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Dialog: "mood expired", PriorSummary: onlyMood})
+	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("mood expired"), PriorSummary: onlyMood})
 	if err != nil || !handled {
 		t.Fatalf("clear-all = (%v, %v, %v)", prose, handled, err)
 	}

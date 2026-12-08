@@ -49,6 +49,7 @@ func (d *Daemon) openAudit(logw io.Writer) {
 		Limits:   limits,
 		Log:      logw,
 		LastSeen: d.auditRegistryLastSeen,
+		IsAlive:  d.auditRegistryAlive,
 		// The index is empty until its first refresh (poll); sweeping before
 		// it would ignore the heartbeats of quiet live sessions.
 		DeferFirstSweep: d.index != nil,
@@ -83,6 +84,16 @@ func (d *Daemon) AuditStore() *wsauditstore.Store {
 		return nil
 	}
 	return d.audit.store
+}
+
+// auditRegistryAlive uses registry membership and explicit closure, not the
+// heartbeat Live bit: parked, archived and sleeping registrations stay alive.
+func (d *Daemon) auditRegistryAlive(session string) bool {
+	if d.index == nil {
+		return false
+	}
+	s, ok := d.index.Session(session)
+	return ok && s.EndedAt == ""
 }
 
 func (d *Daemon) auditRegistryLastSeen(session string) (time.Time, bool) {

@@ -15,7 +15,11 @@ const dialogBytes = wscompact.DialogBytes
 
 // CompactionSummaryRequest carries scrubbed, bounded summary evidence.
 type CompactionSummaryRequest struct {
-	Lead            bool
+	Lead bool
+	// Transcript is the immutable, selected current-window evidence for inference.
+	Transcript *wscompact.Transcript
+	// Evidence and Dialog retain the legacy dialog-only views for hook readers.
+	// Inference renders Transcript instead.
 	Evidence        string
 	Dialog          string
 	PreviousSummary string
@@ -74,7 +78,8 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	if err := a.log.Flush(); err != nil {
 		return err
 	}
-	archive := compactArchive{secrets: a.cfg.SummarySecrets}
+	secrets := a.compactionSecrets()
+	archive := compactArchive{secrets: secrets}
 	prior, reference, err := a.store.replayCompaction(&archive)
 	if err != nil {
 		return err
@@ -113,7 +118,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		prose = make([]string, len(merged.Prose))
 		for i, text := range merged.Prose {
 			// Caller-supplied prose is carried whole; only model-generated prose is bounded.
-			prose[i] = Scrub(text, a.cfg.SummarySecrets...)
+			prose[i] = Scrub(text, secrets...)
 		}
 		rereadPaths = merged.Paths
 		rereads = a.compactRereads(rereadPaths)
@@ -125,37 +130,38 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		if priorSummary != nil {
 			for i := range prose {
 				if i < len(priorSummary.Prose) {
-					prose[i] = Scrub(priorSummary.Prose[i], a.cfg.SummarySecrets...)
+					prose[i] = Scrub(priorSummary.Prose[i], secrets...)
 				}
 			}
 			rereadPaths = append([]string(nil), priorSummary.Paths...)
 			rereads = a.compactRereads(rereadPaths)
 		}
 	default:
-		priorProseOnly := wscompact.ProseOnlyDraft(priorSummary).Summary()
+		priorProseOnly := wscompact.SnapshotFromSummary(wscompact.ProseOnlyDraft(priorSummary).Summary(), secrets...).Summary()
 		if priorProseOnly.Empty() {
 			priorProseOnly = nil
 		}
-		previousSummary := formatPriorProseJSON(priorProseOnly, a.cfg.SummarySecrets)
+		previousSummary := formatPriorProseJSON(priorProseOnly, secrets)
 		evidence := postCutDialog
 		if previousSummary != "" {
 			evidence = "Previous structured summary (prose only):\n" + previousSummary + "\n\n" + postCutDialog
 		}
+		req := CompactionSummaryRequest{
+			Lead: a.cfg.Lead, Evidence: evidence, Dialog: postCutDialog, PreviousSummary: previousSummary,
+			PriorSummary: priorProseOnly, Transcript: archive.transcript(reference),
+			Ticket:   Scrub(archive.effectiveTicket(), secrets...),
+			Phase:    Scrub(archive.effectivePhase(), secrets...),
+			Playbook: Scrub(archive.effectivePlaybook(), secrets...),
+		}
 		if a.cfg.SummarizeCompaction != nil {
-			candidate, handled, hookErr := a.cfg.SummarizeCompaction(ctx, CompactionSummaryRequest{
-				Lead: a.cfg.Lead, Evidence: evidence, Dialog: postCutDialog, PreviousSummary: previousSummary,
-				PriorSummary: priorProseOnly,
-				Ticket: Scrub(archive.effectiveTicket(), a.cfg.SummarySecrets...),
-				Phase:  Scrub(archive.effectivePhase(), a.cfg.SummarySecrets...),
-				Playbook: Scrub(archive.effectivePlaybook(), a.cfg.SummarySecrets...),
-			})
+			candidate, handled, hookErr := a.cfg.SummarizeCompaction(ctx, req)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if hookErr == nil && handled && len(candidate) == len(wscompact.ProseFields()) {
 				bounded := make([]string, len(candidate))
 				for i, text := range candidate {
-					bounded[i] = boundedText(Scrub(strings.TrimSpace(text), a.cfg.SummarySecrets...), wscompact.ProseFieldBytes)
+					bounded[i] = boundedText(Scrub(strings.TrimSpace(text), secrets...), wscompact.ProseFieldBytes)
 				}
 				// Accept valid handled results even when all fields are empty
 				// (for example an explicit clear-only reply clearing the last
@@ -165,7 +171,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		}
 		if prose == nil {
 			var err error
-			prose, err = a.compactModelProse(ctx, evidence, priorProseOnly)
+			prose, err = a.compactModelProse(ctx, req)
 			if err != nil {
 				return err
 			}
@@ -180,8 +186,8 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	}
 	effective := &wscompact.LeadSummary{Prose: prose, Paths: rereadPaths}
 	var structured *wscompact.SummarySnapshot
-	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, a.cfg.SummarySecrets...); ok {
-		structured = wscompact.SnapshotFromSummary(effective, a.cfg.SummarySecrets...)
+	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, secrets...); ok {
+		structured = wscompact.SnapshotFromSummary(effective, secrets...)
 	}
 	checkpoint := &checkpointLine{
 		K: "checkpoint", ID: NewSessionID(), At: a.now().UnixMilli(), Sequence: a.store.checkpointLine().next(),
@@ -215,7 +221,7 @@ func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string
 	return boundedText(string(raw), 16<<10)
 }
 
-func (a *Agent) compactModelProse(ctx context.Context, evidence string, prior *wscompact.LeadSummary) ([]string, error) {
+func (a *Agent) compactModelProse(ctx context.Context, req CompactionSummaryRequest) ([]string, error) {
 	a.mu.Lock()
 	model := a.model
 	a.mu.Unlock()
@@ -224,7 +230,7 @@ func (a *Agent) compactModelProse(ctx context.Context, evidence string, prior *w
 	}
 	response, err := a.cfg.Endpoint.Respond(ctx, Request{
 		Model: model, Instructions: proseInstructions(a.cfg.Lead),
-		Input: []json.RawMessage{userItem(evidence)},
+		Input: []json.RawMessage{userItem(req.summaryInput(100))},
 	}, StreamHandler{})
 	if err != nil {
 		return nil, fmt.Errorf("obtain the model summary: %w", err)
@@ -235,7 +241,7 @@ func (a *Agent) compactModelProse(ctx context.Context, evidence string, prior *w
 		}
 		a.reportCompactionUsage(response)
 	}
-	return readCompactProse(response, prior, a.cfg.SummarySecrets)
+	return readCompactProse(response, req.PriorSummary, a.compactionSecrets())
 }
 
 func (a *Agent) reportCompactionUsage(resp *Response) {
@@ -300,6 +306,9 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 type compactArchive struct {
 	secrets      []string
 	items        []wscompact.DialogItem
+	tools        *wscompact.EvidenceCollector
+	order        uint64
+	selfCalls    map[string]bool
 	postCutStart int
 	preTicket    string
 	prePhase     string
@@ -322,10 +331,11 @@ func (a *compactArchive) markCheckpoint() {
 		a.postPlaybook = ""
 	}
 	a.postCutStart = len(a.items)
+	a.tools, a.selfCalls = nil, nil
 }
 
 func (a *compactArchive) hasPostCutDelta() bool {
-	return a != nil && len(a.items) > a.postCutStart
+	return a != nil && (len(a.items) > a.postCutStart || a.tools.Len() > 0)
 }
 
 func (a *compactArchive) effectiveTicket() string {
@@ -366,10 +376,13 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 		return
 	}
 	var item struct {
-		Type      string `json:"type"`
-		Role      string `json:"role"`
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		CallID    string          `json:"call_id"`
+		Output    json.RawMessage `json:"output"`
+		Role      string          `json:"role"`
+		Name      string          `json:"name"`
+		Arguments string          `json:"arguments"`
 		Content   []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
@@ -380,12 +393,31 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 	}
 	if item.Type == "function_call" {
 		a.observeCall(item.Name, item.Arguments)
+		if item.CallID == "" {
+			item.CallID = item.ID
+		}
+		if isCompactSelfTool(item.Name) {
+			if a.selfCalls == nil {
+				a.selfCalls = make(map[string]bool)
+			}
+			a.selfCalls[item.CallID] = true
+			return
+		}
 		if name := strings.TrimSpace(item.Name); name != "" && !isCompactSelfTool(name) {
+			a.observeTool(wscompact.ToolEvidenceCall, item.CallID, name, item.Arguments, false)
 			a.items = append(a.items, wscompact.DialogItem{
+				Order: a.order, ToolCallID: item.CallID,
 				Kind:     wscompact.DialogTool,
 				ToolName: name,
 				ToolArgs: item.Arguments,
 			})
+		}
+		return
+	}
+	if item.Type == "function_call_output" {
+		if !a.selfCalls[item.CallID] {
+			body, binary := compactOutput(item.Output)
+			a.observeTool(wscompact.ToolEvidenceResult, item.CallID, "", body, binary)
 		}
 		return
 	}
@@ -411,7 +443,7 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 			continue
 		}
 		a.items = append(a.items, wscompact.DialogItem{
-			Kind: kind,
+			Order: a.nextOrder(), Kind: kind,
 			Text: part.Text,
 		})
 	}
