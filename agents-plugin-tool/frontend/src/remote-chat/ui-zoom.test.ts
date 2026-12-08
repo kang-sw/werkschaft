@@ -19,17 +19,36 @@ test("shell blocks Safari gestures and ctrl wheel, exempts stage, and disposes",
   assert.equal(fire(doc, "wheel", { ctrlKey: false }).defaultPrevented, false);
   stop(); assert.equal(fire(doc, "gesturestart").defaultPrevented, false);
 });
-function fixture() {
+function fixture(nativeWidth = 0, nativeHeight = 0, fitWidth = 200, fitHeight = 200) {
+  const captured = new Set<number>();
   const stage = Object.assign(new EventTarget(), {
     clientWidth: 200, clientHeight: 200,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
-    setPointerCapture: () => {},
+    setPointerCapture: (id: number) => { captured.add(id); },
+    hasPointerCapture: (id: number) => captured.has(id),
+    releasePointerCapture: (id: number) => { captured.delete(id); },
   });
-  const img = Object.assign(new EventTarget(), { hidden: false, offsetWidth: 200, offsetHeight: 200, style: { transform: "" } });
+  const img = Object.assign(new EventTarget(), { hidden: false, offsetWidth: fitWidth, offsetHeight: fitHeight, naturalWidth: nativeWidth, naturalHeight: nativeHeight, style: { transform: "" } });
   let actual = false;
   const g = lightboxGestures(stage as unknown as HTMLElement, img as unknown as HTMLImageElement, v => { actual = v; });
   const pointer = (type: string, id: number, x: number, y = 100) => fire(stage, type, { pointerId: id, clientX: x, clientY: y, button: 0 });
-  return { stage, img, g, pointer, actual: () => actual };
+  let closed = 0, clickTarget: EventTarget = stage;
+  stage.addEventListener("click", e => { if (e.target === stage) closed++; });
+  function dispatch(type: string, target: EventTarget, time: number, pointerType = "mouse", x = 100) {
+    // Model bubbling and capture retargeting, including the generated click target.
+    const retargeted = captured.has(1) ? stage : target;
+    if (type === "pointerup") clickTarget = retargeted;
+    if (type === "click") target = clickTarget;
+    else target = retargeted;
+    const e = Object.assign(new Event(type, { cancelable: true }), {
+      pointerId: 1, pointerType, button: 0, clientX: x, clientY: 100, detail: 1,
+    });
+    Object.defineProperties(e, { target: { value: target }, timeStamp: { value: time } });
+    if (type === "click" && target === img) img.dispatchEvent(e);
+    stage.dispatchEvent(e);
+    return e;
+  }
+  return { stage, img, g, pointer, dispatch, captured, closed: () => closed, actual: () => actual };
 }
 test("pinch uses midpoint, pans with remaining finger, clamps and resets", () => {
   const f = fixture();
@@ -54,18 +73,55 @@ test("wheel zoom stays under cursor and clamps 1–5", () => {
 });
 
 
-test("touch double tap toggles once and synthetic clicks cannot toggle it again", () => {
+test("stationary image click toggles without closing; backdrop click closes", () => {
+  const f = fixture();
+  f.dispatch("pointerdown", f.img, 100);
+  assert.equal(f.captured.size, 0);
+  f.dispatch("pointerup", f.img, 110); f.dispatch("click", f.img, 110);
+  assert.equal(f.actual(), true); assert.equal(f.closed(), 0);
+  f.dispatch("pointerdown", f.stage, 200);
+  f.dispatch("pointerup", f.stage, 210); f.dispatch("click", f.stage, 210);
+  assert.equal(f.closed(), 1);
+  f.dispatch("pointerdown", f.stage, 300, "touch");
+  f.dispatch("pointerup", f.stage, 310, "touch"); f.dispatch("click", f.stage, 310, "touch");
+  assert.equal(f.closed(), 2);
+});
+test("touch double tap toggles once with realistic capture retargeting", () => {
   const f = fixture();
   function tap(time: number) {
-    fire(f.stage, "pointerdown", { pointerId: 1, pointerType: "touch", button: 0, clientX: 100, clientY: 100 });
-    const up = Object.assign(new Event("pointerup"), { pointerId: 1, pointerType: "touch" });
-    Object.defineProperties(up, { target: { value: f.img }, timeStamp: { value: time } });
-    f.stage.dispatchEvent(up);
-    fire(f.img, "click", { detail: 1 });
+    f.dispatch("pointerdown", f.img, time, "touch");
+    f.dispatch("pointerup", f.img, time + 10, "touch");
+    f.dispatch("click", f.img, time + 10, "touch");
   }
   tap(100); assert.equal(f.actual(), false);
   tap(250); assert.equal(f.actual(), true);
   tap(1000); tap(1200); assert.equal(f.actual(), false);
+  assert.equal(f.closed(), 0);
+});
+test("captured pan and pinch release on backdrop never close", () => {
+  const f = fixture(); f.g.toggle();
+  f.dispatch("pointerdown", f.img, 100);
+  f.dispatch("pointermove", f.img, 120, "mouse", 130);
+  assert.equal(f.captured.has(1), true);
+  f.dispatch("pointerup", f.stage, 130); f.dispatch("click", f.stage, 130);
+  assert.equal(f.closed(), 0);
+  f.dispatch("pointerdown", f.img, 200, "touch");
+  f.pointer("pointerdown", 2, 150);
+  assert.equal(f.captured.has(1), true);
+  f.pointer("pointerup", 2, 150);
+  f.dispatch("pointerup", f.stage, 230, "touch"); f.dispatch("click", f.stage, 230, "touch");
+  assert.equal(f.closed(), 0);
+});
+test("original size respects native pixels and extends gesture limits", () => {
+  const f = fixture(2400, 1200, 300, 150);
+  f.g.toggle(); assert.equal(f.img.style.transform, "translate(0px, 0px) scale(8)");
+  f.g.toggle(); assert.equal(f.actual(), false);
+  fire(f.stage, "wheel", { deltaY: -10000, deltaMode: 0, clientX: 100, clientY: 100 });
+  assert.match(f.img.style.transform, /scale[(]8[)]/);
+  f.g.reset(); f.pointer("pointerdown", 1, 50); f.pointer("pointerdown", 2, 150);
+  f.pointer("pointermove", 2, 5000); assert.match(f.img.style.transform, /scale[(]8[)]/);
+  const small = fixture(200, 150, 200, 150);
+  small.g.toggle(); assert.equal(small.img.style.transform, "translate(0px, 0px) scale(1)");
 });
 test("mouse double click sequence toggles once; new viewer begins fitted", () => {
   const f = fixture();

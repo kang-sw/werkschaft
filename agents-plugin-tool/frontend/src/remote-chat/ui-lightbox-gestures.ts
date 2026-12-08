@@ -1,7 +1,7 @@
 type Point = { x: number; y: number };
 /** Transforms are relative to the centered, CSS-fitted image. */
 export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, changed: (actual: boolean) => void) {
-  let scale = 1, tx = 0, ty = 0, moved = false, tap = 0, touchClick = false;
+  let scale = 1, tx = 0, ty = 0, moved = false, tap = 0, touchClick = false, startedOnImg = false;
   const pointers = new Map<number, Point>();
   const disposers: (() => void)[] = [];
   function on(type: string, listener: EventListener) {
@@ -22,26 +22,34 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
     const r = stage.getBoundingClientRect();
     return { x: p.x - r.left - r.width / 2, y: p.y - r.top - r.height / 2 };
   }
+  function actualScale() {
+    // offset dimensions stay fitted under transforms; cap extreme native ratios at 64x.
+    const ratio = Math.max(img.naturalWidth / img.offsetWidth, img.naturalHeight / img.offsetHeight);
+    return Number.isFinite(ratio) && ratio > 0 ? Math.max(1, Math.min(64, ratio)) : 2;
+  }
+  function capture(id: number) {
+    try { stage.setPointerCapture(id); } catch { /* Synthetic or cancelled pointer. */ }
+  }
   function zoom(next: number, from: Point, to = from) {
-    next = Math.max(1, Math.min(5, next));
+    next = Math.max(1, Math.min(Math.max(5, actualScale()), next));
     tx = to.x - (from.x - tx) * next / scale;
     ty = to.y - (from.y - ty) * next / scale;
     scale = next; apply();
   }
-  function toggle() { scale = scale > 1 ? 1 : 2; tx = ty = 0; apply(); }
+  function toggle() { scale = scale > 1 ? 1 : actualScale(); tx = ty = 0; apply(); }
   on("pointerdown", (raw) => {
     const e = raw as PointerEvent;
     if (img.hidden || e.button > 0) return;
-    if (!pointers.size) { moved = false; touchClick = e.pointerType === "touch"; }
+    if (!pointers.size) { moved = false; touchClick = e.pointerType === "touch"; startedOnImg = e.target === img; }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size > 1) { moved = true; tap = 0; }
-    try { stage.setPointerCapture(e.pointerId); } catch { /* Synthetic or cancelled pointer. */ }
+    if (pointers.size > 1) { moved = true; tap = 0; for (const id of pointers.keys()) capture(id); }
   });
   on("pointermove", (raw) => {
     const e = raw as PointerEvent, old = pointers.get(e.pointerId);
     if (!old) return;
     const before = [...pointers.values()];
     const next = { x: e.clientX, y: e.clientY };
+    if (pointers.size === 1 && !moved && Math.hypot(next.x - old.x, next.y - old.y) < 4) return;
     pointers.set(e.pointerId, next);
     if (pointers.size >= 2) {
       const after = [...pointers.values()];
@@ -50,8 +58,9 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
       zoom(scale * distance(after[0]!, after[1]!) / Math.max(1, distance(before[0]!, before[1]!)),
         midpoint(before[0]!, before[1]!), midpoint(after[0]!, after[1]!));
       moved = true;
-    } else if (Math.hypot(next.x - old.x, next.y - old.y) > 0 && scale > 1) {
-      tx += next.x - old.x; ty += next.y - old.y; apply(); moved = true;
+    } else {
+      moved = true; tap = 0;
+      if (scale > 1) { capture(e.pointerId); tx += next.x - old.x; ty += next.y - old.y; apply(); }
     }
   });
   const release: EventListener = (raw) => {
@@ -59,7 +68,7 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (e.type !== "pointerup") { moved = true; tap = 0; }
-    if (!pointers.size && !moved && e.pointerType === "touch" && e.target === img) {
+    if (!pointers.size && !moved && e.pointerType === "touch" && startedOnImg) {
       if (tap && e.timeStamp - tap < 350) { toggle(); tap = 0; }
       else tap = e.timeStamp;
     }
@@ -76,8 +85,7 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
   // Keep the existing single-click toggle for mouse/keyboard. Touch uses double tap.
   on("click", (raw) => {
     const e = raw as PointerEvent;
-    if (moved || touchClick || e.pointerType === "touch") { e.preventDefault(); e.stopImmediatePropagation(); return; }
-
+    if (moved || startedOnImg && (touchClick || e.pointerType === "touch")) { e.preventDefault(); e.stopImmediatePropagation(); return; }
   });
   const imageClick = (e: MouseEvent) => {
     if (!moved && !touchClick && (e as PointerEvent).pointerType !== "touch" && (e.detail ?? 0) < 2) toggle();
@@ -88,7 +96,7 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
   apply();
   return {
     toggle,
-    reset() { scale = 1; tx = ty = 0; pointers.clear(); tap = 0; moved = false; apply(); },
+    reset() { scale = 1; tx = ty = 0; pointers.clear(); tap = 0; moved = touchClick = startedOnImg = false; apply(); },
     destroy() { for (const dispose of disposers) dispose(); pointers.clear(); scale = 1; tx = ty = 0; apply(); },
   };
 }
