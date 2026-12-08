@@ -1,6 +1,6 @@
 import { assignSourceLocators, evalExpr, expandSelfClosing, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
 import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeClasses, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
-import { enhanceCodeBlocks } from "./code-blocks.ts";
+import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
@@ -107,6 +107,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
       outEl.addEventListener("click", function (ev) { if (isChipEvent(ev)) return; ev.stopPropagation(); applyAction(outEl); });
     }
     if (activeWhen || wsSet || wsToggle) {
+      preserveCodeBinding(outEl);
       watchers.push(function () {
         let isAct = false;
         if (activeWhen) isAct = evalExpr(activeWhen, state);

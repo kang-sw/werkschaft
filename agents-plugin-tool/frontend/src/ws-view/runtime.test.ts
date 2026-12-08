@@ -361,6 +361,56 @@ test("line splitting does not leave empty tokens when a span ends at LF before i
   assert.deepEqual(code.querySelectorAll(".wsv-code-line").map(line => line.textContent), ["-old\n", "+first\n", "+second\n"]);
 });
 
+test("raw code retains live actions and watcher-only spans across initial enhancement and wrap transitions", async t => {
+  const f = fixture(t);
+  const { root, view } = f.mount('<ws:view state="open=false"><pre><code class="language-go"><span ws-toggle="open=true">Toggle</span>\n<span active-when="open == true">Status</span>\n<button ws-set="open=true">Open</button></code></pre><v:when expr="open == true"><p>shown</p></v:when></ws:view>');
+  await view.ready;
+  const code = requireNode(root, "code");
+  const action = requireNode(code, "[data-ws-toggle]");
+  const status = code.querySelectorAll("span").find(node => node.textContent === "Status")!;
+  const opener = requireNode(code, "button");
+  const when = requireNode(root, ".wsv-when");
+  const wrap = requireNode(root, ".wsv-code-wrap");
+  const originalChildren = [...code.childNodes];
+  function check(open: boolean): void {
+    assert.equal(when.hidden, !open);
+    assert.equal(action.getAttribute("aria-pressed"), String(open));
+    assert.equal(status.getAttribute("data-ws-active"), String(open), "watcher updates the displayed span");
+    assert.equal(action.isConnected, true);
+    assert.equal(status.isConnected, true);
+    assert.deepEqual(code.childNodes, originalChildren, "live children are never replaced");
+    assert.equal(code.querySelectorAll(".wsv-code-line").length, 0, "interactive code keeps its original structure");
+  }
+  check(false);
+  // Exercise the same nodes before wrapping and after both wrap transitions.
+  for (const pressed of [null, "true", "false", "true", "false"]) {
+    if (pressed !== null) {
+      wrap.emit("click");
+      assert.equal(wrap.getAttribute("aria-pressed"), pressed);
+    }
+    action.emit("click"); check(true);
+    assert.equal(action.emit("keydown", { key: "Enter" }).defaultPrevented, true); check(false);
+    assert.equal(action.emit("keydown", { key: " " }).defaultPrevented, true); check(true);
+    action.emit("click"); check(false);
+    opener.emit("click"); check(true);
+    view.state.open = "false"; view.sync(); check(false);
+    enhanceCodeBlocks(root.dom);
+    assert.equal(root.querySelectorAll(".wsv-code-copy").length, 1);
+    assert.equal(requireNode(root, ".wsv-code-language").textContent, "go");
+  }
+});
+
+test("raw code preserves an unadorned watcher-only span even without action descendants", async t => {
+  const f = fixture(t);
+  const { root, view } = f.mount('<ws:view state="open=false"><pre><code><span active-when="open == true">Status</span>\nplain</code></pre></ws:view>');
+  await view.ready;
+  const status = requireNode(requireNode(root, "code"), "span");
+  assert.equal(status.getAttribute("data-ws-active"), "false");
+  view.state.open = "true"; view.sync();
+  assert.equal(status.getAttribute("data-ws-active"), "true");
+  assert.equal(status.isConnected, true);
+});
+
 test("compiler resolves diff anchors, headers, containers and root fallback in both script orders", async t => {
   const f = fixture(t);
   const source = f.doc.createElement("script");

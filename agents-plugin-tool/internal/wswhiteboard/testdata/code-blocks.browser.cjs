@@ -626,6 +626,53 @@ const DIFF_CLASSES = ["wb-diff-hunk", "wb-diff-remove", "wb-diff-add"];
     assert.deepEqual(consoleErrors, []);
   }
 
+  // Live bindings inside raw code keep their original nodes through wrapping.
+  for (const theme of ["dark", "light"]) {
+    const f = await open("/ws-view", 300, theme);
+    await f.evaluate(async () => {
+      const target = document.createElement("div");
+      target.id = "interactive-code-test";
+      document.querySelector(".doc-body").appendChild(target);
+      const view = window.WsView.mount('<ws:view state="open=false"><pre><code class="language-js"><span ws-toggle="open=true">Toggle</span>\n<span active-when="open == true">Status</span>\n</code></pre><v:when expr="open == true"><p>shown</p></v:when></ws:view>', target);
+      await view.ready;
+      const code = target.querySelector("code");
+      window.__boundCode = { view, code, original: [...code.childNodes] };
+    });
+    const action = f.locator("#interactive-code-test [data-ws-toggle]");
+    const wrap = f.locator("#interactive-code-test .wsv-code-wrap");
+    async function check(open) {
+      const got = await f.evaluate(() => {
+        const { code, original } = window.__boundCode;
+        const target = document.querySelector("#interactive-code-test");
+        return {
+          shown: !target.querySelector(".wsv-when").hidden,
+          pressed: code.querySelector("[data-ws-toggle]").getAttribute("aria-pressed"),
+          status: code.querySelectorAll("span")[1].getAttribute("data-ws-active"),
+          retained: original.every((node, i) => node.isConnected && code.childNodes[i] === node),
+          rows: code.querySelectorAll(".wsv-code-line").length
+        };
+      });
+      assert.deepEqual(got, { shown: open, pressed: String(open), status: String(open), retained: true, rows: 0 });
+    }
+    await check(false);
+    for (const wrapped of [null, "true", "false"]) {
+      if (wrapped !== null) {
+        await wrap.click();
+        assert.equal(await wrap.getAttribute("aria-pressed"), wrapped);
+      }
+      await action.click(); await check(true);
+      await action.press("Enter"); await check(false);
+      await action.press("Space"); await check(true);
+      await action.click(); await check(false);
+    }
+    await installExecStub(f, true);
+    await f.locator("#interactive-code-test .wsv-code-copy").click();
+    assert.equal(await f.evaluate(() => window.__execStub.calls.at(-1).val), "Toggle\nStatus\n");
+    await f.evaluate(() => window.__boundCode.view.destroy());
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  }
+
   console.log("CODE_BLOCKS_BROWSER_OK");
   await browser.close();
 })().catch(err => {

@@ -2,6 +2,16 @@ import { viewT } from "./i18n-theme.ts";
 
 const WRAP_KEY = "ws.wb.codeWrap";
 const enhanced = new WeakSet<Element>();
+const boundNodes = new WeakSet<Element>();
+
+/** Compiler-owned listeners and watchers must keep their original DOM node. */
+export function preserveCodeBinding(node: Element): void { boundNodes.add(node); }
+
+function canSplitCode(code: HTMLElement): boolean {
+  return !boundNodes.has(code) && Array.from(code.querySelectorAll("*")).every(node =>
+    !boundNodes.has(node) && node.tagName === "SPAN" &&
+    Array.from(node.attributes).every(attr => attr.name === "class"));
+}
 const copyIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3V2.2H2.2v8.3H3"/></svg>';
 const wrapIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 12.5h4M2 8h9.5a2 2 0 0 1 0 4H9.5M11 10.5 9.5 12 11 13.5"/></svg>';
 
@@ -80,10 +90,12 @@ export function enhanceCodeBlocks(root: HTMLElement): () => void {
     if (enhanced.has(pre)) return;
     enhanced.add(pre);
     const source = code.textContent || "";
-    const rows = codeLines(code);
+    // Only inert text/token spans can be cloned. Raw controls keep their live
+    // nodes and bindings; Copy and CSS-only Wrap still work without a gutter.
+    const rows = canSplitCode(code) ? codeLines(code) : null;
     const box = doc.createElement("div");
     box.className = "wsv-code";
-    box.style.setProperty("--wsv-code-digits", String(rows.length).length.toString());
+    box.style.setProperty("--wsv-code-digits", String(rows?.length || 1).length.toString());
     pre.parentNode!.insertBefore(box, pre);
     const bar = doc.createElement("div");
     bar.className = "wsv-code-tools";
@@ -132,12 +144,14 @@ export function enhanceCodeBlocks(root: HTMLElement): () => void {
     box.appendChild(bar);
     box.appendChild(pre);
     pre.tabIndex = 0;
-    code.replaceChildren();
-    rows.forEach((row, i) => {
-      row.className = "wsv-code-line";
-      if (rows.length > 1) row.setAttribute("data-n", String(i + 1));
-      code.appendChild(row);
-    });
+    if (rows) {
+      code.replaceChildren();
+      rows.forEach((row, i) => {
+        row.className = "wsv-code-line";
+        if (rows.length > 1) row.setAttribute("data-n", String(i + 1));
+        code.appendChild(row);
+      });
+    }
     cleanups.push(() => win.clearTimeout(timer));
   });
   return () => cleanups.forEach(cleanup => cleanup());
