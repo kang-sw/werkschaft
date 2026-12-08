@@ -1639,10 +1639,12 @@
       var frameLeft = frame ? frame.getBoundingClientRect().left : 0;
       var railRight = railRect.right - frameLeft;
       if (railStyle.visibility !== "hidden" && railStyle.display !== "none" &&
-          railRect.width > 0 && railRight > 0 && railRight < vw - margin * 2) {
+          railRect.width > 0 && railRight > 0 && vw - railRight - margin * 2 >= 280) {
         minLeft = Math.max(margin, railRight + margin);
       }
     }
+    // Reserve the rail only when a usable editor fits beside it. On phones
+    // the lifted frame lets the popup cover the rail instead of crushing controls.
     // Shrink before measuring so a narrow stage still keeps both edges visible.
     this._el.style.maxWidth = Math.max(0, vw - minLeft - margin) + "px";
     var popW = this._el.offsetWidth || 370;

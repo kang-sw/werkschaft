@@ -327,8 +327,11 @@ async function verifyVoiceGeometry(page) {
         assert.equal(await bundles.count(),1);
         // Exercise mention editing in the real shell iframe, including a narrow
         // open rail. Verify shell hit testing as well as frame-local hit testing.
-        for (const width of [1700, 700]) {
+        for (const width of [1700, 700, 375, 320]) {
           await tab.setViewportSize({width, height:1000});
+          // Board selection left the board tab active. Reveal the conversation
+          // before editing its badge in the phone's single-pane layout.
+          await page.locator('#conv-sys-group [data-tab-id="main"]').click();
           await bundles.first().click();
           await pop.waitFor({state:'visible'});
           await tab.evaluate(() => document.documentElement.classList.add('rail-open'));
@@ -344,10 +347,12 @@ async function verifyVoiceGeometry(page) {
           await page.waitForFunction(() => {
             const p = document.querySelector('.bpc-pop');
             const r = window.frameElement.ownerDocument.querySelector('.dbody > .rail').getBoundingClientRect();
-            return p.getBoundingClientRect().left >= r.right;
+            return p.getBoundingClientRect().left >= (innerWidth - r.right - 16 >= 280 ? r.right : 8);
           });
           const b = await pop.boundingBox();
-          assert.ok(b.x >= railBox.x + railBox.width, 'popup clears rail at '+width);
+          if (width - railBox.x - railBox.width - 16 >= 280)
+            assert.ok(b.x >= railBox.x + railBox.width, 'popup clears rail at '+width);
+          else assert.ok(b.x >= 8, 'phone fallback stays within viewport');
           assert.ok(b.x + b.width <= width, 'popup clears viewport right at '+width);
           const points = [[b.x+16,b.y+16],[b.x+b.width-16,b.y+16],
             [b.x+16,b.y+b.height-16],[b.x+b.width-16,b.y+b.height-16],
@@ -361,7 +366,19 @@ async function verifyVoiceGeometry(page) {
               [r.right-16,r.bottom-16],[r.left+r.width/2,r.top+r.height/2]]
               .every(([x,y]) => el.contains(document.elementFromPoint(x,y)));
           }), 'popup receives hits across its surface');
-          await close();
+          assert.ok(await pop.evaluate(el => {
+            const r=el.getBoundingClientRect();
+            const controls=[...el.querySelectorAll('button, textarea, [contenteditable="true"]')]
+              .filter(n=>n.getClientRects().length);
+            return controls.every(n=>{
+              const b=n.getBoundingClientRect();
+              return b.left>=r.left && b.right<=r.right && b.right<=innerWidth;
+            });
+          }), 'editor and controls fit popup at '+width);
+          assert.ok((await editor.boundingBox()).width >= 200, 'usable editor width');
+          await editor.fill(await text());
+          await page.locator('.bpc-apply').click();
+          await pop.waitFor({state:'hidden'});
           await tab.evaluate(() => document.documentElement.classList.remove('rail-open'));
         }
         await tab.setViewportSize({width:1440,height:1000});

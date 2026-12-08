@@ -8,6 +8,8 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/asse
 for (const [name, vw, railRight, visible, expected] of [
   ['desktop rail', 1700, 280, true, 288],
   ['narrow rail shrinks popup', 600, 280, true, 288],
+  ['phone rail fallback 375', 375, 292, true, 8],
+  ['phone rail fallback 320', 320, 292, true, 8],
   ['hidden rail', 700, 280, false, 8],
   ['offscreen rail', 700, -12, true, 8],
   ['standalone', 320, 0, false, 8],
