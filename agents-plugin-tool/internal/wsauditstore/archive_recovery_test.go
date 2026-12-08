@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -132,6 +133,61 @@ func TestArchiveStartupCorruptionKeepsGoodRaw(t *testing.T) {
 				if err != nil || !bytes.Equal(actual, raw) {
 					t.Fatalf("good RAW changed: %v", err)
 				}
+			}
+		})
+	}
+}
+
+func TestArchiveReconciliationCloseFailureKeepsGoodRaw(t *testing.T) {
+	for _, target := range []string{"archive", "RAW"} {
+		t.Run(target, func(t *testing.T) {
+			s, first, raw := archiveSeed(t, nil)
+			archiveFreeze(t, s, first.id)
+			seg := archiveEntry(t, s, first.id)
+			archiveRestoreRaw(t, s, first, raw)
+			root := s.opts.Root
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, log := openTest(t, root, func(o *Options) {
+				o.DeferFirstSweep = true
+				o.IdleCheckInterval = -1
+			})
+			rawPath := filepath.Join(root, "sess", segmentName(1))
+			faultPath := rawPath
+			if target == "archive" {
+				faultPath = filepath.Join(reopened.opts.ArchiveRoot, "sess", seg.archiveName)
+			}
+			originalClose := closeFile
+			// Mutate and restore the seam on the writer after inventory has joined;
+			// no background sweeps or idle unloads can race with this fixture.
+			t.Cleanup(func() {
+				windowWriter(t, reopened, func() error { closeFile = originalClose; return nil })
+			})
+			fault := errors.New("injected " + target + " close failure")
+			windowWriter(t, reopened, func() error {
+				closeFile = func(f *os.File) error {
+					err := originalClose(f)
+					if f.Name() == faultPath {
+						return errors.Join(err, fault)
+					}
+					return err
+				}
+				defer func() { closeFile = originalClose }()
+				// Prove this is the verifier's close error, independent of guards.
+				if err := reopened.verifyArchive(seg, rawPath); !errors.Is(err, fault) {
+					return fmt.Errorf("close failure not returned: %v", err)
+				}
+				reopened.retentionStarted = true
+				reopened.reconcileArchives()
+				return nil
+			})
+			if !archiveEntry(t, reopened, first.id).raw || !strings.Contains(log.String(), fault.Error()) || !strings.Contains(log.String(), "RAW kept") {
+				t.Fatalf("close failure not rejected: %s", log.String())
+			}
+			actual, err := os.ReadFile(rawPath)
+			if err != nil || !bytes.Equal(actual, raw) {
+				t.Fatalf("good RAW changed: %v", err)
 			}
 		})
 	}

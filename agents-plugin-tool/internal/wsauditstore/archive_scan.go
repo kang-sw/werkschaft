@@ -162,7 +162,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer closeFile(a)
+	defer func() { err = errors.Join(err, closeFile(a)) }()
 	gz, err := openGzip(archiveReader{a})
 	if err != nil {
 		return err
@@ -172,7 +172,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer closeFile(f)
+	defer func() { err = errors.Join(err, closeFile(f)) }()
 	left, right := make([]byte, 32<<10), make([]byte, 32<<10)
 	for {
 		// Read directly so a short final chunk cannot hide a truncated trailer
