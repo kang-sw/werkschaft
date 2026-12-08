@@ -13,7 +13,73 @@ import (
 	"github.com/kang-sw/devenv/internal/wsledger"
 )
 
-const pollLockFile = "poll.lock"
+const (
+	pollLockFile      = "poll.lock"
+	maxPollBackoff    = 30 * time.Minute
+	pollLockWait      = 5 * time.Second
+	pollStoreLockWait = 5 * time.Second
+)
+
+type pollBackoffEntry struct {
+	nonce                 string
+	failures              int
+	lastFailureAt, nextAt time.Time
+}
+
+func (h *Host) resetPollBackoff(id string) {
+	h.mu.Lock()
+	delete(h.pollBackoff, id)
+	h.mu.Unlock()
+}
+
+// pollDue checks retry standing before taking any store locks or opening it.
+func (h *Host) pollDue(e StoreEntry) bool {
+	s := readSyncState(e.Dir)
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, ok := h.pollBackoff[e.ID]
+	if !ok {
+		return true
+	}
+	if b.nonce != e.Nonce || (s.Error == "" && !s.SyncedAt.IsZero() && s.SyncedAt.After(b.lastFailureAt)) {
+		delete(h.pollBackoff, e.ID)
+		return true
+	}
+	return !now.Before(b.nextAt)
+}
+
+func (h *Host) pollFailed(e StoreEntry) {
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pollBackoff == nil {
+		h.pollBackoff = map[string]pollBackoffEntry{}
+	}
+	b := h.pollBackoff[e.ID]
+	if b.nonce != e.Nonce {
+		b = pollBackoffEntry{nonce: e.Nonce}
+	}
+	b.failures++
+	base := h.pollInterval
+	if base <= 0 {
+		base = DefaultPollInterval
+	}
+	// Saturate before multiplying so even a very large interval cannot overflow.
+	delay := base
+	for i := 0; i < min(b.failures, 4) && delay < maxPollBackoff; i++ {
+		if delay >= maxPollBackoff/2 {
+			delay = maxPollBackoff
+			break
+		}
+		delay *= 2
+	}
+	if delay > maxPollBackoff {
+		delay = maxPollBackoff
+	}
+	b.lastFailureAt, b.nextAt = now, now.Add(delay)
+	h.pollBackoff[e.ID] = b
+}
 
 // HasStores reports whether the registry holds a store; an unreadable
 // registry reads as none.
@@ -63,12 +129,12 @@ func (h *Host) checkThrottled(ctx context.Context, id string, route string, time
 	}
 	// Asked before the network mutex is: a throttled check never waits for
 	// a fetch or push in flight.
-	fetch := false
-	if err := h.with(ctx, id, func(st *store) error {
-		fetch = due(st.entry)
-		return nil
-	}); err != nil || !fetch {
+	e, err := h.Entry(id)
+	if err != nil {
 		return err
+	}
+	if !due(e) {
+		return nil
 	}
 	return h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
 		// Asked again: the call this one waited behind may have been the
@@ -96,37 +162,51 @@ func (h *Host) PreRead(ctx context.Context, id string) error {
 }
 
 // CheckAll is the lead-session-start check: a throttled fetch of every
-// registered store, whether or not a daemon polls and whatever the tracker
+// registered store when no daemon holds the poll lock, whatever the tracker
 // knob says. It reports nothing; a store that fails stays as it was.
 func (h *Host) CheckAll(ctx context.Context) {
+	if h.PollerRunning() {
+		return
+	}
 	h.forEachStore(ctx, func(id string) { _ = h.checkThrottled(ctx, id, "check-all", networkTimeout) })
 }
 
-// PollOnce is one round of the background poll: an unthrottled fetch of
-// every registered store with a remote. It reports whether the round moved
-// anything a page shows (pollStamp): a round that fetched nothing new and
-// kept every store's sync standing changed nothing.
+// PollOnce fetches registered stores whose retry backoff has elapsed. Lock
+// acquisition is bounded separately from the local work after acquisition.
+// It reports changes to ledger state or visible sync standing (pollStamp).
 func (h *Host) PollOnce(ctx context.Context) (changed bool) {
 	h.forEachStore(ctx, func(id string) {
+		e, err := h.Entry(id)
+		if err != nil || !h.pollDue(e) {
+			return
+		}
 		started := time.Now()
-		err := h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
+		pollCtx := wsledger.WithStoreLockWait(WithLockWait(ctx, pollLockWait), pollStoreLockWait)
+		attempted := false
+		err = h.withNet(pollCtx, id, func(ctx context.Context, st *store, current StoreEntry, l *wsledger.Ledger) error {
+			e = current
 			before := pollStamp(e.Dir)
 			_ = h.locked(st, func() error {
 				h.trySweep(st)
 				return nil
 			})
+			var fetchErr error
 			if e.Remote != "" {
-				_ = h.attempt(ctx, st, "poll", networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
+				attempted = true
+				fetchErr = h.attempt(ctx, st, "poll", networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
 					return l.FetchWithTimeout(ctx, networkTimeout, localTimeout)
 				})
 			}
 			if pollStamp(e.Dir) != before {
 				changed = true
 			}
-			return nil
+			return fetchErr
 		})
 		if err != nil {
-			h.logSyncFailure("poll", id, "prepare", started, networkTimeout, err)
+			h.pollFailed(e)
+			if !attempted {
+				h.logSyncFailure("poll", id, "prepare", started, networkTimeout, err)
+			}
 		}
 	})
 	return changed
@@ -173,6 +253,9 @@ func (h *Host) StartPoll(interval time.Duration, onRound func()) (stop func()) {
 	if interval <= 0 {
 		interval = DefaultPollInterval
 	}
+	h.mu.Lock()
+	h.pollInterval = interval
+	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

@@ -4,6 +4,7 @@ package wstrackerhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wstracker"
@@ -11,9 +12,241 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+type pollProbeRunner struct {
+	calls, remote atomic.Int64
+	fail          atomic.Bool
+}
+
+func (r *pollProbeRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	r.calls.Add(1)
+	if isRemoteCommand(args) {
+		r.remote.Add(1)
+		if r.fail.Load() {
+			return nil, errors.New("injected offline remote")
+		}
+	}
+	return batchRunner{}.RunGit(ctx, root, args...)
+}
+func pollProbeHost(t *testing.T, w *world, root string, r *pollProbeRunner) *Host {
+	t.Helper()
+	h, err := New(Options{Root: root, Clock: w.clock, Runner: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	return h
+}
+
+func TestCheckAllPollerAndThrottleAvoidOpen(t *testing.T) {
+	w := newWorld(t)
+	owner := w.machine("a")
+	w.register(owner, "team", "ada", nil)
+	r := &pollProbeRunner{}
+	h := pollProbeHost(t, w, owner.Root(), r)
+	fl := flock.New(filepath.Join(owner.Root(), pollLockFile))
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatalf("poll lock: %v %v", ok, err)
+	}
+	h.CheckAll(context.Background())
+	_ = fl.Unlock()
+	if r.calls.Load() != 0 {
+		t.Fatal("CheckAll opened while another poller owned the root")
+	}
+	e, err := h.Entry("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(filepath.Join(e.Dir, syncStateFile), syncState{AttemptedAt: w.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.checkThrottled(context.Background(), e.ID, "test", networkTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if r.calls.Load() != 0 {
+		t.Fatal("non-due check opened ledger")
+	}
+	// A remote-less registry entry also skips before opening.
+	local := e
+	local.Remote = ""
+	if err := os.Remove(filepath.Join(e.Dir, syncStateFile)); err != nil {
+		t.Fatal(err)
+	}
+	// Publish the remote-less fixture through the real registry file.
+	if err := writeJSON(filepath.Join(h.Root(), registryFile), registryDoc{Version: 1, Stores: []StoreEntry{local}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.checkThrottled(context.Background(), e.ID, "test", networkTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if r.calls.Load() != 0 {
+		t.Fatal("remote-less check opened ledger")
+	}
+}
+
+func TestPollBackoffScheduleAndResets(t *testing.T) {
+	w := newWorld(t)
+	owner := w.machine("a")
+	w.register(owner, "team", "ada", nil)
+	r := &pollProbeRunner{}
+	r.fail.Store(true)
+	h := pollProbeHost(t, w, owner.Root(), r)
+	e, err := h.Entry("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, delay := range []time.Duration{6 * time.Minute, 12 * time.Minute, 24 * time.Minute, 30 * time.Minute, 30 * time.Minute} {
+		h.PollOnce(context.Background())
+		b := h.pollBackoff[e.ID]
+		if b.failures != i+1 || b.nextAt.Sub(w.clock.Now()) != delay {
+			t.Fatalf("failure %d: %+v", i+1, b)
+		}
+		calls := r.calls.Load()
+		// Holding both mutexes proves a skipped round takes neither lock.
+		st, err := h.store(e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.net.Lock()
+		st.mu.Lock()
+		h.PollOnce(context.Background())
+		st.mu.Unlock()
+		st.net.Unlock()
+		if r.calls.Load() != calls {
+			t.Fatal("backoff round opened or fetched")
+		}
+		w.clock.Advance(delay)
+	}
+	// A successful remote attempt clears accumulated failures.
+	r.fail.Store(false)
+	h.PollOnce(context.Background())
+	if len(h.pollBackoff) != 0 {
+		t.Fatal("successful poll retained backoff")
+	}
+	for _, route := range []string{"check", "sync", "dispatch"} {
+		h.pollFailed(e)
+		switch route {
+		case "check":
+			_, err = h.Check(context.Background(), e.ID)
+		case "sync":
+			_, err = h.Sync(context.Background(), e.ID)
+		case "dispatch":
+			createItem(t, h, e.ID, "reset backoff")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h.pollBackoff) != 0 {
+			t.Fatalf("%s retained backoff", route)
+		}
+	}
+	// An external process's successful sync must clear this Host's memory state.
+	h.pollFailed(e)
+	w.clock.Advance(time.Second)
+	syncStore(t, owner, e.ID)
+	if !h.pollDue(e) || len(h.pollBackoff) != 0 {
+		t.Fatal("external successful sync did not reset")
+	}
+	h.pollFailed(e)
+	e.Nonce += "new"
+	if !h.pollDue(e) {
+		t.Fatal("replacement registration inherited backoff")
+	}
+	// Short intervals retain the same multiplier and stop doubling after four.
+	h.pollInterval = time.Second
+	for i := 0; i < 5; i++ {
+		h.pollFailed(e)
+	}
+	if got := h.pollBackoff[e.ID].nextAt.Sub(w.clock.Now()); got != 16*time.Second {
+		t.Fatalf("short interval cap=%s", got)
+	}
+}
+
+func TestPollBusyPreservesRemoteStanding(t *testing.T) {
+	for _, kind := range []string{"network", "host", "ledger"} {
+		t.Run(kind, func(t *testing.T) {
+			w := newWorld(t)
+			owner := w.machine("a")
+			w.register(owner, "team", "ada", nil)
+			syncStore(t, owner, "team")
+			h := pollProbeHost(t, w, owner.Root(), &pollProbeRunner{})
+			e, err := h.Entry("team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(filepath.Join(e.Dir, syncStateFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := h.store(e.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var release func()
+			switch kind {
+			case "network":
+				st.net.Lock()
+				release = st.net.Unlock
+			case "host":
+				st.mu.Lock()
+				release = st.mu.Unlock
+			case "ledger":
+				// Cold Open contends on another process's ledger file lock.
+				fl := flock.New(filepath.Join(e.Dir, "lock"))
+				if ok, err := fl.TryLock(); err != nil || !ok {
+					t.Fatalf("hold ledger lock: %v %v", ok, err)
+				}
+				release = func() { _ = fl.Unlock() }
+			}
+			func() {
+				defer release()
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if h.PollOnce(ctx) {
+					t.Fatal("busy round changed visible standing")
+				}
+				if ctx.Err() != nil {
+					t.Fatal("poll ignored its five-second lock wait")
+				}
+			}()
+			after, err := os.ReadFile(filepath.Join(e.Dir, syncStateFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatal("local contention overwrote remote standing")
+			}
+			if h.pollBackoff[e.ID].failures != 1 {
+				t.Fatal("busy poll did not back off")
+			}
+		})
+	}
+	// Busy returned by an already-open ledger's attempt must have the same guard.
+	w := newWorld(t)
+	h := w.machine("a")
+	w.register(h, "team", "ada", nil)
+	syncStore(t, h, "team")
+	e, _ := h.Entry("team")
+	st, _ := h.store(e.ID)
+	before, err := os.ReadFile(filepath.Join(e.Dir, syncStateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.attempt(context.Background(), st, "poll", networkTimeout, func(context.Context) (wsledger.SyncReport, error) { return wsledger.SyncReport{}, wsledger.ErrBusy }); !errors.Is(err, wsledger.ErrBusy) {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(e.Dir, syncStateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("busy ledger attempt marked offline")
+	}
+}
 
 // TestPollSyncsTwoClones: the poll, which consults no tracker knob, brings
 // one clone's pushed write to the other, and holds the poll lock while it
