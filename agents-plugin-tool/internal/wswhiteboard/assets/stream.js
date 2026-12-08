@@ -95,7 +95,11 @@
   // unmeasured folds; the caller's one read phase reads fullHeight; foldShut
   // (write) closes them before anything paints. The cache key is each closed
   // fold's identity, membership, and system toggle; the swallowed measuring
-  // toggles never reach hydrate, aria, or rail listeners.
+  // toggles never reach hydrate, aria, or rail listeners. A width change
+  // (window resize, or a history's live column resizing) bumps foldEpoch, so
+  // heights cached at another width, even on rows back in a gap, re-measure.
+  var foldEpoch = 0;
+  function foldFresh(c, k) { return !!c && c.k === k && c.e === foldEpoch; }
   function foldKey(row) {
     var k = '';
     row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { k += f.getAttribute('data-key') + '/' + f.childElementCount + f.className + ';'; });
@@ -105,7 +109,7 @@
     var opened = [];
     rows.forEach(function (row) {
       var k = row._wbFoldKey = foldKey(row);
-      if (!k || (row._wbFullH && row._wbFullH.k === k)) return;
+      if (!k || foldFresh(row._wbFullH, k)) return;
       row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasure = true; f.open = true; opened.push(f); });
     });
     return opened;
@@ -114,11 +118,12 @@
   function fullHeight(row) {
     var k = row._wbFoldKey, c = row._wbFullH;
     if (!k) return readyHeight(row);
-    if (c && c.k === k) return c.h;
+    if (foldFresh(c, k)) return c.h;
     var h = readyHeight(row);
-    if (h !== null) row._wbFullH = { k: k, h: h };
+    if (h !== null) row._wbFullH = { k: k, h: h, e: foldEpoch };
     return h;
   }
+  window.addEventListener('resize', function () { foldEpoch++; }, { passive: true });
   window.addEventListener('toggle', function (e) {
     var f = e.target;
     if (!f || !f._wbMeasure) return;

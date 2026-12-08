@@ -1,13 +1,14 @@
-// args: three.html four.html mockup.html [shots]. Fold Bar B and the R1-a
-// reply card (history_fold_bar_browser_test.go): window accounting at the
-// expanded height, keyboard toggles with aria-expanded, expand/collapse all,
-// the system toggle, jump reveal, swap restore, the fourth-log move, the
-// reply rails and clock gutter, plus measurements of each toggle and load.
+// args: three.html four.html resize.html mockup.html [shots]. Fold Bar B and
+// the R1-a reply card (history_fold_bar_browser_test.go): window accounting
+// at the expanded height (also across resizes), keyboard toggles with
+// aria-expanded, expand/collapse all, the system toggle, jump reveal, swap
+// restore, the fourth-log move, the reply rails and clock gutter, plus
+// measurements of each toggle and load.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [three, four, mockup, shots] = process.argv.slice(2);
+const [three, four, resize, mockup, shots] = process.argv.slice(2);
 const T = '.topic[data-topic="t"]';
 const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
@@ -238,6 +239,40 @@ async function rails(p) {
         await m.locator('#hist').screenshot({ path: path.join(shots, `ref-stream-${scheme}.png`) });
         await m.close();
       }
+    }
+    // Width transitions: the initial fill (and each load) caches expanded
+    // heights on rows it hands back to the gap. Narrow, load older, widen,
+    // load older: each load's rows meet the whole-row 1000px cut at fresh
+    // expanded geometry, so no height cached at the old width decided it.
+    {
+      const p = await open(b, resize, 'dark');
+      const cut = () => p.evaluate(sel => {
+        const live = document.querySelector(sel + ' .history-live');
+        const shut = [...live.querySelectorAll('details.wb-lfold:not([open])')];
+        shut.forEach(f => { f.open = true; });
+        const rows = [...live.children].filter(n => n.matches('.timeline-row') && !n.hasAttribute('data-pre')).map(n => n.getBoundingClientRect().height);
+        const width = live.getBoundingClientRect().width;
+        shut.forEach(f => { f.open = false; });
+        live.querySelectorAll(':scope > .timeline-row').forEach(n => n.setAttribute('data-pre', ''));
+        const gapRows = [...live.querySelectorAll('.history-gap template')].reduce((s, tpl) => s + tpl.content.querySelectorAll('.timeline-row').length, 0);
+        return { n: rows.length, full: rows.reduce((s, h) => s + h, 0), top: rows[0], width, gapRows };
+      }, T);
+      const first = await cut();
+      assert(first.full >= 1000 && first.full - first.top < 1000 && first.gapRows > 0, 'resize fixture initial window ' + JSON.stringify(first));
+      out.resize = [first];
+      for (const width of [640, 1280]) {
+        await p.setViewportSize({ width, height: 900 });
+        await settle(p);
+        await p.click(T + ' .history-gap [data-load="up"]');
+        await p.waitForTimeout(300);
+        await settle(p);
+        const c = await cut();
+        out.resize.push(c);
+        assert(c.gapRows > 0 && c.full >= 1000 && c.full - c.top < 1000, `load older after resizing to ${width}px cuts at fresh expanded heights ${JSON.stringify(out.resize)}`);
+      }
+      assert(out.resize[1].width < out.resize[0].width && out.resize[2].width > out.resize[1].width, 'the live column narrowed then widened ' + JSON.stringify(out.resize));
+      assert.deepEqual(p.__errors, [], 'resize: browser errors');
+      await p.close();
     }
     console.log(JSON.stringify(out));
   } finally { await b.close(); }

@@ -480,8 +480,11 @@
         load(h, gap, direction, null, true);
       });
       if (typeof ResizeObserver !== 'undefined') {
-        var observer = new ResizeObserver(function () {
+        var observer = new ResizeObserver(function (entries) {
           if (h.isConnected === false) { observer.disconnect(); return; }
+          var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
+          if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
+          h._wbLiveW = w;
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
           resume(h);
         });
