@@ -322,6 +322,25 @@ var WsJank = (function () {
     if (crumbCount < CRUMB_CAP) crumbCount++;
   }
 
+  // Structural element identity only. Never inspect content or geometry.
+  function sanitizeTarget(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var tag = typeof raw.tagName === "string" ? raw.tagName : raw.tag;
+    if (typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,31}$/i.test(tag)) return null;
+    var out = { tag: tag.toUpperCase() };
+    var id = raw.id, cls = typeof raw.className === "string" ? raw.className : raw["class"];
+    if (typeof id === "string" && id) out.id = clampStr(scrubString(id), 64);
+    if (typeof cls === "string" && cls) out["class"] = clampStr(scrubString(cls), 96);
+    return out;
+  }
+  function invokerTarget(invoker) {
+    if (typeof invoker !== "string") return null;
+    // Chrome element event invokers: DIV#ctext.oninput / DIV.wsc-editor.oninput.
+    var m = /^([A-Z][A-Z0-9-]{0,31})(?:#([a-zA-Z_][a-zA-Z0-9_:-]{0,63}))?((?:\.[a-zA-Z_][a-zA-Z0-9_-]{0,63})*)\.on[a-z]+$/.exec(invoker);
+    if (!m) return null;
+    return sanitizeTarget({ tag: m[1], id: m[2], "class": m[3].slice(1).replace(/\./g, " ") });
+  }
+
   // Whitelist-only structural crumb sanitization. Drops any non-whitelisted properties.
   function sanitizeCrumb(kind, meta, startPerf, endPerf, startWall) {
     var rec = {
@@ -343,6 +362,8 @@ var WsJank = (function () {
       if (typeof meta.region === "string") rec.region = scrubString(meta.region);
       if (typeof meta.bytes === "number" && isFinite(meta.bytes)) rec.bytes = Math.max(0, Math.floor(meta.bytes));
       if (typeof meta.count === "number" && isFinite(meta.count)) rec.count = Math.max(0, Math.floor(meta.count));
+      var target = sanitizeTarget(meta.target);
+      if (target) rec.target = target;
       copyStageMeta(meta, rec);
     }
     if (!rec.op) rec.op = rec.kind;
@@ -359,6 +380,7 @@ var WsJank = (function () {
   }
 
   function crumb(kind, meta) {
+    if (!started) return;
     var t0 = nowPerf();
     pushCrumb(sanitizeCrumb(kind, meta, t0, t0, Date.now()));
   }
@@ -366,6 +388,7 @@ var WsJank = (function () {
   // One accumulated stage breadcrumb; the enclosing swap owns span stalls.
   // startPerf is the first sample; durMs sums only this stage's active work.
   function stage(kind, meta, startPerf, durMs) {
+    if (!started) return;
     pushCrumb(sanitizeCrumb(kind, meta, startPerf, startPerf + durMs));
   }
 
@@ -382,6 +405,7 @@ var WsJank = (function () {
   }
 
   function begin(kind, meta, breadcrumbOnly) {
+    if (!started) return null;
     return {
       kind: kind || "span",
       breadcrumbOnly: breadcrumbOnly === true,
@@ -402,7 +426,9 @@ var WsJank = (function () {
     }
   }
 
+  var noopSpan = Object.freeze({ end: function () {} });
   function span(kind, meta) {
+    if (!started) return noopSpan;
     var tok = begin(kind, meta);
     return {
       end: function (extra) {
@@ -445,6 +471,8 @@ var WsJank = (function () {
     if (c.region) out.region = scrubString(c.region);
     if (typeof c.bytes === "number" && isFinite(c.bytes)) out.bytes = Math.max(0, Math.floor(c.bytes));
     if (typeof c.count === "number" && isFinite(c.count)) out.count = Math.max(0, Math.floor(c.count));
+    var target = sanitizeTarget(c.target);
+    if (target) out.target = target;
     copyStageMeta(c, out);
     return out;
   }
@@ -730,7 +758,7 @@ var WsJank = (function () {
     if (!label && typeof best.sourceURL === "string" && best.sourceURL) {
       label = basename(scrubUrlPath(best.sourceURL));
     }
-    return { label: label ? clampStr(label, 96) : "", forcedMs: Number(best.forcedStyleAndLayoutDuration) || 0 };
+    return { label: label ? clampStr(label, 96) : "", target: invokerTarget(best.invoker), forcedMs: Number(best.forcedStyleAndLayoutDuration) || 0 };
   }
 
   function applyMinorLoaf(durMs, topInvoker, forcedMs) {
@@ -755,6 +783,7 @@ var WsJank = (function () {
     if (!rec) return;
     var endPerf = (typeof entry.startTime === "number" ? entry.startTime : nowPerf()) + entry.duration;
     rec.crumbs = collectTailCrumbs(entry.startTime, endPerf).filter(function (c) { return c.ts + c.durMs >= entry.startTime; });
+    rec.target = top.target || null;
     retainMinorDetails(rec);
     if (minorRelayFn) {
       try { minorRelayFn(rec); } catch (x) {}
@@ -763,9 +792,12 @@ var WsJank = (function () {
   }
 
   function retainMinorDetails(rec) {
-    if (!rec.crumbs || !rec.crumbs.length) return;
-    minorDetails.push({ durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs,
-      crumbs: rec.crumbs.slice(-STALL_CRUMB_TAIL).filter(function (c) { return c && typeof c === "object"; }).map(copyWhitelistedCrumb) });
+    var target = sanitizeTarget(rec.target);
+    if ((!rec.crumbs || !rec.crumbs.length) && !target) return;
+    var detail = { durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs,
+      crumbs: (rec.crumbs || []).slice(-STALL_CRUMB_TAIL).filter(function (c) { return c && typeof c === "object"; }).map(copyWhitelistedCrumb) };
+    if (target) detail.target = target;
+    minorDetails.push(detail);
     if (minorDetails.length > 16) minorDetails.shift();
   }
 
@@ -773,7 +805,9 @@ var WsJank = (function () {
     if (!raw || typeof raw !== "object") return false;
     var rec = applyMinorLoaf(raw.durMs, raw.topInvoker, raw.forcedStyleMs);
     if (!rec) return false;
-    if (Array.isArray(raw.crumbs)) { rec.crumbs = raw.crumbs; retainMinorDetails(rec); }
+    rec.target = sanitizeTarget(raw.target);
+    rec.crumbs = Array.isArray(raw.crumbs) ? raw.crumbs : [];
+    retainMinorDetails(rec);
     if (modalOpen && modalEls) syncModalSubtitle(modalEls, stalls.length);
     return true;
   }
@@ -927,7 +961,9 @@ var WsJank = (function () {
       invokerSamplesDropped: minorCount - minorSampleCount,
       invokerPolicy: "top-16-plus-other; recent window; one dominant invoker per frame; durations are frame durations; maxForcedStyleMs is dominant-script forced layout",
       invokers: invokers, recent: minorDetails.map(function (rec) {
-        return { durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs, crumbs: rec.crumbs.map(copyWhitelistedCrumb) };
+        var detail = { durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs, crumbs: rec.crumbs.map(copyWhitelistedCrumb) };
+        if (rec.target) detail.target = sanitizeTarget(rec.target);
+        return detail;
       }) };
   }
 
@@ -1033,6 +1069,7 @@ var WsJank = (function () {
     if (c.phase && c.phase !== c.op) parts.push("phase=" + c.phase);
     if (c.event) parts.push("ev=" + c.event);
     if (c.region) parts.push("reg=" + c.region);
+    if (c.target) parts.push("target=" + c.target.tag + (c.target.id ? "#" + c.target.id : "") + (c.target["class"] ? "." + c.target["class"].replace(/\s+/g, ".") : ""));
     if (typeof c.bytes === "number") parts.push(c.bytes + "B");
     if (typeof c.count === "number") parts.push("n=" + c.count);
     ["reason", "site", "slice", "remaining", "generation", "contextCount", "cancelled", "deferred"].forEach(function (key) {

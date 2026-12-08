@@ -184,12 +184,15 @@
       cexecSel = cexecTrack ? [ctext.selectionStart, ctext.selectionEnd, ctext.value.length] : null;
     }, true);
     ctext.addEventListener("input", function () {
+      var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: ctext.wsc && ctext.wsc.editor || ctext }, true) : null;
+      try {
       var t = cexecTrack;
       if (!t || !t.intact) return;
       var sel = cexecSel;
       cexecSel = null;
       var append = sel && sel[0] === sel[1] && sel[0] === sel[2] && sel[2] === t.cur.length && ctext.value.length >= t.cur.length && ctext.value.indexOf(t.cur) === 0;
       if (append) t.cur = ctext.value; else t.intact = false;
+      } finally { if (inputTok) inputJank.end(inputTok); }
     });
   }
   // cexecAcknowledged clears the draft the daemon acknowledged and nothing
@@ -1161,5 +1164,8 @@
     histEnsureBadge();
     bangHistSyncBinding();
   }
-  if (cexecEnabled && ctext) ctext.addEventListener("input", bangSync);
+  if (cexecEnabled && ctext) ctext.addEventListener("input", function () {
+    var jank = window.WsJank, tok = jank ? jank.begin("input", { op: "div:oninput", target: ctext.wsc && ctext.wsc.editor || ctext }, true) : null;
+    try { bangSync(); } finally { if (tok) jank.end(tok); }
+  });
   cexecPrime();

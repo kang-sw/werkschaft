@@ -644,11 +644,14 @@
     }
 
     function onInput() {
+      var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: editorEl }, true) : null;
+      try {
       if (detached) return;
       domDirty = true;
       if (isComposing()) return;
       recordHistory();
       schedule();
+      } finally { if (inputTok) inputJank.end(inputTok); }
     }
 
     function onWscChange(e) {

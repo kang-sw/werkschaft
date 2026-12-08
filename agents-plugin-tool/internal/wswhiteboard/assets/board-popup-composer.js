@@ -845,6 +845,8 @@
     this._flowEl.addEventListener("compositionstart", function () { composing = true; });
     this._flowEl.addEventListener("compositionend", function () { composing = false; });
     this._onInput = function () {
+      var jank = window.WsJank, tok = jank ? jank.begin("input", { op: "div:oninput", target: self._flowEl }, true) : null;
+      try {
       self._pendingVoiceCommit = false;
       var voiceCleared = self._syncVoiceProvenance();
       self._syncTextAndGrow();
@@ -854,6 +856,7 @@
       if (voiceCleared && self._isOpen && typeof self._hooks.onVoiceInputChange === "function") {
         self._hooks.onVoiceInputChange(false, self._target);
       }
+      } finally { if (tok) jank.end(tok); }
     };
     this._flowEl.addEventListener("input", this._onInput);
 
