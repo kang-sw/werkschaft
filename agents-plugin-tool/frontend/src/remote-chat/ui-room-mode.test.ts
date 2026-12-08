@@ -36,6 +36,8 @@ test("pwa room shows browser relay mode and a host-relay toggle only when eligib
   const m = mount("en", { eligible: true });
   m.chat.update(group({ fanout_mode: "pwa" }), [], data);
   const control = find(m.root, ".rc-room-mode");
+  assert.ok(!visible(control));
+  find(m.root, ".rc-room-trigger").click();
   assert.ok(visible(control));
   assert.equal(find(m.root, ".rc-room-mode-label").textContent, "This device relays replies");
   const toggle = find(m.root, ".rc-room-mode-toggle");
@@ -61,6 +63,7 @@ test("ineligible pwa rooms explain each reason with host names and offer no togg
   unsupported.chat.update(group({ fanout_mode: "pwa" }), [], data);
   assert.ok(!visible(find(unsupported.root, ".rc-room-mode-toggle")));
   assert.equal(find(unsupported.root, ".rc-room-mode-note").textContent, "These hosts need agent mesh enabled on an up-to-date daemon: Lab Box, gone");
+  find(unsupported.root, ".rc-room-status").click();
   assert.ok(visible(find(unsupported.root, ".rc-room-mode-note")));
   const account = mount("en", { eligible: false, reason: "not_account_host", hosts: ["pc"] });
   account.chat.update(group({ fanout_mode: "pwa" }), [], data);
@@ -71,6 +74,7 @@ test("ineligible pwa rooms explain each reason with host names and offer no togg
 test("a daemon room that lost eligibility still lets the user switch back and shows the reason", () => {
   const m = mount("en", { eligible: false, reason: "host_unsupported", hosts: ["lab"] });
   m.chat.update(group({ fanout_mode: "daemon" }), [], data);
+  find(m.root, ".rc-room-status").click();
   assert.ok(visible(find(m.root, ".rc-room-mode-toggle")));
   assert.match(find(m.root, ".rc-room-mode-note").textContent, /Lab Box/);
 });
@@ -92,6 +96,7 @@ test("daemon rooms hide auto-flush and the pending flush prompt while pwa rooms 
   m.chat.update(group({ fanout_mode: "daemon", ...pending }), [], data);
   assert.ok(!autoVisible(m.root));
   assert.ok(!visible(find(m.root, ".rc-flush-bar")));
+  find(m.root, ".rc-room-trigger").click();
   const stop = all(m.root).find((n) => n.className === "rc-forward-stop")!;
   assert.ok(visible(stop) && !stop.disabled);
   assert.ok(all(m.root).some((n) => n.className.split(" ").includes("rc-chip-btn") && n.getAttribute("aria-pressed") !== null && visible(n)));
@@ -168,4 +173,90 @@ test("every room string exists for all 11 locales with no Korean leaking into no
       if (locale !== "ko" && locale !== "en") assert.notEqual(values[i], roomStrings.en![i], `${locale} is an English copy: ${key}`);
     });
   }
+});
+
+test("slim group panel starts collapsed, prioritizes status, dismisses and isolates DMs", () => {
+  const m = mount("en", { eligible: false, reason: "not_account_host", hosts: ["pc"] });
+  const panel = find(m.root, ".rc-room-panel-backdrop");
+  const trigger = find(m.root, ".rc-room-trigger"), status = find(m.root, ".rc-room-status");
+  m.chat.update(group(), [], data);
+  for (const selector of [".rc-member-bar", ".rc-room-mode-note", ".rc-forward-controls"]) assert.ok(!visible(find(m.root, selector)));
+  assert.equal(panel.hidden, true);
+  assert.equal(status.dataset.state, "pwa"); assert.equal(status.dataset.warning, "true");
+  for (const [extra, expected] of [
+    [{ fanout_mode: "daemon" }, "daemon"],
+    [{ fanout_mode: "daemon", hop_unlimited: true }, "unlimited"],
+    [{ forwarding_stopped: true, hop_unlimited: true }, "stopped"],
+  ] as const) {
+    m.chat.update(group(extra), [], data); assert.equal(status.dataset.state, expected);
+  }
+  status.click(); assert.ok(visible(panel)); assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  trigger.click(); assert.ok(!visible(panel));
+  trigger.click();
+  m.chat.input.focus();
+  m.doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.ok(!visible(panel));
+  status.click(); panel.click(); assert.ok(!visible(panel));
+  m.chat.update(group({ pending_flush_event_ids: ["one"], auto_flush: true }), [], data);
+  assert.ok(visible(find(m.root, ".rc-flush-bar")));
+  m.chat.update(group({ fanout_mode: "daemon", pending_flush_event_ids: ["one"] }), [], data);
+  assert.ok(!visible(find(m.root, ".rc-flush-bar")));
+  status.click();
+  m.chat.update({ ...room, read_only: false, section: "active" }, [], data);
+  assert.ok(!visible(panel)); assert.ok(!visible(status)); assert.ok(!visible(trigger));
+  m.chat.destroy();
+});
+
+test("unified panel dispatches member, HOP, stop/resume and add actions", () => {
+  const f = documentFixture(); const calls: unknown[][] = [];
+  const broker = {
+    getRoomFanoutEligibility: () => ({ eligible: true }), getAdapter: () => undefined,
+    removeMemberFromConversation: async (...args: unknown[]) => { calls.push(["remove", ...args]); },
+    setUnlimitedHops: async (...args: unknown[]) => { calls.push(["unlimited", ...args]); },
+    setForwardingStopped: async (...args: unknown[]) => { calls.push(["stop", ...args]); },
+  } as unknown as RemoteChatBroker;
+  const chat = createChat(f.doc, broker, translator({ locale: "en" }), {
+    back() {}, add(id) { calls.push(["add", id]); }, run(task) { void task(); },
+  });
+  const root = chat.element as unknown as FixtureNode;
+  chat.update(group(), [], data); find(root, ".rc-room-trigger").click();
+  const panel = find(root, ".rc-room-panel");
+  find(panel, ".rc-member-remove").click();
+  find(panel, ".rc-chip-btn").click();
+  find(root, ".rc-room-trigger").click();
+  assert.ok(visible(panel));
+  find(panel, ".rc-forward-controls").querySelectorAll("button")[0]!.click();
+  find(panel, ".rc-forward-stop").click();
+  assert.deepEqual(calls[0], ["remove", "g", group().members[0]]);
+  assert.deepEqual(calls.slice(1), [["add", "g"], ["unlimited", "g", true], ["stop", "g", true]]);
+  chat.update(group({ forwarding_stopped: true, hop_unlimited: true }), [], data);
+  assert.ok(visible(panel));
+  find(panel, ".rc-forward-stop").click();
+  find(panel, ".rc-forward-controls").querySelectorAll("button")[0]!.click();
+  assert.deepEqual(calls.slice(-2), [["stop", "g", false], ["unlimited", "g", false]]);
+  chat.destroy();
+});
+
+test("panel document Escape listener is scoped to open lifetime and cleaned on switch/destroy", (t) => {
+  const m = mount("en", { eligible: true });
+  const add = t.mock.method(m.doc, "addEventListener");
+  const remove = t.mock.method(m.doc, "removeEventListener");
+  m.chat.update(group(), [], data);
+  const trigger = find(m.root, ".rc-room-trigger");
+  assert.equal(add.mock.callCount(), 0);
+  const removed = () => {
+    assert.equal(remove.mock.calls.at(-1)!.arguments[1], add.mock.calls.at(-1)!.arguments[1]);
+    assert.ok(!visible(find(m.root, ".rc-room-panel")));
+  };
+  trigger.click();
+  assert.equal(add.mock.callCount(), 1);
+  const before = remove.mock.callCount();
+  m.chat.input.focus();
+  m.doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(remove.mock.callCount(), before + 1); removed();
+  trigger.click();
+  m.chat.update(group({ conv_id: "other" }), [], data); removed();
+  trigger.click();
+  m.chat.destroy(); removed();
+  assert.equal(add.mock.calls.filter(c => c.arguments[0] === "keydown").length, 3);
 });

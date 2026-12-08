@@ -120,9 +120,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     panel(title: string, content: HTMLElement, onClose: () => void) {
       const view = modal(title); view.card.append(content); view.cleanups.push(onClose);
     },
-    chatOptions(convId: string) {
+    chatOptions(convId: string, roomInfo?: () => void) {
       const room = broker.getConversation(convId); if (!room) return;
       const view = modal(t("대화 옵션"));
+      if (roomInfo) view.card.append(button(doc, t("대화 정보"), () => { close(); roomInfo(); }));
       const add = button(doc, t("+ 멤버 추가"), () => { close(); result.picker(convId); }, "rc-primary");
       add.disabled = broker.listConversations().find((c) => c.conv_id === convId)?.read_only ?? true;
       const hold = view.action(t("응답 보류"), async () => {

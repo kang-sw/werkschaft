@@ -95,7 +95,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     },
     add(id) { modals.picker(id); }, run, capabilities,
     pair() { modals.pair(); }, addressbook() { openTab("addressbook"); }, serve() { openTab("serve"); },
-    options(id) { modals.chatOptions(id); },
+    options(id, roomInfo) { modals.chatOptions(id, roomInfo); },
     dismissGap() {
       const room = broker.getConversation(selected ?? "");
       for (const member of room?.members ?? []) gaps.delete(member.host_id);
