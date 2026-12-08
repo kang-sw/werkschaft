@@ -359,17 +359,17 @@
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
     var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, all = rangeEntries(fold), n = all.length;
     if (label) label.textContent = T ? T('js.wb.fold.count', n, range) : n + ' · ' + range;
-    if (!fold.matches('.log-fold')) return;
+    if (!fold.matches('.wb-lfold')) return;
     var logs = all.filter(function (e) { return e.matches('.agent'); }), last = logs.length && logs[logs.length - 1].querySelector('.entry-text');
-    var pv = head && head.querySelector('.fold-pv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.fold-tools'); });
-    if (pv) { pv.textContent = last ? rangeText(last) : T ? T('js.wb.fold.empty') : ''; pv.classList.toggle('pv-none', !last); }
+    var pv = head && head.querySelector('.wb-fpv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.wb-ftools'); });
+    if (pv) { pv.textContent = last ? rangeText(last) : T ? T('js.wb.fold.empty') : ''; pv.classList.toggle('wb-fpv-none', !last); }
     if (!logs.length || logs.length === n) { if (tools) tools.remove(); return; }
     if (!tools) {
-      tools = fold.ownerDocument.createElement('div'); tools.className = 'fold-tools';
-      tools.innerHTML = '<button type="button" class="fold-sys" aria-expanded="false"></button>';
+      tools = fold.ownerDocument.createElement('div'); tools.className = 'wb-ftools';
+      tools.innerHTML = '<button type="button" class="wb-fsys" aria-expanded="false"></button>';
       fold.insertBefore(tools, all[0]);
     }
-    if (window.wbFold) window.wbFold.sys(fold, fold.classList.contains('show-sys'));
+    if (window.wbFold) window.wbFold.sys(fold, fold.classList.contains('wb-show-sys'));
   }
   // A log row's preview text, as stream_render.go foldText derives it.
   function rangeText(text) {
@@ -387,7 +387,7 @@
     var fa = rangeSystem(a), fb = rangeSystem(b);
     if (!fa || !fb || b.firstElementChild !== fb) return false;
     var keep = keepNewer ? b : a, fold = keepNewer ? fb : fa, open = fa.open || fb.open;
-    if (fold.matches('.log-fold') && (fa.classList.contains('show-sys') || fb.classList.contains('show-sys'))) fold.classList.add('show-sys');
+    if (fold.matches('.wb-lfold') && (fa.classList.contains('wb-show-sys') || fb.classList.contains('wb-show-sys'))) fold.classList.add('wb-show-sys');
     var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
     var from = a.getAttribute('data-from') || '', to = b.getAttribute('data-to') || '';
     var moved = rangeEntries(keepNewer ? fa : fb);

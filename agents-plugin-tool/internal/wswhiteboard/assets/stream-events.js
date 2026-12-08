@@ -174,16 +174,16 @@
   if (window.wbFold) return;
   function t(key, n) { return window.wsT ? window.wsT(key, n) : null; }
   function sys(fold, on) {
-    fold.classList.toggle('show-sys', on);
-    var b = fold.querySelector(':scope > .fold-tools > .fold-sys');
+    fold.classList.toggle('wb-show-sys', on);
+    var b = fold.querySelector(':scope > .wb-ftools > .wb-fsys');
     if (!b) return;
     b.setAttribute('aria-expanded', on ? 'true' : 'false');
     var label = on ? t("js.wb.fold.system.hide") : t("js.wb.fold.system", fold.querySelectorAll(':scope > .wb-entry.system').length);
     if (label) b.textContent = label;
   }
-  function folds(h) { return Array.from(h.querySelectorAll('.history-live details.log-fold')); }
+  function folds(h) { return Array.from(h.querySelectorAll('.history-live details.wb-lfold')); }
   function sync(h) {
-    var b = h && h.querySelector(':scope > .mhead > .fold-all');
+    var b = h && h.querySelector(':scope > .mhead > .wb-fall');
     if (!b) return;
     var list = folds(h), open = list.length > 0 && list.every(function (d) { return d.open; });
     b.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -192,9 +192,9 @@
   }
   window.wbFold = { sys: sys, sync: sync };
   document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('.fold-sys, .fold-all');
+    var b = e.target.closest && e.target.closest('.wb-fsys, .wb-fall');
     if (!b) return;
-    if (b.matches('.fold-sys')) { var fold = b.closest('.log-fold'); if (fold) sys(fold, !fold.classList.contains('show-sys')); return; }
+    if (b.matches('.wb-fsys')) { var fold = b.closest('.wb-lfold'); if (fold) sys(fold, !fold.classList.contains('wb-show-sys')); return; }
     var h = b.closest('.wb-history');
     if (!h) return;
     var list = folds(h), open = list.some(function (d) { return !d.open; });
@@ -204,7 +204,7 @@
   // details toggle events do not bubble; listen in the capture phase.
   document.addEventListener('toggle', function (e) {
     var d = e.target;
-    if (!d.matches || !d.matches('details.log-fold')) return;
+    if (!d.matches || !d.matches('details.wb-lfold')) return;
     var s = d.querySelector(':scope > summary');
     if (s) s.setAttribute('aria-expanded', d.open ? 'true' : 'false');
     sync(d.closest('.wb-history'));

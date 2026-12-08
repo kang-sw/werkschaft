@@ -200,12 +200,12 @@ func TestFoldBarMarkup(t *testing.T) {
 		sys = sys[:end]
 	}
 	topic := out[strings.Index(out, `data-topic="t"`):]
-	wantAll(t, sys, `<details class="system-run log-fold" data-key="system:`, `<summary aria-expanded="false">`, `<span class="fold-pv pv-none">System events only</span>`)
-	wantNone(t, sys, `class="fold-sys"`)
-	wantAll(t, topic, `<span class="lbl">4 events · `, `<button type="button" class="fold-sys" aria-expanded="false">Show 2 system events</button>`,
-		`<span class="fold-pv">long 雪 long 雪`, `…</span>`, `<button type="button" class="fold-all" aria-expanded="false">Expand all</button>`)
-	wantNone(t, out, `<span class="fold-pv">first <b>`)
-	pv := topic[strings.Index(topic, `<span class="fold-pv">`)+len(`<span class="fold-pv">`):]
+	wantAll(t, sys, `<details class="system-run wb-lfold" data-key="system:`, `<summary aria-expanded="false">`, `<span class="wb-fpv wb-fpv-none">System events only</span>`)
+	wantNone(t, sys, `class="wb-fsys"`)
+	wantAll(t, topic, `<span class="lbl">4 events · `, `<button type="button" class="wb-fsys" aria-expanded="false">Show 2 system events</button>`,
+		`<span class="wb-fpv">long 雪 long 雪`, `…</span>`, `<button type="button" class="wb-fall" aria-expanded="false">Expand all</button>`)
+	wantNone(t, out, `<span class="wb-fpv">first <b>`)
+	pv := topic[strings.Index(topic, `<span class="wb-fpv">`)+len(`<span class="wb-fpv">`):]
 	pv = pv[:strings.Index(pv, `</span>`)]
 	if n := len([]rune(pv)); n != foldPreviewRunes+1 {
 		t.Fatalf("preview not bounded to %d runes + ellipsis: %d %q", foldPreviewRunes, n, pv)
@@ -274,9 +274,9 @@ func TestReplyCardMarkup(t *testing.T) {
 	mustApply(t, st, replyXML("", "plain"))
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	wantAll(t, out, `<div class="wb-reply"><span class="evi lead" title="Reply">L</span><span class="rat"><time class="entry-at"`,
-		`<div class="rabout"><svg class="qi"`, `<span class="aq">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
-		`<div class="rbody"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
-		`<div class="wb-reply noabout">`)
+		`<div class="wb-rabout"><svg class="wb-rqi"`, `<span class="wb-raq">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
+		`<div class="wb-rbody"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
+		`<div class="wb-reply wb-noabout">`)
 	wantNone(t, out, `<script>x`, `<b>this`, "오너 질의")
 	if folded := foldedIDs(topicView(t, st, LayoutFull, "a")); len(folded) > 0 && folded[lastReply(t, st).ID] {
 		t.Fatal("reply folded")

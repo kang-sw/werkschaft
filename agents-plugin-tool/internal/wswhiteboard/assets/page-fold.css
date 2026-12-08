@@ -1,29 +1,29 @@
 /* Fold Bar B (page-fold.tmpl logrow): a borderless tonal two-line bar over
    one contiguous range of older logs and system events. The left column
    keeps the row avatar rail; line 2 is the summary slot. */
-.history-live .log-fold { margin: 2px 0; }
-.history-live .log-fold > summary { display: grid; grid-template-columns: var(--h-av) minmax(0, 1fr); gap: 0 var(--h-gap); align-items: start; padding: 2px 10px 3px 0; border-radius: 6px; background: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card)); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 20px; transition: background .14s ease; }
-.history-live .log-fold > summary:hover { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); color: var(--wb-fg); }
-.history-live .log-fold[open] > summary { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
-.log-fold > summary:focus-visible, .fold-sys:focus-visible, .fold-all:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.history-live .log-fold > summary > .rl { display: flex; align-items: center; justify-content: center; width: var(--h-av); height: 20px; border: 0; }
-.fold-chev { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
-.log-fold[open] > summary .fold-chev { transform: rotate(90deg); }
-.fold-bar { display: flex; flex-direction: column; min-width: 0; }
-.fold-bar > .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--wb-fg); font-variant-numeric: tabular-nums; }
-.fold-l2 { display: flex; min-width: 0; line-height: 19px; }
-.fold-pv { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-fg); opacity: .86; }
-.fold-pv.pv-none { color: var(--wb-muted-fg); font-style: italic; opacity: 1; }
-.fold-tools { display: flex; margin: 2px 0 2px calc(var(--h-av, 18px) + var(--h-gap, 8px)); }
-.fold-sys, .fold-all { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--wb-primary); font: 600 11.5px/22px var(--wb-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
-.fold-sys:hover, .fold-sys[aria-expanded="true"], .fold-all:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.history-live .wb-lfold { margin: 2px 0; }
+.history-live .wb-lfold > summary { display: grid; grid-template-columns: var(--h-av) minmax(0, 1fr); gap: 0 var(--h-gap); align-items: start; padding: 2px 10px 3px 0; border-radius: 6px; background: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card)); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 20px; transition: background .14s ease; }
+.history-live .wb-lfold > summary:hover { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); color: var(--wb-fg); }
+.history-live .wb-lfold[open] > summary { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
+.wb-lfold > summary:focus-visible, .wb-fsys:focus-visible, .wb-fall:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.history-live .wb-lfold > summary > .rl { display: flex; align-items: center; justify-content: center; width: var(--h-av); height: 20px; border: 0; }
+.wb-fchev { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
+.wb-lfold[open] > summary .wb-fchev { transform: rotate(90deg); }
+.wb-fbar { display: flex; flex-direction: column; min-width: 0; }
+.wb-fbar > .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--wb-fg); font-variant-numeric: tabular-nums; }
+.wb-fl2 { display: flex; min-width: 0; line-height: 19px; }
+.wb-fpv { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-fg); opacity: .86; }
+.wb-fpv.wb-fpv-none { color: var(--wb-muted-fg); font-style: italic; opacity: 1; }
+.wb-ftools { display: flex; margin: 2px 0 2px calc(var(--h-av, 18px) + var(--h-gap, 8px)); }
+.wb-fsys, .wb-fall { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--wb-primary); font: 600 11.5px/22px var(--wb-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
+.wb-fsys:hover, .wb-fsys[aria-expanded="true"], .wb-fall:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
 /* A range with logs shows its system events only on request. */
-.log-fold:has(> .wb-entry.agent):not(.show-sys) > .wb-entry.system { display: none; }
-.history-live .log-fold[open] > .wb-entry { color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
+.wb-lfold:has(> .wb-entry.agent):not(.wb-show-sys) > .wb-entry.system { display: none; }
+.history-live .wb-lfold[open] > .wb-entry { color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
 /* Expand/collapse all: only while the rendered history holds a fold. */
-.wb-history > .mhead > .fold-all { display: none; grid-column: 4; }
-.wb-history:has(> .history-live .log-fold) > .mhead { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
-.wb-history:has(> .history-live .log-fold) > .mhead > .fold-all { display: inline-block; }
+.wb-history > .mhead > .wb-fall { display: none; grid-column: 4; }
+.wb-history:has(> .history-live .wb-lfold) > .mhead { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
+.wb-history:has(> .history-live .wb-lfold) > .mhead > .wb-fall { display: inline-block; }
 
 /* R1-a reply (page-fold.tmpl reply): the clock keeps the shared gutter; the
    card's 14px padding plus the 12px quote/prose inset puts the ? icon, the
@@ -32,24 +32,24 @@
 .wb-reply > .evi { margin-top: 11px; }
 .wb-reply > .rat { min-width: 0; padding-top: 10px; }
 .wb-reply > .rat > .entry-at { display: block; font: 10px/20px var(--wb-mono); font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); opacity: .85; white-space: nowrap; }
-.wb-reply .rcard { position: relative; min-width: 0; padding: 10px 14px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); color: var(--wb-fg); font-size: 12.5px; line-height: 1.6; }
-.wb-reply.noabout .rcard { padding-top: 9px; }
-.wb-reply .rabout { display: flex; align-items: flex-start; gap: 6px; padding: 7px 12px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 62%, transparent); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 1.45; }
-.wb-reply .qi { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--wb-primary); opacity: .8; }
-.wb-reply .aq { min-width: 0; font-style: italic; color: color-mix(in srgb, var(--wb-fg) 68%, var(--wb-muted-fg)); overflow-wrap: anywhere; }
-.wb-reply .rabout + .rrow { margin-top: 8px; }
-.wb-reply .rrow { padding: 0 12px; }
-.wb-reply .rbody { min-width: 0; overflow-wrap: anywhere; }
-.wb-reply .rbody > :first-child { margin-top: 0; }
-.wb-reply .rbody > :last-child { margin-bottom: 0; }
-.wb-reply .rbody p, .wb-reply .rbody ul, .wb-reply .rbody ol { margin: 0; }
-.wb-reply .rbody p + p, .wb-reply .rbody p + ul, .wb-reply .rbody p + ol, .wb-reply .rbody ul + p, .wb-reply .rbody ol + p { margin-top: 3px; }
-.wb-reply .rbody ul, .wb-reply .rbody ol { padding-left: 17px; }
-.wb-reply .rbody li + li { margin-top: 1px; }
+.wb-reply .wb-rcard { position: relative; min-width: 0; padding: 10px 14px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); color: var(--wb-fg); font-size: 12.5px; line-height: 1.6; }
+.wb-reply.wb-noabout .wb-rcard { padding-top: 9px; }
+.wb-reply .wb-rabout { display: flex; align-items: flex-start; gap: 6px; padding: 7px 12px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 62%, transparent); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 1.45; }
+.wb-reply .wb-rqi { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--wb-primary); opacity: .8; }
+.wb-reply .wb-raq { min-width: 0; font-style: italic; color: color-mix(in srgb, var(--wb-fg) 68%, var(--wb-muted-fg)); overflow-wrap: anywhere; }
+.wb-reply .wb-rabout + .wb-rrow { margin-top: 8px; }
+.wb-reply .wb-rrow { padding: 0 12px; }
+.wb-reply .wb-rbody { min-width: 0; overflow-wrap: anywhere; }
+.wb-reply .wb-rbody > :first-child { margin-top: 0; }
+.wb-reply .wb-rbody > :last-child { margin-bottom: 0; }
+.wb-reply .wb-rbody p, .wb-reply .wb-rbody ul, .wb-reply .wb-rbody ol { margin: 0; }
+.wb-reply .wb-rbody p + p, .wb-reply .wb-rbody p + ul, .wb-reply .wb-rbody p + ol, .wb-reply .wb-rbody ul + p, .wb-reply .wb-rbody ol + p { margin-top: 3px; }
+.wb-reply .wb-rbody ul, .wb-reply .wb-rbody ol { padding-left: 17px; }
+.wb-reply .wb-rbody li + li { margin-top: 1px; }
 @media (max-width: 560px) {
   .wb-reply { grid-template-columns: var(--h-av, 18px) minmax(0, 1fr); }
   .wb-reply > .evi { margin-top: 1px; }
   .wb-reply > .rat { grid-column: 2; padding-top: 0; }
-  .wb-reply > .rcard { grid-column: 2; }
+  .wb-reply > .wb-rcard { grid-column: 2; }
 }
-@media (prefers-reduced-motion: reduce) { .fold-chev, .history-live .log-fold > summary { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .wb-fchev, .history-live .wb-lfold > summary { transition: none; } }
