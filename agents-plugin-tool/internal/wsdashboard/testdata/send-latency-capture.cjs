@@ -23,7 +23,7 @@ const [base, out] = process.argv.slice(2);
      await history.click();
      await frame.locator('.modelhistory-popover').waitFor({state:'visible'});
     }
-    await page.locator('#r-rail .rs[data-rid="latency0"] .rl').focus();
+    await page.locator('#r-rail .rs[data-rid="latency0"] .rl').hover();
     await page.locator('.shp').waitFor({state:'visible'});
     await page.screenshot({path:out+'/'+name+'-'+theme+'.png'});
     console.log('capture '+out+'/'+name+'-'+theme+'.png');

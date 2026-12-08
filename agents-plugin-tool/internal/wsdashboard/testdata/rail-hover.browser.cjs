@@ -26,8 +26,28 @@ const [base, updates] = process.argv.slice(2);
     const row = page.locator('#r-rail .rs[data-rid="livesession"]');
     await row.locator('.hbr').waitFor();
     await page.waitForTimeout(300);
+    async function tabFocus(locator) {
+      const targetHandle = await locator.elementHandle();
+      const key = await page.evaluate(target => {
+        const focusables = Array.from(document.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))
+          .filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+        const idx = focusables.indexOf(target);
+        if (idx > 0) { focusables[idx - 1].focus(); return 'Tab'; }
+        if (idx >= 0 && idx + 1 < focusables.length) { focusables[idx + 1].focus(); return 'Shift+Tab'; }
+        return 'Tab';
+      }, targetHandle);
+      for (let i = 0; i < 10; i++) {
+        await page.keyboard.press(key);
+        if (await locator.evaluate(el => el === document.activeElement)) return;
+      }
+      throw new Error('tabFocus did not reach target');
+    }
     await update(); // establish the child/ask fixture before recording row identity
     await row.locator('.rl').focus();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; }), true, 'programmatic focus alone must not open hover card');
+    await tabFocus(row.locator('.rl'));
+    assert.equal(await row.locator('.rl').evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true, 'Tab focus landed on .rl with :focus-visible');
     await page.locator('.shp').waitFor({ state: 'visible' });
     await page.evaluate(() => {
       const rail = document.querySelector('#r-rail');
@@ -78,7 +98,7 @@ const [base, updates] = process.argv.slice(2);
     // Opening after another push also reads current evidence, not a cached card.
     await page.locator('body').click({ position: { x: 1000, y: 800 } });
     const reopenedAt = await update();
-    await row.locator('.rl').focus();
+    await tabFocus(row.locator('.rl'));
     await page.waitForFunction(at => !document.querySelector('.shp').hidden && document.querySelector('.shp').innerHTML.includes(at), reopenedAt);
     // A genuine status change still lands, and becomes the next comparison baseline.
     await update('?idle=1');
@@ -364,6 +384,35 @@ const [base, updates] = process.argv.slice(2);
       const css = getComputedStyle(n);
       return a.left >= b.right && Math.abs(a.top - b.top) < 2 && css.backgroundColor === 'rgb(91, 58, 28)' && css.borderTopWidth === '0px';
     }), 'amber capsule follows children on the same line');
+
+    // Clicking .rl with pointer moved away must NOT open .rpop.shp (even across SSE updates).
+    await page.mouse.move(1000, 800);
+    await page.waitForFunction(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; });
+    await row.locator('.rl').click();
+    await page.mouse.move(1000, 800);
+    await update('?asks=1');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; }), true, 'clicking .rl with pointer outside rail keeps hover card hidden');
+
+    // Genuine Tab focus opens .rpop.shp, and blur -> window reactivation focusin keeps it hidden.
+    await tabFocus(row.locator('.rl'));
+    await page.locator('.shp').waitFor({ state: 'visible' });
+    await page.mouse.move(1000, 800);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      const link = document.querySelector('#r-rail .rs[data-rid="livesession"] .rl');
+      if (link) link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    await update('?asks=2');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; }), true, 'blur/refocus with pointer outside rail keeps hover card hidden');
+
+    // Genuine hover still opens .rpop.shp and moving pointer away hides it.
+    await row.locator('.rl').hover();
+    await page.locator('.shp').waitFor({ state: 'visible' });
+    await page.mouse.move(1000, 800);
+    await page.waitForFunction(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; });
 
     assert.deepEqual(errors, []);
     console.log('PASS: keyed deltas preserve unchanged rows, order and hidden accumulation; hover-only updates keep row/spinner identity and fresh cards; real changes still swap');
