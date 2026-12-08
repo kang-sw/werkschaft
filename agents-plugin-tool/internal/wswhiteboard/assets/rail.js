@@ -18,12 +18,6 @@
     if (st.host && st.host.isConnected === false && st.off) st.off();
     return;
   }
-  if (st.host && (st.host !== host || st.sessionID !== sessionID)) {
-    if (st.off) st.off();
-  } else if (st.host === host && st.sessionID === sessionID && st.refresh) {
-    st.refresh();
-    return;
-  } else if (st.off) st.off();
   if (window.wbBindBoard && !window.wbBindBoard.wbRailBound) {
     var bindBoard = window.wbBindBoard;
     window.wbBindBoard = function (node) {
@@ -32,6 +26,12 @@
     };
     window.wbBindBoard.wbRailBound = true;
   }
+  if (st.host && (st.host !== host || st.sessionID !== sessionID)) {
+    if (st.off) st.off();
+  } else if (st.host === host && st.sessionID === sessionID && st.refresh) {
+    st.refresh();
+    return;
+  } else if (st.off) st.off();
   st.host = host;
   st.sessionID = sessionID;
   host.classList.add("wb-rail");

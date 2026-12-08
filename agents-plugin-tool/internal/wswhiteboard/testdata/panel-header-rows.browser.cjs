@@ -424,6 +424,10 @@ async function assertInventoryAdmission(page) {
     for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
   });
   await page.addScriptTag({ url: baseURL + '/rail.js' });
+  // Re-run the real fragment chain on the same host/session. form.js
+  // replaces wbBindBoard each time; rail must reinstall its admission hook.
+  await page.addScriptTag({ url: baseURL + '/form.js' });
+  await page.addScriptTag({ url: baseURL + '/form.js' });
   for (const mode of ['children', 'stashed', 'history', 'bind']) {
     await page.evaluate(async mode => {
       const host = document.querySelector('#bcol'), p = document.querySelector('#p1');

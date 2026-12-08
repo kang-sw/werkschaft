@@ -101,6 +101,10 @@ body { margin: 0; padding: 8px; }
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/form.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte("(function(){" + string(assets.FormScript) + "})();"))
+			return
 		case "/rail.js":
 			data, err := assetFS.ReadFile("assets/rail.js")
 			if err != nil {
