@@ -144,9 +144,13 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 			return p, s, err
 		}
 	}
-	for _, paths := range [][]string{opts.Remote.Sync, opts.Remote.Fetch} {
+	for group, paths := range [][]string{opts.Remote.Sync, opts.Remote.Fetch} {
 		for i, path := range paths {
-			paths[i], err = wslockremote.ValidateRelPath(path)
+			validate := wslockremote.ValidateRelPath
+			if group == 0 {
+				validate = wslockremote.ValidateSyncRoot
+			}
+			paths[i], err = validate(path)
 			if err != nil {
 				return p, s, err
 			}
@@ -169,10 +173,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		Priority: opts.Priority, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
-		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}
+		Excludes: p.SyncExcludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Hold {
 		s.Mode = wslockremote.ModeHold
+		s.Excludes = nil // Hold has no sync; profile filters do not constrain it.
 	} else if opts.Remote.Shell {
 		s.Shell = opts.Payload[0]
 	} else {

@@ -11,8 +11,18 @@ import (
 	"unicode/utf8"
 )
 
-// ValidateRelPath applies the portable workspace rule to cwd, sync and fetch.
+// ValidateRelPath applies the portable workspace rule to cwd and fetch.
 func ValidateRelPath(p string) (string, error) {
+	return validateRelPath(p, false)
+}
+
+// ValidateSyncRoot also accepts . for a full-worktree sync. Archive entries,
+// cwd and fetch paths still use ValidateRelPath and cannot name the root.
+func ValidateSyncRoot(p string) (string, error) {
+	return validateRelPath(p, true)
+}
+
+func validateRelPath(p string, allowRoot bool) (string, error) {
 	bad := func() (string, error) { return "", fmt.Errorf("unsafe relative path %q", p) }
 	if p == "" || !utf8.ValidString(p) || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\:<>\"|?*") {
 		return bad()
@@ -45,36 +55,34 @@ func ValidateRelPath(p string) (string, error) {
 		}
 	}
 	p = path.Clean(p)
-	if p == "." {
+	if p == "." && !allowRoot {
 		return bad()
 	}
 	return p, nil
 }
 
-// Excludes use rsync's portable subset: basename * and ? globs, or literal
-// /anchored/paths; a final / restricts a match to directories. A match protects
-// the whole subtree from both sending and deletion. **, classes and escapes are
-// rejected rather than acquiring transport-dependent meanings.
+// Excludes use basename * and ? globs, or slash-separated segment globs rooted
+// at the sync directory (an initial / also anchors a basename). A whole **
+// segment matches zero or more segments. A final / matches directories only.
+// Matches protect the entire subtree from sending and deletion. Classes,
+// escapes, traversal and non-portable names are rejected.
 func validateExcludes(patterns []string) error {
 	if len(patterns) > 128 {
 		return fmt.Errorf("too many sync excludes")
 	}
 	for _, p := range patterns {
 		q := strings.TrimSuffix(p, "/")
-		if q == "" || len(p) > 256 || strings.ContainsAny(q, "\\[]\x00") || strings.Contains(q, "**") {
+		if q == "" || len(p) > 256 || strings.ContainsAny(q, "\\[]\x00") {
 			return fmt.Errorf("unsupported exclude %q", p)
 		}
-		if strings.HasPrefix(q, "/") {
-			if _, err := ValidateRelPath(q[1:]); err != nil {
-				return fmt.Errorf("exclude %q: %w", p, err)
+		q = strings.TrimPrefix(q, "/")
+		for _, segment := range strings.Split(q, "/") {
+			if segment == "" || segment == "." || strings.Contains(segment, "**") && segment != "**" {
+				return fmt.Errorf("unsupported exclude %q", p)
 			}
-		} else {
-			if strings.Contains(q, "/") {
-				return fmt.Errorf("exclude %q must be a basename glob or anchored /path", p)
-			}
-			if _, err := ValidateRelPath(strings.NewReplacer("*", "x", "?", "x").Replace(q)); err != nil {
-				return fmt.Errorf("exclude %q: %w", p, err)
-			}
+		}
+		if _, err := ValidateRelPath(strings.NewReplacer("*", "x", "?", "x").Replace(q)); err != nil {
+			return fmt.Errorf("exclude %q: %w", p, err)
 		}
 	}
 	return nil
@@ -89,8 +97,8 @@ func excluded(name string, dir bool, patterns []string) bool {
 				continue
 			}
 			p := strings.TrimSuffix(pattern, "/")
-			if strings.HasPrefix(p, "/") {
-				if strings.Join(parts[:i+1], "/") == p[1:] {
+			if strings.Contains(p, "/") || p == "**" {
+				if matchSegments(strings.Split(strings.TrimPrefix(p, "/"), "/"), parts[:i+1]) {
 					return true
 				}
 			} else if ok, _ := path.Match(p, part); ok {
@@ -99,6 +107,97 @@ func excluded(name string, dir bool, patterns []string) bool {
 		}
 	}
 	return false
+}
+
+// Each ** step keeps only the reachable name prefixes, avoiding exponential
+// backtracking on long paths or repeated recursive segments.
+func matchSegments(pattern, name []string) bool {
+	reachable := make([]bool, len(name)+1)
+	reachable[0] = true
+	for _, segment := range pattern {
+		next := make([]bool, len(name)+1)
+		for i := range reachable {
+			if segment == "**" {
+				next[i] = reachable[i] || i > 0 && next[i-1]
+			} else if i > 0 && reachable[i-1] {
+				next[i], _ = path.Match(segment, name[i-1])
+			}
+		}
+		reachable = next
+	}
+	return reachable[len(name)]
+}
+
+// GNU rsync's interior /**/ requires a directory; our ** also matches zero
+// segments. Emit both forms for interior **. A terminal /** protects its prefix
+// itself, so reduce it to that anchored prefix (including the directory-only
+// suffix when present). Bound argv growth for patterns with many interior **.
+func rsyncExcludes(patterns []string) ([]string, error) {
+	var out []string
+	seen := make(map[string]bool)
+	bytes := 0
+	var expand func([]string, string) error
+	expand = func(parts []string, suffix string) error {
+		for i := 1; i < len(parts)-1; i++ {
+			if parts[i] != "**" {
+				continue
+			}
+			without := append(append([]string{}, parts[:i]...), parts[i+1:]...)
+			if err := expand(without, suffix); err != nil {
+				return err
+			}
+			// Mark a retained recursive segment so it is not expanded twice.
+			parts = append([]string{}, parts...)
+			parts[i] = "\x00"
+		}
+		p := strings.ReplaceAll(strings.Join(parts, "/"), "\x00", "**") + suffix
+		if !seen[p] {
+			bytes += len(p) + len("--exclude=") + 1
+			if len(out) >= 1024 || bytes > 24<<10 {
+				return fmt.Errorf("recursive sync excludes exceed rsync argv budget; use sync_driver tar")
+			}
+			seen[p] = true
+			out = append(out, p)
+		}
+		return nil
+	}
+	for _, pattern := range patterns {
+		suffix := ""
+		if strings.HasSuffix(pattern, "/") {
+			suffix = "/"
+		}
+		q := strings.TrimSuffix(pattern, "/")
+		anchored := strings.HasPrefix(q, "/")
+		parts := strings.Split(strings.TrimPrefix(q, "/"), "/")
+		// Consecutive recursive segments have the same language as one **.
+		compact := parts[:0]
+		for _, p := range parts {
+			if p == "**" && len(compact) > 0 && compact[len(compact)-1] == "**" {
+				continue
+			}
+			compact = append(compact, p)
+		}
+		parts = compact
+		if len(parts) > 1 && parts[len(parts)-1] == "**" {
+			parts = parts[:len(parts)-1]
+			anchored = true
+		}
+		if anchored {
+			parts[0] = "/" + parts[0]
+		}
+		if err := expand(parts, suffix); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func syncRootInfo(root, rel string) (string, fs.FileInfo, error) {
+	if rel == "." {
+		i, err := os.Lstat(root)
+		return root, i, err
+	}
+	return safeInfo(root, rel)
 }
 
 func canonicalRoot(root string) (string, error) {

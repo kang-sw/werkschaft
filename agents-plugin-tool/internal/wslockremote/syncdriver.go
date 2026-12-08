@@ -1,0 +1,158 @@
+package wslockremote
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// SyncPlan contains controller-local inputs and negotiated remote facts. The
+// worker supplies RemoteWorkdir when known; drivers never infer it using the
+// controller's filesystem rules. Deadline bounds the job and StallTimeout
+// bounds an individual transfer. Profile.SSHArgs is the SSH argv source.
+type SyncPlan struct {
+	LocalRoot, RemoteWorkdir string
+	Dirs, Excludes           []string
+	SymlinkPolicy, SyncMode  string
+	Deadline                 time.Time
+	StallTimeout             time.Duration
+	Profile                  Profile
+	SSHProgram, BridgeExe    string
+	LocalRsync               string
+	Hello                    Control
+	Transport                ControlTransport
+}
+
+type SyncDriver interface {
+	Name() string
+	Push(context.Context, SyncPlan) error
+}
+
+type muxSyncDriver string
+
+func (d muxSyncDriver) Name() string { return string(d) }
+func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
+	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
+		Excludes: p.Excludes, Transport: d.Name(), BridgeExe: p.BridgeExe,
+		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy})
+}
+
+type noneSyncDriver struct{}
+
+func (noneSyncDriver) Name() string                         { return SyncDriverNone }
+func (noneSyncDriver) Push(context.Context, SyncPlan) error { return nil }
+
+// The registry is package-owned: adding a driver does not change orchestration
+// or the public Push contract. Capability and preference ordering live below.
+var syncDriverRegistry = map[string]SyncDriver{
+	SyncDriverTar:      muxSyncDriver(SyncDriverTar),
+	SyncDriverRsync:    muxSyncDriver(SyncDriverRsync),
+	SyncDriverNone:     noneSyncDriver{},
+	SyncDriverExternal: externalSyncDriver{},
+}
+
+// SelectSyncDriver returns ordered candidates. Until out-of-band drivers are
+// available, auto retains ChooseTransport's Wave 1 rsync-over-mux/tar choice.
+// Non-preserve policies use tar in the controller, since legacy rsync cannot
+// express the receiver's skip protections. Explicit unavailable drivers fail.
+func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([]SyncDriver, error) {
+	if profileDriver == "" || profileDriver == SyncDriverAuto {
+		profileDriver = ChooseTransport(localRsync, hello.HasRsync)
+	}
+	switch profileDriver {
+	case SyncDriverRsync:
+		if localRsync == "" || !hello.HasRsync {
+			return nil, fmt.Errorf("rsync sync driver requires rsync locally and remotely")
+		}
+	case SyncDriverSftp:
+		return nil, fmt.Errorf("sftp sync driver is unavailable in this controller; upgrade ws-mcp")
+	}
+	d, ok := syncDriverRegistry[profileDriver]
+	if !ok {
+		return nil, fmt.Errorf("unknown sync driver %q", profileDriver)
+	}
+	return []SyncDriver{d}, nil
+}
+
+// SyncNeedsV2 identifies schema additions that Wave 1/2a ValidateStart rejects.
+func SyncNeedsV2(dirs, excludes []string) bool {
+	for _, dir := range dirs {
+		if clean, err := ValidateSyncRoot(dir); err == nil && clean == "." {
+			return true
+		}
+	}
+	for _, pattern := range excludes {
+		if strings.Contains(pattern, "**") {
+			return true
+		}
+		// Older workers accept slashes only on literal anchored paths.
+		q := strings.TrimSuffix(pattern, "/")
+		if strings.Contains(q, "/") && (!strings.HasPrefix(q, "/") || strings.ContainsAny(q, "*?")) {
+			return true
+		}
+	}
+	return false
+}
+
+type externalSyncDriver struct{}
+
+func (externalSyncDriver) Name() string { return SyncDriverExternal }
+
+// external runs Profile.SyncExternalCmd LOCALLY, with cwd=LocalRoot, through
+// /bin/sh -c (cmd.exe /d /s /c on Windows). WS_SYNC_DIRS and WS_SYNC_EXCLUDES
+// are JSON arrays; WS_SYNC_LOCAL_ROOT, WS_SYNC_REMOTE_HOST, WS_SYNC_REMOTE_ROOT,
+// WS_SYNC_REMOTE_WORKDIR (empty until reported), WS_SYNC_SYMLINK_POLICY and
+// WS_SYNC_MODE are strings. The hook owns movement and policy enforcement;
+// a nonzero status fails sync. No credentials or mounts are managed here.
+func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
+	if p.Profile.SyncExternalCmd == "" {
+		return fmt.Errorf("external sync driver requires sync_external_cmd")
+	}
+	if !p.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, p.Deadline)
+		defer cancel()
+	}
+	root, err := canonicalRoot(p.LocalRoot)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", p.Profile.SyncExternalCmd)
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd.exe", "/d", "/s", "/c", p.Profile.SyncExternalCmd)
+	}
+	cmd.Dir = root
+	array := func(v []string) string { b, _ := json.Marshal(append([]string{}, v...)); return string(b) }
+	policy := p.SymlinkPolicy
+	if policy == "" {
+		policy = SymlinkPreserve
+	}
+	mode := p.SyncMode
+	if mode == "" {
+		mode = SyncModeIncremental
+	}
+	values := map[string]string{"WS_SYNC_LOCAL_ROOT": root, "WS_SYNC_DIRS": array(p.Dirs),
+		"WS_SYNC_EXCLUDES": array(p.Excludes), "WS_SYNC_REMOTE_HOST": p.Profile.Host,
+		"WS_SYNC_REMOTE_ROOT": p.Profile.RemoteRoot, "WS_SYNC_REMOTE_WORKDIR": p.RemoteWorkdir,
+		"WS_SYNC_SYMLINK_POLICY": policy, "WS_SYNC_MODE": mode}
+	for _, env := range os.Environ() {
+		key, _, _ := strings.Cut(env, "=")
+		if _, override := values[strings.ToUpper(key)]; !override {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	for key, value := range values {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	var output diagnosticBuffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("external sync: %w: %s", err, output.String())
+	}
+	return nil
+}

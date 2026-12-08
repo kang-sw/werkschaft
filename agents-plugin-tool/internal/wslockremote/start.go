@@ -83,9 +83,16 @@ func ValidateStart(s *Control) error {
 			return err
 		}
 	}
-	for _, paths := range [][]string{s.Sync, s.Fetch} {
+	if _, err := symlinkPolicy([]string{s.SymlinkPolicy}); err != nil {
+		return err
+	}
+	for group, paths := range [][]string{s.Sync, s.Fetch} {
 		for i, p := range paths {
-			paths[i], err = ValidateRelPath(p)
+			validate := ValidateRelPath
+			if group == 0 {
+				validate = ValidateSyncRoot
+			}
+			paths[i], err = validate(p)
 			if err != nil {
 				return err
 			}

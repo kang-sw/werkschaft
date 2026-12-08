@@ -240,6 +240,55 @@ func TestSyncRsyncTarParityOneConn(t *testing.T) {
 	}
 }
 
+func TestSyncRsyncTarRootRecursiveExcludes(t *testing.T) {
+	rsync := wslockremote.LookRsync()
+	if rsync == "" {
+		t.Skip("rsync absent; tar root behavior is covered in wslockremote")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	defer cancel()
+	var snapshots []map[string]string
+	for _, transport := range []string{"tar", "rsync"} {
+		local, remote := t.TempDir(), t.TempDir()
+		for _, name := range []string{"a/b/local", "a/x/b/local", "nested/node_modules/local", "build/local", "keep"} {
+			syncTestPut(t, local, name, "local")
+		}
+		for _, name := range []string{"a/b/remote", "a/x/b/remote", "nested/node_modules/remote", "build/remote", "obsolete"} {
+			syncTestPut(t, remote, name, "remote")
+		}
+		syncTestStampDirs(t, local)
+		syncTestStampDirs(t, remote)
+		op, observed := syncTestConn(t, ctx, remote)
+		opts := wslockremote.SyncOptions{LocalRoot: local, Dirs: []string{"."}, Excludes: []string{"a/**/b", "**/node_modules/", "/build/**"},
+			Transport: transport, BridgeExe: self, Rsync: rsync}
+		if err := wslockremote.PushSync(ctx, op, opts); err != nil {
+			t.Fatal(transport, err)
+		}
+		req := spikeResult(t, "root sync open", observed)
+		if req.Path != "." {
+			t.Fatal(req)
+		}
+		for _, name := range []string{"a/b/remote", "a/x/b/remote", "nested/node_modules/remote", "build/remote", "keep"} {
+			if _, err := os.Stat(filepath.Join(remote, name)); err != nil {
+				t.Fatal(transport, name, err)
+			}
+		}
+		for _, name := range []string{"a/b/local", "a/x/b/local", "nested/node_modules/local", "build/local", "obsolete"} {
+			if _, err := os.Stat(filepath.Join(remote, name)); !os.IsNotExist(err) {
+				t.Fatal(transport, name, err)
+			}
+		}
+		snapshots = append(snapshots, syncSnapshot(t, remote))
+	}
+	if !reflect.DeepEqual(snapshots[0], snapshots[1]) {
+		t.Fatalf("root parity\ntar=%v\nrsync=%v", snapshots[0], snapshots[1])
+	}
+}
+
 // The process intentionally exits before opening a socket. Reusing the test
 // binary avoids shell scripts, and completion is driven by process exit.
 func init() {

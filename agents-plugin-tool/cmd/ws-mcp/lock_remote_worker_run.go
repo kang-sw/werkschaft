@@ -88,7 +88,7 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {

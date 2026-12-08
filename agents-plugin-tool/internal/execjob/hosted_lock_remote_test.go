@@ -97,6 +97,19 @@ func TestHostedRemoteLockCwdAndPaths(t *testing.T) {
 	}
 }
 
+func TestHostedRemoteLockSyncRoot(t *testing.T) {
+	root := t.TempDir()
+	req := HostedLaunch{Root: root, Cwd: root}
+	spec := LockSpec{Profile: "builder", TimeoutSet: true, Sync: []string{"."}}
+	if err := prepareRemoteLock(&req, &spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Fetch = []string{"."}
+	if err := prepareRemoteLock(&req, &spec); err == nil {
+		t.Fatal("fetch root accepted")
+	}
+}
+
 func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	defer fx.h.Close()

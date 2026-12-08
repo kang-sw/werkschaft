@@ -97,9 +97,13 @@ func readLink(p string) (string, error) {
 	return filepath.ToSlash(target), err
 }
 
-func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool) ([]entry, error) {
+func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool, policies ...string) ([]entry, error) {
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		return nil, err
+	}
 	var entries []entry
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -126,6 +130,14 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 		i, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if i.Mode()&os.ModeSymlink != 0 {
+			if policy == SymlinkSkip {
+				return nil
+			}
+			if policy == SymlinkError {
+				return fmt.Errorf("symlink %q forbidden by symlink_policy error", rel)
+			}
 		}
 		var e entry
 		if !checkLinks && i.Mode()&os.ModeSymlink != 0 {

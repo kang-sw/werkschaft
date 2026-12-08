@@ -98,8 +98,11 @@ func init() {
 		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 		_ = c.Start(context.Background())
 		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
-		if mode == "fetch-failure" || mode == "old-worker-no-wave2a" {
-			hello.Features = []string{"deadline", "fetch_always"}
+		if mode == "fetch-failure" || mode == "old-worker-no-wave2a" || mode == "old-worker-no-syncv2" {
+			hello.Features = []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways}
+			if mode == "old-worker-no-syncv2" {
+				hello.Features = append(hello.Features, wslockremote.FeatureWave2aOptions)
+			}
 		}
 		if mode == "mismatch" {
 			hello.Version = 2

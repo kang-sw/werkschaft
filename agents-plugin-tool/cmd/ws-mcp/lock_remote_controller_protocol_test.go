@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,6 +35,45 @@ func TestLockRemoteControllerProtocolDiagnostics(t *testing.T) {
 	}
 }
 
+func TestLockRemoteSyncV2GateBeforeStart(t *testing.T) {
+	for _, rootSync := range []bool{true, false} {
+		t.Run(map[bool]string{true: "root", false: "recursive exclude"}[rootSync], func(t *testing.T) {
+			f := newControllerFixture(t)
+			opts := f.opts
+			if rootSync {
+				opts.Remote.Sync = []string{"."}
+			} else {
+				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"**/cache/"}}})
+			}
+			startFile := filepath.Join(t.TempDir(), "start.json")
+			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker-no-syncv2", "LOCK_CONTROLLER_START="+startFile)
+			a := f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 3)
+			if msg := a.stderr.String(); !strings.Contains(msg, "sync_v2") || !strings.Contains(msg, "upgrade remote_bin_path") {
+				t.Fatal(msg)
+			}
+			if _, err := os.Stat(startFile); !os.IsNotExist(err) {
+				t.Fatal("start was sent", err)
+			}
+		})
+	}
+}
+
+func TestLockRemoteSyncProfileAndRoot(t *testing.T) {
+	f := newControllerFixture(t)
+	controllerPut(t, f.work+"/tree/input", "root sync")
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self,
+		SyncDriver: wslockremote.SyncDriverTar, SymlinkPolicy: wslockremote.SymlinkSkip, SyncExcludes: []string{"**/cache/"}}})
+	opts := f.opts
+	opts.Remote.Sync = []string{"."}
+	_, start, err := prepareLockRemote(&opts)
+	if err != nil || start.SyncDriver != wslockremote.SyncDriverTar || start.SymlinkPolicy != wslockremote.SymlinkSkip {
+		t.Fatalf("start=%+v err=%v", start, err)
+	}
+	a := f.start(t, opts, lockRemoteControllerDeps{})
+	a.wait(t, 0)
+}
+
 func TestLockRemoteControllerLeavesTargetRootSpellingAlone(t *testing.T) {
 	f := newControllerFixture(t)
 	root := `C:\cache\root`
@@ -62,7 +103,7 @@ func TestLockRemoteCLIFlagsAndShellArity(t *testing.T) {
 
 func TestLockRemoteControllerWorkerBadStart(t *testing.T) {
 	f := newControllerFixture(t)
-	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"**"}}})
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"[ab]"}}})
 	a := f.start(t, f.opts, lockRemoteControllerDeps{})
 	a.wait(t, 2)
 	if !strings.Contains(a.stderr.String(), "unsupported exclude") {

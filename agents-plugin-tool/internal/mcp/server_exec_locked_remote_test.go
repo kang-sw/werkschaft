@@ -33,6 +33,7 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 		{"fetch local", map[string]any{"exe": "remote", "fetch_paths": []string{"out"}}, "requires a remote profile"},
 		{"traversal", map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []string{"../src"}}, "relative"},
 		{"absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"/out"}}, "relative"},
+		{"fetch root", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"."}}, "relative"},
 		{"windows absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"C:/out"}}, "relative"},
 		{"bad array", map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []any{7}}, "string array"},
 	} {
@@ -46,6 +47,10 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_paths": []string{"out/bin"}})
 	if err != nil || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 {
 		t.Fatalf("%+v %v", spec, err)
+	}
+	rootSpec, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []any{"."}})
+	if err != nil || len(rootSpec.Sync) != 1 || rootSpec.Sync[0] != "." {
+		t.Fatalf("root sync=%+v err=%v", rootSpec, err)
 	}
 	root := t.TempDir()
 	s := NewServer(root, "test")

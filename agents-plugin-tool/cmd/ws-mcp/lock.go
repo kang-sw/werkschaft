@@ -56,7 +56,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
 	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
-	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
+	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync, or . for the worktree (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")

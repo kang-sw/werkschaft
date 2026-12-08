@@ -97,7 +97,11 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			}
 			for i, path := range entries {
 				var err error
-				entries[i], err = wslockremote.ValidateRelPath(path)
+				validate := wslockremote.ValidateRelPath
+				if field == "sync_dirs" {
+					validate = wslockremote.ValidateSyncRoot
+				}
+				entries[i], err = validate(path)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", field, err)
 				}

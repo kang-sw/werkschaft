@@ -184,11 +184,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	}
 	defer errR.Close()
 	defer errW.Close()
-	// Win32-OpenSSH 9.5p1 exec stdin can freeze at ~0.5–1 MiB (sshd
-	// "rcvd adjust"), even with stdin kept open. tar_push and the rsync bridge
-	// share this pipe; use sftp staging if the field failure reproduces.
-	// AhnLab V3 also blocked large SFTP staging transfers (hundreds of MB to GB);
-	// any future transport change needs owner/AV review.
+	// Control uses the worker mux. The driver seam supports the out-of-band
+	// order rsync direct SSH -> sftp -> explicitly selected tar-over-mux.
+	// Until those drivers land, auto retains the legacy rsync/tar choice.
+	// Corporate antivirus and SMB behavior belong to external sync hooks.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	if err = cmd.Start(); err != nil {
 		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
@@ -299,6 +298,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	defer cancelFetches()
 	transfers, cancelTransfers := context.WithCancel(context.Background())
 	defer cancelTransfers()
+	var syncDrivers []wslockremote.SyncDriver
+	var syncPlan wslockremote.SyncPlan
 	type transferResult struct {
 		next  string
 		err   error
@@ -566,6 +567,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if lockRemoteNeedsWave2aOptions(start) && !wslockremote.HasFeature(m.Features, wslockremote.FeatureWave2aOptions) {
 					return lockError(opts.Stderr, 3, errors.New("remote worker lacks wave2a_options support (exclusive/priority/job_breakaway); upgrade remote_bin_path to a ws-mcp with the wave2a_options feature"))
 				}
+				if wslockremote.SyncNeedsV2(start.Sync, start.Excludes) {
+					if err := requireRemoteFeature(m.Features, wslockremote.FeatureSyncV2); err != nil {
+						return lockError(opts.Stderr, 3, err)
+					}
+				}
 				helloDeadline = nil
 				helloTimer.Stop()
 				if stopped {
@@ -577,7 +583,25 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					look = deps.LookRsync
 				}
 				rsync := look()
-				start.Transport = wslockremote.ChooseTransport(rsync, m.HasRsync)
+				driver := profile.EffectiveSyncDriver()
+				if start.Mode == wslockremote.ModeHold {
+					driver = wslockremote.SyncDriverNone
+				}
+				syncDrivers, err = wslockremote.SelectSyncDriver(driver, m, rsync)
+				if err != nil {
+					return lockError(opts.Stderr, 3, err)
+				}
+				start.Transport = syncDrivers[0].Name()
+				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync {
+					// Legacy rsync bypasses worker policy checks. Tar enforces the
+					// send policy even when an older worker ignores the start field.
+					syncDrivers, _ = wslockremote.SelectSyncDriver(wslockremote.SyncDriverTar, m, rsync)
+					start.Transport = wslockremote.SyncDriverTar
+				}
+				syncPlan = wslockremote.SyncPlan{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
+					Excludes: start.Excludes, SymlinkPolicy: start.SymlinkPolicy, SyncMode: start.SyncMode,
+					Profile: profile, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
+					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive()}
 				if err := validateLockRemoteStartFrame(start); err != nil {
 					return lockError(opts.Stderr, 2, err)
 				}
@@ -637,13 +661,13 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					}
 					localDone = heldLocal.done
 				case "syncing":
+					if start.TimeoutSec > 0 {
+						syncPlan.Deadline = time.Now().Add(time.Duration(start.TimeoutSec) * time.Second)
+					}
 					transfer(wslockremote.ControlRun, func() error {
-						look := wslockremote.LookRsync
-						if deps.LookRsync != nil {
-							look = deps.LookRsync
-						}
-						return wslockremote.PushSync(transfers, router, wslockremote.SyncOptions{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
-							Excludes: start.Excludes, Transport: start.Transport, BridgeExe: opts.Executable, Rsync: look()})
+						// B1 has one candidate. Later drivers may retry transport-class
+						// failures using the remaining ordered candidates.
+						return syncDrivers[0].Push(transfers, syncPlan)
 					})
 				case "running":
 					if start.StdinOpen {
