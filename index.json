@@ -522,9 +522,6 @@
     "261208-feat-rail-open-count-include-announced-technical": {
       "registered_at": "2026-12-08T02:49:39Z"
     },
-    "261208-feat-worktree-list-parallel-cancel-and-ended-gitwatcher": {
-      "registered_at": "2026-12-08T02:58:52Z"
-    },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
@@ -535,7 +532,7 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-08T03:37:28Z",
+        "touched_at": "2026-12-08T04:14:48Z",
         "impl": {
           "branch": "impl/develop/unlit-rule-squad"
         }
