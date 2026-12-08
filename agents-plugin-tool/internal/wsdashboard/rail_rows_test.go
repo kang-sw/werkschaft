@@ -150,7 +150,7 @@ func TestRailRowsSourceRechecksClockAndHover(t *testing.T) {
 	f.d.snapshots.SetLive(f.dir, "livesession", *snap)
 	f.d.broker.wake(liveDep("livesession"))
 	before, _ := f.d.cache.get(page, src, false)
-	if err := wslive.AppendObserved(SessionDir(f.dir, "livesession"), []wslive.ObservedRecord{
+	if err := wslive.WriteObserved(SessionDir(f.dir, "livesession"), []wslive.ObservedRecord{
 		{ModelObservation: wslive.ModelObservation{ID: "a", Model: "first", Source: "pi.assistant", At: 1000}},
 		{ModelObservation: wslive.ModelObservation{ID: "b", Model: "second", Source: "pi.assistant", At: 2000}},
 	}); err != nil {

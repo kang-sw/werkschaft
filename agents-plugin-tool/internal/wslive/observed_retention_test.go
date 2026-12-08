@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"sort"
 	"testing"
-	"time"
 )
 
 func retentionRecords(agent string, n int) []ObservedRecord {
@@ -22,42 +21,63 @@ func retentionRecords(agent string, n int) []ObservedRecord {
 	return records
 }
 
-func assertRetentionMembers(t *testing.T, dir string, want []ObservedRecord) {
+func assertRetentionMembers(t *testing.T, got, want []ObservedRecord) {
 	t.Helper()
-	paths := make([]string, 0, len(want))
-	for _, r := range want {
-		paths = append(paths, evidencePath(dir, r))
+	keys := func(records []ObservedRecord) []string {
+		out := make([]string, 0, len(records))
+		for _, r := range records {
+			out = append(out, observationKey(r))
+		}
+		sort.Strings(out)
+		return out
 	}
-	sort.Strings(paths)
-	got, err := filepath.Glob(filepath.Join(dir, ObservedDirName, "*.json"))
-	if err != nil {
-		t.Fatal(err)
+	if !reflect.DeepEqual(keys(got), keys(want)) {
+		t.Fatalf("retained records: %v; want %v", keys(got), keys(want))
 	}
-	if len(got) != len(paths) || (len(paths) > 0 && !reflect.DeepEqual(got, paths)) {
-		t.Fatalf("retained files:\n%v\nwant:\n%v", got, paths)
+}
+
+func visibleModels(t *testing.T, dir string) (map[string]*ObservedModel, Snapshot) {
+	t.Helper()
+	records := readLog(t, dir)
+	snap := Snapshot{Agents: []Agent{{ID: "child-a"}, {ID: "child-b"}}}
+	OverlayObserved(&snap, records)
+	return logModels(records), snap
+}
+
+// rotateLegacyFixture forces two rotations so neither segment can mask a
+// mutation of a legacy file. All appended identities already have legacy winners.
+func rotateLegacyFixture(t *testing.T, dir string, r ObservedRecord) {
+	t.Helper()
+	log := NewObservedLog(dir)
+	log.maxBytes = 1
+	defer log.Close()
+	appendLog(t, log, r)
+	appendLog(t, log, r)
+	appendLog(t, log, r)
+	if _, err := os.Stat(filepath.Join(dir, ObservedLogPreviousName)); err != nil {
+		t.Fatal("fixture did not rotate", err)
 	}
-	if evidenceCount(t, dir) != len(want) {
-		t.Fatal("evidence count differs from exact membership")
+}
+
+func writeFixture(t *testing.T, dir string, records []ObservedRecord) {
+	t.Helper()
+	for _, r := range records {
+		writeLogLegacy(t, dir, r)
 	}
 }
 
 func TestObservedRetentionRecentEightMembership(t *testing.T) {
-	withoutPruneInterval(t)
 	for n := 0; n <= 12; n++ {
 		t.Run(fmt.Sprintf("size-%02d", n), func(t *testing.T) {
-			dir := t.TempDir()
 			records := retentionRecords("", n)
-			writeFixture(t, dir, records)
 			want := records
 			if n > 8 {
 				want = append([]ObservedRecord{records[0]}, records[n-8:]...)
 			}
-			pruneObserved(filepath.Join(dir, ObservedDirName))
-			assertRetentionMembers(t, dir, want)
+			assertRetentionMembers(t, observedKeep(records), want)
 		})
 	}
 	t.Run("ties-use-observation-key-not-file-or-input-order", func(t *testing.T) {
-		dir := t.TempDir()
 		records := retentionRecords("child-a", 12)
 		for i := range records {
 			records[i].At = 1000
@@ -70,13 +90,10 @@ func TestObservedRetentionRecentEightMembership(t *testing.T) {
 		for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
 			records[i], records[j] = records[j], records[i]
 		}
-		writeFixture(t, dir, records)
-		pruneObserved(filepath.Join(dir, ObservedDirName))
 		want := append([]ObservedRecord{ordered[0]}, ordered[4:]...)
-		assertRetentionMembers(t, dir, want)
+		assertRetentionMembers(t, observedKeep(records), want)
 	})
 	t.Run("changes-and-agent-independence", func(t *testing.T) {
-		dir := t.TempDir()
 		lead := retentionRecords("", 20)
 		for i := 1; i < 6; i += 2 {
 			lead[i].Model = "X"
@@ -89,55 +106,22 @@ func TestObservedRetentionRecentEightMembership(t *testing.T) {
 			child[i].At += 1000000
 		}
 		all := append(append(append([]ObservedRecord(nil), lead...), child...), short...)
-		writeFixture(t, dir, all)
-		wantModels, wantSnap := visibleModels(t, dir)
-		pruneObserved(filepath.Join(dir, ObservedDirName))
+		wantModels := logModels(all)
 		want := append(append([]ObservedRecord(nil), lead[:7]...), lead[12:]...)
 		want = append(want, child[0])
 		want = append(want, child[4:]...)
 		want = append(want, short...)
-		assertRetentionMembers(t, dir, want)
-		gotModels, gotSnap := visibleModels(t, dir)
-		if !reflect.DeepEqual(gotModels, wantModels) || !reflect.DeepEqual(gotSnap, wantSnap) {
+		assertRetentionMembers(t, observedKeep(all), want)
+		gotModels := logModels(observedKeep(all))
+		if !reflect.DeepEqual(gotModels, wantModels) {
 			t.Fatal("retaining early alternating changes changed the fold")
 		}
 	})
 }
 
 func TestObservedRetentionInOrderAppendOracle(t *testing.T) {
-	withoutPruneInterval(t)
-	dir := t.TempDir()
 	all := append(retentionRecords("", 12), retentionRecords("child-a", 12)...)
-	writeFixture(t, dir, all)
-	clock := time.Now()
-	cache := ObservedCache{now: func() time.Time { return clock }}
-	cache.Load(dir)
-	check := func() {
-		t.Helper()
-		clock = clock.Add(observedValidationInterval)
-		if err := os.Chtimes(filepath.Join(dir, ObservedDirName), clock, clock); err != nil {
-			t.Fatal(err)
-		}
-		oracle := NewState("")
-		oracle.SeedObserved(all)
-		wantSnap := Snapshot{Agents: []Agent{{ID: "child-a"}, {ID: "child-b"}}}
-		OverlayObserved(&wantSnap, all)
-		gotModels, gotSnap := visibleModels(t, dir)
-		if !reflect.DeepEqual(gotModels, oracle.observed) || !reflect.DeepEqual(gotSnap, wantSnap) {
-			t.Fatalf("retained fold differs from unpruned oracle: got=%+v want=%+v", gotModels, oracle.observed)
-		}
-		cached := cache.Load(dir)
-		if !reflect.DeepEqual(cached.models, oracle.observed) {
-			t.Fatal("warm cache Current/History differs from unpruned oracle")
-		}
-		cachedSnap := Snapshot{Agents: []Agent{{ID: "child-a"}, {ID: "child-b"}}}
-		cached.Overlay(&cachedSnap)
-		if !reflect.DeepEqual(cachedSnap, wantSnap) {
-			t.Fatal("warm cached overlay differs from unpruned overlay")
-		}
-	}
-	pruneObserved(filepath.Join(dir, ObservedDirName))
-	check()
+	kept := observedKeep(all)
 	for i, model := range []string{"Y", "X", "X", "Y"} {
 		var next []ObservedRecord
 		for _, agent := range []string{"", "child-a"} {
@@ -148,11 +132,11 @@ func TestObservedRetentionInOrderAppendOracle(t *testing.T) {
 			}})
 		}
 		all = append(all, next...)
-		writeFixture(t, dir, next)
-		check()
-		pruneObserved(filepath.Join(dir, ObservedDirName))
-		check()
-		models, _ := visibleModels(t, dir)
+		kept = observedKeep(append(kept, next...))
+		models := logModels(kept)
+		if !reflect.DeepEqual(models, logModels(all)) {
+			t.Fatal("compacted fold differs from the full in-order oracle")
+		}
 		for _, r := range next {
 			if !reflect.DeepEqual(models[r.AgentID].Current, r.ModelObservation) {
 				t.Fatalf("Current lost appended metadata for %q", r.AgentID)
@@ -161,8 +145,7 @@ func TestObservedRetentionInOrderAppendOracle(t *testing.T) {
 	}
 }
 
-func TestObservedRetentionProtectedFiles(t *testing.T) {
-	withoutPruneInterval(t)
+func TestObservedRotationPreservesLegacyFiles(t *testing.T) {
 	dir := t.TempDir()
 	records := retentionRecords("", 12)
 	writeFixture(t, dir, records)
@@ -202,7 +185,7 @@ func TestObservedRetentionProtectedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(filepath.Join(nested, "record.json"), marshal(records[2]))
-	// t2 would normally be pruned. Its lexical winner must survive too,
+	// The lexical winner must survive rotation unchanged,
 	// otherwise the different-content loser would become visible as X.
 	winner := filepath.Join(evidenceDir, "000-winner.json")
 	if err := os.Rename(evidencePath(dir, records[1]), winner); err != nil {
@@ -227,7 +210,7 @@ func TestObservedRetentionProtectedFiles(t *testing.T) {
 	wantModels, wantSnap := visibleModels(t, dir)
 	var cache ObservedCache
 	cache.Load(dir)
-	pruneObserved(evidenceDir)
+	rotateLegacyFixture(t, dir, records[0])
 	for path, want := range protected {
 		got, err := os.ReadFile(path)
 		if err != nil || !reflect.DeepEqual(got, want) {
@@ -246,33 +229,25 @@ func TestObservedRetentionProtectedFiles(t *testing.T) {
 		if i == 1 { // The duplicate winner was renamed and checked above.
 			continue
 		}
-		_, err := os.Stat(evidencePath(dir, r))
-		// The readable symlink aliases t3. Its regular identity winner is
-		// protected with the loser; count bounds use unique-record fixtures.
-		if i == 3 || (i == 2 && !linked) {
-			if !os.IsNotExist(err) {
-				t.Fatalf("ordinary repeat was not pruned: %s: %v", r.ID, err)
-			}
-		} else if err != nil {
-			t.Fatalf("first/recent record disappeared: %s: %v", r.ID, err)
+		raw, err := os.ReadFile(evidencePath(dir, r))
+		if err != nil || !reflect.DeepEqual(raw, marshal(r)) {
+			t.Fatalf("legacy record changed: %s: %v", r.ID, err)
 		}
 	}
 	gotModels, gotSnap := visibleModels(t, dir)
 	if !reflect.DeepEqual(gotModels, wantModels) || !reflect.DeepEqual(gotSnap, wantSnap) || !reflect.DeepEqual(cache.Load(dir).models, wantModels) {
-		t.Fatal("protected duplicate loser became visible or protected-file prune changed fold")
+		t.Fatal("protected duplicate loser became visible or legacy rotation changed fold")
 	}
 	if len(gotModels[""].History) != 1 || gotModels[""].History[0].Model != "Y" {
 		t.Fatal("different-content loser was exposed")
 	}
 }
 
-func TestObservedRetentionProtectsUniqueSymlinkRepeat(t *testing.T) {
-	withoutPruneInterval(t)
+func TestObservedRotationPreservesUniqueLegacySymlink(t *testing.T) {
 	dir := t.TempDir()
 	records := retentionRecords("", 12)
 	writeFixture(t, dir, records)
-	// The unique t2 record repeats t1's model and precedes the recent eight
-	// (t5..t12), so only the regular-file guard protects this link.
+	// Even a repeat outside the keep-set stays in the legacy directory.
 	link := evidencePath(dir, records[1])
 	target := filepath.Join(dir, "outside-target.json")
 	if err := os.Rename(link, target); err != nil {
@@ -291,29 +266,28 @@ func TestObservedRetentionProtectsUniqueSymlinkRepeat(t *testing.T) {
 	wantModels, wantSnap := visibleModels(t, dir)
 	var cache ObservedCache
 	cache.Load(dir)
-	pruneObserved(filepath.Join(dir, ObservedDirName))
+	rotateLegacyFixture(t, dir, records[0])
 	if got, err := os.Readlink(link); err != nil || got != target {
-		t.Fatalf("unique same-model symlink repeat was pruned or changed: %q: %v", got, err)
+		t.Fatalf("unique same-model legacy symlink was removed or changed: %q: %v", got, err)
 	}
 	if got, err := os.ReadFile(target); err != nil || !reflect.DeepEqual(got, raw) {
 		t.Fatalf("symlink target changed: %v", err)
 	}
 	for _, r := range records[2:4] {
-		if _, err := os.Stat(evidencePath(dir, r)); !os.IsNotExist(err) {
-			t.Fatalf("ordinary repeat was not pruned: %s: %v", r.ID, err)
+		if _, err := os.Stat(evidencePath(dir, r)); err != nil {
+			t.Fatalf("legacy repeat disappeared: %s: %v", r.ID, err)
 		}
 	}
-	if got := evidenceCount(t, dir); got != 10 { // first, protected link, recent eight
-		t.Fatalf("kept %d records, want 10", got)
+	if files, err := filepath.Glob(filepath.Join(dir, ObservedDirName, "*.json")); err != nil || len(files) != len(records) {
+		t.Fatalf("legacy membership changed: %d records, err=%v", len(files), err)
 	}
 	gotModels, gotSnap := visibleModels(t, dir)
 	if !reflect.DeepEqual(gotModels, wantModels) || !reflect.DeepEqual(gotSnap, wantSnap) || !reflect.DeepEqual(cache.Load(dir).models, wantModels) {
-		t.Fatal("protected symlink repeat prune changed visible models")
+		t.Fatal("legacy symlink rotation changed visible models")
 	}
 }
 
-func TestObservedRetentionProtectedSymlinkChanges(t *testing.T) {
-	withoutPruneInterval(t)
+func TestObservedRotationPreservesLegacySymlinkChanges(t *testing.T) {
 	for _, duplicate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("duplicate-winner-%t", duplicate), func(t *testing.T) {
 			dir := t.TempDir()
@@ -343,7 +317,7 @@ func TestObservedRetentionProtectedSymlinkChanges(t *testing.T) {
 			wantModels, wantSnap := visibleModels(t, dir)
 			var cache ObservedCache
 			cache.Load(dir)
-			pruneObserved(filepath.Join(dir, ObservedDirName))
+			rotateLegacyFixture(t, dir, records[0])
 			gotModels, gotSnap := visibleModels(t, dir)
 			if !reflect.DeepEqual(gotModels, wantModels) || !reflect.DeepEqual(gotSnap, wantSnap) || !reflect.DeepEqual(cache.Load(dir).models, wantModels) {
 				t.Fatal("protected symlink transition lost its regular return point")

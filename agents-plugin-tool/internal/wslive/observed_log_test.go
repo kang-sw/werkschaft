@@ -44,7 +44,7 @@ func logModels(records []ObservedRecord) map[string]*ObservedModel {
 	return st.observed
 }
 
-// Legacy fixtures intentionally bypass AppendObserved, which Phase 2 retires.
+// Legacy fixtures represent a downgraded binary; production never writes this layout.
 func writeLogLegacy(t *testing.T, dir string, r ObservedRecord) {
 	t.Helper()
 	raw, err := json.Marshal(r)
@@ -342,4 +342,18 @@ func TestObservedLogIdentityAndBurstAccounting(t *testing.T) {
 		t.Fatalf("jsonl-only listings=%d", d)
 	}
 	t.Log("100 warm appends: 100 write; 0 mkdir_all, open_file, stat; cold fold: 2 read_file, 0 read_dir")
+}
+
+// writeLegacyRecords is only for tests of legacy directory reads and metadata.
+func writeLegacyRecords(t *testing.T, dir string, records []ObservedRecord) error {
+	t.Helper()
+	for _, r := range records {
+		writeLogLegacy(t, dir, r)
+	}
+	return nil
+}
+
+func evidencePath(dir string, r ObservedRecord) string {
+	sum := sha256.Sum256([]byte(observationKey(r)))
+	return filepath.Join(dir, ObservedDirName, hex.EncodeToString(sum[:])+".json")
 }

@@ -10,7 +10,7 @@ import (
 
 func TestObservedSweepDoesNotBlockInvalidationOrWarmReads(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "model")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "model")}); err != nil {
 		t.Fatal(err)
 	}
 	clock := time.Now().Add(time.Hour)

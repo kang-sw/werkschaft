@@ -20,7 +20,7 @@ import (
 // ready; a nil cache reads every time.
 //
 // Retained model evidence (observed) overlays every snapshot Snapshot reads,
-// except a hosted copy whose writer folded the evidence directory into its
+// except a hosted copy whose writer folded the evidence store into its
 // own state (setLive with folded): that copy already holds the fold the
 // overlay would build, so its reads touch no evidence file. Another writer
 // adding evidence beside the copy's (shareObserved) returns the session to
@@ -35,7 +35,7 @@ type SnapshotCache struct {
 	liveMu sync.Mutex
 	live   map[string]parsedSnapshot // by snapshot path
 	// shared names the hosted sessions, by snapshot path, whose evidence
-	// directory another writer may add to; under liveMu, cleared by ClearLive.
+	// store another writer may add to; under liveMu, cleared by ClearLive.
 	shared map[string]bool
 }
 
@@ -47,7 +47,7 @@ type parsedSnapshot struct {
 	canonical []byte
 	docOK     bool
 	// folded marks a hosted copy whose writer seeded its state from the
-	// evidence directory before its slot opened (ObservedFoldSlot); never set
+	// evidence store before its slot opened (ObservedFoldSlot); never set
 	// on a file read.
 	folded bool
 	// beat is a hosted copy's document with updatedAt 0 (setLive): a publish
@@ -172,7 +172,7 @@ func (c *SnapshotCache) SetLive(stateDir, replyID string, snap wslive.Snapshot) 
 }
 
 // setLive is SetLive; folded reports that snap's writer folded the session's
-// evidence directory into its state, so reads take the fold from snap.
+// evidence store into its state, so reads take the fold from snap.
 func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, folded bool) bool {
 	if c == nil {
 		return true
@@ -229,7 +229,7 @@ func (c *SnapshotCache) ClearLive(stateDir, replyID string) {
 
 // shareObserved records that a writer other than the hosted copy's may add
 // evidence for session replyID under stateDir: until ClearLive, its reads
-// overlay the evidence directory again, as a file-only session's do.
+// overlay the evidence store again, as a file-only session's do.
 func (c *SnapshotCache) shareObserved(stateDir, replyID string) {
 	if c == nil {
 		return

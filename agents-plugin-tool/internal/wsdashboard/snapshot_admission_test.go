@@ -17,7 +17,7 @@ func TestSnapshotCacheFreshReadsAndTargetedInvalidation(t *testing.T) {
 	clock := time.Now()
 	original := wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: clock.UnixMilli()}
 	writeSnapshot(t, dir, id, &original)
-	if err := wslive.AppendObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "one", Model: "first", Source: "pi.assistant", At: 1000}}}); err != nil {
+	if err := wslive.WriteObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "one", Model: "first", Source: "pi.assistant", At: 1000}}}); err != nil {
 		t.Fatal(err)
 	}
 	loads, stats := 0, 0
@@ -85,7 +85,7 @@ func TestSnapshotCacheFreshReadsAndTargetedInvalidation(t *testing.T) {
 	}
 
 	before := cache.observed.Opens()
-	if err := wslive.AppendObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "two", Model: "second", Source: "pi.assistant", At: 2000}}}); err != nil {
+	if err := wslive.WriteObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "two", Model: "second", Source: "pi.assistant", At: 2000}}}); err != nil {
 		t.Fatal(err)
 	}
 	cache.Invalidate(dir, id) // Evidence-only signals must bypass its TTL too.

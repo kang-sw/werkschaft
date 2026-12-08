@@ -3,9 +3,9 @@ package wsagent
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -25,17 +25,23 @@ func evidenceFileIO() int64 {
 	return n
 }
 
-func evidenceFiles(t *testing.T, dir string) []string {
+func evidenceFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, wslive.ObservedDirName, "*"))
-	if err != nil {
-		t.Fatal(err)
+	out := map[string]string{}
+	for _, name := range []string{wslive.ObservedLogName, wslive.ObservedLogPreviousName} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = string(raw)
 	}
-	sort.Strings(files)
-	return files
+	return out
 }
 
-// After a daemon swap the writer is seeded from a pruned directory, then the
+// After a daemon swap the writer is seeded from a compacted store, then the
 // holder ring replays the lead's responses and seedSpawnRows re-applies a Pi
 // child's whole window. Neither touches an evidence file; a model change on
 // either path is still written.
@@ -49,7 +55,7 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 		own = append(own, obs(fmt.Sprintf("own-%d", i), "lead-model", int64(1000+i)))
 		child = append(child, obs(fmt.Sprintf("child-%d", i), "child-model", int64(1000+i)))
 	}
-	// What a prune leaves of that history: each agent's first and latest.
+	// A minimal compacted fold: each agent's first and latest.
 	var kept []wslive.ObservedRecord
 	for _, o := range []wslive.ModelObservation{own[0], own[19]} {
 		kept = append(kept, wslive.ObservedRecord{ModelObservation: o})
@@ -57,7 +63,7 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 	for _, o := range []wslive.ModelObservation{child[0], child[19]} {
 		kept = append(kept, wslive.ObservedRecord{AgentID: "pi:kid", ModelObservation: o})
 	}
-	if err := wslive.AppendObserved(dir, kept); err != nil {
+	if err := wslive.WriteObserved(dir, kept); err != nil {
 		t.Fatal(err)
 	}
 	files := evidenceFiles(t, dir)
@@ -105,7 +111,7 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 			t.Fatalf("model change %+v not written", r)
 		}
 	}
-	if got := evidenceFiles(t, dir); !reflect.DeepEqual(got, files) {
-		t.Fatalf("model changes modified legacy files: %v -> %v", files, got)
+	if got := evidenceFiles(t, dir); len(got[wslive.ObservedLogName]) <= len(files[wslive.ObservedLogName]) {
+		t.Fatal("model changes did not grow the active segment")
 	}
 }

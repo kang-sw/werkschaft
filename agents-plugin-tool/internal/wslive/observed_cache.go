@@ -16,16 +16,16 @@ import (
 )
 
 const (
-	// observedResweep bounds how long a load may trust the evidence
+	// observedResweep bounds how long a load may trust the legacy evidence
 	// directory's own stat: past it, a rare recovery sweep checks records.
-	// Records are write-once, so every legitimate add, prune or replacement
+	// Old writers create record files, so an add, prune or replacement
 	// moves the directory mtime and is caught by the one-second validation
 	// without this sweep; it only bounds an illegitimate in-place child edit.
 	// A 5-minute bound cost every retained session slot a directory stat and
 	// listing per 5 minutes (the file-access resweep wave) for no
 	// legitimate gain.
 	observedResweep = time.Hour
-	// observedValidationInterval shares directory checks across concurrent loads.
+	// observedValidationInterval shares source checks across concurrent loads.
 	observedValidationInterval = time.Second
 	// observedRacyWindow is how recent a directory mtime may be, relative to
 	// the sweep that recorded it, and still be distrusted: an entry added on a
@@ -293,7 +293,7 @@ func (c *ObservedCache) loadLegacy(dir string, slot *observedRead, now time.Time
 			continue
 		}
 		// An invalid record this fresh may be another process mid-write
-		// (AppendObserved creates, then writes): it is re-checked and keeps
+		// (an old writer creates, then writes): it is re-checked and keeps
 		// the directory untrusted until it settles or ages out.
 		if prev, ok := slot.files[entry.Name()]; ok && !full && !midWrite(prev, now) {
 			files[entry.Name()] = prev

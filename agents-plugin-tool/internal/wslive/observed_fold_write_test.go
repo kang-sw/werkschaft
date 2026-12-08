@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -18,21 +17,24 @@ import (
 func evidenceIO() int64 {
 	var n int64
 	for site, v := range wsstate.FileIOCounters() {
-		if strings.Contains(site, "wslive/observed.go:") {
+		if strings.Contains(site, "wslive/observed") {
 			n += v
 		}
 	}
 	return n
 }
 
-func evidenceNames(t *testing.T, dir string) []string {
+func evidenceBytes(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, ObservedDirName, "*"))
-	if err != nil {
-		t.Fatal(err)
+	out := map[string]string{}
+	for _, name := range []string{ObservedLogPreviousName, ObservedLogName} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = string(raw)
 	}
-	sort.Strings(files)
-	return files
+	return out
 }
 
 func applyObserved(t *testing.T, st *State, r ObservedRecord) []ObservedRecord {
@@ -99,29 +101,34 @@ func TestObservedStorageGetsOnlyFoldChanges(t *testing.T) {
 	}
 }
 
-// A daemon restart seeds the state from the pruned directory, then the holder
+// A daemon restart seeds the state from compacted segments, then the holder
 // ring replays every response: the replay touches no evidence file and
 // leaves the fold intact, while a later model change is still written.
-func TestObservedReplayAfterPruneWritesNothing(t *testing.T) {
-	withoutPruneInterval(t)
+func TestObservedReplayAfterCompactionWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	ring := append(pruneFixture("", 40, now), pruneFixture("child-a", 40, now)...)
+	log := NewObservedLog(dir)
+	defer log.Close()
+	log.maxBytes = 1 << 30
 	first := NewState("restart")
 	for _, r := range ring {
-		if err := AppendObserved(dir, applyObserved(t, first, r)); err != nil {
+		if err := log.Append(applyObserved(t, first, r)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	pruneObserved(filepath.Join(dir, ObservedDirName))
-	names := evidenceNames(t, dir)
-	if len(names) >= len(ring) {
-		t.Fatalf("fixture did not prune: %d files", len(names))
-	}
+	// Two rotations retire the original un-compacted segment.
+	log.maxBytes = 1
+	appendLog(t, log, ring[0])
+	appendLog(t, log, ring[0])
+	names := evidenceBytes(t, dir)
 
 	records, err := ReadObserved(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(records) >= len(ring) {
+		t.Fatalf("fixture did not compact: %d records", len(records))
 	}
 	restarted := NewState("restart")
 	restarted.SeedObserved(records)
@@ -131,21 +138,21 @@ func TestObservedReplayAfterPruneWritesNothing(t *testing.T) {
 		if len(persist) != 0 {
 			t.Fatalf("replayed %s stored %+v", r.ID, persist)
 		}
-		if err := AppendObserved(dir, persist); err != nil {
+		if err := log.Append(persist); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if delta := evidenceIO() - before; delta != 0 {
 		t.Fatalf("replay made %d evidence file operations, want 0", delta)
 	}
-	if got := evidenceNames(t, dir); !reflect.DeepEqual(got, names) {
+	if got := evidenceBytes(t, dir); !reflect.DeepEqual(got, names) {
 		t.Fatalf("replay changed the evidence files: %d -> %d", len(names), len(got))
 	}
 	if !reflect.DeepEqual(restarted.observed, first.observed) {
 		t.Fatalf("replay changed the fold: %+v / %+v", restarted.observed, first.observed)
 	}
 	if got, _ := visibleModels(t, dir); !reflect.DeepEqual(got, first.observed) {
-		t.Fatalf("directory fold %+v differs from the writer's %+v", got, first.observed)
+		t.Fatalf("store fold %+v differs from the writer's %+v", got, first.observed)
 	}
 
 	change := ObservedRecord{ModelObservation: ModelObservation{ID: "after", Model: "m4", Source: "claude.assistant", At: now.Add(time.Minute).UnixMilli()}}
@@ -153,10 +160,14 @@ func TestObservedReplayAfterPruneWritesNothing(t *testing.T) {
 	if len(persist) != 1 || persist[0].ID != "after" {
 		t.Fatalf("model change stored %+v", persist)
 	}
-	if err := AppendObserved(dir, persist); err != nil {
+	if err := log.Append(persist); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(evidencePath(dir, change)); err != nil {
-		t.Fatalf("model change not written: %v", err)
+	found := false
+	for _, r := range readLog(t, dir) {
+		found = found || reflect.DeepEqual(r, change)
+	}
+	if !found {
+		t.Fatal("model change not appended")
 	}
 }

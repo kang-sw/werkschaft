@@ -25,7 +25,7 @@ func TestObservedSnapshotOverlaySurvivesTypedLegacyFileAndLiveCopies(t *testing.
 	cache.HashLiveStores(&before, dir, id, time.Now())
 	records := []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "one", Model: "own-output", Source: "claude.assistant", At: 1000}}, {AgentID: "child", ModelObservation: wslive.ModelObservation{ID: "two", Model: "child-output", Source: "pi.assistant", At: 2000}}}
 	records = append(records, wslive.ObservedRecord{AgentID: "retired", ModelObservation: wslive.ModelObservation{ID: "three", Model: "retired-output", Source: "pi.assistant", At: 3000}})
-	if err := wslive.AppendObserved(sessionDir, records); err != nil {
+	if err := wslive.WriteObserved(sessionDir, records); err != nil {
 		t.Fatal(err)
 	}
 	var after bytes.Buffer

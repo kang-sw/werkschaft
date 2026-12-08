@@ -25,12 +25,12 @@ func evidenceReadIO() int64 {
 
 // hostedFoldWriter builds a session's evidence as a hosted writer leaves it:
 // an earlier writer's records, then a writer that seeded its state from the
-// directory and stores what each applied observation returns (the C1 subset:
+// store and stores what each applied observation returns (the C1 subset:
 // repeats stay in memory alone). It returns that writer's snapshot.
 func hostedFoldWriter(t *testing.T, sessionDir string) wslive.Snapshot {
 	t.Helper()
 	return hostedFoldWriterWithStore(t, sessionDir, func(records []wslive.ObservedRecord) error {
-		return wslive.AppendObserved(sessionDir, records)
+		return wslive.WriteObserved(sessionDir, records)
 	})
 }
 
@@ -99,7 +99,7 @@ func jsonOf(t *testing.T, v any) string {
 }
 
 // TestHostedFoldedSnapshotReadsNoEvidence: a hosted copy whose writer seeded
-// from the evidence directory is served with no evidence I/O, and its fold is
+// from the evidence store is served with no evidence I/O, and its fold is
 // the one the directory overlay builds: the same snapshot as the cache path,
 // and per producer the same Current and History as the directory alone.
 func TestHostedFoldedSnapshotReadsNoEvidence(t *testing.T) {
@@ -151,7 +151,7 @@ func TestHostedSnapshotFallsBackToEvidence(t *testing.T) {
 	disk := snap.ForDisk()
 	writeSnapshot(t, dir, id, &disk)
 	foreign := wslive.ModelObservation{ID: "foreign", Model: "m9", Source: "pi.assistant", At: 7000}
-	if err := wslive.AppendObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: foreign}}); err != nil {
+	if err := wslive.WriteObserved(sessionDir, []wslive.ObservedRecord{{ModelObservation: foreign}}); err != nil {
 		t.Fatal(err)
 	}
 	shows := func(cache *SnapshotCache) bool {

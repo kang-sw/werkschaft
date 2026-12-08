@@ -13,7 +13,7 @@ func TestObservedCacheSkipsListingBeforeDeepResweep(t *testing.T) {
 		t.Fatalf("observedResweep=%s, want a deep bound well past 5 minutes", observedResweep)
 	}
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	opens, lists := 0, 0
@@ -39,7 +39,7 @@ func TestObservedCacheSkipsListingBeforeDeepResweep(t *testing.T) {
 
 	// A new session record moves the directory mtime: it is listed, only the
 	// new name is opened, and the evidence refreshes without a deep sweep.
-	if err := AppendObserved(dir, []ObservedRecord{{ModelObservation: ModelObservation{ID: "two", Model: "second", Source: "pi.assistant", At: 2000}}}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{{ModelObservation: ModelObservation{ID: "two", Model: "second", Source: "pi.assistant", At: 2000}}}); err != nil {
 		t.Fatal(err)
 	}
 	evidenceDir := dir + string(os.PathSeparator) + ObservedDirName

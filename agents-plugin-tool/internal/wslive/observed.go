@@ -1,15 +1,10 @@
 package wslive
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -57,10 +52,9 @@ type ObservedRecord struct {
 	ModelObservation
 }
 
-// ObservedDirName is intentionally separate from snapshot.json: both older
-// typed snapshot writers replace that file and discard unknown fields. They
-// neither rewrite nor prune this additive directory (unlike the bounded ring);
-// only an append prunes it, deleting repeats no reader can see (observed_prune.go).
+// ObservedDirName names the legacy read-only record layout beside the active
+// and previous NDJSON segments. New binaries merge its evidence on read and
+// never write, prune or delete its files.
 const ObservedDirName = "model-evidence"
 
 // Change is the latest transition, absent before a second model was observed.
@@ -178,16 +172,12 @@ func (st *State) SeedLastTurn(prev Snapshot) {
 	st.lastTurnOutput = st.cleanObservation(prev.Lead.LastTurnOutput)
 }
 
-// addObserved accepts r unless its identity is already known, and returns the
-// records the evidence directory now needs. Per agent, that directory has to
-// hold only the records that define the fold: the first, each model change and
-// the latest (observed_prune.go). A record that defines none of them, such as a
-// replayed response a prune deleted, changes no reader's fold and stays in
-// memory alone: writing it would only re-create a file for a later prune.
-// Each writer seeds its state from the directory, so while no other writer
-// adds to it the records returned here keep its fold equal to this state's.
-// Another writer's records can at worst re-date a return transition, the
-// limitation observed_prune.go already states.
+// addObserved accepts a new identity and returns the fold-changing records
+// to append: each agent's first, model changes and latest. Replayed responses
+// and repeats inside the retained fold stay in memory alone. A late different-
+// model record also persists its successor when that becomes a return change.
+// Writers seed from the merged evidence store; compaction retains the bounded
+// late-arrival window described in observed_prune.go.
 func (st *State) addObserved(r ObservedRecord) (accepted bool, persist []ObservedRecord) {
 	if st.observations == nil {
 		st.observations = map[string]ObservedRecord{}
@@ -217,7 +207,7 @@ func (st *State) addObserved(r ObservedRecord) (accepted bool, persist []Observe
 		persist = append(persist, r)
 	}
 	// A late record of another model makes its successor a change point back;
-	// that successor may have been a repeat no file kept.
+	// that successor may have been a repeat no append persisted.
 	if hasPrev && hasNext && next.Model != r.Model && next.Model == prev.Model {
 		persist = append(persist, next)
 	}
@@ -291,94 +281,6 @@ func overlayObserved(snap *Snapshot, models map[string]*ObservedModel) {
 	for i := range snap.Agents {
 		overlay(snap.Agents[i].ID, &snap.Agents[i].Observed)
 	}
-}
-
-// AppendObserved installs immutable per-record files, with first-write-wins
-// identity. A repeated/replayed observation cannot move its original time.
-// An exclusive create never replaces another writer's record; a crash can
-// leave an empty or torn file, which readers skip and the next append of that
-// record replaces (createObserved).
-func AppendObserved(dir string, records []ObservedRecord) error {
-	if len(records) == 0 {
-		return nil
-	}
-	dir = filepath.Join(dir, ObservedDirName)
-	written := false
-	// Retention follows a write, never a read: only a new record grows the
-	// directory (observed_prune.go).
-	defer func() {
-		if written {
-			pruneObserved(dir)
-		}
-	}()
-	for _, r := range records {
-		sum := sha256.Sum256([]byte(observationKey(r)))
-		path := filepath.Join(dir, hex.EncodeToString(sum[:])+".json")
-		data, err := json.Marshal(r)
-		if err != nil {
-			return err
-		}
-		created, err := createObserved(dir, path, data)
-		if err != nil {
-			return fmt.Errorf("model evidence: %w", err)
-		}
-		written = written || created
-	}
-	return nil
-}
-
-// createObserved publishes data at path with one exclusive create, write and
-// close: no temp file, link, stat or per-record fsync (performance.md Rule 8:
-// evidence is recoverable metadata and a reader skips an invalid file). It
-// reports whether it created the file. An existing valid file wins unchanged;
-// an existing invalid one (0 bytes or torn JSON left by a crash) is removed and
-// created again once. A failed write removes its partial file. The directory
-// is made only when the create finds it missing.
-func createObserved(dir, path string, data []byte) (bool, error) {
-	madeDir, removedTorn := false, false
-	for attempt := 0; attempt < 4; attempt++ {
-		f, err := wsstate.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		switch {
-		case err == nil:
-			_, err = f.Write(data)
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
-				_ = os.Remove(path)
-				return false, err
-			}
-			return true, nil
-		case errors.Is(err, os.ErrNotExist) && !madeDir:
-			madeDir = true
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				return false, err
-			}
-		case errors.Is(err, os.ErrExist):
-			_, valid, rerr := readObservedRecord(path, wsstate.Open)
-			if valid {
-				return false, nil
-			}
-			if errors.Is(rerr, os.ErrNotExist) {
-				continue // pruned between create and read
-			}
-			if rerr != nil {
-				// A transient read failure says nothing about the content: never
-				// delete a record that may be valid.
-				return false, rerr
-			}
-			if removedTorn {
-				return false, nil // another writer is mid-write
-			}
-			removedTorn = true
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false, err
-			}
-		default:
-			return false, err
-		}
-	}
-	return false, nil // contended or pruned repeatedly; the record is another writer's
 }
 
 // ReadObserved reads only bounded metadata records, tolerating missing files,
