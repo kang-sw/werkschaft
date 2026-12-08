@@ -51,10 +51,32 @@ func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) err
 	if err := os.WriteFile(path, raw, mode); err != nil {
 		return err
 	}
-	if snap.Root != nil && strings.HasPrefix(path, snap.Root.Dir()+string(filepath.Separator)) {
+	if snap.Root != nil && strings.HasPrefix(canonicalAssetPath(path), snap.Root.Dir()+string(filepath.Separator)) {
 		wstestutil.WaitSignal(t, "whiteboard asset edit published", snap.Changed())
 	}
 	return nil
+}
+
+func canonicalAssetPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	missing := []string{}
+	for current := abs; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
 }
 
 func editAsset(t *testing.T, path, old, repl string) {
