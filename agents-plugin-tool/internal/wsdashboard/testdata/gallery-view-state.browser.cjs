@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, project] = process.argv.slice(2);
 const prefix = 'ws.dashboard.cards.';
+const readingContexts = new WeakSet();
 const record = { cards: [
   {id:'pv',kind:'preview',pinned:1,data:{path:'read.html'}},
   {id:'xp',kind:'explorer',pinned:2,data:{}},
@@ -12,6 +13,12 @@ const record = { cards: [
 const snap = {rev:10,writable:true,presets:[],panels:[{id:'global',kind:'preview',data:{root:project,path:'global.html'}}]};
 async function settled(f,rid) {
   await f.waitForFunction(id => window.WsSessionState && WsSessionState().rid === id && WsCards.bound() && !WsCards.gallery().hasAttribute('data-session-hold'),rid);
+  // History/live fallback navigates this frame, so rebind the range fixture too.
+  if (readingContexts.has(f.page().context())) await f.evaluate(() => {
+    if (document.getElementById('reading-fixture')) return;
+    const css=document.createElement('style');css.id='reading-fixture';
+    css.textContent='.pv-sand {min-height:1800px}';document.head.append(css);
+  });
 }
 async function swap(f,rid) {
   await f.evaluate(rid => parent.postMessage({wsShell:'nav',href:'/s/'+rid},location.origin),rid);
@@ -25,15 +32,13 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
   const browser = await chromium.launch({headless:true});
   try {
     const ctx = await browser.newContext({viewport:{width:2560,height:1000},reducedMotion:'reduce'});
+    readingContexts.add(ctx);
     await ctx.addInitScript(({prefix,record}) => {
       // Context init also runs in sandboxed document frames; only host frames own storage.
       try { void localStorage; } catch { return; }
       if(!localStorage.getItem(prefix+'livesession')) localStorage.setItem(prefix+'livesession',JSON.stringify(record));
       if(!localStorage.getItem(prefix+'livepeer')) localStorage.setItem(prefix+'livepeer',JSON.stringify({cards:[],topics:[]}));
       if(!localStorage.getItem('ws.dashboard.bgal.cursor')) localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-      document.addEventListener('DOMContentLoaded',() => {
-        const css=document.createElement('style'); css.textContent='.pv-sand {min-height:1800px}'; document.head.append(css);
-      });
     },{prefix,record});
     await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
     await ctx.route('**/fs/preview?*',r=>r.fulfill({json:new URL(r.request().url()).searchParams.get('path').endsWith('.html') ?
@@ -42,7 +47,8 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     tab.on('pageerror',e=>errors.push(e.message));
     await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
     const f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await settled(f,'livesession'); await ready(f);
+    await settled(f,'livesession');
+    await ready(f);
     await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
     await show(f,'preview');
     await f.evaluate(()=>{

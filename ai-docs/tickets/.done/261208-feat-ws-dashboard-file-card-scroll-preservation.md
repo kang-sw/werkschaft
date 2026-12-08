@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5f17a2251195a201
 sage-review-completeness-reviewed: 5f17a2251195a201
+completed: 2026-12-08
 ---
 
 # File Cards and Pinned Mockup/Panel Cards Scroll Position Preservation
@@ -167,6 +168,14 @@ Dashboard file preview cards (`preview.js`), explorer inline preview panes (`fil
   - Enforce caps: max `50` sessions (oldest `ts` evicted), max `32` most-recently-updated cards per session, max `8` nested targets per frame, and total serialized UTF-8 byte budget `new TextEncoder().encode(json).length <= 262144` (`256 KiB`), wrapped in `try/catch` for `QuotaExceededError`. When a session's cards all return to defaults, **delete `sessions[sessionKey]`** (and clear empty `global.cards` entries) so stale offsets never reappear on F5. Ignore and clean up malformed JSON or `v !== 1` records silently.
   - On `viewMount()` (`cards-view-state.js#L48-L59`), hydrate empty `viewTable(false)` and `viewTable(true)` tables from `"ws.dashboard.card-scroll.v1"`.
 
+### Result (6c0544b38) - 2026-12-08
+
+Implemented same-file reload carry-forward, different-file/explicit-line reset, passive body tracking, fold/visibility seeding, media-load/resize replay, and input cancellation. Shared helpers keep pending targets exportable during hidden or incomplete restores. The dedicated tab-local mirror preserves session and global entries, enforces the session/card/target/UTF-8 bounds, tolerates corrupt or unavailable storage, and deletes default entries without adding storage writes to `snapshotView()`.
+
+Verification: focused Node suites passed; the final `TestCardScrollHelpers` suite passed 7/7 and `TestGalleryViewStateHelpers` passed 11/11. Frontend build produced 45 bundles and `npm --prefix frontend run verify` passed both TypeScript configurations and 2,752 tests (0 failed, 0 skipped) on `w5090`. Real Chromium checks cover both axes for text, Markdown, diff, image, and explorer previews, including native content-visibility skip/reveal, skipped session swaps, same-file reloads, and F5.
+
+The final local syntax checks passed for standalone scripts and assembled `cards.js`/`dashboard.js`. Eighteen covered assets pass the <40,960-byte and LF guards. The blanket guard also encounters unchanged `cards-toolbar.js` at 43,079 bytes; byte comparison with `develop` confirms this pre-existing size exception. No tracked empty `ai-docs/.plans/` stub or generated `assets/generated/*.mjs` was introduced by the branch.
+
 ### Phase 2: Sandboxed HTML `<iframe>` Scroll Bridge (`fs_capability.go`, `mockup_route.go`, `preview.js`, `cards-view-state.js`)
 
 - **Extend `previewZoomBridgeScript` (`agents-plugin-tool/internal/wsdashboard/fs_capability.go#L376-L429`):**
@@ -181,6 +190,14 @@ Dashboard file preview cards (`preview.js`), explorer inline preview panes (`fil
   - Ignore `wsPreviewScroll` messages marked `clamped: true` so intermediate pre-image offsets never overwrite `_previewFramePending` or `_previewFrameScroll`; cache non-clamped positions matching `docPath` in `card._previewFrameScroll`.
   - Keep `card._previewFramePending` alive across both `DOMContentLoaded` and `load` `wsPreviewReady` signals until `wsPreviewRestoreDone` (`settled`), `wsPreviewRestoreCancel` (marking `cancelled: true` for that `gen` so a later `load` does not re-scroll), or `gen` advance.
   - Degrade `kind === "pdf"` (`preview.js#L197-L218`) and non-HTML/broken-script frames silently to no-op.
+
+### Result (6c0544b38) - 2026-12-08
+
+Implemented the additive opaque-frame scroll bridge with normalized document paths, root offsets, eight bounded LRU nested targets, source validation, generation fencing, readiness replay, clamp protection, and user cancellation. Pending frame state remains separate from body restoration and survives in-flight session changes. Existing sandbox/CSP restrictions and non-HTML/PDF behavior remain intact (T0).
+
+Independent lite review found that a new document could leave an unreachable old-document restore blocking capture. After the repo-wide caller/alias/non-call-reader audit, `427400a72` retires both the stored and local pending intent on mismatched readiness and invalidates only cached state belonging to another document. The added regression covers preview and panel frames, late old-generation completion, and remount behavior.
+
+Verification: race-enabled capability route/injection/edge-case, mockup serving/byte-safety, asset assembly, and HTML zoom contract tests passed on `w5090`. The final helper suite passed 7/7. Chromium acceptance verifies opaque origin, root/nested restoration and LRU bounds, capability rotation, delayed-image clamp retention, in-flight session switching, input cancellation, and document-path isolation.
 
 ### Phase 3: Pinned Panel & Mockup Cards (`panelcard.js`, `dashboard-frames.js`) & Verification
 
@@ -198,6 +215,45 @@ Dashboard file preview cards (`preview.js`), explorer inline preview panes (`fil
        - Pinned `.doc-frame` (`srcdoc`) panel preserves `.bc-body` scroll after async `wbDoc: "height"` sizing across SPA switch, `WsPanelCard.sync()` SSE update, and F5 reload.
        - **Global gallery file card (`viewTable(true)`)** preserves scroll across F5 reload; clearing/resetting scroll removes empty `"ws.dashboard.card-scroll.v1"` session entries.
     4. **Security & out-of-scope invariants:** `sandbox="allow-scripts"` opaque `origin === "null"`, non-parent `wsPreviewRestoreScroll` and non-frame `wsPreviewScroll` spoofing ignored, `kind === "pdf"` and non-HTML/broken-script degrade to no-op, and `gallery-view-state.browser.cjs` `__readingCost` stays `{scroll:0, storage:0, timers:0}`.
+
+### Result (6c0544b38) - 2026-12-08
+
+Registered panel body/frame view-state lifecycle hooks and replay after committed asynchronous frame heights. Panel restoration survives SSE rebuilds, viewport eviction/remount, session switches, and F5. Chromium coverage also exercises global-gallery F5 and actual reset/close/save/F5 transitions. The second Important lite-review finding was fixed in `427400a72`: reset acceptance now drives production lifecycle and persistence rather than clearing memo tables directly.
+
+The escalation isolated a fixture defect: after the text-card F5, the Markdown body had `scrollWidth === clientWidth === 500`, vertical content height 11,273, and cleared reset/hidden flags; its injected overflow stylesheet was absent. Markdown wraps naturally, so the unchanged two-axis `pos()` predicate could never succeed. `142d4f3aa` installs fixture CSS idempotently in the settled session document after every bind. The same lifecycle correction was applied to the older gallery fixture, including real history/live frame navigation (`cf798f9b6`). No arbitrary sleep or weakened range predicate was added. The exact browser event that lost the original one-shot DOMContentLoaded injection is not established. Earlier transient diagnostic `.catch` patches were not retained; available git history shows no predicate change, and a failure-only diagnostic reproduced the missing-CSS state before removal.
+
+Final verification on `w5090`, always through `D:/sys_lock.sh remote w5090 parallel-run ... --sync '.'` with the configured Playwright module/browser paths:
+
+- `go test -race -v -count=2 ./internal/wsdashboard -run "^TestFileCardScrollBrowser$"`: **PASS in both iterations, 41 checks each, 0 FAIL / 0 SKIP** (46.71s and 47.59s; `exec_stuffy-unwitting-entity`). A preceding sanity iteration also passed all 41 checks.
+- Targeted race regressions passed for asset assembly, body/frame helpers, capability routes/injection, mockup serving/byte safety, HTML zoom, gallery helpers, wheel zoom, and panel frame reuse. Final gallery/helper rerun on `cf798f9b6` passed (`exec_riverbed-unsold-unusual`, package 22.335s): `TestGalleryViewStateBrowser` passed every scenario with 0 skips, including `__readingCost = {scroll:0, storage:0, timers:0}`.
+- `GOOS=windows go vet ./internal/wsdashboard/...`: PASS.
+- `go test -short -race -v -count=1 ./internal/wstestutil/... -run "^TestTestwaitRatchet$"`: PASS, 2,889 files parsed and 448 exact legacy exceptions (`exec_valuables-chief-vindicate`).
+- Frontend build/typecheck/tests: PASS, 45 bundles and 2,752/2,752 tests, 0 skips (`exec_cardstock-cussed-dwindle`). Frontend and production source were unchanged by the final browser-fixture corrections.
+- Broader `go test -short -race -count=1 ./internal/wsdashboard/... ./internal/wstestutil/...`: only `TestBoardKeepWiring` failed on its stale source-string assertion at `board_keep_test.go:55`; `wstestutil` passed. Both that test and the relevant production source are unchanged from `develop`: the test expects `btn.parentNode.replaceChild(page, btn)` / `watchBoard(page)`, while baseline code uses `liveNode.parentNode.replaceChild(next, liveNode)` / `watchBoard(target)`. This unrelated baseline failure remains unresolved.
+- Local syntax/assembly and `git diff --check`: PASS; blanket size-guard baseline exception is recorded in Phase 1.
+
+Independent `code-review-lite` examined the triple-dot `develop...142d4f3aa` range (merge base `a0be41315cd174681c5db5dd3dbbf302430b7bd0`). Report: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@6c551ccf/review-paths/74075b23-01-findings.md`; 0 Critical, 2 Important, both resolved in `427400a72` with regressions. The allocated lite workflow permits one pass and no re-review. No approved visual reference was linked. No merge, push, local Go test, worktree release, or installed Werkschaft change occurred.
+
+## Execution Checkpoint - 2026-12-08
+
+Code checkpoints: initial implementation `6c0544b3862156ea80adce478485ce35703a1507`; retry hardening `6fe44dbfe76cf2b3e734406e1f8e1cc3c890aab1`, branch `impl/develop/unlit-rule-squad`. All three phases remain incomplete and have no Results or independent review. No merge, push, local Go test, or installed Werkschaft modification occurred.
+
+The retry corrected three concrete browser-fixture contracts: explorer `preview(path, options)` now receives its required options object; explorer scroll queries target the card's own pane instead of the hidden shared `.file-preview-body`; and non-mockup panel srcdoc emits the `wbDoc: "height"`/`docKey` messages that production documents emit. The panel fixture also creates horizontal host overflow, and iframe reload checks wait for a fresh preview render before checking restore completion. These fix harness defects without weakening scroll assertions.
+
+Shared body tracking now retries on captured media load (an overflowing image can grow scroll range without resizing the observed wrapper/body) and removes all passive listeners during disposal/rebinding. A delegated repo-wide contract audit cited every caller/reader before these edits. The new Node regression checks delayed overflow restoration, user cancellation, and listener cleanup/rebinding; the focused suite passed 6/6. Syntax and `git diff --check` passed.
+
+Remote evidence, in order:
+
+- `exec_festival-affluent-hydrated`: 12 inline checks passed; explorer failed because its required options were missing.
+- `exec_ferocious-overboard-imprint` / diagnostic `exec_eats-rubble-mauve`: explorer range wait was selecting the hidden shared pane; diagnostic locator exposed two matching elements.
+- `exec_reprise-playoff-spruce`: admission timeout, no test result.
+- `exec_jockstrap-paycheck-upload`: inline, explorer, opaque HTML root/nested LRU, reload/SPA/F5 and quick-switch checks passed; bare panel srcdoc never reported height, so the panel had no outer scroll range.
+- `exec_retrain-broadly-catwalk`: complete Chromium acceptance passed **30 checks, FAIL 0, SKIP 0** after fixture corrections. This version still contained failure-only diagnostic `.catch` handlers; no diagnostic DOM reads executed on the successful path.
+- Final `exec_scolding-configure-precise`: frontend build and typecheck completed; the frontend test summary reported **2,752 passed, 0 failed, 0 skipped**. After removing the temporary diagnostic catches and adding an active/non-inert/viewLive gallery wait, `go test -race -v -count=2 ./internal/wsdashboard -run "^TestFileCardScrollBrowser$"` reproduced the ORIGINAL first Markdown `pos()` range timeout after the first text-card F5 in **both iterations** (48.06s and 45.91s). The state-driven visibility wait did not resolve it. The shell's `&&` chain therefore did not reach targeted regression race tests, Windows vet, the timer ratchet, or broad short/race suites.
+
+The diagnostic correlation is narrower than originally assumed: adding a failure-only `.catch` (whose layout/outerHTML reads do not run on success) also correlated with passing all 30 checks. Thus forced synchronous layout itself is not established as the cause. No restore-clamp production bug has been demonstrated; pending range guards and observer/media-load retries exist, but the original Markdown range/visibility/hydration race remains unresolved. Do not claim acceptance from the earlier one-off run, weaken `pos()`'s two-axis range/reset predicate, or add arbitrary sleeps.
+
+This worker reached the required non-convergence boundary when the same original failure repeated twice in the final command. Continue at a higher tier from `6fe44dbfe` by isolating the Markdown range failure without diagnostic code changing the successful path's schedule, then run every remaining gate, independent `code-review-lite` over `develop...HEAD`, Phase 1-3 Results, and closure. The ticket remains in `ready/`; omitted: final verification, independent review, Phase Results, closure (blocked by repeated acceptance failure).
 
 ## Verification
 

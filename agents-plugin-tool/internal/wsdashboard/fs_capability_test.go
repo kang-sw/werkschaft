@@ -496,6 +496,12 @@ func TestFSCapabilityPreviewZoomBridgeInjection(t *testing.T) {
 		t.Fatalf("previewZoomBridgeScript missing deltaY/deltaMode or reset payload: %s", previewZoomBridgeScript)
 	}
 
+	for _, contract := range []string{"wsPreviewReady", "wsPreviewScroll", "wsPreviewRestoreScroll", "wsPreviewRestoreCancel", "wsPreviewRestoreDone", "e.source !== parent", "m.docPath !== docPath"} {
+		if !strings.Contains(previewZoomBridgeScript, contract) {
+			t.Fatalf("missing scroll bridge contract %q", contract)
+		}
+	}
+
 	// Sec-Fetch-Dest: iframe injects bridge script and preserves strict sandbox CSP.
 	rec := serveHdr(lan, frame, map[string]string{"Sec-Fetch-Dest": "iframe"})
 	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-INSIDE</h1>"+previewZoomBridgeScript {
