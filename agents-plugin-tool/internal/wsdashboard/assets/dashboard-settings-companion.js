@@ -6,11 +6,6 @@
   // The Puppeteer (Body) card's rows below its tier selector; they act only
   // at the avatar level.
   var BODY_KEYS = [
-    "dashboard.companion_stage_scene",
-    "dashboard.companion_window_mode",
-    "dashboard.companion_stage_scene_view",
-    "dashboard.companion_stage_scene_tod",
-    "dashboard.companion_stage_scene_quality",
     "dashboard.companion_director",
     "dashboard.companion_agent_cooldown_seconds",
     "dashboard.companion_agent_hourly_cap"
@@ -19,6 +14,53 @@
     "dashboard.companion_agent_cooldown_seconds",
     "dashboard.companion_agent_hourly_cap"
   ]);
+  // The Scenery section's stage rows. The 3D stage runs at any companion
+  // level, so none of them follows the level (see renderSceneryStage).
+  var SCENE_KEY = "dashboard.companion_stage_scene";
+  var SCENERY_KEYS = [
+    SCENE_KEY,
+    "dashboard.companion_window_mode",
+    "dashboard.companion_stage_scene_view",
+    "dashboard.companion_stage_scene_tod",
+    "dashboard.companion_stage_scene_quality"
+  ];
+  var BAY_HEIGHT_STORAGE_KEY = "ws.companion.sceneBayHeight";
+  // [ko, en] fallbacks for strings the daemon's wsi18n tables do not carry
+  // yet; dashboard-settings.js applies them whenever wsT echoes the key.
+  var SCENERY_TEXT = {
+    "js.settings.section.scenery": ["풍경", "Scenery"],
+    "js.settings.nav.scenery": ["풍경", "Scenery"],
+    "js.settings.section_note.scenery": [
+      "3D 무대 풍경과 창 모드, 날씨 배경, ShaderPack 개발 폴더를 한곳에서 설정합니다. 동반자 수준과 상관없이 적용됩니다.",
+      "Set the 3D stage scenery and window mode, the weather backdrop, and ShaderPack dev folders in one place. Applies at any companion level."
+    ],
+    "js.settings.search.panel.scenery": [
+      "풍경 무대 장면 창 모드 날씨 셰이더 scenery stage scene window mode weather shader ShaderPack",
+      "scenery stage scene window mode weather shader ShaderPack 풍경 날씨"
+    ],
+    "js.settings.scenery.group.stage.title": ["3D 무대 풍경 · 창 모드", "3D stage scenery & window mode"],
+    "js.settings.scenery.group.stage.sub": ["동반자 수준과 무관하게 동작", "Runs at any companion level"],
+    "js.settings.scenery.group.weather.title": ["날씨 배경", "Weather backdrop"],
+    "js.settings.scenery.group.weather.sub": ["풍경에 반영되는 날씨", "Weather shown in the scenery"],
+    "js.settings.scenery.group.shader.title": ["ShaderPack 개발 폴더", "ShaderPack dev folders"],
+    "js.settings.scenery.group.shader.sub": ["개발 중인 셰이더 팩 위치", "Where shader packs under development live"],
+    "js.settings.scenery.bay_reset.label": ["무대 창 높이 초기화", "Reset stage window height"],
+    "js.settings.scenery.bay_reset.description": [
+      "끌어서 바꾼 무대 창 높이를 기본값으로 되돌립니다.",
+      "Return the stage window height you dragged to its default."
+    ],
+    "js.settings.scenery.bay_reset.button": ["높이 초기화", "Reset height"],
+    "js.settings.scenery.bay_reset.done": ["기본 높이로 되돌렸습니다.", "Height reset to default."],
+    "js.settings.companion.scenery_hint.text": [
+      "3D 무대 풍경과 창 모드는 이제 풍경 섹션에서 설정합니다.",
+      "The 3D stage scenery and window mode now live in the Scenery section."
+    ],
+    "js.settings.companion.scenery_hint.button": ["풍경 열기", "Open Scenery"]
+  };
+
+  // Singletons for the Scenery panel's Weather and ShaderPack cards: Weather
+  // owns timers and observers, so build each once and re-attach on re-render.
+  var sceneryCards = { weather: null, shader: null };
 
   // Persistent state across re-renders within the Settings session.
   var state = {
@@ -35,6 +77,7 @@
     sourceBusy: "",
     sourceFeedback: null, // { kind: "ok"|"err", text }
     stageFeedback: "",
+    bayFeedback: "",
     advancedOpen: false,
     zipFile: null,
     zipValidating: false,
@@ -386,6 +429,101 @@
     return resetRow;
   }
 
+  // sceneryHint points the General page at the Scenery section the 3D stage
+  // rows moved to.
+  function renderSceneryHint(ctx) {
+    if (typeof ctx.selectSection !== "function") return null;
+    var box = ctx.el("div", "cs-callout cs-scenery-hint");
+    box.dataset.companionSceneryHint = "1";
+    var copy = ctx.append(ctx.el("div", "cs-callout-copy"), ctx.svgIcon("i-image"),
+      ctx.el("span", "", ctx.tr("js.settings.companion.scenery_hint.text")));
+    var go = ctx.button("cs-btn soft-pri sm", ctx.tr("js.settings.companion.scenery_hint.button"), function () { ctx.selectSection("scenery"); });
+    go.dataset.companionOpenScenery = "1";
+    box.append(copy, go);
+    return box;
+  }
+
+  // renderBayReset clears the dragged stage window height; the stage re-reads
+  // it on the reset-size action.
+  function renderBayReset(ctx) {
+    var row = ctx.el("article", "srow krow");
+    row.dataset.sceneryBayReset = "1";
+    var meta = ctx.append(ctx.el("div", "kmeta"),
+      ctx.append(ctx.el("div", "klabel-line"), ctx.el("span", "klabel", ctx.tr("js.settings.scenery.bay_reset.label"))),
+      ctx.el("p", "kdesc", ctx.tr("js.settings.scenery.bay_reset.description")));
+    var feedback = ctx.el("span", "hint ok", state.bayFeedback || "");
+    feedback.setAttribute("role", "status");
+    var btn = ctx.button("cs-btn sm", ctx.tr("js.settings.scenery.bay_reset.button"), function () {
+      try { window.localStorage.removeItem(BAY_HEIGHT_STORAGE_KEY); } catch (e) { /* ignore */ }
+      ctx.notifyStageAction("reset-bay");
+      state.bayFeedback = ctx.tr("js.settings.scenery.bay_reset.done");
+      feedback.textContent = state.bayFeedback;
+    });
+    btn.dataset.companionAction = "reset-bay";
+    row.append(meta, ctx.append(ctx.el("div", "sctl-rail"), ctx.append(ctx.el("div", "kctl-wrap"), btn, feedback)));
+    return row;
+  }
+
+  // renderSceneryStage lists the 3D stage rows. They ignore the companion
+  // level: only the stage's own coupling dims a row (a scene with one view,
+  // time of day and quality for the shader scenes, window mode with no scene).
+  function renderSceneryStage(ctx) {
+    var rowNodes = [];
+    for (var key of SCENERY_KEYS) {
+      var entry = ctx.byKey.get(key);
+      var spec = ctx.specFor(key);
+      if (!entry || !spec || !ctx.matches(entry, spec)) continue;
+      var row = ctx.renderRow(entry, spec);
+      var scene = effectiveValue(ctx, SCENE_KEY);
+      if (key === "dashboard.companion_stage_scene_view") {
+        var views = window.WsCompanionScenes?.viewsFor(scene) || [];
+        row.classList.add("cs-coupled");
+        dim(row, views.length <= 1);
+      }
+      if (key === "dashboard.companion_window_mode") {
+        row.classList.add("cs-coupled");
+        dim(row, scene === "off");
+      }
+      if (key === "dashboard.companion_stage_scene_tod" || key === "dashboard.companion_stage_scene_quality") {
+        row.classList.add("cs-coupled");
+        dim(row, scene !== "colosseum" && scene !== "moraine");
+      }
+      rowNodes.push(row);
+    }
+    if (!rowNodes.length) return null;
+    var group = makeGroup(ctx, "scenery-stage", "i-image",
+      "js.settings.scenery.group.stage.title",
+      "js.settings.scenery.group.stage.sub");
+    var wrap = ctx.el("div", "cs-core-rows cs-scenery-rows");
+    wrap.dataset.scenerySceneRows = "1";
+    wrap.append(...rowNodes);
+    wrap.append(renderBayReset(ctx));
+    group.append(wrap);
+    return group;
+  }
+
+  // sceneryCard builds one singleton card (Weather, ShaderPack dev folders)
+  // and wraps it in a group; the card's own element is re-attached each render.
+  function sceneryCard(ctx, name, mod, id, icon, titleKey, subKey) {
+    if (!mod || typeof mod.create !== "function") return null;
+    if (!sceneryCards[name]) sceneryCards[name] = mod.create(ctx);
+    var card = sceneryCards[name];
+    if (typeof card.sync === "function") card.sync();
+    var group = makeGroup(ctx, id, icon, titleKey, subKey);
+    group.append(card.element);
+    return group;
+  }
+
+  function renderSceneryGroups(ctx) {
+    return [
+      renderSceneryStage(ctx),
+      sceneryCard(ctx, "weather", window.WsSettingsAppearanceWeather, "scenery-weather", "i-hosted",
+        "js.settings.scenery.group.weather.title", "js.settings.scenery.group.weather.sub"),
+      sceneryCard(ctx, "shader", window.WsSettingsAppearanceShaderDev, "scenery-shader-dev", "i-folder",
+        "js.settings.scenery.group.shader.title", "js.settings.scenery.group.shader.sub")
+    ].filter(Boolean);
+  }
+
   // renderBodyGroup is the Puppeteer (Body) and 3D stage card. Below the
   // avatar level its header stays crisp with the avatar-only badge and the
   // 1-click switch while its controls dim; at the avatar level the cooldown
@@ -399,21 +537,7 @@
       var spec = ctx.specFor(key);
       if (!entry || !spec || !ctx.matches(entry, spec)) continue;
       var row = ctx.renderRow(entry, spec);
-      if (key === "dashboard.companion_stage_scene_view") {
-        var views = window.WsCompanionScenes?.viewsFor(effectiveValue(ctx, "dashboard.companion_stage_scene")) || [];
-        row.classList.add("cs-coupled");
-        dim(row, views.length <= 1);
-      }
-      if (key === "dashboard.companion_window_mode") {
-        row.classList.add("cs-coupled");
-        dim(row, effectiveValue(ctx, "dashboard.companion_stage_scene") === "off");
-      }
       if (COUPLED_KEYS.has(key)) row.classList.add("cs-coupled");
-      if (key === "dashboard.companion_stage_scene_tod" || key === "dashboard.companion_stage_scene_quality") {
-        row.classList.add("cs-coupled");
-        var scene = effectiveValue(ctx, "dashboard.companion_stage_scene");
-        dim(row, scene !== "colosseum" && scene !== "moraine");
-      }
       bodyRows.push(row);
     }
     var showReset = stageResetVisible(ctx);
@@ -497,8 +621,13 @@
       groups = [
         renderLevelGroup(ctx),
         renderBrainGroup(ctx, level),
-        renderBodyGroup(ctx, level)
+        renderBodyGroup(ctx, level),
+        renderSceneryHint(ctx)
       ].filter(Boolean);
+    } else if (section === "scenery") {
+      // Never dimmed by the companion level: the stage runs at off and
+      // messenger too.
+      groups = renderSceneryGroups(ctx);
     } else if (section === "companion_avatars") {
       ensureCatalog(ctx.rerender);
       var avatarNodes = packsMod ? packsMod.renderAvatarGroup(ctx) : null;
@@ -568,6 +697,15 @@
       balanced: "js.settings.key.dashboard.companion_stage_scene_quality.balanced",
       high: "js.settings.key.dashboard.companion_stage_scene_quality.high"
     },
+    sceneryKeys: SCENERY_KEYS,
+    sceneryText: SCENERY_TEXT,
+    destroy: function () {
+      Object.keys(sceneryCards).forEach(function (name) {
+        var card = sceneryCards[name];
+        if (card && typeof card.destroy === "function") card.destroy();
+        sceneryCards[name] = null;
+      });
+    },
     render: render,
     attention: attention,
     refreshAttention: refreshAttention,
@@ -582,6 +720,7 @@
       state.sourceBusy = "";
       state.sourceFeedback = null;
       state.stageFeedback = "";
+      state.bayFeedback = "";
       state.levelBusy = false;
       state.levelError = false;
       state.zipFile = null;

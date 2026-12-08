@@ -179,7 +179,11 @@
     return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
   }
 
-  function mount(config, _mute, openSettings, onEntryPlace) {
+  // opts.sceneryOnly mounts just the rail window scenery: no VRM pack, hit
+  // targets, loops, messenger entry or popup (the messenger host owns those
+  // at the messenger level; at the off level there is none).
+  function mount(config, _mute, openSettings, onEntryPlace, opts = {}) {
+    const sceneryOnly = !!opts.sceneryOnly;
     const doc = document, root = doc.documentElement, rail = doc.getElementById("rail");
     const cancel = new AbortController(), options = { signal: cancel.signal };
     let controls = null;
@@ -214,7 +218,7 @@
     // 1600px, a collapsed rail, or no VRM loaded): the same Variant A entry the
     // messenger level mounts, which takes the rail slot only while no VRM can.
     // Its predicates read S lazily; the first refresh runs once S exists.
-    const entry = C.messengerEntry?.({
+    const entry = sceneryOnly ? null : C.messengerEntry?.({
       doc,
       signal: cancel.signal,
       openSettings: openSettings ? opener => { controls.close(); openSettings(opener); } : null,
@@ -237,7 +241,9 @@
       entry,
       narrowBtn: entry?.button || null,
       narrowBadge: entry?.badge || null,
-      characterHidden: (() => { try { return localStorage.getItem("ws.companion.characterHidden") === "1"; } catch (_) { return false; } })(),
+      sceneryOnly,
+      sceneryDocked: false,
+      characterHidden: !sceneryOnly && (() => { try { return localStorage.getItem("ws.companion.characterHidden") === "1"; } catch (_) { return false; } })(),
       model: null,
       rig: null,
       view: null,
@@ -361,7 +367,7 @@
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
     const stageWindow = rail && C.stageWindow?.(rail,
-      () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
+      () => sceneryOnly || (isVrm() && S.model) ? S.currentConfig.stageScene : "off",
       () => S.vrmIdleMode,
       () => { markVrmActivity(true); schedule(); }, {
         tod: () => S.currentConfig.stageSceneTod || "auto",
@@ -663,16 +669,21 @@
 
     layoutCtrl.bindLayout(controls);
     S.entry?.refresh();
+    // No VRM load will lay the stage out: do it once the rail is measurable.
+    if (sceneryOnly) layoutCtrl.invalidated();
 
     function apply(next) {
-      if (C.levelOf(next) !== C.levelOf(S.currentConfig)) setCharacterHidden(false);
+      if (!sceneryOnly && C.levelOf(next) !== C.levelOf(S.currentConfig)) setCharacterHidden(false);
       S.currentConfig = next;
       if (S.menu && !S.menu.hidden) controls.rebuild();
+      // The scene decides whether the rail slot docks at all, then what it shows.
+      if (sceneryOnly) layoutCtrl.invalidated();
       stageWindow?.sync();
       requestPack();
     }
 
     function requestPack(force) {
+      if (sceneryOnly) return;
       loader.load(S.currentConfig.pack || "", S.state, force);
     }
 
@@ -825,6 +836,7 @@
       closeMenu: controls.close,
       packsChanged,
       resetSize: layoutCtrl.resetSize,
+      resetBay: layoutCtrl.resetBay,
       returnHome: layoutCtrl.returnHome,
       triggerBreakout(mode, spec) {
         if (!isVrm() || !S.vrmRailVisible || S.doc.hidden || isModalDimActive()) return "docked";
@@ -897,8 +909,11 @@
         stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
-        window.WsCompanionMessenger?.dispose?.();
-        C.messengerPresence?.set?.(false);
+        // The messenger host owns the popup beside a scenery-only stage.
+        if (!sceneryOnly) {
+          window.WsCompanionMessenger?.dispose?.();
+          C.messengerPresence?.set?.(false);
+        }
         try { packChannel?.close?.(); } catch (_) { /* ignore */ }
         packChannel = null;
         cancel.abort();

@@ -260,6 +260,75 @@
       return Math.round(targetH);
     }
 
+    // Scenery-only stage (no avatar, no VRM): it owns just the rail slot, the
+    // window bay and the grip. The messenger entry stands down while it owns the
+    // slot (C.sceneryDockOwned), and takes it back when this releases it.
+    function setSceneryOwner(owned) {
+      if (S.sceneryDocked === owned && C.sceneryDockOwned === owned) return;
+      S.sceneryDocked = owned;
+      C.sceneryDockOwned = owned;
+      window.dispatchEvent(new Event("ws-companion-scenery-dock"));
+    }
+
+    function releaseSceneryDock() {
+      if (!S.sceneryDocked) return;
+      clearRailDock();
+      setSceneryOwner(false);
+    }
+
+    function layoutScenery() {
+      const scene = S.currentConfig?.stageScene;
+      const wide = !!scene && scene !== "off" && railDocked(S.vw);
+      const railRect = S.rail?.getBoundingClientRect();
+      const slotEl = S.rail?.querySelector("#rail-companion-slot");
+      const railStyle = S.rail && typeof getComputedStyle === "function" ? getComputedStyle(S.rail) : null;
+      const railShown = !!(wide && S.rail && slotEl && railRect && railRect.width > 0 && railRect.height > 0 &&
+        (!railStyle || (railStyle.visibility !== "hidden" && railStyle.display !== "none")));
+      S.vrmRailVisible = false;
+      setBodyHit(false);
+      S.node.dataset.dock = "hidden";
+      S.node.dataset.avoiding = "0";
+      S.home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
+      S.stageOverlay.hidden = true;
+      S.hit.hidden = true;
+      S.dock.hidden = true;
+      S.crown.hidden = true;
+      syncLaptopHit();
+      if (!railShown) {
+        releaseSceneryDock();
+        S.grip.hidden = true;
+        bay?.show(false);
+        return;
+      }
+      // The entry must let go of the slot before this writes its attributes.
+      setSceneryOwner(true);
+      const bayScrollbar = bay?.measure?.();
+      const defaultH = computeRailVrmHeight(railRect);
+      const maxRailH = Math.max(152, Math.min(360, Math.round((railRect.height || S.vh) * 0.48)));
+      const targetH = Math.round(vrmSizing.value(defaultH, Math.max(S.vw, 400), maxRailH + 24));
+      const slotCss = targetH + "px";
+      const measuredSlot = S.rail.dataset.companionDock === "rail-slot" && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      if (S.rail.style.getPropertyValue("--companion-slot") !== slotCss) S.rail.style.setProperty("--companion-slot", slotCss);
+      if (S.rail.dataset.companionDock !== "rail-slot") S.rail.dataset.companionDock = "rail-slot";
+      if (slotEl.hidden) slotEl.hidden = false;
+      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : slotEl.getBoundingClientRect();
+      const width = Math.max(160, Math.round(slotRect.width || railRect.width));
+      const anchorLeft = Number.isFinite(slotRect.left) && slotRect.width > 0 ? slotRect.left : railRect.left;
+      const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
+      S.size = width;
+      S.vrmHeight = targetH;
+      syncSlotVars(anchorLeft, anchorBottom - targetH, Math.max(0, width - VRM_SPLITTER_TRIM_PX), targetH);
+      bay?.show(true);
+      S.grip.hidden = false;
+      bay?.layout(railRect, bayScrollbar);
+    }
+
+    // The bay grip's stored height is forgotten and the stage re-lays out.
+    function resetBay() {
+      bay?.reset();
+      invalidated();
+    }
+
     function layout() {
       if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
       if (railNodesDirty) { railNodesDirty = false; observeRailLayout(); }
@@ -270,6 +339,7 @@
       S.dpr = window.devicePixelRatio || 1;
       S.frameBox = S.frameElement?.getBoundingClientRect();
       if (!S.menu.hidden) controls.measure();
+      if (S.sceneryOnly) { layoutScenery(); return; }
       if (!deps.isVrm()) {
         clearRailDock();
         S.vrmRailVisible = false;
@@ -491,7 +561,7 @@
 
     function bindLayout(menuControls) {
       controls = menuControls;
-      const docked = () => deps.isVrm() && S.vrmRailVisible && railDocked(S.vw) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
+      const docked = () => (deps.isVrm() && S.vrmRailVisible || S.sceneryDocked) && railDocked(S.vw) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
       const resized = () => { deps.markVrmActivity(); invalidated(); };
       bay = C.stageBay?.create(S, { docked, changed: resized }) || null;
       vrmSizing = resizeControl(bay ? [S.grip, S.crown] : S.grip, S.options, () => S.vrmHeight, resized, {
@@ -674,7 +744,8 @@
       // Tab or an Escape return shows the pill via :focus-visible; seat it over the head.
       S.character.addEventListener("focus", placeBodyTip, S.options);
 
-      if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.mount === "function") {
+      // A scenery-only stage has no body: the messenger host owns the popup.
+      if (!S.sceneryOnly && window.WsCompanionMessenger && typeof window.WsCompanionMessenger.mount === "function") {
         window.WsCompanionMessenger.mount({
           getAnchorRect() {
             const slotEl = S.rail?.querySelector("#rail-companion-slot");
@@ -732,7 +803,9 @@
       if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
       railChanges?.disconnect();
       railResize?.disconnect();
-      clearRailDock();
+      // The messenger host's entry may hold the slot beside a scenery stage.
+      if (S.sceneryOnly) releaseSceneryDock();
+      else clearRailDock();
     }
 
     return {
@@ -743,6 +816,7 @@
       syncUnreadPop,
       abortVrmBreakout,
       resetSize,
+      resetBay,
       setHitArea,
       setBodyHit,
       clearRailDock,

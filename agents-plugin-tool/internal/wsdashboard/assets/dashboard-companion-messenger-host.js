@@ -151,7 +151,8 @@
     function want() {
       if (disposed) return "hidden";
       if (vrmDocked()) return "hidden";
-      if (railDocked() && allowDock() && railEls()) return "rail";
+      // A scenery-only stage holds the rail slot for its window bay.
+      if (railDocked() && allowDock() && !C.sceneryDockOwned && railEls()) return "rail";
       return "top";
     }
 
@@ -197,6 +198,8 @@
       if (open) window.WsCompanionMessenger?.reposition?.();
     }
     wideMq?.addEventListener?.("change", onChange, listen);
+    // The scenery stage takes or returns the rail slot (see stage-layout).
+    win.addEventListener("ws-companion-scenery-dock", onChange, listen);
     let observer = null;
     if (typeof MutationObserver === "function" && root) {
       observer = new MutationObserver(onChange);

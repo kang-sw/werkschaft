@@ -30,7 +30,7 @@
     }
   };
   function searchEntries(tr) {
-    return [{kind: "static", key: "dashboard.weather_enabled", target: "appearance-weather", section: "appearance",
+    return [{kind: "static", key: "dashboard.weather_enabled", target: "scenery-weather", section: "scenery",
       label: tr("js.settings.weather.title"), description: tr("js.settings.weather.description"), keywords: tr("js.settings.weather.search_keywords")}];
   }
   function create(ctx) {
@@ -40,7 +40,7 @@
     var root = el("section", "weather-card"), dead = false, busy = false, unavailable = false;
     root.id = "settings-weather-card";
     root.dataset.settingsKey = "dashboard.weather_enabled";
-    root.dataset.settingsSearchTarget = "appearance-weather";
+    root.dataset.settingsSearchTarget = "scenery-weather";
     root.setAttribute("tabindex", "-1");
     var title = el("h3", "", t("title"));
     var enabled = el("input"); enabled.type = "checkbox"; enabled.setAttribute("aria-label", t("enabled"));

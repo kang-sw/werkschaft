@@ -1,12 +1,12 @@
 /* Classic Settings fragment: ShaderPack dev folders (list, add, remove, reload).
    Writes go through the daemon's trusted-write gate; the row holds no timers or
-   subscriptions, so it needs no sync or destroy hook from the Appearance panel. */
+   subscriptions, so it needs no sync or destroy hook from the Scenery panel. */
 (function () {
   "use strict";
   var ROUTE = "/api/scenery/packs/dev", RELOAD = "/api/scenery/packs/reload";
 
   function searchEntries(tr) {
-    return [{kind: "static", key: "", target: "appearance-shader-dev", section: "appearance",
+    return [{kind: "static", key: "", target: "scenery-shader-dev", section: "scenery",
       label: tr("js.settings.appearance.shader_dev.title"), description: tr("js.settings.appearance.shader_dev.description"), keywords: tr("js.settings.appearance.shader_dev.search_keywords")}];
   }
 
@@ -38,7 +38,7 @@
     }
     var root = el("section", "shader-dev-card"), busy = false, loaded = false, unavailable = false, folders = [], sequence = 0;
     root.id = "settings-shader-dev-card";
-    root.dataset.settingsSearchTarget = "appearance-shader-dev";
+    root.dataset.settingsSearchTarget = "scenery-shader-dev";
     root.setAttribute("tabindex", "-1");
     var title = el("h3", "", t("js.settings.appearance.shader_dev.title"));
     title.id = "settings-shader-dev-title";
