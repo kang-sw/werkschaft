@@ -94,16 +94,57 @@ func TestWindowsDeletePendingMapsToNotExistWhileRealACLDeniedStaysPermission(t *
 			t.Fatalf("GetTokenUser: %v", err)
 		}
 		sid := user.User.Sid.String()
+		assertDenyMask := func(path string, wantMask windows.ACCESS_MASK) {
+			t.Helper()
+			sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+			if err != nil {
+				t.Fatalf("GetNamedSecurityInfo(%q): %v", path, err)
+			}
+			dacl, _, err := sd.DACL()
+			if err != nil || dacl == nil || dacl.AceCount == 0 {
+				t.Fatalf("missing fixture DACL on %q: %v", path, err)
+			}
+			// Simple allow and deny ACEs share the header/mask/SID layout.
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if err := windows.GetAce(dacl, 0, &ace); err != nil {
+				t.Fatal(err)
+			}
+			owner := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if ace.Header.AceType != windows.ACCESS_DENIED_ACE_TYPE || ace.Mask != wantMask || !owner.Equals(user.User.Sid) {
+				t.Fatalf("fixture deny ACE on %q = %s, want mask 0x%x for %s", path, sd.String(), wantMask, sid)
+			}
+			t.Logf("installed deny ACE on %q: mask=0x%x SID=%s", path, ace.Mask, owner)
+		}
 		// Windows permits deletion through DELETE_CHILD on the parent even
 		// when the file denies DELETE. Deny that alternate grant as well so
 		// this fixture exercises a genuine deletion permission error. The
-		// owner retains implicit WRITE_DAC for restoring both DACLs.
+		// numeric mask 0x40 is FILE_DELETE_CHILD; SDDL DC means DS_CREATE_CHILD
+		// (0x2), not the filesystem right. Keep READ_CONTROL and WRITE_DAC
+		// available for inspecting and restoring both DACLs.
 		t.Cleanup(func() {
 			setFileDACLFromSDDL(t, dir, "D:P(A;;FA;;;"+sid+")")
 			setFileDACLFromSDDL(t, path, "D:P(A;;FA;;;"+sid+")")
 		})
-		setFileDACLFromSDDL(t, dir, "D:P(D;;DC;;;"+sid+")(A;;FA;;;"+sid+")")
-		setFileDACLFromSDDL(t, path, "D:P(D;;FA;;;"+sid+")")
+		setFileDACLFromSDDL(t, dir, "D:P(D;;0x40;;;"+sid+")(A;;FA;;;"+sid+")")
+		setFileDACLFromSDDL(t, path, "D:P(D;;0x10001;;;"+sid+")(A;;FA;;;"+sid+")")
+		assertDenyMask(dir, 0x40) // FILE_DELETE_CHILD
+		assertDenyMask(path, windows.DELETE|windows.FILE_READ_DATA)
+
+		// Prove the parent remains traversable and the exact NT DELETE open
+		// used by removeFile reaches STATUS_ACCESS_DENIED, not DELETE_PENDING.
+		parent, base, _, err := openParentDirHandle(path)
+		if err != nil {
+			t.Fatalf("openParentDirHandle(ACL fixture): %v", err)
+		}
+		defer windows.CloseHandle(parent)
+		h, err := ntOpenFileRelative(parent, base, windows.DELETE, windows.FILE_OPEN_REPARSE_POINT|windows.FILE_NON_DIRECTORY_FILE)
+		if err == nil {
+			_ = windows.CloseHandle(h)
+			t.Fatal("NT DELETE open unexpectedly succeeded on ACL-denied file")
+		}
+		if !errors.Is(err, windows.STATUS_ACCESS_DENIED) {
+			t.Fatalf("NT DELETE open = %v, want STATUS_ACCESS_DENIED", err)
+		}
 
 		if f, err := openReadFile(path); err == nil {
 			_ = f.Close()
