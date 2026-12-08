@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -578,6 +579,188 @@ func TestSessionRecordCacheWakeEvictsMissingAndFailedLoads(t *testing.T) {
 			c.readFile = func(string) ([]byte, error) { return []byte(`{"root":"new"}`), nil }
 			if got := recordCacheRead(t, c, path).Root; got != "new" {
 				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestSessionRecordCacheReclaimsHistoricalKeys(t *testing.T) {
+	for _, mode := range []string{"forgetKey", "forgetReply", "prune", "transient-fail", "forgetIfUnchanged"} {
+		t.Run(mode, func(t *testing.T) {
+			caches, store, d, now := sharedRecordFixture(t)
+			c := caches.cache(d)
+			base := *now
+			for i := range 24 {
+				// Step the shared clock well past keyRetentionAge+pruneScanCadence per cycle
+				// so maybePrune triggers every iteration without OS file timestamp races.
+				*now = base.Add(time.Duration(i) * (pruneScanCadence + time.Second))
+				key, err := store.mint(fmt.Sprintf("/cycle-%03d", i), roleLead, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := d.partPath(key, partKey)
+				_ = recordCacheRead(t, c, path)
+				switch mode {
+				case "forgetKey":
+					c.forgetKey(key)
+				case "forgetReply":
+					c.forgetReply(wsmailbox.ReplyID(key))
+				case "prune":
+					// Write-through set mtime near real time; advance clock past keyRetentionAge.
+					*now = time.Now().Add(keyRetentionAge + pruneScanCadence + time.Duration(i+1)*(pruneScanCadence+time.Second))
+					store.maybePrune()
+				case "transient-fail":
+					*now = now.Add(c.ttl)
+					c.readFile = func(string) ([]byte, error) { return nil, fs.ErrPermission }
+					if _, _, err := c.read(path, func() any { return new(sessionKeyRecord) }); !errors.Is(err, fs.ErrPermission) {
+						t.Fatalf("cycle %d: %v", i, err)
+					}
+					c.readFile = nil
+					c.mu.Lock()
+					seqLen, entryLen := len(c.seq), len(c.entries)
+					c.mu.Unlock()
+					if seqLen != 0 || entryLen != 0 {
+						t.Fatalf("cycle %d transient failure kept seq=%d entries=%d", i, seqLen, entryLen)
+					}
+					c.forgetReply(wsmailbox.ReplyID(key))
+				case "forgetIfUnchanged":
+					seq := c.seqOf(path)
+					c.forgetIfUnchanged(path, seq)
+					c.forgetReply(wsmailbox.ReplyID(key))
+				}
+				c.mu.Lock()
+				seqLen, entryLen, replyLen := len(c.seq), len(c.entries), len(c.byReply)
+				c.mu.Unlock()
+				if seqLen != 0 || entryLen != 0 || replyLen != 0 {
+					t.Fatalf("cycle %d retained seq=%d entries=%d byReply=%d", i, seqLen, entryLen, replyLen)
+				}
+			}
+			// A new live key remains readable after floor advancement and stays bounded.
+			*now = now.Add(pruneScanCadence + time.Second)
+			liveKey, err := store.mint("/live", roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			livePath := d.partPath(liveKey, partKey)
+			before := wsstate.FileIOCounters()
+			if got := recordCacheRead(t, c, livePath).Root; got != "/live" {
+				t.Fatalf("live root=%q, want /live", got)
+			}
+			if got := recordIODelta(before, ""); got != 0 {
+				t.Fatalf("live key read did %d FileIO ops", got)
+			}
+			c.mu.Lock()
+			seqLen, entryLen := len(c.seq), len(c.entries)
+			c.mu.Unlock()
+			if seqLen > 1 || entryLen > 1 {
+				t.Fatalf("live maps exceeded bound: seq=%d entries=%d", seqLen, entryLen)
+			}
+		})
+	}
+}
+
+func TestSessionRecordCacheReclaimFencesABA(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%v", cached), func(t *testing.T) {
+			caches, store, d, now := sharedRecordFixture(t)
+			external := newSessionStore()
+			external.now = store.now
+			key, err := external.mint("/old", roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := caches.cache(d)
+			path := d.partPath(key, partKey)
+			if cached {
+				if got := recordCacheRead(t, c, path).Root; got != "/old" {
+					t.Fatalf("prime=%q", got)
+				}
+				*now = now.Add(c.ttl)
+			}
+			staleSeq := c.seqOf(path)
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			var calls atomic.Int64
+			c.readFile = func(p string) ([]byte, error) {
+				data, err := os.ReadFile(p)
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return data, err
+			}
+			var got string
+			var readErr error
+			go func() {
+				_, v, err := c.read(path, func() any { return new(sessionKeyRecord) })
+				readErr = err
+				if err == nil {
+					got = v.(*sessionKeyRecord).Root
+				}
+				close(done)
+			}()
+			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "stale load exited", done) })
+			wstestutil.WaitSignal(t, "stale load captured old bytes", entered)
+			c.forgetKey(key)
+			c.mu.Lock()
+			_, retainedSeq := c.seq[path]
+			_, retainedEntry := c.entries[path]
+			c.mu.Unlock()
+			if retainedSeq || retainedEntry || c.seqOf(path) == staleSeq {
+				t.Fatalf("forgetKey failed to reclaim or advance floor (retainedSeq=%v retainedEntry=%v)", retainedSeq, retainedEntry)
+			}
+			staleBytes, err := json.Marshal(sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: "/stale"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Stale discovery cannot resurrect after reclamation.
+			c.installIfUnchanged(path, staleBytes, false, staleSeq)
+			c.mu.Lock()
+			resurrected := c.entries[path] != nil
+			c.mu.Unlock()
+			if resurrected {
+				t.Fatal("stale installIfUnchanged resurrected reclaimed path")
+			}
+			// Write and cache a newer record for the same key.
+			if err := external.mutateRecordParts(key, partKey, partKey, func(r *sessionRecord) error {
+				r.Root = "/new"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			newBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.put(path, newBytes)
+			// Stale discovery cannot renew, forget, or overwrite the newer generation.
+			*now = now.Add(c.ttl / 2)
+			c.mu.Lock()
+			priorLoadedAt := c.entries[path].loadedAt
+			c.mu.Unlock()
+			c.renewIfUnchanged(path, staleSeq)
+			c.mu.Lock()
+			afterRenew := c.entries[path].loadedAt
+			c.mu.Unlock()
+			if !afterRenew.Equal(priorLoadedAt) {
+				t.Fatal("stale renewIfUnchanged touched newer generation")
+			}
+			c.forgetIfUnchanged(path, staleSeq)
+			c.installIfUnchanged(path, staleBytes, false, staleSeq)
+			c.mu.Lock()
+			keptNew := c.entries[path] != nil
+			c.mu.Unlock()
+			if !keptNew {
+				t.Fatal("stale forgetIfUnchanged dropped newer generation")
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "stale load retried", done)
+			if readErr != nil || got != "/new" {
+				t.Fatalf("in-flight load=%q err=%v, want /new", got, readErr)
+			}
+			if cur := recordCacheRead(t, c, path).Root; cur != "/new" {
+				t.Fatalf("cache root=%q, want /new", cur)
 			}
 		})
 	}
