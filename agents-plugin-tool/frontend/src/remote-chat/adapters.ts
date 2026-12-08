@@ -542,8 +542,10 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         const capability = envelope.type === "directory_snapshot" ? { attachments: envelope.attachments ?? false }
           : envelope.type === "directory_delta" && envelope.attachments !== undefined ? { attachments: envelope.attachments } : {};
         const next = { ...(moved ?? this.host), ...capability, last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
-        if (await this.remoteOptions.persistHost?.(next, this.host, () => !this.stopped && this.socket === socket) === false) return;
-        if (this.stopped || this.socket !== socket) return;
+        const generation = this.generation;
+        if (await this.remoteOptions.persistHost?.(next, this.host, () => !this.stopped && this.socket === socket && generation === this.generation) === false) return;
+        if (this.stopped || generation !== this.generation) return;
+        // A committed cursor or relay move survives a transient socket drop.
         this.host = next;
         if (moved) {
           if (this.socket === socket) this.write({ type: "ack", up_to_seq: seq }, socket);
