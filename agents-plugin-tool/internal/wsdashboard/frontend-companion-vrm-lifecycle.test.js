@@ -6,7 +6,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
-const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm"];
+const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm"];
 
 function makeEl(tag, doc) {
   const el = {
@@ -87,9 +87,9 @@ async function makeHarness({ parse, compile, onReady }) {
     const presets = { neutral: {}, blink: {}, happy: {}, sad: {}, angry: {}, relaxed: {}, surprised: {} };
     return { shared, other, root, vrm: {
       meta: { metaVersion: "1" }, scene: root,
-      humanoid: { getNormalizedBoneNode: n => (n === "head" ? head : n === "chest" ? chest : null) },
-      expressionManager: { presetExpressionMap: presets, customExpressionMap: {}, expressions: Object.keys(presets).map(expressionName => ({ expressionName })), setValue() {} },
-      lookAt: { target: null }, update(dt) { calls.updates++; calls.dts.push(dt); root.updateMatrixWorld(true); } } };
+      humanoid: { getNormalizedBoneNode: n => (n === "head" ? head : n === "chest" ? chest : null), update() { calls.updates++; root.updateMatrixWorld(true); } },
+      expressionManager: { presetExpressionMap: presets, customExpressionMap: {}, expressions: Object.keys(presets).map(expressionName => ({ expressionName })), setValue() {}, update() {} },
+      lookAt: { target: null, update(dt) { calls.dts.push(dt); } }, update(dt) { calls.updates++; calls.dts.push(dt); root.updateMatrixWorld(true); } } };
   }
   C.vrmRuntimeLoader = async () => ({
     THREE: { ...THREE, WebGLRenderer: StubRenderer },

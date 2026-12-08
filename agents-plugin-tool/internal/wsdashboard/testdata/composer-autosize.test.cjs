@@ -7,7 +7,7 @@ const start = source.indexOf('  var cmeasure =');
 const end = source.indexOf('  // post sends', start);
 assert(start >= 0 && end > start, 'production autosize setup exists');
 const sizing = source.slice(start, end);
-const input = source.match(/ctext\.addEventListener\("input", function \(\) \{ grow\(\);[^\n]+/);
+const input = source.match(/ctext\.addEventListener\("input", function \(\) \{\n      var jank =[^\n]+\n      try \{ grow\(\);[^\n]+\n      finally \{[^\n]+\n    \}\);/);
 assert(input, 'production input owner exists');
 
 function harness({ capsules = false, native = false } = {}) {

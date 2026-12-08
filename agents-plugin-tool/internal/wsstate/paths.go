@@ -440,7 +440,7 @@ func canonicalPath(path string) (string, error) {
 }
 
 // canonicalPathResolved is canonicalPath also reporting whether symlink
-// evaluation succeeded (false when the path does not exist yet).
+// evaluation succeeded for the entire path (false when its leaf is missing).
 func canonicalPathResolved(path string) (string, bool, error) {
 	if path == "" {
 		return "", false, errors.New("empty path")
@@ -450,10 +450,26 @@ func canonicalPathResolved(path string) (string, bool, error) {
 		return "", false, err
 	}
 	evaluated, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return filepath.Clean(abs), false, nil
+	if err == nil {
+		return filepath.Clean(evaluated), true, nil
 	}
-	return filepath.Clean(evaluated), true, nil
+	// Resolve the existing prefix even before the cache home is created.
+	// Otherwise a symlinked ancestor (for example macOS /var) changes the
+	// registry cache key between the first resolve and subsequent writes.
+	missing := ""
+	for prefix := abs; errors.Is(err, os.ErrNotExist); {
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			break
+		}
+		missing = filepath.Join(filepath.Base(prefix), missing)
+		prefix = parent
+		evaluated, err = filepath.EvalSymlinks(prefix)
+		if err == nil {
+			return filepath.Join(evaluated, missing), false, nil
+		}
+	}
+	return filepath.Clean(abs), false, nil
 }
 
 // cacheHomeCanonical memoizes the cache home's symlink resolution for the

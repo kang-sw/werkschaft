@@ -26,6 +26,7 @@ func TestEnsureCreatesStableProjectAndWorktreeLayout(t *testing.T) {
 		t.Fatalf("Ensure returned error: %v", err)
 	}
 
+	cache = canonicalForTest(t, cache)
 	canonRepo := canonicalForTest(t, repo)
 	wantProjectKey := wantKey(canonRepo)
 	if project.ProjectKey != wantProjectKey {
