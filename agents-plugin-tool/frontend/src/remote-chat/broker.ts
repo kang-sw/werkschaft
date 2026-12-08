@@ -221,7 +221,7 @@ export class RemoteChatBroker {
       for (const room of this.conversations.values()) {
         if (room.members.some((m) => m.host_id === adapter.hostId)) adapter.ownConversation(room.conv_id);
       }
-      this.unsubscribe.set(adapter.hostId, adapter.subscribe((event) => this.receive(adapter.hostId, event)));
+      this.unsubscribe.set(adapter.hostId, adapter.subscribe((event) => this.receive(adapter.hostId, event, adapter)));
       await this.retryForwardingNow();
     });
   }
@@ -388,22 +388,26 @@ export class RemoteChatBroker {
     this.contacts.set(contactKey(contact.host_id, contact.session_reply_id), contact);
   }
 
-  receive(hostId: string, event: AdapterEvent): Promise<void> {
-    return this.enqueue(() => this.receiveEvent(hostId, event));
+  receive(hostId: string, event: AdapterEvent, source?: HostAdapter): Promise<void> {
+    const expected = structuredClone(source?.hostRecord ?? this.hosts.get(hostId));
+    return this.enqueue(async () => {
+      if (source && this.adapters.get(hostId) !== source) return;
+      await this.receiveEvent(hostId, event, expected);
+    });
   }
 
-  private async receiveEvent(hostId: string, event: AdapterEvent): Promise<void> {
+  private async receiveEvent(hostId: string, event: AdapterEvent, expected?: HostRecord): Promise<void> {
     if (event.type === "transfer_approval_request" || event.type === "transfer_approval_status") { await this.approvals.receive(hostId, event); return; }
     if (event.type === "room_sync_manifest") { await this.roomSync.manifest(hostId, event); return; }
     if (event.type === "room_sync_event") { await this.roomSync.event(hostId, event); return; }
     if (event.type === "directory_snapshot" || event.type === "directory_delta") {
       const reconcile = this.roomSync.capability(hostId, event.daemon_room_fanout, event.type === "directory_snapshot");
       if (event.type === "directory_snapshot" || event.attachments !== undefined) {
-        const host = this.hosts.get(hostId);
-        if (host) {
-          const expected = { ...host };
+        const host = expected && { ...expected };
+        if (host && expected) {
           host.attachments = !host.is_local && event.attachments === true;
-          if (await this.store.putHostProgress(host, expected)) this.emit({ type: "host", host });
+          if (!await this.store.putHostProgress(host, expected)) return;
+          this.hosts.set(hostId, host); this.emit({ type: "host", host });
         }
       }
       this.directoryHosts.add(hostId);
@@ -440,9 +444,8 @@ export class RemoteChatBroker {
       return;
     }
     if (event.type === "revoked") {
-      const host = await this.store.getHost(hostId);
-      if (host) {
-        const expected = { ...host };
+      const host = expected && { ...expected };
+      if (host && expected) {
         host.status = "revoked";
         host.updated_at = this.stamp();
         if (!await this.store.putHostProgress(host, expected)) return;

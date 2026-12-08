@@ -33,6 +33,7 @@ export type AdapterEvent =
   | ({ type: "cf_deploy_progress" } & CFDeployStatus);
 
 export interface HostAdapter {
+  readonly hostRecord?: HostRecord;
   readonly hostId: string;
   readonly isLocal: boolean;
   readonly tracksRelayAccept?: boolean;
