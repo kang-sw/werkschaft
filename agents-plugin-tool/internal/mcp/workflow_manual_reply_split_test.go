@@ -25,7 +25,7 @@ func TestWorkflowManualOmitsReplySplitGuidance(t *testing.T) {
 func TestWorkflowManualDefaultViewGuidance(t *testing.T) {
 	s, _, key := tierManualFixture(t)
 	manual := callToolWithKey(t, s, 3, key, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
-	for _, want := range []string{"author", "by default", "1–2 line confirmations", "<v:article>", "<v:beat num=", "<v:lead>", "<v:compare>", "<v:deep>", "<v:mermaid>"} {
+	for _, want := range []string{"<ws:view>", "by default", "# Interactive views", "short confirmations plain"} {
 		if !strings.Contains(manual, want) {
 			t.Fatalf("manual missing %q", want)
 		}

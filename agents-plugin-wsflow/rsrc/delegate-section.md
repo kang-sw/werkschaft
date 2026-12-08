@@ -1,82 +1,33 @@
 ## Delegate ({{.SkillNamespace}}:lead-delegate)
 
-Hand a bounded task to a native executor and carry it through follow-ups.
+Bounded task to executor, including follow-ups.
 
 ### Gate
 
-Apply before dispatch, and again when scope changes.
-
-- Outcome settled and files nameable up front → delegate.
-- Any of these → capture a ticket through {{.SkillNamespace}}:lead-ticket,
-  then {{.SkillNamespace}}:lead-run:
-  - a decision is still open
-  - new structure: a type, exported symbol, module, or external contract
-  - the work spans phases or outlives this session
-  - the scope cannot be named up front
-- A ticket already owns the work → {{.SkillNamespace}}:lead-run. Exception: a
-  trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open
-  decision or new structure, and zero design or compatibility risk → propose
-  {{.SkillNamespace}}:lead-delegate instead; on the user's yes, delegate it
-  and close the ticket with `{{.McpNamespace}}/tickets.close`, citing the
-  commit.
-- A local repair of {{.SkillNamespace}}:lead-review findings → this gate.
-- Needing review is no reason for a ticket: review follows the commit. With a
-  `review-track` in the project's `AGENTS.md` `### Review Policy`, its sweep
-  covers the commits; otherwise offer {{.SkillNamespace}}:lead-review once
-  the executor returns.
+- Recheck on scope change: settled outcome, nameable files → delegate.
+- Open decisions/new type/export/module/contract, phases/outliving session/unnameable scope → Ticket then Run.
+- Existing ticket → Run; trivial todo/ready 1–2 files, no design/compatibility risk/open decision/new structure → propose Delegate; user yes
+  permits close citing commit.
+- Review repair uses this gate. Review need alone requires no ticket: review-track sweep covers commits, otherwise offer Review.
 
 ### Assignment
 
-- Give: outcome, input paths, permitted actions within the user's existing
-  authorization, verification, and the boundary at which to return.
-- Give settled constraints; keep this conversation's decisions with you.
-- Size: the workflow manual's tier rule.
-- Command execution → `ops-runner`: builds, tests, linters, generated
-  assets, named service or environment restarts, and git inspection. This
-  includes committing or non-force pushing command-produced output when
-  the assignment asks.
+Give outcome, paths, authorized actions, settled constraints, verification, return boundary; size by Choosing a tier.
+- Source/tests/mechanical docs/config → `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>", context: {plan_stem: <short
+  kebab-case>})` with lead session_key.
+- UI/visual/interactive dominant leaf → delegate-implementer:design:<size>; logic/backend/data default.
+- Other checkout: root_override + same spawn worktree; explicit-render path, returned prompt/tier (model/effort if host needs them), **authority:
+  "workdir-write"**.
+- Write render's **plan-path before spawn**, immutable afterwards; instructions via messages. No executor commits it → delete.
+- Commands/builds/tests/linters/assets/restarts/Git inspection → **Bundled launch** ops-runner[:<size>], authority: "workdir-write";
+  commit/non-force push only if assigned. Flow-owned git.* stays lead-owned.
+- Reader prose → **Bundled launch** prose-writer[:<size>], authority: "workdir-write"; mixed: code then prose.
+- Investigation → **Bundled launch** explore[:<size>], authority: "read-only", sources/gaps required.
+- Other tasks → **Bundled launch** delegate-report:<size>, explicit assignment authority.
 
-  **Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write", prompt: <assignment>.
-- Hand edits of source, tests, mechanical docs, or configuration → explicitly
-  render `delegate-implementer` using
-  `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>")`
-  with your `session_key` and hidden
-  `context: {plan_stem: <short kebab-case task name>}`. For a leaf whose
-  primary deliverable is UI, visual, or interactive behavior (including a
-  mixed leaf where that behavior dominates), name the `design` group:
-  `delegate-implementer:design:<size>`. Keep logic, backend, and data work
-  on the default group. When the executor
-  commits in another checkout, pass it as `root_override` and use the same
-  `worktree` on hosted spawn. Use the manual's explicit render launch
-  path with the returned prompt, `recommended-tier:` passed as returned,
-  and `recommended-model:` / `recommended-reasoning-effort:` where the spawn
-  idiom takes a model. Write the reserved plan first as described below.
-- Bounded reader-facing prose → **Bundled launch** `prose-writer[:<size>]`, authority: "workdir-write", prompt: <assignment>. Split mixed code-and-prose tasks:
-  code first (`delegate-implementer`), then prose against the landed change.
-- Anything else → `delegate-report`. For evidence gathering, require
-  sources and material gaps in the assignment.
+### Continuity and return
 
-  **Bundled launch** `delegate-report:<size>`, authority: <assignment authority>, prompt: <assignment>; choose the size explicitly.
-- `project_mode: plain` → apply `### Git`; state plain mode in the assignment so the executor skips branching/committing, and offer no {{.SkillNamespace}}:lead-review afterwards.
-- The render returned a `plan-path:` line → write the brief into that file
-  before spawning. Never edit it after; later instructions go in messages.
-  No executor commits it (not spawned, stopped, failed) → delete it.
-
-### Continuity
-
-- New assignment or independent judgment → fresh agent.
-- Follow-up on the same assignment → same agent.
-- Keep label, handle, purpose, state, last result, and next instruction
-  through compaction.
-- Handle lost → fresh agent with those, stated as a replacement.
-
-### Return
-
-The executor ends with the `delegate-report` block.
-
-- `done` → check `result` against the assignment; corrections go to the
-  same agent.
-- `blocked` or `ask-user` → relay `tell_user` and `ask` to the user; send
-  the answer to the same agent.
-- Broader scope reported → capture a ticket carrying the brief; never widen
-  the assignment.
+Follow-up: same executor via `{{.McpNamespace}}/mailbox.send`; new assignment/judgment: fresh.
+Preserve label/handle/purpose/state/result/next instruction; lost handle → explicit replacement.
+delegate-report: done → check assignment, corrections same agent; blocked/ask-user → relay tell_user/ask, answer same agent.
+Broader scope → ticket carrying brief; never widen assignment.

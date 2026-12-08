@@ -424,20 +424,31 @@ func injectWorktreeProfiles(body, block string) string {
 	return injectAtSectionEnd(body, "### Git", block)
 }
 
-// injectParallelWorktreeDirective places the active per-worktree parallel mode
-// directive right inside "### Worktree-based work mode" (falling back to the
-// end of "### Git" or the document end if a custom override dropped the heading).
-func injectParallelWorktreeDirective(body string) string {
-	const directive = "> **Active:** " + wsagent.ParallelWorktreeDirective
-	lines := strings.Split(body, "\n")
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "### Worktree-based work mode" {
-			insert := []string{"", directive}
-			out := append(append(append([]string{}, lines[:i+1]...), insert...), lines[i+1:]...)
-			return strings.Join(out, "\n")
-		}
+// parallelWorktreeProcedure is emitted only for active Git worktrees.
+// Keep it inline: compaction must not require an on-demand procedure lookup.
+const parallelWorktreeProcedure = `#### Parallel mode
+
+- Strict dependencies only: blocked-by, prerequisite related/parent, body need-first; overlapping files never defer units.
+- 2+ finished eligible branches/same target: {{ns}}/git.merge_plan(format: "json"), batches <=32 in dependency order, branch-name ties; finish each batch before next.
+- Keep target/source snapshot OIDs; moved tips or conflict repairs require replan. Surface planner errors.
+- Land clean wave serially via {{ns}}/git.merge with release guards. Inspect interactions/overlap hints after earlier merges, delegate resolution/tests; resolve target conflicts/checkout ownership before writing.
+- review_watermark stops the wave: follow diagnostic routes, never replan around refusal.
+- Replan remaining against real target; land waves until empty, then delegate conflict clusters via {{ns}}:lead-delegate.
+- Parallel clusters only when every pair is mutually in parallel_safe_with; pooled full worktrees/bound keys, serial inside cluster.
+- Assign branches/target OID/conflict paths/tests. Delegate verifies assigned target OID, every repaired branch in clean wave, passing tests; moved target: report observed OID/tips.
+- Delegate reports repaired tips/releases checkout; lead replans current target and lands serially. Report commits/conflicts/tests/skips/unresolved decisions with evidence.
+- Single branch or runtime without planner after target moved: inspect git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>; delegate conflicts/interactions/tests.
+`
+
+// injectParallelWorktreeDirective places active guidance in the worktree
+// section, falling back to Git or the document end for custom overrides.
+func (s *Server) injectParallelWorktreeDirective(body string) string {
+	block := "> **Active:** " + wsagent.ParallelWorktreeDirective + "\n\n" +
+		s.namespaced(parallelWorktreeProcedure)
+	if strings.Contains(body, "### Worktree-based work mode") {
+		return injectAtSectionEnd(body, "### Worktree-based work mode", block)
 	}
-	return injectAtSectionEnd(body, "### Git", directive)
+	return injectAtSectionEnd(body, "### Git", block)
 }
 
 // injectAtSectionEnd places block at the end of the section that heading
@@ -734,7 +745,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			// the occupied-root banner is always safe to inject here.
 			if !plain {
 				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(canonical) {
-					body = injectParallelWorktreeDirective(body)
+					body = s.injectParallelWorktreeDirective(body)
 				}
 				body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), canonical))
 			}
@@ -812,7 +823,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			body = injectBootstrapStalenessWarning(body, computeManualsFor(rec.Root, plain))
 			if !plain {
 				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
-					body = injectParallelWorktreeDirective(body)
+					body = s.injectParallelWorktreeDirective(body)
 				}
 				body = injectBootstrapStalenessWarning(body, s.reviewWatermarkNudge(rec.Root, key))
 			}

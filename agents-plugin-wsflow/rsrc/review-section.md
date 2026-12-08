@@ -1,87 +1,41 @@
 ## Review ({{.SkillNamespace}}:lead-review)
 
-You review work you did not write: a contributor branch, or a commit range
-(the release gate's sweep). A `review-handler` worker runs the reviewers and
-stamps the ledger; you resolve the target and carry the decisions to the
-user.
+review-handler owns reviewers/ledger; lead target/decisions.
 
 ### Target
 
-- `range: <base>..<head>` → range scenario: no checkout; config optional.
-- `branch`, or no argument → branch scenario: load
-  `ai-docs/_review.local.md` (absent → follow
-  `{{.McpNamespace}}/playbook.read(name: "review-config")` first), record the
-  current branch, fetch and check out the target per the config's Remote
-  section, and offer to restore the branch afterwards. Its range is
-  `<merge-base>..<head>`.
-- Both given → range wins.
-- `{{.McpNamespace}}/git.diff(mode: "stat")` (a range:
-  `git.diff(range, mode: "stat")`) shows a configured blocked path → report
-  the paths, stop, and offer removing them from the branch or abandoning the
-  review.
-- Config checklist items → the user, in one response.
+- Range base..head wins; no checkout, config optional.
+- Branch/default: ai-docs/_review.local.md (absent → `{{.McpNamespace}}/playbook.read(name: "review-config")`); record branch,
+  fetch/checkout per Remote, offer restore; range merge-base..head.
+- git.diff stat on target/range: configured blocked paths → report/stop, offer removal/abandonment. Config checklist → user together.
+- Release gate yes **only** when invoked by Ship's gate; otherwise no.
 
 ### Review
 
-1. Spawn a review handler that can spawn children.
-
-   **Bundled launch** `review-handler`, authority: "workdir-write", prompt: <task block>.
-
-   Task block:
-
-   ```text
-   Scenario: range | branch. Range: <base>..<head>. Config: <path> | none.
-   Authority: <the ticket or inline contract the change names> | none.
-   Block ticket: <stem the fix routes to> | none.
-   Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
-   Retry: <prior findings artifact and prior reviewed SHA> | none.
-   ```
-
-   A handler can spawn reviewers only at or below its own tier. If the review
-   requires a higher tier, render the handler and perform its review yourself;
-   its asks go straight to the user.
-
-2. Its report → relay the outcome and `findings` in the user's language.
-   `ask-user` → put `ask` to the user and resume it with the answer.
-3. Range scenario → commit the ledger it stamped with
-   `{{.McpNamespace}}/git.commit`, recording as `followups` entries of
-   category `review`, content `<path>:<line> <one-line summary>`: each
-   reported `followups:` line at its level, and each Important you or the
-   user accept without a fix at level `important`.
-   `{{.McpNamespace}}/git.followups` reads them back at the next release
-   gate. For a release-gate `concern`, record the accepted finding IDs and
-   dispositions against the stamped range in the commit's AI Context.
+**Bundled launch** `review-handler`, authority: "workdir-write", child-spawn capable. Higher tier unavailable → perform rendered handler,
+asks to user.
+Task:
+```text
+Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
+Release gate: yes | no. Accepted dispositions: <finding ID/disposition> | none.
+Retry: <prior findings artifact and prior reviewed SHA> | none.
+```
+Relay findings/outcome in user's language; ask-user → user then same handler.
+Range → git.commit ledger: followups review/path:line summary/level; unfixed accepted Important=important. git.followups at ship; gate
+concern IDs/dispositions in AI Context.
 
 ### Outcome
 
-- `clear` → branch scenario: merge per the config's Merge Approval Method,
-  else ask "Merge?" and merge on confirmation; then notify per its
-  Notification Method. Range scenario: ends at the step-3 commit.
-- `fix` → ask: fix locally, or post to the contributor.
-  - Locally → `{{.SkillNamespace}}:lead-delegate` with the findings path and
-    the reviewed target, as a bounded repair. Its routing gate requires a
-    ticket → `{{.SkillNamespace}}:lead-ticket` with those inputs, then
-    `{{.SkillNamespace}}:lead-run` with the ready ticket.
-  - Repair done → re-review the repaired target with the prior findings
-    artifact and prior reviewed SHA on every retry. Keep the original range
-    base for the ledger and extend its head through the repair commits.
-  - Contributor → the config's Comment Method, else hand over the path.
-- `judgment` → for a release gate, return the unresolved decision to ship.
-  Otherwise discuss the findings with the user using the workflow manual's
-  `### Discussion` posture.
+- clear: branch → config Merge Approval Method else ask “Merge?”, then Notification Method; range → ledger commit terminal.
+- fix: ask local/contributor. Local → Delegate findings path/reviewed target, bounded repair; **only Gate** requires Ticket/Run. Contributor
+  → Comment Method else path.
+- Re-review: prior artifact **and prior reviewed SHA every retry**; original base, head through repairs.
+- judgment: ordinary → Discussion; release gate → unresolved decision to Ship.
+- **Release gate yes only:** one repair/re-review; repeated cause, second failed repair, scope growth → stop; blockers stay open. Return one
+  terminal result to {{.SkillNamespace}}:lead-ship: reviewed SHA, eligible cut SHA/none, open finding IDs.
 
-- Release gate → allow one bounded repair and re-review round by default.
-  A repeated root cause, second unsuccessful repair round, or scope growth
-  beyond the accepted repair contract stops another dispatch. Open blockers
-  stay open at the retry limit.
-- Return one terminal gate result to `{{.SkillNamespace}}:lead-ship` with
-  the reviewed SHA, eligible cut SHA or none, and open finding IDs.
+### Stops and output
 
-### Stops
-
-Merging; pushing or modifying a remote branch; the checklist response.
-
-### Output
-
-The outcome, the findings path, the merge decision, and the branch restored
-or the user's decision not to. All written artifacts in English.
+Stop at merge, remote push/modification, checklist response; ambiguous target/blocked handler → resolve first.
+Outcome/findings path/merge decision/branch restored or declined; artifacts English.

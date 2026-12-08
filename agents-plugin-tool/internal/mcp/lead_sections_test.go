@@ -22,14 +22,29 @@ func (r *installedSectionReader) InstalledLeadSection(key, name, body string) bo
 }
 
 func TestCorePlaybookReadRequiresInstalledSection(t *testing.T) {
+	for _, mode := range []string{"off", "on"} {
+		t.Run(mode, func(t *testing.T) { corePlaybookInstalledSection(t, mode) })
+	}
+}
+
+func corePlaybookInstalledSection(t *testing.T, mode string) {
 	regs := descriptorRegistrations()
 	reg := regs[wsagent.BackendClaude]
 	reg.PlaybookCommands = true
 	regs[wsagent.BackendClaude] = reg
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
+	if resp := callToolWithKey(t, s, 1, f.hosted, "config.tune", map[string]any{"key": "workflow.whiteboard_enabled", "value": mode}); isToolError(resp) {
+		t.Fatal(resp)
+	}
 	manual, err := RenderLeadManual(os.Environ(), f.root, HostedRender{Harness: "claude", PlaybookCommands: true}, f.hosted)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if standaloneQueue := strings.Contains(manual, "\n# Open Decision Queue\n"); standaloneQueue != (mode == "off") {
+		t.Fatalf("whiteboard %s: standalone queue present = %v", mode, standaloneQueue)
+	}
+	if boardSync := strings.Contains(manual, "omit standalone chat ODQ response block"); boardSync != (mode == "on") {
+		t.Fatalf("whiteboard %s: board sync present = %v", mode, boardSync)
 	}
 	reader := &installedSectionReader{testRecordReader: f.records, key: f.hosted, sections: wsrsrc.LeadSectionHashes(manual)}
 	if len(reader.sections) != 4 {

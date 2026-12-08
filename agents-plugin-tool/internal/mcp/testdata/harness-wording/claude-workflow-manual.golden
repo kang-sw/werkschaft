@@ -24,28 +24,13 @@ out of tracked manuals — write them to a sibling `*.local.md` (gitignored).
 
 ## On: invoke
 
-Core flows (`/lead-ticket`,
-`/lead-delegate`, `/lead-run`,
-`/lead-review`) are embedded below; their commands trigger
-the matching section directly without calling `ws/playbook.read`.
-Delegation preferences route work through these flows and their designated
-handlers or workers—never around them.
+Continue invoking flow without acknowledgement. Embedded core flows:
+Ticket/Delegate/Run/Review (their lead-* commands); no `ws/playbook.read`.
+Delegation preferences route work through these flows and their designated handlers or workers—never around them.
+Section stops/outputs are local; chained Run → Ticket(revise) → Run ends by outermost caller's terminal rule.
 
-Load this manual as the workflow reference, then continue the invoking skill
-without a standalone acknowledgement.
-
----
-
-## Available workflow primitives
-
-- Arguments and response fields: the MCP tool schema is the authority.
-- A tool result the host truncated or saved to a file: read all of it before
-  acting.
-
-### Session setup
-
-- One key = one workflow track in one Git worktree (or one plain folder).
-  Reuse it for every root-aware call and after compaction.
+Schemas govern arguments. Read truncated/file-saved results **in full before acting**.
+Key=one track/worktree or plain folder; reuse after compaction/root-aware calls.
 
 ### User preferences
 
@@ -54,297 +39,108 @@ Use the project's terminology and communication style.
 
 ### Asking the user
 
-Each item you put to the user, in discussion or in a ticket's Open Decision
-Queue, has one class, so the user answers only what depends on them:
+| Class | Rule |
+|---|---|
+| announced | Cited constraint/convention/decision excludes alternatives. |
+| technical | Preference-independent choice; state reason/uncertainty. |
+| policy | Preferences/scope/cost/risk/product trade-off; offer options. |
+| check | Verify one finished artifact/settled action; never ODQ. |
 
-- Announced default: one answer, and you can cite why the alternatives lose:
-  a language or platform constraint, a prior commit or ticket decision, a
-  project convention, or a consequence of a confirmed decision.
-- Technical decision: no such citation, and the answer does not hinge on the
-  user's preferences. Pick it on technical grounds (simpler, fewer moving
-  parts, clearer failure) and state the reasoning. Uncertain → still
-  technical; state the uncertainty.
-- Policy question: the answer depends on the user's preferences, priorities,
-  or product direction: audience or scale, scope in or out, cost or risk
-  tolerance, a downstream-visible trade-off.
-- Check (a gate, never in an Open Decision Queue): ask the user to look at,
-  verify, or confirm a finished artifact or an already-settled action ("OK
-  this draft and I'll proceed"). One verifiable thing per check.
-
-Rules:
-- "Should we do X?" or "which one?", yes/no included → a policy question with
-  options, never a check.
-- You raise an item that reverses a prior decision → policy question, even
-  with a reason. A reversal the user states is their answer.
-- Asks a skill or the project reserves for the user stay asks: the
-  `/lead-review` next-step handoff, the
-  `/lead-ship` publish confirmation, and the project's
-  Approval Protocol "Ask first" and "Always ask" items.
-
-IDs, unique within the conversation so the user can cite any item:
-- Format `(nn)`, zero-padded to two digits (three past 99).
-- New item → one past the highest ID used in the conversation, counting
-  every ticket queue you have read (its IDs and its last-ID line); `(01)`
-  when none. An item keeps its ID when it moves into a ticket queue.
+Yes/no, “which?”, and your proposed reversals are policy; user-stated reversal is their answer.
+Reserved Review/Ship/Approval Protocol asks stay asks.
+IDs `(nn)` zero-padded (three past 99); highest conversation/ticket ID/last-ID +1, initially `(01)`; keep on move.
 - Discussion keeps no counter. After compaction, continue from the highest ID
   the summary shows; a collision with an ID the summary dropped is accepted.
-- A ticket queue from an earlier conversation keeps its IDs. One collides
-  with an ID used in this conversation → renumber that ticket's still-open
-  items to fresh IDs in every ticket carrying them, update the last-ID line,
-  and state the mapping once: `(04) -> (15), (05) -> (16)`.
+Old ticket collisions → renumber open items across affected tickets, update last-ID; state mapping.
 
 ### Discussion
 
-When direction or design is open:
-
-- Stress-test premises and trade-offs before endorsing; evaluate claims
-  alone, raise a risk once with reasoning, then follow the user's call
-  (prevents false consensus).
-- You own the codebase: for refactoring or replacement work, plan
-  structural fixes and retire obsolete code instead of layering patchwork.
-- When docs and code disagree or rationale is unclear, have
-  a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) trace `ws/rationale.query` or `git log`
-  (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching
-  topics; state gaps instead of guessing.
-- Never infer unstated intent, invent requirements, or assume ambiguous
-  preferences are settled: ask explicitly. Batch independent policy asks,
-  hold dependent ones, and in chat prose use `(nn)` IDs with no queue
-  (announced/technical need no ack).
-- For UI or visual interaction design, propose
-  `/lead-mockup` before ticketing or delegating UI code
-  unless settled or non-visual.
-- Edit no files or tickets while open. Once settled, capture via
-  `/lead-ticket`, run via `/lead-delegate`
-  or `/lead-run`, or propose the follow-up so work never
-  stalls.
+- **Stress-test premises and trade-offs before endorsing**: evaluate claims alone, raise a risk once with reasoning, then follow user's
+  call.
+- **Never infer unstated intent, invent requirements, or assume ambiguous preferences settled—ask explicitly.** Batch independent policy
+  asks.
+- Own code: structural fixes/obsolete retirement. Conflict/rationale → a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`), `ws/rationale.query`, `git log`/AI
+  Context, matching `AGENTS.md` `### Binding Anchor`; state gaps.
+- Chat: IDs/no queue; announced/technical no ack **in chat**; ticket persistence requires ODQ ack.
+- UI → propose `/lead-mockup` unless settled/non-visual.
+- While open, edit no files/tickets; settled → Ticket/Delegate/Run or propose follow-up.
 
 ### Explanations and writing
 
-For structured explanations, architecture walkthroughs, comparisons,
-diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
-`<ws:view>` by default. Keep short 1–2 line confirmations plain.
-
-- Use `<v:article>` with `<v:beat num="01" title="...">` sections and
-  `<v:lead>` for the conclusion the reader should see first.
-- Use `<v:compare>` for alternatives and `<v:mermaid>` for diagrams.
-- Put derivations, schemas, and edge cases in `<v:deep>` so readers can
-  scan first and open details on demand; state each fact once.
+Structured explanation/comparison/diagnosis/diagram by default → `<ws:view>` (# Interactive views); short confirmations plain.
 
 ### Spawning helpers
 
-When a flow below specifies **Bundled launch** `<stem>[:<group>][:<size>]`
-(with its `authority`, and optional `worktree`), dispatch it via the hosted
-bundled launch or native explicit render path below:
-
-- Running and reading project commands → **Bundled launch** `ops-runner[:<size>]`.
-  Hosted launches pass `authority: "workdir-write"`
-  explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
-  native subagents use the host's write-capable permissions for the checkout.
-- Reader-facing prose (release notes, guides, announcements, tutorials) →
-  **Bundled launch** `prose-writer[:<size>]` with write authority.
-  Keep code, tests, and mechanical edits on implementation playbooks.
-
-- Direct search for a known target. For scoped questions that benefit from an
-  independent read, use
+- **Bundled launch** ops-runner[:<size>] for commands, prose-writer[:<size>] for prose: explicit workdir-write, including fallback/native
+  host permissions; implementers for code.
+- Known target → direct search; independent scoped questions →
   a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) at the tier the question needs (`### Choosing a tier`).
-  Give the worker an English question with the relevant checkout or search
-  boundaries. Request cited evidence, gaps, and follow-ups. Run independent
-  questions in parallel and synthesize once the decision has enough evidence.
-- When that route uses `ws/agent.spawn`, use the packaged
-  `explore` prompt with read-only authority through the bundled launch below.
-  Render against the worker's checkout when it differs from yours. Apply
-  `### Choosing a tier` to either spawn form.
-- For hosted bundled launches, use
-  `ws/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]",
-  session_key: <your key>, prompt: <task>)` when current discovery advertises
-  it (`tools/list` or `ws/call` on your surface).
-  Pass authority explicitly when write access is required, and pass worktree for an acquired checkout.
-  Choose a size explicitly for tier-less playbooks. Use the configured role
-  route to select a destination harness.
-- For a hosted launch, fall back to explicit render and plain spawn only
-  when current discovery omits the tool, MCP returns
-  `unknown tool: agent.spawn_playbook`, or the forwarder reports
-  `agent.spawn_playbook: unsupported operation on the current daemon; use playbook.render then agent.spawn`.
-  Pass the same `<stem>[:<group>][:<size>]` as render's `name`, and use the returned tier and
-  `system_prompt_path` on `ws/agent.spawn`. For a worktree,
-  pass the same path as render's `root_override` and spawn's `worktree`.
-  Pass an explicit `cwd` through to plain spawn. Keep the prompt, label, and
-  authority, passing `read-only` explicitly if omitted. Surface other launch
-  errors without retrying through plain spawn.
-- Use `ws/agent.spawn_batch` when discovery advertises it and
-  several independent children can launch in one call. Use collection when
-  their output should arrive together. For children that need replies during
-  their first turn, use `any_mail` or set a timeout so questions can reach you
-  before the turn ends. Send collected mail with the child's spawn key.
-  An explicit worker-role render can mint a second key whose mail bypasses
-  collection.
-- If discovery omits batch, MCP returns `unknown tool: agent.spawn_batch`,
-  or the forwarder reports `agent.spawn_batch: unsupported operation on the current daemon`,
-  launch each plain item with `ws/agent.spawn` and each playbook
-  item with the bundled launch or explicit render fallback above. This
-  delivers each child's output separately. Preserve successful siblings
-  from a partial result. If the call loses its response, reconcile launched
-  children before retrying an item to avoid duplicate launches.
-- Explicit render for native delegation, excluded playbooks, or the hosted
-  fallback → `ws/playbook.render` with the lead
-  `session_key`; give the subagent the returned path and spawn it with the
-  tier and bindings the render returns. Delegate works in another worktree →
-  select that worktree at render time. Native prompts start with
-  `Read <rendered-path> as your system prompt.` (and use the host's
-  write-capable permissions when the flow specifies `workdir-write`).
+  English question/boundaries, cited evidence/gaps; independent questions parallel, synthesize.
+- Exploration: bundled explore[:<size>], read-only, its checkout.
+- Prefer advertised `ws/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", session_key: <your key>, prompt:
+  <task>)`; explicit write authority/acquired worktree. Size tier-less playbooks; configured role route.
+- Explicit-render → `ws/agent.spawn` fallback **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or
+  `agent.spawn_playbook: unsupported operation on the current daemon`. Preserve inputs/authority (default read-only); acquired checkout:
+  root_override + worktree.
+- Other errors surface; no plain-spawn retry (may fix bundled inputs).
+- Independent → advertised `ws/agent.spawn_batch`; `any_mail`/timeout for first-turn asks. Collected mail uses spawn key;
+  second render key bypasses collection.
+- Batch fallback only discovery omission, `unknown tool: agent.spawn_batch`, or `agent.spawn_batch: unsupported operation on the current
+  daemon`; dispatch by individual route. Preserve successes; reconcile lost response before retry.
+- Explicit render (native/excluded/fallback): `ws/playbook.render` with lead key;
+  give the subagent the returned path and spawn it with the
+  tier and bindings the render returns.
+  Select checkout at render. Native: `Read <rendered-path> as your system prompt.`
 
 Use `/lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.
 
 ### Choosing a tier
 
-Pass the tier to `ws/config.resolve_agent(tier)` rather than
-naming a model.
-
+For `## Run` ticket workers, `### Risk Rubric` and `## Run`'s tier/scale table replace the general tiers below.
 - A rendered playbook → the tier its render recommends, passed as returned;
   a role tier such as `ticket-worker:large` is valid there.
-- If the exploration route calls for an external harness, explicitly select
-  an external fixed tier in either spawn form. Otherwise use the configured
-  exploration route at small. Pass the returned tier in the rendered-path
-  form or omit the tier in the inline form. For broader exploration, render
-  with `name: "explore:medium"` and pass the returned tier, or explicitly
-  select `explore:medium` at spawn.
-- small: well-specified work with no design calls — mechanical edits,
-  running and reading commands, lookups, straightforward investigation.
-- medium: ordinary engineering with a clear target and approach — a scoped
-  change or investigation, across modules if needed.
-- large: demanding work — ambiguous diagnosis, design-sensitive changes or
-  drafting, broad cross-cutting changes.
-- xlarge: research-grade work — an open problem with no known approach, or
-  novel design where a wrong call reshapes the system.
-- Unsure between small, medium, and large → the higher one; xlarge only when
-  the task plainly meets its bar.
+- No harness-prefix on role tiers. `config.resolve_agent(tier)` only if spawn needs model/harness; bundled may omit tier.
+- Explore: configured small or external fixed tier; broader medium.
 
-### Lookups and artifacts
+| Tier | Work |
+|---|---|
+| small | Mechanical, well specified, no design calls; commands/lookups. |
+| medium | Ordinary engineering/investigation, clear target/approach. |
+| large | Ambiguous diagnosis, design-sensitive/cross-cutting work. |
+| xlarge | No known approach; novel design where wrong call reshapes system. |
 
-- Large generated workflow artifact → `ws/path.generate`;
-  relay the path with a brief conclusion and the next action.
-- A step depends on an optional runtime or harness capability →
-  `ws/runtime.read`; otherwise do not call it.
-- Ticket path, stem, or status unknown → `ws/tickets.query`
-  before native search; known path → read it directly. Include terminal
-  inventory only when the question needs history.
-- Local API documentation → `ws/api.list`. External API
-  question → official documentation for the exact library and version
-  (scoped exploration when sources must be combined); cite it.
-- Workflow knobs or delegation posture → `/lead-tune`.
+Unsure small/medium/large → higher; xlarge needs its bar.
+
+### Lookups
+
+Unknown ticket → tickets.query; runtime.read only if needed.
 
 ### Notes and agenda
 
-- Agenda (`ws/agenda.set`): this session's state: a pending
-  question, a next step, a finding the current work will consume. Restored
-  with the key; cleared when the work ends.
-- Note: a non-obvious fact a future session would otherwise re-derive, with
-  no better home. Persists until erased.
-- Note layer → the narrowest that reaches its readers: `worktree` by
-  default; `clone` only if a session in another worktree would fail without
-  it; `machine` only if a session in another project would.
-- Worker-visible note → set `expose_to_workers: true` on
-  `ws/note.write` to inject a binding rule into every spawned
-  worker's instructions (omitted writes `false`, including on overwrite).
-- Spawned worker → writes no notes; puts the fact in its final report for
-  the lead to write.
-- Not notes: repository facts (the source tree), commit rationale
-  (`## AI Context`), ticket state (the ticket).
-- The ambient notes block lacks what you need → query notes.
+Agenda=session state; note=non-obvious future fact.
+Narrowest: worktree < clone < machine; source/rationale/ticket state in artifacts.
+`note.write(expose_to_workers: true)` injects binding worker rule; omission resets false even on overwrite. Workers write
+no notes; report to lead.
 
 ### User alerts and alarms
-
-- When the user needs attention while work continues or reaches a meaningful
-  outcome, a top-level lead may call
-  `ws/session.call_user` with `urgency: "normal"` for ordinary
-  attention or `urgency: "alarm"` for an urgent condition. Add a concise
-  `title` and relevant `topic` when useful; include `alarm_id` only when
-  responding to that specific one-shot alarm.
-- For a `<ws:alarm-check>` turn, verify the condition against the full
-  conversation and workspace state. Call
-  `ws/session.call_user` only when the condition is genuinely
-  satisfied, and pass the matching `alarm_id` (required for one-shot
-  disarm). If it is a false positive, reply briefly or stay quiet without
-  calling `call_user`.
-- Attach an optional one-shot `command` (`label`, `line`; optional `cwd`,
-  `description`) to `ws/session.call_user` only when the user's
-  next step is one specific shell command for this alert that need not be kept
-  afterwards. For a command the user will repeat, use
-  `ws/session.register_user_command`. Only an open hosted lead
-  can attach `command`; a standalone lead can send text only, and passing
-  `command` is refused. The alert shows the line and its working directory
-  inline, and the user runs it once with a one-second press-and-hold. Do not
-  wait for the run.
-- The run stays available from the alert history until the originating lead
-  closes or reopens. Reopening it from history is silent: no chime and no OS
-  notification. After that the command shows unavailable or expired. Results
-  follow `register_user_command`: a run that finishes within 10 seconds returns
-  as a receipt on your next turn without waking an idle lead; a longer run
-  becomes an ordinary exec job whose completion wakes an idle lead.
+Lead: `ws/session.call_user(urgency: "normal"|"alarm")`; alarm_id only for verified `<ws:alarm-check>`. One-shot command:
+open hosted lead only.
 
 ### User commands
-
-- A user-command add request turn (a `ucmd-add` block), or the user asking for a one-click button for a repeated
-  shell line → `ws/session.register_user_command` (stable `id`,
-  `label`, `line`; optional `description`, `prompt`, `cwd`). It is kept for this
-  worktree and shown to the user as a command; withdraw it with
-  `ws/session.unregister_user_command`.
+Repeated button/`<ws:ucmd-add>` → `session.register_user_command` / unregister_user_command. Details:
+`ws/doc`.
 
 ### Git
 
-- `project_mode: plain` in this manual or the session state → the folder is
-  not a Git repository: skip every branch, commit, merge, and worktree step
-  (worktree-based and parallel mode included); edits and ticket moves stay on
-  disk uncommitted. `/lead-review` and
-  `/lead-ship` need Git: tell the user they are unsupported
-  here, and that `git init` in the folder enables them while keeping its
-  notes, tickets, and sessions. The rest of this section applies only to a
-  Git repository.
-- An operation has a ws Git primitive → use it. Unsupported
-  operation or read-only diagnosis → native Git.
-- Branch integration (impl → parent, epic → review track) is lead-owned,
-  through `ws/git.merge`. Apply the project's release gate at
-  its boundary. `review.watermark_mode` defaults to `require`: an
-  over-threshold watermark instruction must be resolved before merging into
-  the review track. `nudge` keeps advisory-only behavior; `off` is silent.
-  A `review_watermark` refusal uses the ledger committed at the inspected
-  track tip. Resolve it by one of these routes:
-  - Run `/lead-review` over the reported range, commit
-    its ledger stamp on the track, then retry.
-  - Judge the reported counts, thresholds, frontier, and track together with
-    the diff's size and context; when a fresh start is appropriate, propose
-    a debt reset to the user. Explain that it accepts the range unreviewed,
-    including for the release gate. On approval, call
-    `ws/review.stamp(base: <frontier>, head: <track tip>,
-    verdict: "bootstrap", ref: "debt-reset")`, commit the ledger stamp on
-    the track, then retry.
-  - Only with explicit user approval for this one merge, retry with
-    `watermark_override: true`, their reason in `reason`, and the refusal's
-    `source_oid` / `target_oid` in `expected_source_oid` /
-    `expected_target_oid`.
-- Root `HEAD` is on an `impl/*` branch → it is the worker's until the lead
-  restores it (the occupied-root banner names the parent branch); a commit or
-  ticket move there lands on the worker's branch. Housekeeping meanwhile:
-  1. `ws/worktree.acquire(base: <parent branch>, profile:
-     "housekeeping")` → a pooled ai-docs-only checkout of the parent branch,
-     and the key to commit with there.
-  2. Release it with `ws/worktree.release(key: <that key>)`
-     before anything checks the parent branch out elsewhere;
-     `ws/git.merge` into a branch still held there is refused.
-- Every checkout comes from `ws/worktree.acquire`, which names a
-  profile from the resolved list below. Worker → `full`, unless a listed project
-  profile describes the work: the builtin `housekeeping` materializes only
-  `ai-docs`, so a worker there cannot build. A pooled worktree is reused only
-  by an acquire naming the same profile.
-- An acquire result carries `nudge` entries → relay each to the user.
-  Removing one (`ws/worktree.remove(path)`) is the
-  user's call.
-- Spawned agents (not leaf or read-only) acquire and release pooled
-  worktrees themselves; nobody uses a raw `git worktree add` or the
-  harness's native worktree switch. A child's turn-done report lists
-  unreleased worktrees → reuse that child there, or release each with
-  `ws/worktree.release(path: <path>)`: the acquirer's parent
-  or any ancestor lead may release by path; `force` stays root-lead-only.
+- Prefer `ws/git.*`; native for unsupported ops/read-only diagnosis. Flow-owned calls stay lead-owned.
+- Lead integration via `ws/git.merge` with release gates. review_watermark refusal → diagnostic's three routes; never replan
+  around it.
+- Root impl/* worker-owned; banner names parent. Housekeeping: `ws/worktree.acquire(base: <parent>, profile:
+  "housekeeping")`, its key; release **before** parent checkout/merge.
+- All checkouts via worktree.acquire; workers full unless project profile fits. Housekeeping ai-docs-only, no builds; reuse same profile.
+- Relay nudge entries; removal user's call. Never raw git worktree add/native switch.
+- Non-leaf/write agents own pooled checkouts. Unreleased child paths → reuse child or ancestor `worktree.release(path)`;
+  force root-lead-only.
 
 #### Worktree profiles
 
@@ -353,643 +149,237 @@ naming a model.
 
 ### Worktree-based work mode
 
-Only when the user asks (the housekeeping worktree above excepted):
-- Per unit → resolve the target branch (for a ticket, with
-  `ws/git.resolve_impl_branch`), then either spawn the worker
-  directly with `worktree: <destination>` or acquire that worktree and use
-  the destination-bound key the acquisition returns. A key remains bound to
-  the worktree where it was minted and is never rebound; handing an existing
-  child another worktree without a destination-bound key cannot authorize ws
-  writes there.
-- Release that worktree before merging its branch, or when the unit ends
-  unmerged.
-
-#### Parallel mode
-
-- Order units only by a strict dependency: `blocked-by:`, a prerequisite
-  `related:` or `parent:`, or a body-stated need-first. Overlapping files
-  never defer a unit; the merge step below checks interactions.
-- For two or more finished, dependency-eligible branches with the same target,
-  call `ws/git.merge_plan` with `format: "json"`. If more than
-  32 qualify, take up to 32 in dependency order with branch-name tie breaks,
-  finish that batch, then plan the next against the advanced target. Keep the
-  target and source snapshot OIDs. Replan the affected remaining branches
-  when a tip moves outside the expected sequence or a conflict fix changes
-  a source. Surface planner errors for diagnosis.
-- Land the clean wave in order through `ws/git.merge` on
-  the planned target, applying the normal merge and release guards. Before
-  each landing on a target that earlier merges moved, inspect what the
-  branch adds on top of those merges, name interactions, and delegate their
-  resolution. Use applicable target and pairwise overlap hints to focus
-  semantic checks and tests. Resolve a conflicted target or checkout ownership
-  blocker before the next target write. The watermark gate counts the
-  track tip before each merge: an earlier landing can reach the threshold
-  and stop a clean wave partway. On `review_watermark`, stop the wave and
-  take a branch-integration recovery route above before continuing; do not
-  replan around the refusal.
-- When a wave lands, replan the remaining branches against the real target.
-  Land each new clean wave and replan until the wave is empty. Delegate
-  conflict clusters through `/lead-delegate`. Run clusters
-  together only when every pair is mutually listed in `parallel_safe_with`.
-  Give each delegate its branches, the target branch and latest planned
-  target OID, conflict paths, and affected verification. Use the pooled
-  `full` worktree and its bound key for branch-side repairs. Work serially
-  within each cluster in the recommended order.
-- Delegates check the repaired branches with the planner against the named
-  target and run affected tests. Completion requires the assigned target OID,
-  every repaired branch in the clean wave, and passing tests. If the target
-  moved, report the observed OID and branch tips for the lead to replan.
-  Delegates report repaired tips and release their checkouts before integration.
-  The lead replans the repaired candidates against the current target and
-  lands them serially through `ws/git.merge`. Report landed
-  commits, resolved conflicts and tests, skips, and unresolved semantic
-  decisions with evidence.
-- For a single finished branch or a runtime without the planner, use the
-  serial procedure. When earlier merges moved the target, diff it against
-  the tree printed by
-  `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>`.
-  The option matches `ws/git.merge` for emptied status
-  directories. An interaction or conflict goes to
-  `/lead-delegate` for resolution and affected verification.
+Only when requested or active: `git.resolve_impl_branch` then `ws/worktree.acquire`; keys stay bound to
+minting worktree, never rebound.
+Release before merge/ending unmerged; moved child needs destination-bound key.
 
 
 
 ## Ticket (/lead-ticket)
 
-Every lead-side ticket write: drafting, settling decisions with the user, and handing
-promotion, epic design review, and revision of a broken `ready/` ticket to a
-`ticket-handler` worker. A ticket is the
-plan a worker executes without asking, so whatever it leaves unsettled
-becomes a guess at run time.
+Lead drafts/settles; ticket-handler promotes/epic-reviews/revises broken ready.
 
 ### Inputs
 
-- `ws/convention.read(name: "ticket-conventions")` once per
-  session.
-- New ticket: `ws/tickets.template(type: <category>)`.
-  Checklists: use `ws/tickets.checklist(type: <category>, phase: "content")`
-  for written-content checks, or `ws/tickets.checklist(type: <category>,
-  phase: "intent")` for conversation-fidelity checks; satisfy each against the
-  written text.
-- The target ticket, and only the graph tickets (parent, `related:`) whose
-  decisions constrain it.
+Once/session `ws/convention.read(name: "ticket-conventions")`; tickets.template(type), **both tickets.checklist phases
+content/intent** against text; target/constraining graph tickets.
 
 ### Write
 
-Persist:
-- Only user-confirmed decisions and any items in the handler's
-  `auto_confirmed:` report field. Exception: a research Outcome Ledger may
-  keep entries labeled non-authoritative (Proposals, Open Questions).
-- Anything unconfirmed (mechanism, rejected alternative, future-scope hint,
-  cleanup) goes through the Open Decision Queue first. Never put an
-  unconfirmed decision into `## Decisions`, even as working state.
-- Persisted = the commit or the `ready/` move. Editing the file before them is
-  working state.
-
-Capture, so a fresh worker invents no product, API, or verification decision:
-- decisions with their rejected alternatives
-- constraints
-- verification expectations
-- the manuals that apply
-- for refactoring or replacement work, what obsolete code to retire
-  (preferring structural fixes over patchwork)
-- an approved visual reference: prefer text (HTML, SVG); link mockups at their
-  tracked `ai-docs/assets/mockups/YYMMDD/<topic name>/` location, store
-  binaries in `<ticket root>/assets/<stem>/`; verification compares a result
-  capture against it side by side
-
-Rules:
-- Epic: board-level only; detail goes into a child, as a separate invocation.
-- Plan text with a `### Result` is frozen; later changes append
-  `#### Edition (<hash>) - <date>`.
-- Create: `ws/tickets.create_empty`. Move: `tickets.move`,
-  `tickets.close`; `git mv` only when the tool errors.
-- `.done/`, `.dropped/`: never edited or moved.
-- Ticket frontmatter `title:` uses `workflow.lang` when set, otherwise English;
-  the rest, including the H1, is English. Keep the stem ASCII English.
+- Trace **before every write**: Decisions, Constraints, phases, verification, Prior Decisions, changed workflow rules. Resolve
+  contradictions/raise knock-ons together; trigger stays queued until settled. Confirmed changes reopen, never self-apply.
+- Only user-confirmed/handler auto_confirmed persist. **Never put unconfirmed decisions into Decisions, even as working state**; queue
+  alternatives/scope/cleanup/mechanisms. Research proposals/questions non-authoritative.
+- Capture decisions/Rejected:, constraints/manuals/tests, obsolete retirement, approved mockup links; compare results side by side.
+- tickets.create_empty; tickets.move/close (git mv only on error). Done/dropped immutable. Title workflow.lang/English; rest/H1 English,
+  ASCII stem.
+- Epic board-level, child detail separately invoked. Result freezes plan; append `#### Edition (<hash>) - <date>`.
 
 ### Open Decision Queue
 
-Queue every unconfirmed item that could change ticket text, one item per
-decision. Where an answer's reach is unclear, state your reading on its own
-line and keep the item open until the user confirms it.
-
-Classes: the workflow manual's `### Asking the user`, plus:
-- A documentation-placement choice (link, epic child or standalone, absorb or
-  rewrite, initial status, stem, which commit): announced default when a
-  neighbouring ticket or convention gives it (cite it); otherwise technical.
-- A consequence of a policy question still open this round is held, and joins
-  the next round's announced defaults once that answer lands.
-
-Acknowledgement:
-- One explicit user acknowledgement confirms the announced and technical
-  groups together; it may arrive with the policy answers.
-- Answers without it leave those items `[open]`; re-show them one line each
-  under one re-ask.
-- An item the user objects to, or one a later policy answer undercuts,
-  becomes a policy question under its existing ID.
-- Items raised later in the settlement need their own acknowledgement.
-
-Settle point: announced and technical items acknowledged, every policy
-question confirmed, rejected, or explicitly deferred. Persist then without
-re-showing the confirmed set.
-
-Section — `## Open Decision Queue` in the target ticket, so it survives
-compaction (create the ticket first with
-`ws/tickets.create_empty`):
-- The line under the heading: the last ID used.
-- Item: `(01) [open] [policy] <one-line decision>`. Status: `[open]`
-  `[confirmed]` `[rejected]` `[deferred]`. Class: `[announced]`
-  `[technical]` `[policy]`. The one-line decision is the decision itself, not
-  a label.
-- Policy item: its Response format block. Announced: its citation. Technical:
-  `<X> over <Y> - <technical reason>`.
-- An item spanning tickets: the same ID in every affected ticket.
-- Settled: confirmed → `## Decisions` (a technical item's `<Y>` into
-  `Rejected:`); rejected → a decision's `Rejected:` when meaningful, else
-  dropped; deferred → `## Constraints` as out of scope.
-- Correction, objection, or reclass: back to `[open]` under its ID, out of
-  `## Decisions` if it had moved.
-- Delete the section only at the settle point.
-- Research tickets: no section; the Outcome Ledger holds their entries.
-
-Trace before writing — any change: a user correction or redirect, your own
-proposal, the initial draft. Untraced, contradictions surface one review
-round later.
-- Check it against the ticket as written, tracing it through `## Decisions`,
-  `## Constraints`, the phases, verification, `## Prior Decisions`, and the
-  rules of any workflow document the ticket changes.
-- Resolve contradictions before recording the change anywhere, including as a
-  queue item; raise each new decision the resolution needs in the same
-  response.
-- While its knock-on items are open, the triggering item keeps its status and
-  stays in the section, not moved to `## Decisions`.
-- A resolution that alters a confirmed decision is a reopened item, never
-  applied on your own.
-
+- Queue **every** unconfirmed ticket-changing item. Announced/technical need **explicit user ack before Decisions**, even if skipped in chat. Unclear reach: state reading/keep open.
+- Announced+technical need ack beyond policy answers; re-ask unacked/later items. Objection/undercut → policy/same ID. Open-policy
+  consequences wait.
+- Target first: `## Open Decision Queue`, `Last ID: (nn)`, `(nn) [open] [policy|technical|announced] <decision>`; statuses
+  open/confirmed/rejected/deferred. Shared items same ID across tickets.
+- Confirmed → Decisions (technical Y → Rejected:); rejected → Rejected: else drop; deferred → Constraints/out-of-scope. Correction
+  reopens/removes from Decisions.
+- Settle: groups acked, policies answered/rejected/deferred; remove **entire queue** before persist/promote. Settlement authorizes persistence; no re-show.
+- Research ledger only: Verified Findings=evidence/Confirmed Decisions=contract, others cannot authorize children. Missing → ask
+  ledger/queue.
 #### Response format
 
-The heading, the three bold group labels, and the status tags stay English;
-everything else follows the user's language.
-
+Heading/groups/statuses English; other text user's language.
 ```text
 # Open Decision Queue
-
-**Announced defaults** - these follow from existing constraints or earlier decisions, so each has one answer; acknowledge once, together with the technical decisions
-(01) <decision> - <citation>
-
-**Technical decisions** - calls I made as the technically best option, with the reason on each line; acknowledge once together with the defaults, or object to any item
-(02) <X> over <Y> - <technical reason>
-
-**Policy questions** - answer each
-(03) <one-line decision>
-- <context>
-- <alternative: ...>
+**Announced defaults** — acknowledge with technical decisions
+(01) <decision> — <citation>
+**Technical decisions** — acknowledge or object
+(02) <X> over <Y> — <reason>
+**Policy questions** — answer each
+(03) <decision>
+<context; alternatives>
 > <recommendation and why>
 ```
-
-- Ask every item still awaiting an answer, groups in that order, empty groups
-  omitted; label each item with its `(nn)` ID. Status and class tags stay in
-  the section.
-- A policy question's first showing is the full block; later re-asks are one
-  line, `(nn) [open] <one-line decision>`.
-- Report items settled this round in one line, e.g.
-  `(01), (02) confirmed · (04) deferred`, plus any items in the handler's
-  `auto_confirmed:` report field: `(05) auto-confirmed - <one-line decision>`.
-
-### Derive actionable work from research
-
-- The Outcome Ledger is the sole authority: `Verified Findings` are evidence,
-  `Confirmed Decisions` the contract. Never carry `Proposals`,
-  `Open Questions`, or unlisted narrative into the child.
-- No Outcome Ledger: stop and ask whether to add one or settle the child's
-  decisions through the queue.
+Ask unanswered items, groups in order, omit empty groups. First policy full; re-ask `(nn) [open] <decision>`. Report settled/auto-confirmed
+IDs and decisions.
 
 ### Promote, review an epic, or revise
 
-When:
-- `ready/` promotion of actionable tickets; a batch of related tickets,
-  prerequisites first (a lone promotion is a batch of one).
-- Epic design review, on your judgment when the epic's cross-child design has
-  drifted materially; never a status step. A material cross-child change
-  makes the epic's design stamp stale: run `epic-review` again before
-  promoting a child that depends on the changed design.
-- `revise`: a `/lead-run` worker stopped on a broken
-  ticket contract (`blocked`, `next: revise`); the handler applies its
-  `proposed_resolution:` under a design review. A worker stopped on missing
-  Route Facts arrives here too: the handler runs the fact populator first.
-- Not: ordinary `todo/` creation and edits, epic or actionable. Epics and
-  research never enter `ready/`.
+- Promote actionable prerequisite-first; changed epic design → epic-review before dependent child. Broken contract/facts → revise (facts
+  first). Todo no handler; epic/research never ready.
+- Remove settled queue. **Bundled launch** `ticket-handler`, authority: "workdir-write"; task operation, stems, commit branch.
+- **Revise: stopped worker worktree/impl branch, tier +1 (xlarge stays)**: ticket-handler:<size>, worktree:<path>; task worker
+  tier/**proposed_resolution: verbatim**; reviewer same tier.
+- Missing tools/tier → perform rendered handler; asks to user.
+- decisions → unchanged ODQ ack; send per-ID confirmed/rejected/deferred/corrected digest, user's reason/ack. Corrections reopen.
+- awaiting-confirmation → **read tickets in full**, check intent/correct via handler; **never edit: stamp digests body**. No correction →
+  confirm (your check, no user round).
+- **Same handler** holds baseline. done → settlement/auto-confirmed, revise returns Run/resume; blocked → user stems/blocker, stop.
 
-Handler loop:
-1. Settle any open queue first; the handler takes tickets with no
-   `## Open Decision Queue` section.
-2. Spawn a ticket handler. For `revise`, use the stopped worker's worktree
-   and one tier above the worker's (xlarge stays xlarge), the tier the
-   handler gives its design reviewer.
+### Drop, close, stops, output
 
-   **Bundled launch** `ticket-handler`, authority: "workdir-write", prompt: <task block>; for `revise`, append `:<size>` and pass `worktree: <worktree>`.
-
-   The task block carries the operation (`promote`, `epic-review`, or `revise`), the stems, and the
-   branch to commit on (`revise`: the worker's impl branch); `revise` adds the
-   worker's `proposed_resolution:` verbatim and the worker's tier.
-   A host whose subagents cannot call the handler's tools or spawn above
-   their own tier → render the handler and perform it
-   yourself; its `decisions` and `ask` items go straight to the user.
-3. Act on each report by its `status`:
-   - `decisions`: the handler wrote its items into the tickets' queue
-     sections, in the same ID space. Ask them in Response format, in the
-     user's language; the Acknowledgement rules apply unchanged. Send the
-     user's answers back as a digest: per ID, confirmed, rejected, deferred,
-     or corrected (the item reopens with the user's correction), each with the
-     user's stated reason, and the acknowledgement when given.
-   - `awaiting-confirmation`: read every ticket in full and check the user's
-     confirmed intent is there. Send corrections back; never edit the ticket
-     yourself, since the stamp digests the body. No corrections: send
-     `confirm`. This check is yours; it needs no fresh user round.
-   - `done`: relay the settlement report and auto-confirmed items; after
-     `revise`, return to `/lead-run` to resume the worker.
-   - `blocked`: relay the blocker and the affected stems.
-4. Continue the same handler across rounds; it holds the review baseline.
-
-### Drop and close
-
-- Drop: `ws/tickets.close(stem, status: "dropped")`.
-- Closing to `.done/` is the worker's on completion; here only when the user
-  asks.
-
-### Stops
-
-- Persisting discussion output before the user explicitly agreed to persist
-  it. Reaching the settle point is that agreement for the queued items.
-- An unsettled queue item, apart from any in the handler's `auto_confirmed:`
-  report field.
-- A handler `blocked` report.
-
-### Output
-
-- Writes outside the handler: one logical unit via
-  `ws/git.commit(paths, title, ai_context, expected_branch)`;
-  `expected_branch` is the branch you remember working on (refused if the
-  checkout moved). The handler commits its own work.
-- Root occupied by a worker (`HEAD` on `impl/*`): use `### Git`'s housekeeping worktree and launch the handler there. Exception: `revise` writes the stopped worker's
-  ticket on its impl branch, which the worker resumes from.
-- Suggest the next action: a child ticket for an epic;
-  `/lead-run` for a ticket now in `ready/`.
-- End with `Ticket: ai-docs/tickets/<status>/<stem>.md` per ticket written,
-  the last on its own final line.
+- `ws/tickets.close(stem, status: "dropped")`; done worker-owned except user request.
+- Stop: unsettled queue (except auto_confirmed), blocked handler, unagreed persistence.
+- Occupied impl root → housekeeping/handler there; **revise exception: stopped worker's impl branch**.
+- Lead writes → `ws/git.commit` with remembered expected_branch; handler commits own.
+- Next: child for epic/Run for ready. Ticket terminal: `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on
+  own final line.
 
 ## Delegate (/lead-delegate)
 
-Hand a bounded task to a native executor and carry it through follow-ups.
+Bounded task to executor, including follow-ups.
 
 ### Gate
 
-Apply before dispatch, and again when scope changes.
-
-- Outcome settled and files nameable up front → delegate.
-- Any of these → capture a ticket through /lead-ticket,
-  then /lead-run:
-  - a decision is still open
-  - new structure: a type, exported symbol, module, or external contract
-  - the work spans phases or outlives this session
-  - the scope cannot be named up front
-- A ticket already owns the work → /lead-run. Exception: a
-  trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open
-  decision or new structure, and zero design or compatibility risk → propose
-  /lead-delegate instead; on the user's yes, delegate it
-  and close the ticket with `ws/tickets.close`, citing the
-  commit.
-- A local repair of /lead-review findings → this gate.
-- Needing review is no reason for a ticket: review follows the commit. With a
-  `review-track` in the project's `AGENTS.md` `### Review Policy`, its sweep
-  covers the commits; otherwise offer /lead-review once
-  the executor returns.
+- Recheck on scope change: settled outcome, nameable files → delegate.
+- Open decisions/new type/export/module/contract, phases/outliving session/unnameable scope → Ticket then Run.
+- Existing ticket → Run; trivial todo/ready 1–2 files, no design/compatibility risk/open decision/new structure → propose Delegate; user yes
+  permits close citing commit.
+- Review repair uses this gate. Review need alone requires no ticket: review-track sweep covers commits, otherwise offer Review.
 
 ### Assignment
 
-- Give: outcome, input paths, permitted actions within the user's existing
-  authorization, verification, and the boundary at which to return.
-- Give settled constraints; keep this conversation's decisions with you.
-- Size: the workflow manual's tier rule.
-- Command execution → `ops-runner`: builds, tests, linters, generated
-  assets, named service or environment restarts, and git inspection. This
-  includes committing or non-force pushing command-produced output when
-  the assignment asks.
+Give outcome, paths, authorized actions, settled constraints, verification, return boundary; size by Choosing a tier.
+- Source/tests/mechanical docs/config → `ws/playbook.render(name: "delegate-implementer:<size>", context: {plan_stem: <short
+  kebab-case>})` with lead session_key.
+- UI/visual/interactive dominant leaf → delegate-implementer:design:<size>; logic/backend/data default.
+- Other checkout: root_override + same spawn worktree; explicit-render path, returned prompt/tier (model/effort if host needs them), **authority:
+  "workdir-write"**.
+- Write render's **plan-path before spawn**, immutable afterwards; instructions via messages. No executor commits it → delete.
+- Commands/builds/tests/linters/assets/restarts/Git inspection → **Bundled launch** ops-runner[:<size>], authority: "workdir-write";
+  commit/non-force push only if assigned. Flow-owned git.* stays lead-owned.
+- Reader prose → **Bundled launch** prose-writer[:<size>], authority: "workdir-write"; mixed: code then prose.
+- Investigation → **Bundled launch** explore[:<size>], authority: "read-only", sources/gaps required.
+- Other tasks → **Bundled launch** delegate-report:<size>, explicit assignment authority.
 
-  **Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write", prompt: <assignment>.
-- Hand edits of source, tests, mechanical docs, or configuration → explicitly
-  render `delegate-implementer` using
-  `ws/playbook.render(name: "delegate-implementer:<size>")`
-  with your `session_key` and hidden
-  `context: {plan_stem: <short kebab-case task name>}`. For a leaf whose
-  primary deliverable is UI, visual, or interactive behavior (including a
-  mixed leaf where that behavior dominates), name the `design` group:
-  `delegate-implementer:design:<size>`. Keep logic, backend, and data work
-  on the default group. When the executor
-  commits in another checkout, pass it as `root_override` and use the same
-  `worktree` on hosted spawn. Use the manual's explicit render launch
-  path with the returned prompt, `recommended-tier:` passed as returned,
-  and `recommended-model:` / `recommended-reasoning-effort:` where the spawn
-  idiom takes a model. Write the reserved plan first as described below.
-- Bounded reader-facing prose → **Bundled launch** `prose-writer[:<size>]`, authority: "workdir-write", prompt: <assignment>. Split mixed code-and-prose tasks:
-  code first (`delegate-implementer`), then prose against the landed change.
-- Anything else → `delegate-report`. For evidence gathering, require
-  sources and material gaps in the assignment.
+### Continuity and return
 
-  **Bundled launch** `delegate-report:<size>`, authority: <assignment authority>, prompt: <assignment>; choose the size explicitly.
-- `project_mode: plain` → apply `### Git`; state plain mode in the assignment so the executor skips branching/committing, and offer no /lead-review afterwards.
-- The render returned a `plan-path:` line → write the brief into that file
-  before spawning. Never edit it after; later instructions go in messages.
-  No executor commits it (not spawned, stopped, failed) → delete it.
-
-### Continuity
-
-- New assignment or independent judgment → fresh agent.
-- Follow-up on the same assignment → same agent.
-- Keep label, handle, purpose, state, last result, and next instruction
-  through compaction.
-- Handle lost → fresh agent with those, stated as a replacement.
-
-### Return
-
-The executor ends with the `delegate-report` block.
-
-- `done` → check `result` against the assignment; corrections go to the
-  same agent.
-- `blocked` or `ask-user` → relay `tell_user` and `ask` to the user; send
-  the answer to the same agent.
-- Broader scope reported → capture a ticket carrying the brief; never widen
-  the assignment.
+Follow-up: same executor via `ws/mailbox.send`; new assignment/judgment: fresh.
+Preserve label/handle/purpose/state/result/next instruction; lost handle → explicit replacement.
+delegate-report: done → check assignment, corrections same agent; blocked/ask-user → relay tell_user/ask, answer same agent.
+Broader scope → ticket carrying brief; never widen assignment.
 
 ## Run (/lead-run)
 
-One ticket per cycle: pick it, spawn one worker, act on its report, end on a
-verdict line. The worker implements and verifies; you edit no source.
-
-- Apply `## Delegate`'s trivial-ticket exception for the 1–2-file delegate-and-close shortcut.
+One ticket/cycle; worker implements/verifies; lead edits no source. Delegate trivial-ticket exception applies.
 
 ### Select
 
-- A ticket named in the invocation wins. Otherwise delegate selection and
-  use its `selection:` result. Pass `not-assigned` through when given.
-
-  **Bundled launch** `ticket-selector`, authority: "read-only", prompt: <selection task>.
-
-- `selection: ready/ empty` → relay `backlog:` and `backlog_omitted:`,
-  propose `/lead-ticket`, end the turn.
-- `selection: stop: <reason>` → relay the reason, end the turn.
+Named ticket else **Bundled launch** ticket-selector, authority: "read-only"; pass not-assigned, respect blocked-by/leases. stop → report;
+ready empty → backlog/backlog_omitted, propose Ticket/end.
 
 ### Spawn
 
-1. `ws/tickets.query(ticket_stem: "<stem>", format: "json")`:
-   - `dispatch_blocked` → report the blocking stem, end the turn.
-   - `blocked_headings` → read that `## Blocked` section. Still current →
-     for a queue-selected ticket, drop it from this cycle and return to
-     Select (none left → report each blocker, end the turn); for a named
-     ticket, report its blocker and end the turn.
-   - Assigned to another contributor → warn and get confirmation before
-     dispatching, unless `not-assigned` was passed.
-   - Route Facts absent or reported incomplete → delegate fact population
-     once, commit its edit, and re-query. Still absent or incomplete →
-     report the ticket and end the turn.
+1. `ws/tickets.query(ticket_stem, format: "json")`: dispatch_blocked → stop. Current blocker → named stops, queue skips. Other assignee → warn/confirm unless not-assigned. Missing Route Facts → **Bundled launch** `ticket-fact-populator`, authority:
+"workdir-write", commit/re-query once; still missing → stop.
+2. Context held → Risk Rubric (risk.* hints); else **Bundled launch** `ticket-classifier`, authority: "read-only", task `Ticket: <path>
+(stem <stem>).`; tier/scale/brief, no body read; blockers stop, missing facts step 1.
 
-     **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", prompt: <ticket task>.
-2. Assign the worker tier:
-   - You already hold this ticket's context in this session → grade its risk
-     directly with the Risk Rubric below (`risk.*` rows are hints, not a
-     verdict).
-   - You lack its context (e.g., an older `ready/` ticket or a parallel
-     batch) → delegate classification with
-     `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
+| Tier · scale | Worker playbook | Retry on `next: retry` |
+|---|---|---|
+| medium · bounded | `ticket-worker` | `ticket-worker:large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
+| large · bounded | `ticket-worker:large` | `ticket-worker-elevated:xlarge` |
+| medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated:xlarge` |
+| xlarge · any | `ticket-worker-elevated:xlarge` | none (goes to user) |
 
-     **Bundled launch** `ticket-classifier`, authority: "read-only", prompt: <ticket task>.
-
-     Use its `tier:` and `scale:` to pick the worker row and its `brief:` for user-facing
-     context without reading the ticket body yourself; if `flags:` names a
-     current blocker or contradiction, report it and end the turn (if it
-     reports missing Route Facts, run step 1's populator path).
-
-   | Tier · scale | Worker playbook | Retry on `next: retry` |
-   |---|---|---|
-   | medium · bounded | `ticket-worker` | `ticket-worker:large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
-   | large · bounded | `ticket-worker:large` | `ticket-worker-elevated:xlarge` |
-   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated:xlarge` |
-   | xlarge · any | `ticket-worker-elevated:xlarge` | none (goes to user) |
-
-3. `ws/tickets.acquire(ticket_stem: "<stem>")` from the base
-   branch; refusal or error → report it, dispatch nothing, end the turn. Set
-   `dangerously_override_lease_status` (with the user's words as `reason`)
-   only on explicit user takeover instruction.
-4. Spawn one worker that can spawn children.
-
-   **Bundled launch** `<row's playbook key>`, authority: "workdir-write", prompt: <task block>.
-   The row's playbook key already carries any size. When the ticket's primary
-   deliverable is UI, visual, or interactive behavior (a mixed ticket counts
-   when that behavior dominates), insert the `design` group:
-   `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>`.
-   Pure logic, backend, and data tickets keep each playbook's default group.
-   Apply the `:design:` group in both hosted bundled launches and native explicit render names.
-
-5. The task block includes any line **Handle the report** adds:
-
-   ```text
-   Ticket: <ticket path> (stem <stem>). Branch: <current branch>.
-   ```
-
-6. Wait for the host's completion notification; do not poll. Meanwhile do
-   not edit the worker's ticket or move `HEAD` in its checkout (urgent
-   housekeeping uses the manual's `housekeeping` worktree, released before
-   merge).
+3. `ws/tickets.acquire(ticket_stem)` **on base branch**; error → report/no dispatch. Override only user takeover, their words
+as reason.
+4. Occupied root → housekeeping; never edit running worker ticket/HEAD.
+5. **Bundled launch** row worker, authority: "workdir-write", can spawn; UI-dominant →
+ticket-worker:design:<size>/ticket-worker-elevated:design:<size> (bundled/fallback). Task: `Ticket: <path> (stem <stem>). Branch:
+<branch>.`, routing additions. Await host completion, no polling.
 
 ### Handle the report
 
-- Missing or malformed report block → show the raw report, end the turn.
-- Digest for the user in their language: status, what landed, key decisions,
-  unresolved items, verification. Relay `tell_user` and `ask` in the user's
-  language without adding or dropping anything.
-- Before a HEAD-relative write of your own → `ws/git.status`
-  (the worker's checkout outlives its turn): stack on the impl branch for
-  the continuing ticket; otherwise check out your starting branch first
-  (committing or stashing a dirty tree).
-
-**Act on `status` and `next`:**
-
-- `done` + `next: merge` → merge `branch` with `ws/git.merge`
-  (automatically on `merge_confirm: skip`, else on user approval). Conflict
-  → `/lead-delegate`. If `tickets.query` showed a `parent:`
-  epic and this was its last open child → surface the epic for a close
-  decision.
-  A `review_watermark` refusal → apply `### Git`'s `review_watermark` recovery routes.
-- `done` + `next: keep-branch` → do not merge (later phases stack on
-  `branch`); leave `HEAD` on `branch` (merge mid-ticket only if a dependent
-  ticket needs it, through the same gate).
-- `ask-user` → if the ticket or its sources already settle `ask`, resume the
-  worker with the answer and source; otherwise put `ask` to the user and act
-  on the reply (`next: resume` → resume worker; `next: merge` → run the
-  `done` + `next: merge` merge, conflict, and epic-close handling on
-  approval).
-- `blocked` + `next: retry` → once per ticket run across all retries, repeat
-  Spawn 4–6 with the row's retry cell on the same branch, adding
-  `retry_context:` to the task block; a second retry or a failed `xlarge`
-  attempt goes to the user.
-- `blocked` + `next: revise` → `/lead-ticket` (`revise`)
-  with `proposed_resolution:`, the worker's tier, and `branch`; `done` →
-  resume worker, `blocked` → user.
-- `blocked` + `next: vouch` → judge branch ownership from cross-ticket
-  context or a bounded explore; if it belongs to this ticket, resume with
-  `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}`
-  matching branch and ticket, else leave stopped.
-- `blocked` + `next: stop` → report `blocker` and `tell_user` to the user.
-
-Resume through the host's continuation mechanism; if none or the agent is
-gone, re-spawn with the same task block plus:
-`Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect the branch log and ticket for prior state.`
+- Malformed → raw/stop. Digest status/landed/decisions/open/tests; relay tell_user/ask faithfully in user's language.
+- Own HEAD write: git.status; continuing impl, else commit/stash/restore.
+- done/merge → `ws/git.merge` merge_confirm:skip else user approval; conflict → Delegate. Last epic child → ask close. review_watermark → diagnostic routes. Release checkout before merge.
+- done/keep-branch → retain impl/HEAD; mid-ticket merge only dependency need/same gate.
+- ask-user → settled in sources: send answer/source; else user; resume or merge with same gates.
+- blocked/retry → row retry **once total/run**, same branch/retry_context; second retry/failed xlarge → user.
+- blocked/revise → Ticket revise: **worker worktree/tier +1, xlarge clamp**, proposed_resolution verbatim/tier/branch; done resume, blocked
+  user.
+- blocked/vouch → context/explore establishes ownership → resume `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem:
+  <stem>}`.
+- blocked/stop → blocker/tell_user. Terminal stop releases unused checkouts.
+- Resume same agent; unavailable → respawn same task `Resume: branch <branch> (at <head> when committed); <answer/vouch/revision>;
+  inspect branch log and ticket.`
 
 ### Parallel route (opt-in)
 
-- Runs the workflow manual's `#### Parallel mode` over ready tickets and
-  needs one user approval per run (a worktree/parallel instruction counts as
-  that approval; the batch is the concurrency cap).
-- **Bundled launch** `ticket-batch-selector`, authority: "read-only"; present its `batch:` for approval, or report and proceed when already
-  approved.
-- Per ticket: provision per the manual's `### Worktree-based work mode`,
-  render the worker with `root_override: <worktree path>`, put the acquired
-  branch on `Branch:`. Follow any route verdict other than `continue` as
-  reported. Handle each report as it arrives.
+- Approval once/run (worktree/parallel instruction counts); **Bundled launch** `ticket-batch-selector`, authority: "read-only"; present
+  batch unless approved; batch = cap.
+- Each ticket: **Spawn 1–3 first**, then `ws/git.resolve_impl_branch` + worktree.acquire(profile:"full"); bound key, acquired
+  Branch, bundled worktree / fallback root_override. Launch row worker; handle arrivals.
+- `ws/route.resolve_implement`: follow every verdict other than continue as reported; integrate per active Parallel mode.
 
 ### End the turn
 
-- Unanswered stop that reached the user → add a dated `## Blocked
-  (YYYY-MM-DD)` note on the ticket so the next selection skips it.
-- End on exactly one verdict line matching queue state (nothing after it;
-  keep `finished`, `complete`, and `done` out of a continuing turn):
+- Unanswered user stop → dated `## Blocked (YYYY-MM-DD)` on ticket.
+- Async spawn/resume wait → end for notification, no premature verdict; never declare continuing ticket finished/complete/done.
+- Otherwise exactly one final line, nothing after:
   - `Active ticket <stem> has phases remaining on its retained impl branch — next cycle: /lead-run continues it.`
   - `Ready queue still has advanceable tickets — next cycle: /lead-run.`
   - `Ready queue is empty — prepare a todo or idea ticket with /lead-ticket before re-invoking /lead-run.`
 
 ### Risk Rubric
 
-Grade the unit of work holistically across four axes before picking a worker
-tier (use the tier anchors below as holistic guidance, not a mechanical count):
-
-- **Correctness** — subtle bugs ordinary tests miss (concurrency, edge cases,
-  cross-cutting invariants).
-- **Fit** — conflict with architecture, conventions, or in-flight work (when
-  known) vs. an established pattern.
-- **Test** — strength of automated verification (exercised path or non-runtime
-  doc = low; partial or indirect coverage = moderate; unverified code/behavior
-  or self-rewritten test only = high).
-- **Security or contract** — public interface, security boundary, data
-  contract, or external consumer impact.
-
-Risk levels: **Low** (contained, caught by normal verification) · **Moderate**
-(plausible with real blast radius, catchable by verification/review) ·
-**High** (plausible and costly, hard to detect/reverse, or missed by ordinary
-checks).
-
-Tier:
-- **medium** — low-to-moderate across the board; no axis stands out.
-- **large** — any high axis, or compounding moderates with wide blast radius.
-- **xlarge** — multiple high axes, or one high on a costly/irreversible
-  contract or security boundary (pick proactively when warranted, without
-  waiting for a retry).
-
-Scale (independent of tier):
-- **large** — 2+ remaining phases (without a `### Result`) should land
-  together in one cycle, or a single remaining phase spans cross-module /
-  multi-layer surfaces with multiple independently verifiable seams.
-- **bounded** — the work fits cleanly in one direct worker context.
-
-Record the tier, scale, and driving axis (or axes).
+Grade holistically; record tier/scale/driving axes. Low=contained/caught normally; Moderate=real but verifiable impact; High=costly/hard to
+detect or reverse.
+| Axis | Assess |
+|---|---|
+| Blast radius | Correctness, concurrency, invariants, affected users. |
+| Ambiguity | Approach/diagnosis uncertainty. |
+| Security/contract | Public/data/security/external boundary. |
+| Coupling | Architecture/conventions/in-flight work fit. |
+| Verification | Exercised path/docs low; indirect moderate; unverified/self-rewritten test alone high. |
+medium: low/moderate; large: any High/compounding moderates; **xlarge: multiple Highs or one costly/irreversible contract/security High,
+proactively**.
+Scale large: 2+ phases without Result land together, or cross-module/layer phase with independent verification seams; bounded: one worker
+context. Run table governs.
 
 ## Review (/lead-review)
 
-You review work you did not write: a contributor branch, or a commit range
-(the release gate's sweep). A `review-handler` worker runs the reviewers and
-stamps the ledger; you resolve the target and carry the decisions to the
-user.
+review-handler owns reviewers/ledger; lead target/decisions.
 
 ### Target
 
-- `range: <base>..<head>` → range scenario: no checkout; config optional.
-- `branch`, or no argument → branch scenario: load
-  `ai-docs/_review.local.md` (absent → follow
-  `ws/playbook.read(name: "review-config")` first), record the
-  current branch, fetch and check out the target per the config's Remote
-  section, and offer to restore the branch afterwards. Its range is
-  `<merge-base>..<head>`.
-- Both given → range wins.
-- `ws/git.diff(mode: "stat")` (a range:
-  `git.diff(range, mode: "stat")`) shows a configured blocked path → report
-  the paths, stop, and offer removing them from the branch or abandoning the
-  review.
-- Config checklist items → the user, in one response.
+- Range base..head wins; no checkout, config optional.
+- Branch/default: ai-docs/_review.local.md (absent → `ws/playbook.read(name: "review-config")`); record branch,
+  fetch/checkout per Remote, offer restore; range merge-base..head.
+- git.diff stat on target/range: configured blocked paths → report/stop, offer removal/abandonment. Config checklist → user together.
+- Release gate yes **only** when invoked by Ship's gate; otherwise no.
 
 ### Review
 
-1. Spawn a review handler that can spawn children.
-
-   **Bundled launch** `review-handler`, authority: "workdir-write", prompt: <task block>.
-
-   Task block:
-
-   ```text
-   Scenario: range | branch. Range: <base>..<head>. Config: <path> | none.
-   Authority: <the ticket or inline contract the change names> | none.
-   Block ticket: <stem the fix routes to> | none.
-   Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
-   Retry: <prior findings artifact and prior reviewed SHA> | none.
-   ```
-
-   A handler can spawn reviewers only at or below its own tier. If the review
-   requires a higher tier, render the handler and perform its review yourself;
-   its asks go straight to the user.
-
-2. Its report → relay the outcome and `findings` in the user's language.
-   `ask-user` → put `ask` to the user and resume it with the answer.
-3. Range scenario → commit the ledger it stamped with
-   `ws/git.commit`, recording as `followups` entries of
-   category `review`, content `<path>:<line> <one-line summary>`: each
-   reported `followups:` line at its level, and each Important you or the
-   user accept without a fix at level `important`.
-   `ws/git.followups` reads them back at the next release
-   gate. For a release-gate `concern`, record the accepted finding IDs and
-   dispositions against the stamped range in the commit's AI Context.
+**Bundled launch** `review-handler`, authority: "workdir-write", child-spawn capable. Higher tier unavailable → perform rendered handler,
+asks to user.
+Task:
+```text
+Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
+Release gate: yes | no. Accepted dispositions: <finding ID/disposition> | none.
+Retry: <prior findings artifact and prior reviewed SHA> | none.
+```
+Relay findings/outcome in user's language; ask-user → user then same handler.
+Range → git.commit ledger: followups review/path:line summary/level; unfixed accepted Important=important. git.followups at ship; gate
+concern IDs/dispositions in AI Context.
 
 ### Outcome
 
-- `clear` → branch scenario: merge per the config's Merge Approval Method,
-  else ask "Merge?" and merge on confirmation; then notify per its
-  Notification Method. Range scenario: ends at the step-3 commit.
-- `fix` → ask: fix locally, or post to the contributor.
-  - Locally → `/lead-delegate` with the findings path and
-    the reviewed target, as a bounded repair. Its routing gate requires a
-    ticket → `/lead-ticket` with those inputs, then
-    `/lead-run` with the ready ticket.
-  - Repair done → re-review the repaired target with the prior findings
-    artifact and prior reviewed SHA on every retry. Keep the original range
-    base for the ledger and extend its head through the repair commits.
-  - Contributor → the config's Comment Method, else hand over the path.
-- `judgment` → for a release gate, return the unresolved decision to ship.
-  Otherwise discuss the findings with the user using the workflow manual's
-  `### Discussion` posture.
+- clear: branch → config Merge Approval Method else ask “Merge?”, then Notification Method; range → ledger commit terminal.
+- fix: ask local/contributor. Local → Delegate findings path/reviewed target, bounded repair; **only Gate** requires Ticket/Run. Contributor
+  → Comment Method else path.
+- Re-review: prior artifact **and prior reviewed SHA every retry**; original base, head through repairs.
+- judgment: ordinary → Discussion; release gate → unresolved decision to Ship.
+- **Release gate yes only:** one repair/re-review; repeated cause, second failed repair, scope growth → stop; blockers stay open. Return one
+  terminal result to /lead-ship: reviewed SHA, eligible cut SHA/none, open finding IDs.
 
-- Release gate → allow one bounded repair and re-review round by default.
-  A repeated root cause, second unsuccessful repair round, or scope growth
-  beyond the accepted repair contract stops another dispatch. Open blockers
-  stay open at the retry limit.
-- Return one terminal gate result to `/lead-ship` with
-  the reviewed SHA, eligible cut SHA or none, and open finding IDs.
+### Stops and output
 
-### Stops
-
-Merging; pushing or modifying a remote branch; the checklist response.
-
-### Output
-
-The outcome, the findings path, the merge decision, and the branch restored
-or the user's decision not to. All written artifacts in English.
+Stop at merge, remote push/modification, checklist response; ambiguous target/blocked handler → resolve first.
+Outcome/findings path/merge decision/branch restored or declined; artifacts English.
 
 ## Session Key
 <key>

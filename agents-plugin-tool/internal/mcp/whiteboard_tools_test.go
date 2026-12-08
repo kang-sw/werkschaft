@@ -329,13 +329,13 @@ func TestWhiteboardRefusalsCarryProblemsAndPlaybookPointer(t *testing.T) {
 	if !isToolError(resp) || !strings.Contains(text, "payload.status: must be one of") {
 		t.Fatalf("query refusal must carry the problem: %s", text)
 	}
-	if !strings.Contains(text, "## Query") || !strings.Contains(text, "whiteboard.query payload:") || strings.Contains(text, "## Commands") || strings.Contains(text, "## Command syntax") {
+	if !strings.Contains(text, "## Query") || !strings.Contains(text, "whiteboard.query before asks") || strings.Contains(text, "## Commands") || strings.Contains(text, "## Command syntax") {
 		t.Fatalf("query refusal must repeat the Query section and not the Commands section: %s", text)
 	}
 	// Every problem is listed in one refusal, with the grammar.
 	resp = f.call(t, "whiteboard.query", map[string]any{"payload": map[string]any{"depth": "deep", "fields": []any{"answer", "bogus"}, "extra": 1}})
 	text = toolText(t, resp)
-	for _, want := range []string{"payload.depth: must be one of topics, items, summary, full", "payload.fields[1]: must be one of", "payload.extra: unknown field", "whiteboard.query payload:"} {
+	for _, want := range []string{"payload.depth: must be one of topics, items, summary, full", "payload.fields[1]: must be one of", "payload.extra: unknown field", "whiteboard.query before asks"} {
 		if !isToolError(resp) || !strings.Contains(text, want) {
 			t.Fatalf("query refusal missing %q: %s", want, text)
 		}
@@ -759,7 +759,7 @@ func TestWhiteboardKnobSessionScope(t *testing.T) {
 		t.Helper()
 		return toolText(t, f.call(t, "playbook.read", map[string]any{"name": name, "session_key": key}))
 	}
-	capture := "Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion."
+	capture := "key expiry never deletes topics."
 	bullet := withNamespace(lineTicketQueueBoard, RuntimeNamespace())
 	if !strings.Contains(read(f.key, "lead-workflow-manual"), capture) || !strings.Contains(read(f.key, "lead-ticket"), bullet) {
 		t.Fatalf("the manual and lead-ticket must carry the knob-on variants for the session that set it")
@@ -923,7 +923,7 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 			t.Fatalf("knob on, %s: the syntax section must sit at ### ahead of the whiteboard section", name)
 		}
 	}
-	capture := "Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion."
+	capture := "key expiry never deletes topics."
 	whiteboard := read("whiteboard")
 	if !strings.Contains(whiteboard, capture) || !strings.Contains(manualOn, capture) {
 		t.Fatalf("knob on: the whiteboard playbook and manual must preserve topic retention:\n%s", manualOn)
