@@ -6,6 +6,8 @@ import { pauseFrame } from "./mesh-pause.js";
 const PROTOCOL = "ws-remote-relay.v1";
 const HOST = /^[a-z0-9_-]{8,64}$/;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const MESH_STATE_TTL = 60000;
+const MAX_UNKNOWN_SRCS = 1024;
 const encoder = new TextEncoder();
 const json = (status, value) => new Response(value === undefined ? null : JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
@@ -17,9 +19,28 @@ const current = (relay, ws) => relay.mesh === ws && !ws.deserializeAttachment()?
 const sendError = (relay, ws, code, frame) => relay.emit(ws, { type: "error", code,
   ...Object.fromEntries(["envelope_id", "dst_host"].filter(key => typeof frame?.[key] === "string").map(key => [key, frame[key]])) });
 
-async function snapshot(relay, host, tokens) {
+export function invalidateMeshState(relay) {
+  relay.meshState = null;
+  relay.meshCacheEpoch = (relay.meshCacheEpoch ?? 0) + 1;
+}
+
+async function snapshot(relay, host, { tokens, src } = {}) {
+  const now = Date.now();
+  const cached = relay.meshState ?? null;
+  const storeClean = !relay.store.failed &&
+    !relay.store.get("mesh-effect", "applied")?.pending &&
+    !relay.store.get("account-effect", "applied")?.pending;
+  if (tokens === undefined && cached && storeClean && now - cached.at < MESH_STATE_TTL) {
+    if (!src || src === host || cached.state.members.includes(src) || cached.unknownRefreshed.has(src)) {
+      return cached.state;
+    }
+  }
+  const epoch = relay.meshCacheEpoch ?? 0;
+  const prevUnknowns = cached && now - cached.at < MESH_STATE_TTL ? cached.unknownRefreshed : null;
+  const fetchAt = Date.now();
   const response = await directory(relay.env).fetch(internalRequest("mesh-state", { host, tokens }));
   if (!response.ok) throw error("store_error");
+  const cleanHeader = response.headers.get("X-WS-Mesh-Clean") === "1";
   const state = await response.json();
   for (const effect of state.effects) await applyMeshEffect(relay, effect);
   // Re-derive invalidation when upgrading after an older writer changed the
@@ -30,6 +51,37 @@ async function snapshot(relay, host, tokens) {
   }
   await relay.store.commit(changes);
   if (state.inactive.includes(host) && relay.mesh) relay.detach(relay.mesh, 4001);
+  const authOK = tokens === undefined || state.host === host;
+  const storeCleanAfter = !relay.store.failed &&
+    !relay.store.get("mesh-effect", "applied")?.pending &&
+    !relay.store.get("account-effect", "applied")?.pending;
+  const snapshotClean = cleanHeader &&
+    storeCleanAfter &&
+    state.claimed &&
+    state.members.includes(host) &&
+    !state.inactive.includes(host) &&
+    state.effects.length === 0 &&
+    (relay.meshCacheEpoch ?? 0) === epoch;
+  if (snapshotClean && authOK) {
+    const unknownRefreshed = prevUnknowns ? new Set(prevUnknowns) : new Set();
+    if (src && src !== host && !state.members.includes(src)) {
+      if (unknownRefreshed.size >= MAX_UNKNOWN_SRCS) unknownRefreshed.delete(unknownRefreshed.values().next().value);
+      unknownRefreshed.add(src);
+    }
+    relay.meshState = {
+      state: {
+        claimed: state.claimed,
+        members: state.members,
+        inactive: state.inactive,
+        pause: state.pause,
+        effects: [],
+      },
+      at: fetchAt,
+      unknownRefreshed,
+    };
+  } else if (authOK || !snapshotClean) {
+    relay.meshState = null;
+  }
   return state;
 }
 
@@ -39,10 +91,12 @@ async function finishMeshEffect(relay, effect) {
   await relay.store.commit([["mesh-effect", "applied", { ...effect, pending: false }]]);
 }
 export async function recoverMesh(relay) {
+  invalidateMeshState(relay);
   const effect = relay.store.get("mesh-effect", "applied");
   if (effect?.pending) await finishMeshEffect(relay, effect);
 }
 export async function applyMeshEffect(relay, effect) {
+  invalidateMeshState(relay);
   const old = relay.store.get("mesh-effect", "applied");
   if (old && old.epoch >= effect.epoch) {
     if (old.pending) await finishMeshEffect(relay, old);
@@ -61,6 +115,7 @@ export async function applyMeshEffect(relay, effect) {
   await finishMeshEffect(relay, marker);
 }
 async function notifyMeshEffect(relay, effect) {
+  invalidateMeshState(relay);
   await applyMeshEffect(relay, effect);
   const old = relay.store.get("mesh-effect", "applied");
   if (old.epoch !== effect.epoch || old.notify) return;
@@ -85,7 +140,7 @@ function cursor(url) {
 async function upgrade(relay, request, url) {
   if (request.method !== "GET") return json(405, { error: "method_not_allowed" });
   const host = request.headers.get("X-WS-Mesh-Host");
-  const state = await snapshot(relay, host, meshTokens(request));
+  const state = await snapshot(relay, host, { tokens: meshTokens(request) });
   if (!state.claimed) return json(503, { error: "unconfigured" });
   if (!state.host || state.host !== host) return json(401, { error: "unauthorized" });
   let after;
@@ -125,7 +180,7 @@ async function append(relay, input) {
   const { src, dst, frame, session } = input;
   try {
     validateSend(frame);
-    const state = await snapshot(relay, dst);
+    const state = await snapshot(relay, dst, { src });
     if (src === dst || !state.members.includes(src) || !state.members.includes(dst)) throw error("not_member");
     if (state.pause?.record.paused) throw error("mesh_paused");
     const bucket = relay.store.bucket("mesh/" + src, 20, 1, Date.now());

@@ -57,6 +57,10 @@ func TestMeshDirectoryClockRefreshDoesNotSendEnvelopes(t *testing.T) {
 			}
 		}
 		a.directory.label("session", "real semantic change")
+		if err := e.refresh(); err != nil {
+			return err
+		}
+		a.advance(defaultDirectoryDebounceDelay)
 		return e.refresh()
 	})
 	_ = socket.Close()

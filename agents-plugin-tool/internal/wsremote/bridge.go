@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,22 +26,25 @@ type WebPushDelivery interface {
 }
 
 type BridgeOptions struct {
-	SessionInbox  func(string) (string, bool)
-	Store         *BridgeStore
-	Mailbox       BridgeMailbox
-	Directory     SessionDirectoryProvider
-	RemoteFactory func(RelayWSTransportOptions) (RemoteTransport, error)
-	HTTPClient    *http.Client
-	PushSender    WebPushDelivery
-	CFDeploy      CFDeployOptions
-	Now           func() time.Time
-	Logf          func(string, ...any)
-	RetryInitial  time.Duration
-	RetryMax      time.Duration
-	AckTimeout    time.Duration
-	PushCooldown  time.Duration
-	MeshNotice    func(string, string) error
-	MeshNotices   MeshNoticeSink
+	SessionInbox           func(string) (string, bool)
+	Store                  *BridgeStore
+	Mailbox                BridgeMailbox
+	Directory              SessionDirectoryProvider
+	RemoteFactory          func(RelayWSTransportOptions) (RemoteTransport, error)
+	HTTPClient             *http.Client
+	PushSender             WebPushDelivery
+	CFDeploy               CFDeployOptions
+	Now                    func() time.Time
+	AfterFunc              func(time.Duration, func()) func()
+	DirectoryDebounceDelay time.Duration
+	DirectoryDebounceMax   time.Duration
+	Logf                   func(string, ...any)
+	RetryInitial           time.Duration
+	RetryMax               time.Duration
+	AckTimeout             time.Duration
+	PushCooldown           time.Duration
+	MeshNotice             func(string, string) error
+	MeshNotices            MeshNoticeSink
 }
 
 type ServeStatusView struct {
@@ -126,26 +130,33 @@ type Bridge struct {
 	started, closed                bool
 	online                         map[string]bool
 	turns                          map[string]string
+	publishedTurns                 map[string]string
 	pendingTurns                   map[string]string
 	calls                          chan bridgeCall
 	wake, directoryWake, localWake chan struct{}
+	dirTimerWake                   chan struct{}
+	directoryImmediate             atomic.Bool
 	pushJobs                       chan bridgePush
 	pushResults                    chan bridgePushResult
 	workers                        sync.WaitGroup
 
 	// Event-loop-owned state, never accessed by cached views.
-	flights         map[string]bridgeFlight
-	retries         map[int64]bridgeRetry
-	localSent       map[int64]bool
-	localGeneration uint64
-	pushed          map[int64]bool
-	pushPending     []bridgePush
-	pushAlerts      map[pushCooldownKey]time.Time
-	inbound         []TransportEvent
-	lastDirectory   []SessionDirectoryEntry
-	recoverPairs    bool
-	pairRecoveryAt  time.Time
-	inboundRetry    time.Time
+	dirDebounce       directoryDebouncer
+	dirPendingEntries []SessionDirectoryEntry
+	dirPendingTurns   map[string]string
+	shutdownSendCtx   context.Context
+	flights           map[string]bridgeFlight
+	retries           map[int64]bridgeRetry
+	localSent         map[int64]bool
+	localGeneration   uint64
+	pushed            map[int64]bool
+	pushPending       []bridgePush
+	pushAlerts        map[pushCooldownKey]time.Time
+	inbound           []TransportEvent
+	lastDirectory     []SessionDirectoryEntry
+	recoverPairs      bool
+	pairRecoveryAt    time.Time
+	inboundRetry      time.Time
 }
 
 func NewBridge(opts BridgeOptions) (*Bridge, error) {
@@ -155,6 +166,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	normalizeDirectoryDebounceOptions(&opts)
 	if opts.RemoteFactory == nil {
 		opts.RemoteFactory = func(o RelayWSTransportOptions) (RemoteTransport, error) { return NewRelayWSTransport(o) }
 	}
@@ -176,9 +188,11 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	if opts.AckTimeout <= 0 {
 		opts.AckTimeout = 30 * time.Second
 	}
+	dirTimerWake := make(chan struct{}, 1)
 	b := &Bridge{opts: opts, local: NewLocalDirectTransport(), done: make(chan struct{}),
-		online: map[string]bool{}, turns: map[string]string{}, pendingTurns: map[string]string{},
+		online: map[string]bool{}, turns: map[string]string{}, publishedTurns: map[string]string{}, pendingTurns: map[string]string{},
 		calls: make(chan bridgeCall), wake: make(chan struct{}, 1), directoryWake: make(chan struct{}, 1), localWake: make(chan struct{}, 1),
+		dirTimerWake: dirTimerWake, dirDebounce: newDirectoryDebouncer(opts, dirTimerWake),
 		pushJobs: make(chan bridgePush, 64), pushResults: make(chan bridgePushResult, 64),
 		flights: map[string]bridgeFlight{}, retries: map[int64]bridgeRetry{}, localSent: map[int64]bool{}, pushed: map[int64]bool{}}
 	cf := opts.CFDeploy
@@ -240,6 +254,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.started = true
 	b.mu.Unlock()
 	b.lastDirectory = b.ListSessions()
+	b.seedPublishedTurns(b.lastDirectory)
 	b.workers.Add(1)
 	go b.pushWorker()
 	b.startAttachmentJobs()
@@ -258,13 +273,23 @@ func (b *Bridge) Start(ctx context.Context) error {
 func (b *Bridge) Close() error {
 	b.lifecycle.Lock()
 	defer b.lifecycle.Unlock()
+	b.mu.RLock()
+	started, closed, runCtx := b.started, b.closed, b.ctx
+	b.mu.RUnlock()
+	if closed {
+		return nil
+	}
+	// Flush any pending debounced directory update while transports are open.
+	if started && runCtx != nil && runCtx.Err() == nil {
+		b.flushPendingDirectoryOnShutdown(runCtx)
+	}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return nil
 	}
 	b.closed = true
-	started := b.started
+	started = b.started
 	if b.cancel != nil {
 		b.cancel()
 	}
@@ -301,12 +326,17 @@ func (b *Bridge) call(ctx context.Context, fn func() error) error {
 		return ctx.Err()
 	case <-runCtx.Done():
 		return ErrClosed
+	case <-b.done:
+		return ErrClosed
 	case b.calls <- c:
 	}
-	// Once dispatched, join the command before returning. Callers may capture
-	// result values in fn; returning on cancellation while fn still writes them
-	// would race. Network operations in fn receive their cancellable context.
-	return <-c.done
+	// Once dispatched, join the command before returning unless the loop exits.
+	select {
+	case err := <-c.done:
+		return err
+	case <-b.done:
+		return ErrClosed
+	}
 }
 
 func (b *Bridge) resetRemote(c ServeConfig) error {
@@ -379,6 +409,7 @@ func bridgeWatermarkKey(c ServeConfig) string {
 
 func (b *Bridge) run() {
 	defer close(b.done)
+	defer b.dirDebounce.reset()
 	defer func() {
 		b.closeLegacyRemote()
 		if b.remote != nil {
@@ -430,7 +461,11 @@ func (b *Bridge) run() {
 		case <-b.wake:
 		case <-b.localWake:
 		case <-b.directoryWake:
-			b.publishDirectory()
+			b.handleDirectoryWake()
+		case <-b.dirTimerWake:
+			if b.dirDebounce.due() {
+				b.publishDirectory()
+			}
 		case result := <-b.pushResults:
 			b.completePush(result)
 		case <-ticker.C:
@@ -473,15 +508,29 @@ func (b *Bridge) NotifyTurnState(replyID, turnState string) {
 		return
 	}
 	b.mu.Lock()
-	if b.turns[replyID] != turnState {
+	prev := b.turns[replyID]
+	changed := prev != turnState
+	if changed {
 		b.turns[replyID] = turnState
-		b.pendingTurns[replyID] = turnState
+		published, hasPublished := b.publishedTurns[replyID]
+		if hasPublished && published == turnState {
+			delete(b.pendingTurns, replyID)
+		} else {
+			b.pendingTurns[replyID] = turnState
+		}
 	}
 	b.mu.Unlock()
+	if changed && (turnState == "stopped" || prev == "stopped") {
+		b.markDirectoryImmediate()
+	}
 	b.NotifyDirectoryChanged()
 }
 
 func (b *Bridge) ListSessions() []SessionDirectoryEntry {
+	return b.listSessionsWithTurns(b.snapshotTurns())
+}
+
+func (b *Bridge) listSessionsWithTurns(turns map[string]string) []SessionDirectoryEntry {
 	entries := []SessionDirectoryEntry{}
 	if b.opts.Directory != nil {
 		entries = append(entries, b.opts.Directory.ListSessions()...)
@@ -492,8 +541,6 @@ func (b *Bridge) ListSessions() []SessionDirectoryEntry {
 		byID[binding.SessionReplyID] = binding
 	}
 	host := b.opts.Store.HostIdentity()
-	b.mu.RLock()
-	defer b.mu.RUnlock()
 	out := make([]SessionDirectoryEntry, 0, len(entries))
 	for _, entry := range entries {
 		entry.BindingMode = Unbound
@@ -504,7 +551,7 @@ func (b *Bridge) ListSessions() []SessionDirectoryEntry {
 			}
 		}
 		entry.RemoteWakeable = entry.RemoteWakeable && entry.BindingMode == RemoteBound
-		if turn, ok := b.turns[entry.SessionReplyID]; ok {
+		if turn, ok := turns[entry.SessionReplyID]; ok {
 			entry.TurnState = turn
 		}
 		if entry.Status == "stopped" {
@@ -535,6 +582,7 @@ func (b *Bridge) SetSessionBinding(replyID string, mode BindingMode) (SessionDir
 	if err := b.opts.Mailbox.SetBinding(replyID, mode); err != nil {
 		return SessionDirectoryEntry{}, err
 	}
+	b.markDirectoryImmediate()
 	b.NotifyDirectoryChanged()
 	for _, entry := range b.ListSessions() {
 		if entry.SessionReplyID == replyID {
@@ -554,15 +602,14 @@ func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
 }
 
 func (b *Bridge) publishDirectory() {
+	b.resetDirDebounce()
 	b.publishRoomCapability()
 	b.publishAttachmentCapability()
-	entries := b.ListSessions()
+	turnsSnapshot, turns := b.consumePendingDirectoryTurns()
+	entries := b.listSessionsWithTurns(turnsSnapshot)
 	b.publishDelta(b.lastDirectory, entries, false)
 	b.publishDelta(FilterRemoteSessions(b.lastDirectory), FilterRemoteSessions(entries), true)
-	b.mu.Lock()
-	turns := b.pendingTurns
-	b.pendingTurns = map[string]string{}
-	b.mu.Unlock()
+	b.recordPublishedTurns(entries, turns)
 	for _, entry := range entries {
 		state, ok := turns[entry.SessionReplyID]
 		if !ok || (state != "busy" && state != "idle") {
@@ -639,7 +686,11 @@ func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return remote.Send(b.ctx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
+	sendCtx := b.ctx
+	if b.shutdownSendCtx != nil {
+		sendCtx = b.shutdownSendCtx
+	}
+	return remote.Send(sendCtx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
 }
 
 func (b *Bridge) remoteEvent(ev TransportEvent) {
@@ -663,6 +714,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 	case TransportEventDeviceOnline:
 		b.dropPushCooldown(ev.SlotID)
 		if d, ok := b.deviceForSlot(ev.SlotID); ok {
+			b.flushBeforeOnlineSnapshot()
 			b.mu.Lock()
 			b.online[ev.SlotID] = true
 			b.mu.Unlock()
