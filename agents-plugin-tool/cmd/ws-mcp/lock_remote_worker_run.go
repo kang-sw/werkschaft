@@ -32,6 +32,11 @@ type remoteRun struct {
 	stopOnce    sync.Once
 	outcome     string
 	events      chan struct{}
+	capacity    int
+	slot        int
+	slots       []int
+	exclusive   bool
+	priority    string
 }
 
 func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc) *remoteRun {
@@ -117,12 +122,59 @@ func (r *remoteRun) route() {
 	}
 }
 
+func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockremote.Control {
+	r.mu.Lock()
+	capacity, slot, exclusive, priority := r.capacity, r.slot, r.exclusive, r.priority
+	slots := append([]int(nil), r.slots...)
+	r.mu.Unlock()
+	if !exclusive {
+		exclusive = r.start.Exclusive
+	}
+	if priority == "" {
+		priority = r.start.Priority
+	}
+	return wslockremote.Control{
+		Type:      wslockremote.ControlState,
+		State:     phase,
+		Code:      code,
+		Outcome:   outcome,
+		Capacity:  capacity,
+		Slot:      slot,
+		Slots:     slots,
+		Exclusive: exclusive,
+		Priority:  priority,
+	}
+}
+
+func (r *remoteRun) exitControl(code int) wslockremote.Control {
+	r.mu.Lock()
+	capacity, slot, exclusive, priority := r.capacity, r.slot, r.exclusive, r.priority
+	slots := append([]int(nil), r.slots...)
+	r.mu.Unlock()
+	if !exclusive {
+		exclusive = r.start.Exclusive
+	}
+	if priority == "" {
+		priority = r.start.Priority
+	}
+	return wslockremote.Control{
+		Type:      wslockremote.ControlExit,
+		Code:      code,
+		Outcome:   r.outcome,
+		Capacity:  capacity,
+		Slot:      slot,
+		Slots:     slots,
+		Exclusive: exclusive,
+		Priority:  priority,
+	}
+}
+
 func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome string, done <-chan struct{}) error {
 	r.mu.Lock()
 	r.phase = phase
 	r.transferCtx = ctx
 	r.mu.Unlock()
-	if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: phase, Code: code, Outcome: outcome}); err != nil {
+	if err := r.c.SendControl(r.stateControl(phase, code, outcome)); err != nil {
 		r.cancel()
 		r.mu.Lock()
 		r.phase = "stopping"
@@ -160,6 +212,18 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			default:
 			}
 		},
+		Acquired: func(lease *wslock.Lease) {
+			if lease == nil {
+				return
+			}
+			r.mu.Lock()
+			r.capacity = lease.Capacity
+			r.slot = lease.Slot
+			r.slots = append([]int(nil), lease.Slots...)
+			r.exclusive = lease.Exclusive
+			r.priority = lease.Priority
+			r.mu.Unlock()
+		},
 		Waiting: r.waiting,
 		BeforeRun: func(ctx context.Context) error {
 			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
@@ -173,7 +237,7 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			r.mu.Lock()
 			r.phase = "running"
 			r.mu.Unlock()
-			return r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+			return r.c.SendControl(r.stateControl("running", nil, ""))
 		},
 		AfterFence: func(ctx context.Context, code int, outcome string) error {
 			return r.window(ctx, "fetching", code, outcome, r.finish)
@@ -219,7 +283,7 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 				continue
 			}
 			last = raw
-			if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "queued", Position: position, Lanes: raw}); err != nil {
+			if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: snap.Capacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, Lanes: raw}); err != nil {
 				return
 			}
 		}

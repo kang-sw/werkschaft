@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -39,5 +42,45 @@ func TestRemoteStartKeepaliveReplacesWatchdogTicker(t *testing.T) {
 	wstestutil.WaitSignal(t, "replacement silence budget elapsed", c.Done())
 	if !errors.Is(c.Err(), ErrKeepaliveTimeout) {
 		t.Fatal(c.Err())
+	}
+}
+
+func TestValidateStartWave2aPriority(t *testing.T) {
+	base := func(priority string) Control {
+		return Control{
+			Type:         ControlStart,
+			Lane:         "build",
+			Domain:       uuid.NewString(),
+			Project:      "sample",
+			WorktreeKey:  "wt-1",
+			RemoteRoot:   t.TempDir(),
+			Argv:         []string{"echo", "ok"},
+			Priority:     priority,
+			Exclusive:    true,
+			JobBreakaway: true,
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"", wslock.PriorityNormal},
+		{wslock.PriorityNormal, wslock.PriorityNormal},
+		{wslock.PriorityUser, wslock.PriorityUser},
+	} {
+		s := base(tc.in)
+		if err := ValidateStart(&s); err != nil {
+			t.Fatalf("priority %q rejected: %v", tc.in, err)
+		}
+		if s.Priority != tc.want || !s.Exclusive || !s.JobBreakaway {
+			t.Fatalf("normalized=%+v want priority=%q", s, tc.want)
+		}
+	}
+	for _, bad := range []string{"high", "USER", "admin", " normal"} {
+		s := base(bad)
+		err := ValidateStart(&s)
+		if err == nil || !strings.Contains(err.Error(), "invalid priority") {
+			t.Fatalf("priority %q: err=%v", bad, err)
+		}
 	}
 }

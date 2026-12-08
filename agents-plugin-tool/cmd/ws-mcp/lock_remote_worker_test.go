@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,7 +91,8 @@ func remoteFixture() {
 		os.Exit(98)
 	}
 	info := map[string]string{"cwd": cwd}
-	for _, k := range []string{"WS_SYS_LOCK_CACHE_PATH", "WS_SYS_LOCK_COMMON_DIR", "WS_SYS_LOCK_WORK_DIR", "REMOTE_OVERRIDE"} {
+	for _, k := range []string{"WS_SYS_LOCK_CACHE_PATH", "WS_SYS_LOCK_COMMON_DIR", "WS_SYS_LOCK_WORK_DIR", "REMOTE_OVERRIDE",
+		"WS_LOCK_SLOT", "WS_LOCK_SLOTS", "WS_LOCK_CAPACITY", "WS_LOCK_EXCLUSIVE", "WS_LOCK_PRIORITY"} {
 		info[k] = os.Getenv(k)
 	}
 	body, _ := json.Marshal(info)
@@ -210,7 +212,7 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 		}
 	})
 	hello := p.control(t, wslockremote.ControlHello)
-	if hello.Version != 1 || hello.Release != version || hello.OS == "" || hello.Arch == "" {
+	if hello.Version != 1 || hello.Release != version || hello.OS == "" || hello.Arch == "" || !slices.Contains(hello.Features, "wave2a_options") {
 		t.Fatalf("hello=%+v", hello)
 	}
 	return p

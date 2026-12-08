@@ -179,6 +179,12 @@ declare namespace ws {
       sync_dirs?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
+      /** Claim all slots in the lane exclusively. */
+      exclusive?: boolean;
+      /** Queue priority; "user" queues ahead of normal waiters without preempting active holders. */
+      priority?: "normal" | "user";
+      /** Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB (e.g. Chromium/SwiftShader). */
+      job_breakaway?: boolean;
     }): string;
   }
 }

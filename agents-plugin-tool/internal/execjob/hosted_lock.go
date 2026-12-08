@@ -23,6 +23,9 @@ type LockSpec struct {
 	Project, Worktree, RemoteCwd string
 	Shell, TimeoutSet            bool
 	TimeoutSec                   int
+	Exclusive                    bool
+	Priority                     string
+	JobBreakaway                 bool
 }
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
@@ -32,6 +35,9 @@ type LockMeta struct {
 	StartedAt                                 int64
 	TimeoutSec                                int
 	Sync, Fetch                               []string
+	Exclusive                                 bool
+	Priority                                  string
+	JobBreakaway                              bool
 }
 
 // LockProjector observes controllers; it never acquires a lease for a job.
@@ -77,6 +83,13 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", fmt.Errorf("exec.locked: %w", err)
 	}
 	spec.Lane = lane
+	switch spec.Priority {
+	case "", wslock.PriorityNormal:
+		spec.Priority = wslock.PriorityNormal
+	case wslock.PriorityUser:
+	default:
+		return "", fmt.Errorf("exec.locked: invalid priority %q: must be %q or %q", spec.Priority, wslock.PriorityNormal, wslock.PriorityUser)
+	}
 	if spec.Profile != "" {
 		if err := wslockremote.ValidateProfileName(spec.Profile); err != nil {
 			return "", err
@@ -112,7 +125,7 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		if notice != "" {
 			notices = append(notices, notice)
 		}
-		if _, notice := profile.Effective(lane); notice != "" {
+		if _, notice := profile.EffectiveLane(lane); notice != "" {
 			notices = append(notices, notice)
 		}
 	}
@@ -134,6 +147,15 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	}
 	if row.LockETA != "" {
 		argv = append(argv, "--eta", row.LockETA)
+	}
+	if row.LockExclusive {
+		argv = append(argv, "--exclusive")
+	}
+	if row.LockPriority != "" && row.LockPriority != wslock.PriorityNormal {
+		argv = append(argv, "--priority", row.LockPriority)
+	}
+	if row.LockJobBreakaway {
+		argv = append(argv, "--job-breakaway")
 	}
 	if row.LockProfile != "" && spec != nil {
 		argv = append(argv, "--profile", row.LockProfile, "--project", spec.Project, "--worktree", spec.Worktree, "--cwd", spec.RemoteCwd)
@@ -183,7 +205,7 @@ func (h *Hosted) syncLockJobs() {
 	for _, j := range h.jobs {
 		r := j.row
 		if r.LockDomain != "" && !r.Terminal() {
-			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...)}
+			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
 		}
 	}
 	h.mu.Unlock()
