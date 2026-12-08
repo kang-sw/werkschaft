@@ -5,7 +5,7 @@ import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
 import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
@@ -53,7 +53,7 @@ const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation
 
 test('capabilities select tabs independently of drawer domain and group stopped unknown plugins',()=>{
   const caps=new Set(['chat','mail','user_directory','dm']);
-  assert.deepEqual(tabs(caps),['chat','contacts','org','mail','search']);
+  assert.deepEqual(tabs(caps),['chat','contacts','mail','search']);
   assert.deepEqual(tabs(new Set()),['search']);
   const p=(id:string,known:boolean,domains:string[]):Plugin=>({plugin_id:id,capabilities_known:known,domains} as Plugin);
   const plugins=[p('both',true,['chat','mail']),p('stopped',false,[]),p('mail',true,['mail'])];
@@ -390,4 +390,23 @@ test('drawer quote context decodes the persisted snippet once',async()=>{
   drawer.showTab('chat');const view=drawer.views.get('chat') as ChatView;
   Object.assign(view,{pane:{rows:[{...message('m'),plain_fallback:escapedPreview}]}});
   assert.equal(view.options.ctx.snippet!('m'),plainPreview);
+});
+
+test('sender grouping respects sender, deletion, quote, day and five minute boundaries',()=>{
+  const first={...message('a','','committed',new Date(2026,11,8,12).getTime()),sender_ext_id:'alice'};
+  const next={...first,ext_msg_id:'b',ts_ms:first.ts_ms+300_000};
+  assert.equal(groupedMessage(first,next),true);
+  for(const row of [{...next,ts_ms:next.ts_ms+1},{...next,sender_ext_id:'bob'},{...next,deleted_at_ms:1},{...next,reply_to_ext_msg_id:'quote'}])assert.equal(groupedMessage(first,row),false);
+  assert.equal(groupedMessage(undefined,next),false);
+  const late={...first,ts_ms:new Date(2026,11,8,23,59).getTime()};
+  assert.equal(groupedMessage(late,{...late,ts_ms:late.ts_ms+120_000}),false);
+});
+test('enriched sender names replace external ids and continuation headers omit sender',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'test',workspace:'test',caps:new Set(),limits:{},ctx:{plugin:'test',mention:()=>{}}}});
+  const m={...message('name'),sender_ext_id:'raw-id',sender_display_name:'Alice Example'};
+  const first=pane.message(m) as unknown as Node,second=pane.message(m,true) as unknown as Node;
+  assert(first.textContent.includes('Alice Example'));
+  assert(!first.textContent.includes('raw-id'));
+  assert(!second.textContent.includes('Alice Example'));
 });

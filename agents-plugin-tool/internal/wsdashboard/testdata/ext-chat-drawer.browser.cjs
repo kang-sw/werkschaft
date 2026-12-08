@@ -101,7 +101,7 @@ const viewport = { width: 1440, height: 1000 };
   await api('/drawers/'+lv4.drawer_id,'PATCH',{label:'Team Messenger',accent:'blue'}); await frame.locator('.ec-handle').filter({hasText:'Team Messenger'}).waitFor();
   const pills=await frame.locator('#tkhandles .tk-handle').evaluateAll(ns=>ns.map(n=>({id:n.id,x:n.getBoundingClientRect().x,height:n.getBoundingClientRect().height}))); assert(pills.every(p=>p.height===26)); assert.equal(pills.at(-1).id,'tkadd'); assert(pills.at(-1).x>pills[0].x,'universal + stays at the right end');
   await frame.waitForFunction(()=>document.querySelector('#ecdrawer[open] .ec-rail')?.getBoundingClientRect().width===60);
-  assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),['chat','contacts','org','mail','search']);
+  assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),['chat','contacts','mail','search']);
   await screenshot('lv4-chat',4);
   const pane = frame.locator('.ec-room-slot > .ec-room');
   const rich = pane.locator('[data-message="rich"]');
@@ -115,6 +115,14 @@ const viewport = { width: 1440, height: 1000 };
   await pane.locator('.ec-compose-text').focus();
   const sheet=await frame.locator('#ecdrawer .tk-dr-clip').boundingBox();
   assert(sheet.x>=240 && sheet.width<=1180,'drawer preserves stage clearance at desktop width');
+  assert(sheet.width<=860,'compact default');
+  const resize=frame.locator('.ec-resize-handle'),grip=await resize.boundingBox();
+  await page.mouse.move(grip.x+3,grip.y+80);await page.mouse.down();await page.mouse.move(grip.x-100,grip.y+80);await page.mouse.up();
+  const resized=await frame.locator('#ecdrawer .tk-dr-clip').boundingBox();
+  assert(resized.width>sheet.width+80,'left edge drag widens drawer');
+  assert.equal(await frame.evaluate(()=>Number(localStorage.getItem('ws.extchat.drawerWidth'))),resized.width);
+  await resize.dblclick();assert.equal((await frame.locator('#ecdrawer .tk-dr-clip').boundingBox()).width,780);
+
 
   await rich.locator('.ec-image').scrollIntoViewIfNeeded();
   await frame.waitForFunction(()=>document.querySelector('.ec-image')?.complete && document.querySelector('.ec-image')?.naturalWidth===1);
@@ -211,8 +219,11 @@ const viewport = { width: 1440, height: 1000 };
   await frame.locator('.ec-person').filter({hasText:'Alice'}).waitFor();
   await (await btn(frame.locator('.ec-person').filter({hasText:'Alice'}),'open_dm')).click();
   await pane.locator('.ec-room-header strong').filter({hasText:'Direct Alice'}).waitFor();
-  await tab('org');
+  await tab('contacts'); await frame.locator('.ec-directory-toggle button').nth(1).click();
   await frame.locator('.ec-org-group').filter({hasText:'Engineering'}).waitFor();
+  await frame.locator('.ec-directory input[type=search]').fill('Alice');
+  await frame.locator('.ec-org-group .ec-person').filter({hasText:'Alice'}).waitFor();
+  await frame.locator('.ec-directory input[type=search]').fill('');
   await frame.locator('.ec-search-form input[type=checkbox]').check();
   await (await btn(frame.locator('.ec-search-form'),'refresh')).click();
   await frame.locator('.ec-org-group h4').filter({hasText:'Quality'}).waitFor();
@@ -275,7 +286,7 @@ const viewport = { width: 1440, height: 1000 };
   await close();
   const mailDrawer=await addDrawer('lv4','mail','Work Mail');
   assert.equal(mailDrawer.unread_count,7); assert.equal(mailDrawer.unread_mention_count,0);
-  assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),['chat','contacts','org','mail','search']);
+  assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),['chat','contacts','mail','search']);
   assert.equal(await frame.locator('.ec-nav.active').getAttribute('data-tab'),'mail','domain controls landing only');
   await frame.locator('.ec-folders .ec-room-link').filter({hasText:'Inbox'}).click(); await frame.locator('.ec-mail-row').filter({hasText:'★ Release review'}).click(); await reader.locator('[data-message="mail"]').waitFor(); await (await btn(reader,'reply')).click(); await screenshot('mail',4,true);
   await tab('chat'); await pane.locator('[data-message="root"]').waitFor();
@@ -283,7 +294,7 @@ const viewport = { width: 1440, height: 1000 };
   console.log('PASS dual-domain tabs, Mail hierarchy/detail/reply + pending Sent target and selected fallback');
   await close(); await open('Team Messenger'); await add.click(); await screenshot('popover',4); await page.keyboard.press('Escape');
   await frame.locator('#ecdrawer[open]').waitFor({state:'detached'});
-  for (const [id, tabs] of [['lv1',['chat','search']],['lv2',['chat','contacts','org','search']],['lv3',['chat','contacts','org','search']],['group',['chat','search']]]) {
+  for (const [id, tabs] of [['lv1',['chat','search']],['lv2',['chat','contacts','search']],['lv3',['chat','contacts','search']],['group',['chat','search']]]) {
    await addDrawer(id,'chat',id.toUpperCase());
    await frame.locator('.ec-nav').first().waitFor();
    assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),tabs);
@@ -298,7 +309,7 @@ const viewport = { width: 1440, height: 1000 };
    }
    await screenshot(id+'-rail',id==='group'?1:Number(id.slice(-1)));
    if (id==='lv2') {
-    await tab('org'); await frame.locator('.ec-org-group').filter({hasText:'Engineering'}).waitFor();
+    await tab('contacts'); await frame.locator('.ec-directory-toggle button').nth(1).click(); await frame.locator('.ec-org-group').filter({hasText:'Engineering'}).waitFor();
     assert((await frame.locator('.ec-org-group').innerText()).includes('Alice'),'department fallback includes cached user');
     const org = await api('/plugins/lv2/org-tree?workspace_id=lv2');assert.equal(org.fallback_mode,'department_group');
    }

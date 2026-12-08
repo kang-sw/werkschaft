@@ -29,7 +29,7 @@ export class DrawerClient {
     this.handles.insertBefore(this.keyed.host,document.getElementById('tkadd'));
     this.sheet.id='ecdrawer';this.sheet.setAttribute('aria-label',tr("js.extchat.client"));
     const inner=el('div','tk-dr-in'),clip=el('div','tk-dr-clip'),body=el('div','tk-dr-sheet ec-sheet');
-    body.append(this.header,this.error,this.main);clip.append(body);inner.append(clip);this.sheet.append(inner);document.body.append(this.sheet);
+    body.append(this.header,this.error,this.main);clip.append(body);this.resize(clip);inner.append(clip);this.sheet.append(inner);document.body.append(this.sheet);
     this.add=new AddPopover(api,()=>this.plugins,d=>{void this.reload().then(()=>this.open(d.drawer_id));},()=>win.WsExtChatHost);
     this.ensureAdd();
     document.addEventListener('click',e=>{
@@ -47,6 +47,21 @@ export class DrawerClient {
     window.addEventListener('resize',()=>this.geometry());document.addEventListener('visibilitychange',()=>{if(!document.hidden && this.active){this.currentRoom()?.settle();}});
     win.WsExtChat={close:()=>{this.add.close();this.close();}};
     void this.reload();this.connect();
+  }
+  resize(clip:HTMLElement):void{
+    const key='ws.extchat.drawerWidth',handle=el('div','ec-resize-handle');
+    handle.setAttribute('role','separator');handle.setAttribute('aria-orientation','vertical');
+    handle.setAttribute('aria-label',tr("js.extchat.client"));handle.tabIndex=0;
+    let width=780,startX=0,startWidth=0,pointer:number|null=null;
+    const apply=(w:number,persist=false):void=>{width=Math.max(480,Math.min(w,1180,window.innerWidth-260));this.sheet.style.setProperty('--ec-drawer-w',width+'px');handle.setAttribute('aria-valuenow',String(width));if(persist)try{localStorage.setItem(key,String(width));}catch{}};
+    try{const saved=Number(localStorage.getItem(key));if(saved>0 && Number.isFinite(saved))width=saved;}catch{}
+    apply(width);
+    handle.onpointerdown=e=>{if(e.button!==0)return;pointer=e.pointerId;startX=e.clientX;startWidth=clip.getBoundingClientRect().width;handle.setPointerCapture(e.pointerId);e.preventDefault();};
+    handle.onpointermove=e=>{if(pointer===e.pointerId)apply(startWidth+startX-e.clientX);};
+    handle.onpointerup=e=>{if(pointer!==e.pointerId)return;apply(width,true);pointer=null;handle.releasePointerCapture(e.pointerId);};
+    handle.onpointercancel=()=>{pointer=null;};handle.ondblclick=()=>apply(780,true);
+    handle.onkeydown=e=>{if(e.key==='ArrowLeft' || e.key==='ArrowRight'){e.preventDefault();apply(width+(e.key==='ArrowLeft'?20:-20),true);}if(e.key==='Home')apply(780,true);};
+    window.addEventListener('resize',()=>apply(width));clip.append(handle);
   }
   ensureAdd():void{
     let add=document.getElementById('tkadd');
@@ -130,7 +145,7 @@ export class DrawerClient {
       if(tab==='chat'){view=new ChatView(opts);view.update(this.rooms);}
       else if(tab==='mail'){view=new MailView(opts);view.update(this.rooms);}
       else if(tab==='search')view=new SearchView(this.api,d.plugin_id,this.workspace,this.caps,m=>{this.showTab(m.mail_meta?'mail':'chat');const v=this.views.get(this.tab);if(v instanceof ChatView || v instanceof MailView)v.pick(m.conversation_ext_id);void this.jump(m.ext_msg_id);});
-      else view=new ContactsOrgView(this.api,d.plugin_id,this.workspace,this.caps,tab==='org',ids=>{void this.openDM(ids);});
+      else view=new ContactsOrgView(this.api,d.plugin_id,this.workspace,this.caps,!this.caps.has('user_directory'),ids=>{void this.openDM(ids);});
       this.views.set(tab,view);
     }
     const nav=rail(this.caps,tab,t=>this.showTab(t));this.main.replaceChildren(nav,this.viewSlot);this.viewSlot.replaceChildren(view.host);this.currentRoom()?.settle();this.renderEphemeral();

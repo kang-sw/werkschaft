@@ -39,3 +39,11 @@ export function eventWork(kind:string, event:{plugin_id:string;payload:Record<st
   work.proposals=workspaceMatches && roomMatches && kind.startsWith('proposal.');
   return work;
 }
+
+export function groupedMessage(previous:Message|undefined,current:Message):boolean {
+  return !!previous && !!current.sender_ext_id && previous.sender_ext_id===current.sender_ext_id &&
+    !previous.deleted_at_ms && !current.deleted_at_ms && !previous.tombstone && !current.tombstone &&
+    previous.sender_ext_id!=='system' && !current.reply_to_ext_msg_id && !previous.reply_to_ext_msg_id &&
+    current.ts_ms>=previous.ts_ms && current.ts_ms-previous.ts_ms<=300_000 &&
+    new Date(previous.ts_ms).toDateString()===new Date(current.ts_ms).toDateString();
+}

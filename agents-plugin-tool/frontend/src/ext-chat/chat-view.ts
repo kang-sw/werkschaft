@@ -1,7 +1,7 @@
-import { ApiError, blobURL, button, el, field, holdButton, icon, query, report, tr } from './api.ts';
-import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload } from './api.ts';
+import { ApiError, avatar, userDirectory, blobURL, button, el, field, holdButton, icon, query, report, tr } from './api.ts';
+import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload, MembersResult } from './api.ts';
 import { byteCompare, preflight, roomVisible } from './capabilities.ts';
-import { Generation, KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
+import { groupedMessage, Generation, KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
 import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
 import { ProposalTray } from './proposal-tray.ts';
@@ -139,11 +139,15 @@ export class RoomPane {
   render():void {
     let divided=false;const rows:(Message|{divider:true})[]=[];
     for(const row of this.rows){if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
-    this.list.update(rows,m=>'divider' in m?'new':messageKey(m),m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):this.message(m));
+    const groups=new Map(this.rows.map((m,i)=>[messageKey(m),groupedMessage(this.rows[i-1],m)]));
+    this.list.update(rows,m=>'divider' in m?'new':messageKey(m),m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):this.message(m,groups.get(messageKey(m))),m=>JSON.stringify([m,'divider' in m?false:groups.get(messageKey(m)),'divider' in m?'':userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)]));
   }
-  message(m:Message):HTMLElement {
+  message(m:Message,grouped=false):HTMLElement {
     const {caps,ctx,limits}=this.options, row=el('article','ec-message');row.dataset.message=m.ext_msg_id;
-    const head=el('div','ec-message-head'),sender=m.sender_ext_id?button(m.sender_ext_id,()=>ctx.mention(m.sender_ext_id),'ec-sender'):el('span','ec-sender',tr("js.extchat.you"));head.append(sender,el('time','ec-muted',new Date(m.ts_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));row.append(head);
+    const name=m.sender_display_name || userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)?.display_name || m.sender_ext_id;
+    if(grouped)row.classList.add('ec-msg-grouped');if(m.sender_is_self)row.classList.add('ec-msg-self');
+    if(!grouped)row.append(avatar(ctx.plugin,name || tr("js.extchat.you"),m.sender_avatar_blob_id));
+    const head=el('div','ec-message-head'),sender=m.sender_ext_id?button(name,()=>ctx.mention(m.sender_ext_id),'ec-sender'):el('span','ec-sender',tr("js.extchat.you"));if(!grouped)head.append(sender);head.append(el('time','ec-muted',new Date(m.ts_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));row.append(head);
     if(m.deleted_at_ms){row.append(el('p','ec-muted',tr("js.extchat.deleted")));return row;}
     if(m.reply_to_ext_msg_id)row.append(button([m.reply_preview?.sender_name,m.reply_preview?.snippet || tr("js.extchat.quote")].filter(Boolean).join(' · '),()=>ctx.quote(m.reply_to_ext_msg_id),'ec-quote'));
     row.append(renderBody(m.text_md,m.ext_tags_json,ctx));
@@ -183,7 +187,7 @@ export class RoomPane {
   async members():Promise<void>{
     const {api,plugin,workspace,room,ctx}=this.options,dlg=el('dialog','ec-dialog'),body=el('div'),error=el('div','ec-error');let cursor='';
     const more=button(tr("js.extchat.more"),()=>{void load();});
-    const load=async():Promise<void>=>{try{const r=await api.call<{members:{ext_user_id:string;role:string}[];next_cursor?:string}>(api.room(plugin,room.conversation_ext_id)+'/members'+query({workspace_id:workspace,cursor}));for(const m of r.members || [])body.append(button(m.ext_user_id,()=>ctx.mention(m.ext_user_id)));cursor=r.next_cursor || '';more.hidden=!cursor;}catch(e){report(e,error);}};
+    const load=async():Promise<void>=>{try{const r=await api.call<MembersResult>(api.room(plugin,room.conversation_ext_id)+'/members'+query({workspace_id:workspace,cursor}));const users=userDirectory(plugin,workspace);for(const u of r.users || [])users.set(u.ext_user_id,u);for(const m of r.members || []){const u=users.get(m.ext_user_id),row=el('div','ec-person');row.append(button(u?.display_name || m.ext_user_id,()=>ctx.mention(m.ext_user_id)),el('small','ec-muted',[u?.department,u?.title,m.role].filter(Boolean).join(' / ')));body.append(row);}this.render();cursor=r.next_cursor || '';more.hidden=!cursor;}catch(e){report(e,error);}};
     dlg.append(body,error,more,button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();await load();
   }
   openThread(id:string):void {
@@ -237,7 +241,16 @@ export class ChatView {
       const room=this.rooms.find(c=>c.conversation_ext_id===id);
       if(room)pane.updateRoom(room);else{pane.dispose();this.panes.delete(id);}
     }
-    this.list.update(this.rooms,c=>c.conversation_ext_id,c=>{const b=button((c.kind.startsWith('channel_')?'# ':'')+c.display_name+(c.unread_count?' · '+c.unread_count:''),()=>this.pick(c.conversation_ext_id),'ec-room-link'+(this.selected===c.conversation_ext_id?' active':''));return b;},c=>JSON.stringify([c,this.selected===c.conversation_ext_id]));
+    this.list.update(this.rooms,c=>c.conversation_ext_id,c=>{const b=button('',()=>this.pick(c.conversation_ext_id),'ec-room-link'+(this.selected===c.conversation_ext_id?' active':''));
+      b.append(c.kind==='dm'?avatar(this.options.plugin,c.display_name):icon(c.kind.startsWith('channel_')?'network':'users'));
+      const text=el('span','ec-room-text'),top=el('span','ec-room-line'),bottom=el('span','ec-room-line');
+      top.append(el('strong','',(c.kind.startsWith('channel_')?'# ':'')+c.display_name));
+      if(c.pinned_local || c.muted_local)top.append(el('small','ec-muted',c.pinned_local?'◆':'◇'));
+      const ts=c.last_activity_ts_ms || c.last_message_ts_ms;if(ts)top.append(el('time','ec-muted',new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));
+      const preview=c.last_message_preview?(c.kind!=='dm' && c.last_message_sender_name?c.last_message_sender_name+': ':'')+c.last_message_preview:c.topic;
+      if(preview)bottom.append(el('small','ec-room-preview',preview));
+      if(c.unread_count)bottom.append(el('span','ec-unread'+(c.unread_mention_count?' mention':''),String(c.unread_count)));
+      text.append(top);if(bottom.childElementCount)text.append(bottom);b.append(text);return b;},c=>JSON.stringify([c,this.selected===c.conversation_ext_id]));
     if(!this.rooms.length){this.selected='';this.pane=null;this.content.replaceChildren(el('p','ec-empty',tr("js.extchat.no_rooms")));}
     else if(!this.rooms.some(c=>c.conversation_ext_id===this.selected))this.pick(this.rooms[0]!.conversation_ext_id);
   }
