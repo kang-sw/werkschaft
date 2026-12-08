@@ -42,7 +42,9 @@ func replaceFileOnce(src, dst, openSite, replaceSite string) error {
 	}
 	defer f.Close()
 	countFileIOAt(openSite)
-	parent, err := openShared(filepath.Dir(dst), windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS)
+	// The rename resolves the target name relative to this handle; wscred's
+	// POSIX replace opens its parent with the same traverse access.
+	parent, err := openShared(filepath.Dir(dst), windows.FILE_TRAVERSE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS)
 	if err != nil {
 		return err
 	}
