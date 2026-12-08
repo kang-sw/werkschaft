@@ -45,7 +45,7 @@ func pollProbeHost(t *testing.T, w *world, root string, r *pollProbeRunner) *Hos
 func TestCheckAllPollerAndThrottleAvoidOpen(t *testing.T) {
 	w := newWorld(t)
 	owner := w.machine("a")
-	w.register(owner, "team", "ada", nil)
+	w.register(owner, "team", "ada", &wstracker.Profile{Given: "Ada"})
 	r := &pollProbeRunner{}
 	h := pollProbeHost(t, w, owner.Root(), r)
 	fl := flock.New(filepath.Join(owner.Root(), pollLockFile))
@@ -91,7 +91,7 @@ func TestCheckAllPollerAndThrottleAvoidOpen(t *testing.T) {
 func TestPollBackoffScheduleAndResets(t *testing.T) {
 	w := newWorld(t)
 	owner := w.machine("a")
-	w.register(owner, "team", "ada", nil)
+	w.register(owner, "team", "ada", &wstracker.Profile{Given: "Ada"})
 	r := &pollProbeRunner{}
 	r.fail.Store(true)
 	h := pollProbeHost(t, w, owner.Root(), r)
@@ -171,7 +171,7 @@ func TestPollBusyPreservesRemoteStanding(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			w := newWorld(t)
 			owner := w.machine("a")
-			w.register(owner, "team", "ada", nil)
+			w.register(owner, "team", "ada", &wstracker.Profile{Given: "Ada"})
 			syncStore(t, owner, "team")
 			h := pollProbeHost(t, w, owner.Root(), &pollProbeRunner{})
 			e, err := h.Entry("team")
@@ -228,7 +228,7 @@ func TestPollBusyPreservesRemoteStanding(t *testing.T) {
 	// Busy returned by an already-open ledger's attempt must have the same guard.
 	w := newWorld(t)
 	h := w.machine("a")
-	w.register(h, "team", "ada", nil)
+	w.register(h, "team", "ada", &wstracker.Profile{Given: "Ada"})
 	syncStore(t, h, "team")
 	e, _ := h.Entry("team")
 	st, _ := h.store(e.ID)
