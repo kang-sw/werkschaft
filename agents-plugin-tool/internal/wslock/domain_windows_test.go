@@ -3,20 +3,27 @@
 package wslock
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
 	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -665,4 +672,218 @@ func TestWindowsFenceRequiresDescendantDrainAndRespectsCancellation(t *testing.T
 			}
 		})
 	}
+}
+
+func TestWindowsBreakawayProcessHelper(t *testing.T) {
+	switch os.Getenv("WSLOCK_BREAKAWAY_HELPER") {
+	case "noop":
+		os.Exit(0)
+	case "sleeper":
+		// Deliberate fixture blocking: stays alive until parent test cleanup terminates it
+		// or stdin EOF arrives so Fence() can prove broken-away children are outside Empty().
+		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Scan()
+		os.Exit(0)
+	case "parent":
+		child := exec.Command(os.Args[0], "-test.run=^TestWindowsBreakawayProcessHelper$")
+		child.Env = append(os.Environ(), "WSLOCK_BREAKAWAY_HELPER=sleeper")
+		child.Stdin = os.Stdin
+		child.SysProcAttr = &syscall.SysProcAttr{
+			CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB | windows.CREATE_NO_WINDOW,
+		}
+		if err := child.Start(); err != nil {
+			var errno syscall.Errno
+			if errors.As(err, &errno) {
+				fmt.Printf("BREAKAWAY_ERR=%d\n", uint32(errno))
+			} else {
+				fmt.Printf("BREAKAWAY_ERR=%s\n", err.Error())
+			}
+		} else {
+			fmt.Printf("BREAKAWAY_OK=%d\n", child.Process.Pid)
+		}
+		// Keep in-job parent alive until stdin closes or Fence terminates the Job Object.
+		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Scan()
+		os.Exit(0)
+	}
+}
+
+func probeAmbientBreakawayAllowed(t *testing.T) (bool, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsBreakawayProcessHelper$")
+	cmd.Env = append(os.Environ(), "WSLOCK_BREAKAWAY_HELPER=noop")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB | windows.CREATE_NO_WINDOW,
+	}
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return false, err
+		}
+		return false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 15*time.Second)))
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err == nil, err
+	case <-timer.C:
+		_ = cmd.Process.Kill()
+		<-done
+		return false, errors.New("ambient breakaway probe timed out")
+	}
+}
+
+func TestBreakawayDefaultDeniedAndOptInAllowed(t *testing.T) {
+	ambientOK, ambientErr := probeAmbientBreakawayAllowed(t)
+
+	t.Run("default_mode_denies_create_breakaway_from_job", func(t *testing.T) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsBreakawayProcessHelper$")
+		cmd.Env = append(os.Environ(), "WSLOCK_BREAKAWAY_HELPER=parent")
+		stdinPipe, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdoutPipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stderr = os.Stderr
+
+		id := uuid.NewString()
+		d, notice, err := StartDomainWithOptions(cmd, id, StartDomainOptions{JobBreakaway: false})
+		if err != nil {
+			t.Fatalf("StartDomainWithOptions failed: %v", err)
+		}
+		waited := make(chan error, 1)
+		go func() { waited <- cmd.Wait() }()
+		t.Cleanup(func() {
+			_ = stdinPipe.Close()
+			_ = d.Fence(testContext(t))
+			<-waited
+			_ = d.Close()
+		})
+		if strings.Contains(notice, "job_breakaway") {
+			t.Fatalf("unexpected breakaway notice in default mode: %q", notice)
+		}
+
+		line := readHelperLine(t, bufio.NewReader(stdoutPipe), d)
+		wantLine := fmt.Sprintf("BREAKAWAY_ERR=%d", uint32(windows.ERROR_ACCESS_DENIED))
+		if line != wantLine {
+			t.Fatalf("default mode breakaway result = %q, want %q", line, wantLine)
+		}
+		if err := d.Fence(testContext(t)); err != nil {
+			t.Fatalf("Fence failed: %v", err)
+		}
+		if empty, err := d.Empty(); err != nil || !empty {
+			t.Fatalf("Empty after Fence = (%v, %v), want (true, nil)", empty, err)
+		}
+	})
+
+	t.Run("opt_in_job_breakaway_allows_child_and_fences_in_job_parent", func(t *testing.T) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsBreakawayProcessHelper$")
+		cmd.Env = append(os.Environ(), "WSLOCK_BREAKAWAY_HELPER=parent")
+		// Even if caller passes CREATE_BREAKAWAY_FROM_JOB on supervisor cmd,
+		// startDomainWithOptions must strip it so the supervisor stays in-job.
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB,
+		}
+		stdinPipe, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdoutPipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stderr = os.Stderr
+
+		id := uuid.NewString()
+		d, notice, err := StartDomainWithOptions(cmd, id, StartDomainOptions{JobBreakaway: true})
+		if err != nil {
+			t.Fatalf("StartDomainWithOptions(JobBreakaway=true) failed: %v", err)
+		}
+		waited := make(chan error, 1)
+		go func() { waited <- cmd.Wait() }()
+		t.Cleanup(func() {
+			_ = stdinPipe.Close()
+			_ = d.Fence(testContext(t))
+			<-waited
+			_ = d.Close()
+		})
+
+		if !strings.Contains(notice, jobBreakawayNotice) {
+			t.Fatalf("notice %q missing required breakaway boundary notice %q", notice, jobBreakawayNotice)
+		}
+
+		// Verify kernel JobObject flags directly regardless of ambient outer job.
+		job, err := openNamedJob(id)
+		if err != nil {
+			t.Fatalf("openNamedJob failed: %v", err)
+		}
+		defer windows.CloseHandle(job)
+		var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		if err := windows.QueryInformationJobObject(
+			job,
+			windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&limits)),
+			uint32(unsafe.Sizeof(limits)),
+			nil,
+		); err != nil {
+			t.Fatal(err)
+		}
+		flags := limits.BasicLimitInformation.LimitFlags
+		if flags&windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0 {
+			t.Fatalf("missing KILL_ON_JOB_CLOSE: 0x%x", flags)
+		}
+		if flags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0 {
+			t.Fatalf("missing BREAKAWAY_OK under job_breakaway=true: 0x%x", flags)
+		}
+		if flags&windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK != 0 {
+			t.Fatalf("SILENT_BREAKAWAY_OK must never be set: 0x%x", flags)
+		}
+
+		line := readHelperLine(t, bufio.NewReader(stdoutPipe), d)
+		if !ambientOK {
+			if err := d.Fence(testContext(t)); err != nil {
+				t.Fatalf("Fence failed: %v", err)
+			}
+			if empty, err := d.Empty(); err != nil || !empty {
+				t.Fatalf("Empty after Fence = (%v, %v), want (true, nil)", empty, err)
+			}
+			t.Skipf("ambient parent JobObject forbids CREATE_BREAKAWAY_FROM_JOB (%v); verified BREAKAWAY_OK job flag, notice, and Fence cleanup (helper reported %q)", ambientErr, line)
+		}
+
+		if !strings.HasPrefix(line, "BREAKAWAY_OK=") {
+			t.Fatalf("opt-in job_breakaway child failed: got %q, want BREAKAWAY_OK=<pid>", line)
+		}
+		childPID, err := strconv.Atoi(strings.TrimPrefix(line, "BREAKAWAY_OK="))
+		if err != nil || childPID <= 0 {
+			t.Fatalf("invalid broken-away child pid: %q %v", line, err)
+		}
+		// Ensure broken-away child is always terminated and reaped in test cleanup.
+		childHandle, openErr := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(childPID))
+		if openErr != nil {
+			t.Fatalf("OpenProcess(broken-away child %d) failed: %v", childPID, openErr)
+		}
+		t.Cleanup(func() {
+			_ = windows.TerminateProcess(childHandle, 0)
+			_, _ = windows.WaitForSingleObject(childHandle, 5000)
+			_ = windows.CloseHandle(childHandle)
+		})
+
+		// Fence must still terminate the in-job parent cleanly and prove Empty()
+		// while the broken-away child remains alive outside the JobObject.
+		if err := d.Fence(testContext(t)); err != nil {
+			t.Fatalf("Fence failed under job_breakaway=true: %v", err)
+		}
+		if empty, err := d.Empty(); err != nil || !empty {
+			t.Fatalf("Empty after Fence = (%v, %v), want (true, nil)", empty, err)
+		}
+		state, waitErr := windows.WaitForSingleObject(childHandle, 0)
+		if waitErr != nil || state != uint32(windows.WAIT_TIMEOUT) {
+			t.Fatalf("broken-away child %d must remain alive after Fence: state=0x%x err=%v", childPID, state, waitErr)
+		}
+	})
 }

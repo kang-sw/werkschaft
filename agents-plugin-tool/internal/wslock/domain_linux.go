@@ -245,34 +245,54 @@ type linuxDomain struct {
 	closed       bool
 }
 
+func linuxRawPriorityToNice(raw int) int {
+	return 20 - raw
+}
+
+// currentProcessNice returns the calling thread's signed Unix nice value.
+// Linux's raw getpriority(2) syscall returns kernel-biased (20 - nice) so
+// negative nice values remain positive and distinct from -errno.
+func currentProcessNice() (int, error) {
+	raw, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
+	if err != nil {
+		return 0, err
+	}
+	return linuxRawPriorityToNice(raw), nil
+}
+
 func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
+	d, _, err := startDomainWithOptions(cmd, id, StartDomainOptions{})
+	return d, err
+}
+
+func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Domain, string, error) {
 	if cmd == nil {
-		return nil, errors.New("wslock: nil command")
+		return nil, "", errors.New("wslock: nil command")
 	}
 	if id == "" {
-		return nil, errors.New("wslock: empty domain id")
+		return nil, "", errors.New("wslock: empty domain id")
 	}
 	boot, ns, err := bootIdentity()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	prepareSessionCmd(cmd, func(attr *syscall.SysProcAttr) {
 		attr.Pdeathsig = syscall.SIGKILL
 	})
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	pid := cmd.Process.Pid
 	pidfd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		return nil, fmt.Errorf("wslock: pidfd_open(%d): %w", pid, err)
+		return nil, "", fmt.Errorf("wslock: pidfd_open(%d): %w", pid, err)
 	}
 	st, err := linuxReadProcStat(pid)
 	if err != nil {
 		_ = unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
 		_ = unix.Close(pidfd)
-		return nil, fmt.Errorf("wslock: read /proc/%d/stat: %w", pid, err)
+		return nil, "", fmt.Errorf("wslock: read /proc/%d/stat: %w", pid, err)
 	}
 	d := &linuxDomain{
 		identity: Identity{
@@ -289,7 +309,7 @@ func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
 		d.pidfd = -1
 		d.dead = true
 	}
-	return d, nil
+	return d, "", nil
 }
 
 func openDomain(identity Identity) (Domain, error) {

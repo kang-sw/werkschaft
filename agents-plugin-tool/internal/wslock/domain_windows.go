@@ -750,21 +750,29 @@ func userOnlyJobDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
 	return sd, nil
 }
 
-// createNamedJob creates a fresh Global\wslock-<id> Job Object with user-SID
-// DACL, KILL_ON_JOB_CLOSE, and NO breakaway flags. Fails closed if the job
-// already exists (ERROR_ALREADY_EXISTS) or if Global\ creation is denied.
+// createNamedJob creates a fresh Global\wslock-<id> Job Object with default
+// options (user-SID DACL, KILL_ON_JOB_CLOSE, BELOW_NORMAL QoS, NO breakaway).
 func createNamedJob(id string) (windows.Handle, error) {
+	job, _, err := createNamedJobWithOptions(id, StartDomainOptions{})
+	return job, err
+}
+
+// createNamedJobWithOptions creates a fresh Global\wslock-<id> Job Object with
+// user-SID DACL, KILL_ON_JOB_CLOSE, paired BELOW_NORMAL + hybrid P-core limits
+// (with fail-open fallback), and opt-in BREAKAWAY_OK when requested. Fails
+// closed if the job already exists or if Global\ creation is denied.
+func createNamedJobWithOptions(id string, opts StartDomainOptions) (windows.Handle, []string, error) {
 	jobName, err := jobObjectName(id)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	namePtr, err := windows.UTF16PtrFromString(jobName)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	sd, err := userOnlyJobDescriptor()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	sa := windows.SecurityAttributes{
 		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
@@ -783,26 +791,27 @@ func createNamedJob(id string) (windows.Handle, error) {
 
 	job := windows.Handle(r0)
 	if job == 0 {
-		return 0, fmt.Errorf("wslock: create job object %s: %w", jobName, e1)
+		return 0, nil, fmt.Errorf("wslock: create job object %s: %w", jobName, e1)
 	}
 	if errors.Is(e1, windows.ERROR_ALREADY_EXISTS) {
 		_ = windows.CloseHandle(job)
-		return 0, fmt.Errorf("wslock: job object %s already exists: %w", jobName, windows.ERROR_ALREADY_EXISTS)
+		return 0, nil, fmt.Errorf("wslock: job object %s already exists: %w", jobName, windows.ERROR_ALREADY_EXISTS)
 	}
 
-	// R3: KILL_ON_JOB_CLOSE enabled; NO BREAKAWAY_OK or SILENT_BREAKAWAY_OK.
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)),
-		uint32(unsafe.Sizeof(limits)),
-	); err != nil {
+	notices, err := applyJobLimits(opts, DetectPCoreMask, func(limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+		_, setErr := windows.SetInformationJobObject(
+			job,
+			windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&limits)),
+			uint32(unsafe.Sizeof(limits)),
+		)
+		return setErr
+	})
+	if err != nil {
 		_ = windows.CloseHandle(job)
-		return 0, fmt.Errorf("wslock: configure job object %s limits: %w", jobName, err)
+		return 0, notices, fmt.Errorf("wslock: configure job object %s limits: %w", jobName, err)
 	}
-	return job, nil
+	return job, notices, nil
 }
 
 func openNamedJob(id string) (windows.Handle, error) {
@@ -913,50 +922,119 @@ func resumeThreadsByToolhelp(pid uint32) (int, error) {
 type windowsDomain struct {
 	identity Identity
 
-	mu          sync.Mutex
-	job         windows.Handle
-	proc        windows.Handle
-	jobGone     bool
-	jobErr      error
-	procDead    bool
-	procUnknown bool
-	closed      bool
+	// notices is an immutable buffered channel created before starting the
+	// IOCP watcher on owned domains (nil on peer domains opened via openDomain).
+	notices chan string
+
+	mu           sync.Mutex
+	job          windows.Handle
+	proc         windows.Handle
+	watcher      *jobEcoQoSWatcher
+	ecoQoSNotice string
+	jobGone      bool
+	jobErr       error
+	procDead     bool
+	procUnknown  bool
+	closed       bool
 }
 
-// startDomain creates the named Global Job Object, launches cmd suspended so no
-// child code executes before containment, assigns the supervisor to the job,
-// captures its exact FILETIME creation stamp, and then resumes it.
+// Notices returns the domain's asynchronous notice channel (nil for peer
+// domains opened via OpenDomain).
+func (d *windowsDomain) Notices() <-chan string {
+	return d.notices
+}
+
+func (d *windowsDomain) recordEcoQoSNotice(msg string) {
+	if msg == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.ecoQoSNotice != "" {
+		d.mu.Unlock()
+		return
+	}
+	d.ecoQoSNotice = msg
+	notices := d.notices
+	d.mu.Unlock()
+	if notices != nil {
+		select {
+		case notices <- msg:
+		default:
+		}
+	}
+}
+
+func (d *windowsDomain) stopWatcher() error {
+	d.mu.Lock()
+	w := d.watcher
+	d.watcher = nil
+	d.mu.Unlock()
+	return w.stop()
+}
+
+// startDomain creates the named Global Job Object with default options.
 func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
+	d, _, err := startDomainWithOptions(cmd, id, StartDomainOptions{})
+	return d, err
+}
+
+// startDomainWithOptions creates the named Global Job Object, attaches IOCP
+// descendant EcoQoS opt-out, launches cmd suspended at BELOW_NORMAL priority so
+// no child code executes before containment, assigns the supervisor to the job,
+// opts the supervisor out of EcoQoS, captures its exact FILETIME creation
+// stamp, and then resumes it.
+func startDomainWithOptions(cmd *exec.Cmd, id string, opts StartDomainOptions) (Domain, string, error) {
 	if cmd == nil {
-		return nil, errors.New("wslock: nil supervisor command")
+		return nil, "", errors.New("wslock: nil supervisor command")
 	}
 	if cmd.Process != nil {
-		return nil, errors.New("wslock: supervisor command already started")
+		return nil, "", errors.New("wslock: supervisor command already started")
 	}
 	boot, ns, err := bootIdentity()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	job, err := createNamedJob(id)
+	job, notices, err := createNamedJobWithOptions(id, opts)
 	if err != nil {
-		return nil, err
+		return nil, strings.Join(notices, "; "), err
+	}
+
+	d := &windowsDomain{
+		job:     job,
+		notices: make(chan string, 1),
+	}
+	ecoQoSSupported := true
+	if findErr := procSetProcessInformation.Find(); findErr != nil {
+		ecoQoSSupported = false
+		notices = append(notices, fmt.Sprintf("wslock: SetProcessInformation unavailable (%v); continuing without EcoQoS opt-out", findErr))
+	} else {
+		watcher, watchErr := startJobEcoQoSWatcher(job, d.recordEcoQoSNotice)
+		if watchErr != nil {
+			notices = append(notices, fmt.Sprintf("wslock: descendant EcoQoS IOCP unavailable (%v); continuing fail-open", watchErr))
+		} else {
+			d.watcher = watcher
+		}
 	}
 
 	var sysAttr syscall.SysProcAttr
 	if cmd.SysProcAttr != nil {
 		sysAttr = *cmd.SysProcAttr
 	}
+	// Always keep the supervisor itself inside the Job Object even when
+	// opt-in job_breakaway permits child helpers to break away.
 	sysAttr.CreationFlags &^= windows.CREATE_BREAKAWAY_FROM_JOB
-	sysAttr.CreationFlags |= windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW
+	sysAttr.CreationFlags |= windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS
 	cmd.SysProcAttr = &sysAttr
 
 	if err := cmd.Start(); err != nil {
+		_ = d.stopWatcher()
 		_ = windows.CloseHandle(job)
-		return nil, fmt.Errorf("wslock: start suspended supervisor: %w", err)
+		return nil, strings.Join(notices, "; "), fmt.Errorf("wslock: start suspended supervisor: %w", err)
 	}
 	pid := cmd.Process.Pid
 
 	const procAccess = windows.PROCESS_SET_QUOTA |
+		windows.PROCESS_SET_INFORMATION |
 		windows.PROCESS_TERMINATE |
 		windows.PROCESS_QUERY_LIMITED_INFORMATION |
 		windows.SYNCHRONIZE |
@@ -965,11 +1043,12 @@ func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		_ = d.stopWatcher()
 		_ = windows.CloseHandle(job)
-		return nil, fmt.Errorf("wslock: open suspended supervisor %d: %w", pid, err)
+		return nil, strings.Join(notices, "; "), fmt.Errorf("wslock: open suspended supervisor %d: %w", pid, err)
 	}
 
-	abort := func(assigned bool, cause error) (Domain, error) {
+	abort := func(assigned bool, cause error) (Domain, string, error) {
 		if assigned {
 			_ = windows.TerminateJobObject(job, 1)
 		} else {
@@ -977,9 +1056,10 @@ func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
 		}
 		_, _ = windows.WaitForSingleObject(procHandle, windows.INFINITE)
 		_ = cmd.Wait()
+		_ = d.stopWatcher()
 		_ = windows.CloseHandle(procHandle)
 		_ = windows.CloseHandle(job)
-		return nil, cause
+		return nil, strings.Join(notices, "; "), cause
 	}
 
 	startTime, err := processCreationTime(procHandle)
@@ -994,21 +1074,25 @@ func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
 		return abort(false, fmt.Errorf("wslock: assign supervisor %d to job: %w", pid, err))
 	}
 
+	if ecoQoSSupported {
+		if ecoErr := disableEcoQoS(procHandle); ecoErr != nil {
+			notices = append(notices, fmt.Sprintf("wslock: supervisor EcoQoS opt-out failed (%v); continuing fail-open", ecoErr))
+		}
+	}
+
 	if err := resumeSuspendedProcess(uint32(pid), procHandle); err != nil {
 		return abort(true, err)
 	}
 
-	return &windowsDomain{
-		identity: Identity{
-			PID:       pid,
-			Start:     startTime,
-			Boot:      boot,
-			Namespace: ns,
-			Domain:    id,
-		},
-		job:  job,
-		proc: procHandle,
-	}, nil
+	d.identity = Identity{
+		PID:       pid,
+		Start:     startTime,
+		Boot:      boot,
+		Namespace: ns,
+		Domain:    id,
+	}
+	d.proc = procHandle
+	return d, strings.Join(notices, "; "), nil
 }
 
 // openDomain attaches to an existing peer's named Global Job Object and opens a
@@ -1139,6 +1223,7 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 			return jobErr
 		}
 		if jobGone && live == Dead {
+			_ = d.stopWatcher()
 			return nil
 		}
 		return fmt.Errorf("wslock: cannot fence domain %s without job handle: %w", d.identity.Domain, ErrDomainNotEmpty)
@@ -1181,6 +1266,7 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 		}
 		d.mu.Unlock()
 		if empty && exited {
+			_ = d.stopWatcher()
 			return nil
 		}
 		select {
@@ -1193,23 +1279,34 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 
 func (d *windowsDomain) Close() error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		d.mu.Unlock()
 		return nil
 	}
 	d.closed = true
+	proc := d.proc
+	d.proc = 0
+	job := d.job
+	d.job = 0
+	watcher := d.watcher
+	d.watcher = nil
+	d.mu.Unlock()
+
 	var firstErr error
-	if d.proc != 0 {
-		if err := windows.CloseHandle(d.proc); err != nil && firstErr == nil {
+	if watcher != nil {
+		if err := watcher.stop(); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		d.proc = 0
 	}
-	if d.job != 0 {
-		if err := windows.CloseHandle(d.job); err != nil && firstErr == nil {
+	if proc != 0 {
+		if err := windows.CloseHandle(proc); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		d.job = 0
+	}
+	if job != 0 {
+		if err := windows.CloseHandle(job); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	return firstErr
 }

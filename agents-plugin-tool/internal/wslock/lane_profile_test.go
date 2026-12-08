@@ -80,18 +80,41 @@ func TestLaneDirectories(t *testing.T) {
 	}
 }
 
-func TestProfileWaveOne(t *testing.T) {
+func TestProfileEffectiveLane(t *testing.T) {
+	defaults := EffectiveConfig{
+		MaxConcurrent: 1,
+		CPUAffinity:   CPUAffinityAuto,
+		Nice:          10,
+		JobBreakaway:  false,
+	}
 	for _, tc := range []struct {
-		name, data                  string
-		loadNotice, effectiveNotice bool
+		name, data      string
+		loadNotice      bool
+		want            EffectiveConfig
+		wantNotice      bool
+		noticeSubstring string
 	}{
-		{"absent", "", false, false},
-		{"exclusive", `{"lanes":{"HEAVY":{"max_concurrent":1}}}`, false, false},
-		{"concurrent", `{"lanes":{"heavy":{"max_concurrent":2}}}`, false, true},
-		{"cores", `{"lanes":{"heavy":{"max_concurrent":1,"max_cores":4}}}`, false, true},
-		{"unknown", `{"future":true,"lanes":{"heavy":{"max_concurrent":1,"future":{"x":42},"priority":"low"}}}`, false, false},
-		{"malformed", `{"lanes":`, true, false},
-		{"wrong-shape", `{"lanes":{"heavy":{"max_concurrent":"two"}}}`, true, false},
+		{"absent", "", false, defaults, false, ""},
+		{"omitted_zero", `{"lanes":{"HEAVY":{}}}`, false, defaults, false, ""},
+		{"exclusive", `{"lanes":{"HEAVY":{"max_concurrent":1}}}`, false, defaults, false, ""},
+		{"multi_slot", `{"lanes":{"heavy":{"max_concurrent":4}}}`, false, EffectiveConfig{MaxConcurrent: 4, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
+		{"max_slot_cap", `{"lanes":{"heavy":{"max_concurrent":64}}}`, false, EffectiveConfig{MaxConcurrent: 64, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
+		{"over_slot_cap", `{"lanes":{"heavy":{"max_concurrent":65}}}`, false, EffectiveConfig{MaxConcurrent: MaxLaneSlots, CPUAffinity: CPUAffinityAuto, Nice: 10}, true, "exceeds cap 64"},
+		{"negative_slots", `{"lanes":{"heavy":{"max_concurrent":-3}}}`, false, defaults, true, "is invalid; clamping to 1"},
+		{"affinity_all", `{"lanes":{"heavy":{"cpu_affinity":"all"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAll, Nice: 10}, false, ""},
+		{"affinity_p_cores", `{"lanes":{"heavy":{"cpu_affinity":"p_cores"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityPCores, Nice: 10}, false, ""},
+		{"affinity_invalid", `{"lanes":{"heavy":{"cpu_affinity":"e_cores"}}}`, false, defaults, true, `cpu_affinity="e_cores" is invalid`},
+		{"nice_zero_disabled", `{"lanes":{"heavy":{"nice":0}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 0}, false, ""},
+		{"nice_custom", `{"lanes":{"heavy":{"nice":15}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 15}, false, ""},
+		{"nice_max", `{"lanes":{"heavy":{"nice":19}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 19}, false, ""},
+		{"nice_negative", `{"lanes":{"heavy":{"nice":-2}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 0}, true, "nice=-2 is below 0"},
+		{"nice_over_max", `{"lanes":{"heavy":{"nice":25}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 19}, true, "nice=25 exceeds 19"},
+		{"job_breakaway", `{"lanes":{"heavy":{"max_concurrent":2,"job_breakaway":true}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: 10, JobBreakaway: true}, false, ""},
+		{"reserved_max_cores", `{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: 10}, true, "reserved resource controls"},
+		{"reserved_priority", `{"lanes":{"heavy":{"max_concurrent":1,"priority":"low"}}}`, false, defaults, true, "reserved resource controls"},
+		{"unknown_ignored", `{"future":true,"lanes":{"heavy":{"max_concurrent":3,"future":{"x":42}}}}`, false, EffectiveConfig{MaxConcurrent: 3, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
+		{"malformed", `{"lanes":`, true, defaults, false, ""},
+		{"wrong-shape", `{"lanes":{"heavy":{"max_concurrent":"two"}}}`, true, defaults, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile.json")
@@ -102,15 +125,28 @@ func TestProfileWaveOne(t *testing.T) {
 			}
 			p, notice := LoadProfile(path)
 			if (notice != "") != tc.loadNotice {
-				t.Fatalf("load notice %q", notice)
+				t.Fatalf("load notice %q, wantLoadNotice=%v", notice, tc.loadNotice)
 			}
-			max, notice := p.Effective("HeAvY")
-			if max != 1 || (notice != "") != tc.effectiveNotice {
-				t.Fatalf("effective %d, %q", max, notice)
+			got, effNotice := p.EffectiveLane("HeAvY")
+			if got != tc.want {
+				t.Fatalf("EffectiveLane = %+v, want %+v", got, tc.want)
 			}
-			max, notice = p.Effective("other")
-			if max != 1 || notice != "" {
-				t.Fatal("unconfigured lane", max, notice)
+			if (effNotice != "") != tc.wantNotice {
+				t.Fatalf("EffectiveLane notice = %q, wantNotice=%v", effNotice, tc.wantNotice)
+			}
+			if tc.noticeSubstring != "" && !strings.Contains(effNotice, tc.noticeSubstring) {
+				t.Fatalf("EffectiveLane notice %q missing %q", effNotice, tc.noticeSubstring)
+			}
+			if strings.Contains(effNotice, "Wave 1") {
+				t.Fatalf("stale Wave 1 wording in notice %q", effNotice)
+			}
+			max, legacyNotice := p.Effective("HeAvY")
+			if max != got.MaxConcurrent || legacyNotice != effNotice {
+				t.Fatalf("Effective = (%d, %q), want (%d, %q)", max, legacyNotice, got.MaxConcurrent, effNotice)
+			}
+			otherCfg, otherNotice := p.EffectiveLane("other")
+			if otherCfg != defaults || otherNotice != "" {
+				t.Fatalf("unconfigured lane = (%+v, %q), want (%+v, \"\")", otherCfg, otherNotice, defaults)
 			}
 			if tc.loadNotice && p.Lanes != nil {
 				t.Fatal("malformed profile retained partial configuration", p)
@@ -120,5 +156,9 @@ func TestProfileWaveOne(t *testing.T) {
 	p, notice := LoadProfile(t.TempDir()) // A directory cannot be read as a profile.
 	if p.Lanes != nil || notice == "" {
 		t.Fatal("unreadable profile did not use defaults", p, notice)
+	}
+	badCfg, badNotice := p.EffectiveLane("../bad")
+	if badCfg != defaults || badNotice == "" {
+		t.Fatalf("invalid lane = (%+v, %q), want defaults + error notice", badCfg, badNotice)
 	}
 }
