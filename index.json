@@ -506,9 +506,6 @@
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
     },
-    "261208-feat-audit-compaction-window-retention-and-compaction-tool-outputs": {
-      "registered_at": "2026-12-08T11:48:19Z"
-    },
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
       "registered_at": "2026-12-08T05:43:58Z"
     },
@@ -530,7 +527,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-08T21:48:35Z",
         "impl": {
           "branch": "impl/develop/virus-slot-cried"
