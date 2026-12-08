@@ -38,6 +38,7 @@ var pageStyleFiles = []string{
 	"viewer.css",
 	"page-bpc.css",
 	"page-fold.css",
+	"page-code.css",
 }
 
 // The page and dashboard use this same ordered stream-script assembly.
@@ -283,7 +284,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	}
 	a.frameCSSFile = newFrameFile("css", string(a.css)+"\n"+frameCSS)
 	a.frameJSFile = newFrameFile("js", a.docFrame)
-	a.viewCSSFile = newFrameFile("css", get("ws-view.css"))
+	a.viewCSSFile = newFrameFile("css", viewStyles(get("ws-view.css"), get("page-code.css")))
 	a.viewCSSFile.name = strings.Replace(a.viewCSSFile.name, "wb-frame-", "wb-ws-view-", 1)
 	if err == nil {
 		viewJS, viewErr := readViewJS()

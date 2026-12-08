@@ -1,6 +1,9 @@
 import type { MermaidConfig, Palette, Rgb, SharedMermaidState, WsViewGlobal } from "./types.ts";
 
 export const VIEW_I18N: Record<string, string> = {
+  "js.wb.copy": "Copy",
+  "js.wb.copy.wrap": "Wrap long lines",
+  "js.wb.copy.done": "Copied",
   "js.wb.view.cam.exit_fullscreen": "Exit fullscreen",
   "js.wb.view.cam.expand": "Expand",
   "js.wb.view.cam.fit": "Fit",

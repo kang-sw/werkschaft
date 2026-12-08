@@ -70,7 +70,7 @@ func TestMarkdownBlockFields(t *testing.T) {
 		Status:         StatusOpen})
 	wantAll(t, out,
 		"<ul>\n<li>one</li>\n<li>two</li>\n</ul>",
-		`<pre><code class="language-go">x := 1`+"\n</code></pre>",
+		`<pre><code class="language-go">x := <span class="wb-hl-m">1</span>`+"\n</code></pre>",
 		"<th>k</th>", "<td>1</td>",
 		`<img src="img/d.png" alt="diagram"/>`,
 		`<div class="rec-line md" title="recommendation"><b>`,

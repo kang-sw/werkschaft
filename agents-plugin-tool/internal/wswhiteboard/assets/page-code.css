@@ -1,0 +1,32 @@
+/* Server-side Chroma palette, shared by Markdown, dashboard and view frames. */
+:root { --wb-hl-keyword: #7542a8; --wb-hl-type: #246a87; --wb-hl-name: #275fa0; --wb-hl-string: #286b42; --wb-hl-number: #945512; --wb-hl-comment: #61666e; }
+:root:not([data-theme="light"]) { --wb-hl-keyword: #c9a0e8; --wb-hl-type: #85c7de; --wb-hl-name: #99bfff; --wb-hl-string: #9ccc9b; --wb-hl-number: #e7b381; --wb-hl-comment: #a0a6af; }
+:is(.md, .wsv-view) .wb-hl-k, :is(.md, .wsv-view) .wb-hl-kc { color: var(--wb-hl-keyword); }
+:is(.md, .wsv-view) .wb-hl-kt, :is(.md, .wsv-view) .wb-hl-na { color: var(--wb-hl-type); }
+:is(.md, .wsv-view) .wb-hl-nf, :is(.md, .wsv-view) .wb-hl-nt { color: var(--wb-hl-name); }
+:is(.md, .wsv-view) .wb-hl-s { color: var(--wb-hl-string); }
+:is(.md, .wsv-view) .wb-hl-m { color: var(--wb-hl-number); }
+:is(.md, .wsv-view) .wb-hl-c, :is(.md, .wsv-view) .wb-hl-cp { color: var(--wb-hl-comment); }
+/* Diff tokens can be nested in logical line wrappers after enhancement. */
+:is(.md, .wsv-view) code :is(.wb-diff-add, .wb-diff-remove, .wb-diff-hunk) { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+:is(.md, .wsv-view) code .wb-diff-add { color: var(--wb-ok, var(--wb-ck-ok)); background: color-mix(in srgb, var(--wb-ok, var(--wb-ck-ok)) 14%, transparent); }
+:is(.md, .wsv-view) code .wb-diff-remove { color: var(--wb-fail, var(--wb-ck-no)); background: color-mix(in srgb, var(--wb-fail, var(--wb-ck-no)) 14%, transparent); }
+:is(.md, .wsv-view) code .wb-diff-hunk { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 9%, transparent); }
+:is(.md, .wsv-view) code .wb-diff-file { color: var(--wb-muted-fg); font-weight: 700; }
+.cb-wrap .cl { min-height: 1lh; }
+/* A compact toolbar stays still; only the code body scrolls horizontally. */
+.wsv-view .wsv-code { min-width: 0; max-width: 100%; margin: 8px 0; border-radius: 8px; background: var(--wb-muted); overflow: clip; }
+.wsv-code-tools { display: flex; align-items: center; gap: 4px; padding: 3px 5px 3px 11px; min-width: 0; font: 11px/1.4 var(--wb-sans); color: var(--wb-muted-fg); }
+.wsv-code-language { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wsv-code-tools button { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 5px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.wsv-code-tools button:hover, .wsv-code-tools button:focus-visible { background: var(--wb-wash); color: var(--wb-fg); }
+.wsv-code-tools button:focus-visible, .wsv-code > pre:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wsv-code-tools button[aria-pressed="true"] { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.wsv-code-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.wsv-view .wsv-code > pre { margin: 0; padding: 6px 11px 10px; max-width: 100%; overflow-x: auto; white-space: pre; font: 12px/1.5 var(--wb-mono); background: transparent; }
+.wsv-view .wsv-code > pre > code { display: block; width: max-content; min-width: 100%; padding: 0; background: none; font: inherit; white-space: inherit; }
+.wsv-code-line { display: block; position: relative; min-height: 1lh; }
+.wsv-code-line[data-n] { padding-left: calc(var(--wsv-code-digits) * 1ch + 18px); }
+.wsv-code-line[data-n]::before { content: attr(data-n); position: absolute; top: 0; left: 0; width: calc(var(--wsv-code-digits) * 1ch); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; text-align: right; user-select: none; -webkit-user-select: none; }
+.wsv-view .wsv-code-wrapped > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wsv-view .wsv-code-wrapped > pre > code { width: auto; }

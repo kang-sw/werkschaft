@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wssyntax"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -1052,56 +1053,60 @@ func writeAltText(w util.BufWriter, source []byte, n ast.Node) {
 	}
 }
 
-// fencedCode renders mermaid as a diagram source and diff/patch as escaped,
-// classified lines. Other fences keep their ordinary code block markup.
+// fencedCode renders mermaid as a diagram source, diff/patch as escaped
+// wb-diff lines, and other fenced code blocks with a safe lowercase language
+// class and syntax-highlighted wb-hl-* spans via wssyntax (falling back to
+// plain escaped text when unknown, over bounds, or on lexer errors/panics).
 func (r *mdRenderer) fencedCode(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
 		return ast.WalkContinue, nil
 	}
 	n := node.(*ast.FencedCodeBlock)
-	lang := string(n.Language(source))
-	mermaid := strings.EqualFold(lang, "mermaid") && !r.page.noMermaid
-	diff := strings.EqualFold(lang, "diff") || strings.EqualFold(lang, "patch")
-	if diff {
-		lang = strings.ToLower(lang)
-	}
+	rawLang := string(n.Language(source))
+	mermaid := strings.EqualFold(rawLang, "mermaid") && !r.page.noMermaid
+	diff := strings.EqualFold(rawLang, "diff") || strings.EqualFold(rawLang, "patch")
+	safeLang := wssyntax.SafeLanguage(rawLang)
 	if mermaid {
 		r.page.Mermaid = true
 		_, _ = w.WriteString(`<pre class="mermaid">`)
-	} else {
-		_, _ = w.WriteString("<pre><code")
-		if lang != "" {
-			_, _ = w.WriteString(` class="language-`)
-			_, _ = w.Write(util.EscapeHTML([]byte(lang)))
-			_ = w.WriteByte('"')
+		for i := 0; i < n.Lines().Len(); i++ {
+			seg := n.Lines().At(i)
+			_, _ = w.Write(util.EscapeHTML(seg.Value(source)))
 		}
-		_ = w.WriteByte('>')
+		_, _ = w.WriteString("</pre>\n")
+		return ast.WalkSkipChildren, nil
 	}
-	var kinds []string
+	_, _ = w.WriteString("<pre><code")
+	if safeLang != "" {
+		_, _ = w.WriteString(` class="language-` + safeLang + `"`)
+	}
+	_ = w.WriteByte('>')
 	if diff {
 		lines := make([][]byte, n.Lines().Len())
 		for i := range lines {
-			segment := n.Lines().At(i)
-			lines[i] = segment.Value(source)
+			seg := n.Lines().At(i)
+			lines[i] = seg.Value(source)
 		}
-		kinds = diffLineKinds(lines)
-	}
-	for i := 0; i < n.Lines().Len(); i++ {
-		segment := n.Lines().At(i)
-		line := segment.Value(source)
-		if diff {
+		kinds := diffLineKinds(lines)
+		for i, line := range lines {
 			_, _ = w.WriteString(`<span class="wb-diff-` + kinds[i] + `">`)
-		}
-		_, _ = w.Write(util.EscapeHTML(line))
-		if diff {
+			_, _ = w.Write(util.EscapeHTML(line))
 			_, _ = w.WriteString(`</span>`)
 		}
-	}
-	if mermaid {
-		_, _ = w.WriteString("</pre>\n")
+	} else if safeLang != "" && n.Lines().Len() > 0 {
+		var raw bytes.Buffer
+		for i := 0; i < n.Lines().Len(); i++ {
+			seg := n.Lines().At(i)
+			raw.Write(seg.Value(source))
+		}
+		_ = wssyntax.WriteMarkdownCode(w, safeLang, raw.Bytes())
 	} else {
-		_, _ = w.WriteString("</code></pre>\n")
+		for i := 0; i < n.Lines().Len(); i++ {
+			seg := n.Lines().At(i)
+			_, _ = w.Write(util.EscapeHTML(seg.Value(source)))
+		}
 	}
+	_, _ = w.WriteString("</code></pre>\n")
 	return ast.WalkSkipChildren, nil
 }
 

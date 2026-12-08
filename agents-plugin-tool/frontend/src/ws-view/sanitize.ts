@@ -7,6 +7,21 @@ export const SVG_SAFE_ATTRS = /^(?:viewbox|width|height|d|cx|cy|r|rx|ry|x|y|x1|x
 export const TONE_ALIASES: Record<string, ViewTone> = { danger: "red", accent: "blue", ok: "green", warn: "amber" };
 export const VALID_TONES: Record<string, boolean> = { default: true, blue: true, amber: true, green: true, purple: true, red: true, muted: true };
 export const EMBED_BLOCK_TAGS = new Set("v:deep v:mermaid v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
+
+/** Code styling is inert and restricted to the renderer's exact vocabulary. */
+export function safeClasses(el: Element, value: string, chip: boolean, act: boolean, math: boolean): string {
+  const tag = el.tagName.toLowerCase();
+  const code = tag === "span" ? el.closest("code") : null;
+  const inCode = code?.parentElement?.tagName.toLowerCase() === "pre";
+  return value.split(/\s+/).filter(c => {
+    if (/^(?:wbref(?:-ico|-lbl)?|is-paired|is-inline)$/.test(c)) return chip;
+    if (/^wsact(?:-(?:default|blue|green|amber|red|muted|ico|lbl))?$/.test(c)) return act;
+    if (/^ws-math(?:-(?:inline|block))?$/.test(c)) return math;
+    if (tag === "code" && /^language-[a-z0-9_+-]+$/.test(c)) return true;
+    if (inCode && /^(?:wb-diff-(?:add|remove|hunk|file|meta|context)|wb-hl-(?:k|kt|kc|nf|nt|na|s|m|c|cp))$/.test(c)) return true;
+    return /^(?:wsv-mono|wsv-muted)$/.test(c);
+  }).join(" ");
+}
 export function normalizeTone(tone: string | null | undefined, fallback?: ViewTone): ViewTone {
   var t = String(tone || "").trim().toLowerCase();
   if (Object.prototype.hasOwnProperty.call(TONE_ALIASES, t)) t = TONE_ALIASES[t]!;

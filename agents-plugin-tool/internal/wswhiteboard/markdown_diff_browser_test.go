@@ -18,7 +18,7 @@ func TestDiffFenceBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+	if os.Getenv("CODE_BLOCK_PLAYWRIGHT_MODULE") == "" && os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
 	body := "Review the proposed edit:\n\n```diff\ndiff --git a/notes.txt b/notes.txt\nindex 1234567..89abcde 100644\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,4 @@\n Context line\n-Old line\n+New line\n+Another line\n```"

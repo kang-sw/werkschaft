@@ -17,11 +17,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
-
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wssyntax"
 )
 
 // The commit window's diff side reads one file's diff at a time:
@@ -42,7 +40,7 @@ import (
 //
 // A line's kind k is " ", "+", "-", or "\" (git's no-newline note); its
 // pieces t are its text in order, each with a highlight class c (one of
-// hlClass's codes, empty for plain text) and x set on the words an
+// wssyntax.Class's codes, empty for plain text) and x set on the words an
 // intra-line mark covers. The page numbers lines from each hunk's old and
 // new start. The daemon highlights a file's whole old and new contents with
 // chroma and maps the highlighted lines onto the hunk lines, so a comment
@@ -699,69 +697,22 @@ func (h hlLines) line(n int, text string) []hlTok {
 // highlightLines highlights a file's content by its name; nil when no
 // lexer knows the name, the content is binary, or it is over hlMaxBytes.
 func highlightLines(path string, content []byte) hlLines {
-	if len(content) > hlMaxBytes || bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
+	lines := wssyntax.HighlightFile(path, content, wssyntax.Options{MaxBytes: hlMaxBytes})
+	if lines == nil {
 		return nil
 	}
-	lexer := lexers.Match(filepath.Base(path))
-	if lexer == nil || lexer.Config().Name == "plaintext" {
-		return nil
-	}
-	it, err := chroma.Coalesce(lexer).Tokenise(&chroma.TokeniseOptions{State: "root"}, string(content))
-	if err != nil {
-		return nil
-	}
-	lines := hlLines{nil}
-	for t := it(); t != chroma.EOF; t = it() {
-		class := hlClass(t.Type)
-		parts := strings.Split(t.Value, "\n")
-		for i, p := range parts {
-			if i > 0 {
-				lines = append(lines, nil)
-			}
-			if p == "" {
-				continue
-			}
-			last := &lines[len(lines)-1]
-			if k := len(*last); k > 0 && (*last)[k-1].Class == class {
-				(*last)[k-1].Text += p
-			} else {
-				*last = append(*last, hlTok{Text: p, Class: class})
-			}
+	out := make(hlLines, len(lines))
+	for i, line := range lines {
+		if len(line) == 0 {
+			continue
 		}
+		toks := make([]hlTok, len(line))
+		for j, tok := range line {
+			toks[j] = hlTok{Text: tok.Text, Class: tok.Class}
+		}
+		out[i] = toks
 	}
-	return lines
-}
-
-// hlClass folds a chroma token type into the page's few highlight codes:
-// k keyword, kt type, kc constant or builtin, nf function or class name,
-// nt tag, na attribute, s string, m number, c comment, cp preprocessor;
-// empty for the rest.
-func hlClass(t chroma.TokenType) string {
-	switch t {
-	case chroma.KeywordType:
-		return "kt"
-	case chroma.KeywordConstant, chroma.NameBuiltin, chroma.NameBuiltinPseudo, chroma.NameConstant:
-		return "kc"
-	case chroma.NameFunction, chroma.NameFunctionMagic, chroma.NameClass, chroma.NameDecorator:
-		return "nf"
-	case chroma.NameTag:
-		return "nt"
-	case chroma.NameAttribute:
-		return "na"
-	case chroma.CommentPreproc, chroma.CommentPreprocFile:
-		return "cp"
-	}
-	switch {
-	case t.Category() == chroma.Keyword:
-		return "k"
-	case t.SubCategory() == chroma.LiteralString:
-		return "s"
-	case t.SubCategory() == chroma.LiteralNumber:
-		return "m"
-	case t.Category() == chroma.Comment:
-		return "c"
-	}
-	return ""
+	return out
 }
 
 // hlCache is an LRU of highlighted blobs by (blob id, path); only content
