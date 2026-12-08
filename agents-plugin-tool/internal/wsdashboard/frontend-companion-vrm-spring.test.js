@@ -44,12 +44,16 @@ test("real viewport abort resets only a cleared breakout", () => {
   const doc = { createElement: tag => makeFakeElement(tag, doc) };
   const { C } = loadCompanion({ document: doc });
   let resets = 0;
-  const S = { options: {}, container: doc.createElement("div"),
+  const S = { options: {}, breakout: { setManualMode() {} }, container: doc.createElement("div"),
     vrm: { springBoneManager: { reset() { resets++; } } } };
   const vp = C.vrmViewport.create({ state: S });
   vp.abortBreakoutViewport(false, false); assert.equal(resets, 0);
   vp.abortBreakoutViewport(true, false); assert.equal(resets, 1);
   vp.abortBreakoutViewport(false, true); assert.equal(resets, 1);
+  for (const mode of ["bleed", "roam"]) {
+    vp.setRenderMode(mode); vp.abortBreakoutViewport(false, false);
+  }
+  assert.equal(resets, 3);
 });
 
 test("framing sink resets on applied root translation only", async () => {
