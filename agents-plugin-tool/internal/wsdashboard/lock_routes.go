@@ -210,14 +210,28 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 // externalFenceEntry seeds only standalone/peer completions. Hosted records are
 // persisted by LockFinished with their controller outcome and terminal timing.
 func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, bool) {
-	entry := func(details wslockview.Details) wslockhistory.Entry {
-		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced, Command: details.Command, Cwd: details.Cwd, StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt, TimeoutSec: details.TimeoutSec, SyncDirs: details.SyncDirs, FetchPaths: details.FetchPaths}
+	entry := func(details wslockview.Details, capacity, slot int, slots []int, exclusive bool, priority string) wslockhistory.Entry {
+		var slotIdx *int
+		if len(slots) > 0 {
+			idx := slot
+			if idx == 0 {
+				idx = slots[0]
+			}
+			slotIdx = &idx
+		} else if slot > 0 || capacity > 1 {
+			idx := slot
+			slotIdx = &idx
+		}
+		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced,
+			Command: details.Command, Cwd: details.Cwd, StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt,
+			TimeoutSec: details.TimeoutSec, SyncDirs: details.SyncDirs, FetchPaths: details.FetchPaths,
+			Capacity: capacity, SlotIndex: slotIdx, Slots: append([]int(nil), slots...), Exclusive: exclusive, Priority: priority, JobBreakaway: details.JobBreakaway}
 	}
 	if b.Profile == "" {
 		for _, lane := range s.Lanes {
 			for _, a := range append(append([]wslockview.Attempt{}, lane.Holders...), lane.Waiters...) {
 				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
-					return entry(a.Details), true
+					return entry(a.Details, max(lane.Capacity, a.Capacity), a.Slot, a.Slots, a.Exclusive, a.Priority), true
 				}
 			}
 		}
@@ -228,7 +242,7 @@ func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, 
 			}
 			for _, a := range g.Attempts {
 				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
-					return entry(a.Details), true
+					return entry(a.Details, a.Capacity, a.Slot, a.Slots, a.Exclusive, a.Priority), true
 				}
 			}
 		}

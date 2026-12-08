@@ -386,6 +386,98 @@ async function liveRun(browser) {
     assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').at(-1).status, 204);
     await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
 
+    // Wave 2a: multi-slot non-overlapping tracks, capacity-1 parity, user/exclusive badges, and notice surfaces.
+    const w2 = await step('wave2a');
+    await page.locator(`.lk-slot-row.is-multi[data-slot="multi#0"] .lk-bar.is-running[data-lk-id="${w2.w2_s0}"]`).waitFor({ timeout: 10000 });
+    await page.locator(`.lk-slot-row.is-multi[data-slot="multi#1"] .lk-bar.is-running[data-lk-id="${w2.w2_s1}"]`).waitFor({ timeout: 10000 });
+    await page.locator(`.lk-slot-row.is-multi[data-slot="excl-lane#1"] .lk-excl-span[data-lk-excl-for="${w2.w2_excl}"]`).waitFor({ timeout: 10000 });
+
+    // Capacity 1 keeps exact Wave 1 compact single-slot DOM.
+    const singleRow = await page.evaluate(() => {
+      const r = document.querySelector('.lk-host-group[data-host="builder"] .lk-slot-row[data-slot="heavy"]');
+      return r ? { multi: r.classList.contains('is-multi'), name: r.querySelector('.lk-slot-name').textContent, cap: !!r.querySelector('.lk-slot-cap') } : null;
+    });
+    assert.deepEqual(singleRow, { multi: false, name: 'heavy', cap: false }, `${tag}: capacity 1 keeps compact parity`);
+
+    // Capacity 3 renders 3 grouped tracks with zero overlap between concurrent active bars.
+    const multiInfo = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.lk-host-group[data-host="builder"] .lk-slot-row[data-lane="multi"]')];
+      return rows.map(r => ({
+        slot: r.dataset.slot, cap: r.dataset.capacity, head: r.classList.contains('is-lane-head'),
+        cont: r.classList.contains('is-lane-cont'), name: r.querySelector('.lk-slot-name').textContent,
+        capPill: (r.querySelector('.lk-slot-cap') || {}).textContent || '',
+      }));
+    });
+    const cap3Label = await page.evaluate(() => window.wsT('js.lk.slot.cap', 3));
+    assert.deepEqual(multiInfo, [
+      { slot: 'multi#0', cap: '3', head: true, cont: false, name: 'multi · #0', capPill: cap3Label },
+      { slot: 'multi#1', cap: '3', head: false, cont: true, name: 'multi · #1', capPill: '' },
+      { slot: 'multi#2', cap: '3', head: false, cont: true, name: 'multi · #2', capPill: '' },
+    ], `${tag}: multi-slot grouped track structure`);
+    const s0Sel = `.lk-bar.is-running[data-lk-id="${w2.w2_s0}"]`;
+    const s1Sel = `.lk-bar.is-running[data-lk-id="${w2.w2_s1}"]`;
+    await page.locator(s0Sel).scrollIntoViewIfNeeded();
+    const b0 = await rect(page, s0Sel);
+    const b1 = await rect(page, s1Sel);
+    assert.ok(b0 && b1 && !overlap(b0, b1) && b0.b <= b1.y + 0.5, `${tag}: concurrent multi-slot bars do not overlap (${JSON.stringify({ b0, b1 })})`);
+
+    // User badge on bar, plus tooltip notice & breakaway badge on hover, and inspector on click.
+    assert.equal(await page.locator(`${s0Sel} .lk-badge.is-user[data-lk-badge="user"]`).count(), 1, `${tag}: user priority badge on running bar`);
+    await page.locator(s0Sel).hover();
+    await page.locator('.lk-tl-tip:not([hidden])').waitFor();
+    const tipW2 = await page.evaluate(() => ({
+      user: !!document.querySelector('.lk-tl-tip .lk-badge.is-user'),
+      breakaway: !!document.querySelector('.lk-tl-tip .lk-badge.is-breakaway'),
+      notice: (document.querySelector('.lk-tl-tip .lk-tip-notice[data-lk-notice="true"]') || {}).textContent || '',
+    }));
+    assert.ok(tipW2.user && tipW2.breakaway && /job_breakaway enabled/.test(tipW2.notice), `${tag}: tooltip surfaces badges & notice (${JSON.stringify(tipW2)})`);
+    await page.locator(s0Sel).click();
+    const inspS0 = await page.evaluate(() => ({
+      loc: document.querySelector('.lk-inspector .lk-insp-loc').textContent,
+      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
+      breakaway: !!document.querySelector('.lk-inspector .lk-badge.is-breakaway'),
+      kv: document.querySelector('.lk-inspector .lk-insp-kv').textContent,
+      notice: (document.querySelector('.lk-inspector .lk-insp-notice[data-lk-notice="true"]') || {}).textContent || '',
+    }));
+    assert.equal(inspS0.loc, 'builder · multi · #0');
+    assert.ok(inspS0.user && inspS0.breakaway && inspS0.kv.includes(cap3Label) && /job_breakaway enabled/.test(inspS0.notice), `${tag}: inspector surfaces user/breakaway/cap/notice (${JSON.stringify(inspS0)})`);
+    await page.mouse.move(2, 2);
+
+    // Exclusive active attempt spans sibling track without overlap and selects into inspector.
+    const exPrimarySel = `.lk-slot-row[data-slot="excl-lane#0"] .lk-bar.is-running.is-excl[data-lk-id="${w2.w2_excl}"]`;
+    const exSpanSel = `.lk-slot-row.is-excl-held[data-slot="excl-lane#1"] .lk-excl-span[data-lk-excl-for="${w2.w2_excl}"]`;
+    await page.locator(exPrimarySel).scrollIntoViewIfNeeded();
+    const exB0 = await rect(page, exPrimarySel);
+    const exB1 = await rect(page, exSpanSel);
+    assert.ok(exB0 && exB1 && !overlap(exB0, exB1), `${tag}: exclusive primary bar and sibling span do not overlap`);
+    assert.equal(await page.locator(`${exPrimarySel} .lk-badge.is-excl[data-lk-badge="exclusive"]`).count(), 1, `${tag}: exclusive badge on running bar`);
+    assert.equal(await page.locator('.lk-slot-row[data-slot="excl-lane#1"] .lk-slot-dot.excl').count(), 1, `${tag}: sibling track dot marks exclusive hold`);
+    await page.locator(exSpanSel).click();
+    const inspEx = await page.evaluate(() => ({
+      loc: document.querySelector('.lk-inspector .lk-insp-loc').textContent,
+      excl: !!document.querySelector('.lk-inspector .lk-badge.is-excl'),
+      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
+    }));
+    assert.deepEqual(inspEx, { loc: 'builder · excl-lane · #0–#1', excl: true, user: true }, `${tag}: exclusive inspector shows range & badges`);
+
+    // Queue popover renders user & exclusive badges on priority/exclusive queued rows.
+    await page.locator(qb).click();
+    await page.locator('.lk-q-popover:not([hidden])').waitFor();
+    const qRowSel = `.lk-qrow[data-lk-id="${w2.w2_q}"]`;
+    const qBadges = await page.evaluate(sel => {
+      const r = document.querySelector(sel);
+      return r ? { user: !!r.querySelector('.lk-badge.is-user'), excl: !!r.querySelector('.lk-badge.is-excl') } : null;
+    }, qRowSel);
+    assert.deepEqual(qBadges, { user: true, excl: true }, `${tag}: queue popover displays user & exclusive badges`);
+    await page.locator(qRowSel).click();
+    const inspQ = await page.evaluate(() => ({
+      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
+      excl: !!document.querySelector('.lk-inspector .lk-badge.is-excl'),
+    }));
+    assert.deepEqual(inspQ, { user: true, excl: true }, `${tag}: queued inspector displays user & exclusive badges`);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.lk-q-popover').isHidden(), true);
+
     await closeModal(page);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: closing stops the timer`);
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'locks-trigger', `${tag}: focus returns to the trigger`);

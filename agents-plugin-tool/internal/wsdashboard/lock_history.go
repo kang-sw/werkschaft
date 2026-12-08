@@ -47,7 +47,8 @@ func (d *Daemon) recordLockHistoryLocked(e wslockhistory.Entry) error {
 func (d *Daemon) RecordLockFinished(f execjob.LockFinish) {
 	e := wslockhistory.Entry{AttemptID: f.Domain, HostID: f.Profile, Lane: f.Lane, ExecID: f.ExecID, Owner: f.Owner,
 		Outcome: f.Outcome, ExitCode: f.ExitCode, Signal: f.Signal, Command: f.Command, Cwd: f.Cwd,
-		TimeoutSec: f.TimeoutSec, SyncDirs: f.Sync, FetchPaths: f.Fetch, FetchStatus: f.FetchStatus}
+		TimeoutSec: f.TimeoutSec, SyncDirs: f.Sync, FetchPaths: f.Fetch, FetchStatus: f.FetchStatus,
+		Exclusive: f.Exclusive, Priority: f.Priority, JobBreakaway: f.JobBreakaway}
 	if !f.StartedAt.IsZero() {
 		e.StartedAt = f.StartedAt.UnixMilli()
 	}

@@ -214,15 +214,26 @@
     lkLiveWait(qb.appendChild(lkEl("span", "lk-qb-wait")), oldest);
     qb.appendChild(lkSvg(LK_ICO.chev)).setAttribute("class", "lk-qb-chev");
     qb.addEventListener("click", function (e) { e.stopPropagation(); if (lk.qHost === h.id) lkQClose(); else { lk.qHost = h.id; lkQRender(qb); } });
-    var col = g.appendChild(lkEl("div", "lk-host-body")).appendChild(lkEl("div", "lk-slots-col"));
+    var col = g.appendChild(lkEl("div", "lk-host-body")).appendChild(lkEl("div", "lk-slots-col")), prevLane = "";
     (h.slots || []).forEach(function (sl) {
+      var multi = (sl.capacity || 1) > 1, isHead = sl.lane !== prevLane;
+      prevLane = sl.lane;
       var running = act.filter(function (a) { return a.slot === sl.key; }), lead = running[0];
-      var row = col.appendChild(lkEl("div", "lk-slot-row" + (lead ? " has-active" : "")));
+      var exclCover = !lead && multi ? act.filter(function (a) { return lkExclCovers(a, sl); })[0] : null;
+      var rowCls = "lk-slot-row" + (lead ? " has-active" : "") + (multi ? " is-multi" + (isHead ? " is-lane-head" : " is-lane-cont") : "") + (exclCover ? " is-excl-held" : "");
+      var row = col.appendChild(lkEl("div", rowCls));
       row.setAttribute("data-slot", sl.key);
+      if (sl.lane) row.setAttribute("data-lane", sl.lane);
+      if (multi) {
+        row.setAttribute("data-capacity", String(sl.capacity));
+        if (sl.slot_index != null) row.setAttribute("data-slot-index", String(sl.slot_index));
+      }
       var y = row.appendChild(lkEl("div", "lk-slot-label")), top = y.appendChild(lkEl("div", "lk-slot-top"));
-      top.appendChild(lkEl("span", "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : "")));
-      top.appendChild(lkEl("span", "lk-slot-name", sl.key));
-      y.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : lkT("js.lk.slot.idle")));
+      var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
+      top.appendChild(lkEl("span", dotCls));
+      top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
+      var sub = y.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
+      if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkT("js.lk.slot.cap", sl.capacity)));
       var tr = row.appendChild(lkEl("div", "lk-slot-track"));
       if (nowPct >= 0 && nowPct < 100) tr.appendChild(lkEl("div", "lk-future-zone")).style.left = nowPct.toFixed(2) + "%";
       ticks.forEach(function (t) {
@@ -230,8 +241,12 @@
         tr.appendChild(lkEl("div", "lk-gridline" + (t.future ? " is-future" : ""))).style.left = t.pct.toFixed(3) + "%";
       });
       if (nowPct >= 0 && nowPct <= 100.5) tr.appendChild(lkEl("div", "lk-now-line")).style.left = Math.min(100, nowPct).toFixed(2) + "%";
-      hist.forEach(function (x) { if (x.slot === sl.key) lkHistBar(tr, x, h, b); });
+      hist.forEach(function (x) {
+        if (x.slot === sl.key) lkHistBar(tr, x, h, b);
+        else if (multi && lkExclCovers(x, sl)) lkExclSpan(tr, "history", x, h, b);
+      });
       running.forEach(function (a) { lkRunBar(tr, a, h, b); });
+      if (exclCover) lkExclSpan(tr, "active", exclCover, h, b);
     });
     return g;
   }
@@ -245,6 +260,24 @@
   }
   // --- lk view pure helpers
   function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
+  function lkSlotLabel(sl) {
+    if (sl && (sl.capacity || 1) > 1 && sl.slot_index != null) return (sl.lane || sl.key) + " · #" + sl.slot_index;
+    return sl ? sl.key : "";
+  }
+  function lkItemPlace(it, hostName) {
+    if (!it) return hostName || "";
+    var lane = it.lane || it.slot || "";
+    if ((it.capacity || 1) > 1) {
+      if (it.exclusive && it.slots && it.slots.length > 1) return hostName + " · " + lane + " · #" + it.slots[0] + "–#" + it.slots[it.slots.length - 1];
+      if (it.slot_index != null) return hostName + " · " + lane + " · #" + it.slot_index;
+    }
+    return hostName + " · " + (it.slot || lane);
+  }
+  function lkExclCovers(it, sl) {
+    if (!it || !it.exclusive || !sl || (sl.capacity || 1) <= 1 || sl.slot_index == null) return false;
+    if (it.lane !== sl.lane || it.slot === sl.key) return false;
+    return !it.slots || !it.slots.length || it.slots.indexOf(sl.slot_index) >= 0;
+  }
   function lkInspExit(it, t) {
     var tr = t || lkT;
     if (lkIsTimeout(it)) {
@@ -258,6 +291,53 @@
   }
   // --- end lk view pure helpers
 
+  function lkAppendBadges(parent, it, compact) {
+    var added = 0;
+    if (!it) return 0;
+    if (it.priority === "user") {
+      var ub = parent.appendChild(lkEl("span", "lk-badge is-user", lkT("js.lk.prio.user")));
+      ub.setAttribute("data-lk-badge", "user");
+      added++;
+    }
+    if (it.exclusive) {
+      var eb = parent.appendChild(lkEl("span", "lk-badge is-excl", lkT("js.lk.exclusive")));
+      eb.setAttribute("data-lk-badge", "exclusive");
+      added++;
+    }
+    if (!compact && it.job_breakaway) {
+      var bb = parent.appendChild(lkEl("span", "lk-badge is-breakaway", lkT("js.lk.breakaway")));
+      bb.setAttribute("data-lk-badge", "breakaway");
+      added++;
+    }
+    return added;
+  }
+
+  function lkExclSpan(tr, kind, it, h, b) {
+    var left, width;
+    if (kind === "active") {
+      var started = it.started_at || it.seen_at || b.now;
+      if (b.now < b.viewStart || started > b.trackEnd) return;
+      var g = lkRunGeom(started, b);
+      left = g.left;
+      width = g.width;
+    } else {
+      var start = it.started_at || it.enqueued_at || it.finished_at, end = it.finished_at || start;
+      if (!start || end <= b.viewStart || start >= b.trackEnd) return;
+      left = Math.min(96.5, Math.max(0, lkPct(Math.max(start, b.viewStart), b)));
+      width = Math.max(2, lkPct(Math.min(end, b.trackEnd), b) - left);
+    }
+    var span = tr.appendChild(lkBtn("lk-excl-span is-" + kind + (lk.sel === it.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, kind, it, h.name) ? "" : " is-dimmed")));
+    span.style.left = left.toFixed(3) + "%";
+    span.style.width = width.toFixed(3) + "%";
+    span.setAttribute("data-lk-excl-for", it.attempt_id);
+    span.setAttribute("aria-label", h.name + " " + (it.lane || it.slot) + " " + lkT("js.lk.slot.excl"));
+    span.appendChild(lkEl("span", "lk-excl-lbl", lkT("js.lk.exclusive")));
+    span.addEventListener("mouseenter", function (e) { lkTipShow(e, kind, it, h); });
+    span.addEventListener("mousemove", lkTipMove);
+    span.addEventListener("mouseleave", lkTipHide);
+    span.addEventListener("click", function () { lkSelect(it.attempt_id); });
+  }
+
   function lkHistBar(tr, x, h, b) {
     var start = x.started_at || x.enqueued_at || x.finished_at, end = x.finished_at || start;
     if (!start || end <= b.viewStart || start >= b.trackEnd) return;
@@ -267,6 +347,7 @@
     bar.style.width = Math.max(2, width).toFixed(3) + "%";
     bar.setAttribute("aria-label", h.name + " " + x.slot + " " + x.short_label + " " + lkStatusText("history", x));
     if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
+    lkAppendBadges(bar, x, true);
     bar.appendChild(lkEl("span", "lk-bar-lbl", x.short_label));
     if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
     lkBarEvents(bar, "history", x, h);
@@ -275,7 +356,7 @@
     var started = a.started_at || a.seen_at || b.now;
     if (b.now < b.viewStart || started > b.trackEnd) return;
     var g = lkRunGeom(started, b), st = lkStatusCls("active", a);
-    var bar = tr.appendChild(lkBtn("lk-bar is-running st-" + st + (g.clipped ? " is-clipped-left" : "") + (g.tail ? "" : " is-no-tail") + (lk.sel === a.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "active", a, h.name) ? "" : " is-dimmed")));
+    var bar = tr.appendChild(lkBtn("lk-bar is-running st-" + st + (a.exclusive ? " is-excl" : "") + (g.clipped ? " is-clipped-left" : "") + (g.tail ? "" : " is-no-tail") + (lk.sel === a.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "active", a, h.name) ? "" : " is-dimmed")));
     bar.style.left = g.left.toFixed(3) + "%";
     bar.style.width = g.width.toFixed(3) + "%";
     bar.setAttribute("aria-label", h.name + " " + a.slot + " " + lkStatusText("active", a) + (a.session_address ? " " + a.session_address : ""));
@@ -292,6 +373,7 @@
     var top = c.appendChild(lkEl("div", "lk-run-top"));
     top.appendChild(lkEl("i", "lk-run-dot"));
     top.appendChild(lkEl("span", "lk-run-addr", a.session_address || (a.external ? lkT("js.lk.external") : a.owner || "")));
+    lkAppendBadges(top, a, true);
     var meta = c.appendChild(lkEl("div", "lk-run-meta"));
     meta.appendChild(lkEl("span", "lk-run-cmd", a.short_label));
     lkLive(meta.appendChild(lkEl("span", "lk-run-time")), started, cap, "time");
@@ -343,6 +425,7 @@
         var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), q.short_label));
         r.setAttribute("data-lk-id", q.attempt_id);
         r.appendChild(lkEl("span", "lk-qrow-title", q.short_label));
+        lkAppendBadges(r, q, true);
         lkLiveWait(r.appendChild(lkEl("span", "lk-qrow-wait")), q.enqueued_at);
         r.addEventListener("click", function (e) { e.stopPropagation(); lkSelect(q.attempt_id); });
       });
@@ -359,8 +442,12 @@
     var T = lk.E.tip, span = function (t) { return m.appendChild(lkEl("span", null, t)); };
     T.textContent = "";
     var hd = T.appendChild(lkEl("div", "lk-tip-hd"));
-    hd.appendChild(lkEl("span", null, h.name + " · " + it.slot));
+    hd.appendChild(lkEl("span", null, lkItemPlace(it, h.name)));
     hd.appendChild(lkEl("span", "lk-insp-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
+    if (it.priority === "user" || it.exclusive || it.job_breakaway) {
+      var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
+      lkAppendBadges(tb, it, false);
+    }
     T.appendChild(lkEl("pre", "lk-tip-cmd", "$ " + it.command));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
@@ -372,6 +459,11 @@
       if (it.exit_code != null) span("exit " + it.exit_code);
     }
     if (it.fetch_paths && it.fetch_paths.length) span(lkT("js.lk.tip.fetch", it.fetch_paths.length));
+    var tipNotice = it.notice || it.reason;
+    if (tipNotice) {
+      var tn = T.appendChild(lkEl("div", "lk-tip-notice", lkT("js.lk.tip.notice", tipNotice)));
+      tn.setAttribute("data-lk-notice", "true");
+    }
     T.hidden = false;
     lkTipMove(e);
   }
@@ -400,7 +492,8 @@
     var kind = f.kind, it = f.it, h = lkHostOf(it.host_id), r1 = I.appendChild(lkEl("div", "lk-insp-r1"));
     r1.setAttribute("data-lk-id", it.attempt_id);
     r1.appendChild(lkEl("span", "lk-insp-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
-    r1.appendChild(lkEl("span", "lk-insp-loc", kind === "queued" && it.queue_position ? lkT("js.lk.insp.queue", h.name, it.queue_position) : h.name + " · " + it.slot));
+    r1.appendChild(lkEl("span", "lk-insp-loc", kind === "queued" && it.queue_position ? lkT("js.lk.insp.queue", h.name, it.queue_position) : lkItemPlace(it, h.name)));
+    lkAppendBadges(r1, it, false);
     if (kind === "active" && it.session_address) r1.appendChild(lkEl("span", "lk-insp-addr", it.session_address));
     var acts = r1.appendChild(lkEl("div", "lk-insp-actions"));
     if (kind === "active" && it.can_fence && lk.view.can_fence !== false && window.WsHoldConfirm) {
@@ -451,9 +544,13 @@
       var exitChip = lkInspExit(it);
       put(exitChip.text, exitChip.cls);
       if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);
-      if (it.reason) put(it.reason);
     }
-    if (it.notice) put(it.notice);
+    if ((it.capacity || 1) > 1) put(lkT("js.lk.slot.cap", it.capacity));
+    var inspNotice = it.notice || it.reason;
+    if (inspNotice) {
+      var nc = I.appendChild(lkEl("div", "lk-insp-notice", lkT("js.lk.tip.notice", inspNotice)));
+      nc.setAttribute("data-lk-notice", "true");
+    }
     var fp = it.fetch_paths || [], fs = it.fetch_status;
     if (!fp.length && !fs) return;
     var bad = kind === "history" && it.exit_code != null && it.exit_code !== 0, row = I.appendChild(lkEl("div", "lk-insp-fetch" + (bad ? " is-guaranteed" : "")));

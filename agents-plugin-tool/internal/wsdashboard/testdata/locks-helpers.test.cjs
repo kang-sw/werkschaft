@@ -122,6 +122,13 @@ test('filters and search', () => {
   assert.equal(ctx.lkMatch('all', 'exit 124', 'history', tmo), true);
   assert.equal(ctx.lkMatch('all', 'proj/main', 'active', run), true);
   assert.equal(ctx.lkMatch('all', 'proj/main', 'history', tmo), false, 'history never matches a session address');
+  const w2 = { host_id: 'builder', command: 'go test', slot: 'multi#0', lane: 'multi', priority: 'user', exclusive: true, job_breakaway: true, notice: 'QoS fallback applied' };
+  assert.equal(ctx.lkMatch('all', 'multi', 'active', w2), true);
+  assert.equal(ctx.lkMatch('all', 'user', 'active', w2), true);
+  assert.equal(ctx.lkMatch('all', 'exclusive', 'active', w2), true);
+  assert.equal(ctx.lkMatch('all', 'breakaway', 'active', w2), true);
+  assert.equal(ctx.lkMatch('all', 'qos fallback', 'active', w2), true);
+  assert.equal(ctx.lkMatch('all', 'exclusive', 'active', run), false);
 });
 
 test('status, exit and queue helpers', () => {
@@ -179,6 +186,24 @@ test('history timeout badge and exit chip follow outcome rather than exit 124', 
   assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'fail', exit_code: 124 }, tr) }, { text: 'exit 124', cls: 'lk-exit-chip is-fail' });
   assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'pass', exit_code: 0 }, tr) }, { text: 'exit 0', cls: 'lk-exit-chip is-ok' });
   assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'fenced', exit_code: null, signal: 'SIGKILL' }, tr) }, { text: 'exit - · SIGKILL', cls: 'lk-exit-chip is-fail' });
+});
+
+test('multi-slot labels, placement strings, and exclusive sibling coverage', () => {
+  const viewCtx = vm.createContext({ lkT: k => k });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  // Capacity 1 preserves exact Wave 1 labels and placement.
+  assert.equal(viewCtx.lkSlotLabel({ key: 'heavy', lane: 'heavy', capacity: 1 }), 'heavy');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'heavy', lane: 'heavy', capacity: 1 }, 'builder'), 'builder · heavy');
+  // Multi-slot formats lane · #N and exclusive spans #0–#(N-1).
+  assert.equal(viewCtx.lkSlotLabel({ key: 'multi#0', lane: 'multi', slot_index: 0, capacity: 3 }), 'multi · #0');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'multi#1', lane: 'multi', slot_index: 1, capacity: 3 }, 'builder'), 'builder · multi · #1');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'excl#0', lane: 'excl', slot_index: 0, slots: [0, 1], capacity: 2, exclusive: true }, 'builder'), 'builder · excl · #0–#1');
+  // Exclusive coverage applies only to sibling multi-slot rows of the same lane.
+  const excl = { lane: 'excl', slot: 'excl#0', slots: [0, 1], exclusive: true };
+  assert.equal(viewCtx.lkExclCovers(excl, { key: 'excl#0', lane: 'excl', slot_index: 0, capacity: 2 }), false, 'primary row renders the main bar');
+  assert.equal(viewCtx.lkExclCovers(excl, { key: 'excl#1', lane: 'excl', slot_index: 1, capacity: 2 }), true, 'sibling row renders the exclusive span');
+  assert.equal(viewCtx.lkExclCovers(excl, { key: 'other#1', lane: 'other', slot_index: 1, capacity: 2 }), false, 'other lane is unaffected');
+  assert.equal(viewCtx.lkExclCovers({ lane: 'excl', slot: 'excl#0', slots: [0], exclusive: false }, { key: 'excl#1', lane: 'excl', slot_index: 1, capacity: 2 }), false);
 });
 
 // T0: a client built before the locks event existed has no events.locks entry.

@@ -308,3 +308,97 @@ func TestLockViewEmptyArraysAndLiveness(t *testing.T) {
 		t.Fatal(string(data))
 	}
 }
+
+func TestLockViewWave2aCapacityParityMultiSlotAndExclusive(t *testing.T) {
+	d := &Daemon{}
+	state := wslockview.State{
+		Lanes: []wslockview.Lane{
+			{
+				Name:     "single",
+				Capacity: 1,
+				Holders: []wslockview.Attempt{
+					{Domain: "a-single", Lane: "single", Attempt: wslock.Attempt{ID: "a-single", Phase: "held", Liveness: wslock.Alive, Capacity: 1}},
+				},
+			},
+			{
+				Name:     "multi",
+				Capacity: 3,
+				Holders: []wslockview.Attempt{
+					{
+						Domain:  "a-m0",
+						Lane:    "multi",
+						Details: wslockview.Details{JobBreakaway: true},
+						Notice:  "wslock: job_breakaway enabled",
+						Attempt: wslock.Attempt{ID: "a-m0", Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser},
+					},
+					{
+						Domain:  "a-m2",
+						Lane:    "multi",
+						Attempt: wslock.Attempt{ID: "a-m2", Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 2, Slots: []int{2}},
+					},
+					{
+						// Unspecified slot must be assigned to the free #1 track without overlapping #0 or #2.
+						Domain:  "a-m1",
+						Lane:    "multi",
+						Attempt: wslock.Attempt{ID: "a-m1", Phase: "held", Liveness: wslock.Alive, Capacity: 3},
+					},
+				},
+				Waiters: []wslockview.Attempt{
+					{Domain: "q-m", Lane: "multi", Attempt: wslock.Attempt{ID: "q-m", Phase: "waiting", Liveness: wslock.Alive, Position: 1, Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser}},
+				},
+			},
+			{
+				Name:     "excl",
+				Capacity: 2,
+				Holders: []wslockview.Attempt{
+					{Domain: "a-excl", Lane: "excl", Attempt: wslock.Attempt{ID: "a-excl", Phase: "held", Liveness: wslock.Alive, Capacity: 2, Exclusive: true, Priority: wslock.PriorityUser}},
+				},
+			},
+		},
+	}
+	v := d.locksView(state, nil)
+	data, err := json.Marshal(v)
+	if err != nil || strings.Contains(string(data), "null") {
+		t.Fatalf("marshal error=%v data=%s", err, string(data))
+	}
+	if len(v.Hosts) != 1 {
+		t.Fatalf("hosts=%+v", v.Hosts)
+	}
+	// Lanes sort alphabetically: excl (#0,#1), multi (#0,#1,#2), single (compact key "single").
+	slots := v.Hosts[0].Slots
+	if len(slots) != 6 {
+		t.Fatalf("expected 6 slot rows, got %+v", slots)
+	}
+	if slots[0].Key != "excl#0" || slots[0].Lane != "excl" || slots[0].Capacity != 2 || slots[0].SlotIndex == nil || *slots[0].SlotIndex != 0 ||
+		slots[1].Key != "excl#1" || slots[1].SlotIndex == nil || *slots[1].SlotIndex != 1 {
+		t.Fatalf("excl slots = %+v", slots[:2])
+	}
+	if slots[2].Key != "multi#0" || slots[3].Key != "multi#1" || slots[4].Key != "multi#2" || slots[2].Capacity != 3 {
+		t.Fatalf("multi slots = %+v", slots[2:5])
+	}
+	if slots[5].Key != "single" || slots[5].Lane != "single" || slots[5].Capacity != 1 || slots[5].SlotIndex != nil {
+		t.Fatalf("capacity-1 parity broken: %+v", slots[5])
+	}
+	byID := map[string]lockTimelineItem{}
+	for _, it := range v.Active {
+		byID[it.AttemptID] = it
+	}
+	if s := byID["a-single"]; s.Slot != "single" || s.Lane != "single" || s.SlotIndex != nil || s.Capacity != 1 {
+		t.Fatalf("single item = %+v", s)
+	}
+	if m0 := byID["a-m0"]; m0.Slot != "multi#0" || m0.Lane != "multi" || m0.SlotIndex == nil || *m0.SlotIndex != 0 || m0.Priority != wslock.PriorityUser || !m0.JobBreakaway || m0.Notice != "wslock: job_breakaway enabled" {
+		t.Fatalf("m0 = %+v", m0)
+	}
+	if m1 := byID["a-m1"]; m1.Slot != "multi#1" || m1.SlotIndex == nil || *m1.SlotIndex != 1 {
+		t.Fatalf("m1 = %+v", m1)
+	}
+	if m2 := byID["a-m2"]; m2.Slot != "multi#2" || m2.SlotIndex == nil || *m2.SlotIndex != 2 {
+		t.Fatalf("m2 = %+v", m2)
+	}
+	if ex := byID["a-excl"]; ex.Slot != "excl#0" || ex.SlotIndex == nil || *ex.SlotIndex != 0 || !ex.Exclusive || len(ex.Slots) != 2 || ex.Slots[0] != 0 || ex.Slots[1] != 1 {
+		t.Fatalf("excl = %+v", ex)
+	}
+	if len(v.Queued) != 1 || v.Queued[0].Slot != "multi" || v.Queued[0].SlotIndex != nil || v.Queued[0].Capacity != 3 || !v.Queued[0].Exclusive || v.Queued[0].Priority != wslock.PriorityUser {
+		t.Fatalf("queued = %+v", v.Queued)
+	}
+}
