@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-stack="subtle">
+<html lang="en" data-stack="subtle" data-look="quiet">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,8 +22,10 @@
         <div class="mc-body">
           <div class="mc-row"><label>Theme</label>
             <div class="seg" data-seg="theme"><button type="button" data-v="dark" aria-pressed="true">Dark</button><button type="button" data-v="light" aria-pressed="false">Light</button></div></div>
-          <div class="mc-row"><label>Stack style</label>
-            <div class="seg" data-seg="stack"><button type="button" data-v="subtle" aria-pressed="true">Subtle 2-layer</button><button type="button" data-v="deck" aria-pressed="false">Stepped deck</button></div></div>
+          <div class="mc-row"><label>Exec look (calmness preset)</label>
+            <div class="seg" data-seg="look"><button type="button" data-v="quiet" aria-pressed="true">Quiet Slate</button><button type="button" data-v="tinted" aria-pressed="false">Soft Tinted</button><button type="button" data-v="v1" aria-pressed="false">v1 Before</button></div></div>
+          <div class="mc-row"><label>Stack style (rear layer 2 only at ×3+)</label>
+            <div class="seg" data-seg="stack"><button type="button" data-v="subtle" aria-pressed="true">Subtle</button><button type="button" data-v="deck" aria-pressed="false">Stepped deck</button></div></div>
           <div class="mc-row"><label>Start a &lt;1m job (crosses 1:00 on its own)</label>
             <div class="two"><select id="sc-owner" aria-label="Owner"></select>
               <select id="sc-kind" aria-label="Kind"><option value="shell">exec.shell</option><option value="locked">locked · local</option><option value="ssh">locked · ssh</option></select></div>

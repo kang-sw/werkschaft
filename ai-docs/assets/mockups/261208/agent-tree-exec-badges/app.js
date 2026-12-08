@@ -77,6 +77,7 @@
     var id = "x:" + g.key, n = g.jobs.length, wrap = el("div", "tree-node"), slot = el("div", "node-slot");
     slot.setAttribute("data-xk", g.kind); slot.setAttribute("data-xk-state", g.state);
     if (!S.seen[id]) slot.classList.add("xk-enter");
+    if (n > 2) slot.classList.add("xk-3");
     if (n > 1) { slot.classList.add("xk-stack"); slot.appendChild(el("span", "xk-layer l2")); slot.appendChild(el("span", "xk-layer l1")); }
     var btn = el("button", "hud-node xk"); btn.type = "button"; btn.setAttribute("data-id", id); btn.setAttribute("data-state", g.state);
     btn.setAttribute("aria-label", ownerLabel(g.owner) + " · " + KIND[g.kind].name + " " + KIND[g.kind].tag + (n > 1 ? " ×" + n : "") + " (" + g.state + ")");
@@ -306,6 +307,7 @@
   function seg(name, fn) { var box = document.querySelector('[data-seg="' + name + '"]'); box.addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; box.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); }); fn(b.getAttribute("data-v")); }); }
   seg("theme", function (v) { if (v === "light") document.documentElement.setAttribute("data-theme", "light"); else document.documentElement.removeAttribute("data-theme"); scheduleLines(); });
   seg("stack", function (v) { document.documentElement.setAttribute("data-stack", v); scheduleLines(); });
+  seg("look", function (v) { document.documentElement.setAttribute("data-look", v); scheduleLines(); });
   $("sc-start").addEventListener("click", function () { MockApi.startJob($("sc-owner").value, $("sc-kind").value, 40); });
   $("sc-skip").addEventListener("click", function () { MockApi.skipToBoundary(); });
   $("sc-adv").addEventListener("click", function () { MockApi.advance(MIN); });
@@ -316,6 +318,7 @@
   document.querySelectorAll(".legend .xl-emb").forEach(function (n) { n.innerHTML = KIND[n.getAttribute("data-k")].glyph; });
 
   var qs = location.hash || ""; if (qs.indexOf("light") >= 0) { document.documentElement.setAttribute("data-theme", "light"); document.querySelector('[data-seg="theme"] [data-v="light"]').click(); }
+  ["tinted", "v1"].forEach(function (l) { if (qs.indexOf(l) >= 0) document.querySelector('[data-seg="look"] [data-v="' + l + '"]').click(); });
   if (qs.indexOf("deck") >= 0) document.querySelector('[data-seg="stack"] [data-v="deck"]').click();
   refresh().then(function () { setInterval(tick, 1000); tick(); });
 })();
