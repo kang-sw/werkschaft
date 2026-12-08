@@ -356,7 +356,7 @@ func TestDaemonControlCompanionPostureHandsBusyLock(t *testing.T) {
 
 func TestDaemonControlHostedRenderAndLeadToolNames(t *testing.T) {
 	for _, tool := range []string{daemonCurlTool, daemonTabsTool, daemonDOMTool, daemonUITool, daemonScreenshotTool, daemonRequestPermissionTool, daemonHighlightTool, daemonMonitorTool} {
-		if !slices.Contains(LeadToolNames(), tool) {
+		if !slices.Contains(LeadToolNames("dev"), tool) {
 			t.Fatalf("%s missing from LeadToolNames", tool)
 		}
 		if !isLeadOnlyTool(tool) {

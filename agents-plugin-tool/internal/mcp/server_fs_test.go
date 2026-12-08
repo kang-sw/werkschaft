@@ -118,7 +118,7 @@ func TestExecToolsListedOnlyUnderTheCutover(t *testing.T) {
 			t.Fatalf("daemon without hosted exec lists %s", name)
 		}
 	}
-	for _, name := range LeadToolNames() {
+	for _, name := range LeadToolNames("dev") {
 		if strings.HasPrefix(name, "exec.") || strings.HasPrefix(name, "fs.") {
 			t.Fatalf("runtime inventory lists %s", name)
 		}
