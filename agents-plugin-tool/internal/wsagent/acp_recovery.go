@@ -2,12 +2,17 @@ package wsagent
 
 import "strings"
 
-// acpDeadSessionRPC requires both the protocol code and the session-specific
-// diagnostic. Generic internal/parameter errors, quota and auth stay turn errors.
+// acpDeadSessionRPC requires a non-success, non-quota response and a
+// session-specific diagnostic. Generic internal/parameter errors, auth, quota
+// and cancellation stay turn errors.
 func acpDeadSessionRPC(code int, message string) bool {
 	message = strings.ToLower(message)
-	return code == -32603 && strings.Contains(message, "process serving this session exited unexpectedly") ||
-		code == -32602 && strings.Contains(message, "session not found")
+	if code == 0 || code == 401 || code == 429 {
+		return false
+	}
+	return strings.Contains(message, "session not found") ||
+		strings.Contains(message, "process serving this session exited unexpectedly") ||
+		strings.Contains(message, "failed to read session")
 }
 
 // acpDeadSessionError is internal to the running daemon: no wire or record
