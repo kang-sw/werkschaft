@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 76b4a733bee06642
 sage-review-completeness-reviewed: 76b4a733bee06642
+completed: 2026-12-09
 ---
 
 # Reduce remote relay steady-state writes: mesh directory churn filter, calmer mesh debounce, and coalesced DO alarms
@@ -294,3 +295,80 @@ Verification:
   `git diff --check` is clean; every authored or modified file is LF-only and <= 40,960 bytes.
 - The Result records the T0 evidence above against the final diff and the deploy note (owner
   redeploys with `BLOBS_R2` bound, confirms `blobs: true`, re-measures `rowsWritten/hr`).
+
+### Result (2faa232de) - 2026-12-09
+
+- Implemented Phase 1 in `2faa232de` after the isolated directory-state extraction
+  `3385fbe32`. The moved types and method bodies match the original `bridge.go`
+  byte-for-byte, excluding the final blank line removed by formatting.
+- Mesh comparisons now ignore `SubagentCount`, `BackgroundTaskCount`, and
+  `busy`/`idle` activity. All three mesh diff sites use the new comparator;
+  telemetry-only pending updates refresh the full pending entries without
+  rescheduling. Real changes and newcomer snapshots retain current telemetry.
+  Stopped, binding, lifecycle, admission, enable/disable and shutdown bypasses
+  remain intact. Mesh timing is separately normalized to 15s/30s; the PWA
+  comparator and 3s/5s timing remain unchanged.
+- Relay alarms only arm absent or earlier deadlines. The fired handler explicitly
+  treats its alarm as consumed, re-derives remaining work and stops after one
+  trailing idle handler. Mesh pre-commit arms and maintenance use the next hour
+  boundary; exact seven-day logical TTL, ACK deletion, durable rate buckets,
+  replay, dedupe, watermarks and queue caps remain unchanged.
+- New fake-clock/counting tests capture and decrypt actual mesh payloads, prove
+  fresh pending/newcomer telemetry and PWA turn publication, and cover both fired
+  alarm representations, exact logical TTL versus physical reclamation,
+  hibernation, device liveness and bounded cleanup. Twelve online send+ACK cycles
+  perform exactly one alarm write and zero deletes. Existing mesh timings and
+  obsolete immediate-disarm assertions were migrated to the approved contract.
+
+Verification:
+
+- From `agents-plugin-tool/`, `go test -race ./internal/wsremote/... -count=1`:
+  PASS, package 90.004s. The Python subprocess environment filtered every key
+  beginning `WS_` before execution.
+- With the same environment filtering,
+  `GOOS=windows GOARCH=amd64 go vet ./internal/wsremote/...` and
+  `GOOS=linux GOARCH=amd64 go vet ./internal/wsremote/...`: both exit 0.
+- From `agents-plugin-tool/deploy/cf-remote-relay/`, `npm test`: 226/226 PASS;
+  `npm run check`: exit 0.
+- `rg -n 'time\.Sleep|time\.After\('` over all five new/modified Go test
+  files: no matches. `git diff --check`: clean. Byte audit: all new/modified
+  files LF-only and at most 40,960 B; `bridge.go` is 38,355 B.
+- Independent `code-review-lite`: CLEAN, no remaining findings; full report
+  read at `5276ef8a-01-findings.md`. Independent
+  `code-review-performance:medium`: CLEAN, no remaining findings; full report
+  read at `b2a23f78-01-findings.md`. Both independently reviewed
+  `61507cfc7..2faa232de`. Reports are under the project cache's
+  `review-paths/`; the findings and limits are recorded here.
+
+Compatibility and decisions:
+
+- T0 confirmed against the final diff. The old/base and new peer receive path
+  merges the same entry shape (`mesh_engine_io.go:299`), projects only host and
+  session identity/labels (`mesh_engine_io.go:456-467`), and counts entries
+  (`mesh_engine.go:253`); it does not consume suppressed telemetry.
+  `mesh_wire.go:51` and the envelope structs in `directory.go:167-180`
+  retain their wire shapes. No SQLite schema, `relay_records` kind, daemon
+  store shape, frame, route or protocol version changed.
+- Old and new relay versions read/write the same rows and alarm timestamps.
+  `mesh-store.js:32-37` still enforces exact logical TTL and
+  `mesh-store.js:51-58` re-derives expiry/pruning from those rows.
+  `mesh.js:199-205` retains the alarm-before-commit ordering.
+  `worker.js:215-230,498-508` re-derives maintenance when the alarm fires;
+  deploy/rollback therefore needs no migration or recovery transformation.
+  New physical idle reclamation is less than one hour after exact expiry.
+- Reused one in-memory diff helper with separate comparators; exported
+  `DiffSessionDirectories` semantics remain intact. No extra filesystem,
+  process, SQL read or durable-record work was added. The existing delivery
+  test helper now stops an explicit bounded timer to keep all modified test
+  files free of `time.After`.
+
+Deployment and limits:
+
+- No Cloudflare deployment was performed. The owner redeploys after merge with
+  `BLOBS_R2` bound to `ws-remote-blobs`, confirms `blobs: true` in the
+  relay hello, then re-measures `rowsWritten/hr`. Tracked `wrangler.toml`
+  remains unchanged and commented.
+- Omitted: live Cloudflare billing/alarm-order verification, Windows runtime
+  measurements and antivirus syscall traces; this phase's evidence is the
+  race suite, cross-platform vet, counting tests and static reviews. No visual
+  reference applies. Unresolved: none.

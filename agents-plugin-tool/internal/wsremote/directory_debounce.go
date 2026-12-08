@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	defaultDirectoryDebounceDelay = 3 * time.Second
-	defaultDirectoryDebounceMax   = 5 * time.Second
+	defaultDirectoryDebounceDelay     = 3 * time.Second
+	defaultDirectoryDebounceMax       = 5 * time.Second
+	defaultMeshDirectoryDebounceDelay = 15 * time.Second
+	defaultMeshDirectoryDebounceMax   = 30 * time.Second
 )
 
 func defaultAfterFunc(d time.Duration, fn func()) func() {
@@ -29,6 +31,15 @@ func normalizeDirectoryDebounceOptions(opts *BridgeOptions) {
 	if opts.DirectoryDebounceMax < opts.DirectoryDebounceDelay {
 		opts.DirectoryDebounceMax = opts.DirectoryDebounceDelay
 	}
+	if opts.MeshDirectoryDebounceDelay <= 0 {
+		opts.MeshDirectoryDebounceDelay = defaultMeshDirectoryDebounceDelay
+	}
+	if opts.MeshDirectoryDebounceMax <= 0 {
+		opts.MeshDirectoryDebounceMax = defaultMeshDirectoryDebounceMax
+	}
+	if opts.MeshDirectoryDebounceMax < opts.MeshDirectoryDebounceDelay {
+		opts.MeshDirectoryDebounceMax = opts.MeshDirectoryDebounceDelay
+	}
 }
 
 // directoryDebouncer coalesces rapid non-critical directory updates on an
@@ -46,12 +57,12 @@ type directoryDebouncer struct {
 	stopFn  func()
 }
 
-func newDirectoryDebouncer(opts BridgeOptions, wake chan struct{}) directoryDebouncer {
+func newDirectoryDebouncer(opts BridgeOptions, delay, maxWait time.Duration, wake chan struct{}) directoryDebouncer {
 	return directoryDebouncer{
 		now:     opts.Now,
 		after:   opts.AfterFunc,
-		delay:   opts.DirectoryDebounceDelay,
-		maxWait: opts.DirectoryDebounceMax,
+		delay:   delay,
+		maxWait: maxWait,
 		wake:    wake,
 	}
 }

@@ -362,7 +362,7 @@ func TestMeshEngineRefreshSkipsProjectionAndDiffWhenDirectoryUnchanged(t *testin
 	a.directory.label("session", "mesh-updated")
 	a.bridge.NotifyDirectoryChanged()
 	a.syncDirectory()
-	a.advance(defaultDirectoryDebounceDelay)
+	a.advance(defaultMeshDirectoryDebounceDelay)
 	a.syncDirectory()
 	wantHandle := meshHandle("session", a.store.HostIdentity().HostID, "session")
 	wstestutil.Wait(t, "peer receives mesh directory delta", func() (bool, string) {

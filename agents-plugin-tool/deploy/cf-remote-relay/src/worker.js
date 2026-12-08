@@ -1,5 +1,5 @@
 import { storageCode, storageError } from "./storage-error.js";
-import { MeshStore } from "./mesh-store.js";
+import { MeshStore, meshAlarmAt } from "./mesh-store.js";
 import { blobHTTP, authorizeBlob, MAX_BLOB_BYTES } from "./blobs.js";
 import { directory, internalRequest } from "./account.js";
 import { hostAuth, applyEffect, recoverEffect } from "./account-relay.js";
@@ -212,8 +212,11 @@ export class RemoteRelayDO {
     }
     try { ws.close(code); } catch { /* Already closed by the runtime. */ }
   }
-  async updateAlarm() {
-    const current = await this.ctx.storage.getAlarm();
+  async updateAlarm({ fired = false } = {}) {
+    // A fired alarm is consumed even if storage still reports its timestamp.
+    // Otherwise only arm earlier: ACKs and idle transitions leave one trailing
+    // handler run, avoiding per-envelope deletes and postponed expiry writes.
+    const current = fired ? null : await this.ctx.storage.getAlarm();
     const pairExpiry = this.store.nextPairExpiry();
     // An existing device sweep may be earlier than now+60s. Never postpone it
     // when pairing or a socket message asks to schedule maintenance.
@@ -221,10 +224,8 @@ export class RemoteRelayDO {
     let next = pairExpiry === null ? deviceSweep
       : deviceSweep === null ? pairExpiry : Math.min(pairExpiry, deviceSweep);
     const meshExpiry = this.store.meshExpiry();
-    if (meshExpiry !== Infinity) next = Math.min(next ?? Infinity, meshExpiry);
-    if (next === null) {
-      if (current !== null) await this.ctx.storage.deleteAlarm();
-    } else if (current !== next) {
+    if (meshExpiry !== Infinity) next = Math.min(next ?? Infinity, meshAlarmAt(meshExpiry));
+    if (next !== null && (current === null || next < current)) {
       await this.ctx.storage.setAlarm(next);
     }
   }
@@ -503,7 +504,7 @@ export class RemoteRelayDO {
       }
       await this.store.prunePairs(Date.now());
       await this.store.pruneMesh(Date.now());
-      await this.updateAlarm();
+      await this.updateAlarm({ fired: true });
     });
   }
 }
