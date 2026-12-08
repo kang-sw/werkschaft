@@ -89,7 +89,7 @@ var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},
 	wsdashboard.CompanionAttachmentsKey: {}, wsdashboard.CompanionPaletteKey: {},
 	wsauditstore.KeySessionCapMiB: {}, wsauditstore.KeyTotalCapMiB: {},
-	wsauditstore.KeyBodyCapKiB: {}, wsauditstore.KeyRetentionDays: {},
+	wsauditstore.KeyRawCapMiB: {}, wsauditstore.KeyBodyCapKiB: {}, wsauditstore.KeyRetentionDays: {},
 	wsdashboard.CompanionAgentCooldownKey: {}, wsdashboard.CompanionAgentHourlyCapKey: {},
 	wsdashboard.CompanionSourcesKey: {},
 	wsdashboard.CompanionSoulKey:    {}, wsdashboard.CompanionSoulDirKey: {},

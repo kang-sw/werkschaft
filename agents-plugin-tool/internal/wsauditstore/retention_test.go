@@ -162,7 +162,7 @@ func TestRetentionExpiresIdleRingsAndLongerKnobKeepsThem(t *testing.T) {
 		name      string
 		retention time.Duration
 		kept      bool
-	}{{"default seven days", 7 * 24 * time.Hour, false}, {"lengthened", 30 * 24 * time.Hour, true}} {
+	}{{"seven days", 7 * 24 * time.Hour, false}, {"lengthened", 30 * 24 * time.Hour, true}} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
 			clock := &fakeClock{now: time.Now()}
@@ -228,13 +228,13 @@ func TestLifecycleLastSeenSurvivesRegistryPruneAndRestart(t *testing.T) {
 	_ = s.Close()
 	ageRing(t, filepath.Join(root, "sess"), t0)
 
-	clock.now = t0.Add(11 * 24 * time.Hour) // six days after the recorded end
+	clock.now = t0.Add(181 * 24 * time.Hour) // within retention of the end
 	s2, _ := openTest(t, root, func(o *Options) { o.Now = clock.Now })
 	if len(events(t, s2, "sess")) != 1 {
 		t.Fatal("ring removed before the retention after its recorded last-seen")
 	}
 	_ = s2.Close()
-	clock.now = t0.Add(13 * 24 * time.Hour)
+	clock.now = t0.Add(186 * 24 * time.Hour)
 	s3, _ := openTest(t, root, func(o *Options) { o.Now = clock.Now })
 	_ = s3
 	if _, err := os.Stat(filepath.Join(root, "sess")); !os.IsNotExist(err) {
@@ -247,7 +247,7 @@ func TestLifecycleLastSeenSurvivesRegistryPruneAndRestart(t *testing.T) {
 // across a restart until the retention after its last heartbeat.
 func TestQuietHeartbeatingSessionKeepsRingAcrossRestart(t *testing.T) {
 	root := t.TempDir()
-	t0 := time.Now().Add(-30 * 24 * time.Hour)
+	t0 := time.Now().Add(-365 * 24 * time.Hour)
 	clock := &fakeClock{now: t0}
 	heartbeat := t0
 	lastSeen := func(session string) (time.Time, bool) { return heartbeat, session == "quiet" }
@@ -257,8 +257,8 @@ func TestQuietHeartbeatingSessionKeepsRingAcrossRestart(t *testing.T) {
 	_ = s.Close()
 	ageRing(t, filepath.Join(root, "quiet"), t0)
 
-	// Eight days of heartbeats, no events; the daemon restarts on day 8.
-	heartbeat = t0.Add(8 * 24 * time.Hour)
+	// Heartbeats outlive event retention; restart on day 181.
+	heartbeat = t0.Add(181 * 24 * time.Hour)
 	clock.now = heartbeat
 	s2, _ := openTest(t, root, func(o *Options) { o.Now = clock.Now; o.LastSeen = lastSeen })
 	if len(events(t, s2, "quiet")) != 1 {
@@ -271,7 +271,7 @@ func TestQuietHeartbeatingSessionKeepsRingAcrossRestart(t *testing.T) {
 	if len(events(t, s3, "quiet")) != 1 {
 		t.Fatal("the recorded heartbeat did not survive the restart")
 	}
-	clock.now = heartbeat.Add(8 * 24 * time.Hour)
+	clock.now = heartbeat.Add(181 * 24 * time.Hour)
 	if err := s3.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -605,12 +605,12 @@ func TestSweepRecordsHeartbeatsBeforeAnUnwitnessedPrune(t *testing.T) {
 	}
 	registered = false // pruned by a ws-mcp process; no OnRemove reaches the store
 	_ = s.Close()
-	clock.now = t0.Add(10 * 24 * time.Hour)
+	clock.now = t0.Add(181 * 24 * time.Hour)
 	s2, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now; o.LastSeen = lastSeen })
 	if len(events(t, s2, "quiet")) != 1 {
 		t.Fatal("the ring aged from its last event, not its last recorded heartbeat")
 	}
-	clock.now = t0.Add(13 * 24 * time.Hour)
+	clock.now = t0.Add(186 * 24 * time.Hour)
 	if err := s2.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +678,7 @@ func TestPeriodicSweepRunsUnderASteadyStreamOfAppends(t *testing.T) {
 	if err := os.WriteFile(seg, []byte(`{"t":"h","v":1,"session":"expired"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ageRing(t, old, time.Now().Add(-30*24*time.Hour))
+	ageRing(t, old, time.Now().Add(-365*24*time.Hour))
 	// Slow writes keep the producer ahead of the writer.
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
@@ -748,7 +748,7 @@ func writeRingWithHeader(t *testing.T, root, session, header string, mtime time.
 func TestColdNewerFormatGuardFailsClosed(t *testing.T) {
 	root := t.TempDir()
 	clock := &fakeClock{now: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
-	expired := clock.now.Add(-30 * 24 * time.Hour)
+	expired := clock.now.Add(-365 * 24 * time.Hour)
 	reordered := writeRingWithHeader(t, root, "reordered", `{"v":2,"t":"h","session":"reordered"}`, expired)
 	reshaped := writeRingWithHeader(t, root, "reshaped", `{"t":"h","v":2,"state":"a newer shape"}`, expired)
 	unreadable := writeRingWithHeader(t, root, "unreadable", `{"t":"h","v":1,"session":"unreadable"}`, expired)
