@@ -140,10 +140,10 @@ func TestConvReconcileTransientLegacyReadFailure(t *testing.T) {
 	defer store.Close()
 	first := "20260101T000000.000000000Z-aaaa.json"
 	second := "20260101T000001.000000000Z-bbbb.json"
-	// A dangling symlink deterministically fails the file open without changing
-	// the legacy entry filename fingerprint when its external target recovers.
-	target := filepath.Join(t.TempDir(), "temporarily-unavailable")
-	if err := os.Symlink(target, filepath.Join(dir, first)); err != nil {
+	// Malformed JSON deterministically fails the legacy read on every OS.
+	// Repairing its body leaves the legacy filename fingerprint unchanged.
+	target := filepath.Join(dir, first)
+	if err := os.WriteFile(target, []byte(`{"kind":`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, second), []byte(`{"kind":"user","text":"B"}`), 0600); err != nil {
