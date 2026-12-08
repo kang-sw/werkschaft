@@ -244,13 +244,17 @@ async function resolvedTokenColor(page, token) {
     // 5. Keyboard path: Tab focus reveals .d-rhover, short Space no POST, Escape/early-keyup cancel, 1500ms ready then release moves Archive -> Deleted.
     await page.locator(`${POP} .rftab[data-k="arch"]`).click();
     await page.locator(`${POP} .rftab[data-k="arch"][aria-selected="true"]`).waitFor();
-    await page.mouse.move(5, 5); // clear hover so :focus-within is exercised cleanly
+    await page.mouse.move(5, 5); // clear hover so :has(:focus-visible) is exercised cleanly
 
     const kbdRow = page.locator(popRow('archkbd'));
     const kbdTrash = kbdRow.locator('.dracts .d-rarchive-trash');
-    await page.keyboard.press('Tab'); // Establish keyboard modality before programmatic focus.
-    await kbdRow.locator('.rl').focus();
-    for (let i = 0; i < 6; i++) {
+    await page.locator(POP + ' .rfq').focus();
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press('Tab');
+      if (await kbdRow.locator('.rl').evaluate(e => e === document.activeElement)) break;
+    }
+    assert.equal(await kbdRow.locator('.rl').evaluate(e => e.matches(':focus-visible')), true, 'Tab gives row keyboard-visible focus');
+    for (let i = 0; i < 20; i++) {
       if (await kbdTrash.evaluate((e) => e === document.activeElement)) break;
       await page.keyboard.press('Tab');
     }
@@ -259,7 +263,7 @@ async function resolvedTokenColor(page, token) {
       true,
       'Tab reaches .d-rarchive-trash inside archived popup row'
     );
-    assert.equal(await kbdRow.locator('.d-rhover').isVisible(), true, ':focus-within reveals .d-rhover');
+    assert.equal(await kbdRow.locator('.d-rhover').isVisible(), true, ':has(:focus-visible) reveals .d-rhover');
 
     // 5a. Short Space press sends no POST.
     const countBeforeKbd = closeRequests.length;

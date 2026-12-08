@@ -7,6 +7,13 @@ const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shots] = process.argv.slice(2);
 
+async function tabTo(page, selector) {
+  for (let i = 0; i < 500; i++) {
+    await page.keyboard.press('Tab');
+    if (await page.locator(selector).evaluate(e => e === document.activeElement)) return;
+  }
+  throw new Error('Tab did not reach ' + selector);
+}
 const row = id => `#r-rail .rs[data-rid="${id}"]`;
 
 (async () => {
@@ -23,7 +30,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       }
       const page = await ctx.newPage();
       page.on('pageerror', e => errors.push(scheme + ': ' + e.message));
-      await page.route('**/dashboard.js*', async route => {
+      await page.route(base + '/', async route => {
         const response = await route.fetch();
         const body = (await response.text()).replace('function railFocus() {',
           'window.testRailRefresh = function () { var f = railFocus(), r = region("rail"); r.replaceChildren(...Array.from(r.childNodes, n => n.cloneNode(true))); railRefocus(f); }; function railFocus() {');
@@ -394,7 +401,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(Math.abs(hoverReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :hover keeps 28px height (${restMetrics.actreply.s1H} -> ${hoverReply.s1H})`);
         await page.mouse.move(1660, 990);
         await page.keyboard.press('Tab');
-        await page.locator(row('actreply') + ' .rl').focus();
+        await tabTo(page, row('actreply') + ' .rl');
         const focusReply = await page.locator(row('actreply')).evaluate(rs => ({
           s1H: rs.querySelector('.s1').getBoundingClientRect().height,
           ractDisp: getComputedStyle(rs.querySelector('.ract')).display,
@@ -488,7 +495,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           assert.ok(hoverAgents.s1W <= 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) <= 186px`);
           assert.equal(hoverAgents.sbnDisplay, 'none', `${scheme}@${railW}px: narrow hover hides .sbn`);
           await page.mouse.move(1660, 990);
-          await page.locator(row('agentsrow') + ' .rl').focus();
+          await tabTo(page, row('agentsrow') + ' .rl');
           const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
           assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: :has(:focus-visible) hides .qbn with .drtail contents`);
           assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :has(:focus-visible) hides .sbn`);
