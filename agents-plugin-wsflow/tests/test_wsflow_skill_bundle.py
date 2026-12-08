@@ -143,7 +143,17 @@ class WsflowSkillBundleTest(unittest.TestCase):
                 offenders.append(f"{label}: the heading does not open the block")
                 continue
             playbook = RSRC_DIR / block.group(1) / f"{block.group(1)}.md"
-            heading = re.search(r"^# .+$", playbook.read_text(encoding="utf-8"), re.M)
+            source = playbook.read_text(encoding="utf-8")
+            core = {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}
+            if block.group(1) in core:
+                section = f"{block.group(1)[5:]}-section"
+                self.assertIn(f"  - {section}\n", source)
+                source = (RSRC_DIR / f"{section}.md").read_text(encoding="utf-8")
+                heading = re.search(r"^## ([^\n]+) \(\{\{\.SkillNamespace\}\}:lead-[^)]+\)$", source, re.M)
+                if heading is not None and "# " + heading.group(1) == block.group(2):
+                    continue
+            else:
+                heading = re.search(r"^# .+$", source, re.M)
             if heading is None or heading.group(0) != block.group(2):
                 offenders.append(f"{label}: {block.group(2)!r} differs from the playbook heading")
         self.assertEqual(offenders, [])

@@ -38,7 +38,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 		if m := foreign.FindString(manual); m != "" {
 			t.Fatalf("%s manual names %q:\n%s", harness, m, manual)
 		}
-		for _, want := range []string{"## Session Key\n" + key, "independent read, use\n  " + piMCPOnlyExplore + " at the tier the question needs", "When that route uses `ws/agent.spawn`, use the packaged"} {
+		for _, want := range []string{"## Session Key\n" + key, "independent scoped questions, use\n  " + piMCPOnlyExplore + " at the tier the question needs", "Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout."} {
 			if !strings.Contains(manual, want) {
 				t.Fatalf("%s manual lacks %q:\n%s", harness, want, manual)
 			}
@@ -122,8 +122,32 @@ func TestHostedPlaybookCommandsList(t *testing.T) {
 				t.Errorf("%s: %s has no description", ns, cmd.Name)
 			}
 		}
-		if !slices.Contains(names, "lead-run") || slices.Contains(names, workflowManualPlaybookName) || slices.Contains(names, "lead-proceed") || slices.Contains(names, "lead-revive") {
+		if !slices.Contains(names, "lead-ticket") || !slices.Contains(names, "lead-delegate") || !slices.Contains(names, "lead-run") || !slices.Contains(names, "lead-review") || slices.Contains(names, "lead-discuss") || slices.Contains(names, workflowManualPlaybookName) || slices.Contains(names, "lead-proceed") || slices.Contains(names, "lead-revive") {
 			t.Fatalf("%s commands = %q", ns, names)
 		}
 	}
+}
+
+// TestStage1ManualMeasurement reports a reproducible hosted prompt size with
+// fixture-specific root and key replaced by fixed-width placeholders.
+func TestStage1ManualMeasurement(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	t.Setenv(envNamespace, "wsflow")
+	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wspackage.EnvDevCheckout, checkout)
+	root := t.TempDir()
+	initGit(t, root)
+	key, err := NewAgentKeyStore().MintLead(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "codex", PlaybookCommands: true}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual = strings.NewReplacer(root, "<root>", key, "<session-key>").Replace(manual)
+	t.Logf("hosted workflow_manual: %d lines, %d bytes", strings.Count(manual, "\n")+1, len(manual))
 }

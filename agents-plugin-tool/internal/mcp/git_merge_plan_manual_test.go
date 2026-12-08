@@ -20,6 +20,10 @@ func TestGitMergePlanParallelManualRender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if strings.Contains(body, "#### Parallel mode") {
+				t.Fatal("OFF manual carries parallel procedure")
+			}
+			body = server.injectParallelWorktreeDirective(body)
 			_, parallel, found := strings.Cut(body, "#### Parallel mode")
 			if !found {
 				t.Fatal("parallel procedure missing from manual")
@@ -28,10 +32,10 @@ func TestGitMergePlanParallelManualRender(t *testing.T) {
 				tc.namespace + "/git.merge_plan",
 				tc.namespace + "/git.merge",
 				tc.namespace + ":lead-delegate",
-				"Land the clean wave in order",
-				"every pair is mutually listed",
-				"runtime without the planner",
-				"finish that batch, then plan the next against the advanced target",
+				"Land the clean wave serially",
+				"every pair is mutually listed in parallel_safe_with",
+				"without the planner",
+				"finish each batch before planning the next",
 				"report the observed OID and branch tips",
 			} {
 				if !strings.Contains(parallel, line) {

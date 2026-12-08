@@ -24,13 +24,8 @@ const (
 		"  compaction. When a ticket queue you have read has a last-ID line above the\n" +
 		"  store's highest ID, send it as `<wb:floor id=\"...\"/>`."
 
-	lineTicketQueueBoard = "- When you open or resume a queue, put its open items on the whiteboard:\n" +
-		"  `{{ns}}/whiteboard.query` with `ids` set to the queue's item IDs, then in one\n" +
-		"  `{{ns}}/whiteboard.update` `wb:add` each open queue item\n" +
-		"  the query does not return, under its ticket ID (`id`), with\n" +
-		"  a `wb:floor` at the queue's last-ID line so the store never re-mints an ID\n" +
-		"  already settled into `## Decisions`. Apply each settled answer to the store\n" +
-		"  through `wb:answer` as well as to the ticket."
+	lineTicketQueueBoard = "- Whiteboard mode: query queue IDs via `{{ns}}/whiteboard.query`; in one `{{ns}}/whiteboard.update`, `wb:add` missing open items with ticket IDs and `wb:floor` at last-ID.\n" +
+		"  Mirror settled answers via `wb:answer` and ticket; omit standalone chat ODQ response block."
 
 	whiteboardManualMandate = "### Whiteboard\n\n" +
 		"The whiteboard is your primary channel for what you ask the user. Every item\n" +
@@ -92,6 +87,9 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 	}
 
 	if name == workflowManualPlaybookName && commandSyntaxEnabled(whiteboardOn, trackerOn) {
+		// Conditional tool guidance is outside the final embedded core flow.
+		// A top-level boundary keeps installed Review hashes identical to its wrapper.
+		body = strings.TrimRight(body, "\n") + "\n\n## Workflow tools"
 		section, err := commandSyntaxManualSection(rsrcRoot)
 		if err != nil {
 			return "", err

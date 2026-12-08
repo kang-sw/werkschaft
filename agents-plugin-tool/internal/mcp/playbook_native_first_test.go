@@ -37,28 +37,12 @@ const (
 // playbook tier line, complete, as the agy lead reads them with and without
 // the option.
 const (
-	nativeFirstExploreBullet = "- Direct search for a known target. For scoped questions that benefit from an\n" +
-		"  independent read, use\n  " + nativeFirstExplore + "; pick that tier by `### Choosing a tier`.\n" +
-		"  Give the worker an English question with the relevant checkout or search\n" +
-		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
-		"  questions in parallel and synthesize once the decision has enough evidence.\n"
-	nativeFirstSpawnBullet = "- Explicit render for native delegation, excluded playbooks, or the hosted\n" +
-		"  fallback → `ws/playbook.render` with the lead\n" +
-		"  `session_key`; spawn the subagent through\n" +
-		"  `ws/agent.spawn` with the returned path and the render's tier, chosen as `### Choosing a tier` states. Delegate works in another worktree →\n" +
-		"  select that worktree at render time.\n"
-	nativeFirstTierLine = "- A rendered playbook → the tier its render recommends; as a `ws/agent.spawn` target, " + wantNativeFirstTierRule + ".\n"
-	todayExploreBullet  = "- Direct search for a known target. For scoped questions that benefit from an\n" +
-		"  independent read, use\n  " + daemonAgentExplore + " (`### Choosing a tier`).\n" +
-		"  Give the worker an English question with the relevant checkout or search\n" +
-		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
-		"  questions in parallel and synthesize once the decision has enough evidence.\n"
-	todaySpawnBullet = "- Explicit render for native delegation, excluded playbooks, or the hosted\n" +
-		"  fallback → `ws/playbook.render` with the lead\n" +
-		"  `session_key`; give the subagent the returned path and spawn it with the\n" +
-		"  tier and bindings the render returns. Delegate works in another worktree →\n" +
-		"  select that worktree at render time.\n"
-	todayTierLine = "- A rendered playbook → the tier its render recommends, passed as returned;\n  a role tier such as `ticket-worker:large` is valid there.\n"
+	nativeFirstExploreBullet = "  " + nativeFirstExplore + "; pick that tier by `### Choosing a tier`.\n"
+	nativeFirstSpawnBullet   = "spawn the subagent through\n  `ws/agent.spawn` with the returned path and the render's tier, chosen as `### Choosing a tier` states."
+	nativeFirstTierLine      = "- A rendered playbook → the tier its render recommends; as a `ws/agent.spawn` target, " + wantNativeFirstTierRule + ".\n"
+	todayExploreBullet       = "  " + daemonAgentExplore + " (`### Choosing a tier`).\n"
+	todaySpawnBullet         = "give the subagent the returned path and spawn it with the\n  tier and bindings the render returns."
+	todayTierLine            = "- A rendered playbook → the tier its render recommends, passed as returned;\n  a role tier such as `ticket-worker:large` is valid there.\n"
 )
 
 // nativeFirstMarkers are phrases only the native-first wording carries.
@@ -151,8 +135,8 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 
 	manual := connectionManual(t, on, f.hosted)
 	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:",
-		"Apply\n  `### Choosing a tier` to either spawn form.",
-		"If the exploration route calls for an external harness, explicitly select\n  an external fixed tier in either spawn form.",
+		"configured role route.",
+		"For exploration, use the configured `small` route or an external fixed tier; use `explore:medium` for broader work.",
 	)
 	assertLacks(t, "native-first manual", manual, daemonAgentExplore, "at the tier the question needs", "bindings", "{{")
 	offManual := connectionManual(t, off, f.hosted)
@@ -160,10 +144,10 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	assertLacks(t, "today's manual", offManual, nativeFirstMarkers...)
 
 	run := connectionRead(t, on, f.hosted, "lead-run")
-	assertContains(t, "native-first lead-run", run, nativeFirstSpawn)
+	assertContains(t, "native-first lead-run", run, "**Bundled launch**", "authority: \"workdir-write\"")
 	assertLacks(t, "native-first lead-run", run, daemonAgentSpawn)
 	offRun := connectionRead(t, off, f.hosted, "lead-run")
-	assertContains(t, "today's lead-run", offRun, daemonAgentSpawn)
+	assertContains(t, "today's lead-run", offRun, "**Bundled launch**", "authority: \"workdir-write\"")
 	assertLacks(t, "today's lead-run", offRun, nativeFirstMarkers...)
 
 	discuss := connectionRead(t, on, f.hosted, "lead-workflow-manual")
@@ -416,7 +400,10 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	assertContains(t, "manual (false,true)", manualFT, "never use `invoke_subagent`", "ws/agent.spawn", "Antigravity terms risk", "never put a harness prefix before a role tier")
 	assertLacks(t, "manual (false,true)", manualFT, "your native subagent", "When a subagent started with")
 	runFT := connectionRead(t, s, f.hosted, "lead-run")
-	assertContains(t, "lead-run (false,true)", runFT, "never use `invoke_subagent`", "ws/agent.spawn", "Antigravity terms risk")
+	assertContains(t, "lead-run (false,true)", runFT, "**Bundled launch**", "authority: \"workdir-write\"")
+	if runFT != baselineRun {
+		t.Fatal("lead-run changed instead of its shared manual launch policy")
+	}
 	assertLacks(t, "lead-run (false,true)", runFT, "your native subagent", "When a subagent started with")
 	discussFT := connectionRead(t, s, f.hosted, "lead-workflow-manual")
 	assertContains(t, "lead-workflow-manual (false,true)", discussFT, "never use `invoke_subagent`", piMCPOnlyExplore, "### Discussion")
@@ -442,7 +429,9 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	assertContains(t, "manual (false,false)", manualFF, "never use `invoke_subagent`", "ws/agent.spawn", "never put a harness prefix before a role tier")
 	assertLacks(t, "manual (false,false)", manualFF, nativeFirstMarkers...)
 	runFF := connectionRead(t, s, f.hosted, "lead-run")
-	assertContains(t, "lead-run (false,false)", runFF, "never use `invoke_subagent`", "ws/agent.spawn", "never put a harness prefix before a role tier")
+	if runFF != baselineRun {
+		t.Fatal("lead-run changed instead of its shared manual launch policy")
+	}
 	assertLacks(t, "lead-run (false,false)", runFF, nativeFirstMarkers...)
 
 	// playbook.render stays untouched under every combination.

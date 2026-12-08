@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // PlaybookCommandSource is the Source of a dashboard command the runner
@@ -187,17 +188,28 @@ func (c *conv) playbookTurn(cmd wsinbox.Command) (text string, ok bool) {
 			body = strings.TrimSpace(rendered)
 		}
 	}
+	if c.r.InstalledLeadSection(rec.WSKey, cmd.Name, body) {
+		pointer := wsrsrc.LeadSectionPointer(cmd.Name, "/"+cmd.Name)
+		if pointer != "" {
+			return playbookCommandHead(cmd) + "\n\n" + pointer, true
+		}
+	}
 	return playbookCommandTurn(cmd, body), true
 }
 
-// playbookCommandTurn frames body, the rendered playbook of cmd, as the
-// turn that runs it; an empty body points at the playbook.read that
-// returns it instead.
-func playbookCommandTurn(cmd wsinbox.Command, body string) string {
+// playbookCommandHead retains user arguments in either delivery form.
+func playbookCommandHead(cmd wsinbox.Command) string {
 	head := fmt.Sprintf("The user ran the `/%s` command with no arguments.", cmd.Name)
 	if args := strings.TrimSpace(cmd.Args); args != "" {
 		head = fmt.Sprintf("The user ran the `/%s` command with these arguments:\n\n%s", cmd.Name, args)
 	}
+	return head
+}
+
+// playbookCommandTurn frames body as a full playbook; an empty body points
+// at the playbook.read that returns it instead.
+func playbookCommandTurn(cmd wsinbox.Command, body string) string {
+	head := playbookCommandHead(cmd)
 	if body == "" {
 		return head + fmt.Sprintf("\n\nRead the `%s` playbook with the ws `playbook.read` tool and run it.", cmd.Name)
 	}

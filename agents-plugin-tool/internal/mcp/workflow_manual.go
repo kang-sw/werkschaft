@@ -424,20 +424,31 @@ func injectWorktreeProfiles(body, block string) string {
 	return injectAtSectionEnd(body, "### Git", block)
 }
 
-// injectParallelWorktreeDirective places the active per-worktree parallel mode
-// directive right inside "### Worktree-based work mode" (falling back to the
-// end of "### Git" or the document end if a custom override dropped the heading).
-func injectParallelWorktreeDirective(body string) string {
-	const directive = "> **Active:** " + wsagent.ParallelWorktreeDirective
-	lines := strings.Split(body, "\n")
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "### Worktree-based work mode" {
-			insert := []string{"", directive}
-			out := append(append(append([]string{}, lines[:i+1]...), insert...), lines[i+1:]...)
-			return strings.Join(out, "\n")
-		}
+// parallelWorktreeProcedure is emitted only for active Git worktrees.
+// Keep it inline: compaction must not require an on-demand procedure lookup.
+const parallelWorktreeProcedure = `#### Parallel mode
+
+- Order units strictly by dependency (blocked-by, prerequisite related or parent, or a body-stated need-first); overlapping files never defer a unit.
+- For two or more finished, dependency-eligible branches targeting the same branch, call {{ns}}/git.merge_plan(format: "json"). If more than 32 qualify, take up to 32 in dependency order with branch-name tie-breaks and finish each batch before planning the next.
+- Keep the planned target and source snapshot OIDs; replan remaining affected branches whenever a tip moves unexpectedly or a conflict repair updates a source. Surface planner errors for diagnosis.
+- Land the clean wave serially via {{ns}}/git.merge, applying normal merge and release guards. After earlier merges move the target, inspect semantic interactions and overlap hints, delegate resolution and affected tests, and clear any target conflict or checkout-ownership blocker before the next target write.
+- On review_watermark, stop the wave and follow one of the diagnostic recovery routes; never replan around the refusal.
+- After each wave lands, replan remaining branches against the real target and repeat until the clean wave is empty, then delegate conflict clusters via {{ns}}:lead-delegate.
+- Run conflict clusters in parallel only when every pair is mutually listed in parallel_safe_with, using pooled full worktrees and destination-bound keys; work serially within each cluster in the recommended order.
+- Give each delegate its branches, target branch, assigned target OID, conflict paths, and required tests. Completion requires the assigned target OID, every repaired branch in the clean wave, and passing tests; if the target moved, report the observed OID and branch tips for the lead to replan.
+- Delegates report repaired tips and release their checkouts before integration; the lead replans against the current target and lands them serially. Report landed commits, resolved conflicts, tests, skips, and unresolved semantic decisions with evidence.
+- For a single branch or without the planner, compare any moved target against the tree printed by git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch> before landing, and send any interaction or conflict to Delegate.
+`
+
+// injectParallelWorktreeDirective places active guidance in the worktree
+// section, falling back to Git or the document end for custom overrides.
+func (s *Server) injectParallelWorktreeDirective(body string) string {
+	block := "> **Active:** " + wsagent.ParallelWorktreeDirective + "\n\n" +
+		s.namespaced(parallelWorktreeProcedure)
+	if strings.Contains(body, "### Worktree-based work mode") {
+		return injectAtSectionEnd(body, "### Worktree-based work mode", block)
 	}
-	return injectAtSectionEnd(body, "### Git", directive)
+	return injectAtSectionEnd(body, "### Git", block)
 }
 
 // injectAtSectionEnd places block at the end of the section that heading
@@ -734,7 +745,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			// the occupied-root banner is always safe to inject here.
 			if !plain {
 				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(canonical) {
-					body = injectParallelWorktreeDirective(body)
+					body = s.injectParallelWorktreeDirective(body)
 				}
 				body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), canonical))
 			}
@@ -812,7 +823,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			body = injectBootstrapStalenessWarning(body, computeManualsFor(rec.Root, plain))
 			if !plain {
 				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
-					body = injectParallelWorktreeDirective(body)
+					body = s.injectParallelWorktreeDirective(body)
 				}
 				body = injectBootstrapStalenessWarning(body, s.reviewWatermarkNudge(rec.Root, key))
 			}

@@ -19,7 +19,7 @@ const projectModePlain = "plain"
 
 // projectModePlainLine is the Session State line a plain-folder session
 // carries; the shipped playbooks branch on it.
-const projectModePlainLine = "project_mode: " + projectModePlain + " (this folder is not a Git repository: skip branch, commit, worktree, and review-watermark steps; git.* and worktree.* answer unsupported; `git init` promotes the folder in place)"
+const projectModePlainLine = "project_mode: " + projectModePlain + " (this folder is not a Git repository: skip branch, commit, merge, worktree, and review-watermark steps; edits/ticket moves stay on disk uncommitted; git.* and worktree.* answer unsupported; /lead-review and /lead-ship require Git; `git init` enables them in place, keeping notes, tickets, and sessions)"
 
 // withProjectMode inserts the project_mode line right under the Session State
 // heading for a plain-folder session; a Git session's state is unchanged.

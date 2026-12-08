@@ -217,6 +217,9 @@ type conv struct {
 	// restart is unknown; successful launch replaces it, including with false.
 	installedWhiteboardGuidance bool
 	installedCatalogHash        string
+	// Four bounded hashes of the manual actually installed by this process.
+	// A rejoined process starts unconfirmed after daemon restart.
+	installedLeadSections map[string][32]byte
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.

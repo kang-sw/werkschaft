@@ -172,6 +172,11 @@ func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 		}
 	}
 
+	for _, phrase := range []string{"/lead-review and /lead-ship require Git", "edits/ticket moves stay on disk uncommitted", "keeping notes, tickets, and sessions"} {
+		if !strings.Contains(continued, phrase) {
+			t.Fatalf("plain manual missing %q", phrase)
+		}
+	}
 	state := callToolWithKey(t, server, 4, key, "workflow_state", nil)
 	if !strings.HasPrefix(state, "## Session State\n"+projectModePlainLine+"\n") {
 		t.Fatalf("plain workflow_state lacks project_mode: plain: %s", state)
@@ -181,12 +186,11 @@ func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 	}
 
 	initGit(t, root)
-	// The playbook prose names project_mode too, so a Git root is checked for
-	// the emitted line, not the bare field name.
+	// Git roots carry zero bytes of plain-mode guidance.
 	if resp := callToolWithKey(t, server, 5, key, "workflow_state", nil); strings.Contains(resp, projectModePlainLine) {
 		t.Fatalf("workflow_state after git init still reports project_mode: %s", resp)
 	}
-	if resp := callToolWithKey(t, server, 6, key, "workflow_manual", nil); strings.Contains(resp, projectModePlainLine) || !strings.Contains(resp, manualsAuthoringGuidance) {
+	if resp := callToolWithKey(t, server, 6, key, "workflow_manual", nil); strings.Contains(resp, "project_mode: plain") || !strings.Contains(resp, manualsAuthoringGuidance) {
 		t.Fatalf("workflow_manual after git init = %s", resp)
 	}
 }

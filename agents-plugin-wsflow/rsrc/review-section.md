@@ -1,0 +1,35 @@
+## Review ({{.SkillNamespace}}:lead-review)
+
+`review-handler` runs reviewers and stamps the ledger; the lead resolves the target and brings decisions to the user.
+
+### Target
+
+- When given both a range (`base..head`) and a branch, the range wins; ranges need no checkout and make config optional.
+- For a branch or no argument, read `ai-docs/_review.local.md` (else `{{.McpNamespace}}/playbook.read(name: "review-config")` first). Record the branch, fetch and check out per Remote, offer to restore afterwards, and review `<merge-base>..<head>`.
+- Run `git.diff(mode: "stat")` over the target: stop on blocked paths and offer removal or abandonment; present checklist items together.
+- Set `Release gate: yes` **only** when invoked by Ship's gate; else `no`.
+
+### Review
+
+Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with child-spawn capability (or render and run it yourself if a higher tier is needed, routing asks to the user).
+
+```text
+Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
+Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
+Retry: <prior findings artifact and prior reviewed SHA> | none.
+```
+
+Relay findings and outcome in the user's language; on `ask-user`, ask and resume the same handler. On ranges, commit the stamped ledger via `{{.McpNamespace}}/git.commit` with `followups` (`category: "review"`, `<path>:<line> <summary>` per level, plus `important` for accepted unfixed Important findings); `git.followups` reads them at ship. Record release-gate `concern` IDs and dispositions in `## AI Context`.
+
+### Outcome
+
+- **`clear`:** on a branch, merge per Merge Approval Method (else ask "Merge?") and notify per Notification Method; on a range, the ledger commit ends the flow.
+- **`fix`:** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
+- **Re-review:** pass the prior findings artifact **and prior reviewed SHA on every retry**, keeping the original base while extending head through repairs.
+- **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
+- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `{{.SkillNamespace}}:lead-ship` with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.
+
+### Stops and output
+
+Stop at merge, remote push, checklist response, ambiguous target, or blocked handler. Report outcome, findings path, merge decision, and branch restoration; write artifacts in English.

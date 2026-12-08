@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // Starting a hosted lead conversation: startLead and retiring the holder it replaces.
@@ -45,12 +46,17 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass, r.Cwd = mode, false, "" })
 	}
 	c.installedWhiteboardGuidance = false
+	if !attach {
+		c.setStatus(func() { c.installedLeadSections = nil })
+	}
 	guidance := false
 	catalogHash := ""
+	var sections map[string][32]byte
 	launchManual := func() string {
 		manual := c.leadManual(rec)
 		guidance = permanentWhiteboardGuidance(manual)
 		catalogHash = wscompact.ExtractToolCatalogHash(manual)
+		sections = wsrsrc.LeadSectionHashes(manual)
 		return manual
 	}
 	life := c.r.lifecycle(rec.Backend)
@@ -411,6 +417,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+		if !attach {
+			c.installedLeadSections = sections
+		}
 	})
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.installedCatalogHash = ""

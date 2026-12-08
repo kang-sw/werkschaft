@@ -10,9 +10,9 @@ import (
 )
 
 // harnessWordingGoldenDir holds the Claude, Codex, and Pi hosted leads'
-// workflow_manual, playbook.read, and playbook.render outputs, captured from
-// a base without the PreferNativeSubagent option: a change to the agy lead's
-// wording must leave every one of them byte-identical.
+// workflow_manual, playbook.read, and playbook.render outputs. These include
+// the shared core-flow sections; changing agy lead wording must leave the
+// other harness outputs byte-identical.
 const harnessWordingGoldenDir = "testdata/harness-wording"
 
 // envRegenHarnessWordingGolden rewrites the goldens from the current tree
@@ -70,7 +70,7 @@ func harnessWordingOutputs(t *testing.T, backend string) map[string]string {
 // TestHarnessWordingGolden: the Claude, Codex, and Pi hosted leads'
 // workflow_manual, playbook.read (lead-run, lead-discuss), and
 // playbook.render (explore, ticket-reviewer-design) outputs equal the
-// goldens captured from the base before PreferNativeSubagent.
+// goldens for the current shared resource layout.
 func TestHarnessWordingGolden(t *testing.T) {
 	regen := os.Getenv(envRegenHarnessWordingGolden) == "1"
 	for _, backend := range []string{wsagent.BackendClaude, wsagent.BackendCodex, wsagent.BackendPi} {

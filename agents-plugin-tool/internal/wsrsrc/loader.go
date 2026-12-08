@@ -164,7 +164,10 @@ func LoadFS(root fs.FS, name, harness, profile string, vars map[string]string) (
 
 	fullBody := strings.TrimSpace(body)
 	if includeText != "" {
-		fullBody = fullBody + "\n\n" + includeText
+		if fullBody != "" {
+			fullBody += "\n\n"
+		}
+		fullBody += includeText
 	}
 
 	// Variable substitution.
