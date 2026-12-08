@@ -280,7 +280,10 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &controllerFixture{self: self, root: t.TempDir(), remote: t.TempDir(), work: t.TempDir(), profile: filepath.Join(t.TempDir(), "lanes.json"), counter: filepath.Join(t.TempDir(), "connections")}
+	// Profiles reject shell metacharacters, including the tilde in Windows 8.3
+	// TEMP aliases (RUNNER~1). Use the existing paths' canonical spelling.
+	self = wstestutil.CanonicalPath(self)
+	f := &controllerFixture{self: self, root: t.TempDir(), remote: wstestutil.CanonicalTempDir(t), work: t.TempDir(), profile: filepath.Join(t.TempDir(), "lanes.json"), counter: filepath.Join(t.TempDir(), "connections")}
 	// The target-host profile alone owns its notice.
 	if err = os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 		t.Fatal(err)

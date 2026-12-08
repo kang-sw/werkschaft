@@ -188,14 +188,17 @@ func getdentsNames(fd int) ([]string, error) {
 }
 
 type linuxProcStat struct {
-	state byte
-	pgrp  int
-	sid   int
-	start uint64
+	state   byte
+	pgrp    int
+	sid     int
+	threads int
+	start   uint64
 }
 
 func (s linuxProcStat) isDead() bool {
-	return s.state == 'Z' || s.state == 'X' || s.state == 'x'
+	// A thread-group leader in Z/X/x still has live or exiting sibling threads
+	// until num_threads drops to 1 (matching kernel thread_group_empty on pidfd).
+	return (s.state == 'Z' || s.state == 'X' || s.state == 'x') && s.threads <= 1
 }
 
 func linuxReadProcStat(pid int) (linuxProcStat, error) {
@@ -223,15 +226,20 @@ func parseLinuxProcStat(data []byte) (linuxProcStat, error) {
 	if err != nil {
 		return linuxProcStat{}, err
 	}
+	threads, err := strconv.Atoi(fields[17])
+	if err != nil {
+		return linuxProcStat{}, err
+	}
 	start, err := strconv.ParseUint(fields[19], 10, 64)
 	if err != nil {
 		return linuxProcStat{}, err
 	}
 	return linuxProcStat{
-		state: fields[0][0],
-		pgrp:  pgrp,
-		sid:   sid,
-		start: start,
+		state:   fields[0][0],
+		pgrp:    pgrp,
+		sid:     sid,
+		threads: threads,
+		start:   start,
 	}, nil
 }
 
@@ -305,9 +313,7 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 		pidfd: pidfd,
 	}
 	if st.isDead() {
-		_ = unix.Close(d.pidfd)
-		d.pidfd = -1
-		d.dead = true
+		_ = d.Probe()
 	}
 	return d, "", nil
 }
@@ -366,11 +372,11 @@ func openDomain(identity Identity) (Domain, error) {
 			uncertainErr: fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, identity.PID, identity.Start, st.start),
 		}, nil
 	}
+	d := &linuxDomain{identity: identity, pidfd: pidfd}
 	if st.isDead() {
-		_ = unix.Close(pidfd)
-		return &linuxDomain{identity: identity, pidfd: -1, dead: true}, nil
+		_ = d.Probe()
 	}
-	return &linuxDomain{identity: identity, pidfd: pidfd}, nil
+	return d, nil
 }
 
 func (d *linuxDomain) Identity() Identity { return d.identity }
@@ -467,7 +473,18 @@ func (d *linuxDomain) Fence(ctx context.Context) (result error) {
 			}
 			return err
 		}
-		if len(members) == 0 {
+		leaderState := d.Probe()
+		if leaderState == Unknown {
+			d.mu.Lock()
+			uncertain := d.uncertain
+			uErr := d.uncertainErr
+			d.mu.Unlock()
+			if uncertain && uErr != nil {
+				return uErr
+			}
+			return errDomainUnknown
+		}
+		if len(members) == 0 && leaderState == Dead {
 			d.markDead()
 			return nil
 		}
