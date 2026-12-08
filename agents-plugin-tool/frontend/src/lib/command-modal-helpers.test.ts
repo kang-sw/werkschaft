@@ -299,6 +299,7 @@ export function setupModalHarness(opts: {
   let onSubmitCb: (() => void) | undefined;
   let onChangeCb: (() => void) | undefined;
   let onStopCb: (() => void) | undefined;
+  let onKeyCb: ((ev: KeyboardEvent) => boolean | void) | undefined;
 
   const win: Record<string, unknown> = {
     addEventListener: (type: string, fn: (ev: unknown) => void) => doc.documentElement.addEventListener(type, fn),
@@ -343,7 +344,8 @@ export function setupModalHarness(opts: {
       },
     },
     WsInput: {
-      attach(ta: FakeElement, attachOpts: { onChange?: () => void; onSubmit?: () => void }) {
+      attach(ta: FakeElement, attachOpts: { onChange?: () => void; onSubmit?: () => void; onBeforeKeyDown?: (ev: KeyboardEvent) => boolean | void }) {
+        onKeyCb = attachOpts.onBeforeKeyDown;
         onChangeCb = attachOpts.onChange;
         onSubmitCb = attachOpts.onSubmit;
         return {
@@ -417,6 +419,7 @@ export function setupModalHarness(opts: {
       taEl!.value = text;
       onChangeCb?.();
     },
+    pressKey: (key: string) => onKeyCb?.({ key, preventDefault() {}, stopPropagation() {} } as KeyboardEvent),
     submitInput: () => {
       onSubmitCb?.();
     },

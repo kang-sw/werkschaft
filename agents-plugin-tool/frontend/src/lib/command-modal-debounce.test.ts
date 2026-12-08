@@ -23,10 +23,18 @@ test("hybrid typing coalesces, composition gates, arrows flush and unchanged mat
   t.mock.timers.tick(1);
   assert(writes > 0);
   writes = 0;
+  let lowerCalls = 0;
+  const originalLower = String.prototype.toLocaleLowerCase;
+  const lowerSpy = t.mock.method(String.prototype, "toLocaleLowerCase", function(this: string) {
+    lowerCalls++;
+    return originalLower.call(this);
+  });
   env.typeText("settings");
   t.mock.timers.tick(181);
   t.mock.timers.tick(1);
   assert.equal(writes, 0);
+  assert(lowerCalls <= 2, "warm search normalizes only the query, reusing candidate fields");
+  lowerSpy.mock.restore();
   env.getInput().dispatchEvent({ type: "compositionstart" });
   env.typeText("theme");
   t.mock.timers.tick(1000);
@@ -35,7 +43,16 @@ test("hybrid typing coalesces, composition gates, arrows flush and unchanged mat
   t.mock.timers.tick(181);
   t.mock.timers.tick(1);
   assert(writes > 0);
+  writes = 0;
+  env.typeText("settings");
+  env.pressKey("ArrowDown");
+  assert(writes > 0, "arrow flushes pending search before selection");
+  writes = 0;
+  env.typeText("cancel on close");
   env.api.close();
+  const closedWrites = writes;
+  t.mock.timers.tick(1000);
+  assert.equal(writes, closedWrites, "no search writes after close cleanup");
 });
 
 test("draft writes debounce and flush on close, pagehide and submit; closing cancels search", t => {
@@ -50,6 +67,11 @@ test("draft writes debounce and flush on close, pagehide and submit; closing can
   t.mock.timers.tick(1000);
   assert.equal(JSON.stringify([...env.storageMap]), before);
   env.api.open();
+  env.typeText("debounced draft");
+  t.mock.timers.tick(249);
+  assert(![...env.storageMap.values()].some(v => v.includes("debounced draft")));
+  t.mock.timers.tick(1);
+  assert([...env.storageMap.values()].some(v => v.includes("debounced draft")));
   env.typeText("pagehide draft");
   env.doc.documentElement.dispatchEvent({ type: "pagehide" });
   assert([...env.storageMap.values()].some(v => v.includes("pagehide draft")));

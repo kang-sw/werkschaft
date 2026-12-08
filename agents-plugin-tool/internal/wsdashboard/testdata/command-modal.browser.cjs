@@ -53,6 +53,13 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     async function query(text, needle) {
       await input.fill(text);
       assert.equal(await page.locator('.cq .cc-input').inputValue(), text, 'canonical shared input mirrors visible editing');
+      if (text === '?') {
+        await page.waitForFunction(() => {
+          const stage = document.querySelector('.cq-prefix-stage');
+          const badges = [...document.querySelectorAll('.cq-res-list .ucmd-src')].map(n => n.textContent);
+          return stage && !stage.hidden && JSON.stringify(badges) === JSON.stringify(['?', '>', '@', ':', '#', '/', '"', '!']);
+        });
+      }
       if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
     }
     async function miniFrame() {
@@ -173,7 +180,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await input.fill('');
     await input.evaluate(node => {
       for (const value of ['A', 'Al', 'Alp', 'Alph', 'Alpha']) {
-        node.value = value;
+        node.textContent = value;
         node.dispatchEvent(new Event('input', { bubbles: true }));
       }
       if (document.querySelectorAll('.cq-qitem').length) throw new Error('synchronous quick rendering');

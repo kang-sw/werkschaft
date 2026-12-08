@@ -122,6 +122,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let settingsCache: SettingsActionSpec[] | null = null;
   let coreCache: CoreActionItem[] | null = null;
   let candidateCache: ReturnType<typeof buildQuickMatchCandidates> | null = null;
+  const emptyBoardRows: readonly BoardIndexRow[] = [];
   let candidateRows: readonly BoardIndexRow[] | null = null;
   let candidateCommands: UcmdItem[] | null = null;
   let quickSignature = "";
@@ -964,9 +965,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         quickSignature = "";
         els.quickList.replaceChildren();
         els.quickStrip.hidden = true;
+        loadingPrefix = null;
         return;
       }
-      const boardRows = boardCache.get(activeLeadRid);
+      const rows = boardCache.get(activeLeadRid);
+      const boardRows = rows.length ? rows : emptyBoardRows;
       settingsCache ??= defaultSettingsSpecs(tr, win);
       coreCache ??= buildCoreActions(tr);
       if (!candidateCache || candidateRows !== boardRows || candidateCommands !== cachedUcmds) {
