@@ -153,7 +153,7 @@ func TestDevLiveAssetErrors(t *testing.T) {
 	// An embedded-carried module is mandatory in a live tree.
 	if _, err := generatedFS.ReadFile("assets/generated/" + voiceChunkerModule); err == nil {
 		dash, _ := devSource(t)
-		if err := os.Remove(dash("generated/" + voiceChunkerModule)); err != nil {
+		if err := removeLiveAsset(t, dash("generated/"+voiceChunkerModule)); err != nil {
 			t.Fatal(err)
 		}
 		w := serve(f.d, local, http.MethodGet, "/", "")
@@ -202,7 +202,7 @@ func TestDevLiveInsightsErrors(t *testing.T) {
 	}
 	// An embedded-carried insights module is mandatory in a live tree.
 	if _, err := generatedFS.ReadFile("assets/generated/" + insightsPageModule); err == nil {
-		if err := os.Remove(dash("generated/" + insightsPageModule)); err != nil {
+		if err := removeLiveAsset(t, dash("generated/"+insightsPageModule)); err != nil {
 			t.Fatal(err)
 		}
 		w = serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", "")

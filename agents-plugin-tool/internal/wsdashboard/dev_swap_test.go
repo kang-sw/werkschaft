@@ -22,9 +22,11 @@ const devSwapRoute = "/api/dev/live-source/swap"
 
 func writeSwapOverride(t *testing.T, home, raw string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(raw), 0o600); err != nil {
+	path := filepath.Join(home, "config.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 func TestDevSwapAllowed(t *testing.T) {
@@ -47,9 +49,11 @@ func TestDevSwapAllowed(t *testing.T) {
 			t.Errorf("invalid/unset config enabled swap: %s", raw)
 		}
 	}
-	if err := os.Remove(filepath.Join(home, "config.json")); err != nil {
+	path := filepath.Join(home, "config.json")
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	for _, backend := range []*ConfigBackend{nil, cfg} {
 		if allowed, _ := swapAllowed("0.55.4", backend); allowed {
 			t.Fatal("nil/missing config enabled release swap")

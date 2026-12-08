@@ -371,6 +371,7 @@ func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
 			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
 				t.Fatal(err)
 			}
+			f.bridge.NotifyDirectoryChanged()
 			if got := f.d.RemoteSessionWakeable("brain"); got != tc.want {
 				t.Fatalf("wakeable=%v want=%v", got, tc.want)
 			}
@@ -470,6 +471,7 @@ func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
 			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
 				t.Fatal(err)
 			}
+			f.bridge.NotifyDirectoryChanged()
 			if got := f.d.RemoteSessionWakeable("brain"); got != tc.want {
 				t.Fatalf("wakeable=%v want=%v", got, tc.want)
 			}

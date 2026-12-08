@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -245,6 +246,7 @@ func TestServerTimingNilAndNoFileIO(t *testing.T) {
 	if timingMetricDuration(live, "meta") != 0 {
 		t.Fatalf("zero start added duration: %s", live)
 	}
+	wsconfig.CloseWatchers()
 	before := wsstate.FileIOCounters()
 	for _, desc := range []string{"hit", "miss", "dev-bypass", "quote\" slash\\\r\n"} {
 		w := httptest.NewRecorder()

@@ -167,12 +167,19 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.equal(bcol.hasAttribute('data-board-free'), false);
   assert.equal(ctx.WsBoardAnchor.windowInfo().active, false);
 
-  // Cross-module call-site contracts in overview.js, cards.js, dashboard-conversation.js.
+  // Cross-module call-site contracts in overview.js, cards.js, dashboard-conv-navigation.js + dashboard-conv-closed.js.
   assert.doesNotMatch(overviewSrc, /suspendForOverview/);
   assert.doesNotMatch(overviewSrc, /resumeFromOverview/);
   assert.match(overviewSrc, /WsBoardAnchor\.releaseNode/);
   assert.match(cardsSrc, /WsBoardAnchor\.releaseNode/);
-  assert.match(convSrc, /kept\.h\.apply\(\);[\s\S]{0,160}WsBoardAnchor\.settle\(\)[\s\S]{0,120}boardDialSync\(\)/);
+  const loadClosedMatch = convSrc.match(/\n  function loadClosed\(btn\) \{[\s\S]*?\n  \}/);
+  assert.ok(loadClosedMatch, 'loadClosed exists in closed-topic module');
+  const loadClosedSrc = loadClosedMatch[0];
+  const applyAt = loadClosedSrc.indexOf('kept.h.apply();');
+  const settleAt = loadClosedSrc.indexOf('WsBoardAnchor.settle()', applyAt);
+  const dialAt = loadClosedSrc.indexOf('boardDialSync()', settleAt);
+  assert.ok(applyAt >= 0 && settleAt > applyAt && dialAt > settleAt,
+    'loadClosed applies kept captures before WsBoardAnchor.settle() and boardDialSync()');
 });
 
 test('5a. stream-view.js wbHistory.keep skips compensation for above-anchor buffer cards (k < anchor) and preserves tall anchor card (k === anchor) & #bgal', () => {
