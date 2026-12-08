@@ -32,7 +32,7 @@ function region() { return header; }
 function $() { return null; }
 function q(sel) {
   if (sel === "dialog[open]") return dialogs;
-  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden])") return menus;
+  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
   if (sel === ".gal-plus[data-scenery]") return scenery;
   overlaySelectors.push(sel);
   return overlays;
@@ -117,7 +117,7 @@ rootObserver.fn([]); run('flush();');
 assert.deepEqual(Array.from(c.reads), ['style'], 'only an open modal needs its backdrop style');
 assert.equal(run('posts[posts.length - 1][1].dim'), .5);
 // Each new extension surface lifts through the same coalesced body observer.
-for (const surface of ['ecdrawer', 'ec-add-popover', 'ec-dialog', 'bgpop', 'xpeek']) {
+for (const surface of ['ecdrawer', 'ec-add-popover', 'ec-dialog', 'bgpop', 'xpeek', 'bpc-pop', 'icapsule-pop']) {
   run('dialogs = []; menus = [{getClientRects: function () { reads.push("extension"); return [{}]; }}]; reads = [];');
   bodyAttrObserver.fn([]); run('flush();');
   assert.deepEqual(Array.from(c.reads), ['extension'], surface);

@@ -23,7 +23,10 @@ func devSource(t *testing.T) (dashboard func(name string) string, whiteboard fun
 	if testing.Short() {
 		t.Skip("copies and rebuilds the dashboard and whiteboard asset trees")
 	}
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dash := filepath.Join(root, "internal", "wsdashboard", "assets")
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
 	for _, c := range []struct{ dst, src string }{{dash, "assets"}, {wb, filepath.Join("..", "wswhiteboard", "assets")}} {
@@ -48,6 +51,13 @@ func devSource(t *testing.T) (dashboard func(name string) string, whiteboard fun
 func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) error {
 	t.Helper()
 	snap := wsdevassets.Current()
+	if snap.Root != nil {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+	}
 	if err := os.WriteFile(path, raw, mode); err != nil {
 		return err
 	}
@@ -60,6 +70,13 @@ func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) err
 func removeLiveAsset(t *testing.T, path string) error {
 	t.Helper()
 	snap := wsdevassets.Current()
+	if snap.Root != nil {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+	}
 	if err := os.Remove(path); err != nil {
 		return err
 	}
