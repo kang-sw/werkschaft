@@ -229,6 +229,8 @@ async function checkTierOverflow(b) {
           ringWidth: getComputedStyle(toolRing.querySelector('.ws-ring-trk')).strokeWidth,
           ringViewBox: toolRing.querySelector('.ws-ring-svg').getAttribute('viewBox'),
           ringHeadWidth: getComputedStyle(toolRing.querySelector('.ws-ring-head')).strokeWidth,
+          ringSweeps: toolRing.querySelectorAll('.ws-ring-mask > :is(.ws-ring-head, .ws-ring-tail)').length,
+          ringMasks: [...toolRing.querySelectorAll('.ws-ring-mask:has(.ws-ring-head), .ws-ring-mask:has(.ws-ring-tail)')].map(el => getComputedStyle(el).maskImage),
           ringRects: toolRing.querySelectorAll('rect[pathLength="80"]').length,
           staticChaseCount: document.querySelectorAll('.hud-node:is([data-state="idle"], [data-state="holding"], [data-state="permission"], [data-state="failed"]) :is(.ws-ring-head, .ws-ring-tail)').length,
           permW: Math.round(pr.width), permH: Math.round(pr.height), permText: perm.textContent,
@@ -246,7 +248,10 @@ async function checkTierOverflow(b) {
       assert.equal(geom.ringWidth, '1.5px');
       assert.equal(geom.ringHeadWidth, '2px');
       assert.equal(geom.ringViewBox, '0 0 24 24');
-      assert.equal(geom.ringRects, 3, 'active ring has track, tail and head');
+      assert.equal(geom.ringRects, 1, 'active ring has one SVG track');
+      assert.equal(geom.ringSweeps, 2, 'active ring has masked head and tail sweeps');
+      assert.equal(geom.ringMasks.length, 2);
+      assert(geom.ringMasks.every(mask => mask !== 'none'), 'both sweeps are masked');
       assert.equal(geom.staticChaseCount, 0, 'static states carry no chase rects');
       assert.equal(geom.permW, 11); assert.equal(geom.permH, 11); assert.equal(geom.permText, '!');
       assert.equal(geom.failW, 11); assert.equal(geom.failH, 11); assert.equal(geom.failText, '×');
@@ -339,9 +344,9 @@ async function checkTierOverflow(b) {
           assert(Math.abs(cmpBox.y - ctxBox.y) < ctxBox.height + 4, 'compaction folds inline on the context row');
           assert(cmpBox.x >= tipBox.x && cmpBox.x + cmpBox.width <= tipBox.x + tipBox.width + 1, 'line stays inside the card');
           assert.deepEqual(
-            await cmp.locator('.d-now').evaluate(el => { const cs = getComputedStyle(el, '::before'); return [cs.animationName, cs.animationTimingFunction]; }),
-            ['ws-led-blink', 'steps(1)'],
-            'the active compaction dot uses the 2Hz stepped LED heartbeat'
+            await cmp.locator('.d-now').evaluate(el => { const cs = el.ownerDocument.defaultView.getComputedStyle(el, '::before'); return [cs.animationName, cs.animationTimingFunction]; }),
+            ['ws-wave8', 'steps(8)'],
+            'the active compaction dot uses the shared eight-step wave'
           );
           if (shots) await tip.screenshot({ path: `${shots}/hud-cmp-D-${scheme}.png` });
           await fetch(`${switcher}?s=heavy&cmp=done`);

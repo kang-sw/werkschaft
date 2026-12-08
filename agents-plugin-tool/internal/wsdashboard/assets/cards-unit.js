@@ -517,7 +517,7 @@
     });
   };
   Card.prototype.save = function () { if (!this.disposed) persist(); };
-  Card.prototype.sized = function () { if (!this.disposed) { viewResume(this); } };
+  Card.prototype.sized = function () { if (!this.disposed) { viewSized(this); } };
   Card.prototype.fold = function (on) {
     if (this.disposed) return;
     foldUnit(this, on);

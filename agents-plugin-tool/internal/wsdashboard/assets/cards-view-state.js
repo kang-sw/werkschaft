@@ -88,9 +88,14 @@
   function viewResume(c) {
     if (c._inlineView) restoreInlineView(c);
     if (c.k && c.k.resumeView) c.k.resumeView(c);
-    else if (c.k && c.k.sized) c.k.sized(c);
     else if (c.kind === "preview" && window.WsPreview) window.WsPreview.resumeView(c);
     if (c.inlinePreview && c.inlinePreview.resumeView) c.inlinePreview.resumeView();
+  }
+  function viewSized(c) {
+    viewResume(c);
+    // Size hooks can activate terminals and measure layout. Repaint restores
+    // use viewResume directly and must never synthesize a sizing event.
+    if (c.k && !c.k.resumeView && c.k.sized) c.k.sized(c);
   }
   function viewFlush() {
     viewScrollPending.forEach(function (state, body) {

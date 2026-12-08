@@ -68,6 +68,57 @@ function runtime() {
   vm.runInContext(shell.slice(start, end) + '\nfunction galleryShellMemo(n,e,s) { return memo(n,e,s); }\n' + asset('cards-scroll.js')+asset('cards-scroll-storage.js')+asset('cards-view-state.js'),ctx);
   return ctx;
 }
+test('gallery repaints restore views without terminal sizing, while explicit size events still fit', () => {
+  const c=runtime(); let sizes=0, resumes=0, previews=0, inline=0;
+  c.galCursor={scope:'session'}; c.globalMounts={};
+  c.window.WsPreview={resumeView:()=>previews++};
+  c.Card=function () {};
+  const unit=asset('cards-unit.js');
+  vm.runInContext(unit.match(/  Card\.prototype\.sized = function \(\) \{[^\n]+/)[0],c);
+  const terminal=new c.Card(); terminal.k={sized:()=>sizes++};
+  c.cards.push(terminal,{k:{resumeView:()=>resumes++},inlinePreview:{resumeView:()=>inline++}}, {kind:'preview',k:{}});
+  for(let i=0;i<10;i++) c.viewFlush();
+  assert.equal(sizes,0,'unrelated repaints must not activate, fit or focus terminals');
+  assert.equal(resumes,10); assert.equal(previews,10); assert.equal(inline,10);
+  terminal.sized(); assert.equal(sizes,1,'resize/unfold/maximize callers keep the real size hook');
+  terminal.disposed=true;terminal.sized();assert.equal(sizes,1);
+  c.galCursor={scope:'global',id:'term'};c.globalMounts.term={card:terminal};
+  c.viewFlush();assert.equal(sizes,1,'global repaint also avoids sizing');
+});
+
+test('Sleep Idle registers last activity on open, ticks it, and replaces stale row registrations', () => {
+  const {makeDomEnv}=require('./html-preview-zoom-dom.cjs'), {doc}=makeDomEnv();
+  let now=10000000, sessions=[{id:'one'},{id:'unknown'}];
+  const mk=(tag,cls,text)=>{
+    const el=doc.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;
+    if(tag==='dialog'){el.showModal=()=>{el.open=true;};el.close=()=>{el.open=false;};}
+    return el;
+  };
+  doc.createTextNode=text=>mk('span',null,text);
+  const rail=doc.body.appendChild(mk('div')), row=rail.appendChild(mk('div','rs'));
+  row.setAttribute('data-rid','one');row.appendChild(mk('span','rid','One'));
+  const time=row.appendChild(mk('time','when'));time.setAttribute('data-ms',String(now-300000));
+  const c=vm.createContext({doc,window:{},Date:{now:()=>now},Map,Set,
+    mk,q:(sel,root)=>Array.from((root||doc).querySelectorAll(sel)),region:()=>rail,railEl:rail,
+    rpId:()=> 'sleep-title',gIcon:()=>mk('span'),rpBtn:cls=>mk('button',cls),
+    wsT:(key,n)=>key+(n===undefined?'':':'+n),wsTn:(key,n)=>key+':'+n,wsI18n:{lang:'en'},
+    wsDtf:()=>({format:()=> 'date'}),docHidden:()=>false,shHidden:false,
+    tkFetch:(url,opts,done)=>done(200,{sessions}),setInterval:()=>1,clearInterval:()=>{}});
+  const src=asset('dashboard.js');
+  vm.runInContext(src.slice(src.indexOf('  function dur('),src.indexOf('  // A usage limit'))+asset('dashboard-ticks.js'),c);
+  const actions=asset('dashboard-rail-worktree-actions.js');
+  vm.runInContext(actions.slice(actions.indexOf('  function rsleepMake('),actions.indexOf('  function railSleep(')),c);
+  const dialog=c.rsleepMake(),button=mk('button');dialog.open(button);
+  const age=dialog.el.querySelector('time.ago');
+  assert.equal(age.textContent,'js.rel.m:5');assert.equal(c.tickSets.times.has(age),true);
+  assert.equal(dialog.el.querySelectorAll('time.ago').length,1,'missing activity rows have no invented age');
+  now+=60000;c.tickTimes();assert.equal(age.textContent,'js.rel.m:6');
+  sessions=[{id:'one'}];time.setAttribute('data-ms',String(now-120000));dialog.open(button);
+  const replacement=dialog.el.querySelector('time.ago');assert.notEqual(replacement,age);
+  assert.equal(replacement.textContent,'js.rel.m:2');
+  now+=60000;c.tickTimes();assert.equal(replacement.textContent,'js.rel.m:3');
+  assert.equal(c.tickSets.times.has(age),false,'disconnected old clocks are pruned');
+});
 test('real shell LRU retains 300 JSON entries and evicts sessions in touch order', () => {
   const c = runtime(), m = c.memo('ws.gallery.view',64,0);
   for(let i=0;i<64;i++) m.table('s'+i).set('c:1','{"scrollTop":5}');

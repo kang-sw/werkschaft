@@ -199,12 +199,18 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   let previousFocus: HTMLElement | null = null;
   function setPanel(open: boolean) {
     if (open && current?.conv_kind !== "group") return;
+    const closing = !open && !panel.hidden;
     if (open && panel.hidden) previousFocus = doc.activeElement as HTMLElement | null;
     if (open && panel.hidden) doc.addEventListener("keydown", dismissPanel);
     else if (!open && !panel.hidden) doc.removeEventListener("keydown", dismissPanel);
     panel.hidden = !open;
     trigger.setAttribute("aria-expanded", String(open)); status.setAttribute("aria-expanded", String(open));
-    if (open) sheet.focus(); else if (previousFocus?.isConnected) previousFocus.focus();
+    if (open) sheet.focus();
+    else if (closing) {
+      const restoreFocus = previousFocus;
+      previousFocus = null;
+      if (restoreFocus?.isConnected) restoreFocus.focus();
+    }
   }
   panel.addEventListener("click", (event) => { if (event.target === panel) setPanel(false); });
   function dismissPanel(event: KeyboardEvent) {

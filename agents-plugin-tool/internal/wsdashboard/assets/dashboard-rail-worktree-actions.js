@@ -382,6 +382,7 @@
         msg.hidden = true;
         if (!dl.parentNode) doc.body.appendChild(dl);
         if (!dl.open) dl.showModal();
+        fmtTimes(list);
         cancel.focus();
       });
     };
