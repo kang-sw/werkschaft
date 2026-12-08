@@ -273,6 +273,7 @@
     if (!rid) return;
     bgEnsurePop();
     bgSt.open = true;
+    bgListFailed = false;
     bgSt.error = false;
     bgSt.loading = bgSt.jobs.length === 0;
     bgPop.hidden = false;
@@ -342,6 +343,7 @@
     if (!rid) return;
     if (typeof rev === "number" && rev === bgSt.rev) return;
     if (bgSt.open) { bgExecFetchList(); return; }
+    bgListFailed = false;
     bgListDirty = true;
     bgXkPull();
   }
@@ -349,7 +351,7 @@
   // gates it on the HUD showing agents); a hidden page waits for visibility.
   // The HUD's first projection runs before this fragment has initialized.
   function bgXkPull() {
-    if (bgSt && !bgSt.open && bgListDirty && !bgPageHidden()) bgExecFetchList();
+    if (bgSt && !bgSt.open && !bgListFailed && bgListDirty && !bgPageHidden()) bgExecFetchList();
   }
   function bgTakeGroup() {
     bgGroup = bgPendingGroup || [];
@@ -447,7 +449,7 @@
       if (err && err.name === "AbortError") return;
       // A failed closed-popup read keeps the badges stale: the next wake or
       // visibility change retries it, never a HUD projection.
-      if (!bgSt.open) { bgListFailed = true; return; }
+      if (!bgSt.open) { bgListFailed = true; bgListDirty = false; return; }
       bgSt.loading = false;
       bgSt.error = true;
       bgRenderAll();
