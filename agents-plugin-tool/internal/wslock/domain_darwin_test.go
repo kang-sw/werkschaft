@@ -5,6 +5,7 @@ package wslock
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -137,5 +138,41 @@ func TestDarwinDescendantWatcherTracksAndJoinsOnClose(t *testing.T) {
 	case <-dd.watchDone:
 	default:
 		t.Fatal("Close returned without joining descendant watcher goroutine")
+	}
+}
+
+// A process present in S1 but gone in S2 prevents a stable emptiness proof.
+// Inject snapshots and retry admission so the test needs no scheduler window.
+func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
+	kp, err := queryDarwinProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprint(persistent), func(t *testing.T) {
+			calls, pauses := 0, 0
+			snapshot := func() ([]unix.KinfoProc, error) {
+				calls++
+				if calls%2 == 0 && (persistent || calls == 2) {
+					return nil, nil
+				}
+				return []unix.KinfoProc{*kp}, nil
+			}
+			backoff := func(attempt int) error {
+				if attempt != pauses || calls != 2*(pauses+1) {
+					t.Fatalf("retry=%d pauses=%d snapshots=%d", attempt, pauses, calls)
+				}
+				pauses++
+				return nil
+			}
+			members, err := darwinSessionMembersWith(-1, 0, nil, true, snapshot, backoff)
+			if persistent {
+				if !errors.Is(err, errUnstableSnapshot) || calls != 2*darwinMaxEmptySnapshotRetries || pauses != darwinMaxEmptySnapshotRetries-1 {
+					t.Fatalf("persistent churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
+				}
+			} else if err != nil || len(members) != 0 || calls != 4 || pauses != 1 {
+				t.Fatalf("transient churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
+			}
+		})
 	}
 }

@@ -613,11 +613,26 @@ func (d *darwinDomain) markUncertain(err error) {
 // identical (pid, P_starttime) across the getsid pass, retrying up to a bound
 // and failing closed if the process table does not stabilize.
 func darwinSessionMembers(targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool) ([]unixProcMember, error) {
+	return darwinSessionMembersWith(targetSID, leaderStart, tracked, requireStableEmpty,
+		func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
+		func(attempt int) error { return unixFenceBackoff(context.Background(), attempt) })
+}
+
+func darwinSessionMembersWith(targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool,
+	snapshot func() ([]unix.KinfoProc, error), backoff func(int) error,
+) ([]unixProcMember, error) {
 	selfUID := os.Getuid()
 	selfEUID := os.Geteuid()
 
 	for attempt := 0; attempt < darwinMaxEmptySnapshotRetries; attempt++ {
-		s1, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+		// Immediate rescans can exhaust every attempt during one process-exit
+		// burst. Space retries while retaining the bound and stable-empty proof.
+		if attempt > 0 {
+			if err := backoff(attempt - 1); err != nil {
+				return nil, err
+			}
+		}
+		s1, err := snapshot()
 		if err != nil {
 			return nil, err
 		}
@@ -635,7 +650,7 @@ func darwinSessionMembers(targetSID int, leaderStart uint64, tracked map[int]uin
 		// Confirm via a second atomic kern.proc.all snapshot S2 that no checked
 		// same-UID process exited or recycled between S1 and getsid, and that no
 		// newly visible process belongs to targetSID or tracked.
-		s2, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+		s2, err := snapshot()
 		if err != nil {
 			return nil, err
 		}
