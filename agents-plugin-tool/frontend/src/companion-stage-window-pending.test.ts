@@ -5,9 +5,12 @@ import { pack } from "./shader-pack/testing/engine-fixtures.ts";
 import { recordingGL } from "./shader-pack/testing/recording-gl.ts";
 import type { ShaderPackStats } from "./shader-pack/engine-types.ts";
 
-test("reduced-motion pack loads poll parallel compilation and return to the minute timer after commit", async t => {
+for (const wallStart of [0, 58800, 59800, 59999]) {
+test(`reduced-motion pack loads return to minute alignment (wall start ${wallStart}ms)`, async t => {
   const r = recordingGL({ parallel: true });
   let now = 1000, serial = 0;
+  // Scheduling uses monotonic time, but the idle deadline follows wall time.
+  t.mock.method(Date, "now", () => wallStart + now - 1000);
   const tasks = new Map<number, { at: number; frame: boolean; run: () => void }>();
   const enqueue = (delay: number, frame: boolean, run: () => void) => {
     const id = ++serial;
@@ -83,6 +86,14 @@ test("reduced-motion pack loads poll parallel compilation and return to the minu
     assert.equal(tasks.size, 1);
     const remaining = [...tasks.values()][0]!;
     assert.equal(remaining.frame, false);
-    assert.ok(remaining.at - now > 1000, "settled reduced-motion hosts return to the minute timer");
+    const minuteDelay = 60000 - Date.now() % 60000;
+    assert.ok(Math.abs(remaining.at - now - minuteDelay) < 1e-6,
+      "settled reduced-motion hosts schedule the next wall-clock minute, even within its last second");
+    advance(120000);
+    assert.equal(stats().shaderPack?.pending, false);
+    assert.equal(stats().pack?.rev, rev);
+    assert.equal(tasks.size, 1, "idle hosts retain only the minute timer");
+    assert.equal([...tasks.values()][0]!.frame, false);
   }
 });
+}
