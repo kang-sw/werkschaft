@@ -21,33 +21,15 @@ function section(text, start, end) {
   return text.slice(i, j);
 }
 
-// room runs drRoom with the search handle's measured width, or no search
-// handle (0). The git and panels handles retired (the Git page and the
-// shell's Holders popup took their content), so the search handle is the
-// only one at the right edge.
-function room(search) {
-  const props = {}, toggles = {};
-  const box = width => ({ getBoundingClientRect: () => ({ width }) });
-  const ctx = vm.createContext({
-    drRoomW: -1,
-    shandle: search ? box(search) : null,
-    drheader: { classList: { toggle: (k, on) => { toggles[k] = on; } } },
-    doc: { documentElement: { style: { setProperty: (k, v) => { props[k] = v; } } } }
-  });
-  vm.runInContext(section(drawer, '\n  function drRoom() {', '\n  // drFoldShow') + '\ndrRoom();', ctx);
-  return { props, room: toggles['dr-room'] };
-}
-
-test('drRoom places the search handle at the right edge, with or without it', () => {
-  for (const search of [0, 35]) {
-    const got = room(search), label = 'search ' + search;
-    assert.equal(got.props['--shr'], '0px', label + ' --shr');
-    assert.equal(got.props['--drhw'], search + 'px', label + ' --drhw');
-    assert.equal(got.props['--ghr'], undefined, label + ' writes no --ghr (the git handle retired)');
-    assert.equal(got.props['--thr'], undefined, label + ' writes no --thr');
-    assert.equal(got.room, search > 0, label + ' header room');
-  }
-  assert.doesNotMatch(section(drawer, '\n  function drRoom() {', '\n  // drFoldShow'), /drhandle|drHas/, 'the panels handle retired');
+// Retired search handles must reserve no gutter or perform geometry reads.
+test('drawer initializes a zero gutter without measuring retired handles', () => {
+  const props = {};
+  const ctx = {doc: {documentElement: {style: {setProperty(k,v) {props[k]=v;}}}}};
+  const init = drawer.slice(drawer.indexOf('  // Ensure --drhw'));
+  vm.runInNewContext(init, ctx);
+  assert.equal(props['--drhw'], '0px');
+  assert.deepEqual(Object.keys(props), ['--drhw']);
+  assert.doesNotMatch(drawer, /function drRoom\(|shandle|--shr/);
 });
 
 const hier = vm.createContext({});

@@ -435,8 +435,8 @@ function createHarness(bundleSource) {
     }
   }
 
-  async function stepOneIdleSlice() {
-    if (rafQueue.size) { const b = Array.from(rafQueue.entries()); rafQueue.clear(); stat.task = 'frame'; for (const [, r] of b) r(); stat.task = 'sync'; }
+  async function stepOneIdleSlice(advanceFrame = true) {
+    if (advanceFrame && rafQueue.size) { const b = Array.from(rafQueue.entries()); rafQueue.clear(); stat.task = 'frame'; for (const [, r] of b) r(); stat.task = 'sync'; }
     const first = idleQueue.entries().next();
     if (first.done) return false;
     const [id, fn] = first.value;

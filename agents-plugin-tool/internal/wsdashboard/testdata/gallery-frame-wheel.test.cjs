@@ -37,6 +37,7 @@ const shippedCards =
   extractFunc(cardsSrc, 'canScroll') +
   extractFunc(cardsSrc, 'gateWheelInput') +
   extractFunc(cardsSrc, 'gateWheel') +
+  extractFunc(cardsSrc, 'viewCancel') +
   extractFunc(cardsSrc, 'onFrameWheel');
 
 // Minimal DOM selector matcher supporting the selectors used by cards.js and
@@ -208,7 +209,7 @@ function makeHarness(opts = {}) {
   const pageEls = { p1: page1, p2: page2 };
 
   const ctx = vm.createContext({
-    Math, Date: { now: () => now },
+    Math, Date: { now: () => now }, viewScrollPending: new Map(),
     G,
     doc: { documentElement: html, scrollingElement: html },
     window: {},
