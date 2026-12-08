@@ -5,6 +5,7 @@ package wslock
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -137,5 +138,73 @@ func TestDarwinDescendantWatcherTracksAndJoinsOnClose(t *testing.T) {
 	case <-dd.watchDone:
 	default:
 		t.Fatal("Close returned without joining descendant watcher goroutine")
+	}
+}
+
+// A process present in S1 but gone in S2 prevents a stable emptiness proof.
+// Inject snapshots and retry admission so the test needs no scheduler window.
+func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
+	kp, err := queryDarwinProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprint(persistent), func(t *testing.T) {
+			calls, pauses := 0, 0
+			snapshot := func() ([]unix.KinfoProc, error) {
+				calls++
+				if calls%2 == 0 && (persistent || calls == 2) {
+					return nil, nil
+				}
+				return []unix.KinfoProc{*kp}, nil
+			}
+			backoff := func(_ context.Context, attempt int) error {
+				if attempt != pauses || calls != 2*(pauses+1) {
+					t.Fatalf("retry=%d pauses=%d snapshots=%d", attempt, pauses, calls)
+				}
+				pauses++
+				return nil
+			}
+			members, err := darwinSessionMembersWith(context.Background(), -1, 0, nil, true, snapshot, backoff)
+			if persistent {
+				if !errors.Is(err, errUnstableSnapshot) || calls != 2*darwinMaxEmptySnapshotRetries || pauses != darwinMaxEmptySnapshotRetries-1 {
+					t.Fatalf("persistent churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
+				}
+			} else if err != nil || len(members) != 0 || calls != 4 || pauses != 1 {
+				t.Fatalf("transient churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
+			}
+		})
+	}
+}
+
+func TestDarwinEmptySnapshotCancellationAtRetryAdmission(t *testing.T) {
+	kp, err := queryDarwinProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls, pauses := 0, 0
+	snapshot := func() ([]unix.KinfoProc, error) {
+		calls++
+		if calls == 1 {
+			return []unix.KinfoProc{*kp}, nil
+		}
+		if calls > 2 {
+			t.Fatal("snapshot taken after cancellation at retry admission")
+		}
+		return nil, nil
+	}
+	backoff := func(got context.Context, attempt int) error {
+		pauses++
+		if got != ctx || attempt != 0 {
+			t.Fatal("retry lost caller context or attempt")
+		}
+		cancel()
+		return unixFenceBackoff(got, attempt)
+	}
+	_, err = darwinSessionMembersWith(ctx, -1, 0, nil, true, snapshot, backoff)
+	if !errors.Is(err, context.Canceled) || calls != 2 || pauses != 1 {
+		t.Fatalf("err=%v snapshots=%d pauses=%d", err, calls, pauses)
 	}
 }
