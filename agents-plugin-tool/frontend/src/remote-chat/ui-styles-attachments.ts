@@ -35,11 +35,10 @@ export const attachmentsCSS = `
 .rc-lightbox {display:flex;flex-direction:column;gap:8px;min-height:0}
 .rc-lightbox-bar {display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
 .rc-lightbox-download {display:inline-flex;align-items:center;gap:4px;text-decoration:none;color:var(--wb-fg)}
-.rc-lightbox-stage {overflow:auto;max-height:72vh;border-radius:10px;background:var(--wb-surface-2);display:flex;align-items:center;justify-content:center;min-height:120px}
-.rc-lightbox[data-zoom="actual"] .rc-lightbox-stage {display:block}
+.rc-lightbox-stage {touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;max-height:72vh;border-radius:10px;background:var(--wb-surface-2);display:flex;align-items:center;justify-content:center;min-height:120px}
 .rc-lightbox-img {display:block;cursor:zoom-in}
-.rc-lightbox[data-zoom="fit"] .rc-lightbox-img {max-width:100%;max-height:70vh;object-fit:contain}
-.rc-lightbox[data-zoom="actual"] .rc-lightbox-img {max-width:none;max-height:none;cursor:zoom-out}
+.rc-lightbox-img {max-width:100%;max-height:70vh;object-fit:contain}
+.rc-lightbox[data-zoom="actual"] .rc-lightbox-img {cursor:grab}
 .rc-lightbox-stage .rc-att-status {margin:0;padding:20px}
 .rc-apv-banner {flex:none;margin:10px 14px 0;padding:8px 10px 8px 12px;border-radius:10px;background:color-mix(in srgb,var(--wb-primary) 13%,var(--wb-surface-1));display:flex;align-items:center;gap:9px;font-size:11.5px;line-height:1.45;color:var(--wb-fg)}
 .rc-apv-banner > .rc-icon {flex:none;color:var(--wb-primary)}
@@ -76,7 +75,7 @@ export const attachmentsCSS = `
 .rc-root[data-layout="mobile"] .rc-att-chip {max-width:100%}
 .rc-root[data-layout="mobile"] .rc-modal-card.rc-lightbox-card {max-height:92%}
 .rc-root[data-layout="mobile"] .rc-lightbox-stage {max-height:62vh}
-.rc-root[data-layout="mobile"] .rc-lightbox[data-zoom="fit"] .rc-lightbox-img {max-height:60vh}
+.rc-root[data-layout="mobile"] .rc-lightbox-img {max-height:60vh}
 .rc-root[data-layout="mobile"] .rc-apv-actions button {flex:1;padding:9px 12px}
 .rc-root[data-layout="mobile"] .rc-apv-sha {max-width:100%}
 .rc-root[data-layout="mobile"] .rc-apv-file {flex-wrap:wrap}
