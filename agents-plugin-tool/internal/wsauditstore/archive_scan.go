@@ -157,35 +157,44 @@ func (s *Store) reconcileArchives() {
 	}
 }
 
-func (s *Store) verifyArchive(seg retainedSegment, raw string) error {
+func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 	a, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 	if err != nil {
 		return err
 	}
-	defer closeFile(a)
+	defer func() { err = errors.Join(err, closeFile(a)) }()
 	gz, err := openGzip(archiveReader{a})
 	if err != nil {
 		return err
 	}
-	defer gz.Close()
+	defer func() { err = errors.Join(err, gz.Close()) }()
 	f, err := openSegmentReader(raw)
 	if err != nil {
 		return err
 	}
-	defer closeFile(f)
+	defer func() { err = errors.Join(err, closeFile(f)) }()
 	left, right := make([]byte, 32<<10), make([]byte, 32<<10)
 	for {
-		n, rawErr := io.ReadFull(archiveReader{f}, left)
-		m, zipErr := io.ReadFull(gz, right)
+		// Read directly so a short final chunk cannot hide a truncated trailer
+		// behind io.ReadFull's synthesized ErrUnexpectedEOF.
+		m, zipErr := gz.Read(right)
+		n, rawErr := io.ReadFull(archiveReader{f}, left[:m])
 		if n != m || !bytes.Equal(left[:n], right[:m]) {
 			return errors.New("archive does not match RAW")
 		}
-		if rawErr != nil || zipErr != nil {
-			if (errors.Is(rawErr, io.EOF) || errors.Is(rawErr, io.ErrUnexpectedEOF)) &&
-				(errors.Is(zipErr, io.EOF) || errors.Is(zipErr, io.ErrUnexpectedEOF)) {
-				return nil
+		if rawErr != nil {
+			return fmt.Errorf("archive validation: RAW %w", rawErr)
+		}
+		if zipErr == io.EOF {
+			// gzip EOF proves CRC32 and ISIZE were verified. RAW must also end.
+			_, rawErr = io.ReadFull(archiveReader{f}, left[:1])
+			if rawErr != io.EOF {
+				return fmt.Errorf("archive validation: RAW has trailing data or error: %v", rawErr)
 			}
-			return fmt.Errorf("archive validation: RAW %v, gzip %v", rawErr, zipErr)
+			return nil
+		}
+		if zipErr != nil {
+			return fmt.Errorf("archive validation: gzip %w", zipErr)
 		}
 	}
 }
