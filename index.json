@@ -516,17 +516,7 @@
       "registered_at": "2026-12-08T02:38:33Z"
     },
     "261208-feat-ws-dashboard-file-card-scroll-preservation": {
-      "registered_at": "2026-12-08T01:40:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T05:04:58Z",
-        "impl": {
-          "branch": "impl/develop/unlit-rule-squad"
-        }
-      }
+      "registered_at": "2026-12-08T01:40:29Z"
     },
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
       "registered_at": "2026-12-08T05:49:19Z"
