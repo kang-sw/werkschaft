@@ -194,6 +194,7 @@ abstract class SocketHostAdapter implements HostAdapter {
   protected readonly options: AdapterOptions;
   private readonly listeners = new Set<(event: AdapterEvent) => Promise<void> | void>();
   private receiving: Promise<void> = Promise.resolve();
+  protected generation = 0;
   private reconnectTimer: unknown;
   private probeTimer: unknown;
   connectionState: AdapterState = "disconnected";
@@ -236,6 +237,7 @@ abstract class SocketHostAdapter implements HostAdapter {
     this.open(false);
   }
   disconnect(): void {
+    this.generation++;
     this.stopped = true;
     this.clearTimers();
     const socket = this.socket;
@@ -267,7 +269,7 @@ abstract class SocketHostAdapter implements HostAdapter {
   protected abstract pong(): string;
   protected isPong(raw: string): boolean { return raw === this.pong(); }
   protected isPing(raw: string): boolean { return raw === this.ping(); }
-  protected async onRevoked(): Promise<void> {}
+  protected async onRevoked(): Promise<void | boolean> {}
 
   private open(reconnecting: boolean): void {
     if (this.stopped || this.revoked) return;
@@ -313,9 +315,12 @@ abstract class SocketHostAdapter implements HostAdapter {
           this.revoked = true;
           this.stopped = true;
           this.clearTimers();
+          const generation = this.generation;
           this.receiving = this.receiving.then(async () => {
-            try { await this.onRevoked(); }
-            finally { await this.emit({ type: "revoked" }); }
+            if (generation !== this.generation) return;
+            let applied: void | boolean = undefined;
+            try { applied = await this.onRevoked(); }
+            finally { if (applied !== false && generation === this.generation) await this.emit({ type: "revoked" }); }
           }).catch(() => { this.notify({ type: "state", state: "disconnected", error: "revocation_persistence_failed" }); });
         } else {
           this.scheduleReconnect();
@@ -444,7 +449,7 @@ export class LocalDaemonHostAdapter extends SocketHostAdapter {
 
 export interface RemoteAdapterOptions extends AdapterOptions {
   /** Called only after all event persistence listeners fulfill. */
-  persistHost?: (host: HostRecord) => Promise<void>;
+  persistHost?: (host: HostRecord, expected: HostRecord, current: () => boolean) => Promise<void | boolean>;
   now?: () => string;
 }
 
@@ -528,14 +533,17 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         }
         const c = this.credentials();
         const keys = await this.directionalKeys();
+        if (this.stopped || this.socket !== socket) return;
         const bytes = openEnvelope(keys.h2d, this.hostId, c.slot, "h2d", frame.envelope_id, frame.ciphertext);
         const envelope = hostEnvelope(parseHostJSON(decoder.decode(bytes)));
         await this.emit({ ...envelope, fromFlush: this.flushing.has(socket), relaySeq: seq });
+        if (this.stopped || this.socket !== socket) return;
         const moved = movedHost(this.host, envelope);
         const capability = envelope.type === "directory_snapshot" ? { attachments: envelope.attachments ?? false }
           : envelope.type === "directory_delta" && envelope.attachments !== undefined ? { attachments: envelope.attachments } : {};
         const next = { ...(moved ?? this.host), ...capability, last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
-        await this.remoteOptions.persistHost?.(next);
+        if (await this.remoteOptions.persistHost?.(next, this.host, () => !this.stopped && this.socket === socket) === false) return;
+        if (this.stopped || this.socket !== socket) return;
         this.host = next;
         if (moved) {
           if (this.socket === socket) this.write({ type: "ack", up_to_seq: seq }, socket);
@@ -562,10 +570,11 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
       default: throw new Error("Unsupported relay frame");
     }
   }
-  protected override async onRevoked(): Promise<void> {
+  protected override async onRevoked(): Promise<void | boolean> {
     const next: HostRecord = { ...this.host, status: "revoked", updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
+    const generation = this.generation, expected = this.host;
     this.host = next;
-    await this.remoteOptions.persistHost?.(next);
+    if (await this.remoteOptions.persistHost?.(next, expected, () => generation === this.generation) === false) return false;
   }
 }
 

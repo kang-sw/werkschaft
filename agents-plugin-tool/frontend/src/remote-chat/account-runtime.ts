@@ -3,7 +3,7 @@ import type { RemoteChatBroker } from "./broker.ts";
 import type { HostRecord } from "./types.ts";
 
 export async function connectAccountHost(broker: RemoteChatBroker, host: HostRecord): Promise<void> {
-  const adapter = new RemoteRelayHostAdapter(host, { persistHost: record => broker.store.putHost(record) });
+  const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record, expected, current) => broker.store.putHostProgress(record, expected, current) });
   await broker.addAdapter(adapter);
   if (host.status === "paired") adapter.connect();
 }

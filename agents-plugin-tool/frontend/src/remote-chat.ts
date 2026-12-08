@@ -89,7 +89,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     if (mode === "mobile") cleanups.push(watchPushPrefs(broker), watchNotifications(broker));
     for (const host of await store.listHosts()) {
       if (host.is_local || host.status !== "paired") continue;
-      const adapterOptions: RemoteAdapterOptions = { ...config.remoteOptions, persistHost: (record) => store.putHost(record) };
+      const adapterOptions: RemoteAdapterOptions = { ...config.remoteOptions, persistHost: (record, expected, current) => store.putHostProgress(record, expected, current) };
       const adapter = new RemoteRelayHostAdapter(host, adapterOptions);
       await broker.addAdapter(adapter);
     }

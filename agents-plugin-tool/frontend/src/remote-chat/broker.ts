@@ -401,8 +401,9 @@ export class RemoteChatBroker {
       if (event.type === "directory_snapshot" || event.attachments !== undefined) {
         const host = this.hosts.get(hostId);
         if (host) {
+          const expected = { ...host };
           host.attachments = !host.is_local && event.attachments === true;
-          await this.store.putHost(host); this.emit({ type: "host", host });
+          if (await this.store.putHostProgress(host, expected)) this.emit({ type: "host", host });
         }
       }
       this.directoryHosts.add(hostId);
@@ -441,9 +442,10 @@ export class RemoteChatBroker {
     if (event.type === "revoked") {
       const host = await this.store.getHost(hostId);
       if (host) {
+        const expected = { ...host };
         host.status = "revoked";
         host.updated_at = this.stamp();
-        await this.store.putHost(host);
+        if (!await this.store.putHostProgress(host, expected)) return;
         this.hosts.set(hostId, host);
         this.emit({ type: "host", host });
       }
