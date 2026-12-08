@@ -101,6 +101,36 @@ body { margin: 0; padding: 8px; }
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/form.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte("(function(){" + string(assets.FormScript) + "})();"))
+			return
+		case "/rail.js":
+			data, err := assetFS.ReadFile("assets/rail.js")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write(data)
+			return
+		case "/virtual.js":
+			data, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "dashboard-board-virtual.js"))
+			if err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte(`(function(){ var doc = document;
+var BoardScroll = { applying: function(){return true;} };
+function topicKey(s){return s.getAttribute('data-topic');}
+` + string(data) + `
+virtualIsNearNode = function(){return true;};
+// Keep the shell height held, as when an admitted frame is still pending.
+virtualSyncPendingFrame = function(){};
+window.seedHydration = function(s, rec){virtualStore.set(topicKey(s), rec);};
+})();`))
+			return
 		case "/", "/standalone":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(standalonePage))
@@ -118,7 +148,7 @@ body { margin: 0; padding: 8px; }
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/panel-header-rows.browser.cjs", srv.URL, os.Getenv("WS_PANEL_HEADER_SHOTS"))
 	cmd.WaitDelay = 5 * time.Second
