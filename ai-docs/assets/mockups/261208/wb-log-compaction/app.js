@@ -58,11 +58,25 @@
       body: "<p>Important 1건은 풍경 해제 시 구독 누수였고, 회귀 테스트로 고정했습니다. 델타 리뷰만 남았습니다.</p>",
       refs: [["state", "v2"]] }
   ];
-  var VARIANTS = [
-    ["a", "Tonal Inset Quote Block", "카드 안쪽에 한 단계 눌린 톤 블록 · ? 아이콘 + italic about · 아래에 본문"],
-    ["b", "Left Accent Bar Italic Quote", "별도 박스 없이 얇은 좌측 악센트 바 + 인라인 ? · 세로 무게 최소"],
-    ["c", "Whisper Header + Soft Indent", "박스·바 없음, 타이포 위계만 · 우측 정렬 시각 · 본문은 인용 텍스트에 맞춰 들여쓰기"],
-    ["d", "Tonal Bubble + Elbow Connector", "작은 톤 칩(? + italic) 아래 ㄴ자 커넥터가 답변으로 이어짐"]
+  /* conversation-pane whiteboard summaries (.wbeffects.wbupdate) */
+  var BUBBLE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1H8.4L5.2 13.6v-2.9H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" fill="currentColor" opacity=".85"/></svg>';
+  var BOARD = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  var CHAT = [
+    { at: "18:14", user: "대화창 요약에서는 reply가 어떻게 보이나요? 로그랑 구분돼야 할 텐데요.",
+      topic: { name: "아바타 설정과 풍경 설정 분리", key: "avatar-scene-split" },
+      replies: [{ id: "e1", about: "R1-a 카드의 좌우 여백이 답답한지 확인",
+        body: "<p>네, 양옆 여백을 카드 14px · 인용 블록 12px로 넓혔습니다.</p><p><code>?</code> 아이콘과 본문·chip이 같은 기준선에서 시작합니다.</p>" }],
+      logs: [["🔧", "R1-a 여백 v3 반영 — 카드 14px / 인용 블록 12px"], ["🧪", "<code>?</code> 기준선 정렬 확인 (본문·chip 동일 레일)"]],
+      panel: { label: "state", recap: "아바타·풍경 설정 분리 — 현재 상태", id: "p2", body: "<p><b>상태</b> · 매니페스트 → 스토어 → 렌더러 3계층 분리 완료.</p><ul><li><code>avatar-settings</code>: 모델·리깅·표정</li><li><code>scene-settings</code>: 풍경·조명·카메라</li><li>풍경 스왑은 아바타 리깅과 무관</li><li>회귀 14건 통과</li></ul>" },
+      items: ["(2964)", "답변됨 · R1-a 확정"] },
+    { at: "18:31", user: null,
+      topic: { name: "아바타 설정과 풍경 설정 분리", key: "avatar-scene-split" },
+      replies: [
+        { id: "e2", about: "독립 풍경 라이프사이클 테스트 보강 여부",
+          body: "<p>네, 보강했습니다. 핵심은 세 가지입니다.</p><ul><li>아바타 교체 중에도 풍경 인스턴스가 유지되는지 <code>scene_lifecycle_test</code>에 케이스 추가</li><li>풍경 해제 시 구독 누수(Important 1건)를 회귀 테스트로 고정</li><li>두 설정을 동시에 바꾸는 경합 케이스는 렌더러 단위 테스트로 분리</li><li>남은 항목: 풍경 핫스왑 중 카메라 보정 — 별도 티켓으로 이월</li></ul>",
+          wrefs: [["state", "v2"]] },
+        { id: "e3", body: "<p>참고로 델타 리뷰는 CLEAN이고 develop 병합까지 끝났습니다. 추가 작업은 없습니다.</p>" }
+      ] }
   ];
 
   var EMOJI_ORDER = ["🔧", "🔍", "⚠️", "🧪", "✅"];
@@ -190,12 +204,49 @@
   }
 
   /* ---------- reply-compare view ---------- */
-  function renderCompare() {
-    return VARIANTS.map(function (v) {
-      return '<article class="vcard"><header class="vhead"><span class="vt"><code>R1-' + v[0] + "</code>" + v[1] + '</span><span class="vd">' + v[2] + "</span></header>"
-        + '<div class="history-live" data-reply="' + v[0] + '">'
-        + SAMPLES.map(function (s) { return '<div class="vcase">' + s.label + "</div>" + rowReply(s); }).join("") + "</div></article>";
-    }).join("");
+  function renderPadHost() {
+    return SAMPLES.map(function (s) { return '<div class="vcase">' + s.label + "</div>" + rowReply(s); }).join("");
+  }
+
+  function wbReply(r) {
+    return '<div class="wbupdate-reply" data-wb-element="' + r.id + '">'
+      + (r.about ? '<div class="wur-about">' + QI + '<span class="aq">' + esc(r.about) + "</span></div>" : "")
+      + '<div class="wur-body"><div class="wur-prose">' + r.body + "</div>"
+      + (r.wrefs ? '<div class="wur-wrefs">' + r.wrefs.map(chip).join("") + "</div>" : "")
+      + '<div class="wur-foot"><span class="wur-tag">' + BUBBLE + '답변</span><span class="sp"></span>'
+      + '<button type="button" class="wur-more" data-wur-more hidden>펼치기</button><a href="#" data-wref>#' + r.id + " ↗</a></div></div></div>";
+  }
+  function wbCard(c) {
+    var h = (c.user ? '<div class="cmsg user"><div class="mh"><b>나</b><span>' + c.at.replace(/\d+$/, function (m) { return String(Number(m) - 1).padStart(2, "0"); }) + '</span></div><div class="bub">' + esc(c.user) + "</div></div>" : "");
+    h += '<article class="wbeffects wbupdate"><div class="wbupdate-head"><b>화이트보드</b><span class="t">' + c.at + '</span></div><div class="wbupdate-topic">'
+      + '<div class="wbupdate-bar"><b>' + esc(c.topic.name) + '</b><span class="wbupdate-key">' + c.topic.key + '</span><a href="#" data-wref>↗</a></div><div class="wbupdate-rows">';
+    h += c.replies.map(wbReply).join("");
+    if (c.logs) {
+      h += '<div class="wbupdate-log-well">' + c.logs.map(function (l) {
+        return '<div class="wbupdate-row wbupdate-log"><span class="wbupdate-l">L</span><span class="wbupdate-text">' + l[0] + " " + l[1] + "</span></div>";
+      }).join("") + "</div>";
+    }
+    if (c.panel) {
+      h += '<div class="wbupdate-panel-wrap"><div class="wbupdate-row wbupdate-panel"><span class="wbupdate-panel-label">' + BOARD + 'panel</span><span class="wbupdate-text">' + esc(c.panel.recap)
+        + '</span><a href="#" data-wref>#' + c.panel.id + " ↗</a></div>" + '<div class="wbupdate-panel-body">' + c.panel.body + "</div></div>";
+    }
+    if (c.items) h += '<div class="wbupdate-items"><a href="#" class="wbupdate-cap" data-wref><span class="bd">' + c.items[0] + "</span>" + esc(c.items[1]) + "</a></div>";
+    return h + "</div></div></article>";
+  }
+  function renderChat() {
+    return CHAT.map(wbCard).join("");
+  }
+  function measureClamp() { // show the expander only when the prose really exceeds 5 lines
+    var pane = $("#chatPane");
+    pane.querySelectorAll(".wur-prose").forEach(function (p) {
+      var open = p.hasAttribute("data-open"), btn = p.parentElement.querySelector("[data-wur-more]");
+      p.removeAttribute("data-more");
+      if (pane.dataset.clamp !== "on") { btn.hidden = true; return; }
+      var over = open ? p.scrollHeight > parseFloat(getComputedStyle(p).lineHeight) * 5 + 2 : p.scrollHeight > p.clientHeight + 2;
+      if (over) p.setAttribute("data-more", "");
+      btn.hidden = !over;
+      btn.textContent = open ? "접기" : "펼치기";
+    });
   }
 
   /* ---------- counters / controls ---------- */
@@ -216,21 +267,23 @@
     $("#foldAllLbl").textContent = closed.length ? "접힌 로그 " + nClosed + "건 모두 펼치기" : "진행 로그 접기";
   }
   function updateStat() {
-    if (view === "compare") { $("#stat").textContent = "시안 4 × 케이스 3"; return; }
+    if (view === "compare") { $("#stat").textContent = "R1-a 확정 · 케이스 3 · 대화창 카드 2"; return; }
     rowsAt[view] = visibleRows();
     $("#stat").innerHTML = "화면 행 수 · Before <b>" + rowsAt.before + "</b> → After <b>" + rowsAt.stream + "</b> (접힘 기준) · 지금 보이는 행 <b>" + rowsAt[view] + "</b>";
   }
   var NOTES = {
-    compare: "R1 확정 · 접힘 바 B 확정. 오너 질의 라벨을 없애고 about을 ? 아이콘 + italic 인용으로 표기 — 같은 세 케이스(짧은 about / 긴 about + 불릿 / about 없음)를 네 변형으로 비교. Dark/Light 전환 가능.",
-    stream: "전체 스트림 — 접힘 바 B 고정. 상단 Reply 버튼으로 R1-a~d를, 슬롯 토글로 Phase 1/2 미리보기를 바꿔볼 수 있음. about 없는 reply(18:05)도 포함.",
+    compare: "R1-a 확정. A) 화이트보드 카드의 좌우 여백과 ? 기준선(본문·chip 동일 레일) — 가이드 선으로 확인. B) 대화창의 화이트보드 요약 카드에 들어갈 .wbupdate-reply 시안 2장.",
+    stream: "전체 스트림 — 접힘 바 B 고정 + R1-a(v3 여백). 슬롯 토글로 Phase 1/2 미리보기. about 없는 reply(18:05)도 포함.",
     before: "Before — 현재 동작: wb:log 10건 전부 펼침, 사이사이 시스템 이벤트 9개 조각. wb:reply가 없어 오너 질의 O 행만 있고 답변은 별도 행이 못 됨."
   };
   function render() {
     cmpView.hidden = view !== "compare";
     stream.hidden = view === "compare";
-    if (view === "compare") $("#cmpGrid").innerHTML = renderCompare();
-    else hist.innerHTML = view === "before" ? renderBefore() : renderAfter();
-    $("#grpReply").toggleAttribute("data-off", view !== "stream");
+    if (view === "compare") {
+      $("#padHost").innerHTML = renderPadHost();
+      $("#chatPane").innerHTML = renderChat();
+      measureClamp();
+    } else hist.innerHTML = view === "before" ? renderBefore() : renderAfter();
     $("#grpPhase").toggleAttribute("data-off", view !== "stream");
     $("#note").textContent = NOTES[view];
     updateFoldAll(); updateStat();
@@ -246,13 +299,22 @@
       var g = b.parentElement.dataset.group, v = b.dataset.v;
       setPressed(g, v);
       if (g === "view") { view = v; render(); }
-      else if (g === "reply") stream.dataset.reply = v;
+      else if (g === "pad") $("#padHost").dataset.pad = v;
+      else if (g === "guide") { if (v === "on") $("#padHost").setAttribute("data-guide", ""); else $("#padHost").removeAttribute("data-guide"); }
+      else if (g === "clamp") { $("#chatPane").dataset.clamp = v; measureClamp(); }
       else if (g === "phase") stream.dataset.phase = v;
-      else if (g === "theme") root.dataset.theme = v;
+      else if (g === "theme") { root.dataset.theme = v; if (view === "compare") measureClamp(); }
       updateStat();
       return;
     }
     if (e.target.closest("[data-wref]")) { e.preventDefault(); return; }
+    var mo = e.target.closest("[data-wur-more]");
+    if (mo) {
+      var pr = mo.parentElement.parentElement.querySelector(".wur-prose");
+      if (pr.hasAttribute("data-open")) pr.removeAttribute("data-open"); else pr.setAttribute("data-open", "");
+      measureClamp();
+      return;
+    }
     var st = e.target.closest("[data-sys-toggle]");
     if (st) {
       var on = st.closest(".run-body").classList.toggle("show-sys");
