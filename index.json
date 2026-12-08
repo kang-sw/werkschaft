@@ -528,6 +528,9 @@
         }
       }
     },
+    "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
+      "registered_at": "2026-12-08T05:49:19Z"
+    },
     "261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune": {
       "registered_at": "2026-12-08T01:26:19Z"
     }
