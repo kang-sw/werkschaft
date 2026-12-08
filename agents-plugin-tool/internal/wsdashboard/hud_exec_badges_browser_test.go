@@ -143,6 +143,28 @@ func TestHUDExecBadgesBrowser(t *testing.T) {
 		f.d.ExecJobsChanged()
 		reply(w, "ok")
 	})
+	ctl.HandleFunc("/finish", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ ID string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		zero := 0
+		svc.mu.Lock()
+		for _, j := range svc.jobs {
+			if j.ID == in.ID {
+				j.State, j.ExitCode, j.EndedAt = execjob.HostedExited, &zero, time.Now().UnixMilli()
+			}
+		}
+		svc.mu.Unlock()
+		f.d.ExecJobsChanged()
+		reply(w, "ok")
+	})
+	// /snap re-projects the HUD without an exec revision.
+	ctl.HandleFunc("/snap", func(w http.ResponseWriter, r *http.Request) {
+		writeSnap()
+		reply(w, "ok")
+	})
 	ctl.HandleFunc("/bump", func(w http.ResponseWriter, r *http.Request) {
 		f.d.ExecJobsChanged()
 		reply(w, "ok")

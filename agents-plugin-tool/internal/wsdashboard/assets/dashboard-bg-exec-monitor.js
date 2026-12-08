@@ -26,7 +26,7 @@
   var bgRows = new Map(), bgListDivider = null, bgListEmpty = null;
   var bgDockJob = "", bgDockHead = null, bgDockMeta = null, bgDockMetaKey = "";
   var bgSplitEl = null, bgCountsEl = null, bgStopBtn = null, bgStopHold = null;
-  var bgListRequest = null, bgListDirty = true;
+  var bgListRequest = null, bgListDirty = true, bgListFailed = false;
   var bgTailState = null, bgTailTimer = 0, bgTailAC = null;
   var bgTickTimer = 0, bgCopyTimer = 0, bgRootObserver = null;
   var bgPendingSel = "", bgJumpAnchor = null;
@@ -399,6 +399,7 @@
         bgSt.byId[j.id] = j;
         if (j.state !== "running") delete bgSt.stopping[j.id];
       });
+      bgListFailed = false;
       if (hudXk) hudXk.setJobs(list);
       if (!bgSt.open) { bgXkPull(); return; }
       var prevSel = bgSt.selId;
@@ -443,8 +444,10 @@
       if (bgListRequest !== request) return;
       bgListRequest = null;
       if (bgPageHidden()) { bgListDirty = true; return; }
-      // A closed popup retries on the next wake, not on every HUD projection.
-      if ((err && err.name === "AbortError") || !bgSt.open) return;
+      if (err && err.name === "AbortError") return;
+      // A failed closed-popup read keeps the badges stale: the next wake or
+      // visibility change retries it, never a HUD projection.
+      if (!bgSt.open) { bgListFailed = true; return; }
       bgSt.loading = false;
       bgSt.error = true;
       bgRenderAll();
@@ -1015,6 +1018,7 @@
   // A visible page re-arms the HUD badges' 1m timer and reads a list a hidden
   // page skipped; hiding cancels the timer.
   function bgXkVis() {
+    if (bgListFailed && !bgPageHidden()) { bgListFailed = false; bgListDirty = true; }
     if (hudXk) hudXk.sync();
     bgXkPull();
   }
@@ -1027,7 +1031,7 @@
     bgExecClose(false);
     // A closed-popup read for the HUD badges must not land on the next session.
     bgAbortList();
-    bgListDirty = true;
+    bgListDirty = true; bgListFailed = false;
     bgRows.forEach(function (row) { if (row && row.remove) row.remove(); });
     bgRows = new Map();
     bgSt.jobs = []; bgSt.byId = Object.create(null); bgSt.stopping = Object.create(null);

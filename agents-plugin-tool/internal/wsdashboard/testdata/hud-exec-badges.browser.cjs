@@ -247,6 +247,30 @@ async function main() {
     await sleep(300);
     assert.equal((await counts()).bgList || 0, 1, 'a hidden page reads the stale list once on show');
 
+    // 10b. A failed closed-popup read keeps the badges stale without a retry
+    //     loop; the next visibility change reads again and drops the finished job.
+    let listRequests = 0;
+    const countList = (req) => { if (req.url().endsWith('/exec/bg/jobs')) listRequests++; };
+    page.on('request', countList);
+    await context.route('**/exec/bg/jobs', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
+    const failedRead = page.waitForResponse((r) => r.url().endsWith('/exec/bg/jobs') && r.status() === 503, { timeout: 5000 });
+    await ctlPost('/finish', { ID: 'exec_a1_cross' });
+    await (await failedRead).finished();
+    const afterFail = listRequests;
+    await ctlPost('/snap');
+    await ctlPost('/snap');
+    await sleep(900);
+    assert.equal(listRequests, afterFail, 'HUD projections must not retry a failed list read');
+    assert.equal(await view.locator(badge('x:childa1|shell')).count(), 1, 'the badge stays until a read succeeds');
+    await context.unroute('**/exec/bg/jobs');
+    await shellShown(page, false);
+    await sleep(200);
+    const recoverRead = listResponse(page);
+    await shellShown(page, true);
+    await (await recoverRead).finished();
+    await view.waitForSelector(badge('x:childa1|shell'), { state: 'detached', timeout: 3000 });
+    page.off('request', countList);
+
     // 11. Light theme parity.
     const darkBg = await view.locator(badge('x:childa1|locked')).evaluate((el) => getComputedStyle(el).backgroundColor);
     await chooseTheme(page, view, 'light');
