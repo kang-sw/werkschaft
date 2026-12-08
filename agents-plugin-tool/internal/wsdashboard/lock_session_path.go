@@ -1,0 +1,113 @@
+package wsdashboard
+
+import "strings"
+
+// lockSessionPathDepth bounds the parent walk, guarding against corrupt
+// cycles and pathological chains.
+const lockSessionPathDepth = 16
+
+// lockUnknownExternalOwner is the owner the lock projector assigns to holders
+// that no hosted session claims.
+const lockUnknownExternalOwner = "unknown external"
+
+// lockSessionPath is the Session Rail identity of a lock owner:
+// <root_dir> / <branch> / <lead_label> / <subagents...>. Every field is
+// optional so the lock timeline can omit empty segments; subagents run from
+// the lead's direct child down to the owner and exclude the lead itself.
+type lockSessionPath struct {
+	RootDir   string   `json:"root_dir,omitempty"`
+	Branch    string   `json:"branch,omitempty"`
+	LeadLabel string   `json:"lead_label,omitempty"`
+	Subagents []string `json:"subagents,omitempty"`
+}
+
+// lockAgentRecord answers from the agent runner's RAM, which serves open and
+// closed subagents alike.
+func (d *Daemon) lockAgentRecord(replyID string) (AgentRecordSnapshot, bool) {
+	if host, ok := d.agents.(AgentMetadataHost); ok {
+		return host.AgentRecord(replyID)
+	}
+	return AgentRecordSnapshot{}, false
+}
+
+// lockIndexSession reads the session row as indexed, without Index.Session's
+// liveness and lifecycle derivation, which calls into the runner.
+func (d *Daemon) lockIndexSession(replyID string) (Session, bool) {
+	if d.index == nil {
+		return Session{}, false
+	}
+	d.index.mu.Lock()
+	defer d.index.mu.Unlock()
+	entry := d.index.sessions[replyID]
+	if entry == nil {
+		return Session{}, false
+	}
+	return entry.session, true
+}
+
+// lockSessionHierarchy projects owner's rail identity from memory alone, like
+// MailHierarchy: no file, Git, or lifecycle probe may run on the /api/locks
+// path. It returns nil when nothing about the owner is known.
+func (d *Daemon) lockSessionHierarchy(owner string) *lockSessionPath {
+	if owner == "" || owner == lockUnknownExternalOwner {
+		return nil
+	}
+	var (
+		leafToRoot []string
+		visited    = map[string]bool{}
+		cur        = owner
+		rec        AgentRecordSnapshot
+		recOK      bool
+		sess       Session
+		sessOK     bool
+	)
+	for hops := 1; ; hops++ {
+		visited[cur] = true
+		rec, recOK = d.lockAgentRecord(cur)
+		sess, sessOK = d.lockIndexSession(cur)
+		parent := ""
+		if recOK && rec.Parent != nil {
+			parent = rec.Parent.ReplyID
+		}
+		if parent == "" && sessOK {
+			parent = sess.ParentReplyID
+		}
+		if parent == "" || visited[parent] || hops >= lockSessionPathDepth {
+			break
+		}
+		label := rec.Label
+		if label == "" {
+			label = sess.Label
+		}
+		if label = strings.TrimSpace(label); label != "" {
+			leafToRoot = append(leafToRoot, label)
+		}
+		cur = parent
+	}
+	out := &lockSessionPath{}
+	for i := len(leafToRoot) - 1; i >= 0; i-- {
+		out.Subagents = append(out.Subagents, leafToRoot[i])
+	}
+	if sessOK {
+		if root := mailRepoRoot(sess.Registration); root != "" {
+			out.RootDir = lastElem(root)
+		} else {
+			out.RootDir = lastElem(sess.Project)
+		}
+		out.Branch = d.mailBranch(cur, sess.Registration)
+		out.LeadLabel = sess.Label
+	}
+	if out.RootDir == "" && recOK {
+		out.RootDir = lastElem(rec.Root)
+	}
+	if out.LeadLabel == "" && recOK {
+		out.LeadLabel = rec.Label
+	}
+	out.RootDir = strings.TrimSpace(out.RootDir)
+	out.Branch = strings.TrimSpace(out.Branch)
+	out.LeadLabel = strings.TrimSpace(out.LeadLabel)
+	if out.RootDir == "" && out.Branch == "" && out.LeadLabel == "" && len(out.Subagents) == 0 {
+		return nil
+	}
+	return out
+}

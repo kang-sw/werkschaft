@@ -793,6 +793,7 @@
   flex: none;
   margin-left: auto;
   font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 9.5px;
   opacity: .84;
 }
@@ -941,31 +942,37 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 700 10.5px/1.15 var(--wb-mono);
+  font: 800 11.5px/1.15 var(--wb-sans);
+  letter-spacing: -.005em;
   color: var(--wb-fg);
   text-shadow: 0 1px 2px color-mix(in srgb, var(--lk-sf1) 70%, transparent);
 }
 .lk-run-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 9.5px;
   line-height: 1.1;
   color: var(--wb-muted-fg);
   padding-left: 11px;
   min-width: 0;
 }
-.lk-run-cmd {
+/* Non-command context (session, repo, subdir); the command lives in the inspector. */
+.lk-run-sub {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
+  opacity: .88;
 }
 .lk-run-time {
   flex: none;
+  margin-left: auto;
   font-family: var(--wb-mono);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--wb-fg);
   opacity: .9;
 }
@@ -1096,14 +1103,24 @@
 }
 
 .lk-qrow-title {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 62%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--wb-fg);
+}
+.lk-qrow-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
 }
 .lk-qrow-wait {
   flex: none;
@@ -1130,15 +1147,31 @@
   font-size: 11px;
 }
 .lk-tip-hd { display: flex; align-items: center; gap: 6px; font-weight: 800; }
-.lk-tip-cmd {
-  margin: 0;
-  padding: 4px 6px;
-  border-radius: 5px;
-  background: var(--lk-well);
-  font: 10.5px/1.35 var(--wb-mono);
-  white-space: nowrap;
+.lk-tip-stem {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -.005em;
+  color: var(--wb-fg);
+}
+/* Full recursive session hierarchy: wraps instead of truncating. */
+.lk-tip-chain {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lk-tip-cwd {
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--lk-well);
+  font: 10px/1.35 var(--wb-mono);
+  color: var(--wb-muted-fg);
+  overflow-wrap: anywhere;
 }
 .lk-tip-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--wb-muted-fg); font-size: 10.5px; }
 
@@ -1270,12 +1303,54 @@
   color: var(--lk-sf2);
 }
 
+/* Worker identity row: stem first, muted context, then the full cwd path. */
+.lk-insp-who {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.lk-insp-stem {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.005em;
+  color: var(--wb-fg);
+}
+.lk-insp-chain {
+  flex: 0 1 auto;
+  max-height: 2.7em;
+  overflow: hidden auto;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lk-insp-sub {
+  flex: none;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+.lk-insp-cwd {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 10.5px/1.3 var(--wb-mono);
+  color: var(--wb-muted-fg);
+}
 .lk-insp-r2 {
   display: flex;
   align-items: center;
   gap: 8px 12px;
   flex-wrap: wrap;
 }
+/* The command is revealed only here, wrapped and capped; click copies it exactly. */
 .lk-insp-cmd {
   font: 600 11.5px/1.35 var(--wb-mono);
   padding: 3px 8px;
@@ -1283,9 +1358,11 @@
   background: var(--lk-well);
   color: var(--wb-fg);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-height: 4.1em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: copy;
 }
 .lk-insp-kv {
   display: flex;

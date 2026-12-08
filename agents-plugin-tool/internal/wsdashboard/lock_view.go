@@ -16,6 +16,7 @@ import (
 // capacity > 1), never a numeric capacity; slot_index holds the numeric slot.
 // Timestamps are Unix milliseconds; zero means not observed/reported yet.
 // session_address exists only for active items and is derived from the RAM index.
+// session_path is additive and RAM-derived for every list (see lockSessionPath).
 type lockTimelineItem struct {
 	AttemptID      string   `json:"attempt_id"`
 	HostID         string   `json:"host_id"`
@@ -50,6 +51,10 @@ type lockTimelineItem struct {
 	FetchPaths     []string `json:"fetch_paths"`
 	Cancelable     bool     `json:"cancelable"`
 	CanFence       bool     `json:"can_fence"`
+
+	// SessionPath is the owner's rail hierarchy on active, queued, and history
+	// items alike; absent for external holders and unresolvable owners.
+	SessionPath *lockSessionPath `json:"session_path,omitempty"`
 	*LockHistoryFields
 }
 
@@ -177,6 +182,16 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			noteLane(hostID, lane, slot+1)
 		}
 	}
+	// One hierarchy walk per owner and request; it reads RAM only.
+	sessionPaths := map[string]*lockSessionPath{}
+	sessionPath := func(owner string) *lockSessionPath {
+		p, ok := sessionPaths[owner]
+		if !ok {
+			p = d.lockSessionHierarchy(owner)
+			sessionPaths[owner] = p
+		}
+		return p
+	}
 	host("local")
 	if names := d.lockProfiles.Load(); names != nil {
 		for _, name := range *names {
@@ -200,6 +215,9 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt, TimeoutSec: details.TimeoutSec,
 			JobBreakaway: details.JobBreakaway,
 			SyncDirs:     append([]string{}, details.SyncDirs...), FetchPaths: append([]string{}, details.FetchPaths...)}
+		if !external {
+			a.SessionPath = sessionPath(owner)
+		}
 		if state == "queued" && a.EnqueuedAt == 0 {
 			a.EnqueuedAt = seenAt
 		}
@@ -368,6 +386,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 				LockHistoryFields: &LockHistoryFields{Outcome: e.Outcome, ExitCode: e.ExitCode, Signal: e.Signal, FinishedAt: e.FinishedAt, FetchStatus: e.FetchStatus, Reason: e.Reason}, StartedAt: e.StartedAt, EnqueuedAt: e.EnqueuedAt,
 				SeenAt: e.FinishedAt, TimeoutSec: e.TimeoutSec,
 				SyncDirs: append([]string{}, e.SyncDirs...), FetchPaths: append([]string{}, e.FetchPaths...)}
+			a.SessionPath = sessionPath(e.Owner)
 			if e.StartedAt > 0 {
 				a.DurationMS = max(0, e.FinishedAt-e.StartedAt)
 			}

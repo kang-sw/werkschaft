@@ -289,6 +289,90 @@
     var cls = it && it.exit_code === 0 ? "is-ok" : "is-fail";
     return { text: text, cls: "lk-exit-chip " + cls };
   }
+  // Worker identity: collapsed bars, pills, queue rows, and tooltips are labeled
+  // by the worker path stem, never the command. A pooled worktree
+  // (.../.ws-worktrees/<repo>/<wt-stem>[/<subdir>]) yields <wt-stem>, anything
+  // else its last segment (a generic subdir such as src yields its parent).
+  var LK_GENERIC_DIRS = { src: 1, internal: 1, cmd: 1, pkg: 1, lib: 1, bin: 1, build: 1, dist: 1, out: 1, scripts: 1, test: 1, tests: 1, docs: 1 };
+  function lkCwdContext(cwd) {
+    var parts = String(cwd || "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").filter(Boolean), r = { stem: "", repo: "", subdir: "" }, i;
+    if (!parts.length) return r;
+    for (i = 0; i < parts.length; i++) if (parts[i].toLowerCase() === ".ws-worktrees") break;
+    if (i < parts.length - 1) {
+      var two = i + 2 < parts.length;
+      r.stem = parts[two ? i + 2 : i + 1];
+      r.repo = two ? parts[i + 1] : "";
+      r.subdir = parts.slice(i + 3).join("/");
+      return r;
+    }
+    var last = parts.length - 1;
+    if (last > 0 && LK_GENERIC_DIRS[parts[last].toLowerCase()]) {
+      r.stem = parts[last - 1];
+      r.subdir = parts[last];
+    } else r.stem = parts[last];
+    return r;
+  }
+  function lkCwdStem(cwd) { return lkCwdContext(cwd).stem; }
+  function lkItemStem(it, t) {
+    if (!it) return "";
+    var s = lkCwdStem(it.cwd), tr = t || (typeof lkT === "function" ? lkT : function (k) { return k; });
+    return s || it.session_address || (it.external ? tr("js.lk.external") : it.owner || it.lane || "");
+  }
+  // Session Rail identity from the backend's session_path:
+  // <root_dir> / <branch> / <lead_label> / <subagent>...; empty segments drop out.
+  function lkSessionSegs(it) {
+    var sp = it && it.session_path, out = [];
+    if (!sp) return out;
+    [sp.root_dir, sp.branch, sp.lead_label].forEach(function (s) { if (s) out.push(String(s)); });
+    return out;
+  }
+  function lkSubagents(it) {
+    var sp = it && it.session_path;
+    return sp && sp.subagents ? sp.subagents.filter(Boolean).map(String) : [];
+  }
+  // Compact surfaces: up to the lead label; without session_path (external
+  // holders, evicted history, older payloads) the worker path stem.
+  function lkSessionLeadLabel(it, t) {
+    var segs = lkSessionSegs(it);
+    return segs.length ? segs.join(" / ") : lkItemStem(it, t);
+  }
+  // Hover and inspector: the whole recursive hierarchy.
+  function lkSessionFullChain(it, t) {
+    var segs = lkSessionSegs(it).concat(lkSubagents(it));
+    return segs.length ? segs.join(" / ") : lkItemStem(it, t);
+  }
+  // The muted secondary line: session first, then repo/subdir, then lane/owner
+  // only when nothing else says where the work runs. Never a command. With a
+  // session_path the identity line already carries root/branch/lead, so only
+  // what it does not say remains: the worktree stem, subdir, and subagent count.
+  function lkItemSub(it, t) {
+    if (!it) return "";
+    var c = lkCwdContext(it.cwd), out = [];
+    if (lkSessionSegs(it).length) {
+      var chain = lkSessionSegs(it).concat(lkSubagents(it)), n = lkSubagents(it).length;
+      if (c.stem && chain.indexOf(c.stem) < 0) out.push(c.stem);
+      if (c.subdir) out.push(c.subdir);
+      if (n) out.push("+" + n);
+      return out.join(" · ");
+    }
+    var stem = lkItemStem(it, t);
+    if (it.session_address && it.session_address !== stem) out.push(it.session_address);
+    if (c.repo && c.repo !== stem) out.push(c.repo);
+    if (c.subdir) out.push(c.subdir);
+    if (!out.length) [it.lane, it.owner].forEach(function (x) { if (x && x !== stem && !out.length) out.push(x); });
+    return out.join(" · ");
+  }
+  // The inspector shows the command without a noisy `bash -c` wrapper; the
+  // exact it.command stays in the title tooltip and the click-to-copy text.
+  var LK_SHELL_WRAP = /^\s*(?:"[^"]*?(?:bash|zsh|sh)(?:\.exe)?"|(?:[A-Za-z]:[\\/][^"&|;]*?[\\/]|[^\s"]*[\\/])?(?:bash|zsh|sh)(?:\.exe)?)\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c\s+/i;
+  function lkCmdDisplay(cmd) {
+    var s = String(cmd || ""), m = LK_SHELL_WRAP.exec(s), q;
+    if (!m) return s;
+    s = s.slice(m[0].length).trim();
+    q = s.charAt(0);
+    if ((q === '"' || q === "'") && s.length > 1 && s.charAt(s.length - 1) === q && s.slice(1, -1).indexOf(q) < 0) s = s.slice(1, -1);
+    return s || String(cmd);
+  }
   // --- end lk view pure helpers
 
   function lkAppendBadges(parent, it, compact) {
@@ -345,10 +429,11 @@
     var bar = tr.appendChild(lkBtn("lk-bar is-hist out-" + (x.outcome || "fail") + (lk.sel === x.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "history", x, h.name) ? "" : " is-dimmed")));
     bar.style.left = Math.min(96.5, Math.max(0, left)).toFixed(3) + "%";
     bar.style.width = Math.max(2, width).toFixed(3) + "%";
-    bar.setAttribute("aria-label", h.name + " " + x.slot + " " + x.short_label + " " + lkStatusText("history", x));
+    var stem = lkSessionLeadLabel(x);
+    bar.setAttribute("aria-label", h.name + " " + x.slot + " " + stem + " " + lkStatusText("history", x));
     if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
     lkAppendBadges(bar, x, true);
-    bar.appendChild(lkEl("span", "lk-bar-lbl", x.short_label));
+    bar.appendChild(lkEl("span", "lk-bar-lbl", stem));
     if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
     lkBarEvents(bar, "history", x, h);
   }
@@ -359,7 +444,7 @@
     var bar = tr.appendChild(lkBtn("lk-bar is-running st-" + st + (a.exclusive ? " is-excl" : "") + (g.clipped ? " is-clipped-left" : "") + (g.tail ? "" : " is-no-tail") + (lk.sel === a.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "active", a, h.name) ? "" : " is-dimmed")));
     bar.style.left = g.left.toFixed(3) + "%";
     bar.style.width = g.width.toFixed(3) + "%";
-    bar.setAttribute("aria-label", h.name + " " + a.slot + " " + lkStatusText("active", a) + (a.session_address ? " " + a.session_address : ""));
+    bar.setAttribute("aria-label", h.name + " " + a.slot + " " + lkStatusText("active", a) + " " + lkSessionLeadLabel(a));
     var solid = bar.appendChild(lkEl("div", "lk-run-solid-bg")), cap = a.timeout_sec || 0;
     solid.style.width = g.split.toFixed(3) + "%";
     var fill = solid.appendChild(lkEl("div", "lk-run-prog")).appendChild(lkEl("div", "lk-run-prog-fill"));
@@ -372,10 +457,10 @@
     c.style.maxWidth = (g.tail ? Math.max(g.width, 99.5 - g.left) / g.width * 100 : 100).toFixed(2) + "%";
     var top = c.appendChild(lkEl("div", "lk-run-top"));
     top.appendChild(lkEl("i", "lk-run-dot"));
-    top.appendChild(lkEl("span", "lk-run-addr", a.session_address || (a.external ? lkT("js.lk.external") : a.owner || "")));
+    top.appendChild(lkEl("span", "lk-run-addr", lkSessionLeadLabel(a)));
     lkAppendBadges(top, a, true);
-    var meta = c.appendChild(lkEl("div", "lk-run-meta"));
-    meta.appendChild(lkEl("span", "lk-run-cmd", a.short_label));
+    var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a);
+    if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
     lkLive(meta.appendChild(lkEl("span", "lk-run-time")), started, cap, "time");
     lkBarEvents(bar, "active", a, h);
   }
@@ -422,9 +507,11 @@
     else {
       var ul = P.appendChild(lkEl("div", "lk-q-list"));
       list.forEach(function (q) {
-        var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), q.short_label));
+        var qs = lkSessionLeadLabel(q), qsub = lkItemSub(q), qfull = lkSessionFullChain(q);
+        var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), q.cwd ? qfull + " — " + q.cwd : qfull));
         r.setAttribute("data-lk-id", q.attempt_id);
-        r.appendChild(lkEl("span", "lk-qrow-title", q.short_label));
+        r.appendChild(lkEl("span", "lk-qrow-title", qs));
+        if (qsub) r.appendChild(lkEl("span", "lk-qrow-sub", qsub));
         lkAppendBadges(r, q, true);
         lkLiveWait(r.appendChild(lkEl("span", "lk-qrow-wait")), q.enqueued_at);
         r.addEventListener("click", function (e) { e.stopPropagation(); lkSelect(q.attempt_id); });
@@ -448,10 +535,11 @@
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
     }
-    T.appendChild(lkEl("pre", "lk-tip-cmd", "$ " + it.command));
+    T.appendChild(lkEl("div", "lk-tip-stem lk-tip-chain", lkSessionFullChain(it)));
+    if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
-      if (it.session_address) span(lkT("js.lk.tip.session", it.session_address));
+      if (it.session_address && !lkSessionSegs(it).length) span(lkT("js.lk.tip.session", it.session_address));
       span(lkT("js.lk.k.since", lkClock(it.started_at || it.seen_at, true)));
     } else {
       span(lkClock(it.started_at || it.finished_at, true) + " ~ " + lkClock(it.finished_at, true));
@@ -523,8 +611,16 @@
         dq.setAttribute("aria-describedby", why.id);
       }
     }
-    var r2 = I.appendChild(lkEl("div", "lk-insp-r2")), cmd = r2.appendChild(lkEl("code", "lk-insp-cmd", "$ " + it.command));
+    var who = I.appendChild(lkEl("div", "lk-insp-who")), isub = lkItemSub(it);
+    who.appendChild(lkEl("strong", "lk-insp-stem lk-insp-chain", lkSessionFullChain(it)));
+    if (isub) who.appendChild(lkEl("span", "lk-insp-sub", isub));
+    if (it.cwd) who.appendChild(lkEl("span", "lk-insp-cwd", it.cwd)).title = it.cwd;
+    var r2 = I.appendChild(lkEl("div", "lk-insp-r2")), cmd = r2.appendChild(lkEl("code", "lk-insp-cmd", "$ " + lkCmdDisplay(it.command)));
     cmd.title = (it.cwd ? "[" + it.cwd + "] " : "") + it.command;
+    cmd.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(it.command).catch(function () {});
+      lkBanner(lkT("js.lk.copied", it.command), "ok");
+    });
     var kv = r2.appendChild(lkEl("div", "lk-insp-kv")), put = function (t, cls) { return kv.appendChild(lkEl("span", cls || null, t)); };
     if (kind === "active") {
       var st = it.started_at || it.seen_at;

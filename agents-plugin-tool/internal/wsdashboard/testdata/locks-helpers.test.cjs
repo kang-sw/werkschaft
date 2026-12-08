@@ -206,6 +206,73 @@ test('multi-slot labels, placement strings, and exclusive sibling coverage', () 
   assert.equal(viewCtx.lkExclCovers({ lane: 'excl', slot: 'excl#0', slots: [0], exclusive: false }, { key: 'excl#1', lane: 'excl', slot_index: 1, capacity: 2 }), false);
 });
 
+test('worker path stem labels replace commands on collapsed surfaces', () => {
+  const viewCtx = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const ctxOf = c => ({ ...viewCtx.lkCwdContext(c) });
+  assert.deepEqual(ctxOf('D:\\Workspace\\Repos\\.ws-worktrees\\devenv\\chowder-pectin-wince\\'), { stem: 'chowder-pectin-wince', repo: 'devenv', subdir: '' });
+  assert.deepEqual(ctxOf('D:/Workspace/Repos/.ws-worktrees/devenv/chowder-pectin-wince/agents-plugin-tool/internal'), { stem: 'chowder-pectin-wince', repo: 'devenv', subdir: 'agents-plugin-tool/internal' });
+  assert.equal(viewCtx.lkCwdStem('D:\\Workspace\\Repos\\devenv'), 'devenv');
+  assert.deepEqual(ctxOf('/home/u/devenv/src'), { stem: 'devenv', repo: '', subdir: 'src' });
+  assert.equal(viewCtx.lkCwdStem(''), '');
+  const tr = k => (k === 'js.lk.external' ? 'external' : k);
+  assert.equal(viewCtx.lkItemStem({ cwd: 'C:\\w\\proj' }, tr), 'proj');
+  assert.equal(viewCtx.lkItemStem({ session_address: 's/1', owner: 'o' }, tr), 's/1');
+  assert.equal(viewCtx.lkItemStem({ external: true, owner: 'o' }, tr), 'external');
+  assert.equal(viewCtx.lkItemStem({ owner: 'o', lane: 'heavy' }, tr), 'o');
+  assert.equal(viewCtx.lkItemStem({ lane: 'heavy' }, tr), 'heavy');
+  assert.equal(viewCtx.lkItemSub({ cwd: 'D:/r/.ws-worktrees/devenv/wt/sub', session_address: 'claude-1' }, tr), 'claude-1 · devenv · sub');
+  assert.equal(viewCtx.lkItemSub({ cwd: 'D:/r/devenv', owner: 'abc', lane: 'heavy' }, tr), 'heavy');
+  assert.equal(viewCtx.lkItemSub({ session_address: 's/1', owner: 'o' }, tr), 'o');
+});
+
+test('session_path drives compact lead labels and the full hover/inspector chain', () => {
+  const viewCtx = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const tr = k => (k === 'js.lk.external' ? 'external' : k);
+  const cwd = 'D:/r/.ws-worktrees/devenv/wt-a/internal';
+  const lead = { cwd, session_path: { root_dir: 'devenv', branch: 'impl/x', lead_label: 'Lead A' } };
+  const deep = { cwd, session_path: { root_dir: 'devenv', branch: 'impl/x', lead_label: 'Lead A', subagents: ['child', 'grand'] } };
+  assert.equal(viewCtx.lkSessionLeadLabel(lead, tr), 'devenv / impl/x / Lead A');
+  assert.equal(viewCtx.lkSessionFullChain(lead, tr), 'devenv / impl/x / Lead A');
+  assert.equal(viewCtx.lkSessionLeadLabel(deep, tr), 'devenv / impl/x / Lead A', 'compact stops at the lead');
+  assert.equal(viewCtx.lkSessionFullChain(deep, tr), 'devenv / impl/x / Lead A / child / grand');
+  // Empty segments (detached HEAD, unlabeled) are omitted without stray separators.
+  const detached = { session_path: { root_dir: 'devenv', lead_label: 'Lead D', subagents: ['', 'c'] } };
+  assert.equal(viewCtx.lkSessionLeadLabel(detached, tr), 'devenv / Lead D');
+  assert.equal(viewCtx.lkSessionFullChain(detached, tr), 'devenv / Lead D / c');
+  // Without session_path (external, evicted history, older payloads) the stem is used.
+  assert.equal(viewCtx.lkSessionLeadLabel({ cwd }, tr), 'wt-a');
+  assert.equal(viewCtx.lkSessionFullChain({ cwd }, tr), 'wt-a');
+  assert.equal(viewCtx.lkSessionLeadLabel({ external: true }, tr), 'external');
+  assert.equal(viewCtx.lkSessionLeadLabel({ cwd, session_path: {} }, tr), 'wt-a');
+  // The sub line only adds what the identity line lacks.
+  assert.equal(viewCtx.lkItemSub(lead, tr), 'wt-a · internal');
+  assert.equal(viewCtx.lkItemSub(deep, tr), 'wt-a · internal · +2');
+  assert.equal(viewCtx.lkItemSub({ cwd: 'D:/r/devenv', session_path: { root_dir: 'devenv', lead_label: 'L' } }, tr), '');
+});
+
+test('lkMatch searches session_path on every list', () => {
+  const it = { host_id: 'local', command: 'make', session_path: { root_dir: 'devenv', branch: 'impl/feature-x', lead_label: 'Lead A', subagents: ['reviewer-1'] } };
+  ['active', 'queued', 'history'].forEach(kind => {
+    ['devenv', 'feature-x', 'lead a', 'reviewer-1'].forEach(q => assert.equal(ctx.lkMatch('all', q, kind, it), true, kind + ' ' + q));
+    assert.equal(ctx.lkMatch('all', 'nope', kind, it), false);
+  });
+  assert.equal(ctx.lkMatch('all', 'zzz', 'active', { host_id: 'local', command: 'x' }), false, 'absent session_path is harmless');
+});
+
+test('inspector strips shell wrappers from the displayed command only', () => {
+  const viewCtx = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  assert.equal(viewCtx.lkCmdDisplay('C:\\Program Files\\Git\\usr\\bin\\bash.exe -c export _=1; go test ./...'), 'export _=1; go test ./...');
+  assert.equal(viewCtx.lkCmdDisplay('"C:\\Program Files\\Git\\bin\\bash.exe" -lc "make test"'), 'make test');
+  assert.equal(viewCtx.lkCmdDisplay("/usr/bin/bash -c 'echo hi'"), 'echo hi');
+  assert.equal(viewCtx.lkCmdDisplay('bash -c ls'), 'ls');
+  assert.equal(viewCtx.lkCmdDisplay('go test ./...'), 'go test ./...');
+  assert.equal(viewCtx.lkCmdDisplay('cd /x && /bin/bash -c y'), 'cd /x && /bin/bash -c y');
+  assert.equal(viewCtx.lkCmdDisplay(''), '');
+});
+
 // T0: a client built before the locks event existed has no events.locks entry.
 // The dispatch guard must drop the frame without calling or throwing.
 test('T0: a pre-change stream client ignores the locks event', () => {
