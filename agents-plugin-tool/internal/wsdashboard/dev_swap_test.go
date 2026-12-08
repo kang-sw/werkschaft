@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const devSwapRoute = "/api/dev/live-source/swap"
@@ -271,15 +272,44 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(worktree)); w.Code != 200 {
 		t.Fatalf("worktree swap = %d %s", w.Code, w.Body.String())
 	}
-	if got := nextDevAssetID(t, events); got == embeddedID || strings.HasPrefix(got, "dev-error-") {
-		t.Fatalf("worktree swap id = %s", got)
+	liveID := nextDevAssetID(t, events)
+	if liveID == embeddedID || strings.HasPrefix(liveID, "dev-error-") {
+		t.Fatalf("worktree swap id = %s", liveID)
 	}
 	w := serve(f.d, local, http.MethodPost, "/dev/ems/revert", "")
 	if w.Code != 303 || wsdevassets.Current().Root != nil {
 		t.Fatalf("revert = %d", w.Code)
 	}
-	if got := nextDevAssetID(t, events); got != embeddedID {
-		t.Fatalf("revert id %s, want %s", got, embeddedID)
+	// Windows may deliver delayed CopyFS write notifications after the new
+	// root's watcher is armed. Each revision emits an assets event even when
+	// its content ID is unchanged; those live events can precede the revert.
+	// Ignore only that known live ID, and require the next changed ID to be
+	// exactly the original embedded ID, within one bounded event budget.
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	defer timer.Stop()
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("stream closed waiting for reverted assets")
+			}
+			if ev.name != "assets" {
+				continue
+			}
+			var got assetsEvent
+			if err := json.Unmarshal([]byte(ev.data), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ID == liveID {
+				continue
+			}
+			if got.ID != embeddedID {
+				t.Fatalf("revert id %s, want %s", got.ID, embeddedID)
+			}
+			return
+		case <-timer.C:
+			t.Fatalf("stream never reverted from %s to %s", liveID, embeddedID)
+		}
 	}
 }
 
