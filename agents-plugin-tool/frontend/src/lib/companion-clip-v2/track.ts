@@ -61,6 +61,7 @@ export interface TrackMemory {
   cue?: Cue;
   last?: Channel;
   from?: Channel;
+  fromIKPoint?: Vec3;
   pin?: Transform;
   propRest?: Transform;
 }
@@ -374,6 +375,15 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     memory.cue = cue;
     memory.pin = undefined;
     memory.propRest = undefined;
+    // Keep the captured interruption pose, but move its origin with a shared
+    // live target anchor. Freezing the world point makes a long overlap lag
+    // behind a moving prop. Unrelated anchors retain ordinary pose blending.
+    memory.fromIKPoint = cue.kind === "ik" && previous?.kind === "ik" && !track.releaseFrom
+      && cue.solver === previous.solver && cue.tip === previous.tip
+      && !isPin(cue.target) && !isPin(previous.target)
+      && cue.target.anchors.some(a => previous.target !== "pin" && !isPin(previous.target)
+        && previous.target.anchors.some(b => a.name === b.name))
+      ? vector(cue.target, frame) : undefined;
   }
   const u = track.fraction >= 1 ? 1 : ease(track.fraction, cue.ease);
   let next: Channel | undefined;
@@ -381,7 +391,12 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     if (memory.from?.kind === "ik") next = { ...memory.from, weight: memory.from.weight * (1 - clamp(u)) };
   } else {
     const target = evaluate(cue, frame, host, memory, totalAtCue, effector);
-    if (target) next = transition(cue, memory.from, target, u, frame);
+    let from = memory.from;
+    if (target?.kind === "ik" && from?.kind === "ik" && memory.fromIKPoint && !from.blendFrom) {
+      const point = cue.kind === "ik" && !isPin(cue.target) ? vector(cue.target, frame) : undefined;
+      if (point) from = { ...from, point: add(from.point, sub(point, memory.fromIKPoint)) };
+    }
+    if (target) next = transition(cue, from, target, u, frame);
   }
   let candidate = finiteChannel(next) ? next : frame.scrub ? undefined : memory.last;
   if (omitPalm && candidate?.kind === "ik") candidate = withoutPalm(candidate);
