@@ -180,7 +180,15 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	}
 	var output diagnosticBuffer
 	cmd.Stdout, cmd.Stderr = &output, &output
-	if err := cmd.Run(); err != nil {
+	// Bound inherited pipe handles even if a hook leaves descendants behind.
+	cmd.WaitDelay = time.Second
+	stop, err := startExternalSync(cmd)
+	if err != nil {
+		return fmt.Errorf("external sync: %w", err)
+	}
+	waitErr := cmd.Wait()
+	// A successful shell exit does not release ownership of its descendants.
+	if err := errors.Join(waitErr, stop()); err != nil {
 		return fmt.Errorf("external sync: %w: %s", err, output.String())
 	}
 	return nil
