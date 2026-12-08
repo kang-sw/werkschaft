@@ -10,7 +10,7 @@
     ssh: { name: "exec.locked", tag: "ssh", glyph: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="3.2" width="11.4" height="4.6" rx="1.4"/><rect x="3.3" y="10.2" width="11.4" height="4.6" rx="1.4"/><path d="M9 7.8v2.4"/><circle cx="5.9" cy="5.5" r=".7" fill="currentColor" stroke="none"/><circle cx="5.9" cy="12.5" r=".7" fill="currentColor" stroke="none"/></svg>' }
   };
   var $ = function (id) { return document.getElementById(id); };
-  var S = { tree: null, jobs: [], now: Date.now(), popup: false, focus: null, active: "", seen: {}, loaded: false, error: null, hoverKey: "", scheduled: 0, lastSig: "", shape: "circle", frame: 0 };
+  var S = { tree: null, jobs: [], now: Date.now(), popup: false, focus: null, active: "", seen: {}, loaded: false, error: null, hoverKey: "", scheduled: 0, lastSig: "", shape: "micro-pill", scale: "compact", frame: 0 };
   var edges = [], registry = {};
 
   function fmt(ms) { var s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? h + ":" + p2(m % 60) + ":" + p2(s % 60) : m + ":" + p2(s % 60); }
@@ -74,10 +74,14 @@
     return wrap;
   }
   /* ---- exec silhouettes (SVG outline so dashed queued edges are crisp on every shape) ---- */
+  /* sizes per scale: [w, h, w when xN, glyph px]; Agent badge is 30px so every exec badge is <= 20px (<= 67%) */
   var SHAPES = {
-    circle: { w: 26, h: 26, label: "Circle", ko: "구형" }, diamond: { w: 30, h: 30, label: "Diamond", ko: "마름모" },
-    hexagon: { w: 28, h: 26, label: "Hexagon", ko: "육각형" }, pill: { w: 40, h: 22, wn: 60, label: "Pill", ko: "가로 캡슐" },
-    chamfer: { w: 26, h: 26, label: "Chamfer", ko: "모따기 칩" }, squircle: { w: 24, h: 24, label: "v2 Ref", ko: "기존 사각" }
+    "micro-pill": { label: "Micro Pill", ko: "초소형 가로 필", compact: [24, 18, 29, 11], tiny: [21, 16, 28, 10] },
+    "mini-circle": { label: "Mini Circle", ko: "미니 원형", compact: [20, 20, 20, 11], tiny: [18, 18, 18, 10] },
+    "mini-diamond": { label: "Mini Diamond", ko: "미니 마름모", compact: [20, 20, 20, 10], tiny: [18, 18, 18, 9] },
+    "mini-hex": { label: "Mini Hex", ko: "미니 육각", compact: [20, 20, 20, 11], tiny: [18, 18, 18, 10] },
+    "mini-chip": { label: "Mini Chip", ko: "미니 모따기 칩", compact: [20, 18, 20, 11], tiny: [18, 16, 18, 10] },
+    "tonal-bare": { label: "Borderless Tonal", ko: "무테 미니 토널", compact: [22, 18, 29, 11], tiny: [19, 16, 28, 10] }
   };
   function rpoly(pts, r) {
     var d = "";
@@ -90,19 +94,20 @@
     return d + "Z";
   }
   function shapeD(shape, w, h) {
-    var i = .8, x1 = w - i, y1 = h - i, cx = w / 2, cy = h / 2, r;
-    if (shape === "circle") { r = w / 2 - i; return "M" + i + " " + cy + "a" + r + " " + r + " 0 1 0 " + 2 * r + " 0a" + r + " " + r + " 0 1 0 " + (-2 * r) + " 0Z"; }
-    if (shape === "pill") { r = h / 2 - i; return "M" + (i + r) + " " + i + "H" + (x1 - r) + "A" + r + " " + r + " 0 0 1 " + (x1 - r) + " " + y1 + "H" + (i + r) + "A" + r + " " + r + " 0 0 1 " + (i + r) + " " + i + "Z"; }
-    if (shape === "squircle") { r = 7; return "M" + (i + r) + " " + i + "H" + (x1 - r) + "A" + r + " " + r + " 0 0 1 " + x1 + " " + (i + r) + "V" + (y1 - r) + "A" + r + " " + r + " 0 0 1 " + (x1 - r) + " " + y1 + "H" + (i + r) + "A" + r + " " + r + " 0 0 1 " + i + " " + (y1 - r) + "V" + (i + r) + "A" + r + " " + r + " 0 0 1 " + (i + r) + " " + i + "Z"; }
-    if (shape === "diamond") return rpoly([[cx, i], [x1, cy], [cx, y1], [i, cy]], 4);
-    if (shape === "hexagon") return rpoly([[w * .25, i], [w * .75, i], [x1, cy], [w * .75, y1], [w * .25, y1], [i, cy]], 3);
-    var c = 7; return rpoly([[c, i], [w - c, i], [x1, c], [x1, h - c], [w - c, y1], [c, y1], [i, h - c], [i, c]], 1.4);
+    var i = .7, x1 = w - i, y1 = h - i, cx = w / 2, cy = h / 2, r;
+    function rr(r) { return "M" + (i + r) + " " + i + "H" + (x1 - r) + "A" + r + " " + r + " 0 0 1 " + x1 + " " + (i + r) + "V" + (y1 - r) + "A" + r + " " + r + " 0 0 1 " + (x1 - r) + " " + y1 + "H" + (i + r) + "A" + r + " " + r + " 0 0 1 " + i + " " + (y1 - r) + "V" + (i + r) + "A" + r + " " + r + " 0 0 1 " + (i + r) + " " + i + "Z"; }
+    if (shape === "mini-circle") { r = w / 2 - i; return "M" + i + " " + cy + "a" + r + " " + r + " 0 1 0 " + 2 * r + " 0a" + r + " " + r + " 0 1 0 " + (-2 * r) + " 0Z"; }
+    if (shape === "micro-pill") return rr(h / 2 - i);
+    if (shape === "tonal-bare") return rr(h / 3);
+    if (shape === "mini-diamond") return rpoly([[cx, i], [x1, cy], [cx, y1], [i, cy]], 3);
+    if (shape === "mini-hex") return rpoly([[w * .27, i], [w * .73, i], [x1, cy], [w * .73, y1], [w * .27, y1], [i, cy]], 2.4);
+    var c = 5; return rpoly([[c, i], [w - c, i], [x1, c], [x1, h - c], [w - c, y1], [c, y1], [i, h - c], [i, c]], 1.1);
   }
-  function shapeDims(shape, n) { var s = SHAPES[shape]; return { w: shape === "pill" && n > 1 ? s.wn : s.w, h: s.h }; }
+  function shapeDims(shape, n) { var s = SHAPES[shape][S.scale]; return { w: n > 1 ? s[2] : s[0], h: s[1], gl: s[3] }; }
   function shapeSvg(shape, w, h, cls, full) {
     var d = shapeD(shape, w, h), svg = document.createElementNS(SVGNS, "svg");
     svg.setAttribute("class", cls); svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("aria-hidden", "true");
-    (full ? ["xk-fill", "xk-tint", "xk-edge"] : ["xk-fill", "xk-edge"]).forEach(function (c) { var p = document.createElementNS(SVGNS, "path"); p.setAttribute("class", c); p.setAttribute("d", d); svg.appendChild(p); });
+    ["xk-fill", "xk-edge"].forEach(function (c) { var p = document.createElementNS(SVGNS, "path"); p.setAttribute("class", c); p.setAttribute("d", d); svg.appendChild(p); });
     return svg;
   }
   /* shared badge builder: tree (interactive button) and comparison strip (static span) */
@@ -113,7 +118,7 @@
     if (n > 2) slot.classList.add("xk-3");
     if (n > 1) { slot.classList.add("xk-stack"); if (n > 2) slot.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-layer l2")); slot.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-layer l1")); }
     var btn = el(o.id ? "button" : "span", "hud-node xk"); if (o.id) { btn.type = "button"; btn.setAttribute("data-id", o.id); }
-    btn.setAttribute("data-state", o.state); btn.style.setProperty("--w", dm.w + "px"); btn.style.setProperty("--h", dm.h + "px");
+    btn.setAttribute("data-state", o.state); btn.style.setProperty("--w", dm.w + "px"); btn.style.setProperty("--h", dm.h + "px"); btn.style.setProperty("--gl", dm.gl + "px");
     btn.setAttribute("aria-label", o.label);
     btn.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-shape", true));
     btn.appendChild(el("span", "xk-dot"));
@@ -140,7 +145,7 @@
   }
   function renderStrip() {
     var g = $("cmp-g"); g.textContent = "";
-    ["Shape", "Agent", "Running · 8f 1.5s breathe", "Stacked ×3", "Queued ≥1m · dashed", "Failed · muted red"].forEach(function (t) { g.appendChild(el("div", "ch", t)); });
+    ["Variant", "Agent", "Running · base↔dim 8f 1.5s", "Stacked ×3", "Queued ≥1m · dashed", "Failed · muted red"].forEach(function (t) { g.appendChild(el("div", "ch", t)); });
     var COLS = [["running", 1], ["stacked", 3], ["queued", 1], ["failed", 1]];
     Object.keys(SHAPES).forEach(function (sh) {
       var rl = el("button", "rl"); rl.type = "button"; rl.setAttribute("data-shape", sh); rl.innerHTML = SHAPES[sh].label + "<small>" + SHAPES[sh].ko + "</small>";
@@ -160,8 +165,13 @@
   function syncStrip() { document.querySelectorAll("#cmp-g .rl, #cmp-g .cell").forEach(function (n) { n.classList.toggle("on", n.getAttribute("data-shape") === S.shape); }); }
   function setShape(v) {
     if (!SHAPES[v]) return; S.shape = v; hideTip();
-    document.querySelectorAll('[data-seg="shape"] button').forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-v") === v ? "true" : "false"); });
+    $("shape-sel").value = v;
     syncStrip(); if (S.tree) renderTree();
+  }
+  function setScale(v) {
+    if (v !== "compact" && v !== "tiny") return; S.scale = v; hideTip(); document.documentElement.setAttribute("data-scale", v);
+    document.querySelectorAll('[data-seg="scale"] button').forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-v") === v ? "true" : "false"); });
+    renderStrip(); if (S.tree) renderTree();
   }
   function renderTree() {
     var roots = $("hud-roots"), groups = visibleGroups();
@@ -378,11 +388,21 @@
   /* controls */
   function seg(name, fn) { var box = document.querySelector('[data-seg="' + name + '"]'); box.addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; box.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); }); fn(b.getAttribute("data-v")); }); }
   seg("theme", function (v) { if (v === "light") document.documentElement.setAttribute("data-theme", "light"); else document.documentElement.removeAttribute("data-theme"); scheduleLines(); });
-  seg("shape", setShape);
-  function applyFrame() { var r = document.documentElement; r.style.setProperty("--bm", "var(--bt" + S.frame + ")"); $("mo-frame").textContent = "frame " + (S.frame + 1) + "/8"; }
-  seg("motion", function (v) { var r = document.documentElement; r.setAttribute("data-motion", v); $("mo-step").hidden = $("mo-frame").hidden = v !== "step"; if (v === "step") applyFrame(); });
+  seg("scale", function (v) { setScale(v); scheduleLines(); });
+  $("shape-sel").addEventListener("change", function (e) { setShape(e.target.value); scheduleLines(); });
+  var BT = [1, .88, .72, .58, .5, .58, .72, .88];
+  function showFrame(f) { $("mo-frame").textContent = "frame " + (f + 1) + "/8 · opacity " + BT[f].toFixed(2); }
+  function applyFrame() { document.documentElement.style.setProperty("--bm", "var(--bt" + S.frame + ")"); showFrame(S.frame); }
+  /* live readout: derive the held frame from the running CSS animation's own clock */
+  function pollFrame() {
+    if (document.documentElement.getAttribute("data-motion") === "step") return;
+    var a = document.getAnimations().filter(function (x) { return x.animationName === "exec-breathe"; })[0];
+    if (!a) { showFrame(0); return; }
+    S.frame = Math.floor(((a.currentTime || 0) % 1500) / 187.5) % 8; showFrame(S.frame);
+  }
+  setInterval(pollFrame, 50);
+  seg("motion", function (v) { document.documentElement.setAttribute("data-motion", v); $("mo-step").hidden = v !== "step"; if (v === "step") applyFrame(); });
   $("mo-step").addEventListener("click", function () { S.frame = (S.frame + 1) % 8; applyFrame(); });
-  document.querySelector('[data-seg="shape"]').addEventListener("click", function () { scheduleLines(); });
   $("cmp-g").addEventListener("click", function (e) { var b = e.target.closest(".rl"); if (b) setShape(b.getAttribute("data-shape")); });
   $("sc-start").addEventListener("click", function () { MockApi.startJob($("sc-owner").value, $("sc-kind").value, 40); });
   $("sc-skip").addEventListener("click", function () { MockApi.skipToBoundary(); });
@@ -394,6 +414,7 @@
   document.querySelectorAll(".legend .xl-emb").forEach(function (n) { n.innerHTML = KIND[n.getAttribute("data-k")].glyph; });
 
   var qs = location.hash || ""; if (qs.indexOf("light") >= 0) { document.documentElement.setAttribute("data-theme", "light"); document.querySelector('[data-seg="theme"] [data-v="light"]').click(); }
+  if (qs.indexOf("scale=tiny") >= 0) setScale("tiny");
   Object.keys(SHAPES).forEach(function (s) { if (qs.indexOf("shape=" + s) >= 0) setShape(s); });
   if (qs.indexOf("motion=pause") >= 0) document.querySelector('[data-seg="motion"] [data-v="pause"]').click();
   if (qs.indexOf("motion=step") >= 0) document.querySelector('[data-seg="motion"] [data-v="step"]').click();
