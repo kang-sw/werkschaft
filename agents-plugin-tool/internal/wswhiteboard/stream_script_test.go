@@ -66,7 +66,9 @@ E.prototype.appendChild=function(n){this.insertBefore(n,null);return n;};
 function size(n){if(n.tag==='template')return 0;if(n.matches('.timeline-row'))return +(n.getAttribute('data-height')||400);return n.children.reduce(function(s,c){return s+size(c);},0);}
 var geometry=[],guard=false;
 E.prototype.getBoundingClientRect=function(){if(guard){var t=this.closest('.topic');check('owner unfolds before geometry',t&&t.getAttribute('data-size'),'base');geometry.push(this.id);}return {top:0,bottom:size(this),height:size(this)};};
-var loads=0,keeps=[],jumps=[],frames=[];
+// Drive the browser rAF fallback deterministically; Node's native
+// MessageChannel otherwise queues work outside this fixture's flush().
+var MessageChannel=undefined,loads=0,keeps=[],jumps=[],frames=[];
 window.requestAnimationFrame=function(fn){frames.push(fn);};
 window.setTimeout=function(){};window.clearTimeout=function(){};
 window.getComputedStyle=function(){return {position:'static'};};
