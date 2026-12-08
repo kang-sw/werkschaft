@@ -35,19 +35,20 @@ type nudgeTarget struct{ key, root string }
 // pages or MCP connections. It never ensures/touches keys or converts absent
 // boards. Direct key/row reads are also the bounded under-folder-lock gate.
 type WhiteboardNudges struct {
-	records      *SessionRecordCaches
-	cache, dir   string
-	agents       WhiteboardNudgeAgents
-	log          io.Writer
-	now          func() time.Time
-	alive        func(int) bool
-	tickets      func(root string) wswhiteboard.TicketResolver
-	interval     time.Duration
-	start, close sync.Once
-	stop, exited chan struct{}
-	changed      chan struct{}
-	mu           sync.Mutex
-	pending      map[nudgeTarget]bool
+	records            *SessionRecordCaches
+	registrationLookup func(string) (wsdashboard.Registration, bool)
+	cache, dir         string
+	agents             WhiteboardNudgeAgents
+	log                io.Writer
+	now                func() time.Time
+	alive              func(int) bool
+	tickets            func(root string) wswhiteboard.TicketResolver
+	interval           time.Duration
+	start, close       sync.Once
+	stop, exited       chan struct{}
+	changed            chan struct{}
+	mu                 sync.Mutex
+	pending            map[nudgeTarget]bool
 	// Discovery is serialized by run; deliveryGate deliberately never uses it.
 	known       map[string]nudgeKeyIdentity // collision evidence retained between recovery scans
 	identities  map[string]nudgeIdentity
@@ -430,7 +431,7 @@ func (n *WhiteboardNudges) deliveryGate(t nudgeTarget) func() bool {
 		return func() bool { return false }
 	}
 	id := wsmailbox.ReplyID(t.key)
-	reg, err := wsdashboard.ReadRegistration(n.dir, id)
+	reg, err := n.initialRegistration(id)
 	if err != nil {
 		return func() bool { return false }
 	}
@@ -504,7 +505,7 @@ func (m *memoTicketResolver) TicketStatus(stem string) (string, bool) {
 // queries the runner or grants delivery authority; deliveryGate still checks
 // identity, owning runner and fresh process evidence immediately before send.
 func (n *WhiteboardNudges) registrationEligible(t nudgeTarget) bool {
-	r, err := wsdashboard.ReadRegistration(n.dir, wsmailbox.ReplyID(t.key))
+	r, err := n.initialRegistration(wsmailbox.ReplyID(t.key))
 	if err != nil || r.SchemaVersion != 1 || r.Project != t.root || r.Agent || r.HostStopped {
 		return false
 	}

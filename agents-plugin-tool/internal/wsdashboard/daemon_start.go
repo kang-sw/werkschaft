@@ -424,6 +424,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
+		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()
 	d.openInsights()
@@ -486,6 +487,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		if d.agents != nil {
 			d.agents.Close()
+		}
+		if d.index != nil {
+			d.index.Close()
 		}
 		// OnMetaReady may have opened daemon-owned stores before the runner
 		// started. Drain them under the singleton on publication failure too.

@@ -236,20 +236,21 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			root = hello.Cwd
 		}
 		opts := mcp.ServerOptions{
-			SessionRecords: h.sessionRecords,
-			BoardOwner:     true,
-			Boards:         h.boards,
-			DoStates:       h.doStates,
-			WhiteboardSeen: h.whiteboardSeen,
-			Root:           root,
-			Notes:          h.notes,
-			Version:        version,
-			SourceCommit:   sourceCommit,
-			Env:            env,
-			OwnerPID:       hello.OwnerPID,
-			Harness:        hello.Harness,
-			Diag:           prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
-			MailLabels:     h.mailLabels,
+			SessionRecords:     h.sessionRecords,
+			RegistrationLookup: h.registration,
+			BoardOwner:         true,
+			Boards:             h.boards,
+			DoStates:           h.doStates,
+			WhiteboardSeen:     h.whiteboardSeen,
+			Root:               root,
+			Notes:              h.notes,
+			Version:            version,
+			SourceCommit:       sourceCommit,
+			Env:                env,
+			OwnerPID:           hello.OwnerPID,
+			Harness:            hello.Harness,
+			Diag:               prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
+			MailLabels:         h.mailLabels,
 		}
 		if h.remote != nil {
 			opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote

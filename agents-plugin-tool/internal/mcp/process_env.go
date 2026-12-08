@@ -54,6 +54,8 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
 	SessionRecords *SessionRecordCaches
+	// RegistrationLookup serves daemon-indexed raw rows; misses read the file.
+	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
@@ -294,6 +296,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
 	s.sessions.records = opts.SessionRecords
+	s.registrationLookup = opts.RegistrationLookup
 	s.doStates = opts.DoStates
 	s.sessions.doStates = s.existingDoStateStores
 	s.whiteboardSeen = opts.WhiteboardSeen

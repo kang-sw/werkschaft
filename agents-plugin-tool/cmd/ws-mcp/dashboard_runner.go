@@ -24,13 +24,14 @@ func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func
 }
 
 type companionRunnerHooks struct {
-	sessionRecords *mcp.SessionRecordCaches
-	remote         *remoteMailbox
-	onTurnEnd      func(role, replyID, wsKey, status, errText string)
-	onActivity     func(role, replyID, wsKey string)
-	onFilesWritten func(role, replyID, wsKey string)
-	studioContext  func(replyID string) string
-	onClose        func(role, replyID, wsKey, reason string)
+	sessionRecords     *mcp.SessionRecordCaches
+	registrationLookup func(string, string) (wsdashboard.Registration, bool)
+	remote             *remoteMailbox
+	onTurnEnd          func(role, replyID, wsKey, status, errText string)
+	onActivity         func(role, replyID, wsKey string)
+	onFilesWritten     func(role, replyID, wsKey string)
+	studioContext      func(replyID string) string
+	onClose            func(role, replyID, wsKey, reason string)
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
@@ -73,9 +74,11 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	var runner *wsagent.Runner
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
 	mail.ShareSessionRecords(companion.sessionRecords)
+	mail.SetRegistrationLookup(companion.registrationLookup)
 	render := func(reg wsagent.BackendRegistration) mcp.HostedRender {
 		r := hostedRender(reg, boards, runner)
 		r.SessionRecords = companion.sessionRecords
+		r.RegistrationLookup = companion.registrationLookup
 		return r
 	}
 	var remote wsagent.RemoteMailHooks

@@ -319,7 +319,7 @@ func (d *Daemon) guideOwnerLive(owner string) bool {
 	if d.dir == "" {
 		return false
 	}
-	reg, err := ReadRegistration(d.dir, owner)
+	reg, err := d.readIndexedRegistration(owner)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			// An unreadable row is not proof the session ended; keep the

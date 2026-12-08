@@ -415,7 +415,7 @@ retry:
 	}
 	if sess.reg.ReplyID == "" && !sess.daemonRow {
 		// Before this server's first write or removal for the session.
-		if row, err := wsdashboard.ReadRegistration(dir, sess.replyID); err == nil && row.Hosted {
+		if row, err := s.readDashboardRegistration(dir, sess.replyID); err == nil && row.Hosted {
 			sess.daemonRow = true
 		}
 	}

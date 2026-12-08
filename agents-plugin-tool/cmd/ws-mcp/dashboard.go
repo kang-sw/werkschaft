@@ -127,7 +127,7 @@ func dashboardCommand(args []string) {
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
-	records, sessions := newDaemonSessionRecords(boards)
+	records, sessions, readers := newDaemonReaders(boards)
 	wsmailbox.EnablePersistent()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
@@ -154,7 +154,7 @@ func dashboardCommand(args []string) {
 		}
 	}
 	var companionRT atomic.Pointer[companionRuntime]
-	companionHooks := companionRunnerHooks{sessionRecords: records,
+	companionHooks := companionRunnerHooks{sessionRecords: records, registrationLookup: readers.registration,
 		onTurnEnd: func(role, replyID, wsKey, status, errText string) {
 			if rt := companionRT.Load(); rt != nil {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)
@@ -304,7 +304,7 @@ func dashboardCommand(args []string) {
 		})
 	}
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
-	nudges.ShareSessionRecords(records)
+	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
 	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
@@ -540,7 +540,7 @@ func dashboardCommand(args []string) {
 	werkUsage.Store(&werkUsageFn)
 	harnessTokenUsageFn := daemon.RecordHarnessTokenUsage
 	harnessTokenUsage.Store(&harnessTokenUsageFn)
-	host.live.Store(daemon)
+	readers.bind(host, daemon)
 	labels.daemon.Store(daemon)
 	daemon.SetCompanionHolderAlive(companion.IsHolderAlive)
 	daemon.SetCompanionWake(companion.OnUserWake)

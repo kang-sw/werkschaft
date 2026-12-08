@@ -1,6 +1,11 @@
 package main
 
-import "github.com/kang-sw/devenv/internal/mcp"
+import (
+	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
 
 // One registry spans caller cache roots while each server retains its own
 // environment, board owner and do-state bindings.
@@ -9,4 +14,40 @@ func newDaemonSessionRecords(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCa
 	src := mcp.NewDashboardSessionSource(boards)
 	src.ShareSessionRecords(records)
 	return records, src
+}
+
+type daemonReaders struct {
+	live atomic.Pointer[wsdashboard.Daemon]
+}
+
+func newDaemonReaders(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCaches, *mcp.DashboardSessionSource, *daemonReaders) {
+	records, src := newDaemonSessionRecords(boards)
+	return records, src, &daemonReaders{}
+}
+
+func (r *daemonReaders) registration(dir, id string) (wsdashboard.Registration, bool) {
+	return daemonRegistration(r.live.Load(), dir, id)
+}
+
+func (h *proxyHost) registration(dir, id string) (wsdashboard.Registration, bool) {
+	return daemonRegistration(h.live.Load(), dir, id)
+}
+
+func daemonRegistration(d *wsdashboard.Daemon, dir, id string) (wsdashboard.Registration, bool) {
+	if d == nil {
+		return wsdashboard.Registration{}, false
+	}
+	return d.Registration(dir, id)
+}
+
+func (r *daemonReaders) bind(h *proxyHost, d *wsdashboard.Daemon) {
+	r.live.Store(d)
+	h.live.Store(d)
+}
+
+func (r *daemonReaders) bindNudges(n *mcp.WhiteboardNudges, records *mcp.SessionRecordCaches, dir string) {
+	n.ShareSessionRecords(records)
+	n.SetRegistrationLookup(func(id string) (wsdashboard.Registration, bool) {
+		return r.registration(dir, id)
+	})
 }

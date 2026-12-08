@@ -506,6 +506,7 @@ func WriteRegistration(dir string, reg Registration) error {
 		_ = os.Remove(name)
 		return err
 	}
+	notifyRegistration(dir, reg.ReplyID, &reg)
 	return nil
 }
 
@@ -518,7 +519,8 @@ func RemoveRegistration(dir, replyID string) error {
 	path := filepath.Join(SessionDir(dir, replyID), registrationFileName)
 	err := os.Remove(path)
 	forgetRegistration(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		notifyRegistration(dir, replyID, nil)
 		return nil
 	}
 	return err
