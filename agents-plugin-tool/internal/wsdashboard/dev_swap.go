@@ -35,17 +35,33 @@ func normalizeDevSource(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("source path must be absolute")
 	}
-	for _, candidate := range []string{filepath.Join(path, "agents-plugin-tool"), path} {
-		hasAssets := true
+	hasAssets := func(candidate string) bool {
 		for _, sub := range wsdevassets.AssetDirs {
 			info, err := os.Stat(filepath.Join(candidate, sub))
 			if err != nil || !info.IsDir() {
-				hasAssets = false
-				break
+				return false
 			}
 		}
-		if hasAssets {
-			return filepath.EvalSymlinks(candidate)
+		return true
+	}
+	if hasAssets(path) {
+		return filepath.EvalSymlinks(path)
+	}
+	children, err := os.ReadDir(path)
+	if err == nil {
+		match := ""
+		for _, child := range children {
+			candidate := filepath.Join(path, child.Name())
+			if !child.IsDir() || !hasAssets(candidate) {
+				continue
+			}
+			if match != "" {
+				return "", fmt.Errorf("source path has ambiguous matching asset directories")
+			}
+			match = candidate
+		}
+		if match != "" {
+			return filepath.EvalSymlinks(match)
 		}
 	}
 	return "", fmt.Errorf("source path must contain the asset directories")

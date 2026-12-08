@@ -23,10 +23,7 @@ func devSource(t *testing.T) (dashboard func(name string) string, whiteboard fun
 	if testing.Short() {
 		t.Skip("copies and rebuilds the dashboard and whiteboard asset trees")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := wstestutil.CanonicalTempDir(t)
 	dash := filepath.Join(root, "internal", "wsdashboard", "assets")
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
 	for _, c := range []struct{ dst, src string }{{dash, "assets"}, {wb, filepath.Join("..", "wswhiteboard", "assets")}} {

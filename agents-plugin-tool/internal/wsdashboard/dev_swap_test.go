@@ -417,3 +417,43 @@ print("CLI status through real access guard: PASS")
 		t.Fatalf("CLI status authentication: %v", err)
 	}
 }
+
+func TestDevSwapNormalizeAssetDirectories(t *testing.T) {
+	for _, scenario := range []string{"direct", "single child", "ambiguous", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			want := ""
+			switch scenario {
+			case "direct":
+				want = makeSwapTree(t, root)
+				makeSwapTree(t, filepath.Join(root, "also-matches"))
+			case "single child":
+				want = makeSwapTree(t, filepath.Join(root, "custom-package"))
+				if err := os.Mkdir(filepath.Join(root, "unrelated"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "ambiguous":
+				makeSwapTree(t, filepath.Join(root, "first"))
+				makeSwapTree(t, filepath.Join(root, "second"))
+			}
+			got, err := normalizeDevSource(root)
+			if want == "" {
+				message := "source path must contain the asset directories"
+				if scenario == "ambiguous" {
+					message = "ambiguous"
+				}
+				if err == nil || !strings.Contains(err.Error(), message) || got != "" {
+					t.Fatalf("normalize = %q, %v; want %q error", got, err, message)
+				}
+				return
+			}
+			want, resolveErr := filepath.EvalSymlinks(want)
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			if err != nil || got != want {
+				t.Fatalf("normalize = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}

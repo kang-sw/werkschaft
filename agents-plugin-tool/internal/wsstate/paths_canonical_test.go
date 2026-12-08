@@ -5,13 +5,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCacheRootCanonicalBeforeAndAfterCreation(t *testing.T) {
-	real, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	real := wstestutil.CanonicalTempDir(t)
 	alias := real
 	if runtime.GOOS != "windows" {
 		alias = filepath.Join(t.TempDir(), "alias")
