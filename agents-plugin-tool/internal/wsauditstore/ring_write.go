@@ -115,6 +115,10 @@ func (r *ring) headerLine() ([]byte, error) {
 		}
 	}
 	l.mu.Unlock()
+	st.Baselines = r.baselineSnapshot()
+	r.view.RLock()
+	st.WindowLost = r.windowLost
+	r.view.RUnlock()
 	var err error
 	st.History, err = r.headerHistory()
 	if err != nil {
@@ -124,7 +128,7 @@ func (r *ring) headerLine() ([]byte, error) {
 	if !r.lastSeen.IsZero() {
 		st.LastSeen = r.lastSeen.UTC().Format(time.RFC3339Nano)
 	}
-	return encodeLine(line{T: lineHeader, V: RingSchemaVersion, Session: r.session, State: &st})
+	return encodeRecoveryHeader(line{T: lineHeader, V: RingSchemaVersion, Session: r.session, State: &st})
 }
 
 func encodeLine(ln line) ([]byte, error) {

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -42,13 +40,18 @@ const coldViews = 4
 type View struct {
 	// Events are the retained events, oldest first, in strictly increasing
 	// Seq. Slices and mutable fields are defensively copied for each caller.
-	Events []wsaudit.Envelope
+	Events  []wsaudit.Envelope
+	Origins []EventOrigin
 	// Cut reports that the session's current ring dropped older segments to
 	// capacity eviction, so events older than Events[0] existed and are gone.
 	// Whole-ring removal (time retention, session deletion) leaves no
 	// evidence: a ring started afterwards reports false until it drops a
 	// segment itself.
 	Cut bool
+	// ArchivedOmitted counts retained cold segments excluded from this RAW view.
+	HistoryUnknown    bool
+	ArchivedOmitted   int
+	InventoryRevision uint64
 }
 
 // View returns fully materialized retained events and eviction state. Loaded
@@ -78,13 +81,13 @@ func (s *Store) View(ctx context.Context, session string) (View, error) {
 		if r := info.view.Load(); r != nil {
 			v, err := r.readEvents(ctx, nil)
 			if !errors.Is(err, errRingUnloaded) {
-				return v, err
+				return s.viewHistory(session, v), err
 			}
 		} else {
 			viewColdGap()
 			v, ok, err := s.coldRead(ctx, info, session, gen)
 			if ok || err != nil {
-				return v, err
+				return s.viewHistory(session, v), err
 			}
 		}
 		if err := s.waitViewRetry(ctx, dir, try, wait); err != nil {
@@ -213,8 +216,9 @@ func (s *Store) replayCold(ctx context.Context, info *sessionInfo, session strin
 			break // later segments of a newer ring are not ours to parse
 		}
 	}
-	s.restoreHistory(info, r, segs)
-	v := View{Events: evs, Cut: r.cut}
+	s.restoreReadHistory(info, r, segs) // RAW views never inspect gzip coverage
+	entries, _ := s.segments.snapshot(info.dir)
+	v := View{Events: evs, Cut: r.cut, HistoryUnknown: historyCoverageUnknown(entries, r.history)}
 	return v, stable(), nil
 }
 
@@ -294,35 +298,7 @@ func (s *Store) EventsByCallID(ctx context.Context, session, key string) ([]wsau
 // Capture calls it on reattachment, off the holder and conversation paths.
 // Unlike Recover, it waits for an existing cold ring before answering.
 func (s *Store) RecoverCompactionBaseline(ctx context.Context, session, source string) (boundary, counter uint64, err error) {
-	r, err := s.loadedRing(ctx, session)
-	if err != nil || r == nil {
-		return 0, 0, err
-	}
-	source = wsaudit.NormalizeID(source)
-	r.view.RLock()
-	defer r.view.RUnlock()
-	for i := len(r.events) - 1; i >= 0; i-- {
-		ev, id := r.events[i], r.ids[i]
-		if id == nil || id.Source != source || ev.Kind != wsaudit.KindCompaction || !ev.manualCut {
-			continue
-		}
-		// The synthetic identity already carries the cut's position even
-		// though its SourceID has no sequenced record.
-		pos, ok := strings.CutPrefix(id.Key, "inferred.compaction.")
-		if !ok {
-			continue
-		}
-		b, n, ok := strings.Cut(pos, ".")
-		if !ok {
-			continue
-		}
-		boundary, bErr := strconv.ParseUint(b, 10, 64)
-		counter, nErr := strconv.ParseUint(n, 10, 64)
-		if bErr == nil && nErr == nil && counter > 0 {
-			return boundary, counter, nil
-		}
-	}
-	return 0, 0, nil
+	return s.compactionBaseline(ctx, session, source)
 }
 
 // loadedRing returns the session's loaded *ring directly (from memory or via

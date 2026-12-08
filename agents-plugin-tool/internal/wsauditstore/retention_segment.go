@@ -2,7 +2,6 @@ package wsauditstore
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +87,7 @@ func (s *Store) readableColdHeader(seg retainedSegment, name string) error {
 		return err
 	}
 	defer closeFile(f)
-	gz, err := gzip.NewReader(archiveReader{f})
+	gz, err := openGzip(archiveReader{f})
 	if err != nil {
 		return err
 	}

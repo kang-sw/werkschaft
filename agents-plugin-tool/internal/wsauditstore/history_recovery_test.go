@@ -188,7 +188,7 @@ func TestHistoryDowngradeIndexRewriteAndGenerationReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, _ := openTest(t, root, func(o *Options) { o.IdleCheckInterval = -1 })
-	historyAssertView(t, reopened, false) // reconstruct coverage, never archive ledger
+	historyAssertUnknownThenInspect(t, reopened, oldGeneration) // explicit reads restore coverage, never archive ledger
 	if _, err := reopened.loadedRing(context.Background(), "sess"); err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 // false until RAW provenance has been validated. Revision is the inventory
 // revision, not a cursor or a guarantee that event bodies are available.
 type sessionHistory struct {
+	CoverageUnknown bool
 	ArchivedPrefix  bool
 	ArchiveSegments int
 	Revision        uint64
@@ -44,6 +45,7 @@ func (s *Store) historyState(session string) sessionHistory {
 		return sessionHistory{}
 	}
 	state := sessionHistory{}
+	var history *historyEvidence
 	entries, stateRevision := s.segments.snapshot(dir)
 	state.Revision = stateRevision
 	for _, seg := range entries {
@@ -56,13 +58,19 @@ func (s *Store) historyState(session string) sessionHistory {
 		r.view.RLock()
 		if r.history != nil {
 			state.Generation = r.history.Generation
+			history = cloneHistory(r.history)
 		}
 		state.Cut, state.Known = r.cut, !r.unloaded
 		state.WindowSeq, state.WindowKnown = r.windowSeq, true
 		r.view.RUnlock()
 	} else if h := info.history.Load(); h != nil {
+		history = h
 		state.Generation, state.Cut, state.Known = h.Generation, h.Cut, info.historyKnown.Load()
 		state.WindowSeq, state.WindowKnown = info.window()
+	}
+	if historyCoverageUnknown(entries, history) {
+		state.CoverageUnknown = true
+		state.Known, state.WindowKnown, state.Cut = false, false, false
 	}
 	if !hasRaw || !state.Known || info.busy.Load() != 0 || info.gen.Load() != gen {
 		state.Known, state.WindowKnown = false, false

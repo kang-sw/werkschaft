@@ -157,6 +157,10 @@ func (s *Store) handle(j job) {
 			s.idleQueued.Store(false)
 		}
 		s.evictIdleRings(true, nil)
+	case jobReadHistory:
+		if j.fn != nil {
+			j.fn()
+		}
 	case jobBarrier:
 		s.flushPending()
 		s.runRetention()

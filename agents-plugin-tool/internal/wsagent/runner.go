@@ -140,7 +140,7 @@ const (
 var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // AuditViewReader reads a session's persisted audit events (implemented by
-// *wsauditstore.Store) at quiescent compaction and handoff boundaries.
+// *wsauditstore.Store) for RAW history inspection.
 type AuditViewReader interface {
 	View(ctx context.Context, session string) (wsauditstore.View, error)
 }
@@ -256,9 +256,11 @@ type Options struct {
 	// (wsholder.Options.AuditChannel) when this is set.
 	AuditSink wsaudit.Sink
 	// AuditViewer optionally supplies read access to persisted audit events
-	// for compaction summary carryover. When nil, the runner uses AuditSink
+	// for RAW history inspection. When nil, the runner uses AuditSink
 	// if it implements AuditViewReader (as *wsauditstore.Store does).
 	AuditViewer AuditViewReader
+	// AuditWindow supplies bounded evidence, falling back to AuditSink.
+	AuditWindow AuditWindowReader
 	// MailLegend places the sender legend on one submission of claimed mail
 	// (a steer, or a turn's held mail): texts are exactly the mail texts
 	// submitted together, in order, and senders the reply-ids Drain gave

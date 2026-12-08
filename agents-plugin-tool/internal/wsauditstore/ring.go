@@ -73,10 +73,12 @@ const (
 )
 
 type headerState struct {
-	History    *historyEvidence  `json:"history,omitempty"`
-	MaxSeq     uint64            `json:"max_seq,omitempty"`
-	Boundaries map[string]uint64 `json:"boundaries,omitempty"`
-	Loss       uint64            `json:"loss,omitempty"`
+	WindowLost bool                 `json:"window_lost,omitempty"`
+	Baselines  *compactionBaselines `json:"compaction_baselines,omitempty"`
+	History    *historyEvidence     `json:"history,omitempty"`
+	MaxSeq     uint64               `json:"max_seq,omitempty"`
+	Boundaries map[string]uint64    `json:"boundaries,omitempty"`
+	Loss       uint64               `json:"loss,omitempty"`
 	// Lost lists the lost identities already counted in Loss, covered by a
 	// boundary or not, so neither a replayed loss line nor a replayed record
 	// counts one again once the segment holding its loss line is gone.
@@ -129,6 +131,8 @@ type ring struct {
 	// before the first retained cut. Keep it when trimming that segment:
 	// every remaining seq >= windowSeq still belongs to the current window.
 	// Partial recoverTail also accepts generation-validated window metadata.
+	windowLost      bool                // loss since the latest compaction, guarded by view
+	baselines       compactionBaselines // guarded by view; never seeded from archive
 	windowSeq       uint64
 	history         *historyEvidence // immutable snapshots, guarded by view
 	historyAnchored bool             // writer: generation occurs in a landed RAW header
@@ -167,5 +171,5 @@ type ring struct {
 }
 
 func newRing(session, dir string) *ring {
-	return &ring{session: session, dir: dir, led: newLedger(), pendingFin: map[string]uint64{}, readers: map[uint64]*segmentReader{}}
+	return &ring{session: session, dir: dir, baselines: compactionBaselines{Complete: true}, led: newLedger(), pendingFin: map[string]uint64{}, readers: map[uint64]*segmentReader{}}
 }

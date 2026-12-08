@@ -113,6 +113,7 @@ const (
 	jobBarrier
 	jobApplyScanResult
 	jobScanComplete
+	jobReadHistory // RAM-only publication from explicit archive inspection
 )
 
 type job struct {

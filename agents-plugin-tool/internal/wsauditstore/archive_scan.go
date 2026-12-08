@@ -2,7 +2,6 @@ package wsauditstore
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -164,7 +163,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) error {
 		return err
 	}
 	defer closeFile(a)
-	gz, err := gzip.NewReader(archiveReader{a})
+	gz, err := openGzip(archiveReader{a})
 	if err != nil {
 		return err
 	}

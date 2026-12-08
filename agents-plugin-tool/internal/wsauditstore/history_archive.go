@@ -2,7 +2,6 @@ package wsauditstore
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,7 +15,7 @@ func (s *Store) archiveHistory(dir, name string) (*historyEvidence, error) {
 		return nil, err
 	}
 	defer closeFile(f)
-	gz, err := gzip.NewReader(archiveReader{f})
+	gz, err := openGzip(archiveReader{f})
 	if err != nil {
 		return nil, err
 	}

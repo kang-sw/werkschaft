@@ -353,6 +353,10 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 // seed merges a segment header's recovery state into the ring's.
 func (r *ring) seed(st *headerState) {
 	r.seedHistory(st.History)
+	r.seedBaselines(st.Baselines)
+	r.view.Lock()
+	r.windowLost = st.WindowLost
+	r.view.Unlock()
 	l := r.led
 	l.mu.Lock()
 	l.maxSeq = max(l.maxSeq, st.MaxSeq)
@@ -405,9 +409,15 @@ func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID, entry eventIndex
 	r.invalidateView()
 	if ev.Kind == wsaudit.KindCompaction {
 		r.windowSeq = entry.segment
+		r.windowLost = false
 	}
 	entry.ID, entry.CallID, entry.Kind = ev.ID, ev.CallID, ev.Kind
+	entry.ParentID, entry.At = ev.ParentID, ev.At
+	entry.Seq = ev.Seq
+	entry.Subkind = ev.Subkind
+	entry.RequestID, entry.RequestPrev, entry.RequestCtx = requestContext(ev)
 	entry.manualCut = ev.Kind == wsaudit.KindCompaction && ev.Meta["inferred_by"] == "command_end"
+	r.indexBaseline(entry, id)
 	r.events = append(r.events, entry)
 	r.ids = append(r.ids, id)
 	r.view.Unlock()
@@ -441,6 +451,9 @@ func (r *ring) markLost(id wsaudit.SourceID) bool {
 	}
 	l.addLost(id)
 	l.loss++
+	r.view.Lock()
+	r.windowLost = true
+	r.view.Unlock()
 	l.forgot += l.fold()
 	return true
 }
@@ -455,6 +468,11 @@ func (r *ring) replayLost(id wsaudit.SourceID, n uint64) {
 	_, lost := l.lost[id]
 	_, kept := l.retained[id]
 	fresh := !lost && !kept && !l.settled(id)
+	if fresh || n > l.loss {
+		r.view.Lock()
+		r.windowLost = true
+		r.view.Unlock()
+	}
 	if fresh {
 		l.addLost(id)
 	}
