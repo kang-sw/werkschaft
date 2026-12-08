@@ -204,6 +204,17 @@ const metrics = {};
       assert.equal(metrics[theme + '.liveInsert'].replyMutations, 2, 'an inserted reply gets exactly data-more and its expander');
       await page.evaluate(() => document.querySelector('[data-test-clone]').remove());
 
+      // Unrelated churn (a streaming-bubble-like subtree) does no reply work.
+      await resetMeter();
+      await page.evaluate(() => {
+        const host = document.querySelector('#convo') || document.body;
+        for (let i = 0; i < 20; i++) { const d = document.createElement('div'); d.className = 'msg'; d.innerHTML = '<div class="bub md"><p>stream ' + i + '</p></div>'; host.appendChild(d); d.remove(); }
+      });
+      await frames(page);
+      const churn = await meter();
+      metrics[theme + '.unrelatedChurn'] = { moduleReads: churn.moduleReads, replyMutations: churn.muts };
+      assert.equal(churn.moduleReads + churn.muts, 0, 'unrelated mutations neither measure nor write replies');
+
       // Idle: no animation frames requested by the clamp module.
       await frames(page);
       await resetMeter();

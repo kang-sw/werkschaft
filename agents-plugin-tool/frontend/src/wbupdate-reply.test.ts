@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyState, overflowing, toggle } from "./wbupdate-reply.ts";
+import { applyChanges, applyState, overflowing, toggle } from "./wbupdate-reply.ts";
 
 class FakeElement {
   attrs = new Map<string, string>();
@@ -56,4 +56,57 @@ test("toggle flips aria-expanded and data-open together", () => {
   assert.equal(toggle(button), false);
   assert.equal(button.getAttribute("aria-expanded"), "false");
   assert.equal(prose.hasAttribute("data-open"), false);
+});
+
+// Minimal element tree for mutation routing: only what prosesIn reads.
+class Node0 {
+  nodeType = 1;
+  isConnected = true;
+  children: Node0[] = [];
+  cls: string;
+  constructor(cls = "", children: Node0[] = []) { this.cls = cls; this.children = children; }
+  get classList() { return { contains: (c: string) => this.cls.split(" ").includes(c) }; }
+  get firstElementChild(): Node0 | null { return this.children[0] || null; }
+  getElementsByClassName(c: string): Node0[] {
+    const out: Node0[] = [];
+    const walk = (n: Node0): void => { for (const k of n.children) { if (k.classList.contains(c)) out.push(k); walk(k); } };
+    walk(this);
+    return out;
+  }
+}
+// A tracked reply that must not be read or written by unrelated mutations.
+const untouchable = (): Element => new Proxy({}, { get(_t, key) { throw new Error("existing reply touched: " + String(key)); } }) as Element;
+const watch = () => {
+  const calls: string[] = [];
+  return { calls, sizes: { observe: (e: Element) => { calls.push("observe:" + (e as unknown as Node0).cls); }, unobserve: (e: Element) => { calls.push("unobserve:" + (e as unknown as Node0).cls); } } };
+};
+const asNodes = (...nodes: unknown[]): ArrayLike<Node> => nodes as unknown as ArrayLike<Node>;
+
+test("unrelated mutations do no reply work and never touch existing replies", () => {
+  const tracked = new Set<Element>([untouchable(), untouchable()]);
+  const { calls, sizes } = watch();
+  const text = { nodeType: 3 };
+  const bubble = new Node0("msg", [new Node0("bub md", [new Node0("p")])]);
+  const touched = applyChanges([{ addedNodes: asNodes(bubble, text), removedNodes: asNodes(new Node0("msg"), text) }], tracked, sizes);
+  assert.equal(touched, 0);
+  assert.deepEqual(calls, []);
+  assert.equal(tracked.size, 2);
+});
+
+test("added reply subtrees register and removed ones unregister", () => {
+  const tracked = new Set<Element>();
+  const { calls, sizes } = watch();
+  const prose = new Node0("wbupdate-reply-prose md a");
+  const card = new Node0("wbeffects", [new Node0("wbupdate-rows", [new Node0("wbupdate-reply", [new Node0("wbupdate-reply-body", [prose])])])]);
+  const bare = new Node0("wbupdate-reply-prose b");
+  assert.equal(applyChanges([{ addedNodes: asNodes(card, bare), removedNodes: [] }], tracked, sizes), 2);
+  assert.deepEqual(calls, ["observe:wbupdate-reply-prose md a", "observe:wbupdate-reply-prose b"]);
+  assert.equal(applyChanges([{ addedNodes: asNodes(card), removedNodes: [] }], tracked, sizes), 0, "re-adding a tracked reply is a no-op");
+  // A move within one batch keeps the registration.
+  assert.equal(applyChanges([{ addedNodes: asNodes(card), removedNodes: asNodes(card) }], tracked, sizes), 0);
+  prose.isConnected = false;
+  bare.isConnected = false;
+  assert.equal(applyChanges([{ addedNodes: [], removedNodes: asNodes(card, bare) }], tracked, sizes), 2);
+  assert.deepEqual(calls.slice(2), ["unobserve:wbupdate-reply-prose md a", "unobserve:wbupdate-reply-prose b"]);
+  assert.equal(tracked.size, 0);
 });

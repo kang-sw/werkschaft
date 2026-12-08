@@ -7,13 +7,61 @@
 //   before its writes, and a write happens only when the state changed.
 // - A collapsed prose box is min(content, clamp), so resize, font load, toggle
 //   and inserted rows all reach the observer; nothing polls or idles a frame.
-// - Inserted rows (live updates, paged history, refresh) are picked up through
-//   a live HTMLCollection when the document gains or loses nodes.
+// - Inserted rows (live updates, paged history, refresh) are picked up from the
+//   added/removed subtrees of each mutation only. An unrelated mutation (a
+//   streaming bubble, the composer) costs one class check per changed element
+//   and never sweeps or touches the existing replies.
 // - The toggle button is excluded by the conversation jump delegation
 //   (dashboard-conv-navigation.js), so expanding never navigates; the footer
 //   #eN link stays the only jump.
 
 export const CLAMP_LINES = 5;
+const PROSE = "wbupdate-reply-prose";
+
+// prosesIn lists the reply prose boxes inside one changed node (itself
+// included). Work is bounded by that node's own subtree, never by the number
+// of replies already on the page.
+export function prosesIn(node: Node): Element[] {
+  if (node.nodeType !== 1) return [];
+  const el = node as Element, out: Element[] = [];
+  if (el.classList.contains(PROSE)) out.push(el);
+  if (el.firstElementChild) for (const prose of Array.from(el.getElementsByClassName(PROSE))) out.push(prose);
+  return out;
+}
+
+export interface SizeWatch {
+  observe(target: Element): void;
+  unobserve(target: Element): void;
+}
+
+export interface NodeChange {
+  addedNodes: ArrayLike<Node>;
+  removedNodes: ArrayLike<Node>;
+}
+
+// applyChanges registers reply prose from added subtrees and releases prose
+// from removed subtrees that left the document. Removals run first so a node
+// moved within one batch stays registered. Returns the prose boxes touched.
+export function applyChanges(records: ArrayLike<NodeChange>, tracked: Set<Element>, sizes: SizeWatch): number {
+  let touched = 0;
+  for (let i = 0; i < records.length; i++) {
+    const removed = records[i]!.removedNodes;
+    for (let j = 0; j < removed.length; j++) {
+      for (const prose of prosesIn(removed[j]!)) {
+        if (!prose.isConnected && tracked.delete(prose)) { sizes.unobserve(prose); touched++; }
+      }
+    }
+  }
+  for (let i = 0; i < records.length; i++) {
+    const added = records[i]!.addedNodes;
+    for (let j = 0; j < added.length; j++) {
+      for (const prose of prosesIn(added[j]!)) {
+        if (prose.isConnected && !tracked.has(prose)) { tracked.add(prose); sizes.observe(prose); touched++; }
+      }
+    }
+  }
+  return touched;
+}
 
 // overflowing reports whether a prose box needs the expander. Collapsed boxes
 // compare content against their clamped client height; an open box compares
@@ -76,7 +124,6 @@ export function mount(doc: Document, win: Window): () => void {
     mounted.set(doc, destroy);
     return destroy;
   }
-  const live = doc.getElementsByClassName("wbupdate-reply-prose");
   const tracked = new Set<Element>();
   const sizes = new ResizeObserver(entries => {
     let lineHeight = 0;
@@ -90,20 +137,9 @@ export function mount(doc: Document, win: Window): () => void {
     }
     for (const state of states) applyState(state);
   });
-  const scan = (): void => {
-    for (let i = 0; i < live.length; i++) {
-      const prose = live[i];
-      if (prose && !tracked.has(prose)) { tracked.add(prose); sizes.observe(prose); }
-    }
-    if (tracked.size > live.length) {
-      for (const prose of tracked) if (!prose.isConnected) { tracked.delete(prose); sizes.unobserve(prose); }
-    }
-  };
-  const nodes = new MutationObserver(records => {
-    for (const record of records) if (record.addedNodes.length || record.removedNodes.length) { scan(); return; }
-  });
+  const nodes = new MutationObserver(records => { applyChanges(records, tracked, sizes); });
   nodes.observe(doc.documentElement, { childList: true, subtree: true });
-  scan();
+  applyChanges([{ addedNodes: [doc.documentElement], removedNodes: [] }], tracked, sizes);
   const destroy = (): void => {
     doc.removeEventListener("click", click);
     nodes.disconnect(); sizes.disconnect(); tracked.clear(); mounted.delete(doc);
