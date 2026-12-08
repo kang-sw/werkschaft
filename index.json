@@ -525,7 +525,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-08T10:32:58Z",
         "impl": {
           "branch": "impl/develop/droop-crook-depth"
@@ -540,19 +540,6 @@
     },
     "261208-feat-user-command-locked-steps-and-pipeline-runner": {
       "registered_at": "2026-12-08T08:19:35Z"
-    },
-    "261208-feat-whiteboard-log-auto-fold-and-reply-entry": {
-      "registered_at": "2026-12-08T11:03:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T13:05:29Z",
-        "impl": {
-          "branch": "impl/develop/ipod-nacho-rants"
-        }
-      }
     },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
