@@ -44,6 +44,7 @@ type SyncOptions struct {
 	BridgeExe     string
 	Rsync         string
 	SymlinkPolicy string
+	ContentCheck  bool
 }
 
 func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
@@ -80,7 +81,7 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 		if opts.Transport == "rsync" && policy == SymlinkPreserve {
 			err = pushRsync(ctx, op, opts, p, dir)
 		} else {
-			err = pushTar(ctx, op, p, dir, entries, opts.Excludes, policy)
+			err = pushTar(ctx, op, p, dir, entries, opts.Excludes, policy, opts.ContentCheck)
 		}
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
@@ -94,7 +95,7 @@ func abortOnCancel(ctx context.Context, ch *Channel) func() {
 	return func() { stop() }
 }
 
-func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string, policy string) (err error) {
+func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string, policy string, contentCheck bool) (err error) {
 	ch, err := op.Open(ctx, "tar_push", nil, dir)
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		return err
 	}
 	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(i.Mode().Perm()), Mtime: i.ModTime().Unix()}
-	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry}); err != nil {
+	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
 		return err
 	}
 	local := make(map[string]entry, len(entries))
@@ -244,7 +245,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		if ok && e.Type == old.Type {
 			switch e.Type {
 			case "file":
-				if e.Size == old.Size && e.Mtime == old.Mtime {
+				if e.Size == old.Size && e.Mtime == old.Mtime && !header.ContentCheck {
 					if e.Mode == old.Mode {
 						continue
 					}

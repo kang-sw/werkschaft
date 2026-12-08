@@ -3,12 +3,16 @@ package wslockremote
 import (
 	"archive/tar"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,15 +28,152 @@ import (
 const sftpSmallFiles = 16
 const sftpSmallBytes = 8 << 20
 
-type sftpSyncDriver struct{}
+type sftpFallbackError struct{ error }
+
+func (e *sftpFallbackError) Unwrap() error { return e.error }
+
+type stagedFallbackError struct{ error }
+
+func (e *stagedFallbackError) Unwrap() error { return e.error }
+
+type countingWriter struct {
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
+func formatSftpDiagError(detail, sftpProg, sshProg, diag string) error {
+	if sshProg == "" {
+		sshProg = "ssh"
+	}
+	if diag != "" {
+		return fmt.Errorf("%s (sftp=%q ssh=%q; output: %s)", detail, sftpProg, sshProg, diag)
+	}
+	return fmt.Errorf("%s (sftp=%q ssh=%q)", detail, sftpProg, sshProg)
+}
+
+type sftpClientResolver struct {
+	goos     string
+	lookPath func(name string, env []string) (string, error)
+	isFile   func(path string) bool
+	getenv   func(key string) string
+}
+
+var defaultSftpClients = sftpClientResolver{
+	goos:     runtime.GOOS,
+	lookPath: wsexec.LookPath,
+	isFile: func(p string) bool {
+		info, err := os.Stat(p)
+		return err == nil && !info.IsDir()
+	},
+	getenv: os.Getenv,
+}
+
+type scannedSyncDir struct {
+	dir     string
+	source  string
+	info    os.FileInfo
+	entries []entry
+}
+
+type sftpSyncDriver struct {
+	clients *sftpClientResolver
+}
 
 func (sftpSyncDriver) Name() string { return SyncDriverSftp }
 
-func (sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
-	program, err := wsexec.LookPath("sftp", p.Env)
-	if err != nil {
-		return fmt.Errorf("sftp sync requires the OpenSSH sftp client on PATH: %w", err)
+func (d sftpSyncDriver) resolver() sftpClientResolver {
+	if d.clients != nil {
+		return *d.clients
 	}
+	return defaultSftpClients
+}
+
+func (r sftpClientResolver) resolve(env []string, sftpProgram, sshProgram string) (string, string, error) {
+	goos := r.goos
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	lookPath := r.lookPath
+	if lookPath == nil {
+		lookPath = wsexec.LookPath
+	}
+	isFile := r.isFile
+	if isFile == nil {
+		isFile = defaultSftpClients.isFile
+	}
+	getenv := r.getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	defaultSftp := isDefaultSftpProgram(goos, sftpProgram)
+	defaultSSH := isDefaultSSHProgram(goos, sshProgram)
+	if goos == "windows" && defaultSftp && defaultSSH {
+		if root := envLookup(env, getenv, "SystemRoot", "WINDIR"); root != "" {
+			nativeDir := strings.TrimRight(root, `\/`) + `\System32\OpenSSH`
+			nativeSftp := nativeDir + `\sftp.exe`
+			nativeSSH := nativeDir + `\ssh.exe`
+			if isFile(nativeSftp) && isFile(nativeSSH) {
+				return nativeSftp, nativeSSH, nil
+			}
+		}
+	}
+	if defaultSftp {
+		program, err := lookPath("sftp", env)
+		if err != nil {
+			return "", "", fmt.Errorf("sftp sync requires the OpenSSH sftp client on PATH: %w", err)
+		}
+		return program, sshProgram, nil
+	}
+	if strings.ContainsAny(sftpProgram, `\/`) {
+		return sftpProgram, sshProgram, nil
+	}
+	program, err := lookPath(sftpProgram, env)
+	if err != nil {
+		return "", "", fmt.Errorf("sftp sync requires custom sftp client %q on PATH: %w", sftpProgram, err)
+	}
+	return program, sshProgram, nil
+}
+
+func envLookup(env []string, getenv func(string) string, keys ...string) string {
+	for _, want := range keys {
+		var found string
+		for _, kv := range env {
+			k, v, ok := strings.Cut(kv, "=")
+			if ok && strings.EqualFold(k, want) && v != "" {
+				found = v
+			}
+		}
+		if found != "" {
+			return found
+		}
+	}
+	for _, want := range keys {
+		if v := getenv(want); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func isDefaultSftpProgram(goos, sftpProgram string) bool {
+	if sftpProgram == "" || strings.EqualFold(sftpProgram, "sftp") {
+		return true
+	}
+	return goos == "windows" && strings.EqualFold(sftpProgram, "sftp.exe")
+}
+
+func isDefaultSSHProgram(goos, sshProgram string) bool {
+	if sshProgram == "" || strings.EqualFold(sshProgram, "ssh") {
+		return true
+	}
+	return goos == "windows" && strings.EqualFold(sshProgram, "ssh.exe")
+}
+
+func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err := validateExcludes(p.Excludes); err != nil {
 		return err
 	}
@@ -44,8 +185,12 @@ func (sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err != nil {
 		return err
 	}
+	if len(p.Dirs) == 0 {
+		return nil
+	}
 	ctx, cancel := syncContext(ctx, p)
 	defer cancel()
+	planned := make([]scannedSyncDir, 0, len(p.Dirs))
 	for _, dir := range p.Dirs {
 		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
@@ -62,8 +207,22 @@ func (sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
-		if err := pushSftp(ctx, p, program, source, dir, entries, info, policy); err != nil {
-			return fmt.Errorf("sftp sync %q: %w", dir, err)
+		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries})
+	}
+	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	if err != nil {
+		return &sftpFallbackError{err}
+	}
+	p.SSHProgram = sshProgram
+	for i, item := range planned {
+		if err := pushSftp(ctx, p, program, item.source, item.dir, item.entries, item.info, policy); err != nil {
+			if i > 0 {
+				var fb *sftpFallbackError
+				if errors.As(err, &fb) {
+					return fmt.Errorf("sftp sync %q: %w", item.dir, fb.error)
+				}
+			}
+			return fmt.Errorf("sftp sync %q: %w", item.dir, err)
 		}
 	}
 	return nil
@@ -106,14 +265,14 @@ func sftpQuote(p string) (string, error) {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`).Replace(p) + `"`, nil
 }
 
-func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) error {
+func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (string, error) {
 	src, err := sftpQuote(source)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dst, err := sftpQuote(target)
 	if err != nil {
-		return err
+		return "", err
 	}
 	transfer, cancel := context.WithTimeout(ctx, transferBudget(p))
 	defer cancel()
@@ -126,13 +285,17 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) er
 	var output diagnosticBuffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err = cmd.Run()
+	diag := output.String()
 	if transfer.Err() != nil {
-		return fmt.Errorf("sftp transport transfer timeout/cancel: %w", transfer.Err())
+		if diag != "" {
+			return diag, fmt.Errorf("sftp transport transfer timeout/cancel: %w: %s", transfer.Err(), diag)
+		}
+		return diag, fmt.Errorf("sftp transport transfer timeout/cancel: %w", transfer.Err())
 	}
 	if err != nil {
-		return fmt.Errorf("sftp transport: %w: %s", err, output.String())
+		return diag, fmt.Errorf("sftp transport: %w: %s", err, diag)
 	}
-	return nil
+	return diag, nil
 }
 
 func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, info os.FileInfo, policy string) (err error) {
@@ -141,11 +304,32 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		return err
 	}
 	defer abortOnCancel(ctx, ch)()
+	aborted := false
 	defer func() {
-		if err != nil {
+		if err != nil && !aborted {
 			ch.Reset(err.Error())
 		}
 	}()
+	abortBeforeApply := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if writeErr := writeMessage(ch, syncMessage{Abort: true}); writeErr != nil {
+			return false
+		}
+		if closeErr := ch.CloseWrite(); closeErr != nil {
+			return false
+		}
+		ack, readErr := readMessage(ch)
+		if readErr != nil || !ack.Abort {
+			return false
+		}
+		if _, copyErr := io.Copy(io.Discard, ch); copyErr != nil {
+			return false
+		}
+		aborted = true
+		return true
+	}
 	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(info.Mode().Perm()), Mtime: info.ModTime().Unix()}
 	if err := writeMessage(ch, syncMessage{Entry: &rootEntry, Excludes: p.Excludes}); err != nil {
 		return err
@@ -179,6 +363,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	}
 	var needed []entry
 	metadata := make(map[string]bool)
+	hashes := make(map[string]string)
 	count, size := 0, int64(0)
 	for _, e := range entries {
 		if err := writeMessage(ch, syncMessage{Entry: &e}); err != nil {
@@ -198,6 +383,8 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 							continue
 						}
 						metadata[e.Path] = true
+					} else {
+						hashes[e.Path] = hash
 					}
 				}
 			case "link":
@@ -220,6 +407,15 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		hash := ""
 		if metadata[e.Path] {
 			hash = "metadata"
+		} else if !packed && e.Type == "file" {
+			hash = hashes[e.Path]
+			if hash == "" {
+				var err error
+				hash, err = fileHash(ctx, root, e.Path)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if err := writeMessage(ch, syncMessage{Entry: &e, SHA256: hash}); err != nil {
 			return err
@@ -228,13 +424,18 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	if err := writeMessage(ch, syncMessage{Done: true, Archive: packed}); err != nil {
 		return err
 	}
+	var sftpDiag diagnosticBuffer
+	archiveHash := ""
+	var archiveSize int64
 	if packed && len(needed) > 0 {
 		f, err := os.CreateTemp("", "ws-sync-*.tar")
 		if err != nil {
 			return err
 		}
 		defer os.Remove(f.Name())
-		writeErr := writeTar(ctx, f, root, needed, metadata, policy)
+		h := sha256.New()
+		var cw countingWriter
+		writeErr := writeTar(ctx, io.MultiWriter(f, h, &cw), root, needed, metadata, policy)
 		closeErr := f.Close()
 		if writeErr != nil {
 			return writeErr
@@ -242,8 +443,16 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		if closeErr != nil {
 			return closeErr
 		}
-		if err := sftpPut(ctx, p, program, f.Name(), path.Join(header.Stage, "changes.tar")); err != nil {
-			return err
+		archiveHash = hex.EncodeToString(h.Sum(nil))
+		archiveSize = cw.n
+		diag, err := sftpPut(ctx, p, program, f.Name(), path.Join(header.Stage, "changes.tar"))
+		sftpDiag.appendLine(diag)
+		if err != nil {
+			detailed := formatSftpDiagError(err.Error(), program, p.SSHProgram, "")
+			if abortBeforeApply() {
+				return &sftpFallbackError{detailed}
+			}
+			return detailed
 		}
 	} else {
 		for i, e := range needed {
@@ -261,13 +470,19 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 			if actual != e {
 				return fmt.Errorf("source changed during sync: %q", e.Path)
 			}
-			if err := sftpPut(ctx, p, program, file, path.Join(header.Stage, strconv.Itoa(i))); err != nil {
-				return err
+			diag, err := sftpPut(ctx, p, program, file, path.Join(header.Stage, strconv.Itoa(i)))
+			sftpDiag.appendLine(diag)
+			if err != nil {
+				detailed := formatSftpDiagError(err.Error(), program, p.SSHProgram, "")
+				if abortBeforeApply() {
+					return &sftpFallbackError{detailed}
+				}
+				return detailed
 			}
 		}
 	}
 	// This is the apply signal: no content is sent over the worker mux.
-	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
+	if err := writeMessage(ch, syncMessage{Done: true, SHA256: archiveHash, Size: archiveSize}); err != nil {
 		return err
 	}
 	if err := ch.CloseWrite(); err != nil {
@@ -275,10 +490,23 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	}
 	ack, err := readMessage(ch)
 	if err != nil {
+		if diag := sftpDiag.String(); diag != "" || program != "" {
+			return formatSftpDiagError(err.Error(), program, p.SSHProgram, diag)
+		}
 		return err
 	}
 	if !ack.Done {
-		return fmt.Errorf("missing sftp apply acknowledgement")
+		detail := ack.Error
+		if detail == "" {
+			detail = "missing sftp apply acknowledgement"
+		}
+		err := formatSftpDiagError(detail, program, p.SSHProgram, sftpDiag.String())
+		if ack.Fallback {
+			_, _ = io.Copy(io.Discard, ch)
+			aborted = true
+			return &sftpFallbackError{err}
+		}
+		return err
 	}
 	_, err = io.Copy(io.Discard, ch)
 	return err
@@ -389,18 +617,49 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err != nil {
 		return err
 	}
+	if apply.Abort {
+		if err := os.RemoveAll(stage); err != nil {
+			return err
+		}
+		stage = ""
+		return writeMessage(ch, syncMessage{Abort: true})
+	}
 	if !apply.Done {
 		return fmt.Errorf("missing sftp apply signal")
 	}
 	if len(needed) > 0 {
+		var verifyErr error
+		var archive string
 		if end.Archive {
-			archive, info, err := safeInfo(stage, "changes.tar")
-			if err != nil {
-				return err
+			var info os.FileInfo
+			archive, info, verifyErr = safeInfo(stage, "changes.tar")
+			if verifyErr != nil {
+				if os.IsNotExist(verifyErr) {
+					verifyErr = &stagedFallbackError{fmt.Errorf(
+						"staged archive missing: local size=%d sha256=%s remote=missing",
+						apply.Size, apply.SHA256,
+					)}
+				}
+			} else if !info.Mode().IsRegular() {
+				verifyErr = fmt.Errorf("staged archive is not a regular file")
+			} else {
+				verifyErr = verifyStagedArchive(ctx, root, archive, apply.Size, apply.SHA256, expected, excludes, policy)
 			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("staged archive is not a regular file")
+		} else {
+			verifyErr = verifyStagedFiles(ctx, root, stage, needed, policy)
+		}
+		if verifyErr != nil {
+			var fb *stagedFallbackError
+			if errors.As(verifyErr, &fb) {
+				if err := os.RemoveAll(stage); err != nil {
+					return err
+				}
+				stage = ""
+				return writeMessage(ch, syncMessage{Done: false, Fallback: true, Error: fb.Error()})
 			}
+			return verifyErr
+		}
+		if end.Archive {
 			f, err := os.Open(archive)
 			if err != nil {
 				return err
@@ -516,4 +775,100 @@ func stagedTar(ctx context.Context, dst io.Writer, stage string, needed []syncMe
 		}
 	}
 	return tw.Close()
+}
+
+func verifyStagedArchive(ctx context.Context, root, archive string, expectedSize int64, expectedSHA256 string, expected map[string]entry, excludes []string, policy string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return &stagedFallbackError{fmt.Errorf("open staged archive: %w", err)}
+	}
+	defer f.Close()
+	h := sha256.New()
+	remoteSize, err := io.Copy(h, contextReader{ctx, f})
+	if err != nil {
+		return &stagedFallbackError{fmt.Errorf("read staged archive: %w", err)}
+	}
+	remoteHash := hex.EncodeToString(h.Sum(nil))
+	if (expectedSize > 0 && remoteSize != expectedSize) || (expectedSHA256 != "" && remoteHash != expectedSHA256) {
+		return &stagedFallbackError{fmt.Errorf(
+			"staged archive integrity mismatch: local size=%d sha256=%s remote size=%d sha256=%s",
+			expectedSize, expectedSHA256, remoteSize, remoteHash,
+		)}
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := verifyTar(ctx, root, f, "", expected, excludes, policy); err != nil {
+		return &stagedFallbackError{fmt.Errorf(
+			"staged archive validation failed (local size=%d sha256=%s remote size=%d sha256=%s): %w",
+			expectedSize, expectedSHA256, remoteSize, remoteHash, err,
+		)}
+	}
+	return nil
+}
+
+func verifyStagedFiles(ctx context.Context, root, stage string, needed []syncMessage, policy string) error {
+	plannedDirs := make(map[string]bool)
+	for i, m := range needed {
+		e := *m.Entry
+		switch e.Type {
+		case "dir":
+			plannedDirs[e.Path] = true
+		case "link":
+			if policy == SymlinkError {
+				return fmt.Errorf("symlink %q forbidden by symlink_policy error", e.Path)
+			}
+			if policy == SymlinkPreserve {
+				if err := checkLink(root, e.Path, e.Link); err != nil {
+					return err
+				}
+			}
+		case "file":
+			if m.SHA256 == "metadata" {
+				_, info, err := safeInfo(root, e.Path)
+				if err != nil {
+					return err
+				}
+				if !info.Mode().IsRegular() || info.Size() != e.Size {
+					return fmt.Errorf("metadata target changed: %q", e.Path)
+				}
+				continue
+			}
+			if _, targetInfo, err := checkArchiveParentsDryRun(root, e.Path, plannedDirs); err != nil {
+				return err
+			} else if targetInfo != nil && targetInfo.Mode()&os.ModeSymlink != 0 {
+				if policy == SymlinkSkip {
+					return fmt.Errorf("cannot replace protected link %q", e.Path)
+				}
+				if policy == SymlinkError {
+					return fmt.Errorf("symlink %q forbidden by symlink_policy error", e.Path)
+				}
+			}
+			name := strconv.Itoa(i)
+			_, info, err := safeInfo(stage, name)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return &stagedFallbackError{fmt.Errorf(
+						"staged file %q missing: local size=%d sha256=%s remote=missing",
+						e.Path, e.Size, m.SHA256,
+					)}
+				}
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("invalid staged file %q", e.Path)
+			}
+			hash, err := fileHash(ctx, stage, name)
+			if err != nil {
+				return err
+			}
+			if info.Size() != e.Size || (m.SHA256 != "" && hash != m.SHA256) {
+				return &stagedFallbackError{fmt.Errorf(
+					"staged file %q integrity mismatch: local size=%d sha256=%s remote size=%d sha256=%s",
+					e.Path, e.Size, m.SHA256, info.Size(), hash,
+				)}
+			}
+		}
+	}
+	return nil
 }

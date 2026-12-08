@@ -170,10 +170,23 @@ func serveRsync(ctx context.Context, ch *Channel, root, rel string, args RsyncSe
 // stderr is diagnostic only; a noisy child must not grow controller memory.
 type diagnosticBuffer struct{ b []byte }
 
+const maxDiagnosticBytes = 64 << 10
+
 func (b *diagnosticBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	space := (64 << 10) - len(b.b)
-	b.b = append(b.b, p[:min(space, len(p))]...)
+	space := maxDiagnosticBytes - len(b.b)
+	if space > 0 {
+		b.b = append(b.b, p[:min(space, len(p))]...)
+	}
 	return n, nil
+}
+func (b *diagnosticBuffer) appendLine(s string) {
+	if s == "" {
+		return
+	}
+	if len(b.b) > 0 {
+		_, _ = b.Write([]byte{'\n'})
+	}
+	_, _ = b.Write([]byte(s))
 }
 func (b *diagnosticBuffer) String() string { return strings.TrimSpace(string(b.b)) }

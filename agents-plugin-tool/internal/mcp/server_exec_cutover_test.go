@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -44,5 +45,16 @@ func TestPolicyReadsDoNotCloneTheRegistry(t *testing.T) {
 	}
 	if reg.clones != 0 {
 		t.Errorf("the policy reads copied the whole registry %d time(s)", reg.clones)
+	}
+}
+
+// Keep the daemon catalog and spawned child admission in lockstep.
+func TestCutoverExecToolsReachSpawnedChildren(t *testing.T) {
+	for _, name := range cutoverExecTools {
+		for label, tools := range map[string][]string{"ExecWSTools": wsagent.ExecWSTools, "AgentWSTools": wsagent.AgentWSTools} {
+			if !slices.Contains(tools, name) {
+				t.Errorf("%s missing %s", label, name)
+			}
+		}
 	}
 }

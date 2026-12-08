@@ -240,3 +240,184 @@ func TestSyncTarSkipProtectsRemoteLinks(t *testing.T) {
 		t.Fatalf("replace=%v", err)
 	}
 }
+
+func TestSftpClientSelectionWindowsOpenSSHPairAndCustomClients(t *testing.T) {
+	const (
+		nativeSftp = `C:\Windows\System32\OpenSSH\sftp.exe`
+		nativeSSH  = `C:\Windows\System32\OpenSSH\ssh.exe`
+		pathSftp   = `C:\Program Files\Git\usr\bin\sftp.exe`
+		customSftp = `C:\tools\custom-sftp.exe`
+		customSSH  = `C:\Program Files\OpenSSH\ssh.exe`
+	)
+	files := func(paths ...string) func(string) bool {
+		set := make(map[string]bool, len(paths))
+		for _, p := range paths {
+			set[strings.ToLower(strings.ReplaceAll(p, `\`, `/`))] = true
+		}
+		return func(p string) bool {
+			return set[strings.ToLower(strings.ReplaceAll(p, `\`, `/`))]
+		}
+	}
+	look := func(mapping map[string]string) func(string, []string) (string, error) {
+		return func(name string, _ []string) (string, error) {
+			if p, ok := mapping[name]; ok {
+				return p, nil
+			}
+			return "", exec.ErrNotFound
+		}
+	}
+	winEnv := []string{`SystemRoot=C:\Windows`}
+	cases := []struct {
+		name        string
+		resolver    sftpClientResolver
+		env         []string
+		sftpProgram string
+		sshProgram  string
+		wantSftp    string
+		wantSSH     string
+		wantErr     bool
+	}{
+		{
+			name:        "windows both defaults prefers native pair over path",
+			resolver:    sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"sftp": pathSftp}), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return "" }},
+			env:         winEnv,
+			sftpProgram: "",
+			sshProgram:  "ssh",
+			wantSftp:    nativeSftp,
+			wantSSH:     nativeSSH,
+		},
+		{
+			name:        "windows explicit default sftp and ssh.exe prefers native pair",
+			resolver:    sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"sftp": pathSftp}), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return "" }},
+			env:         winEnv,
+			sftpProgram: "sftp",
+			sshProgram:  "ssh.exe",
+			wantSftp:    nativeSftp,
+			wantSSH:     nativeSSH,
+		},
+		{
+			name:        "windows explicit default sftp.exe and empty ssh prefers native pair",
+			resolver:    sftpClientResolver{goos: "windows", lookPath: look(nil), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return "" }},
+			env:         winEnv,
+			sftpProgram: "sftp.exe",
+			sshProgram:  "",
+			wantSftp:    nativeSftp,
+			wantSSH:     nativeSSH,
+		},
+		{
+			name:       "windows partial native pair (missing ssh.exe) falls back to path",
+			resolver:   sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"sftp": pathSftp}), isFile: files(nativeSftp), getenv: func(string) string { return "" }},
+			env:        winEnv,
+			sshProgram: "ssh",
+			wantSftp:   pathSftp,
+			wantSSH:    "ssh",
+		},
+		{
+			name:       "windows missing path and missing native pair errors",
+			resolver:   sftpClientResolver{goos: "windows", lookPath: look(nil), isFile: files(), getenv: func(string) string { return "" }},
+			env:        winEnv,
+			sshProgram: "ssh",
+			wantErr:    true,
+		},
+		{
+			name:        "windows explicit custom SftpProgram path preserved without overriding ssh",
+			resolver:    sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"sftp": pathSftp}), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return "" }},
+			env:         winEnv,
+			sftpProgram: customSftp,
+			sshProgram:  "ssh",
+			wantSftp:    customSftp,
+			wantSSH:     "ssh",
+		},
+		{
+			name:        "windows explicit custom bare SftpProgram resolved via env",
+			resolver:    sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"my-sftp": customSftp}), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return "" }},
+			env:         winEnv,
+			sftpProgram: "my-sftp",
+			sshProgram:  "ssh",
+			wantSftp:    customSftp,
+			wantSSH:     "ssh",
+		},
+		{
+			name:       "windows custom ssh preserves custom ssh and resolves path sftp without sibling inference",
+			resolver:   sftpClientResolver{goos: "windows", lookPath: look(map[string]string{"sftp": pathSftp}), isFile: files(nativeSftp, nativeSSH, `C:\Program Files\OpenSSH\sftp.exe`), getenv: func(string) string { return "" }},
+			env:        winEnv,
+			sshProgram: customSSH,
+			wantSftp:   pathSftp,
+			wantSSH:    customSSH,
+		},
+		{
+			name:       "linux uses PATH sftp and preserves sshProgram",
+			resolver:   sftpClientResolver{goos: "linux", lookPath: look(map[string]string{"sftp": "/usr/bin/sftp"}), isFile: files(nativeSftp, nativeSSH), getenv: func(string) string { return `C:\Windows` }},
+			sshProgram: "/opt/bin/ssh",
+			wantSftp:   "/usr/bin/sftp",
+			wantSSH:    "/opt/bin/ssh",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotSftp, gotSSH, err := tc.resolver.resolve(tc.env, tc.sftpProgram, tc.sshProgram)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v (sftp=%q ssh=%q)", err, tc.wantErr, gotSftp, gotSSH)
+			}
+			if tc.wantErr {
+				return
+			}
+			if gotSftp != tc.wantSftp || gotSSH != tc.wantSSH {
+				t.Fatalf("got=(%q, %q) want=(%q, %q)", gotSftp, gotSSH, tc.wantSftp, tc.wantSSH)
+			}
+		})
+	}
+}
+
+func TestSftpMissingClientAutoFallbackTarDotRoot(t *testing.T) {
+	missingResolver := &sftpClientResolver{
+		goos:     "windows",
+		lookPath: func(string, []string) (string, error) { return "", exec.ErrNotFound },
+		isFile:   func(string) bool { return false },
+		getenv:   func(string) string { return "" },
+	}
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "src/keep", "from tar fallback")
+	putSync(t, local, "cache/ignored", "skip")
+	putSync(t, remote, "obsolete/old", "remove")
+	putSync(t, remote, "cache/keep", "protected")
+	f := newSyncFixture(t, remote)
+	plan := SyncPlan{LocalRoot: local, Dirs: []string{"."}, Excludes: []string{"**/cache/"}, Transport: f, Profile: Profile{Host: "host"}}
+	sftpOnly := sftpSyncDriver{clients: missingResolver}
+	if err := PushSyncDrivers(f.ctx, []SyncDriver{sftpOnly}, plan); err == nil {
+		t.Fatal("explicit sftp succeeded without sftp binary")
+	}
+	if err := PushSyncDrivers(f.ctx, []SyncDriver{sftpOnly, muxSyncDriver(SyncDriverTar)}, plan); err != nil {
+		t.Fatalf("auto fallback tar failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(remote, "src/keep"))
+	if err != nil || string(got) != "from tar fallback" {
+		t.Fatalf("remote src/keep=%q err=%v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(remote, "obsolete")); !os.IsNotExist(err) {
+		t.Fatalf("obsolete survived tar fallback: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(remote, "cache/keep")); err != nil {
+		t.Fatalf("excluded remote path removed: %v", err)
+	}
+	// Policy failures must fail closed rather than falling back to tar.
+	makeSyncLink(t, "src/keep", filepath.Join(local, "link"))
+	policyPlan := SyncPlan{LocalRoot: local, Dirs: []string{"."}, SymlinkPolicy: SymlinkError, Transport: f, Profile: Profile{Host: "host"}}
+	if err := PushSyncDrivers(f.ctx, []SyncDriver{sftpOnly, muxSyncDriver(SyncDriverTar)}, policyPlan); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("policy failure fell back or wrong err: %v", err)
+	}
+}
+
+func TestMuxTarWithSyncV2ChecksSameSizeMtimeContent(t *testing.T) {
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "file", "new")
+	putSync(t, remote, "file", "old")
+	f := newSyncFixture(t, remote)
+	plan := SyncPlan{LocalRoot: local, Dirs: []string{"."}, Hello: Control{Features: []string{FeatureSyncV2}}, Transport: f, Profile: Profile{Host: "host"}}
+	if err := (muxSyncDriver(SyncDriverTar)).Push(f.ctx, plan); err != nil {
+		t.Fatalf("tar sync_v2 failed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(remote, "file")); err != nil || string(got) != "new" {
+		t.Fatalf("remote file=%q err=%v", got, err)
+	}
+}

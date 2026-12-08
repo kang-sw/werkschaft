@@ -63,7 +63,29 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		case <-ctx.Done():
 			return -1, wslock.OutcomeStopped
 		case <-deadline:
-			return wslock.TimeoutExitCode, wslock.OutcomeTimeout
+			// Keep the remote lease held while the controller fences and reaps
+			// the local hold process tree, then finish on ControlFinish.
+			r.mu.Lock()
+			if r.phase != "held" {
+				r.mu.Unlock()
+				select {
+				case <-r.finish:
+					return 0, wslock.OutcomePass
+				case <-ctx.Done():
+					return -1, wslock.OutcomeStopped
+				}
+			}
+			r.phase = "fetching"
+			r.mu.Unlock()
+			if err := c.SendControl(r.stateControl("fetching", wslock.TimeoutExitCode, wslock.OutcomeTimeout)); err != nil {
+				return -1, wslock.OutcomeCancelled
+			}
+			select {
+			case <-r.finish:
+				return wslock.TimeoutExitCode, wslock.OutcomeTimeout
+			case <-ctx.Done():
+				return -1, wslock.OutcomeStopped
+			}
 		}
 	}
 	code := runLockControllerCore(ctx, lockControllerOptions{

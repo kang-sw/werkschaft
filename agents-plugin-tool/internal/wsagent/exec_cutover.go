@@ -20,7 +20,7 @@ import (
 
 // ExecWSTools are the exec tools a cutover session calls in place of its
 // native process tools.
-var ExecWSTools = []string{"exec.locked", "exec.run", "exec.shell", "exec.stop", "exec.tail", "exec.list", "exec.write"}
+var ExecWSTools = []string{"exec.probe", "exec.locked", "exec.run", "exec.shell", "exec.stop", "exec.tail", "exec.list", "exec.write"}
 
 // CodexReadWSTools are the read-only tools a cutover Codex session reads
 // with in place of its shell; ws-mcp admits them for Codex only.
