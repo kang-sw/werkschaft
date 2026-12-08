@@ -541,7 +541,14 @@
       "registered_at": "2026-12-08T05:49:19Z"
     },
     "261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune": {
-      "registered_at": "2026-12-08T01:26:19Z"
+      "registered_at": "2026-12-08T01:26:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T12:03:44Z"
+      }
     },
     "261208-feat-wslive-model-evidence-append-only-ndjson-log": {
       "registered_at": "2026-12-08T06:45:13Z",
