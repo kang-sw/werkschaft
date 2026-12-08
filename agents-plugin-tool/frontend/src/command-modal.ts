@@ -128,6 +128,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let quickSignature = "";
   let loadingPrefix: PrefixKey | null = null;
 
+  function discardDraft(): void {
+    if (draftTimer !== null) win.clearTimeout(draftTimer);
+    draftTimer = null;
+    pendingDraft = null;
+  }
+
   function flushDraft(): void {
     if (draftTimer !== null) win.clearTimeout(draftTimer);
     draftTimer = null;
@@ -652,6 +658,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       closePicker();
       closeDigestPreview();
       clearDigestConfirmed();
+      discardDraft();
       draftStore.clearDraft(lead);
       setInputValue("", false);
       applyMiniState(res.state ?? fallbackMiniState(lead));
@@ -844,6 +851,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function executePrefixResult(index: number): void {
+    flushLocal();
     const item = prefixItems[index];
     if (!item) return;
     if (item.insertPrefix) {
@@ -928,6 +936,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     queryTracker.cancel();
     const parsed = parseCommandInput(raw);
     selectedIndex = -1;
+    // Rows remain visible during debounce, but cannot activate an older query.
+    prefixItems = [];
     els.quickStrip.querySelectorAll(".is-sel").forEach((node) => node.classList.remove("is-sel"));
     syncComposerFromState(parsed);
     if (composing) return;
@@ -1152,7 +1162,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         onSend: () => {
           const parsed = parseCommandInput(inputValue());
           if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-          else if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+          else {
+            flushLocal();
+            if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+          }
         },
         onStop: () => void stopMiniRun(),
         onPick: () => {
@@ -1171,7 +1184,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           return true;
         }
         if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
-          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") flushLocal();
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp" ||
+            (ev.key === "Enter" && parseCommandInput(inputValue()).mode === "prefix")) flushLocal();
           const parsed = parseCommandInput(inputValue());
           const count = parsed.mode === "hybrid" ? quickMatches.length : prefixItems.length;
           const out = stepKeyNavigation({
@@ -1211,7 +1225,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           onSubmit: () => {
             const parsed = parseCommandInput(inputValue());
             if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-            else if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+            else {
+              flushLocal();
+              if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+            }
           },
         });
       } else {

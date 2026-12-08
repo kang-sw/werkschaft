@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setupModalHarness, jsonResp } from "./command-modal-helpers.test.ts";
+import { setupModalHarness, jsonResp, setupDeferredResetEnv } from "./command-modal-helpers.test.ts";
 
 function setup() {
   const env = setupModalHarness({ fetchImpl: async () => jsonResp({}, 404) });
@@ -80,3 +80,49 @@ test("draft writes debounce and flush on close, pagehide and submit; closing can
   assert([...env.storageMap.values()].some(v => v.includes("submit draft")));
   env.api.close();
 });
+
+
+for (const submit of ["key", "composer"] as const) {
+  test(`prefix ${submit} activation flushes current query and never invokes stale action`, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const env = setup();
+    let themes = 0;
+    env.win.WsShellHost = { toggleTheme: () => { themes++; } };
+    env.typeText(">theme");
+    env.pressKey("ArrowDown");
+    env.typeText(">zzzznomatch");
+    if (submit === "key") env.pressKey("Enter");
+    else env.submitInput();
+    assert.equal(themes, 0);
+    assert.equal(env.api.isOpen(), true, "stale action must not close modal");
+    env.typeText(">theme");
+    if (submit === "key") env.pressKey("Enter");
+    else env.submitInput();
+    assert.equal(themes, 1, "current matching action activates without waiting");
+    assert.equal(env.api.isOpen(), false);
+  });
+}
+
+for (const ok of [true, false]) {
+  test(`typing during reset is ${ok ? "discarded on success" : "retained on failure"}`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { env, gate } = setupDeferredResetEnv({ miniReplyId: "mini-1" });
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    env.api.open();
+    await settle();
+    env.getResetBtn().click();
+    env.typeText("typing during reset");
+    gate.reset().resolve(jsonResp(ok
+      ? { lead_reply_id: "lead-a", mini_reply_id: "", active: false, running: false }
+      : { error: "reset failed" }, ok ? 200 : 500));
+    await settle();
+    assert.equal(env.getInput().value, ok ? "" : "typing during reset");
+    t.mock.timers.tick(1000);
+    assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), ok ? undefined : "typing during reset");
+    env.api.close();
+    assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), ok ? undefined : "typing during reset");
+    env.api.open();
+    assert.equal(env.getInput().value, ok ? "" : "typing during reset");
+    env.api.close();
+  });
+}
