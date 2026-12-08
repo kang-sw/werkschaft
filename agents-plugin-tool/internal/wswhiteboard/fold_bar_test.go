@@ -59,6 +59,17 @@ func logCommand(topic string, i int) string {
 	return fmt.Sprintf(`<wb:topic name="%s"><wb:log>line %d</wb:log></wb:topic>`, topic, i)
 }
 
+// windowLine is line i of a long history-window fixture. Older logs fold
+// into one row per contiguous range, so every tenth line is a reply, which
+// never folds, to keep enough whole rows for a history gap to hold.
+func windowLine(topic string, i int) string {
+	kind := "log"
+	if i%10 == 0 {
+		kind = "reply"
+	}
+	return fmt.Sprintf(`<wb:topic name="%s"><wb:%s>%s %s %d: a reasonably long line of text for the history window</wb:%s></wb:topic>`, topic, kind, topic, kind, i, kind)
+}
+
 // Only the latest three logs per topic stay shown; every older log folds.
 func TestFoldBarKeepsLatestThreeLogs(t *testing.T) {
 	for _, n := range []int{0, 1, 3, 4, 7} {

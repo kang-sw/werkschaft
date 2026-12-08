@@ -90,6 +90,41 @@
     // Only a row with no box (a host not laid out yet) waits for a resize.
     return row.getClientRects && row.getClientRects().length ? 0 : null;
   }
+  // A closed log fold counts at its expanded height, so folding never pulls
+  // more history into the window. foldOpen (write) opens the batch's closed,
+  // unmeasured folds; the caller's one read phase reads fullHeight; foldShut
+  // (write) closes them before anything paints. The cache key is each closed
+  // fold's identity, membership, and system toggle; the swallowed measuring
+  // toggles never reach hydrate, aria, or rail listeners.
+  function foldKey(row) {
+    var k = '';
+    row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { k += f.getAttribute('data-key') + '/' + f.childElementCount + f.className + ';'; });
+    return k;
+  }
+  function foldOpen(rows) {
+    var opened = [];
+    rows.forEach(function (row) {
+      var k = row._wbFoldKey = foldKey(row);
+      if (!k || (row._wbFullH && row._wbFullH.k === k)) return;
+      row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasure = true; f.open = true; opened.push(f); });
+    });
+    return opened;
+  }
+  function foldShut(opened) { opened.forEach(function (f) { f.open = false; }); }
+  function fullHeight(row) {
+    var k = row._wbFoldKey, c = row._wbFullH;
+    if (!k) return readyHeight(row);
+    if (c && c.k === k) return c.h;
+    var h = readyHeight(row);
+    if (h !== null) row._wbFullH = { k: k, h: h };
+    return h;
+  }
+  window.addEventListener('toggle', function (e) {
+    var f = e.target;
+    if (!f || !f._wbMeasure) return;
+    if (!f.open) e.stopImmediatePropagation();
+    if (f.open || e.newState !== 'open') f._wbMeasure = false;
+  }, true);
   // Session-scoped slice state (helpers live in stream-navigation.js).
   var historyEpoch = 0, sliceHandles = new Set(), pausedSlices = [], activeWatches = new Set();
   var lastHeights = new Map(), initialOps = null, initialSnap = null;
@@ -201,12 +236,15 @@
           item.pending = pending;
         });
         // One read phase for the entire revealed batch: at most one layout per round.
-        active.forEach(function (item) {
-          item.heights = item.rows.map(function (row) {
-            var height = readyHeight(row);
-            return height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height;
+        var measured = foldOpen([].concat.apply([], active.map(function (item) { return item.rows; })));
+        try {
+          active.forEach(function (item) {
+            item.heights = item.rows.map(function (row) {
+              var height = fullHeight(row);
+              return height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height;
+            });
           });
-        });
+        } finally { foldShut(measured); }
         active = active.filter(function (item) {
           var op = item.op, used = 0, waiting = false;
           while (used < item.rows.length && op.height < WINDOW_PX) {

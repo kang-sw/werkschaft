@@ -253,7 +253,10 @@
       fillLater(h);
       return;
     }
-    var acc = 0, kids = Array.from(live.children);
+    var acc = 0, kids = Array.from(live.children), tail = [];
+    for (var j = kids.length - 1; j >= 0 && !kids[j].matches('.history-gap'); j--) if (kids[j].matches('.timeline-row')) tail.push(kids[j]);
+    var measured = foldOpen(tail), heights = new Map();
+    try { tail.forEach(function (n) { heights.set(n, fullHeight(n)); }); } finally { foldShut(measured); }
     for (var i = kids.length - 1; i >= 0; i--) {
       var n = kids[i];
       if (n.matches('.history-gap')) {
@@ -267,7 +270,7 @@
         return;
       }
       if (n.matches('.timeline-row')) {
-        var height = readyHeight(n);
+        var height = heights.get(n);
         if (height === null) {
           // Frame sizing still resumes on resize, but fetched content is readable.
           // Keep the reservation until that sizing pass can preserve the anchor.

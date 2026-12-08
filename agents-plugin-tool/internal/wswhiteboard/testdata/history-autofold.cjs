@@ -18,6 +18,9 @@ async function open(b, nested, scheme, width) {
   await p.goto('file://' + file); await p.waitForTimeout(600);
   // OS scheme no longer switches the theme: pin the root's data-theme.
   await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme || 'dark');
+  // Closed log folds keep the page short; room below lets the owner wheel
+  // topic a out of view and lets the scroller hold a line.
+  await p.evaluate(() => { const pad = document.createElement('div'); pad.style.height = '1600px'; document.body.appendChild(pad); });
   if (nested) await p.evaluate(() => {
     const box = document.createElement('div');
     box.id = 'nest'; box.style.cssText = 'height:760px;overflow:auto';

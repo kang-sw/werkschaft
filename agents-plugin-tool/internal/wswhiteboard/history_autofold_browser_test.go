@@ -2,7 +2,6 @@ package wswhiteboard
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +32,7 @@ func TestHistoryAutoFoldBrowser(t *testing.T) {
 	st := &State{}
 	for _, topic := range []string{"a", "b"} {
 		for i := 1; i <= 150; i++ {
-			mustApply(t, st, fmt.Sprintf(`<wb:topic name="%s"><wb:log>%s log %d: a reasonably long line of text for the history window</wb:log></wb:topic>`, topic, topic, i))
+			mustApply(t, st, windowLine(topic, i))
 		}
 	}
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "fold", Location: time.UTC})

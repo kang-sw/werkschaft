@@ -28,6 +28,9 @@ async function open(b, name, file, nested) {
     await route.fulfill({ contentType: 'image/svg+xml', body: svg(+u.searchParams.get('h')) });
   });
   await p.goto('file://' + file); await p.waitForTimeout(600);
+  // Closed log folds keep the page short; room below lets the scroller hold
+  // the anchor as rows load above it.
+  await p.evaluate(() => { const pad = document.createElement('div'); pad.style.height = '1600px'; document.body.appendChild(pad); });
   if (nested) await p.evaluate(() => {
     const box = document.createElement('div');
     box.id = 'nest'; box.style.cssText = 'height:700px;overflow:auto;border:1px solid red';
