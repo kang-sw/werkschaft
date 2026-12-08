@@ -1,4 +1,4 @@
-package wsdashboard_test
+package wsdashboard
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // TestInsightsPageBrowser drives /insights in cached Chromium through the
@@ -27,11 +27,12 @@ func TestInsightsPageBrowser(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir()})
+	d, err := StartDaemon(DaemonOptions{Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), Log: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
+	bindBrowserShellServices(t, d)
 	login, err := d.LoginLink("/insights")
 	if err != nil {
 		t.Fatal(err)
@@ -43,4 +44,16 @@ func TestInsightsPageBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chromium insights page: %v", err)
 	}
+}
+
+// Browser shells fetch these independent services at boot, before any page action.
+func bindBrowserShellServices(t *testing.T, d *Daemon) {
+	t.Helper()
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { projection.Close() })
+	d.SetLockService(wakeLockService{projection})
+	bindTestAlertHistory(t, d)
 }
