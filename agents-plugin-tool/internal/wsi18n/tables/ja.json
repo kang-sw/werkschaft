@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "インライン画像",
   "entry.whiteboard.preview.mockup": "モックアップ",
   "entry.whiteboard.preview.svg": "インラインSVG",
+  "entry.whiteboard.reply.about": "この返信が答えている質問",
+  "entry.whiteboard.reply.cut": "返信はここで省略されています — 全文はボードの項目で確認してください",
   "entry.whiteboard.topic": "トピック",
   "entry.whiteboard.truncated": "この保存済みの表示では一部の変更または値が省略されています。",
   "entry.whiteboard.unavailable": "詳細は利用できないか未対応です。保存されたテキスト:",

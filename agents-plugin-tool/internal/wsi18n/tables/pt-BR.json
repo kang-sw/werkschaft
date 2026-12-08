@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "Imagem incorporada",
   "entry.whiteboard.preview.mockup": "Protótipo",
   "entry.whiteboard.preview.svg": "SVG incorporado",
+  "entry.whiteboard.reply.about": "Pergunta que esta resposta atende",
+  "entry.whiteboard.reply.cut": "Resposta cortada aqui — abra a entrada do quadro branco para ver o texto completo",
   "entry.whiteboard.topic": "Tópico",
   "entry.whiteboard.truncated": "Algumas alterações ou valores foram omitidos desta projeção salva.",
   "entry.whiteboard.unavailable": "Detalhes indisponíveis ou não suportados. Texto salvo:",

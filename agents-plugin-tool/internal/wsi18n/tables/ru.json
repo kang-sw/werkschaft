@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "Встроенное изображение",
   "entry.whiteboard.preview.mockup": "Макет",
   "entry.whiteboard.preview.svg": "Встроенный SVG",
+  "entry.whiteboard.reply.about": "Вопрос, на который отвечает этот ответ",
+  "entry.whiteboard.reply.cut": "Ответ здесь сокращён — полный текст в записи на доске",
   "entry.whiteboard.topic": "Тема",
   "entry.whiteboard.truncated": "Некоторые изменения или значения опущены в этой сохранённой проекции.",
   "entry.whiteboard.unavailable": "Подробности недоступны или не поддерживаются. Сохранённый текст:",

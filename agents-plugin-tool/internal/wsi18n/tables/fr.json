@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "Image intégrée",
   "entry.whiteboard.preview.mockup": "Maquette",
   "entry.whiteboard.preview.svg": "SVG intégré",
+  "entry.whiteboard.reply.about": "Question à laquelle répond cette réponse",
+  "entry.whiteboard.reply.cut": "Réponse tronquée ici — ouvrez l'entrée du tableau blanc pour le texte complet",
   "entry.whiteboard.topic": "Sujet",
   "entry.whiteboard.truncated": "Certains changements ou valeurs ont été omis de cette projection enregistrée.",
   "entry.whiteboard.unavailable": "Détails indisponibles ou non pris en charge. Texte enregistré :",

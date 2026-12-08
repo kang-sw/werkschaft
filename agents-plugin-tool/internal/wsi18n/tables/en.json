@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "Inline image",
   "entry.whiteboard.preview.mockup": "Mockup",
   "entry.whiteboard.preview.svg": "Inline SVG",
+  "entry.whiteboard.reply.about": "Owner question this reply answers",
+  "entry.whiteboard.reply.cut": "Reply shortened here — open the board entry for the full text",
   "entry.whiteboard.topic": "Topic",
   "entry.whiteboard.truncated": "Some changes or values were omitted from this saved projection.",
   "entry.whiteboard.unavailable": "Details unavailable or unsupported. Saved text:",

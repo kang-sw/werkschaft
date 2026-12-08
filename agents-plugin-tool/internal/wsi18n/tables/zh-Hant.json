@@ -165,6 +165,8 @@
   "entry.whiteboard.preview.image": "內嵌圖片",
   "entry.whiteboard.preview.mockup": "原型",
   "entry.whiteboard.preview.svg": "內嵌 SVG",
+  "entry.whiteboard.reply.about": "此回覆所回答的問題",
+  "entry.whiteboard.reply.cut": "回覆在此處被截斷 — 完整內容請查看白板條目",
   "entry.whiteboard.topic": "主題",
   "entry.whiteboard.truncated": "此已儲存的投影中省略了部分變更或值。",
   "entry.whiteboard.unavailable": "詳細資訊無法使用或不受支援。已儲存的文字：",

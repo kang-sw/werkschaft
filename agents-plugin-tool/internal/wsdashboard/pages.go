@@ -25,7 +25,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -550,6 +550,7 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
+	WbReplyFile        string
 	TopbarGitDiffFile  string
 	RailFolderDropFile string
 	BoardAuditFile     string
@@ -732,6 +733,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
+	wbReplyName, _ := asset(wbReplyAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
@@ -858,6 +860,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			AlarmCommandFile:    alarmCommandName,
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
+			WbReplyFile:         wbReplyName,
 			TopbarGitDiffFile:   topbarGitDiffName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
@@ -891,7 +894,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			ViewerScript:        wb.ViewerScript,
 			SelectAllScript:     wb.SelectAllScript,
 		}}
-	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl")
+	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl")
 	if err != nil {
 		return nil, err
 	}
