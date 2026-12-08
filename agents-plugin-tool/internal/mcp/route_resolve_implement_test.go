@@ -408,8 +408,10 @@ func TestEnterImplementSkippedDocsOmitsDocTodos(t *testing.T) {
 	}
 
 	review := readTodoInstruction(t, server, 4, key, "review")
-	if !strings.Contains(review, "Render `reviewer`") {
-		t.Fatalf("review todo did not dispatch an independent reviewer: %q", review)
+	for _, want := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large"} {
+		if !strings.Contains(review, want) {
+			t.Fatalf("full review todo missing %q: %q", want, review)
+		}
 	}
 	for _, forbidden := range []string{"Perform lead-owned review only", "external reviewers are unnecessary"} {
 		if strings.Contains(review, forbidden) {
