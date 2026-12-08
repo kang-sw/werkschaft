@@ -609,3 +609,113 @@ func TestOrphanCensusSkipsRecordMissRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeDiscardCensusProtectsDiskOnlyHostedLead(t *testing.T) {
+	r, _ := newNativeSweepRunner(t)
+	rec := nativeSweepRecord(r, "legacyhosted", true, time.Hour)
+	rec.ClosedAt = ""
+	reg := registration(rec, r.opts.Now())
+	if reg.Agent || !reg.Hosted {
+		t.Fatalf("expected real hosted lead registration: %+v", reg)
+	}
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+		t.Fatal(err)
+	}
+	path := sweepClaudeFile(r, rec.SessionID)
+	writeDiscardFile(t, path)
+	orphanAge(t, r.managedSlotsRoot(), r.opts.Now().Add(-48*time.Hour))
+	census, ok := r.buildProtectedNativeSessionCensus(context.Background())
+	if !ok || !census[rec.Backend][rec.SessionID] {
+		t.Fatalf("census=%v ok=%v", census, ok)
+	}
+	if n := r.SweepOrphanNativeSessions(context.Background()); n != 0 {
+		t.Fatalf("removed live legacy lead: %d", n)
+	}
+	assertDiscardPresent(t, path)
+}
+
+func TestNativeDiscardCensusLegacyMissThenPublishFailsClosed(t *testing.T) {
+	for _, lead := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lead=%v", lead), func(t *testing.T) {
+			r, _ := newNativeSweepRunner(t)
+			rec := nativeSweepRecord(r, "publishing", lead, time.Hour)
+			rec.ClosedAt = ""
+			if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, r.opts.Now())); err != nil {
+				t.Fatal(err)
+			}
+			path := sweepClaudeFile(r, rec.SessionID)
+			writeDiscardFile(t, path)
+			orphanAge(t, r.managedSlotsRoot(), r.opts.Now().Add(-48*time.Hour))
+			// Deterministically expose the rename publication gap: registration exists,
+			// but agent.json does not. No timing or retry budget assumption is needed.
+			before := wsstate.FileIOCounters()
+			if _, ok := r.buildProtectedNativeSessionCensus(context.Background()); ok {
+				t.Fatal("ambiguous legacy miss accepted as complete census")
+			}
+			if n := r.SweepOrphanNativeSessions(context.Background()); n != 0 {
+				t.Fatalf("removed during publication gap: %d", n)
+			}
+			assertDiscardPresent(t, path)
+			after := wsstate.FileIOCounters()
+			for site, n := range after {
+				if strings.Contains(site, "record_miss.go:") && n != before[site] {
+					t.Fatalf("retry reader used: %s delta=%d", site, n-before[site])
+				}
+			}
+			// Complete publication, then the next census resolves and protects the same
+			// legacy session rather than keeping the sweep permanently disabled.
+			if err := writeRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+				t.Fatal(err)
+			}
+			census, ok := r.buildProtectedNativeSessionCensus(context.Background())
+			if !ok || !census[rec.Backend][rec.SessionID] {
+				t.Fatalf("published census=%v ok=%v", census, ok)
+			}
+			if n := r.SweepOrphanNativeSessions(context.Background()); n != 0 {
+				t.Fatalf("removed published legacy session: %d", n)
+			}
+			assertDiscardPresent(t, path)
+		})
+	}
+}
+
+func TestNativeDiscardCensusKnownRecordsSkipMissingSidecars(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sqlite=%v", sqlite), func(t *testing.T) {
+			r, _ := newNativeSweepRunner(t)
+			rec := nativeSweepRecord(r, "knownrecord", true, time.Hour)
+			if sqlite {
+				store, _ := openCutoverTestMeta(t, r.opts.Dir)
+				r.meta = store
+				raw, _ := json.Marshal(rec)
+				if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.loadClosed(rec)
+			}
+			if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, r.opts.Now())); err != nil {
+				t.Fatal(err)
+			}
+			before := wsstate.FileIOCounters()
+			census, ok := r.buildProtectedNativeSessionCensus(context.Background())
+			if !ok || !census[rec.Backend][rec.SessionID] {
+				t.Fatalf("census=%v ok=%v", census, ok)
+			}
+			after := wsstate.FileIOCounters()
+			// The registration is the sole attempted file read: no agent.json read,
+			// including a failed attempt, is needed for an already-resolved identity.
+			if delta := after["file_io_read_file"] - before["file_io_read_file"]; delta != 1 {
+				t.Fatalf("file reads=%d, want registration only", delta)
+			}
+			for site, n := range after {
+				if strings.Contains(site, "record_miss.go:") && n != before[site] {
+					t.Fatalf("retry reader used: %s delta=%d", site, n-before[site])
+				}
+			}
+		})
+	}
+}

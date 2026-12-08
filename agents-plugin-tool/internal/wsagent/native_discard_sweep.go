@@ -216,15 +216,13 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 			r.orphanSweepWarning("%s: %v", regPath, err)
 			return nil, false
 		}
-		if err == nil && !reg.Agent {
+		if err == nil && !reg.Agent && !reg.Hosted {
 			continue
 		}
 		// SQLite and resident records already supplied this identity. Missing
 		// sidecars are normal after the metadata cutover.
-		if r.meta != nil {
-			if _, known := seen[entry.Name()]; known {
-				continue
-			}
+		if _, known := seen[entry.Name()]; known {
+			continue
 		}
 		// Unknown legacy projections remain a protection source. A sweep must
 		// never pay the interactive reader's rename-race retry budget.
@@ -235,7 +233,10 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 			rec, err = decodeRecord(path, entry.Name(), raw)
 		}
 		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
+			// A registered worker or hosted lead can be between atomic rename
+			// steps on Windows. One missing read cannot prove it has no native
+			// identity: defer the destructive sweep until publication completes.
+			if !errors.Is(err, fs.ErrNotExist) || reg.Agent || reg.Hosted {
 				r.orphanSweepWarning("%s: %v", path, err)
 				return nil, false
 			}
