@@ -504,7 +504,14 @@
       "registered_at": "2026-12-07T03:11:01Z"
     },
     "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
-      "registered_at": "2026-12-07T07:24:44Z"
+      "registered_at": "2026-12-07T07:24:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-08T01:26:14Z"
+      }
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
