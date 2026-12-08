@@ -547,7 +547,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-08T12:03:44Z"
+        "touched_at": "2026-12-08T12:03:58Z",
+        "impl": {
+          "branch": "impl/develop/posh-wound-math"
+        }
       }
     },
     "261208-feat-wslive-model-evidence-append-only-ndjson-log": {
