@@ -131,3 +131,44 @@ test('replaced virtual roots abandon staged hydration at the next transfer bound
   assert.equal(detached.querySelector('template').content.children.length,0);
   assert.equal(detached.querySelector('.history-gap').hasAttribute('data-lazy'),true);
 });
+
+test('mismatched lazy ranges stage at most 32 rows per slice and retain cursor filtering',async()=>{
+  const h=world(),board=h.mount(topicHtml('large',{lazy:true,gapCount:199,anchor:201}));
+  const gap=board.querySelector('.history-gap'), held=gap.querySelector('template').content;
+  gap.setAttribute('data-after','1');gap.setAttribute('data-before','201');
+  let moved=0;const create=h.document.createElement;
+  h.document.createElement=function(tag){
+    const n=create.call(this,tag);
+    if(tag==='template'){
+      const append=n.content.appendChild;
+      n.content.appendChild=function(row){if(row.matches&&row.matches('.timeline-row'))moved++;return append.call(this,row);};
+    }
+    return n;
+  };
+  const p=h.window.phase4.enqueue(board,[{name:'large',html:topicHtml('large',{gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201})}]);
+  let slices=0;
+  while(true){
+    moved=0;
+    if(!await h.stepOneIdleSlice())break;
+    assert.ok(moved<=32,'bounded reconciliation transfers: '+moved);
+    if(++slices>20)throw Error('range hydration did not converge');
+    if(gap.hasAttribute('data-lazy'))assert.equal(held.children.length,0,'staging stays off-board');
+  }
+  assert.equal(await p,1);assert.ok(slices>2);
+  assert.deepEqual(Array.from(held.children,n=>n.getAttribute('data-row')),Array.from({length:199},(_,i)=>'e'+(i+2)));
+});
+test('mismatched range hydration cancels before commit on reset, detach, or cursor replacement',async()=>{
+  for(const mode of ['reset','detach','cursor']){
+    const h=world(),board=h.mount(topicHtml('large',{lazy:true,gapCount:199,anchor:201}));
+    const gap=board.querySelector('.history-gap'),held=gap.querySelector('template').content;
+    gap.setAttribute('data-after','1');gap.setAttribute('data-before','201');
+    const p=h.window.phase4.enqueue(board,[{name:'large',html:topicHtml('large',{gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201})}]);
+    await h.stepOneIdleSlice();assert.equal(held.children.length,0);
+    if(mode==='reset')h.window.wbHistory.reset();
+    else if(mode==='detach')gap.remove();
+    else gap.setAttribute('data-after','50');
+    while(await h.stepOneIdleSlice()){}
+    assert.equal(await p,0,mode);assert.equal(held.children.length,0,mode);
+    assert.equal(gap.hasAttribute('data-lazy'),true,mode);
+  }
+});

@@ -50,6 +50,40 @@
       return true;
     };
   }
+  // Reconciled ranges use the same cursor/ownership rules as rangeFillGap,
+  // but keep their payload inert until every bounded transfer has finished.
+  function hydrateRangeGap(work, gap, full, valid) {
+    var state = rangeIdentity(gap), staging = document.createElement('template').content, rows, index = 0;
+    return function () {
+      if (!valid() || rangeIdentity(gap) !== state) return true;
+      var held = payload(gap), h = gap.closest('.wb-history') || gap.parentElement;
+      if (!held || !h) return true;
+      if (!rows) {
+        var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
+        if (after < 0 || before <= after && !(after === 0 && before === 0)) return true;
+        var result = rangeRows(h, rangeSource(full, h), after, before);
+        rows = result.rows;
+        if (!rows) rangeWarn(h, gap, result.reason);
+        if (!rows || !rows.length) return true;
+      }
+      while (index < rows.length && work.left > 0) {
+        var row = rows[index++];
+        rangeOwner.set(row, gap); staging.appendChild(row); work.left--;
+      }
+      if (index < rows.length) return false;
+      var older = gap.previousElementSibling, newer = gap.nextElementSibling;
+      var kept = h.isConnected !== false && [older, newer].some(function (n) { return n && rangeOwner.get(n) === gap; }) ? kit.keep(h) : null;
+      if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
+      if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
+      held.appendChild(staging);
+      gap.removeAttribute('data-lazy');
+      if (rows.length) refresh(gap);
+      else { gap.remove(); rangeMerge(gap, older, newer, false); }
+      if (kept) kept.apply();
+      work.filled = (work.filled || 0) + 1;
+      return true;
+    };
+  }
   function fillRoots(roots, full, work, validRoot) {
     var own = !work;
     work = work || [];
@@ -78,7 +112,7 @@
       }, function () { return attached(g) && lazy(g); }));
     });
     else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) {
-      tasks.push(function () { if (attached(g) && lazy(g)) work.filled = (work.filled || 0) + rangeFillGap(g, full); });
+      tasks.push(hydrateRangeGap(work, g, full, function () { return attached(g) && lazy(g); }));
     });
     if (lazyBodies.length) {
       var entries = Array.from(full.querySelectorAll('.wb-entry[data-entry]'));
