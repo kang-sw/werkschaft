@@ -90,6 +90,16 @@ func (s *Store) ApplyInsights(ctx context.Context, batch wsinsights.Batch) error
 				}
 			}
 		}
+		for _, id := range batch.DeletedWatermarks {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM insights_ring_watermarks WHERE session_id = ?`, id); err != nil {
+				return err
+			}
+		}
+		for _, wm := range batch.Watermarks {
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO insights_ring_watermarks (session_id,fingerprint,cursor_name,cursor_entries,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET fingerprint=excluded.fingerprint,cursor_name=excluded.cursor_name,cursor_entries=excluded.cursor_entries,updated_at=excluded.updated_at`, wm.SessionID, wm.Fingerprint, wm.CursorName, wm.CursorEntries, wm.UpdatedAt); err != nil {
+				return err
+			}
+		}
 		if batch.PruneBefore > 0 {
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM insights_hourly_buckets WHERE bucket_start < ?`, batch.PruneBefore); err != nil {
 				return err
@@ -128,6 +138,16 @@ func (s *Store) LoadInsights(ctx context.Context) (wsinsights.State, error) {
 				return err
 			}
 			state.Tools = append(state.Tools, b)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := each(ctx, q, `SELECT session_id,fingerprint,cursor_name,cursor_entries,updated_at FROM insights_ring_watermarks`, func(r scanner) error {
+			var wm wsinsights.RingWatermark
+			if err := r.Scan(&wm.SessionID, &wm.Fingerprint, &wm.CursorName, &wm.CursorEntries, &wm.UpdatedAt); err != nil {
+				return err
+			}
+			state.Watermarks = append(state.Watermarks, wm)
 			return nil
 		}); err != nil {
 			return err

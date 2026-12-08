@@ -12,6 +12,7 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
   if (!BASE) throw new Error("AUDIT_BASE required");
   const server = await chromium.launchServer({ headless: true });
   const browser = await chromium.connect(server.wsEndpoint());
+  require('./browser-diagnostics.cjs').observe(browser);
   const errors = [];
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US", colorScheme: "dark" });
@@ -31,6 +32,8 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
     const frameEl = await page.locator("iframe.sframe.on").elementHandle({ timeout: 10000 });
     const frame = await frameEl.contentFrame();
     await frame.waitForLoadState("load").catch(() => {});
+    await frame.waitForSelector('.au-row[data-call="p3-c-multi"]', { state: 'attached' });
+    await frame.locator('[data-conv-turn]:not([open]) > summary').click();
     await frame.waitForSelector('.au-row[data-call="p3-c-multi"]');
     // Let call hydration settle before looking.
     await frame.waitForFunction(() => document.querySelector('.au-row[data-call="p3-c-multi"]').getAttribute("data-au-hydrated") === "1");
@@ -51,8 +54,7 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
     // 2. A call row still opens its popup.
     console.log("STEP 2: a call row opens the popup");
     await frame.locator('.au-row[data-call="p3-c-multi"]').click();
-    assert.equal(await frame.locator('.au-win').count(), 0, 'summary expands without opening the inspector');
-    await frame.locator('.au-row[data-call="p3-c-multi"]').locator('xpath=..').locator('.au-open-call').click();
+    assert.equal(await frame.locator('.au-win').count(), 1, 'call row opens the inspector');
     await frame.waitForSelector(".au-win");
     assert.equal(await frame.locator(".au-win .au-sinp").inputValue(), "");
     await frame.locator(".au-win .au-close").first().click();
@@ -132,6 +134,9 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
     console.log("AUDIT_VIEW_PHASE3_BROWSER_OK");
     await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     await context.close().catch(() => {});
+  } catch (error) {
+    await require('./browser-diagnostics.cjs').dump(browser);
+    throw error;
   } finally {
     await browser.close().catch(() => {});
     await server.close().catch(() => {});

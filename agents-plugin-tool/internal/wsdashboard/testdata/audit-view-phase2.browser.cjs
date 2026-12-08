@@ -9,13 +9,14 @@ const shots = process.env.AUDIT_P2_SHOTS || '';
 // Expand owning call, turn, and boundary disclosures for keyboard navigation.
 async function expandRuns(f) {
   await f.evaluate(() => {
-    for (const s of document.querySelectorAll('.au-call-details:not([open]) > summary, .turnline:not([open]) > summary, .boundary-badge:not([open]) > summary')) s.click();
+    for (const detail of document.querySelectorAll('.au-call-details, [data-conv-turn], .turnline, .boundary-badge')) detail.open = true;
   });
 }
 
 (async () => {
   const server = await chromium.launchServer({ headless: true });
   const browser = await chromium.connect(server.wsEndpoint());
+  require('./browser-diagnostics.cjs').observe(browser);
   if (shots) fs.mkdirSync(shots, { recursive: true });
 
   const errors = [];
@@ -42,14 +43,16 @@ async function expandRuns(f) {
 
     // Verify no harness chip in #chead, and data-at on rendered entries
     assert.equal(await frame.locator('#chead .hb').count(), 0, '#chead draws no harness chip');
-    const atCount = await frame.locator('#r-entries .centries > [data-entry][data-at]').count();
-    assert.ok(atCount >= 40, `rendered ConvEntry elements carry data-at (got ${atCount})`);
+    const entries = frame.locator('#r-entries .centries [data-entry]');
+    assert.ok(await entries.count() > 0, 'conversation entries rendered');
+    assert.equal(await entries.count(), await frame.locator('#r-entries .centries [data-entry][data-at]').count(), 'every rendered entry carries data-at, including entries inside grouped turns');
+    assert.ok(Number(await frame.locator('#r-entries .centries').getAttribute('data-trimmed')) > 0, 'older entries remain for history pagination');
 
     // Wait for initial interleaved rows (attached hook inside c1, reminder, subagent, compaction, other)
     // Call and turn disclosures own their audit traces.
     await frame.waitForSelector('.au-call-details .au-hid[data-event-id="p2-attach-hook"]', { state: 'attached' });
     await frame.waitForSelector('.au-hid[data-event-id="p2-other"]', { state: 'attached' });
-    await frame.waitForSelector('.turnline .au-hid[data-event-id="p2-orphan-hook"]', { state: 'attached' });
+    await frame.waitForSelector('[data-conv-turn] .au-hid[data-event-id="p2-orphan-hook"]', { state: 'attached' });
 
     // Audit traces start inside collapsed owning disclosures.
     assert.equal(await frame.locator('#convo .au-run').count(), 0, 'turn summaries own low-signal rows');
@@ -221,6 +224,9 @@ async function expandRuns(f) {
 
     assert.equal(errors.length, 0, 'no uncaught page errors: ' + errors.join('; '));
     console.log('AUDIT_VIEW_PHASE2_BROWSER_OK');
+  } catch (error) {
+    await require('./browser-diagnostics.cjs').dump(browser);
+    throw error;
   } finally {
     await browser.close();
     await server.close();

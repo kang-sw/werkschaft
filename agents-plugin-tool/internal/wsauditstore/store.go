@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,10 +70,14 @@ type Options struct {
 	// SweepInterval is how often retention runs after the first sweep
 	// (default one hour; negative disables the periodic sweep).
 	SweepInterval time.Duration
-	// DeferFirstSweep skips the retention sweep at Open, for an owner whose
+	// DeferFirstSweep skips the retention sweep after inventory, for an owner whose
 	// LastSeen cannot answer yet (a registry not loaded); it calls
 	// RequestSweep once it can.
 	DeferFirstSweep bool
+	// ScanPace controls the pause between inventory batches; nil uses time.After.
+	ScanPace func(time.Duration) <-chan time.Time
+	// scanBefore is a cancellable directory-scan seam for package tests.
+	scanBefore func(context.Context, string) error
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).
@@ -102,9 +105,12 @@ const (
 	jobSweep
 	jobUnloadIdle
 	jobBarrier
+	jobApplyScanResult
+	jobScanComplete
 )
 
 type job struct {
+	scan    scanResult
 	kind    jobKind
 	session string
 	ev      wsaudit.Envelope
@@ -130,11 +136,13 @@ type jobResult struct {
 // sessionInfo is one ring directory the store knows. ring is nil until the
 // ring is first used; mu guards ring reads against the writer.
 type sessionInfo struct {
-	dir      string
-	session  string
-	bytes    int64
-	lastSeen time.Time
-	recorded time.Time
+	dir           string
+	session       string
+	scanned       bool // writer owned; remains true after idle unload
+	scannedAtomic atomic.Bool
+	bytes         int64
+	lastSeen      time.Time
+	recorded      time.Time
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,
 	// Retained, RecoverCompactionBaseline, pin, unpin) under Store.mu for
 	// idle unload, separate from persisted lastSeen (7-day disk retention).
@@ -208,6 +216,13 @@ type Store struct {
 	pins     map[string]int            // refcounted active captures, by dir name
 	total    int64
 
+	inventoryReady bool // writer owned
+	sweepDeferred  bool // writer owned
+	scanCancel     context.CancelFunc
+	scanDone       chan struct{}
+	scanWG         sync.WaitGroup
+	scanErrors     atomic.Uint64
+
 	idx        *indexLog                 // writer goroutine only
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only
 	idleQueued atomic.Bool               // coalesces async jobUnloadIdle from UnpinCapture
@@ -224,13 +239,14 @@ type Store struct {
 
 var _ wsaudit.SourcedSink = (*Store)(nil)
 
-// Open opens the store at opts.Root: one listing of the root and of each ring
-// directory for sizes, the newest index file for recorded last-seen times,
-// then a retention sweep (unless deferred). No segment is read until its ring
-// is used.
+// Open reads the index and one root listing. Ring sizes and retention are
+// reconciled asynchronously; WaitInventory waits for that reconciliation.
 func Open(opts Options) (*Store, error) {
 	if opts.Root == "" {
 		return nil, errors.New("wsauditstore: root is required")
+	}
+	if opts.ScanPace == nil {
+		opts.ScanPace = time.After
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -279,20 +295,14 @@ func Open(opts Options) (*Store, error) {
 		idx.close()
 		return nil, err
 	}
+	var targets []scanTarget
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		segs, newest, err := listSegments(filepath.Join(opts.Root, e.Name()))
-		if err != nil {
-			continue
-		}
-		info := &sessionInfo{dir: e.Name(), lastSeen: newest}
+		info := &sessionInfo{dir: e.Name()}
 		if literalDirPattern.MatchString(e.Name()) {
 			info.session = e.Name()
-		}
-		for _, seg := range segs {
-			info.bytes += seg.size
 		}
 		if rec, ok := recorded[e.Name()]; ok {
 			if rec.Session != "" {
@@ -306,14 +316,14 @@ func Open(opts Options) (*Store, error) {
 			}
 		}
 		s.sessions[info.dir] = info
-		s.total += info.bytes
+		targets = append(targets, scanTarget{dir: info.dir, info: info, gen: info.gen.Load()})
 	}
-	if !opts.DeferFirstSweep {
-		s.sweep()
-	} else {
-		s.enforceCaps() // the caps need no registry
-	}
+	s.sweepDeferred = !opts.DeferFirstSweep
+	scanCtx, cancel := context.WithCancel(context.Background())
+	s.scanCancel, s.scanDone = cancel, make(chan struct{})
+	s.scanWG.Add(1)
 	go s.run()
+	go s.scanInventory(scanCtx, targets)
 	return s, nil
 }
 
@@ -562,6 +572,10 @@ func (s *Store) RequestSweep() {
 
 // Sweep runs retention now and waits for it.
 func (s *Store) Sweep(ctx context.Context) error {
+	s.RequestSweep()
+	if err := s.WaitInventory(ctx); err != nil {
+		return err
+	}
 	_, err := s.call(ctx, job{kind: jobSweep})
 	return err
 }
@@ -592,6 +606,8 @@ func (s *Store) Close() error {
 	s.qmu.Lock()
 	s.closed = true
 	s.qmu.Unlock()
+	s.scanCancel()
+	s.scanWG.Wait()
 	select {
 	case s.wake <- struct{}{}:
 	default:

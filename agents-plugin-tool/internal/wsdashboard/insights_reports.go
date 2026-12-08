@@ -268,18 +268,6 @@ func (d *Daemon) queueInsightsReport(req insightsReportRequest, lang, theme stri
 	doc := insightsReportDocument{SchemaVersion: insightsReportSchemaVersion, ID: id, Title: wsi18n.T(lang, "js.insights.report.title"),
 		CreatedMs: now.UnixMilli(), Locale: lang, Theme: theme, ScopeLabel: wsredact.Secrets(label), Preset: req.Preset, Sections: req.Sections,
 		Snapshot: redactInsightsReportSnapshot(snapshot), Figures: insightsReportFigures(lang)}
-	var pack insightsEvidencePack
-	if req.LLM {
-		pack, err = d.insightsEvidencePack(doc.Snapshot)
-		if err != nil {
-			return "", err
-		}
-		for _, ev := range pack.Evidence {
-			if session, _, ok := strings.Cut(ev.SourceRef, "/"); ok {
-				privacy.IDs = append(privacy.IDs, session)
-			}
-		}
-	}
 	h.mu.Lock()
 	if h.closing || h.active {
 		h.mu.Unlock()
@@ -311,7 +299,24 @@ func (d *Daemon) queueInsightsReport(req insightsReportRequest, lang, theme stri
 		var row wsmeta.InsightsReport
 		var err error
 		if req.LLM {
-			err = d.writeInsightsEditorial(&doc, pack, choice)
+			ctx, cancel := context.WithTimeout(context.Background(), insightsReportTimeout)
+			defer cancel()
+			err = d.hydrateInsightsEvidence(ctx, snapshot)
+			var pack insightsEvidencePack
+			if err == nil {
+				pack, err = d.insightsEvidencePack(snapshot)
+				if err != nil {
+					err = fmt.Errorf("evidence_limit: %w", err)
+				}
+			}
+			if err == nil {
+				for _, ev := range pack.Evidence {
+					if session, _, ok := strings.Cut(ev.SourceRef, "/"); ok {
+						privacy.IDs = append(privacy.IDs, session)
+					}
+				}
+				err = d.writeInsightsEditorial(&doc, pack, choice)
+			}
 		}
 		if err == nil {
 			row, err = d.generateStaticInsightsReport(doc, privacy, keys)

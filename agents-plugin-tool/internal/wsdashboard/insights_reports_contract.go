@@ -26,7 +26,10 @@ package wsdashboard
 //     -> {harnesses:[{id,label,model,effort}], default:"harnessID"|"",
 //         estimate:{input_tokens,output_cap_tokens:8000,seconds}}.
 //     Defaults range=7d, workspace="" (machine-wide). Unknown workspace/range
-//     -> 400 invalid_request; oversized pack -> 400 evidence_limit.
+//     -> 400 invalid_request; oversized RAM pack -> 400 evidence_limit.
+//     RAM-only estimates can be smaller than the asynchronously hydrated pack.
+//     A report job hydrates bounded evidence in the background; an oversized
+//     hydrated pack fails that job with evidence_limit, after 202 admission.
 //     UI-only; never starts a call or writes a file. Harnesses are the pool's
 //     SupportsHarness intersection with configured medium slots. default uses
 //     the most recently active eligible lead session, falling back to the
@@ -116,8 +119,8 @@ package wsdashboard
 // Rank failures first, then recency; highlights are successful replies/turns.
 // Frozen snapshot and bounded wsredact-redacted evidence are model input.
 // Redact excerpts before truncation, again before persistence. Source session
-// ids and current native identities from RAM-owned agent records are frozen
-// into the privacy manifest at admission; cold summaries retain native IDs
+// ids are collected after background hydration; current native identities
+// from RAM-owned agent records are frozen into the privacy manifest at admission; cold summaries retain native IDs
 // without hydrating records. Startup identities remain as history.
 // Template text is escaped; section 08, raw quotes and passages with inline
 // quotes are full-only.

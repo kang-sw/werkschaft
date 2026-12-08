@@ -1,0 +1,436 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsinsights"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func watermarkHost() *insightsHost {
+	return &insightsHost{aggregate: wsinsights.New(wsinsights.State{}), readRingRecords: wslive.ReadRingRecords,
+		stop: make(chan struct{}), backfilled: map[string]bool{}, known: map[string]bool{}, registrations: map[string]Registration{},
+		watermarks: map[string]wsinsights.RingWatermark{}, evidenceHydrated: map[string]bool{}, evidenceEpoch: map[string]uint64{},
+		resolveWorkspace: func(s string) string { return s }}
+}
+
+func TestInsightsWatermarkRestartEmptyModifiedAndNoop(t *testing.T) {
+	dir := t.TempDir()
+	var commits atomic.Int64
+	meta, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1, Observe: func(stage string) {
+		if stage == "before-commit" {
+			commits.Add(1)
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer meta.Close()
+	idx := NewIndex(IndexOptions{Dir: dir, Source: fakeConvSessionSource{}})
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("watermark%06d", i)
+		reg := Registration{ReplyID: id, Project: dir, Harness: "codex", EndedAt: time.Now().Format(time.RFC3339Nano)}
+		writeTestReg(t, dir, reg)
+		if i != 0 {
+			if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, id)), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "closed input"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Hydrate registrations before start; the restart must not reread them.
+	idx.Refresh()
+	d := &Daemon{dir: dir, meta: meta, index: idx}
+	d.openInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	d.closeInsights()
+	var rings, regs atomic.Int64
+	hook := func(op string) {
+		if op == "ring-history-read" {
+			rings.Add(1)
+		}
+		if op == "registration-read" {
+			regs.Add(1)
+		}
+	}
+	insightsFileHook.Store(&hook)
+	defer insightsFileHook.Store(nil)
+	base := commits.Load()
+	before := wsstate.FileIOCounters()
+	d.openInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	after := wsstate.FileIOCounters()
+	if rings.Load() != 0 || regs.Load() != 0 || commits.Load() != base {
+		t.Fatalf("unchanged rings=%d registrations=%d commits=%d", rings.Load(), regs.Load(), commits.Load()-base)
+	}
+	// Other startup components may inspect project metadata, but ring bodies
+	// have no opens/reads; the host hook independently pins the actual reader.
+	if after["file_io_open"] != before["file_io_open"] || after["file_io_read_file"] != before["file_io_read_file"] {
+		t.Fatal("unchanged restart opened/read files")
+	}
+	t.Logf("unchanged restart: ring reads=0 registration reads=0 WAL commits=0; file open delta=%d read_file delta=%d", after["file_io_open"]-before["file_io_open"], after["file_io_read_file"]-before["file_io_read_file"])
+	d.closeInsights()
+	insightsFileHook.Store(nil)
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, "watermark000001")), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "offline input"}}); err != nil {
+		t.Fatal(err)
+	}
+	rings.Store(0)
+	insightsFileHook.Store(&hook)
+	d.openInsights()
+	defer d.closeInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	if rings.Load() != 1 || insightsTotals(d).Inputs != 10 {
+		t.Fatalf("incremental rings=%d totals=%+v", rings.Load(), insightsTotals(d))
+	}
+	base = commits.Load()
+	d.insights.enqueueDelta("watermark000001", nil)
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	first := commits.Load()
+	if first-base != 1 {
+		t.Fatalf("first invalidation commits=%d", first-base)
+	}
+	d.insights.enqueueDelta("watermark000001", nil)
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	if commits.Load() != first {
+		t.Fatal("duplicate notification committed")
+	}
+}
+
+func TestInsightsWatermarkEligibilityAndPreReadRace(t *testing.T) {
+	dir := t.TempDir()
+	d := &Daemon{dir: dir}
+	h := watermarkHost()
+	now := time.Now().Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		id   string
+		reg  *Registration
+		want bool
+	}{
+		{"active", &Registration{}, false}, {"ended", &Registration{EndedAt: now}, true}, {"retired", nil, true},
+	} {
+		if tc.reg != nil {
+			h.registrations[tc.id] = *tc.reg
+		}
+		if got := d.isInsightsWatermarkEligible(h, tc.id); got != tc.want {
+			t.Fatalf("%s eligible=%v", tc.id, got)
+		}
+	}
+	id := "racing000000001"
+	ring := wslive.RingDir(SessionDir(dir, id))
+	if err := wslive.AppendRing(ring, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "first"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.registrations[id] = Registration{EndedAt: now}
+	h.readRingRecords = func(dir string) ([]wslive.RingRecord, error) {
+		if err := wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "racing append"}}); err != nil {
+			return nil, err
+		}
+		return wslive.ReadRingRecords(dir)
+	}
+	d.insightsBackfill(h, id)
+	wm := h.watermarks[id]
+	fp, err := wslive.RingWatermarkFingerprint(ring)
+	if err != nil || wm.Fingerprint == fp {
+		t.Fatalf("post-read fingerprint stamped: %v", err)
+	}
+	h.readRingRecords = wslive.ReadRingRecords
+	delete(h.backfilled, id)
+	d.insightsBackfill(h, id)
+	if c, _ := h.aggregate.Cursor(id); c.Entries != 2 {
+		t.Fatalf("double count=%+v", c)
+	}
+	if h.watermarks[id].Fingerprint != fp {
+		t.Fatal("next pass failed to reconcile")
+	}
+	// An older writer can advance cursors independently of watermark rows.
+	wm = h.watermarks[id]
+	wm.CursorEntries--
+	h.watermarks[id] = wm
+	delete(h.backfilled, id)
+	beforeReads := h.ringReads
+	d.insightsBackfill(h, id)
+	if h.ringReads-beforeReads != 1 {
+		t.Fatal("cursor mismatch trusted stale watermark")
+	}
+	// Authoritative ownership must protect even a published EndedAt.
+	d.index = NewIndex(IndexOptions{OwnedLive: func(string) bool { return true }})
+	if d.isInsightsWatermarkEligible(h, id) {
+		t.Fatal("ended but owned ring eligible")
+	}
+	d.index = nil
+	unpin := wslive.PinRing(ring)
+	if d.isInsightsWatermarkEligible(h, id) {
+		t.Fatal("pinned closed ring eligible")
+	}
+	if err := unpin(); err != nil {
+		t.Fatal(err)
+	}
+	// A listing failure cannot stamp completion.
+	bad := "badring0000001"
+	h.registrations[bad] = Registration{EndedAt: now}
+	if err := os.MkdirAll(SessionDir(dir, bad), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(SessionDir(dir, bad), "ring"), []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.insightsBackfill(h, bad)
+	if _, ok := h.watermarks[bad]; ok {
+		t.Fatal("failed listing stamped")
+	}
+}
+
+func TestInsightsOverflowRecoversBeforeNewerDelta(t *testing.T) {
+	d := &Daemon{dir: t.TempDir()}
+	h := watermarkHost()
+	id := "overflow000001"
+	ring := wslive.RingDir(SessionDir(d.dir, id))
+	if err := wslive.AppendRing(ring, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "older"}, {Kind: wslive.RingUser, Text: "newer"}}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := wslive.ReadRingRecords(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.backfilled[id] = true
+	h.queueRecords = insightsMaxQueueRecords
+	h.enqueueDelta(id, records[:1])
+	h.queueRecords = 0
+	// No later delta is necessary for recovery.
+	d.insightsDrain(h)
+	if c, _ := h.aggregate.Cursor(id); c.Entries != 2 {
+		t.Fatalf("dropped-only catchup=%+v", c)
+	}
+	h = watermarkHost()
+	const untouched = "untouched00001"
+	writeTestReg(t, d.dir, Registration{ReplyID: untouched, EndedAt: time.Now().Format(time.RFC3339Nano)})
+	d.insightsBackfill(h, untouched)
+	untouchedReads := 0
+	h.readRingRecords = func(dir string) ([]wslive.RingRecord, error) {
+		if dir == wslive.RingDir(SessionDir(d.dir, untouched)) {
+			untouchedReads++
+		}
+		return wslive.ReadRingRecords(dir)
+	}
+	for i := 0; i < insightsMaxOverflowIDs; i++ {
+		h.queueRecords = insightsMaxQueueRecords
+		h.enqueueDelta(fmt.Sprintf("overflow%06d", i), records[:1])
+	}
+	if !h.overflowRescan {
+		t.Fatal("overflow cap did not request rescan")
+	}
+	h.queueRecords = 0
+	h.backfilled[id] = true
+	h.enqueueDelta(id, records[1:])
+	d.insightsDrain(h)
+	if c, _ := h.aggregate.Cursor(id); c.Entries != 2 {
+		t.Fatalf("newer cursor skipped dropped history: %+v", c)
+	}
+	if untouchedReads != 0 {
+		t.Fatal("overflow recovery discarded valid closed watermark")
+	}
+}
+
+func TestInsightsHydrationNewestBudgetPartialAndEviction(t *testing.T) {
+	d := &Daemon{dir: t.TempDir()}
+	h := watermarkHost()
+	now := time.Now()
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("hydrate%07d", i)
+		rec := wslive.RingRecord{Name: "x", At: now.Add(time.Duration(i) * time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "quote"}}
+		h.aggregate.Ingest(wsinsights.Session{ID: id, Workspace: "/p"}, []wslive.RingRecord{rec})
+		h.known[id] = true
+		h.registrations[id] = Registration{EndedAt: now.Format(time.RFC3339Nano), Project: "/p"}
+	}
+	snapshot := InsightsOverview{SinceMs: now.Add(-time.Hour).UnixMilli(), UntilMs: now.Add(time.Hour).UnixMilli(), Workspaces: []InsightsWorkspace{{Key: "/p"}}}
+	req := &insightsHydrationRequest{ctx: context.Background(), snapshot: snapshot, done: make(chan error, 1)}
+	d.insightsHydrationCandidates(h, req)
+	if req.ids[0] != "hydrate0000019" {
+		t.Fatalf("newest=%v", req.ids)
+	}
+	reads := 0
+	h.readRingRecords = func(string) ([]wslive.RingRecord, error) { reads++; return nil, nil }
+	if d.insightsHydrationStep(h, req) {
+		t.Fatal("one step consumed all candidates")
+	}
+	if reads != insightsBackfillBatchRingReads {
+		t.Fatalf("step reads=%d", reads)
+	}
+	session := wsinsights.Session{ID: "old", Workspace: "/p"}
+	record := wslive.RingRecord{Name: "old", At: now, RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "quote"}}
+	rememberInsightsEvidence(h, session, []wslive.RingRecord{record})
+	if h.evidenceHydrated["old"] {
+		t.Fatal("partial delta marked hydrated")
+	}
+	rememberFullInsightsEvidence(h, session, []wslive.RingRecord{record})
+	many := make([]wslive.RingRecord, insightsEvidenceCacheItems)
+	for i := range many {
+		many[i] = wslive.RingRecord{Name: fmt.Sprint(i), At: now.Add(time.Hour), RingEntry: record.RingEntry}
+	}
+	rememberInsightsEvidence(h, wsinsights.Session{ID: "new", Workspace: "/p"}, many)
+	if h.evidenceHydrated["old"] || len(h.evidence) != insightsEvidenceCacheItems {
+		t.Fatal("eviction left stale hydration")
+	}
+	if !insightsHydrationBudgetFull(h, InsightsOverview{SinceMs: now.UnixMilli(), UntilMs: now.Add(2 * time.Hour).UnixMilli(), Workspaces: snapshot.Workspaces}) {
+		t.Fatal("cache cap not recognized")
+	}
+}
+
+func TestInsightsPacingFlushAndCancellation(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		t.Run(fmt.Sprint(checkpoint), func(t *testing.T) {
+			dir := t.TempDir()
+			for i := 0; i < 40; i++ {
+				writeTestReg(t, dir, Registration{ReplyID: fmt.Sprintf("pace%010d", i), EndedAt: time.Now().Format(time.RFC3339Nano)})
+			}
+			meta, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer meta.Close()
+			d := &Daemon{dir: dir, meta: meta, index: NewIndex(IndexOptions{Dir: dir, Source: fakeConvSessionSource{}})}
+			d.openInsights()
+			gate, notice := make(chan time.Time), make(chan time.Duration, 4)
+			d.insights.pace = func(delay time.Duration) <-chan time.Time { notice <- delay; return gate }
+			d.startInsightsBackfill()
+			<-notice
+			gate <- time.Time{}
+			if delay := <-notice; delay != insightsBackfillPaceInterval {
+				t.Fatalf("pace=%v", delay)
+			}
+			// The loop has yielded after eight reads, and remains responsive to a
+			// checkpoint or shutdown while the next disk-reading step is gated.
+			if checkpoint {
+				if err := d.FlushInsights(); err != nil {
+					t.Fatal(err)
+				}
+				if d.insights.ringReads != 40 {
+					t.Fatalf("checkpoint coverage=%d", d.insights.ringReads)
+				}
+			}
+			d.closeInsights()
+			if !checkpoint && d.insights.ringReads != insightsBackfillBatchRingReads {
+				t.Fatalf("shutdown read beyond step: %d", d.insights.ringReads)
+			}
+		})
+	}
+}
+
+func TestInsightsAsyncReportHydratesSkippedQuotes(t *testing.T) {
+	d, _, roots := seedEditorialHost(t)
+	d.closeInsights() // Seed retained history offline, before attaching observers.
+	id := "lazyreport00001"
+	writeTestReg(t, d.dir, Registration{ReplyID: id, EndedAt: time.Now().Format(time.RFC3339Nano), Project: roots[0], Harness: "codex"})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(d.dir, id)), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "lazy full ring quote"}}); err != nil {
+		t.Fatal(err)
+	}
+	d.openInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	d.closeInsights()
+	d.openInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	if d.insights.ringReads != 0 {
+		t.Fatal("normal restart hydrated report evidence")
+	}
+	gate, entered := make(chan struct{}), make(chan struct{})
+	d.insightsReports.beforeRender = func() { close(entered); <-gate }
+	var quote atomic.Bool
+	d.director.pool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
+		var payload struct{ Pack insightsEvidencePack }
+		if err := json.Unmarshal([]byte(req.Prompt), &payload); err != nil {
+			return "", err
+		}
+		for _, ev := range payload.Pack.Evidence {
+			if ev.Quote == "lazy full ring quote" {
+				quote.Store(true)
+			}
+		}
+		return editorialJSON(t, editorialFixture(payload.Pack)), nil
+	}}
+	response := reportRequest(t, d, "POST", "/api/insights/jobs", `{"llm":true,"harness":"codex"}`)
+	if response.Code != 202 {
+		t.Fatalf("admission=%d %s", response.Code, response.Body.String())
+	}
+	<-entered
+	if d.insights.ringReads != 0 {
+		t.Fatal("request synchronously hydrated")
+	}
+	var started map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	if job := waitReportJob(t, d, started["job_id"]); job.Status != "done" {
+		t.Fatalf("job=%+v", job)
+	}
+	if !quote.Load() {
+		t.Fatal("async job omitted closed-session quote")
+	}
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
+	if d.insights.ringReads != 1 {
+		t.Fatalf("lazy reads=%d", d.insights.ringReads)
+	}
+}
+
+func TestInsightsHydrationShutdownAndAsyncEvidenceLimit(t *testing.T) {
+	t.Run("closed coordinator", func(t *testing.T) {
+		d := &Daemon{insights: watermarkHost()}
+		h := d.insights
+		h.start = make(chan struct{})
+		h.hydrate = make(chan *insightsHydrationRequest)
+		h.done = make(chan struct{})
+		close(h.stop)
+		if err := d.hydrateInsightsEvidence(context.Background(), InsightsOverview{}); err == nil {
+			t.Fatal("shutdown did not release waiter")
+		}
+	})
+	t.Run("async evidence limit", func(t *testing.T) {
+		d, _, roots := seedEditorialHost(t)
+		// Oversized retained evidence is accepted as a job, then rejected before
+		// invoking the model or writing a report.
+		d.insights.evidenceMu.Lock()
+		for key, ev := range d.insights.evidence {
+			ev.evidence.Quote = strings.Repeat("x", insightsEvidencePackBytes)
+			d.insights.evidence[key] = ev
+		}
+		d.insights.evidenceMu.Unlock()
+		_ = roots
+		var calls atomic.Int64
+		d.director.pool = fakeCompanionPool{exec: func(context.Context, CompanionEphemeralRequest) (string, error) { calls.Add(1); return "", nil }}
+		response := reportRequest(t, d, "POST", "/api/insights/jobs", `{"llm":true,"harness":"codex"}`)
+		if response.Code != 202 {
+			t.Fatalf("expected async admission: %d %s", response.Code, response.Body.String())
+		}
+		var started map[string]string
+		_ = json.Unmarshal(response.Body.Bytes(), &started)
+		job := waitReportJob(t, d, started["job_id"])
+		if job.Status != "failed" || !strings.Contains(job.Reason, "evidence_limit") || calls.Load() != 0 {
+			t.Fatalf("job=%+v calls=%d", job, calls.Load())
+		}
+	})
+}
