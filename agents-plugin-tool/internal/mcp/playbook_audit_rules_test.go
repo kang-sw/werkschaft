@@ -12,7 +12,7 @@ import (
 
 var (
 	auditImplementers = []string{"ticket-worker", "ticket-worker-elevated", "delegate-implementer", "implementer"}
-	auditReviewers    = []string{"reviewer", "code-review-lite", "code-review-correctness", "code-review-fit", "code-review-test"}
+	auditReviewers    = []string{"reviewer", "code-review-lite", "code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test"}
 	auditRgWord       = regexp.MustCompile(`\brg\b`)
 	auditStrayClause  = regexp.MustCompile(`\n\s*[;,.]`)
 )

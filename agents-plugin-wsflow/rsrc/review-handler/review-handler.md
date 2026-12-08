@@ -26,7 +26,7 @@ nothing; the lead commits the ledger and carries every decision.
 
 Give each reviewer the range, config path or defaults below, and the ticket
 or inline contract to review against. On every retry, pass the prior findings
-artifact and reviewed SHA. Spawns may run in parallel.
+artifact and reviewed SHA. Run the reviewers in parallel.
 
 <!-- ws:hosted-only:start -->
 When current discovery advertises the tool, launch each hosted reviewer with
@@ -44,9 +44,13 @@ with its path and tier through {{.SpawnIdiom}}. A native prompt starts with
 - A reviewer spawn refused as above your tier → report `blocked`, naming the
   tier needed. Never downgrade the reviewer; this also covers a tier routing
   that maps a reviewer role above you.
-- `reviewer`; or `code-review-correctness`, `code-review-fit`, and
-  `code-review-test` when the config's Deep Review section or the size of
-  `{{.McpNamespace}}/git.diff(range, mode: "stat")` calls for it.
+- Full and range/sweep reviews: `code-review-correctness:large`,
+  `code-review-fit:large`, `code-review-test:large`, and
+  `code-review-performance:large` in parallel.
+- Lite single-branch reviews: `code-review-lite` and
+  `code-review-performance:medium` in parallel. Skip the performance reviewer
+  when the diff contains only docs, tickets, localization tables, or static
+  notes with no runtime code/assets.
 - A plan file the range adds under `ai-docs/.plans/` → pass it with the
   authority. It is the contract for the commits made with it and for the
   same delegate's later commits, read with their `## AI Context`; a

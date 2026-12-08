@@ -135,6 +135,7 @@ function makeDomEnv() {
       this.offsetHeight = 480;
       this.clientWidth = 640;
       this.clientHeight = 480;
+      this.scrollHeight = 10000; this.scrollWidth = 10000;
       this.contentWindow = this.tagName === 'IFRAME' ? { id: Symbol('win') } : null;
       const self = this;
       this.style = new Proxy({}, {

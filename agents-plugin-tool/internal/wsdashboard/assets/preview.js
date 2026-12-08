@@ -1,6 +1,4 @@
 (function () {
-  // File cards keep paths in records; capability answers live only in shell memory.
-  // Outside links are revalidated on every load. Transient previews remain memory-only.
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   if (!cards) return;
   var KIND = "preview", hooks = {}, lastRenderDiff = null, sessionEpoch = 0, sessionActive = true, panes = [], globalPreviews = [];
@@ -34,10 +32,7 @@
     return d.out || attachmentURL.test(d.path) ? null :
       (card._global ? "host0" : root.hasAttribute("data-worktree") ? "wt:" + root.getAttribute("data-worktree") : rid()) + "\n" + (d.root || "") + "\n" + d.path + (d.line ? "\ntext=1" : "");
   }
-  // Explorer preflight answers are one-shot, never part of a saved card record.
   var answers = new WeakMap();
-  // LINE is the text view's line height in px (the stylesheet's .pv-txt), which
-  // a jump to a line multiplies.
   var LINE = 18;
 
   function mk(tag, cls, text) {
@@ -49,8 +44,6 @@
   function baseName(p) { var s = p.replace(/[\\/]+$/, ""); return s.slice(Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\")) + 1) || p; }
   function ext(p) { var b = baseName(p), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; }
   function local() { return root.hasAttribute("data-sysopen"); }
-  // place splits an absolute path into its folder and its file name: the
-  // host route takes a root and a path under it.
   function place(p) {
     var i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
     return { root: p.slice(0, i + 1), path: p.slice(i + 1) };
@@ -59,9 +52,6 @@
     return "?path=" + encodeURIComponent(d.path) + (d.root ? "&root=" + encodeURIComponent(d.root) : "") + (d.line ? "&text=1" : "");
   }
 
-  // OPAQUE keeps link handling unchanged, including outside-root PDFs. An
-  // explorer explicitly asks the guarded preview route, whose pdf answer
-  // alone opts a card into the native viewer.
   var OPAQUE = {};
   ("zip gz tgz bz2 xz zst 7z rar tar jar war pdf doc docx xls xlsx ppt pptx odt ods odp exe dll so dylib a o obj bin dat db sqlite class pyc wasm iso dmg img deb rpm msi apk " +
     "ttf otf woff woff2 eot mp3 wav flac aac m4a mov avi mkv wmv psd heic tif tiff").split(" ").forEach(function (x) { OPAQUE[x] = true; });
@@ -79,7 +69,6 @@
     if (v.kind === "text") return v.source ? wsT("js.preview.kind.source") : wsT("js.preview.kind.text");
     return "";
   }
-  // guess is the header icon before the server has answered.
   function guess(path) {
     var x = ext(path);
     if (/^(png|jpe?g|gif|webp|avif|bmp|ico)$/.test(x)) return "image";
@@ -102,16 +91,6 @@
       if (epochOk(card, epoch) && toastFn) toastFn(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
   }
-  // The header's own action, open in the default app, runs a host command:
-  // only a browser on the daemon's machine is offered it, and the daemon
-  // checks again.
-  // The reload action loads the card again, whatever it shows: the route is
-  // asked afresh (a new capability for a frame, so it works for a sandboxed
-  // frame, whose window is opaque to the page), and the content is redrawn.
-  // An HTML file also opens in a web card (webcard.js, which a page offers
-  // a browser on the daemon's machine only), where its scripts run on a
-  // proxy origin of its own; the registration route decides whether the
-  // file is under the session root. Global previews omit session-bound openWeb.
   function actions(card) {
     var a = local() ? [{ icon: "external-link", title: wsT("js.preview.openext"), run: openExternal }] : [];
     if (!card._global) {
@@ -120,8 +99,6 @@
     a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: function (c) { load(c, true); } });
     return a;
   }
-  // openWeb opens the card's file in a web card, by the path the
-  // registration route takes: relative to the session root, or absolute.
   function openWeb(card) {
     if (!sessionActive || card._previewClosed || card._global) return;
     var d = card.data, p = d.path;
@@ -135,27 +112,34 @@
     if (typeof card.actions === "function") card.actions(actions(card));
   }
   function fill(card, node) {
+    card._scrollFillReset = true;
+    card._previewShownKey = previewKeyNoLine(card.data);
     card.body.textContent = "";
     card.body.appendChild(node);
-    card._previewFilled = true;
+    card._previewFilled = true; card._previewDrawTurn = card.turn;
     if (!card._previewScroll) card.body.scrollTop = card.body.scrollLeft = 0;
+    if (typeof cards !== "undefined" && cards && cards.scrollFill) cards.scrollFill(card);
+    else card._scrollFillReset = false;
     resumeView(card);
   }
   function viewState(card) {
-    if (card._previewScroll || !card._previewFilled || !cards.viewLive(card.body)) return null;
-    return { scrollTop: card.body.scrollTop, scrollLeft: card.body.scrollLeft,
-      zoom: card._previewZoom || 1, zoomRaw: card._previewZoomRaw || 1 };
+    var state = typeof cards !== "undefined" && cards && cards.scrollState ? cards.scrollState(card, card._previewScroll, card._previewFilled) :
+      card._previewScroll || (card._previewFilled && (!cards.viewLive || cards.viewLive(card.body)) ? { scrollTop: card.body.scrollTop, scrollLeft: card.body.scrollLeft } : card._lastScroll);
+    var frame = typeof cards !== "undefined" && cards && cards.frameState ? cards.frameState(card) : card._previewFramePending || card._previewFrameScroll;
+    return state || frame ? Object.assign({}, state, { zoom: card._previewZoom || 1, zoomRaw: card._previewZoomRaw || 1, frame: frame || undefined }) : null;
   }
   function restoreView(card, state) {
     card._previewFilled = false; card._previewScroll = state;
+    if (typeof cards !== "undefined" && cards && cards.frameRestore) cards.frameRestore(card, state && state.frame);
     state = state || { zoom: card.data.zoom || 1 };
     card._previewZoomKey = previewKey(card.data);
     card._previewZoom = normPreviewZoom(state.zoom);
     card._previewZoomRaw = state.zoomRaw || card._previewZoom;
   }
   function resumeView(card) {
+    if (typeof cards !== "undefined" && cards && cards.scrollResume) { cards.scrollResume(card, "_previewScroll", card._previewFilled); return; }
     var state = card._previewScroll;
-    if (!state || !card._previewFilled || !cards.viewLive(card.body)) return;
+    if (!state || !card._previewFilled || (cards.viewLive && !cards.viewLive(card.body))) return;
     card.body.scrollTop = state.scrollTop || 0; card.body.scrollLeft = state.scrollLeft || 0;
     card._previewScroll = null;
   }
@@ -171,7 +155,6 @@
     fill(card, box);
   }
 
-  // jump scrolls a text view to line and marks it.
   function jump(card, box, line) {
     card._previewScroll = null;
     var mark = mk("div", "pv-mark");
@@ -179,8 +162,6 @@
     box.appendChild(mark);
     card.body.scrollTop = Math.max(0, (line - 1) * LINE - Math.round(card.body.clientHeight / 3));
   }
-  // Token text is never HTML. Reject a lexer-normalized/mismatched answer
-  // rather than changing the source (and content-search line offsets).
   function codeText(v) {
     var pre = mk("pre", "pv-txt"), lines = v.highlighted_lines, text = v.text || "";
     if (!Array.isArray(lines) || lines.map(function (line) { return (line || []).map(function (p) { return p.s; }).join(""); }).join("\n") !== text) {
@@ -199,8 +180,6 @@
     link.href = v.src;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    // Keep an unobtrusive escape hatch inside the preview even when the
-    // browser advertises a viewer but a policy/plugin failure leaves it blank.
     box.appendChild(link);
     if (window.navigator && window.navigator.pdfViewerEnabled === true) {
       var frame = mk("iframe");
@@ -249,8 +228,6 @@
     var base = isFinite(n) && n > 0 ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n)) : 1;
     var dy = Number(deltaY);
     if (!isFinite(dy) || !dy) return base;
-    // Discrete notch (line/page mode or >=48px, cf. gallery.js RAIL_WHEEL_MOUSE_PX) steps one
-    // ZOOM_STEPS notch; a smooth trackpad pinch (<48px, pixel mode) stays continuous.
     if (deltaMode !== 0 || Math.abs(dy) >= 48) return stepPreviewZoomVal(base, dy < 0 ? 1 : -1);
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base * Math.exp(-dy * 0.008)));
   }
@@ -334,6 +311,20 @@
   function previewKey(d) {
     return (d.out ? "o:" : "r:") + (d.root || "") + "\n" + d.path + (d.line ? "#L" + d.line : "");
   }
+  function previewKeyNoLine(d) { return previewKey(Object.assign({}, d, { line: 0 })); }
+  function resetPreviewScroll(card, d) {
+    if (!d.line && (!card.data || previewKeyNoLine(card.data) === previewKeyNoLine(d))) return;
+    card._previewScroll = card._previewFramePending = card._previewFrameScroll = card._lastScroll = null;
+    card._previewFilled = false; card._previewShownKey = null;
+    if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
+  }
+  function carryPreviewScroll(card, d, reload) {
+    if (!d.line && (reload === true || card._previewShownKey === previewKeyNoLine(d))) {
+      var state = viewState(card);
+      if (!card._previewScroll) card._previewScroll = state;
+      if (state && state.frame && typeof cards !== "undefined" && cards && cards.frameRestore) cards.frameRestore(card, state.frame);
+    }
+  }
   function clearPreviewFrame(owner) {
     if (owner) {
       owner._previewZoomStep = null;
@@ -388,8 +379,7 @@
   function draw(card, v) {
     var d = card.data, box;
     clearPreviewFrame(card);
-    // Monospace text views are code, regardless of the HTML/SVG source flag;
-    // rendered Markdown is prose. Use renderer kinds, not extensions or MIME.
+    if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
     if (card.el && card.el.setAttribute) card.el.setAttribute("data-preview-kind", v.kind === "text" ? "code" : v.kind);
     if (typeof card.paint === "function") card.paint();
     head(card, ICON[v.kind] || "file", badge(v));
@@ -405,7 +395,6 @@
       media.controls = true;
       media.preload = "metadata";
       media.addEventListener("error", function () {
-        // Ignore a late event from a replaced player or a pending reload.
         if (card.turn === turn && card.body.firstChild === box) {
           if (card.mediaError && card.mediaError(card)) return;
           draw(card, { kind: "none", reason: wsT("js.preview.media.unsupported") });
@@ -416,9 +405,6 @@
     } else if (v.kind === "pdf") {
       box = pdfView(card, v);
     } else if (v.kind === "frame") {
-      // allow-scripts without allow-same-origin: the document runs in an
-      // opaque origin, apart from the dashboard page, its cookie, and its
-      // routes. The capability route's own policy says the same.
       box = mk("div", "pv-sand");
       var cap = mk("div", "pv-cap");
       cap.appendChild(mk("span", "pv-cap-txt", wsT("js.preview.sandbox")));
@@ -472,6 +458,7 @@
           if (card._previewZoomWheel) card._previewZoomWheel(e.deltaY, e.deltaMode);
         }, { passive: false });
       }
+      if (typeof cards !== "undefined" && cards && cards.frameBind) cards.frameBind(card, fr);
       previewFrames.push({ owner: card, frame: fr, step: card._previewZoomStep, wheel: card._previewZoomWheel });
       ensureZoomMsgListener();
     } else if (v.kind === "markdown") {
@@ -501,9 +488,6 @@
     }
     fill(card, box);
   }
-  // ask requests what the card shows: the preview route, or for an outside
-  // card a POST of its path to the outside-link route, whose answer has the
-  // same shape.
   function ask(d, card) {
     var r = card ? ridFor(card) : rid();
     if (attachmentURL.test(d.path)) {
@@ -521,9 +505,6 @@
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: d.path })
     });
   }
-  // load asks for the card's file and draws the answer. The card keeps what
-  // it shows until the answer is here; a later load cancels an earlier
-  // one's answer.
   function load(card, reload) {
     if (!isActive(card)) return;
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
@@ -536,7 +517,7 @@
       try {
         var split = saved.indexOf("\n"), v = JSON.parse(saved.slice(split + 1));
         if (v.kind === "frame" && Date.now() >= +saved.slice(0, split) + (v.ttl || 0) * 1000) memo.delete(key);
-        else { cached = saved.slice(split + 1); draw(card, v); }
+        else { cached = saved.slice(split + 1); carryPreviewScroll(card, d, reload); draw(card, v); }
       } catch (e) { memo.delete(key); }
     }
     var answer = answers.get(d);
@@ -553,7 +534,7 @@
         else memo.delete(key);
       }
       if (text !== cached) {
-        if (cached && !card._previewScroll) card._previewScroll = viewState(card);
+        carryPreviewScroll(card, d, reload);
         draw(card, v);
       }
     }, function (status) {
@@ -599,13 +580,14 @@
     card.turn = (card.turn || 0) + 1;
     card.mediaError = null;
     clearPreviewFrame(card);
+    if (typeof cards !== "undefined" && cards && cards.scrollForget) cards.scrollForget(card);
     clearBody(card);
   }
   cards.register(KIND, {
     viewState: viewState, restoreView: restoreView, sized: resumeView,
     open: function (card) {
       card._previewClosed = false;
-      // The flag and state label never enter card.data or the stored record.
+      if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(card);
       if (!card.fileState) {
         card.preview = false;
         card.fileState = mk("span", "pv-state");
@@ -619,7 +601,6 @@
       load(card);
     },
     close: function (card) { stop(card); if (sessionActive) doc.dispatchEvent(new Event("ws-file-cards")); },
-    // Both pinning and unpinning end the transient preview state.
     pinned: function (card) { card.preview = false; changed(card); }
   });
 
@@ -650,6 +631,7 @@
     if (i < 0) return false;
     var card = globalPreviews[i], next = normGlobalData(data);
     if (!next.path || (next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
+    resetPreviewScroll(card, next);
     card.data = next;
     card._globalEpoch = (card._globalEpoch || 0) + 1;
     load(card);
@@ -662,6 +644,7 @@
     card._previewClosed = false;
     card._globalEpoch = (card._globalEpoch || 0) + 1;
     card.el = card.el || card.body;
+    if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(card);
     card.data = normGlobalData(card.data);
     if (!card._previewScroll && card.data.zoom > 0) {
       card._previewZoomKey = previewKey(card.data);
@@ -680,8 +663,6 @@
   }
 
   window.WsPreview = {
-    // setup hands the kind the page's own pieces: renderDiff (the commit
-    // window's file diff renderer), post (a session write route), toast.
     setup: function (h) {
       hooks = h || {};
       if (hooks.renderDiff) lastRenderDiff = hooks.renderDiff;
@@ -702,8 +683,6 @@
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
     takes: takes,
-    // A memory-only surface using the very same loaders and renderers as cards.
-    // It never enters WsCards, so existing durable/pinned cards stay untouched.
     createPane: function (el, closed, opts) {
       opts = opts || {};
       var header = mk("header", "file-preview-head"), name = mk("strong"), path = mk("span", "file-preview-path");
@@ -721,7 +700,7 @@
       el.appendChild(header); el.appendChild(body);
       el.hidden = true;
       var view = {
-        el: el, body: body, paint: function () {}, actions: function (items) {
+        kind: KIND, el: el, body: body, paint: function () {}, actions: function (items) {
           if (!actionBar) return;
           actionBar.textContent = "";
           items.forEach(function (action) {
@@ -735,6 +714,7 @@
         title: function (v) { name.textContent = v.name; path.textContent = v.sub; path.title = v.sub; },
         close: function () { pane.close(); }
       };
+      if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(view);
       var unbindWheel = bindPreviewHostWheel(el, view);
       var pane = {
         open: function (p, o) {
@@ -742,6 +722,7 @@
           if (panes.indexOf(pane) < 0) panes.push(pane);
           view._previewClosed = false;
           current = { path: p, options: o || {} };
+          resetPreviewScroll(view, { path: p, root: o && o.root });
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
           if (o && o.line) view.data.line = o.line;
@@ -762,13 +743,10 @@
         close: function (silent) {
           if (!current) return null;
           var previous = current, hadFocus = el.contains(doc.activeElement);
-          // A surface transfer must revalidate the file and mint fresh sandbox
-          // capabilities, not reuse an arbitrarily old explorer preflight.
           previous = { path: previous.path, options: Object.assign({}, previous.options) };
           if (view._previewZoom > 0) previous.zoom = view._previewZoom;
           delete previous.options.answer;
           current = null;
-          // Increment, never reset: an old answer must not match a later open.
           view._previewClosed = true;
           view.turn = (view.turn || 0) + 1;
           view.mediaError = null;
@@ -795,6 +773,7 @@
           pane.close(true);
           var index = panes.indexOf(pane);
           if (index >= 0) panes.splice(index, 1);
+          if (typeof cards !== "undefined" && cards && cards.scrollForget) cards.scrollForget(view);
           if (unbindWheel) unbindWheel();
           keep.removeEventListener("click", onKeep);
           exit.removeEventListener("click", onExit);
@@ -820,15 +799,6 @@
       var card = cards.list(KIND).filter(function (c) { return matches(c, data); })[0];
       return card ? state(card) : "";
     },
-    // open shows the file at path (relative to the browsing root) in a
-    // preview card. o.root is a root the explorer changed to; o.line a line
-    // to show, which also asks for the file as plain text; o.out marks path
-    // as the absolute path of a linked file outside the session root.
-    // o.origin is the exact validated topic node for one-time placement;
-    // it is never part of the kind's persisted data or sandbox capability.
-    // o.answer reuses explorer preflight; o.mediaError offers its row menu.
-    // o.keep opens for real (double click/Enter); default callers preview.
-    // None is persisted: restored cards request fresh content as usual.
     open: function (path, o) {
       if (!sessionActive) return null;
       o = o || {};
@@ -844,11 +814,13 @@
       })[0];
       if (card) {
         if (o.keep) promote(card);
+        resetPreviewScroll(card, data);
         card.data = data;
         card.save();
         if (card.preview && !isDocked(card)) card.bump(o.origin);
         load(card);
       } else if (!o.keep && (card = slots()[0])) {
+        resetPreviewScroll(card, data);
         card.data = data;
         card.bump(o.origin);
         load(card);

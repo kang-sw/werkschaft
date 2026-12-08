@@ -142,6 +142,28 @@
     card.actions(list);
   }
 
+  function viewState(card) {
+    var cards = window.WsCards, state = cards.scrollState(card, card._panelBodyPending, card._panelMounted), frame = cards.frameState(card);
+    return state || frame ? Object.assign({}, state, { frame: frame || undefined }) : null;
+  }
+  function restoreView(card, state) {
+    card._panelBodyPending = state;
+    window.WsCards.frameRestore(card, state && state.frame);
+  }
+  function resumeView(card) {
+    if (card._panelClosed) return;
+    var f = card._panelIsMockup && card.body.querySelector("iframe.mockup-frame");
+    if (f) window.WsCards.frameBind(card, f);
+    window.WsCards.scrollResume(card, "_panelBodyPending", card._panelMounted);
+  }
+  function frameLifecycle(frame, unmount) {
+    var el = frame && frame.closest && frame.closest('.bcard[data-kind="panel"]');
+    var card = el && panelCards().filter(function (c) { return c.el === el; })[0];
+    if (!card) return;
+    if (unmount) {
+      var state = viewState(card); restoreView(card, state); window.WsCards.frameUnbind(card);
+    } else resumeView(card);
+  }
   function mountIfConnected(card) {
     if (!card || card._panelClosed || !card.body || !card.body.isConnected) return;
     if (!hooks.mountFrames) return;
@@ -151,6 +173,7 @@
     if (card._panelIsMockup && window.WsCards && window.WsCards.syncMockupElement) {
       window.WsCards.syncMockupElement(card.body);
     }
+    resumeView(card);
   }
 
   function showUnavailable(card) {
@@ -211,8 +234,12 @@
     } else {
       wrap.appendChild(ph);
     }
+    if (card._panelMounted) restoreView(card, viewState(card));
+    window.WsCards.frameUnbind(card);
+    card._scrollFillReset = true;
     card.body.textContent = "";
     card.body.appendChild(wrap);
+    window.WsCards.scrollFill(card);
     card._panelMounted = true;
     card._panelMissing = false;
     card._panelIsMockup = isMockupPanel;
@@ -336,12 +363,14 @@
 
   if (window.WsCards && window.WsCards.register) {
     window.WsCards.register("panel", {
+      viewState: viewState, restoreView: restoreView, resumeView: resumeView,
       base: 360,
       unpinCloses: true,
       open: function (card) {
         var panelId = card.data && card.data.panel || "";
         var topicName = card.data && card.data.topic || "";
         card._panelClosed = false;
+        window.WsCards.scrollTrack(card);
         card._panelMounted = false;
         card._panelMissing = false;
         card._panelFetching = false;
@@ -369,6 +398,7 @@
       },
       close: function (card) {
         card._panelClosed = true;
+        window.WsCards.scrollForget(card);
         if (typeof queueMicrotask === "function") queueMicrotask(syncButtons);
         else setTimeout(syncButtons, 0);
       }
@@ -376,6 +406,7 @@
   }
 
   window.WsPanelCard = {
+    frameLifecycle: frameLifecycle,
     setup: function (o) { hooks = o || {}; },
     toggle: toggle,
     isPinned: isPinned,

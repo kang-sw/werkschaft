@@ -48,5 +48,7 @@ diff.
 
 ## Out of scope
 
+Runtime performance, idle burn, or scaling regressions -> Performance partition.
+
 Conventions, naming, reuse, patterns, test naming, file organization, fixture
 style -> Fit, which this review does not cover.

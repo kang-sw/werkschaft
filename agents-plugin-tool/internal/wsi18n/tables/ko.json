@@ -5105,6 +5105,7 @@
   "js.tiers.playbook.code-review-correctness.description": "로직, 오류 처리, 동시성, 경계 조건의 정확성을 검토합니다.",
   "js.tiers.playbook.code-review-fit.description": "변경 사항이 프로젝트 규칙, 아키텍처, 기존 패턴에 맞는지 검토합니다.",
   "js.tiers.playbook.code-review-lite.description": "범위가 정해진 변경의 정확성과 테스트 신뢰성을 함께 검토합니다.",
+  "js.tiers.playbook.code-review-performance.description": "런타임 성능, 유휴 CPU/GPU 비용, 메모리 한계, I/O 폭주 및 확장성 회귀를 검토합니다.",
   "js.tiers.playbook.code-review-test.description": "테스트 범위, 검증문, 픽스처, 회귀 방지 효과를 검토합니다.",
   "js.tiers.playbook.compaction-summary.description": "컨텍스트 압축 후 작업을 이어갈 수 있도록 대화를 요약합니다.",
   "js.tiers.playbook.delegate-implementer.description": "범위가 정해진 위임 작업을 수행하고 리드에게 결과를 보고합니다.",

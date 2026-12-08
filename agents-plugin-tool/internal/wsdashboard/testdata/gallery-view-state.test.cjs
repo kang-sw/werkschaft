@@ -9,9 +9,10 @@ test('preview cache keys, frame expiry, bypass, failures and budget use the real
   const c=vm.createContext({window:{WsShell:{memo:shell.memo}},root:{hasAttribute:()=>worktree!==null,getAttribute:()=>worktree},
     Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),cards:{viewLive:()=>true},
     Promise,JSON,Math,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
-    draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;},note:(card,text)=>{card.body.content=text;}});
-  vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  // Explorer preflight'))+
+    draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;card._previewShownKey=c.previewKeyNoLine(card.data);},note:(card,text)=>{card.body.content=text;}});
+  vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  var answers ='))+
     preview.slice(preview.indexOf('  function viewState('),preview.indexOf('  function note('))+
+    preview.slice(preview.indexOf('  function previewKey('),preview.indexOf('  function clearPreviewFrame('))+
     preview.slice(preview.indexOf('  function load('),preview.indexOf('  function isDocked(')),c);
   const d={path:'file.html',root:'/root'}, card={data:d,_previewFilled:true,body:{scrollTop:7,scrollLeft:3}};
   const m=shell.memo('ws.preview.answers',16,2*1024*1024),key='session\n/root\nfile.html';
@@ -51,20 +52,20 @@ test('changed cache revalidation keeps hidden pending scroll until reveal', asyn
   const body=el.querySelector('.file-preview-body');body.clientHeight=0;
   pane.open('cached.txt',{scrollTop:123,scrollLeft:8,zoom:1});
   assert.equal(body.querySelector('pre').textContent,'cached','cache hit draws before network response');
-  assert.equal(pane.viewState(),null,'hidden cache draw leaves restore pending');
+  assert.equal(pane.viewState().scrollTop,123,'hidden cache draw exports restore pending');
   answer({ok:true,json:()=>Promise.resolve({kind:'text',text:'changed'})});
   for(let i=0;i<12;i++)await Promise.resolve();
   assert.equal(body.querySelector('pre').textContent,'changed','changed response redraws while hidden');
-  assert.equal(pane.viewState(),null,'redraw keeps restore pending');
+  assert.equal(pane.viewState().scrollTop,123,'redraw exports restore pending');
   body.clientHeight=480;pane.resumeView();
   assert.equal(body.scrollTop,123);assert.equal(body.scrollLeft,8);
   assert.equal(pane.viewState().scrollTop,123);
 });
 function runtime() {
   const shell = asset('shell.js'), start = shell.indexOf('  var memos = {}'), end = shell.indexOf('\n  }\n', shell.indexOf('  function memo(')) + 5;
-  const ctx = vm.createContext({opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),
+  const ctx = vm.createContext({window:{addEventListener:()=>{}},opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),
     child:(sec, key) => sec[key], getMockupZoom:key => ctx.zoomByKey.get(key) || 1, normZoom:Number});
-  vm.runInContext(shell.slice(start, end) + '\nfunction galleryShellMemo(n,e,s) { return memo(n,e,s); }\n' + asset('cards-view-state.js'),ctx);
+  vm.runInContext(shell.slice(start, end) + '\nfunction galleryShellMemo(n,e,s) { return memo(n,e,s); }\n' + asset('cards-scroll.js')+asset('cards-scroll-storage.js')+asset('cards-view-state.js'),ctx);
   return ctx;
 }
 test('real shell LRU retains 300 JSON entries and evicts sessions in touch order', () => {
@@ -109,7 +110,7 @@ test('preview scroll waits for a live body, consumes once, and an explicit line 
   const body=el.querySelector('.file-preview-body'); body.clientHeight=0;
   pane.open('reading.html',{scrollTop:123,zoom:1.25,answer:{kind:'frame',frame:'/frame'}});
   for(let i=0;i<12;i++) await Promise.resolve();
-  assert.equal(pane.viewState(),null,'hidden pending state cannot overwrite a stored reading position');
+  assert.equal(pane.viewState().scrollTop,123,'hidden pending target survives snapshots');
   body.clientHeight=480; pane.resumeView();
   assert.equal(body.scrollTop,123); assert.equal(pane.viewState().zoom,1.25);
   body.scrollTop=33; pane.resumeView(); assert.equal(body.scrollTop,33,'one-shot restore never replays over a reader');
@@ -139,7 +140,7 @@ test('inline restore waits until the explorer stands in its docked pane', () => 
   c.window={WsCards:{isDocked:()=>docked}};
   const card={el:{},inlinePreview:{viewState:()=>undefined,preview:(path,state)=>{opens++;assert.equal(path,'read.html');assert.equal(state.scrollTop,234);}}};
   c.restoreExplorerView(card,{inlinePreview:{path:'read.html',scrollTop:234,zoom:1.25}});
-  c.restoreInlineView(card); assert.equal(opens,0);assert.equal(c.explorerViewState(card),null);
+  c.restoreInlineView(card); assert.equal(opens,0);assert.equal(c.explorerViewState(card).inlinePreview.scrollTop,234);
   docked=true;c.restoreInlineView(card);c.restoreInlineView(card);assert.equal(opens,1);assert.equal(card._inlineView,null);
 });
 

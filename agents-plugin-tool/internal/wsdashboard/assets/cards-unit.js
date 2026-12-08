@@ -177,6 +177,7 @@
   // rebuilding its body/badges. Topics have no generic close operation.
   function foldUnit(u, on) {
     if (u.folded === !!on) return;
+    if (isCard(u.el)) scrollHide(u, on);
     u.folded = !!on;
     var head = isCard(u.el) ? child(child(u.el, "bc-in"), "bc-hd") : child(child(u.el, "tophead"), "tbar");
     var active = doc.activeElement;
@@ -516,7 +517,7 @@
     });
   };
   Card.prototype.save = function () { if (!this.disposed) persist(); };
-  Card.prototype.sized = function () { if (!this.disposed) { viewResume(this); if (this.k.sized) this.k.sized(this); } };
+  Card.prototype.sized = function () { if (!this.disposed) { viewResume(this); } };
   Card.prototype.fold = function (on) {
     if (this.disposed) return;
     foldUnit(this, on);

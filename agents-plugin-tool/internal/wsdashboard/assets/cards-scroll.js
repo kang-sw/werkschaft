@@ -1,0 +1,127 @@
+  // Reading positions belong to the card, independently of transient DOM/frame mounts.
+  var scrollOwners = new WeakMap(), scrollCleanups = new WeakMap(), scrollFrames = new Map(), scrollGen = 0;
+  var scrollObserver = typeof ResizeObserver === "function" ? new ResizeObserver(function (entries) {
+    entries.forEach(function (e) { var c = scrollOwners.get(e.target); if (c) viewResume(c); });
+  }) : null;
+  function scrollSlot(c) { return c.kind === "panel" ? "_panelBodyPending" : "_previewScroll"; }
+  function scrollTrack(c) {
+    var body = c.body;
+    if (scrollOwners.has(body)) return;
+    scrollOwners.set(body, c); c._scrollHidden = !!c.folded;
+    var cleanups = [];
+    function listen(type, fn) {
+      body.addEventListener(type, fn, { capture: true, passive: true });
+      cleanups.push(function () { body.removeEventListener(type, fn, true); });
+    }
+    listen("scroll", function () {
+      if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring)
+        c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
+    });
+    listen("contentvisibilityautostatechange", function (e) {
+      scrollHide(c, e.skipped); if (!e.skipped) viewResume(c);
+    });
+    ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
+      listen(type, function () {
+        c[scrollSlot(c)] = null; c._scrollRestoring = false;
+        c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
+      });
+    });
+    // An overflowing image can decode without resizing the fixed-size body or wrapper.
+    listen("load", function () { viewResume(c); });
+    scrollCleanups.set(body, function () { cleanups.forEach(function (off) { off(); }); });
+    if (scrollObserver) scrollObserver.observe(body);
+  }
+  function scrollHide(c, on) {
+    if (on && c._lastScroll && !c[scrollSlot(c)]) c[scrollSlot(c)] = Object.assign({}, c._lastScroll);
+    c._scrollHidden = !!on;
+  }
+  function scrollFill(c) {
+    c._scrollFillReset = true;
+    if (scrollObserver && c.body.firstElementChild) {
+      if (c._scrollChild) { scrollObserver.unobserve(c._scrollChild); scrollOwners.delete(c._scrollChild); }
+      c._scrollChild = c.body.firstElementChild; scrollOwners.set(c._scrollChild, c); scrollObserver.observe(c._scrollChild);
+    }
+    requestAnimationFrame(function () { c._scrollFillReset = false; viewResume(c); });
+  }
+  function scrollState(c, pending, filled) {
+    return pending || (filled && !c._scrollHidden && viewLive(c.body) ?
+      { scrollTop: c.body.scrollTop, scrollLeft: c.body.scrollLeft } : c._lastScroll) || null;
+  }
+  function scrollResume(c, slot, filled) {
+    var s = c[slot], b = c.body;
+    if (!s || !filled || c._scrollHidden || !viewLive(b)) return;
+    var y = Math.max(0, s.scrollTop || 0), x = Math.max(0, s.scrollLeft || 0);
+    if (y > b.scrollHeight - b.clientHeight || x > b.scrollWidth - b.clientWidth) return;
+    c._scrollRestoring = true;
+    var w = window.wbHistory;
+    if ((b.wbScrollOwner || (w && w.keeping && w.keeping(b))) && b.firstElementChild && w && w.place) {
+      var ref = b.firstElementChild, edge = b.getBoundingClientRect().top + b.clientTop;
+      w.place(ref, { offset: ref.getBoundingClientRect().top - edge + b.scrollTop - y });
+    } else b.scrollTop = y;
+    b.scrollLeft = x; c._lastScroll = { scrollTop: y, scrollLeft: x }; c[slot] = null;
+    requestAnimationFrame(function () { c._scrollRestoring = false; });
+  }
+  function scrollForget(c) {
+    var cleanup = scrollCleanups.get(c.body);
+    if (cleanup) cleanup();
+    scrollCleanups.delete(c.body);
+    if (scrollObserver) { scrollObserver.unobserve(c.body); if (c._scrollChild) scrollObserver.unobserve(c._scrollChild); }
+    scrollOwners.delete(c.body); if (c._scrollChild) scrollOwners.delete(c._scrollChild);
+    c._scrollChild = null;
+    frameUnbind(c);
+  }
+  function framePrefix(c) { return c.kind === "panel" ? "_panelFrame" : "_previewFrame"; }
+  function frameState(c) {
+    var p = framePrefix(c), s = c[p + "Pending"];
+    if (!s || s.cancelled) s = c[p + "Scroll"];
+    return s ? { docPath: s.docPath, x: s.x || 0, y: s.y || 0, targets: s.targets || [] } : null;
+  }
+  function frameRestore(c, state) {
+    var p = framePrefix(c);
+    c[p + "Pending"] = state ? Object.assign({}, state, { gen: ++scrollGen, cancelled: false }) : null;
+  }
+  function frameUnbind(c) {
+    scrollFrames.forEach(function (item, frame) { if (item.card === c) scrollFrames.delete(frame); });
+  }
+  function frameBind(c, frame) {
+    if (!frame || scrollFrames.has(frame)) return;
+    var state = frameState(c); frameUnbind(c); frameRestore(c, state);
+    scrollFrames.set(frame, { card: c, frame: frame, docPath: null });
+  }
+  function frameReplay(item) {
+    var pending = item.card[framePrefix(item.card) + "Pending"];
+    if (!pending || pending.cancelled || !item.docPath || (pending.docPath && pending.docPath !== item.docPath)) return;
+    pending.docPath = item.docPath;
+    item.frame.contentWindow.postMessage({ wsPreviewRestoreScroll: pending }, "*");
+  }
+  window.addEventListener("message", function (e) {
+    if (!e.data || typeof e.data !== "object") return;
+    scrollFrames.forEach(function (item, frame) {
+      if (!frame.contentWindow || e.source !== frame.contentWindow) return;
+      var c = item.card, p = framePrefix(c), m = e.data, pending = c[p + "Pending"];
+      if (m.wsPreviewReady === 1 && typeof m.docPath === "string") {
+        // A different document never received this generation and cannot finish it.
+        if (pending && pending.docPath && pending.docPath !== m.docPath) c[p + "Pending"] = pending = null;
+        if (item.docPath !== m.docPath) {
+          item.docPath = m.docPath;
+          if (c[p + "Scroll"] && c[p + "Scroll"].docPath !== m.docPath) c[p + "Scroll"] = null;
+        }
+        frameReplay(item);
+      }
+      var s = m.wsPreviewScroll;
+      if (s && !s.clamped && s.docPath === item.docPath && (!pending || pending.cancelled)) c[p + "Scroll"] = cleanFrame(s);
+      if (pending && pending.gen === m.gen && pending.docPath === m.docPath) {
+        if (m.wsPreviewRestoreCancel) { pending.cancelled = true; }
+        if (m.wsPreviewRestoreDone && !pending.cancelled) {
+          c[p + "Scroll"] = cleanFrame(m.state || pending); c[p + "Pending"] = null;
+        }
+      }
+    });
+  });
+  function cleanFrame(s) {
+    if (!s || typeof s !== "object" || (s.docPath != null && typeof s.docPath !== "string")) return null;
+    function pos(n) { return Number.isFinite(n) && n > 0 ? n : 0; }
+    return { docPath: (s.docPath || "").slice(0, 4096), x: pos(s.x), y: pos(s.y), targets: (Array.isArray(s.targets) ? s.targets : []).filter(function (t) {
+      return t && typeof t.sel === "string" && t.sel.length <= 256;
+    }).slice(-8).map(function (t) { return { sel: t.sel, x: pos(t.x), y: pos(t.y) }; }) };
+  }

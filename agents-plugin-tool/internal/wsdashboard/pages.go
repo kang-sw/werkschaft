@@ -373,7 +373,7 @@ var usageScriptFiles = []string{
 var cardsScriptFiles = []string{
 	"cards.js",
 	"cards-toolbar.js",
-	"cards-gallery.js", "cards-gallery-cursor.js", "cards-view-state.js",
+	"cards-gallery.js", "cards-gallery-cursor.js", "cards-scroll.js", "cards-scroll-storage.js", "cards-view-state.js",
 	"cards-gallery-nav.js",
 	"cards-gallery-global.js",
 	"cards-zoom.js",

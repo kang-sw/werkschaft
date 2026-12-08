@@ -32,5 +32,7 @@ to the Correctness or Test partitions.
 
 ## Out of scope
 
+Runtime performance, idle burn, or scaling regressions -> Performance partition.
+
 Logic correctness, error paths, security, contract compliance -> Correctness partition.
 Assertion validity, coverage gaps, mock integrity -> Test partition.

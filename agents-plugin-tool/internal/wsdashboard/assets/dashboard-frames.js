@@ -116,6 +116,7 @@
       if (isMockup && mockupObserver) mockupObserver.unobserve(p);
       if (p.parentNode) p.parentNode.replaceChild(f, p);
       convoFrameSwap(p, f);
+      if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, false);
       if (isMockup) trackMockup(f);
       if (isMockup && window.WsCards && window.WsCards.syncMockupElement) window.WsCards.syncMockupElement(f);
       if (f.contentWindow) {
@@ -362,6 +363,7 @@
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
   function unmountFrame(f) {
+    if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, true);
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
     var isMockup = f.hasAttribute("data-mockup-src") || f.classList && f.classList.contains("mockup-frame");
@@ -686,6 +688,7 @@
     } finally {
       if (kept && kept.h.end) kept.h.end();
       if (update) BoardScroll.commitUpdate(update);
+      if (window.WsPanelCard) batch.forEach(function (_, f) { window.WsPanelCard.frameLifecycle(f, false); });
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }

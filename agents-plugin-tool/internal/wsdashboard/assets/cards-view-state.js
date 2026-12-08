@@ -10,8 +10,8 @@
   function viewWrite(table, key, state) {
     if (!table || !state) return;
     if (!(state.scrollTop || state.scrollLeft || state.inlinePreview) &&
-        (state.zoom == null || state.zoom === 1) && (state.zoomRaw == null || state.zoomRaw === 1)) table.delete(key);
-    else table.set(key, JSON.stringify(state));
+        (state.zoom == null || state.zoom === 1) && (state.zoomRaw == null || state.zoomRaw === 1) && !(state.frame && (state.frame.x || state.frame.y || (state.frame.targets && state.frame.targets.length)))) table.delete(key);
+    else { var text = JSON.stringify(state); if (table.get(key) !== text) { table.delete(key); table.set(key, text); } }
   }
   function viewLive(body) {
     var content = body && body.firstElementChild;
@@ -47,6 +47,7 @@
   }
   function viewMount() {
     viewSnapped = false; viewScrollPending.clear(); viewZoomKeys.clear();
+    importViewState(scrollDoc());
     var table = viewTable(false);
     if (table) table.forEach(function (text, key) {
       if (key.slice(0, 2) !== "z:") return;
@@ -86,7 +87,9 @@
   }
   function viewResume(c) {
     if (c._inlineView) restoreInlineView(c);
-    if (c.kind === "preview" && window.WsPreview) window.WsPreview.resumeView(c);
+    if (c.k && c.k.resumeView) c.k.resumeView(c);
+    else if (c.k && c.k.sized) c.k.sized(c);
+    else if (c.kind === "preview" && window.WsPreview) window.WsPreview.resumeView(c);
     if (c.inlinePreview && c.inlinePreview.resumeView) c.inlinePreview.resumeView();
   }
   function viewFlush() {
@@ -107,7 +110,7 @@
     try { ad.unmount(m.handle, m.card); } catch (e) {}
   }
   function explorerViewState(c) {
-    if (c._inlineView) return null;
+    if (c._inlineView) return { inlinePreview: c._inlineView };
     var state = c.inlinePreview && c.inlinePreview.viewState();
     return state === null ? null : { inlinePreview: state };
   }

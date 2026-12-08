@@ -325,6 +325,63 @@ async function verifyVoiceGeometry(page) {
         await page.locator('.wbsel-chip').waitFor({state:'hidden'});
         await select();await page.locator('[data-wbsel-quote]').click();
         assert.equal(await bundles.count(),1);
+        // Exercise mention editing in the real shell iframe, including a narrow
+        // open rail. Verify shell hit testing as well as frame-local hit testing.
+        for (const width of [1700, 700, 375, 320]) {
+          await tab.setViewportSize({width, height:1000});
+          // Board selection left the board tab active. Reveal the conversation
+          // before editing its badge in the phone's single-pane layout.
+          await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+          await bundles.first().click();
+          await pop.waitFor({state:'visible'});
+          await tab.evaluate(() => document.documentElement.classList.add('rail-open'));
+          await tab.waitForFunction(() => document.documentElement.hasAttribute('data-fpopover'));
+          await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+          await tab.waitForFunction(() => {
+            const rail = document.querySelector('.dbody > .rail');
+            return rail && getComputedStyle(rail).visibility === 'visible' && getComputedStyle(rail).transform === 'none';
+          });
+          const railBox = await tab.locator('.dbody > .rail').boundingBox();
+          // Reposition after the mobile rail's opening transition completes.
+          await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+          await page.waitForFunction(() => {
+            const p = document.querySelector('.bpc-pop');
+            const r = window.frameElement.ownerDocument.querySelector('.dbody > .rail').getBoundingClientRect();
+            return p.getBoundingClientRect().left >= (innerWidth - r.right - 16 >= 280 ? r.right : 8);
+          });
+          const b = await pop.boundingBox();
+          if (width - railBox.x - railBox.width - 16 >= 280)
+            assert.ok(b.x >= railBox.x + railBox.width, 'popup clears rail at '+width);
+          else assert.ok(b.x >= 8, 'phone fallback stays within viewport');
+          assert.ok(b.x + b.width <= width, 'popup clears viewport right at '+width);
+          const points = [[b.x+16,b.y+16],[b.x+b.width-16,b.y+16],
+            [b.x+16,b.y+b.height-16],[b.x+b.width-16,b.y+b.height-16],
+            [b.x+b.width/2,b.y+b.height/2]];
+          for (const [x,y] of points) {
+            assert.ok(await tab.evaluate(({x,y}) => document.elementFromPoint(x,y)?.matches('iframe.sframe.on'), {x,y}), 'shell exposes popup frame');
+          }
+          assert.ok(await pop.evaluate(el => {
+            const r=el.getBoundingClientRect();
+            return [[r.left+16,r.top+16],[r.right-16,r.top+16],[r.left+16,r.bottom-16],
+              [r.right-16,r.bottom-16],[r.left+r.width/2,r.top+r.height/2]]
+              .every(([x,y]) => el.contains(document.elementFromPoint(x,y)));
+          }), 'popup receives hits across its surface');
+          assert.ok(await pop.evaluate(el => {
+            const r=el.getBoundingClientRect();
+            const controls=[...el.querySelectorAll('button, textarea, [contenteditable="true"]')]
+              .filter(n=>n.getClientRects().length);
+            return controls.every(n=>{
+              const b=n.getBoundingClientRect();
+              return b.left>=r.left && b.right<=r.right && b.right<=innerWidth;
+            });
+          }), 'editor and controls fit popup at '+width);
+          assert.ok((await editor.boundingBox()).width >= 200, 'usable editor width');
+          await editor.fill(await text());
+          await page.locator('.bpc-apply').click();
+          await pop.waitFor({state:'hidden'});
+          await tab.evaluate(() => document.documentElement.classList.remove('rail-open'));
+        }
+        await tab.setViewportSize({width:1440,height:1000});
         await select();await page.locator('[data-wbsel-memo]').click();
         await pop.waitFor({state:'visible'});await outside();await close();
         assert.equal(await bundles.count(),1,'untouched close attaches nothing');

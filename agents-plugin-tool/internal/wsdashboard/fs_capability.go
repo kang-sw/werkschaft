@@ -373,7 +373,81 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 	d.serveCapabilityFile(w, r, f, rel, info, "http://"+r.Host+"/s/"+replyID+part+capability+"/", view)
 }
 
-const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1,deltaY:e.deltaY,deltaMode:e.deltaMode},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script>`
+const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1,deltaY:e.deltaY,deltaMode:e.deltaMode},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script><script>(function () {
+  var docPath = location.pathname.replace(/^\/s\/[^/]+\/fs\/(?:cap|ocap|mock)\/[^/]+\//, "") + location.search;
+  var targets = [], pending = null, cancelledGen = null, raf = 0, settle = 0;
+  function post(m) { parent.postMessage(m, "*"); }
+  function selector(el) {
+    var parts = [], depth = 0;
+    while (el && el.nodeType === 1 && depth++ < 16) {
+      var n = 1, p = el.previousElementSibling;
+      while (p) { if (p.localName === el.localName) n++; p = p.previousElementSibling; }
+      parts.unshift(el.localName + ":nth-of-type(" + n + ")");
+      if (el === document.documentElement) { var sel = parts.join(">"); return sel.length <= 256 ? sel : null; }
+      el = el.parentElement;
+    }
+    return null;
+  }
+  function remember(el) {
+    if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body || el === document.scrollingElement) return;
+    var sel = selector(el); if (!sel) return;
+    targets = targets.filter(function (t) { return t.sel !== sel; });
+    if (el.scrollLeft || el.scrollTop) targets.push({ sel: sel, x: el.scrollLeft, y: el.scrollTop });
+    targets = targets.slice(-8);
+  }
+  function state(clamped) {
+    targets = targets.filter(function (t) {
+      var el; try { el = document.querySelector(t.sel); } catch (_) {}
+      if (!el || !(el.scrollLeft || el.scrollTop)) return false;
+      t.x = el.scrollLeft; t.y = el.scrollTop; return true;
+    });
+    return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !pending && document.readyState === "complete" };
+  }
+  function report(e) {
+    if (!pending && e) remember(e.target);
+    if (!raf) raf = requestAnimationFrame(function () { raf = 0; post({ wsPreviewScroll: state(!!pending) }); });
+  }
+  function apply() {
+    if (!pending) return;
+    window.scrollTo(pending.x || 0, pending.y || 0);
+    (pending.targets || []).slice(-8).forEach(function (t) {
+      if (!t || typeof t.sel !== "string" || t.sel.length > 256) return;
+      var el; try { el = document.querySelector(t.sel); } catch (_) {}
+      if (el) { el.scrollLeft = t.x || 0; el.scrollTop = t.y || 0; }
+    });
+  }
+  function replay() {
+    if (!pending) return;
+    apply();
+    if (document.readyState !== "complete") return;
+    if (settle) cancelAnimationFrame(settle);
+    settle = requestAnimationFrame(function () {
+      apply(); settle = requestAnimationFrame(function () {
+        settle = 0; if (!pending) return; apply();
+        targets = (pending.targets || []).slice(-8); var done = pending; pending = null;
+        post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(false) }); report();
+      });
+    });
+  }
+  function ready() { post({ wsPreviewReady: 1, docPath: docPath }); replay(); }
+  window.addEventListener("scroll", report, { passive: true });
+  document.addEventListener("scroll", report, { capture: true, passive: true });
+  window.addEventListener("message", function (e) {
+    var m = e.data && e.data.wsPreviewRestoreScroll;
+    if (e.source !== parent || !m || m.docPath !== docPath || m.gen === cancelledGen) return;
+    pending = m; replay();
+  });
+  ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
+    window.addEventListener(type, function () {
+      if (!pending) return;
+      var old = pending; cancelledGen = old.gen; pending = null;
+      if (settle) cancelAnimationFrame(settle); settle = 0;
+      post({ wsPreviewRestoreCancel: true, gen: old.gen, docPath: docPath }); report();
+    }, { capture: true, passive: true });
+  });
+  document.addEventListener("DOMContentLoaded", ready); window.addEventListener("load", ready);
+  if (document.readyState !== "loading") ready();
+})();</script>`
 
 func isHTMLCapExt(ext string) bool {
 	return strings.EqualFold(ext, ".html") || strings.EqualFold(ext, ".htm")
