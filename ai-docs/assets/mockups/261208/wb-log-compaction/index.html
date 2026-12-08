@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wb:log 자동 접힘 + wb:reply — Phase 1 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="목업 컨트롤">
+  <div class="mk-grp"><span class="lbl">보기</span>
+    <div class="seg" data-group="view">
+      <button type="button" data-v="after" aria-pressed="true">After · 접힘 + wb:reply (제안)</button>
+      <button type="button" data-v="before" aria-pressed="false">Before · 현재 타임라인</button>
+    </div>
+  </div>
+  <div class="mk-grp" id="grpFold"><span class="lbl">접힘 바</span>
+    <div class="seg" data-group="fold">
+      <button type="button" data-v="a" aria-pressed="true">A · 컴팩트 1줄 바</button>
+      <button type="button" data-v="b" aria-pressed="false">B · 2줄 요약 바</button>
+    </div>
+  </div>
+  <div class="mk-grp" id="grpReply"><span class="lbl">wb:reply</span>
+    <div class="seg" data-group="reply">
+      <button type="button" data-v="r1" aria-pressed="true">R1 · 소프트 토널 카드</button>
+      <button type="button" data-v="r2" aria-pressed="false">R2 · 좌측 악센트 스트립</button>
+    </div>
+  </div>
+  <div class="mk-grp"><span class="lbl">테마</span>
+    <div class="seg" data-group="theme">
+      <button type="button" data-v="dark" aria-pressed="true">Dark</button>
+      <button type="button" data-v="light" aria-pressed="false">Light</button>
+    </div>
+  </div>
+  <div class="mk-stat" id="stat" aria-live="polite"></div>
+</div>
+
+<div class="mk-note" id="note"></div>
+
+<main class="page">
+  <section class="topic" id="topic" data-fold="a" data-reply="r1">
+    <div class="tbar">
+      <span class="tname">아바타 설정과 풍경 설정 분리</span>
+      <span class="chip tech">진행 중</span>
+      <span class="chip">워커 1</span>
+      <span class="tago">방금 전</span>
+    </div>
+    <div class="tsub"><div><span class="rat">18:12</span>델타 code-review-lite CLEAN · develop 병합 완료</div></div>
+    <div class="topic-stream">
+      <div class="mhead">
+        <span>타임라인</span><span class="n" id="count"></span>
+        <span class="spacer"></span>
+        <button type="button" class="fold-all" id="foldAll" data-state="closed"><span class="g">▾</span><span id="foldAllLbl"></span></button>
+      </div>
+      <div class="history-live" id="hist"></div>
+    </div>
+  </section>
+</main>
+<script src="./app.js"></script>
+</body>
+</html>
