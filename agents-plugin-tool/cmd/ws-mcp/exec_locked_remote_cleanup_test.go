@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"testing"
 	"time"
 
@@ -208,7 +207,9 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 		if entry.Authenticated {
 			// Capture a kernel identity while the endpoint proves this is our holder.
 			if stamp, err := dashboardProcessIdentity(entry.Record.PID); err == nil && stamp != "" {
-				identities[entry.Record.PID] = stamp
+				for pid, identity := range fixtureProcessTargets(t, entry.Record.PID, stamp) {
+					identities[pid] = identity
+				}
 			}
 			c, attachErr := core.Attach(ctx, entry.Record)
 			if attachErr != nil {
@@ -254,7 +255,7 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 }
 
 // Bound graceful exit, then revalidate the captured kernel identity before each
-// fallback signal. KillTree covers the holder's process group and descendants.
+// fallback signal. Every descendant is validated and signaled individually.
 func cleanupHolderProcess(t *testing.T, pid int, identity string) {
 	t.Helper()
 	gone := func() bool {
@@ -289,20 +290,16 @@ func cleanupHolderProcess(t *testing.T, pid int, identity string) {
 			}
 			return
 		}
+		signal := os.Signal(os.Interrupt)
 		if kill {
-			if err := execjob.KillTree(pid); err != nil {
-				t.Logf("holder %d tree kill: %v", pid, err)
-			}
-		} else if p, err := os.FindProcess(pid); err == nil {
-			err = p.Signal(syscall.SIGTERM)
-			_ = p.Release()
-			if err != nil {
-				t.Logf("holder %d TERM: %v", pid, err)
-			}
+			signal = os.Kill
+		}
+		if err := signalFixtureProcess(pid, identity, signal); err != nil {
+			t.Logf("holder %d signal: %v", pid, err)
 		}
 		if wait(5 * time.Second) {
 			return
 		}
 	}
-	t.Errorf("holder %d survived graceful/TERM/tree KILL cleanup", pid)
+	t.Errorf("holder %d survived graceful/TERM/KILL cleanup", pid)
 }

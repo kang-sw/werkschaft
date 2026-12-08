@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
-	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -33,7 +32,7 @@ var dashboardTestGenerations = struct {
 func trackDashboardTestDaemon(t *testing.T, dir string, ep wsdashboard.Endpoint) {
 	t.Helper()
 	identity, err := dashboardProcessIdentity(ep.PID)
-	if err != nil {
+	if err != nil && !errors.Is(err, errProcessIdentityUnsupported) {
 		t.Fatalf("capture daemon %d identity: %v", ep.PID, err)
 	}
 	dashboardTestGenerations.Lock()
@@ -125,22 +124,14 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 	if gone() {
 		return
 	}
-	if !same() {
+	if identity != "" && !same() {
 		t.Errorf("refusing cleanup of daemon %d: identity unavailable", ep.PID)
 		return
 	}
-	// Retain descendants before graceful shutdown can orphan them. A saved
-	// kernel identity keeps a reused PID outside the cleanup authority.
-	descendants, err := wsproctree.Snapshot([]int{ep.PID})
-	if err != nil {
-		t.Errorf("snapshot daemon descendants: %v", err)
-	}
-	for _, child := range descendants {
-		if child.PID == ep.PID {
-			continue
-		}
-		if identity, err := dashboardProcessIdentity(child.PID); err == nil && identity != "" {
-			defer cleanupHolderProcess(t, child.PID, identity)
+	targets := fixtureProcessTargets(t, ep.PID, identity)
+	for pid, stamp := range targets {
+		if pid != ep.PID {
+			defer cleanupHolderProcess(t, pid, stamp)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 2*time.Second)))
@@ -151,21 +142,15 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 	if wait(10 * time.Second) {
 		return
 	}
+	if identity == "" || targets[ep.PID] != identity {
+		t.Log("ownership or identity unavailable; graceful shutdown only")
+		return
+	}
 	for _, signal := range []os.Signal{syscall.SIGTERM, os.Kill} {
 		if !same() {
 			break
 		}
-		p, err := os.FindProcess(ep.PID)
-		if err != nil {
-			break
-		}
-		if signal == os.Kill {
-			err = execjob.KillTree(ep.PID)
-		} else {
-			err = p.Signal(signal)
-		}
-		_ = p.Release()
-		if err != nil {
+		if err := signalFixtureProcess(ep.PID, identity, signal); err != nil {
 			t.Logf("daemon %d signal %v: %v", ep.PID, signal, err)
 		}
 		if wait(5 * time.Second) {
@@ -179,6 +164,9 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 
 func TestDashboardCleanupRefusesReusedPID(t *testing.T) {
 	// A deliberately different identity must leave the current test process alive.
+	if _, err := dashboardProcessIdentity(os.Getpid()); errors.Is(err, errProcessIdentityUnsupported) {
+		t.Skip(err)
+	}
 	ep := wsdashboard.Endpoint{PID: os.Getpid()}
 	stopDashboardTestDaemon(t, ep, "different-generation")
 	if !wsstate.ProcessAlive(os.Getpid()) {
