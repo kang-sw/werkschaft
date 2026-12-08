@@ -268,7 +268,7 @@
       nextIdle: 45000,
       userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
-      lastVrmActivityAt: 0,
+      lastVrmActivityAt: performance.now(),
       vrmIdleMode: false,
       vrmBreakoutActive: false,
       vrmTargetFps: VRM_ACTIVE_FPS,
@@ -368,7 +368,11 @@
     function isVrm() { return S.rig?.renderer === "vrm"; }
     const stageWindow = rail && C.stageWindow?.(rail,
       () => sceneryOnly || (isVrm() && S.model) ? S.currentConfig.stageScene : "off",
-      () => S.vrmIdleMode,
+      () => {
+        // Scenery has its own scheduler even when no avatar loop is running.
+        if (sceneryOnly || !isVrm() || S.characterHidden) S.vrmIdleMode = performance.now() - S.lastVrmActivityAt >= VRM_IDLE_AFTER_MS;
+        return S.vrmIdleMode;
+      },
       () => { markVrmActivity(true); schedule(); }, {
         tod: () => S.currentConfig.stageSceneTod || "auto",
         quality: () => S.currentConfig.stageSceneQuality || "balanced",
@@ -675,6 +679,7 @@
     function apply(next) {
       if (!sceneryOnly && C.levelOf(next) !== C.levelOf(S.currentConfig)) setCharacterHidden(false);
       S.currentConfig = next;
+      if (sceneryOnly || S.characterHidden) markVrmActivity();
       if (S.menu && !S.menu.hidden) controls.rebuild();
       // The scene decides whether the rail slot docks at all, then what it shows.
       if (sceneryOnly) layoutCtrl.invalidated();
@@ -802,7 +807,7 @@
     const stopAway = C.focus?.subscribe?.(away => {
       S.userAway = !!away;
       if (!away) { S.lastBusy = S.now; S.nextIdle = S.now + 45000; }
-      if (isVrm() && S.vrmRailVisible && !S.doc.hidden) { markVrmActivity(); schedule(); }
+      if ((sceneryOnly || (isVrm() && S.vrmRailVisible)) && !S.doc.hidden) { markVrmActivity(); schedule(); }
     }) || null;
     mountedRailObserver = signals.observeRail;
     if (rail) signals.observeRail(rail, S.activeRid, true);
@@ -862,7 +867,7 @@
       },
       phoneWake: signals.phoneWake,
       wake() {
-        if (isVrm() && S.vrmRailVisible && !S.doc.hidden) {
+        if ((sceneryOnly || (isVrm() && S.vrmRailVisible)) && !S.doc.hidden) {
           markVrmActivity();
           schedule();
         }

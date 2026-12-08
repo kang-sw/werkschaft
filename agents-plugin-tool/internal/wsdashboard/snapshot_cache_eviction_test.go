@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func setupSnapshotFixture(t *testing.T, dir, id string, updatedAt time.Time) string {
@@ -415,4 +418,319 @@ func TestSnapshotCacheConcurrentSweepAndAccess(t *testing.T) {
 	if got := len(cache.files.cachedPaths()); got > 3 {
 		t.Fatalf("cached closed entries after final Sweep = %d, want <= 3", got)
 	}
+}
+
+func TestPlanUsageRefreshAboveClosedCapDoesNotThrashSnapshotCache(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	clock := time.Now()
+	staleAt := clock.Add(-time.Hour)
+	resetAt := clock.Add(time.Hour).UnixMilli()
+
+	const totalClosed = snapshotClosedMaxEntries + 12
+	var loads, stats atomic.Int64
+	var failID atomic.Value
+	failID.Store("")
+
+	cache := &SnapshotCache{
+		now: func() time.Time { return clock },
+		load: func(path string) (parsedSnapshot, error) {
+			loads.Add(1)
+			if want := failID.Load().(string); want != "" && path == wslive.SnapshotPath(SessionDir(dir, want)) {
+				return parsedSnapshot{}, errors.New("transient snapshot read failure")
+			}
+			return loadSnapshot(path)
+		},
+	}
+	cache.files.now = func() time.Time { return clock }
+	cache.files.stat = func(path string) (os.FileInfo, error) {
+		stats.Add(1)
+		return os.Stat(path)
+	}
+
+	store := newTestPlanUsageStore(dir, home, func(string) string { return "" })
+	defer store.close(context.Background())
+	store.now = func() time.Time { return clock }
+
+	d := &Daemon{
+		dir:       dir,
+		planUsage: store,
+		harnesses: testHarnessTraits(),
+		index:     NewIndex(IndexOptions{Dir: dir, Now: func() time.Time { return clock }}),
+		snapshots: cache,
+	}
+
+	for i := range totalClosed {
+		id := fmt.Sprintf("closed-claude-%03d", i)
+		sessionDir := SessionDir(dir, id)
+		if err := os.MkdirAll(sessionDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeSnapshot(t, dir, id, &wslive.Snapshot{
+			SchemaVersion: 1,
+			Adapter:       "claude",
+			UpdatedAt:     staleAt.UnixMilli(),
+			HeartbeatMs:   30_000,
+			Usage: &wslive.Usage{
+				LimitsAsOf: staleAt.UnixMilli() + int64(i),
+				Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: float64(10 + i%50), ResetsAt: resetAt}},
+			},
+		})
+		ageFile(t, wslive.SnapshotPath(sessionDir), time.Hour)
+		d.index.sessions[id] = &indexEntry{
+			session: Session{
+				Registration: Registration{
+					ReplyID: id,
+					Harness: "claude",
+					EndedAt: staleAt.Format(time.RFC3339),
+				},
+				Rev: 1,
+			},
+		}
+	}
+
+	// First usage build walks all closed sessions once, evicting past the 128 cap.
+	payload := d.buildPlanUsagePayload(false)
+	entries, ok := payload["entries"].([]planUsageEntry)
+	if !ok || len(entries) != 1 || len(entries[0].Windows) != 1 {
+		t.Fatalf("unexpected initial usage payload: %+v", payload["entries"])
+	}
+	wantPercent := float64(10 + (totalClosed-1)%50)
+	if entries[0].Windows[0].Percent != wantPercent {
+		t.Fatalf("initial percent = %v, want %v", entries[0].Windows[0].Percent, wantPercent)
+	}
+	if loads.Load() != totalClosed || stats.Load() != totalClosed {
+		t.Fatalf("initial pass loads=%d stats=%d, want %d and %d", loads.Load(), stats.Load(), totalClosed, totalClosed)
+	}
+	if cache.Evictions() == 0 {
+		t.Fatal("expected closed LRU evictions above 128-entry cap")
+	}
+
+	// Repeated usage refreshes past the 5s FileCache validation interval must
+	// perform zero loader/stat calls and zero extra evictions.
+	baseLoads, baseStats, baseEvictions := loads.Load(), stats.Load(), cache.Evictions()
+	for pass := range 3 {
+		clock = clock.Add(6 * time.Minute)
+		_ = d.buildPlanUsagePayload(false)
+		if loads.Load() != baseLoads || stats.Load() != baseStats || cache.Evictions() != baseEvictions {
+			t.Fatalf("pass %d thrashed cache: loads %d->%d stats %d->%d evictions %d->%d",
+				pass+1, baseLoads, loads.Load(), baseStats, stats.Load(), baseEvictions, cache.Evictions())
+		}
+	}
+
+	// Direct Invalidate on an evicted session refreshes only that session.
+	updatedAt := staleAt.UnixMilli() + int64(totalClosed) + 100
+	writeSnapshot(t, dir, "closed-claude-000", &wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     staleAt.UnixMilli(),
+		HeartbeatMs:   30_000,
+		Usage: &wslive.Usage{
+			LimitsAsOf: updatedAt,
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 77, ResetsAt: resetAt}},
+		},
+	})
+	cache.Invalidate(dir, "closed-claude-000")
+	payload = d.buildPlanUsagePayload(false)
+	entries = payload["entries"].([]planUsageEntry)
+	if entries[0].Windows[0].Percent != 77 {
+		t.Fatalf("invalidated session percent = %v, want 77", entries[0].Windows[0].Percent)
+	}
+	if loads.Load() != baseLoads+1 || stats.Load() != baseStats+1 {
+		t.Fatalf("invalidate reload loads=%d stats=%d, want %d and %d", loads.Load(), stats.Load(), baseLoads+1, baseStats+1)
+	}
+
+	// Direct SetLive -> ClearLive never freezes stale skipped usage.
+	cache.SetLive(dir, "closed-claude-001", wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     clock.UnixMilli(),
+		Usage: &wslive.Usage{
+			LimitsAsOf: updatedAt + 10,
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 83, ResetsAt: resetAt}},
+		},
+	})
+	payload = d.buildPlanUsagePayload(false)
+	if entries := payload["entries"].([]planUsageEntry); entries[0].Windows[0].Percent != 83 {
+		t.Fatalf("SetLive percent = %v, want 83", entries[0].Windows[0].Percent)
+	}
+	cache.ClearLive(dir, "closed-claude-001")
+	writeSnapshot(t, dir, "closed-claude-001", &wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     staleAt.UnixMilli(),
+		HeartbeatMs:   30_000,
+		Usage: &wslive.Usage{
+			LimitsAsOf: updatedAt + 20,
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 91, ResetsAt: resetAt}},
+		},
+	})
+	beforeClearLoads, beforeClearStats := loads.Load(), stats.Load()
+	payload = d.buildPlanUsagePayload(false)
+	if entries := payload["entries"].([]planUsageEntry); entries[0].Windows[0].Percent != 91 {
+		t.Fatalf("post-ClearLive percent = %v, want 91", entries[0].Windows[0].Percent)
+	}
+	if loads.Load() != beforeClearLoads+1 || stats.Load() != beforeClearStats+1 {
+		t.Fatalf("post-ClearLive loads=%d stats=%d, want %d and %d", loads.Load(), stats.Load(), beforeClearLoads+1, beforeClearStats+1)
+	}
+
+	// Transient read failure on a closed session must not mark it as pushed.
+	errID := "closed-claude-err"
+	errDir := SessionDir(dir, errID)
+	if err := os.MkdirAll(errDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, dir, errID, &wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     staleAt.UnixMilli(),
+		HeartbeatMs:   30_000,
+		Usage: &wslive.Usage{
+			LimitsAsOf: updatedAt + 30,
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 95, ResetsAt: resetAt}},
+		},
+	})
+	ageFile(t, wslive.SnapshotPath(errDir), time.Hour)
+	d.index.sessions[errID] = &indexEntry{
+		session: Session{
+			Registration: Registration{ReplyID: errID, Harness: "claude", EndedAt: staleAt.Format(time.RFC3339)},
+			Rev:          1,
+		},
+	}
+	failID.Store(errID)
+	_ = d.buildPlanUsagePayload(false)
+	if d.claudeUsageAlreadyPushed(errID, 1, cache.usageSeqFor(dir, errID)) {
+		t.Fatal("failed closed snapshot read was marked as pushed")
+	}
+	failID.Store("")
+	payload = d.buildPlanUsagePayload(false)
+	if entries := payload["entries"].([]planUsageEntry); entries[0].Windows[0].Percent != 95 {
+		t.Fatalf("retried closed session percent = %v, want 95", entries[0].Windows[0].Percent)
+	}
+	if !d.claudeUsageAlreadyPushed(errID, 1, cache.usageSeqFor(dir, errID)) {
+		t.Fatal("successful closed snapshot read was not marked as pushed")
+	}
+}
+
+func TestPlanUsageInvalidateDuringInFlightReadDoesNotFreezeStaleSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	clock := time.Now()
+	staleAt := clock.Add(-time.Hour)
+	resetAt := clock.Add(time.Hour).UnixMilli()
+
+	const id = "closed-race-000"
+	sessionDir := SessionDir(dir, id)
+	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, dir, id, &wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     staleAt.UnixMilli(),
+		HeartbeatMs:   30_000,
+		Usage: &wslive.Usage{
+			LimitsAsOf: staleAt.UnixMilli(),
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 15, ResetsAt: resetAt}},
+		},
+	})
+	ageFile(t, wslive.SnapshotPath(sessionDir), time.Hour)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var gateOnce, releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseGate()
+
+	cache := &SnapshotCache{
+		now: func() time.Time { return clock },
+		load: func(path string) (parsedSnapshot, error) {
+			p, err := loadSnapshot(path)
+			gateOnce.Do(func() {
+				close(entered)
+				<-release
+			})
+			return p, err
+		},
+	}
+	cache.files.now = func() time.Time { return clock }
+
+	store := newTestPlanUsageStore(dir, home, func(string) string { return "" })
+	defer store.close(context.Background())
+	store.now = func() time.Time { return clock }
+
+	d := &Daemon{
+		dir:       dir,
+		planUsage: store,
+		harnesses: testHarnessTraits(),
+		index:     NewIndex(IndexOptions{Dir: dir, Now: func() time.Time { return clock }}),
+		snapshots: cache,
+	}
+	d.index.sessions[id] = &indexEntry{
+		session: Session{
+			Registration: Registration{ReplyID: id, Harness: "claude", EndedAt: staleAt.Format(time.RFC3339)},
+			Rev:          1,
+		},
+	}
+
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		_ = d.buildPlanUsagePayload(false)
+	}()
+	wstestutil.WaitSignal(t, "usage read enters snapshot loader", entered)
+
+	// Update disk and Invalidate while the first read is in flight.
+	writeSnapshot(t, dir, id, &wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "claude",
+		UpdatedAt:     staleAt.UnixMilli(),
+		HeartbeatMs:   30_000,
+		Usage: &wslive.Usage{
+			LimitsAsOf: staleAt.UnixMilli() + 1000,
+			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 88, ResetsAt: resetAt}},
+		},
+	})
+	ageFile(t, wslive.SnapshotPath(sessionDir), time.Hour)
+	cache.Invalidate(dir, id)
+
+	releaseGate()
+	wstestutil.WaitSignal(t, "in-flight usage build completes", firstDone)
+
+	// Next refresh must observe the invalidated 88% snapshot, never freeze 15%.
+	payload := d.buildPlanUsagePayload(false)
+	entries, ok := payload["entries"].([]planUsageEntry)
+	if !ok || len(entries) != 1 || len(entries[0].Windows) != 1 || entries[0].Windows[0].Percent != 88 {
+		t.Fatalf("stale snapshot frozen across in-flight Invalidate: %+v", payload["entries"])
+	}
+
+	// Concurrent Invalidate / SetLive / ClearLive / usage builds stay race-free.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for step := range 20 {
+				switch (worker + step) % 4 {
+				case 0:
+					_ = d.buildPlanUsagePayload(false)
+				case 1:
+					cache.Invalidate(dir, id)
+				case 2:
+					cache.SetLive(dir, id, wslive.Snapshot{
+						SchemaVersion: 1,
+						Adapter:       "claude",
+						UpdatedAt:     clock.UnixMilli(),
+						Usage: &wslive.Usage{
+							LimitsAsOf: staleAt.UnixMilli() + 1000,
+							Limits:     []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 88, ResetsAt: resetAt}},
+						},
+					})
+				case 3:
+					cache.ClearLive(dir, id)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

@@ -44,6 +44,7 @@ func (r *Runner) Close() {
 		}
 	}
 	r.mu.Lock()
+	r.metaSnap = nil
 	r.clearAllPendingMCPRecoveryLocked()
 	r.mu.Unlock()
 	r.piPurgeMu.Lock()

@@ -198,6 +198,16 @@ func TestHostedLockedFailedFenceRetriesTerminalJob(t *testing.T) {
 		if err == nil || !got.Terminal() || p.calls != attempt {
 			t.Fatalf("attempt=%d calls=%d job=%+v err=%v", attempt, p.calls, got, err)
 		}
+		if attempt == 1 {
+			// Stop 1's holder exit event triggers Hosted.event's asynchronous
+			// stopHolder(id); wait for it to settle before counting terminal retries.
+			wstestutil.Wait(t, "exit-triggered holder stop settles", func() (bool, string) {
+				fx.holders.mu.Lock()
+				calls := fx.holders.stopCalls
+				fx.holders.mu.Unlock()
+				return calls == 2, fmt.Sprintf("stopCalls=%d", calls)
+			})
+		}
 	}
 	p.empty = true
 	if _, err := fx.h.StopByUser("lead", v.ID); err != nil || p.calls != 3 {
@@ -206,7 +216,92 @@ func TestHostedLockedFailedFenceRetriesTerminalJob(t *testing.T) {
 	fx.holders.mu.Lock()
 	calls := fx.holders.stopCalls
 	fx.holders.mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("terminal fence retried holder termination %d times", calls)
+	if calls != 2 {
+		t.Fatalf("terminal fence retried holder termination: got %d total holder stops, want 2 (initial stop + exit-triggered stopHolder)", calls)
+	}
+}
+
+func TestHostedLockedStopRetryClearsStaleFenceErrorAndBreakawayCaveat(t *testing.T) {
+	const caveat = "job_breakaway enabled: broken-away helpers are outside JobObject accounting"
+	for _, tc := range []struct {
+		name      string
+		priorErr  string
+		breakaway bool
+	}{
+		{name: "plain", priorErr: "prior process diagnostic", breakaway: false},
+		{name: "breakaway", priorErr: "", breakaway: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			v := fx.asyncJob(HostedLaunch{})
+			p := &stopFenceProjection{survivorProjection: survivorProjection{empty: false, err: errors.New("survivor pid 42")}}
+			fx.h.opts.Locks = p
+			fx.h.mu.Lock()
+			j := fx.h.jobs[v.ID]
+			j.row.LockDomain, j.row.LockLane = "domain", "build"
+			j.row.LockJobBreakaway = tc.breakaway
+			j.row.Error = tc.priorErr
+			fx.h.mu.Unlock()
+
+			// Two failed domain proofs must not duplicate the fence segment or caveat.
+			for attempt := 1; attempt <= 2; attempt++ {
+				got, err := fx.h.Stop("lead", v.ID)
+				if err == nil || p.calls != attempt {
+					t.Fatalf("attempt %d: calls=%d err=%v", attempt, p.calls, err)
+				}
+				if strings.Count(got.Error, "not proven empty") != 1 {
+					t.Fatalf("attempt %d: duplicated or missing fence error: %q", attempt, got.Error)
+				}
+				if tc.priorErr != "" && !strings.Contains(got.Error, tc.priorErr) {
+					t.Fatalf("attempt %d: lost prior process diagnostic: %q", attempt, got.Error)
+				}
+				if !strings.Contains(got.LockNotice, "not proven empty") {
+					t.Fatalf("attempt %d: missing fence LockNotice: %q", attempt, got.LockNotice)
+				}
+				if tc.breakaway && strings.Count(got.LockNotice, caveat) != 1 {
+					t.Fatalf("attempt %d: breakaway caveat count != 1: %q", attempt, got.LockNotice)
+				}
+			}
+
+			// A succeeding retry clears the stale failure across Stop, Get, and Jobs.
+			p.empty, p.err = true, nil
+			got, err := fx.h.StopByUser("lead", v.ID)
+			if err != nil || p.calls != 3 {
+				t.Fatalf("clean retry: calls=%d err=%v view=%+v", p.calls, err, got)
+			}
+			fetched, err := fx.h.Get("lead", v.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jobs := fx.h.Jobs("lead")
+			if len(jobs) != 1 {
+				t.Fatalf("jobs=%+v", jobs)
+			}
+			wantNotice := ""
+			if tc.breakaway {
+				wantNotice = caveat
+			}
+			for _, check := range []struct {
+				source, errText, notice string
+			}{
+				{"StopByUser", got.Error, got.LockNotice},
+				{"Get", fetched.Error, fetched.LockNotice},
+				{"Jobs", jobs[0].Error, jobs[0].LockNotice},
+			} {
+				if check.errText != tc.priorErr {
+					t.Fatalf("%s Error = %q, want %q", check.source, check.errText, tc.priorErr)
+				}
+				if check.notice != wantNotice {
+					t.Fatalf("%s LockNotice = %q, want %q", check.source, check.notice, wantNotice)
+				}
+			}
+
+			// Repeated clean stop preserves the exact state without duplicating caveats.
+			again, err := fx.h.Stop("lead", v.ID)
+			if err != nil || again.Error != tc.priorErr || again.LockNotice != wantNotice {
+				t.Fatalf("idempotent retry: err=%v view=%+v", err, again)
+			}
+		})
 	}
 }

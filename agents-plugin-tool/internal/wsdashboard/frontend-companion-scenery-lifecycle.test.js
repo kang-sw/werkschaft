@@ -27,6 +27,7 @@ function load({ width = 1680, height = 960 } = {}) {
   const doc = fakeDoc();
   const media = mediaFixture({ wide: true });
   const frames = [];
+  let now = 0;
   const win = {
     innerWidth: width, innerHeight: height, devicePixelRatio: 1,
     location: { origin: "http://127.0.0.1:41234" },
@@ -57,7 +58,7 @@ function load({ width = 1680, height = 960 } = {}) {
     URLSearchParams, AbortController, URL, document: doc,
     setTimeout: (fn, ms) => (ms >= 60000 ? 0 : setTimeout(fn, ms)), clearTimeout,
     setInterval: () => 0, clearInterval() {},
-    performance: { now: () => 0 }, fetch, wsT: k => k, console,
+    performance: { now: () => now }, fetch, wsT: k => k, console,
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     MutationObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } },
@@ -84,10 +85,10 @@ function load({ width = 1680, height = 960 } = {}) {
   // Doubles: the scene engine and the VRM runtime. Counters make "never loaded" observable.
   const spy = { engineMounts: [], vrmRuntime: 0, packLoader: 0, rig: 0, adapter: 0, stageMounts: [], sceneryEvents: [] };
   C.stageWindowImport = async () => ({
-    mount: async () => {
+    mount: async (opts) => {
       const handle = {
-        disposed: 0, presets: [], binds: 0,
-        bind() { this.binds++; }, setPreset(id) { this.presets.push(id); }, setOptions() {},
+        disposed: 0, presets: [], binds: 0, wakes: 0, opts,
+        wake() { this.wakes++; }, bind() { this.binds++; }, setPreset(id) { this.presets.push(id); }, setOptions() {},
         applyWeatherState() {}, onShaderPackEvent() { return () => {}; }, async setShaderPack() { return { ok: true }; },
         dispose() { this.disposed++; }, debugState() { return { ready: true, frames: 1 }; }
       };
@@ -145,7 +146,7 @@ window.__state = function () { return { kind: shCompanionKind, stage: shCompanio
       await settle();
     }
   };
-  return { doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, flush, configure: win.__configure, state: win.__state, fetches };
+  return { advance: ms => { now += ms; }, doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, flush, configure: win.__configure, state: win.__state, fetches };
 }
 
 const entryBox = h => h.doc.body.all().concat(h.rail.all()).find(el => el.className === "ws-companion-entry");
@@ -253,3 +254,33 @@ test("scenery-only mounts load no VRM runtime, pack, rig or adapter", async () =
   h.configure({ level: "off", enabled: false, stageScene: "off" });
   assert.equal(h.state().kind, "");
 });
+
+
+for (const level of ["off", "messenger"]) {
+  test(`scenery at ${level} settles without an avatar and wakes on activity and settings`, async () => {
+    const h = load();
+    h.advance(60000);
+    h.configure({ level, enabled: level !== "off", stageScene: SCENE });
+    await h.flush();
+    const engine = h.spy.engineMounts.at(-1);
+    assert.ok(engine);
+    assert.equal(engine.opts.isIdle(), false);
+    h.advance(60000);
+    assert.equal(engine.opts.isIdle(), true, "scene scheduler reaches idle without avatar frames");
+    const wakesBeforeInput = engine.wakes;
+    engine.opts.activity();
+    assert.equal(engine.wakes, wakesBeforeInput, "engine input avoids recursive wakes");
+    assert.equal(engine.opts.isIdle(), false, "scene interaction wakes immediately");
+    h.advance(60000);
+    assert.equal(engine.opts.isIdle(), true);
+    const wakesBeforeState = engine.wakes;
+    h.state().stage.wake();
+    assert.equal(engine.wakes, wakesBeforeState + 1, "state wake reaches the scene scheduler");
+    assert.equal(engine.opts.isIdle(), false, "external state wake works without a rig");
+    h.advance(60000);
+    assert.equal(engine.opts.isIdle(), true);
+    h.configure({ level, enabled: level !== "off", stageScene: SCENE, stageSceneTod: "night" });
+    assert.equal(engine.opts.isIdle(), false, "settings wake the scene");
+    h.configure({ level: "off", enabled: false, stageScene: "off" });
+  });
+}

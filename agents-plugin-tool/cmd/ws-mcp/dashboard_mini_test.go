@@ -350,7 +350,12 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 	wantProbes := int64(3 * probesPerRefresh)
 	wstestutil.Wait(t, "periodic refresh warms 2 open top-level leads", func() (bool, string) {
 		got := probeCalls.Load()
-		return got == wantProbes && observed.allCalls.Load() == 2, fmt.Sprintf("probes=%d want=%d allCalls=%d", got, wantProbes, observed.allCalls.Load())
+		// Probe admission precedes publishing the resolved catalog. Wait for
+		// both leads to observe publication before asserting their RAM state.
+		a, aErr := wiring.adapter.State(context.Background(), leadA.ID)
+		b, bErr := wiring.adapter.State(context.Background(), leadB.ID)
+		ready := aErr == nil && bErr == nil && a.Resolved.Model == "claude-small" && b.Resolved.Model == "codex-small"
+		return got == wantProbes && observed.allCalls.Load() == 2 && ready, fmt.Sprintf("probes=%d want=%d allCalls=%d ready=%v", got, wantProbes, observed.allCalls.Load(), ready)
 	})
 	if ids := observed.inspectedIDs(); len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return id != leadA.ID }) {
 		t.Fatalf("periodic refresh inspected per-ID records %v, want only prior [%s]", ids, leadA.ID)
@@ -465,4 +470,20 @@ func TestMiniCatalogChildLifecycleWarmsLeadWithTickerHeld(t *testing.T) {
 		st, err := wiring.adapter.State(context.Background(), lead.ID)
 		return err == nil && st.Resolved.Harness == "claude" && st.Resolved.Model == "claude-small", fmt.Sprintf("state=%+v err=%v", st, err)
 	})
+}
+
+func TestMiniWiringReleasesStartupSnapshot(t *testing.T) {
+	_, _, wiring := startMiniWiringFixture(t, t.TempDir())
+	if wiring.snap != nil {
+		t.Fatal("miniChatWiring retained startup metadata snapshot after start")
+	}
+	aborted := &miniChatWiring{}
+	aborted.bind(nil, nil, &wsmeta.Snapshot{})
+	if aborted.snap == nil {
+		t.Fatal("expected bind to stage startup snapshot before start")
+	}
+	aborted.close()
+	if aborted.snap != nil {
+		t.Fatal("miniChatWiring retained startup metadata snapshot after close")
+	}
 }

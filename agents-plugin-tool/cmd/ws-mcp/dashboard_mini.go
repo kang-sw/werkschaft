@@ -123,12 +123,15 @@ func (w *miniChatWiring) drainChanged() []string {
 
 func (w *miniChatWiring) start(d *wsdashboard.Daemon) {
 	if w.adapter == nil {
+		w.snap = nil
 		return
 	}
 	a := w.adapter
 	if err := a.manager.LoadFromSnapshot(w.snap); err != nil {
 		fmt.Fprintf(w.log, "dashboard: recovered mini-assistant mappings: %v\n", err)
 	}
+	// Release the full startup snapshot once mini-assistant mappings are recovered.
+	w.snap = nil
 	w.runner.SetMiniManager(a.manager)
 	w.host.mini = a.manager
 	// Bind before Serve; the proxy needs the conversation host from its first call.
@@ -201,6 +204,7 @@ func deliverMiniDigest(ctx context.Context, rid, content string) (string, error)
 }
 
 func (w *miniChatWiring) close() {
+	w.snap = nil
 	if w.stop != nil {
 		w.stop()
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -141,24 +142,54 @@ func (h *Hosted) fenceStoppedLock(j *hostedJob) error {
 			failure = fmt.Errorf("%w: %v", failure, err)
 		}
 	}
-	if failure == nil && !row.LockJobBreakaway {
-		return nil
+	const caveat = "job_breakaway enabled: broken-away helpers are outside JobObject accounting"
+	fencePrefix := fmt.Sprintf("locked domain %s is not proven empty after explicit stop", row.LockDomain)
+	stripFenceSegment := func(s string) string {
+		if strings.HasPrefix(s, fencePrefix) {
+			return ""
+		}
+		if idx := strings.Index(s, "; "+fencePrefix); idx >= 0 {
+			return s[:idx]
+		}
+		return s
 	}
 	h.mu.Lock()
+	baseErr := stripFenceSegment(j.row.Error)
+	nextErr := baseErr
 	if failure != nil {
-		if j.row.Error != "" {
-			j.row.Error += "; "
+		if nextErr != "" {
+			nextErr += "; "
 		}
-		j.row.Error += failure.Error()
-		j.row.LockNotice = failure.Error()
+		nextErr += failure.Error()
+	}
+
+	baseNotice := stripFenceSegment(j.row.LockNotice)
+	if baseNotice == caveat {
+		baseNotice = ""
+	} else {
+		baseNotice = strings.TrimSuffix(baseNotice, "; "+caveat)
+	}
+	nextNotice := baseNotice
+	if failure != nil {
+		if nextNotice != "" {
+			nextNotice += "; "
+		}
+		nextNotice += failure.Error()
 	}
 	if row.LockJobBreakaway {
-		const caveat = "job_breakaway enabled: broken-away helpers are outside JobObject accounting"
-		if j.row.LockNotice != "" {
-			j.row.LockNotice += "; "
+		if nextNotice != "" {
+			nextNotice += "; "
 		}
-		j.row.LockNotice += caveat
+		nextNotice += caveat
 	}
+
+	changed := nextErr != j.row.Error || nextNotice != j.row.LockNotice
+	if !changed {
+		h.mu.Unlock()
+		return failure
+	}
+	j.row.Error = nextErr
+	j.row.LockNotice = nextNotice
 	saved, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.save(j, saved, rev)

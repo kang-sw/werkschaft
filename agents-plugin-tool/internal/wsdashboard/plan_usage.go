@@ -1127,6 +1127,87 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayload(includeHistory))
 }
 
+type claudeUsagePushKey struct {
+	rev     uint64
+	snapSeq uint64
+}
+
+func (d *Daemon) snapshotClock() time.Time {
+	if d != nil && d.snapshots != nil {
+		return d.snapshots.clock()
+	}
+	return time.Now()
+}
+
+func (d *Daemon) claudeUsageAlreadyPushed(replyID string, rev, snapSeq uint64) bool {
+	if d == nil {
+		return false
+	}
+	d.claudeUsageMu.Lock()
+	got, ok := d.claudeUsagePushed[replyID]
+	d.claudeUsageMu.Unlock()
+	return ok && got.rev == rev && got.snapSeq == snapSeq
+}
+
+func (d *Daemon) markClaudeUsagePushed(replyID string, rev, snapSeq uint64) {
+	if d == nil || replyID == "" {
+		return
+	}
+	d.claudeUsageMu.Lock()
+	if d.claudeUsagePushed == nil {
+		d.claudeUsagePushed = map[string]claudeUsagePushKey{}
+	}
+	d.claudeUsagePushed[replyID] = claudeUsagePushKey{rev: rev, snapSeq: snapSeq}
+	d.claudeUsageMu.Unlock()
+}
+
+func (d *Daemon) clearClaudeUsagePushed(replyID string) {
+	if d == nil || replyID == "" {
+		return
+	}
+	d.claudeUsageMu.Lock()
+	delete(d.claudeUsagePushed, replyID)
+	d.claudeUsageMu.Unlock()
+}
+
+func (d *Daemon) pruneClaudeUsagePushed(seen map[string]bool) {
+	if d == nil {
+		return
+	}
+	d.claudeUsageMu.Lock()
+	for id := range d.claudeUsagePushed {
+		if !seen[id] {
+			delete(d.claudeUsagePushed, id)
+		}
+	}
+	d.claudeUsageMu.Unlock()
+}
+
+func (d *Daemon) pushClaudeFromSession(session Session, now time.Time) {
+	if d == nil || d.planUsage == nil || !d.harnesses.pushesClaudeUsage(session.Harness) {
+		return
+	}
+	if d.regLive(session.Registration, now) || d.snapshots.hasLive(d.dir, session.ReplyID) {
+		d.clearClaudeUsagePushed(session.ReplyID)
+		d.planUsage.pushClaude(d.snapshots.snapshotWithoutObserved(d.dir, session.ReplyID))
+		return
+	}
+	snapSeq := d.snapshots.usageSeqFor(d.dir, session.ReplyID)
+	if d.claudeUsageAlreadyPushed(session.ReplyID, session.Rev, snapSeq) {
+		return
+	}
+	snap, err := d.snapshots.snapshotWithoutObservedResult(d.dir, session.ReplyID)
+	if err != nil || snap == nil {
+		return
+	}
+	d.planUsage.pushClaude(snap)
+	// Only record as pushed if no concurrent SetLive/ClearLive/Invalidate moved
+	// usageSeq while snapshotWithoutObservedResult was reading.
+	if snap.Stale(now) && d.snapshots.usageSeqFor(d.dir, session.ReplyID) == snapSeq {
+		d.markClaudeUsagePushed(session.ReplyID, session.Rev, snapSeq)
+	}
+}
+
 // Retained name check: codex_reset_credits is the existing response member read by the usage page.
 func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	if d.planUsage == nil {
@@ -1137,11 +1218,16 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		return body
 	}
 	if d.index != nil {
-		for _, session := range d.index.Sessions() {
+		now := d.snapshotClock()
+		sessions := d.index.Sessions()
+		seen := make(map[string]bool, len(sessions))
+		for _, session := range sessions {
 			if d.harnesses.pushesClaudeUsage(session.Harness) {
-				d.planUsage.pushClaude(d.snapshots.snapshotWithoutObserved(d.dir, session.ReplyID))
+				seen[session.ReplyID] = true
+				d.pushClaudeFromSession(session, now)
 			}
 		}
+		d.pruneClaudeUsagePushed(seen)
 	}
 	entries := d.planUsage.entries()
 	body := map[string]any{"entries": entries, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
