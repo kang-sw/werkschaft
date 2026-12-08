@@ -21,6 +21,7 @@
   // runway], runway being the 1/4 of the span past NOW.
   var LK_NOW_FRAC = 0.75, LK_HIST_MS = 48 * 3600000, LK_MIN_SPAN = 120000, LK_MAX_SPAN = LK_HIST_MS;
   var LK_PRESETS = [0.25, 1, 3, 9, 24], LK_WHEEL_MOUSE_PX = 48, LK_NOTCH = 1.25, LK_PINCH_SENS = 0.01, LK_PINCH_CLAMP = 30, LK_DRAG_PX = 3;
+  var LK_FLING_PAUSE_MS = 80, LK_FLING_WINDOW_MS = 100, LK_FLING_MIN = 0.12, LK_FLING_MAX = 4.5, LK_FLING_STOP = 0.02, LK_FLING_TAU = 240;
   var LK_NICE = [15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 10800000, 21600000, 43200000];
   function lkPad(n) { return (n < 10 ? "0" : "") + n; }
   function lkSec(ms) { return Math.max(0, Math.floor((ms || 0) / 1000)); }
@@ -80,6 +81,35 @@
   function lkPanTo(start0, dx, trackW, span, now) {
     return lkClampStart(start0 - (trackW > 0 ? dx / trackW : 0) * span, span, now);
   }
+  // --- momentum (a flick keeps panning and decays; a pause before release stops dead)
+  // Release velocity in px/ms from the recent {t, x} samples: only the last
+  // ~100 ms count, a release more than 80 ms after the last move or a speed
+  // under 0.12 px/ms is a placement (0), and a spike is capped at 4.5 px/ms.
+  function lkVelocity(samples, releaseT) {
+    var n = samples ? samples.length : 0;
+    if (n < 2 || releaseT - samples[n - 1].t > LK_FLING_PAUSE_MS) return 0;
+    var last = samples[n - 1], i = n - 1;
+    while (i > 0 && last.t - samples[i - 1].t <= LK_FLING_WINDOW_MS) i--;
+    var first = samples[i], dt = last.t - first.t;
+    if (!(dt > 0)) return 0;
+    var vx = (last.x - first.x) / dt;
+    if (!isFinite(vx) || Math.abs(vx) < LK_FLING_MIN) return 0;
+    return Math.max(-LK_FLING_MAX, Math.min(LK_FLING_MAX, vx));
+  }
+  // One coast frame of dt ms (clamped to 50): the exact distance under an
+  // exponential decay, so the total travel does not depend on the frame rate,
+  // and the next velocity, which snaps to 0 below 0.02 px/ms.
+  function lkFlingStep(vx, dt) {
+    dt = Math.max(0, Math.min(50, +dt || 0));
+    var k = Math.exp(-dt / LK_FLING_TAU), next = vx * k;
+    return { dx: vx * LK_FLING_TAU * (1 - k), vx: Math.abs(next) < LK_FLING_STOP ? 0 : next };
+  }
+  // Move the window by a coast of dx px; hit names the pan boundary it ran into.
+  function lkFlingMove(start, span, dx, trackW, now) {
+    var raw = start - (trackW > 0 ? dx / trackW : 0) * span, s = lkClampStart(raw, span, now);
+    return { start: s, hit: raw > s ? "max" : raw < s ? "min" : "" };
+  }
+  // --- end momentum
   function lkSpanLabel(ms) {
     var m = ms / 60000;
     if (m < 60) return (m >= 10 || Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toFixed(1)) + "m";
@@ -184,7 +214,7 @@
   // --- end lk pure helpers
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
+  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
 
   /* LIVE-SOURCE PREVIEW DEMO — remove before final merge
      Fixture lanes, jobs and history laid over the real view so the timeline can
@@ -371,7 +401,7 @@
   }
 
   // The only repeating work: a 1 s text patch while open and shown. Geometry
-  // (NOW, bars) is re-laid every 30 ticks unless a hold or a drag is in progress.
+  // (NOW, bars) is re-laid every 30 ticks unless a hold, a drag or a coast is in progress.
   // A paused view (lk.follow false) keeps its own lk.start through every tick
   // and re-read; only the NOW button or panning back to the live edge resumes.
   function lkTimerSync() {
@@ -381,7 +411,7 @@
   }
   function lkTick() {
     if (!lk.open || document.hidden) { lkTimerSync(); return; }
-    if (++lk.ticks % 30 === 0 && !lk.drag && !(window.WsHoldConfirm && window.WsHoldConfirm.isHolding())) { lkRenderTimeline(); return; }
+    if (++lk.ticks % 30 === 0 && !lk.drag && !lk.fling && !(window.WsHoldConfirm && window.WsHoldConfirm.isHolding())) { lkRenderTimeline(); return; }
     lkPatch();
   }
   function lkPatch() {

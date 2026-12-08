@@ -302,7 +302,9 @@ test('idle: the only timer is the 1s interval gated on open and visible; a frame
   assert.doesNotMatch(viewSrc, /setInterval/);
   // The single one-shot frame lives in lkSchedule, never re-arms itself, and
   // nothing but a gesture handler calls it.
-  assert.equal(viewSrc.match(/requestAnimationFrame\(/g).length, 1);
+  // The only other frame is the momentum coast (lkFlingStart / lkFlingFrame), covered by the gesture tests.
+  assert.equal(viewSrc.match(/requestAnimationFrame\(/g).length, 3, 'lkSchedule + the coast start + the coast re-arm');
+  assert.equal(viewSrc.match(/requestAnimationFrame\(lkFling/g).length, 2);
   const sched = extractBlock(viewSrc, /  function lkSchedule\(\)/, /\n  function lkCurView\(/);
   const frames = [];
   const fenv = vm.createContext({ lk: { open: true, raf: 0 }, lkRenderTimeline() { fenv.rendered++; }, rendered: 0, requestAnimationFrame(fn) { frames.push(fn); return frames.length; } });
@@ -347,11 +349,12 @@ test('idle: the only timer is the 1s interval gated on open and visible; a frame
 // The gesture handlers run against stub DOM state on a pinned clock: a 1000 px
 // track at x=100, the modal open, one live view.
 function gestureEnv() {
-  const g = { rendered: 0, tips: 0, frames: [], cancelled: 0, captured: [], released: [], cls: new Set() };
+  const g = { rendered: 0, tips: 0, frames: [], cancelled: 0, captured: [], released: [], cls: new Set(), reduced: false };
   const clock = { now: NOW };
   const env = vm.createContext({
     Date: class extends Date { static now() { return clock.now; } },
     Math,
+    window: { matchMedia: () => ({ matches: g.reduced }) },
     lkTipHide() { g.tips++; },
     lkRenderTimeline() { g.rendered++; },
     requestAnimationFrame(fn) { g.frames.push(fn); return g.frames.length; },
@@ -359,7 +362,7 @@ function gestureEnv() {
   });
   vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end lk pure helpers/), env);
   env.lk = {
-    open: true, span: 9 * H, follow: true, start: 0, tw: 1000, raf: 0, drag: null, noClick: false,
+    open: true, span: 9 * H, follow: true, start: 0, tw: 1000, raf: 0, drag: null, fling: null, noClick: false,
     E: {
       ticks: { getBoundingClientRect: () => ({ left: 100, right: 1100, width: 1000 }) },
       scroll: { classList: { add: c => g.cls.add(c), remove: c => g.cls.delete(c) }, setPointerCapture: id => g.captured.push(id), releasePointerCapture: id => g.released.push(id) },
@@ -496,6 +499,207 @@ test('gestures: step buttons and presets sit on the continuous model', () => {
   assert.equal(g.rendered, 8,'every button action repaints once, synchronously');
   // Presets are exactly the pressed span; zooming off a preset matches none.
   assert.equal(ctx.LK_PRESETS.some(h => Math.abs(2.5 * H - h * H) < h * H * 0.004), false);
+});
+
+test('momentum: release velocity needs a brisk, un-paused flick', () => {
+  const v = ctx.lkVelocity;
+  const ramp = (t0, x0, v1, n, step) => Array.from({ length: n }, (_, i) => ({ t: t0 + i * step, x: x0 + v1 * i * step }));
+  near(v(ramp(1000, 500, 2, 6, 20), 1100), 2, 1e-9, 'a brisk flick');
+  near(v(ramp(1000, 500, -1.5, 6, 20), 1105), -1.5, 1e-9, 'leftwards is negative');
+  // Only the last ~100 ms count: a slow start does not drag a fast finish down.
+  const mixed = [{ t: 0, x: 0 }, { t: 200, x: 20 }, { t: 250, x: 120 }, { t: 300, x: 220 }];
+  near(v(mixed, 305), 2, 1e-9);
+  assert.equal(v(ramp(1000, 500, 2, 6, 20), 1100 + 81), 0, 'paused > 80 ms before release: dead stop');
+  assert.ok(v(ramp(1000, 500, 2, 6, 20), 1100 + 80) > 0, 'exactly 80 ms still counts');
+  assert.equal(v(ramp(1000, 500, 0.1, 6, 20), 1100), 0, 'below 0.12 px/ms is a placement');
+  assert.ok(v(ramp(1000, 500, 0.13, 6, 20), 1100) > 0);
+  assert.equal(v(ramp(1000, 500, 40, 6, 20), 1100), 4.5, 'a spike is capped');
+  assert.equal(v(ramp(1000, 500, -40, 6, 20), 1100), -4.5);
+  assert.equal(v([], 10), 0);
+  assert.equal(v([{ t: 1, x: 1 }], 5), 0, 'one sample has no velocity');
+  assert.equal(v([{ t: 5, x: 1 }, { t: 5, x: 9 }], 6), 0, 'no elapsed time');
+  assert.equal(v(null, 6), 0);
+});
+
+test('momentum: exponential decay is frame-rate independent and stops cleanly', () => {
+  const coast = (vx, frame) => {
+    let dist = 0, t = 0, n = 0;
+    while (vx && n++ < 5000) { const s = ctx.lkFlingStep(vx, frame); dist += s.dx; vx = s.vx; t += frame; }
+    return { dist, t, n, vx };
+  };
+  const a = coast(2, 8), b = coast(2, 16), c = coast(2, 33);
+  for (const r of [a, b, c]) assert.equal(r.vx, 0, 'reaches the stop');
+  near(a.dist, b.dist, a.dist * 0.01, 'same distance at 120 Hz and 60 Hz');
+  near(b.dist, c.dist, b.dist * 0.02, 'and 30 Hz');
+  near(b.dist, 2 * 240, 2 * 240 * 0.04, 'about vx * tau px in total');
+  assert.ok(b.t > 800 && b.t < 1500, 'a 2 px/ms flick coasts ~1.1 s, not forever (' + b.t + ' ms)');
+  const s = ctx.lkFlingStep(1, 16);
+  near(s.vx, Math.exp(-16 / 240), 1e-12);
+  assert.ok(s.dx > 0 && s.dx < 16);
+  assert.equal(ctx.lkFlingStep(1, 1000).vx, Math.exp(-50 / 240), 'a long frame is clamped to 50 ms');
+  assert.equal(ctx.lkFlingStep(0.0201, 16).vx, 0, 'a step that decays below 0.02 px/ms stops');
+  assert.ok(ctx.lkFlingStep(0.03, 16).vx > 0.02, 'a slower decay keeps coasting');
+  assert.equal(ctx.lkFlingStep(-0.019, 16).vx, 0, 'below 0.02 px/ms snaps to rest');
+  assert.ok(ctx.lkFlingStep(-2, 16).dx < 0, 'direction is kept');
+});
+
+test('momentum: the coast clamps at the pan boundaries and names the one it hit', () => {
+  const span = H, live = NOW - 0.75 * span, oldest = NOW - 48 * H - 0.25 * span;
+  const m = ctx.lkFlingMove(live - H, span, 100, 1000, NOW);
+  near(m.start, live - H - 0.1 * span, 1e-6);
+  assert.equal(m.hit, '');
+  const fwd = ctx.lkFlingMove(live - 0.01 * span, span, -100, 1000, NOW);
+  assert.deepEqual({ ...fwd }, { start: live, hit: 'max' }, 'forward stops at the live edge');
+  const back = ctx.lkFlingMove(oldest + 0.01 * span, span, 100, 1000, NOW);
+  assert.deepEqual({ ...back }, { start: oldest, hit: 'min' }, 'back stops at 48 h');
+  assert.equal(ctx.lkFlingMove(live, span, 0, 1000, NOW).hit, '');
+});
+
+const upEv = (t, id = 7) => ({ type: 'pointerup', pointerId: id, timeStamp: t });
+const moveEv = (x, t) => ({ pointerId: 7, clientX: x, clientY: 300, timeStamp: t });
+// A drag of 520 -> 700 px over 100 ms ending at t=1100.
+function flick(g, to = 700) {
+  g.env.lkOnDown(downEv());
+  g.env.lkOnMove(moveEv(520, 1000));
+  g.env.lkOnMove(moveEv(600, 1050));
+  g.env.lkOnMove(moveEv(to, 1100));
+  g.frames.length = 0;
+}
+function coastAll(g, ts0 = 2000, step = 16) {
+  let n = 0;
+  while (g.frames.length && n++ < 500) g.frames.shift()(ts0 + n * step);
+  return n;
+}
+
+test('momentum: a flick coasts to a stop, then no frame stays armed', () => {
+  const g = gestureEnv(), lk = g.lk;
+  flick(g);
+  const dragged = lk.start;
+  g.env.lkOnUp(upEv(1105));
+  assert.ok(lk.fling && Math.abs(lk.fling.vx - 1.8) < 1e-9, 'velocity from the last 100 ms');
+  assert.equal(g.frames.length, 1, 'one frame armed');
+  const r0 = g.rendered;
+  const frames = coastAll(g);
+  assert.ok(frames > 20 && frames < 120, 'coasted for ' + frames + ' frames');
+  assert.equal(lk.fling, null);
+  assert.equal(g.frames.length, 0, 'zero rAF once coasting stops');
+  assert.ok(lk.start < dragged, 'a rightward flick keeps moving back in time');
+  assert.equal(lk.follow, false);
+  assert.ok(g.rendered - r0 === frames, 'one paint per frame');
+  // The coast distance matches the decay integral: vx * tau px of a 1000 px track.
+  near((dragged - lk.start) / (9 * H) * 1000, 1.8 * 240, 1.8 * 240 * 0.04, 'total travel');
+  // A leftward flick is the mirror image.
+  const g2 = gestureEnv();
+  g2.env.lkStep(-1);
+  g2.env.lkOnDown(downEv({ clientX: 700 }));
+  g2.env.lkOnMove(moveEv(680, 1000));
+  g2.env.lkOnMove(moveEv(620, 1050));
+  g2.env.lkOnMove(moveEv(500, 1100));
+  g2.frames.length = 0;
+  const before = g2.lk.start;
+  g2.env.lkOnUp(upEv(1100));
+  assert.ok(g2.lk.fling.vx < 0);
+  coastAll(g2);
+  assert.ok(g2.lk.start > before, 'moves forward in time');
+});
+
+test('momentum: a pause, a slow drag, a cancel or reduced motion starts no coast', () => {
+  const g = gestureEnv();
+  flick(g);
+  g.env.lkOnUp(upEv(1100 + 120));
+  assert.deepEqual([g.lk.fling, g.frames.length], [null, 0], 'paused before release: dead stop');
+  const slow = gestureEnv();
+  slow.env.lkOnDown(downEv());
+  slow.env.lkOnMove(moveEv(520, 1000));
+  slow.env.lkOnMove(moveEv(524, 1050));
+  slow.env.lkOnMove(moveEv(527, 1100));
+  slow.frames.length = 0;
+  slow.env.lkOnUp(upEv(1100));
+  assert.deepEqual([slow.lk.fling, slow.frames.length], [null, 0], '0.08 px/ms is a placement');
+  const cancel = gestureEnv();
+  flick(cancel);
+  cancel.env.lkOnUp({ type: 'pointercancel', pointerId: 7, timeStamp: 1100 });
+  assert.equal(cancel.lk.fling, null, 'a cancelled gesture never coasts');
+  const rm = gestureEnv();
+  rm.reduced = true;
+  flick(rm);
+  rm.env.lkOnUp(upEv(1100));
+  assert.deepEqual([rm.lk.fling, rm.frames.length], [null, 0], 'prefers-reduced-motion: reduce');
+  const click = gestureEnv();
+  click.env.lkOnDown(downEv());
+  click.env.lkOnUp(upEv(1100));
+  assert.equal(click.lk.fling, null, 'a click is not a flick');
+});
+
+test('momentum: the live edge stops the coast and resumes follow', () => {
+  const g = gestureEnv(), lk = g.lk;
+  lk.follow = false;
+  lk.start = live9 - 0.05 * 9 * H;
+  g.env.lkOnDown(downEv({ clientX: 700 }));
+  g.env.lkOnMove(moveEv(680, 1000));
+  g.env.lkOnMove(moveEv(620, 1050));
+  g.env.lkOnMove(moveEv(520, 1100));
+  g.frames.length = 0;
+  lk.follow = false;
+  lk.start = live9 - 0.001 * 9 * H;
+  g.env.lkOnUp(upEv(1100));
+  assert.ok(lk.fling && lk.fling.vx < 0, 'coasting forward');
+  coastAll(g);
+  assert.equal(lk.fling, null, 'the boundary stopped it');
+  assert.equal(lk.follow, true);
+  assert.equal(lk.start, live9);
+  assert.equal(g.frames.length, 0);
+  // Flicking forward while following is stopped by the same edge at once.
+  const f = gestureEnv();
+  f.env.lkOnDown(downEv({ clientX: 700 }));
+  f.env.lkOnMove(moveEv(680, 1000));
+  f.env.lkOnMove(moveEv(520, 1100));
+  f.frames.length = 0;
+  f.env.lkOnUp(upEv(1100));
+  coastAll(f);
+  assert.deepEqual([f.lk.fling, f.lk.follow, f.lk.start], [null, true, live9]);
+});
+
+test('momentum: pointerdown, zoom, presets, steps, NOW and close all brake it', () => {
+  const stops = [
+    ['pointerdown', g => g.env.lkOnDown(downEv({ clientX: 60 }))],
+    ['ctrl+wheel', g => g.env.lkOnWheel(wheelEv({ deltaY: -100 }))],
+    ['preset', g => g.env.lkSetSpan(3 * H)],
+    ['step', g => g.env.lkStep(1)],
+    ['close', g => g.env.lkGestureEnd(true)],
+  ];
+  for (const [name, brake] of stops) {
+    const g = gestureEnv();
+    flick(g);
+    g.env.lkOnUp(upEv(1100));
+    assert.ok(g.lk.fling, name + ': coasting first');
+    const armed = g.frames.length, cancelled = g.cancelled;
+    brake(g);
+    assert.equal(g.lk.fling, null, name + ': stopped');
+    assert.equal(g.cancelled - cancelled >= 1, true, name + ': the armed frame is cancelled');
+    g.frames.length = 0;
+    assert.ok(armed >= 1);
+  }
+  // A plain wheel never brakes (and never preventDefaults).
+  const g = gestureEnv();
+  flick(g);
+  g.env.lkOnUp(upEv(1100));
+  const plain = wheelEv({ ctrlKey: false, deltaY: 100 });
+  g.env.lkOnWheel(plain);
+  assert.ok(g.lk.fling && plain.prevented === 0);
+  // The NOW button is wired inline: it stops the coast before resuming follow.
+  assert.match(viewSrc, /E\.now\.addEventListener\("click", function \(\) \{ lkStopInertia\(\); lk\.follow = true;/);
+  // A late frame after close or a stop does nothing and re-arms nothing.
+  const late = gestureEnv();
+  flick(late);
+  late.env.lkOnUp(upEv(1100));
+  const frame = late.frames[0];
+  late.lk.open = false;
+  const r = late.rendered;
+  frame(3000);
+  assert.deepEqual([late.lk.fling, late.frames.length, late.rendered], [null, 1, r], 'a closed modal paints nothing and stops');
+  // lkTick skips the 30 s relayout while coasting, like during a drag.
+  assert.match(modelSrc, /&& !lk\.drag && !lk\.fling &&/);
 });
 
 test('history timeout badge and exit chip follow outcome rather than exit 124', () => {

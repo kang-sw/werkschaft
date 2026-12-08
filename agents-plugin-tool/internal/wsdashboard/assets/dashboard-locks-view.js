@@ -72,7 +72,7 @@
     E.next.id = "lk-pan-next";
     E.prev.addEventListener("click", function () { lkStep(-1); });
     E.next.addEventListener("click", function () { lkStep(1); });
-    E.now.addEventListener("click", function () { lk.follow = true; lkRenderTimeline(); });
+    E.now.addEventListener("click", function () { lkStopInertia(); lk.follow = true; lkRenderTimeline(); });
     E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
     E.clear.addEventListener("click", lkClearHistory);
@@ -169,6 +169,7 @@
     lk.follow = lkIsLive(start, span, now);
   }
   function lkSetSpan(span) {
+    lkStopInertia();
     var now = Date.now(), b = lkCurView();
     if (lk.follow) lk.span = lkClampSpan(span);
     else {
@@ -178,6 +179,7 @@
     lkRenderTimeline();
   }
   function lkStep(dir) {
+    lkStopInertia();
     var now = Date.now(), b = lkCurView();
     lkCommit(b.span, lkClampStart(b.viewStart + dir * b.span / 3, b.span, now), now);
     lkRenderTimeline();
@@ -185,6 +187,7 @@
   function lkOnWheel(e) {
     if (!e.ctrlKey) return;
     e.preventDefault();
+    lkStopInertia();
     var f = lkWheelFactor(e.deltaY, e.deltaMode);
     if (f === 1) return;
     var now = Date.now(), b = lkCurView(), r = lk.E.ticks.getBoundingClientRect();
@@ -195,11 +198,12 @@
   }
   function lkOnDown(e) {
     if (e.button !== 0 || e.isPrimary === false || lk.drag) return;
+    lkStopInertia(); // grabbing brakes a coast, whatever is under the pointer
     var r = lk.E.ticks.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || (e.target.closest && e.target.closest(".lk-host-hd"))) return;
     lk.noClick = false;
     var b = lkCurView();
-    lk.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: r.width, start: b.viewStart, span: b.span, on: false };
+    lk.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: r.width, start: b.viewStart, span: b.span, on: false, samples: [] };
   }
   function lkOnMove(e) {
     var d = lk.drag;
@@ -215,16 +219,49 @@
     }
     var now = Date.now();
     lkCommit(d.span, lkPanTo(d.start, dx, d.w, d.span, now), now);
+    // Only the last ~100 ms of moves can set the release velocity.
+    d.samples.push({ t: e.timeStamp, x: e.clientX });
+    if (d.samples.length > 12) d.samples.shift();
     lkSchedule();
   }
   function lkOnUp(e) {
     var d = lk.drag;
     if (!d || e.pointerId !== d.id) return;
     lkGestureEnd();
-    if (d.on) lkRenderTimeline();
+    if (!d.on) return;
+    lkRenderTimeline();
+    if (e.type !== "pointercancel") lkFlingStart(lkVelocity(d.samples, e.timeStamp), d.w);
+  }
+  // Momentum: after a brisk flick the window keeps panning and decays. One
+  // frame at a time, armed only while it coasts; any new input, a boundary,
+  // reduced motion, or closing the modal stops it, leaving no frame behind.
+  function lkFlingStart(vx, w) {
+    if (!vx || !(w > 0) || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    lk.fling = { vx: vx, w: w, t: 0, raf: 0 };
+    lk.fling.raf = requestAnimationFrame(lkFlingFrame);
+  }
+  function lkFlingFrame(ts) {
+    var f = lk.fling;
+    if (!f) return;
+    f.raf = 0;
+    if (!lk.open) { lk.fling = null; return; }
+    var s = lkFlingStep(f.vx, f.t ? ts - f.t : 16), now = Date.now(), b = lkCurView(), m = lkFlingMove(b.viewStart, b.span, s.dx, f.w, now);
+    f.t = ts;
+    f.vx = s.vx;
+    lkCommit(b.span, m.start, now); // reaching the live edge resumes follow
+    lkRenderTimeline();
+    if (!s.vx || m.hit) { lk.fling = null; return; }
+    f.raf = requestAnimationFrame(lkFlingFrame);
+  }
+  function lkStopInertia() {
+    var f = lk.fling;
+    if (!f) return;
+    lk.fling = null;
+    if (f.raf) cancelAnimationFrame(f.raf);
   }
   function lkGestureEnd(closing) {
     var d = lk.drag;
+    if (closing) lkStopInertia();
     lk.drag = null;
     if (lk.raf && (closing || d && d.on)) { cancelAnimationFrame(lk.raf); lk.raf = 0; }
     if (!lk.E) return;
