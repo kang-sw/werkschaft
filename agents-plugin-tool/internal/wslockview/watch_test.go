@@ -88,6 +88,26 @@ func TestCachedStatusAndWatchDoNotRefresh(t *testing.T) {
 	p.directory = dir
 }
 
+func TestCachedEnqueuedAtReadsMemoryOnly(t *testing.T) {
+	p, _ := fixture(t)
+	p.mu.Lock()
+	p.wakes["woke"] = WakeMeta{Details: Details{EnqueuedAt: 500}}
+	p.wakes["bare"] = WakeMeta{}
+	p.own["woke"] = execjob.LockMeta{StartedAt: 100}
+	p.own["bare"] = execjob.LockMeta{StartedAt: 200}
+	listings := p.rootListings
+	p.mu.Unlock()
+	// The wake payload's clock wins; a launch clock is the fallback, as details() reports.
+	for domain, want := range map[string]int64{"woke": 500, "bare": 200, "absent": 0} {
+		if got := p.CachedEnqueuedAt(domain); got != want || got != p.details(domain).EnqueuedAt {
+			t.Fatal(domain, got, want)
+		}
+	}
+	if p.rootListings != listings || p.lastErr != nil {
+		t.Fatal("cached read touched the lock root", p.rootListings, p.lastErr)
+	}
+}
+
 func TestSeenAtTracksCurrentPhaseOnly(t *testing.T) {
 	p, f := fixture(t)
 	now := int64(1000)

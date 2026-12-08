@@ -75,7 +75,10 @@ type HostedSummary struct {
 	LockExclusive                              bool
 	LockPriority                               string
 	LockJobBreakaway                           bool
-	lockDomain                                 string
+	// LockEnqueuedAt is the cached projection's queue-entry clock (epoch
+	// ms) for a running locked job; zero when unknown.
+	LockEnqueuedAt int64
+	lockDomain     string
 }
 
 // Terminal reports whether the job ended.

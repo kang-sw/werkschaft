@@ -236,3 +236,44 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-tier-body { fill: #0e0f12; }
 :root[data-theme="light"] .hud-tier-body { fill: #17181c; }
 .hud-tier-glyph { font: 800 7px/1 var(--wb-sans); text-anchor: middle; }
+
+/* Agent Tree HUD background exec badges (Recessed Flat Cell): the agent cell's
+   24x24 footprint with a matte well, a 14x14 kind glyph, a corner ×N count on
+   the tier insignia's cutout, a dashed ring while queued, and a stepped
+   cursor blink while running. */
+:root {
+  --xk-shell-ink: #4e5661; --xk-locked-ink: #8c6222; --xk-ssh-ink: #2d6d74;
+  --xk-recess: #d8d7d1; --xk-recess-hi: #cecdc6; --xk-count-bg: #e1e0da; --xk-count-fg: #3b4048;
+  --xk-qstroke: color-mix(in srgb, var(--wb-warn-ink) 56%, transparent);
+}
+:root:not([data-theme="light"]) {
+  --xk-shell-ink: #adb4bf; --xk-locked-ink: #cfa46d; --xk-ssh-ink: #7cb5b9;
+  --xk-recess: #121418; --xk-recess-hi: #1a1c22; --xk-count-bg: #2c2f36; --xk-count-fg: #c9cdd4;
+  --xk-qstroke: color-mix(in srgb, var(--wb-warn-ink) 58%, transparent);
+}
+[data-xk="shell"] { --xk-ink: var(--xk-shell-ink); }
+[data-xk="locked"] { --xk-ink: var(--xk-locked-ink); }
+[data-xk="ssh"] { --xk-ink: var(--xk-ssh-ink); }
+.hud-node.xk { flex: none; box-shadow: none; color: var(--xk-ink); background: var(--xk-recess); }
+.hud-node.xk:is(:hover, :focus-visible, .is-hovered) { background: var(--xk-recess-hi); }
+.hud-node.xk:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.hud-node.xk[data-state="queued"] { background: color-mix(in srgb, var(--wb-warn) 5%, var(--xk-recess)); }
+.xk-glyph { position: relative; z-index: 2; width: 14px; height: 14px; display: block; flex: none; pointer-events: none; }
+.node-slot.xk-stack .xk-glyph { transform: translate(-1.2px, -1px); }
+.hud-node.xk[data-state="queued"] .xk-glyph { opacity: .82; }
+.xk-qring { position: absolute; inset: 0; width: 24px; height: 24px; z-index: 1; pointer-events: none; display: block; }
+.xk-qring rect { fill: none; stroke: var(--xk-qstroke); stroke-width: 1.25; stroke-dasharray: 2.5 2.5; }
+.xk-n { position: absolute; right: -2px; bottom: -2px; z-index: 4; height: 11px; min-width: 13px; padding: 0 2.5px; box-sizing: border-box; border-radius: 4px; background: var(--xk-count-bg); color: var(--xk-count-fg); box-shadow: 0 0 0 1.5px var(--wb-card); font: 800 8px/11px var(--wb-mono); letter-spacing: -.03em; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+@keyframes xk-cursor-blink { 0%, 54% { opacity: 1; } 54.01%, 100% { opacity: 0; } }
+.hud-node.xk[data-state="running"] .xk-cur { animation: xk-cursor-blink 1.06s steps(1, end) infinite; }
+:root[data-animation-paused] .hud-node.xk[data-state="running"] .xk-cur { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .hud-node.xk[data-state="running"] .xk-cur { animation: none !important; opacity: 1; } }
+.tt-xk { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; background: color-mix(in srgb, var(--xk-ink) 11%, var(--wb-muted)); color: var(--xk-ink); }
+.tt-xk svg { width: 12px; height: 12px; display: block; }
+.tt-pill[data-state="running"] { background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card)); color: var(--wb-ok); }
+.tt-pill[data-state="queued"] { background: color-mix(in srgb, var(--wb-warn-ink) 18%, var(--wb-card)); color: var(--wb-warn-ink); }
+.tt-xcmds { border-radius: 7px; background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); padding: 5px 8px; display: grid; gap: 3px; min-width: 0; }
+.tt-xcmd { font: 11.5px/1.4 var(--wb-mono); display: flex; gap: 6px; min-width: 0; white-space: nowrap; }
+.tt-xcmd::before { content: "$"; flex: none; color: var(--wb-muted-fg); }
+.tt-xcmd .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tt-xcmd .e { flex: none; margin-left: auto; padding-left: 8px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }

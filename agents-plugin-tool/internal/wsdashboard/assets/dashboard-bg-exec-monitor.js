@@ -1,7 +1,9 @@
 // Background agent ws/exec monitor popover (Variant C: compact breadcrumb list
 // + docked bottom live-tail drawer). Anchored to #bgbadge, strictly separate
-// from the user-spawned `!` exec HUD (.xgroup / /exec/jobs). Zero network
-// requests and zero timers while closed.
+// from the user-spawned `!` exec HUD (.xgroup / /exec/jobs). While closed it
+// keeps no timers and reads no output tails; it reads the job list only on an
+// exec job revision wake, for the Agent Tree HUD's exec badges (hudXk), while
+// the HUD shows agents and the page is visible. It never polls.
   var BG_TAIL_BYTES = 16384, BG_MAX_LINES = 800, BG_POLL_MIN = 500, BG_POLL_MAX = 2500;
   var bgUTF8 = new TextEncoder();
   var bgSt = {
@@ -24,10 +26,13 @@
   var bgRows = new Map(), bgListDivider = null, bgListEmpty = null;
   var bgDockJob = "", bgDockHead = null, bgDockMeta = null, bgDockMetaKey = "";
   var bgSplitEl = null, bgCountsEl = null, bgStopBtn = null, bgStopHold = null;
-  var bgListRequest = null, bgListDirty = false;
+  var bgListRequest = null, bgListDirty = true, bgListFailed = false;
   var bgTailState = null, bgTailTimer = 0, bgTailAC = null;
   var bgTickTimer = 0, bgCopyTimer = 0, bgRootObserver = null;
   var bgPendingSel = "", bgJumpAnchor = null;
+  // bgGroup: ids whose rows show the HUD badge group highlight; a badge jump
+  // parks its ids in bgPendingGroup until the selection it rides lands.
+  var bgGroup = [], bgPendingGroup = null, bgGroupScroll = false;
 
   function bgExecOpen() { return bgSt.open; }
   function bgPageHidden() { return typeof pageHidden === "function" ? pageHidden() : !!doc.hidden; }
@@ -286,10 +291,13 @@
     bgSt.open = false;
     bgStopTick();
     bgTailStop();
+    // An aborted read leaves the HUD badges stale; anything else they hold.
+    var aborted = !!bgListRequest;
     bgAbortList();
-    bgListDirty = false;
+    bgListDirty = aborted;
     bgPendingSel = "";
     bgJumpAnchor = null;
+    bgGroup = []; bgPendingGroup = null; bgGroupScroll = false;
     bgClearStop();
     bgDockJob = "";
     clearTimeout(bgCopyTimer);
@@ -301,6 +309,7 @@
       if (typeof bgBadge === "function") bgBadge(doc.querySelector("#r-convlive .clive"));
       if (restoreFocus && !bgbadge.hidden) bgbadge.focus();
     }
+    if (aborted) bgXkPull();
   }
 
   function bgStopTick() {
@@ -330,9 +339,28 @@
   }
 
   function bgExecWake(rev) {
-    if (!bgSt.open || !rid) return;
+    if (!rid) return;
     if (typeof rev === "number" && rev === bgSt.rev) return;
-    bgExecFetchList();
+    if (bgSt.open) { bgExecFetchList(); return; }
+    bgListDirty = true;
+    bgXkPull();
+  }
+  // bgXkPull reads a list a closed popup has marked stale (bgExecFetchList
+  // gates it on the HUD showing agents); a hidden page waits for visibility.
+  // The HUD's first projection runs before this fragment has initialized.
+  function bgXkPull() {
+    if (bgSt && !bgSt.open && bgListDirty && !bgPageHidden()) bgExecFetchList();
+  }
+  function bgTakeGroup() {
+    bgGroup = bgPendingGroup || [];
+    bgPendingGroup = null;
+    bgGroupScroll = bgGroup.length > 0;
+  }
+  function bgScrollGroup() {
+    if (!bgGroupScroll || !bgListEl) return;
+    bgGroupScroll = false;
+    var row = bgListEl.querySelector(".bgp-row.is-group");
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
   }
 
   function bgAbortList() {
@@ -342,7 +370,7 @@
   }
 
   function bgExecFetchList() {
-    if (!bgSt.open || !rid) return;
+    if (!rid || !(bgSt.open || (hudXk && hudXkRoots > 0))) return;
     if (bgPageHidden() || bgListRequest) { bgListDirty = true; return; }
     bgListDirty = false;
     var request = { controller: window.AbortController ? new AbortController() : null };
@@ -371,10 +399,14 @@
         bgSt.byId[j.id] = j;
         if (j.state !== "running") delete bgSt.stopping[j.id];
       });
+      bgListFailed = false;
+      if (hudXk) hudXk.setJobs(list);
+      if (!bgSt.open) { bgXkPull(); return; }
       var prevSel = bgSt.selId;
       var pending = bgPendingSel;
       bgPendingSel = "";
       if (pending) {
+        bgTakeGroup();
         if (bgSt.byId[pending]) {
           bgSt.selId = pending;
           bgSt.follow = true;
@@ -393,6 +425,7 @@
         bgSt.selId = firstRun ? firstRun.id : (list[0] ? list[0].id : "");
       }
       bgRenderAll();
+      bgScrollGroup();
       bgPosition();
       bgSyncTick();
       var sel = bgSt.byId[bgSt.selId];
@@ -412,6 +445,9 @@
       bgListRequest = null;
       if (bgPageHidden()) { bgListDirty = true; return; }
       if (err && err.name === "AbortError") return;
+      // A failed closed-popup read keeps the badges stale: the next wake or
+      // visibility change retries it, never a HUD projection.
+      if (!bgSt.open) { bgListFailed = true; return; }
       bgSt.loading = false;
       bgSt.error = true;
       bgRenderAll();
@@ -425,6 +461,8 @@
     var changed = bgSt.selId !== id;
     bgSt.selId = id;
     if (changed) bgSt.follow = true;
+    if (bgPendingGroup) bgTakeGroup();
+    else if (changed) bgGroup = [];
     bgRenderList();
     bgRenderDock();
     bgPosition();
@@ -440,6 +478,7 @@
         }
       }
     }
+    bgScrollGroup();
   }
 
   function bgRenderAll() {
@@ -515,6 +554,8 @@
         row.setAttribute("aria-selected", flag);
         row.classList.toggle("is-selected", selected);
       }
+      var grouped = bgGroup.indexOf(j.id) >= 0;
+      if (row.classList.contains("is-group") !== grouped) row.classList.toggle("is-group", grouped);
       bgRenderRow(row, j, now);
       place(row);
     });
@@ -933,11 +974,14 @@
     });
   }
 
-  window.wsBgExecJump = function (id, anchorEl) {
+  // groupIds (optional) are the HUD badge group's exec ids; their rows stay
+  // highlighted until the selection moves. A single-id jump clears them.
+  window.wsBgExecJump = function (id, anchorEl, groupIds) {
     if (!rid || !bgbadge || bgbadge.tagName !== "BUTTON") return;
     var target = String(id || "");
     if (!target) return;
     bgPendingSel = target;
+    bgPendingGroup = Array.isArray(groupIds) ? groupIds.map(String) : [];
     bgJumpAnchor = anchorEl && anchorEl.isConnected ? anchorEl : null;
     if (!bgSt.open) {
       bgExecOpenPop();
@@ -971,10 +1015,23 @@
       if (id) bgSetExecRowExpired(id, !bgSt.byId[id]);
     }, true);
   }
+  // A visible page re-arms the HUD badges' 1m timer and reads a list a hidden
+  // page skipped; hiding cancels the timer.
+  function bgXkVis() {
+    if (bgListFailed && !bgPageHidden()) { bgListFailed = false; bgListDirty = true; }
+    if (hudXk) hudXk.sync();
+    bgXkPull();
+  }
+  doc.addEventListener("visibilitychange", bgXkVis);
+  doc.addEventListener("ws-page-visibility", bgXkVis);
+  bgXkPull();
   // A swap (dashboard-session-swap.js) closes the monitor on the old
   // session's jobs; the next session's open reads its own.
   if (typeof onSessionReset === "function") onSessionReset(function () {
     bgExecClose(false);
+    // A closed-popup read for the HUD badges must not land on the next session.
+    bgAbortList();
+    bgListDirty = true; bgListFailed = false;
     bgRows.forEach(function (row) { if (row && row.remove) row.remove(); });
     bgRows = new Map();
     bgSt.jobs = []; bgSt.byId = Object.create(null); bgSt.stopping = Object.create(null);

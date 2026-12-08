@@ -167,6 +167,12 @@
 .bgp-row.is-selected {
   background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
 }
+/* An Agent Tree HUD exec badge's group: every row it stands for. */
+.bgp-row.is-group {
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 45%, transparent);
+}
+.bgp-row.is-group.is-selected { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
 .bgp-row.is-done { opacity: .78; }
 .bgp-row.is-done.is-selected { opacity: 1; }
 .bgp-row:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }

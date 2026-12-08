@@ -31,6 +31,9 @@ type bgExecBrowserJob struct {
 	EndedAt       int64  `json:"ended_at"`
 	StoppedByUser bool   `json:"stopped_by_user"`
 	StopNotice    string `json:"stop_notice"`
+	LockState     string `json:"lock_state"`
+	LockProfile   string `json:"lock_profile"`
+	EnqueuedAt    int64  `json:"enqueued_at"`
 	segs          []execjob.Segment
 	written       int64
 	evicted       int64
@@ -55,19 +58,22 @@ func (s *bgExecBrowserSvc) Subtree(replyID string) []ExecTreeNode {
 
 func (s *bgExecBrowserSvc) summary(j *bgExecBrowserJob) execjob.HostedSummary {
 	return execjob.HostedSummary{
-		ID:            j.ID,
-		Tool:          j.Tool,
-		Command:       j.Command,
-		Cwd:           j.Cwd,
-		State:         j.State,
-		Origin:        j.Origin,
-		Owner:         j.Owner,
-		ExitCode:      j.ExitCode,
-		StartedAt:     j.StartedAt,
-		EndedAt:       j.EndedAt,
-		Written:       j.written,
-		StoppedByUser: j.StoppedByUser,
-		StopNotice:    j.StopNotice,
+		ID:             j.ID,
+		Tool:           j.Tool,
+		Command:        j.Command,
+		Cwd:            j.Cwd,
+		State:          j.State,
+		Origin:         j.Origin,
+		Owner:          j.Owner,
+		ExitCode:       j.ExitCode,
+		StartedAt:      j.StartedAt,
+		EndedAt:        j.EndedAt,
+		Written:        j.written,
+		StoppedByUser:  j.StoppedByUser,
+		StopNotice:     j.StopNotice,
+		LockState:      j.LockState,
+		LockProfile:    j.LockProfile,
+		LockEnqueuedAt: j.EnqueuedAt,
 	}
 }
 

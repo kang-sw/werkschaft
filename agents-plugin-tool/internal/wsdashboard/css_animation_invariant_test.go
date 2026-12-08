@@ -73,6 +73,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                                            "ws-shimmer8",
 		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                                            "ws-block-0",
 		"wswhiteboard/assets/ws-view.css|.wsv-mmd-svg .wsv-edge-active":                                                                               "ws-edge-march",
+		"wsdashboard/assets/dashboard-composer.css|.hud-node.xk[data-state=\"running\"] .xk-cur":                                                      "xk-cursor-blink",
 	}
 
 	sheets := map[string]string{}
