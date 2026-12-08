@@ -38,6 +38,7 @@ type insightsEvidenceCandidate struct {
 	workspace string
 	at        int64
 	score     int
+	sessionID string
 }
 type insightsLLMHarness struct {
 	ID       string `json:"id"`
@@ -134,7 +135,7 @@ func rememberInsightsEvidence(h *insightsHost, session wsinsights.Session, recor
 			text = string(runes[:insightsEvidenceQuoteRunes])
 		}
 		ref := wsredact.Secrets(session.ID + "/" + r.Name)
-		h.evidence[ref] = insightsEvidenceCandidate{evidence: insightsEvidence{Kind: kind, SourceRef: ref, Date: r.At.UTC().Format("2006-01-02"), Time: r.At.UTC().Format("15:04"), Quote: text}, workspace: session.Workspace, at: r.At.UnixMilli(), score: score}
+		h.evidence[ref] = insightsEvidenceCandidate{evidence: insightsEvidence{Kind: kind, SourceRef: ref, Date: r.At.UTC().Format("2006-01-02"), Time: r.At.UTC().Format("15:04"), Quote: text}, workspace: session.Workspace, at: r.At.UnixMilli(), score: score, sessionID: session.ID}
 	}
 	if len(h.evidence) > insightsEvidenceCacheItems {
 		entries := make([]insightsEvidenceCandidate, 0, len(h.evidence))
@@ -150,6 +151,15 @@ func rememberInsightsEvidence(h *insightsHost, session wsinsights.Session, recor
 		keep := map[string]insightsEvidenceCandidate{}
 		for _, v := range entries[:insightsEvidenceCacheItems] {
 			keep[v.evidence.SourceRef] = v
+		}
+		for ref, ev := range h.evidence {
+			if _, ok := keep[ref]; !ok {
+				if h.evidenceEpoch == nil {
+					h.evidenceEpoch = map[string]uint64{}
+				}
+				h.evidenceEpoch[ev.sessionID]++
+				delete(h.evidenceHydrated, ev.sessionID)
+			}
 		}
 		h.evidence = keep
 	}

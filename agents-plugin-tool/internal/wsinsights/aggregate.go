@@ -11,6 +11,7 @@ import (
 // Flush never holds the read/ingest mutex during persistence.
 type Aggregate struct {
 	mu                        sync.RWMutex
+	pendingWatermarks         map[string]*RingWatermark
 	flushMu                   sync.Mutex
 	buckets                   map[Key]Counters
 	tools                     map[ToolKey]ToolBucket
@@ -37,6 +38,9 @@ func New(state State) *Aggregate {
 }
 
 func (a *Aggregate) init() {
+	if a.pendingWatermarks == nil {
+		a.pendingWatermarks = map[string]*RingWatermark{}
+	}
 	if a.buckets == nil {
 		a.buckets = map[Key]Counters{}
 	}
@@ -291,7 +295,7 @@ func (a *Aggregate) Cursor(sessionID string) (Cursor, bool) {
 func (a *Aggregate) Dirty() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return len(a.pending) > 0 || len(a.pendingTools) > 0 || len(a.pendingCursors) > 0 || a.pendingPrune > 0
+	return len(a.pendingWatermarks) > 0 || len(a.pending) > 0 || len(a.pendingTools) > 0 || len(a.pendingCursors) > 0 || a.pendingPrune > 0
 }
 func (a *Aggregate) Sync() Sync {
 	a.mu.RLock()
@@ -313,6 +317,14 @@ func (a *Aggregate) Flush(write func(Batch) error) error {
 	a.mu.Lock()
 	a.init()
 	b := Batch{PruneBefore: a.pendingPrune}
+	for id, wm := range a.pendingWatermarks {
+		if wm == nil {
+			b.DeletedWatermarks = append(b.DeletedWatermarks, id)
+		} else {
+			b.Watermarks = append(b.Watermarks, *wm)
+		}
+	}
+	a.pendingWatermarks = nil
 	for k, v := range a.pending {
 		b.Buckets = append(b.Buckets, Bucket{k, v})
 	}
@@ -352,8 +364,34 @@ func (a *Aggregate) Flush(write func(Batch) error) error {
 				a.pendingCursors[v.SessionID] = v
 			}
 		}
+		for _, wm := range b.Watermarks {
+			if _, newer := a.pendingWatermarks[wm.SessionID]; !newer {
+				a.pendingWatermarks[wm.SessionID] = &wm
+			}
+		}
+		for _, id := range b.DeletedWatermarks {
+			if _, newer := a.pendingWatermarks[id]; !newer {
+				a.pendingWatermarks[id] = nil
+			}
+		}
 		a.pendingPrune = max(a.pendingPrune, b.PruneBefore)
 		return err
 	}
 	return nil
+}
+
+// SetWatermark coalesces recovery state with the same transaction as cursors.
+func (a *Aggregate) SetWatermark(wm RingWatermark) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.init()
+	a.pendingWatermarks[wm.SessionID] = &wm
+}
+
+// DeleteWatermark is called only for watermarks known to the host.
+func (a *Aggregate) DeleteWatermark(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.init()
+	a.pendingWatermarks[id] = nil
 }

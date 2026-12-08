@@ -55,6 +55,13 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("invalid eta: %w", err)
 		}
 	}
+	switch s.Priority {
+	case "", wslock.PriorityNormal:
+		s.Priority = wslock.PriorityNormal
+	case wslock.PriorityUser:
+	default:
+		return fmt.Errorf("invalid priority %q: must be %q or %q", s.Priority, wslock.PriorityNormal, wslock.PriorityUser)
+	}
 	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
 		return err
 	}

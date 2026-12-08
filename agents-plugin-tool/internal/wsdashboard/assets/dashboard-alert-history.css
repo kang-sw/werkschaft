@@ -210,8 +210,6 @@
 .ah-pop .ah-it[data-type="entry"][data-unread="0"]::before { opacity: .35; }
 .ah-pop .ah-it[data-tone="alarm"][data-unread="1"] { background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
 .ah-pop .ah-it[data-tone="alarm"][data-unread="1"]:hover { background: color-mix(in srgb, var(--wb-warn) 14%, transparent); }
-/* The armed row's cancel pill sits bottom-right; only its chip line makes room. */
-.ah-pop .ah-it[data-type="armed"] .ah-l3 { margin-right: 56px; }
 .ah-pop .ah-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ah-pop .ah-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-primary); }
 .ah-pop .ah-it[data-tone="alarm"] .ah-dot { background: var(--wb-warn); }
@@ -372,7 +370,12 @@
   :root[data-shell] .top-center .ah-btn { transition: none; }
 }
 
-.ah-pop .ah-row-actions { display:flex; justify-content:flex-end; gap:6px; padding:0 12px 8px; }
+.ah-pop .ah-row-actions { display:flex; align-items:center; gap:6px; padding:0 10px 8px 29px; }
+.ah-pop .ah-row-actions .ah-l3 { flex:1 1 0; margin:0; flex-wrap:nowrap; overflow:hidden; }
+.ah-pop .ah-row-actions .ah-chip { flex:0 1 auto; min-width:0; }
+.ah-pop .ah-row-actions .ah-chip-t { display:block; }
+.ah-pop .ah-row-actions .ah-open { margin-left:auto; flex:none; white-space:nowrap; }
+.ah-pop .ah-row-actions .ah-cancel { flex:none; }
 .ah-pop .ah-open { border:0; border-radius:999px; padding:3px 8px; background:var(--wb-wash); color:var(--wb-primary); font:600 11px var(--wb-sans); cursor:pointer; }
 .ah-pop .ah-open:hover { background:color-mix(in srgb,var(--wb-primary) 14%,transparent); }
 .ah-pop .ah-open:focus-visible { outline:2px solid var(--wb-primary); outline-offset:1px; }

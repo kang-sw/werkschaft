@@ -44,7 +44,8 @@ func TestAuditViewPhase3Browser(t *testing.T) {
 	// The reader is handed over before the daemon serves; its events are set later,
 	// under its own lock, so no request races an assignment to the daemon.
 	fx := &fixtureAudit{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.Home, o.auditRead = os.Getenv("HOME"), fx })
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Home, o.auditRead = os.Getenv("HOME"), fx; o.Log = os.Stderr })
+	bindBrowserShellServices(t, f.d)
 	ringDir := wslive.RingDir(SessionDir(f.dir, "livesession"))
 
 	t0 := time.Now().UTC().Add(-2 * time.Second)
@@ -55,7 +56,6 @@ func TestAuditViewPhase3Browser(t *testing.T) {
 	if err := wslive.AppendRing(ringDir, filler); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(15 * time.Millisecond)
 
 	if err := wslive.AppendRing(ringDir, []wslive.RingEntry{
 		{Kind: wslive.RingUser, Text: "Run phase 3 popup checks"},
@@ -79,6 +79,7 @@ func TestAuditViewPhase3Browser(t *testing.T) {
 			},
 		},
 		{Kind: wslive.RingReply, Text: "Audit popup fixture ready."},
+		{Kind: wslive.RingTurn, Done: 1, DurationMs: 420},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'
 
 test('mockup documents suspend outside viewport, on collapse and on page hide, then resume', () => {
   let callback, mutation;
+  const pending = [];
   const listeners = {}, mounted = [], removed = [], observed = [];
   const parent = { nodeType: 1, hidden: false, getAttribute: () => null };
   const frame = { tagName: 'IFRAME', isConnected: true, parentNode: parent, hasAttribute: name => name === 'data-mockup-src' };
@@ -14,6 +15,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   const placeholder = { ...frame, tagName: 'DIV' };
   let nodes = [classFrame];
   const context = {
+    requestAnimationFrame: fn => { pending.push(fn); },
     root: {}, shHidden: false,
     doc: { hidden: false, addEventListener: (name, cb) => { listeners[name] = cb; } },
     window: {
@@ -35,6 +37,10 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   nodes = [frame];
   parent.hidden = true;
   mutation([{ type: "attributes" }]);
+  mutation([{ type: "attributes" }]);
+  assert.equal(pending.length, 1, "burst mutations queue one synchronization");
+  assert.equal(removed.length, 1, "mutation callback performs no synchronous sync");
+  pending.splice(0).forEach(fn => fn());
   assert.equal(removed.length, 2);
   parent.hidden = false;
   context.doc.hidden = true;
@@ -65,6 +71,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   context.shHidden = false;
   placeholder.wbMockupVisible = false;
   mutation([{ type: "attributes" }]);
+  pending.splice(0).forEach(fn => fn());
   assert.equal(mounted.length, 2, 'overscan sync must not remount an IO-suspended placeholder');
   placeholder.isConnected = false;
   callback([{ target: placeholder, isIntersecting: true }]);
@@ -230,6 +237,7 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('style', 'height:400px');
   const ctx = {
+    requestAnimationFrame: fn => fn(),
     root: {},
     window: {
       IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },

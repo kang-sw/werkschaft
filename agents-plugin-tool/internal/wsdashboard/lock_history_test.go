@@ -385,3 +385,36 @@ func TestLockFenceCompletionDuringAction(t *testing.T) {
 		})
 	}
 }
+
+func TestLockHistoryFinishPropagatesWave2aAndKeepsRAMBudget(t *testing.T) {
+	d, p, h, _ := lockHistoryFixture(t)
+	id := uuid.NewString()
+	code := 0
+	now := time.Now()
+	d.RecordLockFinished(execjob.LockFinish{
+		Domain: id, Lane: "multi", ExecID: "exec_w2", Owner: "lead", Outcome: wslock.OutcomePass, ExitCode: &code,
+		Command: "go test ./...", StartedAt: now.Add(-5 * time.Second), FinishedAt: now,
+		Exclusive: true, Priority: wslock.PriorityUser, JobBreakaway: true,
+	})
+	rows := h.Snapshot().Entries
+	if len(rows) != 1 || !rows[0].Exclusive || rows[0].Priority != wslock.PriorityUser || !rows[0].JobBreakaway {
+		t.Fatalf("rows = %+v", rows)
+	}
+	_, _ = p.State()
+	_, laneBefore := p.CountFileIO()
+	opsBefore := h.Ops()
+	for i := 0; i < 10; i++ {
+		w := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:12", "")
+		var v locksView
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatalf("GET /api/locks = %d %s", w.Code, w.Body.String())
+		}
+		if len(v.History) != 1 || !v.History[0].Exclusive || v.History[0].Priority != wslock.PriorityUser || !v.History[0].JobBreakaway {
+			t.Fatalf("history view = %+v", v.History)
+		}
+	}
+	_, laneAfter := p.CountFileIO()
+	if h.Ops() != opsBefore || laneAfter.Opens != laneBefore.Opens || laneAfter.Reads != laneBefore.Reads {
+		t.Fatalf("read budget broken: ops %d->%d io %+v->%+v", opsBefore, h.Ops(), laneBefore, laneAfter)
+	}
+}

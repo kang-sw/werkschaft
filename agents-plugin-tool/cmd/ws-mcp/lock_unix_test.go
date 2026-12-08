@@ -110,8 +110,16 @@ type nativeLockProcess struct {
 
 func startNativeLock(t *testing.T, bin, root, profile, lane, mode, sentinel string, extraEnv ...string) *nativeLockProcess {
 	t.Helper()
+	return startNativeLockWithFlags(t, bin, root, profile, lane, mode, sentinel, nil, extraEnv...)
+}
+
+func startNativeLockWithFlags(t *testing.T, bin, root, profile, lane, mode, sentinel string, extraFlags []string, extraEnv ...string) *nativeLockProcess {
+	t.Helper()
 	p := &nativeLockProcess{domain: uuid.NewString(), lines: make(chan string, 8), done: make(chan struct{})}
-	p.cmd = exec.Command(bin, "lock", "--lane", lane, "--eta", "15m", "--domain", p.domain, "--lock-root", root, "--profile-file", profile, "--", os.Args[0], "-test.run=^TestLockPayloadFixture$")
+	args := []string{"lock", "--lane", lane, "--eta", "15m", "--domain", p.domain, "--lock-root", root, "--profile-file", profile}
+	args = append(args, extraFlags...)
+	args = append(args, "--", os.Args[0], "-test.run=^TestLockPayloadFixture$")
+	p.cmd = exec.Command(bin, args...)
 	p.cmd.Env = append(os.Environ(), "LOCK_TEST_MODE="+mode, "LOCK_TEST_SENTINEL="+sentinel)
 	p.cmd.Env = append(p.cmd.Env, extraEnv...)
 	var err error
@@ -268,6 +276,7 @@ func TestNativeLockControllers(t *testing.T) {
 		for _, args := range [][]string{
 			{"--lane", "../escape", "--", "true"},
 			{"--eta", "bad", "--", "true"},
+			{"--priority", "invalid", "--", "true"},
 			{"--domain", "bad", "--", "true"},
 			{"--unknown", "--", "true"},
 			{"true"},
@@ -290,16 +299,16 @@ func TestNativeLockControllers(t *testing.T) {
 	t.Run("exclusive-fifo-despite-profile", func(t *testing.T) {
 		root := t.TempDir()
 		profile := filepath.Join(root, "profile.json")
-		if err := os.WriteFile(profile, []byte(`{"lanes":{"default":{"max_concurrent":2}}}`), 0600); err != nil {
+		if err := os.WriteFile(profile, []byte(`{"lanes":{"default":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		sentinel := filepath.Join(root, "critical")
 		l := lockObserver(t, root, "default")
-		first := startNativeLock(t, bin, root, profile, "default", "hold", sentinel)
+		first := startNativeLockWithFlags(t, bin, root, profile, "default", "hold", sentinel, []string{"--exclusive"})
 		first.line(t, "ENTER ")
-		second := startNativeLock(t, bin, root, profile, "default", "hold", sentinel)
+		second := startNativeLockWithFlags(t, bin, root, profile, "default", "hold", sentinel, []string{"--exclusive"})
 		waitLockAttempt(t, l, second.domain, "waiting", 1)
-		third := startNativeLock(t, bin, root, profile, "default", "hold", sentinel)
+		third := startNativeLockWithFlags(t, bin, root, profile, "default", "hold", sentinel, []string{"--exclusive"})
 		waitLockAttempt(t, l, third.domain, "waiting", 2)
 		first.release(t)
 		first.wait(t, 0)
@@ -312,14 +321,14 @@ func TestNativeLockControllers(t *testing.T) {
 		third.wait(t, 0)
 		for _, p := range []*nativeLockProcess{first, second, third} {
 			if !strings.Contains(p.stderr.String(), "ws-mcp lock: notice:") {
-				t.Fatal("missing clamp notice", p.stderr.String())
+				t.Fatal("missing reserved-control notice", p.stderr.String())
 			}
 		}
 	})
 	t.Run("different-lanes-rendezvous", func(t *testing.T) {
 		root := t.TempDir()
 		profile := filepath.Join(root, "profile.json")
-		if err := os.WriteFile(profile, []byte(`{"lanes":{"a":{"max_concurrent":2},"b":{"max_concurrent":2}}}`), 0600); err != nil {
+		if err := os.WriteFile(profile, []byte(`{"lanes":{"a":{"max_concurrent":2,"max_cores":4},"b":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		a := startNativeLock(t, bin, root, profile, "a", "hold", "")
@@ -333,7 +342,7 @@ func TestNativeLockControllers(t *testing.T) {
 		b.wait(t, 0)
 		for _, p := range []*nativeLockProcess{a, b} {
 			if !strings.Contains(p.stderr.String(), "notice:") {
-				t.Fatal("missing clamp notice")
+				t.Fatal("missing reserved-control notice")
 			}
 		}
 	})

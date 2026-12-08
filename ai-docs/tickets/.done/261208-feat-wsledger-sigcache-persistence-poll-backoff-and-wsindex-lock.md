@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d5f25a8213568e4f
 sage-review-completeness-reviewed: d5f25a8213568e4f
+completed: 2026-12-08
 ---
 
 # Tracker `wsledger` Signature Cache Persistence, Duplicate Cold-Open Elimination, Poll Backoff, and `wsindex` Fetch Lock Cleanup
@@ -124,6 +125,21 @@ D:/sys_lock.sh remote w5090 parallel-run ticket-p1 10 --sync '<wt>' -- \
   'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsledger'
 ```
 
+### Result (d8913b94) - 2026-12-08
+
+Implemented the T0 best-effort history signature cache in `sig_cache.go` and `checkSignatures`. Canonical sorted/deduplicated signer digests key validated good/unsigned verdicts; bad/E results always re-verify after reopening. Memory hits do no cache I/O, disk hits do no writes, and incremental commits append only new verdicts. Compaction re-reads same-digest rows under the held store lock and stages its temporary file in `tmp/`, preserving other instances' appends without touching the journal watcher pattern. Disk failures fall back to live verification.
+
+Verification on w5090:
+- `env -u WS_MCP_NAMESPACE go test -count=1 -v -run TestSigCache ./internal/wsledger`: six tests PASS, **0 FAIL / 0 SKIP**, 0.880s (`exec_navy-deflected-bloomers`).
+- `env -u WS_MCP_NAMESPACE go test -count=1 -v ./internal/wsledger`: PASS, **0 FAIL / 0 SKIP**, 47.702s; full 19,042-byte output read (`exec_psychic-undertow-survivor`).
+- Final `go test -count=1 -race -json` run: wsledger **179 PASS / 0 FAIL / 0 SKIP**, 50.572s (`exec_bulginess-prototype-unnatural`).
+
+Decision clarification: zero warm-open verification counts apply to history verification in `checkSignatures`. `loadGenesis` in `format.go` retains its independent single-genesis signature trust check on every cold Open; tests explicitly exclude that OID from the history counter. No genesis or wiki trust path changed. The cache remains internal T0 state; existing journal/commit and shared host/index schemas are unchanged. The pre-edit contract audit covered all cache readers and retained the exact requested-OID memory key set required by `history_test.go`.
+
+Independent code-review-lite over `develop...HEAD` through `44e501a5`: **CLEAN**, no Critical or Important findings. Full report read at `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@747bbd2a/review-paths/5db0ac98-01-findings.md`.
+
+Unresolved: none. Omitted: none.
+
 ### Phase 2: Eliminate Duplicate `wstrackerhost` Cold Opens, Add `PollOnce` Backoff & Lock-Wait Bound, and Fix `wsindex` Fetch Lock Leak
 
 **Goal:** Stop redundant `CheckAll` and non-due `checkThrottled` cold opens, prevent `PollOnce` 60s lock stalls and 3m failure loops via memory-first exponential backoff (with cross-process `host-sync.json` `SyncedAt` reset) and bounded lock waits, and ensure `wsindex` `fetchTip` never leaks scratch refs or pre-existing stale `.lock` files on timeout.
@@ -152,3 +168,22 @@ D:/sys_lock.sh remote w5090 parallel-run ticket-final 15 --sync '<wt>' -- \
    env -u WS_MCP_NAMESPACE go test -count=1 -race ./internal/wsledger ./internal/wstrackerhost ./internal/wsindex ./internal/mcp && \
    env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsledger/... ./internal/wstrackerhost/... ./internal/wsindex/... ./internal/mcp/...'
 ```
+
+### Result (e56f72e3) - 2026-12-08
+
+Implemented registry-first throttle checks and the cross-process poll-lock guard for CheckAll. Poll retry state stays in memory, is scoped by registration nonce, follows the 6/12/24/30-minute default schedule, and resets for successful attempts, explicit Check/Sync/Dispatch, or a later successful sync recorded by another process. PollOnce passes five-second host and ledger acquisition bounds while keeping the full local-work context; contention backs off without overwriting persisted remote standing. Updated the host package's sync-trigger documentation.
+
+Added additive `wsledger.WithStoreLockWait` for instance/file-lock acquisition without changing Exclusive's separate path. Index scratch cleanup is registered before fetch, uses a detached two-second context, and sweeps only stale regular files in the private loose scratch namespace after fetch failure. Fresh refs/locks and cached/successful reads stay outside the sweep.
+
+Verification on w5090, with clean/frozen checkout during every in-slot sync:
+- Targeted `go test -count=1 -v -run "TestStoreLockWait|TestCheckAllPollerAndThrottleAvoidOpen|TestPollBackoffScheduleAndResets|TestPollBusyPreservesRemoteStanding|TestFetchTipTimeoutCleansScratchAndStaleLocks|TestFetchCleanupDoesNotSweepCachedReads" ./internal/wsledger ./internal/wstrackerhost ./internal/wsindex`: **0 FAIL / 0 SKIP**; ledger 0.297s, host 17.076s, index 0.271s (`exec_sister-slapping-entryway`). Host network/mutex/ledger-file contention each returned at approximately five seconds and preserved sync-state bytes.
+- Full affected-package `go test -count=1 -race -json`: wsledger **179 PASS / 0 FAIL / 0 SKIP** (50.572s), wstrackerhost **119 PASS / 0 FAIL / 0 SKIP** (51.968s), wsindex **71 PASS / 0 FAIL / 0 SKIP** (10.724s), all in `exec_bulginess-prototype-unnatural`.
+- MCP initially exhausted Go's default ten-minute total-suite budget with no individual test failure. Re-ran the complete package as `env -u WS_MCP_NAMESPACE go test -count=1 -race -timeout=25m -json ./internal/mcp`: **4,299 PASS / 0 FAIL / 12 existing SKIP**, 655.399s (`exec_aloe-oblong-gambling`). The skips are existing platform/opt-in fixtures: BoardPerfServe, DashboardFolderIdleCPUFixture, DashboardHistoryWaterfallBrowser, HarnessPIDReadsThroughTheWrapperSkip, WindowsExecLongShellAndPythonUTF8, ToolCatalogTypeScriptSyntax, WhiteboardBrowserFixture, WhiteboardReopensOldRecreatedPages, WhiteboardUpdateMeasurement, WhiteboardPanelActionMeasurement, WhiteboardStoreMeasurement, and WhiteboardCheckpointResetMeasurement (each has the `Test` prefix).
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: **PASS**, explicit `WINDOWS_VET_PASS` in `exec_aloe-oblong-gambling`.
+- Embedded inputs generated remotely with `node frontend/build.mjs --install` and `python3 scripts/generate-package-assets.py`; generated files remain uncommitted. No local Go tests/builds ran.
+
+The first usable targeted run exposed missing required profiles in the new host registration fixtures; correction `44e501a5` supplied the profiles without weakening production validation. An earlier empty-output run was interrupted by the parent's intentional daemon reload and carried no usable test evidence.
+
+Independent code-review-lite over `develop...HEAD`, candidate `44e501a51bd9c91a6d7ce423f325b6a15b396a1a`, merge base `e96142f1ea2e2b5468ea72d58cc6746391514737`: **CLEAN**, Critical none, Important none, omitted none. Full artifact read at `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@747bbd2a/review-paths/5db0ac98-01-findings.md`. No source changed after that review or the final successful gates.
+
+Unresolved: none. Omitted: only the 12 existing MCP platform/opt-in fixtures reported above; no task regression was skipped. Branch retained without pushing or merging into develop.

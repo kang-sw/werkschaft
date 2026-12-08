@@ -531,12 +531,17 @@ test("group member spinners patch independently and host colors reach every surf
   assert.ok(spinners.every(spinner => spinner.hidden));
   await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: "busy-group", conv_id: group.conv_id, session_reply_id: peer.session_reply_id, status: "turn_busy", ts: "1" }); await drain(f.broker);
   assert.equal(spinners[0]!.hidden, true); assert.equal(spinners[1]!.hidden, false);
+  assert.equal(find(f.element, ".rc-room-busy").hidden, false);
   assert.match(spinners[1]!.getAttribute("aria-label")!, /Peer/);
   await f.broker.setHostColor("pc", "#abcdef"); await drain(f.broker);
   assert.equal((pills[0]!.style as unknown as Record<string, string>)["--rc-host-color"], "#abcdef");
   assert.equal(find(f.element, ".rc-member-bar").children[0], pills[0]);
   await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: "idle-group", conv_id: group.conv_id, session_reply_id: peer.session_reply_id, status: "turn_idle", ts: "2" }); await drain(f.broker);
   assert.ok(spinners.every(spinner => spinner.hidden));
+  assert.equal(find(f.element, ".rc-room-busy").hidden, true);
+  labeled(f.element, "대화 옵션").click();
+  labeled(find(f.element, ".rc-modal-card"), "대화 정보").click();
+  assert.equal(find(f.element, ".rc-room-panel-backdrop").hidden, false);
   f.view.openTab("addressbook"); await drain(f.broker);
   const color = labeled(f.element, "사용자 지정 색상"); color.value = "#112233"; color.dispatchEvent(new Event("input")); await drain(f.broker);
   assert.equal(f.broker.getHostColors().pc, "#112233");

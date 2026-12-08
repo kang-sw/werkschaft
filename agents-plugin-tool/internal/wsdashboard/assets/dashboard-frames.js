@@ -18,6 +18,11 @@
   });
   function trackMockup(f) {
     if (mockupObserver) mockupObserver.observe(f);
+    // Observe only the actual frame and its visibility-owning ancestors.
+    // Ancestors need direct child changes, never a document-wide subtree watch.
+    if (mockupChanges) for (var p = f; p && p.nodeType === 1; p = p.parentNode) mockupChanges.observe(p, {
+      childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
+    });
   }
   function isMockupFrame(f) {
     return !!(f && ((f.hasAttribute && f.hasAttribute("data-mockup-src")) || (f.matches && f.matches(".mockup-frame"))));
@@ -42,6 +47,12 @@
   }
   doc.addEventListener("visibilitychange", syncMockupFrames);
   doc.addEventListener("toggle", syncMockupFrames, true);
+  var mockupSyncPending = false;
+  function scheduleMockupSync() {
+    if (mockupSyncPending) return;
+    mockupSyncPending = true;
+    requestAnimationFrame(function () { mockupSyncPending = false; syncMockupFrames(); });
+  }
   function mockupMutations(records) {
     var changed = false;
     records.forEach(function (record) {
@@ -56,11 +67,9 @@
       });
       Array.prototype.forEach.call(record.addedNodes || [], observeMockupTree);
     });
-    if (changed) syncMockupFrames();
+    if (changed) scheduleMockupSync();
   }
-  if (window.MutationObserver) new window.MutationObserver(mockupMutations).observe(root, {
-    subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
-  });
+  var mockupChanges = window.MutationObserver && new window.MutationObserver(mockupMutations);
   if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a

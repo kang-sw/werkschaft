@@ -17,13 +17,14 @@ import (
 )
 
 type fakeObserver struct {
+	capacity   int
 	attempts   []wslock.Attempt
 	reaped     []string
 	beforeReap func()
 }
 
 func (f *fakeObserver) Snapshot(context.Context) (wslock.Snapshot, error) {
-	return wslock.Snapshot{Attempts: f.attempts}, nil
+	return wslock.Snapshot{Capacity: f.capacity, Attempts: f.attempts}, nil
 }
 func (f *fakeObserver) ReapIfDead(_ context.Context, id string) (bool, error) {
 	if f.beforeReap != nil {
@@ -282,5 +283,42 @@ func TestActivePeerCachingAndDeadReap(t *testing.T) {
 	s, err := p.State()
 	if err != nil || len(s.Lanes) != 0 {
 		t.Fatal(s, err)
+	}
+}
+
+func TestProjectionWave2aMultiSlotPriorityAndCopy(t *testing.T) {
+	p, f := fixture(t)
+	f.capacity = 3
+	f.attempts = []wslock.Attempt{
+		{ID: "h0", Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser},
+		{ID: "h1", Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 1, Slots: []int{1}},
+		{ID: "w0", Phase: "waiting", Liveness: wslock.Alive, Position: 1, Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser},
+	}
+	p.Track("h0", execjob.LockMeta{ExecID: "exec_h0", Owner: "lead", Lane: "build", Priority: wslock.PriorityUser, JobBreakaway: true})
+	if err := p.Wake(WakeMeta{Domain: "h0", Lane: "build", Notice: "wslock: job_breakaway enabled", Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Lanes) != 1 || s.Lanes[0].Capacity != 3 || len(s.Lanes[0].Holders) != 2 || len(s.Lanes[0].Waiters) != 1 {
+		t.Fatalf("%+v", s)
+	}
+	h0, h1, w0 := s.Lanes[0].Holders[0], s.Lanes[0].Holders[1], s.Lanes[0].Waiters[0]
+	if h0.ID != "h0" || h0.Capacity != 3 || h0.Slot != 0 || len(h0.Slots) != 1 || h0.Slots[0] != 0 || h0.Priority != wslock.PriorityUser || !h0.JobBreakaway {
+		t.Fatalf("h0 = %+v", h0)
+	}
+	if h1.ID != "h1" || h1.Slot != 1 || len(h1.Slots) != 1 || h1.Slots[0] != 1 || h1.JobBreakaway {
+		t.Fatalf("h1 = %+v", h1)
+	}
+	if w0.ID != "w0" || !w0.Exclusive || w0.Priority != wslock.PriorityUser {
+		t.Fatalf("w0 = %+v", w0)
+	}
+	// Caller mutation of returned Slots must not alias the cached snapshot.
+	s.Lanes[0].Holders[0].Slots[0] = 99
+	s2, err := p.State()
+	if err != nil || s2.Lanes[0].Holders[0].Slots[0] != 0 {
+		t.Fatalf("Slots aliased cache: %+v %v", s2, err)
 	}
 }

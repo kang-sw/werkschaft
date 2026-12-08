@@ -178,5 +178,5 @@
 
 @media (prefers-reduced-motion: reduce) { .xout.live::after { animation: none !important; } }
 
-[data-st="stopping"] .xring .ws-ring-trk { opacity: 1; stroke-dasharray: 20 60; animation: ws-ring-chase var(--T8) steps(8, end) infinite; }
+[data-st="stopping"] .xring .ws-ring-trk { opacity: 1; stroke-dasharray: 20 60; }
 @media (prefers-reduced-motion: reduce) { [data-st="stopping"] .xring .ws-ring-trk { animation-play-state: paused !important; } }

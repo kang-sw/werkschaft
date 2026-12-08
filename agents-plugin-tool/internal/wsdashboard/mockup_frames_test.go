@@ -17,6 +17,7 @@ func TestMockupFrameMountUnmountReuseAndSearch(t *testing.T) {
 
 	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "paletteText", "paletteBodyText")
 	runNode(t, "mockup frame lifecycle", frameDOM+`
+var mockupChanges = null;
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }
 function entry(n) { return /^entry:/.test(n.getAttribute("data-doc-key") || ""); }
 SEL[".doc-frame:not(.doc-frame-next)"] = function (n) { return isFrame(n) && !n.classList.contains("doc-frame-next"); };

@@ -16,7 +16,6 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
 		// Owner-approved active alarm attention cue; removed on dismissal.
 		"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before":                                                                    "d-ualert-pulse",
-		"wsdashboard/assets/dashboard-exec-hud.css|[data-st=\"stopping\"] .xring .ws-ring-trk":                                                        "ws-ring-chase",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
 		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan::before":                                                                "ws-step-rot",
@@ -28,7 +27,6 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                        "rs-spin",
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                           "rs-spin",
 		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                               "ws-step-rot",
-		"wsdashboard/assets/dashboard-composer.css|.hud-node[data-state=\"permission\"] .ws-ring-trk":                                                 "ws-ring-chase",
 		"wsdashboard/assets/dashboard-composer.css|.tt-cmp .d-now::before":                                                                            "ws-wave8",
 		"wsdashboard/assets/dashboard-conversation.css|.caret":                                                                                        "ws-caret-blink",
 		"wsdashboard/assets/dashboard-ephemeral.css|.ep-ibtn.ep-spin .i":                                                                              "ws-step-rot",
@@ -46,6 +44,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-holders.css|.hd-pop .hd-ibtn.hd-spin .i":                                                                        "ws-step-rot",
 		"wsdashboard/assets/dashboard-motion.css|.ws-ring-tail":                                                                                       "ws-ring-chase",
 		"wsdashboard/assets/dashboard-motion.css|.ws-ring-head":                                                                                       "ws-ring-chase",
+		"wsdashboard/assets/dashboard-motion.css|.hud-node[data-state=\"permission\"] .ws-ring-permission, [data-st=\"stopping\"] .xring .ws-ring-permission": "ws-ring-chase",
 		"wsdashboard/assets/dashboard-motion.css|.spin":                                                                                               "ws-step-rot",
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-loading::before":                                                                            "ws-step-rot",
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-attempt-text::before":                                                                       "ws-step-rot",

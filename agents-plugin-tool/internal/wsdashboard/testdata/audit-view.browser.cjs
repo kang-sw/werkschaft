@@ -23,6 +23,7 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
 (async () => {
   const server = await chromium.launchServer({ headless: true });
   const browser = await chromium.connect(server.wsEndpoint());
+  require('./browser-diagnostics.cjs').observe(browser);
   if (shots) fs.mkdirSync(shots, { recursive: true });
 
   const errors = [];
@@ -45,11 +46,13 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     });
     const frame = await frameEl.contentFrame();
 
-    // Verify Decision (602) legacy fallback is present alongside new .au-tools
+    // Calls and legacy batches share the enclosing turn disclosure.
     console.log('STEP 1: wait .au-row');
-    await frame.waitForSelector('#convo .au-tools .au-row[data-call="c1"]');
-    const legacyCount = await frame.locator('#convo details.toolsline').count();
-    assert.equal(legacyCount, 1, 'legacy RingTools without call IDs preserves details.toolsline');
+    await frame.waitForSelector('#convo .au-row[data-call="c1"]', { state: 'attached' });
+    await frame.locator('[data-conv-turn]:not([open]) > summary').click();
+    await frame.waitForSelector('#convo .au-row[data-call="c1"]');
+    const legacyCount = await frame.locator('#convo [data-conv-turn] ol.brows .brow').count();
+    assert.equal(legacyCount, 1, 'legacy RingTools without call IDs preserves its batch row');
 
     // Wait for lazy post-render hydration on c1, c2, c3
     console.log('STEP 2: wait hydration');
@@ -77,13 +80,13 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     // row (ID'd or not) is rendered visible from the start.
     assert.equal(await frame.locator('.au-thead, .au-more, .au-fold').count(), 0, 'tool-call frame shell is gone');
     assert.equal(await frame.locator('.au-row[data-call="c4"]').isVisible(), true);
-    assert.equal(await frame.locator('.au-tools .au-static').isVisible(), true);
+    assert.equal(await frame.locator('[data-conv-turn] .au-static').isVisible(), true);
 
     // Click c1 to open floating audit window + verify wide darkroom & shell dim
     console.log('STEP 3: open c1');
+    await frame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('.au-call-details').open = true; });
     await frame.locator('.au-row[data-call="c1"]').click();
-    assert.equal(await frame.locator('.au-win').count(), 0, 'summary expands without opening the inspector');
-    await frame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();
+    assert.equal(await frame.locator('.au-win').count(), 1, 'call row opens the inspector');
     const win = frame.locator('.au-win').first();
     await win.waitFor();
     await win.locator('.au-code').waitFor();
@@ -264,8 +267,9 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     assert.ok(scnt.startsWith('1/'), `search match count shown: ${scnt}`);
     await page.keyboard.press('Enter');
     assert.ok((await win.locator('.au-scnt').textContent()).startsWith('2/'));
+    const wrappedBefore = await win.locator('.au-code.au-wrap').count();
     await win.locator('.au-wrap-btn').click();
-    assert.equal(await win.locator('.au-code.au-wrap').count(), 1);
+    assert.equal(await win.locator('.au-code.au-wrap').count(), 1 - wrappedBefore, 'Wrap toggles the current setting');
     await win.locator('.au-copy-btn').click();
 
     // Meta tab checks signature_only + request/ctx + non-zero out_bytes from e-res-1
@@ -286,7 +290,7 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     // Next/prev step through visible rows inside expanded owning disclosures.
     await frame.waitForSelector('.au-call-details .au-hid[data-event-id="e-hook-1"]', { state: 'attached' });
     assert.equal(await frame.locator('.au-hid[data-event-id="e-hook-1"]').isVisible(), true, 'hook is inside the expanded call');
-    await frame.evaluate(() => { for (const s of document.querySelectorAll('.au-call-details:not([open]) > summary, .turnline:not([open]) > summary, .boundary-badge:not([open]) > summary')) s.click(); });
+    await frame.evaluate(() => { for (const detail of document.querySelectorAll('.au-call-details, [data-conv-turn], .turnline, .boundary-badge')) detail.open = true; });
     await win.locator('.au-next').click();
     await frame.waitForSelector('.au-call-details .au-hid[data-event-id="e-hook-1"].au-sel');
     await win.locator('.au-next').click();
@@ -378,6 +382,8 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     mPage.on('pageerror', e => errors.push(e.message));
     await mPage.goto(base + '/s/livesession');
     const mFrame = await (await mPage.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await mFrame.waitForSelector('.au-row[data-call="c1"]', { state: 'attached' });
+    await mFrame.locator('[data-conv-turn]:not([open]) > summary').click();
     await mFrame.waitForSelector('.au-row[data-call="c1"]');
     await mFrame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('details').open = true; });
     await mFrame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();
@@ -401,6 +407,9 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     console.log('AUDIT_VIEW_BROWSER_OK');
+  } catch (error) {
+    await require('./browser-diagnostics.cjs').dump(browser);
+    throw error;
   } finally {
     await browser.close();
     await server.close();

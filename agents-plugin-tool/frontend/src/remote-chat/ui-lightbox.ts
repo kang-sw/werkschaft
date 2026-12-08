@@ -1,3 +1,4 @@
+import { lightboxGestures } from "./ui-lightbox-gestures.ts";
 import type { AttachmentViewState } from "./attachments-viewer.ts";
 import type { AttachmentDescriptor } from "./types.ts";
 import type { AttachmentResolver, AttachmentSource } from "./ui-attachments.ts";
@@ -25,15 +26,15 @@ export function createLightbox(doc: Document, t: Translate, viewer: AttachmentRe
       bar.append(zoom, download);
       const stage = el(doc, "div", "rc-lightbox-stage");
       const img = el(doc, "img", "rc-lightbox-img"); img.alt = d.name; img.hidden = true;
-      img.addEventListener("click", () => toggle());
+
       const status = el(doc, "p", "rc-att-status"); status.setAttribute("role", "status");
       stage.append(img, status); content.append(bar, stage);
-      function toggle() {
-        if (zoom.disabled) return;
-        const actual = content.dataset.zoom !== "actual";
+      const gestures = lightboxGestures(stage, img, (actual) => {
         content.dataset.zoom = actual ? "actual" : "fit";
         zoom.setAttribute("aria-pressed", String(actual)); setText(zoom, t(actual ? "화면에 맞춤" : "원본 크기"));
-      }
+      });
+      function toggle() { if (!zoom.disabled) gestures.toggle(); }
+      stage.addEventListener("click", (event) => { if (event.target === stage) host.close(); });
       const lease = viewer.resolve(d, source);
       const paint = (state: AttachmentViewState) => {
         // SVG and other non-raster bytes never reach an <img>; the viewer reports them as files.
@@ -45,7 +46,7 @@ export function createLightbox(doc: Document, t: Translate, viewer: AttachmentRe
       };
       const stop = lease.subscribe(paint); paint(lease.state);
       const token = {}; active = token;
-      host.panel(d.name, content, () => { stop(); lease.release(); if (active === token) active = undefined; });
+      host.panel(d.name, content, () => { gestures.destroy(); stop(); lease.release(); if (active === token) active = undefined; });
       (content.parentNode as HTMLElement | null)?.classList.add("rc-lightbox-card");
     },
     get isOpen(): boolean { return !!active; },

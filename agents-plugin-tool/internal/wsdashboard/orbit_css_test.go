@@ -32,10 +32,14 @@ func TestRailHarnessIcon(t *testing.T) {
 			t.Errorf("motion CSS lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"@keyframes hbspin", "@keyframes rail-nudge", "mask-composite: exclude"} {
+	for _, gone := range []string{"@keyframes hbspin", "@keyframes rail-nudge"} {
 		if strings.Contains(css+motion, gone) {
 			t.Errorf("retired harness rule %q", gone)
 		}
+	}
+	// Masking belongs to the stationary perimeter, never to the rotating host.
+	if !strings.Contains(motion, ".ws-ring-mask {") || !strings.Contains(motion, "mask-composite: exclude") {
+		t.Error("stationary perimeter mask missing")
 	}
 	rail := mustAsset(t, "dashboard-rail.css")
 	var permission, ring string

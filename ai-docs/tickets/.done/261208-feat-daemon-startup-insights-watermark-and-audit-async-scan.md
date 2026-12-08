@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8891aeaa71b8f79e
 sage-review-completeness-reviewed: 8891aeaa71b8f79e
+completed: 2026-12-08
 ---
 
 # Daemon Startup Insights Persistent Generation Watermark, Pacing, and Audit Async Inventory Scan
@@ -138,6 +139,13 @@ Live daemon profiling on Windows with AhnLab V3 (`develop @ a577b62fa`, PID `599
   - Replace synchronous `d.insightsStartup(h)` blocking in `insightsLoop` (`:297`) with a cancellable (`ctx` tied to `h.stop`), paced batch loop (`insightsBackfillBatchSessions = 32`, `insightsBackfillBatchRingReads = 8`, `insightsBackfillPaceInterval = 10 * time.Millisecond` via injectable `pace` hook), while letting `FlushInsights()` (`:358-371`) drain remaining backfill immediately before `insightsDrain` + `insightsPersist`.
   - Cap `h.queue` in `RegisterRingObserver` (`:125-140`) with concrete bounds (`insightsMaxQueueDeltas = 1024`, `insightsMaxQueueRecords = 4096`, `insightsMaxOverflowIDs = 256`; non-blocking). In `insightsDrain`, inside the **same `h.mu` critical section** that drains `h.queue`, drain `h.dirtyOverflow` and `h.overflowRescan`; **strictly BEFORE** ingesting ANY record from `batch` (`insights_host.go:266`), if `overflowRescan` is true clear `h.backfilled` (preserving valid closed-session `h.watermarks`) and run the full rescan pass immediately before draining `batch`, else for every `id` in `dirtyOverflow` clear `h.backfilled[id]`, apply zero-commit `h.watermarks` invalidation, and immediately run `d.insightsBackfill(h, id)` (even if `id` has zero entries in `batch`).
 
+### Result (2ec394916b) - 2026-12-08
+
+- Landed the additive SchemaVersion=1 watermark table, atomic upsert/delete/rollback persistence, pre-read directory fingerprints, strict closed-session skip/stamp eligibility, live invalidation, bounded observer recovery, cancellable startup pacing, and asynchronous bounded evidence hydration. Report options remain RAM-only; hydrated evidence limits fail the background job.
+- Minor adapter decision approved by the lead: add private, nil-safe `d.ownsLiveSession(id)` delegating to the authoritative raw `index.opts.OwnedLive` / `agents.OwnsLive` callback without EndedAt filtering. New helper files separate backfill/hydration coordination from the host loop.
+- Verification: final remote race run `exec_nebula-peculiar-bully` passed the full wsinsights/wsmeta/wslive packages and dashboard Insights/Audit scope with 0 FAIL, 0 SKIP, and no race reports. Unchanged restart measured ring reads=0, registration reads=0, WAL commits=0, file-open delta=0, read-file delta=0. Lifecycle, append interleaving, overflow ordering, pacing/cancellation, quote hydration, eviction and asynchronous limit regressions passed.
+- Compatibility: T0; wsmeta SchemaVersion=1 and ring formats unchanged. Older-writer preservation and atomic rollback tests passed. Omitted: none.
+
 ### Phase 2: `wsauditstore` Deferred Bounded Background Inventory Scan
 
 **Goal:** Eliminate all synchronous per-directory `listSegments` (`3,405 read_dir`) syscalls from `openAudit` / `wsauditstore.Open` while guaranteeing zero unsynchronized field reads, zero `info.lastSeen` data races, zero double-counting, failure resilience, and deterministic completion ordering across `WaitInventory`, `Sweep`, and `Close`.
@@ -157,6 +165,13 @@ Live daemon profiling on Windows with AhnLab V3 (`develop @ a577b62fa`, PID `599
 - **`internal/wsdashboard/audit.go`:**
   - Verify `openAudit` and `auditFirstSweep` preserve exact startup semantics with deferred `wsauditstore` inventory scan.
 
+### Result (63edc77d7) - 2026-12-08
+
+- Landed a cancellable read-only inventory scanner with immutable targets, atomic prechecks, writer-authoritative identity/generation validation and accounting, cap/age-out gating, deferred sweep completion, WaitInventory and shutdown coordination. On-demand recovery retains the listing's newest timestamp while avoiding a second listing.
+- Existing synchronous-inventory test fixtures now use WaitInventory. Production openAudit and auditFirstSweep retain their deferred-sweep wiring; no on-disk audit format change.
+- Verification: `TestInventoryOpenConstantIOAndWriterReconciliation` measured only 2 read_dir calls during Open for 80 rings with the scanner gated. Error/disappearance, stale result, concurrent mutation, cap/sweep and Close tests passed. Full wsauditstore race package passed in 1210.821s with `-timeout=30m`; all affected packages had 0 FAIL, 0 SKIP and no race reports in `exec_nebula-peculiar-bully`.
+- The initial default 10-minute package budget expired in runnable regexp redaction of large pre-existing retention fixtures; the explicit 30-minute budget completed. Omitted: none.
+
 ### Phase 3: `wsstate` File-I/O Counter Regression Tests & End-to-End Startup Verification
 
 **Goal:** Prove both startup optimizations with deterministic `wsstate.FileIOCounters()` assertions, concurrency/race coverage, and zero `time.Sleep` waits (`ai-docs/manuals/testing.md`).
@@ -174,6 +189,14 @@ Live daemon profiling on Windows with AhnLab V3 (`develop @ a577b62fa`, PID `599
   - Cover concurrent `AppendSourced`, `Touch`, `View`, `Recover`, `DeleteSession`, `Sweep`, and `Close` while the scanner is paused mid-pass (and during concurrent `Load`/writes/mutations on the writer goroutine): verify zero `-race` findings (including `info.lastSeen`, `info.ring`, `info.scanned`), zero double-counting of `s.total`, no premature `TotalBytes` LRU eviction before `inventoryReady`, `WaitInventory(ctx)` guaranteeing post-scan `enforceCaps` + deferred `sweep` completion, and `Close()`/cancel releasing `WaitInventory` & `Sweep` waiters without deadlock.
   - Assert `TestTestwaitRatchet` passes with zero new `time.Sleep` or baseline entries.
 
+### Result (f64653c9e2) - 2026-12-08
+
+- Added deterministic fingerprint, metadata, watermark lifecycle/restart, overflow saturation, evidence/cache, pacing/cancellation and inventory accounting/concurrency regressions with channel and pacing seams.
+- Resolved acceptance fixture drift in `54250c22453c`: real alert-history/lock shell services, current outer turn disclosures and inspector clicks, folded entry assertions, explicit Phase 3 turn completion and state-relative Wrap toggle. Kept HTTP status/body and DOM failure diagnostics. Removed the retired 15ms sleep and its exact baseline entry in `f64653c9e201`; timer exceptions decreased from 448 to 447 with zero additions.
+- All four browser tests passed with 0 FAIL / 0 SKIP in `exec_drench-immorally-struck`, then passed again under the final dashboard race scope. The full final race gate had 804 passing test/subtest lines, 0 FAIL, 0 SKIP and no race reports. Timer ratchet, Linux vet, Windows cross-vet and targeted CLI Insights/Audit coverage passed; exact commands and evidence follow.
+- Fresh independent code-review-lite computed `develop...HEAD` at `f64653c9e201a9ea1d6a9672df1d9390db58fcf3`, merge base `f961b3293a209aff2b3fb6c0c515cf0f4f905f94`: CLEAN, no Critical/Important findings. Artifact: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@c5626956/review-paths/50888f54-01-findings.md`. The static review explicitly omits independent runtime execution/log validation, exhaustive off-diff reader mapping and complete line-by-line manual/test reading; worker verification supplies runtime evidence.
+- Forward notes: no implementation follow-up remains. Full unrelated CLI/rsync verification was excluded with lead approval after missing remote libpopt and a Linux-inapplicable Windows-only test were identified. No local Go tests/builds, installed application mutation, merge or push occurred. No linked visual reference required comparison. Omitted: unrelated full CLI suite per approved scope; independent review limits above.
+
 ## Verification
 
 Run from `agents-plugin-tool/` (all with `env -u WS_MCP_NAMESPACE`, via `w5090` per `w5090-worker-verification-policy-20261202` after targeted local checks):
@@ -184,3 +207,66 @@ env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsinsights ./internal/
 env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run '^Test(Insights|Audit|StartupObservability)'
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
+
+### Verification checkpoint (63edc77d7) - 2026-12-08
+
+- Implementation checkpoints: Phase 1 source and regressions in `2ec394916b73a58b262db417edb1e411180a716c`; Phase 2 source and regressions in `63edc77d74bffea6fd0a146be6fd03fd04e673ae`. Phase Results remain pending final verification and independent review.
+- Targeted remote run `exec_resisting-thieving-living` passed the new watermark, overflow, hydration, pacing, async report, fingerprint, metadata, and inventory backend tests; the overall command failed because four browser tests failed. This is not a completed 0-FAIL gate.
+- Retried browser verification after building all 45 frontend bundles and package assets, in `exec_reword-hardy-scorebook` (remote job `3e4d722e36b94bf280035fa591d1a8a4`). Full output was read. Result: exit 1; four failing tests, zero skipped tests:
+  - `TestAuditViewBrowser`: missing audit row `c1`, timeout; console 404/503.
+  - `TestAuditViewPhase2Browser`: rendered ConvEntry data-at assertion got 13; console 404/503.
+  - `TestAuditViewPhase3Browser`: missing audit row `p3-c-multi`, timeout; console 404/503.
+  - `TestInsightsPageBrowser`: four console HTTP 503 errors.
+- Building generated assets did not resolve the repeated browser symptoms. Exact failing endpoints and whether the failure reproduces at the base remain unverified. Worker Protocol non-convergence requires a higher-tier retry after this second failure. No further test retry or review was attempted.
+- Pending: diagnose browser fixtures/endpoints, full affected package and race gates, testwait ratchet, Windows vet, independent code-review-lite over `develop...HEAD`, all three Phase Results, ticket closure and verification. No merge or push occurred.
+
+Exact repeated browser command (all Go work remote):
+
+```bash
+bash D:/sys_lock.sh remote w5090 parallel-run drainage-insights 15 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\eastcoast-manpower-irritate' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; export WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright WS_INSIGHTS_SAMPLE_DIR=/tmp/drainage-insights-samples; cd agents-plugin-tool && node frontend/build.mjs --install && python3 scripts/generate-package-assets.py && env -u WS_MCP_NAMESPACE go test -v -count=1 ./internal/wsdashboard -run "^Test(AuditView.*Browser|InsightsPageBrowser)$"'
+```
+
+### Verification completion (f64653c9e2) - 2026-12-08
+
+The lead resumed work under owner policy (2035)=a on 2026-12-08 after the checkpoint above. Endpoint/DOM diagnosis established that no audit/insights warm-up request failed: the unexpected 503s were /api/alerts/history (unbound history) and /api/locks (unbound projection). Audit failures came from obsolete disclosure/selector expectations, a missing fixture turn terminator and the current Wrap default. Real shell fixtures and current renderer assertions resolved all four browser tests. Expected injected audit error responses remain exercised; /tracker/stores 404 reflects the fixture's absent optional tracker.
+
+All Go commands below executed on w5090 through a remote slot with --sync inside it. Full retained outputs were inspected for FAIL, SKIP and race reports.
+
+| Evidence | Result |
+|---|---|
+| exec_gulf-caution-dipped, wstestutil command only | PASS; 0 FAIL / 0 SKIP in this package; TestTestwaitRatchet 447 exact exceptions. Later unrelated commands made that combined job fail, so that job is not claimed as an overall pass. |
+| exec_drench-immorally-struck, job 7c8a52679e104040a8a8040109f732d1 | Four requested browser tests PASS; 0 FAIL / 0 SKIP. |
+| exec_nebula-peculiar-bully, job 787a4d7a248c483392ee24da9aa1943b | Exit 0; 804 PASS lines; 0 FAIL / 0 SKIP; no race reports. Five full backend packages, dashboard affected scope, hosted-audit CLI, Linux vet and Windows vet all passed. |
+| exec_uplifting-unheated-appliance, job bac068d572d44ddbadc7c3b40d8cfb89 | Exit 0; CLI hosted audit and Insights inventory contract PASS; 0 FAIL / 0 SKIP; no race reports. |
+| Independent code-review-lite | CLEAN at source HEAD f64653c9e201; no Critical/Important findings; develop...HEAD computed independently. Review ledger recorded pass. |
+
+Exact successful browser command:
+
+```bash
+bash D:/sys_lock.sh remote w5090 parallel-run drainage-browser 15 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\eastcoast-manpower-irritate' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; export WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright; cd agents-plugin-tool && node frontend/build.mjs --install && env -u WS_MCP_NAMESPACE go test -v -count=1 ./internal/wsdashboard -run "^Test(AuditView.*Browser|InsightsPageBrowser)$"'
+```
+
+Exact timer command (from the synced agents-plugin-tool directory in remote job exec_gulf-caution-dipped):
+
+```bash
+env -u WS_MCP_NAMESPACE go test -v -short -count=1 ./internal/wstestutil
+```
+
+Exact successful full final gate:
+
+```bash
+bash D:/sys_lock.sh remote w5090 parallel-run drainage-gates 45 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\eastcoast-manpower-irritate' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; export WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright WS_INSIGHTS_SAMPLE_DIR=/tmp/drainage-insights-samples; cd agents-plugin-tool && node frontend/build.mjs --install && python3 scripts/generate-package-assets.py && env -u WS_MCP_NAMESPACE go test -v -race -timeout=30m -count=1 ./internal/wsinsights ./internal/wsmeta ./internal/wslive ./internal/wsauditstore ./internal/wsaudit && env -u WS_MCP_NAMESPACE go test -v -race -timeout=15m -count=1 ./internal/wsdashboard -run "^Test(Insights|Audit|StartupObservability)" && env -u WS_MCP_NAMESPACE go test -v -race -timeout=10m -count=1 ./cmd/ws-mcp -run "^TestDashboardHostedAudit$" && env -u WS_MCP_NAMESPACE go vet ./... && env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...'
+```
+
+Exact additional CLI gate, as approved by the lead on 2026-12-08T04:23:53Z (unrelated full CLI/rsync tests excluded):
+
+```bash
+bash D:/sys_lock.sh remote w5090 parallel-run drainage-cli 10 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\eastcoast-manpower-irritate' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -v -race -timeout=10m -count=1 ./cmd/ws-mcp/... -run "^Test(Insights|DashboardHostedAudit)"'
+```
+
+The final record changes only this ticket; runtime inputs remain identical to the independently reviewed source HEAD. Generated frontend/package assets remain untracked/ignored, and no empty plan stubs were committed.
+
+
+## Resolution (2026-12-08)
+
+Completed Phases 1–3: persistent closed-ring insights watermarks, bounded async evidence hydration and overflow recovery, cancellable audit inventory, deterministic I/O and race regressions. Remote verification PASS with zero failures/skips; independent code-review-lite develop...HEAD CLEAN.

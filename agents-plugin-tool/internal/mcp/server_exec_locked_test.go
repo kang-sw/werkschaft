@@ -32,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec"}
+	want := []string{"session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -70,6 +70,15 @@ func TestExecLockedValidation(t *testing.T) {
 		{"profile", map[string]any{"exe": "echo", "profile": "builder"}, "exec.locked: unknown remote profile"},
 		{"sync", map[string]any{"exe": "echo", "sync_dirs": []any{"src"}}, "sync_dirs requires a remote profile"},
 		{"fetch", map[string]any{"exe": "echo", "fetch_paths": []any{}}, "fetch_paths requires a remote profile"},
+		{"exclusive non-bool", map[string]any{"exe": "echo", "exclusive": "true"}, "exclusive must be a boolean"},
+		{"exclusive null", map[string]any{"exe": "echo", "exclusive": nil}, "exclusive must be a boolean"},
+		{"priority non-string", map[string]any{"exe": "echo", "priority": 1}, "priority must be a string"},
+		{"priority null", map[string]any{"exe": "echo", "priority": nil}, "priority must be a string"},
+		{"priority empty", map[string]any{"exe": "echo", "priority": ""}, "invalid priority"},
+		{"priority invalid", map[string]any{"exe": "echo", "priority": "high"}, "invalid priority"},
+		{"priority upper", map[string]any{"exe": "echo", "priority": "USER"}, "invalid priority"},
+		{"breakaway non-bool", map[string]any{"exe": "echo", "job_breakaway": "true"}, "job_breakaway must be a boolean"},
+		{"breakaway null", map[string]any{"exe": "echo", "job_breakaway": nil}, "job_breakaway must be a boolean"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,5 +286,60 @@ func TestExecLockedEndedOutcomeFormatting(t *testing.T) {
 				t.Fatalf("running or disabled field %s: %s", field, out)
 			}
 		}
+	}
+}
+
+func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "exclusive": true, "priority": "user", "job_breakaway": true})
+	if err != nil || !spec.Exclusive || spec.Priority != wslock.PriorityUser || !spec.JobBreakaway {
+		t.Fatalf("wave2a spec=%+v err=%v", spec, err)
+	}
+	def, err := lockedLaunchSpec(map[string]any{"exe": "echo"})
+	if err != nil || def.Exclusive || def.Priority != wslock.PriorityNormal || def.JobBreakaway {
+		t.Fatalf("default spec=%+v err=%v", def, err)
+	}
+
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{
+		ID: "exec_wave2a", State: execjob.HostedRunning, Argv: []string{"echo", "ok"}, Cwd: "/work",
+		LockDomain: "domain", LockLane: "build", LockPriority: wslock.PriorityNormal,
+	}, LockState: "running"}
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+		for _, field := range []string{"priority:", "exclusive:", "job_breakaway:"} {
+			if strings.Contains(out, field) {
+				t.Fatalf("default wave2a field %s emitted: %s", field, out)
+			}
+		}
+	}
+	v.LockPriority, v.LockExclusive, v.LockJobBreakaway = wslock.PriorityUser, true, true
+	want := "lane: build\npriority: user\nexclusive: true\njob_breakaway: true\n"
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing wave2a formatting: %s", out)
+		}
+	}
+
+	fx := newHostedExecFixture(t, 10*time.Second)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"exclusive_string", map[string]any{"exe": "echo", "exclusive": "yes"}, "exclusive"},
+		{"priority_enum", map[string]any{"exe": "echo", "priority": "urgent"}, "priority"},
+		{"priority_int", map[string]any{"exe": "echo", "priority": 2}, "priority"},
+		{"breakaway_int", map[string]any{"exe": "echo", "job_breakaway": 1}, "job_breakaway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, bad := fx.call("exec.locked", tc.args)
+			if !bad || !strings.Contains(text, "invalid arguments; the tool did not run") || !strings.Contains(text, tc.want) {
+				t.Fatalf("got bad=%v text=%s", bad, text)
+			}
+			if views, more := fx.hosted.List("lead"); len(views) != 0 || more != 0 {
+				t.Fatalf("invalid wave2a arg created jobs: %+v %d", views, more)
+			}
+			if holders := fx.manager.List().Holders; len(holders) != 0 {
+				t.Fatalf("invalid wave2a arg created holders: %+v", holders)
+			}
+		})
 	}
 }

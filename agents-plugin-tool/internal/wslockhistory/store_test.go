@@ -269,3 +269,100 @@ func TestStoreValidationClampsAndSchema(t *testing.T) {
 		t.Fatal("opened future schema")
 	}
 }
+
+func TestStoreWave2aFieldsMergeCloneAndT0Compat(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), StoreName)
+	s, err := Open(path, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wave 1 baseline entry without Wave 2a fields remains readable at user_version=1.
+	legacy := entry(now.Add(-2 * time.Minute))
+	if _, _, err = s.Record(legacy); err != nil {
+		t.Fatal(err)
+	}
+	// Hosted finish arrives first with priority/exclusive/breakaway, then release wake adds capacity/slot_index=0/slots.
+	id := uuid.NewString()
+	code := 0
+	hosted := Entry{
+		AttemptID: id, HostID: "local", Lane: "multi", Outcome: wslock.OutcomePass, ExitCode: &code,
+		Command: "go test ./...", StartedAt: now.Add(-time.Minute).UnixMilli(), FinishedAt: now.UnixMilli(),
+		Exclusive: true, Priority: wslock.PriorityUser, JobBreakaway: true,
+	}
+	if _, changed, err := s.Record(hosted); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	slotZero := 0
+	wake := Entry{
+		AttemptID: id, HostID: "local", Lane: "multi", Outcome: wslock.OutcomePass, ExitCode: &code,
+		ReleaseTiming: true, StartedAt: now.Add(-50 * time.Second).UnixMilli(), FinishedAt: now.UnixMilli(),
+		Capacity: 3, SlotIndex: &slotZero, Slots: []int{0, 1, 2},
+	}
+	merged, changed, err := s.Record(wake)
+	if err != nil || !changed {
+		t.Fatal(merged, changed, err)
+	}
+	if merged.Capacity != 3 || merged.SlotIndex == nil || *merged.SlotIndex != 0 || !reflect.DeepEqual(merged.Slots, []int{0, 1, 2}) || !merged.Exclusive || merged.Priority != wslock.PriorityUser || !merged.JobBreakaway {
+		t.Fatalf("merged = %+v", merged)
+	}
+	// Mutating returned Snapshot pointers/slices must not alias stored entries.
+	snap := s.Snapshot()
+	for i := range snap.Entries {
+		if snap.Entries[i].AttemptID == id {
+			*snap.Entries[i].SlotIndex = 9
+			snap.Entries[i].Slots[0] = 9
+		}
+	}
+	for _, got := range s.Snapshot().Entries {
+		if got.AttemptID == id && (*got.SlotIndex != 0 || got.Slots[0] != 0) {
+			t.Fatalf("snapshot aliased Wave 2a fields: %+v", got)
+		}
+	}
+	// Clamping and normalization: over-limit capacity clamps, invalid slot indexes (negative or >= MaxLaneSlots) drop without Slots fallback, unknown priority clears.
+	neg := -1
+	clamped := entry(now)
+	clamped.Capacity = wslock.MaxLaneSlots + 50
+	clamped.SlotIndex = &neg
+	clamped.Slots = []int{-1, 2, wslock.MaxLaneSlots + 5}
+	clamped.Priority = "bogus"
+	gotClamped, _, err := s.Record(clamped)
+	if err != nil || gotClamped.Capacity != wslock.MaxLaneSlots || gotClamped.SlotIndex != nil || !reflect.DeepEqual(gotClamped.Slots, []int{2}) || gotClamped.Priority != "" {
+		t.Fatalf("clamped = %+v err=%v", gotClamped, err)
+	}
+	high := wslock.MaxLaneSlots
+	highIdx := entry(now)
+	highIdx.SlotIndex = &high
+	highIdx.Slots = []int{3}
+	gotHigh, _, err := s.Record(highIdx)
+	if err != nil || gotHigh.SlotIndex != nil || !reflect.DeepEqual(gotHigh.Slots, []int{3}) {
+		t.Fatalf("high SlotIndex = %+v err=%v", gotHigh, err)
+	}
+	// When SlotIndex is nil (not explicitly invalid), valid Slots[0] populates SlotIndex.
+	fromSlots := entry(now)
+	fromSlots.Slots = []int{4}
+	gotFromSlots, _, err := s.Record(fromSlots)
+	if err != nil || gotFromSlots.SlotIndex == nil || *gotFromSlots.SlotIndex != 4 {
+		t.Fatalf("fromSlots = %+v err=%v", gotFromSlots, err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var found bool
+	for _, got := range reopened.Snapshot().Entries {
+		if got.AttemptID == id {
+			found = true
+			if !reflect.DeepEqual(got, merged) {
+				t.Fatalf("reopened = %+v want %+v", got, merged)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("merged entry missing after reopen")
+	}
+}

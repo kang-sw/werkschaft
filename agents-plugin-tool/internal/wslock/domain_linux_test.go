@@ -82,3 +82,18 @@ func TestLinuxParseProcStat(t *testing.T) {
 		t.Fatalf("expected zombie state to report isDead(): %+v", zst)
 	}
 }
+
+func TestNiceLinuxRawPriorityConversion(t *testing.T) {
+	for _, tc := range []struct {
+		raw, want int
+	}{
+		{40, -20},
+		{20, 0},
+		{10, 10},
+		{1, 19},
+	} {
+		if got := linuxRawPriorityToNice(tc.raw); got != tc.want {
+			t.Fatalf("linuxRawPriorityToNice(%d) = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+}

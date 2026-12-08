@@ -55,6 +55,7 @@ func TestRemoteWorkerValidation(t *testing.T) {
 		"domain":    func(s *wslockremote.Control) { s.Domain = "NOT-A-UUID" },
 		"keepalive": func(s *wslockremote.Control) { s.KeepaliveSec = -1 },
 		"env":       func(s *wslockremote.Control) { s.Env = map[string]string{"BAD=KEY": "value"} },
+		"priority":  func(s *wslockremote.Control) { s.Priority = "urgent" },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -76,7 +77,7 @@ func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) {
 	root := t.TempDir()
 	locks, cache, local := filepath.Join(root, "locks"), filepath.Join(root, "cache"), t.TempDir()
 	profile := filepath.Join(root, "remote-profile.json")
-	if err := os.WriteFile(profile, []byte("{\"lanes\":{\"a\":{\"max_concurrent\":2},\"b\":{\"max_cores\":8}}}"), 0600); err != nil {
+	if err := os.WriteFile(profile, []byte("{\"lanes\":{\"a\":{\"max_concurrent\":2,\"max_cores\":4},\"b\":{\"max_cores\":8}}}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	common := filepath.Join(cache, "Common", "project")

@@ -99,6 +99,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if err != nil {
 		return p, s, err
 	}
+	opts.Priority, err = normalizeLockPriority(opts.Priority)
+	if err != nil {
+		return p, s, err
+	}
 	if opts.Domain == "" {
 		opts.Domain = uuid.NewString()
 	}
@@ -154,6 +158,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		return p, s, err
 	}
 	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
+		Priority: opts.Priority, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}

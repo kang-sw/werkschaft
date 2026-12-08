@@ -1,3 +1,4 @@
+import { installZoomGuard } from "./ui-zoom-guard.ts";
 import { dismissConversationNotifications } from "./notifications.ts";
 import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
@@ -38,6 +39,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   let layout: RemoteLayoutMode = mode === "desktop" ? "tablet" : options.layout ?? (media?.matches ? "tablet" : "mobile");
   const resolvedOptions = { ...options, capabilities };
   injectRemoteChatStyles(doc);
+  const stopZoomGuard = capabilities.deviceKind === "pwa" ? installZoomGuard(doc) : () => {};
   const root = el(doc, "div", "rc-root"); root.dataset.mode = mode;
   const shell = el(doc, "div", "rc-shell"); shell.dataset.pane = "list";
   const rail = el(doc, "nav", "rc-icon-rail"); rail.setAttribute("aria-label", t("채팅"));
@@ -95,7 +97,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     },
     add(id) { modals.picker(id); }, run, capabilities,
     pair() { modals.pair(); }, addressbook() { openTab("addressbook"); }, serve() { openTab("serve"); },
-    options(id) { modals.chatOptions(id); },
+    options(id, roomInfo) { modals.chatOptions(id, roomInfo); },
     dismissGap() {
       const room = broker.getConversation(selected ?? "");
       for (const member of room?.members ?? []) gaps.delete(member.host_id);
@@ -116,6 +118,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     const stick = chat.nearBottom();
     viewportFrame = doc.defaultView!.requestAnimationFrame(() => {
       viewportFrame = undefined;
+      if (viewport.scale && Math.abs(viewport.scale - 1) > 0.01) return;
       Object.assign(element.style, { top: viewport.offsetTop + "px", left: viewport.offsetLeft + "px", width: viewport.width + "px", height: viewport.height + "px" });
       if (stick) chat.scrollToBottom();
     });
@@ -416,6 +419,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     },
     destroy() {
       if (destroyed) return; destroyed = true;
+      stopZoomGuard();
       viewport?.removeEventListener("resize", syncViewport); viewport?.removeEventListener("scroll", syncViewport);
       if (viewportFrame !== undefined) doc.defaultView?.cancelAnimationFrame(viewportFrame);
       doc.defaultView?.removeEventListener?.("popstate", popstate);

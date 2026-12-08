@@ -27,6 +27,7 @@ class El {
     this.text = "";
     children.forEach((c) => this.appendChild(c));
   }
+  get style() { return { display: this.attrs.style === "display:none" ? "none" : "" }; }
   get hidden() { return "hidden" in this.attrs; }
   set hidden(v) { writes.n++; if (v) this.attrs.hidden = ""; else delete this.attrs.hidden; }
   get textContent() { return this.text; }
@@ -1105,7 +1106,7 @@ test("tail eligibility probes only the last two visible rows on long history", (
   const before = writes.n;
   ctx.api.wbFoldSync();
   assert.equal(writes.n, before);
-  assert.equal(probes.n, 2, "older history adds no computed-style probes on a tick");
+  assert.equal(probes.n, 0, "tail eligibility never reads computed style");
 });
 
 test("own closing reasoning host preserves the tail; another turn's reasoning host folds it", () => {

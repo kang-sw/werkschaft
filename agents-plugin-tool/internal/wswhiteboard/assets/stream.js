@@ -42,7 +42,7 @@
   }
   function refresh(gap) {
     var list = Array.from(payload(gap).children);
-    if (!list.length) { gap.remove(); return; }
+    if (!list.length) { gap._wbHistoryExhausted = true; gap.remove(); return; }
     var count = list.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 1); }, 0);
     var from = list[0].getAttribute('data-from') || '', to = list[list.length - 1].getAttribute('data-to') || '';
     gap.setAttribute('data-count', count); gap.setAttribute('data-from', from); gap.setAttribute('data-to', to);

@@ -603,11 +603,12 @@
     margin-right: 0;
   }
 
-  /* Variant A unified --wb-card rail starting below --toph and ending at --botbar-h.
-     Preserve overflow: hidden on .rail (companion overlay contract). */
+  /* Variant A unified rail starting below --toph and ending at --botbar-h, on the
+     deeper --wb-bg tonal backdrop so its --wb-card workspace cards separate
+     without hairlines. Preserve overflow: hidden on .rail (companion overlay contract). */
   :root[data-shell] .dbody > .rail {
     margin: 0;
-    background: var(--wb-card);
+    background: var(--wb-bg);
     box-shadow: var(--wb-shadow);
     border-radius: var(--wb-radius) var(--wb-radius) 0 0;
     overflow: hidden;

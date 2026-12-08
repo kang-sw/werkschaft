@@ -25,6 +25,9 @@ type LockFinish struct {
 	TimeoutSec                                    int
 	Sync, Fetch                                   []string
 	FetchStatus                                   *wslock.FetchStatus
+	Exclusive                                     bool
+	Priority                                      string
+	JobBreakaway                                  bool
 }
 
 // captureLockStopLocked samples the projection before stopping or terminal
@@ -95,6 +98,7 @@ func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 		Command: displayCommand(row), Cwd: row.Cwd, TimeoutSec: row.LockTimeoutSec,
 		Sync: append([]string(nil), syncPaths...), Fetch: append([]string(nil), fetchPaths...),
 		FetchStatus: lockFetchStatus(row.LockFetchStatus),
+		Exclusive:   row.LockExclusive, Priority: row.LockPriority, JobBreakaway: row.LockJobBreakaway,
 	}
 	if row.ExitCode != nil {
 		code := *row.ExitCode

@@ -87,7 +87,7 @@
     if (filter === "fail" && !(kind === "history" && (o === "fail" || o === "timeout"))) return false;
     q = (q || "").trim().toLowerCase();
     if (!q) return true;
-    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.reason, it.exit_code != null ? "exit " + it.exit_code : ""];
+    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
     if (kind !== "history") parts.push(it.session_address);
     return parts.join("\n").toLowerCase().indexOf(q) >= 0;
   }

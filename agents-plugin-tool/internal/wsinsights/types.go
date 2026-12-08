@@ -116,21 +116,32 @@ type Cursor struct {
 	NoticeFailure bool   `json:"notice_failure"`
 }
 
+// RingWatermark is Type 2 recovery state for a fully consumed closed ring.
+type RingWatermark struct {
+	SessionID     string
+	Fingerprint   string
+	CursorName    string
+	CursorEntries int64
+	UpdatedAt     int64
+}
+
 type State struct {
-	Buckets []Bucket
-	Tools   []ToolBucket
-	Cursors []Cursor
+	Watermarks []RingWatermark
+	Buckets    []Bucket
+	Tools      []ToolBucket
+	Cursors    []Cursor
 }
 
 // Batch is a pending delta, not a full history rewrite. Flush serializes
 // delivery; acknowledge it only after a successful transaction.
 type Batch struct {
 	State
-	PruneBefore int64
+	PruneBefore       int64
+	DeletedWatermarks []string
 }
 
 func (b Batch) Empty() bool {
-	return len(b.Buckets) == 0 && len(b.Tools) == 0 && len(b.Cursors) == 0 && b.PruneBefore == 0
+	return len(b.Buckets) == 0 && len(b.Tools) == 0 && len(b.Cursors) == 0 && len(b.Watermarks) == 0 && len(b.DeletedWatermarks) == 0 && b.PruneBefore == 0
 }
 
 // Filter ranges are inclusive SinceMs / exclusive UntilMs, compared with UTC

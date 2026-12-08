@@ -1,8 +1,8 @@
 // Package wslock coordinates folder-queue locks in a per-lane directory.
 // Records are type-5 interprocess protocol files published atomically as
 // v1_<boot>_<ticket:020d>_<uuid>_<generation:020d>_<phase>, containing JSON
-// {version:1, identity}. Controllers hold records and cache peer identities;
-// steady-state scans never reopen known records.
+// {version:1, identity, capacity, priority, exclusive, slot?, slots?}. Controllers
+// cache peer identities and slot metadata; unchanged generations never reopen.
 // Use one Lock instance per attempt: a second Acquire while it owns an
 // attempt returns ErrBusy by design.
 package wslock
@@ -76,10 +76,26 @@ type peer struct {
 	domain      Domain
 	suspicion   suspicion
 	epoch       uint64
+	generation  uint64
+	phase       string
+	metaMu      sync.RWMutex
+	slotMeta    slotMeta
 }
+
+func (p *peer) metadata() slotMeta {
+	p.metaMu.RLock()
+	defer p.metaMu.RUnlock()
+	return p.slotMeta
+}
+
 type record struct {
-	Version  int      `json:"version"`
-	Identity Identity `json:"identity"`
+	Version   int      `json:"version"`
+	Identity  Identity `json:"identity"`
+	Capacity  int      `json:"capacity"`
+	Priority  string   `json:"priority"`
+	Exclusive bool     `json:"exclusive"`
+	Slot      int      `json:"slot,omitempty"`
+	Slots     []int    `json:"slots,omitempty"`
 }
 type entry struct {
 	boot, id, phase, name string
@@ -193,7 +209,7 @@ func (l *Lock) event(kind, id string, identity Identity) {
 }
 func (l *Lock) remove(name string) error {
 	l.io.unlinks.Add(1)
-	err := os.Remove(filepath.Join(l.dir, name))
+	err := removeFile(filepath.Join(l.dir, name))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -252,13 +268,19 @@ func (l *Lock) list() ([]entry, error) {
 func (l *Lock) loadPeer(e entry) (*peer, error) {
 	l.peersMu.Lock()
 	defer l.peersMu.Unlock()
-	if p := l.peers[e.id]; p != nil {
+	p := l.peers[e.id]
+	if p != nil && p.generation == e.generation {
 		return p, nil
 	}
 	loadSeq := l.scanSeq.Add(1)
 	l.io.opens.Add(1)
 	f, err := openReadFile(filepath.Join(l.dir, e.name))
 	if err != nil {
+		// A rename raced enumeration. Keep the previous identity, held handle,
+		// suspicion and slots until the next successful generation refresh.
+		if os.IsNotExist(err) && p != nil {
+			return p, nil
+		}
 		return nil, err
 	}
 	l.io.reads.Add(1)
@@ -275,12 +297,24 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	if r.Identity.Namespace != l.namespace {
 		return nil, ErrNamespace
 	}
-	d, err := openDomain(r.Identity)
-	if err != nil {
-		return nil, err
+	if p != nil && p.identity != r.Identity {
+		// A domain UUID identifies one immutable OS identity. Reusing it would
+		// invalidate handles held by concurrent Snapshot/Fence readers.
+		return nil, ErrProtocol
 	}
-	p := &peer{identity: r.Identity, domain: d, epoch: loadSeq}
-	l.peers[e.id] = p
+	if p == nil {
+		d, err := openDomain(r.Identity)
+		if err != nil {
+			return nil, err
+		}
+		p = &peer{identity: r.Identity, domain: d}
+		l.peers[e.id] = p
+	}
+	p.metaMu.Lock()
+	p.slotMeta = slotMeta{Legacy: r.Capacity <= 0, Slot: r.Slot, Slots: r.Slots,
+		Exclusive: r.Exclusive, Priority: r.Priority, Capacity: r.Capacity}
+	p.metaMu.Unlock()
+	p.generation, p.phase, p.epoch = e.generation, e.phase, loadSeq
 	return p, nil
 }
 func (l *Lock) discardPeer(id string) {
@@ -362,9 +396,10 @@ func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, e
 		return false, false, nil
 	}
 	l.io.stats.Add(1)
-	info, err := os.Stat(filepath.Join(l.dir, e.name))
+	info, err := statFile(filepath.Join(l.dir, e.name))
 	if os.IsNotExist(err) {
-		return false, true, nil
+		// The already loaded peer may be in a generation rename; retain its demand.
+		return false, false, nil
 	}
 	if err != nil {
 		return false, false, err
@@ -397,14 +432,19 @@ func (s *suspicion) sample(now time.Duration, mtime int64, threshold time.Durati
 }
 
 type Lease struct {
-	lock     *Lock
-	domain   Domain
-	entry    entry
-	file     *os.File
-	stop     chan struct{}
-	stopped  chan struct{}
-	fileMu   sync.Mutex
-	released bool
+	Slot      int
+	Slots     []int
+	Capacity  int
+	Exclusive bool
+	Priority  string
+	lock      *Lock
+	domain    Domain
+	entry     entry
+	file      *os.File
+	stop      chan struct{}
+	stopped   chan struct{}
+	fileMu    sync.Mutex
+	released  bool
 }
 
 func (a *Lease) publish(phase string) error {
@@ -412,7 +452,12 @@ func (a *Lease) publish(phase string) error {
 	next.generation++
 	next.phase = phase
 	next.name = next.filename()
-	data, err := json.Marshal(record{1, a.domain.Identity()})
+	if phase == "waiting" {
+		a.Slots = nil
+		a.Slot = 0
+	}
+	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(),
+		Capacity: a.Capacity, Priority: a.Priority, Exclusive: a.Exclusive, Slot: a.Slot, Slots: a.Slots})
 	if err != nil {
 		return err
 	}
@@ -483,7 +528,16 @@ func (a *Lease) pause(ctx context.Context) error {
 
 // Acquire's supplied domain must already exist and must not start critical
 // work until Acquire returns. The controller does not belong to that domain.
-func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) {
+func (l *Lock) Acquire(ctx context.Context, d Domain) (*Lease, error) {
+	return l.AcquireWithOptions(ctx, d, AcquireOptions{})
+}
+
+// AcquireWithOptions admits a slot claim, publishing before gate verification.
+func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOptions) (lease *Lease, err error) {
+	opts, err = opts.normalized()
+	if err != nil {
+		return nil, err
+	}
 	l.mu.Lock()
 	if l.busy {
 		l.mu.Unlock()
@@ -512,16 +566,24 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 	if err != nil {
 		return nil, err
 	}
-	var ticket uint64
+	var ticket, maxUser uint64
 	for _, e := range entries {
 		if e.ticket > ticket {
 			ticket = e.ticket
 		}
+		if e.ticket < normalTicketBase && e.ticket > maxUser {
+			maxUser = e.ticket
+		}
+	}
+	if opts.Priority == PriorityUser && maxUser+1 < normalTicketBase {
+		ticket = maxUser
+	} else if opts.Priority == PriorityNormal && ticket < normalTicketBase-1 {
+		ticket = normalTicketBase - 1
 	}
 	if ticket == math.MaxUint64 {
 		return nil, errors.New("wslock: ticket overflow")
 	}
-	a := &Lease{lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	a := &Lease{Capacity: opts.Capacity, Exclusive: opts.Exclusive, Priority: opts.Priority, lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
 	if err = a.prepareQueueGate(); err != nil {
 		return nil, err
 	}
@@ -557,7 +619,7 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 		if err != nil {
 			return nil, err
 		}
-		blocked, withdraw := false, false
+		var occupancy laneOccupancy
 		for _, other := range entries {
 			if other.id == a.entry.id {
 				continue
@@ -569,13 +631,30 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 			if removed {
 				continue
 			}
+			p, loadErr := l.loadPeer(other)
+			if os.IsNotExist(loadErr) {
+				continue
+			}
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			meta := p.metadata()
 			if other.phase != "waiting" {
-				blocked = true
-				if a.entry.phase == "held" && other.less(a.entry) {
-					withdraw = true
+				occupancy.addHeld(meta, a.Capacity, other.less(a.entry))
+			} else if other.less(a.entry) && !suspected {
+				if meta.Legacy || meta.Exclusive {
+					occupancy.ahead += a.Capacity
+				} else {
+					occupancy.ahead++
 				}
-			} else if a.entry.phase == "waiting" && other.less(a.entry) && !suspected {
-				blocked = true
+			}
+		}
+		blocked := occupancy.conflicts(a.Slots, a.Capacity, a.Exclusive)
+		withdraw := a.entry.phase == "held" && occupancy.conflictsWithSmaller(a.Slots, a.Capacity, a.Exclusive)
+		if a.entry.phase == "waiting" {
+			blocked = occupancy.count+occupancy.ahead >= a.Capacity
+			if a.Exclusive {
+				blocked = occupancy.count != 0 || occupancy.ahead != 0
 			}
 		}
 		if blocked {
@@ -588,6 +667,20 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 		}
 		if !blocked {
 			if a.entry.phase == "waiting" {
+				if a.Exclusive {
+					a.Slots = make([]int, a.Capacity)
+					for i := range a.Slots {
+						a.Slots[i] = i
+					}
+				} else {
+					for i := 0; i < a.Capacity; i++ {
+						if occupancy.mask&(uint64(1)<<uint(i)) == 0 {
+							a.Slots = []int{i}
+							break
+						}
+					}
+				}
+				a.Slot = a.Slots[0]
 				if err = a.publish("held"); err != nil {
 					return nil, err
 				}
@@ -600,10 +693,22 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 				if scanErr != nil {
 					return nil, scanErr
 				}
+				var extraOccupancy laneOccupancy
 				for _, other := range extra {
 					if other.id != a.entry.id && other.phase != "waiting" {
-						clean = false
+						p, loadErr := l.loadPeer(other)
+						if os.IsNotExist(loadErr) {
+							clean = false
+							continue
+						}
+						if loadErr != nil {
+							return nil, loadErr
+						}
+						extraOccupancy.addHeld(p.metadata(), a.Capacity, false)
 					}
+				}
+				if extraOccupancy.conflicts(a.Slots, a.Capacity, a.Exclusive) {
+					clean = false
 				}
 			}
 			if clean {

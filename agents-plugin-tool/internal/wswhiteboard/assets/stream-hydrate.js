@@ -1,8 +1,10 @@
 // Resumable history admission and topic hydration, inside the stream IIFE.
-  // A folded/merged gap is no longer owned by its pending operation.
+  // Exhaustion removes the shell while its last admitted row may await height.
+  // Fold/merge removals still cancel the operation.
   function historyOpLive(h, op) {
     if (!op.done && (h._wbHistoryPending || []).indexOf(op) >= 0 &&
-        op.gap && op.gap.isConnected && op.gap.parentElement) return true;
+        op.gap && ((op.gap.isConnected && op.gap.parentElement) ||
+          (op.gap._wbHistoryExhausted && op.row && op.row.isConnected && h.contains(op.row)))) return true;
     op.done = true;
     h._wbHistoryPending = (h._wbHistoryPending || []).filter(function (p) { return p !== op; });
     if (op.pin) { op.pin.end(); op.pin = null; }
@@ -105,11 +107,11 @@
       return !lazy(fullGaps[i]) && ['data-count', 'data-from', 'data-to'].every(function (a) { return g.getAttribute(a) === fullGaps[i].getAttribute(a); });
     });
     if (same) lazyGaps.forEach(function (g, i) {
-      var held = payload(g), rows = payload(fullGaps[i]);
+      var held = payload(g), rows = payload(fullGaps[i]), state = rangeIdentity(g);
       if (!held || !rows) return;
       tasks.push(hydrateMove(work, rows, held, function () {
         g.removeAttribute('data-lazy'); work.filled = (work.filled || 0) + 1;
-      }, function () { return attached(g) && lazy(g); }));
+      }, function () { return attached(g) && lazy(g) && rangeIdentity(g) === state; }));
     });
     else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) {
       tasks.push(hydrateRangeGap(work, g, full, function () { return attached(g) && lazy(g); }));

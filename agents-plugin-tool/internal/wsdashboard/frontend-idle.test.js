@@ -63,7 +63,7 @@ test('dashboard tick interval stops and restarts across visibility changes', () 
   const block = code.match(/  var tickTimer = null;[\s\S]*?  syncTickTimer\(\);/)[0];
   const handlers = {}, active = new Map(); let id = 0, ticks = 0;
   const doc = { hidden: false, addEventListener(type, fn) { handlers[type] = fn; } };
-  const ctx = { doc, shHidden: false, docHidden() { return doc.hidden; }, tickTimes() { ticks++; },
+  const ctx = { doc, tickSets: null, tickLast: 0, shHidden: false, docHidden() { return doc.hidden; }, tickTimes() { ticks++; },
     setInterval(fn) { active.set(++id, fn); return id; }, clearInterval(n) { active.delete(n); } };
   vm.runInNewContext(block, ctx);
   assert.equal(active.size, 1); assert.equal(ticks, 1);
@@ -100,12 +100,12 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   assert.match(clocks, /time\.tago, time\.entry-at\[data-at\] \{[^}]*contain: layout style;/);
 });
 
-test('SVG perimeter chase uses stepped strokes and freezes descendants visibly', () => {
+test('SVG perimeter chase uses stepped compositor transforms and freezes descendants visibly', () => {
   const motion = read(dashboard, 'dashboard-motion.css') + read(whiteboard, 'page.css');
   const all = read(dashboard, 'dashboard.css') + readConversationCss() + read(dashboard, 'dashboard-exec-hud.css') + readRailCss();
   assert.doesNotMatch(all, /@keyframes (?:hbspin|hud-spin|xh-spin|hud-hold-breathe|hud-perm-pulse|sbn-breathe-soft)\b/);
   assert.doesNotMatch(all, /@property --d-hud-ring-(?:arc|tip)/);
-  assert.match(motion, /@keyframes ws-ring-chase\s*\{\s*to\s*\{\s*stroke-dashoffset: -80;/);
+  assert.match(motion, /@keyframes ws-ring-chase\s*\{\s*to\s*\{\s*transform: rotate\(360deg\);/);
   assert.match(motion, /animation: ws-ring-chase var\(--T8\) steps\(8, end\) infinite/);
   assert.match(motion, /\.ws-ring-tail\s*\{[^}]*stroke-dasharray: 30 50;[^}]*opacity: \.5;/);
   assert.match(motion, /\.ws-ring-head\s*\{[^}]*stroke-dasharray: 10 70;[^}]*stroke-width: 2;/);

@@ -88,3 +88,34 @@ func TestLockWakeAuthAndProjection(t *testing.T) {
 		t.Fatalf("self curl=%v", err)
 	}
 }
+
+func TestLockWakeWave2aFieldsProjectionAndHistory(t *testing.T) {
+	d, p, h, _ := lockHistoryFixture(t)
+	activeID := uuid.NewString()
+	p.Track(activeID, execjob.LockMeta{ExecID: "exec_active", Owner: "lead", Lane: "multi", Profile: "build"})
+	activeBody := fmt.Sprintf(`{"domain":%q,"lane":"multi","profile":"build","event":"running","capacity":3,"slot":1,"slots":[1],"exclusive":false,"priority":"user","job_breakaway":true,"notice":"qos notice","remote":{"state":"running","holder":{"pid":51},"capacity":3,"slot":1,"slots":[1],"priority":"user","job_breakaway":true}}`, activeID)
+	if w := releaseLockWake(t, d, activeBody); w.Code != 204 {
+		t.Fatalf("active wake=%d %s", w.Code, w.Body.String())
+	}
+	state, err := p.State()
+	if err != nil || len(state.Remote) != 1 || len(state.Remote[0].Attempts) != 1 {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	a := state.Remote[0].Attempts[0]
+	if a.Capacity != 3 || a.Slot != 1 || len(a.Slots) != 1 || a.Slots[0] != 1 || a.Priority != "user" || !a.JobBreakaway || a.Notice != "qos notice" {
+		t.Fatalf("remote attempt=%+v", a)
+	}
+	doneID := uuid.NewString()
+	doneBody := fmt.Sprintf(`{"domain":%q,"lane":"multi","event":"released","outcome":"pass","exit_code":0,"capacity":3,"slot":0,"slots":[0,1,2],"exclusive":true,"priority":"user","job_breakaway":true,"command":"go test ./..."}`, doneID)
+	if w := releaseLockWake(t, d, doneBody); w.Code != 204 {
+		t.Fatalf("terminal wake=%d %s", w.Code, w.Body.String())
+	}
+	entries := h.Snapshot().Entries
+	if len(entries) != 1 {
+		t.Fatalf("entries=%+v", entries)
+	}
+	e := entries[0]
+	if e.AttemptID != doneID || e.Capacity != 3 || e.SlotIndex == nil || *e.SlotIndex != 0 || len(e.Slots) != 3 || !e.Exclusive || e.Priority != "user" || !e.JobBreakaway {
+		t.Fatalf("history entry=%+v", e)
+	}
+}

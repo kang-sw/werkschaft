@@ -98,7 +98,45 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			return nil, fmt.Errorf("exec.locked: invalid eta: %w", err)
 		}
 	}
-	return &execjob.LockSpec{Lane: lane, ETA: eta, TimeoutSec: timeoutSec, TimeoutSet: timeoutSet, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
+	var exclusive bool
+	if raw, present := args["exclusive"]; present {
+		v, ok := raw.(bool)
+		if !ok {
+			return nil, errors.New("exec.locked: exclusive must be a boolean")
+		}
+		exclusive = v
+	}
+	priority := wslock.PriorityNormal
+	if raw, present := args["priority"]; present {
+		v, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("exec.locked: priority must be a string (\"normal\" or \"user\")")
+		}
+		if v != wslock.PriorityNormal && v != wslock.PriorityUser {
+			return nil, fmt.Errorf("exec.locked: invalid priority %q: must be %q or %q", v, wslock.PriorityNormal, wslock.PriorityUser)
+		}
+		priority = v
+	}
+	var jobBreakaway bool
+	if raw, present := args["job_breakaway"]; present {
+		v, ok := raw.(bool)
+		if !ok {
+			return nil, errors.New("exec.locked: job_breakaway must be a boolean")
+		}
+		jobBreakaway = v
+	}
+	return &execjob.LockSpec{
+		Lane:         lane,
+		ETA:          eta,
+		TimeoutSec:   timeoutSec,
+		TimeoutSet:   timeoutSet,
+		Profile:      profile,
+		Sync:         paths["sync_dirs"],
+		Fetch:        paths["fetch_paths"],
+		Exclusive:    exclusive,
+		Priority:     priority,
+		JobBreakaway: jobBreakaway,
+	}, nil
 }
 
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
@@ -113,6 +151,15 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	fmt.Fprintf(b, "lane: %s\n", v.LockLane)
 	if v.LockProfile != "" {
 		fmt.Fprintf(b, "profile: %s\n", v.LockProfile)
+	}
+	if v.LockPriority != "" && v.LockPriority != wslock.PriorityNormal {
+		fmt.Fprintf(b, "priority: %s\n", v.LockPriority)
+	}
+	if v.LockExclusive {
+		b.WriteString("exclusive: true\n")
+	}
+	if v.LockJobBreakaway {
+		b.WriteString("job_breakaway: true\n")
 	}
 	if v.LockETA != "" {
 		fmt.Fprintf(b, "eta: %s\n", v.LockETA)

@@ -252,6 +252,7 @@
   // relative times ("since", "ago", "rel", "relago") follow the clock, and are
   // written only when their text changed.
   function fmtTime(t, now) {
+    if (typeof tickTrack === "function") tickTrack(t, t.getAttribute("data-f"), now);
     var ms = +t.getAttribute("data-ms");
     if (!ms) return;
     var f = t.getAttribute("data-f"), rel = f === "since" || f === "ago" || f === "rel" || f === "relago" || f === "del";
@@ -296,6 +297,7 @@
   // 0% at the window's start to 100% at its reset; negative is under pace,
   // nothing on the line.
   function pace(e, now) {
+    if (typeof tickTrack === "function") tickTrack(e, "pace", now);
     var reset = +e.getAttribute("data-reset"), win = +e.getAttribute("data-win") * 1000, used = +e.getAttribute("data-pct");
     var text = "", cls = "u-pace";
     if (reset && win) {

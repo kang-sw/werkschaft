@@ -139,6 +139,7 @@ func TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild(t *testing.T)
 			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 				if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.PID != replaced.PID {
 					if health, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil && health.Version == successorVersion {
+						trackDashboardTestDaemon(t, dir, ep)
 						restarted = ep
 						break
 					}

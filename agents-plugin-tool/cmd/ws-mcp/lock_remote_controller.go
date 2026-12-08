@@ -514,6 +514,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if start.TimeoutSec > 0 && !slices.Contains(m.Features, "deadline") {
 					return lockError(opts.Stderr, 3, errors.New("remote worker lacks deadline support; upgrade remote_bin_path to a ws-mcp with the deadline feature"))
 				}
+				if lockRemoteNeedsWave2aOptions(start) && !slices.Contains(m.Features, "wave2a_options") {
+					return lockError(opts.Stderr, 3, errors.New("remote worker lacks wave2a_options support (exclusive/priority/job_breakaway); upgrade remote_bin_path to a ws-mcp with the wave2a_options feature"))
+				}
 				helloDeadline = nil
 				helloTimer.Stop()
 				if stopped {
@@ -623,6 +626,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			}
 		}
 	}
+}
+
+func lockRemoteNeedsWave2aOptions(s wslockremote.Control) bool {
+	return s.Exclusive || s.Priority == wslock.PriorityUser || s.JobBreakaway
 }
 
 func parseRemoteExitCode(raw any) (native int64, portable int, ok bool) {

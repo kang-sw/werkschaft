@@ -69,6 +69,19 @@ func cutoverIdentity(t *testing.T, stamp string) core.ExecutableIdentity {
 func newCutoverFixture(t *testing.T, dir string, identity core.ExecutableIdentity, observe core.Observer) *cutoverFixture {
 	t.Helper()
 	f := &cutoverFixture{t: t, dir: dir, events: &cutoverEvents{byID: map[string][]wsholder.Event{}}}
+	// Replacement detaches clients via close(false); final teardown must still
+	// stop the detached generation, including when the successor never opens.
+	t.Cleanup(func() {
+		if identity.Path != "" {
+			cleanupHolderGeneration(t, dir, identity, nil)
+		} else {
+			h := wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName)})
+			go h.Run()
+			h.Scan()
+			h.StopAll()
+			h.Close()
+		}
+	})
 	link := &hostedExecLink{}
 	var hostedHolders execjob.HostedHolders
 	if identity.Path == "" {

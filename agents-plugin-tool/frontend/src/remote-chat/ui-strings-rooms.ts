@@ -14,6 +14,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "에이전트 메시 사용 불가",
     "이 기기에서 이전 메시지를 볼 수 없습니다",
     "호스트가 앱 없이도 계속 전달합니다",
+    "멤버",
+    "응답 전달",
+    "대화 정보",
   ],
   en: [
     "Hosts relay replies",
@@ -29,6 +32,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Agent mesh unavailable",
     "Earlier messages are unavailable on this device",
     "Hosts keep forwarding even when the app is closed",
+    "Members",
+    "Relay mode",
+    "Room info & relay",
   ],
   de: [
     "Hosts leiten Antworten weiter",
@@ -44,6 +50,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Agent-Mesh nicht verfügbar",
     "Frühere Nachrichten sind auf diesem Gerät nicht verfügbar",
     "Hosts leiten auch bei geschlossener App weiter",
+    "Mitglieder",
+    "Antwortweiterleitung",
+    "Rauminformationen und Weiterleitung",
   ],
   es: [
     "Los hosts retransmiten las respuestas",
@@ -59,6 +68,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Malla de agentes no disponible",
     "Los mensajes anteriores no están disponibles en este dispositivo",
     "Los hosts siguen reenviando aunque la app esté cerrada",
+    "Miembros",
+    "Reenvío de respuestas",
+    "Información y reenvío",
   ],
   fr: [
     "Les hôtes relaient les réponses",
@@ -74,6 +86,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Maillage d'agents indisponible",
     "Les messages précédents ne sont pas disponibles sur cet appareil",
     "Les hôtes continuent le transfert même app fermée",
+    "Membres",
+    "Relais des réponses",
+    "Informations et relais",
   ],
   it: [
     "Gli host inoltrano le risposte",
@@ -89,6 +104,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Mesh di agenti non disponibile",
     "I messaggi precedenti non sono disponibili su questo dispositivo",
     "Gli host continuano l'inoltro anche con l'app chiusa",
+    "Membri",
+    "Inoltro risposte",
+    "Informazioni e inoltro",
   ],
   ja: [
     "ホストが返信を中継します",
@@ -104,6 +122,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "エージェントメッシュを利用できません",
     "このデバイスでは以前のメッセージを表示できません",
     "アプリを閉じていてもホストが転送を続けます",
+    "メンバー",
+    "応答の中継",
+    "ルーム情報と中継",
   ],
   "pt-br": [
     "Os hosts retransmitem as respostas",
@@ -119,6 +140,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Malha de agentes indisponível",
     "As mensagens anteriores não estão disponíveis neste dispositivo",
     "Os hosts continuam encaminhando mesmo com o app fechado",
+    "Membros",
+    "Retransmissão de respostas",
+    "Informações e retransmissão",
   ],
   ru: [
     "Хосты пересылают ответы",
@@ -134,6 +158,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "Сеть агентов недоступна",
     "Более ранние сообщения недоступны на этом устройстве",
     "Хосты продолжают пересылку, даже если приложение закрыто",
+    "Участники",
+    "Передача ответов",
+    "Информация и передача",
   ],
   "zh-hans": [
     "由主机转发回复",
@@ -149,6 +176,9 @@ export const roomStrings: Record<string, readonly string[]> = {
     "智能体网格不可用",
     "此设备上无法查看更早的消息",
     "即使应用已关闭，主机也会继续转发",
+    "成员",
+    "回复转发",
+    "房间信息与转发",
   ],
   "zh-hant": [
     "由主機轉送回覆",
@@ -164,5 +194,8 @@ export const roomStrings: Record<string, readonly string[]> = {
     "代理程式網格無法使用",
     "此裝置上無法檢視更早的訊息",
     "即使應用程式已關閉，主機也會繼續轉送",
+    "成員",
+    "回覆轉送",
+    "房間資訊與轉送",
   ],
 };

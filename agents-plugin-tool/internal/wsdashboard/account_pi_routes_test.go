@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -358,6 +359,33 @@ func piLoginHTTPDo(t *testing.T, f *pageFixture, method, path, body string) (int
 	return resp.StatusCode, buf.String()
 }
 
+// Register after the first hub opens so this runs before its service cleanup,
+// and before assertions so failure paths also stop every login/terminal child.
+func cleanupPiLoginChildren(t *testing.T, holdersDir string) {
+	t.Helper()
+	t.Cleanup(func() {
+		h := newTermGoHub(t, holdersDir, 0)
+		defer h.Close()
+		h.Scan()
+		var pids []int
+		for _, holder := range h.List().Holders {
+			if holder.Child != nil && holder.Child.PID > 0 {
+				pids = append(pids, holder.Child.PID)
+			}
+		}
+		result, release := h.StopAllFenced()
+		release()
+		if len(result.Remaining) != 0 {
+			t.Errorf("pi login fixture survivors: %+v", result.Remaining)
+		}
+		for _, pid := range pids {
+			wstestutil.Wait(t, "pi login fixture child exited", func() (bool, string) {
+				return !wsstate.ProcessAlive(pid), "child still alive"
+			})
+		}
+	})
+}
+
 func TestPiLoginPTYEndToEndCancelErrorsExistingAndClose(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -407,6 +435,7 @@ for line in sys.stdin:
 
 	var invalidations atomic.Int32
 	holderMgr := newTermGoHub(t, holdersDir, 0)
+	cleanupPiLoginChildren(t, holdersDir)
 	f := startPageFixture(t,
 		withHolders(holderMgr),
 		func(o *DaemonOptions) {
@@ -620,6 +649,7 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 	legacyID := frozenLegacyPiOrphan(t, holdersDir, python)
 	// Simulate a crash-orphaned Go pi-login left by a prior daemon.
 	preMgr := newTermGoHub(t, holdersDir, 0)
+	cleanupPiLoginChildren(t, holdersDir)
 	meta, _ := json.Marshal(piLoginHolderSession{
 		Kind:    piLoginHolderKind,
 		Attempt: "orphan-attempt-1",
@@ -797,6 +827,7 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 	t.Cleanup(slotsReg.Close)
 
 	holderMgr := newTermGoHub(t, holdersDir, 0)
+	cleanupPiLoginChildren(t, holdersDir)
 	var launchGateMu sync.Mutex
 	var launchEntered chan struct{}
 	var releaseLaunch chan struct{}

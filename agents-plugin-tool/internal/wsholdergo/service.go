@@ -231,6 +231,11 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 			return guardedUnlink(dir, r, o.Observe)
 		}
 		lock, err := acquireLock(cleanup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
+		// Cache removal can retire discovery before shutdown. Nothing remains
+		// to unlink; do not recreate coordination files or strand Serve.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

@@ -39,6 +39,8 @@ export const css = `
  color-scheme:light;
 }
 .rc-markdown {white-space:normal;overflow-wrap:anywhere}
+.rc-root {touch-action:pan-y;overscroll-behavior:none}
+.rc-root pre,.rc-root table,.rc-member-bar,.rc-att-chips,.rc-att-tray {touch-action:pan-x pan-y}
 .rc-markdown pre {max-width:100%;overflow-x:auto;background:var(--wb-surface-3);padding:12px;border-radius:8px;white-space:pre}
 .rc-markdown code {font-family:monospace;background:var(--wb-surface-3);border-radius:4px;padding:1px 3px}
 .rc-markdown pre code {padding:0;background:transparent}

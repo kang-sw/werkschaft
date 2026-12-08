@@ -130,7 +130,7 @@ func TestInsightsDeltaAtomicResumeAndNoop(t *testing.T) {
 }
 
 // The old side uses the unchanged schema-1 Open/usage reader/writer with only
-// the three new tables removed from schema. This exercises old -> new -> old
+// the five insights tables removed from schema. This exercises old -> new -> old
 // write -> new reopen, rather than two new implementations talking together.
 func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 	if SchemaVersion != 1 {
@@ -143,8 +143,8 @@ func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 			prior = append(prior, stmt)
 		}
 	}
-	if len(current)-len(prior) != 4 {
-		t.Fatal("fixture must remove exactly the four insights tables")
+	if len(current)-len(prior) != 5 {
+		t.Fatal("fixture must remove exactly the five insights tables")
 	}
 	defer func() { schema = current }()
 	ctx := context.Background()
@@ -177,6 +177,7 @@ func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 	info := wsinsights.Session{ID: "child", Role: "worker", IsChild: true}
 	r := insightsRing()
 	a.Ingest(info, r[:3])
+	a.SetWatermark(wsinsights.RingWatermark{SessionID: "child", Fingerprint: "prior-preserved", CursorName: r[2].Name, CursorEntries: 3, UpdatedAt: at})
 	if err := a.Flush(func(b wsinsights.Batch) error { return s.ApplyInsights(ctx, b) }); err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +200,9 @@ func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(state.Watermarks) != 1 || state.Watermarks[0].Fingerprint != "prior-preserved" {
+		t.Fatalf("old writer lost watermark: %+v", state.Watermarks)
+	}
 	a = wsinsights.New(state)
 	if n := a.Ingest(info, r); n != 1 {
 		t.Fatalf("old writer destroyed cursor: n=%d state=%+v", n, state)
@@ -213,5 +217,82 @@ func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 	var version string
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "1" {
 		t.Fatalf("schema=%s %v", version, err)
+	}
+}
+
+func TestInsightsWatermarkAtomicRollbackDeleteAndNoop(t *testing.T) {
+	ctx := context.Background()
+	fail := false
+	commits := 0
+	s, err := Open(t.TempDir(), Options{CheckpointIdle: -1, Observe: func(stage string) {
+		if stage == "before-commit" {
+			commits++
+		}
+	}, Fault: func(stage string) error {
+		if fail && stage == "before-commit" {
+			return errors.New("injected rollback")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Cutover(ctx, CutoverOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a := wsinsights.New(wsinsights.State{})
+	a.Ingest(wsinsights.Session{ID: "s"}, insightsRing())
+	wm := wsinsights.RingWatermark{SessionID: "s", Fingerprint: "first", CursorName: "x", CursorEntries: 4, UpdatedAt: 123}
+	a.SetWatermark(wm)
+	write := func(b wsinsights.Batch) error { return s.ApplyInsights(ctx, b) }
+	if err := a.Flush(write); err != nil {
+		t.Fatal(err)
+	}
+	base := commits
+	if err := a.Flush(write); err != nil {
+		t.Fatal(err)
+	}
+	if commits != base {
+		t.Fatal("empty batch committed")
+	}
+	wm.Fingerprint = "second"
+	a.SetWatermark(wm)
+	fail = true
+	if err := a.Flush(write); err == nil {
+		t.Fatal("expected rollback")
+	}
+	state, err := s.LoadInsights(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Watermarks) != 1 || state.Watermarks[0].Fingerprint != "first" {
+		t.Fatalf("rollback=%+v", state.Watermarks)
+	}
+	fail = false
+	if err := a.Flush(write); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSession(ctx, "s"); err != nil {
+		t.Fatal(err)
+	}
+	state, err = s.LoadInsights(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Watermarks) != 0 || len(state.Cursors) != 1 || len(state.Buckets) == 0 {
+		t.Fatalf("delete destroyed aggregate history: %+v", state)
+	}
+	a.SetWatermark(wm)
+	if err := a.Flush(write); err != nil {
+		t.Fatal(err)
+	}
+	a.DeleteWatermark("s")
+	if err := a.Flush(write); err != nil {
+		t.Fatal(err)
+	}
+	state, err = s.LoadInsights(ctx)
+	if err != nil || len(state.Watermarks) != 0 {
+		t.Fatalf("invalidation=%+v %v", state, err)
 	}
 }

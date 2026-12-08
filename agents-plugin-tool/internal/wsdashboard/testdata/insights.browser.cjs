@@ -414,6 +414,7 @@ async function phase2(page, { width, theme, shot }) {
 
 (async () => {
   const browser = await chromium.launch();
+  require('./browser-diagnostics.cjs').observe(browser);
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1280, 760]) {
@@ -421,6 +422,9 @@ async function phase2(page, { width, theme, shot }) {
         console.log(`ok ${theme} ${width}`);
       }
     }
+  } catch (error) {
+    await require('./browser-diagnostics.cjs').dump(browser);
+    throw error;
   } finally {
     await browser.close();
   }

@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 713dec7d45a01ec3
 sage-review-completeness-reviewed: 713dec7d45a01ec3
+completed: 2026-12-08
 ---
 
 # `ws/exec.locked` Wave 2a: Per-Host N-Slots, `WS_LOCK_SLOT`, OS QoS, `user` Priority & Windows `job_breakaway` Opt-Out
@@ -168,6 +169,14 @@ Implement multi-slot folder-queue acquisition, slot-aware peer caching, `user` t
    - Add standalone stdlib-only exhaustive BFS model checker covering `K=2, N=4` and `K=3, N=3` with mixed `normal` + `--exclusive` + `user` priority + **legacy Wave 1 `held` peer AND legacy Wave 1 `waiting` peer** + stale-refresh `ENOENT` `held` metadata + G1–G4 crash/orphan recovery, asserting: at most `N` active critical slots, zero slot-index overlap, zero critical overlap with an active `--exclusive` or legacy holder, and starvation-freedom for `--exclusive` and legacy Wave 1 waiters.
    - Add real filesystem tests (`lock_test.go`) verifying `N=3` parallel execution, capacity-shrink draining (`s >= N` counted as 1 slot), `--exclusive` draining & blocking, `user` jump-ahead without preempting `held`, generation-change `ENOENT` peer preservation, `WS_LOCK_SLOT` env propagation, 0-open steady-state polling (`CountFileIO().Opens`), and **mixed-version Wave 1 + Wave 2a acceptance tests** in all acquisition orders (legacy Wave 1 waiter first + Wave 2a behind it, legacy Wave 1 holder first + Wave 2a behind it, Wave 2a `normal` first + legacy Wave 1 waiter + Wave 2a `user` waiter).
 
+### Result (fc8b2c824) - 2026-12-08
+
+- Landed bounded lane capacities, slot-aware admission and rollback, exclusive draining, user ticket bands, legacy-peer exclusion, generation-preserving caches, and the bounded start-gate environment/nice handoff. Exhaustive models cover concurrent normal/exclusive/user/legacy roles, stale metadata, crashes, fencing, and negative controls for overlap and starvation.
+- Native NTFS acceptance at `cd6f54bcb`: `bash D:/sys_lock.sh run wave2a-ntfs-acl 15 -- go test -count=1 -v ./internal/wslock -run '^Test(WindowsDeletePendingMapsToNotExistWhileRealACLDeniedStaysPermission|WindowsPOSIXRemoveUnlinksWithOpenReaderAndFallback|(MultiSlot|StartGate|Supervisor).*)$'` passed 26 checks (13 top-level), zero failures/skips, in 17.864 s (`exec_sessions-pedigree-robin`). Ten unchanged N=3 snapshots measured `opens=0 reads=0`; concurrent admission, capacity shrink, exclusive/user ordering, mixed versions, generation refresh, and StartGate passed. CIM found zero lingering `wslock.test.exe` processes after the run and again after the remote gate.
+- Late native corrections in `b3ea435c7` distinguish delete-pending NTSTATUS from real permission denial and use POSIX unlink with classic unsupported-operation fallback. `cd6f54bcb` repairs only the ACL fixture: installed deny ACEs are read back as parent `FILE_DELETE_CHILD=0x40` and file `DELETE|FILE_READ_DATA=0x10001`; a traversable parent and raw `STATUS_ACCESS_DENIED` prove the production delete-open branch is exercised. Production permission handling was retained.
+- Final remote `GOOS=windows go vet ./internal/wslock/...` and `go test -race -count=1 -v ./internal/wslock/...` passed at `cd6f54bcb`: 245 checks (90 top-level), zero failures/skips; race suite 40.807 s (`exec_paparazzi-blaspheme-monorail`, full output read). Both used the required sys-lock wrappers, with remote sync inside admission.
+- Decisions: preserve the v1 filename/record compatibility contract; withdraw on conflicting lower-ticket claims, as the model's pinned-holder negative control demonstrates livelock under withdrawal for unrelated holders. `ca5df291e` fixes the concurrent fixture's release ordering without changing admission semantics. Omitted: none within this phase.
+
 ### Phase 2: OS Responsiveness / QoS Protection (Windows Paired QoS + Unix `nice`)
 
 Protect interactive desktop and shared remote-host responsiveness during heavy locked runs without breaking `Fence(ctx)` or `Empty()`.
@@ -194,6 +203,12 @@ Protect interactive desktop and shared remote-host responsiveness during heavy l
    - Isolate reading the current process nice behind an OS-specific helper (`currentProcessNice()` in `domain_linux.go` vs `domain_darwin.go`): on Linux, `x/sys/unix.Getpriority(unix.PRIO_PROCESS, 0)` returns kernel-biased `20 - nice` (`zsyscall_linux.go:973-975`), so convert `currentNice = 20 - raw` on Linux, whereas Darwin returns signed `nice` directly.
    - In `SupervisorMain` (`supervisor.go:105-149`), on `darwin || linux` when `targetNice > 0`: call `runtime.LockOSThread()` (with `defer runtime.UnlockOSThread()`) spanning `currentProcessNice()` -> `unix.Setpriority(unix.PRIO_PROCESS, 0, targetNice)` (only when `targetNice > currentNice`) -> `cmd.Start()` (refactoring `cmd.Run()` into `cmd.Start()` + `cmd.Wait()` so thread-local Linux `setpriority` is deterministically inherited by the child), failing open on `EPERM`/`EACCES` with a `lock_notice`. Applies uniformly to local Unix and remote Linux (`lock-remote-worker` -> `lock-supervisor` -> `lock-remote-payload`).
    - Add unit tests verifying `parsePCoreCpuSetBuffer` fixtures, Linux `20 - raw` `currentProcessNice` conversion, Windows `BELOW_NORMAL` + Job affinity/priority + supervisor & grandchild IOCP EcoQoS opt-out on real Windows, and Unix `nice 10` inheritance without breaking `Fence(ctx)` / `Empty()`.
+
+### Result (fc8b2c824) - 2026-12-08
+
+- Landed creation-time BELOW_NORMAL, hybrid P-core detection and Job affinity, supervisor and descendant EcoQoS opt-out through JobObject IOCP, and bounded fallback notices. KILL_ON_JOB_CLOSE remains present throughout fallback. Unix nice is inherited by starting the payload on the thread that applies priority.
+- Prior native acceptance passed real Windows QoS/P-core, grandchild IOCP, asynchronous notice, and fallback checks, as recorded at checkpoint `b3ea435c7`. The focused core race gate passed 5,925 checks with zero failures (15 baseline helper/platform/opt-in skips); parser, nice, and model targets passed. The final narrow wslock race and Windows cross-vet gate described in Phase 1 also passed, including Linux nice conversion/inheritance and domain fencing.
+- Decisions: retain fail-open QoS notices while preserving containment; keep homogeneous CPUs and explicit all-core opt-out quiet. Omitted: no additional native QoS rerun during the ACL-only continuation; those covered inputs are unchanged. The accepted live opt-in breakaway environment limitation is recorded under Phase 3.
 
 ### Phase 3: Windows `job_breakaway` Opt-Out & CLI / MCP / Remote `ControlStart` Plumbing
 
@@ -226,6 +241,13 @@ Expose `exclusive`, `priority`, and `job_breakaway` across `wslock`, `ws-mcp loc
    - Verify older remote `lock-remote-worker` (omitting `"wave2a_options"` in `ControlHello.Features`) succeeds normally on default options (`exclusive: false, priority: "normal", job_breakaway: false`) and fails fast BEFORE remote `ControlStart` with an upgrade error when any non-default Wave 2a option is requested.
    - Verify end-to-end hosted `ws/exec.locked` -> `lockedArgv` -> `ws-mcp lock` -> `lock-remote-controller` -> `lock-remote-worker` forwarding of `exclusive`, `priority`, `job_breakaway`, and `lock_notice` propagation.
 
+### Result (dc0a24847) - 2026-12-08
+
+- Landed strict CLI/MCP validation and forwarding of exclusive, priority, and job_breakaway through hosted jobs, remote controls, and wakes. Older workers accept defaults and reject non-default Wave 2a requests before start unless they advertise `wave2a_options`. Explicit breakaway sets BREAKAWAY_OK only; the supervisor remains contained and SILENT_BREAKAWAY_OK is never set.
+- Prior targeted CLI/hosted/MCP/remote forwarding and old-worker gates passed; consolidated focused core race evidence is `.tests/wave2a-focused-race.jsonl` (5,925 pass, zero fail, 15 baseline skips). Tool generation/check, schema goldens, Windows vet, and wslock/execjob test compilation passed at `ca5df291e`. Incoming `b84208040` `exec.locked` `@dev_only` is preserved by merge `354afd2b9` and the schema fixture update. This continuation changed only a wslock test, so no schema inputs changed or regeneration was needed.
+- Broad independent lite review `d1a0a1db-01-findings.md` had zero Critical/Important findings. Its minor remote-profile-only breakaway metadata finding was fixed in `a23c96ca0` with effective-config propagation and regression coverage. Fresh late-NTFS lite review `25e17b5e-01-findings.md` had zero findings of any severity; both complete artifacts were read.
+- Omitted: one earlier live opt-in breakaway subtest could not run because the mandatory sys_lock wrapper's ambient JobObject denies CREATE_BREAKAWAY_FROM_JOB. The lead explicitly accepted this environment exception and deferred an outside-job live check until after landing; no claim of live opt-in success is made. Defaults, limit flags, notices, and in-job fencing were verified. Decisions: retain this accepted verification boundary without weakening containment or bypassing sys_lock.
+
 ### Phase 4: Multi-Slot Dashboard Lock View, Priority/Exclusive Badges & 11-Locale i18n
 
 Expose slot capacity, slot assignments, `user` priority, and `exclusive` badges across `wslockview`, `wsdashboard`, and all 11 `wsi18n` locale tables while preserving Wave 1's compact single-slot layout when `capacity == 1`.
@@ -245,6 +267,32 @@ Expose slot capacity, slot assignments, `user` priority, and `exclusive` badges 
    - Follow `ai-docs/manuals/dashboard-style.md`: borderless Material tonal `--wb-*` tokens, `color-mix()` washes, `tabular-nums`, zero `1px solid` outlines on rows/badges, dark & light contrast.
 3. **11-Locale i18n Parity (`agents-plugin-tool/internal/wsi18n/tables/*.json`):**
    - Add all new `js.lk.*` keys (e.g., `js.lk.prio.user`, `js.lk.exclusive`, `js.lk.slot.cap`, `js.lk.breakaway`) across all 11 locale files (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`).
+
+### Result (67f917917) - 2026-12-08
+
+- Landed capacity/slot/priority/exclusive projection through live, remote, history, and HUD paths; distinct per-slot tracks with compact single-slot parity; queue/inspector badges and notices; and all eleven locale tables. Snapshot/API reads stay RAM-only. Invalid historical slot indices are discarded rather than fabricated; effective remote-profile breakaway metadata is retained by `a23c96ca0`.
+- Prior targeted projection/history/locale and Chromium light/dark desktop/mobile timeline acceptance passed, including twelve Node helper tests. Frontend verification passed 2,748 tests. Final current-source dashboard race gate `.tests/wave2a-dashboard-final.jsonl` passed 67 tests with zero failures/skips; the retained JSONL summary was rechecked during closure.
+- Verification boundary: `TestExecHUDBrowser`, `TestExecHUDReviewBrowser`, and `TestSettingsAndEmptyRootBrowser` were excluded after the same failures reproduced with incoming `f961b3293` assets in the recorded A/B baseline check. They were reported to the lead for the next repair cycle; this phase does not claim the unrelated full dashboard suite is clean. Broad lite review had zero Critical/Important findings and its only minor finding was repaired.
+- Decisions: keep classic JS in the existing module seams and use borderless tonal tokens with additive T0/T1 display fields. Omitted: no linked approved visual reference was supplied for Wave 2a, so a reference comparison was not required; no frontend/dashboard rerun during this wslock-only continuation.
+
+## Execution Checkpoint - 2026-12-08
+
+Implementation spans all four phases on `impl/develop/never-bless-cacti`; incoming `develop` `f961b3293` was merged with the `exec.locked` `@dev_only` gate preserved. Independent lite review artifact `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/d1a0a1db-01-findings.md` reported zero Critical/Important findings; its minor remote-profile-only breakaway metadata finding was fixed in `a23c96ca`. No phase Result or ticket closure is claimed yet.
+
+- Focused remote recursive core `-race` gate passed 5,925 tests with zero failures and 15 baseline helper/platform/opt-in skips (`.tests/wave2a-focused-race.jsonl`). Meaningful Wave 2a and dev-only targets passed without skips. Frontend tests passed 2,748 tests; schema generation/check, Windows vet, and Windows wslock/execjob test compilation passed at `ca5df291`.
+- Current-source targeted dashboard `-race` gate passed 67 tests with zero failures/skips (`.tests/wave2a-dashboard-final.jsonl`). A/B replacement with incoming `f961b3293` assets reproduced the same unrelated `TestExecHUDBrowser` (320px aggregate), `TestExecHUDReviewBrowser` (hidden aggregate), and `TestSettingsAndEmptyRootBrowser` (de@601 footer overlap) failures. Those three selectors were excluded from that clean targeted gate and reported to the lead for the next repair cycle.
+- Native QoS/P-core/grandchild IOCP/async notice/fallback checks passed. One opt-in live breakaway subtest skipped because the mandatory sys_lock wrapper ambient JobObject denies CREATE_BREAKAWAY_FROM_JOB; the lead explicitly accepted this environment exception and deferred the outside-job live check until after landing.
+- Native NTFS testing exposed classic delete-pending names returning AccessDenied. The checkpoint adds exact NTSTATUS classification and POSIX unlink with classic fallback, plus sharing-aware fixture reads and post-Fence cleanup race handling. The latest native run passed every multi-slot test, delete-pending ENOENT classification, POSIX unlink with held reader, and fallback checks; unchanged snapshots still measured zero opens/reads.
+- **Blocked, next: retry:** `TestWindowsDeletePendingMapsToNotExistWhileRealACLDeniedStaysPermission/real_acl_denial_stays_permission_error` failed twice: `removeFile unexpectedly succeeded on ACL-denied file`, followed by cleanup ENOENT. The second attempt added a parent deny ACE using SDDL `DC`; the retry must inspect the actual decoded access mask and distinguish SDDL directory-service rights from FILE_DELETE_CHILD (`0x40`) before changing the fixture or implementation. No third same-cause attempt was made. Failing command: `bash D:/sys_lock.sh run wave2a-ntfs 15 -- go test -count=1 -v ./internal/wslock -run '^Test(WindowsDeletePendingMapsToNotExistWhileRealACLDeniedStaysPermission|WindowsPOSIXRemoveUnlinksWithOpenReaderAndFallback|MultiSlot.*)$'` (exec `exec_flatbed-prevent-panhandle`, exit 1).
+- A final CIM process query after the failed native run found zero lingering `wslock.test.exe` processes. The late NTFS checkpoint still needs its narrow remote cross-vet/race gate after the ACL regression is resolved.
+
+## Completion - 2026-12-08
+
+The checkpoint's ACL fixture blocker is resolved by `cd6f54bcb`; native and narrow remote gates above passed and the late NTFS delta received clean independent lite review. Review artifacts: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/d1a0a1db-01-findings.md` and `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/25e17b5e-01-findings.md`.
+
+All four phases are complete under the explicit all-phase continuation request. The implementation branch `impl/develop/never-bless-cacti` and worktree `D:/Workspace/Repos/.ws-worktrees/devenv/atlantic-refurbish-envoy` are retained for the lead; merge, push, worktree release, and live daemon replacement were not performed. The remaining disclosed items are the already accepted outside-job breakaway check and the unrelated dashboard baseline defects above. Broader verification evidence was reused where covered source inputs remained unchanged; this final documentation-only update requires ticket validation and diff checks.
+
+Ticket validation returned `OK: true` with no findings and a Sage freshness advisory from the recorded digest. Removing only execution checkpoints, Results, and this completion record reproduces the approved `b08da4a39` ready-ticket bytes exactly: Decisions, Constraints, Route Facts, phase plans, and verification requirements are unchanged. No design/completeness rerun is warranted for the appended execution evidence.
 
 ## Verification
 

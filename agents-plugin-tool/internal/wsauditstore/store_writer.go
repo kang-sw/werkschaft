@@ -132,6 +132,15 @@ func (s *Store) handle(j job) {
 			res.ring = info.view.Load()
 			info.loading.Store(false)
 		}
+	case jobApplyScanResult:
+		s.applyScanResult(j.scan)
+	case jobScanComplete:
+		s.inventoryReady = true
+		s.enforceCaps()
+		if s.sweepDeferred {
+			s.sweepDeferred = false
+			s.sweep()
+		}
 	case jobSweep:
 		s.sweep()
 	case jobUnloadIdle:
@@ -180,6 +189,8 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	if r.readOnly != nil {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
+	info.markScanned()
+	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
 	info.view.Store(r)
@@ -285,6 +296,8 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 // store total (preserving protect when non-nil), and syncs the byte accounting.
 // info.mu is held.
 func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionInfo) error {
+	defer info.changing()()
+	info.markScanned()
 	r := info.ring
 	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), func(n int64) {
 		s.account(info) // the ring's own trim first

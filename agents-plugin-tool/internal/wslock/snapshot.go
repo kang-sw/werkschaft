@@ -15,11 +15,17 @@ type Attempt struct {
 	Liveness  Liveness
 	Suspected bool
 	Position  int
+	Capacity  int
+	Slot      int
+	Slots     []int
+	Exclusive bool
+	Priority  string
 }
 type Snapshot struct {
 	Dir      string
 	Boot     string
 	Attempts []Attempt
+	Capacity int
 }
 
 // Snapshot returns protocol order without fencing, killing, or reaping attempts.
@@ -32,7 +38,7 @@ type Snapshot struct {
 // display-only, so it is safe to retain uncertainty without trusting that JSON.
 // Directory/protocol-name errors still fail the snapshot.
 func (l *Lock) Snapshot(ctx context.Context) (Snapshot, error) {
-	result := Snapshot{Dir: l.dir, Boot: l.boot, Attempts: []Attempt{}}
+	result := Snapshot{Dir: l.dir, Boot: l.boot, Attempts: []Attempt{}, Capacity: 1}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -51,19 +57,30 @@ func (l *Lock) Snapshot(ctx context.Context) (Snapshot, error) {
 			continue
 		}
 		if err == nil {
+			meta := p.metadata()
+			attempt.Capacity, attempt.Slot, attempt.Slots = meta.Capacity, meta.Slot, append([]int(nil), meta.Slots...)
+			attempt.Exclusive, attempt.Priority = meta.Exclusive, meta.Priority
+			if attempt.Capacity < 1 {
+				attempt.Capacity = 1
+			}
+			if attempt.Priority == "" {
+				attempt.Priority = PriorityNormal
+			}
+			if attempt.Capacity > result.Capacity {
+				result.Capacity = attempt.Capacity
+			}
 			attempt.Identity = p.identity
 			attempt.Liveness = p.domain.Probe()
 			if attempt.Liveness == Alive {
 				l.io.stats.Add(1)
-				info, statErr := os.Stat(filepath.Join(l.dir, e.name))
-				if os.IsNotExist(statErr) {
-					continue
-				}
+				info, statErr := statFile(filepath.Join(l.dir, e.name))
+				// ENOENT after a loaded record is a generation rename. Preserve
+				// the cached peer and its concrete or conservatively unknown slots.
 				if statErr == nil {
 					p.suspicionMu.Lock()
 					attempt.Suspected = p.suspicion.sample(l.options.Now(), info.ModTime().UnixNano(), l.options.SuspectAfter)
 					p.suspicionMu.Unlock()
-				} else {
+				} else if !os.IsNotExist(statErr) {
 					attempt.Liveness = Unknown
 				}
 			}

@@ -44,7 +44,8 @@ func TestAuditViewBrowser(t *testing.T) {
 	// The reader is handed over before the daemon serves; its events are set later,
 	// under its own lock, so no request races an assignment to the daemon.
 	fx := &fixtureAudit{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.Home, o.auditRead = os.Getenv("HOME"), fx })
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Home, o.auditRead = os.Getenv("HOME"), fx; o.Log = os.Stderr })
+	bindBrowserShellServices(t, f.d)
 
 	// Populate RingTools entries: one ID'd rich group and one legacy fallback.
 	ringDir := wslive.RingDir(SessionDir(f.dir, "livesession"))

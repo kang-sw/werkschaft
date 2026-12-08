@@ -1,19 +1,54 @@
 package wslock
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
-// LaneProfile reserves resource controls for later waves. Wave 1 is exclusive.
+const (
+	// MaxLaneSlots is the maximum number of concurrent slots a lane profile may
+	// configure (matching 64-bit slot bitmasks).
+	MaxLaneSlots = 64
+
+	// CPUAffinityAuto confines locked Windows workloads to hybrid P-cores when
+	// detected, silently omitting affinity on homogeneous CPUs.
+	CPUAffinityAuto = "auto"
+	// CPUAffinityPCores forces a hybrid P-core affinity attempt on Windows and
+	// emits a notice when P-core affinity is unavailable.
+	CPUAffinityPCores = "p_cores"
+	// CPUAffinityAll disables automatic hybrid P-core affinity confinement.
+	CPUAffinityAll = "all"
+
+	defaultLaneNice = 10
+	maxLaneNice     = 19
+)
+
+// LaneProfile configures per-lane concurrency, OS QoS, and Windows JobObject
+// breakaway behavior. Reserved controls (max_cores, priority) are parsed so
+// notices can be emitted without failing profile load.
 type LaneProfile struct {
 	MaxConcurrent int             `json:"max_concurrent"`
+	CPUAffinity   string          `json:"cpu_affinity,omitempty"`
+	Nice          *int            `json:"nice,omitempty"`
+	JobBreakaway  bool            `json:"job_breakaway,omitempty"`
 	MaxCores      json.RawMessage `json:"max_cores,omitempty"`
 	Priority      json.RawMessage `json:"priority,omitempty"`
 }
+
+// EffectiveConfig is the normalized, validated lane configuration resolved from
+// a Profile for one lane.
+type EffectiveConfig struct {
+	MaxConcurrent int
+	CPUAffinity   string
+	Nice          int
+	JobBreakaway  bool
+}
+
 type Profile struct {
 	Lanes map[string]LaneProfile `json:"lanes"`
 }
@@ -44,28 +79,92 @@ func LoadProfile(path string) (p Profile, notice string) {
 	return p, ""
 }
 
-// Effective always returns one slot. Resource controls are reserved; requests
-// for additional concurrency or max_cores produce a non-fatal notice.
-func (p Profile) Effective(lane string) (maxConcurrent int, notice string) {
+func hasReservedControl(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+// EffectiveLane resolves the normalized concurrency, OS QoS, and Windows
+// JobObject breakaway settings for lane, returning any aggregated validation
+// or reserved-field notice.
+func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string) {
+	cfg = EffectiveConfig{
+		MaxConcurrent: 1,
+		CPUAffinity:   CPUAffinityAuto,
+		Nice:          defaultLaneNice,
+		JobBreakaway:  false,
+	}
 	normalized, err := NormalizeLane(lane)
 	if err != nil {
-		return 1, err.Error()
+		return cfg, err.Error()
 	}
-	// Inspect all equivalent spellings, so case aliases cannot hide a request.
+	// Inspect all equivalent spellings in deterministic order so case aliases
+	// cannot silently shadow a configuration or reserved-control notice.
 	keys := make([]string, 0, len(p.Lanes))
 	for key := range p.Lanes {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+
+	var notices []string
+	reservedNoticed := false
 	for _, key := range keys {
 		candidate, err := NormalizeLane(key)
 		if err != nil || candidate != normalized {
 			continue
 		}
 		entry := p.Lanes[key]
-		if entry.MaxConcurrent > 1 || len(entry.MaxCores) != 0 {
-			return 1, fmt.Sprintf("wslock: lane %q requests reserved resource controls; Wave 1 uses max_concurrent=1", normalized)
+		switch {
+		case entry.MaxConcurrent < 0:
+			cfg.MaxConcurrent = 1
+			notices = append(notices, fmt.Sprintf("wslock: lane %q max_concurrent=%d is invalid; clamping to 1", normalized, entry.MaxConcurrent))
+		case entry.MaxConcurrent > MaxLaneSlots:
+			cfg.MaxConcurrent = MaxLaneSlots
+			notices = append(notices, fmt.Sprintf("wslock: lane %q max_concurrent=%d exceeds cap %d; clamping to %d", normalized, entry.MaxConcurrent, MaxLaneSlots, MaxLaneSlots))
+		case entry.MaxConcurrent > 0:
+			cfg.MaxConcurrent = entry.MaxConcurrent
+		}
+
+		if entry.CPUAffinity != "" {
+			switch entry.CPUAffinity {
+			case CPUAffinityAuto, CPUAffinityPCores, CPUAffinityAll:
+				cfg.CPUAffinity = entry.CPUAffinity
+			default:
+				cfg.CPUAffinity = CPUAffinityAuto
+				notices = append(notices, fmt.Sprintf("wslock: lane %q cpu_affinity=%q is invalid; clamping to %q", normalized, entry.CPUAffinity, CPUAffinityAuto))
+			}
+		}
+
+		if entry.Nice != nil {
+			n := *entry.Nice
+			switch {
+			case n < 0:
+				cfg.Nice = 0
+				notices = append(notices, fmt.Sprintf("wslock: lane %q nice=%d is below 0; clamping to 0", normalized, n))
+			case n > maxLaneNice:
+				cfg.Nice = maxLaneNice
+				notices = append(notices, fmt.Sprintf("wslock: lane %q nice=%d exceeds %d; clamping to %d", normalized, n, maxLaneNice, maxLaneNice))
+			default:
+				cfg.Nice = n
+			}
+		}
+
+		if entry.JobBreakaway {
+			cfg.JobBreakaway = true
+		}
+
+		if !reservedNoticed && (hasReservedControl(entry.MaxCores) || hasReservedControl(entry.Priority)) {
+			reservedNoticed = true
+			notices = append(notices, fmt.Sprintf("wslock: lane %q requests reserved resource controls; ignoring reserved fields", normalized))
 		}
 	}
-	return 1, ""
+	return cfg, strings.Join(notices, "; ")
+}
+
+// Effective resolves the effective slot concurrency and any validation notice
+// for lane. Callers that also need QoS or JobObject settings should use
+// EffectiveLane.
+func (p Profile) Effective(lane string) (maxConcurrent int, notice string) {
+	cfg, notice := p.EffectiveLane(lane)
+	return cfg.MaxConcurrent, notice
 }

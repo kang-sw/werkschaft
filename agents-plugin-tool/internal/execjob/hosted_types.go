@@ -70,6 +70,9 @@ type HostedJobRow struct {
 	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
 	LockTimeoutSec                                         int
 	LockOutcome                                            string
+	LockExclusive                                          bool
+	LockPriority                                           string
+	LockJobBreakaway                                       bool
 	// RemoteCleanupState is empty without proof; only acked or never_started
 	// certifies a terminal remote domain across daemon replacement.
 	RemoteCleanupState string
@@ -247,14 +250,17 @@ func (m HolderManager) Input(id string, data []byte, eof bool) error {
 // marks it for this package, which owns it by ExecID; other holder
 // consumers (and older daemons) leave an unknown kind alone.
 type hostedHolderSession struct {
-	Kind          string `json:"kind"`
-	ExecID        string `json:"exec_id"`
-	Owner         string `json:"owner,omitempty"`
-	LockDomain    string `json:"lock_domain,omitempty"`
-	LockProfile   string `json:"lock_profile,omitempty"`
-	CancelAddress string `json:"cancel_address,omitempty"`
-	CancelToken   string `json:"cancel_token,omitempty"`
-	LockLane      string `json:"lock_lane,omitempty"`
+	Kind             string `json:"kind"`
+	ExecID           string `json:"exec_id"`
+	Owner            string `json:"owner,omitempty"`
+	LockDomain       string `json:"lock_domain,omitempty"`
+	LockProfile      string `json:"lock_profile,omitempty"`
+	CancelAddress    string `json:"cancel_address,omitempty"`
+	CancelToken      string `json:"cancel_token,omitempty"`
+	LockLane         string `json:"lock_lane,omitempty"`
+	LockExclusive    bool   `json:"lock_exclusive,omitempty"`
+	LockPriority     string `json:"lock_priority,omitempty"`
+	LockJobBreakaway bool   `json:"lock_job_breakaway,omitempty"`
 }
 
 // HolderKindExec is the Session kind of a hosted exec job's holder.

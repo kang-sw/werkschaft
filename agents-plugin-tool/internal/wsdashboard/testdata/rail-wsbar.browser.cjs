@@ -67,6 +67,43 @@ const [base, shots, shortWS] = process.argv.slice(2);
       assert.ok(Math.abs((idle.barRect.right - idle.padRight) - idle.ctRect.right) <= 1,
         `${theme} idle: expected ct flush at right edge of wsbar`);
 
+      // Default (Scenery-off) card rail: rounded borderless --wb-card cards on a
+      // deeper --wb-bg backdrop, with equal gutters and no horizontal overflow.
+      const card = await page.evaluate(() => {
+        const rail = document.getElementById('rail');
+        const list = document.getElementById('rlist');
+        const ws = list.querySelector(':scope > .rws');
+        const probe = document.createElement('div');
+        const tone = token => {
+          probe.style.background = token;
+          list.append(probe);
+          const c = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return c;
+        };
+        const cs = getComputedStyle(ws), lr = list.getBoundingClientRect(), wr = ws.getBoundingClientRect();
+        return {
+          mode: rail.dataset.companionWindowMode || '',
+          railBg: getComputedStyle(rail).backgroundColor, cardBg: cs.backgroundColor,
+          bgToken: tone('var(--wb-bg)'), cardToken: tone('var(--wb-card)'),
+          radius: cs.borderRadius, border: ['Top', 'Right', 'Bottom', 'Left'].map(s => cs['border' + s + 'Width']).join(' '),
+          ring: cs.boxShadow, left: wr.left - lr.left, right: lr.right - wr.right,
+          gap: parseFloat(getComputedStyle(list).rowGap), listOverflowX: list.scrollWidth > list.clientWidth,
+        };
+      });
+      if (card.mode !== 'menu-slot' && card.mode !== 'menu-full') {
+        assert.equal(card.cardBg, card.cardToken, `${theme} default: .rws paints --wb-card`);
+        assert.equal(card.railBg, card.bgToken, `${theme} default: rail backdrop steps down to --wb-bg`);
+        assert.notEqual(card.railBg, card.cardBg, `${theme} default: rail and card tones differ`);
+        assert.equal(card.radius, '10px', `${theme} default: .rws is a rounded card`);
+        assert.equal(card.border, '0px 0px 0px 0px', `${theme} default: .rws has no border hairline`);
+        assert.ok(!/inset/.test(card.ring), `${theme} default: .rws has no inset rim (${card.ring})`);
+        assert.equal(card.gap, 8, `${theme} default: card gap`);
+        assert.ok(Math.abs(card.left - 8) <= 0.5, `${theme} default: left gutter ${card.left}`);
+        assert.ok(Math.abs(card.right - card.left) <= 0.5, `${theme} default: symmetric gutters ${card.left}/${card.right}`);
+        assert.equal(card.listOverflowX, false, `${theme} default: no #rlist horizontal overflow`);
+      }
+
       if (shots) {
         await page.locator('#rail').screenshot({ path: path.join(shots, `rail-wsbar-idle-${theme}.png`) });
       }

@@ -142,11 +142,13 @@ test("the lightbox toggles zoom and closes by button, Escape and backdrop", asyn
   assert.equal(box.dataset.zoom, "fit"); zoom.click();
   assert.equal(box.dataset.zoom, "actual"); assert.equal(zoom.getAttribute("aria-pressed"), "true"); assert.equal(zoom.textContent, "화면에 맞춤");
   find(modal, ".rc-lightbox-img").click(); assert.equal(box.dataset.zoom, "fit");
+  assert.equal((find(modal, ".rc-lightbox-img").style as unknown as CSSStyleDeclaration).transform, "translate(0px, 0px) scale(1)");
   const save = find(modal, ".rc-lightbox-download");
   assert.equal(save.href, s.created[0]); assert.equal((save as unknown as HTMLAnchorElement).download, "shot.png");
   labeled(modal, "닫기").click();
   assert.equal(s.root.querySelector(".rc-modal-backdrop"), null); assert.equal(s.lightbox.isOpen, false);
   modal = open(); assert.equal(s.lightbox.isOpen, true);
+  assert.equal((find(modal, ".rc-lightbox-img").style as unknown as CSSStyleDeclaration).transform, "translate(0px, 0px) scale(1)");
   modal.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
   assert.equal(s.root.querySelector(".rc-modal-backdrop"), null); assert.equal(s.lightbox.isOpen, false);
   open(); find(s.root, ".rc-modal-backdrop").dispatchEvent(new Event("click"));
