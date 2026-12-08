@@ -216,6 +216,21 @@ naming a model.
   satisfied, and pass the matching `alarm_id` (required for one-shot
   disarm). If it is a false positive, reply briefly or stay quiet without
   calling `call_user`.
+- Attach an optional one-shot `command` (`label`, `line`; optional `cwd`,
+  `description`) to `ws/session.call_user` only when the user's
+  next step is one specific shell command for this alert that need not be kept
+  afterwards. For a command the user will repeat, use
+  `ws/session.register_user_command`. Only an open hosted lead
+  can attach `command`; a standalone lead can send text only, and passing
+  `command` is refused. The alert shows the line and its working directory
+  inline, and the user runs it once with a one-second press-and-hold. Do not
+  wait for the run.
+- The run stays available from the alert history until the originating lead
+  closes or reopens. Reopening it from history is silent: no chime and no OS
+  notification. After that the command shows unavailable or expired. Results
+  follow `register_user_command`: a run that finishes within 10 seconds returns
+  as a receipt on your next turn without waking an idle lead; a longer run
+  becomes an ordinary exec job whose completion wakes an idle lead.
 
 ### User commands
 

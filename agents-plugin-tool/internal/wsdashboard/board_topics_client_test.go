@@ -5,7 +5,7 @@ import "testing"
 // Parse only the small section fixture vocabulary; accumulation, cloning,
 // validation, morphing, stream dispatch and reconnect are production functions.
 const boardTopicsClientDOM = `
-var boardSeen = {}, openState = {};
+var boardSwapGen = 0, boardSeen = {}, openState = {};
 function E(key, hash, text) {
  this.nodeType = 1; this.tagName = key ? "SECTION" : "DIV";
  this.attrs = key ? {"data-topic":key,"data-th":hash} : {};

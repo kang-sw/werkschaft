@@ -212,3 +212,62 @@ func TestContainingCheckoutsListsEveryEnclosingCheckout(t *testing.T) {
 		t.Fatalf("empty path = %q", got)
 	}
 }
+
+func TestWorktreeAdminDirNoSpawn(t *testing.T) {
+	for _, tc := range []struct {
+		name, pointer               string
+		directory, missing, invalid bool
+	}{
+		{name: "primary directory", directory: true},
+		{name: "absolute gitfile"},
+		{name: "relative gitfile", pointer: "../admin"},
+		{name: "forward slash gitfile", pointer: "../admin/child/.."},
+		{name: "missing admin", pointer: "../gone"},
+		{name: "missing dotgit", missing: true},
+		{name: "invalid dotgit", invalid: true},
+		{name: "empty pointer", pointer: " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			checkout := filepath.Join(base, "wt")
+			admin := filepath.Join(base, "admin")
+			if err := os.MkdirAll(checkout, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(admin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			want := admin
+			dotgit := filepath.Join(checkout, ".git")
+			switch {
+			case tc.directory:
+				if err := os.Mkdir(dotgit, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				want = dotgit
+			case tc.missing:
+				want = ""
+			default:
+				pointer := tc.pointer
+				if pointer == "" {
+					pointer = filepath.ToSlash(admin) + "/child/.."
+				}
+				body := "gitdir: " + pointer + "\n"
+				if tc.invalid {
+					body = "not a gitfile"
+					want = ""
+				} else if tc.name == "empty pointer" {
+					want = ""
+				} else if tc.name == "missing admin" {
+					want = filepath.Join(base, "gone")
+				}
+				if err := os.WriteFile(dotgit, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := WorktreeAdminDirNoSpawn(checkout); got != want {
+				t.Fatalf("resolved %q, want %q", got, want)
+			}
+		})
+	}
+}

@@ -60,7 +60,11 @@
     }
     var crevert = $("csend-revert");
     if (crevert) crevert.addEventListener("click", function () { if (typeof revertAutoMultiline === "function") revertAutoMultiline(); });
-    ctext.addEventListener("input", function () { grow(); syncMarkers(); trackMentions(); paintMentions(); if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue(); });
+    ctext.addEventListener("input", function () {
+      var jank = window.WsJank, tok = jank ? jank.begin("input", { op: "div:oninput", target: ctext.wsc && ctext.wsc.editor || ctext }, true) : null;
+      try { grow(); syncMarkers(); trackMentions(); paintMentions(); if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue(); }
+      finally { if (tok) jank.end(tok); }
+    });
     // Tab indents rather than leaving the composer; Escape, then Tab,
     // leaves it (the keyboard way out).
     var tabOut = false, allowLineBreak = false;

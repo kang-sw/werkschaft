@@ -7587,5 +7587,16 @@
   "js.cq.ucmd.edit": "Edit",
   "js.cq.ucmd.run": "Run",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live dev-source swap",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Allows runtime live dev-source swaps in release builds. Dev builds always allow swaps. Global only; applies on each request. Revert and EMS recovery are always available."
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Allows runtime live dev-source swaps in release builds. Dev builds always allow swaps. Global only; applies on each request. Revert and EMS recovery are always available.",
+  "js.alert.command.pending": "Command pending",
+  "js.alert.command.running": "Running",
+  "js.alert.command.succeeded": "Ran successfully",
+  "js.alert.command.failed": "Failed",
+  "js.alert.command.lost": "Result lost",
+  "js.alert.command.expired": "Expired",
+  "js.alert.command.unavailable": "Originating lead unavailable",
+  "js.alert.command.play": "Run",
+  "js.alert.command.hold": "Hold for 1 second to run",
+  "js.alert.command.exit": "Exit {0}",
+  "js.alerthist.open": "Open"
 }

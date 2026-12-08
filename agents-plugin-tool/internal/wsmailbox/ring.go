@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // ring.go is the memory store's restore backing: a segmented JSONL ring
@@ -20,12 +21,13 @@ import (
 // segment opens with a snapshot record of the whole live state, written to
 // a temp file and renamed in, so a segment never lacks its snapshot; the
 // records after it are the deltas committed since (memstore.go). Restore
-// reads the newest segment alone. A segment that has taken SegmentBytes of
-// deltas rotates: the live state, reaped by today's lifetimes (state.reap),
+// reads the newest segment alone. A segment rotates after deltas reach its
+// adaptive threshold (the last snapshot size clamped to 1..16 MiB). The live
+// state, reaped by today's lifetimes (state.reap),
 // becomes the next segment's snapshot, and segments past SegmentCount are
 // deleted oldest first. Live state is never dropped: each snapshot carries
 // all of it, so the cap bounds the count of segments, and a live state
-// larger than SegmentBytes only makes each segment larger (with a warning).
+// larger than maxSegmentBytes only makes each segment larger (with a warning).
 //
 // Each record is one write() of one line to the newest segment, through a
 // descriptor a persistent instance keeps open, before the call returns: a
@@ -48,6 +50,9 @@ var persistentLockWait = 30 * time.Second
 // segmentBytes is the delta volume after which a segment rotates (a test
 // seam; 1 MiB).
 var segmentBytes int64 = 1 << 20
+
+// maxSegmentBytes bounds the delta replay tail (a test seam; 16 MiB).
+var maxSegmentBytes int64 = 16 << 20
 
 // ringWarn reports a ring condition worth a log line (a test seam).
 var ringWarn = func(format string, args ...any) {
@@ -88,8 +93,9 @@ type ring struct {
 	seq        uint64
 	size       int64
 	// sinceSnapshot is the delta bytes after the newest segment's snapshot.
-	sinceSnapshot int64
-	buf           bytes.Buffer
+	sinceSnapshot     int64
+	lastSnapshotBytes int64
+	buf               bytes.Buffer
 }
 
 func segmentName(seq uint64) string { return fmt.Sprintf("%016d.jsonl", seq) }
@@ -147,6 +153,7 @@ func (r *ring) open(dir string, persistent bool, wait time.Duration, st *state) 
 		}
 		if ok {
 			*st, r.seq, r.size, r.sinceSnapshot, loadedAt = loaded, seqs[i], size, sinceSnapshot, i
+			r.lastSnapshotBytes = size - sinceSnapshot
 			break
 		}
 	}
@@ -284,6 +291,7 @@ func (st *state) fill() {
 		st.Listening = map[string]ListeningMarker{}
 	}
 	st.Baseline.fill()
+	st.recomputeHistoryBytes()
 }
 
 func (r *ring) encode(rec *record) error {
@@ -325,10 +333,10 @@ func (r *ring) rotate(st *state) error {
 	if err := r.encode(&record{Kind: recordSnapshot, At: storeNow().Format(time.RFC3339Nano), State: st}); err != nil {
 		return fmt.Errorf("encode mailbox ring snapshot: %w", err)
 	}
-	if int64(r.buf.Len()) > segmentBytes {
-		ringWarn("the live mailbox state (%d bytes) outgrows a ring segment (%d bytes); segments grow past it", r.buf.Len(), segmentBytes)
+	if int64(r.buf.Len()) > maxSegmentBytes {
+		ringWarn("the live mailbox state (%d bytes) outgrows a ring segment (%d bytes); segments grow past it", r.buf.Len(), maxSegmentBytes)
 	}
-	tmp, err := os.CreateTemp(r.dir, ".segment-*")
+	tmp, err := wsstate.CreateTemp(r.dir, ".segment-*")
 	if err != nil {
 		return fmt.Errorf("create mailbox ring segment: %w", err)
 	}
@@ -343,6 +351,7 @@ func (r *ring) rotate(st *state) error {
 	}
 	next := r.seq + 1
 	path := filepath.Join(r.dir, segmentName(next))
+	wsstate.CountFileIO("atomic_replace")
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		os.Remove(tmp.Name())
 		return fmt.Errorf("commit mailbox ring segment: %w", err)
@@ -361,6 +370,7 @@ func (r *ring) rotate(st *state) error {
 		r.file = f
 	}
 	r.seq, r.size, r.sinceSnapshot = next, int64(r.buf.Len()), 0
+	r.lastSnapshotBytes = r.size
 	if seqs, err := r.segments(); err == nil {
 		for i := 0; i < len(seqs)-SegmentCount; i++ {
 			_ = os.Remove(filepath.Join(r.dir, segmentName(seqs[i])))
@@ -384,14 +394,18 @@ func (r *ring) close() error {
 	return err
 }
 
-// maybeRotate rotates once the newest segment has taken segmentBytes of
+func (r *ring) rotationThreshold() int64 {
+	return min(max(segmentBytes, r.lastSnapshotBytes), max(segmentBytes, maxSegmentBytes))
+}
+
+// maybeRotate rotates once the newest segment has taken rotationThreshold of
 // deltas. It runs inline after the append that crossed the size, once per
 // segment; a failure is logged and retried after the next append.
 func (in *instance) maybeRotate() {
-	if in.ring.sinceSnapshot < segmentBytes {
+	if in.ring.sinceSnapshot < in.ring.rotationThreshold() {
 		return
 	}
-	in.st.reap(storeNow())
+	in.reapState(storeNow())
 	if err := in.ring.rotate(&in.st); err != nil {
 		ringWarn("rotate mailbox ring: %v", err)
 	}

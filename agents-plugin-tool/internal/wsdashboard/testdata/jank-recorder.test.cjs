@@ -889,3 +889,61 @@ test('stage markers retain cancellation and mount reasons without creating stall
   assert.equal(crumb.deferred, true);
   assert.equal(env.WsJank.count(), 0);
 });
+
+test('stopped instrumentation returns before clock or metadata reads and reuses one frozen span', () => {
+  const env=loadJankEnv();env.WsJank.stop();
+  const poison=new Proxy({}, {get(){throw Error('metadata touched while stopped');}});
+  env.ctx.performance.now=()=>{throw Error('clock touched while stopped');};
+  env.ctx.Date.now=()=>{throw Error('wall clock touched while stopped');};
+  const shared=env.WsJank.span('input',poison);
+  assert.ok(Object.isFrozen(shared));
+  for(let i=0;i<100;i++){
+    assert.equal(env.WsJank.begin('input',poison),null);
+    assert.equal(env.WsJank.span('input',poison),shared);
+    env.WsJank.crumb('input',poison);env.WsJank.stage('input',poison,0,1);
+    env.WsJank.end(null,poison);shared.end(poison);
+  }
+  assert.equal(env.WsJank.getCrumbs().length,0);
+  for(const name of ['begin','span','crumb','stage'])
+    assert.match(jankSource,new RegExp('function '+name+'\\([^]*?\\) \\{\\s*if \\(!started\\) return'));
+});
+test('observer-free harnesses start explicitly before collecting instrumentation',()=>{
+  const env=loadJankEnv({noObserver:true});
+  assert.equal(env.WsJank.begin('input','inactive'),null);
+  env.WsJank.start();
+  const tok=env.WsJank.begin('input','active',true);env.WsJank.end(tok);
+  assert.equal(env.WsJank.getCrumbs()[0].op,'active');
+});
+test('element targets export only scrubbed structural fields with zero content or geometry reads',()=>{
+  const env=loadJankEnv();
+  const target={tagName:'DIV',id:'ctext',className:'wsc-editor '+ 'x'.repeat(140)};
+  for(const key of ['textContent','value','innerText','innerHTML','outerHTML','getBoundingClientRect','offsetWidth'])
+    Object.defineProperty(target,key,{get(){throw Error('private or geometry property '+key);}});
+  const tok=env.WsJank.begin('input',{op:'div:oninput',target},true);env.advance(2);env.WsJank.end(tok);
+  const crumb=env.WsJank.getCrumbs()[0];
+  assert.deepEqual(Object.keys(crumb.target).sort(),['class','id','tag']);
+  assert.equal(crumb.target.tag,'DIV');assert.equal(crumb.target.id,'ctext');assert.equal(crumb.target.class.length,96);
+  env.emitObserver([{entryType:'long-animation-frame',startTime:1000,duration:150,scripts:[]}]);
+  const recent=env.WsJank.getMinorStats().recent[0];
+  assert.equal(recent.crumbs[0].target.id,'ctext');
+  assert.match(env.WsJank.formatJSON(),/"target"/);
+  assert.match(env.WsJank.formatMarkdown(),/ctext/);
+});
+test('only structured DOM invokers retain crumb-free minor frames and relay as additive v1 metadata',()=>{
+  const env=loadJankEnv({withShell:true}),relay=[];
+  env.WsJank.setMinorRelay(r=>relay.push(r));
+  for(const invoker of ['Response.json.then','ResizeObserver.callback','private text','DIV#ctext.oninput','DIV.wsc-editor.oninput'])
+    env.emitObserver([{entryType:'long-animation-frame',startTime:2000,duration:150,scripts:[{invoker,duration:120}]}]);
+  let recent=env.WsJank.getMinorStats().recent;
+  assert.equal(recent.length,2);assert.equal(recent[0].crumbs.length,0);
+  assert.equal(recent[0].target.id,'ctext');assert.equal(recent[1].target.class,'wsc-editor');
+  const receiver=loadJankEnv({withShell:true});
+  assert.ok(receiver.WsShell.message({wsShell:'jank-minor',...relay[3]}));
+  receiver.WsJank.ingestMinor(relay[3]);receiver.WsJank.ingestMinor({durMs:150,topInvoker:'legacy'});
+  assert.equal(receiver.WsJank.getMinorStats().recent.length,1);
+  for(let i=0;i<20;i++)receiver.WsJank.ingestMinor(relay[4]);
+  recent=receiver.WsJank.getMinorStats().recent;
+  assert.equal(recent.length,16);recent[0].target.class='mutated';
+  assert.equal(receiver.WsJank.getMinorStats().recent[0].target.class,'wsc-editor');
+  assert.equal(JSON.parse(receiver.WsJank.formatJSON()).schema,'wsdashboard.jank.v1');
+});

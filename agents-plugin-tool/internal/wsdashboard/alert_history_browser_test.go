@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -77,7 +78,7 @@ func TestAlertHistoryBrowser(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	wsdevassets.Revert()
-	f := startPageFixture(t, func(o *DaemonOptions) {
+	f := startComposerFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
@@ -116,6 +117,16 @@ func TestAlertHistoryBrowser(t *testing.T) {
 	t.Cleanup(func() { f.d.SetUserAlarms(nil) })
 
 	history := bindTestAlertHistory(t, f.d)
+	commands := &alertCommandService{f.svc, t.TempDir()}
+	commands.launch = func(req ComposerLaunch) (ComposerJob, error) {
+		commands.mu.Lock()
+		defer commands.mu.Unlock()
+		job := ComposerJob{ExecID: "alert-browser-job", State: "running", Async: true}
+		commands.jobs[job.ExecID] = job
+		return job, nil
+	}
+	f.d.SetComposerExec(commands)
+
 	now := time.Now().UTC()
 	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	for _, e := range []wsalerthistory.Entry{
@@ -153,6 +164,27 @@ func TestAlertHistoryBrowser(t *testing.T) {
 				return
 			}
 			writeJSON(w, 200, result)
+		case "/complete":
+			commands.mu.Lock()
+			z := 0
+			commands.jobs["alert-browser-job"] = ComposerJob{ExecID: "alert-browser-job", State: "exited", Async: true, ExitCode: &z}
+			commands.mu.Unlock()
+			writeJSON(w, 200, map[string]any{"ok": true})
+		case "/seed-old-commands":
+			for _, id := range []string{"livesession", "boardsession"} {
+				_, _, err := history.Record(wsalerthistory.Entry{AlertID: "old-" + id, Kind: wsalerthistory.KindCallUser, ReplyID: id, CreatedAt: ago(time.Hour), ReadAt: ago(time.Hour), OpenGen: 4, WorktreeRoot: commands.root, Command: &wsalerthistory.Command{Label: "Old command", Line: "true", Cwd: commands.root, Status: "pending"}})
+				if err != nil {
+					writeJSON(w, 500, map[string]any{"error": err.Error()})
+					return
+				}
+			}
+			writeJSON(w, 200, map[string]any{"ok": true})
+		case "/reopen-lead":
+			commands.mu.Lock()
+			commands.open = map[string]composerOpen{"boardsession": {gen: 5}, "livesession": {err: errors.New("lead closed")}}
+			commands.mu.Unlock()
+			f.d.AlertHistoryChanged()
+			writeJSON(w, 200, map[string]any{"ok": true})
 		case "/unbind":
 			f.d.SetAlertHistory(nil)
 			writeJSON(w, 200, map[string]any{"ok": true})

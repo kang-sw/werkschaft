@@ -22,6 +22,7 @@ type composerExec struct {
 // hosted lead's own target, and the passive hand-off of a result.
 type composerRunner interface {
 	ComposerOpen(id string) (uint64, error)
+	ComposerRoot(id string) (wsagent.ExecOwner, string, error)
 	ComposerTarget(id string) (wsagent.ComposerTarget, error)
 	PassiveHand(id string, gen uint64, execID, text string) error
 }
@@ -29,6 +30,11 @@ type composerRunner interface {
 // Open is the live authority of the dashboard's private command routes: the
 // open generation of an open hosted lead, read from the runner's memory.
 func (c composerExec) Open(replyID string) (uint64, error) { return c.runner.ComposerOpen(replyID) }
+
+func (c composerExec) Root(replyID string) (string, uint64, error) {
+	owner, root, err := c.runner.ComposerRoot(replyID)
+	return root, owner.Gen, err
+}
 
 // Launch runs the `!` line as the lead's own exec.shell job, shell and
 // working directory chosen as exec.shell does with no cwd argument, empty

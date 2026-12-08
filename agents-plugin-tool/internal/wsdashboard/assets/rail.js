@@ -1394,6 +1394,23 @@
   }
   function hover(doc, win) {
     var pop = null, active = null, x = 0, y = 0, keyboard = false, html = null, popCls = "", popW = 0, popH = 0;
+    var lastInputWasKeyboard = false, suppressFocusUntilInput = false;
+    var NAV_KEYS = { Tab: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, Home: 1, End: 1 };
+    function hasFocus() {
+      return typeof doc.hasFocus !== "function" || doc.hasFocus();
+    }
+    function matchesSel(el, sel) {
+      if (!el || typeof el.matches !== "function") return null;
+      try { return el.matches(sel); } catch (_) { return null; }
+    }
+    function canFocusShow(el) {
+      if (doc.hidden || suppressFocusUntilInput || !lastInputWasKeyboard || !hasFocus()) return false;
+      return matchesSel(el, ":focus-visible") !== false;
+    }
+    function canHoverShow(n) {
+      if (doc.hidden || !hasFocus()) return false;
+      return matchesSel(n, ":hover") !== false;
+    }
     function target(n) {
       return n && n.closest ? n.closest(".rs, .amodel, .agent .aname") : null;
     }
@@ -1413,7 +1430,7 @@
     function show(n) {
       var src = n && source(n);
       // A rail drag (rdragging) shows no hover: the rows it passes are targets.
-      if (!src || !n.isConnected || hasClass(doc.documentElement, "rdragging")) { hide(); return; }
+      if (doc.hidden || !hasFocus() || !src || !n.isConnected || hasClass(doc.documentElement, "rdragging")) { hide(); return; }
       if (!n.getClientRects().length) { hide(); return; }
       // Read anchor and rail geometry before mutating pop so DOM writes do not force a second layout.
       var a = n.getBoundingClientRect(), rail = hasClass(n, "rs") && n.closest(".rail");
@@ -1445,30 +1462,79 @@
       if (pop.style.left !== leftPx) pop.style.left = leftPx;
       if (pop.style.top !== topPx) pop.style.top = topPx;
     }
+    function recheck() {
+      if (!active) return;
+      if (keyboard) {
+        var el = doc.activeElement, n = target(el);
+        if (!n || !canFocusShow(el)) { hide(); return; }
+        show(n);
+        return;
+      }
+      var n = target(doc.elementFromPoint(x, y));
+      if (!n || !canHoverShow(n)) { hide(); return; }
+      show(n);
+    }
+    function clearPointerIntent() {
+      lastInputWasKeyboard = false;
+      suppressFocusUntilInput = false;
+      keyboard = false;
+      hide();
+    }
+    function clearWindowFocus() {
+      lastInputWasKeyboard = false;
+      suppressFocusUntilInput = true;
+      keyboard = false;
+      hide();
+    }
     doc.addEventListener("mouseover", function (e) {
-      keyboard = false; x = e.clientX; y = e.clientY;
-      var n = target(e.target); if (n) show(n); else hide();
+      if (doc.hidden || !hasFocus()) { if (active) hide(); return; }
+      keyboard = false; lastInputWasKeyboard = false; suppressFocusUntilInput = false;
+      x = e.clientX; y = e.clientY;
+      var n = target(e.target);
+      if (n && canHoverShow(n)) show(n); else hide();
     });
     doc.addEventListener("mousemove", function (e) { x = e.clientX; y = e.clientY; });
     doc.addEventListener("mouseout", function (e) {
       if (active && target(e.relatedTarget) !== active) hide();
     });
     doc.addEventListener("focusin", function (e) {
-      keyboard = true; var n = target(e.target); if (n) show(n); else hide();
+      var n = target(e.target);
+      if (!n || !canFocusShow(e.target)) {
+        keyboard = false;
+        lastInputWasKeyboard = false;
+        hide();
+        return;
+      }
+      keyboard = true;
+      show(n);
     });
     doc.addEventListener("focusout", hide);
-    doc.addEventListener("pointerdown", hide);
-    doc.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
+    doc.addEventListener("pointerdown", clearPointerIntent);
+    doc.addEventListener("mousedown", clearPointerIntent);
+    doc.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        lastInputWasKeyboard = false;
+        keyboard = false;
+        hide();
+        return;
+      }
+      if (NAV_KEYS[e.key] && !e.isComposing && !e.ctrlKey && !e.metaKey) {
+        lastInputWasKeyboard = true;
+        suppressFocusUntilInput = false;
+      }
+    });
     doc.addEventListener("scroll", hide, true);
-    win.addEventListener("resize", hide); win.addEventListener("blur", hide);
+    doc.addEventListener("visibilitychange", function () { if (doc.hidden) clearWindowFocus(); });
+    win.addEventListener("resize", hide);
+    win.addEventListener("blur", clearWindowFocus);
     // SSE can replace the hovered node without a pointer event. Re-hit-test
     // at the last pointer (or focus) rather than retaining detached evidence.
     var observer = new win.MutationObserver(function (changes) {
       if (!active || !changes.some(function (c) { return c.target !== pop && !pop.contains(c.target); })) return;
-      show(target(keyboard ? doc.activeElement : doc.elementFromPoint(x, y)));
+      recheck();
     });
     observer.observe(doc.body, { childList: true, subtree: true });
-    return { hide: hide, refresh: function () { if (active) show(target(keyboard ? doc.activeElement : doc.elementFromPoint(x, y))); } };
+    return { hide: hide, refresh: recheck };
   }
 
   // rail.js is shared by the shell (which owns the rail) and framed pages

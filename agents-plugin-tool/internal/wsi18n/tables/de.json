@@ -7587,5 +7587,16 @@
   "js.cq.ucmd.edit": "Bearbeiten",
   "js.cq.ucmd.run": "Ausführen",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live-Entwicklungsquelle wechseln",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Erlaubt den Wechsel der Live-Entwicklungsquelle im laufenden Release-Build. Entwicklungs-Builds erlauben dies immer. Nur global; gilt bei jeder Anfrage. Zurücksetzen und EMS-Wiederherstellung bleiben immer verfügbar."
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Erlaubt den Wechsel der Live-Entwicklungsquelle im laufenden Release-Build. Entwicklungs-Builds erlauben dies immer. Nur global; gilt bei jeder Anfrage. Zurücksetzen und EMS-Wiederherstellung bleiben immer verfügbar.",
+  "js.alert.command.pending": "Befehl ausstehend",
+  "js.alert.command.running": "Wird ausgeführt",
+  "js.alert.command.succeeded": "Erfolgreich ausgeführt",
+  "js.alert.command.failed": "Fehlgeschlagen",
+  "js.alert.command.lost": "Ergebnis verloren",
+  "js.alert.command.expired": "Abgelaufen",
+  "js.alert.command.unavailable": "Ursprünglicher Lead nicht verfügbar",
+  "js.alert.command.play": "Ausführen",
+  "js.alert.command.hold": "Zum Ausführen 1 Sekunde gedrückt halten",
+  "js.alert.command.exit": "Exitcode {0}",
+  "js.alerthist.open": "Öffnen"
 }

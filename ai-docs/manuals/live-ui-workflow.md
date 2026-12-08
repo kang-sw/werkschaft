@@ -24,7 +24,7 @@ Live dev source swap and emergency recovery (`(2832)=a`, `(2833)=a`, `(2834)=a`,
 
 1. **Acquire a dedicated FE worktree.**
    - Acquire a pooled `full` worktree (for example, branch `impl/develop/fe-<topic>`).
-   - Ensure the worktree is registered in the dashboard rail (`d.settingsTargets()` -> `d.devSourceRoots()` -> `admittedDevSource` in `agents-plugin-tool/internal/wsdashboard/dev_swap.go`).
+   - Pooled worktrees of registered repositories are admitted automatically, including configured, sibling, and legacy in-repo pools (`d.devSourceRoots()` in `agents-plugin-tool/internal/wsdashboard/dev_swap.go`).
    - Admission resolves symlinks (`filepath.EvalSymlinks`) and enforces `devSourceWithin` (case-insensitive on Windows via `admissionPathKey`) both before and after `wsdevassets.Open(target)`. Paths outside registered workspaces/worktrees return `403`.
 
 2. **Build frontend bundles BEFORE swapping.**
@@ -42,6 +42,7 @@ Live dev source swap and emergency recovery (`(2832)=a`, `(2833)=a`, `(2834)=a`,
 
 4. **Trigger the live-source swap.**
    - **Gate:** `-dev` builds (`<major>.<minor>.<patch>-dev`) allow swapping automatically. Release builds require the global-only setting `dashboard.dev_source_swap_enabled` set to `"true"` (read on every call; no daemon restart required).
+   - **CLI:** `python scripts/dev.py live-source status`, `python scripts/dev.py live-source swap <path>`, or `python scripts/dev.py live-source revert` handles endpoint discovery and cookie authentication. The agent trigger approval policy below also applies to the CLI.
    - **Endpoints:**
      - `GET /api/dev/live-source` — returns status JSON (`active`, `path`, `generation`, `build`, `swap_allowed`, `swap_refusal`, `last_error`, `ems_url`).
      - `POST /api/dev/live-source/swap` — body `{"path":"<abs>"}` (max 4 KiB, no unknown fields), `Origin: http://127.0.0.1:$PORT`, and `Cookie: ws_dashboard_localhost=$COOKIE`.

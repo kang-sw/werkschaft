@@ -1,3 +1,4 @@
+import { commandStatusText } from "./lib/user-alert-command.ts";
 // Topbar alarm-history bell (the shell header's #ah-btn beside the search
 // pill) and its popover: unified call/alarm history plus currently armed
 // one-shot alarms. The shell lazy-loads this module when its page stream
@@ -26,6 +27,7 @@ export type AlertHistoryMountOptions = {
   doc?: Document;
   button: HTMLButtonElement;
   navigate: (sessionId: string, topic: string) => void;
+  reopenSilent?: (alert: unknown) => void;
   translate?: TranslateFn;
   fetch?: typeof fetch;
   now?: () => number;
@@ -293,15 +295,21 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
       l3.append(p);
     }
     if (row.topic) l3.append(el("span", "ah-chip ah-chip-t", row.topic));
+    if (row.command) l3.append(el("span", "ah-chip ah-command", commandStatusText(row.command, t)));
     it.append(l3);
     if (hint) it.append(el("span", "ah-hint", t("js.alerthist.session_unavailable")));
     li.append(it);
+    const actions = el("div", "ah-row-actions");
+    const jump = el("button", "ah-open", t("js.alerthist.open") + " ↗");
+    jump.type = "button";
+    actions.append(jump);
+    li.append(actions);
     if (row.type === "armed") {
       const c = el("button", "ah-cancel", t("js.alerthist.cancel"));
       c.type = "button";
       c.title = t("js.alerthist.cancel_title");
       c.setAttribute("aria-label", t("js.alerthist.cancel_title"));
-      li.append(c);
+      actions.prepend(c);
     }
   };
 
@@ -372,11 +380,17 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     }
   };
 
-  const activate = (row: Row): void => {
+  const activate = (row: Row, direct = false): void => {
     if (row.type === "entry" && row.unread && data) {
       data = markRead(data, row.id, new Date(now()).toISOString());
       syncTrigger();
       write("/api/alerts/read", "POST", { id: row.id });
+    }
+    if (row.type === "entry" && !direct && opts.reopenSilent) {
+      const entry = data?.entries.find((e) => e.alert_id === row.id);
+      if (entry) opts.reopenSilent(entry);
+      close(false);
+      return;
     }
     if (!row.sessionAvailable || !row.replyId) {
       hinted.add(row.key);
@@ -402,6 +416,7 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     const entry = li ? rows.get(li.getAttribute("data-key") ?? "") : undefined;
     if (!entry) return;
     if (target.closest(".ah-cancel")) cancelArmed(entry.row);
+    else if (target.closest(".ah-open")) activate(entry.row, true);
     else if (target.closest(".ah-it")) activate(entry.row);
   }
 

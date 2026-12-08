@@ -827,6 +827,11 @@ func (u *commandModalUserCommands) Revision(rid string) string {
 // needed here; shell execution belongs to the separate exec fixtures.
 type commandModalComposer struct{ runner *wsagent.Runner }
 
+func (c commandModalComposer) Root(reply string) (string, uint64, error) {
+	g, e := c.Open(reply)
+	return "", g, e
+}
+
 func (c commandModalComposer) Open(rid string) (uint64, error) {
 	return c.runner.ComposerOpen(rid)
 }

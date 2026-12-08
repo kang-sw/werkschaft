@@ -124,6 +124,9 @@ type Ledger struct {
 	refs           map[string]*refState  // member ref -> parsed history
 	claims         map[string]*commitRec // member id -> claim commit
 	sigCache       map[string]sigInfo
+	sigDiskDigest  string
+	sigDisk        map[string]sigInfo
+	sigDiskStale   int
 	badRefs        []Warning
 
 	// Attachments (attach.go).
@@ -399,13 +402,26 @@ func (l *Ledger) CloneID() string { return l.clone }
 // withLock serializes against this instance and, through a file lock in
 // the store directory, against every other process using the directory.
 func (l *Ledger) withLock(ctx context.Context, fn func() error) error {
+	lockCtx := ctx
+	wait, bounded := ctx.Value(storeLockWaitKey{}).(time.Duration)
+	if bounded {
+		var cancel context.CancelFunc
+		lockCtx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+	gaveUp := func() error {
+		if bounded && ctx.Err() == nil {
+			return ErrBusy
+		}
+		return fmt.Errorf("ledger: store lock: %w", lockCtx.Err())
+	}
 	if !l.mu.TryLock() {
 		retry := time.NewTicker(20 * time.Millisecond)
 		defer retry.Stop()
 		for {
 			select {
-			case <-ctx.Done():
-				return ctx.Err()
+			case <-lockCtx.Done():
+				return gaveUp()
 			case <-retry.C:
 			}
 			if l.mu.TryLock() {
@@ -414,7 +430,10 @@ func (l *Ledger) withLock(ctx context.Context, fn func() error) error {
 		}
 	}
 	defer l.mu.Unlock()
-	locked, err := l.lock.TryLockContext(ctx, 20*time.Millisecond)
+	locked, err := l.lock.TryLockContext(lockCtx, 20*time.Millisecond)
+	if !locked && lockCtx.Err() != nil {
+		return gaveUp()
+	}
 	if err != nil {
 		return fmt.Errorf("ledger: store lock: %w", err)
 	}
@@ -424,6 +443,15 @@ func (l *Ledger) withLock(ctx context.Context, fn func() error) error {
 	defer l.lock.Unlock() //nolint:errcheck
 	l.received = 0
 	return fn()
+}
+
+type storeLockWaitKey struct{}
+
+// WithStoreLockWait bounds acquisition of the instance and store file locks.
+// Expiring only this bound returns ErrBusy. Once acquired, local work retains
+// the caller's full context and timeout.
+func WithStoreLockWait(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, storeLockWaitKey{}, d)
 }
 
 type netWaitKey struct{}

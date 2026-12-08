@@ -551,7 +551,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   c.mpend = { locked: true, rid: 's1', frame: {}, images: [1], ms: [{ topic: 'OLD', text: 'SECRET' }] };
   c.mcomposing = true; c.mraf = c.requestAnimationFrame(() => assert.fail('old selection frame'));
   const resetSource = source('dashboard-session-reset');
-  h.run(resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
+  h.run('var boardSwapGen = 0;\n' + resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
   c.resetSessionDoc = c.resetSessionCommands = c.resetSessionState = () => {};
   c.BoardViewport = { reset() {} };
   c.resetSessionComposer = () => {

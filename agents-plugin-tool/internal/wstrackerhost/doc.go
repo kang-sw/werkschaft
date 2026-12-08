@@ -32,14 +32,19 @@
 // (Sync). Checks run:
 //
 //   - when the process running StartPoll (the dashboard daemon) takes the
-//     poll lock, and every PollInterval after, for every registered store;
-//   - at lead session start (CheckAll), throttled per store by CheckInterval;
+//     poll lock, and every PollInterval after, with per-store exponential
+//     backoff after failures and bounded lock waits;
+//   - at lead session start (CheckAll) when no process holds the poll lock,
+//     throttled per store by CheckInterval;
 //   - before a tracker read when no process holds the poll lock (PreRead),
 //     throttled the same way;
 //   - when a store's drawer opens (Check), unthrottled.
 //
 // An unreachable remote takes the same path as offline: the check is
-// recorded as failed and reads serve the local state.
+// recorded as failed and reads serve the local state. Poll lock contention
+// delays retries without changing the last persisted remote standing. A
+// foreground sync or write resets backoff; a later successful sync recorded
+// by another process clears it on the next round too.
 //
 // A check or sync keeps no local read or write of its store waiting. One
 // call per store talks to the remote at a time, in this process (the

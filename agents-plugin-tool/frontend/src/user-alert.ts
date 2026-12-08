@@ -1,3 +1,4 @@
+import { normalizeAlertCommand, attachCommandHold, type AlertCommand } from "./lib/user-alert-command.ts";
 import { createAlertSynthesizer, defaultTimers } from "./lib/user-alert-sound.ts";
 import type { AlertSynthesizer, AlertSynthesizerOptions, TimerHost } from "./lib/user-alert-sound.ts";
 export { createAlertSynthesizer, ALARM_CADENCE_INTERVAL_MS, ALARM_AUTO_STOP_MS } from "./lib/user-alert-sound.ts";
@@ -25,6 +26,7 @@ export interface UserAlertMetadata {
 }
 
 export interface UserAlertPayload extends AlertAddress {
+  command?: AlertCommand;
   alert_id: string;
   reply_id: string;
   title: string;
@@ -40,6 +42,7 @@ export interface UserAlertDismissPayload {
 }
 
 export interface NormalizedUserAlert extends AlertAddress {
+  command?: AlertCommand;
   alert_id: string;
   reply_id: string;
   title: string;
@@ -164,11 +167,13 @@ export function normalizeUserAlert(raw: unknown): NormalizedUserAlert | null {
     alarm_id: alarmId,
     created_at: createdAt,
     ...normalizeAlertAddress(obj),
+    ...(normalizeAlertCommand(obj.command) ? { command: normalizeAlertCommand(obj.command)! } : {}),
   };
 }
 
 interface CrossTabMessage {
-  type: "claim" | "dismiss";
+  type: "claim" | "dismiss" | "command";
+  command?: AlertCommand;
   alertId: string;
   tabId: string;
   expiresAt?: number;
@@ -207,6 +212,8 @@ export interface UserAlertControllerOptions {
 
 export interface UserAlertController {
   receiveAlert(raw: unknown): Promise<boolean>;
+  reopenSilent(raw: unknown): boolean;
+  handleCommandUpdate(raw: unknown, broadcast?: boolean): void;
   handleRemoteDismiss(alertId: string): void;
   dismiss(alertId: string): void;
   handleNotificationClick(payload: NativeNotifyClickPayload): boolean;
@@ -341,6 +348,23 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
   const claimSettleMs = Math.max(0, options.claimSettleMs ?? CLAIM_SETTLE_MS);
 
   const activeAlerts = new Map<string, NormalizedUserAlert>();
+  const reopenedAlerts = new Map<string, NormalizedUserAlert>();
+  const commandStates = new Map<string, AlertCommand>();
+
+  function rememberCommand(id: string, incoming?: AlertCommand): AlertCommand | undefined {
+    let prior = commandStates.get(id);
+    for (const map of [activeAlerts, reopenedAlerts]) {
+      const command = map.get(id)?.command;
+      if (command && (!prior || command.revision > prior.revision)) prior = command;
+    }
+    if (!incoming || (prior && incoming.revision < prior.revision)) return prior;
+    commandStates.delete(id);
+    commandStates.set(id, incoming);
+    // Match durable history's bounded inventory, including updates received
+    // before a card opens and history responses racing a terminal SSE event.
+    if (commandStates.size > 200) commandStates.delete(commandStates.keys().next().value!);
+    return incoming;
+  }
   const remoteClaims = new Map<string, { tabId: string; expiresAt: number; committed: boolean }>();
   const localPlayed = new Map<string, number>();
   const wonAlerts = new Set<string>();
@@ -353,7 +377,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
   let lastUrgency: UserAlertUrgency = "normal";
 
   function emitChange(): void {
-    onChange(Array.from(activeAlerts.values()));
+    onChange(Array.from(new Map([...activeAlerts, ...reopenedAlerts]).values()));
   }
 
   function emitMetadata(edge?: "fired" | "dismissed"): void {
@@ -782,6 +806,8 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     if (msg.type === "claim") {
       const expiresAt = typeof msg.expiresAt === "number" ? msg.expiresAt : now() + claimLeaseMs;
       recordRemoteClaim(msg.alertId, String(msg.tabId ?? ""), expiresAt, Boolean(msg.committed));
+    } else if (msg.type === "command") {
+      handleCommandUpdate({ alert_id: msg.alertId, command: msg.command }, false);
     } else if (msg.type === "dismiss") {
       handleRemoteDismiss(msg.alertId);
     }
@@ -831,6 +857,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     const alert = normalizeUserAlert(raw);
     if (!alert) return Promise.resolve(false);
 
+    alert.command = rememberCommand(alert.alert_id, alert.command);
     const prevAlert = activeAlerts.get(alert.alert_id);
     const alreadyActive = prevAlert !== undefined;
     activeAlerts.set(alert.alert_id, alert);
@@ -846,6 +873,34 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     }
 
     return electAndDeliver(alert);
+  }
+
+  function reopenSilent(raw: unknown): boolean {
+    if (disposed || isSecondaryWindow()) return false;
+    const alert = normalizeUserAlert(raw);
+    if (!alert) return false;
+    alert.command = rememberCommand(alert.alert_id, alert.command);
+    cancelPendingElection(alert.alert_id);
+    wonAlerts.delete(alert.alert_id);
+    synth.stop(alert.alert_id);
+    reopenedAlerts.set(alert.alert_id, alert);
+    emitChange();
+    return true;
+  }
+
+  function handleCommandUpdate(raw: unknown, broadcast = true): void {
+    if (disposed || !raw || typeof raw !== "object") return;
+    const o = raw as Record<string, unknown>;
+    if (typeof o.alert_id !== "string") return;
+    const command = normalizeAlertCommand(o.command);
+    if (!command) return;
+    if (rememberCommand(o.alert_id, command) !== command) return;
+    for (const map of [activeAlerts, reopenedAlerts]) {
+      const alert = map.get(o.alert_id);
+      if (alert) map.set(o.alert_id, { ...alert, command });
+    }
+    emitChange();
+    if (broadcast) postCrossTab({ type: "command", alertId: o.alert_id, tabId, command });
   }
 
   function handleRemoteDismiss(alertId: string): void {
@@ -871,8 +926,9 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     cancelPendingElection(id);
     wonAlerts.delete(id);
     synth.stop(id);
+    const historyRemoved = reopenedAlerts.delete(id);
     const removed = activeAlerts.delete(id);
-    if (removed) {
+    if (removed || historyRemoved) {
       emitChange();
       emitMetadata("dismissed");
     }
@@ -909,7 +965,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
   }
 
   function getActiveAlerts(): NormalizedUserAlert[] {
-    return Array.from(activeAlerts.values());
+    return Array.from(new Map([...activeAlerts, ...reopenedAlerts]).values());
   }
 
   function dispose(): void {
@@ -937,10 +993,14 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
       storageCleanup = null;
     }
     activeAlerts.clear();
+    reopenedAlerts.clear();
+    commandStates.clear();
   }
 
   return {
     receiveAlert,
+    reopenSilent,
+    handleCommandUpdate,
     handleRemoteDismiss,
     dismiss,
     handleNotificationClick,
@@ -982,11 +1042,14 @@ export interface MountUserAlertsOptions {
   translate?: TranslateFn;
   navigate: (sessionId: string, topic: string) => void;
   onMetadata?: (meta: UserAlertMetadata) => void;
+  localViewer?: boolean;
   controllerOptions?: Omit<UserAlertControllerOptions, "navigate" | "onChange">;
 }
 
 export interface MountedUserAlerts {
   receiveAlert(raw: unknown): Promise<boolean>;
+  reopenSilent(raw: unknown): boolean;
+  handleCommandUpdate(raw: unknown, broadcast?: boolean): void;
   handleRemoteDismiss(alertId: string): void;
   dismiss(alertId: string): void;
   handleNotificationClick(payload: NativeNotifyClickPayload): boolean;
@@ -1008,7 +1071,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
     host.appendChild(stack);
   }
 
-  const rendered = new Map<string, { el: HTMLElement; sig: string }>();
+  const rendered = new Map<string, { el: HTMLElement; sig: string; destroyHold?: () => void }>();
 
   function alertSignature(a: NormalizedUserAlert): string {
     return JSON.stringify(a);
@@ -1059,23 +1122,50 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
           controller.dismiss(target.alert_id);
         },
         dismissFromBanner,
+        options.localViewer === true,
       );
+      const destroyHold = attachCommandHold(doc, nextEl, () => { void runCommand(alert); });
       if (existing) {
+        existing.destroyHold?.();
         existing.el.replaceWith(nextEl);
       } else {
         stack.appendChild(nextEl);
       }
-      rendered.set(alert.alert_id, { el: nextEl, sig });
+      rendered.set(alert.alert_id, { el: nextEl, sig, ...(destroyHold ? { destroyHold } : {}) });
     }
 
     for (const [id, entry] of rendered.entries()) {
       if (!keep.has(id)) {
+        entry.destroyHold?.();
         entry.el.remove();
         rendered.delete(id);
       }
     }
 
     stack.hidden = alerts.length === 0;
+  }
+
+  const runningRequests = new Set<string>();
+  async function runCommand(alert: NormalizedUserAlert): Promise<void> {
+    if (!options.localViewer || runningRequests.has(alert.alert_id)) return;
+    runningRequests.add(alert.alert_id);
+    const button = rendered.get(alert.alert_id)?.el.querySelector<HTMLButtonElement>(".d-ualert-play");
+    if (button) button.disabled = true;
+    try {
+      const fetchFn = options.controllerOptions?.fetchImpl ?? fetch;
+      const res = await fetchFn("/api/alerts/" + encodeURIComponent(alert.alert_id) + "/run", { method: "POST", credentials: "same-origin" });
+      const data = await (res as Response).json() as { command?: unknown; error?: string };
+      // Composer's 202 is followed by the authoritative SSE update. Conflicts
+      // carry current state, which also updates a reopened history instance.
+      if (data.command) controller.handleCommandUpdate({ alert_id: alert.alert_id, command: data.command });
+      else if (!(res as Response).ok && alert.command) controller.handleCommandUpdate({ alert_id: alert.alert_id,
+        command: { ...alert.command, status: (res as Response).status === 410 ? "expired" : "pending", error: data.error || "HTTP " + (res as Response).status } });
+    } catch (error) {
+      if (alert.command) controller.handleCommandUpdate({ alert_id: alert.alert_id, command: { ...alert.command, error: String(error) } });
+    } finally {
+      runningRequests.delete(alert.alert_id);
+      if (button?.isConnected) button.disabled = false;
+    }
   }
 
   controller = createUserAlertController({
@@ -1107,6 +1197,8 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
 
   return {
     receiveAlert: (raw) => controller.receiveAlert(raw),
+    reopenSilent: (raw) => controller.reopenSilent(raw),
+    handleCommandUpdate: (raw, broadcast) => controller.handleCommandUpdate(raw, broadcast),
     handleRemoteDismiss: (alertId) => controller.handleRemoteDismiss(alertId),
     dismiss: (alertId) => controller.dismiss(alertId),
     handleNotificationClick: (payload) => controller.handleNotificationClick(payload),
@@ -1114,6 +1206,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
     dispose: () => {
       stack.removeEventListener("keydown", onKeyDown);
       controller.dispose();
+      for (const item of rendered.values()) item.destroyHold?.();
       rendered.clear();
       stack.remove();
     },

@@ -18,16 +18,17 @@ func TestClosedHistoryRetriesAcrossImageStampChangesUnderNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := whiteboardBridgeFunctions(t, string(asset), "boardImageStamp", "loadClosed") + `
-var stamp='one', requests=[], installed=[], rid='r', boardPaged={}, done=false;
+	script := whiteboardBridgeFunctions(t, string(asset), "boardImageStamp", "decorateClosed", "loadClosed") + `
+var stamp='one', requests=[], installed=[], rid='r', boardSwapGen=0, boardPaged={}, done=false;
 process.on('beforeExit',function(){if(!done){console.error('async closed-history test did not complete');process.exitCode=1;}});
 var window={fetch:true}, doc={querySelector:function(){return {getAttribute:function(){return stamp;}};}};
 function fetch(href){return new Promise(resolve=>requests.push(resolve));}
-function frag(html){return {firstElementChild:{version:html}};}
+function frag(html){return {firstElementChild:{version:html,isConnected:true,appendChild:function(n){n.parentNode=this;},removeChild:function(n){n.isConnected=false;}}};}
+function requestAnimationFrame(fn){Promise.resolve().then(fn);}
 function q(){return [];}
 function boardKeep(){return null;}
 function watchBoard(){} function bandBoard(){} function restoreOpen(){} function bindCapsuleNotes(){} function mermaid(){} function math(){}
-var btn={disabled:false,getAttribute:function(){return '30';},parentNode:{replaceChild:function(page){installed.push(page.version);}}};
+var btn={disabled:false,isConnected:true,setAttribute:function(){},getAttribute:function(){return '30';},parentNode:{replaceChild:function(page){installed.push(page.version);}}};
 function boardTopicPresent(){return false;}
 async function drain(){for(var i=0;i<12;i++)await Promise.resolve();}
 (async function(){

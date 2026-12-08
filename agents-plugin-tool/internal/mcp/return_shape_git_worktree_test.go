@@ -84,7 +84,7 @@ func returnShapeGitWorktreeHandlers(t *testing.T, samples *returnShapeSamples) {
 	if !ok || !filepath.IsAbs(path) || acquired["worker_key"] == "" {
 		t.Fatalf("worktree.acquire missing checkout facts: %v", acquired)
 	}
-	listed := samples.response("worktree.list", s.handleWorktreeList(id, args(map[string]any{})))
+	listed := samples.response("worktree.list", s.handleWorktreeList(ctx, id, args(map[string]any{})))
 	nonempty("worktree.list", "worktrees", listed)
 	samples.response("worktree.release", s.handleWorktreeRelease(ctx, id, args(map[string]any{"path": path})))
 	samples.response("worktree.remove", s.handleWorktreeRemove(id, args(map[string]any{"path": path})))

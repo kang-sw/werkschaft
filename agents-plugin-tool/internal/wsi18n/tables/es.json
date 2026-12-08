@@ -7587,5 +7587,16 @@
   "js.cq.ucmd.edit": "Editar",
   "js.cq.ucmd.run": "Ejecutar",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Cambiar la fuente de desarrollo activa",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Permite cambiar la fuente de desarrollo en ejecución en versiones publicadas. Las versiones de desarrollo siempre lo permiten. Solo global; se comprueba en cada solicitud. La reversión y la recuperación EMS siempre están disponibles."
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Permite cambiar la fuente de desarrollo en ejecución en versiones publicadas. Las versiones de desarrollo siempre lo permiten. Solo global; se comprueba en cada solicitud. La reversión y la recuperación EMS siempre están disponibles.",
+  "js.alert.command.pending": "Comando pendiente",
+  "js.alert.command.running": "En ejecución",
+  "js.alert.command.succeeded": "Ejecución correcta",
+  "js.alert.command.failed": "Error",
+  "js.alert.command.lost": "Resultado perdido",
+  "js.alert.command.expired": "Caducado",
+  "js.alert.command.unavailable": "Líder de origen no disponible",
+  "js.alert.command.play": "Ejecutar",
+  "js.alert.command.hold": "Mantén pulsado 1 segundo para ejecutar",
+  "js.alert.command.exit": "Código de salida {0}",
+  "js.alerthist.open": "Abrir"
 }

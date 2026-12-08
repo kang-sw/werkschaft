@@ -29,10 +29,10 @@ const [base, capturePath] = process.argv.slice(2);
     const rowTpsText = (await rowTps.textContent()).trim();
     assert.equal(rowTpsText, '70 t/s', 'parent subagent row shows 2nd-turn agy rate');
 
-    // Focus the agy subagent's own rail row on the shell page to open its hover card.
+    // Hover the agy subagent's own rail row on the shell page to open its hover card.
     const agyRow = page.locator('#r-rail .rs[data-rid="agychild"]');
     await agyRow.waitFor({ state: 'visible' });
-    await agyRow.locator('.rl').focus();
+    await agyRow.locator('.rl').hover();
     const popup = page.locator('.rpop.shp.rhc');
     await popup.waitFor({ state: 'visible' });
 

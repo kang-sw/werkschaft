@@ -155,7 +155,7 @@
     items = (items || []).filter(function (item) {
       if (!item || !item.h || !item.op) return false;
       if (item.h.isConnected === false) { releasePending(item.h); return false; }
-      return !item.op.busy && !item.op.done;
+      return historyOpLive(item.h, item.op) && !item.op.busy;
     });
     if (!items.length) return;
     var needsSnap = items.some(function (item) { return !item.op.loaded; });
@@ -186,8 +186,10 @@
     });
     var nextSlice = [];
     try {
-      var active = runnable.slice();
+      var active = runnable.slice(), rounds = 0;
       while (active.length) {
+        rounds++;
+        active = active.filter(function (item) { return historyOpLive(item.h, item.op); });
         active.forEach(function (item) {
           var op = item.op, rows = item.rows = [], pending = op.row;
           if (pending) rows.push(pending);
@@ -224,13 +226,13 @@
           if (waiting) return false;
           var hasMore = !!(held && held.children.length);
           if (op.height < WINDOW_PX && hasMore) {
-            if (op.loaded) return true;
+            if (op.loaded && rounds < 2) return true;
             nextSlice.push({ h: item.h, op: op });
             return false;
           }
           if (op.height < WINDOW_PX && op.fallback) {
             op.gap = op.fallback; op.fallback = null; op.direction = 'up';
-            if (op.loaded) return true;
+            if (op.loaded && rounds < 2) return true;
             nextSlice.push({ h: item.h, op: op });
             return false;
           }
@@ -249,7 +251,7 @@
         });
       }
     } finally {
-      runnable.forEach(function (item) { item.touched.forEach(refresh); });
+      runnable.forEach(function (item) { item.touched.forEach(function (gap) { if (gap.isConnected && gap.parentElement) refresh(gap); }); });
       runnable.forEach(function (item) {
         if (item.changed && item.addedHeight > 0) {
           item.h._wbHistoryHeight = (item.h._wbHistoryHeight || 0) + item.addedHeight;
@@ -265,8 +267,7 @@
       runnable.forEach(function (item) { item.kept.apply(); });
       runnable.forEach(function (item) { if (item.changed && item.op.pin) item.op.pin.apply(); });
       if (nextSlice.length) {
-        var queued = nextSlice.slice();
-        scheduleSlice(function () { progressBatch(queued); });
+        continueHistoryFill(nextSlice.slice());
       }
     }
   }
@@ -279,7 +280,7 @@
     // An owner load re-arms the fold: it runs only after the card has been
     // in view since this load and then fully left it.
     h._wbHistoryOut = false;
-    var op = { gap: gap, direction: direction, fallback: fallback, height: 0, row: null, loaded: true };
+    var op = { gap: gap, direction: direction, fallback: fallback, height: 0, row: null, loaded: true, drainWhilePaused: true };
     var below = pinned && direction === 'up' && gap.nextElementSibling;
     if (below && below.matches('.timeline-row')) op.pin = kit.pin(below);
     h._wbHistoryPending.push(op);
@@ -461,157 +462,6 @@
     }, function (e) { clearAll(); throw e; });
   }
   function named(list, attr, name) { return Array.from(list).filter(function (n) { return n.getAttribute(attr) === name; }); }
-  function fillRoots(roots, full) {
-    var filled = 0;
-    var lazyGaps = [], lazyBodies = [];
-    (roots || []).forEach(function (r) {
-      if (!r || r.nodeType !== 1) return;
-      if (r.matches && r.matches('.history-gap[data-lazy]')) lazyGaps.push(r);
-      else if (r.querySelectorAll) lazyGaps = lazyGaps.concat(Array.from(r.querySelectorAll('.history-gap[data-lazy]')));
-      if (r.matches && r.matches('.entry-body[data-lazy]')) lazyBodies.push(r);
-      else if (r.querySelectorAll) lazyBodies = lazyBodies.concat(Array.from(r.querySelectorAll('.entry-body[data-lazy]')));
-    });
-    var fullGaps = Array.from(full.querySelectorAll('.history-gap'));
-    // A lazily rendered (tail=) section fills no gap: its own gaps are lazy.
-    var same = lazyGaps.length === fullGaps.length && lazyGaps.every(function (g, i) {
-      return !lazy(fullGaps[i]) && ['data-count', 'data-from', 'data-to'].every(function (a) { return g.getAttribute(a) === fullGaps[i].getAttribute(a); });
-    });
-    if (same) lazyGaps.forEach(function (g, i) {
-      var held = payload(g), rows = payload(fullGaps[i]);
-      if (!held || !rows) return;
-      while (rows.firstChild) held.appendChild(rows.firstChild);
-      g.removeAttribute('data-lazy');
-      filled++;
-    });
-    else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) { filled += rangeFillGap(g, full); });
-    if (lazyBodies.length) {
-      var entries = Array.from(full.querySelectorAll('.wb-entry[data-entry]'));
-      lazyBodies.forEach(function (body) {
-        var entry = body.closest && body.closest('.wb-entry'), id = entry && entry.getAttribute('data-entry');
-        var match = id && named(entries, 'data-entry', id)[0], src = match && match.querySelector('.entry-panel > .entry-body');
-        if (!src || lazy(src)) return;
-        while (src.firstChild) body.appendChild(src.firstChild);
-        body.removeAttribute('data-lazy');
-        filled++;
-      });
-    }
-    return filled;
-  }
-  function fillTopic(section, full) { return fillRoots([section], full); }
-  function deferredTemplates(root, lazyOnly, name) {
-    if (!root) return [];
-    var sel = lazyOnly ? 'template[data-history-topic][data-lazy]' : 'template[data-history-topic]';
-    var list = root.querySelectorAll ? Array.from(root.querySelectorAll(sel)) : [];
-    if (root.matches && root.matches(sel)) list.unshift(root);
-    return name ? named(list, 'data-history-topic', name) : list;
-  }
-  function topicNeedsHydrate(root, name, getDetachedRoots) {
-    if (!root || root.isConnected === false || !name) return false;
-    var sections = root.querySelectorAll ? named(root.querySelectorAll('section.topic[data-topic]'), 'data-topic', name) : [];
-    if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === name) sections.unshift(root);
-    sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
-    if (sections.length) return true;
-    if (deferredPending(root, name).length) return true;
-    var detached = getDetachedRoots && getDetachedRoots(name);
-    return !!(detached && detached.some(lazyIn));
-  }
-  function hydrateOne(root, t, getDetachedRoots) {
-    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return 0;
-    if (!root || root.isConnected === false) return 0;
-    var sections = root.querySelectorAll ? named(root.querySelectorAll('section.topic[data-topic]'), 'data-topic', t.name) : [];
-    if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === t.name) sections.unshift(root);
-    sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
-    var detached = getDetachedRoots && getDetachedRoots(t.name);
-    var hasDetached = !!(detached && detached.some(lazyIn));
-    var deferred = deferredPending(root, t.name);
-    if (!sections.length && !deferred.length && !hasDetached) return 0;
-    var parsed = document.createElement('template');
-    parsed.innerHTML = t.html;
-    var full = parsed.content.querySelector('section.topic');
-    if (!full) return 0;
-    var filled = 0;
-    deferred.forEach(function (slot) {
-      if (!lazy(slot)) { filled += fillRoots([slot.content.querySelector('section.topic')], full.cloneNode(true)); return; }
-      var imported = document.importNode ? document.importNode(full, true) : full.cloneNode(true);
-      slot.content.appendChild(imported);
-      slot.removeAttribute('data-lazy');
-      filled++;
-    });
-    sections.forEach(function (section, i) {
-      var source = i < sections.length - 1 || hasDetached ? full.cloneNode(true) : full;
-      var n = fillTopic(section, source);
-      if (!n) return;
-      histories(section).forEach(admitted);
-      filled += n;
-    });
-    if (hasDetached) filled += fillRoots(detached, full);
-    return filled;
-  }
-  function hydrateWith(root, topics, getDetachedRoots) {
-    var filled = 0;
-    (topics || []).forEach(function (t) { filled += hydrateOne(root, t, getDetachedRoots); });
-    return filled;
-  }
-  // Shared topic-parse queue: spreads hydrateWith template parses over
-  // session-scoped slices with at most one full-topic parse per slice.
-  var hydrateQueue = [], hydrateScheduled = '', hydrateSliceHandle = null;
-  function runHydrateSlice() {
-    hydrateScheduled = '';
-    hydrateSliceHandle = null;
-    while (hydrateQueue.length) {
-      var job = hydrateQueue.shift();
-      if (job.epoch !== historyEpoch) {
-        if (job.onDone) job.onDone(0, true);
-        continue;
-      }
-      if (!topicNeedsHydrate(job.root, job.topic && job.topic.name, job.getDetachedRoots)) {
-        if (job.onDone) job.onDone(0, false);
-        continue;
-      }
-      var n = hydrateOne(job.root, job.topic, job.getDetachedRoots);
-      if (job.onDone) job.onDone(n, false);
-      break;
-    }
-    if (hydrateQueue.length) {
-      hydrateScheduled = 'slice';
-      hydrateSliceHandle = scheduleSlice(runHydrateSlice);
-    }
-  }
-  function enqueueHydrate(root, topics, getDetachedRoots, onEachDone, opt) {
-    var list = (topics || []).filter(function (t) { return t && typeof t.name === 'string' && typeof t.html === 'string'; });
-    if (!list.length) return Promise.resolve(0);
-    var epoch = historyEpoch, remaining = list.length, total = 0;
-    // Explicit work has its own microtask slices: it cannot be parked behind
-    // an automatic queue waiting for visibility, idle time, or an rAF.
-    if (opt && opt.immediate) return Promise.all(list.map(function (t) {
-      return Promise.resolve().then(function () {
-        var cancelled = epoch !== historyEpoch;
-        var n = !cancelled && topicNeedsHydrate(root, t.name, getDetachedRoots) ? hydrateOne(root, t, getDetachedRoots) : 0;
-        if (onEachDone) onEachDone(t, n, cancelled);
-        return n;
-      });
-    })).then(function (counts) { return counts.reduce(function (sum, n) { return sum + n; }, 0); });
-    return new Promise(function (resolve) {
-      list.forEach(function (t) {
-        hydrateQueue.push({
-          epoch: epoch,
-          root: root,
-          topic: t,
-          getDetachedRoots: getDetachedRoots,
-          onDone: function (n, cancelled) {
-            total += n;
-            if (onEachDone) onEachDone(t, n, cancelled);
-            if (--remaining === 0) resolve(total);
-          }
-        });
-      });
-      if (!hydrateScheduled) {
-        hydrateScheduled = 'slice';
-        hydrateSliceHandle = scheduleSlice(runHydrateSlice);
-      }
-    });
-  }
-  function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
   // targets holds the lazy loadTarget misses in flight by id, one per root
   // asked (a jump tries every board box). loading(id), asked right after
   // loadTarget returned null, is the promise of those loads (true once the

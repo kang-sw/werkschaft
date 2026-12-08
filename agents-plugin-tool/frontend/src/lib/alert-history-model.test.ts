@@ -150,3 +150,12 @@ test("row signature changes with rendered content only", () => {
   assert.notEqual(rowSignature({ ...row, unread: false }, "1m"), sig);
   assert.notEqual(rowSignature({ ...row, sessionAvailable: false }, "1m"), sig);
 });
+
+test("command status and availability survive history parsing and invalidate row patches", () => {
+ const p=parseHistory({entries:[{alert_id:"cmd",command:{label:"Run",line:"true",status:"pending",available:true}}]})!;
+ const row=buildRows(p,"all",t)[0]!;
+ assert.equal(row.command?.line,"true");
+ const signature=rowSignature(row,"");
+ assert.notEqual(rowSignature({...row,command:{...row.command!,available:false}},""),signature);
+ assert.notEqual(rowSignature({...row,command:{...row.command!,status:"running",exec_id:"job"}},""),signature);
+});
