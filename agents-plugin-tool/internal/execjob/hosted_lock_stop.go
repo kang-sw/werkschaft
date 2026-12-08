@@ -1,10 +1,12 @@
 package execjob
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -110,4 +112,55 @@ func (h *Hosted) reapHolderLocks(holder string) error {
 		}
 	}
 	return result
+}
+
+// fenceStoppedLock is explicit stop authority, unlike the passive shutdown census.
+// Fence terminates the domain even when peer controllers pin its named job handle.
+func (h *Hosted) fenceStoppedLock(j *hostedJob) error {
+	h.mu.Lock()
+	row := j.row
+	h.mu.Unlock()
+	if row.LockDomain == "" || row.LockProfile != "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var empty bool
+	var err error
+	if f, ok := h.opts.Locks.(interface {
+		FenceDomain(context.Context, string, string) (bool, error)
+	}); ok {
+		empty, err = f.FenceDomain(ctx, row.LockLane, row.LockDomain)
+	} else {
+		err = errors.New("lock domain fencer is unavailable")
+	}
+	var failure error
+	if !empty || err != nil {
+		failure = fmt.Errorf("locked domain %s is not proven empty after explicit stop (domain remained non-empty or OS proof is unavailable)", row.LockDomain)
+		if err != nil {
+			failure = fmt.Errorf("%w: %v", failure, err)
+		}
+	}
+	if failure == nil && !row.LockJobBreakaway {
+		return nil
+	}
+	h.mu.Lock()
+	if failure != nil {
+		if j.row.Error != "" {
+			j.row.Error += "; "
+		}
+		j.row.Error += failure.Error()
+		j.row.LockNotice = failure.Error()
+	}
+	if row.LockJobBreakaway {
+		const caveat = "job_breakaway enabled: broken-away helpers are outside JobObject accounting"
+		if j.row.LockNotice != "" {
+			j.row.LockNotice += "; "
+		}
+		j.row.LockNotice += caveat
+	}
+	saved, rev := h.snapLocked(j)
+	h.mu.Unlock()
+	h.save(j, saved, rev)
+	return failure
 }

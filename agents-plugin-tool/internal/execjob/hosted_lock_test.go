@@ -36,6 +36,12 @@ func (p *testLockProjector) Untrack(domain string) {
 	delete(p.tracked, domain)
 	p.untracked = append(p.untracked, domain)
 }
+
+// Fake holders in these unit tests never create an OS domain.
+func (p *testLockProjector) FenceDomain(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
 func (p *testLockProjector) Status(string, string) (string, int) { return "queued", 2 }
 
 func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
