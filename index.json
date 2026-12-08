@@ -528,7 +528,14 @@
       "registered_at": "2026-12-08T01:26:19Z"
     },
     "261208-feat-wslive-model-evidence-append-only-ndjson-log": {
-      "registered_at": "2026-12-08T06:45:13Z"
+      "registered_at": "2026-12-08T06:45:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T10:30:28Z"
+      }
     }
   }
 }
