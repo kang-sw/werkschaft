@@ -11,7 +11,11 @@
     next: '<polyline points="9 18 15 12 9 6"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
-    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-8 3-12 7"/>',
+    agent: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/>',
+    caret: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
   };
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
@@ -72,6 +76,7 @@
     E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
     E.clear.addEventListener("click", lkClearHistory);
+    lkDemoButton(act, E.clear); // LIVE-SOURCE PREVIEW DEMO — remove before final merge
     var rf = act.appendChild(lkBtn("lk-ibtn", lkT("js.lk.refresh"), "refresh"));
     rf.id = "lk-refresh";
     rf.addEventListener("click", lkLoad);
@@ -239,7 +244,7 @@
   }
 
   function lkFind(id) {
-    var v = lk.view, r = null;
+    var v = lkData(), r = null;
     if (!v || !id) return null;
     [["active", v.active], ["queued", v.queued], ["history", v.history]].some(function (p) {
       var it = p[1].filter(function (x) { return x.attempt_id === id; })[0];
@@ -248,7 +253,7 @@
     });
     return r;
   }
-  function lkHostOf(id) { return (lk.view && lk.view.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
+  function lkHostOf(id) { var d = lkData(); return (d && d.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
   function lkStatusText(kind, it) {
     var c = lkStatusCls(kind, it);
     if (kind === "queued") return it.queue_position ? lkT("js.lk.st.queued", it.queue_position) : lkT("js.lk.st.queued.np");
@@ -261,7 +266,7 @@
   }
 
   function lkRenderTimeline() {
-    var E = lk.E, v = lk.view;
+    var E = lk.E, v = lkData(), rv = lk.view;
     if (!E) return;
     var b = lkCurView();
     lk.span = b.span;
@@ -278,7 +283,7 @@
     lkAttr(E.now, "data-paused", String(!b.follow));
     var sl = lkSpanLabel(b.span);
     if (E.span.textContent !== sl) E.span.textContent = sl;
-    E.clear.disabled = !v || !v.history.length;
+    E.clear.disabled = !rv || !rv.history.length;
     var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
@@ -453,6 +458,33 @@
     var segs = lkSessionSegs(it).concat(lkSubagents(it));
     return segs.length ? segs.join(" / ") : lkItemStem(it, t);
   }
+  // The session hierarchy as one row per level (root, branch, lead, then each
+  // subagent one level deeper); empty fields drop out. Without a session_path
+  // (external holders, evicted history, older payloads) one row carries the
+  // worker stem / owner. No row ever joins levels with a separator.
+  function lkSessionTree(it, t) {
+    var sp = it && it.session_path, rows = [], root = sp && (sp.root_dir || sp.root_name);
+    if (root) rows.push({ kind: "root", depth: 0, text: String(root) });
+    if (sp && sp.branch) rows.push({ kind: "branch", depth: 0, text: String(sp.branch) });
+    if (sp && sp.lead_label) rows.push({ kind: "lead", depth: 0, text: String(sp.lead_label) });
+    lkSubagents(it).forEach(function (s, i) { rows.push({ kind: "sub", depth: i + 1, text: s }); });
+    if (!rows.length) {
+      var stem = lkItemStem(it, t);
+      if (stem) rows.push({ kind: "lead", depth: 0, text: stem });
+    }
+    return rows;
+  }
+  // Compact bar labels: the lead first (it always survives), then the subagent
+  // count, then branch and root, which the CSS reveals only on wider bars.
+  function lkBarParts(it, t) {
+    var sp = it && it.session_path, root = sp && (sp.root_dir || sp.root_name);
+    return {
+      lead: (sp && sp.lead_label) || lkItemStem(it, t),
+      subN: lkSubagents(it).length,
+      branch: (sp && sp.branch) ? String(sp.branch) : "",
+      root: root ? String(root) : ""
+    };
+  }
   // The muted secondary line: session first, then repo/subdir, then lane/owner
   // only when nothing else says where the work runs. Never a command. With a
   // session_path the identity line already carries root/branch/lead, so only
@@ -486,6 +518,32 @@
     return s || String(cmd);
   }
   // --- end lk view pure helpers
+
+  // The vertical session tree (tooltip and inspector): one icon-prefixed row
+  // per level, each subagent a caret deeper.
+  function lkTreeEl(it, cls) {
+    var box = lkEl("div", "lk-tree" + (cls ? " " + cls : ""));
+    lkSessionTree(it).forEach(function (r) {
+      var row = box.appendChild(lkEl("div", "lk-tree-row is-" + r.kind));
+      if (r.depth) row.style.paddingLeft = "calc(10px + " + r.depth * 12 + "px)";
+      row.appendChild(lkSvg(LK_ICO[r.kind === "sub" ? "caret" : r.kind === "lead" ? "agent" : r.kind])).setAttribute("class", "lk-tree-ico");
+      row.appendChild(lkEl("span", "lk-tree-txt", r.text));
+    });
+    return box;
+  }
+  // The compact bar label; CSS container queries on the bar decide how much shows.
+  function lkBarLabel(it, cls) {
+    var p = lkBarParts(it), box = lkEl("span", cls);
+    box.appendChild(lkEl("span", "lk-bp-lead", p.lead));
+    if (p.subN) box.appendChild(lkEl("span", "lk-bp-sub", "↳" + p.subN));
+    [["branch", p.branch], ["root", p.root]].forEach(function (c) {
+      if (!c[1]) return;
+      var x = box.appendChild(lkEl("span", "lk-bp-ctx is-" + c[0]));
+      x.appendChild(lkSvg(LK_ICO[c[0]])).setAttribute("class", "lk-bp-ico");
+      x.appendChild(lkEl("span", "lk-bp-txt", c[1]));
+    });
+    return box;
+  }
 
   function lkAppendBadges(parent, it, compact) {
     var added = 0;
@@ -537,7 +595,7 @@
   function lkHistBar(tr, x, h, b) {
     var start = x.started_at || x.enqueued_at || x.finished_at, g = lkSpanGeom(start, x.finished_at || start, b, lk.tw);
     if (!g) return;
-    var width = g.width, narrow = lk.tw > 0 && width / 100 * lk.tw < 30;
+    var width = g.width, narrow = lk.tw > 0 && width / 100 * lk.tw < 44;
     var bar = tr.appendChild(lkBtn("lk-bar is-hist out-" + (x.outcome || "fail") + (narrow ? " is-narrow" : "") + (lk.sel === x.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "history", x, h.name) ? "" : " is-dimmed")));
     bar.style.left = g.left.toFixed(3) + "%";
     bar.style.width = width.toFixed(3) + "%";
@@ -545,7 +603,7 @@
     bar.setAttribute("aria-label", h.name + " " + x.slot + " " + stem + " " + lkStatusText("history", x));
     if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
     lkAppendBadges(bar, x, true);
-    bar.appendChild(lkEl("span", "lk-bar-lbl", stem));
+    bar.appendChild(lkBarLabel(x, "lk-bar-lbl"));
     if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
     lkBarEvents(bar, "history", x, h);
   }
@@ -569,7 +627,7 @@
     c.style.maxWidth = (g.tail ? Math.max(g.width, 99.5 - g.left) / g.width * 100 : 100).toFixed(2) + "%";
     var top = c.appendChild(lkEl("div", "lk-run-top"));
     top.appendChild(lkEl("i", "lk-run-dot"));
-    top.appendChild(lkEl("span", "lk-run-addr", lkSessionLeadLabel(a)));
+    top.appendChild(lkBarLabel(a, "lk-run-addr"));
     lkAppendBadges(top, a, true);
     var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a);
     if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
@@ -600,7 +658,7 @@
     lk.E.modal.querySelectorAll(".lk-host-qbadge[aria-expanded='true']").forEach(function (q) { q.setAttribute("aria-expanded", "false"); });
   }
   function lkQRender(anchor) {
-    var E = lk.E, v = lk.view, h = v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
+    var E = lk.E, v = lkData(), h = v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
     E.modal.querySelectorAll(".lk-host-qbadge").forEach(function (q) {
       var on = !!h && q.getAttribute("data-host-qbadge") === h.id;
       if (on && !anchor) anchor = q;
@@ -647,7 +705,7 @@
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
     }
-    T.appendChild(lkEl("div", "lk-tip-stem lk-tip-chain", lkSessionFullChain(it)));
+    T.appendChild(lkTreeEl(it, "lk-tip-tree"));
     if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
@@ -724,7 +782,7 @@
       }
     }
     var who = I.appendChild(lkEl("div", "lk-insp-who")), isub = lkItemSub(it);
-    who.appendChild(lkEl("strong", "lk-insp-stem lk-insp-chain", lkSessionFullChain(it)));
+    who.appendChild(lkTreeEl(it, "lk-insp-tree"));
     if (isub) who.appendChild(lkEl("span", "lk-insp-sub", isub));
     if (it.cwd) who.appendChild(lkEl("span", "lk-insp-cwd", it.cwd)).title = it.cwd;
     var r2 = I.appendChild(lkEl("div", "lk-insp-r2")), cmd = r2.appendChild(lkEl("code", "lk-insp-cmd", "$ " + lkCmdDisplay(it.command)));

@@ -186,6 +186,78 @@
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
   var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
 
+  /* LIVE-SOURCE PREVIEW DEMO — remove before final merge
+     Fixture lanes, jobs and history laid over the real view so the timeline can
+     be judged live (pan, pinch, nice ticks, the session tree). On by default in
+     this preview; the header pill toggles it and remembers the choice. Removing
+     the block also means: lkData() -> lk.view, and drop the lkDemoButton call in
+     lkBuild. Everything here is deterministic for a given anchor time t0. */
+  // --- lk demo
+  var LK_DEMO_KEY = "ws.lkDemo";
+  function lkDemoView(t0) {
+    var M = 60000, H = 3600000, W = "worktree-261019-1353", cwd = "D:/Workspace/Repos/.ws-worktrees/devenv/";
+    var A = { root_dir: W, branch: "strata", lead_label: "메인", subagents: [] };
+    var B = { root_dir: "devenv", branch: "impl/develop/fe-lock-monitor-pan-zoom", lead_label: "논의", subagents: ["reviewer-1"] };
+    var hosts = [
+      { id: "demo-w5090", name: "w5090 · demo", domain: "remote", status: "connected", slots: [{ key: "heavy", lane: "heavy" }, { key: "multi#0", lane: "multi", capacity: 2, slot_index: 0 }, { key: "multi#1", lane: "multi", capacity: 2, slot_index: 1 }] },
+      { id: "demo-local", name: "Local · demo", domain: "local", status: "online", slots: [{ key: "heavy", lane: "heavy" }, { key: "light", lane: "light" }] }
+    ];
+    var active = [
+      { attempt_id: "demo-run-excl", host_id: "demo-w5090", slot: "multi#0", lane: "multi", slot_index: 0, capacity: 2, slots: [0, 1], exclusive: true, state: "running", profile: "w5090", pid: 4242, timeout_sec: 3600, started_at: t0 - 14 * M, command: "go test ./... -race -count=1", cwd: cwd + W,
+        session_path: { root_dir: W, branch: "strata", lead_label: "메인", subagents: ["Oracle", "/MP-WPO 제거 + 5개 vcxproj /MP + build.ps1 x64 툴셋 ((906)=a)"] } },
+      { attempt_id: "demo-run-user", host_id: "demo-local", slot: "heavy", lane: "heavy", state: "running", priority: "user", pid: 777, timeout_sec: 900, started_at: t0 - 3 * M, command: "node build.mjs --install", cwd: cwd + "clergyman-lushly-election/agents-plugin-tool/frontend", session_path: B }
+    ];
+    var queued = [{ attempt_id: "demo-q1", host_id: "demo-w5090", slot: "heavy", lane: "heavy", queue_position: 1, enqueued_at: t0 - 4 * M, cancelable: false, owner: "claude", command: "go vet ./...", cwd: cwd + W, session_path: A }];
+    // [host, slot, finished ago, duration, outcome]
+    var rows = [
+      ["demo-w5090", "heavy", 5 * M, 3 * M, "pass"], ["demo-w5090", "heavy", 22 * M, 9 * M, "fail"], ["demo-w5090", "heavy", 1.5 * H, 25 * M, "timeout"],
+      ["demo-w5090", "heavy", 6 * H, 14 * M, "pass"], ["demo-w5090", "heavy", 18 * H, 40 * M, "pass"], ["demo-w5090", "heavy", 36 * H, 55 * M, "fail"],
+      ["demo-w5090", "multi#1", 1.5 * H, 7 * M, "pass"], ["demo-w5090", "multi#1", 6 * H, 6000, "pass"],
+      ["demo-local", "heavy", 5 * M, 45000, "pass"], ["demo-local", "heavy", 22 * M, M, "fenced"], ["demo-local", "heavy", 18 * H, 20 * M, "pass"], ["demo-local", "heavy", 36 * H, 8000, "pass"]
+    ];
+    var history = rows.map(function (r, i) {
+      var multi = r[1].indexOf("#") > 0, code = r[4] === "pass" ? 0 : r[4] === "fail" ? 1 : r[4] === "timeout" ? 124 : null;
+      return { attempt_id: "demo-h" + i, host_id: r[0], slot: r[1], lane: multi ? "multi" : r[1], slot_index: multi ? 1 : undefined, capacity: multi ? 2 : undefined, outcome: r[4], exit_code: code, signal: r[4] === "fenced" ? "SIGKILL" : "",
+        started_at: t0 - r[2] - r[3], finished_at: t0 - r[2], duration_ms: r[3], timeout_sec: r[4] === "timeout" ? 1800 : 0, command: r[1] === "heavy" ? "go test ./internal/..." : "make lint", cwd: cwd + W, session_path: i % 3 === 2 ? B : A };
+    });
+    return { hosts: hosts, active: active, queued: queued, history: history };
+  }
+  // The demo lanes come first so they are what the modal opens on.
+  function lkDemoMerge(v, t0) {
+    var d = lkDemoView(t0), r = v || {};
+    return { rev: r.rev, can_fence: r.can_fence, summary: r.summary || {}, hosts: d.hosts.concat(r.hosts || []), active: d.active.concat(r.active || []), queued: d.queued.concat(r.queued || []), history: d.history.concat(r.history || []) };
+  }
+  function lkDemoRead() {
+    try { return window.localStorage.getItem(LK_DEMO_KEY) !== "0"; } catch (x) { return true; }
+  }
+  lk.demo = lkDemoRead();
+  lk.demoT0 = Date.now();
+  lk.demoCache = null;
+  // The view every renderer reads: the real one, or the real one under the demo.
+  function lkData() {
+    var v = lk.view;
+    if (!lk.demo) return v;
+    if (!lk.demoCache || lk.demoCache.src !== v) lk.demoCache = { src: v, out: lkDemoMerge(v, lk.demoT0) };
+    return lk.demoCache.out;
+  }
+  function lkDemoButton(act, before) {
+    var b = lkBtn("lk-ctrl-btn lk-demo-btn", "미리보기 전용: 가짜 데이터를 실제 데이터 위에 겹쳐 표시합니다", "", "데모 데이터");
+    b.id = "lk-demo-toggle";
+    var sync = function () { b.setAttribute("aria-pressed", String(lk.demo)); };
+    b.addEventListener("click", function () {
+      lk.demo = !lk.demo;
+      lk.demoT0 = Date.now();
+      lk.demoCache = null;
+      if (!lk.demo && lk.sel.indexOf("demo-") === 0) lk.sel = "";
+      try { window.localStorage.setItem(LK_DEMO_KEY, lk.demo ? "1" : "0"); } catch (x) {}
+      sync();
+      lkRender();
+    });
+    sync();
+    act.insertBefore(b, before);
+  }
+  // --- end lk demo
+
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
     var e = document.createElement(tag);

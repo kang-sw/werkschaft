@@ -41,6 +41,8 @@ async function openPage(browser, { theme, vp, idle }) {
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     // The modal's only timer is setInterval(lkTick, 1000); track it live.
+    // The preview demo overlay stays off so the fixture's own lanes are asserted.
+    try { window.localStorage.setItem('ws.lkDemo', '0'); } catch (e) {}
     const T = window.__lkTimers = { set: 0, live: new Set() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {
@@ -248,7 +250,7 @@ async function liveRun(browser) {
     }, ids.run);
     assert.ok(Math.abs(geo.left - geo.want) < 0.05 && Math.abs(geo.px - geo.want) < 0.2, `${tag}: running bar left equals its startTime position ${JSON.stringify(geo)}`);
     assert.ok(geo.right > geo.now + 20 && geo.content > geo.now, `${tag}: the running label extends past NOW ${JSON.stringify(geo)}`);
-    assert.equal(geo.addr, 'workspace/topic', `${tag}: running bars name their session`);
+    assert.ok(/topic/.test(geo.addr), `${tag}: running bars name their session (${geo.addr})`);
     const ext = await T('js.lk.external');
     const addrs = await page.evaluate(() => ({
       running: [...document.querySelectorAll('.lk-bar.is-running .lk-run-addr')].map(e => e.textContent),

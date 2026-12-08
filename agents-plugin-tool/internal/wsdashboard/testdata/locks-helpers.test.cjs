@@ -574,6 +574,100 @@ test('session_path drives compact lead labels and the full hover/inspector chain
   assert.equal(viewCtx.lkItemSub({ cwd: 'D:/r/devenv', session_path: { root_dir: 'devenv', lead_label: 'L' } }, tr), '');
 });
 
+test('session tree: one icon row per level, subagents a level deeper, no joined separators', () => {
+  const viewCtx = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const rows = it => Array.from(viewCtx.lkSessionTree(it), r => ({ ...r }));
+  const nested = { session_path: { root_dir: 'worktree-261019-1353', branch: 'strata', lead_label: '메인', subagents: ['Oracle', '/MP-WPO 제거 + 5개 vcxproj /MP'] } };
+  assert.deepEqual(rows(nested), [
+    { kind: 'root', depth: 0, text: 'worktree-261019-1353' },
+    { kind: 'branch', depth: 0, text: 'strata' },
+    { kind: 'lead', depth: 0, text: '메인' },
+    { kind: 'sub', depth: 1, text: 'Oracle' },
+    { kind: 'sub', depth: 2, text: '/MP-WPO 제거 + 5개 vcxproj /MP' },
+  ], 'a slash inside a label stays inside its own row');
+  // Empty fields drop out; root_name is accepted for root_dir.
+  assert.deepEqual(rows({ session_path: { root_name: 'devenv', lead_label: 'L', subagents: ['', 'c'] } }), [
+    { kind: 'root', depth: 0, text: 'devenv' }, { kind: 'lead', depth: 0, text: 'L' }, { kind: 'sub', depth: 1, text: 'c' },
+  ]);
+  // Without a session_path: the worker stem / owner, as one lead row.
+  assert.deepEqual(rows({ cwd: 'D:/r/.ws-worktrees/devenv/wt-a/internal' }), [{ kind: 'lead', depth: 0, text: 'wt-a' }]);
+  assert.deepEqual(rows({ owner: 'abc' }), [{ kind: 'lead', depth: 0, text: 'abc' }]);
+  assert.deepEqual(rows({ session_path: {}, session_address: 's/1' }), [{ kind: 'lead', depth: 0, text: 's/1' }]);
+  assert.deepEqual(rows({}), []);
+  assert.deepEqual(rows(null), []);
+});
+
+test('bar parts: lead first, subagent count, branch and root as optional context', () => {
+  const viewCtx = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const parts = it => ({ ...viewCtx.lkBarParts(it) });
+  assert.deepEqual(parts({ session_path: { root_dir: 'devenv', branch: 'strata', lead_label: '메인', subagents: ['a', 'b'] } }), { lead: '메인', subN: 2, branch: 'strata', root: 'devenv' });
+  assert.deepEqual(parts({ session_path: { root_dir: 'devenv', lead_label: '논의' } }), { lead: '논의', subN: 0, branch: '', root: 'devenv' });
+  // No lead label: the worker stem keeps the bar legible.
+  assert.deepEqual(parts({ cwd: 'D:/r/.ws-worktrees/devenv/wt-a', session_path: { root_dir: 'devenv', branch: 'b' } }), { lead: 'wt-a', subN: 0, branch: 'b', root: 'devenv' });
+  assert.deepEqual(parts({ session_address: 'workspace/topic' }), { lead: 'workspace/topic', subN: 0, branch: '', root: '' });
+  // The tiers live in CSS: container queries on the bar, branch before root.
+  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  assert.match(css, /\.lk-bar \{ container-type: inline-size; \}/);
+  assert.match(css, /@container \(min-width: 115px\) \{ \.lk-bp-ctx\.is-branch/);
+  assert.match(css, /@container \(min-width: 210px\) \{ \.lk-bp-ctx\.is-root/);
+  assert.match(css, /@container \(max-width: 44px\)/);
+});
+
+// The preview demo lives in one marked block and stays deterministic for a given anchor.
+test('demo fixture: 2 running, 1 queued, a 48 h spread of history, valid lanes', () => {
+  const demoSrc = extractBlock(modelSrc, /  \/\/ --- lk demo/, /  \/\/ --- end lk demo/);
+  assert.match(modelSrc, /LIVE-SOURCE PREVIEW DEMO — remove before final merge/);
+  const dctx = vm.createContext({ window: { localStorage: { getItem: () => '0' } }, Date, lk: {} });
+  vm.runInContext(demoSrc, dctx);
+  assert.equal(dctx.lk.demo, false, 'a stored "0" turns the demo off');
+  const d = dctx.lkDemoView(NOW);
+  assert.deepEqual(JSON.parse(JSON.stringify(dctx.lkDemoView(NOW))), JSON.parse(JSON.stringify(d)), 'deterministic');
+  assert.equal(d.active.length, 2);
+  assert.equal(d.queued.length, 1);
+  assert.ok(d.history.length >= 10 && d.history.length <= 12, 'history ' + d.history.length);
+  const slotsOf = id => d.hosts.find(h => h.id === id).slots.map(s => s.key);
+  for (const x of [...d.active, ...d.queued, ...d.history]) assert.ok(slotsOf(x.host_id).includes(x.slot), x.attempt_id + ' sits on a real slot');
+  const ids = [...d.active, ...d.queued, ...d.history].map(x => x.attempt_id);
+  assert.equal(new Set(ids).size, ids.length, 'unique ids');
+  const ago = x => NOW - x.finished_at;
+  for (const [lo, hi] of [[4 * MIN, 6 * MIN], [20 * MIN, 24 * MIN], [1.4 * H, 1.6 * H], [5.9 * H, 6.1 * H], [17.9 * H, 18.1 * H], [35.9 * H, 36.1 * H]]) {
+    assert.ok(d.history.some(x => ago(x) >= lo && ago(x) <= hi), 'history around ' + lo / MIN + 'm ago');
+  }
+  assert.ok(d.history.every(x => ago(x) < 48 * H && x.started_at < x.finished_at && x.duration_ms === x.finished_at - x.started_at));
+  assert.ok(d.history.some(x => x.outcome === 'timeout') && d.history.some(x => x.outcome === 'fail') && d.history.some(x => x.outcome === 'fenced'));
+  // One exclusive job on w5090 covers its sibling slot; one nested subagent chain carries slashes.
+  const excl = d.active.find(a => a.exclusive);
+  assert.equal(excl.host_id, 'demo-w5090');
+  assert.deepEqual(Array.from(excl.slots), [0, 1]);
+  assert.ok(excl.session_path.subagents.length >= 2 && excl.session_path.subagents.some(s => s.startsWith('/MP')));
+  assert.ok(d.active.every(a => NOW - a.started_at > 0 && !a.can_fence), 'demo jobs are running and never fenceable');
+  // No running job overlaps another bar on the same slot.
+  for (const a of d.active) for (const x of d.history) if (x.host_id === a.host_id && x.slot === a.slot) assert.ok(x.finished_at <= a.started_at, 'history precedes the running job on ' + a.slot);
+  // Merge keeps the real view behind the demo lanes and leaves it untouched.
+  const real = { rev: 3, can_fence: true, summary: { active: 1 }, hosts: [{ id: 'local' }], active: [{ attempt_id: 'r' }], queued: [], history: [{ attempt_id: 'rh' }] };
+  const m = dctx.lkDemoMerge(real, NOW);
+  assert.deepEqual(Array.from(m.hosts, h => h.id), ['demo-w5090', 'demo-local', 'local']);
+  assert.equal(m.active.length, 3);
+  assert.equal(m.history.length, d.history.length + 1);
+  assert.equal(m.can_fence, true);
+  assert.equal(real.history.length, 1);
+  assert.equal(dctx.lkDemoMerge(null, NOW).hosts.length, 2);
+  // lkData serves the real view when off, a cached merge when on.
+  dctx.lk.view = real;
+  assert.equal(dctx.lkData(), real);
+  dctx.lk.demo = true;
+  dctx.lk.demoT0 = NOW;
+  const first = dctx.lkData();
+  assert.equal(dctx.lkData(), first, 'cached while the real view is unchanged');
+  dctx.lk.view = { ...real };
+  assert.notEqual(dctx.lkData(), first);
+  const on = vm.createContext({ window: { localStorage: { getItem: () => null } }, Date, lk: {} });
+  vm.runInContext(demoSrc, on);
+  assert.equal(on.lk.demo, true, 'default ON for the preview');
+});
+
 test('lkMatch searches session_path on every list', () => {
   const it = { host_id: 'local', command: 'make', session_path: { root_dir: 'devenv', branch: 'impl/feature-x', lead_label: 'Lead A', subagents: ['reviewer-1'] } };
   ['active', 'queued', 'history'].forEach(kind => {
