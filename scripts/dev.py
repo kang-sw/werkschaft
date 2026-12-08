@@ -477,6 +477,7 @@ def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path =
     # worker's session identity, authority, or dashboard choice reach the
     # detached daemon or its launchd plist.
     for name in (
+        "WS_MCP_DASHBOARD_DEV_SOURCE",
         "WS_HOSTED_SESSION",
         "WS_HOSTED_SESSION_KEY",
         "WS_HOSTED_SESSION_ROW",
@@ -730,7 +731,7 @@ def restore_daemon(launcher, daemon_dir: Path, previous: dict, stop,
 
 
 def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = HEALTH_WINDOW_SECONDS,
-                 staged: Path | str | None = None) -> int:
+                 staged: Path | str | None = None, embedded: bool = False) -> int:
     if local and staged is not None:
         raise RuntimeError("--local and --staged are mutually exclusive")
     launcher = load_launcher()
@@ -744,7 +745,7 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
             raise RuntimeError(f"staged binary does not exist: {built}")
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
@@ -753,14 +754,14 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         built = build(launcher, Path(scratch), local)
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
 
 
 def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, digest: str, health_window: float,
-                   *, stage: bool = True) -> int:
+                   *, stage: bool = True, embedded: bool = False) -> int:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     starter = launcher.LauncherStartLock(daemon_dir)
     try:
@@ -779,6 +780,17 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
         print(f"daemon before: {describe(before)}")
         if time.monotonic() >= deadline:
             raise RuntimeError("lifecycle deadline expired before daemon-start")
+        prior_path = None
+        if not embedded:
+            probe_started = time.monotonic()
+            try:
+                status = live_source_request("status")
+                if isinstance(status, dict) and status.get("active") and isinstance(status.get("path"), str) and status["path"]:
+                    prior_path = status["path"]
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                pass  # An unavailable status endpoint must never prevent reload.
+            finally:
+                deadline += time.monotonic() - probe_started
         previous = None
         if health_window:
             previous = rollback_target(launcher, daemon_dir, before)
@@ -857,12 +869,21 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                 except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                     return rollback_and_report(exc)
             print(f"daemon after:  {describe(after)}")
+            if prior_path:
+                try:
+                    if not Path(prior_path).is_dir():
+                        print(f"warning: live-source restore skipped (path missing): {prior_path}; running on embedded assets", file=sys.stderr)
+                    else:
+                        restored = live_source_request("swap", Path(prior_path))
+                        print(f"live-source restored: {prior_path} (generation={restored.get('generation')})")
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
+                    print(f"warning: live-source restore failed ({exc}); running on embedded assets", file=sys.stderr)
             return 0
     finally:
         starter.close()
 
 
-def live_source(action: str, path: Path | None = None) -> int:
+def live_source_request(action: str, path: Path | None = None) -> dict:
     launcher = load_launcher()
     endpoint = launcher.read_daemon_endpoint(launcher.proxy_daemon_dir(dict(os.environ)))
     if endpoint is None:
@@ -877,7 +898,7 @@ def live_source(action: str, path: Path | None = None) -> int:
             response = conn.getresponse()
             data = response.read().decode("utf-8", errors="replace")
             cookies = response.getheaders()
-            if response.status >= 400:
+            if response.status != (303 if route == "/dev/ems/revert" else 200):
                 raise RuntimeError(f"HTTP {response.status}: {data.strip()}")
             return response.status, data, cookies
         finally:
@@ -889,10 +910,7 @@ def live_source(action: str, path: Path | None = None) -> int:
         raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
     if action == "status":
         _, data, _ = request("GET", "/api/dev/live-source", {"Cookie": f"ws_dashboard_localhost={cookie['value']}"})
-        status = json.loads(data)
-        for key in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
-            print(f"{key}: {status.get(key)}")
-        return 0
+        return json.loads(data)
     body = None
     if action == "swap":
         path = path.resolve()
@@ -908,9 +926,19 @@ def live_source(action: str, path: Path | None = None) -> int:
     if action == "revert":
         if status != 303:
             raise RuntimeError(f"unexpected revert response: HTTP {status}")
+        return {}
+    return json.loads(data)
+
+
+def live_source(action: str, path: Path | None = None) -> int:
+    status = live_source_request(action, path)
+    if action == "status":
+        for key in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
+            print(f"{key}: {status.get(key)}")
+    elif action == "revert":
         print("Reverted to embedded assets")
     else:
-        print(json.dumps(json.loads(data), indent=2))
+        print(json.dumps(status, indent=2))
     return 0
 
 
@@ -923,6 +951,7 @@ def main(argv: list[str]) -> int:
     source = daemon.add_mutually_exclusive_group()
     source.add_argument("--local", action="store_true", help=f"build with the local go instead of on the {REMOTE} sys_lock remote")
     source.add_argument("--staged", type=Path, metavar="PATH", help="reuse an already-built/staged binary at PATH without building or re-staging")
+    daemon.add_argument("--embedded", action="store_true", help="start on embedded assets without restoring live-source")
     daemon.add_argument("--no-seed", action="store_true", help="do not seed the build into the local-devenv plugin runtime dirs")
     daemon.add_argument("--health-window", type=float, default=HEALTH_WINDOW_SECONDS, metavar="SECONDS",
                         help="monitor the replacement before accepting it (default: 300, 0 disables)")
@@ -939,7 +968,7 @@ def main(argv: list[str]) -> int:
         if args.command == "rerun" and args.target == "daemon":
             if not math.isfinite(args.health_window) or args.health_window < 0:
                 daemon.error("--health-window must be finite and non-negative")
-            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged)
+            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded)
     except (RuntimeError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

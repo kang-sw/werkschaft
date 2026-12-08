@@ -267,6 +267,7 @@ class DevLifecycleTest(unittest.TestCase):
         self.factory = self.stack.enter_context(mock.patch.object(self.launcher, "LauncherStartLock", side_effect=self.Lock))
         self.build = patch("dev.build", side_effect=self.fake_build)
         patch("dev.check_built")
+        self.live = patch("dev.live_source_request", return_value={"active": False})
         self.seed = patch("dev.seed_packages")
         self.stack.enter_context(mock.patch.object(self.launcher, "sha256_file", return_value=self.digest))
         self.stage = self.stack.enter_context(mock.patch.object(self.launcher, "stage_daemon_binary", return_value=self.binary))
@@ -288,6 +289,55 @@ class DevLifecycleTest(unittest.TestCase):
         patch("urllib.request.urlopen", side_effect=AssertionError("no live HTTP"))
         self.run.side_effect = self.successful_start
         self.daemon_dir = self.launcher.proxy_daemon_dir(dict(os.environ))
+
+    def test_live_source_restored_after_confirmation(self):
+        events = []
+        def request(action, path=None):
+            events.append(action)
+            return {"active": True, "path": str(self.root)} if action == "status" else {"generation": 7}
+        self.live.side_effect = request
+        def start(*args, **kwargs):
+            events.append("start")
+            return self.successful_start(*args, **kwargs)
+        self.run.side_effect = start
+        def health(*args, **kwargs):
+            events.append("health")
+            return self.fake_health(*args, **kwargs)
+        self.rest.side_effect = health
+        with mock.patch.object(dev.Path, "is_dir", return_value=True):
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
+        self.assertEqual(events, ["health", "status", "start", "health", "swap"])
+        self.live.assert_called_with("swap", self.root)
+        self.assertIn(f"live-source restored: {self.root} (generation=7)", self.out.getvalue())
+
+    def test_embedded_skips_live_source(self):
+        self.assertEqual(dev.main(["rerun", "daemon", "--local", "--health-window", "0", "--embedded"]), 0)
+        self.live.assert_not_called()
+
+    def test_live_source_probe_failure_is_nonfatal(self):
+        self.live.side_effect = RuntimeError("no running daemon endpoint")
+        self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
+        self.run.assert_called_once()
+        self.assertEqual(self.live.call_count, 1)
+
+    def test_live_source_missing_path_is_nonfatal(self):
+        self.live.return_value = {"active": True, "path": str(self.root)}
+        real_is_dir = dev.Path.is_dir
+        with mock.patch.object(dev.Path, "is_dir", autospec=True,
+                               side_effect=lambda path: False if path == self.root else real_is_dir(path)):
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
+        self.assertEqual(self.live.call_count, 1)
+        self.assertIn(f"warning: live-source restore skipped (path missing): {self.root}; running on embedded assets", self.err.getvalue())
+
+    def test_live_source_swap_failure_is_nonfatal(self):
+        self.live.side_effect = [{"active": True, "path": str(self.root)}, RuntimeError("HTTP 403: denied")]
+        with mock.patch.object(dev.Path, "is_dir", return_value=True):
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
+        self.assertIn("warning: live-source restore failed (HTTP 403: denied); running on embedded assets", self.err.getvalue())
+
+    def test_inactive_live_source_is_not_restored(self):
+        self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
+        self.live.assert_called_once_with("status")
 
     def advance(self, seconds):
         self.assertGreater(seconds, 0)
@@ -949,7 +999,7 @@ class OutOfJobTest(unittest.TestCase):
     def test_reports_and_env(self):
         for code, outcome, fails in [(0, 'started', False), (1, 'unavailable', False), (2, 'unavailable', True)]:
             result = dev.subprocess.CompletedProcess([], code, json.dumps({'outcome': outcome}), 'diagnostic')
-            with mock.patch.object(dev, '_needs_windows_out_of_job_launch', return_value=True), mock.patch.object(dev, '_run_windows_out_of_job', return_value=result) as run, mock.patch.object(dev.subprocess, 'run') as direct:
+            with mock.patch.dict(os.environ, {'WS_MCP_DASHBOARD_DEV_SOURCE': 'must-not-leak'}), mock.patch.object(dev, '_needs_windows_out_of_job_launch', return_value=True), mock.patch.object(dev, '_run_windows_out_of_job', return_value=result) as run, mock.patch.object(dev.subprocess, 'run') as direct:
                 if fails:
                     with self.assertRaises(RuntimeError):
                         dev.run_daemon_start(None, Path('staged.exe'), 123)
@@ -958,6 +1008,7 @@ class OutOfJobTest(unittest.TestCase):
                 direct.assert_not_called()
                 argv, env, timeout = run.call_args.args
                 self.assertEqual(argv, ['staged.exe', 'daemon-start', '--replace', '--build-time', '123'])
+                self.assertNotIn('WS_MCP_DASHBOARD_DEV_SOURCE', env)
                 self.assertEqual(env['WS_MCP_LAUNCHER_START_LOCK_HELD'], '1')
                 self.assertEqual(env['WS_RSRC_ROOT'], str(dev.DAEMON_PACKAGE / 'rsrc'))
                 self.assertEqual(env['WS_SKILLS_ROOT'], str(dev.DAEMON_PACKAGE / 'skills'))
