@@ -533,17 +533,21 @@ type state struct {
 	Baseline baseline `json:"baseline"`
 	// revs holds memory-only runtime revisions updated on every committed
 	// state change (apply and reap). Unexported so JSON ignores it (T0).
-	revs stateRevs
+	revs              stateRevs
+	historyBytes      map[string]int64
+	totalHistoryBytes int64
 }
 
 func emptyState() state {
-	return state{
+	st := state{
 		Named:     map[string]StoreFile{},
 		Reply:     emptyReplyStore(),
 		History:   map[string][]HistoryEntry{},
 		Listening: map[string]ListeningMarker{},
 		Baseline:  emptyBaseline(),
 	}
+	st.recomputeHistoryBytes()
+	return st
 }
 
 // storeNow is the store's clock (a test seam).
@@ -955,6 +959,9 @@ func (st *state) apply(rec *record) {
 			// into its place.
 			sort.SliceStable(window, func(i, j int) bool { return window[i].Name < window[j].Name })
 			history[key] = trimHistory(window)
+			nextBytes := historyWindowBytes(history[key])
+			st.totalHistoryBytes += nextBytes - st.historyBytes[key]
+			st.historyBytes[key] = nextBytes
 		}
 		st.History = history
 		st.revs.bumpHistory(rec.History, st.History)
@@ -985,21 +992,9 @@ func (st *state) apply(rec *record) {
 // history window idle past HistoryRetention goes, and a reply entry expires
 // as ReapReplyEntries rules. Queues, presence, and markers keep theirs.
 // Runtime revisions advance whenever reaping removes any state.
-func (st *state) reap(now time.Time) {
-	var reapedHistory []string
-	for key, window := range st.History {
-		if historyIdle(window, now) {
-			reapedHistory = append(reapedHistory, key)
-		}
-	}
-	if len(reapedHistory) > 0 {
-		history := maps.Clone(st.History)
-		for _, key := range reapedHistory {
-			delete(history, key)
-		}
-		st.History = history
-		st.revs.bumpHistoryReap(reapedHistory)
-	}
+func (st *state) reap(now time.Time) { st.reapAt(now, "") }
+
+func (st *state) reapReply(now time.Time) {
 	reply := cloneReply(st.Reply)
 	ReapReplyEntries(&reply, now)
 	if len(reply.Entries) != len(st.Reply.Entries) {

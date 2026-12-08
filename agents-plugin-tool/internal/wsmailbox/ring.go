@@ -21,12 +21,13 @@ import (
 // segment opens with a snapshot record of the whole live state, written to
 // a temp file and renamed in, so a segment never lacks its snapshot; the
 // records after it are the deltas committed since (memstore.go). Restore
-// reads the newest segment alone. A segment that has taken SegmentBytes of
-// deltas rotates: the live state, reaped by today's lifetimes (state.reap),
+// reads the newest segment alone. A segment rotates after deltas reach its
+// adaptive threshold (the last snapshot size clamped to 1..16 MiB). The live
+// state, reaped by today's lifetimes (state.reap),
 // becomes the next segment's snapshot, and segments past SegmentCount are
 // deleted oldest first. Live state is never dropped: each snapshot carries
 // all of it, so the cap bounds the count of segments, and a live state
-// larger than SegmentBytes only makes each segment larger (with a warning).
+// larger than maxSegmentBytes only makes each segment larger (with a warning).
 //
 // Each record is one write() of one line to the newest segment, through a
 // descriptor a persistent instance keeps open, before the call returns: a
@@ -290,6 +291,7 @@ func (st *state) fill() {
 		st.Listening = map[string]ListeningMarker{}
 	}
 	st.Baseline.fill()
+	st.recomputeHistoryBytes()
 }
 
 func (r *ring) encode(rec *record) error {
@@ -403,7 +405,7 @@ func (in *instance) maybeRotate() {
 	if in.ring.sinceSnapshot < in.ring.rotationThreshold() {
 		return
 	}
-	in.st.reap(storeNow())
+	in.reapState(storeNow())
 	if err := in.ring.rotate(&in.st); err != nil {
 		ringWarn("rotate mailbox ring: %v", err)
 	}

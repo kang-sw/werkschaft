@@ -210,6 +210,7 @@ func dashboardCommand(args []string) {
 	var exportMailbox lateFunc
 	var stopTrackers lateFunc
 	var stopRemoteMail lateFunc
+	var stopMailboxRelief lateFunc
 	var remoteStartupMu sync.Mutex
 	remoteMailCtx, cancelRemoteMail := context.WithCancel(context.Background())
 	defer cancelRemoteMail()
@@ -424,6 +425,8 @@ func dashboardCommand(args []string) {
 			alarmsHost.closeWatcher()
 			remoteStartupMu.Lock()
 			cancelRemoteMail()
+			stopMailboxRelief.call()
+			wsmailbox.ResetActiveSessions()
 			stopRemoteMail.call()
 			remoteStartupMu.Unlock()
 			var wg sync.WaitGroup
@@ -491,6 +494,10 @@ func dashboardCommand(args []string) {
 	mailPhase := wsstate.BeginStartupPhase()
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
+	} else {
+		remoteStartupMu.Lock()
+		stopMailboxRelief.set(startMailboxReliefAfterRefresh(remoteMailCtx, daemon.InitialRefreshDone(), wsmailbox.TriggerStartupRelief))
+		remoteStartupMu.Unlock()
 	}
 	mailPhase.Log(logw, "dashboard", "OpenPersistent")
 	// Serialize worker creation/binding with teardown: cancellation before a
