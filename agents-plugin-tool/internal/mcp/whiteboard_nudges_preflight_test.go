@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -110,6 +111,24 @@ func TestWhiteboardNudgeIneligibleSkipsAdmissionAndRetriesAtRecovery(t *testing.
 				t.Fatalf("ineligible process: next=%v presence=%v", next, presence)
 			}
 		})
+	}
+}
+
+func TestWhiteboardNudgeDeliveryGateFreshlyRejectsRemovedRegistration(t *testing.T) {
+	f := newNudgeFixture(t)
+	gate := f.n.deliveryGate(f.target)
+	if !gate() {
+		t.Fatal("delivery gate rejected the registered live lead")
+	}
+
+	// deliveryGate's preflight has already warmed ReadRegistration's two-second
+	// lease. Remove the row as another process would; the final gate must bypass
+	// that lease before it permits delivery.
+	if err := os.Remove(wsdashboard.RegistrationPath(f.n.dir, f.row.ReplyID)); err != nil {
+		t.Fatal(err)
+	}
+	if gate() {
+		t.Fatal("delivery gate used a stale cached registration after removal")
 	}
 }
 

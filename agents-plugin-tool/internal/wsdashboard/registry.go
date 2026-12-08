@@ -340,6 +340,14 @@ func ReadRegistration(dir, replyID string) (Registration, error) {
 	return readRegistration(dir, replyID, 2*time.Second)
 }
 
+// ReadRegistrationFresh reads one session without using the registration
+// cache. Callers that are about to act on authorization or delivery state use
+// this path for their final re-check; ordinary point reads should use
+// ReadRegistration so they retain the two-second lease.
+func ReadRegistrationFresh(dir, replyID string) (Registration, error) {
+	return readRegistration(dir, replyID, 0)
+}
+
 func readRegistration(dir, replyID string, lease time.Duration) (Registration, error) {
 	if !ValidReplyID(replyID) {
 		return Registration{}, fmt.Errorf("invalid reply-id %q", replyID)

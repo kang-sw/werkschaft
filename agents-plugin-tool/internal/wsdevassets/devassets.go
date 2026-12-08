@@ -1,7 +1,8 @@
-// Package wsdevassets reads the dashboard and whiteboard page assets from an
-// agents-plugin-tool source tree instead of the embedded copies, so a
-// template, stylesheet, or script edit shows on the next request with no
-// rebuild. It is a development aid: the daemon turns it on only when asked.
+// Package wsdevassets serves dashboard and whiteboard page assets from an
+// agents-plugin-tool source tree instead of the embedded copies. Native
+// watchers and a one-second metadata fallback publish debounced revisions;
+// compiled assets are cached per revision and retain the last good build.
+// It is a development aid: the daemon turns it on only when asked.
 //
 // The process-wide switch is one atomic Snapshot (Current). A request or
 // render loads it once and threads it through every asset read of that
