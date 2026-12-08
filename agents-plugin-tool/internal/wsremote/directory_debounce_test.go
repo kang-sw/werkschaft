@@ -661,14 +661,29 @@ func TestBridgeSnapshotFlushesPendingABARevert(t *testing.T) {
 }
 
 func TestMeshEngineNewPeerSnapshotFlushesPendingABARevert(t *testing.T) {
+	testMeshNewPeerSnapshotABARevert(t, true)
+}
+
+func TestMeshEngineFirstChangeAndAdmissionABARevert(t *testing.T) {
+	testMeshNewPeerSnapshotABARevert(t, false)
+}
+
+func testMeshNewPeerSnapshotABARevert(t *testing.T, pending bool) {
+	t.Helper()
 	a, b := newMeshEnginePair(t)
 	aHost := a.store.HostIdentity().HostID
 
-	// Pending A->B delta followed by peer appearing as new before timer fires.
+	// Exercise both a previously queued delta and first change/admission in
+	// the same refresh, before any debounce timer has been armed.
 	got := captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
+		if e.dirDebounce.active {
+			return fmt.Errorf("unexpected pending debounce before first change")
+		}
 		b.directory.label("session", "mesh-snap-B")
-		if err := e.refresh(); err != nil {
-			return err
+		if pending {
+			if err := e.refresh(); err != nil {
+				return err
+			}
 		}
 		delete(e.peers, aHost)
 		return e.refresh()

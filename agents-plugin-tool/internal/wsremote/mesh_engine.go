@@ -548,10 +548,10 @@ func (e *MeshEngine) refresh() error {
 			}
 		}
 		sort.Strings(newPeers)
-		// Flush pending deltas to surviving peers before a new peer snapshot
+		// Flush current deltas to surviving peers before a new peer snapshot
 		// baseline so an A->B->A revert cannot leave newcomers stuck on B, and
 		// skip removed peers that are no longer in e.peers.
-		if len(newPeers) > 0 && e.dirDebounce.active && e.enabled {
+		if len(newPeers) > 0 && e.enabled {
 			if len(existingPeers) > 0 {
 				if up, rm := DiffSessionDirectories(e.directory, remoteNext); len(up)+len(rm) > 0 {
 					if err = e.sendDirectoryDeltaTo(existingPeers, up, rm); err != nil {
@@ -562,8 +562,12 @@ func (e *MeshEngine) refresh() error {
 			e.resetDirDebounce()
 			e.directory = remoteNext
 		}
+		snapshotEntries := []SessionDirectoryEntry{}
+		if e.enabled {
+			snapshotEntries = remoteNext
+		}
 		for _, id := range newPeers {
-			if err = e.sendSnapshot(id); err != nil {
+			if err = e.sendSnapshotWithEntries(id, snapshotEntries); err != nil {
 				return err
 			}
 		}
