@@ -101,3 +101,7 @@ func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
 func TestCompanionBreakoutActuatorContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-breakout-actuator.test.js")
 }
+
+func TestFrontendCompanionVrmSpringContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-vrm-spring.test.js")
+}

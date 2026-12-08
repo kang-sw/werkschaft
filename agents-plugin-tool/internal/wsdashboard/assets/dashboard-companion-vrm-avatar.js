@@ -239,6 +239,7 @@
       if (dy === 0) return;
       vrmBasePos.y += dy;
       S.vrm.scene.position.y += dy;
+      S.vrm.springBoneManager?.reset?.();
       S.vp.invalidateBounds();
     }
 

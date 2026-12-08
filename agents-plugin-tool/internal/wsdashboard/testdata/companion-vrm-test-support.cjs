@@ -14,7 +14,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["state-machine-input", "builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
+  for (const name of ["state-machine-input", "builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -224,15 +224,16 @@ function makeFakeVrmRuntime(metaVersion = "1") {
       const vrm = {
         meta: { metaVersion },
         scene: new Object3D(),
-        humanoid: { getNormalizedBoneNode: name => bones.get(name) || null },
+        humanoid: { update() {}, getNormalizedBoneNode: name => bones.get(name) || null },
         expressionManager: {
+          update() {},
           presetExpressionMap: presetMap,
           customExpressionMap: {},
           expressions: Object.keys(presetMap).map(expressionName => ({ expressionName })),
           setValue: (k, v) => values.set(k, v),
           getValue: k => values.get(k) ?? 0
         },
-        lookAt: { target: null },
+        lookAt: { target: null, update() {} },
         update() {}
       };
       stats.lastVrm = vrm;

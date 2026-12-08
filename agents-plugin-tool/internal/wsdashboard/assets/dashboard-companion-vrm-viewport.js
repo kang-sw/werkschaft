@@ -577,7 +577,10 @@
         }
       }
       invalidateBounds();
-      if (changed || was) S.options.onRenderModeChange?.("docked");
+      if (changed || was) {
+        S.vrm?.springBoneManager?.reset?.();
+        S.options.onRenderModeChange?.("docked");
+      }
       return was || changed || hadPending;
     }
 

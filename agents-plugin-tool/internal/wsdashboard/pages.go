@@ -218,7 +218,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-textures.js",
 	"dashboard-companion-vrm-actuators.js",
 	"dashboard-companion-vrm-avatar.js",
-	"dashboard-companion-vrm.js",
+	"dashboard-companion-vrm-spring.js", "dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
 	"dashboard-companion-messenger-resize.js",
 	"dashboard-companion-messenger-control.js",
