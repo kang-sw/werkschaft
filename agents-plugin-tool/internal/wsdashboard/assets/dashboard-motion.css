@@ -2,6 +2,9 @@
 .ws-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; display: block; }
 .ws-ring-svg rect { fill: none; stroke: var(--ws-ring-c, var(--hb-ring)); stroke-width: 1.5; }
 .ws-ring-trk { opacity: .3; }
+/* Only live arcs get a layer; the static track and emblem stay unpromoted. */
+.ws-ring-head, .ws-ring-tail, .hud-node[data-state="permission"] .ws-ring-trk, [data-st="stopping"] .xring .ws-ring-trk { transform-box: view-box; transform-origin: center; will-change: transform; }
+.hud-ring, .hbr, .xring { contain: layout paint; }
 .ws-ring-tail { stroke-dasharray: 30 50; stroke-linecap: butt; opacity: .5; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: calc(var(--ws-phase, 0ms) + var(--T8) * -6 / 8); }
 .ws-ring-head { stroke-dasharray: 10 70; stroke-width: 2; stroke-linecap: butt; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: var(--ws-phase, 0ms); }
 .ws-ring-svg .ws-ring-head { stroke-width: 2; }

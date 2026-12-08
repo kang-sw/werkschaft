@@ -51,6 +51,7 @@ class El {
   set className(v) { this.attrs.set("class", v); }
   get title() { return this.getAttribute("title") || ""; }
   set title(v) { this.setAttribute("title", v); }
+  get style() { return { display: /display:\s*none/.test(this.attrs.get("style") || "") ? "none" : "" }; }
   get hidden() { return this.attrs.has("hidden"); }
   set hidden(v) { if (v) this.attrs.set("hidden", ""); else this.attrs.delete("hidden"); }
   get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n.isRoot === true; }

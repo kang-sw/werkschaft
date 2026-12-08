@@ -9,7 +9,8 @@ const end = source.indexOf('  // fmtTimes formats every time', start);
 // The block formats through wsDtf, which lives in its own sibling file (the
 // shipped page concatenates both into one IIFE), so the sandbox loads it first.
 const timeFormatSource = readAssetSource('wsdashboard', 'dashboard-time-format.js');
-const timeBlock = timeFormatSource + source.slice(start, end);
+const ticks = readAssetSource('wsdashboard', 'dashboard-ticks.js');
+const timeBlock = ticks.slice(0, ticks.indexOf('  function tickTimes')) + timeFormatSource + source.slice(start, end);
 
 function loadTimeContext(lang, table) {
   const ctx = {
@@ -99,10 +100,7 @@ test('fmtTime handles data-f="relago", preserves title, and avoids redundant wri
   ctx.fmtTime(el, now + 30 * SEC);
   assert.equal(textWrites, 1);
 
-  // tickTimes selector includes data-f="relago".
-  assert.ok(source.includes('time[data-ms][data-f="relago"]'), 'tickTimes selector must include relago');
-  assert.ok(source.includes('time[data-ms][data-f="since"]'), 'tickTimes selector must include since');
-  assert.ok(source.includes('time[data-ms][data-f="ago"]'), 'tickTimes selector must include ago');
+  assert.match(source, /tickTrack\(t, t.getAttribute\("data-f"\), now\)/, 'formatting registers all relative modes');
 });
 
 test('session-hover formats every <time> synchronously on mount and SSE refresh without HH:MM:SSZ flash', () => {
