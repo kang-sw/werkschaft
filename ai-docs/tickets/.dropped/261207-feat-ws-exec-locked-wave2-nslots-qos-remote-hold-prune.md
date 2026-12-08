@@ -4,6 +4,7 @@ blocked-by: 261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui
 related:
   261205-research-exec-resource-governor-and-remote-sys-lock: origin research
   261204-feat-daemon-review-patrol-two-stage-escalation: shared heavy-command concurrency governance
+dropped: 2026-12-08
 ---
 
 # `ws/exec.locked` Wave 2: Per-Host N-Slots, OS QoS Protection, Remote Hold/Probe & Remote Auto-Prune
