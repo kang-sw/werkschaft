@@ -4,15 +4,22 @@ package cpubudget
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
 var ErrTreeGone = errors.New("CPU accounting tree gone")
 var ErrUnsupported = errors.New("CPU accounting unsupported")
+var ErrAccountingUnavailable = errors.New("CPU accounting unavailable")
+
+// Three consecutive failures bound an unmonitored tree to two sample intervals
+// after its first failed sample. A successful sample resets the allowance.
+const maxSamplingErrors = 3
 
 // Sampler reports cumulative user+kernel CPU, including reaped descendants
 // where the accounting source retains them. Implementations are single-owner.
 type Sampler interface{ CPUTime() (time.Duration, error) }
+
 // Config uses 150 percent, 10 seconds and 1 second for zero fields.
 // One fully occupied logical core is 100 percent. Use positive overrides.
 type Config struct {
@@ -110,8 +117,9 @@ func (realClock) Now() time.Time                   { return time.Now() }
 func (realClock) NewTicker(d time.Duration) Ticker { return realTicker{time.NewTicker(d)} }
 func (t realTicker) C() <-chan time.Time           { return t.Ticker.C }
 
-// Watch takes an immediate baseline, skips transient errors, and stops on
-// ErrTreeGone, cancellation, or its first trip. The caller owns sampler handles.
+// Watch takes an immediate baseline, tolerates bounded transient errors, and
+// stops on ErrAccountingUnavailable, ErrTreeGone, cancellation, or its first
+// trip. The caller owns sampler handles.
 // A nil clock uses real time. Invalid negative configuration returns an error.
 func Watch(ctx context.Context, cfg Config, s Sampler, clock Clock, onTrip func(Trip)) error {
 	cfg = cfg.defaults()
@@ -122,6 +130,7 @@ func Watch(ctx context.Context, cfg Config, s Sampler, clock Clock, onTrip func(
 		clock = realClock{}
 	}
 	b := NewBreaker(cfg)
+	failures := 0
 	observe := func(now time.Time) (bool, error) {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
@@ -131,8 +140,13 @@ func Watch(ctx context.Context, cfg Config, s Sampler, clock Clock, onTrip func(
 			return true, ErrTreeGone
 		}
 		if err != nil {
+			failures++
+			if failures >= maxSamplingErrors {
+				return true, fmt.Errorf("%w: %v", ErrAccountingUnavailable, err)
+			}
 			return false, nil
 		}
+		failures = 0
 		if trip, ok := b.Observe(now, cpu); ok {
 			onTrip(trip)
 			return true, nil

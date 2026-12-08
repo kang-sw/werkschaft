@@ -181,11 +181,15 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 		sampler, err = deps.Sampler(tree)
 	}
 	trips := make(chan cpubudget.Trip, 1)
+	watchErrors := make(chan error, 1)
 	watched := make(chan struct{})
 	if err == nil {
 		go func() {
 			defer close(watched)
-			_ = cpubudget.Watch(ctx, cfg, sampler, deps.CPUClock, func(trip cpubudget.Trip) { trips <- trip })
+			watchErr := cpubudget.Watch(ctx, cfg, sampler, deps.CPUClock, func(trip cpubudget.Trip) { trips <- trip })
+			if watchErr != nil && !errors.Is(watchErr, context.Canceled) && !errors.Is(watchErr, cpubudget.ErrTreeGone) {
+				watchErrors <- watchErr
+			}
 		}()
 	} else {
 		close(watched)
@@ -224,6 +228,11 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 				result.Outcome, result.Code = wslock.OutcomeFenced, 1
 				result.CircuitBreaker = wslockremote.CircuitBreakerCPUBudget
 				result.CPUPercent, result.WindowSec, result.ElapsedMs = trip.CPUPercent, int(trip.Window/time.Second), trip.Elapsed.Milliseconds()
+				break running
+			case watchErr := <-watchErrors:
+				result.Outcome, result.Code = wslock.OutcomeFenced, 1
+				result.CircuitBreaker = wslockremote.CircuitBreakerCPUAccounting
+				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: watchErr.Error()})
 				break running
 			case <-deadline:
 				result.Outcome, result.Code = wslock.OutcomeTimeout, wslock.TimeoutExitCode

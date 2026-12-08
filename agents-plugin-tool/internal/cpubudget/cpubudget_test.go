@@ -116,3 +116,22 @@ func TestWatch(t *testing.T) {
 		})
 	}
 }
+
+type failingSampler struct{ calls int }
+
+func (s *failingSampler) CPUTime() (time.Duration, error) {
+	s.calls++
+	return 0, errors.New("accounting denied")
+}
+
+func TestWatchPersistentSamplingErrors(t *testing.T) {
+	c := &fakeClock{now: time.Unix(100, 0), ticks: make(chan time.Time, maxSamplingErrors)}
+	for i := 1; i <= maxSamplingErrors; i++ {
+		c.ticks <- c.now.Add(time.Duration(i) * time.Second)
+	}
+	s := &failingSampler{}
+	err := Watch(context.Background(), Config{}, s, c, func(Trip) { t.Fatal("error reported as CPU trip") })
+	if !errors.Is(err, ErrAccountingUnavailable) || s.calls != maxSamplingErrors || !c.stopped {
+		t.Fatalf("err=%v calls=%d stopped=%v", err, s.calls, c.stopped)
+	}
+}

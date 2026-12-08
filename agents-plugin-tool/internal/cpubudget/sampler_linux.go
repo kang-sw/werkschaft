@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 )
@@ -16,6 +17,10 @@ import (
 type ProcessGroupSampler struct {
 	pgid  int
 	ticks uint64
+	// Operation-local membership and injectable proc reads; no persistent index.
+	members  map[int]bool
+	procRoot string
+	readFile func(string) ([]byte, error)
 }
 
 func NewProcessGroupSampler(pgid int) (*ProcessGroupSampler, error) {
@@ -38,7 +43,7 @@ func NewProcessGroupSampler(pgid int) (*ProcessGroupSampler, error) {
 		if read(data[i:]) == 17 {
 			hz := read(data[i+width:])
 			if hz > 0 {
-				return &ProcessGroupSampler{pgid, hz}, nil
+				return &ProcessGroupSampler{pgid: pgid, ticks: hz}, nil
 			}
 		}
 	}
@@ -74,21 +79,33 @@ func parseStat(data string) (int, uint64, error) {
 // parent's cutime/cstime while that parent exists; exiting/reparented trees
 // can lose accounting, so Breaker restarts on a decreasing counter.
 func (s *ProcessGroupSampler) CPUTime() (time.Duration, error) {
-	entries, err := os.ReadDir("/proc")
+	root := s.procRoot
+	if root == "" {
+		root = "/proc"
+	}
+	read := s.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return 0, err
 	}
 	var ticks uint64
 	found := false
+	members := make(map[int]bool)
 	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
+			continue
+		}
+		data, err := read(filepath.Join(root, e.Name(), "stat"))
+		if err != nil {
+			// hidepid and process exit races affect unrelated entries. Only a
+			// known member (including the group leader) can break our accounting.
+			if pid != s.pgid && !s.members[pid] && (errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)) {
+				continue
+			}
 			return 0, err
 		}
 		pg, n, err := parseStat(string(data))
@@ -96,10 +113,12 @@ func (s *ProcessGroupSampler) CPUTime() (time.Duration, error) {
 			return 0, err
 		}
 		if pg == s.pgid {
+			members[pid] = true
 			ticks += n
 			found = true
 		}
 	}
+	s.members = members
 	if !found {
 		return 0, ErrTreeGone
 	}

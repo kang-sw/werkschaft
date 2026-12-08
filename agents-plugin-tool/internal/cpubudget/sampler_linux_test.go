@@ -1,6 +1,7 @@
 package cpubudget
 
 import (
+	"errors"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
@@ -11,6 +12,34 @@ import (
 	"testing"
 	"time"
 )
+
+func TestProcessGroupSamplerSkipsUnreadableUnrelatedPID(t *testing.T) {
+	root := t.TempDir()
+	for _, pid := range []string{"42", "43", "44"} {
+		if err := os.Mkdir(filepath.Join(root, pid), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denied := false
+	s := &ProcessGroupSampler{pgid: 42, ticks: 100, procRoot: root, readFile: func(path string) ([]byte, error) {
+		switch filepath.Base(filepath.Dir(path)) {
+		case "43":
+			return nil, syscall.EACCES // An unrelated user's hidden stat.
+		case "44":
+			if denied {
+				return nil, syscall.EPERM // A previously accounted tree member.
+			}
+		}
+		return []byte("42 (member) S 1 42 0 0 0 0 0 0 0 0 10 20 30 40"), nil
+	}}
+	if cpu, err := s.CPUTime(); err != nil || cpu != 2*time.Second {
+		t.Fatalf("cpu=%v err=%v", cpu, err)
+	}
+	denied = true
+	if _, err := s.CPUTime(); !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("lost own member accounting: %v", err)
+	}
+}
 
 func TestParseStat(t *testing.T) {
 	fields := strings.Fields("S 1 42 0 0 0 0 0 0 0 0 10 20 30 40")

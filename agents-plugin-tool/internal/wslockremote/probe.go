@@ -18,7 +18,9 @@ func ValidateProbeTimeoutSec(sec int64) error {
 }
 
 // ProbeResult is additive telemetry, independent of lock slot/queue metadata.
-// CPU budget trips use the existing fenced outcome so old outcome readers work.
+// CPU budget trips and accounting failures use the existing fenced outcome so
+// old outcome readers work. CircuitBreaker distinguishes exceeded CPU budget
+// from unavailable accounting; CPU measurements are present only for trips.
 type ProbeResult struct {
 	Outcome        string  `json:"outcome"`
 	Code           int     `json:"exit_code"`

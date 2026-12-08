@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -62,6 +63,7 @@ type probeCPUClock struct {
 	ticks   chan time.Time
 	cpu     atomic.Int64
 	samples chan struct{}
+	fail    bool
 }
 type probeCPUTicker struct{ ticks <-chan time.Time }
 
@@ -72,6 +74,9 @@ func (probeCPUTicker) Stop()                                      {}
 func (c *probeCPUClock) CPUTime() (time.Duration, error) {
 	v := time.Duration(c.cpu.Load())
 	c.samples <- struct{}{}
+	if c.fail {
+		return 0, errors.New("injected CPU accounting failure")
+	}
 	return v, nil
 }
 func (c *probeCPUClock) step(t *testing.T, seconds int, cpu time.Duration) {
@@ -103,10 +108,15 @@ func directProbe(t *testing.T, s wslockremote.Control, deps remoteProbeDeps) *re
 	if err := server.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p := &remoteWorkerProcess{c: client, done: make(chan struct{}), ctx: ctx}
-	for _, id := range []uint32{wslockremote.ChanStdout, wslockremote.ChanStderr} {
-		go func(id uint32) { _, _ = io.Copy(io.Discard, client.Channel(id)) }(id)
-	}
+	lines := make(chan string, 16)
+	p := &remoteWorkerProcess{c: client, done: make(chan struct{}), ctx: ctx, lines: lines}
+	go func() {
+		scanner := bufio.NewScanner(client.Channel(wslockremote.ChanStdout))
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	go func() { _, _ = io.Copy(io.Discard, client.Channel(wslockremote.ChanStderr)) }()
 	go func() {
 		code := runRemoteProbe(ctx, server, s, deps)
 		if code != 0 {
@@ -214,6 +224,25 @@ func TestProbeRealCPUTreeTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "absent-locks")); !os.IsNotExist(err) {
 		t.Fatal("probe created lock dir", err)
 	}
+}
+
+func TestProbeAccountingFailureFencesTree(t *testing.T) {
+	s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
+	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
+	clock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1), fail: true}
+	p := directProbe(t, s, remoteProbeDeps{CPUClock: clock, Sampler: func(*remoteProbeTree) (cpubudget.Sampler, error) { return clock, nil }})
+	p.state(t, "running")
+	pids := probeTreePIDs(t, spikeResult(t, "probe tree before accounting failure", p.lines))
+	wstestutil.WaitSignal(t, "failed CPU baseline", clock.samples)
+	clock.step(t, 1, 0)
+	clock.step(t, 2, 0)
+	exit := p.control(t, wslockremote.ControlExit)
+	if exit.Outcome != wslock.OutcomeFenced || exit.CircuitBreaker != wslockremote.CircuitBreakerCPUAccounting {
+		t.Fatalf("%+v", exit)
+	}
+	p.wait(t, 0)
+	probePIDsGone(t, pids)
 }
 
 func TestProbeCancelAndSSHDisconnectFenceTree(t *testing.T) {

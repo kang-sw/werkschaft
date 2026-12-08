@@ -38,6 +38,10 @@ func TestProbeValidateStart(t *testing.T) {
 }
 
 func TestProbeResultRoundTrip(t *testing.T) {
+	accounting := ProbeResult{Outcome: wslock.OutcomeFenced, Code: 1, CircuitBreaker: CircuitBreakerCPUAccounting}
+	if got, ok := ParseProbeResult([]byte(FormatProbeResult("accounting", accounting)), "accounting", 1); !ok || got != accounting {
+		t.Fatalf("accounting failure telemetry: %+v %v", got, ok)
+	}
 	want := ProbeResult{Outcome: wslock.OutcomeFenced, Code: 1, CircuitBreaker: CircuitBreakerCPUBudget, CPUPercent: 173.4, WindowSec: 10, ElapsedMs: 10001}
 	tail := []byte("payload without newline" + FormatProbeResult("probe-id", want) + "late payload\n")
 	got, ok := ParseProbeResult(tail, "probe-id", 1)

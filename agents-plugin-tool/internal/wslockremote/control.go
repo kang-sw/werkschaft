@@ -59,6 +59,9 @@ const (
 // CircuitBreakerCPUBudget is the probe telemetry value for a CPU-budget trip.
 const CircuitBreakerCPUBudget = "cpu_budget_exceeded"
 
+// CircuitBreakerCPUAccounting fences a probe whose primary guard is unavailable.
+const CircuitBreakerCPUAccounting = "cpu_budget_accounting_unavailable"
+
 const (
 	ControlHello    = "hello"
 	ControlStart    = "start"
