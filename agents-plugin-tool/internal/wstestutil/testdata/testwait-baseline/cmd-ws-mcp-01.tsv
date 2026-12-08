@@ -10,7 +10,6 @@ cmd/ws-mcp/dashboard_audit_test.go	waitDashboardAudit	time.Sleep(20 * time.Milli
 cmd/ws-mcp/dashboard_heavy_test.go	TestDashboardDaemonRunsTheTrackerPoll	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/dashboard_heavy_test.go	TestServeReplacesOlderSameVersionBuildWithoutPingPong	time.Sleep(25 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/dashboard_heavy_test.go	TestServeKeepsASameContentDaemonOfAnOlderBuild	time.Sleep(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-cmd/ws-mcp/dashboard_test.go	dashboardTestEnv	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/dashboard_test.go	waitForEndpoint	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/exec_hosted_test.go	TestHostedExecChildEndsUnderAnOldDaemon	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/exec_hosted_test.go	waitFor	time.Sleep(25 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

@@ -1,0 +1,187 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsproctree"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+type dashboardTestGeneration struct {
+	ep       wsdashboard.Endpoint
+	identity string
+}
+
+var dashboardTestGenerations = struct {
+	sync.Mutex
+	dirs map[string]map[int]dashboardTestGeneration
+}{dirs: make(map[string]map[int]dashboardTestGeneration)}
+
+// Capture the kernel identity while the authenticated endpoint is healthy.
+// Each replacement has its own cleanup, even if it removes its endpoint file.
+func trackDashboardTestDaemon(t *testing.T, dir string, ep wsdashboard.Endpoint) {
+	t.Helper()
+	identity, err := dashboardProcessIdentity(ep.PID)
+	if err != nil {
+		t.Fatalf("capture daemon %d identity: %v", ep.PID, err)
+	}
+	dashboardTestGenerations.Lock()
+	defer dashboardTestGenerations.Unlock()
+	if dashboardTestGenerations.dirs[dir] == nil {
+		dashboardTestGenerations.dirs[dir] = make(map[int]dashboardTestGeneration)
+	}
+	dashboardTestGenerations.dirs[dir][ep.PID] = dashboardTestGeneration{ep, identity}
+}
+
+// This final sweep also covers a daemon published after a failed startup wait.
+// Launcher/connection cleanups run first, preventing another restart during drain.
+func cleanupDashboardTestDaemons(t *testing.T, dir string) {
+	t.Helper()
+	// Capture a final published generation before draining all observed ones.
+	if ep, err := wsdashboard.ReadEndpoint(dir); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, healthErr := wsdashboard.Health(ctx, dashboardTestClient, ep)
+		cancel()
+		if healthErr == nil {
+			trackDashboardTestDaemon(t, dir, ep)
+		} else if wsstate.ProcessAlive(ep.PID) {
+			// A failed health probe is not proof of exit. A retained test binary
+			// under this scratch daemon directory also proves fixture ownership.
+			image, imageErr := dashboardProcessImage(ep.PID)
+			if imageErr == nil && strings.HasPrefix(filepath.Clean(image), filepath.Clean(dir)+string(os.PathSeparator)) {
+				trackDashboardTestDaemon(t, dir, ep)
+			} else {
+				dashboardTestGenerations.Lock()
+				_, tracked := dashboardTestGenerations.dirs[dir][ep.PID]
+				dashboardTestGenerations.Unlock()
+				if !tracked {
+					t.Errorf("unhealthy daemon %d ownership unproven: health=%v image=%q err=%v", ep.PID, healthErr, image, imageErr)
+				}
+			}
+		}
+	}
+	dashboardTestGenerations.Lock()
+	generations := dashboardTestGenerations.dirs[dir]
+	delete(dashboardTestGenerations.dirs, dir)
+	dashboardTestGenerations.Unlock()
+	// Detached holders are not daemon descendants. Drain every authenticated
+	// generation in this fixture's own state directory before daemon termination.
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir})
+	cancel()
+	if err != nil {
+		t.Errorf("discover fixture holders: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Record.Kind == "core" && !seen[entry.Record.Generation()] {
+			seen[entry.Record.Generation()] = true
+			cleanupHolderGeneration(t, dir, core.ExecutableIdentity{Hash: entry.Record.BinaryHash}, nil)
+		}
+	}
+	for _, generation := range generations {
+		stopDashboardTestDaemon(t, generation.ep, generation.identity)
+	}
+}
+
+func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity string) {
+	t.Helper()
+	same := func() bool {
+		current, err := dashboardProcessIdentity(ep.PID)
+		return err == nil && current == identity && identity != ""
+	}
+	gone := func() bool {
+		if !wsstate.ProcessAlive(ep.PID) {
+			return true
+		}
+		current, err := dashboardProcessIdentity(ep.PID)
+		return err == nil && (current == "" || current != identity)
+	}
+	wait := func(budget time.Duration) bool {
+		end := wstestutil.Deadline(t, budget)
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if gone() {
+				return true
+			}
+			if !time.Now().Before(end) {
+				return false
+			}
+			<-ticker.C
+		}
+	}
+	if gone() {
+		return
+	}
+	if !same() {
+		t.Errorf("refusing cleanup of daemon %d: identity unavailable", ep.PID)
+		return
+	}
+	// Retain descendants before graceful shutdown can orphan them. A saved
+	// kernel identity keeps a reused PID outside the cleanup authority.
+	descendants, err := wsproctree.Snapshot([]int{ep.PID})
+	if err != nil {
+		t.Errorf("snapshot daemon descendants: %v", err)
+	}
+	for _, child := range descendants {
+		if child.PID == ep.PID {
+			continue
+		}
+		if identity, err := dashboardProcessIdentity(child.PID); err == nil && identity != "" {
+			defer cleanupHolderProcess(t, child.PID, identity)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 2*time.Second)))
+	if err := wsdashboard.RequestShutdown(ctx, dashboardTestClient, ep); err != nil {
+		t.Logf("daemon %d graceful shutdown: %v", ep.PID, err)
+	}
+	cancel()
+	if wait(10 * time.Second) {
+		return
+	}
+	for _, signal := range []os.Signal{syscall.SIGTERM, os.Kill} {
+		if !same() {
+			break
+		}
+		p, err := os.FindProcess(ep.PID)
+		if err != nil {
+			break
+		}
+		if signal == os.Kill {
+			err = execjob.KillTree(ep.PID)
+		} else {
+			err = p.Signal(signal)
+		}
+		_ = p.Release()
+		if err != nil {
+			t.Logf("daemon %d signal %v: %v", ep.PID, signal, err)
+		}
+		if wait(5 * time.Second) {
+			return
+		}
+	}
+	if !gone() {
+		t.Errorf("daemon %d survived graceful/TERM/KILL cleanup", ep.PID)
+	}
+}
+
+func TestDashboardCleanupRefusesReusedPID(t *testing.T) {
+	// A deliberately different identity must leave the current test process alive.
+	ep := wsdashboard.Endpoint{PID: os.Getpid()}
+	stopDashboardTestDaemon(t, ep, "different-generation")
+	if !wsstate.ProcessAlive(os.Getpid()) {
+		t.Fatal("test process disappeared")
+	}
+}

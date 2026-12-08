@@ -58,7 +58,8 @@ func launchdSpawn(exe string, args []string, dir string) error {
 }
 
 // launchdPlist renders the job. The wrapper shell runs exe as a child, then
-// boots the job out so the label is removed once exe exits.
+// boots the job out so the label is removed once exe exits. launchd retains
+// ownership of the process group so bootout also stops any surviving children.
 func launchdPlist(label, target, exe string, args []string, dir string, env []string) []byte {
 	var w bytes.Buffer
 	str := func(s string) {
@@ -87,7 +88,7 @@ func launchdPlist(label, target, exe string, args []string, dir string, env []st
 	w.WriteString("</dict><key>WorkingDirectory</key>")
 	str(dir)
 	w.WriteString("<key>ProcessType</key><string>Interactive</string>")
-	w.WriteString("<key>AbandonProcessGroup</key><true/><key>RunAtLoad</key><true/>")
+	w.WriteString("<key>AbandonProcessGroup</key><false/><key>RunAtLoad</key><true/>")
 	w.WriteString("<key>StandardOutPath</key><string>/dev/null</string><key>StandardErrorPath</key>")
 	str(filepath.Join(dir, "dashboard.stderr.log"))
 	w.WriteString("</dict></plist>")
