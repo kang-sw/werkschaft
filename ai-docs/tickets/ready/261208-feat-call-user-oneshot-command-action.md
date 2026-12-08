@@ -427,14 +427,18 @@ Settled baseline contracts this ticket extends without altering their core guara
 
 ## Execution Checkpoint — 2026-12-08
 
-Implementation is checkpointed but unverified. The worker stopped under the
-non-convergence rule after two w5090 typecheck failures in the same newly added
-`AlertSynthesizer` test stub (`frontend/src/user-alert.test.ts`): TS2322 return
-types, then TS2739 missing `stopAll` and `isAlarmPlaying`. Both 45-bundle builds
-succeeded; Go tests and codegen never ran because typechecking preceded them.
-No phase is complete. Higher-tier retry instructions, implementation scope,
-remaining verification, and temporary fixture regeneration code are in
-`ai-docs/.plans/261208-call-user-command-retry.md`.
+Implementation remains incomplete. Parent authorized continuation after the
+initial synthesizer-stub stop. The corrected stub passes w5090 typecheck and
+36 focused frontend tests (zero skips). Resource manifest, harness goldens,
+MCP codegen/golden parity, schema caps, command-handler tests and history-store
+migration/CAS/recovery/legacy-writer tests passed on w5090.
 
-omitted: Phase Results and closure await successful verification and independent
-lite review; all Go/browser/race/i18n/schema and frontend npm verify gates remain.
+Continuation stopped under non-convergence after a second catalog brief-hash
+failure: the temporary regeneration test ran after the parity test. The new
+brief hash was then generated successfully and fetched. The generator is
+removed; parity against the refreshed hash remains unverified. A dashboard
+test variable redeclaration was corrected but not recompiled yet. Detailed
+remaining work is in `ai-docs/.plans/261208-call-user-command-retry.md`.
+
+omitted: dashboard behavior/browser, full Go/i18n, npm verify, wsflow mirrors,
+race, independent lite review, both Phase Results and ticket closure.

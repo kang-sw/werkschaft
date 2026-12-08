@@ -1419,7 +1419,7 @@ describe("silent history card isolation", () => {
   let plays=0, notices=0, renders=0;
   const c=createUserAlertController({storage:null, locks:null, createChannel:()=>null,
    nativeNotify:()=>({notify:()=>{notices++;return true}}),
-   synthesizer:{playNormal:()=>{plays++;return true},playAlarm:()=>{plays++;return true},stop:()=>{},dispose:()=>{}},
+   synthesizer:{playNormal:()=>{plays++;return true},playAlarm:()=>{plays++;return true},stop:()=>{},stopAll:()=>{},isAlarmPlaying:()=>false,dispose:()=>{}},
    onChange:()=>{renders++}});
   const alert={alert_id:"old",reply_id:"lead",title:"Full",message:"content",urgency:"normal",created_at:"2000-01-01T00:00:00Z",
     command:{label:"Run",line:"true",cwd:"/repo",available:true,status:"pending"}};

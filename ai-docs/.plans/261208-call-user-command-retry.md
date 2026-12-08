@@ -126,3 +126,31 @@ func TestRegenCallUserFixtures(t *testing.T) {
 
 omitted: Go compilation/tests, frontend npm verify, browser execution, race,
 independent review, generated fixture refresh, phase Results, closure.
+
+## Authorized continuation checkpoint — 2026-12-08
+
+Parent authorized continuation at 01:34:43Z under owner policy (2035)=a.
+The complete synthesizer stub is corrected; w5090 typecheck and 36 focused
+frontend tests passed with zero skips, including Chromium rendering and
+11-locale alert-key parity. Resource manifest and all three harness manual
+goldens were regenerated; harness test passed. MCP generation, tools golden
+parity, schema byte caps, session.call_user tests, and history-store migration,
+CAS, completion, clone, recovery and legacy-writer tests passed.
+
+Dashboard compilation found one redeclared test variable; corrected, but its
+rerun has not reached compilation yet. The catalog brief baseline also needed
+refreshing for the optional argument. Two attempts failed at that same brief
+hash: the second command selected the parity and temporary regeneration tests
+together, and Go ran parity before regeneration. The regeneration then passed
+and its new brief hash was fetched. Under the worker non-convergence rule,
+the worker stopped again instead of running another verification attempt.
+The temporary mutating generator is removed. No local Go tests were run.
+
+Next authorized retry: run TestDocReturnShapePreservesExistingSurfaces alone
+against the now-refreshed baseline, then dashboard tests and all remaining
+ticket gates. Do not recreate or combine a generator with parity tests.
+Backend dashboard behavior, history browser E2E, full i18n, npm verify,
+wsflow mirrors, race, independent lite review and closure remain pending.
+Remove this plan and the ticket Execution Checkpoint before final closure.
+
+omitted: remaining verification, independent review, Phase Results and closure.

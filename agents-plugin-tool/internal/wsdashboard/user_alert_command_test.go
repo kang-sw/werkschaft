@@ -278,7 +278,7 @@ func TestAlertCommandDispatchAndAccess(t *testing.T) {
 		}
 	}
 	before := h.Ops()
-	w := historyRequest(f.d, "GET", "/api/alerts/history", "")
+	w = historyRequest(f.d, "GET", "/api/alerts/history", "")
 	var body map[string]any
 	if err = json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
