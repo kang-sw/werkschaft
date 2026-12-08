@@ -572,6 +572,9 @@
           "branch": "impl/develop/posh-wound-math"
         }
       }
+    },
+    "261209-feat-agent-tree-hud-background-exec-badges": {
+      "registered_at": "2026-12-08T15:53:33Z"
     }
   }
 }
