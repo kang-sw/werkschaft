@@ -7581,5 +7581,16 @@
   "js.cq.ucmd.edit": "編集",
   "js.cq.ucmd.run": "実行",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "ライブ開発ソースの切り替え",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "リリースビルドで実行中のライブ開発ソースの切り替えを許可します。開発ビルドでは常に許可されます。グローバル設定のみが各リクエストに適用されます。元に戻す操作とEMS復旧は常に利用できます。"
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "リリースビルドで実行中のライブ開発ソースの切り替えを許可します。開発ビルドでは常に許可されます。グローバル設定のみが各リクエストに適用されます。元に戻す操作とEMS復旧は常に利用できます。",
+  "js.alert.command.pending": "コマンド待機中",
+  "js.alert.command.running": "実行中",
+  "js.alert.command.succeeded": "実行成功",
+  "js.alert.command.failed": "失敗",
+  "js.alert.command.lost": "結果不明",
+  "js.alert.command.expired": "期限切れ",
+  "js.alert.command.unavailable": "元のリードは利用できません",
+  "js.alert.command.play": "実行",
+  "js.alert.command.hold": "1秒間長押しして実行",
+  "js.alert.command.exit": "終了コード {0}",
+  "js.alerthist.open": "開く"
 }

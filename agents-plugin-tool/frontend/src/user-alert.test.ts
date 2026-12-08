@@ -1394,6 +1394,8 @@ describe("user-alert i18n parity", () => {
     "js.alert.go",
     "js.alert.dismiss",
     "js.alert.topic",
+    ...["pending","running","succeeded","failed","lost","expired","unavailable","play","hold","exit"].map(k=>"js.alert.command."+k),
+    "js.alerthist.open",
   ];
 
   it("defines all js.alert.* keys across all 11 locale tables with matching placeholders", () => {
@@ -1410,4 +1412,23 @@ describe("user-alert i18n parity", () => {
       }
     }
   });
+});
+
+describe("silent history card isolation", () => {
+ it("bypasses delivery and played TTL, survives read-dismiss, and syncs command state", () => {
+  let plays=0, notices=0, renders=0;
+  const c=createUserAlertController({storage:null, locks:null, createChannel:()=>null,
+   nativeNotify:()=>({notify:()=>{notices++;return true}}),
+   synthesizer:{playNormal:()=>{plays++;return true},playAlarm:()=>{plays++;return true},stop:()=>{},dispose:()=>{}},
+   onChange:()=>{renders++}});
+  const alert={alert_id:"old",reply_id:"lead",title:"Full",message:"content",urgency:"normal",created_at:"2000-01-01T00:00:00Z",
+    command:{label:"Run",line:"true",cwd:"/repo",available:true,status:"pending"}};
+  assert.equal(c.reopenSilent(alert),true);
+  c.handleRemoteDismiss("old");
+  assert.equal(c.getActiveAlerts().length,1);
+  c.handleCommandUpdate({alert_id:"old",command:{...alert.command,status:"running",exec_id:"job"}});
+  assert.equal(c.getActiveAlerts()[0]?.command?.exec_id,"job");
+  assert.equal(plays,0);assert.equal(notices,0);assert.ok(renders>=2);
+  c.dismiss("old");assert.equal(c.getActiveAlerts().length,0);c.dispose();
+ });
 });

@@ -166,6 +166,10 @@ func (d *Daemon) Handler() http.Handler {
 }
 
 func (d *Daemon) handleUserAlertDismiss(w http.ResponseWriter, r *http.Request) {
+	if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/alerts/"), "/run"); ok {
+		d.handleAlertRun(w, r, id)
+		return
+	}
 	local, own := TrustedWrite(r)
 	if !local {
 		http.NotFound(w, r)

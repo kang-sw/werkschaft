@@ -424,3 +424,17 @@ Settled baseline contracts this ticket extends without altering their core guara
 - **Browser E2E & shipped-surface checks:**
   - Playwright browser tests covering live banner inline preview + 1s `WsHoldConfirm`, >10s `running` + `exec_id` SSE completion, cross-tab status sync, Alarm History row click -> silent `d-ualert` reopen (even on unread live alert within 30m TTL with `user-alert-dismiss`), `Open ↗` direct jump, and `OpenGen`/closed-lead unavailability.
   - `ws/tickets.verify` and `harness-wording` / `wsflow` mirror tests pass with zero repo-specific leaks.
+
+## Execution Checkpoint — 2026-12-08
+
+Implementation is checkpointed but unverified. The worker stopped under the
+non-convergence rule after two w5090 typecheck failures in the same newly added
+`AlertSynthesizer` test stub (`frontend/src/user-alert.test.ts`): TS2322 return
+types, then TS2739 missing `stopAll` and `isAlarmPlaying`. Both 45-bundle builds
+succeeded; Go tests and codegen never ran because typechecking preceded them.
+No phase is complete. Higher-tier retry instructions, implementation scope,
+remaining verification, and temporary fixture regeneration code are in
+`ai-docs/.plans/261208-call-user-command-retry.md`.
+
+omitted: Phase Results and closure await successful verification and independent
+lite review; all Go/browser/race/i18n/schema and frontend npm verify gates remain.

@@ -7581,5 +7581,16 @@
   "js.cq.ucmd.edit": "편집",
   "js.cq.ucmd.run": "실행",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "라이브 개발 소스 교체",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "릴리스 빌드에서 실행 중 라이브 개발 소스를 교체하도록 허용합니다. 개발 빌드에서는 항상 허용됩니다. 전역 설정만 적용되며 요청마다 확인합니다. 되돌리기와 EMS 복구는 항상 사용할 수 있습니다."
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "릴리스 빌드에서 실행 중 라이브 개발 소스를 교체하도록 허용합니다. 개발 빌드에서는 항상 허용됩니다. 전역 설정만 적용되며 요청마다 확인합니다. 되돌리기와 EMS 복구는 항상 사용할 수 있습니다.",
+  "js.alert.command.pending": "명령 대기",
+  "js.alert.command.running": "실행 중",
+  "js.alert.command.succeeded": "실행 완료",
+  "js.alert.command.failed": "실패",
+  "js.alert.command.lost": "결과 유실",
+  "js.alert.command.expired": "만료됨",
+  "js.alert.command.unavailable": "원래 리드 사용 불가",
+  "js.alert.command.play": "실행",
+  "js.alert.command.hold": "1초간 길게 눌러 실행",
+  "js.alert.command.exit": "종료 코드 {0}",
+  "js.alerthist.open": "열기"
 }

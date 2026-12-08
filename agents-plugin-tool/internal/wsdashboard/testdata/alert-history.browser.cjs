@@ -246,7 +246,7 @@ function popClip(pop, bell) {
 
     // Live update over the alert-history SSE event, in two tabs, no reload.
     const b = await openShell(context, errors);
-    await ctl('/dispatch', { alert_id: 'e-live', reply_id: 'boardsession', urgency: 'normal', message: 'Arrived while the popover was open.' });
+    await ctl('/dispatch', { alert_id: 'e-live', reply_id: 'boardsession', urgency: 'normal', message: 'Arrived while the popover was open.', command: {label:'Verify',line:'echo inspected',description:'One shot'} });
     await untilBadge(a, '5', 'alarm');
     await untilBadge(b, '5', 'alarm');
     await keyRow(a, 'e:e-live').waitFor();
@@ -277,11 +277,43 @@ function popClip(pop, bell) {
     await pickFilter(a, 'all');
     assert.ok(await banner.isVisible(), 'the banner is still showing after the filter clicks');
 
-    // The same alert's banner dismisses from its own button once the popover
-    // closes (it covers the banner while open); dismiss implies read, so
-    // both bells follow.
-    await a.keyboard.press('Escape');
-    await a.locator('#ah-pop').waitFor({ state: 'hidden' });
+    // Read an unread live alert into a separate silent card. The read endpoint
+    // emits a live-dismiss echo, which must leave this history instance intact.
+    await a.evaluate(() => {
+      window.__reopenSounds=0; window.__reopenNotices=0;
+      const Audio=window.AudioContext;
+      if (Audio) window.AudioContext=class extends Audio { constructor(...args){super(...args);window.__reopenSounds++} };
+      window.werkschaftNotify={notify(){window.__reopenNotices++;return true}};
+    });
+    assert.equal(await keyRow(a,'e:e-live').locator('.ah-command').count(),1);
+    assert.equal(await keyRow(a,'e:e-live').locator('pre,.d-ualert-play').count(),0,'compact row only');
+    assert.equal(await a.locator('#ah-pop button button').count(),0,'no nested buttons');
+    const readResponse=a.waitForResponse(r=>r.url().endsWith('/api/alerts/read')&&r.request().method()==='POST');
+    await keyRow(a,'e:e-live').locator('.ah-it').click();
+    assert.equal((await readResponse).status(),200);
+    await b.waitForFunction(()=>!document.querySelector('.d-ualert[data-alert-id="e-live"]'));
+    await banner.waitFor({state:'visible'});
+    assert.ok((await banner.locator('pre').textContent()).includes('echo inspected'));
+    assert.ok((await banner.locator('pre').textContent()).split(String.fromCharCode(10))[1].length>0,'resolved cwd');
+    assert.equal(await a.evaluate(()=>window.__reopenSounds+window.__reopenNotices),0,'history is silent');
+    const play=banner.locator('.d-ualert-play');
+    await play.click();
+    assert.equal(entry(await ctl('/state'),'e-live').command.status,'pending','ordinary click never runs');
+    await play.focus();
+    await a.keyboard.down('Space');
+    await play.locator('xpath=self::*[@data-hold-state="ready"]').waitFor();
+    await a.keyboard.up('Space');
+    await banner.locator('.d-ualert-command-status[data-status="running"]').waitFor();
+    assert.ok(await banner.isVisible(),'run retains banner');
+    assert.ok((await banner.textContent()).includes('alert-browser-job'),'async exec id on banner');
+    await openPopover(b);
+    await keyRow(b,'e:e-live').locator('.ah-command', {hasText:'실행 중'}).waitFor();
+    await keyRow(b,'e:e-live').locator('.ah-it').click();
+    await b.locator('.d-ualert[data-alert-id="e-live"] .d-ualert-command-status[data-status="running"]').waitFor();
+    await ctl('/complete',{});
+    for(const p of [a,b]) await p.locator('.d-ualert[data-alert-id="e-live"] .d-ualert-command-status[data-status="succeeded"]').waitFor();
+    await untilState('one-shot complete',s=>entry(s,'e-live').command.status==='succeeded');
+    await b.locator('.d-ualert[data-alert-id="e-live"] .d-ualert-dismiss').click();
     await banner.locator('.d-ualert-dismiss').click();
     await untilBadge(a, '4', 'alarm');
     await untilBadge(b, '4', 'alarm');
@@ -295,7 +327,7 @@ function popClip(pop, bell) {
     await openPopover(b);
     const bPath = await b.evaluate(() => location.pathname + location.hash);
     let posted = b.waitForResponse(r => r.url().endsWith('/api/alerts/read') && r.request().method() === 'POST');
-    await keyRow(b, 'e:e-gone').locator('.ah-it').click();
+    await keyRow(b, 'e:e-gone').locator('.ah-open').click();
     let res = await posted;
     assert.equal(res.status(), 200);
     assert.deepEqual(JSON.parse(res.request().postData()), { id: 'e-gone' });
@@ -313,7 +345,7 @@ function popClip(pop, bell) {
 
     // Row click: read and jump to the session's topic, like the banner.
     posted = a.waitForResponse(r => r.url().endsWith('/api/alerts/read') && r.request().method() === 'POST');
-    await keyRow(a, 'e:e-urgent').locator('.ah-it').click();
+    await keyRow(a, 'e:e-urgent').locator('.ah-open').click();
     res = await posted;
     assert.equal(res.status(), 200);
     assert.deepEqual(JSON.parse(res.request().postData()), { id: 'e-urgent' });
@@ -330,7 +362,7 @@ function popClip(pop, bell) {
 
     // Row click without a topic: the session itself.
     posted = a.waitForResponse(r => r.url().endsWith('/api/alerts/read') && r.request().method() === 'POST');
-    await keyRow(a, 'e:e-normal').locator('.ah-it').click();
+    await keyRow(a, 'e:e-normal').locator('.ah-open').click();
     assert.equal((await posted).status(), 200);
     await a.waitForFunction(() => location.pathname === '/s/livesession' && location.hash === '' && document.documentElement.getAttribute('data-rid') === 'livesession');
     await untilBadge(a, '1', 'normal');

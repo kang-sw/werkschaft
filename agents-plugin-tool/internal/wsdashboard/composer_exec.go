@@ -119,6 +119,8 @@ type ComposerExecService interface {
 	// it is an open hosted lead right now, an error otherwise. It reads
 	// memory only; every private route asks it.
 	Open(replyID string) (gen uint64, err error)
+	// Root returns the open lead's bound worktree and generation from memory.
+	Root(replyID string) (root string, gen uint64, err error)
 	// Launch runs req.Line for lead req.ReplyID under that lead's own job
 	// owner, bound worktree and environment, as the user's own one-use
 	// approval, and waits through req.Window; drain ends the wait without
@@ -277,6 +279,7 @@ func (d *Daemon) composerWait() {
 // composerSub is one claimed submission: the submission ID maps to exactly
 // one job. Guarded by mu.
 type composerSub struct {
+	alertID string // nonempty only for a durable one-shot alert command
 	mu      sync.Mutex
 	reply   string
 	id      string
@@ -774,6 +777,7 @@ func (d *Daemon) composerRun(svc ComposerExecService, sub *composerSub) {
 	if job.ExecID == "" {
 		sub.phase, sub.err = "refused", composerErrorText(err)
 		sub.mu.Unlock()
+		d.alertCommandRefused(sub, err)
 		return
 	}
 	sub.job = job
@@ -783,6 +787,7 @@ func (d *Daemon) composerRun(svc ComposerExecService, sub *composerSub) {
 	if job.Async || !job.Terminal() {
 		sub.phase, sub.job.Async = "async", true
 		sub.job.Output = nil
+		d.alertCommandJob(sub, job)
 		sub.mu.Unlock()
 		select {
 		case d.composer.wake <- struct{}{}:
@@ -938,6 +943,7 @@ func (d *Daemon) composerFinalize(sub *composerSub, job ComposerJob, hand bool, 
 	}
 	execID, gen := sub.job.ExecID, sub.gen
 	sub.mu.Unlock()
+	d.alertCommandJob(sub, job)
 	if !doHand {
 		return
 	}
@@ -1065,6 +1071,7 @@ func (d *Daemon) composerSettle() bool {
 			// output and all (nothing is left to read it from).
 			sub.err = "the job is no longer queryable: " + composerErrorText(err)
 			sub.phase, sub.finalized = "done", true
+			d.alertCommandJob(sub, ComposerJob{ExecID: execID, State: "lost", Error: sub.err})
 		case !job.Terminal():
 			job.Async = true
 			sub.job = job

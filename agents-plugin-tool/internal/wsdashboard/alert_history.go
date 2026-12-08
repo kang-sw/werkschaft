@@ -87,6 +87,7 @@ func (d *Daemon) recordDispatchedAlert(alert UserAlert, result AlertDispatchResu
 		return
 	}
 	entry := wsalerthistory.Entry{
+		Command: alert.Command, OpenGen: alert.OpenGen, WorktreeRoot: alert.WorktreeRoot,
 		AlertID: result.AlertID, Kind: wsalerthistory.KindCallUser, Urgency: result.Urgency,
 		ReplyID: alert.ReplyID, SessionLabel: alert.SessionLabel, Worktree: alert.Worktree,
 		Branch: alert.Branch, Topic: alert.Topic, Title: alert.Title, Message: alert.Message,
@@ -152,6 +153,7 @@ func (d *Daemon) writeAlertHistory(w http.ResponseWriter, h *wsalerthistory.Stor
 	snapshot := h.Snapshot()
 	entries := make([]alertHistoryEntry, 0, len(snapshot.Entries))
 	for _, e := range snapshot.Entries {
+		e.Command = d.alertCommandView(e)
 		entries = append(entries, alertHistoryEntry{e, d.alertSessionAvailable(e.ReplyID)})
 	}
 	armed := []armedHistoryAlarm{}

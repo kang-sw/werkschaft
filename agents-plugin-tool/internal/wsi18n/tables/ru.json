@@ -7581,5 +7581,16 @@
   "js.cq.ucmd.edit": "Изменить",
   "js.cq.ucmd.run": "Запуск",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Смена активного исходного кода разработки",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Разрешает смену активного исходного кода разработки во время работы релизной сборки. В сборках для разработки смена разрешена всегда. Только глобально; проверяется при каждом запросе. Откат и восстановление EMS доступны всегда."
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Разрешает смену активного исходного кода разработки во время работы релизной сборки. В сборках для разработки смена разрешена всегда. Только глобально; проверяется при каждом запросе. Откат и восстановление EMS доступны всегда.",
+  "js.alert.command.pending": "Команда ожидает",
+  "js.alert.command.running": "Выполняется",
+  "js.alert.command.succeeded": "Выполнено успешно",
+  "js.alert.command.failed": "Ошибка",
+  "js.alert.command.lost": "Результат потерян",
+  "js.alert.command.expired": "Срок истёк",
+  "js.alert.command.unavailable": "Исходный ведущий недоступен",
+  "js.alert.command.play": "Выполнить",
+  "js.alert.command.hold": "Удерживайте 1 секунду для запуска",
+  "js.alert.command.exit": "Код завершения {0}",
+  "js.alerthist.open": "Открыть"
 }
