@@ -16,6 +16,23 @@ func (d *Daemon) MailHierarchy(viewerRoot, replyID, label string) string {
 	if label == "" {
 		label = sender.Label
 	}
+	branch := d.mailBranch(replyID, reg)
+	viewer := Registration{Project: viewerRoot}
+	for _, session := range d.index.Sessions() {
+		if normalizeMailboxDir(session.Registration.Project) == normalizeMailboxDir(viewerRoot) {
+			viewer = session.Registration
+			if viewer.GitCommonDir != "" {
+				break
+			}
+		}
+	}
+	return mailHierarchy(viewer, reg, branch, label)
+}
+
+// mailBranch resolves a session's branch from loaded evidence only: the rail's
+// worktree entry (a detached HEAD has no branch), then the last known snapshot,
+// then the registration's captured branch.
+func (d *Daemon) mailBranch(replyID string, reg Registration) string {
 	branch := reg.Branch
 	branchKnown := false
 	if d.rail != nil {
@@ -41,16 +58,7 @@ func (d *Daemon) MailHierarchy(viewerRoot, replyID, label string) string {
 			}
 		}
 	}
-	viewer := Registration{Project: viewerRoot}
-	for _, session := range d.index.Sessions() {
-		if normalizeMailboxDir(session.Registration.Project) == normalizeMailboxDir(viewerRoot) {
-			viewer = session.Registration
-			if viewer.GitCommonDir != "" {
-				break
-			}
-		}
-	}
-	return mailHierarchy(viewer, reg, branch, label)
+	return branch
 }
 
 func mailRepoRoot(reg Registration) string {

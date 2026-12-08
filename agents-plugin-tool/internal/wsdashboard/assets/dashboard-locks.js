@@ -89,6 +89,8 @@
     if (!q) return true;
     var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
     if (kind !== "history") parts.push(it.session_address);
+    var sp = it.session_path;
+    if (sp) parts.push(sp.root_dir, sp.branch, sp.lead_label, (sp.subagents || []).join("\n"));
     return parts.join("\n").toLowerCase().indexOf(q) >= 0;
   }
   function lkStatusCls(kind, it) {

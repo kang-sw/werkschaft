@@ -1157,6 +1157,13 @@
   letter-spacing: -.005em;
   color: var(--wb-fg);
 }
+/* Full recursive session hierarchy: wraps instead of truncating. */
+.lk-tip-chain {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .lk-tip-cwd {
   min-width: 0;
   padding: 3px 6px;
@@ -1313,6 +1320,14 @@
   font-weight: 800;
   letter-spacing: -.005em;
   color: var(--wb-fg);
+}
+.lk-insp-chain {
+  flex: 0 1 auto;
+  max-height: 2.7em;
+  overflow: hidden auto;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .lk-insp-sub {
   flex: none;
