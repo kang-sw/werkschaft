@@ -266,7 +266,7 @@ async function settingsShadow(page, scene, folder) {
   else await until(page, () => packQA.windows.at(-1)?.debugState()?.backend === '3d', null, 'Moraine uses 3D before override');
   const settings = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
   await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
-  await settings.locator('[data-settings-section="appearance"]').click();
+  await settings.locator('[data-settings-section="scenery"]').click();
   const card = settings.locator('#settings-shader-dev-card');
   await card.locator('.shader-dev-path-input').fill(folder);
   await card.locator('.shader-dev-add-button').click();
@@ -285,7 +285,7 @@ async function settingsShadow(page, scene, folder) {
 async function invalidSettingsPath(page) {
   await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
   const sf = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
-  await sf.locator('[data-settings-section="appearance"]').click();
+  await sf.locator('[data-settings-section="scenery"]').click();
   const card = sf.locator('#settings-shader-dev-card');
   const response = page.waitForResponse(r => r.url().endsWith('/api/scenery/packs/dev') && r.request().method() === 'POST');
   await card.locator('.shader-dev-path-input').fill(path.join(midwater, 'missing-folder'));

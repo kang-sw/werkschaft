@@ -84,7 +84,7 @@ async function idle(frame) {
     assert.equal(await launcher.evaluate(()=>localStorage.getItem('ws.gallery.scenery.v1')),null);
     assert.equal(weatherReads,0); assert.equal(moduleReads,0);
 
-    await page.goto(origin+'/settings?section=appearance');
+    await page.goto(origin+'/settings?section=scenery');
     await page.locator('#workflow-settings-card > iframe').waitFor();
     let settings=await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame();
     await settings.locator('#settings-weather-card').waitFor();
@@ -107,7 +107,7 @@ async function idle(frame) {
     const hint=launcher.locator('.gl-scenery-bar .gl-weather-hint');
     await hint.waitFor();
     assert.equal(new URL(await hint.getAttribute('href'),origin).pathname,'/settings');
-    assert.equal(new URL(await hint.getAttribute('href'),origin).searchParams.get('section'),'appearance');
+    assert.equal(new URL(await hint.getAttribute('href'),origin).searchParams.get('section'),'scenery');
     assert.equal(await launcher.locator('.gl-cards').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),1,'custom single-card caller gets one track');
     assert(await hint.getAttribute('aria-label'),'Appearance icon retains its accessible hint');
     await launcher.locator('[data-launch=probe]').click();
@@ -120,7 +120,7 @@ async function idle(frame) {
 
     for(const theme of ['dark','light']) {
       await page.bringToFront();
-      await page.goto(origin+'/settings?section=appearance');
+      await page.goto(origin+'/settings?section=scenery');
       await page.locator('#workflow-settings-card > iframe').waitFor();
       settings=await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame();
       const card=settings.locator('#settings-weather-card'); await card.waitFor();
@@ -199,7 +199,7 @@ async function idle(frame) {
     assert.deepEqual(await home.evaluate(()=>[WsOnboarding.status({companionLevel:'off',weatherEnabled:true}).vrm,WsOnboarding.status({companionLevel:'messenger',weatherEnabled:true}).vrm]),completion);
     assert.deepEqual(completion,[false,true]);
     await optional.locator('[data-onboarding-weather-settings]').click();
-    await onboardingPage.waitForFunction(()=>document.querySelector('#workflow-settings-card > iframe')?.src.includes('section=appearance'));
+    await onboardingPage.waitForFunction(()=>document.querySelector('#workflow-settings-card > iframe')?.src.includes('section=scenery'));
     await launcherPage.bringToFront();
     await launcher.evaluate(()=>document.querySelector('.gal-plus').setAttribute('inert',''));
     // Inert is observed asynchronously. Establish suspension before measuring

@@ -1651,7 +1651,7 @@ test("tier routing is its own settings page with the graph editor above the expo
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "tiers", "tier_routing", "agents", "account",/);
+  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "tiers", "tier_routing", "agents", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
@@ -2696,7 +2696,7 @@ test("companion soul page dims only at the off level", async () => {
 
 test("3D scene controls couple to Colosseum and Moraine and expose translated choices", async () => {
   for (const scene of ["off", "ocean", "midwater", "meadow", "city", "cloud", "forest", "earth", "colosseum", "moraine"]) {
-    const h = await mountCompanionLevel("avatar", "companion", scene);
+    const h = await mountCompanionLevel("avatar", "scenery", scene);
     const modeRow = h.content.querySelector('[data-config-key="dashboard.companion_window_mode"]');
     assert.ok(modeRow);
     assert.equal(modeRow.dataset.dim, scene === "off" ? "1" : undefined);
@@ -2716,9 +2716,9 @@ test("3D scene controls couple to Colosseum and Moraine and expose translated ch
 });
 
 test("scene view settings follow scene saves and parent live config without rewriting foreign views", async () => {
-  const h = await mountCompanionLevel("avatar", "companion", "colosseum");
+  const h = await mountCompanionLevel("avatar", "scenery", "colosseum");
   const row = () => h.content.querySelector('[data-config-key="dashboard.companion_stage_scene_view"]');
-  const rows = h.group("body").querySelectorAll("[data-config-key]");
+  const rows = h.group("scenery-stage").querySelectorAll("[data-config-key]");
   const keys = Array.from(rows).map(r => r.dataset.configKey);
   assert.equal(keys[keys.indexOf("dashboard.companion_stage_scene") + 1], "dashboard.companion_window_mode");
   assert.equal(row().querySelector("select").children.length, 5);
@@ -2740,7 +2740,7 @@ test("scene view settings follow scene saves and parent live config without rewr
 });
 
 test("live companion config sync preserves unsaved settings drafts and non-companion sections", async () => {
-  const h = await mountCompanionLevel("avatar", "companion", "colosseum");
+  const h = await mountCompanionLevel("avatar", "scenery", "colosseum");
   const sceneRow = h.content.querySelector('[data-config-key="dashboard.companion_stage_scene"]');
   const input = sceneRow.querySelector("input");
   const save = sceneRow.querySelector(".save-btn");
@@ -2765,7 +2765,7 @@ test("live companion config sync preserves unsaved settings drafts and non-compa
 });
 
 test("window mode settings expose translated choices and follow live config", async () => {
-  const h = await mountCompanionLevel("avatar", "companion", "ocean");
+  const h = await mountCompanionLevel("avatar", "scenery", "ocean");
   const row = () => h.content.querySelector('[data-config-key="dashboard.companion_window_mode"]');
   assert.equal(row().querySelector("select").children.length, 4);
   h.values["dashboard.companion_window_mode"] = "menu-full";

@@ -104,7 +104,7 @@ test("weather handles old daemons and refused saves without changing opt-in or n
 test("weather card has no polling and links to canonical Appearance settings", () => {
   const source = require("./onboarding-fake-dom.cjs").read("dashboard-onboarding-vrm.js");
   assert.doesNotMatch(source, /setInterval|setTimeout|requestAnimationFrame/);
-  assert.match(source, /ctx.openSettings\("\/settings\?section=appearance"\)/);
+  assert.match(source, /ctx.openSettings\("\/settings\?section=scenery"\)/);
   assert.ok(Buffer.byteLength(source) < 40960);
   assert.doesNotMatch(source, /\r/);
 });

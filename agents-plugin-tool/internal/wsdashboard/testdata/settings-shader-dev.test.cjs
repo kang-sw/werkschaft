@@ -78,9 +78,9 @@ test("searchEntries returns one static Appearance entry pointing at the card", (
   const h = harness();
   const entries = h.win.WsSettingsAppearanceShaderDev.searchEntries(k => "T:" + k);
   assert.equal(entries.length, 1);
-  assert.deepEqual({...entries[0]}, {kind: "static", key: "", target: "appearance-shader-dev", section: "appearance",
+  assert.deepEqual({...entries[0]}, {kind: "static", key: "", target: "scenery-shader-dev", section: "scenery",
     label: "T:" + PREFIX + "title", description: "T:" + PREFIX + "description", keywords: "T:" + PREFIX + "search_keywords"});
-  assert.equal(h.root.dataset.settingsSearchTarget, "appearance-shader-dev");
+  assert.equal(h.root.dataset.settingsSearchTarget, "scenery-shader-dev");
   assert.equal(h.root.getAttribute("aria-labelledby"), "settings-shader-dev-title");
 });
 

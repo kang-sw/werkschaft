@@ -180,6 +180,10 @@ async function shot(page, name) {
     assert.equal(generalState.capDisabled, true, 'hourly cap gated when director=rules');
     assert.equal(generalState.overflow, false, 'zero horizontal overflow on Companion General');
     await shot(page, 'companion-settings-dashboard');
+    // The stage scene rows live on the Scenery page, not on Companion General.
+    assert.equal(await panel.locator('[data-config-key="dashboard.companion_stage_scene"]').count(), 0, 'Companion General carries no scene row');
+    await sframe.locator('[data-settings-section="scenery"]').click();
+    await panel.locator('[data-config-key="dashboard.companion_stage_scene"]').waitFor();
     const sceneRow = panel.locator('[data-config-key="dashboard.companion_stage_scene"]');
     const scene = sceneRow.locator('select');
     assert.equal(await scene.inputValue(), 'ocean');
@@ -192,6 +196,8 @@ async function shot(page, name) {
     ]);
     assert.equal(sceneSave.ok(), true);
     assert.ok(writes.some(w => w.key === 'dashboard.companion_stage_scene' && w.scope === 'global' && w.value === 'midwater'));
+    await sframe.locator('[data-settings-section="companion"]').click();
+    await panel.locator('[data-companion-group="core"]').waitFor();
 
     // Switch director to "agent" -> cooldown & hourly cap unlock -> write integer 45.
     const directorRow = panel.locator('[data-config-key="dashboard.companion_director"]');
