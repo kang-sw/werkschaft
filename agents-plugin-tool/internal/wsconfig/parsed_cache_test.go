@@ -8,7 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-func TestConfigLeaseAndParsedSnapshots(t *testing.T) {
+func TestConfigParsedSnapshots(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	raw := []byte(`{"schema_version":1,"agents":{"tiers":{"small":{"model":"one"}},"model_aliases":{"codex":{"large":{"model":"two"}}}},"overrides":{"x":"before"},"structured_overrides":{"x":{"a":1}},"legacy_copy":{"source":"old"}}`)
 	if err := os.WriteFile(path, raw, 0600); err != nil {
@@ -24,8 +24,8 @@ func TestConfigLeaseAndParsedSnapshots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := wsstate.FileIOCounters()["file_io_total"] - before; n != 0 {
-		t.Fatalf("warm parsed configs: %d file operations", n)
+	if n := wsstate.FileIOCounters()["file_io_total"] - before; n == 0 {
+		t.Fatal("warm parsed configs did not stat-revalidate")
 	}
 	cfg.Overrides["x"] = "mutated"
 	cfg.Agents.Tiers["small"] = AgentTier{Model: "mutated"}

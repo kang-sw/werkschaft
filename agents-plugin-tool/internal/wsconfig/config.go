@@ -137,10 +137,10 @@ func loadProjectConfig(opts Options) (Config, error) {
 	return loadConfigFile(path, "project")
 }
 
-// loadConfigFile leases non-security config for two seconds. Local writers
-// invalidate after publication; hand edits converge when the lease expires.
+// loadConfigFile uses stat-revalidated caching so local and external edits are
+// observed on the next read.
 func loadConfigFile(path, scope string) (Config, error) {
-	raw, err := wsstate.ReadFileCachedWithLease(path, 2*time.Second)
+	raw, err := wsstate.ReadFileCached(path)
 	if os.IsNotExist(err) {
 		return Config{}, nil
 	}
