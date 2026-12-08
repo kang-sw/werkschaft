@@ -38,7 +38,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 		if m := foreign.FindString(manual); m != "" {
 			t.Fatalf("%s manual names %q:\n%s", harness, m, manual)
 		}
-		for _, want := range []string{"## Session Key\n" + key, "independent read, use\n  " + piMCPOnlyExplore + " at the tier the question needs", "When that route uses `ws/agent.spawn`, use the packaged"} {
+		for _, want := range []string{"## Session Key\n" + key, "independent scoped questions, use\n  " + piMCPOnlyExplore + " at the tier the question needs", "Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout."} {
 			if !strings.Contains(manual, want) {
 				t.Fatalf("%s manual lacks %q:\n%s", harness, want, manual)
 			}

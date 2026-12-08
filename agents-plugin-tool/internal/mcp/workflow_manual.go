@@ -437,7 +437,7 @@ const parallelWorktreeProcedure = `#### Parallel mode
 - Run conflict clusters in parallel only when every pair is mutually listed in parallel_safe_with, using pooled full worktrees and destination-bound keys; work serially within each cluster in the recommended order.
 - Give each delegate its branches, target branch, assigned target OID, conflict paths, and required tests. Completion requires the assigned target OID, every repaired branch in the clean wave, and passing tests; if the target moved, report the observed OID and branch tips for the lead to replan.
 - Delegates report repaired tips and release their checkouts before integration; the lead replans against the current target and lands them serially. Report landed commits, resolved conflicts, tests, skips, and unresolved semantic decisions with evidence.
-- For a single finished branch or a runtime without the planner after the target moved, inspect git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch> and delegate conflicts, interactions, and affected tests.
+- For a single branch or without the planner, compare any moved target against the tree printed by git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch> before landing, and send any interaction or conflict to Delegate.
 `
 
 // injectParallelWorktreeDirective places active guidance in the worktree

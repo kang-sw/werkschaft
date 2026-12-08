@@ -8,7 +8,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Spawn
 
-1. Run `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. On a blocker, stop if named or skip if queue-selected; warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing.
+1. Run `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. When it reports `blocked_headings`, read that `## Blocked` section and treat it as blocking only if still current: report it and stop for a named ticket, or drop a queue-selected ticket and return to Select (reporting every blocker and stopping if none remain). Warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing.
 2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body; stop on blockers or populate facts via step 1.
 
 | Tier · scale | Worker playbook | Retry on `next: retry` |
@@ -31,15 +31,15 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - **`ask-user`:** answer with source if settled; else ask the user and resume or merge under the same gates.
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
 - **`blocked` + `next: revise`:** run Ticket `revise` in the **worker's worktree at tier +1 (clamped at `xlarge`)** with `proposed_resolution:` verbatim, worker tier, and branch; resume on `done`, else escalate.
-- **`blocked` + `next: vouch`:** if context or explore confirms ownership, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}`.
+- **`blocked` + `next: vouch`:** judge from context or a bounded explore whether the branch belongs to this ticket; if so, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}` matching both, else leave stopped.
 - **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop.
 - Resume the same agent; if unavailable, respawn with the same task plus `Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect branch log and ticket.`
 
 ### Parallel route (opt-in)
 
-- Get user approval once per run (worktree or parallel instruction counts), run **Bundled launch** `ticket-batch-selector`, authority: "read-only", and show its batch unless approved (batch size is the cap).
-- Per ticket: finish **Spawn 1–3**, call `{{.McpNamespace}}/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch the worker with its bound key, `Branch:`, and `worktree` (`root_override` on fallback), handling arrivals as they land.
-- With `{{.McpNamespace}}/route.resolve_implement`, follow every non-`continue` verdict as reported, integrating per active parallel mode.
+- Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector`, authority: "read-only", and show its batch unless approved (its size is the cap).
+- Per ticket: finish **Spawn 1–3**, call `{{.McpNamespace}}/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch with `worktree: <path>` (`root_override` plus `worktree` on fallback) and `Branch: <branch>`, handling arrivals as they land.
+- Follow any route verdict other than `continue` as reported, integrating per active parallel mode. When no parallel mode section is injected, plan two or more same-target branches with `{{.McpNamespace}}/git.merge_plan(format: "json")` (32-branch batches, landing clean waves serially, replanning after each wave, and parallelizing conflict clusters only when mutually listed in `parallel_safe_with`), or land one branch at a time and compare any moved target against `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>` before `git.merge`, sending any interaction or conflict to Delegate.
 
 ### End the turn
 

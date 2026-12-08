@@ -34,7 +34,7 @@ func TestGitMergePlanParallelManualRender(t *testing.T) {
 				tc.namespace + ":lead-delegate",
 				"Land the clean wave serially",
 				"every pair is mutually listed in parallel_safe_with",
-				"runtime without the planner",
+				"without the planner",
 				"finish each batch before planning the next",
 				"report the observed OID and branch tips",
 			} {

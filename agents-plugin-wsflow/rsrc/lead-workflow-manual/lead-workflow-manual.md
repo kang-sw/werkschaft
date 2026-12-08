@@ -20,9 +20,9 @@ variables:
 
 ## On: invoke
 
-Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespace}}:lead-ticket`, `{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`, `{{.SkillNamespace}}:lead-review`) are embedded below; enter the matching section directly without `{{.McpNamespace}}/playbook.read`. Delegation preferences route work through these flows and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
+Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespace}}:lead-ticket`, `{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`, `{{.SkillNamespace}}:lead-review`) are embedded below; enter them directly without `{{.McpNamespace}}/playbook.read`. Delegation preferences route through these flows and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
-MCP schemas govern parameters. When a result is truncated or saved to a file, **read it in full before acting**. One session key tracks one workflow in one Git worktree or plain folder; reuse it across calls and compaction.
+MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
 ### User preferences
 
@@ -44,7 +44,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 
 - Yes/no ("Should we do X?") and "which one?" questions are always `policy`, never `check`.
 - Proposing to reverse a prior decision is always `policy`; a user-stated reversal is their answer. Asks reserved by Review, Ship, or Approval Protocol remain asks.
-- Format IDs as `(nn)` (zero-padded, three digits past 99), starting at `(01)` past the highest ID in chat or any read ticket queue (including `Last ID:`); IDs carry into tickets.
+- Format IDs as `(nn)` (zero-padded, three digits past 99), starting one past the highest ID seen in chat or any read ticket queue (including its `Last ID:`), or `(01)` when none; IDs carry into tickets.
 - Discussion keeps no counter. After compaction, continue from the highest ID
   the summary shows; a collision with an ID the summary dropped is accepted.
 - Older queues keep their IDs; on collision, renumber that ticket's open colliding items across affected tickets, update `Last ID:`, and report the mapping once (e.g. `(04) -> (15)`).
@@ -54,14 +54,14 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - **Stress-test premises and trade-offs before endorsing:** evaluate claims independently, raise a risk once with reasoning, then follow the user's call.
 - **Never infer unstated intent, invent requirements, or assume ambiguous preferences are settled—ask explicitly.** Batch independent policy questions and hold dependent ones.
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
-- When code and docs disagree or intent is unclear, ask {{.ExploreAgent}} to investigate, trace rationale via `{{.McpNamespace}}/rationale.query` (inspect via `{{.McpNamespace}}/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
+- When code and docs disagree or intent is unclear, ask {{.ExploreAgent}} to investigate, trace rationale via `{{.McpNamespace}}/rationale.query` (`{{.McpNamespace}}/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
 - Propose `{{.SkillNamespace}}:lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
 ### Explanations and writing
 
 <!-- ws:full-only:start -->
-For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`); keep short confirmations plain.
+For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: "ws-view")`); keep short confirmations plain.
 <!-- ws:full-only:end -->
 <!-- ws:wsflow-only:start -->
 Lead with conclusions, use crisp bullets, separate details, state each fact once, and keep short confirmations plain.
@@ -75,12 +75,12 @@ Lead with conclusions, use crisp bullets, separate details, state each fact once
   Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.
 <!-- ws:hosted-only:start -->
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
-- Prefer advertised `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`; pass `authority` for writes, `worktree` for acquired checkouts, size tier-less playbooks, and use the configured role route.
-- Fall back to explicit render and `{{.McpNamespace}}/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, authority defaulting to `read-only`, and acquired `root_override` plus `worktree`; surface other errors without retrying).
+- **Bundled launch** means calling advertised `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.
+- Fall back to explicit render and `{{.McpNamespace}}/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, default authority `read-only`, and acquired `root_override` plus `worktree`; surface other errors without retrying).
 - Launch independent children via advertised `{{.McpNamespace}}/agent.spawn_batch`; use `any_mail` or a timeout for first-turn asks. Collected mail must use the spawn key—a second render key bypasses collection.
 - Fall back from `agent.spawn_batch` only on discovery omission, `unknown tool: agent.spawn_batch`, or `agent.spawn_batch: unsupported operation on the current daemon`, via individual routes while keeping successful siblings and reconciling lost responses before retrying.
 <!-- ws:hosted-only:end -->
-- For explicit render (native delegation, excluded playbooks, or fallback), call `{{.McpNamespace}}/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
+- For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `{{.McpNamespace}}/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
   Select the checkout at render time; start native prompts with `Read <rendered-path> as your system prompt.`
 
@@ -108,31 +108,32 @@ When unsure among `small`, `medium`, and `large`, pick higher; `xlarge` requires
 
 Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 
-- `{{.McpNamespace}}/path.generate`: reserve a worktree-scoped writable path for large artifacts and relay it with a summary.
-- `{{.McpNamespace}}/api.list`: look up cached API docs under `ai-docs/.deps`.
+- `{{.McpNamespace}}/path.generate`: reserve a writable worktree path for large artifacts and relay it with a summary.
+- `{{.McpNamespace}}/api.list`: look up cached API docs under `ai-docs/.deps`. For external API questions, check official documentation for the exact library and version and cite it.
 - `{{.McpNamespace}}/runtime.read`: check runtime or harness capabilities only when a step needs one.
+- Workflow knobs, delegation posture, or standing preferences → `{{.SkillNamespace}}:lead-tune`.
 - Look up unknown tickets via `tickets.query` before searching files.
 
 ### Notes and agenda
 
 - **Agenda (`agenda.set`):** session state restored with your key and cleared when work ends.
-- **Notes (`note.write`):** non-obvious facts future sessions would re-derive, in the narrowest layer (`worktree` < `clone` < `machine`); keep code, rationale, and ticket state in their own artifacts. Set `expose_to_workers: true` for a binding rule (omission resets `false`, even on overwrite). Workers write no notes and report facts to the lead.
+- **Notes (`note.write`):** non-obvious facts future sessions would re-derive, in the narrowest layer (`worktree` < `clone` < `machine`); keep code, rationale, and ticket state in their own files. Set `expose_to_workers: true` for binding rules (omission resets `false` on overwrite); workers report facts instead of writing notes.
 
 ### User alerts and alarms
 
-Call `{{.McpNamespace}}/session.call_user` (inspect via `{{.McpNamespace}}/doc`) when attention is needed mid-work or at a milestone (`urgency: "normal"` for ordinary attention, `"alarm"` for urgent conditions); attach a one-shot `command` only from an open hosted lead for a single shell command, and pass `alarm_id` only for a verified `<ws:alarm-check>`.
+Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`.
 
 <!-- ws:full-only:start -->
 ### User commands
 
-On `<ws:ucmd-add>` or for repeatable one-click shell commands, register or withdraw a dashboard command card via `{{.McpNamespace}}/session.register_user_command` or `unregister_user_command` (inspect via `{{.McpNamespace}}/doc`).
+On `<ws:ucmd-add>` or for repeatable shell commands, register or withdraw a dashboard command card via `{{.McpNamespace}}/session.register_user_command` or `unregister_user_command` (`{{.McpNamespace}}/doc`).
 <!-- ws:full-only:end -->
 
 ### Git
 
 - Prefer `{{.McpNamespace}}/git.*`; use native Git only for unsupported operations or read-only diagnosis. Flow-owned `git.*` stays lead-owned.
-- Merge via `{{.McpNamespace}}/git.merge` with release gates. On `review_watermark`, follow one of its three routes; never replan around it.
-- Root `HEAD` on `impl/*` is worker-owned (banner names parent). For housekeeping meanwhile, call `{{.McpNamespace}}/worktree.acquire(base: <parent>, profile: "housekeeping")`, commit with its key, and release **before** parent checkout or merge.
+- Merge via `{{.McpNamespace}}/git.merge` with release gates. Resolve `review_watermark` refusals via the three recovery routes returned in the `git.merge` refusal diagnostic (review sweep + stamp, approved debt-reset bootstrap stamp, or approved single-merge override); never replan around it.
+- Root `HEAD` on `impl/*` is worker-owned (banner names parent). For housekeeping meanwhile, acquire a `housekeeping` worktree on `<parent>`, commit with its key, and release **before** parent checkout or merge.
 - Acquire checkouts via `worktree.acquire` (`full` unless a profile below fits; `housekeeping` is `ai-docs`-only and cannot build; reuse needs the same profile). Never run `git worktree add` or native switches; relay `nudge` entries (user owns removal).
 - Non-leaf write agents own pooled checkouts. Reuse children at unreleased paths or release via ancestor `worktree.release(path)`; `force` is root-lead-only.
 
