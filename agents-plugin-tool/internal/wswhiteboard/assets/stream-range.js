@@ -352,11 +352,31 @@
     return i === kids.length - 1 && kids[i].matches('details.system-run') ? kids[i] : null;
   }
   function rangeEntries(fold) { return Array.from(fold.children).filter(function (n) { return n.matches('.wb-entry'); }); }
-  // The fold's summary label, as the server renders js.wb.stream.system.
+  // The fold's bar, as the server renders it (page-fold.tmpl logrow): the
+  // js.wb.fold.count label, then for a Fold Bar B range the last folded
+  // log's preview or the empty-log note, and the system toggle.
   function rangeLabel(fold, from, to) {
-    var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); });
-    var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, n = rangeEntries(fold).length;
-    if (label) label.textContent = window.wsT ? window.wsT('js.wb.stream.system', n, range) : n + ' · ' + range;
+    var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
+    var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, all = rangeEntries(fold), n = all.length;
+    if (label) label.textContent = T ? T('js.wb.fold.count', n, range) : n + ' · ' + range;
+    if (!fold.matches('.log-fold')) return;
+    var logs = all.filter(function (e) { return e.matches('.agent'); }), last = logs.length && logs[logs.length - 1].querySelector('.entry-text');
+    var pv = head && head.querySelector('.fold-pv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.fold-tools'); });
+    if (pv) { pv.textContent = last ? rangeText(last) : T ? T('js.wb.fold.empty') : ''; pv.classList.toggle('pv-none', !last); }
+    if (!logs.length || logs.length === n) { if (tools) tools.remove(); return; }
+    if (!tools) {
+      tools = fold.ownerDocument.createElement('div'); tools.className = 'fold-tools';
+      tools.innerHTML = '<button type="button" class="fold-sys" aria-expanded="false"></button>';
+      fold.insertBefore(tools, all[0]);
+    }
+    if (window.wbFold) window.wbFold.sys(fold, fold.classList.contains('show-sys'));
+  }
+  // A log row's preview text, as stream_render.go foldText derives it.
+  function rangeText(text) {
+    var copy = text.cloneNode(true);
+    copy.querySelectorAll('.entry-at, .sep, .ptag, .entry-imported').forEach(function (n) { n.remove(); });
+    var s = Array.from((copy.textContent || '').replace(/\s+/g, ' ').trim());
+    return s.length > 120 ? s.slice(0, 120).join('') + '…' : s.join('');
   }
   // Merge two adjacent system rows a (older) and b (newer) this gap admitted,
   // as the server's appendTimelineRow does: b must carry no owner input. The
@@ -367,6 +387,7 @@
     var fa = rangeSystem(a), fb = rangeSystem(b);
     if (!fa || !fb || b.firstElementChild !== fb) return false;
     var keep = keepNewer ? b : a, fold = keepNewer ? fb : fa, open = fa.open || fb.open;
+    if (fold.matches('.log-fold') && (fa.classList.contains('show-sys') || fb.classList.contains('show-sys'))) fold.classList.add('show-sys');
     var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
     var from = a.getAttribute('data-from') || '', to = b.getAttribute('data-to') || '';
     var moved = rangeEntries(keepNewer ? fa : fb);

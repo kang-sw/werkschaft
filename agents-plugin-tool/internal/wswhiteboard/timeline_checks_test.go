@@ -59,8 +59,8 @@ func TestTimelineChecksUseQuestionAnchorsAtAddPosition(t *testing.T) {
 					t.Fatalf("check ask line anchored in the live history: %+v", row)
 				}
 			}
-			if asks != 1 || len(held) < 50 {
-				t.Fatalf("check anchor/paging: asks=%d held=%d", asks, len(held))
+			if asks != 1 || rowEntries(held) < 50 {
+				t.Fatalf("check anchor/paging: asks=%d held=%d", asks, rowEntries(held))
 			}
 			out := markup(render(t, view))
 			start := strings.Index(out, `class="srow wb-hitem check`)

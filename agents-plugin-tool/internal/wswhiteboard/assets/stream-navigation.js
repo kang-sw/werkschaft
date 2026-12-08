@@ -35,6 +35,9 @@
   }
   function openTarget(node) {
     for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+    // A folded system event hides behind its fold's system toggle.
+    var fold = node.closest('.log-fold');
+    if (fold && window.wbFold && !node.closest('.wb-entry.agent')) window.wbFold.sys(fold, true);
     if (node.matches('.wb-entry.panel')) {
       var panel = node.querySelector('.entry-panel');
       if (panel) panel.open = true;
@@ -131,7 +134,7 @@
         panels: panelState ? panelState.capture(h) : [],
         rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
-        systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { return [n.id, n.closest('.system-run').open]; }),
+        systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { var f = n.closest('.system-run'); return [n.id, (f.open ? 1 : 0) | (f.classList && f.classList.contains('show-sys') ? 2 : 0)]; }),
         loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
         pending: (h._wbHistoryPending || []).map(function (p) {
           var list = p.gap && payload(p.gap).children, next = list && (p.direction === 'up' ? list[list.length - 1] : list[0]);
@@ -212,7 +215,10 @@
       var systems = new Map(saved.systems || []);
       h.querySelectorAll('.system-run').forEach(function (fold) {
         var entry = Array.from(fold.querySelectorAll('.wb-entry')).find(function (n) { return systems.has(n.id); });
-        if (entry) fold.open = systems.get(entry.id);
+        if (!entry) return;
+        var v = systems.get(entry.id);
+        fold.open = !!(v & 1);
+        if (window.wbFold && fold.matches('.log-fold')) window.wbFold.sys(fold, !!(v & 2));
       });
       if (changed) admitted(h);
       // Owner-loaded rows stay foldable across a swap; rows the initial

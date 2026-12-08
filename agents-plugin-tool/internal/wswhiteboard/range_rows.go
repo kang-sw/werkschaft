@@ -244,7 +244,7 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 // RenderRangeRows uses the eager timelinerow template and renders only rows
 // covered by the raw slice. System folds are page-local: a run crossing a page
 // seam yields adjacent folds, whose entry bodies are byte-identical to eager
-// history. The client merges those folds using js.wb.stream.system.
+// history. The client merges those folds using js.wb.fold.count.
 func RenderRangeRows(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
 	return RenderRangeRowsFor(wsdevassets.Current(), rows, in, lang)
 }

@@ -165,3 +165,48 @@
   }
   window.wbLatestLog.init();
 })();
+
+/* Fold Bar B controls. A log fold hides its system events until its inline
+   toggle shows them; the topic's expand-all opens or closes every rendered
+   log fold. Document-level delegation, so board swaps need no rebinding;
+   state lives in classes and attributes, so no layout is read. */
+(function () {
+  if (window.wbFold) return;
+  function t(key, n) { return window.wsT ? window.wsT(key, n) : null; }
+  function sys(fold, on) {
+    fold.classList.toggle('show-sys', on);
+    var b = fold.querySelector(':scope > .fold-tools > .fold-sys');
+    if (!b) return;
+    b.setAttribute('aria-expanded', on ? 'true' : 'false');
+    var label = on ? t("js.wb.fold.system.hide") : t("js.wb.fold.system", fold.querySelectorAll(':scope > .wb-entry.system').length);
+    if (label) b.textContent = label;
+  }
+  function folds(h) { return Array.from(h.querySelectorAll('.history-live details.log-fold')); }
+  function sync(h) {
+    var b = h && h.querySelector(':scope > .mhead > .fold-all');
+    if (!b) return;
+    var list = folds(h), open = list.length > 0 && list.every(function (d) { return d.open; });
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var label = t(open ? "js.wb.fold.all.close" : "js.wb.fold.all.open");
+    if (label && b.textContent !== label) b.textContent = label;
+  }
+  window.wbFold = { sys: sys, sync: sync };
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.fold-sys, .fold-all');
+    if (!b) return;
+    if (b.matches('.fold-sys')) { var fold = b.closest('.log-fold'); if (fold) sys(fold, !fold.classList.contains('show-sys')); return; }
+    var h = b.closest('.wb-history');
+    if (!h) return;
+    var list = folds(h), open = list.some(function (d) { return !d.open; });
+    list.forEach(function (d) { if (d.open !== open) d.open = open; });
+    sync(h);
+  });
+  // details toggle events do not bubble; listen in the capture phase.
+  document.addEventListener('toggle', function (e) {
+    var d = e.target;
+    if (!d.matches || !d.matches('details.log-fold')) return;
+    var s = d.querySelector(':scope > summary');
+    if (s) s.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+    sync(d.closest('.wb-history'));
+  }, true);
+})();
