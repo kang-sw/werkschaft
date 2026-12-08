@@ -121,23 +121,46 @@ func observedRepeats(evidenceDir string, entries []os.DirEntry) []string {
 		seen[key] = true
 		grouped[r.AgentID] = append(grouped[r.AgentID], candidate{path: path, r: r, regular: regular})
 	}
+	var records []ObservedRecord
+	for _, list := range grouped {
+		for _, c := range list {
+			records = append(records, c.r)
+		}
+	}
+	kept := map[string]bool{}
+	for _, r := range observedKeep(records) {
+		kept[observationKey(r)] = true
+	}
 	var out []string
 	for _, list := range grouped {
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].r.At != list[j].r.At {
-				return list[i].r.At < list[j].r.At
-			}
-			return observationKey(list[i].r) < observationKey(list[j].r)
-		})
-		for i := 1; i < len(list)-observedPruneRecent; i++ {
-			c := list[i]
-			// Keep duplicate winners too: deleting one could expose a losing
-			// file with different contents and change the next reader's fold.
-			if c.regular && c.r.Model == list[i-1].r.Model && !duplicates[observationKey(c.r)] {
+		for _, c := range list {
+			key := observationKey(c.r)
+			// Duplicate winners must stay: removing one could expose different content.
+			if c.regular && !kept[key] && !duplicates[key] {
 				out = append(out, c.path)
 			}
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// observedKeep retains each agent's first, model change points and latest eight.
+// Input contains cleaned, deduplicated winners. Output is in fold order.
+func observedKeep(records []ObservedRecord) []ObservedRecord {
+	grouped := map[string][]ObservedRecord{}
+	for _, r := range records {
+		grouped[r.AgentID] = append(grouped[r.AgentID], r)
+	}
+	var out []ObservedRecord
+	for _, list := range grouped {
+		sort.Slice(list, func(i, j int) bool { return observedBefore(list[i], list[j]) })
+		for i, r := range list {
+			if i == 0 || r.Model != list[i-1].Model || i >= len(list)-observedPruneRecent {
+				out = append(out, r)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return observedBefore(out[i], out[j]) })
 	return out
 }
