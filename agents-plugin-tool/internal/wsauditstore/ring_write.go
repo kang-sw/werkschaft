@@ -240,6 +240,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			return 0, err
 		}
 		r.view.Lock()
+		r.invalidateView()
 		r.readers[seq] = &segmentReader{file: f, refs: 1}
 		r.view.Unlock()
 	}
@@ -294,6 +295,7 @@ func (r *ring) dropOldest() (int64, error) {
 	}
 	r.led.mu.Unlock()
 	r.view.Lock()
+	r.invalidateView()
 	r.events = append([]eventIndex(nil), r.events[seg.events:]...)
 	r.ids = append([]*wsaudit.SourceID(nil), r.ids[seg.events:]...)
 	r.cut = true
@@ -324,6 +326,7 @@ func (r *ring) trimTo(capBytes int64) int64 {
 // A borrowed snapshot keeps its reader refs until its I/O finishes.
 func (r *ring) retire() {
 	r.view.Lock()
+	r.invalidateView()
 	r.unloaded = true
 	readers := r.readers
 	r.readers = nil
@@ -337,6 +340,9 @@ func (r *ring) retire() {
 // close releases only the append handle. A still-published ring remains
 // readable and write() may reopen its newest segment without rotating.
 func (r *ring) close() {
+	r.view.Lock()
+	r.invalidateView()
+	r.view.Unlock()
 	if r.file != nil {
 		_ = closeFile(r.file)
 		r.file = nil

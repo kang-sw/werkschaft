@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -121,9 +122,12 @@ type ring struct {
 
 	// view guards events and ids, the in-memory index readers copy from. The
 	// writer takes it only around in-memory changes, never across disk I/O.
-	view   sync.RWMutex
-	events []eventIndex
-	ids    []*wsaudit.SourceID // parallel to events; nil for an unsourced event
+	view       sync.RWMutex
+	cacheSlots *atomic.Int32 // store-wide limit, including pinned rings
+	revision   uint64
+	cached     *View // bounded decoded snapshot, guarded by view
+	events     []eventIndex
+	ids        []*wsaudit.SourceID // parallel to events; nil for an unsourced event
 	// cut is set (under view) once this ring is known to have dropped older
 	// segments to capacity eviction: its oldest segment on disk at recovery
 	// was not the first, or it dropped one since. Time retention and session

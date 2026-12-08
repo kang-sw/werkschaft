@@ -41,8 +41,7 @@ const coldViews = 4
 // query API.
 type View struct {
 	// Events are the retained events, oldest first, in strictly increasing
-	// Seq. Callers must not modify the slice or its elements (Meta maps
-	// included); a small cold snapshot may be shared by later readers.
+	// Seq. Slices and mutable fields are defensively copied for each caller.
 	Events []wsaudit.Envelope
 	// Cut reports that the session's current ring dropped older segments to
 	// capacity eviction, so events older than Events[0] existed and are gone.
@@ -129,7 +128,7 @@ func (s *Store) coldRead(ctx context.Context, info *sessionInfo, session string,
 	}
 	if c, ok := s.cold[info.dir]; ok && c.info == info && c.gen == gen {
 		s.coldMu.Unlock()
-		return c.view, true, nil
+		return cloneView(c.view), true, nil
 	}
 	f := s.flights[info.dir]
 	if f != nil && f.info == info && f.gen == gen {
@@ -142,7 +141,7 @@ func (s *Store) coldRead(ctx context.Context, info *sessionInfo, session string,
 		if errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
 			return View{}, false, nil // its reader gave up; read again
 		}
-		return f.view, f.ok, f.err
+		return cloneView(f.view), f.ok, f.err
 	}
 	f = &coldFlight{info: info, gen: gen, done: make(chan struct{})}
 	if s.flights == nil {
@@ -159,7 +158,7 @@ func (s *Store) coldRead(ctx context.Context, info *sessionInfo, session string,
 	if s.flights[info.dir] == f {
 		delete(s.flights, info.dir)
 	}
-	f.ok = f.ok && coldCurrent(info, gen)
+	f.ok = f.ok && !s.isClosed() && coldCurrent(info, gen)
 	if f.ok && cacheable {
 		if s.cold == nil {
 			s.cold = map[string]coldView{}
@@ -174,7 +173,7 @@ func (s *Store) coldRead(ctx context.Context, info *sessionInfo, session string,
 	}
 	s.coldMu.Unlock()
 	close(f.done)
-	return f.view, f.ok, f.err
+	return cloneView(f.view), f.ok, f.err
 }
 
 // replayCold reads an unloaded ring's segments into a View without loading

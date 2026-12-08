@@ -294,6 +294,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 			r = nil // cold stays unloaded; failed removal reloads from what remains
 		} else {
 			r = newRing(r.session, dir)
+			r.cacheSlots = &s.viewCacheSlots
 		}
 		s.mu.Lock()
 		s.total += left - info.bytes

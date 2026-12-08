@@ -173,6 +173,7 @@ func (r *ring) recover() error {
 	}
 	if len(segs) > 0 && segs[0].seq > 1 {
 		r.view.Lock()
+		r.invalidateView()
 		r.cut = true
 		r.view.Unlock()
 	}
@@ -399,6 +400,7 @@ func (r *ring) apply(ln line, seg *segment, offset int64, size int) {
 // to the in-memory index.
 func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID, entry eventIndex) {
 	r.view.Lock()
+	r.invalidateView()
 	entry.ID, entry.CallID, entry.Kind = ev.ID, ev.CallID, ev.Kind
 	entry.manualCut = ev.Kind == wsaudit.KindCompaction && ev.Meta["inferred_by"] == "command_end"
 	r.events = append(r.events, entry)
