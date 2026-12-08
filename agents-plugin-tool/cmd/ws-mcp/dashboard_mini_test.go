@@ -280,7 +280,7 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 	var probeCalls atomic.Int64
 	tickC := make(chan time.Time, 1)
 	var observed *observedLeadCatalogReader
-	d, runner, wiring := startMiniWiringFixtureWithOptions(t, dir, func(r *wsagent.Runner, w *miniChatWiring) {
+	_, runner, wiring := startMiniWiringFixtureWithOptions(t, dir, func(r *wsagent.Runner, w *miniChatWiring) {
 		w.probeAvailability = func(h string) string {
 			probeCalls.Add(1)
 			return r.MiniHarnessAvailability(h)
@@ -328,25 +328,12 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 	if turn, err := runner.Wait(context.Background(), worker.ID, 10*time.Second); err != nil || turn.Status != wsagent.TurnDone {
 		t.Fatalf("worker turn %+v %v", turn, err)
 	}
-	if got := probeCalls.Load(); got != 0 {
-		t.Fatalf("worker watch events triggered %d probes, want 0", got)
-	}
-
-	// Enqueue a changed open lead wake before periodic refresh; only that lead is inspected and warmed, with no OpenTopLevelLeads scan.
-	if !wiring.enqueueChanged(wsagent.State{ID: leadA.ID, Lead: true}) {
-		t.Fatal("open top-level lead wake rejected")
-	}
+	// The ticker remains held: only actual Runner child lifecycle events can
+	// warm this newly created lead. State is a RAM-only read, with no HTTP.
 	wantWakeProbes := int64(probesPerRefresh)
 	wstestutil.Wait(t, "changed open lead wake warms leadA", func() (bool, string) {
-		res := miniWiringHTTP(t, d, "GET", "/s/"+leadA.ID+"/mini-chat", "")
-		if res.Code != 200 {
-			return false, fmt.Sprintf("status=%d", res.Code)
-		}
-		var st wsdashboard.MiniChatState
-		if err := json.Unmarshal(res.Body.Bytes(), &st); err != nil {
-			return false, err.Error()
-		}
-		return st.Resolved.Harness == "claude" && st.Resolved.Model == "claude-small", fmt.Sprintf("resolved=%+v", st.Resolved)
+		st, err := wiring.adapter.State(context.Background(), leadA.ID)
+		return err == nil && st.Resolved.Harness == "claude" && st.Resolved.Model == "claude-small", fmt.Sprintf("resolved=%+v err=%v", st.Resolved, err)
 	})
 	if got := probeCalls.Load(); got != wantWakeProbes {
 		t.Fatalf("changed lead wake probed %d times, want %d", got, wantWakeProbes)
@@ -354,7 +341,7 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 	if got := observed.allCalls.Load(); got != 1 {
 		t.Fatalf("changed lead wake triggered OpenTopLevelLeads (%d total calls, want 1 from startup)", got)
 	}
-	if ids := observed.inspectedIDs(); !slices.Equal(ids, []string{leadA.ID}) {
+	if ids := observed.inspectedIDs(); len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return id != leadA.ID }) {
 		t.Fatalf("changed lead wake inspected IDs = %v, want [%s]", ids, leadA.ID)
 	}
 
@@ -365,7 +352,7 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 		got := probeCalls.Load()
 		return got == wantProbes && observed.allCalls.Load() == 2, fmt.Sprintf("probes=%d want=%d allCalls=%d", got, wantProbes, observed.allCalls.Load())
 	})
-	if ids := observed.inspectedIDs(); !slices.Equal(ids, []string{leadA.ID}) {
+	if ids := observed.inspectedIDs(); len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return id != leadA.ID }) {
 		t.Fatalf("periodic refresh inspected per-ID records %v, want only prior [%s]", ids, leadA.ID)
 	}
 	for _, tc := range []struct {
@@ -374,12 +361,8 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 		{leadA.ID, "claude", "claude-small"},
 		{leadB.ID, "codex", "codex-small"},
 	} {
-		res := miniWiringHTTP(t, d, "GET", "/s/"+tc.id+"/mini-chat", "")
-		if res.Code != 200 {
-			t.Fatalf("state %s: %d %s", tc.id, res.Code, res.Body.String())
-		}
-		var st wsdashboard.MiniChatState
-		if err := json.Unmarshal(res.Body.Bytes(), &st); err != nil {
+		st, err := wiring.adapter.State(context.Background(), tc.id)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if st.Resolved.Harness != tc.harness || st.Resolved.Model != tc.model {
@@ -426,103 +409,60 @@ func TestMiniCatalog500ClosedAgentsWarmingAndPeriodicDedup(t *testing.T) {
 	}
 }
 
-func TestMiniCatalogCoalescesWatcherChangedIDsAndFiltersNonTopLevelLeads(t *testing.T) {
+func TestMiniCatalogChildLifecycleWarmsLeadWithTickerHeld(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	for _, h := range []string{"claude", "codex"} {
-		if _, err := wsconfig.SetGlobalAgentsTierForHarness(wsconfig.Options{}, "small", h, h+"-small", h, "low"); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(wsconfig.Options{}, "small", "claude", "claude-small", "claude", "low"); err != nil {
+		t.Fatal(err)
 	}
-	dir, root := t.TempDir(), t.TempDir()
-	probesPerRefresh := len(wsagent.BuiltinBackendRegistrations())
-
-	var probeCalls atomic.Int64
-	var armGate atomic.Bool
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var closeEnteredOnce sync.Once
-
-	d, runner, wiring := startMiniWiringFixtureWithOptions(t, dir, func(r *wsagent.Runner, w *miniChatWiring) {
+	tickC := make(chan time.Time)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var gateOnce, releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	_, runner, wiring := startMiniWiringFixtureWithOptions(t, t.TempDir(), func(r *wsagent.Runner, w *miniChatWiring) {
 		w.probeAvailability = func(h string) string {
-			probeCalls.Add(1)
-			if armGate.CompareAndSwap(true, false) {
-				closeEnteredOnce.Do(func() { close(entered) })
-				<-release
-			}
+			gateOnce.Do(func() { close(entered); <-release })
 			return r.MiniHarnessAvailability(h)
 		}
+		w.newTicker = func(time.Duration) (<-chan time.Time, func()) { return tickC, func() {} }
 	})
-	var closeReleaseOnce sync.Once
-	releaseGate := func() { closeReleaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseGate)
-
-	leadA, err := runner.CreateLead("claude", root, wsagent.LeadOptions{})
+	root := t.TempDir()
+	lead, err := runner.CreateLead("claude", root, wsagent.LeadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	leadB, err := runner.CreateLead("codex", root, wsagent.LeadOptions{})
+	cold, _ := wiring.adapter.State(context.Background(), lead.ID)
+	if cold.Resolved.Model != "" {
+		t.Fatalf("new lead unexpectedly warm: %+v", cold)
+	}
+	child, err := runner.Spawn(wsagent.SpawnSpec{
+		Profile: wsagent.SearchAnswerProfileClaude, Root: root, Prompt: "warm owner catalog",
+		Parent:          &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: lead.ID},
+		PermissionLevel: wsagent.PermissionReadOnly,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	comp, err := runner.CreateLead("claude", root, wsagent.LeadOptions{CompanionRole: mcp.CompanionRoleBody})
-	if err != nil {
+	if turn, err := runner.Wait(context.Background(), child.ID, 10*time.Second); err != nil || turn.Status != wsagent.TurnDone {
+		t.Fatalf("child turn %+v %v", turn, err)
+	}
+	wstestutil.WaitSignal(t, "watcher refresh enters catalog probe", entered)
+	// Closure is a real lifecycle edge too. While refresh is held, its wake
+	// coalesces with any queued start/settle edges for this same owning lead.
+	if _, err := runner.CloseConversation(child.ID); err != nil {
 		t.Fatal(err)
 	}
-
-	// Synchronous coalescing check on an isolated wiring instance.
-	isolated := &miniChatWiring{}
-	for range 20 {
-		if !isolated.enqueueChanged(wsagent.State{ID: leadA.ID, Lead: true}) {
-			t.Fatal("open top-level lead rejected")
-		}
-		if !isolated.enqueueChanged(wsagent.State{ID: leadB.ID, Lead: true}) {
-			t.Fatal("open top-level lead rejected")
-		}
-		if isolated.enqueueChanged(wsagent.State{ID: "worker-1", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: leadA.ID}}) {
-			t.Fatal("worker state should be filtered out")
-		}
-		if isolated.enqueueChanged(wsagent.State{ID: "non-lead"}) {
-			t.Fatal("non-lead state should be filtered out")
-		}
-		if isolated.enqueueChanged(wsagent.State{ID: "closed-lead", Lead: true, ClosedAt: "2026-12-01T00:00:00Z"}) {
-			t.Fatal("closed lead state should be filtered out")
-		}
-		if isolated.enqueueChanged(wsagent.State{ID: "handed-lead", Lead: true, HandedOffAt: "2026-12-01T00:00:00Z"}) {
-			t.Fatal("handed-off lead state should be filtered out")
-		}
-	}
-	if drained := isolated.drainChanged(); len(drained) != 2 {
-		t.Fatalf("coalesced IDs = %v, want 2 unique open top-level leads", drained)
-	}
-
-	// Live coalescing while refresh goroutine is busy inside leadA's Refresh.
-	armGate.Store(true)
-	wiring.enqueueChanged(wsagent.State{ID: leadA.ID, Lead: true})
-	wstestutil.WaitSignal(t, "refresh entered gated probe", entered)
-
-	for range 25 {
-		wiring.enqueueChanged(wsagent.State{ID: leadB.ID, Lead: true})
-		wiring.enqueueChanged(wsagent.State{ID: "worker-burst", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: leadA.ID}})
-		wiring.enqueueChanged(wsagent.State{ID: "closed-burst", Lead: true, ClosedAt: "2026-12-01T00:00:00Z"})
-		wiring.enqueueChanged(wsagent.State{ID: "handed-burst", Lead: true, HandedOffAt: "2026-12-01T00:00:00Z"})
-		wiring.enqueueChanged(wsagent.State{ID: comp.ID, Lead: true})
+	wiring.watchMu.Lock()
+	_, pendingLead := wiring.watchPending[lead.ID]
+	pendingCount := len(wiring.watchPending)
+	wiring.watchMu.Unlock()
+	if !pendingLead || pendingCount != 1 {
+		t.Fatalf("pending owner=%v count=%d, want one coalesced owning lead", pendingLead, pendingCount)
 	}
 	releaseGate()
-
-	wstestutil.Wait(t, "coalesced watcher warms leadB", func() (bool, string) {
-		res := miniWiringHTTP(t, d, "GET", "/s/"+leadB.ID+"/mini-chat", "")
-		if res.Code != 200 {
-			return false, fmt.Sprintf("status=%d", res.Code)
-		}
-		var st wsdashboard.MiniChatState
-		if err := json.Unmarshal(res.Body.Bytes(), &st); err != nil {
-			return false, err.Error()
-		}
-		return st.Resolved.Model == "codex-small", fmt.Sprintf("resolved=%+v", st.Resolved)
+	wstestutil.Wait(t, "Runner child lifecycle warms owning lead without ticker", func() (bool, string) {
+		st, err := wiring.adapter.State(context.Background(), lead.ID)
+		return err == nil && st.Resolved.Harness == "claude" && st.Resolved.Model == "claude-small", fmt.Sprintf("state=%+v err=%v", st, err)
 	})
-
-	if got := probeCalls.Load(); got != int64(2*probesPerRefresh) {
-		t.Fatalf("coalesced watcher refreshes probed %d times, want %d (once for leadA, once for leadB)", got, 2*probesPerRefresh)
-	}
 }

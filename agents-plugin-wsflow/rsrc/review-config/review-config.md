@@ -9,7 +9,7 @@ project that has none.
 
 1. Ask the user, in one response: remote, branch naming, review phases,
    checklist, blocked paths, comment, merge-approval, and notification
-   methods, contributor workflow, and deep review.
+   methods, and contributor workflow.
 2. Write the file from the template below and confirm it with the user
    before the review continues.
 
@@ -54,9 +54,6 @@ document whose own function the change invalidates, not just "any doc touched."
 
 ## Contributor Workflow                ← optional; default: mixed
 mixed
-
-## Deep Review                         ← optional
-threshold: 20 files / 500 lines
 
 ## Checkpoint Nudge                    ← optional
 merges: 10

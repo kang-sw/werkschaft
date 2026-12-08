@@ -667,7 +667,7 @@ func TestConfigListWeightLeverDescriptionsStateValues(t *testing.T) {
 	}{
 		{"sage_review_design", []string{"auto requires one design-reviewer pass", "ask asks the user whether to run it", "off skips it"}},
 		{"sage_review", []string{"auto requires one completeness-reviewer pass", "ask asks the user whether to run it", "off skips it"}},
-		{"review_phase", []string{"lite (builtin) runs", "full runs the risk-keyed allocation", "off runs none"}},
+		{"review_phase", []string{"lite (builtin) runs", "correctness/test and performance reviewers in parallel", "full runs correctness, fit, test, and performance reviewers", "off runs none"}},
 		{"agents.tier", []string{"small, medium, large, xlarge"}},
 		{"workflow.prefer_subagent", []string{"on (builtin) adds a standing line", "/lead-delegate routing playbook", "agent.spawn_playbook", "host-native subagents", "off leaves"}},
 	}
