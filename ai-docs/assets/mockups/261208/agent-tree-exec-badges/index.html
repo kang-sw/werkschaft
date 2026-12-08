@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" data-stack="subtle">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent tree · background exec badges (mockup)</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="shell">
+  <div class="topbar"><b>Werkschaft</b><span>develop @ 1893571768</span><span class="sp"></span><span>mockup · exec badges as tree children</span></div>
+  <div class="main">
+    <aside class="rail" aria-label="Sessions and mock controls">
+      <div class="splbl">Sessions</div>
+      <div class="rs cur"><i></i>lead · exec-badges</div>
+      <div class="rs"><i></i>hot-swap review</div>
+      <div class="rs"><i></i>release notes</div>
+      <div class="rs"><i></i>dashboard rail polish</div>
+      <div class="grow"></div>
+      <section class="mc" id="mc" aria-label="Mock controls">
+        <button class="mc-head" id="mc-toggle" type="button" aria-expanded="true"><span>Mock controls</span><b id="mc-caret">–</b></button>
+        <div class="mc-body">
+          <div class="mc-row"><label>Theme</label>
+            <div class="seg" data-seg="theme"><button type="button" data-v="dark" aria-pressed="true">Dark</button><button type="button" data-v="light" aria-pressed="false">Light</button></div></div>
+          <div class="mc-row"><label>Stack style</label>
+            <div class="seg" data-seg="stack"><button type="button" data-v="subtle" aria-pressed="true">Subtle 2-layer</button><button type="button" data-v="deck" aria-pressed="false">Stepped deck</button></div></div>
+          <div class="mc-row"><label>Start a &lt;1m job (crosses 1:00 on its own)</label>
+            <div class="two"><select id="sc-owner" aria-label="Owner"></select>
+              <select id="sc-kind" aria-label="Kind"><option value="shell">exec.shell</option><option value="locked">locked · local</option><option value="ssh">locked · ssh</option></select></div>
+            <div class="btns"><button class="xbtn pri" type="button" id="sc-start">Start at 0:40</button><button class="xbtn" type="button" id="sc-skip">Skip to 0:59</button></div>
+            <div class="mc-note" id="sc-note"></div></div>
+          <div class="btns"><button class="xbtn" type="button" id="sc-adv">+1 min</button><button class="xbtn" type="button" id="sc-reset">Reset</button></div>
+          <label class="mc-chk"><input type="checkbox" id="sc-fail"> Simulate API error</label>
+          <div class="legend" aria-label="Legend">
+            <div><span class="xl-emb" data-k="shell"></span>exec.shell / exec.run</div>
+            <div><span class="xl-emb" data-k="locked"></span>exec.locked · local lane</div>
+            <div><span class="xl-emb" data-k="ssh"></span>exec.locked · SSH host</div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div class="convo-shell">
+        <div class="agisland" id="agisland" aria-label="Subagent tree">
+          <div class="hud-tree-scroll"><div class="hud-canvas" id="hud-canvas">
+            <svg class="hud-lines" id="hud-lines" aria-hidden="true"></svg>
+            <div class="hud-roots" id="hud-roots"></div>
+          </div></div>
+        </div>
+        <div class="convo">
+          <div class="msg"><span class="mh">lead</span>Planner is fanning out the hot-swap review. Long-running builds are tracked as background exec jobs.</div>
+          <div class="msg me">Show me what each agent is still running in the background.</div>
+          <div class="msg"><span class="mh">lead</span>Exec jobs that have run for a minute or longer now appear under their owner in the tree: <code>&gt;_</code> local, lock for locked lanes, server for SSH.</div>
+        </div>
+        <div class="composer-wrap">
+          <div class="cbadges">
+            <span class="pill">Subagents 8</span>
+            <div class="xslot" id="xslot">
+              <button class="xchip" id="xchip" type="button" aria-expanded="false" aria-haspopup="dialog" title="Background exec jobs"></button>
+              <div class="xl-pop" id="xl-pop" role="dialog" aria-label="Background exec jobs" hidden></div>
+            </div>
+          </div>
+          <div class="composer"><span class="ph">Message the lead…</span><span class="send">↑</span></div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="hud-tooltip" id="hud-tooltip" hidden></div>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
