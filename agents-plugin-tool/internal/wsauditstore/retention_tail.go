@@ -52,9 +52,9 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 	// Loaded tails have no persisted seal yet; their last writer activity is
 	// the age evidence. Cold tails already carry the original file mtime.
 	tail := r.segs[len(r.segs)-1]
-	at := tail.modified
-	if at.IsZero() {
-		at = info.lastSeen
+	at := info.tailWritten
+	if cold || at.IsZero() {
+		at = tail.modified
 	}
 	if at.IsZero() {
 		info.evictFailed = true

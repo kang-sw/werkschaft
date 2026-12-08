@@ -44,6 +44,9 @@ func TestRetentionClosedTailSnapshotBeforeFreeze(t *testing.T) {
 					}
 					age = st.ModTime()
 				}
+				// Lifecycle heartbeats can move lastSeen without changing the
+				// data file's retention age, loaded or cold.
+				s.touchNormalized("closed", age.Add(time.Hour))
 				clock.Advance(12 * time.Hour)
 				if err := s.sealClosedTail(info); err != nil {
 					return err

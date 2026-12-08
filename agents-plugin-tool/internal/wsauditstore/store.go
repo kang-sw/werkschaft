@@ -148,6 +148,7 @@ type sessionInfo struct {
 	scannedAtomic atomic.Bool
 	bytes         int64
 	lastSeen      time.Time
+	tailWritten   time.Time // writer clock of last successful RAW payload, not a heartbeat
 	recorded      time.Time
 	windowStart   atomic.Pointer[windowState] // nil means unknown; survives unload
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,

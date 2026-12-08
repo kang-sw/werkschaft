@@ -203,6 +203,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
+	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
 	info.setWindow(r.windowSeq)
 	info.view.Store(r)
 	info.session = session
@@ -317,6 +318,9 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 		s.account(info) // the ring's own trim first
 		s.makeRoom(info, n, protect)
 	})
+	if err == nil && len(payload) > 0 {
+		info.tailWritten = s.opts.Now()
+	}
 	s.noteEvictErr(info)
 	s.segments.syncRaw(info.dir, info.session, r.segs)
 	s.mu.Lock()
