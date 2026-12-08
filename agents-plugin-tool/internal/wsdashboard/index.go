@@ -377,13 +377,16 @@ func (x *Index) Refresh() {
 			gone = append(gone, id)
 		}
 	}
+	x.lanesMu.Lock()
 	for id, state := range x.registrations {
-		if state.removed != nil && !seen[id] {
-			// A listener already hid this row. A synchronous sweep must still
-			// finish its normal removal hooks, even if its async read is queued.
+		if !seen[id] && (state.removed != nil || (state.sequence != 0 && x.lanes[id] != nil)) {
+			// The listener may have consumed its tombstone while its lane still
+			// runs removal hooks. Join that lane even after the row disappeared,
+			// so this synchronous sweep returns only once those hooks finish.
 			gone = append(gone, id)
 		}
 	}
+	x.lanesMu.Unlock()
 	x.mu.Unlock()
 	for _, id := range gone {
 		// A listing omits unreadable registrations too. Confirm absence;

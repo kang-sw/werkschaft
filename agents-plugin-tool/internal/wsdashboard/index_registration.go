@@ -13,6 +13,9 @@ var registrationListeners = struct {
 }{byDir: map[string]map[*Index]struct{}{}}
 
 type indexRegistration struct {
+	// Retain sequences after removal: a concurrent Refresh can hold a sequence
+	// from its listing before acquiring any lane. An idle lane alone cannot
+	// prove that resetting this sequence is safe from an ABA on re-registration.
 	sequence uint64
 	removed  *indexEntry
 	changed  bool

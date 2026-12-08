@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,6 +117,67 @@ func TestIndexRegistrationRemovalVisibilityAndDeferredHooks(t *testing.T) {
 	x.Refresh()
 	if removed != 1 || changed != 1 {
 		t.Fatalf("deferred hooks: removed=%d changed=%d", removed, changed)
+	}
+}
+
+func TestIndexRegistrationRefreshWaitsForRemovalHooks(t *testing.T) {
+	dir := t.TempDir()
+	reg := register(t, dir, "removalhook", t.TempDir(), testNow)
+	x := registrationIndex(t, dir)
+	x.Refresh()
+	removed, entered, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	releaseHook := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseHook)
+	x.opts.OnRemove = func(string, Registration) { close(removed) }
+	x.opts.OnChange = func(string) {
+		close(entered)
+		<-release
+		close(completed)
+	}
+	x.registrationReread = nil // Exercise the listener's actual async drain.
+	if err := RemoveRegistration(dir, reg.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "listener removal hook entered", entered)
+	wstestutil.WaitSignal(t, "listener OnRemove completed", removed)
+	x.mu.Lock()
+	pending, present := x.registrations[reg.ReplyID].removed != nil, x.sessions[reg.ReplyID] != nil
+	x.mu.Unlock()
+	if pending || present {
+		t.Fatal("fixture has not consumed the removal tombstone")
+	}
+	done := make(chan struct{})
+	go func() { x.Refresh(); close(done) }()
+	t.Cleanup(func() {
+		releaseHook()
+		wstestutil.WaitSignal(t, "refresh exited", done)
+	})
+	// Two holders prove Refresh reached the occupied lane. Also observe an
+	// early return so the broken implementation fails without a timing window.
+	wstestutil.Wait(t, "refresh joined removal lane or returned", func() (bool, string) {
+		select {
+		case <-done:
+			return true, "refresh returned"
+		default:
+		}
+		x.lanesMu.Lock()
+		l := x.lanes[reg.ReplyID]
+		joined := l != nil && l.refs == 2
+		x.lanesMu.Unlock()
+		return joined, "waiting for refresh to hold removal lane"
+	})
+	select {
+	case <-done:
+		t.Fatal("refresh returned before the removal hook completed")
+	default:
+	}
+	releaseHook()
+	wstestutil.WaitSignal(t, "refresh completed after removal hook", done)
+	select {
+	case <-completed:
+	default:
+		t.Fatal("refresh did not wait for removal hook completion")
 	}
 }
 
