@@ -193,7 +193,8 @@ test("slim group panel starts collapsed, prioritizes status, dismisses and isola
   status.click(); assert.ok(visible(panel)); assert.equal(trigger.getAttribute("aria-expanded"), "true");
   trigger.click(); assert.ok(!visible(panel));
   trigger.click();
-  find(m.root, ".rc-chat-header").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  m.chat.input.focus();
+  m.doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
   assert.ok(!visible(panel));
   status.click(); panel.click(); assert.ok(!visible(panel));
   m.chat.update(group({ pending_flush_event_ids: ["one"], auto_flush: true }), [], data);
@@ -222,14 +223,40 @@ test("unified panel dispatches member, HOP, stop/resume and add actions", () => 
   const panel = find(root, ".rc-room-panel");
   find(panel, ".rc-member-remove").click();
   find(panel, ".rc-chip-btn").click();
+  find(root, ".rc-room-trigger").click();
+  assert.ok(visible(panel));
   find(panel, ".rc-forward-controls").querySelectorAll("button")[0]!.click();
   find(panel, ".rc-forward-stop").click();
   assert.deepEqual(calls[0], ["remove", "g", group().members[0]]);
   assert.deepEqual(calls.slice(1), [["add", "g"], ["unlimited", "g", true], ["stop", "g", true]]);
   chat.update(group({ forwarding_stopped: true, hop_unlimited: true }), [], data);
-  find(root, ".rc-room-trigger").click();
+  assert.ok(visible(panel));
   find(panel, ".rc-forward-stop").click();
   find(panel, ".rc-forward-controls").querySelectorAll("button")[0]!.click();
   assert.deepEqual(calls.slice(-2), [["stop", "g", false], ["unlimited", "g", false]]);
   chat.destroy();
+});
+
+test("panel document Escape listener is scoped to open lifetime and cleaned on switch/destroy", (t) => {
+  const m = mount("en", { eligible: true });
+  const add = t.mock.method(m.doc, "addEventListener");
+  const remove = t.mock.method(m.doc, "removeEventListener");
+  m.chat.update(group(), [], data);
+  const trigger = find(m.root, ".rc-room-trigger");
+  assert.equal(add.mock.callCount(), 0);
+  const removed = () => {
+    assert.equal(remove.mock.calls.at(-1)!.arguments[1], add.mock.calls.at(-1)!.arguments[1]);
+    assert.ok(!visible(find(m.root, ".rc-room-panel")));
+  };
+  trigger.click();
+  assert.equal(add.mock.callCount(), 1);
+  const before = remove.mock.callCount();
+  m.chat.input.focus();
+  m.doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(remove.mock.callCount(), before + 1); removed();
+  trigger.click();
+  m.chat.update(group({ conv_id: "other" }), [], data); removed();
+  trigger.click();
+  m.chat.destroy(); removed();
+  assert.equal(add.mock.calls.filter(c => c.arguments[0] === "keydown").length, 3);
 });

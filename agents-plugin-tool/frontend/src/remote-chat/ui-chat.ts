@@ -200,14 +200,16 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   function setPanel(open: boolean) {
     if (open && current?.conv_kind !== "group") return;
     if (open && panel.hidden) previousFocus = doc.activeElement as HTMLElement | null;
+    if (open && panel.hidden) doc.addEventListener("keydown", dismissPanel);
+    else if (!open && !panel.hidden) doc.removeEventListener("keydown", dismissPanel);
     panel.hidden = !open;
     trigger.setAttribute("aria-expanded", String(open)); status.setAttribute("aria-expanded", String(open));
     if (open) sheet.focus(); else if (previousFocus?.isConnected) previousFocus.focus();
   }
   panel.addEventListener("click", (event) => { if (event.target === panel) setPanel(false); });
-  header.addEventListener("keydown", (event) => {
+  function dismissPanel(event: KeyboardEvent) {
     if (event.key === "Escape" && !panel.hidden) { event.preventDefault(); setPanel(false); }
-  });
+  }
   const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
   const gapText = el(doc, "div", "rc-gap-text");
   gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
@@ -270,7 +272,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   if (actions.attachments?.banner) element.insertBefore(actions.attachments.banner, gap);
   const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; spinner: HTMLElement; remove: HTMLButtonElement }>();
   return { element, input,
-    destroy() { timeline.destroy(); },
+    destroy() { setPanel(false); timeline.destroy(); },
     nearBottom: timeline.nearBottom, scrollToBottom: timeline.scrollToBottom,
     setLayout(layout: RemoteLayoutMode) { element.dataset.layout = layout; grow(); },
     setGap(value: boolean) { gap.hidden = !value || !current; },
