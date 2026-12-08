@@ -3,7 +3,6 @@ package wslive
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -139,7 +138,7 @@ func TestObservedDurableHistorySurvivesLegacySnapshotWriters(t *testing.T) {
 	st := NewState("test-session")
 	for _, ev := range []Event{observedEvent("a", "old", 100), observedEvent("b", "new", 200)} {
 		res, _ := st.Apply(ev, 500)
-		if err := AppendObserved(dir, res.Observed); err != nil {
+		if err := WriteObserved(dir, res.Observed); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -185,8 +184,8 @@ func TestObservedDurableHistorySurvivesLegacySnapshotWriters(t *testing.T) {
 		})
 	}
 	// Files contain only scrubbed bounded evidence, not a parallel transcript.
-	entries, _ := os.ReadDir(filepath.Join(dir, ObservedDirName))
-	if len(entries) != 2 {
-		t.Fatalf("dedup: %d entries", len(entries))
+	records := readLog(t, dir)
+	if len(records) != 2 {
+		t.Fatalf("dedup: %d records", len(records))
 	}
 }

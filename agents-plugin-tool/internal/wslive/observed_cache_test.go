@@ -19,7 +19,7 @@ func observedCacheRecord(id, model string) ObservedRecord {
 
 func TestObservedCacheUnchangedOpensAndProjection(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	opens, stats, dirStats := 0, 0, 0
@@ -136,7 +136,7 @@ func TestObservedCacheUnchangedOpensAndProjection(t *testing.T) {
 	if got := cache.Load(dir); len(got.models) != 0 || opens != 3 {
 		t.Fatal("a backdated empty directory re-read records")
 	}
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("two", "new")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("two", "new")}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(observedValidationInterval)
@@ -153,7 +153,7 @@ func TestObservedCacheUnchangedOpensAndProjection(t *testing.T) {
 
 func TestObservedCacheDirectoryGate(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	stats, opens, dirStats := 0, 0, 0
@@ -198,7 +198,7 @@ func TestObservedCacheDirectoryGate(t *testing.T) {
 	// An added record moves the directory: only the new name is read.
 	r := observedCacheRecord("two", "second")
 	r.At = 2000
-	if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{r}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(time.Second)
@@ -261,7 +261,7 @@ func TestObservedCacheMatchesUncachedValidationAndOverlay(t *testing.T) {
 	records := []ObservedRecord{observedCacheRecord("one", "first"), observedCacheRecord("two", "second"), {AgentID: "child", ModelObservation: ModelObservation{ID: "child-output", Model: "child-model", Source: "claude.assistant", At: 2000}}, observedCacheRecord("bad", "sonnet")}
 	records[1].At = 3000
 	records[3].Source = "future.source"
-	if err := AppendObserved(dir, records); err != nil {
+	if err := writeLegacyRecords(t, dir, records); err != nil {
 		t.Fatal(err)
 	}
 	evidenceDir := filepath.Join(dir, ObservedDirName)
@@ -297,10 +297,11 @@ func TestObservedCacheMatchesUncachedValidationAndOverlay(t *testing.T) {
 	if cache.Load(dir) != nil {
 		t.Fatal("removed directory served cached evidence")
 	}
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("new", "restored")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("new", "restored")}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(observedValidationInterval)
+	cache.Invalidate(dir) // absent legacy directories are otherwise held until resweep
 	if got := cache.Load(dir); got.models[""].Current.Model != "restored" {
 		t.Fatal("directory recreation missed")
 	}
@@ -339,10 +340,15 @@ func TestObservedCacheMissingDirectoryValidation(t *testing.T) {
 	}
 	clock = clock.Add(time.Nanosecond)
 	burst()
-	if stats.Load() != 2 {
-		t.Fatalf("missing validation: stats=%d, want 2", stats.Load())
+	if stats.Load() != 1 {
+		t.Fatalf("missing validation rechecked legacy directory: stats=%d, want 1", stats.Load())
 	}
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "new")}); err != nil {
+	clock = clock.Add(observedResweep)
+	burst()
+	if stats.Load() != 2 {
+		t.Fatalf("missing resweep: stats=%d, want 2", stats.Load())
+	}
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "new")}); err != nil {
 		t.Fatal(err)
 	}
 	burst() // Creation shares the previous missing result until validation.
@@ -358,7 +364,7 @@ func TestObservedCacheValidationSharedAcrossReaders(t *testing.T) {
 		t.Helper()
 		r := observedCacheRecord(id, model)
 		r.At = at
-		if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+		if err := writeLegacyRecords(t, dir, []ObservedRecord{r}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -437,7 +443,7 @@ func TestObservedCacheValidationSharedAcrossReaders(t *testing.T) {
 
 func TestObservedCacheConcurrentSnapshots(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := WriteObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	var cache ObservedCache
@@ -458,7 +464,7 @@ func TestObservedCacheConcurrentSnapshots(t *testing.T) {
 	}
 	r := observedCacheRecord("two", "second")
 	r.At = time.Now().UnixMilli()
-	if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+	if err := WriteObserved(dir, []ObservedRecord{r}); err != nil {
 		t.Fatal(err)
 	}
 	for n := 0; n < 8; n++ {
@@ -506,7 +512,7 @@ func TestObservedCacheEvictsLeastRecentlyUsedSession(t *testing.T) {
 // show is still bounded by the forced re-sweep.
 func TestObservedCacheTrustsSettledDirectory(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	evidenceDir := filepath.Join(dir, ObservedDirName)
@@ -551,7 +557,7 @@ func TestObservedCacheTrustsSettledDirectory(t *testing.T) {
 	// A new record moves the directory mtime: the next validation lists it.
 	second := observedCacheRecord("two", "second")
 	second.At = 2000
-	if err := AppendObserved(dir, []ObservedRecord{second}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{second}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(observedValidationInterval)
@@ -576,7 +582,7 @@ func TestObservedCacheTrustsSettledDirectory(t *testing.T) {
 	pinned = info
 	third := observedCacheRecord("three", "third")
 	third.At = 3000
-	if err := AppendObserved(dir, []ObservedRecord{third}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{third}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(observedValidationInterval)
@@ -591,10 +597,10 @@ func TestObservedCacheTrustsSettledDirectory(t *testing.T) {
 
 // TestReadObservedFoldReportsUnreadRecords: a record that is listed but cannot
 // be read leaves the seed incomplete (ObservedCache would retry it), while a
-// removed one (a prune between listing and open) does not.
+// removed one (an old writer deleting between listing and open) does not.
 func TestReadObservedFoldReportsUnreadRecords(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	evidenceDir := filepath.Join(dir, ObservedDirName)
@@ -621,7 +627,7 @@ func TestReadObservedFoldReportsUnreadRecords(t *testing.T) {
 // otherwise trusted, and the directory is trusted again once it reads.
 func TestObservedCacheRetriesUnreadRecord(t *testing.T) {
 	dir := t.TempDir()
-	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
+	if err := writeLegacyRecords(t, dir, []ObservedRecord{observedCacheRecord("one", "first")}); err != nil {
 		t.Fatal(err)
 	}
 	evidenceDir := filepath.Join(dir, ObservedDirName)

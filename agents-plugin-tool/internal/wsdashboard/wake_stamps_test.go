@@ -25,7 +25,7 @@ func TestWakeStampAndSnapshotUnchangedFilesAreNotOpened(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeSnapshot(t, dir, id, &wslive.Snapshot{Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
-		if err := wslive.AppendObserved(SessionDir(dir, id), []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "response", Model: "model", Source: "pi.assistant", At: 1}}}); err != nil {
+		if err := wslive.WriteObserved(SessionDir(dir, id), []wslive.ObservedRecord{{ModelObservation: wslive.ModelObservation{ID: "response", Model: "model", Source: "pi.assistant", At: 1}}}); err != nil {
 			t.Fatal(err)
 		}
 		if cache.Snapshot(dir, id) == nil {

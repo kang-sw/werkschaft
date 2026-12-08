@@ -116,7 +116,7 @@ func (ls *liveSession) applyAgentRows(events []wslive.Event) {
 	}
 	ls.ringMu.Lock()
 	ls.mu.Unlock()
-	if err := wslive.AppendObserved(ls.dir, observed); err != nil {
+	if err := ls.observedLog.Append(observed); err != nil {
 		ls.debug("dashboard.model_evidence_write_error", map[string]any{"error": err.Error()})
 	}
 	ls.ringMu.Unlock()

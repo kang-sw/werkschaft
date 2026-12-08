@@ -58,7 +58,7 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 		evidence := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{
 			ID: "fixture-response", Model: "fixture-observed", Source: "claude.assistant", At: 1,
 		}}
-		if err := wslive.AppendObserved(session, []wslive.ObservedRecord{evidence}); err != nil {
+		if err := wslive.WriteObserved(session, []wslive.ObservedRecord{evidence}); err != nil {
 			t.Fatal(err)
 		}
 	}

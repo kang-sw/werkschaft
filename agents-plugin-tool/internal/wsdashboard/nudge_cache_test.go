@@ -73,7 +73,7 @@ func TestSingleEvidenceNudgeRefreshesObservedOverlayInsideTTL(t *testing.T) {
 		t.Fatal("missing warm snapshot")
 	}
 	before, _ := f.d.Index().Session(reg.ReplyID)
-	if err := wslive.AppendObserved(SessionDir(f.dir, reg.ReplyID), []wslive.ObservedRecord{
+	if err := wslive.WriteObserved(SessionDir(f.dir, reg.ReplyID), []wslive.ObservedRecord{
 		{ModelObservation: wslive.ModelObservation{ID: "new", Model: "nudged-model", Source: "pi.assistant", At: now.UnixMilli()}},
 	}); err != nil {
 		t.Fatal(err)

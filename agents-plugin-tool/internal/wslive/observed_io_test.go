@@ -15,7 +15,7 @@ func TestObservedCacheMinuteDoesNotRestatRecords(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < 20; i++ {
 		r := observedCacheRecord(time.Unix(int64(i), 0).String(), "model")
-		if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+		if err := writeLegacyRecords(t, dir, []ObservedRecord{r}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +69,7 @@ func TestObservedCacheSweepUsesListedMetadata(t *testing.T) {
 	for i := 0; i < records; i++ {
 		r := observedCacheRecord(time.Unix(int64(i), 0).String(), "model")
 		r.At = int64(1000 + i)
-		if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+		if err := writeLegacyRecords(t, dir, []ObservedRecord{r}); err != nil {
 			t.Fatal(err)
 		}
 	}

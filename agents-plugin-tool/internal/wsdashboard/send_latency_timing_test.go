@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,19 +46,16 @@ func TestSendLatencyEvidenceFixture(t *testing.T) {
 		}
 		writeSnapshot(t, dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 3600000, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}}, Agents: []wslive.Agent{{ID: "child", Status: wslive.StatusRunning, Model: "launch-model"}}})
 		src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "Evidence fixture"), Contacts: []Contact{{Address: "id:latency1", ReplyID: "latency1"}}})
-		evidence := filepath.Join(SessionDir(dir, id), wslive.ObservedDirName)
-		if err := os.MkdirAll(evidence, 0700); err != nil {
-			t.Fatal(err)
-		}
+		var records []wslive.ObservedRecord
 		for j := 0; j < 4000; j++ {
 			r := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{ID: fmt.Sprint(j), Model: fmt.Sprintf("answer-model-%d", (j/1000)%2), Source: "pi.assistant", At: 1700000000000 + int64(j)*1000}}
 			if j%2 == 1 {
 				r.AgentID = "child"
 			}
-			raw, _ := json.Marshal(r)
-			if err := os.WriteFile(filepath.Join(evidence, fmt.Sprintf("%06d.json", j)), raw, 0600); err != nil {
-				t.Fatal(err)
-			}
+			records = append(records, r)
+		}
+		if err := wslive.WriteObserved(SessionDir(dir, id), records); err != nil {
+			t.Fatal(err)
 		}
 	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) { o.Port = 0; o.LAN = false; o.bindHost = "127.0.0.1"; o.noGitBadge = true })
@@ -119,8 +115,7 @@ func TestSendLatencyEvidenceFixture(t *testing.T) {
 		d.broker.wake(gitDep(project)) // neither token changes rail output
 		if n%4 == 0 {
 			r := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{ID: fmt.Sprintf("new-%d", n), Model: "answer-model-1", Source: "pi.assistant", At: 1700004000000 + int64(n)}}
-			raw, _ := json.Marshal(r)
-			if err := os.WriteFile(filepath.Join(SessionDir(dir, "latency0"), wslive.ObservedDirName, fmt.Sprintf("new-%d.json", n)), raw, 0600); err != nil {
+			if err := wslive.WriteObserved(SessionDir(dir, "latency0"), []wslive.ObservedRecord{r}); err != nil {
 				t.Fatal(err)
 			}
 			// Model evidence is a real indexed store change, not inbox-only.

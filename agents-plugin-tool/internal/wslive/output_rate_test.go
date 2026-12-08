@@ -79,7 +79,7 @@ func TestOutputRateApplyResetRetentionAndValidation(t *testing.T) {
 	}
 }
 
-func TestOutputRateDurableSidecarT2SurvivesLegacySnapshotWriterAndPrune(t *testing.T) {
+func TestOutputRateDurableSidecarT2SurvivesLegacySnapshotWriterAndObservedRotation(t *testing.T) {
 	dir := t.TempDir()
 	st := NewState("agy-session")
 	res, err := st.Apply(Event{Kind: KindStatus, OutputRate: &OutputRate{OutputTps: 53.4, At: 5000}}, 5000)
@@ -134,8 +134,15 @@ func TestOutputRateDurableSidecarT2SurvivesLegacySnapshotWriterAndPrune(t *testi
 	if err := os.WriteFile(SnapshotPath(dir), legacyWrite, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Old model-evidence prune touches only model-evidence/, never output-rate.json.
-	pruneObserved(filepath.Join(dir, ObservedDirName))
+	// Evidence rotation never touches the separate output-rate segments.
+	log := NewObservedLog(dir)
+	log.maxBytes = 1
+	defer log.Close()
+	appendLog(t, log, logRecord("", 1, "m1"))
+	appendLog(t, log, logRecord("", 2, "m2"))
+	if _, err := os.Stat(filepath.Join(dir, ObservedLogPreviousName)); err != nil {
+		t.Fatal("evidence did not rotate", err)
+	}
 
 	// New daemon reopens: reads stripped snapshot + intact output-rate.json.
 	snap, err := ReadSnapshot(SnapshotPath(dir))

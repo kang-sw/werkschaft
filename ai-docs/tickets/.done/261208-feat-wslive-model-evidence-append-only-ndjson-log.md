@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 76c8eabe7dc7a96c
 sage-review-completeness-reviewed: 76c8eabe7dc7a96c
+completed: 2026-12-08
 ---
 
 # Move wslive model evidence to a held-handle append-only NDJSON log
@@ -488,6 +489,14 @@ are migrated in Phase 2.
   - A rotation triggers a rebuild.
   - An absent legacy directory causes no `read_dir`.
 
+### Result (a98954d95) - 2026-12-08
+
+- `2fc0f5e4e` and `426700ef3` add the `wsstate/shared_file*.go` helpers: share-delete opens, a single-attempt POSIX-semantics replace with one `MoveFileEx` fallback, and the counted `StatPath`/`StatHandle`/`SameFileAsPath`. `37222cf5e` and `24557703a` add `ObservedLog` (`wslive/observed_log.go`), the unified reader (`observed_sources.go`) and the record-slice `observedKeep`. `a98954d95` adds segment tailing (`observed_cache_segments.go`). A stale reopen resets the counter to 0; a failed rotation sets `staleDue` and backs off one segment with no sleep.
+- macOS, `WS_*` stripped: `go test -race -count=1 ./internal/wsstate/ ./internal/wslive/...` ok (8.3 s, 33.8 s). `GOOS=windows go vet` and `go test -c` pass. Injected replace and read sharing errors abort rotation while the append succeeds. FileIOCounters:
+  - first append: 1 `mkdir_all`, 1 `open_file`, 1 `stat`, 1 `write`; 100 warm appends: 100 writes, 0 opens/stats; stale check: 1 `stat`;
+  - unchanged cache validation: 2 stats, 0 opens; growth: 1 shared open and 3 stats, reading tail bytes only; absent legacy directory: 0 `read_dir`.
+- Decisions: source errors give `complete=false` with a nil error (partial seed; `FoldsObserved` stays gated). Rotation aborts when its fresh read is incomplete. A same-key record with different contents in both segments may flip its winner once across a rotation (accepted residual, `release-compatibility.md` row 44). Two cache tests now expect legacy recreation through `Invalidate`/resweep.
+
 ### Phase 2: Wire all `wsagent`/`mcp`/`wsdashboard` writers, presence checks, and `pruneObserved` retirement
 
 **Goal.** Every production writer uses `ObservedLog`. The legacy per-record
@@ -586,3 +595,15 @@ below.
   `wslive/observed_log.go` open, `read_dir` and `stat` counts before and after
   (baseline: 17,135 opens) in the Result, as `performance.md` `## Measuring`
   requires.
+
+### Result (202b67b8c) - 2026-12-08
+
+- `65dc8bc30`: the `wsagent` `liveWriter` and the `mcp` `liveSession` each hold an `ObservedLog`. `newLiveWriter` moved to `wsagent/live_writer.go`, because `record.go` was already 41,680 B. The `mcp` appends stay under `ringMu` after `mu` is released, and `closeSlot`/`stop`/`finish` close the log. The dashboard fingerprint stats the active segment, the previous segment and the legacy directory, with no listing.
+- `db60a9aa7` removes `AppendObserved`, `createObserved`, `pruneObserved` with its globals, and the file-deleting `observedRepeats`, migrating tests to `WriteObserved` or the legacy fixture. `0e6b87f4b` adds the cold-read and T1 downgrade tests. `202b67b8c` adds Scenario Sheet row 44.
+- macOS FileIOCounters:
+  - 100-observation bursts through `liveWriter` and `dashboard.intake`: 1 `mkdir_all`/`open_file`/`stat` in total, then 100 writes;
+  - cold read of 128 jsonl records: 2 segment reads, 0 `read_dir` (old layout: 128 opens and 1 listing); a mixed session adds 1 `read_dir` and N legacy opens;
+  - unchanged fingerprint: 3 stats, 0 `read_dir`; hosted folded snapshot: 0 evidence I/O;
+  - T1 downgrade leaves the `.jsonl` bytes unchanged; reopening restores the union.
+- Build, vet, Windows vet and `GOOS=windows go test -c` pass for wsstate/wslive/wsagent/mcp/wsdashboard; `wstestutil -short` ok. Full `-race -timeout 30m` runs of wsagent/mcp/wsdashboard at HEAD and at a read-only `-overlay` of `9dcfe90b3` give 155 vs 154 failures, all config/tier-routing/compaction/companion/dev-asset. Of the 4 HEAD-only failures, `TestRemoteSessionLeadIdleTimeoutDirectory` also fails at the baseline (2/5); `TestCompanionRemoteIdleTimeoutDirectory`, `TestGitDrawerRoutes` (git segfault) and `TestBoardItemStatesEventsTouchNoFiles` (process-global counter) pass 5/5 alone. Lite and performance reviews: clean.
+- Deferred, by lead direction: the Windows V3 3.8-minute `file_io_site:*` capture (baseline 17,135 opens) runs on the Office Windows PC after landing.

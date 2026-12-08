@@ -26,7 +26,7 @@ func overlayConsumerFixture(t *testing.T) (pageReader, *SnapshotCache) {
 		if id == "unknown" {
 			continue
 		}
-		if err := wslive.AppendObserved(SessionDir(dir, id), []wslive.ObservedRecord{
+		if err := wslive.WriteObserved(SessionDir(dir, id), []wslive.ObservedRecord{
 			{ModelObservation: wslive.ModelObservation{ID: "lead1", Model: "old", Source: "pi.assistant", At: 1000}},
 			{ModelObservation: wslive.ModelObservation{ID: "lead2", Model: "new", Source: "pi.assistant", At: 2000}},
 			{AgentID: "child", ModelObservation: wslive.ModelObservation{ID: "child1", Model: "old-child", Source: "pi.assistant", At: 1000}},
@@ -63,14 +63,14 @@ func TestOverlayConsumersRawAndCountOnlyDoNotOpenEvidence(t *testing.T) {
 	if r.readSnapshot("unknown").Lead.Observed != nil {
 		t.Fatal("absent evidence inherited a model")
 	}
-	// Only the history accessor opens retained records, memoizing its result,
+	// Only the history accessor opens the active segment, memoizing its result,
 	// including nil. Overlaying must not mutate the shared base agents.
 	observed := lookup.observedSnap("peer")
-	if got := cache.observed.Opens(); got != 4 {
-		t.Fatalf("history opened %d files, want 4", got)
+	if got := cache.observed.Opens(); got != 1 {
+		t.Fatalf("history opened %d files, want 1 segment", got)
 	}
 	cache.observed.Forget(SessionDir(r.dir, "peer"))
-	if lookup.observedSnap("peer") != observed || cache.observed.Opens() != 4 {
+	if lookup.observedSnap("peer") != observed || cache.observed.Opens() != 1 {
 		t.Fatal("observed lookup was not memoized")
 	}
 	if lookup.snap("peer").Agents[0].Observed != nil {
@@ -102,7 +102,7 @@ func TestOverlayConsumersPeerHistoryParity(t *testing.T) {
 			got := peerGroup(contacts, project, r.lookup(), testNow)
 			wantOpens := int64(0)
 			if mode == "noncompact" {
-				wantOpens = 4
+				wantOpens = 1
 				if got.Live[0].Agents[0].Observed == nil || len(got.Live[0].Agents[0].Observed.History) != 2 || got.Live[0].Agents[1].Observed != nil {
 					t.Fatal("peer child history or unknown behavior lost")
 				}
@@ -146,7 +146,7 @@ func TestOverlayConsumersFileSnapshotDoesNotSweep(t *testing.T) {
 	if cache.observed.Opens() != 0 {
 		t.Fatal("file-backed raw reads swept retained evidence")
 	}
-	if r.readSnapshot("peer").Lead.Observed == nil || cache.observed.Opens() != 4 {
+	if r.readSnapshot("peer").Lead.Observed == nil || cache.observed.Opens() != 1 {
 		t.Fatal("file-backed history accessor failed to load evidence")
 	}
 	if got := r.readSnapshotWithoutObserved("peer"); !reflect.DeepEqual(got, &base) {
@@ -163,7 +163,7 @@ func TestOverlayConsumersFileSnapshotDoesNotSweep(t *testing.T) {
 func TestOverlayConsumersDetailAndRailRetainHistory(t *testing.T) {
 	r, cache := overlayConsumerFixture(t)
 	snap := r.readSnapshot("peer")
-	if cache.observed.Opens() != 4 || len(snap.Lead.Observed.History) != 2 || len(snap.Agents[0].Observed.History) != 2 {
+	if cache.observed.Opens() != 1 || len(snap.Lead.Observed.History) != 2 || len(snap.Agents[0].Observed.History) != 2 {
 		t.Fatal("detail/rail accessor lost retained history")
 	}
 	if snap.Lead.Observed.Change() == nil {

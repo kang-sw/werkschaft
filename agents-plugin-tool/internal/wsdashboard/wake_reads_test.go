@@ -44,7 +44,7 @@ func BenchmarkWakeReads112(b *testing.B) {
 		for j := range records {
 			records[j] = wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{ID: fmt.Sprintf("response-%d", j), Model: fmt.Sprintf("model-%d", j%3), Source: "pi.assistant", At: int64(j + 1)}}
 		}
-		if err := wslive.AppendObserved(sd, records); err != nil {
+		if err := wslive.WriteObserved(sd, records); err != nil {
 			b.Fatal(err)
 		}
 	}

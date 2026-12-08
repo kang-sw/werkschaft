@@ -565,7 +565,7 @@ func writeRetentionSnapshotEvidence(t *testing.T, dir, id, model string, tokens,
 	obs := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{
 		ID: "obs-" + id, Model: model, Source: "claude.assistant", At: 1,
 	}}
-	if err := wslive.AppendObserved(sd, []wslive.ObservedRecord{obs}); err != nil {
+	if err := wslive.WriteObserved(sd, []wslive.ObservedRecord{obs}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,11 +40,11 @@ func TestWakeReadsBrowser(t *testing.T) {
 	page.Board = regions
 	f.src.setPage("livesession", page)
 	sd := SessionDir(f.dir, "livesession")
-	if err := wslive.AppendObserved(sd, []wslive.ObservedRecord{{AgentID: "child", ModelObservation: wslive.ModelObservation{ID: "response", Model: "first-model", Source: "pi.assistant", At: 1}}}); err != nil {
+	if err := wslive.WriteObserved(sd, []wslive.ObservedRecord{{AgentID: "child", ModelObservation: wslive.ModelObservation{ID: "response", Model: "first-model", Source: "pi.assistant", At: 1}}}); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := filepath.Glob(filepath.Join(sd, wslive.ObservedDirName, "*.json"))
-	if err != nil || len(paths) != 1 {
+	info, err := os.Stat(wslive.ObservedLogPath(sd))
+	if err != nil || info.Size() == 0 {
 		t.Fatal("missing evidence fixture")
 	}
 	f.d.Index().Refresh()
@@ -54,10 +53,10 @@ func TestWakeReadsBrowser(t *testing.T) {
 	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		marker := r.URL.Query().Get("marker")
 		if model := r.URL.Query().Get("model"); model != "" {
-			// Evidence is write-once. Publish a new response, ordered across both viewports.
+			// Append a new response, ordered across both viewports.
 			n := modelUpdates.Add(1) + 1
 			record := wslive.ObservedRecord{AgentID: "child", ModelObservation: wslive.ModelObservation{ID: fmt.Sprintf("response-%d", n), Model: model, Source: "pi.assistant", At: n}}
-			if err := wslive.AppendObserved(sd, []wslive.ObservedRecord{record}); err != nil {
+			if err := wslive.WriteObserved(sd, []wslive.ObservedRecord{record}); err != nil {
 				t.Error(err)
 				w.WriteHeader(500)
 				return

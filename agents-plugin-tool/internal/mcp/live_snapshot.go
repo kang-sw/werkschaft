@@ -185,6 +185,7 @@ type liveSession struct {
 	// write, flushNow a turn end since it, and lastFlush is its time.
 	dirty, flushNow bool
 	lastFlush       time.Time
+	observedLog     *wslive.ObservedLog
 	// outputRates is a lazy held append handle; pendingOutputRate joins the
 	// next snapshot recovery flush instead of writing on dashboard.intake.
 	outputRates       *wslive.OutputRateLog
@@ -241,6 +242,7 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 		dir: dir, root: root, replyID: state.ReplyID(),
 		nudge: nudge, active: active, debug: debug, state: state,
 		outputRates: wslive.NewOutputRateLog(dir),
+		observedLog: wslive.NewObservedLog(dir),
 	}
 	if h.host != nil && !h.closed {
 		if slot, ok := h.host.OpenHostedSlot(dir); ok {
@@ -284,6 +286,7 @@ func (ls *liveSession) isStopped() bool {
 func (ls *liveSession) stop() {
 	ls.halt()
 	_ = ls.outputRates.Close()
+	_ = ls.observedLog.Close()
 	if ls.slot != nil {
 		ls.slot.Close()
 	}
@@ -327,7 +330,10 @@ func (h *liveHub) close() {
 // finish stops the session; a hosted one flushes its snapshot file first
 // and then releases its slot.
 func (ls *liveSession) finish() {
-	defer func() { _ = ls.outputRates.Close() }()
+	defer func() {
+		_ = ls.outputRates.Close()
+		_ = ls.observedLog.Close()
+	}()
 	if !ls.halt() || ls.slot == nil {
 		return
 	}
@@ -625,7 +631,7 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 	if release != nil {
 		release()
 	}
-	if err := wslive.AppendObserved(ls.dir, observed); err != nil {
+	if err := ls.observedLog.Append(observed); err != nil {
 		s.debugEvent("dashboard.model_evidence_write_error", map[string]any{"error": err.Error()})
 	}
 	if len(ring) > 0 {
