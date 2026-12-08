@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"errors"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,10 +52,7 @@ func TestFrontendSettingsSectionNodeSuite(t *testing.T) {
 // The classic build rides the mention bundle through the generated-module
 // reader; a dev source root serves it from its generated directory.
 func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
-	src, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := wstestutil.CanonicalTempDir(t)
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
 			t.Fatal(err)
@@ -82,10 +80,7 @@ func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
 // readWithWordNav treats a missing build as an empty script and passes every
 // other asset name through to the wrapped reader untouched.
 func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
-	src, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := wstestutil.CanonicalTempDir(t)
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
 			t.Fatal(err)

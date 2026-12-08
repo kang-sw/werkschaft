@@ -16,10 +16,7 @@ import (
 // path under the whiteboard asset directory.
 func devTree(t *testing.T) func(name string) string {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := wstestutil.CanonicalTempDir(t)
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
 	for _, dir := range []string{filepath.Dir(wb), filepath.Join(root, "internal", "wsdashboard")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
