@@ -486,7 +486,9 @@ func TestActiveRingTrimsItselfBeforeEvictingOthers(t *testing.T) {
 func TestOpenEnforcesLoweredCaps(t *testing.T) {
 	root := t.TempDir()
 	wide := Limits{SessionBytes: 16 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
-	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+	// Keep fixture timestamps ahead of filesystem mtimes, which inventory
+	// correctly treats as activity evidence when reconciling retained rings.
+	clock := &fakeClock{now: time.Now().Add(24 * time.Hour)}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = wide; o.Now = clock.Now })
 	for seq := uint64(1); seq <= 12; seq++ {
 		mustAppend(t, s, bigRecord("big", seq, wide))
@@ -511,6 +513,20 @@ func TestOpenEnforcesLoweredCaps(t *testing.T) {
 	if seqs := sourceSeqs(t, s2, "big"); len(seqs) == 0 || seqs[len(seqs)-1] != 12 {
 		t.Fatalf("trimmed ring lost its newest records: %v", seqs)
 	}
+	// Refill under the narrow segment size so total-cap enforcement has
+	// more than 4 MiB to evict regardless of the earlier batch boundaries.
+	for seq := uint64(13); seq <= 20; seq++ {
+		mustAppend(t, s2, bigRecord("big", seq, narrow))
+	}
+	for seq := uint64(7); seq <= 14; seq++ {
+		mustAppend(t, s2, bigRecord("recent", seq, narrow))
+	}
+	flush(t, s2)
+	if got := diskBytes(t, root); got <= 4*mib {
+		t.Fatalf("setup total %d must exceed lowered cap", got)
+	}
+	s2.Touch("recent", time.Now().Add(48*time.Hour))
+	flush(t, s2)
 	_ = s2.Close()
 
 	tight := narrow
@@ -520,7 +536,7 @@ func TestOpenEnforcesLoweredCaps(t *testing.T) {
 		t.Fatalf("lowered store total not enforced at open: %d bytes\n%s", got, log3.String())
 	}
 	if got := len(events(t, s3, "big")); got != 0 {
-		t.Fatalf("least recently seen ring kept %d events", got)
+		t.Fatalf("least recently seen ring kept %d events\n%s", got, log3.String())
 	}
 	if got := len(events(t, s3, "recent")); got == 0 {
 		t.Fatal("the most recent ring was evicted whole")

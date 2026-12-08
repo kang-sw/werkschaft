@@ -196,8 +196,9 @@ func (info *sessionInfo) changing() func() {
 
 // Store is the audit segment ring store. It implements wsaudit.SourcedSink.
 type Store struct {
-	opts   Options
-	limits Limits
+	viewCacheSlots atomic.Int32
+	opts           Options
+	limits         Limits
 
 	// The writer's queue: one FIFO for every job, so a job never overtakes
 	// one queued before it. Appends count against QueueDepth and are dropped
@@ -614,5 +615,8 @@ func (s *Store) Close() error {
 	default:
 	}
 	<-s.done
+	s.coldMu.Lock()
+	s.cold = nil
+	s.coldMu.Unlock()
 	return nil
 }

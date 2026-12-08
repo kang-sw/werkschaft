@@ -187,6 +187,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	}
 	end := info.changing() // recovery may truncate a torn tail
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
+	r.cacheSlots = &s.viewCacheSlots
 	if err := r.recover(); err != nil {
 		end()
 		return nil, err

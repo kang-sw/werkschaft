@@ -269,7 +269,7 @@ func TestOffsetPointAndCallLookupReadOnlyMatches(t *testing.T) {
 	}
 	reads.Store(0)
 	evs, err := s.EventsByCallID(context.Background(), "sess", "match")
-	if err != nil || len(evs) != 4 || reads.Load() != 4 {
+	if err != nil || len(evs) != 4 || reads.Load() != 1 {
 		t.Fatalf("call lookup len=%d reads=%d err=%v", len(evs), reads.Load(), err)
 	}
 }
