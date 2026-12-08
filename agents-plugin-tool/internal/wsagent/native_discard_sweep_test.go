@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -561,6 +562,50 @@ func TestOrphanCensusProtectsAllSourcesAndHarnesses(t *testing.T) {
 				assertDiscardPresent(t, p)
 			}
 			assertDiscardMissing(t, victim)
+		})
+	}
+}
+
+// Counter deltas assert attempted reads, including misses, without a wall-clock
+// retry budget assertion. No runner work is scheduled during this census.
+func TestOrphanCensusSkipsRecordMissRetries(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		t.Run(fmt.Sprint(sqlite), func(t *testing.T) {
+			r, _ := newNativeSweepRunner(t)
+			rec := nativeSweepRecord(r, "protected", true, time.Hour)
+			if sqlite {
+				store, _ := openCutoverTestMeta(t, r.opts.Dir)
+				r.meta = store
+				raw, _ := json.Marshal(rec)
+				if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
+					t.Fatal(err)
+				}
+				if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, r.opts.Now())); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := writeRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < 8; i++ {
+				dir := wsdashboard.SessionDir(r.opts.Dir, fmt.Sprintf("nonagent%d", i))
+				writeDiscardFile(t, filepath.Join(dir, "registration.json"), []byte(`{"agent":false}`))
+				// A corrupt non-agent sidecar must not be consulted.
+				writeDiscardFile(t, filepath.Join(dir, "agent.json"), []byte("{"))
+			}
+			writeDiscardFile(t, filepath.Join(r.opts.Dir, "sessions", "legacy-missing", "observed", "placeholder"))
+			before := wsstate.FileIOCounters()
+			census, ok := r.buildProtectedNativeSessionCensus(context.Background())
+			if !ok || !census[rec.Backend][rec.SessionID] {
+				t.Fatalf("census=%v ok=%v", census, ok)
+			}
+			after := wsstate.FileIOCounters()
+			for site, n := range after {
+				if strings.Contains(site, "record_miss.go:") && n != before[site] {
+					t.Fatalf("retry reader used: %s delta=%d", site, n-before[site])
+				}
+			}
 		})
 	}
 }

@@ -87,6 +87,65 @@ func (r *Runner) List() []State {
 	return out
 }
 
+// OpenLeadCatalogTarget identifies an open ordinary top-level lead's
+// mini-assistant catalog warming key without reconstructing closed history.
+type OpenLeadCatalogTarget struct {
+	ID      string
+	WSKey   string
+	Backend string
+}
+
+func openLeadCatalogTarget(c *conv) (OpenLeadCatalogTarget, bool) {
+	c.mu.Lock()
+	rec := c.rec
+	closed := c.closed
+	c.mu.Unlock()
+	if closed || !rec.Lead || rec.Parent != nil || rec.CompanionRole != "" || rec.ClosedAt != "" || rec.HandedOffAt != "" {
+		return OpenLeadCatalogTarget{}, false
+	}
+	return OpenLeadCatalogTarget{
+		ID:      rec.ReplyID,
+		WSKey:   rec.WSKey,
+		Backend: rec.Backend,
+	}, true
+}
+
+// OpenTopLevelLeads returns catalog targets for currently open ordinary
+// top-level leads from resident open conversations without scanning closed history.
+func (r *Runner) OpenTopLevelLeads() []OpenLeadCatalogTarget {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	convs := make([]*conv, 0, len(r.convs))
+	for _, c := range r.convs {
+		convs = append(convs, c)
+	}
+	r.mu.Unlock()
+	out := make([]OpenLeadCatalogTarget, 0, len(convs))
+	for _, c := range convs {
+		if target, ok := openLeadCatalogTarget(c); ok {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
+// OpenTopLevelLead returns id's catalog target when id is currently an open
+// ordinary top-level lead, without inspecting closed history.
+func (r *Runner) OpenTopLevelLead(id string) (OpenLeadCatalogTarget, bool) {
+	if r == nil || id == "" {
+		return OpenLeadCatalogTarget{}, false
+	}
+	r.mu.Lock()
+	c := r.convs[id]
+	r.mu.Unlock()
+	if c == nil {
+		return OpenLeadCatalogTarget{}, false
+	}
+	return openLeadCatalogTarget(c)
+}
+
 // IsCompanion reports whether conversation id is a daemon-managed companion
 // session (companion-body or companion-work).
 func (r *Runner) IsCompanion(id string) bool {

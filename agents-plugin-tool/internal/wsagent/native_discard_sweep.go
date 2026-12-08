@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func nativeDiscardPastGrace(rec Record, now time.Time) bool {
@@ -206,17 +207,33 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 		}
 		dir := filepath.Join(sessions, entry.Name())
 		regPath := filepath.Join(dir, "registration.json")
-		raw, err := os.ReadFile(regPath)
+		raw, err := wsstate.ReadFileOnce(regPath)
+		var reg wsdashboard.Registration
 		if err == nil {
-			var reg wsdashboard.Registration
 			err = json.Unmarshal(raw, &reg)
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			r.orphanSweepWarning("%s: %v", regPath, err)
 			return nil, false
 		}
+		if err == nil && !reg.Agent {
+			continue
+		}
+		// SQLite and resident records already supplied this identity. Missing
+		// sidecars are normal after the metadata cutover.
+		if r.meta != nil {
+			if _, known := seen[entry.Name()]; known {
+				continue
+			}
+		}
+		// Unknown legacy projections remain a protection source. A sweep must
+		// never pay the interactive reader's rename-race retry budget.
 		path := recordPath(dir)
-		rec, err := readRecord(dir)
+		raw, err = wsstate.ReadFileOnce(path)
+		var rec Record
+		if err == nil {
+			rec, err = decodeRecord(path, entry.Name(), raw)
+		}
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				r.orphanSweepWarning("%s: %v", path, err)
