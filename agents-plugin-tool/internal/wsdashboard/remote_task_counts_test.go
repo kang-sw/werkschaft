@@ -90,7 +90,23 @@ func TestRemoteWorkerBackgroundClears(t *testing.T) {
 
 func TestRemoteExecJobsChangedWakesDirectory(t *testing.T) {
 	var count atomic.Int32
+	var elapsed atomic.Int64
+	start := time.Now()
+	timers := make(chan func(), 16)
 	f := remoteFixture(t, nil, func(opts *wsremote.BridgeOptions) {
+		// Advance the injected debounce clock when the actor arms its timer.
+		// This checks delivery ordering without waiting through real windows.
+		opts.Now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+		opts.AfterFunc = func(delay time.Duration, fn func()) func() {
+			var cancelled atomic.Bool
+			timers <- func() {
+				if !cancelled.Load() {
+					elapsed.Add(int64(delay))
+					fn()
+				}
+			}
+			return func() { cancelled.Store(true) }
+		}
 		d := opts.Directory.(remoteSessionDirectory).d
 		s, _ := d.index.Session("session")
 		s.Hosted, s.Live = true, true
@@ -108,6 +124,8 @@ func TestRemoteExecJobsChangedWakesDirectory(t *testing.T) {
 		found := false
 		for !found {
 			select {
+			case fire := <-timers:
+				fire()
 			case raw := <-out:
 				var delta wsremote.DirectoryDeltaEnvelope
 				if json.Unmarshal(raw, &delta) != nil || delta.Type != "directory_delta" {

@@ -121,7 +121,11 @@ func (e *MeshEngine) write(f meshFrame) error {
 	if e.ws == nil {
 		return fmt.Errorf("wsremote: mesh disconnected")
 	}
-	_ = e.ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	deadline := time.Now().Add(15 * time.Second)
+	if !e.shutdownDeadline.IsZero() && e.shutdownDeadline.Before(deadline) {
+		deadline = e.shutdownDeadline
+	}
+	_ = e.ws.SetWriteDeadline(deadline)
 	if f.Type == "ping" || f.Type == "pong" {
 		return websocket.Message.Send(e.ws, f.Type)
 	}
@@ -411,23 +415,33 @@ func (e *MeshEngine) drain() error {
 	}
 	return nil
 }
-func (e *MeshEngine) sendSnapshot(host string) error {
+func (e *MeshEngine) sendSnapshotWithEntries(host string, entries []SessionDirectoryEntry) error {
 	features := e.attachmentHostFeatures()
 	if err := e.sendPayload(host, MeshPayload{Kind: "host_capabilities", Features: features}); err != nil {
 		return err
 	}
+	return e.sendPayload(host, MeshPayload{Kind: "directory_snapshot", Entries: entries})
+}
+func (e *MeshEngine) sendSnapshot(host string) error {
 	entries := []SessionDirectoryEntry{}
 	if e.enabled {
 		entries = FilterRemoteSessions(e.bridge.ListSessions())
 	}
-	return e.sendPayload(host, MeshPayload{Kind: "directory_snapshot", Entries: entries})
+	return e.sendSnapshotWithEntries(host, entries)
 }
 func (e *MeshEngine) sendSnapshots() error {
+	remoteNext := FilterRemoteSessions(e.bridge.ListSessions())
+	entries := []SessionDirectoryEntry{}
+	if e.enabled {
+		entries = remoteNext
+	}
 	for host := range e.peers {
-		if err := e.sendSnapshot(host); err != nil {
+		if err := e.sendSnapshotWithEntries(host, entries); err != nil {
 			return err
 		}
 	}
+	e.resetDirDebounce()
+	e.directory = remoteNext
 	return nil
 }
 func (e *MeshEngine) sendHeads() error {

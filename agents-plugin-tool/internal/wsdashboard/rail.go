@@ -213,15 +213,6 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	return view
 }
 
-// railListsChanged runs only after the lister observes changed RAM metadata.
-// Branches and workspace identities feed the remote directory as well as rail.
-func (d *Daemon) railListsChanged() {
-	if b := d.remoteBridge.Load(); b != nil {
-		b.NotifyDirectoryChanged()
-	}
-	d.broker.wake(railListRepoKey)
-}
-
 func (d *Daemon) stateOptions() wsstate.Options {
 	if d.dir != "" {
 		return wsstate.Options{CacheHome: filepath.Dir(d.dir)}

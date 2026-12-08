@@ -98,12 +98,9 @@ func TestBridgeDirectoryCacheSharedAndImmutable(t *testing.T) {
 	if gotRev := f.bridge.directoryRevision(); gotRev != revBefore+10 {
 		t.Fatalf("directory revision=%d want=%d", gotRev, revBefore+10)
 	}
-	wstestutil.Wait(t, "coalesced directory publish", func() (bool, string) {
-		f.mock.mu.Lock()
-		sent := len(f.mock.sent)
-		f.mock.mu.Unlock()
-		return sent >= 1 && len(f.bridge.directoryWake) == 0, fmt.Sprintf("sent=%d", sent)
-	})
+	f.syncDirectory()
+	f.advance(defaultDirectoryDebounceDelay)
+	f.syncDirectory()
 	f.command(func() {})
 
 	if dir.listCalls.Load() != baseList+1 || mb.bindingCalls.Load() != baseBind+1 {
@@ -136,15 +133,11 @@ func TestBridgeNotifySessionStateAndTurnSuppression(t *testing.T) {
 	f.event(TransportEvent{Kind: TransportEventDeviceOnline, SlotID: dev.SlotID})
 	_ = f.mock.take()
 
-	waitSent := func(want int) {
+	flushDebounce := func() {
 		t.Helper()
-		wstestutil.Wait(t, fmt.Sprintf("bridge sent %d frames", want), func() (bool, string) {
-			f.mock.mu.Lock()
-			got := len(f.mock.sent)
-			f.mock.mu.Unlock()
-			return got >= want && len(f.bridge.directoryWake) == 0, fmt.Sprintf("sent=%d", got)
-		})
-		f.command(func() {})
+		f.syncDirectory()
+		f.advance(defaultDirectoryDebounceDelay)
+		f.syncDirectory()
 	}
 
 	rev := f.bridge.directoryRevision()
@@ -153,7 +146,7 @@ func TestBridgeNotifySessionStateAndTurnSuppression(t *testing.T) {
 	if got := f.bridge.directoryRevision(); got != rev+1 {
 		t.Fatalf("busy transition rev=%d want=%d", got, rev+1)
 	}
-	waitSent(2)
+	flushDebounce()
 	if dir.listCalls.Load() != baseList+1 {
 		t.Fatalf("busy transition listCalls=%d want=%d", dir.listCalls.Load(), baseList+1)
 	}
@@ -174,7 +167,7 @@ func TestBridgeNotifySessionStateAndTurnSuppression(t *testing.T) {
 	if len(f.bridge.directoryWake) != 0 {
 		t.Fatal("unchanged NotifyTurnState queued directoryWake")
 	}
-	f.command(func() {})
+	flushDebounce()
 	if dir.listCalls.Load() != baseList || mb.bindingCalls.Load() != baseBind || len(f.mock.take()) != 0 {
 		t.Fatalf("unchanged NotifyTurnState triggered rebuild or frames: list=%d bind=%d", dir.listCalls.Load(), mb.bindingCalls.Load())
 	}
@@ -190,7 +183,7 @@ func TestBridgeNotifySessionStateAndTurnSuppression(t *testing.T) {
 	if got := f.bridge.directoryRevision(); got != rev+1 {
 		t.Fatalf("directoryChanged rev=%d want=%d", got, rev+1)
 	}
-	waitSent(1)
+	flushDebounce()
 	frames := f.mock.take()
 	if len(frames) != 1 {
 		t.Fatalf("directory-only NotifySessionState sent %d frames, want 1 delta", len(frames))
@@ -211,7 +204,7 @@ func TestBridgeNotifySessionStateAndTurnSuppression(t *testing.T) {
 	if got := f.bridge.directoryRevision(); got != rev+1 {
 		t.Fatalf("combined NotifySessionState rev=%d want=%d", got, rev+1)
 	}
-	waitSent(2)
+	flushDebounce()
 	frames = f.mock.take()
 	if len(frames) != 2 {
 		t.Fatalf("combined NotifySessionState sent %d frames, want delta+turn_status", len(frames))
@@ -368,6 +361,9 @@ func TestMeshEngineRefreshSkipsProjectionAndDiffWhenDirectoryUnchanged(t *testin
 	// Explicit directory notification rebuilds shared cache once and propagates delta to peer.
 	a.directory.label("session", "mesh-updated")
 	a.bridge.NotifyDirectoryChanged()
+	a.syncDirectory()
+	a.advance(defaultDirectoryDebounceDelay)
+	a.syncDirectory()
 	wantHandle := meshHandle("session", a.store.HostIdentity().HostID, "session")
 	wstestutil.Wait(t, "peer receives mesh directory delta", func() (bool, string) {
 		for _, p := range b.mailbox.MeshPeers("session") {

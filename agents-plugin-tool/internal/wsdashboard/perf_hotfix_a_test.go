@@ -202,8 +202,8 @@ func TestRailWarmRollupUsesExecAndTreeRevisions(t *testing.T) {
 }
 
 func TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged(t *testing.T) {
-	responses := make(chan RepoWorktrees, 3)
-	entered := make(chan struct{}, 3)
+	responses := make(chan RepoWorktrees, 4)
+	entered := make(chan struct{}, 4)
 	stop := make(chan struct{})
 	var provider *hotfixDirectory
 	var root, linked string
@@ -216,7 +216,8 @@ func TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged(t *testing.T) {
 		d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) {
 			entered <- struct{}{}
 			return <-responses, nil
-		}, d.railListsChanged, stop)
+		}, func() { d.broker.wake(railListRepoKey) }, stop)
+		d.rail.directoryChanged = d.notifyRemoteDirectory
 		d.rail.probe = func(string) (string, error) { return "", nil }
 		d.rail.after = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
 		provider = &hotfixDirectory{SessionDirectoryProvider: o.Directory}
@@ -257,6 +258,15 @@ func TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged(t *testing.T) {
 	if entry := f.bridge.ListSessions()[0]; entry.BranchName != "before" || provider.calls.Load() != before {
 		t.Fatalf("unchanged list rebuilt remote projection: entry=%+v calls=%d->%d", entry, before, provider.calls.Load())
 	}
+	// Pool and pruning metadata affect the rail, but not the directory.
+	railOnly := RepoWorktrees{Worktrees: append([]RepoWorktree(nil), list.Worktrees...), Pools: []string{"new-pool"}}
+	railOnly.Worktrees[1].Prunable = true
+	responses <- railOnly
+	l.reread(root)
+	wstestutil.WaitSignal(t, "following read entered after rail-only completion", entered)
+	if entry := f.bridge.ListSessions()[0]; entry.BranchName != "before" || provider.calls.Load() != before {
+		t.Fatalf("rail-only metadata rebuilt remote projection: entry=%+v calls=%d->%d", entry, before, provider.calls.Load())
+	}
 	changed := RepoWorktrees{Worktrees: []RepoWorktree{{Path: root, Branch: "main"}, {Path: linked, Branch: "after"}}}
 	responses <- changed
 	wstestutil.Wait(t, "branch-only list change updates cached remote directory", func() (bool, string) {
@@ -265,6 +275,39 @@ func TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged(t *testing.T) {
 	})
 	if provider.calls.Load() != before+1 {
 		t.Fatalf("branch change projections=%d, want 1", provider.calls.Load()-before)
+	}
+}
+
+func TestRailDirectoryInvalidationOnCacheRemoval(t *testing.T) {
+	for _, operation := range []string{"drop", "reread", "prune"} {
+		t.Run(operation, func(t *testing.T) {
+			l := newRailLister(nil, nil, nil)
+			repo := filepath.Join(t.TempDir(), "repo")
+			child := filepath.Join(repo, "child")
+			l.repos[repo] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: repo}, {Path: child}}}
+			calls := 0
+			l.directoryChanged = func() {
+				// Callback readers may acquire the lister mutex.
+				l.mu.Lock()
+				defer l.mu.Unlock()
+				calls++
+			}
+			mutate := func() {
+				switch operation {
+				case "drop":
+					l.dropWorktree(repo, child, "")
+				case "reread":
+					l.reread(repo)
+				case "prune":
+					l.lists(nil)
+				}
+			}
+			mutate()
+			mutate()
+			if calls != 1 {
+				t.Fatalf("cache removal callbacks=%d, want 1", calls)
+			}
+		})
 	}
 }
 
