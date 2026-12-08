@@ -137,7 +137,7 @@
     }, true);
     sc.addEventListener("scroll", lkTipHide, { passive: true });
     // Ctrl+wheel (a trackpad pinch arrives the same way) zooms the timescale;
-    // a plain wheel is never touched, so the lanes keep scrolling natively.
+    // vertical wheel stays native; horizontal gestures pan the time window.
     sc.addEventListener("wheel", lkOnWheel, { passive: false });
     sc.addEventListener("pointerdown", lkOnDown);
     sc.addEventListener("pointermove", lkOnMove);
@@ -186,14 +186,30 @@
     lkRenderTimeline();
   }
   function lkOnWheel(e) {
-    if (!e.ctrlKey) return;
-    e.preventDefault();
-    lkStopInertia();
-    var f = lkWheelFactor(e.deltaY, e.deltaMode);
-    if (f === 1) return;
-    var now = Date.now(), b = lkCurView(), r = lk.E.ticks.getBoundingClientRect();
-    var z = lkZoomAt(b.viewStart, b.span, f, r.width > 0 ? (e.clientX - r.left) / r.width : 0.5, now);
-    lkCommit(z.span, z.start, now);
+    if (!e.ctrlKey && !e.metaKey) {
+      var dx = e.shiftKey ? (e.deltaX || e.deltaY) : e.deltaX;
+      if (!dx || (!e.shiftKey && Math.abs(dx) <= Math.abs(e.deltaY))) return;
+      // Nested scroll wells retain their own native wheel behavior.
+      if (e.target && e.target.closest && e.target.closest(".lk-q-list, .lk-insp-tree, .lk-insp-cmd")) return;
+      var w = lk.E.ticks.getBoundingClientRect().width;
+      if (!(w > 0)) return;
+      var pixels = dx * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? w : 1);
+      lkStopInertia();
+      var panNow = Date.now(), view = lkCurView();
+      // Wheel right moves later; dragging right moves earlier.
+      var start = lkPanTo(view.viewStart, -pixels, w, view.span, panNow);
+      if (start === view.viewStart) return; // let an ancestor handle a bound
+      e.preventDefault();
+      lkCommit(view.span, start, panNow);
+    } else {
+      e.preventDefault();
+      lkStopInertia();
+      var f = lkWheelFactor(e.deltaY, e.deltaMode);
+      if (f === 1) return;
+      var now = Date.now(), b = lkCurView(), r = lk.E.ticks.getBoundingClientRect();
+      var z = lkZoomAt(b.viewStart, b.span, f, r.width > 0 ? (e.clientX - r.left) / r.width : 0.5, now);
+      lkCommit(z.span, z.start, now);
+    }
     lkTipHide();
     lkSchedule();
   }
