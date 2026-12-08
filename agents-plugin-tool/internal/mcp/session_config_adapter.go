@@ -18,11 +18,13 @@ func (a sessionConfigAdapter) GetOverride(sessionKey, itemKey string) (string, b
 
 // SetOverride implements wsconfig.SessionWriter.
 func (a sessionConfigAdapter) SetOverride(sessionKey, itemKey, value string) error {
+	defer webResearchConfigGeneration.Add(1)
 	return a.s.setOverride(sessionKey, itemKey, value)
 }
 
 // DeleteOverride implements wsconfig.SessionWriter.
 func (a sessionConfigAdapter) DeleteOverride(sessionKey, itemKey string) error {
+	defer webResearchConfigGeneration.Add(1)
 	return a.s.deleteOverride(sessionKey, itemKey)
 }
 

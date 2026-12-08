@@ -236,6 +236,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			root = hello.Cwd
 		}
 		opts := mcp.ServerOptions{
+			WebResearchMemo:    true,
 			SessionRecords:     h.sessionRecords,
 			Endpoint:           h.endpoint,
 			RegistrationLookup: h.registration,

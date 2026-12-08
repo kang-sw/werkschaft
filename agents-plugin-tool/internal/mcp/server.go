@@ -41,6 +41,8 @@ type Server struct {
 	codeModeWorkerForwards   bool
 	codeCatalog              codeModeCatalogCache
 	webResearchListed        atomic.Bool
+	webResearchMemoEnabled   bool
+	webResearchMemo          webResearchMemo
 	lastSurfaceMu            sync.Mutex
 	lastSurfaceHash          map[string]string
 	codeModeMu               sync.Mutex

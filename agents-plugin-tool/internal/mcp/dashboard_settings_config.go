@@ -236,6 +236,7 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 		IsLead:                src.settingsLead,
 		OrchestrateWarning:    orchestrateWhitelistWarning,
 		Changed: func(key string) {
+			webResearchConfigGeneration.Add(1)
 			notifyCompactionTune(key)
 			if key == wsconfig.ItemWorkflowLang && ambient != nil {
 				ambient()

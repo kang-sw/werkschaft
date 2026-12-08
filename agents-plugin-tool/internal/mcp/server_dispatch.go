@@ -55,7 +55,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, "", err)
 	}
 	params.Name = descriptor.aliases.canonical(params.Name)
-	s.webResearchTools()
+	webResearchAllowed := s.webResearchTools()
 	if opts.doInner {
 		if toolInputSchema(params.Name) == nil {
 			return errorResponse(req.ID, -32602, "unknown tool: "+params.Name)
@@ -185,7 +185,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
 		}
 	}
-	if isWebResearchTool(params.Name) && !s.webResearchTools() {
+	if isWebResearchTool(params.Name) && !webResearchAllowed {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session does not allow isolated web research", params.Name))
 	}
 	if isWebFetchTool(params.Name) && !s.webFetchTools() {

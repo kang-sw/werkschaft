@@ -53,7 +53,9 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
-	SessionRecords *SessionRecordCaches
+	// WebResearchMemo enables a one-second admission window for daemon servers.
+	WebResearchMemo bool
+	SessionRecords  *SessionRecordCaches
 	// Endpoint supplies the hosting daemon endpoint; nil keeps file discovery.
 	Endpoint wsdashboard.EndpointProvider
 	// RegistrationLookup serves daemon-indexed raw rows; misses read the file.
@@ -298,6 +300,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
 	s.sessions.records = opts.SessionRecords
+	s.webResearchMemoEnabled = opts.WebResearchMemo
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
