@@ -171,6 +171,60 @@ func TestNotifyChangedInProcessSuppressionSkipsHTTPAndUnregisters(t *testing.T) 
 	}
 }
 
+func TestNotifyChangedInProcessCanonicalizesSymlinkedDashboardDir(t *testing.T) {
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real-cache")
+	if err := os.MkdirAll(realCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheHome := filepath.Join(root, "cache-link")
+	if err := os.Symlink(realCache, cacheHome); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+	dashboardDir := filepath.Join(cacheHome, "dashboard")
+
+	var (
+		mu        sync.Mutex
+		httpCalls int
+		inProc    []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		httpCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	writeTestNotifyEndpoint(t, dashboardDir, "symlink-secret", srv.URL)
+	unregister := RegisterInProcessNotify(dashboardDir, func(path string) {
+		mu.Lock()
+		inProc = append(inProc, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregister)
+
+	target := filepath.Join(t.TempDir(), "config.json")
+	NotifyChanged(target)
+
+	mu.Lock()
+	if httpCalls != 0 || len(inProc) != 1 || inProc[0] != target {
+		mu.Unlock()
+		t.Fatalf("symlinked dashboard suppression: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+	mu.Unlock()
+
+	unregister()
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if httpCalls != 1 || len(inProc) != 1 {
+		t.Fatalf("after unregister: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+}
+
 func TestNotifyChangedBestEffortIgnoresMissingAndStaleEndpoint(t *testing.T) {
 	cacheHome := t.TempDir()
 	t.Setenv(wsstate.EnvCacheHome, cacheHome)
@@ -302,6 +356,120 @@ func TestNotifyChangedCustomCacheHomeForGlobalAndRepoPaths(t *testing.T) {
 	}
 }
 
+func TestNotifyScopeRefreshesAfterCacheHomeSymlinkRetarget(t *testing.T) {
+	root := t.TempDir()
+	cacheA := filepath.Join(root, "cache-a")
+	cacheB := filepath.Join(root, "cache-b")
+	if err := os.MkdirAll(cacheA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cacheB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheLink := filepath.Join(root, "cache-link")
+	if err := os.Symlink(cacheA, cacheLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	configHome := t.TempDir()
+	opts := Options{CacheHome: cacheLink, ConfigHome: configHome}
+	if _, err := GlobalPath(opts); err != nil {
+		t.Fatal(err)
+	}
+
+	firstUnregister := RegisterInProcessNotify(filepath.Join(cacheLink, "dashboard"), nil)
+	firstUnregister()
+	if err := os.Remove(cacheLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cacheB, cacheLink); err != nil {
+		t.Fatal(err)
+	}
+
+	var got string
+	secondUnregister := RegisterInProcessNotify(filepath.Join(cacheLink, "dashboard"), func(path string) {
+		got = path
+	})
+	defer secondUnregister()
+	path, err := GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(path)
+	if got != path {
+		t.Fatalf("retargeted CacheHome notification path = %q, want %q", got, path)
+	}
+}
+
+func TestNotifyScopeAliasClearRestoresCustomRouting(t *testing.T) {
+	root := t.TempDir()
+	realConfigHome := filepath.Join(root, "config")
+	if err := os.MkdirAll(realConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliasConfigHome := filepath.Join(root, "config-link")
+	if err := os.Symlink(realConfigHome, aliasConfigHome); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	customCache := t.TempDir()
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
+
+	customOpts := Options{CacheHome: customCache, ConfigHome: realConfigHome}
+	customPath, err := GlobalPath(customOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasOpts := Options{CacheHome: customCache, ConfigHome: aliasConfigHome}
+
+	var (
+		customCalls  int
+		defaultCalls int
+	)
+	customUnregister := RegisterInProcessNotify(filepath.Join(customCache, "dashboard"), func(string) {
+		customCalls++
+	})
+	defer customUnregister()
+	defaultUnregister := RegisterInProcessNotify(filepath.Join(defaultCache, "dashboard"), func(string) {
+		defaultCalls++
+	})
+	defer defaultUnregister()
+
+	// Registration clears raw shortcuts. The uncached alias must therefore
+	// canonicalize before default resolution clears the custom entry.
+	defaultAliasPath, err := GlobalPath(Options{ConfigHome: aliasConfigHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(defaultAliasPath)
+	if customCalls != 0 || defaultCalls != 1 {
+		t.Fatalf("default alias routing: customCalls=%d defaultCalls=%d", customCalls, defaultCalls)
+	}
+
+	aliasPath, err := GlobalPath(aliasOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(aliasPath)
+	if customCalls != 1 {
+		t.Fatalf("custom alias routing after default clear: customCalls=%d", customCalls)
+	}
+	if customPath == aliasPath {
+		t.Fatalf("real and symlink config spellings unexpectedly equal: %q", customPath)
+	}
+}
+
+func TestNotifyChangedInactiveUnmappedPathDoesNotProbeFilesystem(t *testing.T) {
+	clearNotifyScopeCache()
+	if inProcessNotify.active.Load() {
+		t.Fatal("an in-process notification handler is active")
+	}
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	NotifyChanged(filepath.Join(t.TempDir(), "unmapped-config.json"))
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("inactive unmapped NotifyChanged performed %d EvalSymlinks probes", delta)
+	}
+}
+
 func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	cacheHome := t.TempDir()
 	base := t.TempDir()
@@ -316,9 +484,82 @@ func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	}
 	notifyScopeCache.mu.Lock()
 	n := len(notifyScopeCache.entries)
+	rawN := len(notifyScopeCache.raw)
 	notifyScopeCache.mu.Unlock()
 	if n > maxNotifyScopeEntries {
 		t.Fatalf("notifyScopeCache size = %d, exceeds bound %d", n, maxNotifyScopeEntries)
+	}
+	if rawN > maxNotifyScopeEntries {
+		t.Fatalf("notifyScopeCache raw size = %d, exceeds bound %d", rawN, maxNotifyScopeEntries)
+	}
+}
+
+func TestNotifyScopeRawCacheBoundedForCanonicalAliases(t *testing.T) {
+	clearNotifyScopeCache()
+	realConfigHome := t.TempDir()
+	cacheHome := t.TempDir()
+	aliasRoot := t.TempDir()
+	firstRawPath := ""
+	lastRawPath := ""
+	for i := range maxNotifyScopeEntries + 1 {
+		aliasHome := filepath.Join(aliasRoot, strconv.Itoa(i))
+		if err := os.Symlink(realConfigHome, aliasHome); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		rawPath := filepath.Join(aliasHome, "config.json")
+		if i == 0 {
+			firstRawPath = notifyRawPath(rawPath)
+		}
+		lastRawPath = notifyRawPath(rawPath)
+		if _, err := GlobalPath(Options{CacheHome: cacheHome, ConfigHome: aliasHome}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	notifyScopeCache.mu.Lock()
+	rawN := len(notifyScopeCache.raw)
+	entriesN := len(notifyScopeCache.entries)
+	_, firstPresent := notifyScopeCache.raw[firstRawPath]
+	_, lastPresent := notifyScopeCache.raw[lastRawPath]
+	notifyScopeCache.mu.Unlock()
+	if rawN != maxNotifyScopeEntries {
+		t.Fatalf("raw cache size = %d, want %d", rawN, maxNotifyScopeEntries)
+	}
+	if entriesN != 1 {
+		t.Fatalf("canonical entry count = %d, want 1", entriesN)
+	}
+	if firstPresent {
+		t.Fatal("oldest raw alias was not evicted")
+	}
+	if !lastPresent {
+		t.Fatal("newest raw alias was evicted")
+	}
+}
+
+func TestNotifyScopeWarmPathResolutionDoesNotProbeFilesystem(t *testing.T) {
+	cacheHome := t.TempDir()
+	configHome := t.TempDir()
+	repoRoot := t.TempDir()
+	globalOpts := Options{CacheHome: cacheHome, ConfigHome: configHome}
+	repoOpts := Options{CacheHome: cacheHome, RepoRoot: repoRoot}
+	if _, err := GlobalPath(globalOpts); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := RepoPath(repoOpts); !ok {
+		t.Fatal("RepoPath returned ok=false")
+	}
+
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	for range 100 {
+		if _, err := GlobalPath(globalOpts); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := RepoPath(repoOpts); !ok {
+			t.Fatal("RepoPath returned ok=false")
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("warmed GlobalPath/RepoPath resolution performed %d EvalSymlinks probes", delta)
 	}
 }
 

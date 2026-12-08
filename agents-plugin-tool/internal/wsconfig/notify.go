@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,7 @@ var inProcessNotify struct {
 	mu       sync.RWMutex
 	handlers map[string]map[uint64]func(string)
 	nextID   uint64
+	active   atomic.Bool
 }
 
 type notifyScopeEntry struct {
@@ -46,9 +48,16 @@ type notifyScopeEntry struct {
 	used         uint64
 }
 
+type notifyScopeRawEntry struct {
+	canonicalPath string
+	cacheHome     string
+	used          uint64
+}
+
 var notifyScopeCache struct {
 	mu      sync.Mutex
 	entries map[string]notifyScopeEntry
+	raw     map[string]notifyScopeRawEntry
 	clock   uint64
 }
 
@@ -64,11 +73,10 @@ type notifyEndpoint struct {
 // daemon config writes) and optionally invokes fn with the cleaned path.
 // Callers must invoke the returned unregister function on teardown.
 func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
-	dashboardDir = strings.TrimSpace(dashboardDir)
-	if dashboardDir == "" {
+	dir := canonicalNotifyKey(dashboardDir)
+	if dir == "" {
 		return func() {}
 	}
-	dir := filepath.Clean(dashboardDir)
 
 	inProcessNotify.mu.Lock()
 	inProcessNotify.nextID++
@@ -82,7 +90,9 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 		inProcessNotify.handlers[dir] = bucket
 	}
 	bucket[id] = fn
+	inProcessNotify.active.Store(true)
 	inProcessNotify.mu.Unlock()
+	invalidateNotifyRawCache()
 
 	var once sync.Once
 	return func() {
@@ -94,7 +104,11 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 					delete(inProcessNotify.handlers, dir)
 				}
 			}
+			if len(inProcessNotify.handlers) == 0 {
+				inProcessNotify.active.Store(false)
+			}
 			inProcessNotify.mu.Unlock()
+			clearNotifyScopeCache()
 		})
 	}
 }
@@ -164,6 +178,79 @@ func envLookup(env []string, key string) string {
 	return ""
 }
 
+// canonicalNotifyKey makes equivalent paths share notification state. Resolve
+// the deepest existing ancestor so a dashboard directory that will be created
+// later still gets the same key as its already-created cache root.
+func canonicalNotifyKey(path string) string {
+	path = notifyRawPath(path)
+	if path == "" {
+		return ""
+	}
+	var missing []string
+	for current := path; ; {
+		wsstate.CountFileIO("eval_symlinks")
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			path = filepath.Clean(resolved)
+			for i := len(missing) - 1; i >= 0; i-- {
+				path = filepath.Join(path, missing[i])
+			}
+			break
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+func notifyRawPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return filepath.Clean(path)
+}
+
+func clearNotifyScopeCache() {
+	notifyScopeCache.mu.Lock()
+	notifyScopeCache.entries = nil
+	notifyScopeCache.raw = nil
+	notifyScopeCache.clock = 0
+	notifyScopeActive.Store(false)
+	notifyScopeCache.mu.Unlock()
+}
+
+func invalidateNotifyRawCache() {
+	notifyScopeCache.mu.Lock()
+	notifyScopeCache.raw = nil
+	notifyScopeCache.mu.Unlock()
+}
+
+func deleteNotifyRawAliasesLocked(canonicalPath string) {
+	for rawPath, raw := range notifyScopeCache.raw {
+		if raw.canonicalPath == canonicalPath {
+			delete(notifyScopeCache.raw, rawPath)
+		}
+	}
+}
+
+func deleteNotifyCanonicalLocked(canonicalPath string) {
+	delete(notifyScopeCache.entries, canonicalPath)
+	deleteNotifyRawAliasesLocked(canonicalPath)
+	if len(notifyScopeCache.entries) == 0 {
+		notifyScopeActive.Store(false)
+	}
+}
+
 // recordNotifyCacheRoot associates a config file path resolved from opts with
 // opts's custom CacheHome/Env dashboard directory when non-default, and removes
 // any stale custom mapping when default opts are used for the same path. Kept
@@ -172,7 +259,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	if strings.TrimSpace(configPath) == "" {
 		return
 	}
-	cleanPath := filepath.Clean(configPath)
+	rawPath := notifyRawPath(configPath)
 	cacheHome := opts.CacheHome
 	if cacheHome == "" && len(opts.Env) > 0 {
 		cacheHome = envLookup(opts.Env, wsstate.EnvCacheHome)
@@ -182,25 +269,49 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 			return
 		}
 		notifyScopeCache.mu.Lock()
-		if len(notifyScopeCache.entries) > 0 {
-			delete(notifyScopeCache.entries, cleanPath)
-			if len(notifyScopeCache.entries) == 0 {
-				notifyScopeActive.Store(false)
-			}
+		if raw, ok := notifyScopeCache.raw[rawPath]; ok {
+			deleteNotifyCanonicalLocked(raw.canonicalPath)
+			notifyScopeCache.mu.Unlock()
+			return
 		}
+		notifyScopeCache.mu.Unlock()
+		// The raw spelling may have been evicted or may be a new symlink alias;
+		// default resolution must still clear its canonical custom mapping.
+		cleanPath := canonicalNotifyKey(rawPath)
+		if cleanPath == "" {
+			return
+		}
+		notifyScopeCache.mu.Lock()
+		deleteNotifyCanonicalLocked(cleanPath)
 		notifyScopeCache.mu.Unlock()
 		return
 	}
-	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cacheHome})
-	if err != nil || root == "" {
+	cacheHome = filepath.Clean(cacheHome)
+	notifyScopeCache.mu.Lock()
+	if raw, ok := notifyScopeCache.raw[rawPath]; ok && raw.cacheHome == cacheHome {
+		notifyScopeCache.mu.Unlock()
 		return
 	}
-	dashDir := filepath.Join(root, "dashboard")
+	notifyScopeCache.mu.Unlock()
+	cleanPath := canonicalNotifyKey(configPath)
+	// Resolve the current CacheHome symlink target instead of wsstate's cached
+	// root: unregister/re-register can retarget the same spelling.
+	root := canonicalNotifyKey(cacheHome)
+	if root == "" {
+		return
+	}
+	dashDir := canonicalNotifyKey(filepath.Join(root, "dashboard"))
 
 	notifyScopeCache.mu.Lock()
 	defer notifyScopeCache.mu.Unlock()
 	if notifyScopeCache.entries == nil {
 		notifyScopeCache.entries = make(map[string]notifyScopeEntry)
+	}
+	if notifyScopeCache.raw == nil {
+		notifyScopeCache.raw = make(map[string]notifyScopeRawEntry)
+	}
+	if previous, exists := notifyScopeCache.raw[rawPath]; exists && previous.canonicalPath != cleanPath {
+		deleteNotifyCanonicalLocked(previous.canonicalPath)
 	}
 	if _, exists := notifyScopeCache.entries[cleanPath]; !exists && len(notifyScopeCache.entries) >= maxNotifyScopeEntries {
 		var victim string
@@ -211,17 +322,58 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 				victim = k
 			}
 		}
-		delete(notifyScopeCache.entries, victim)
+		deleteNotifyCanonicalLocked(victim)
+	}
+	if _, exists := notifyScopeCache.raw[rawPath]; !exists && len(notifyScopeCache.raw) >= maxNotifyScopeEntries {
+		var rawVictim string
+		var rawOldest uint64 = ^uint64(0)
+		for key, raw := range notifyScopeCache.raw {
+			if raw.used < rawOldest {
+				rawOldest, rawVictim = raw.used, key
+			}
+		}
+		delete(notifyScopeCache.raw, rawVictim)
 	}
 	notifyScopeCache.clock++
 	notifyScopeCache.entries[cleanPath] = notifyScopeEntry{
 		dashboardDir: dashDir,
 		used:         notifyScopeCache.clock,
 	}
+	notifyScopeCache.raw[rawPath] = notifyScopeRawEntry{
+		canonicalPath: cleanPath,
+		cacheHome:     cacheHome,
+		used:          notifyScopeCache.clock,
+	}
 	notifyScopeActive.Store(true)
 }
 
 func notifyScopeLookup(cleanPath string) (string, bool) {
+	if !notifyScopeActive.Load() {
+		return "", false
+	}
+	rawPath := notifyRawPath(cleanPath)
+	if rawPath == "" {
+		return "", false
+	}
+	notifyScopeCache.mu.Lock()
+	if raw, ok := notifyScopeCache.raw[rawPath]; ok {
+		entry, exists := notifyScopeCache.entries[raw.canonicalPath]
+		if exists {
+			notifyScopeCache.clock++
+			entry.used = notifyScopeCache.clock
+			notifyScopeCache.entries[raw.canonicalPath] = entry
+			raw.used = notifyScopeCache.clock
+			notifyScopeCache.raw[rawPath] = raw
+			notifyScopeCache.mu.Unlock()
+			return entry.dashboardDir, true
+		}
+		deleteNotifyCanonicalLocked(raw.canonicalPath)
+	}
+	notifyScopeCache.mu.Unlock()
+	cleanPath = canonicalNotifyKey(cleanPath)
+	if cleanPath == "" {
+		return "", false
+	}
 	notifyScopeCache.mu.Lock()
 	defer notifyScopeCache.mu.Unlock()
 	entry, ok := notifyScopeCache.entries[cleanPath]
@@ -249,17 +401,28 @@ func notifyDashboardDir(cleanPath string) string {
 		if filepath.Base(projDir) == "proj" &&
 			cacheRoot != projDir &&
 			entryBase != "" && entryBase != "." && entryBase != ".." {
-			return filepath.Join(cacheRoot, "dashboard")
+			dashboardDir := filepath.Join(cacheRoot, "dashboard")
+			if inProcessNotify.active.Load() {
+				return canonicalNotifyKey(dashboardDir)
+			}
+			return dashboardDir
 		}
 	}
 	root, err := wsstate.CacheRoot(wsstate.Options{})
 	if err != nil || root == "" {
 		return ""
 	}
-	return filepath.Join(root, "dashboard")
+	dashboardDir := filepath.Join(root, "dashboard")
+	if inProcessNotify.active.Load() {
+		return canonicalNotifyKey(dashboardDir)
+	}
+	return dashboardDir
 }
 
 func dispatchInProcessNotify(dashboardDir, cleanPath string) bool {
+	if dashboardDir == "" {
+		return false
+	}
 	inProcessNotify.mu.RLock()
 	bucket := inProcessNotify.handlers[dashboardDir]
 	if len(bucket) == 0 {

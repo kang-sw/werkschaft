@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,53 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestConfigWatchNameEqual(t *testing.T) {
+	equal := configWatchNameEqual("CONFIG.JSON", "config.json")
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		if !equal {
+			t.Fatal("case-folded watch names should compare equal")
+		}
+		return
+	}
+	if equal {
+		t.Fatal("case-sensitive watch names should remain distinct")
+	}
+}
+
+func TestRAMSnapshotCaseInsensitiveInPlaceEdit(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("case-insensitive filesystem behavior is platform-specific")
+	}
+	CloseWatchers()
+	t.Cleanup(CloseWatchers)
+	root := wstestutil.CanonicalTempDir(t)
+	probe := filepath.Join(root, "WsCaseProbe")
+	if err := os.WriteFile(probe, []byte("probe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "wscaseprobe")); err != nil {
+		t.Skipf("temporary volume is case-sensitive: %v", err)
+	}
+
+	actualPath := filepath.Join(root, "CONFIG.JSON")
+	lookupPath := filepath.Join(root, "config.json")
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(actualPath, []byte(`{"overrides":{"x":"`+value+`"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	if cfg, err := loadConfigView(lookupPath, "test"); err != nil || cfg.Overrides["x"] != "one" {
+		t.Fatalf("initial lookup = %+v, %v", cfg, err)
+	}
+	write("two")
+	wstestutil.Wait(t, "case-insensitive native config edit", func() (bool, string) {
+		cfg, err := loadConfigView(lookupPath, "test")
+		return err == nil && cfg.Overrides["x"] == "two", fmt.Sprintf("%+v %v", cfg, err)
+	})
+}
 
 func TestRAMSnapshotSteadyReads(t *testing.T) {
 	CloseWatchers()
