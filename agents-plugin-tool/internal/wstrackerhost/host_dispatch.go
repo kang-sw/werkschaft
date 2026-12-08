@@ -32,6 +32,7 @@ func (h *Host) Dispatch(ctx context.Context, id string, events []wsledger.NewEve
 // process's append in between would shift the batch's ids under its $N
 // references and leave the validation a step stale.
 func (h *Host) DispatchWith(ctx context.Context, id string, build func(next wsledger.EventID) ([]wsledger.NewEvent, error)) ([]wsledger.EventID, error) {
+	h.resetPollBackoff(id)
 	var ids []wsledger.EventID
 	err := h.with(ctx, id, func(st *store) error {
 		fl := flock.New(filepath.Join(st.entry.Dir, writeLockFile))
