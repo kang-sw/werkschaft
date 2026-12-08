@@ -4,7 +4,6 @@ import (
 	"html"
 	"html/template"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -71,10 +70,10 @@ func TestDevLiveRigStudioErrors(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			dash, _ := devSource(t)
 			if file == "companion-rig-studio.tmpl" {
-				if err := os.WriteFile(dash(file), []byte("{{if}}"), 0644); err != nil {
+				if err := writeLiveAsset(t, dash(file), []byte("{{if}}"), 0644); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.Remove(dash(file)); err != nil {
+			} else if err := removeLiveAsset(t, dash(file)); err != nil {
 				t.Fatal(err)
 			}
 			snap := wsdevassets.Current()

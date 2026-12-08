@@ -546,7 +546,7 @@ func loadRingDir(dir string, cutTail bool) (loadedRing, error) {
 
 func loadRingDirMode(dir string, cutTail, strict bool) (loadedRing, error) {
 	dirEntries, err := wsstate.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(dir) {
 		return loadedRing{}, nil
 	}
 	if err != nil {
@@ -1119,7 +1119,7 @@ func RingFingerprint(dir string) ([]string, error) {
 		}
 	}
 	dirEntries, err := wsstate.ReadDir(filepath.Clean(dir))
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(filepath.Clean(dir)) {
 		return nil, nil
 	}
 	if err != nil {
@@ -1149,7 +1149,7 @@ func RingFingerprint(dir string) ([]string, error) {
 // opening ring files. Errors never yield a usable partial fingerprint.
 func RingWatermarkFingerprint(dir string) (string, error) {
 	entries, err := wsstate.ReadDir(filepath.Clean(dir))
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(filepath.Clean(dir)) {
 		return "empty", nil
 	}
 	if err != nil {
@@ -1203,7 +1203,7 @@ func listRingNames(dir string) ([]string, error) {
 	}
 	clean := filepath.Clean(dir)
 	dirEntries, err := wsstate.ReadDir(clean)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(clean) {
 		return nil, nil
 	}
 	if err != nil {
@@ -1354,7 +1354,7 @@ func readRingPageWindow(dir, before string, n int) (RingPage, error) {
 		n = 0
 	}
 	dirEntries, err := wsstate.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(dir) {
 		return RingPage{End: true}, nil
 	}
 	if err != nil {
@@ -1587,4 +1587,11 @@ func readRingByName(dir, name string) (RingRecord, bool) {
 		}
 	}
 	return RingRecord{}, false
+}
+
+// Windows may report an existing regular file as a missing directory.
+// Check only after ReadDir fails, keeping the happy path free of extra I/O.
+func ringDirectoryMissing(dir string) bool {
+	_, err := wsstate.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }

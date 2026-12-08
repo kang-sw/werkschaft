@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1567,6 +1568,7 @@ func TestResolveIndexCallerAndAcquireTrackError(t *testing.T) {
 }
 
 func TestTicketsAcquirePropagatesSymbolicRefError(t *testing.T) {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
