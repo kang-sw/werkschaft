@@ -500,19 +500,6 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
-    "261207-bug-companion-v3-springbone-lag-spike-substep-and-reset": {
-      "registered_at": "2026-12-07T11:34:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T00:46:39Z",
-        "impl": {
-          "branch": "impl/develop/folk-brook-knoll"
-        }
-      }
-    },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
     },
