@@ -36,7 +36,16 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("remote_root contains traversal")
 		}
 	}
-	if (len(s.Argv) > 0) == (s.Shell != "") {
+	switch s.Mode {
+	case "", ModeRun:
+	case ModeHold:
+		if len(s.Sync) > 0 || len(s.Fetch) > 0 || s.SyncMode != "" || s.JobBreakaway {
+			return fmt.Errorf("hold rejects sync, fetch, sync_mode, and job_breakaway")
+		}
+	default:
+		return fmt.Errorf("unsupported start mode %q", s.Mode)
+	}
+	if s.Mode != ModeHold && (len(s.Argv) > 0) == (s.Shell != "") {
 		return fmt.Errorf("exactly one of argv or shell is required")
 	}
 	for _, arg := range s.Argv {

@@ -99,7 +99,7 @@ func (r *remoteRun) route() {
 				}()
 			case wslockremote.ControlRun, wslockremote.ControlFinish:
 				r.mu.Lock()
-				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && r.phase == "fetching"
+				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && (r.phase == "fetching" || r.phase == "held")
 				if valid {
 					r.phase += "-draining"
 				}
@@ -140,6 +140,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 	return wslockremote.Control{
 		Type:         wslockremote.ControlState,
 		State:        phase,
+		HoldLeaseID:  r.start.Domain,
 		Code:         code,
 		Outcome:      outcome,
 		Capacity:     capacity,

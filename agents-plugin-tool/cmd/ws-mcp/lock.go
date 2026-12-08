@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 const lockDrainTimeout = 3 * time.Second
@@ -35,6 +36,9 @@ type lockControllerOptions struct {
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(argv) > 0 && argv[0] == "run" {
+		argv = argv[1:]
+	}
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
@@ -49,6 +53,8 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.Remote.CancelToken, "cancel-token", "", "")
 	var timeoutSec int
 	fs.IntVar(&timeoutSec, "timeout-sec", 0, "payload execution timeout in seconds")
+	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
+	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
@@ -90,6 +96,18 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			prioritySet = true
 		}
 	})
+	if opts.Remote.Hold {
+		bad := ""
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "sync", "fetch", "sync-mode", "job-breakaway":
+				bad = f.Name
+			}
+		})
+		if bad != "" {
+			return lockError(stderr, 2, fmt.Errorf("--hold rejects --%s", bad))
+		}
+	}
 	if prioritySet && opts.Priority == "" {
 		return lockError(stderr, 2, fmt.Errorf("invalid priority %q: must be %q or %q", opts.Priority, wslock.PriorityNormal, wslock.PriorityUser))
 	}
@@ -107,7 +125,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		remoteFlag := false
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch", "env-json", "cancel-address", "cancel-token":
+			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch", "env-json", "cancel-address", "cancel-token", "hold", "sync-mode":
 				remoteFlag = true
 			}
 		})
@@ -179,9 +197,22 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
 }
 
+// Called during resolved remote preparation before SSH or any acquisition.
+// Local-only lock runs deliberately do not inspect the remote hold sentinel.
+func checkLockHoldNesting(opts lockControllerOptions, p wslockremote.Profile) error {
+	environ := opts.Env
+	if environ == nil {
+		environ = os.Environ()
+	}
+	return wslockremote.CheckHoldNestingEnv(environ, p.Host, p.RemoteRoot, opts.Lane)
+}
+
 // Hooks bracket the gated critical section. They may wait for protocol work,
 // but must honor ctx; cleanup always remains in the core, even on hook failure.
 type lockControllerHooks struct {
+	// Hold retains the gated supervisor domain without ever spawning a payload.
+	Hold func(context.Context) (int, string)
+
 	Diagnostic  io.Writer
 	Notice      func(string)
 	Fail        func(int, error)
@@ -223,7 +254,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if err := lockTimeout(opts.Timeout); err != nil {
 		return fail(2, err)
 	}
-	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
+	if hooks.Hold == nil && (len(opts.Payload) == 0 || opts.Payload[0] == "") {
 		return fail(2, errors.New("missing PROGRAM after --"))
 	}
 	var err error
@@ -393,6 +424,21 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hooks.Acquired(lease)
 	}
 	wakes.send("acquired")
+	if hooks.Hold != nil {
+		code, outcome = hooks.Hold(ctx)
+		_ = gate.Abort()
+		fenceErr := drain()
+		_, waitErr := join()
+		drainNotices()
+		if err := errors.Join(fenceErr, waitErr); err != nil {
+			return fail(3, err)
+		}
+		if err := lease.Release(); err != nil {
+			return fail(3, err)
+		}
+		wakes.finish("released", outcome, code, lockSignal(ctx))
+		return code
+	}
 	// A signal racing acquisition must not open the payload gate.
 	var payloadErr error
 	var gateErr error

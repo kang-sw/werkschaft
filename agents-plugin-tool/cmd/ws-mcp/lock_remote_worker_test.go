@@ -92,11 +92,15 @@ func remoteFixture() {
 	}
 	info := map[string]string{"cwd": cwd}
 	for _, k := range []string{"WS_SYS_LOCK_CACHE_PATH", "WS_SYS_LOCK_COMMON_DIR", "WS_SYS_LOCK_WORK_DIR", "REMOTE_OVERRIDE",
-		"WS_LOCK_SLOT", "WS_LOCK_SLOTS", "WS_LOCK_CAPACITY", "WS_LOCK_EXCLUSIVE", "WS_LOCK_PRIORITY"} {
+		wslockremote.HoldContextEnv, "WS_LOCK_SLOT", "WS_LOCK_SLOTS", "WS_LOCK_CAPACITY", "WS_LOCK_EXCLUSIVE", "WS_LOCK_PRIORITY"} {
 		info[k] = os.Getenv(k)
 	}
 	body, _ := json.Marshal(info)
 	fmt.Fprintln(os.Stdout, string(body))
+	if mode == "hold-env" {
+		code, _ := strconv.Atoi(os.Args[3])
+		os.Exit(code)
+	}
 	input, _ := io.ReadAll(os.Stdin)
 	fmt.Fprintf(os.Stdout, "INPUT:%s", input)
 	fmt.Fprint(os.Stderr, "remote stderr")

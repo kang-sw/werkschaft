@@ -1,0 +1,293 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func TestLockRemoteHoldWorkerLifecycle(t *testing.T) {
+	for _, end := range []string{"finish", "cancel", "disconnect"} {
+		t.Run(end, func(t *testing.T) {
+			root := t.TempDir()
+			locks, profile := filepath.Join(root, "locks"), filepath.Join(root, "absent")
+			p := startRemoteWorker(t, locks, profile, false)
+			s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "normal", 0)
+			s.Mode = wslockremote.ModeHold
+			// An executable that would leave evidence is present but MUST never run.
+			never := filepath.Join(root, "payload-ran")
+			s.Env["REMOTE_FIXTURE_FILE"] = never
+			p.send(t, s)
+			held := p.state(t, "held")
+			if held.HoldLeaseID != s.Domain || held.Capacity != 1 || len(held.Slots) != 1 || held.Priority != wslock.PriorityNormal {
+				t.Fatal(held)
+			}
+			identity := remoteIdentity(t, locks, s.Lane, s.Domain)
+			switch end {
+			case "finish":
+				p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+			case "cancel":
+				p.send(t, wslockremote.Control{Type: wslockremote.ControlCancel})
+			case "disconnect":
+				_ = p.stdin.Close()
+			}
+			if end != "disconnect" {
+				p.control(t, wslockremote.ControlExit)
+			}
+			p.wait(t, 0)
+			remoteDomainEmpty(t, identity)
+			remoteEmpty(t, locks, s.Lane, s.Domain)
+			if _, err := os.Stat(never); !os.IsNotExist(err) {
+				t.Fatal("hold spawned payload", err)
+			}
+		})
+	}
+}
+
+func holdControl(t *testing.T, c *wslockremote.Conn, kind string) wslockremote.Control {
+	t.Helper()
+	for {
+		m := spikeResult(t, "hold "+kind, c.Controls())
+		if m.Type == wslockremote.ControlError {
+			t.Fatalf("worker error: %+v", m)
+		}
+		if m.Type == kind {
+			return m
+		}
+	}
+}
+
+func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
+	root := t.TempDir()
+	nonce, _ := wslockremote.NewNonce()
+	worker, controller := net.Pipe()
+	clock := newControllerTimerClock(time.Unix(20, 0))
+	done := make(chan int, 1)
+	var diagnostic bytes.Buffer
+	go func() {
+		done <- lockRemoteWorkerWithClock([]string{"--nonce", nonce.String(), "--lock-root", filepath.Join(root, "locks"), "--profile-file", filepath.Join(root, "absent")}, worker, worker, &diagnostic, clock, 0)
+	}()
+	c := wslockremote.NewConn(controller, controller, nonce, wslockremote.ConnOptions{})
+	_ = c.Start(context.Background())
+	defer c.Close()
+	defer worker.Close()
+	hello := holdControl(t, c, wslockremote.ControlHello)
+	if !wslockremote.HasFeature(hello.Features, wslockremote.FeatureHold) {
+		t.Fatal(hello)
+	}
+	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "normal", 0)
+	s.Mode, s.Argv, s.TimeoutSec = wslockremote.ModeHold, nil, 7
+	if err := c.SendControl(s); err != nil {
+		t.Fatal(err)
+	}
+	held := holdControl(t, c, wslockremote.ControlState)
+	for held.State != "held" {
+		held = holdControl(t, c, wslockremote.ControlState)
+	}
+	timer := clock.waitTimer(t, 7*time.Second)
+	// Fire only the worker's injected lease deadline; keepalive stays healthy.
+	watchdog := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer watchdog.Stop()
+	select {
+	case timer.ch <- clock.Now().Add(7 * time.Second):
+	case <-watchdog.C:
+		t.Fatal("worker not waiting on deadline")
+	}
+	exit := holdControl(t, c, wslockremote.ControlExit)
+	if exit.Code != float64(124) || exit.Outcome != wslock.OutcomeTimeout {
+		t.Fatal(exit)
+	}
+	if code := spikeResult(t, "worker deadline completion", done); code != 0 {
+		t.Fatal(code, diagnostic.String())
+	}
+	remoteEmpty(t, filepath.Join(root, "locks"), s.Lane, s.Domain)
+}
+
+func TestLockRemoteHoldEnvAndExit(t *testing.T) {
+	f := newControllerFixture(t)
+	opts := f.opts
+	opts.Remote.Hold = true
+	opts.Payload = []string{f.self, "remote-fixture", "hold-env", "23"}
+	opts.Exclusive, opts.Priority = true, wslock.PriorityUser
+	inherited, _ := wslockremote.AppendHoldContext("", wslockremote.HoldEntry{Profile: "outer", Host: "other", RemoteRoot: "/outer", Lane: "heavy", LeaseID: "outer-lease"})
+	opts.Env = append(opts.Env, wslockremote.HoldContextEnv+"="+inherited)
+	opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+	a := f.start(t, opts, lockRemoteControllerDeps{})
+	a.wait(t, 23)
+	var env map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(a.out.String())), &env); err != nil {
+		t.Fatal(a.out.String(), err)
+	}
+	entries, err := wslockremote.ParseHoldContext(env[wslockremote.HoldContextEnv])
+	if err != nil || len(entries) != 2 || entries[1].Profile != "build" || entries[1].Host != "fake-host" || entries[1].RemoteRoot != f.remote || entries[1].Lane != "heavy" || entries[1].LeaseID != opts.Domain || entries[0].LeaseID != "outer-lease" {
+		t.Fatal(entries, err)
+	}
+	for key, want := range map[string]string{"WS_LOCK_SLOT": "0", "WS_LOCK_SLOTS": "0,1", "WS_LOCK_CAPACITY": "2", "WS_LOCK_EXCLUSIVE": "1", "WS_LOCK_PRIORITY": "user", "cwd": f.work} {
+		if env[key] != want {
+			t.Fatalf("%s=%q want=%q", key, env[key], want)
+		}
+	}
+	if _, err := os.Stat(opts.LockRoot); !os.IsNotExist(err) {
+		t.Fatal("hold touched local lock root", err)
+	}
+	if outcome, _, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, 23); !ok || outcome != wslock.OutcomeFail {
+		t.Fatal(a.stderr.String())
+	}
+	remoteEmpty(t, f.root, opts.Lane, opts.Domain)
+}
+
+func TestLockRemoteHoldControllerLeaseEnds(t *testing.T) {
+	for _, end := range []string{"timeout", "disconnect", "cancel"} {
+		t.Run(end, func(t *testing.T) {
+			f := newControllerFixture(t)
+			opts := f.opts
+			opts.Remote.Hold = true
+			opts.Payload = []string{f.self, "remote-fixture", "tree", "0"}
+			opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+			if end == "timeout" {
+				opts.Timeout = time.Second
+			}
+			identityCh := make(chan wslock.Identity, 1)
+			events := make(chan wsdashboard.LockWakeBody, 128)
+			a := f.start(t, opts, lockRemoteControllerDeps{LocalStarted: func(id wslock.Identity) { identityCh <- id }, Wakes: controllerWakeEvents(events)})
+			identity := spikeResult(t, "local held domain", identityCh)
+			line := a.out.line(t, "READY ")
+			var pid, child int
+			if _, err := fmt.Sscanf(line, "READY %d %d", &pid, &child); err != nil || pid <= 0 || child <= 0 {
+				t.Fatal(line, err)
+			}
+			if _, err := os.Stat(opts.LockRoot); !os.IsNotExist(err) {
+				t.Fatal("local lock holder created", err)
+			}
+			// Running wakes must mask held in both event and embedded state.
+			for {
+				wake := spikeResult(t, "hold running wake", events)
+				if wake.Event == "running" {
+					var remote struct {
+						State string `json:"state"`
+					}
+					if json.Unmarshal(wake.Remote, &remote) != nil || remote.State != "running" || wake.StartedAt == 0 {
+						t.Fatalf("%+v", wake)
+					}
+					break
+				}
+			}
+			want, outcome := 124, wslock.OutcomeTimeout
+			switch end {
+			case "disconnect":
+				ssh := spikeResult(t, "SSH", a.ssh)
+				if err := ssh.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				want, outcome = 3, wslock.OutcomeFail
+			case "cancel":
+				a.cancel()
+				want, outcome = 1, wslock.OutcomeStopped
+			}
+			a.wait(t, want)
+			remoteDomainEmpty(t, identity) // proves payload and grandchild domain is empty.
+			if got, _, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, want); !ok || got != outcome {
+				t.Fatal(a.stderr.String())
+			}
+			if end == "disconnect" && !strings.Contains(a.stderr.String(), "connection lost") {
+				t.Fatal(a.stderr.String())
+			}
+			// Wait for worker cleanup after SSH loss by acquiring the same lane.
+			next := startRemoteWorker(t, f.root, f.profile, false)
+			s := remoteStart(t, f.remote, "next", opts.Lane, "normal", 0)
+			s.Mode, s.Argv = wslockremote.ModeHold, nil
+			next.send(t, s)
+			next.state(t, "held")
+			remoteEmpty(t, f.root, opts.Lane, opts.Domain)
+			next.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+			next.control(t, wslockremote.ControlExit)
+			next.wait(t, 0)
+		})
+	}
+}
+
+func TestLockRemoteHoldFeatureGate(t *testing.T) {
+	f := newControllerFixture(t)
+	opts := f.opts
+	opts.Remote.Hold = true
+	path := filepath.Join(t.TempDir(), "start")
+	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker", "LOCK_CONTROLLER_START="+path)
+	a := f.start(t, opts, lockRemoteControllerDeps{})
+	a.wait(t, 3)
+	if !strings.Contains(a.stderr.String(), "lacks hold") || !strings.Contains(a.stderr.String(), "upgrade remote_bin_path") {
+		t.Fatal(a.stderr.String())
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("old worker received start", err)
+	}
+}
+
+func TestLockRemoteHoldCLIRejections(t *testing.T) {
+	for _, flag := range [][]string{{"--sync", "x"}, {"--fetch", "x"}, {"--sync-mode", "incremental"}, {"--job-breakaway"}, {"--job-breakaway=false"}} {
+		var out, diagnostic bytes.Buffer
+		args := append([]string{"run", "--profile", "absent", "--hold"}, flag...)
+		args = append(args, "--", "echo")
+		if got := lockMain(args, nil, &out, &diagnostic); got != 2 || !strings.Contains(diagnostic.String(), "--hold rejects") {
+			t.Fatal(got, diagnostic.String())
+		}
+	}
+	var out, diagnostic bytes.Buffer
+	if got := lockMain([]string{"run", "--hold", "--", "echo"}, nil, &out, &diagnostic); got != 2 || !strings.Contains(diagnostic.String(), "--profile") {
+		t.Fatal(got, diagnostic.String())
+	}
+}
+
+func TestLockRemoteHoldNestingBeforeSSH(t *testing.T) {
+	f := newControllerFixture(t)
+	f.storeProfiles(t, map[string]wslockremote.Profile{
+		"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self},
+		"alias": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self},
+	})
+	raw, _ := wslockremote.AppendHoldContext("", wslockremote.HoldEntry{Profile: "build", Host: "fake-host", RemoteRoot: f.remote, Lane: "heavy", LeaseID: "held"})
+	for _, profile := range []string{"build", "alias"} {
+		for _, hold := range []bool{false, true} {
+			opts := f.opts
+			opts.Remote.Profile, opts.Remote.Hold = profile, hold
+			opts.Env = append(opts.Env, wslockremote.HoldContextEnv+"="+raw)
+			a := f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 2)
+			if !strings.Contains(a.stderr.String(), "hold_nesting") {
+				t.Fatal(a.stderr.String())
+			}
+		}
+	}
+	opts := f.opts
+	opts.Env = append(opts.Env, wslockremote.HoldContextEnv+"=bad")
+	a := f.start(t, opts, lockRemoteControllerDeps{})
+	a.wait(t, 2)
+	if !strings.Contains(a.stderr.String(), wslockremote.HoldContextEnv) {
+		t.Fatal(a.stderr.String())
+	}
+	if _, err := os.Stat(f.counter); !os.IsNotExist(err) {
+		t.Fatal("guard opened SSH", err)
+	}
+	// A local-only controller ignores even a malformed remote sentinel.
+	opts.Remote = lockRemoteOptions{}
+	opts.Env = append(os.Environ(), wslockremote.HoldContextEnv+"=bad")
+	opts.Payload = []string{f.self, "remote-fixture", "hold-env", "0"}
+	opts.Stdin = nil
+	opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+	opts.ProfileFile = f.profile
+	out, diagnostic := newControllerCapture(), newControllerCapture()
+	opts.Stdout, opts.Stderr = out, diagnostic
+	if code := runLockController(context.Background(), opts, nil); code != 0 {
+		t.Fatal(code, diagnostic.String())
+	}
+}

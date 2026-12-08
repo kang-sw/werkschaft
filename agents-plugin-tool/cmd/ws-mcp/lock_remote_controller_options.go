@@ -23,6 +23,8 @@ type lockRemoteOptions struct {
 	Profile, Project, Worktree, SSHProgram string
 	Binary                                 string
 	Shell                                  bool
+	Hold                                   bool
+	SyncMode                               string
 	Sync, Fetch                            []string
 	EnvJSON                                string
 	Env                                    map[string]string
@@ -61,6 +63,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	p, ok := profiles[opts.Remote.Profile]
 	if !ok {
 		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
+	}
+	if opts.Remote.Hold && (len(opts.Remote.Sync) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway) {
+		return p, s, errors.New("hold rejects sync, fetch, sync_mode, and job_breakaway")
+	}
+	if err = checkLockHoldNesting(*opts, p); err != nil {
+		return p, s, err
 	}
 	if err = lockTimeout(opts.Timeout); err != nil {
 		return p, s, err
@@ -162,7 +170,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}
-	if opts.Remote.Shell {
+	s.SyncMode = opts.Remote.SyncMode
+	if opts.Remote.Hold {
+		s.Mode = wslockremote.ModeHold
+	} else if opts.Remote.Shell {
 		s.Shell = opts.Payload[0]
 	} else {
 		s.Argv = opts.Payload
