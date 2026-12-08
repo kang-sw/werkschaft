@@ -50,6 +50,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 - `wb:log`: one-line status telemetry; older logs auto-fold, latest 3 stay visible; newest log/panel recap becomes the headline.
 - `wb:reply`: direct owner answer without a durable artifact; stays expanded, never becomes the headline; no `pN`, version lifecycle, or `wb:change`; reopens a closed topic.
+- Reply constraints: `about` is an optional single trimmed UTF-8 line ≤1024 B (no other attributes or duplicate `about`); body is non-empty valid UTF-8 ≤65,536 B before/after `<` escaping, with no `U+FDD0`; headings, tables, raw/block HTML, images, nested `<wb:*>`, and active `<ws:view>` or other non-`<ws:wref>` `<ws:*>` tags are forbidden, while inert tag examples in Markdown code spans, fenced/indented code, or escaped/`<wb:raw>`/CDATA literals stay allowed.
 - `wb:panel`: durable document, state, mockup, or `<ws:view>`.
 
 - **Items and patches:** classes are `policy`, `technical`, `announced`, and `check`; **only `policy`** takes options (`a`, `b`, `c`) and `wb:recommend` (`a: <why>`). Omit `id` to mint, or pass a ticket ID. Policy `value` is the letter (optionally `, <text>`) or empty for note-only replies (answer and re-ask); others use `ok`, `no`, or text. Mark vague readings `assumed="true"`. Patch statuses are `open`, `withdrawn`, or `superseded`; editing title, class, options, or reopening re-asks; policy conversion needs `status="open"`, `class="policy"`, and options together.

@@ -24,6 +24,17 @@ func TestWhiteboardPlaybookStreamGuidanceProductModes(t *testing.T) {
 					t.Fatalf("%s render missing namespace token %q", namespace, want)
 				}
 			}
+			for _, want := range []string{
+				`wb:reply`, "single trimmed UTF-8 line", "1024 B", "duplicate `about`",
+				"non-empty valid UTF-8", "65,536 B", "before/after `<` escaping", "U+FDD0",
+				"headings, tables, raw/block HTML, images", "nested `<wb:*>`",
+				"non-`<ws:wref>`", "inert tag examples", "Markdown code spans",
+				"fenced/indented code", "escaped/`<wb:raw>`/CDATA literals stay allowed",
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("render missing reply constraint %q", want)
+				}
+			}
 			for _, unresolved := range []string{"{{.McpNamespace}}", "{{.SkillNamespace}}"} {
 				if strings.Contains(body, unresolved) {
 					t.Fatalf("unresolved namespace token %q", unresolved)
