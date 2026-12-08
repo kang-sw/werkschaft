@@ -463,6 +463,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case <-stop:
 			if err := stopLocal(); err != nil {
 				localFailure = err
+				wakes.finish("canceled", wslock.OutcomeFail, 3, lockSignal(ctx))
+				return lockError(opts.Stderr, 3, err)
 			}
 			stopped = true
 			stop = nil
@@ -648,7 +650,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					m.State == "queued" && phase == "queued" ||
 					m.State == "syncing" && phase == "queued" && start.Mode != wslockremote.ModeHold && start.Mode != wslockremote.ModeProbe ||
 					m.State == "running" && phase == "syncing" ||
-					m.State == "fetching" && phase == "running" && start.Mode != wslockremote.ModeProbe
+					m.State == "fetching" && (phase == "running" || start.Mode == wslockremote.ModeHold && phase == "fetching" && payloadEnded) && start.Mode != wslockremote.ModeProbe
 				if !valid {
 					return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote state %q after %q", m.State, phase))
 				}
@@ -702,13 +704,32 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}()
 					}
 				case "fetching":
-					if native, portable, ok := parseRemoteExitCode(m.Code); ok {
+					alreadyEnded := start.Mode == wslockremote.ModeHold && payloadEnded
+					if native, portable, ok := parseRemoteExitCode(m.Code); ok && !alreadyEnded {
 						payloadCode = portable
 						payloadNativeCode = int(native)
 						payloadEnded = true
 					}
 					if wslock.ValidOutcome(m.Outcome) {
 						remoteOutcome = m.Outcome
+					}
+					if alreadyEnded {
+						continue
+					}
+					if start.Mode == wslockremote.ModeHold {
+						if err := stopLocal(); err != nil {
+							localFailure = err
+							wakes.finish("canceled", wslock.OutcomeFail, 3, lockSignal(ctx))
+							return lockError(opts.Stderr, 3, err)
+						}
+						if !stopped {
+							if stopTimer != nil {
+								stopTimer.Stop()
+								stopDeadline = nil
+							}
+							send(wslockremote.Control{Type: wslockremote.ControlFinish})
+						}
+						continue
 					}
 					if stopTimer != nil {
 						stopTimer.Stop()

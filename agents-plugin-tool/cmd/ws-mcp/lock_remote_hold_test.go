@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,6 +106,16 @@ func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
 	case <-watchdog.C:
 		t.Fatal("worker not waiting on deadline")
 	}
+	fetching := holdControl(t, c, wslockremote.ControlState)
+	if fetching.State != "fetching" || fetching.Code != float64(wslock.TimeoutExitCode) || fetching.Outcome != wslock.OutcomeTimeout {
+		t.Fatal(fetching)
+	}
+	// Remote lease must stay held until the controller sends ControlFinish
+	// after fencing and waiting on the local hold process tree.
+	remoteHeld(t, filepath.Join(root, "locks"), s.Lane, s.Domain)
+	if err := c.SendControl(wslockremote.Control{Type: wslockremote.ControlFinish}); err != nil {
+		t.Fatal(err)
+	}
 	exit := holdControl(t, c, wslockremote.ControlExit)
 	if exit.Code != float64(124) || exit.Outcome != wslock.OutcomeTimeout {
 		t.Fatal(exit)
@@ -113,6 +124,110 @@ func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
 		t.Fatal(code, diagnostic.String())
 	}
 	remoteEmpty(t, filepath.Join(root, "locks"), s.Lane, s.Domain)
+}
+
+func remoteHeld(t *testing.T, root, lane, domain string) {
+	t.Helper()
+	dir, err := wslock.LaneDir(root, lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := wslock.New(dir, wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	snapshot, err := l.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range snapshot.Attempts {
+		if a.ID == domain && a.Phase == "held" {
+			return
+		}
+	}
+	t.Fatalf("expected held attempt %s in %+v", domain, snapshot.Attempts)
+}
+
+func TestLockRemoteHoldTerminatesLocalTreeBeforeRemoteRelease(t *testing.T) {
+	for _, end := range []string{"cancel", "deadline"} {
+		t.Run(end, func(t *testing.T) {
+			f := newControllerFixture(t)
+			if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":1}}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			opts := f.opts
+			opts.Remote.Hold = true
+			opts.Payload = []string{f.self, "remote-fixture", "tree", "0"}
+			opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+			wantControl := wslockremote.ControlCancel
+			wantCode, wantOutcome := 1, wslock.OutcomeStopped
+			if end == "deadline" {
+				// Real worker lease deadline fired after the local tree reports READY.
+				opts.Timeout = 2 * time.Second
+				wantControl = wslockremote.ControlFinish
+				wantCode, wantOutcome = wslock.TimeoutExitCode, wslock.OutcomeTimeout
+			}
+			identityCh := make(chan wslock.Identity, 1)
+			events := make(chan wsdashboard.LockWakeBody, 128)
+			beforeRelease := make(chan struct{}, 1)
+			allowRelease := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(allowRelease) }) }
+			t.Cleanup(release)
+
+			a := f.start(t, opts, lockRemoteControllerDeps{
+				LocalStarted: func(id wslock.Identity) { identityCh <- id },
+				Wakes:        controllerWakeEvents(events),
+				SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+					if m.Type == wantControl {
+						select {
+						case beforeRelease <- struct{}{}:
+						default:
+						}
+						<-allowRelease
+					}
+					return c.SendControl(m)
+				},
+			})
+			identity := spikeResult(t, "local held domain", identityCh)
+			line := a.out.line(t, "READY ")
+			var pid, child int
+			if _, err := fmt.Sscanf(line, "READY %d %d", &pid, &child); err != nil || pid <= 0 || child <= 0 {
+				t.Fatal(line, err)
+			}
+			for {
+				if spikeResult(t, "hold running wake", events).Event == "running" {
+					break
+				}
+			}
+			if end == "cancel" {
+				a.cancel()
+			}
+			// Wait right before the release control leaves the controller.
+			wstestutil.WaitSignal(t, "before remote release control", beforeRelease)
+			remoteDomainEmpty(t, identity)
+			remoteHeld(t, f.root, opts.Lane, opts.Domain)
+
+			contender := startRemoteWorker(t, f.root, f.profile, false)
+			next := remoteStart(t, f.remote, "contender", opts.Lane, "hold", 0)
+			next.Mode, next.Argv = wslockremote.ModeHold, nil
+			contender.send(t, next)
+			contender.state(t, "queued")
+
+			release()
+			contender.state(t, "held")
+			a.wait(t, wantCode)
+			if got, _, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, wantCode); !ok || got != wantOutcome {
+				t.Fatal(a.stderr.String())
+			}
+			remoteEmpty(t, f.root, opts.Lane, opts.Domain)
+
+			contender.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+			contender.control(t, wslockremote.ControlExit)
+			contender.wait(t, 0)
+		})
+	}
 }
 
 func TestLockRemoteHoldEnvAndExit(t *testing.T) {

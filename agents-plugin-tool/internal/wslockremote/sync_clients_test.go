@@ -4,7 +4,9 @@ package wslockremote
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -115,6 +117,14 @@ func TestSyncDriverClientHelper(t *testing.T) {
 			return copyClientFile(p, dst)
 		})
 	} else {
+		if os.Getenv("WS_SFTP_NOISE") == "1" {
+			fmt.Print("diag-head\n")
+			fmt.Print(strings.Repeat("n", 80<<10))
+			fmt.Print("\ndiag-tail\n")
+		}
+		if code, _ := strconv.Atoi(os.Getenv("WS_SFTP_EXIT")); code > 0 {
+			os.Exit(code)
+		}
 		if os.Getenv("WS_SFTP_STALL") == "1" {
 			// A real blocking syscall keeps the fake transfer alive until the
 			// controller's per-transfer deadline kills and joins it.
@@ -126,6 +136,7 @@ func TestSyncDriverClientHelper(t *testing.T) {
 			_, _ = listener.Accept()
 			os.Exit(85)
 		}
+		sftpMode := os.Getenv("WS_SFTP_MODE")
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			words := clientWords(scanner.Text())
@@ -140,12 +151,35 @@ func TestSyncDriverClientHelper(t *testing.T) {
 				_ = json.NewEncoder(f).Encode(words)
 				_ = f.Close()
 			}
+			if sftpMode == "missing" || (sftpMode == "missing-second" && strings.HasSuffix(words[2], "/1")) {
+				continue
+			}
 			if e := copyClientFile(words[1], words[2]); e != nil {
 				err = e
 				break
 			}
 			if os.Getenv("WS_SFTP_CORRUPT") == "1" && strings.HasSuffix(words[2], "/changes.tar") {
 				err = os.WriteFile(words[2], []byte("invalid archive"), 0600)
+			} else if sftpMode == "truncate-archive" && strings.HasSuffix(words[2], "/changes.tar") {
+				if info, statErr := os.Stat(words[2]); statErr != nil {
+					err = statErr
+				} else {
+					err = os.Truncate(words[2], max(1, info.Size()/2))
+				}
+			} else if sftpMode == "truncate-second" && strings.HasSuffix(words[2], "/1") {
+				if info, statErr := os.Stat(words[2]); statErr != nil {
+					err = statErr
+				} else {
+					err = os.Truncate(words[2], max(1, info.Size()-1))
+				}
+			} else if sftpMode == "corrupt-second" && strings.HasSuffix(words[2], "/1") {
+				b, readErr := os.ReadFile(words[2])
+				if readErr != nil {
+					err = readErr
+				} else if len(b) > 0 {
+					b[0] ^= 0xff
+					err = os.WriteFile(words[2], b, 0600)
+				}
 			}
 		}
 		if err == nil {
@@ -329,10 +363,16 @@ func TestSftpManifestDeltasAndStaging(t *testing.T) {
 		}
 	}
 	push(1, true)
+	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "initial" {
+		t.Fatalf("initial remote body=%q err=%v", got, err)
+	}
 	push(0, false)
 	// Same size and second-resolution mtime: hashes still detect the change.
 	putSync(t, local, "src/sp ace[1]$file", "changed")
 	push(1, false)
+	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "changed" {
+		t.Fatalf("updated remote body=%q err=%v", got, err)
+	}
 	putSync(t, remote, "cache/keep", "excluded")
 	putSync(t, remote, ".ws-staging/stale/data", "keep")
 	putSync(t, remote, ".ws-ephemeral/stale/data", "keep")
@@ -478,9 +518,9 @@ func TestSyncDriverV2SelectionAndFatalRsync(t *testing.T) {
 			for _, d := range drivers {
 				names = append(names, d.Name())
 			}
-			want := []string{SyncDriverSftp}
+			want := []string{SyncDriverSftp, SyncDriverTar}
 			if remote && local != "" {
-				want = []string{SyncDriverRsync, SyncDriverSftp}
+				want = []string{SyncDriverRsync, SyncDriverSftp, SyncDriverTar}
 			}
 			if !reflect.DeepEqual(names, want) {
 				t.Fatalf("drivers=%v want=%v", names, want)
@@ -510,4 +550,271 @@ func TestSyncDriverV2SelectionAndFatalRsync(t *testing.T) {
 	}
 	_, err = SelectSyncDriver(SyncDriverTar, v2SyncHello(true), rsync)
 	mustSync(t, err)
+}
+
+func TestSftpUploadIntegrityBeforeMutationAndBoundedDiagnostics(t *testing.T) {
+	cases := []struct {
+		name       string
+		mode       string
+		noise      string
+		packed     bool
+		wantErr    bool
+		wantBodyA  string
+		wantBodyB  string
+		wantDiag   bool
+		wantNoTail bool
+	}{
+		{
+			name:       "missing archive fails before mutation with bounded sftp output",
+			mode:       "missing",
+			noise:      "1",
+			packed:     true,
+			wantErr:    true,
+			wantBodyA:  "old-a",
+			wantBodyB:  "old-b",
+			wantDiag:   true,
+			wantNoTail: true,
+		},
+		{
+			name:      "truncated archive fails before mutating earlier entries",
+			mode:      "truncate-archive",
+			packed:    true,
+			wantErr:   true,
+			wantBodyA: "old-a",
+			wantBodyB: "old-b",
+		},
+		{
+			name:      "missing second individual file leaves first file unmutated",
+			mode:      "missing-second",
+			wantErr:   true,
+			wantBodyA: "old-a",
+			wantBodyB: "old-b",
+		},
+		{
+			name:      "truncated second individual file leaves first file unmutated",
+			mode:      "truncate-second",
+			wantErr:   true,
+			wantBodyA: "old-a",
+			wantBodyB: "old-b",
+		},
+		{
+			name:      "corrupted same-size second individual file leaves tree unmutated",
+			mode:      "corrupt-second",
+			wantErr:   true,
+			wantBodyA: "old-a",
+			wantBodyB: "old-b",
+		},
+		{
+			name:      "bounded noisy output on sftp success",
+			noise:     "1",
+			wantErr:   false,
+			wantBodyA: "new-a",
+			wantBodyB: "new-b-longer",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _ = fakeSyncClients(t)
+			t.Setenv("WS_SFTP_MODE", tc.mode)
+			t.Setenv("WS_SFTP_NOISE", tc.noise)
+			local, remote := t.TempDir(), t.TempDir()
+			putSync(t, remote, "a", "old-a")
+			putSync(t, remote, "b", "old-b")
+			putSync(t, local, "a", "new-a")
+			putSync(t, local, "b", "new-b-longer")
+			if tc.mode == "corrupt-second" {
+				putSync(t, local, "b", "new-b")
+			}
+			syncMode := SyncModeIncremental
+			if tc.packed {
+				syncMode = SyncModeEphemeral
+				for i := 0; i < 18; i++ {
+					putSync(t, local, fmt.Sprintf("extra-%02d", i), strings.Repeat("x", 2048))
+				}
+			}
+			f := newSyncFixture(t, remote)
+			err := (sftpSyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, Dirs: []string{"."}, SyncMode: syncMode, Transport: f, Profile: Profile{Host: "host"}})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				var fb *sftpFallbackError
+				if !errors.As(err, &fb) {
+					t.Fatalf("expected classified fallback error, got=%v", err)
+				}
+				msg := err.Error()
+				for _, needle := range []string{"local size=", "sha256=", "remote", "sftp=", "ssh="} {
+					if !strings.Contains(msg, needle) {
+						t.Fatalf("missing %q in verification error=%q", needle, msg)
+					}
+				}
+			}
+			if tc.wantDiag {
+				if err == nil || !strings.Contains(err.Error(), "diag-head") {
+					t.Fatalf("missing bounded sftp output in err=%v", err)
+				}
+				if len(err.Error()) > maxDiagnosticBytes+4096 {
+					t.Fatalf("diagnostics exceeded bound: len=%d", len(err.Error()))
+				}
+			}
+			if tc.wantNoTail && err != nil && strings.Contains(err.Error(), "diag-tail") {
+				t.Fatalf("unbounded diagnostics retained tail: len=%d", len(err.Error()))
+			}
+			if got, readErr := os.ReadFile(filepath.Join(remote, "a")); readErr != nil || string(got) != tc.wantBodyA {
+				t.Fatalf("remote a=%q want=%q err=%v", got, tc.wantBodyA, readErr)
+			}
+			if got, readErr := os.ReadFile(filepath.Join(remote, "b")); readErr != nil || string(got) != tc.wantBodyB {
+				t.Fatalf("remote b=%q want=%q err=%v", got, tc.wantBodyB, readErr)
+			}
+			if tc.wantErr {
+				if _, statErr := os.Stat(filepath.Join(remote, "extra-00")); !os.IsNotExist(statErr) {
+					t.Fatalf("extra-00 written despite integrity failure: %v", statErr)
+				}
+			}
+			wstestutil.Wait(t, "worker cleans sftp staging", func() (bool, string) {
+				entries, readErr := os.ReadDir(filepath.Join(remote, ".ws-staging"))
+				return readErr == nil && len(entries) == 0, fmt.Sprint(entries, readErr)
+			})
+		})
+	}
+}
+
+type preFallbackCheckDriver struct {
+	before func()
+	next   SyncDriver
+}
+
+func (d preFallbackCheckDriver) Name() string { return d.next.Name() }
+func (d preFallbackCheckDriver) Push(ctx context.Context, p SyncPlan) error {
+	if d.before != nil {
+		d.before()
+	}
+	return d.next.Push(ctx, p)
+}
+
+func TestSyncDriverAutoFallbackTarDotRootAndCustomSftp(t *testing.T) {
+	t.Run("auto sftp transport failure falls back to tar on dot sync root", func(t *testing.T) {
+		_, log := fakeSyncClients(t)
+		t.Setenv("WS_SFTP_EXIT", "255")
+		local, remote := t.TempDir(), t.TempDir()
+		putSync(t, local, "src/keep", "from tar fallback")
+		putSync(t, local, "cache/ignored", "skip")
+		putSync(t, remote, "obsolete/old", "remove")
+		putSync(t, remote, "cache/keep", "protected")
+		f := newSyncFixture(t, remote)
+		drivers, err := SelectSyncDriver(SyncDriverAuto, v2SyncHello(false), "")
+		mustSync(t, err)
+		mustSync(t, PushSyncDrivers(f.ctx, drivers, SyncPlan{LocalRoot: local, Dirs: []string{"."}, Excludes: []string{"**/cache/"}, Transport: f, Profile: Profile{Host: "host"}}))
+		if calls := takeClientCalls(t, log); len(calls) != 1 || calls[0][0] != "sftp" {
+			t.Fatalf("calls=%v", calls)
+		}
+		if got, err := os.ReadFile(filepath.Join(remote, "src/keep")); err != nil || string(got) != "from tar fallback" {
+			t.Fatalf("remote src/keep=%q err=%v", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(remote, "obsolete")); !os.IsNotExist(err) {
+			t.Fatalf("obsolete survived fallback: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(remote, "cache/keep")); err != nil {
+			t.Fatalf("excluded remote path removed: %v", err)
+		}
+		wstestutil.Wait(t, "aborted sftp stage removed", func() (bool, string) {
+			entries, readErr := os.ReadDir(filepath.Join(remote, ".ws-staging"))
+			return readErr == nil && len(entries) == 0, fmt.Sprint(entries, readErr)
+		})
+	})
+
+	for _, mode := range []string{"missing", "truncate-archive"} {
+		t.Run("auto silent "+mode+" archive leaves remote unchanged before tar fallback", func(t *testing.T) {
+			_, _ = fakeSyncClients(t)
+			t.Setenv("WS_SFTP_MODE", mode)
+			local, remote := t.TempDir(), t.TempDir()
+			putSync(t, local, "file", "new")
+			putSync(t, local, "second", strings.Repeat("z", 2048))
+			putSync(t, remote, "file", "old")
+			putSync(t, remote, "obsolete", "delete")
+			f := newSyncFixture(t, remote)
+			checkedPreFallback := false
+			drivers := []SyncDriver{
+				sftpSyncDriver{},
+				preFallbackCheckDriver{
+					before: func() {
+						checkedPreFallback = true
+						if got, err := os.ReadFile(filepath.Join(remote, "file")); err != nil || string(got) != "old" {
+							t.Fatalf("remote mutated before tar fallback: %q err=%v", got, err)
+						}
+						if _, err := os.Stat(filepath.Join(remote, "second")); !os.IsNotExist(err) {
+							t.Fatalf("second appeared before tar fallback: %v", err)
+						}
+						if _, err := os.Stat(filepath.Join(remote, "obsolete")); err != nil {
+							t.Fatalf("obsolete deleted before tar fallback: %v", err)
+						}
+					},
+					next: muxSyncDriver(SyncDriverTar),
+				},
+			}
+			mustSync(t, PushSyncDrivers(f.ctx, drivers, SyncPlan{LocalRoot: local, Dirs: []string{"."}, SyncMode: SyncModeEphemeral, Hello: v2SyncHello(false), Transport: f, Profile: Profile{Host: "host"}}))
+			if !checkedPreFallback {
+				t.Fatal("tar fallback was not invoked")
+			}
+			if got, err := os.ReadFile(filepath.Join(remote, "file")); err != nil || string(got) != "new" {
+				t.Fatalf("remote file=%q err=%v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(remote, "obsolete")); !os.IsNotExist(err) {
+				t.Fatalf("obsolete survived tar fallback: %v", err)
+			}
+		})
+	}
+
+	t.Run("auto does not fall back after earlier directory committed", func(t *testing.T) {
+		_, _ = fakeSyncClients(t)
+		local, remote := t.TempDir(), t.TempDir()
+		putSync(t, local, "dir1/a", "one")
+		putSync(t, local, "dir2/b", "two")
+		f := newSyncFixture(t, remote)
+		// Run dir1 cleanly, then inject WS_SFTP_EXIT only for dir2 via a custom SftpProgram wrapper.
+		customDir := t.TempDir()
+		wrapper := filepath.Join(customDir, "sftp-fail-second")
+		state := filepath.Join(customDir, "count")
+		script := fmt.Sprintf("#!/bin/sh\nif [ -f '%s' ]; then exit 255; fi\ntouch '%s'\nexec '%s' -test.run=^TestSyncDriverClientHelper$ -- sftp \"$@\"\n",
+			strings.ReplaceAll(state, "'", "'\\''"),
+			strings.ReplaceAll(state, "'", "'\\''"),
+			strings.ReplaceAll(os.Args[0], "'", "'\\''"),
+		)
+		mustSync(t, os.WriteFile(wrapper, []byte(script), 0755))
+		tarCalled := false
+		drivers := []SyncDriver{
+			sftpSyncDriver{},
+			preFallbackCheckDriver{
+				before: func() { tarCalled = true },
+				next:   muxSyncDriver(SyncDriverTar),
+			},
+		}
+		err := PushSyncDrivers(f.ctx, drivers, SyncPlan{LocalRoot: local, Dirs: []string{"dir1", "dir2"}, SftpProgram: wrapper, Transport: f, Profile: Profile{Host: "host"}})
+		if err == nil {
+			t.Fatal("multi-dir partial sync succeeded")
+		}
+		if tarCalled {
+			t.Fatal("tar fallback ran after dir1 already committed")
+		}
+	})
+
+	t.Run("explicit custom SftpProgram and SSHProgram preserved", func(t *testing.T) {
+		_, log := fakeSyncClients(t)
+		customDir := t.TempDir()
+		customSftp := filepath.Join(customDir, "my-sftp")
+		body := "#!/bin/sh\nexec '" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "' -test.run=^TestSyncDriverClientHelper$ -- sftp \"$@\"\n"
+		mustSync(t, os.WriteFile(customSftp, []byte(body), 0755))
+		local, remote := t.TempDir(), t.TempDir()
+		putSync(t, local, "tree/file", "custom-sftp-body")
+		f := newSyncFixture(t, remote)
+		customSSH := filepath.Join(customDir, "my-ssh")
+		mustSync(t, (sftpSyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, Dirs: []string{"."}, SftpProgram: customSftp, SSHProgram: customSSH, Transport: f, Profile: Profile{Host: "host"}}))
+		calls := takeClientCalls(t, log)
+		if len(calls) != 1 || !strings.Contains(strings.Join(calls[0], " "), "-S "+customSSH) {
+			t.Fatalf("custom ssh not preserved: calls=%v", calls)
+		}
+		if got, err := os.ReadFile(filepath.Join(remote, "tree/file")); err != nil || string(got) != "custom-sftp-body" {
+			t.Fatalf("remote tree/file=%q err=%v", got, err)
+		}
+	})
 }

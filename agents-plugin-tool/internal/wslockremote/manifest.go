@@ -24,12 +24,17 @@ type entry struct {
 	Link  string `json:"link,omitempty"`
 }
 type syncMessage struct {
-	Entry    *entry   `json:"entry,omitempty"`
-	Excludes []string `json:"excludes,omitempty"`
-	SHA256   string   `json:"sha256,omitempty"`
-	Done     bool     `json:"done,omitempty"`
-	Stage    string   `json:"stage,omitempty"` // sftp_push: worker-owned absolute staging directory
-	Archive  bool     `json:"archive,omitempty"`
+	Entry        *entry   `json:"entry,omitempty"`
+	Excludes     []string `json:"excludes,omitempty"`
+	SHA256       string   `json:"sha256,omitempty"`
+	Size         int64    `json:"size,omitempty"`
+	ContentCheck bool     `json:"content_check,omitempty"`
+	Done         bool     `json:"done,omitempty"`
+	Abort        bool     `json:"abort,omitempty"`
+	Fallback     bool     `json:"fallback,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	Stage        string   `json:"stage,omitempty"` // sftp_push: worker-owned absolute staging directory
+	Archive      bool     `json:"archive,omitempty"`
 }
 
 // Length-delimited JSON avoids a decoder reading ahead into the following tar.

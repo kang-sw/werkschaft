@@ -17,17 +17,18 @@ import (
 // controller's filesystem rules. Deadline bounds the job and StallTimeout
 // bounds an individual transfer. Profile.SSHArgs is the SSH argv source.
 type SyncPlan struct {
-	LocalRoot, RemoteWorkdir string
-	Dirs, Excludes           []string
-	SymlinkPolicy, SyncMode  string
-	Deadline                 time.Time
-	StallTimeout             time.Duration
-	Profile                  Profile
-	Env                      []string // same controller/job environment as the control SSH process
-	SSHProgram, BridgeExe    string
-	LocalRsync               string
-	Hello                    Control
-	Transport                ControlTransport
+	LocalRoot, RemoteWorkdir           string
+	Dirs, Excludes                     []string
+	SymlinkPolicy, SyncMode            string
+	Deadline                           time.Time
+	StallTimeout                       time.Duration
+	Profile                            Profile
+	Env                                []string // same controller/job environment as the control SSH process
+	SSHProgram, SftpProgram, BridgeExe string
+	LocalRsync                         string
+	Hello                              Control
+	Transport                          ControlTransport
+	forceContentCheck                  bool
 }
 
 type SyncDriver interface {
@@ -41,7 +42,8 @@ func (d muxSyncDriver) Name() string { return string(d) }
 func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
 		Excludes: p.Excludes, Transport: d.Name(), BridgeExe: p.BridgeExe,
-		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy})
+		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy,
+		ContentCheck: p.forceContentCheck || HasFeature(p.Hello.Features, FeatureSyncV2)})
 }
 
 type noneSyncDriver struct{}
@@ -60,7 +62,8 @@ var syncDriverRegistry = map[string]SyncDriver{
 }
 
 // SelectSyncDriver returns ordered candidates. Peers without both sync features
-// retain Wave 1's mux choice; tar is never an auto candidate for capable peers.
+// retain Wave 1's mux choice; capable peers prefer direct rsync, then sftp,
+// falling back to tar only on safe pre-mutation sftp failures.
 func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([]SyncDriver, error) {
 	v2 := HasFeature(hello.Features, FeatureSyncV2) && HasFeature(hello.Features, FeatureSyncSftp)
 	if profileDriver == "" || profileDriver == SyncDriverAuto {
@@ -68,9 +71,9 @@ func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([
 			return []SyncDriver{muxSyncDriver(ChooseTransport(localRsync, hello.HasRsync))}, nil
 		}
 		if localRsync != "" && hello.HasRsync {
-			return []SyncDriver{directRsyncDriver{}, sftpSyncDriver{}}, nil
+			return []SyncDriver{directRsyncDriver{}, sftpSyncDriver{}, muxSyncDriver(SyncDriverTar)}, nil
 		}
-		return []SyncDriver{sftpSyncDriver{}}, nil
+		return []SyncDriver{sftpSyncDriver{}, muxSyncDriver(SyncDriverTar)}, nil
 	}
 	switch profileDriver {
 	case SyncDriverRsync:
@@ -92,17 +95,22 @@ func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([
 	return []SyncDriver{d}, nil
 }
 
-// PushSyncDrivers retries only classified rsync failures. Policy/validation,
-// partial-file and application failures remain fatal, including explicit rsync.
+// PushSyncDrivers retries only classified pre-mutation transport fallbacks.
+// Unacknowledged failures and failures after workspace mutation remain fatal.
+// Explicit driver selection never falls back.
 func PushSyncDrivers(ctx context.Context, drivers []SyncDriver, p SyncPlan) error {
 	for i, d := range drivers {
 		err := d.Push(ctx, p)
 		if err == nil {
 			return nil
 		}
-		var retry *rsyncFallbackError
-		if ctx.Err() != nil || i == len(drivers)-1 || !errors.As(err, &retry) {
+		var rsyncRetry *rsyncFallbackError
+		var sftpRetry *sftpFallbackError
+		if ctx.Err() != nil || i == len(drivers)-1 || (!errors.As(err, &rsyncRetry) && !errors.As(err, &sftpRetry)) {
 			return err
+		}
+		if sftpRetry != nil {
+			p.forceContentCheck = true
 		}
 	}
 	return fmt.Errorf("no sync driver selected")
