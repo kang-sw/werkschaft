@@ -485,12 +485,12 @@
       return jump(node, { offset: opt && typeof opt.offset === 'number' ? opt.offset : 0,
         readingOffset: opt && opt.readingOffset, behavior: 'instant' });
     }
-    function centeredTop(scroller, r, clip, clearance) {
+    function centeredTop(scroller, r, clip, clearance, alignTop) {
       var view = viewport(scroller, function () { return clip; }, true);
       var edge = clip ? clip.top + (scroller.clientTop || 0) : 0;
       var top = Math.max(view.top, edge + clearance);
       var height = Math.max(0, view.bottom - top);
-      var desired = r.height > height ? top : top + (height - r.height) / 2;
+      var desired = alignTop || r.height > height ? top : top + (height - r.height) / 2;
       return Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + r.top - desired));
     }
     function jump(node, opt) {
@@ -503,10 +503,10 @@
         var recheck = typeof opt.clearance === 'function' ? function () {
           var destination = opt.clearance();
           if (Math.abs(destination - clearance) >= 0.5) {
-            return centeredTop(scroller, node.getBoundingClientRect(), scroller.getBoundingClientRect(), destination);
+            return centeredTop(scroller, node.getBoundingClientRect(), scroller.getBoundingClientRect(), destination, opt.alignTop);
           }
         } : null;
-        if (anchor.land(node, centeredTop(scroller, r, clip, clearance), opt.behavior === 'smooth', offset, recheck)) {
+        if (anchor.land(node, centeredTop(scroller, r, clip, clearance, opt.alignTop), opt.behavior === 'smooth', offset, recheck)) {
           if (s && s.cancel) s.cancel();
           return keep(node, { scroller: scroller, capture: false });
         }
@@ -519,7 +519,7 @@
         var offset = typeof opt.readingOffset === "number" ? viewport(scroller).top + 1 - edge + opt.readingOffset :
           typeof opt.offset === "number" ? opt.offset : opt.block === "start" ? 0 : (scroller.clientHeight - r.height) / 2;
         var destination = typeof opt.top === "number" ? opt.top : opt.centerVisible ?
-          centeredTop(scroller, r, scroller.getBoundingClientRect(), typeof opt.clearance === "function" ? opt.clearance() : opt.clearance || 0) :
+          centeredTop(scroller, r, scroller.getBoundingClientRect(), typeof opt.clearance === "function" ? opt.clearance() : opt.clearance || 0, opt.alignTop) :
           scroller.scrollTop + r.top - edge - offset;
         b.jump(destination, { behavior: opt.behavior === 'smooth' && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : opt.behavior, knownTop: scroller.scrollTop, max: scroller.scrollHeight - scroller.clientHeight, onEnd: opt.onEnd });
         return keep(node, { scroller: scroller, capture: false });
@@ -598,7 +598,7 @@
         function measure() {
           if (typeof opt.top === 'number') return opt.top;
           var r = node.getBoundingClientRect();
-          if (opt.centerVisible) return centeredTop(scroller, r, main ? null : scroller.getBoundingClientRect(), clearance());
+          if (opt.centerVisible) return centeredTop(scroller, r, main ? null : scroller.getBoundingClientRect(), clearance(), opt.alignTop);
           var offset = typeof opt.readingOffset === 'number' ? viewport(scroller).top + 1 - scrollerTop(scroller) + opt.readingOffset :
             typeof opt.offset === 'number' ? opt.offset : block === "center" ? (scroller.clientHeight - r.height) / 2 : 0;
           return r.top - scrollerTop(scroller) + scroller.scrollTop - offset;

@@ -116,7 +116,7 @@
       }
       return offset;
     }
-    kit.jump(node, { centerVisible: true, clearance: clearance, behavior: options && options.behavior || "instant" });
+    kit.jump(node, { centerVisible: true, alignTop: !!(options && options.alignTop) || node.matches('article.wb-entry.panel, details.entry-panel, [data-panel]'), clearance: clearance, behavior: options && options.behavior || "instant" });
     return node;
   }
   function capture(root) {
