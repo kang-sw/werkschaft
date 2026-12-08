@@ -178,7 +178,8 @@
         }
       }
       e.preventDefault();
-      if (!panel.classList.contains('msg') && !panel.hasAttribute('data-max')) {
+      // Dedicated controls always fold; the header body only opens closed panels.
+      if (fold || (!panel.open && !panel.classList.contains('msg'))) {
         var i = info(panel);
         if (i) {
           panel._wbPanelIntent = { entry: i.entry, open: !panel.open };
