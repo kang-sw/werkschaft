@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 //    desk arm lock keeps both hands on the keys.
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 const MOTION = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead"];
 const DEG = Math.PI / 180;
 
@@ -236,13 +236,13 @@ function makeBustVrm(THREE, metaVersion) {
   const presets = is0 ? { neutral: {}, blink: {}, joy: {} } : { neutral: {}, blink: {}, happy: {} };
   return {
     meta: { metaVersion }, scene: root, bones,
-    humanoid: { getNormalizedBoneNode: name => bones.get(name) || null },
+    humanoid: { getNormalizedBoneNode: name => bones.get(name) || null, update() { root.updateMatrixWorld(true); } },
     expressionManager: {
       presetExpressionMap: presets, customExpressionMap: {},
       expressions: Object.keys(presets).map(expressionName => ({ expressionName })),
-      setValue: (k, v) => vals.set(k, v), getValue: k => vals.get(k) ?? 0
+      setValue: (k, v) => vals.set(k, v), getValue: k => vals.get(k) ?? 0, update() {}
     },
-    lookAt: { target: null },
+    lookAt: { target: null, update() {} },
     update() { root.updateMatrixWorld(true); }
   };
 }

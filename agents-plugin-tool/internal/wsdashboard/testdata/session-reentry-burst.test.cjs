@@ -182,6 +182,7 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
       this.nodeType = 1;
       this.tag = tag;
       this.attrs = { ...attrs };
+      this.style = {};
       this.children = [];
       this.parentNode = null;
       this.listeners = {};
