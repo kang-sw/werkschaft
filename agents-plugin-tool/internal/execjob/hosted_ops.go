@@ -24,16 +24,25 @@ import (
 // after it decides afresh.
 func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	h.mu.Lock()
-	if j.row.Terminal() {
-		h.mu.Unlock()
-		return nil
-	}
 	if a := j.stopAttempt; a != nil {
 		// A stop is already asking the holder: this one joins it, and sees
 		// its outcome, rather than asking again.
 		h.mu.Unlock()
 		<-a.done
 		return a.err
+	}
+	// Terminal holder state is not containment proof. Local locked rows can
+	// still own survivors, including after an earlier fence failed.
+	terminal := j.row.Terminal()
+	if terminal && (j.row.LockDomain == "" || j.row.LockProfile != "") {
+		h.mu.Unlock()
+		return nil
+	}
+	a := &stopAttempt{done: make(chan struct{})}
+	j.stopAttempt = a
+	if terminal {
+		h.mu.Unlock()
+		return h.finishStopAttempt(j, a, h.fenceStoppedLock(j))
 	}
 	if !j.stopping {
 		j.stopIntent = byUser
@@ -60,15 +69,19 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		h.runningChanged()
 		h.save(j, row, rev)
 		if holder != "" {
-			return errors.Join(h.retireHolder(j, holder), h.fenceStoppedLock(j))
+			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLock(j)))
 		}
-		return nil
+		return h.finishStopAttempt(j, a, nil)
 	}
-	a := &stopAttempt{done: make(chan struct{})}
-	j.stopAttempt = a
 	h.mu.Unlock()
 	err := h.stopHolderOf(j)
 	err = errors.Join(err, h.fenceStoppedLock(j))
+	return h.finishStopAttempt(j, a, err)
+}
+
+// finishStopAttempt publishes one outcome for holder termination and domain
+// proof together, including stops that find the holder row already terminal.
+func (h *Hosted) finishStopAttempt(j *hostedJob, a *stopAttempt, err error) error {
 	h.mu.Lock()
 	if err != nil && !j.row.Terminal() {
 		// The holder did not go: the job may still run, and nothing marks
@@ -79,8 +92,8 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	}
 	a.err = err
 	j.stopAttempt = nil
-	h.mu.Unlock()
 	close(a.done)
+	h.mu.Unlock()
 	return err
 }
 

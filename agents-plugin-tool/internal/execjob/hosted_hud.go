@@ -257,7 +257,8 @@ func (h *Hosted) readJobOutput(j *hostedJob, from int64, limit int) HostedOutput
 //     instead, which wakes nothing.
 //
 // A job that ended before the stop is never marked and gets no notice (an
-// idempotent no-op), except that a job already marked whose notice failed
+// idempotent notice operation). Local locked jobs still recheck containment.
+// A job already marked whose notice failed
 // is the Retry: the same event ID is admitted again, so it deduplicates if
 // the first notice did land. The returned summary carries the outcome.
 func (h *Hosted) StopByUser(owner, id string) (HostedSummary, error) {
@@ -282,11 +283,10 @@ func (h *Hosted) stopJobByUser(j *hostedJob) (HostedSummary, error) {
 	h.mu.Lock()
 	ended := j.row.Terminal()
 	h.mu.Unlock()
-	var stopErr error
+	stopErr := h.stop(j, true)
 	if ended {
 		h.retryStopNotice(j)
 	} else {
-		stopErr = h.stop(j, true)
 		h.noticeStopped(j)
 	}
 	h.mu.Lock()

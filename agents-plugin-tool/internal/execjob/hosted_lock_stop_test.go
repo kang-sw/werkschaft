@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -119,5 +122,91 @@ func TestHostedLockedExplicitStopFencesDomain(t *testing.T) {
 				t.Fatal(got)
 			}
 		})
+	}
+}
+
+type blockingStopFenceProjection struct {
+	testLockProjector
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+	empty   atomic.Bool
+	calls   atomic.Int32
+}
+
+func (p *blockingStopFenceProjection) FenceDomain(ctx context.Context, _, _ string) (bool, error) {
+	p.calls.Add(1)
+	p.once.Do(func() { close(p.entered) })
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	if p.empty.Load() {
+		return true, nil
+	}
+	return false, errors.New("fixture domain survivors")
+}
+
+func TestHostedLockedConcurrentStopsReportFenceFailure(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := fx.asyncJob(HostedLaunch{})
+	p := &blockingStopFenceProjection{entered: make(chan struct{}), release: make(chan struct{})}
+	fx.h.opts.Locks = p
+	fx.h.mu.Lock()
+	fx.h.jobs[v.ID].row.LockDomain, fx.h.jobs[v.ID].row.LockLane = "domain", "build"
+	fx.h.mu.Unlock()
+	var release sync.Once
+	defer release.Do(func() { close(p.release) })
+	firstDone := make(chan struct{})
+	var firstErr error
+	go func() { defer close(firstDone); _, firstErr = fx.h.Stop("lead", v.ID) }()
+	wstestutil.WaitSignal(t, "first stop enters domain fence", p.entered)
+	got, err := fx.h.Get("lead", v.ID)
+	if err != nil || !got.Terminal() {
+		t.Fatalf("holder not terminal during fence: %+v %v", got, err)
+	}
+
+	// The holder is already terminal while the first stop owns an unfinished
+	// fence. Concurrent callers must see its failure (or a subsequent retry's
+	// failure if scheduling places them after completion), never a nil shortcut.
+	secondDone := make(chan struct{})
+	var secondErr error
+	go func() { defer close(secondDone); _, secondErr = fx.h.StopByUser("lead", v.ID) }()
+	release.Do(func() { close(p.release) })
+	wstestutil.WaitSignal(t, "first stop returns domain proof", firstDone)
+	wstestutil.WaitSignal(t, "concurrent HUD stop returns domain proof", secondDone)
+	for _, err := range []error{firstErr, secondErr} {
+		if err == nil || !strings.Contains(err.Error(), "fixture domain survivors") {
+			t.Fatalf("stop hid fence failure: %v", err)
+		}
+	}
+}
+
+func TestHostedLockedFailedFenceRetriesTerminalJob(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := fx.asyncJob(HostedLaunch{})
+	p := &stopFenceProjection{}
+	fx.h.opts.Locks = p
+	fx.h.mu.Lock()
+	fx.h.jobs[v.ID].row.LockDomain, fx.h.jobs[v.ID].row.LockLane = "domain", "build"
+	fx.h.mu.Unlock()
+	for attempt := 1; attempt <= 2; attempt++ {
+		got, err := fx.h.Stop("lead", v.ID)
+		if err == nil || !got.Terminal() || p.calls != attempt {
+			t.Fatalf("attempt=%d calls=%d job=%+v err=%v", attempt, p.calls, got, err)
+		}
+	}
+	p.empty = true
+	if _, err := fx.h.StopByUser("lead", v.ID); err != nil || p.calls != 3 {
+		t.Fatalf("clean retry calls=%d err=%v", p.calls, err)
+	}
+	fx.holders.mu.Lock()
+	calls := fx.holders.stopCalls
+	fx.holders.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("terminal fence retried holder termination %d times", calls)
 	}
 }
