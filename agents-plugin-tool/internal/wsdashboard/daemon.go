@@ -623,10 +623,12 @@ type Daemon struct {
 	// index.
 	acks *ackChecker
 	// lan is LAN mode; tokenMu serializes minting the LAN token and the
-	// localhost secret (persistedSecret) and guards publishedSecrets.
+	// localhost secret (persistedSecret) and guards both secret caches.
 	lan              bool
 	tokenMu          sync.Mutex
 	publishedSecrets map[string]publishedSecret
+	secretStates     map[string]secretState
+	secretNow        func() time.Time
 	// secretRead, secretSharing, and secretRetryWait are nil in production;
 	// tests set them to inject Windows sharing-violation races deterministically.
 	secretRead      func(string) ([]byte, error)

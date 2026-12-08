@@ -28,7 +28,7 @@ func serverSessionRecords(server *mcp.Server) uintptr {
 	return sessionRecordsPointer(reflect.ValueOf(server).Elem().FieldByName("sessions"))
 }
 
-func TestDaemonSessionRecordsWiring(t *testing.T) {
+func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	records, src := newDaemonSessionRecords(nil)
@@ -43,11 +43,17 @@ func TestDaemonSessionRecordsWiring(t *testing.T) {
 	}
 	proxy := session.(*proxyMCPSession).server
 	t.Cleanup(proxy.Close)
+	if reflect.ValueOf(proxy).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("proxy lost daemon endpoint")
+	}
 	if got := serverSessionRecords(proxy); got != want {
 		t.Fatalf("proxy cache = %x", got)
 	}
 	cli := (&hostedCLI{host: host, env: []string{}, stderr: io.Discard}).server(t.TempDir())
 	t.Cleanup(cli.Close)
+	if reflect.ValueOf(cli).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("CLI lost daemon endpoint")
+	}
 	if got := serverSessionRecords(cli); got != want {
 		t.Fatalf("CLI cache = %x", got)
 	}
@@ -55,17 +61,23 @@ func TestDaemonSessionRecordsWiring(t *testing.T) {
 	_, _, mini := startMiniWiringFixtureWithOptions(t, t.TempDir(), func(_ *wsagent.Runner, wiring *miniChatWiring) {
 		wiring.host.sessionRecords = records
 	})
+	if reflect.ValueOf(mini.catalogServer).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("mini lost daemon endpoint")
+	}
 	if got := serverSessionRecords(mini.catalogServer); got != want {
 		t.Fatalf("mini cache = %x", got)
 	}
 
-	runner := newAgentRunnerWithHooks(t.TempDir(), io.Discard, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, companionRunnerHooks{sessionRecords: records}, nil, nil, nil, nil, nil, nil, nil)
+	runner := newAgentRunnerWithHooks(t.TempDir(), io.Discard, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, companionRunnerHooks{sessionRecords: records, endpoint: host.endpoint}, nil, nil, nil, nil, nil, nil, nil)
 	t.Cleanup(runner.Close)
 	opts := reflect.ValueOf(runner).Elem().FieldByName("opts")
 	if got := sessionRecordsPointer(opts.FieldByName("LeadKeys").Elem().Elem().FieldByName("store")); got != want {
 		t.Fatalf("agent keys cache = %x", got)
 	}
 	mail := opts.FieldByName("Mail").Elem().Elem().FieldByName("server")
+	if mail.Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("lead mail lost daemon endpoint")
+	}
 	if got := sessionRecordsPointer(mail.Elem().FieldByName("sessions")); got != want {
 		t.Fatalf("lead mail cache = %x", got)
 	}
@@ -78,6 +90,9 @@ func TestDaemonSessionRecordsWiring(t *testing.T) {
 	}
 	standalone := mcp.NewServerWithOptions(mcp.ServerOptions{DirectStdio: true, Env: []string{}})
 	t.Cleanup(standalone.Close)
+	if !reflect.ValueOf(standalone).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("standalone received daemon endpoint")
+	}
 	if got := serverSessionRecords(standalone); got != 0 {
 		t.Fatalf("standalone unexpectedly shared: %x", got)
 	}
@@ -91,6 +106,9 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(runner)
+	if !strings.Contains(source, "r.Endpoint = companion.endpoint") {
+		t.Fatal("render lost daemon endpoint")
+	}
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}

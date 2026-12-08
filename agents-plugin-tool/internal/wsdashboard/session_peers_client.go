@@ -12,11 +12,11 @@ import (
 
 // FetchSessionPeers forwards a discovery query to the verified loopback daemon.
 // Hosted MCP servers call WorkspacePeers directly, avoiding endpoint file I/O.
-func FetchSessionPeers(ctx context.Context, client *http.Client, dir, replyID string) ([]SessionPeer, error) {
+func FetchSessionPeers(ctx context.Context, client *http.Client, dir, replyID string, providers ...EndpointProvider) ([]SessionPeer, error) {
 	if client == nil {
 		client = defaultMetaClient
 	}
-	ep, err := verifiedMetaEndpoint(ctx, client, dir)
+	ep, err := verifiedMetaEndpoint(ctx, client, dir, providers...)
 	if err != nil {
 		return nil, err
 	}

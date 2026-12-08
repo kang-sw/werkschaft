@@ -51,3 +51,25 @@ func (r *daemonReaders) bindNudges(n *mcp.WhiteboardNudges, records *mcp.Session
 		return r.registration(dir, id)
 	})
 }
+
+func daemonEndpoint(d *wsdashboard.Daemon) (wsdashboard.Endpoint, bool) {
+	if d == nil {
+		return wsdashboard.Endpoint{}, false
+	}
+	return d.Endpoint(), true
+}
+
+func (r *daemonReaders) endpoint() (wsdashboard.Endpoint, bool) {
+	return daemonEndpoint(r.live.Load())
+}
+
+func (h *proxyHost) endpoint() (wsdashboard.Endpoint, bool) {
+	return daemonEndpoint(h.live.Load())
+}
+
+func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks companionRunnerHooks) companionRunnerHooks {
+	hooks.sessionRecords = records
+	hooks.registrationLookup = r.registration
+	hooks.endpoint = r.endpoint
+	return hooks
+}

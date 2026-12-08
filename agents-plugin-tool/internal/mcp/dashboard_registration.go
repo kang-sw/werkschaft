@@ -17,3 +17,8 @@ func (s *Server) readDashboardRegistration(dir, replyID string) (wsdashboard.Reg
 func (m *LeadMailbox) SetRegistrationLookup(lookup func(string, string) (wsdashboard.Registration, bool)) {
 	m.server.registrationLookup = lookup
 }
+
+// SetEndpointProvider binds the hosting daemon before mailbox watches start.
+func (m *LeadMailbox) SetEndpointProvider(provider wsdashboard.EndpointProvider) {
+	m.server.endpoint = provider
+}

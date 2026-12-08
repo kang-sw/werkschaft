@@ -50,7 +50,7 @@ func (w *miniChatWiring) bind(_ *wsdashboard.Daemon, store *wsmeta.Store, snap *
 	// Tier resolution needs backend and record reads, not a worker feed. Giving
 	// this catalog-only server Agents subscribes it to every runner transition
 	// without a board owner, and retains it through the observer indefinitely.
-	server := mcp.NewServerWithOptions(mcp.ServerOptions{AgentBackends: w.runner, RecordReader: w.runner, RegistrationLookup: w.host.registration, SessionRecords: w.host.sessionRecords})
+	server := mcp.NewServerWithOptions(mcp.ServerOptions{Endpoint: w.host.endpoint, AgentBackends: w.runner, RecordReader: w.runner, RegistrationLookup: w.host.registration, SessionRecords: w.host.sessionRecords})
 	w.catalogServer = server
 	available := w.probeAvailability
 	if available == nil {

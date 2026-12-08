@@ -25,6 +25,7 @@ func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func
 
 type companionRunnerHooks struct {
 	sessionRecords     *mcp.SessionRecordCaches
+	endpoint           wsdashboard.EndpointProvider
 	registrationLookup func(string, string) (wsdashboard.Registration, bool)
 	remote             *remoteMailbox
 	onTurnEnd          func(role, replyID, wsKey, status, errText string)
@@ -74,10 +75,12 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	var runner *wsagent.Runner
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
 	mail.ShareSessionRecords(companion.sessionRecords)
+	mail.SetEndpointProvider(companion.endpoint)
 	mail.SetRegistrationLookup(companion.registrationLookup)
 	render := func(reg wsagent.BackendRegistration) mcp.HostedRender {
 		r := hostedRender(reg, boards, runner)
 		r.SessionRecords = companion.sessionRecords
+		r.Endpoint = companion.endpoint
 		r.RegistrationLookup = companion.registrationLookup
 		return r
 	}

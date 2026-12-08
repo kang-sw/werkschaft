@@ -808,7 +808,7 @@ func (s *Server) runDashboardNudges(queue <-chan wsdashboard.NudgeBody) {
 		}
 		if s.takeDashboardPrunePending() {
 			ctx, cancel := context.WithTimeout(context.Background(), dashboardNudgeTimeout)
-			if _, err := wsdashboard.RequestPruneRegistrations(ctx, client, dir, wsdashboard.RegistryRetention); err != nil {
+			if _, err := wsdashboard.RequestPruneRegistrations(ctx, client, dir, wsdashboard.RegistryRetention, s.endpoint); err != nil {
 				s.debugEvent("dashboard.prune_failed", map[string]any{"error": err.Error()})
 			}
 			cancel()
@@ -830,7 +830,7 @@ func (s *Server) runDashboardNudges(queue <-chan wsdashboard.NudgeBody) {
 		if len(pending) == 0 {
 			continue
 		}
-		ep, err := wsdashboard.ReadEndpoint(dir)
+		ep, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint)
 		if err != nil {
 			s.recordDashboardNudges(pending, 0)
 			continue

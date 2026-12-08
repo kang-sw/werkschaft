@@ -52,6 +52,7 @@ func TestPersistedSecretWindowsSharingViolationAndAccessDenied(t *testing.T) {
 	}
 	defer closeHandle()
 
+	useSecretClock(d)() // Force revalidation through the real sharing-violation path.
 	// Same daemon resolves via publishedSecrets immediately while locked.
 	got, mintedAgain, err := d.persistedSecret(LANTokenFileName)
 	if err != nil || mintedAgain || got != minted {

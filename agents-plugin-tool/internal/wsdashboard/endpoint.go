@@ -75,7 +75,7 @@ func Dir(cacheHome string) (string, error) {
 
 // ReadEndpoint reads dir's endpoint file. Unknown fields are ignored.
 func ReadEndpoint(dir string) (Endpoint, error) {
-	return readEndpoint(dir, 2*time.Second)
+	return readEndpoint(dir, 0)
 }
 
 func readEndpoint(dir string, lease time.Duration) (Endpoint, error) {

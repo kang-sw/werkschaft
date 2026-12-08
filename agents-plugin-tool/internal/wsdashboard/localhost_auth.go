@@ -55,9 +55,9 @@ func (a *localhostAuth) clock() time.Time {
 	return time.Now()
 }
 
-// localhostCookieValue derives the cookie from the persisted secret. Every
-// call revalidates the secret file (persistedSecret), so deleting it rotates
-// the cookie immediately.
+// localhostCookieValue derives the cookie from the persisted secret. The
+// secret file is revalidated once per 2 s window, so deleting it rotates the
+// cookie within 2 s.
 func (d *Daemon) localhostCookieValue() (string, error) {
 	secret, _, err := d.persistedSecret(localhostSecretFile)
 	if err != nil {

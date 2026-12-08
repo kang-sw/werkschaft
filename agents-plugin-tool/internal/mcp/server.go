@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
@@ -151,6 +152,7 @@ type Server struct {
 	miniOwnerLookup    func(string) (string, bool)
 	recordReader       AgentRecordReader
 	registrationLookup registrationLookup
+	endpoint           wsdashboard.EndpointProvider
 	directCall         bool
 	directStdio        bool
 	ensureDaemon       func()

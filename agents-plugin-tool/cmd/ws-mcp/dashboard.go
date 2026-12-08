@@ -154,7 +154,7 @@ func dashboardCommand(args []string) {
 		}
 	}
 	var companionRT atomic.Pointer[companionRuntime]
-	companionHooks := companionRunnerHooks{sessionRecords: records, registrationLookup: readers.registration,
+	companionHooks := readers.runnerHooks(records, companionRunnerHooks{
 		onTurnEnd: func(role, replyID, wsKey, status, errText string) {
 			if rt := companionRT.Load(); rt != nil {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)
@@ -183,7 +183,7 @@ func dashboardCommand(args []string) {
 				rt.OnCompanionClose(role, replyID, wsKey, reason)
 			}
 		},
-	}
+	})
 	var werkUsage atomic.Pointer[func(wsdashboard.WerkUsageDelta)]
 	callWerkUsage := func(delta wsdashboard.WerkUsageDelta) {
 		if fn := werkUsage.Load(); fn != nil && *fn != nil {

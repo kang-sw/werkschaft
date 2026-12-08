@@ -44,7 +44,7 @@ func (s *Server) notifyScalarTune(key string, opts wsconfig.Options) {
 	if host, ok := s.live.host.(wsdashboard.CompanionConfigHost); ok && host.NotifyCompanionConfigChange(dir, path) {
 		return
 	}
-	endpoint, err := wsdashboard.ReadEndpoint(dir)
+	endpoint, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint)
 	if err != nil {
 		return
 	}
