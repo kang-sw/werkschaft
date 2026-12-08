@@ -564,6 +564,9 @@
     "261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune": {
       "registered_at": "2026-12-08T01:26:19Z"
     },
+    "261208-feat-wsledger-sigcache-persistence-poll-backoff-and-wsindex-lock": {
+      "registered_at": "2026-12-08T02:36:10Z"
+    },
     "261208-feat-wsmailbox-adaptive-rotation-and-history-byte-cap": {
       "registered_at": "2026-12-08T01:37:34Z",
       "lease": {
