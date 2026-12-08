@@ -25,6 +25,10 @@ or the TypeScript schema/metadata source-of-truth under
 `agents-plugin-tool/internal/mcp/tool_catalog.go:13`, with session-key
 postprocessing in `agents-plugin-tool/internal/mcp/server_schemas.go:12`).
 
+`@dev_only` hides a tool from schema discovery in release binaries; empty, `dev`,
+and versions containing `-dev` retain it. Backend dispatch stays available. Never-released tools may freely iterate their
+schemas until graduation removes the annotation; shared stores still follow T0–T4.
+
 ## Tool Output Convention
 
 An MCP tool's output is read by an LLM before it is read by anything else, so a

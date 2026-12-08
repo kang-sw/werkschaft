@@ -353,6 +353,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if !s.toolSchemaVisible(name) {
+			continue
+		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
 			continue
 		}

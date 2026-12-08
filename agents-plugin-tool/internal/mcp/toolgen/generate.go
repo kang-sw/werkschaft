@@ -39,6 +39,7 @@ type param struct {
 type tool struct {
 	name, path, description, brief, ret string
 	tier                                int
+	devOnly                             bool
 	schema                              map[string]any
 	params                              []param
 	origin                              string
@@ -119,7 +120,11 @@ func generatedToolCatalogEntries() []ToolCatalogEntry {return []ToolCatalogEntry
 		for _, p := range t.params {
 			has = has || p.name == "format"
 		}
-		fmt.Fprintf(&body, "{Name:%q,TSPath:%q,Tier:%d,Brief:%q,ReturnType:%q,HasFormatParam:%t,Params:[]ToolCatalogParam{", t.name, t.path, t.tier, t.brief, t.ret, has)
+		devField := ""
+		if t.devOnly {
+			devField = "DevOnly:true,"
+		}
+		fmt.Fprintf(&body, "{%sName:%q,TSPath:%q,Tier:%d,Brief:%q,ReturnType:%q,HasFormatParam:%t,Params:[]ToolCatalogParam{", devField, t.name, t.path, t.tier, t.brief, t.ret, has)
 		for _, p := range t.params {
 			fmt.Fprintf(&body, "{Name:%q,TSType:%q,Optional:%t,Description:%s},", p.name, p.ts, p.optional, emit(dynamic(p.description)))
 		}
@@ -433,7 +438,7 @@ func (p *parser) function(ns []string, m metadata) {
 	}
 	p.tools = append(p.tools, tool{
 		name: canonical, path: path, description: m.description, brief: m.tags["brief"],
-		ret: ret, tier: tier, schema: schema, params: params,
+		ret: ret, tier: tier, devOnly: hasTag(m, "dev_only"), schema: schema, params: params,
 		origin:    fmt.Sprintf("%s:%d", p.filename, 1+strings.Count(p.src[:p.toks[start].start], "\n")),
 		returnsGo: goBinding, returnShape: shape,
 	})
@@ -812,7 +817,7 @@ func setEnum(s map[string]any, ref string) {
 
 func validateTags(m metadata) {
 	allowed := map[string]bool{}
-	for _, k := range strings.Fields("tier brief tool additionalProperties schemaOneOf requiredNil requiredEmpty omitProperties enumRef itemEnumRef schemaRef default minimum maximum minItems maxItems uniqueItems itemDescription itemAdditionalProperties emptyDescription rawSchema integer union") {
+	for _, k := range strings.Fields("dev_only tier brief tool additionalProperties schemaOneOf requiredNil requiredEmpty omitProperties enumRef itemEnumRef schemaRef default minimum maximum minItems maxItems uniqueItems itemDescription itemAdditionalProperties emptyDescription rawSchema integer union") {
 		allowed[k] = true
 	}
 	for k := range m.tags {
@@ -836,3 +841,5 @@ func parseDeclarations(p *parser, filename string) {
 	p.lex()
 	p.declarations(nil, false)
 }
+
+func hasTag(m metadata, name string) bool { _, ok := m.tags[name]; return ok }

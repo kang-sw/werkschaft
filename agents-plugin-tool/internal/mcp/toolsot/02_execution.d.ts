@@ -144,6 +144,7 @@ declare namespace ws {
     /**
      * Heavy/contending only: builds/tests, installs, packaging, remote offload. Fast/light work uses exec.shell/run.
      * @tier 0
+     * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {

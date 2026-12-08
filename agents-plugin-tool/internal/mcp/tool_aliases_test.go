@@ -215,6 +215,9 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 		want[aliases.advertised(name)] = true
 	}
 	for _, name := range cutoverExecTools {
+		if !s.toolSchemaVisible(name) {
+			continue
+		}
 		want[aliases.advertised(name)] = true
 	}
 	if !reflect.DeepEqual(got, want) {

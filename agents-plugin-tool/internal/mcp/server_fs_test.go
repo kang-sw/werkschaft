@@ -92,6 +92,7 @@ func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
 // and only the new surface: the legacy names stay callable but unlisted.
 func TestExecToolsListedOnlyUnderTheCutover(t *testing.T) {
 	fx := newFSFixture(t, "claude")
+	fx.s.version = "dev"
 	hosted := &execjob.Hosted{}
 	fx.s.exec = func() *execjob.Hosted { return hosted }
 	names := listedNames(fx.s)
