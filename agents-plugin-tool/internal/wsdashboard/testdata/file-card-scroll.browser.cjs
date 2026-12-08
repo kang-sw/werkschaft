@@ -62,9 +62,10 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   console.log('PASS inline text/markdown/diff/image same-file reload, folded swap, F5 (12 checks)');
   for(let i=0;i<4;i++){
    const id='p'+i;await show(f,id);await cardReady(f,id);await pos(f,id);
-   // Exercise Chromium's real skip event using the auto policy of floating cards.
+   // Exercise the floating-card auto policy; docked gallery CSS opts out with
+   // !important, so the fixture must override that policy at the same priority.
    const skip=async()=>{
-    await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);c.body.style.contentVisibility='auto';c.el.style.transform='translateY(8000px)';},id);
+    await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);c.body.style.setProperty('content-visibility','auto','important');c.el.style.transform='translateY(8000px)';},id);
     await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id)._scrollHidden===true,id);
    };
    await skip();
