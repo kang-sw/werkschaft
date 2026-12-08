@@ -411,31 +411,50 @@ func TestNotifyScopeAliasClearRestoresCustomRouting(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	customCache := t.TempDir()
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
 
 	customOpts := Options{CacheHome: customCache, ConfigHome: realConfigHome}
-	if _, err := GlobalPath(customOpts); err != nil {
-		t.Fatal(err)
-	}
-	aliasOpts := Options{CacheHome: customCache, ConfigHome: aliasConfigHome}
-	if _, err := GlobalPath(aliasOpts); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := GlobalPath(Options{ConfigHome: realConfigHome}); err != nil {
-		t.Fatal(err)
-	}
-
-	var got string
-	unregister := RegisterInProcessNotify(filepath.Join(customCache, "dashboard"), func(path string) {
-		got = path
-	})
-	defer unregister()
-	path, err := GlobalPath(aliasOpts)
+	customPath, err := GlobalPath(customOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	NotifyChanged(path)
-	if got != path {
-		t.Fatalf("custom alias notification path = %q, want %q", got, path)
+	aliasOpts := Options{CacheHome: customCache, ConfigHome: aliasConfigHome}
+
+	var (
+		customCalls  int
+		defaultCalls int
+	)
+	customUnregister := RegisterInProcessNotify(filepath.Join(customCache, "dashboard"), func(string) {
+		customCalls++
+	})
+	defer customUnregister()
+	defaultUnregister := RegisterInProcessNotify(filepath.Join(defaultCache, "dashboard"), func(string) {
+		defaultCalls++
+	})
+	defer defaultUnregister()
+
+	// Registration clears raw shortcuts. The uncached alias must therefore
+	// canonicalize before default resolution clears the custom entry.
+	defaultAliasPath, err := GlobalPath(Options{ConfigHome: aliasConfigHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(defaultAliasPath)
+	if customCalls != 0 || defaultCalls != 1 {
+		t.Fatalf("default alias routing: customCalls=%d defaultCalls=%d", customCalls, defaultCalls)
+	}
+
+	aliasPath, err := GlobalPath(aliasOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(aliasPath)
+	if customCalls != 1 {
+		t.Fatalf("custom alias routing after default clear: customCalls=%d", customCalls)
+	}
+	if customPath == aliasPath {
+		t.Fatalf("real and symlink config spellings unexpectedly equal: %q", customPath)
 	}
 }
 
@@ -472,6 +491,48 @@ func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	}
 	if rawN > maxNotifyScopeEntries {
 		t.Fatalf("notifyScopeCache raw size = %d, exceeds bound %d", rawN, maxNotifyScopeEntries)
+	}
+}
+
+func TestNotifyScopeRawCacheBoundedForCanonicalAliases(t *testing.T) {
+	clearNotifyScopeCache()
+	realConfigHome := t.TempDir()
+	cacheHome := t.TempDir()
+	aliasRoot := t.TempDir()
+	firstRawPath := ""
+	lastRawPath := ""
+	for i := range maxNotifyScopeEntries + 1 {
+		aliasHome := filepath.Join(aliasRoot, strconv.Itoa(i))
+		if err := os.Symlink(realConfigHome, aliasHome); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		rawPath := filepath.Join(aliasHome, "config.json")
+		if i == 0 {
+			firstRawPath = notifyRawPath(rawPath)
+		}
+		lastRawPath = notifyRawPath(rawPath)
+		if _, err := GlobalPath(Options{CacheHome: cacheHome, ConfigHome: aliasHome}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	notifyScopeCache.mu.Lock()
+	rawN := len(notifyScopeCache.raw)
+	entriesN := len(notifyScopeCache.entries)
+	_, firstPresent := notifyScopeCache.raw[firstRawPath]
+	_, lastPresent := notifyScopeCache.raw[lastRawPath]
+	notifyScopeCache.mu.Unlock()
+	if rawN != maxNotifyScopeEntries {
+		t.Fatalf("raw cache size = %d, want %d", rawN, maxNotifyScopeEntries)
+	}
+	if entriesN != 1 {
+		t.Fatalf("canonical entry count = %d, want 1", entriesN)
+	}
+	if firstPresent {
+		t.Fatal("oldest raw alias was not evicted")
+	}
+	if !lastPresent {
+		t.Fatal("newest raw alias was evicted")
 	}
 }
 

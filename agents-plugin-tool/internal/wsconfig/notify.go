@@ -225,8 +225,8 @@ func clearNotifyScopeCache() {
 	notifyScopeCache.entries = nil
 	notifyScopeCache.raw = nil
 	notifyScopeCache.clock = 0
-	notifyScopeCache.mu.Unlock()
 	notifyScopeActive.Store(false)
+	notifyScopeCache.mu.Unlock()
 }
 
 func invalidateNotifyRawCache() {
@@ -271,7 +271,18 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 		notifyScopeCache.mu.Lock()
 		if raw, ok := notifyScopeCache.raw[rawPath]; ok {
 			deleteNotifyCanonicalLocked(raw.canonicalPath)
+			notifyScopeCache.mu.Unlock()
+			return
 		}
+		notifyScopeCache.mu.Unlock()
+		// The raw spelling may have been evicted or may be a new symlink alias;
+		// default resolution must still clear its canonical custom mapping.
+		cleanPath := canonicalNotifyKey(rawPath)
+		if cleanPath == "" {
+			return
+		}
+		notifyScopeCache.mu.Lock()
+		deleteNotifyCanonicalLocked(cleanPath)
 		notifyScopeCache.mu.Unlock()
 		return
 	}
