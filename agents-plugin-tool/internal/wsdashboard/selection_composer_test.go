@@ -44,15 +44,15 @@ func selectionActualSource(t *testing.T, source string, variables, functions []s
 		pieces = append(pieces, piece{match[0], match[1]})
 	}
 	if composer {
-		// Preserve multiline object initializers along with one-line declarations.
-		declaration := regexp.MustCompile(`(?m)^  var (?:[^\n]* = \{\n(?s:.*?)^  \};\n|[^\n]*\n)`)
+		// Preserve complete object and IIFE initializers with one-line declarations.
+		declaration := regexp.MustCompile(`(?m)^  var (?:[^\n]* = \(function \(\) \{\n(?s:.*?)^  \}\)\(\);\n|[^\n]* = \{\n(?s:.*?)^  \};\n|[^\n]*\n)`)
 		for _, p := range declaration.FindAllStringIndex(source, -1) {
 			pieces = append(pieces, piece{p[0], p[1]})
 		}
 		for _, m := range regexp.MustCompile(`(?m)^  function ([A-Za-z0-9_$]+)\(`).FindAllStringSubmatch(source, -1) {
 			functions = append(functions, m[1])
 		}
-		for _, statement := range []string{"  if (ctext && window.WsCapsules) window.WsCapsules.attach(ctext);", "  if (ctext && window.WsCapsules) window.WsCapsules.topicPicker(ctext, capsuleTopics);"} {
+		for _, statement := range []string{"  if (ctext && window.WsCapsules && !(typeof hideComposer !== \"undefined\" && hideComposer)) window.WsCapsules.attach(ctext);", "  if (ctext && window.WsCapsules) window.WsCapsules.topicPicker(ctext, capsuleTopics);"} {
 			at := strings.Index(source, statement)
 			if at < 0 {
 				t.Fatal("missing production capsule initialization")
@@ -359,4 +359,26 @@ func selectionDraftSource(t *testing.T) string {
 		t.Fatal("missing draft section")
 	}
 	return mustAsset(t, "dashboard-cancel-journal.js") + strings.TrimSuffix(block, "// --- iframe shell")
+}
+
+// TestComposerCapsuleVisibility exercises the shipped guard in both page modes.
+func TestComposerCapsuleVisibility(t *testing.T) {
+	statement := regexp.MustCompile(`(?m)^  if \(ctext[^\n]*WsCapsules.attach[^\n]*`).FindString(mustAsset(t, "dashboard-composer.js"))
+	if statement == "" {
+		t.Fatal("missing production capsule attach")
+	}
+	quoted, err := json.Marshal(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNode(t, "composer capsule visibility", `
+const vm = require('node:vm'), assert = require('node:assert/strict');
+for (const hidden of [undefined, false, true]) {
+ let calls = 0;
+ const ctx = {ctext: {}, window: {WsCapsules: {attach() {calls++;}}}};
+ if (hidden !== undefined) ctx.hideComposer = hidden;
+ vm.runInNewContext(`+string(quoted)+`, ctx);
+ assert.equal(calls, hidden === true ? 0 : 1);
+}
+`)
 }

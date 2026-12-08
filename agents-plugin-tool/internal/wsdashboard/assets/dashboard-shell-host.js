@@ -1,15 +1,4 @@
   // --- iframe shell -------------------------------------------------------------
-  // Safe, loaded session pages are retained up to shell.js's code bound.
-  // Unsafe/tool/non-session pages are replaced after their draft decision. The
-  // address bar names the shown page (pushState; popstate shows the page it
-  // goes back to). The shell's header mirrors the shown frame's (the head
-  // message): its head region, its search button, and the header's padding
-  // and height, so both headers lay out alike and the frame's own items
-  // stay invisible under the shell's. The rail marks the session a page
-  // opens on at once (shRid). A page the shell frames (framed) hands its
-  // header, title, layout, scroll, and the shell's hotkeys to the shell,
-  // and every link it would load as a page to the shell (go); shell.js
-  // lists the messages.
   var shFrames = [], shOn = null, shWant = null, shLeaving = null, shHeadHtml = null, shSeq = 0, shTrackerRev = null;
   var shIndex = 0, shRestoring = null, shRestoreNav = null, shRestoreTimer = null;
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
@@ -51,9 +40,6 @@
     });
   }
   var shSettingsDialog = $("workflow-settings"), shSettingsEntry = null;
-  // shCompanion is the avatar level's stage (the only one that targets a
-  // frame: relay, focus, reflex); shCompanionHost is the messenger level's
-  // Messenger-only host, which never sends companion-gate active.
   var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
 
   function shCompanionTarget(ent, refreshed, switched) {
@@ -80,9 +66,6 @@
   function shCompanionSettings(opener) {
     shOpenSettings(new URL("/settings?section=companion", location.origin), opener);
   }
-  // shCompanionConfigure mounts what the level names (WsCompanion.levelOf):
-  // off nothing, messenger the Messenger-only host, avatar the full stage. A
-  // level change tears the previous host down before the next one mounts.
   function shCompanionConfigure(config) {
     if (!config || !window.WsCompanion) return;
     var level = window.WsCompanion.levelOf(config);
@@ -129,8 +112,6 @@
   function shRestoreTo(index) {
     shRestoring = index;
     clearTimeout(shRestoreTimer);
-    // A traversal consumed by joint frame history may never emit a shell
-    // popstate. Do not leave all subsequent navigation queued indefinitely.
     shRestoreTimer = setTimeout(shRestoreDone, 1000);
     var delta = index - shHistoryIndex();
     if (delta) history.go(delta);
@@ -140,10 +121,8 @@
     if (leave.focus && leave.focus.isConnected) leave.focus.focus({ preventScroll: true });
     shIndex = leave.from;
     if (shWant && shWant !== leave.ent) shDrop(shWant);
-    // Back has already traversed history. Restore the original position.
     if (shHistoryIndex() !== leave.from) shRestoreTo(leave.from);
   }
-  // shPost sends a framed page's message of kind to its shell.
   function shPost(kind, m) {
     if (!framed) return;
     m = m || {};
@@ -151,9 +130,6 @@
     try { window.parent.postMessage(m, location.origin); } catch (x) { /* the shell left */ }
   }
   function shParentDoc() { try { return window.parent.document; } catch (x) { return doc; } }
-  // go shows the page href names: a framed page asks its shell, the shell
-  // shows it in a frame, and any other page, or a page the shell does not
-  // frame, loads at the top level.
   function go(href) {
     var u = new URL(href, location.href);
     if (shell) { shOpen(u.href, true); return; }
@@ -188,9 +164,6 @@
     go(u.href);
     return true;
   };
-  // A plain click on a link the page would load goes through go, but a
-  // link to the page's own document (a hash route) and one that opens
-  // elsewhere (a target, a download, a modified click).
   if (shell || framed) window.addEventListener("click", function shellNavigationClick(e) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var a = e.target && e.target.closest && e.target.closest("a[href]");
@@ -206,8 +179,6 @@
     go(u.href);
   });
 
-  // shHolds reports a frame holding unsent work; shDrafts any frame, which
-  // an assets reload of the shell would drop.
   function shHolds(x) {
     try { return !!(x.el.contentWindow.wsHoldsDraft && x.el.contentWindow.wsHoldsDraft()); } catch (e) { return false; }
   }
@@ -224,8 +195,6 @@
       window.WsCompanionMessenger.syncTheme(theme);
     }
   }
-  // shSettingsView is the active dashboard view's settings context
-  // (project, worktree, session), read from the rail as rendered.
   function shSettingsView() {
     var r = region("rail");
     var model = r ? q(".rws", r).map(function (ws) {
@@ -245,9 +214,6 @@
     }) : [];
     return window.WsShell.settingsView(model, rid, location.pathname);
   }
-  // shGearHref is the settings URL of a rail gear: the gear picks the
-  // initial scope and target, the active view supplies the rest of the
-  // context where it is compatible.
   function shGearHref(gear) {
     var d = gear.dataset, scope = d.scopeEntry;
     var ctx = window.WsShell.settingsContext({
@@ -289,15 +255,11 @@
       window.WsCompanionMessenger?.beginSettings?.(shSettingsDialog, slot);
     } else if (!same) {
       shSettingsEntry.href = dest.href;
-      // A normal iframe navigation creates a joint session-history entry.
       shSettingsEntry.el.contentWindow.location.replace(dest.src);
     }
     railSettingsMark();
     return true;
   }
-  // shSettingsSection follows the framed Settings page's active section tab:
-  // the entry's href and, on the /settings page itself, the address bar take
-  // ?section= in place (replaceState, so no history entry and no reload).
   function shSettingsSection(section) {
     if (!shSettingsEntry || !/^[a-z_]+$/.test(section)) return;
     var u = new URL(shSettingsEntry.href, location.origin);
@@ -314,13 +276,10 @@
     shSettingsDialog.close();
     entry.stage.remove();
     if (location.pathname === "/settings") {
-      // A /settings load reveals Home: name the route for its listeners
-      // (Home's docked rail) as a navigation would.
       history.replaceState(history.state, "", "/");
       doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: rid, path: location.pathname } }));
     }
     railSettingsMark();
-    // The shown page reads again what the settings may have changed.
     if (shOn) shSend(shOn, "settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
@@ -335,8 +294,6 @@
     if (!window.WsShell.cacheLimit || !ent || !ent.loaded || !ent.f.rid) return false;
     try { return !!(ent.el.contentWindow.wsCanCacheSession && ent.el.contentWindow.wsCanCacheSession()); } catch (e) { return false; }
   }
-  // One frame shows every session: a session page that can swap (it said
-  // swap in ready, and wsCanSwapSession holds: no draft) shows the next
   // session in place (swap, dashboard-session-swap.js) and answers swapped.
   // No second frame loads, so nothing is handed off (SH_HIDE_ACK_MS),
   // pruned or dropped; the entry takes the next page's address at once. A

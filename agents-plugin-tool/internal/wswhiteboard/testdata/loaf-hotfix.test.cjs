@@ -4,10 +4,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
-test('first hydrate uses slice scheduler, never a microtask parse', () => {
+test('automatic hydration uses slices while explicit owner hydration uses guarded microtasks', async () => {
   const src = asset('stream.js').split('function enqueueHydrate(')[1].split('function hydrateTopic(')[0];
-  assert.doesNotMatch(src, /'micro'|Promise.resolve\(\).then/);
-  assert.match(src, /scheduleSlice\(runHydrateSlice\)/);
+  const calls = [], queue = [];
+  const ctx = {historyEpoch: 1, hydrateQueue: queue, hydrateScheduled: null,
+    scheduleSlice: f => {calls.push('slice'); return f;}, runHydrateSlice() {},
+    topicNeedsHydrate: () => true, hydrateOne: () => {calls.push('hydrate'); return 1;}};
+  vm.createContext(ctx);
+  vm.runInContext('function enqueueHydrate(' + src, ctx);
+  const topics = [{name:'topic',html:'<section></section>'}];
+  ctx.enqueueHydrate({}, topics);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['slice']);
+  assert.equal(queue.length, 1);
+  assert.equal(await ctx.enqueueHydrate({}, topics, null, null, {immediate:true}), 1);
+  assert.deepEqual(calls, ['slice','hydrate']);
+  const cancelled = ctx.enqueueHydrate({}, topics, null, null, {immediate:true});
+  ctx.historyEpoch++;
+  assert.equal(await cancelled, 0);
+  assert.deepEqual(calls, ['slice','hydrate'], 'epoch cancellation prevents owner parsing');
 });
 test('overdue idle slices share a frame gate and cancellation survives deferral', () => {
   const src = asset('stream-navigation.js');

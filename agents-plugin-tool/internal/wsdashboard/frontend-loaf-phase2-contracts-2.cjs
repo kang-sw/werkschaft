@@ -364,7 +364,7 @@ for (const mode of ['reveal','owner','restore','target']) for (const cancel of [
     })}]);
     await h.drainMicrotasks();
     assert.equal(h.stat.reads,0,'fetch response only queues parsing');
-    await h.stepOneIdleSlice();
+    await h.stepOneIdleSlice(false);
     assert.equal(h.stat.readTasks.promise || 0,0,'post-parse promise continuations read no geometry');
     assert.equal(history.querySelectorAll('.timeline-row').length,1,'hydrated payload remains inert until frame');
     assert.ok(h.rafQueue.size > 0);
@@ -419,7 +419,9 @@ for (const [file, name, call] of [
       get offsetWidth(){order.push('read:animation');return 100;},
       classList:{add(){order.push('write:show');},remove(){}}};return toast;},
     Math,setTimeout(){return 1;},clearTimeout(){}};
-  vm.runInNewContext(body + '\n' + call,c);
+  const delegateStart = source.indexOf('  function railToast(');
+  const delegate = name === 'admissionToast' ? source.slice(delegateStart, source.indexOf('\n  }', delegateStart) + 4) : '';
+  vm.runInNewContext(body + '\n' + delegate + '\n' + call,c);
   const writes = order.findIndex(x => x.startsWith('write:'));
   assert.ok(order.indexOf('read:anchor') < writes);
   assert.ok(order.lastIndexOf('read:bounds') < writes);

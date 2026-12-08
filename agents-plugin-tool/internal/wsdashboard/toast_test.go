@@ -318,9 +318,12 @@ func TestPagesCarryTheToastStackAndTitleHost(t *testing.T) {
 			t.Fatalf("GET %s = %d", path, code)
 		}
 		page = frameDependencies(t, page)
-		i18n, toast, tracker := strings.Index(page, "window.wsT = function"), strings.Index(page, "window.WsToast = { show: show }"), strings.Index(page, "window.WsTracker = { mount: mount }")
+		i18n, toast, tracker := strings.Index(page, "window.wsT = function"), strings.Index(page, "window.WsToast = { show: show }"), strings.Index(page, "window.WsTracker = {")
 		if i18n < 0 || toast < i18n || tracker < toast {
 			t.Errorf("%s page: the toast stack is missing or not between the string table and the tracker script", name)
+		}
+		if strings.Count(page, "window.WsTracker = {") != 1 {
+			t.Errorf("%s page must carry exactly one tracker export", name)
 		}
 		if strings.Count(page, "window.WsToast = { show: show }") != 1 {
 			t.Errorf("%s page carries the toast stack more than once", name)
