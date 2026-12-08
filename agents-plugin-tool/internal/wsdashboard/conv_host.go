@@ -530,7 +530,7 @@ func (d *Daemon) reconcileConvSession(ctx context.Context, sessionID, workspace 
 		workspace = d.sessionWorkspace(sessionID)
 	}
 	ringDir := wslive.RingDir(SessionDir(d.dir, sessionID))
-	recs, err := wslive.ReadRingRecords(ringDir)
+	recs, err := wslive.ReadRingRecordsForReconcile(ringDir)
 	if err != nil {
 		return err
 	}

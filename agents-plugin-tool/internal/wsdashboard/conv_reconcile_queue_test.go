@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsconvidx"
-	"github.com/kang-sw/devenv/internal/wslive"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconvidx"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -23,7 +23,7 @@ func waitConvQueue(t *testing.T, q *convReconcileQueue) {
 	})
 }
 
-func TestNonHostedReconcileGenerationAndRetry(t *testing.T) {
+func TestConvReconcileGenerationAndRetry(t *testing.T) {
 	var generation atomic.Int64
 	var calls atomic.Int64
 	var fail atomic.Bool
@@ -56,7 +56,7 @@ func TestNonHostedReconcileGenerationAndRetry(t *testing.T) {
 	}
 }
 
-func TestNonHostedReconcileBoundedAndCancel(t *testing.T) {
+func TestConvReconcileBoundedAndCancel(t *testing.T) {
 	entered := make(chan struct{})
 	stop := make(chan struct{})
 	var calls atomic.Int64
@@ -86,7 +86,7 @@ func TestNonHostedReconcileBoundedAndCancel(t *testing.T) {
 	wstestutil.WaitSignal(t, "worker canceled", q.done)
 }
 
-func TestNonHostedReconcileRingRemovalGeneration(t *testing.T) {
+func TestConvReconcileRingRemovalGeneration(t *testing.T) {
 	dir := t.TempDir()
 	store, err := wsconvidx.Open(t.TempDir(), wsconvidx.Options{})
 	if err != nil {
@@ -96,7 +96,7 @@ func TestNonHostedReconcileRingRemovalGeneration(t *testing.T) {
 	var reads atomic.Int64
 	q := newConvReconcileQueue(nil, func(ctx context.Context, id string) error {
 		reads.Add(1)
-		records, err := wslive.ReadRingRecords(dir)
+		records, err := wslive.ReadRingRecordsForReconcile(dir)
 		if err != nil {
 			return err
 		}
@@ -128,5 +128,62 @@ func TestNonHostedReconcileRingRemovalGeneration(t *testing.T) {
 	}
 	if reads.Load() != 2 || len(history.Items) != 1 || history.Items[0].EntryID != second {
 		t.Fatalf("removal reads=%d history=%+v", reads.Load(), history)
+	}
+}
+
+func TestConvReconcileTransientLegacyReadFailure(t *testing.T) {
+	dir := t.TempDir()
+	store, err := wsconvidx.Open(t.TempDir(), wsconvidx.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	first := "20260101T000000.000000000Z-aaaa.json"
+	second := "20260101T000001.000000000Z-bbbb.json"
+	// A dangling symlink deterministically fails the file open without changing
+	// the legacy entry filename fingerprint when its external target recovers.
+	target := filepath.Join(t.TempDir(), "temporarily-unavailable")
+	if err := os.Symlink(target, filepath.Join(dir, first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, second), []byte(`{"kind":"user","text":"B"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	generation, err := wslive.RingWatermarkFingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int64
+	var reconciles atomic.Int64
+	q := newConvReconcileQueue(nil, func(ctx context.Context, id string) error {
+		attempts.Add(1)
+		records, err := wslive.ReadRingRecordsForReconcile(dir)
+		if err != nil {
+			return err
+		}
+		reconciles.Add(1)
+		return store.ReconcileSession(ctx, id, "", records)
+	}, func(string) (string, error) { return wslive.RingWatermarkFingerprint(dir) })
+	defer q.close()
+	q.enqueue("session")
+	waitConvQueue(t, q)
+	if reconciles.Load() != 0 {
+		t.Fatal("partial snapshot reached SQLite")
+	}
+	if err := os.WriteFile(target, []byte(`{"kind":"user","text":"A"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := wslive.RingWatermarkFingerprint(dir)
+	if err != nil || recovered != generation {
+		t.Fatalf("generation changed: %s %s %v", generation, recovered, err)
+	}
+	q.enqueue("session")
+	waitConvQueue(t, q)
+	history, err := store.History(context.Background(), wsconvidx.HistoryParams{SessionID: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 || reconciles.Load() != 1 || len(history.Items) != 2 || history.Items[0].EntryID != first {
+		t.Fatalf("attempts=%d reconciles=%d history=%+v", attempts.Load(), reconciles.Load(), history)
 	}
 }
