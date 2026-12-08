@@ -47,6 +47,19 @@ var errObservedSegmentMoved = errors.New("observed segment changed before tail r
 // loadSegments probes both paths even if one fails. A failed validation never
 // commits partial offsets: retrying must not skip records absent from evidence.
 func (c *ObservedCache) loadSegments(dir string, s *observedRead) error {
+	for attempt := 0; attempt < observedReadMaxAttempts; attempt++ {
+		moved, err := c.loadSegmentsOnce(dir, s)
+		if err != nil {
+			return err
+		}
+		if !moved {
+			return nil
+		}
+	}
+	return errObservedSegmentMoved
+}
+
+func (c *ObservedCache) loadSegmentsOnce(dir string, s *observedRead) (bool, error) {
 	names := [2]string{observedLogPreviousName, ObservedLogName}
 	var probed [2]observedSegment
 	var probeErr error
@@ -65,7 +78,7 @@ func (c *ObservedCache) loadSegments(dir string, s *observedRead) error {
 		}
 	}
 	if probeErr != nil {
-		return probeErr
+		return false, probeErr
 	}
 	rebuild := !s.segmentsRead
 	for i, next := range probed {
@@ -91,7 +104,7 @@ func (c *ObservedCache) loadSegments(dir string, s *observedRead) error {
 				break
 			}
 			if err != nil {
-				return err
+				return false, err
 			}
 			for line := len(prev.records); line < len(read.records); line++ {
 				additions = append(additions, positionedObservation{read.records[line], observedPosition{source: i + 1, line: line}})
@@ -107,10 +120,10 @@ func (c *ObservedCache) loadSegments(dir string, s *observedRead) error {
 			}
 			read, err := c.readSegment(filepath.Join(dir, name), observedSegment{}, nil)
 			if errors.Is(err, os.ErrNotExist) {
-				read, err = observedSegment{}, nil
+				return true, nil
 			}
 			if err != nil {
-				return err
+				return false, err
 			}
 			next[i] = read
 		}
@@ -119,7 +132,7 @@ func (c *ObservedCache) loadSegments(dir string, s *observedRead) error {
 	if rebuild || (len(additions) > 0 && (s.evidence == nil || !s.extend(additions))) {
 		s.rebuild()
 	}
-	return nil
+	return false, nil
 }
 
 // readSegment reads only bytes after the consumed newline. StatHandle avoids

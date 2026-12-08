@@ -34,10 +34,12 @@ type ObservedLog struct {
 	retryAt     int64
 
 	// Test seams; set before the first Append.
-	maxBytes int64
-	now      func() time.Time
-	readFile func(string) ([]byte, error)
-	replace  func(src, dst string) error
+	maxBytes  int64
+	now       func() time.Time
+	readFile  func(string) ([]byte, error)
+	statPath  func(string) (wsstate.FileStamp, error)
+	writeFile func(*os.File, []byte) (int, error)
+	replace   func(src, dst string) error
 }
 
 // NewObservedLog constructs a lazy log without file I/O.
@@ -146,7 +148,15 @@ func (l *ObservedLog) ensureOpen(now time.Time) error {
 
 func (l *ObservedLog) write(batch []byte) (int, error) {
 	wsstate.CountFileIO("write")
-	n, err := l.file.Write(batch)
+	var (
+		n   int
+		err error
+	)
+	if l.writeFile != nil {
+		n, err = l.writeFile(l.file, batch)
+	} else {
+		n, err = l.file.Write(batch)
+	}
 	if err == nil && n != len(batch) {
 		err = io.ErrShortWrite
 	}
@@ -168,12 +178,38 @@ func (l *ObservedLog) rotationFailed(limit int64) {
 	l.retryAt = l.bytes + limit
 }
 
+func observedRecordEqual(a, b ObservedRecord) bool {
+	if a.AgentID != b.AgentID ||
+		a.ID != b.ID ||
+		a.Model != b.Model ||
+		a.Source != b.Source ||
+		a.At != b.At ||
+		a.Effort != b.Effort ||
+		a.EffortSource != b.EffortSource {
+		return false
+	}
+	if (a.OutputTps == nil) != (b.OutputTps == nil) {
+		return false
+	}
+	return a.OutputTps == nil || *a.OutputTps == *b.OutputTps
+}
+
+func activeCoversSnapshot(activeWinners map[string]ObservedRecord, snapshot []ObservedRecord) bool {
+	for _, r := range snapshot {
+		got, ok := activeWinners[observationKey(r)]
+		if !ok || !observedRecordEqual(got, r) {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *ObservedLog) rotate(now time.Time, limit int64) error {
 	readFile := l.readFile
 	if readFile == nil {
 		readFile = wsstate.ReadFileShared
 	}
-	records, legacy, complete := readObservedSources(l.dir, readFile)
+	records, legacy, activeWinners, complete := readObservedSourcesWith(l.dir, readFile, l.statPath)
 	if !complete {
 		l.rotationFailed(limit)
 		return nil
@@ -189,6 +225,30 @@ func (l *ObservedLog) rotate(now time.Time, limit int64) error {
 	if err != nil {
 		l.rotationFailed(limit)
 		return nil
+	}
+	if len(batch) != 0 && !activeCoversSnapshot(activeWinners, snapshot) {
+		same, err := wsstate.SameFileAsPath(l.file, ObservedLogPath(l.dir))
+		if err != nil {
+			l.rotationFailed(limit)
+			return nil
+		}
+		if !same {
+			// Another writer already rotated or active disappeared; reopen the
+			// active path rather than writing the snapshot into previous or
+			// replacing previous with an incomplete active segment.
+			if err := l.closeHandle(); err != nil {
+				return err
+			}
+			l.bytes, l.retryAt = 0, 0
+			l.staleDue = false
+			return l.ensureOpen(now)
+		}
+		n, err := l.write(batch)
+		l.bytes += int64(n)
+		if err != nil {
+			l.rotationFailed(limit)
+			return err
+		}
 	}
 	if err := l.closeHandle(); err != nil {
 		l.rotationFailed(limit)
@@ -210,7 +270,8 @@ func (l *ObservedLog) rotate(now time.Time, limit int64) error {
 		return err
 	}
 	if len(batch) != 0 {
-		if _, err := l.write(batch); err != nil {
+		if n, err := l.write(batch); err != nil {
+			l.bytes += int64(n)
 			l.rotationFailed(limit)
 			return err
 		}
