@@ -134,7 +134,7 @@ func TestHistoryGapSpanBoundsItemOnly(t *testing.T) {
 }
 
 func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
-	for _, format := range []int{1, 2, 3, 4} {
+	for _, format := range []int{1, 2, 3, 4, 5} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s := displayDBFixture(true)
 			dir := createDisplayDB(t, s)
@@ -162,7 +162,7 @@ func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
 			if err := b.db.QueryRow("SELECT payload FROM display_summary WHERE topic_dir='$stamp'").Scan(&payload); err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(payload, &stamp); err != nil || stamp.Format != 5 {
+			if err := json.Unmarshal(payload, &stamp); err != nil || stamp.Format != 6 {
 				t.Fatalf("rebuilt stamp %+v: %v", stamp, err)
 			}
 			after, err := b.ExportArchive()

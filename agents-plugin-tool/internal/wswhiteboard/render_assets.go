@@ -37,6 +37,7 @@ var pageStyleFiles = []string{
 	"page-sticky.css",
 	"viewer.css",
 	"page-bpc.css",
+	"page-fold.css",
 }
 
 // The page and dashboard use this same ordered stream-script assembly.
@@ -297,7 +298,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
 	}
-	source := get("page.tmpl") + get("page-history.tmpl") + get("page-board.tmpl")
+	source := get("page.tmpl") + get("page-history.tmpl") + get("page-board.tmpl") + get("page-fold.tmpl")
 	if err != nil {
 		return nil, err
 	}

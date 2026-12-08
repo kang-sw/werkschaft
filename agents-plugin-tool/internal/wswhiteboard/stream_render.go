@@ -1,5 +1,13 @@
 package wswhiteboard
 
+import (
+	"html"
+	"html/template"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
 // entryData pairs an entry with the rendering page without changing its model.
 type entryData struct {
 	EntryView
@@ -35,3 +43,48 @@ type rowData struct {
 }
 
 func (p *pageData) RowOf(r StreamRow) rowData { return rowData{StreamRow: r, Page: p} }
+
+// Fold Bar B preview bounds: source bytes rendered, then shown code points.
+const (
+	foldPreviewSource = 2048
+	foldPreviewRunes  = 120
+)
+
+var markupTag = regexp.MustCompile(`<[^>]*>`)
+
+// Preview is the fold's second line: the plain text of its last folded log,
+// as that log row shows it, cut to foldPreviewRunes. Empty when the fold holds
+// no log; the template then shows the empty-log note. The bar reserves this
+// slot for a later summary. stream-range.js derives the same text from the
+// row's DOM when a history load cuts or merges the fold.
+func (r rowData) Preview() string {
+	for i := len(r.Systems) - 1; i >= 0; i-- {
+		if e := r.Systems[i]; e.IsLog() {
+			source := EntryReferenceSource(e.Entry)
+			if len(source) > foldPreviewSource {
+				cut := foldPreviewSource
+				for cut > 0 && !utf8.RuneStart(source[cut]) {
+					cut--
+				}
+				source = source[:cut]
+			}
+			return foldText(string(r.Page.Inline(source)))
+		}
+	}
+	return ""
+}
+
+// foldText is rendered inline HTML's text content, whitespace collapsed and
+// cut to foldPreviewRunes. The template escapes the result again.
+func foldText(markup string) string {
+	text := strings.Join(strings.Fields(html.UnescapeString(markupTag.ReplaceAllString(markup, ""))), " ")
+	if utf8.RuneCountInString(text) <= foldPreviewRunes {
+		return text
+	}
+	return string([]rune(text)[:foldPreviewRunes]) + "…"
+}
+
+// ReplyHTML renders a reply body as the board's compact block Markdown:
+// every authored tag escaped but ws:wref references, so no panel embed or
+// ws:view can run.
+func (d entryData) ReplyHTML() template.HTML { return d.Page.Block(d.Text) }

@@ -354,7 +354,7 @@ func TestStreamRenderMetadataChronologyAndSandbox(t *testing.T) {
 		}
 		previous = index
 	}
-	wantAll(t, board, `data-entry="e1" data-kind="system" data-entry-item="17"`, `System events 2 · `, `data-key="entry:e3:history"><summary`, `data-key="entry:e9" id="p1" open>`, `<span class="pfver old" title="Version 1 of 2">v1/2</span>`, `data-doc="entry:e3" data-doc-key="entry:e3" data-topic="t" data-entry="e3"`, `data-doc="topic:t/e3" data-doc-key="topic:t/e3" data-topic="t/e3"`)
+	wantAll(t, board, `data-entry="e1" data-kind="system" data-entry-item="17"`, `<span class="lbl">2 events · `, `data-key="entry:e3:history"><summary`, `data-key="entry:e9" id="p1" open>`, `<span class="pfver old" title="Version 1 of 2">v1/2</span>`, `data-doc="entry:e3" data-doc-key="entry:e3" data-topic="t" data-entry="e3"`, `data-doc="topic:t/e3" data-doc-key="topic:t/e3" data-topic="t/e3"`)
 	if strings.Count(board, `id="p1"`) != 1 || strings.Contains(board, `data-id="17"`) {
 		t.Fatal("panel target duplicated or event attribution became an answer control")
 	}

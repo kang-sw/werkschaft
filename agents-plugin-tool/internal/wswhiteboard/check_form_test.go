@@ -93,7 +93,7 @@ var document = { getElementById: function (id) { return sel(root, "[id]").filter
   createElement: function (tag) { return new E(tag); }, createElementNS: function (_, tag) { return new E(tag); },
   createTextNode: function (text) { var n = new E("text"); n.textContent = text; return n; },
   documentElement: new E("html"), body: new E("body", BODY_CLASS ? { "class": BODY_CLASS } : {}) };
-var window = { document: document, innerWidth: 1024, innerHeight: 768, requestAnimationFrame: requestAnimationFrame, cancelAnimationFrame: cancelAnimationFrame };
+var window = { document: document, innerWidth: 1024, innerHeight: 768, requestAnimationFrame: requestAnimationFrame, cancelAnimationFrame: cancelAnimationFrame, addEventListener: function () {} };
 document.body.appendChild(root);
 function byId(id) { return document.getElementById(id); }
 function reply() { return byId("reply-text").value.replace(/^<wb:answers>\n|\n<\/wb:answers>$/g, ""); }

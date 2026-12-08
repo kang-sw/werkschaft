@@ -61,7 +61,7 @@ function row(topic,id,at) {
 }
 function blinking(n){return n.classList.contains('wb-log-blink');}
 var first=row('t','e1');candidates=[first];all=[first];
-var document={body:{},querySelectorAll:function(s){return s==='template'?[]:s==='.wb-entry.agent.current'?candidates:all;}};
+var document={body:{},addEventListener:function(){},querySelectorAll:function(s){return s==='template'?[]:s==='.wb-entry.agent.current'?candidates:all;}};
 var window={matchMedia:function(){return {matches:reduced};},setTimeout:function(fn,ms){check('duration',ms,3000);timers.push(fn);},wbBindBoard:function(){binds++;},
   IntersectionObserver:function(fn){this.fn=fn;this.nodes=new Set();this.observe=function(n){this.nodes.add(n);};this.unobserve=function(n){this.nodes.delete(n);};instances.push(this);}};
 function enter(n,visible){instances[0].fn([{target:n,isIntersecting:visible,intersectionRatio:visible?1:0}]);}

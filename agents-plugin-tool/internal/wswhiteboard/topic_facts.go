@@ -36,7 +36,14 @@ type streamFacts struct {
 	Transitions                 map[int]string
 	LatestAgent                 *Entry
 	Total, Lines, PanelVersions int
+	// LatestLogs names the topic's last keptLogs actual log entries in
+	// durable order over its complete history, so every history page, range
+	// answer and projection folds the same older logs.
+	LatestLogs []string
 }
+
+// keptLogs is how many of a topic's latest logs Fold Bar B leaves expanded.
+const keptLogs = 3
 
 // timelineSpan summarizes a contiguous gap or live run. At values are raw
 // immutable event times, formatted in the reader's location by the builder.
@@ -106,6 +113,11 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 			continue
 		}
 		f.Total++
+		if e.IsLog() {
+			if f.LatestLogs = append(f.LatestLogs, e.ID); len(f.LatestLogs) > keptLogs {
+				f.LatestLogs = f.LatestLogs[1:]
+			}
+		}
 		if e.Kind != EntryPanel {
 			f.Lines++
 			continue

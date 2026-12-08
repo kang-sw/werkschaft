@@ -2,7 +2,6 @@ package wswhiteboard
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +30,7 @@ func TestHistoryInitialWindowBrowser(t *testing.T) {
 	write := func(name string, n int) string {
 		st := &State{}
 		for i := 0; i < n; i++ {
-			mustApply(t, st, fmt.Sprintf(`<wb:topic name="t"><wb:log>log %d: a reasonably long line of text for the history window</wb:log></wb:topic>`, i))
+			mustApply(t, st, windowLine("t", i))
 		}
 		view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "win", Location: time.UTC})
 		regions, err := RenderRegions(view)

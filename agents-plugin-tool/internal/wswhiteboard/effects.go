@@ -19,6 +19,8 @@ type Effect struct {
 	Field   string `json:"field"`
 	Before  string `json:"before,omitempty"`
 	After   string `json:"after,omitempty"`
+	Role    string `json:"role,omitempty"`
+	About   string `json:"about,omitempty"`
 	// Label is the topic's display label when it differs from Topic (the
 	// stem), stamped on every topic-scoped effect so a renderer needs no
 	// board lookup. Additive: carriers without it render the stem.
@@ -188,6 +190,7 @@ func semanticEffects(before, after *State) []Effect {
 				out = append(out, e)
 			case EntryAgent:
 				e.Kind, e.Field, e.After = "log", "text", entry.Text
+				e.Role, e.About = entry.Role, entry.About
 				out = append(out, e)
 			}
 		}

@@ -278,7 +278,7 @@ func (f entryQueryFilter) matches(e Entry) bool {
 			return false
 		}
 	}
-	return f.text == "" || strings.Contains(strings.ToLower(e.Recap), f.text) || strings.Contains(strings.ToLower(e.Text), f.text)
+	return f.text == "" || strings.Contains(strings.ToLower(e.Recap), f.text) || strings.Contains(strings.ToLower(e.Text), f.text) || strings.Contains(strings.ToLower(e.About), f.text)
 }
 
 func queryItemText(item Item, text string) bool {
@@ -466,6 +466,12 @@ func formatEntryQuery(r QueryResult) string {
 		if e.Imported {
 			header += " [imported]"
 		}
+		if e.IsReply() {
+			header += " [reply]"
+			if e.About != "" {
+				header += fmt.Sprintf(" about %q", e.About)
+			}
+		}
 		return header + "\n" + e.Text
 	}
 	var sb strings.Builder
@@ -480,6 +486,12 @@ func formatEntryQuery(r QueryResult) string {
 			kind, text := e.Kind, PrepareReferenceText(EntryReferenceSource(e), r.references).Plain()
 			if e.Kind == EntryPanel {
 				kind, text = "panel "+e.PanelID, PrepareReferenceText(e.Recap, r.references).Plain()
+			}
+			if e.IsReply() {
+				kind = "reply"
+				if e.About != "" {
+					text = fmt.Sprintf("about %q\n", e.About) + text
+				}
 			}
 			provenance := ""
 			if e.Imported {

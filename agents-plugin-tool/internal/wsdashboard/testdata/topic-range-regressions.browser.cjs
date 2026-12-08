@@ -161,6 +161,30 @@ const SEL = 'section.topic[data-topic="range"]';
         h.release();
         await page.waitForFunction(sel => !document.querySelector(sel + ' .history-gap[data-gap-dir="both"]'), SEL);
       }
+    } else if (finding === 'FOLD') {
+      // The latest batch is one long log run, folded but for the latest
+      // three. A closed fold counts at its expanded height, so the initial
+      // fill reads no range page, instead of every page until 1000 collapsed px.
+      const m = await page.evaluate(sel => {
+        const h = document.querySelector(sel + ' .wb-history'), f = h.querySelector('.history-live details.wb-lfold');
+        if (!f) return null;
+        const bar = f.getBoundingClientRect().height, shut = !f.open;
+        f.open = true; const full = f.getBoundingClientRect().height; f.open = false;
+        return { shut, bar, full, lazy: h.querySelectorAll('.history-gap[data-lazy]').length };
+      }, SEL);
+      assert(m && m.shut && m.bar < 200 && m.full >= 1000 && m.lazy >= 1, 'FOLD: one collapsed fold over a lazy gap ' + JSON.stringify(m));
+      assert.deepEqual(requests.map(r => r.query), [], 'FOLD: the initial fill fetched range pages');
+      // An explicit load admits the older batch as its own row, as the eager
+      // render has it, and leaves the live fold whole.
+      await button().click();
+      await page.waitForFunction(sel => !!document.querySelector(sel + ' .history-live [id="e140"]'), SEL);
+      await settled();
+      const loaded = await page.evaluate(sel => {
+        const live = document.querySelector(sel + ' .history-live'), f = live.querySelector('[id="e141"]').closest('details.wb-lfold');
+        const row = live.querySelector('[id="e140"]').closest('.timeline-row');
+        return { row: row.getAttribute('data-row'), count: row.getAttribute('data-count'), key: f.getAttribute('data-key'), n: f.querySelectorAll('.wb-entry').length, lbl: f.querySelector('.lbl').textContent };
+      }, SEL);
+      assert.deepEqual([loaded.row, loaded.count, loaded.key, loaded.n, loaded.lbl.split(' ')[0]], ['e101', '40', 'system:e141', 47, '47'], 'FOLD: eager rows after the load ' + JSON.stringify(loaded));
     } else throw new Error('unknown finding ' + finding);
     await settled();
     assert.deepEqual(errors, [], 'no browser errors');

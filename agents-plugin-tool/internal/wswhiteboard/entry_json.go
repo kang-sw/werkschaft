@@ -20,7 +20,7 @@ func (e *Entry) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, key := range []string{"id", "kind", "panel_id", "panel_name", "legacy_content", "item_id", "recap", "text", "at", "imported", "topic_state", "board_notice", "agent_event", "topic_relation", "waiting_on", "unblocked_receipt", "inputs", "inputs_floor", "seq", "answer_sent_at", "mockup"} {
+	for _, key := range []string{"id", "kind", "panel_id", "panel_name", "legacy_content", "item_id", "recap", "text", "role", "about", "at", "imported", "topic_state", "board_notice", "agent_event", "topic_relation", "waiting_on", "unblocked_receipt", "inputs", "inputs_floor", "seq", "answer_sent_at", "mockup"} {
 		delete(fields, key)
 	}
 	*e = Entry(known)
