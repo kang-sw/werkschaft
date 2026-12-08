@@ -219,16 +219,6 @@
   background: color-mix(in srgb, var(--wb-primary) 16%, var(--lk-sf2));
   color: var(--wb-primary);
 }
-/* LIVE-SOURCE PREVIEW DEMO — remove before final merge */
-.lk-demo-btn {
-  height: 24px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-fg) 7%, transparent);
-}
-.lk-demo-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--wb-warn) 24%, var(--lk-sf2));
-  color: var(--wb-warn-ink);
-}
 .lk-span-ind {
   min-width: 34px;
   padding: 0 6px;

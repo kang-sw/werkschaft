@@ -41,9 +41,6 @@ async function openPage(browser, { theme, vp, idle }) {
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     // The modal's only timer is setInterval(lkTick, 1000); track it live.
-    // The preview demo overlay stays off so the fixture's own lanes are asserted.
-    window.__WS_LOCKS_NO_DEMO__ = true;
-    try { window.localStorage.setItem('ws.lkDemo', '0'); } catch (e) {}
     const T = window.__lkTimers = { set: 0, live: new Set() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {
@@ -156,7 +153,10 @@ async function checkWindows(page, tag) {
     });
     assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
     assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
-    assert.ok(g.end > 70 && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
+    // A narrow track keeps at most 3 ticks, so its nice step is coarser (1h -> 30m, 24h -> 12h) and
+    // where the last one falls depends on the wall clock; it must still exist and stay inside the edge.
+    const floor = /mobile/.test(tag) ? 0 : 70;
+    assert.ok(g.end > floor && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
@@ -286,7 +286,8 @@ async function liveRun(browser) {
     assert.equal(pop.rows.length, 2, `${tag}: two popover rows`);
     for (const r of pop.rows) {
       assert.ok(!/#\d/.test(r.text) && !/[✕×]/.test(r.text) && r.inner === 0, `${tag}: row without #N or close (${r.text})`);
-      assert.deepEqual(r.kids, ['lk-qrow-title', 'lk-qrow-wait']);
+      // The optional cwd/subagent sub line sits between the title and the wait.
+      assert.deepEqual(r.kids.filter(k => k !== 'lk-qrow-sub'), ['lk-qrow-title', 'lk-qrow-wait']);
     }
     assert.ok(pop.inside, `${tag}: popover inside the modal`);
 

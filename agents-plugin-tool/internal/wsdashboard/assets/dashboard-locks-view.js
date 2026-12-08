@@ -76,7 +76,6 @@
     E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
     E.clear.addEventListener("click", lkClearHistory);
-    lkDemoButton(act, E.clear); // LIVE-SOURCE PREVIEW DEMO — remove before final merge
     var rf = act.appendChild(lkBtn("lk-ibtn", lkT("js.lk.refresh"), "refresh"));
     rf.id = "lk-refresh";
     rf.addEventListener("click", lkLoad);
@@ -281,7 +280,7 @@
   }
 
   function lkFind(id) {
-    var v = lkData(), r = null;
+    var v = lk.view, r = null;
     if (!v || !id) return null;
     [["active", v.active], ["queued", v.queued], ["history", v.history]].some(function (p) {
       var it = p[1].filter(function (x) { return x.attempt_id === id; })[0];
@@ -290,7 +289,7 @@
     });
     return r;
   }
-  function lkHostOf(id) { var d = lkData(); return (d && d.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
+  function lkHostOf(id) { var d = lk.view; return (d && d.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
   function lkStatusText(kind, it) {
     var c = lkStatusCls(kind, it);
     if (kind === "queued") return it.queue_position ? lkT("js.lk.st.queued", it.queue_position) : lkT("js.lk.st.queued.np");
@@ -303,7 +302,7 @@
   }
 
   function lkRenderTimeline() {
-    var E = lk.E, v = lkData(), rv = lk.view;
+    var E = lk.E, v = lk.view;
     if (!E) return;
     var b = lkCurView();
     lk.span = b.span;
@@ -320,7 +319,7 @@
     lkAttr(E.now, "data-paused", String(!b.follow));
     var sl = lkSpanLabel(b.span);
     if (E.span.textContent !== sl) E.span.textContent = sl;
-    E.clear.disabled = !rv || !rv.history.length;
+    E.clear.disabled = !v || !v.history.length;
     var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
@@ -695,7 +694,7 @@
     lk.E.modal.querySelectorAll(".lk-host-qbadge[aria-expanded='true']").forEach(function (q) { q.setAttribute("aria-expanded", "false"); });
   }
   function lkQRender(anchor) {
-    var E = lk.E, v = lkData(), h = v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
+    var E = lk.E, v = lk.view, h =v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
     E.modal.querySelectorAll(".lk-host-qbadge").forEach(function (q) {
       var on = !!h && q.getAttribute("data-host-qbadge") === h.id;
       if (on && !anchor) anchor = q;

@@ -819,68 +819,6 @@ test('bar parts: lead first, subagent count, branch and root as optional context
   assert.match(css, /@container \(max-width: 44px\)/);
 });
 
-// The preview demo lives in one marked block and stays deterministic for a given anchor.
-test('demo fixture: 2 running, 1 queued, a 48 h spread of history, valid lanes', () => {
-  const demoSrc = extractBlock(modelSrc, /  \/\/ --- lk demo/, /  \/\/ --- end lk demo/);
-  assert.match(modelSrc, /LIVE-SOURCE PREVIEW DEMO — remove before final merge/);
-  const dctx = vm.createContext({ window: { localStorage: { getItem: () => '0' } }, Date, lk: {} });
-  vm.runInContext(demoSrc, dctx);
-  assert.equal(dctx.lk.demo, false, 'a stored "0" turns the demo off');
-  const d = dctx.lkDemoView(NOW);
-  assert.deepEqual(JSON.parse(JSON.stringify(dctx.lkDemoView(NOW))), JSON.parse(JSON.stringify(d)), 'deterministic');
-  assert.equal(d.active.length, 2);
-  assert.equal(d.queued.length, 1);
-  assert.ok(d.history.length >= 10 && d.history.length <= 12, 'history ' + d.history.length);
-  const slotsOf = id => d.hosts.find(h => h.id === id).slots.map(s => s.key);
-  for (const x of [...d.active, ...d.queued, ...d.history]) assert.ok(slotsOf(x.host_id).includes(x.slot), x.attempt_id + ' sits on a real slot');
-  const ids = [...d.active, ...d.queued, ...d.history].map(x => x.attempt_id);
-  assert.equal(new Set(ids).size, ids.length, 'unique ids');
-  const ago = x => NOW - x.finished_at;
-  for (const [lo, hi] of [[3.5 * MIN, 4.5 * MIN], [17 * MIN, 19 * MIN], [49 * MIN, 51 * MIN], [2.1 * H, 2.3 * H], [6.4 * H, 6.6 * H], [15.9 * H, 16.1 * H], [33.9 * H, 34.1 * H]]) {
-    assert.ok(d.history.some(x => ago(x) >= lo && ago(x) <= hi), 'history around ' + lo / MIN + 'm ago');
-  }
-  assert.ok(d.history.every(x => ago(x) < 48 * H && x.started_at < x.finished_at && x.duration_ms === x.finished_at - x.started_at && x.duration_ms >= 45000 && x.duration_ms <= 28 * MIN));
-  assert.ok(d.history.some(x => x.outcome === 'timeout') && d.history.some(x => x.outcome === 'fail') && d.history.some(x => x.outcome === 'fenced'));
-  // One exclusive job on w5090 covers its sibling slot; the local job carries a
-  // two-level subagent chain whose label holds real slashes.
-  const excl = d.active.find(a => a.exclusive);
-  assert.equal(excl.host_id, 'demo-w5090');
-  assert.deepEqual(Array.from(excl.slots), [0, 1]);
-  assert.equal(excl.session_path.lead_label, '논의');
-  const local = d.active.find(a => a.host_id === 'demo-local');
-  assert.equal(local.session_path.lead_label, '메인');
-  assert.equal(local.session_path.subagents.length, 2);
-  assert.ok(local.session_path.subagents[0].includes('/MP-WPO') && local.session_path.subagents[0].includes('/MP '));
-  assert.deepEqual({ ...d.queued[0].session_path, subagents: Array.from(d.queued[0].session_path.subagents) }, { root_dir: 'devenv', branch: 'develop', lead_label: '확장', subagents: ['Playwright E2E 스모크'] });
-  assert.ok(d.active.every(a => NOW - a.started_at > 0 && !a.can_fence), 'demo jobs are running and never fenceable');
-  // No running job overlaps another bar on the same slot.
-  for (const a of d.active) for (const x of d.history) if (x.host_id === a.host_id && x.slot === a.slot) assert.ok(x.finished_at <= a.started_at, 'history precedes the running job on ' + a.slot);
-  // Merge keeps the real view behind the demo lanes and leaves it untouched.
-  const real = { rev: 3, can_fence: true, summary: { active: 1 }, hosts: [{ id: 'local' }], active: [{ attempt_id: 'r' }], queued: [], history: [{ attempt_id: 'rh' }] };
-  const m = dctx.lkDemoMerge(real, NOW);
-  assert.deepEqual(Array.from(m.hosts, h => h.id), ['demo-w5090', 'demo-local', 'local']);
-  assert.equal(m.active.length, 3);
-  assert.equal(m.history.length, d.history.length + 1);
-  assert.equal(m.can_fence, true);
-  assert.equal(real.history.length, 1);
-  assert.equal(dctx.lkDemoMerge(null, NOW).hosts.length, 2);
-  // lkData serves the real view when off, a cached merge when on.
-  dctx.lk.view = real;
-  assert.equal(dctx.lkData(), real);
-  dctx.lk.demo = true;
-  dctx.lk.demoT0 = NOW;
-  const first = dctx.lkData();
-  assert.equal(dctx.lkData(), first, 'cached while the real view is unchanged');
-  dctx.lk.view = { ...real };
-  assert.notEqual(dctx.lkData(), first);
-  const on = vm.createContext({ window: { localStorage: { getItem: () => null } }, Date, lk: {} });
-  vm.runInContext(demoSrc, on);
-  assert.equal(on.lk.demo, true, 'default ON for the preview');
-  const guarded = vm.createContext({ window: { __WS_LOCKS_NO_DEMO__: true, localStorage: { getItem: () => null } }, Date, lk: {} });
-  vm.runInContext(demoSrc, guarded);
-  assert.equal(guarded.lk.demo, false, 'the harness guard keeps the demo off');
-});
-
 test('lkMatch searches session_path on every list', () => {
   const it = { host_id: 'local', command: 'make', session_path: { root_dir: 'devenv', branch: 'impl/feature-x', lead_label: 'Lead A', subagents: ['reviewer-1'] } };
   ['active', 'queued', 'history'].forEach(kind => {
