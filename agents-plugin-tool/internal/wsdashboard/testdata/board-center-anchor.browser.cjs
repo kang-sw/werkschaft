@@ -215,3 +215,104 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     } finally {await browser.close();}
   });
 }
+
+for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+  test(viewport.width+' transaction capture, iframe depth, replacement and top edge',async()=>{
+    const fixture=await open(viewport,12),{page,browser}=fixture;
+    try {
+      await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-2'),{smooth:false}));
+      await settled(page);
+      await reading(page,'#read-2');
+      // Scroll and update in one JS task: no scroll event/rAF can settle first.
+      const immediate=await page.evaluate(()=>{
+        const col=document.getElementById('bcol'),target=document.getElementById('read-3');
+        const oldTop=col.scrollTop,r=target.getBoundingClientRect();
+        col.scrollTop=oldTop+r.top+r.height/2-__fixture.line();
+        const moved=col.scrollTop-oldTop,before=target.getBoundingClientRect().top;
+        const outer=WsBoardViewport.beginUpdate('immediate-scroll');
+        document.querySelector('#topic-3 .spacer').style.height='240px';
+        // Re-entrant updates after mutation must retain the outer capture.
+        const inner=WsBoardViewport.beginUpdate('nested');
+        document.querySelector('#topic-3 .spacer').style.height='320px';
+        WsBoardViewport.commitUpdate(inner);WsBoardViewport.commitUpdate(outer);
+        return {moved,drift:target.getBoundingClientRect().top-before};
+      });
+      assert.ok(Math.abs(immediate.moved)>100,'native scroll moved before update');
+      assert.ok(Math.abs(immediate.drift)<=1,'fresh scroll and nested transaction drift '+JSON.stringify(immediate));
+      await settled(page);
+      await page.evaluate(()=>{
+        const token=WsBoardViewport.beginUpdate('install-view');
+        const panel=document.createElement('div');panel.id='view-panel';
+        panel.innerHTML='<iframe sandbox="allow-scripts" style="display:block;width:100%;height:1600px;border:0"></iframe>';
+        document.querySelector('#topic-3 .tbody').appendChild(panel);
+        WsBoardViewport.commitUpdate(token);
+      });
+      await settled(page);
+      await page.evaluate(()=>{
+        const frame=document.querySelector('#view-panel iframe');
+        __fixture.toLine(frame);document.getElementById('bcol').scrollTop+=650;
+      });
+      await settled(page);
+      const view=await page.evaluate(()=>{
+        const frame=document.querySelector('#view-panel iframe'),a=__fixture.capture();
+        const before=frame.getBoundingClientRect().top;
+        const token=WsBoardViewport.beginUpdate('above-view');
+        document.querySelector('#topic-3 .spacer').style.height='300px';
+        WsBoardViewport.commitUpdate(token);
+        return {id:a.chain[0].node.tagName,offset:a.chain[0].offset,drift:frame.getBoundingClientRect().top-before};
+      });
+      assert.equal(view.id,'IFRAME');assert.ok(view.offset>500,'reading inside tall iframe');
+      assert.ok(Math.abs(view.drift)<=1,'iframe reading drift '+JSON.stringify(view));
+      // A live picked node can shrink below the reading offset without clamping.
+      const liveShrink=await page.evaluate(()=>{
+        const col=document.getElementById('bcol'),frame=document.querySelector('#view-panel iframe');
+        const top=col.scrollTop,y=frame.getBoundingClientRect().top;
+        const a=__fixture.capture(),token=WsBoardViewport.beginUpdate('live-shrink');
+        frame.style.height='120px';WsBoardViewport.commitUpdate(token);
+        return {offset:a.chain[0].offset,height:frame.getBoundingClientRect().height,
+          scroll:col.scrollTop-top,drift:frame.getBoundingClientRect().top-y};
+      });
+      assert.ok(liveShrink.offset>liveShrink.height,'live frame shrank below captured depth');
+      assert.ok(Math.abs(liveShrink.scroll)<=1&&Math.abs(liveShrink.drift)<=1,'live node is not clamped '+JSON.stringify(liveShrink));
+      await page.evaluate(()=>{
+        const token=WsBoardViewport.beginUpdate('restore-live-height');
+        document.querySelector('#view-panel iframe').style.height='1600px';
+        WsBoardViewport.commitUpdate(token);
+      });
+      await settled(page);
+      // Establish a fresh reading position after the live-node resize chain.
+      await page.evaluate(()=>{document.getElementById('bcol').scrollTop+=4;});
+      await settled(page);
+      // Remove the picked frame; its named panel survives but shrinks below
+      // the captured offset. The reading line must land on the panel bottom.
+      const clamped=await page.evaluate(()=>{
+        const col=document.getElementById('bcol'),panel=document.getElementById('view-panel');
+        const a=__fixture.capture(),entry=a.chain.find(e=>e.node===panel),top=col.scrollTop;
+        const token=WsBoardViewport.beginUpdate('ancestor-shrink');
+        panel.innerHTML='<div style="height:120px"></div>';
+        const height=panel.getBoundingClientRect().height;
+        WsBoardViewport.commitUpdate(token);
+        return {picked:a.chain[0].node.tagName,offset:entry.offset,height,
+          expected:height-entry.offset,scroll:col.scrollTop-top,
+          bottom:panel.getBoundingClientRect().bottom,line:__fixture.line()};
+      });
+      assert.equal(clamped.picked,'IFRAME');
+      assert.ok(clamped.offset>clamped.height+100,'ancestor shrank below captured depth');
+      assert.ok(Math.abs(clamped.scroll-clamped.expected)<=1,'fallback applies concrete clamped scroll delta '+JSON.stringify(clamped));
+      assert.ok(Math.abs(clamped.bottom-clamped.line)<=1,'reading line lands at fallback bottom '+JSON.stringify(clamped));
+      await settled(page);
+      await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-0'),{smooth:false}));
+      await settled(page);
+      const top=await page.evaluate(()=>{
+        const col=document.getElementById('bcol');col.scrollTop=0;
+        const token=WsBoardViewport.beginUpdate('top-edge');
+        document.querySelector('#topic-0 .spacer').style.height='280px';
+        WsBoardViewport.commitUpdate(token);return col.scrollTop;
+      });
+      assert.ok(top<=0.75,'top edge immediately '+top);
+      await settled(page);
+      assert.ok(await page.evaluate(()=>document.getElementById('bcol').scrollTop<=0.75),'top edge after observer delivery');
+      assert.deepEqual(fixture.errors,[]);
+    } finally {await browser.close();}
+  });
+}

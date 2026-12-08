@@ -20,7 +20,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     return pr ? pr.boxed(n) : !n.getClientRects || n.getClientRects().length > 0;
   }
   // The center anchor: the innermost element on the band's 50% line that is
-  // not sticky (a .tophead) nor an iframe, with its nearest id/data-entry
+  // not sticky (a .tophead), including embedded view frames, with its nearest id/data-entry
   // ancestor and its card to re-find it; each at its offset inside the card.
   // The reading band in client coordinates (c: #bcol's rect), below the
   // toolbar and rail inset, above the reply reserve.
@@ -32,7 +32,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     var pr = boardReadingProbe(), cr = pr.rect(col), card = null, node = null, { top, bot } = anchorBand(col, cr);
     var mid = top + Math.max(0, bot - top) / 2, x = Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2));
     for (var h of doc.elementsFromPoint(x, mid)) {
-      if (h.tagName === "IFRAME" || h.closest?.(".tophead")) continue;
+      if (h.closest?.(".tophead")) continue;
       var c = anchorOwner(h);
       if (c && boardReadingEligible(h, col, c, pr)) { card = c; node = h; break; }
     }
@@ -51,7 +51,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     for (var k = node, near; k; k = near) {
       near = null;
       for (var ch of k.children) {
-        if (ch.tagName === "IFRAME" || ch.classList.contains("tophead") || !boardReadingEligible(ch, col, card, pr) || pr.rect(ch).height <= 0) continue;
+        if (ch.classList.contains("tophead") || !boardReadingEligible(ch, col, card, pr) || pr.rect(ch).height <= 0) continue;
         if (near && pr.rect(ch).top > mid) break;
         near = ch;
       }
@@ -59,7 +59,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     }
     var cardTop = pr.rect(card).top, chain = [];
     const named = n => n !== card && !!(n.id || n.getAttribute?.("data-entry"));
-    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, rel: n === card ? 0 : pr.rect(n).top - cardTop });
+    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - pr.rect(n).top, rel: n === card ? 0 : pr.rect(n).top - cardTop });
     chain.push(entry(node));
     if (node !== card && !named(node)) for (var p = node.parentElement; p && p !== card; p = p.parentElement) if (named(p)) { chain.push(entry(p)); break; }
     if (node !== card) chain.push(entry(card));
