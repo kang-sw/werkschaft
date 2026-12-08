@@ -128,6 +128,7 @@ func assertPathPrefixAndNoDuplicates(t *testing.T, label, pathVal string, wantPr
 }
 
 func setupIsolatedBinaryResolver(t *testing.T, root string, regDirs *[]string) {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	t.Helper()
 	t.Setenv(wsconfig.EnvConfigHome, filepath.Join(root, "ws-config"))
 	oldResolver := harnessBinaryResolver
@@ -299,7 +300,7 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 
 			pathBin := stageStandinBinary(t, onPathDir, surf.name)
 			explicitBin := stageStandinBinary(t, explicitDir, surf.name)
-			_ = stageStandinBinary(t, regBinDir, surf.name)
+			regBin := stageStandinBinary(t, regBinDir, surf.name)
 			_ = pathBin
 
 			regDirs := []string{regBinDir, regExtraDir}
@@ -324,6 +325,10 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 				setGlobalBinaryOverride(t, surf.name, "")
 				basePath := emptyPathDir
 				t.Setenv("PATH", emptyPathDir)
+				resolved, err := resolveRegisteredBinary(surf.name, surf.name, wsconfig.Options{})
+				if err != nil || resolved.Path != regBin {
+					t.Fatalf("registry executable = %q, want %q: %v", resolved.Path, regBin, err)
+				}
 				outDir := t.TempDir()
 
 				startedEnv, childEnv := surf.start(t, outDir, basePath)
@@ -366,7 +371,7 @@ func TestOneShotLaunchSurfaceChildPathD6(t *testing.T) {
 
 	_ = stageStandinBinary(t, onPathDir, BackendClaude)
 	explicitBin := stageStandinBinary(t, explicitDir, BackendClaude)
-	_ = stageStandinBinary(t, regBinDir, BackendClaude)
+	regBin := stageStandinBinary(t, regBinDir, BackendClaude)
 
 	regDirs := []string{regBinDir, regExtraDir}
 	setupIsolatedBinaryResolver(t, root, &regDirs)
@@ -392,6 +397,10 @@ func TestOneShotLaunchSurfaceChildPathD6(t *testing.T) {
 	t.Run("off_path_registry_discovery", func(t *testing.T) {
 		setGlobalBinaryOverride(t, BackendClaude, "")
 		t.Setenv("PATH", emptyPathDir)
+		resolved, err := resolveRegisteredBinary(BackendClaude, BackendClaude, wsconfig.Options{})
+		if err != nil || resolved.Path != regBin {
+			t.Fatalf("registry executable = %q, want %q: %v", resolved.Path, regBin, err)
+		}
 		outDir := t.TempDir()
 		t.Setenv(standinOutEnv, outDir)
 

@@ -258,7 +258,7 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 		return false
 	})
 	worktreeTool := filepath.Join(worktree, "agents-plugin-tool")
-	if err := os.Rename(tool, worktreeTool); err != nil {
+	if err := os.CopyFS(worktreeTool, os.DirFS(tool)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := normalizeDevSource(worktree); err != nil || !admittedDevSource(got, []string{worktreeTool}) || !admittedDevSource(got, f.d.devSourceRoots()) {
