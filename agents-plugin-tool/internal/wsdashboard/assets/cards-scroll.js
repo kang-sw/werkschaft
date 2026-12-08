@@ -99,7 +99,15 @@
     scrollFrames.forEach(function (item, frame) {
       if (!frame.contentWindow || e.source !== frame.contentWindow) return;
       var c = item.card, p = framePrefix(c), m = e.data, pending = c[p + "Pending"];
-      if (m.wsPreviewReady === 1 && typeof m.docPath === "string") { item.docPath = m.docPath; frameReplay(item); }
+      if (m.wsPreviewReady === 1 && typeof m.docPath === "string") {
+        // A different document never received this generation and cannot finish it.
+        if (pending && pending.docPath && pending.docPath !== m.docPath) c[p + "Pending"] = pending = null;
+        if (item.docPath !== m.docPath) {
+          item.docPath = m.docPath;
+          if (c[p + "Scroll"] && c[p + "Scroll"].docPath !== m.docPath) c[p + "Scroll"] = null;
+        }
+        frameReplay(item);
+      }
       var s = m.wsPreviewScroll;
       if (s && !s.clamped && s.docPath === item.docPath && (!pending || pending.cancelled)) c[p + "Scroll"] = cleanFrame(s);
       if (pending && pending.gen === m.gen && pending.docPath === m.docPath) {

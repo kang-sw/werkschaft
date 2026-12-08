@@ -41,8 +41,9 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
   const mockHTML='<!doctype html><html><body style="margin:0;width:2400px;height:5000px">'+Array.from({length:10},()=>'<div class="inner" style="display:inline-block;width:160px;height:100px;overflow:auto"><div style="width:800px;height:900px">nested</div></div>').join('')+bridge+'</body></html>';
   await ctx.route('**/fs/mock/**',r=>r.fulfill({contentType:'text/html',body:mockHTML}));
-  let holdImage=false,releaseImage;
-  await ctx.route('**/slow.svg',async r=>{if(holdImage)await new Promise(resolve=>releaseImage=resolve);await r.continue();});
+  let holdImage=false,releaseImage,imageEntered;
+  const holdNextImage=()=>{holdImage=true;return new Promise(resolve=>imageEntered=resolve);};
+  await ctx.route('**/slow.svg',async r=>{if(holdImage){imageEntered();await new Promise(resolve=>releaseImage=resolve);}try{await r.continue();}catch{/* old frame can be disposed during the held load */}});
   const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>errors.push(e.message));
   await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
   let f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
@@ -59,6 +60,19 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
    await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,id);await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE F5',id);
   }
   console.log('PASS inline text/markdown/diff/image same-file reload, folded swap, F5 (12 checks)');
+  for(let i=0;i<4;i++){
+   const id='p'+i;await show(f,id);await cardReady(f,id);await pos(f,id);
+   // Exercise Chromium's real skip event using the auto policy of floating cards.
+   const skip=async()=>{
+    await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);c.body.style.contentVisibility='auto';c.el.style.transform='translateY(8000px)';},id);
+    await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id)._scrollHidden===true,id);
+   };
+   await skip();
+   await f.evaluate(id=>WsCards.list().find(c=>c.id===id).el.style.transform='',id);
+   await f.waitForFunction(id=>!WsCards.list().find(c=>c.id===id)._scrollHidden,id);await hasPos(f,id);checks++;
+   await skip();await swap(f,'livepeer');await swap(f,'livesession');await show(f,id);await cardReady(f,id);await hasPos(f,id);checks++;
+  }
+  console.log('PASS native content-visibility skip/reveal and skipped session swap (8 checks)');
   await show(f,'xp');await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='scroll.txt');
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.clientHeight>0&&b.scrollHeight-b.clientHeight>=180&&b.scrollWidth-b.clientWidth>=30;});
@@ -76,13 +90,24 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
   // Keep an iframe load open at a fixture boundary, then snapshot while pending.
-  holdImage=true;const imageSeen=new Promise(resolve=>{
-   ctx.unroute('**/slow.svg').then(()=>ctx.route('**/slow.svg',async r=>{if(holdImage){resolve();await new Promise(done=>releaseImage=done);}try{await r.continue();}catch{}}));
-  });
+  const imageSeen=holdNextImage();
   await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});await imageSeen;
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending?.y===420);
+  fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
+  await fr.waitForFunction(()=>document.readyState==='interactive'&&document.documentElement.scrollHeight-innerHeight<420);
+  assert.equal(await fr.evaluate(()=>scrollY),0,'held image leaves no root range');
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending.y),420,'pre-image clamp cannot replace target');checks++;
   await swap(f,'livepeer');holdImage=false;releaseImage();await swap(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
-  console.log('PASS in-flight iframe target survives quick session switch');
+  const cancelImage=holdNextImage();
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click());await cancelImage;
+  fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
+  await fr.waitForFunction(()=>document.readyState==='interactive');
+  await fr.evaluate(()=>dispatchEvent(new WheelEvent('wheel',{deltaY:1})));
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending?.cancelled===true);
+  holdImage=false;releaseImage();await fr.waitForFunction(()=>document.readyState==='complete');
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.y===0);
+  assert.equal(await fr.evaluate(()=>scrollY),0,'late image load must not replay cancelled target');checks++;
+  console.log('PASS delayed iframe range/clamp, quick session switch and user cancellation');
   const article=(mock,rev)=>{
    // Match the production srcdoc height contract; bare HTML never sizes its host iframe.
    const sd='<!doctype html><html><body><div style="height:5000px;width:2400px">reading panel</div><script>function report(){parent.postMessage({wbDoc:"height",docKey:"scroll-d",height:document.body.scrollHeight},"*")}addEventListener("load",report);addEventListener("message",e=>{if(e.source===parent&&e.data.wbDoc==="size")report()});</script></body></html>';
@@ -112,8 +137,34 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await f.locator('[data-global-card="global"] .bc-body').evaluate(b=>{b.scrollTop=180;b.scrollLeft=30;b.dispatchEvent(new Event('scroll'));});
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await f.evaluate(()=>WsCards.showGlobal('global'));
   await f.waitForFunction(()=>document.querySelector('[data-global-card="global"] .bc-body')?.scrollTop===180);checks++;
-  await f.evaluate(()=>{for(const c of WsCards.list()){if(c.kind==='preview')WsPreview.restoreView(c,null);else if(c.k.restoreView)c.k.restoreView(c,null);} const table=top.WsShell.memo('ws.gallery.view',64,0).table('livesession');table.clear();});
-  assert.equal(await f.evaluate(()=>WsCards.exportViewState().sessions.livesession),undefined);checks++;
-  assert.deepEqual(errors,[]);console.log('PASS global F5 and default mirror clearing');console.log('CHECKS '+checks+' FAIL 0 SKIP 0');
+  // Reset through actual user scroll/close events and the production save lifecycle.
+  // Clearing memo tables here would hide stale capture/snapshot bugs.
+  await show(f,'xp');
+  await f.locator('.bcard[data-card="xp"] .file-preview-head button[aria-label="'+await f.evaluate(()=>wsT('js.card.close'))+'"]').evaluate(b=>b.click());
+  const resetIds=await f.evaluate(()=>WsCards.list().filter(c=>c.kind==='preview'||c.kind==='panel').map(c=>c.id));
+  for(const id of resetIds){
+   await showCard(id);
+   await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id);return WsCards.viewLive(c.body)&&(c.kind==='preview'?c._previewFilled&&c._previewDrawTurn===c.turn:c._panelMounted)&&!c._scrollFillReset;},id);
+   await f.evaluate(id=>{const b=WsCards.list().find(c=>c.id===id).body;b.dispatchEvent(new WheelEvent('wheel'));b.scrollTop=0;b.scrollLeft=0;b.dispatchEvent(new Event('scroll'));},id);
+   const isFrame=await f.evaluate(id=>!!WsCards.list().find(c=>c.id===id).body.querySelector('iframe.mockup-frame,.pv-sand iframe'),id);
+   if(isFrame){
+    const doc=await child(f,id);
+    await doc.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));scrollTo(0,0);document.querySelectorAll('.inner').forEach(el=>{el.scrollTop=0;el.scrollLeft=0;el.dispatchEvent(new Event('scroll'));});dispatchEvent(new Event('scroll'));});
+    await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),s=c._previewFrameScroll||c._panelFrameScroll;return s&&s.x===0&&s.y===0&&!s.targets.length;},id);
+   }
+   await hasPos(f,id,0,0);
+  }
+  await f.evaluate(()=>{WsCards.showGlobal('global');const b=document.querySelector('[data-global-card="global"] .bc-body');b.dispatchEvent(new WheelEvent('wheel'));b.scrollTop=0;b.scrollLeft=0;b.dispatchEvent(new Event('scroll'));wsSaveSessionView();});
+  const cleared=await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')));
+  assert.equal(cleared.sessions.livesession,undefined);assert.deepEqual(cleared.global.cards,{});checks++;
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
+  for(const id of resetIds){await showCard(id);if(await f.evaluate(id=>WsCards.list().find(c=>c.id===id).kind==='preview',id))await cardReady(f,id);await hasPos(f,id,0,0);
+   if(await f.evaluate(id=>!!WsCards.list().find(c=>c.id===id).body.querySelector('iframe.mockup-frame,.pv-sand iframe'),id)){
+    const doc=await child(f,id);assert.deepEqual(await doc.evaluate(()=>[scrollX,scrollY,...Array.from(document.querySelectorAll('.inner'),el=>el.scrollTop+el.scrollLeft)]),[0,0,...Array( await doc.locator('.inner').count()).fill(0)]);
+   }
+  }
+  await f.evaluate(()=>WsCards.showGlobal('global'));
+  await f.waitForFunction(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return b&&b.firstElementChild&&b.scrollTop===0&&b.scrollLeft===0;});checks++;
+  assert.deepEqual(errors,[]);console.log('PASS global F5 and real default scroll clearing survives F5');console.log('CHECKS '+checks+' FAIL 0 SKIP 0');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -31,7 +31,6 @@ test('host validates frame sources, ignores clamps, exports pending until matchi
   c.frameRestore(card,{docPath:'index.html',x:10,y:500,targets:[]});c.frameBind(card,frame);
   const send=(data,source=frame.contentWindow)=>listeners.message({data,source});
   send({wsPreviewReady:1,docPath:'index.html'},{});assert.equal(posts.length,0);
-  send({wsPreviewReady:1,docPath:'sub.html'});assert.equal(posts.length,0);
   send({wsPreviewReady:1,docPath:'index.html'});send({wsPreviewReady:1,docPath:'index.html'});assert.equal(posts.length,2);
   send({wsPreviewScroll:{docPath:'index.html',y:80,clamped:true}});assert.equal(c.frameState(card).y,500);
   const gen=card._previewFramePending.gen;
@@ -40,6 +39,26 @@ test('host validates frame sources, ignores clamps, exports pending until matchi
   send({wsPreviewScroll:{docPath:'index.html',y:90}});assert.equal(c.frameState(card).y,90);
   c.frameRestore(card,{docPath:'index.html',y:600});send({wsPreviewRestoreDone:true,gen:card._previewFramePending.gen,docPath:'index.html'});
   assert.equal(card._previewFramePending,null);assert.equal(c.frameState(card).y,600);
+});
+test('a different ready document retires unreachable restores and resumes capture',()=>{
+  for(const kind of ['preview','panel']){
+    const {c,listeners}=runtime(),posts=[],frame={contentWindow:{postMessage:m=>posts.push(m)}},card={kind};
+    const prefix=kind==='panel'?'_panelFrame':'_previewFrame';
+    c.frameRestore(card,{docPath:'index.html',x:10,y:420,targets:[]});c.frameBind(card,frame);
+    const send=data=>listeners.message({source:frame.contentWindow,data});
+    send({wsPreviewReady:1,docPath:'index.html'});assert.equal(posts.length,1);
+    const gen=card[prefix+'Pending'].gen;
+    send({wsPreviewReady:1,docPath:'sub.html'});
+    assert.equal(card[prefix+'Pending'],null);assert.equal(posts.length,1);
+    send({wsPreviewScroll:{docPath:'sub.html',x:30,y:250,targets:[]}});
+    send({wsPreviewRestoreDone:true,gen,docPath:'index.html'});
+    assert.equal(c.frameState(card).docPath,'sub.html');assert.equal(c.frameState(card).y,250);
+    c.frameUnbind(card);c.frameBind(card,frame);
+    send({wsPreviewReady:1,docPath:'index.html'});
+    assert.equal(card[prefix+'Pending'],null);assert.equal(c.frameState(card),null);
+    assert.equal(posts.length,1,'saved subpage must not replay into a remounted entry page');
+    send({wsPreviewScroll:{docPath:'index.html',y:90}});assert.equal(c.frameState(card).y,90);
+  }
 });
 test('passive body tracker ignores lifecycle clamps, retains delayed ranges and user cancels',()=>{
   const {c}=runtime(), listeners={}, body={scrollTop:80,scrollLeft:20,clientHeight:100,clientWidth:100,scrollHeight:1000,scrollWidth:1000,
