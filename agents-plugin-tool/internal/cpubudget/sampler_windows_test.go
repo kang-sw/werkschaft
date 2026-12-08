@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/windows"
@@ -81,15 +82,39 @@ func TestJobObjectSampler(t *testing.T) {
 		t.Fatal(err)
 	}
 	var observed time.Duration
-	wstestutil.Wait(t, "Windows JobObject sampler observes nonzero CPU", func() (bool, string) {
+	wstestutil.Wait(t, "Windows JobObject busy child accrues CPU", func() (bool, string) {
 		cpu, err := s.CPUTime()
 		if err != nil {
 			return false, err.Error()
 		}
 		observed = cpu
-		return cpu > baseline && cpu > 0, fmt.Sprintf("cpu=%v baseline=%v", cpu, baseline)
+		// Require meaningful accumulated work, not merely a positive tick.
+		return cpu-baseline >= 100*time.Millisecond, fmt.Sprintf("cpu=%v baseline=%v", cpu, baseline)
 	})
-	if observed <= 0 {
-		t.Fatalf("observed=%v want > 0", observed)
+	if observed-baseline < 100*time.Millisecond {
+		t.Fatalf("cpu delta=%v want >= 100ms", observed-baseline)
+	}
+	// Stop all members before comparing two independent reads so CPU cannot
+	// advance between them. The bounded wait observes termination, not speed.
+	if err := windows.TerminateJobObject(job, 1); err != nil {
+		t.Fatal(err)
+	}
+	var accounting struct {
+		TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime int64
+		TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses     uint32
+	}
+	wstestutil.Wait(t, "JobObject members terminated for stable accounting", func() (bool, string) {
+		err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+		return err == nil && accounting.ActiveProcesses == 0, fmt.Sprintf("active=%d err=%v", accounting.ActiveProcesses, err)
+	})
+	got, err := s.CPUTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows reports user and kernel CPU in 100ns units. Exact equality
+	// catches both a missing scale and an accidental microsecond conversion.
+	want := time.Duration(accounting.TotalUserTime+accounting.TotalKernelTime) * 100 * time.Nanosecond
+	if got != want {
+		t.Fatalf("cpu=%v want=%v (100ns accounting units)", got, want)
 	}
 }

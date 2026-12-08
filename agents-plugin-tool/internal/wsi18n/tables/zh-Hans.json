@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "运行",
   "js.alert.command.hold": "按住 1 秒以运行",
   "js.alert.command.exit": "退出代码 {0}",
-  "js.alerthist.open": "打开"
+  "js.alerthist.open": "打开",
+  "js.settings.key.exec.lock_sync_excludes.label": "远程同步排除项",
+  "js.settings.key.exec.lock_sync_excludes.description": "远程同步排除模式的 JSON 字符串数组。合并全局、仓库、项目和配置中的模式；空数组保留继承的排除项。"
 }

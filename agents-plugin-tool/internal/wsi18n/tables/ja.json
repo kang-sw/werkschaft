@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "実行",
   "js.alert.command.hold": "1秒間長押しして実行",
   "js.alert.command.exit": "終了コード {0}",
-  "js.alerthist.open": "開く"
+  "js.alerthist.open": "開く",
+  "js.settings.key.exec.lock_sync_excludes.label": "リモート同期の除外",
+  "js.settings.key.exec.lock_sync_excludes.description": "リモート同期の除外パターンを指定する JSON 文字列配列です。グローバル、リポジトリ、プロジェクト、プロファイルのパターンを結合します。空の配列は継承した除外を保持します。"
 }

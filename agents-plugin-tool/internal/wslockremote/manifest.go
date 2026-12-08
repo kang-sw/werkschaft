@@ -104,6 +104,37 @@ func readLink(p string) (string, error) {
 	return filepath.ToSlash(target), err
 }
 
+// Probe a link target only when a directory-only rule could exclude it.
+// Stat classifies the target; the walker never descends through the link.
+func excludedSyncEntry(fullPath, name string, dir, link bool, excludes []string) bool {
+	if excluded(name, dir, excludes) {
+		return true
+	}
+	if !link || !excluded(name, true, excludes) {
+		return false
+	}
+	info, err := os.Stat(fullPath)
+	return err == nil && info.IsDir()
+}
+
+// Wire manifests cannot be probed on the controller's filesystem.
+func excludedWireEntry(e entry, excludes []string) bool {
+	return excluded(e.Path, e.Type == "dir" || e.Type == "link", excludes)
+}
+
+// Incoming archive links do not exist yet; classify their declared target.
+func excludedArchiveEntry(root string, e entry, excludes []string) bool {
+	target := filepath.Join(root, filepath.FromSlash(e.Path))
+	if e.Type == "link" {
+		if filepath.IsAbs(e.Link) {
+			target = e.Link
+		} else {
+			target = filepath.Join(filepath.Dir(target), filepath.FromSlash(e.Link))
+		}
+	}
+	return excludedSyncEntry(target, e.Path, e.Type == "dir", e.Type == "link", excludes)
+}
+
 func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool, policies ...string) ([]entry, error) {
 	policy, err := symlinkPolicy(policies)
 	if err != nil {
@@ -125,7 +156,7 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if excluded(rel, d.IsDir(), excludes) {
+		if excludedSyncEntry(p, rel, d.IsDir(), d.Type()&os.ModeSymlink != 0, excludes) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

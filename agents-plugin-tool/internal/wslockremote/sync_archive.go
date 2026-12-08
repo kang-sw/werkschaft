@@ -97,11 +97,26 @@ func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, 
 }
 
 func setMetadata(p string, mode uint32, mtime int64) error {
-	if err := os.Chmod(p, os.FileMode(mode)&0777); err != nil {
+	info, err := os.Lstat(p)
+	if err != nil {
 		return err
 	}
-	t := time.Unix(mtime, 0)
-	return os.Chtimes(p, t, t)
+	return updateMetadata(p, mode, mtime, info, os.Chmod, os.Chtimes)
+}
+
+// Compare the wire precision before issuing either metadata write.
+func updateMetadata(p string, mode uint32, mtime int64, info os.FileInfo,
+	chmod func(string, os.FileMode) error, chtimes func(string, time.Time, time.Time) error) error {
+	if info.Mode().Perm() != os.FileMode(mode)&0777 {
+		if err := chmod(p, os.FileMode(mode)&0777); err != nil {
+			return err
+		}
+	}
+	if info.ModTime().Unix() != mtime {
+		t := time.Unix(mtime, 0)
+		return chtimes(p, t, t)
+	}
+	return nil
 }
 
 // removeEntry only removes unexcluded entries. A directory containing protected
@@ -118,7 +133,7 @@ func removeEntry(root, name string, excludes []string, policies ...string) error
 	if err != nil {
 		return err
 	}
-	if excluded(name, i.IsDir(), excludes) {
+	if excludedSyncEntry(p, name, i.IsDir(), i.Mode()&os.ModeSymlink != 0, excludes) {
 		return nil
 	}
 	if i.Mode()&os.ModeSymlink != 0 {
@@ -227,6 +242,9 @@ func processTar(ctx context.Context, root string, src io.Reader, prefix string, 
 		default:
 			return fmt.Errorf("unsupported archive entry %q (type %d), hardlinks and special files are forbidden", name, h.Typeflag)
 		}
+		if excludedArchiveEntry(root, e, excludes) {
+			continue
+		}
 		if e.Type == "link" {
 			if policy == SymlinkSkip {
 				continue
@@ -234,9 +252,6 @@ func processTar(ctx context.Context, root string, src io.Reader, prefix string, 
 			if policy == SymlinkError {
 				return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
 			}
-		}
-		if excluded(name, e.Type == "dir", excludes) {
-			return fmt.Errorf("archive contains excluded path %q", name)
 		}
 		meta := h.PAXRecords[metadataKey] == "1"
 		if expected != nil {
@@ -428,9 +443,6 @@ func checkArchiveParentsDryRun(root, name string, plannedDirs map[string]bool) (
 		} else {
 			relCur += "/" + part
 		}
-		if plannedDirs[relCur] {
-			continue
-		}
 		if missingParent {
 			continue
 		}
@@ -443,6 +455,10 @@ func checkArchiveParentsDryRun(root, name string, plannedDirs map[string]bool) (
 			return "", nil, err
 		}
 		if !i.IsDir() || i.Mode()&os.ModeSymlink != 0 {
+			if plannedDirs[relCur] && i.Mode()&os.ModeSymlink == 0 {
+				missingParent = true
+				continue
+			}
 			return "", nil, fmt.Errorf("symlink or non-directory parent %q", cur)
 		}
 	}

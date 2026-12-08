@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "執行",
   "js.alert.command.hold": "按住 1 秒以執行",
   "js.alert.command.exit": "結束代碼 {0}",
-  "js.alerthist.open": "開啟"
+  "js.alerthist.open": "開啟",
+  "js.settings.key.exec.lock_sync_excludes.label": "遠端同步排除項",
+  "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。"
 }

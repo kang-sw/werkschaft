@@ -49,6 +49,9 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				return normalizeTuneScalar(entry, value, true)
 			},
 		}
+		if entry.Key == "exec.lock_sync_excludes" {
+			rule.NoSession = true
+		}
 		if entry.HarnessApplicable {
 			rule.Harnesses = fieldEnum(entry.SelectorFields, "harness")
 		}

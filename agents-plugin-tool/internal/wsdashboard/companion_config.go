@@ -106,7 +106,7 @@ func IsDaemonGlobalConfigKey(key string) bool {
 }
 
 func isAgentGlobalConfigKey(key string) bool {
-	return key == wsconfig.ItemAgentKeepAwakeDuringTurns || key == wsconfig.ItemWerkEndpoints || key == "exec.lock_profiles"
+	return key == wsconfig.ItemAgentKeepAwakeDuringTurns || key == wsconfig.ItemWerkEndpoints || key == "exec.lock_profiles" || key == "exec.lock_sync_excludes"
 }
 
 // AgentGlobalConfigHost is an agent host that keeps global configuration in

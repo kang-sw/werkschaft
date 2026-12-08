@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // lockTimeout is the maximum time to wait for a file lock before returning an error.
@@ -173,6 +175,10 @@ func (r *Resolver) Set(itemKey, value string, setOpts SetOptions) error {
 	if targetScope == "" {
 		targetScope = DefaultScope(itemKey)
 	}
+	if itemKey == wslockremote.SyncExcludesConfigKey && targetScope != ScopeGlobal && targetScope != ScopeRepo && targetScope != ScopeProject {
+		return fmt.Errorf("%s supports global, repo, and project scopes", itemKey)
+	}
+
 	if GlobalOnly(itemKey) && targetScope != ScopeGlobal {
 		return fmt.Errorf("resolver: item %q is global-only", itemKey)
 	}
@@ -243,6 +249,10 @@ func (r *Resolver) Unset(itemKey string, setOpts SetOptions) error {
 	if targetScope == "" {
 		targetScope = DefaultScope(itemKey)
 	}
+	if itemKey == wslockremote.SyncExcludesConfigKey && targetScope != ScopeGlobal && targetScope != ScopeRepo && targetScope != ScopeProject {
+		return fmt.Errorf("%s supports global, repo, and project scopes", itemKey)
+	}
+
 	if GlobalOnly(itemKey) && targetScope != ScopeGlobal {
 		return fmt.Errorf("resolver: item %q is global-only", itemKey)
 	}

@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "Esegui",
   "js.alert.command.hold": "Tieni premuto per 1 secondo per eseguire",
   "js.alert.command.exit": "Codice di uscita {0}",
-  "js.alerthist.open": "Apri"
+  "js.alerthist.open": "Apri",
+  "js.settings.key.exec.lock_sync_excludes.label": "Esclusioni della sincronizzazione remota",
+  "js.settings.key.exec.lock_sync_excludes.description": "Array JSON di stringhe con modelli di esclusione. Combina i modelli globali, del repository, del progetto e del profilo; un array vuoto mantiene le esclusioni ereditate."
 }

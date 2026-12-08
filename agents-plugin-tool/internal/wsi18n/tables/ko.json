@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "실행",
   "js.alert.command.hold": "1초간 길게 눌러 실행",
   "js.alert.command.exit": "종료 코드 {0}",
-  "js.alerthist.open": "열기"
+  "js.alerthist.open": "열기",
+  "js.settings.key.exec.lock_sync_excludes.label": "원격 동기화 제외",
+  "js.settings.key.exec.lock_sync_excludes.description": "원격 동기화 제외 패턴의 JSON 문자열 배열입니다. 전역, 저장소, 프로젝트 및 프로필 패턴을 합칩니다. 빈 배열은 상속된 제외를 유지합니다."
 }

@@ -7622,5 +7622,7 @@
   "js.alert.command.play": "Ejecutar",
   "js.alert.command.hold": "Mantén pulsado 1 segundo para ejecutar",
   "js.alert.command.exit": "Código de salida {0}",
-  "js.alerthist.open": "Abrir"
+  "js.alerthist.open": "Abrir",
+  "js.settings.key.exec.lock_sync_excludes.label": "Exclusiones de sincronización remota",
+  "js.settings.key.exec.lock_sync_excludes.description": "Matriz JSON de cadenas con patrones de exclusión. Se combinan los patrones globales, del repositorio, del proyecto y del perfil; una matriz vacía conserva las exclusiones heredadas."
 }
