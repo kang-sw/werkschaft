@@ -133,6 +133,36 @@ func (s *Service) Members(ctx context.Context, plugin string, p MembersParams) (
 			return result, invalid("invalid conversation member")
 		}
 	}
+	// Read before caching partial adapter profiles, which may omit a cached name.
+	indices := map[string]int{}
+	for i, u := range result.Users {
+		if u.WorkspaceID == p.WorkspaceID {
+			indices[u.ExtUserID] = i
+		}
+	}
+	ids := []string{}
+	for _, m := range result.Members {
+		i, ok := indices[m.ExtUserID]
+		if !ok || result.Users[i].DisplayName == "" {
+			ids = append(ids, m.ExtUserID)
+		}
+	}
+	if len(ids) > 0 {
+		users, err := s.Store.Users(ctx, UserQuery{PluginID: plugin, WorkspaceID: p.WorkspaceID, IDs: ids})
+		if err != nil {
+			return result, err
+		}
+		for _, u := range users {
+			if i, ok := indices[u.ExtUserID]; ok {
+				if result.Users[i].DisplayName == "" {
+					result.Users[i].DisplayName = u.DisplayName
+				}
+			} else {
+				indices[u.ExtUserID] = len(result.Users)
+				result.Users = append(result.Users, UserProfile{WorkspaceID: u.WorkspaceExtID, ExtUserID: u.ExtUserID, DisplayName: u.DisplayName, Handle: u.Handle, Email: u.Email, Department: u.Department, Title: u.Title, OrgNodeExtID: u.OrgNodeExtID, AvatarExtRef: u.AvatarExtRef, AvatarBlobID: u.AvatarBlobID, IsBot: u.IsBot, IsSelf: u.IsSelf, RawMetaJSON: u.RawMetaJSON})
+			}
+		}
+	}
 	return result, s.cacheUsers(ctx, plugin, result.Users)
 }
 func (s *Service) OpenDM(ctx context.Context, plugin string, p OpenDMParams) (OpenDMResult, error) {
