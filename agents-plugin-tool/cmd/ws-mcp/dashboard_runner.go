@@ -24,6 +24,7 @@ func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func
 }
 
 type companionRunnerHooks struct {
+	sessionRecords *mcp.SessionRecordCaches
 	remote         *remoteMailbox
 	onTurnEnd      func(role, replyID, wsKey, status, errText string)
 	onActivity     func(role, replyID, wsKey string)
@@ -52,6 +53,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		modelWaitSeconds = 0
 	}
 	keys := mcp.NewAgentKeyStore(boards)
+	keys.ShareSessionRecords(companion.sessionRecords)
 	if piRuntime == nil {
 		piRuntime = wspiruntime.NewManager(wspiruntime.Options{})
 	}
@@ -68,7 +70,14 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	if len(parentHarness) > 0 {
 		lookupParentHarness = parentHarness[0]
 	}
+	var runner *wsagent.Runner
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
+	mail.ShareSessionRecords(companion.sessionRecords)
+	render := func(reg wsagent.BackendRegistration) mcp.HostedRender {
+		r := hostedRender(reg, boards, runner)
+		r.SessionRecords = companion.sessionRecords
+		return r
+	}
 	var remote wsagent.RemoteMailHooks
 	wakeRefused, undeliverable, released := mcp.AgentWakeRefused(logw), mcp.AgentWakeUndeliverable(logw), mcp.AgentCheckoutReleased(logw)
 	if companion.remote != nil {
@@ -76,7 +85,6 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		mail.WithRemote(companion.remote, companion.remote)
 		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
 	}
-	var runner *wsagent.Runner
 	runner = wsagent.NewRunner(wsagent.Options{
 		ParentHarness:              lookupParentHarness,
 		RemoteMail:                 remote,
@@ -90,7 +98,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		Backends:                   backends,
 		Keys:                       keys,
 		RenderAgentPlaybook: func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
-			return renderWorkerPlaybook(hostedRender(backends[caller.Harness], boards, runner), caller, ref, resolve)
+			return renderWorkerPlaybook(render(backends[caller.Harness]), caller, ref, resolve)
 		},
 		// A lead session's process runs under a session holder with a lead
 		// key of its own.
@@ -111,19 +119,19 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		// and a lead without ws skills runs the package's lead playbooks as
 		// dashboard commands whose turn carries the playbook body.
 		LeadManual: func(backend, dir, key string) (string, error) {
-			return renderLeadManual(hostedRender(backends[backend], boards, runner), dir, key)
+			return renderLeadManual(render(backends[backend]), dir, key)
 		},
 		WorkerNotes: workerNotesHook(notes),
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
-			return renderWorkerToolCatalog(hostedRender(backends[backend], boards, runner), dir, key, allowedTools, permission)
+			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission)
 		},
 		LeadSessionState: keys.RenderHostedSessionState,
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
-			return renderHostedRestoreBundle(hostedRender(backends[backend], boards, runner), dir, key, cause, children)
+			return renderHostedRestoreBundle(render(backends[backend]), dir, key, cause, children)
 		},
 		PlaybookCommands: hostedPlaybookCommands,
 		ExpandCommand: func(backend, dir, key, name string) (string, error) {
-			return renderLeadPlaybook(hostedRender(backends[backend], boards, runner), dir, key, name)
+			return renderLeadPlaybook(render(backends[backend]), dir, key, name)
 		},
 		Log:                     logw,
 		TrackerChanged:          trackerChanged,

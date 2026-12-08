@@ -78,6 +78,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 		opts.UserAlerts = c.host
 		opts.BoardOwner = true
 		opts.Boards = c.host.boards
+		opts.SessionRecords = c.host.sessionRecords
 		opts.DoStates = c.host.doStates
 		opts.WhiteboardSeen = c.host.whiteboardSeen
 		opts.Notes = c.host.notes

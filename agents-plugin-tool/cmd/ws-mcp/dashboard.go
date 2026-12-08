@@ -127,11 +127,7 @@ func dashboardCommand(args []string) {
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
-	sessions := mcp.NewDashboardSessionSource(boards)
-	// The daemon serves the mailbox from memory: every store call opens (or
-	// reuses) the cache root's persistent instance, holding its restore
-	// ring for the daemon's life. A daemon that loses the dashboard lock
-	// makes no store call, so it never takes the ring.
+	records, sessions := newDaemonSessionRecords(boards)
 	wsmailbox.EnablePersistent()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
@@ -158,7 +154,7 @@ func dashboardCommand(args []string) {
 		}
 	}
 	var companionRT atomic.Pointer[companionRuntime]
-	companionHooks := companionRunnerHooks{
+	companionHooks := companionRunnerHooks{sessionRecords: records,
 		onTurnEnd: func(role, replyID, wsKey, status, errText string) {
 			if rt := companionRT.Load(); rt != nil {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)
@@ -308,9 +304,10 @@ func dashboardCommand(args []string) {
 		})
 	}
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
+	nudges.ShareSessionRecords(records)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,

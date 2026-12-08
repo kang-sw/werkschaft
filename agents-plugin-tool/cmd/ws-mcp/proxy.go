@@ -46,14 +46,15 @@ const hostedCallLinger = 2 * time.Minute
 
 // proxyHost is the daemon's ProxyHandler.
 type proxyHost struct {
-	mini        *wsagent.MiniManager
-	doStates    *wsdostate.DoStateStores
-	dir         string
-	port        int
-	lan         bool
-	buildTime   int64
-	contentHash string
-	logw        io.Writer
+	sessionRecords *mcp.SessionRecordCaches
+	mini           *wsagent.MiniManager
+	doStates       *wsdostate.DoStateStores
+	dir            string
+	port           int
+	lan            bool
+	buildTime      int64
+	contentHash    string
+	logw           io.Writer
 	// configPath is the global config file this daemon's own environment
 	// resolves to; a session anchored at another one (its WS_CONFIG_HOME)
 	// reads a dashboard.lan_enabled that is not this daemon's to follow.
@@ -235,6 +236,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			root = hello.Cwd
 		}
 		opts := mcp.ServerOptions{
+			SessionRecords: h.sessionRecords,
 			BoardOwner:     true,
 			Boards:         h.boards,
 			DoStates:       h.doStates,
