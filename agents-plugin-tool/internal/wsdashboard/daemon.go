@@ -442,6 +442,7 @@ type Daemon struct {
 	convBackfillInFlight    map[string]struct{}
 	convNonHostedReconciled map[string]bool
 	convBackfillWG          sync.WaitGroup
+	convReadQueue           *convReconcileQueue
 	convBackfillClosed      bool // guarded by convBackfillMu; set before convBackfillWG.Wait
 	// insights owns an independent ring observer and Type 4 RAM aggregate.
 	insights        *insightsHost
