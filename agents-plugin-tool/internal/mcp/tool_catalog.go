@@ -41,6 +41,7 @@ func AllToolCatalogMetadata() []ToolCatalogEntry {
 // BriefCatalogOptions uses canonical -> advertised aliases. Namespace changes
 // prose references; RootIdent independently controls the TypeScript root (ws).
 type BriefCatalogOptions struct {
+	Version   string
 	Tiers     []ToolTier
 	Namespace string
 	RootIdent string
@@ -104,7 +105,7 @@ func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptio
 	name, _ := visibleTool["name"].(string)
 	canonical := catalogCanonicalName(name, opts)
 	entry, ok := ToolCatalogMetadata(canonical)
-	if !ok {
+	if !ok || !toolSchemaVisible(entry, opts.Version) {
 		return ToolCatalogDetail{}, false
 	}
 	display := name
@@ -386,7 +387,7 @@ func (s *Server) renderBriefCatalogForTools(visibleTools []map[string]any, tiers
 	}
 	aliases["whiteboard.update"] = "whiteboard_update"
 	return RenderBriefCatalog(visibleTools, BriefCatalogOptions{
-		Tiers: tiers, Namespace: s.runtimeNamespace(),
+		Version: s.version, Tiers: tiers, Namespace: s.runtimeNamespace(),
 		Aliases: aliases,
 		Include: map[string]bool{"whiteboard.update": true},
 	})

@@ -43,7 +43,7 @@ func TestGenerateDeterministicAndTypeChecks(t *testing.T) {
 		t.Fatal(e)
 	}
 	stub, e := goparser.ParseFile(fset, "stub.go", `package mcp
- type ToolCatalogEntry struct {Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
+ type ToolCatalogEntry struct {Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam,DevOnly bool;Params []ToolCatalogParam}
  func stringProperty(description string) map[string]string {return map[string]string{"type":"string","description":description}}
  type ToolCatalogParam struct{Name,TSType,Description string;Optional bool}`, 0)
 	if e != nil {
@@ -211,7 +211,7 @@ func TestGeneratedRuntimeIsolation(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{"go.mod": "module generatedfixture\ngo 1.23\n", "generated.go": string(out), "runtime_test.go": `package mcp
 import "testing"
-type ToolCatalogEntry struct{Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
+type ToolCatalogEntry struct{Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam,DevOnly bool;Params []ToolCatalogParam}
 func stringProperty(description string) map[string]string {return map[string]string{"type":"string","description":description}}
  type ToolCatalogParam struct{Name,TSType,Description string;Optional bool}
 var sharedEnum=[]string{"original"}
@@ -322,6 +322,22 @@ func TestKeywordExportAlias(t *testing.T) {
 	} {
 		if _, err := generate(t, source); err == nil {
 			t.Fatal("invalid alias accepted", source)
+		}
+	}
+}
+
+func TestDevOnlyAnnotation(t *testing.T) {
+	for _, marked := range []bool{false, true} {
+		doc := header
+		if marked {
+			doc = strings.Replace(doc, "@tier 1", "@tier 1\n * @dev_only", 1)
+		}
+		out, err := generate(t, "declare namespace ws { "+doc+" function test(): string; }")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), "DevOnly: true") != marked {
+			t.Fatalf("marked=%v: %s", marked, out)
 		}
 	}
 }

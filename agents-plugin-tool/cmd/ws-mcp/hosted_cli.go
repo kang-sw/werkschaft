@@ -192,7 +192,7 @@ func (c *hostedCLI) run() int {
 		case "info":
 			return c.output("runtime info", "json", map[string]string{"version": version, "source_commit": sourceCommit}, "", nil)
 		case "capabilities":
-			return c.output("runtime capabilities", "json", runtimeCapabilitiesPayload{Version: version, SourceCommit: sourceCommit, MCPProtocol: mcp.ProtocolVersion, Tools: mcp.LeadToolNamesFromEnv(c.env), Commands: runtimeCapabilityCommandNames()}, "", nil)
+			return c.output("runtime capabilities", "json", runtimeCapabilitiesPayload{Version: version, SourceCommit: sourceCommit, MCPProtocol: mcp.ProtocolVersion, Tools: mcp.LeadToolNamesFromEnv(c.env, version), Commands: runtimeCapabilityCommandNames()}, "", nil)
 		}
 	case "doctor", "smoke", "serve":
 		fs := c.flags(args[0])

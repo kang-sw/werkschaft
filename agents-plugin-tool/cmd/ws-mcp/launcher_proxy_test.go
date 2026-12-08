@@ -38,7 +38,7 @@ func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string
 	// sidecar, never an executable version/capabilities probe.
 	metadata := map[string]any{"schema_version": 1, "version": version,
 		"binary_sha256": wsdashboard.ExecutableContentHash(bin),
-		"tools":         mcp.LeadToolNames(), "commands": runtimeCapabilityCommandNames()}
+		"tools":         mcp.LeadToolNames(version), "commands": runtimeCapabilityCommandNames()}
 	metadataJSON, _ := json.Marshal(metadata)
 	if err := os.WriteFile(bin+".metadata.json", metadataJSON, 0o644); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string
 	// its exact inventory is checked separately in main_test.go.
 	contract["plugin_version"] = version
 	legacyTools := map[string]string{}
-	for _, name := range mcp.LeadToolNamesFromEnv([]string{}) {
+	for _, name := range mcp.LeadToolNamesFromEnv([]string{}, version) {
 		legacyTools[name] = ">=" + version
 	}
 	contract["tools"] = legacyTools

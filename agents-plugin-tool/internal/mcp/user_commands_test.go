@@ -174,7 +174,7 @@ func TestUserCommandToolsAreListedOnlyToAHostedLead(t *testing.T) {
 		if !f.listed(name) {
 			t.Fatalf("%s is not listed to a hosted lead", name)
 		}
-		if !slices.Contains(LeadToolNames(), name) {
+		if !slices.Contains(LeadToolNames("dev"), name) {
 			t.Fatalf("the runtime inventory lacks %s", name)
 		}
 	}

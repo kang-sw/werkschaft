@@ -428,7 +428,7 @@ func TestDocCutoverVisibility(t *testing.T) {
 			names := append(slices.Clone(cutoverExecTools), fsReadToolNames...)
 			names = append(names, "fs.edit", "fs.write")
 			for _, name := range names {
-				assertDocVisibility(t, f.server, f.key, name, enabled)
+				assertDocVisibility(t, f.server, f.key, name, enabled && f.server.toolSchemaVisible(name))
 			}
 		})
 	}

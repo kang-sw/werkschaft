@@ -201,7 +201,7 @@ Static content only.
 // ---------------------------------------------------------------------------
 
 func TestPlaybookToolsInLeadToolNames(t *testing.T) {
-	names := LeadToolNames()
+	names := LeadToolNames("dev")
 	has := func(name string) bool {
 		for _, n := range names {
 			if n == name {

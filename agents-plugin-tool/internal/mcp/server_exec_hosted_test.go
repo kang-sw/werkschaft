@@ -200,6 +200,7 @@ func TestExecHostedAgentlessOverride(t *testing.T) {
 	fx := newHostedExecFixture(t, 5*time.Second)
 	t.Setenv(envNoAgent, "1")
 	fx.s.execCutover = wsagent.BackendAgy
+	fx.s.version = "dev"
 	for _, value := range []string{"0", "1"} {
 		fx.s.env = newProcEnv(append(fx.s.environ(), envNoAgent+"="+value))
 		for _, name := range wsagent.ExecWSTools {

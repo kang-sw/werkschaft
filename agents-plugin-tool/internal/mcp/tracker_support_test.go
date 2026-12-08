@@ -290,7 +290,7 @@ func TestHiddenToolsListedOnlyWhenAllowlisted(t *testing.T) {
 		if strings.Contains(list, `"`+name+`"`) {
 			t.Errorf("a lead's tools/list shows %s", name)
 		}
-		if slices.Contains(LeadToolNames(), name) {
+		if slices.Contains(LeadToolNames("dev"), name) {
 			t.Errorf("LeadToolNames shows %s", name)
 		}
 	}
@@ -307,7 +307,7 @@ func TestHiddenToolsListedOnlyWhenAllowlisted(t *testing.T) {
 	t.Setenv("WS_MCP_ALLOWED_TOOLS", supportAllowlist)
 	list = callToolsList(t, f.s)
 	for _, name := range []string{trackerShowTool, trackerUITool} {
-		if !strings.Contains(list, `"`+name+`"`) || !slices.Contains(LeadToolNames(), name) {
+		if !strings.Contains(list, `"`+name+`"`) || !slices.Contains(LeadToolNames("dev"), name) {
 			t.Fatalf("an allowlist naming %s should list it: %s", name, list)
 		}
 	}

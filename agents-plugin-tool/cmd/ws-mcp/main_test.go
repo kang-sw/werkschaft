@@ -198,7 +198,7 @@ func TestRuntimeCapabilitiesCommandReportsLegacyCallerSurface(t *testing.T) {
 	}
 	// A pinned ws launcher keeps its full caller policy even though the only
 	// packaged runtime.json now describes the agentless wsflow launcher.
-	wantTools := mcp.LeadToolNamesFromEnv([]string{})
+	wantTools := mcp.LeadToolNamesFromEnv([]string{}, version)
 	slices.Sort(got.Tools)
 	if !slices.Equal(got.Tools, wantTools) {
 		t.Fatalf("tools = %v, want full caller policy tools %v", got.Tools, wantTools)
