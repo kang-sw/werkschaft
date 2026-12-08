@@ -263,7 +263,6 @@ func (d *Daemon) poll(interval time.Duration) {
 		interval = DefaultPollInterval
 	}
 	phase := wsstate.BeginStartupPhase()
-	d.index.HydrateFromSnapshot(d.metaSnap)
 	d.index.Refresh()
 	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
@@ -297,6 +296,7 @@ func (d *Daemon) poll(interval time.Duration) {
 			d.pokeHires()
 		case <-clock.C:
 			d.index.RefreshClock()
+			d.sweepSnapshotCache(time.Now())
 		case <-prune.C:
 			d.pruneSessionsTick(time.Now())
 		}
@@ -311,8 +311,8 @@ func (d *Daemon) Index() *Index { return d.index }
 // daemon stayed on legacy files after ErrCutoverUnsupported.
 func (d *Daemon) Meta() *wsmeta.Store { return d.meta }
 
-// MetaSnapshot returns the startup SQLite snapshot loaded under
-// dashboard.lock, or nil in legacy fallback.
+// MetaSnapshot returns recovery metadata only during startup callbacks.
+// The daemon releases the snapshot before StartDaemon returns.
 func (d *Daemon) MetaSnapshot() *wsmeta.Snapshot { return d.metaSnap }
 
 // Endpoint returns what the daemon wrote to its endpoint file.
@@ -482,3 +482,36 @@ func (d *Daemon) InitialRefreshDone() <-chan struct{} {
 }
 
 var noInitialRefresh = func() <-chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// viewedSnapshotPaths captures active sessions and stream dependencies without
+// holding cache locks. It also protects new viewers between periodic sweeps.
+func (d *Daemon) viewedSnapshotPaths() map[string]bool {
+	paths := map[string]bool{}
+	if d.index != nil {
+		for _, s := range d.index.Sessions() {
+			if d.regLive(s.Registration, time.Now()) {
+				paths[wslive.SnapshotPath(SessionDir(d.dir, s.ReplyID))] = true
+			}
+		}
+	}
+	if d.broker == nil {
+		return paths
+	}
+	d.broker.mu.Lock()
+	defer d.broker.mu.Unlock()
+	for sub := range d.broker.subs {
+		for dep := range sub.deps {
+			id, ok := strings.CutPrefix(dep, "live:")
+			if ok && ValidReplyID(id) {
+				paths[wslive.SnapshotPath(SessionDir(d.dir, id))] = true
+			}
+		}
+	}
+	return paths
+}
+
+func (d *Daemon) sweepSnapshotCache(now time.Time) {
+	if d.snapshots != nil {
+		d.snapshots.sweepAt(now)
+	}
+}

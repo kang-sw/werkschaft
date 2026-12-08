@@ -28,7 +28,7 @@ const ticketMapVersion = 1
 // ticketMapRootCap bounds how many project roots keep map documents and a
 // memoized result in a long-lived daemon; the least recently built root past
 // the cap drops both.
-const ticketMapRootCap = 16
+const ticketMapRootCap = 4
 
 // ticketMapOpenStatuses are the status directories a map build lists, in
 // ticketStatusRank order. Closed tickets are never listed; they are found by a

@@ -771,7 +771,7 @@ type Daemon struct {
 
 	// meta is the single daemon-owned SQLite metadata store after cutover
 	// (nil in legacy fallback); metaSnap is the startup snapshot read once
-	// under dashboard.lock.
+	// under dashboard.lock and released before serving requests.
 	meta     *wsmeta.Store
 	metaSnap *wsmeta.Snapshot
 
