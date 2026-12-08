@@ -3,41 +3,9 @@ package wsconfig
 import (
 	"encoding/json"
 	"maps"
-	"sync"
 )
 
-// The byte slices come from wsstate's immutable read cache. Their identity is
-// the generation: a re-read or invalidation supplies a different allocation.
-// Keep decoded snapshots private because normalization and callers edit maps.
-var parsedConfigCache struct {
-	sync.Mutex
-	entries map[string]parsedConfigEntry
-}
-
-type parsedConfigEntry struct {
-	raw []byte
-	cfg Config
-	err error
-}
-
-func parseConfigCached(path string, raw []byte) (Config, error) {
-	parsedConfigCache.Lock()
-	defer parsedConfigCache.Unlock()
-	entry, ok := parsedConfigCache.entries[path]
-	if !ok || len(raw) == 0 || len(raw) != len(entry.raw) || &raw[0] != &entry.raw[0] {
-		entry = parsedConfigEntry{raw: raw}
-		entry.err = json.Unmarshal(raw, &entry.cfg)
-		if parsedConfigCache.entries == nil {
-			parsedConfigCache.entries = make(map[string]parsedConfigEntry)
-		}
-		parsedConfigCache.entries[path] = entry
-	}
-	if entry.err != nil {
-		return Config{}, entry.err
-	}
-	return cloneConfig(entry.cfg), nil
-}
-
+// cloneConfig is reserved for mutable editing and presentation boundaries.
 func cloneConfig(cfg Config) Config {
 	cfg.Overrides = maps.Clone(cfg.Overrides)
 	cfg.Agents.Tiers = maps.Clone(cfg.Agents.Tiers)

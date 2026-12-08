@@ -40,7 +40,7 @@ func ReadStoredConfig(opts Options, scope Scope) (Config, string, error) {
 	if err != nil {
 		return Config{}, "", err
 	}
-	raw, err := wsstate.ReadFileCached(path)
+	raw, err := wsstate.ReadFileOnce(path)
 	if os.IsNotExist(err) {
 		raw, err = nil, nil
 	}

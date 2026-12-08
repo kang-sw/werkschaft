@@ -1,0 +1,431 @@
+package wsconfig
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func writeTestNotifyEndpoint(t *testing.T, dashboardDir, token string, rawURL string) {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dashboardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	epPath := filepath.Join(dashboardDir, "endpoint.json")
+	payload, err := json.Marshal(map[string]any{
+		"schema_version": 1,
+		"port":           port,
+		"pid":            os.Getpid(),
+		"token":          token,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(epPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	InvalidatePath(epPath)
+}
+
+func TestNotifyChangedBestEffortHTTPAndPayload(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+
+	var (
+		mu      sync.Mutex
+		gotPath string
+		gotAuth string
+		gotOrig string
+		calls   int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		calls++
+		gotPath = body.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotOrig = r.Header.Get("Origin")
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	writeTestNotifyEndpoint(t, filepath.Join(cacheHome, "dashboard"), "notify-secret", srv.URL)
+	target := filepath.Join(t.TempDir(), "nested", "..", "config.json")
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+	if gotPath != filepath.Clean(target) {
+		t.Fatalf("path = %q, want %q", gotPath, filepath.Clean(target))
+	}
+	if gotAuth != "Bearer notify-secret" {
+		t.Fatalf("Authorization = %q, want Bearer notify-secret", gotAuth)
+	}
+	if gotOrig != "" {
+		t.Fatalf("Origin = %q, want empty", gotOrig)
+	}
+}
+
+func TestNotifyChangedDerivesCacheRootFromProjectConfigPath(t *testing.T) {
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
+	projCache := t.TempDir()
+
+	var (
+		mu      sync.Mutex
+		gotPath string
+		calls   int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		calls++
+		gotPath = body.Path
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	writeTestNotifyEndpoint(t, filepath.Join(projCache, "dashboard"), "proj-secret", srv.URL)
+	target := filepath.Join(projCache, "proj", "abcd1234", "config.json")
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 || gotPath != target {
+		t.Fatalf("calls=%d path=%q, want 1 and %q", calls, gotPath, target)
+	}
+}
+
+func TestNotifyChangedInProcessSuppressionSkipsHTTPAndUnregisters(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+	dashboardDir := filepath.Join(cacheHome, "dashboard")
+
+	var (
+		mu        sync.Mutex
+		httpCalls int
+		inProc    []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		httpCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	writeTestNotifyEndpoint(t, dashboardDir, "suppressed-secret", srv.URL)
+	unregister := RegisterInProcessNotify(dashboardDir, func(path string) {
+		mu.Lock()
+		inProc = append(inProc, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregister)
+
+	target := filepath.Join(t.TempDir(), "config.json")
+	NotifyChanged(target)
+
+	mu.Lock()
+	if httpCalls != 0 || len(inProc) != 1 || inProc[0] != target {
+		mu.Unlock()
+		t.Fatalf("while suppressed: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+	mu.Unlock()
+
+	unregister()
+	unregister() // idempotent
+
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if httpCalls != 1 || len(inProc) != 1 {
+		t.Fatalf("after unregister: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+}
+
+func TestNotifyChangedBestEffortIgnoresMissingAndStaleEndpoint(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+	dashboardDir := filepath.Join(cacheHome, "dashboard")
+
+	// Empty path and missing endpoint must be silent no-ops.
+	NotifyChanged("")
+	NotifyChanged("   ")
+	target := filepath.Join(t.TempDir(), "config.json")
+	NotifyChanged(target)
+
+	// Closed server triggers connection refusal + endpoint read-cache invalidation.
+	dead := httptest.NewServer(http.NewServeMux())
+	deadURL := dead.URL
+	dead.Close()
+	writeTestNotifyEndpoint(t, dashboardDir, "dead-secret", deadURL)
+	NotifyChanged(target)
+
+	// Writing a live endpoint after invalidation is observed on the next notify.
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer live.Close()
+
+	// Write live endpoint directly without manual cache invalidation to prove
+	// the failed NotifyChanged invalidated the dead endpoint from the 2s lease.
+	u, err := url.Parse(live.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	livePayload, err := json.Marshal(map[string]any{
+		"schema_version": 1,
+		"port":           port,
+		"pid":            os.Getpid(),
+		"token":          "live-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dashboardDir, "endpoint.json"), livePayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("calls after replacing dead endpoint = %d, want 1", calls)
+	}
+}
+
+func TestNotifyChangedCustomCacheHomeForGlobalAndRepoPaths(t *testing.T) {
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
+	customCache := t.TempDir()
+
+	var (
+		mu           sync.Mutex
+		defaultCalls int
+		customPaths  []string
+	)
+	defaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defaultCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer defaultSrv.Close()
+	writeTestNotifyEndpoint(t, filepath.Join(defaultCache, "dashboard"), "default-secret", defaultSrv.URL)
+
+	customSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		customPaths = append(customPaths, body.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer customSrv.Close()
+	customDash := filepath.Join(customCache, "dashboard")
+	writeTestNotifyEndpoint(t, customDash, "custom-secret", customSrv.URL)
+
+	configHome := t.TempDir()
+	repoRoot := t.TempDir()
+	globalOpts := Options{CacheHome: customCache, ConfigHome: configHome}
+	globalPath, err := GlobalPath(globalOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoOpts := Options{CacheHome: customCache, RepoRoot: repoRoot}
+	repoPath, ok := RepoPath(repoOpts)
+	if !ok {
+		t.Fatal("RepoPath returned ok=false")
+	}
+
+	NotifyChanged(globalPath)
+	NotifyChanged(repoPath)
+
+	mu.Lock()
+	if defaultCalls != 0 || len(customPaths) != 2 || customPaths[0] != globalPath || customPaths[1] != repoPath {
+		mu.Unlock()
+		t.Fatalf("custom notify routing failed: defaultCalls=%d customPaths=%v", defaultCalls, customPaths)
+	}
+	mu.Unlock()
+
+	// Local suppression for customDash still suppresses NotifyChanged for both paths.
+	unreg := RegisterInProcessNotify(customDash, nil)
+	defer unreg()
+	NotifyChanged(globalPath)
+	NotifyChanged(repoPath)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(customPaths) != 2 {
+		t.Fatalf("suppression on customDash failed: customPaths=%v", customPaths)
+	}
+}
+
+func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
+	cacheHome := t.TempDir()
+	base := t.TempDir()
+	for i := range maxNotifyScopeEntries + 32 {
+		_, err := GlobalPath(Options{
+			CacheHome:  cacheHome,
+			ConfigHome: filepath.Join(base, strconv.Itoa(i)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	notifyScopeCache.mu.Lock()
+	n := len(notifyScopeCache.entries)
+	notifyScopeCache.mu.Unlock()
+	if n > maxNotifyScopeEntries {
+		t.Fatalf("notifyScopeCache size = %d, exceeds bound %d", n, maxNotifyScopeEntries)
+	}
+}
+
+func TestNotifyChangedDefaultAfterCustomCacheHomeRouting(t *testing.T) {
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
+	customCache := t.TempDir()
+
+	var (
+		mu           sync.Mutex
+		defaultCalls int
+		customCalls  int
+	)
+	defaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defaultCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer defaultSrv.Close()
+	writeTestNotifyEndpoint(t, filepath.Join(defaultCache, "dashboard"), "default-secret", defaultSrv.URL)
+
+	customSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		customCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer customSrv.Close()
+	writeTestNotifyEndpoint(t, filepath.Join(customCache, "dashboard"), "custom-secret", customSrv.URL)
+
+	configHome := t.TempDir()
+	customPath, err := GlobalPath(Options{CacheHome: customCache, ConfigHome: configHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(customPath)
+
+	// Re-resolving the same config path with default options must clear the stale custom mapping.
+	defaultPath, err := GlobalPath(Options{ConfigHome: configHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultPath != customPath {
+		t.Fatalf("paths differ: %q vs %q", defaultPath, customPath)
+	}
+	NotifyChanged(defaultPath)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if customCalls != 1 || defaultCalls != 1 {
+		t.Fatalf("customCalls=%d defaultCalls=%d, want 1 and 1", customCalls, defaultCalls)
+	}
+}
+
+func TestNotifyChangedMissingThenNewEndpointWithinLeaseWindow(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+	dashboardDir := filepath.Join(cacheHome, "dashboard")
+	target := filepath.Join(t.TempDir(), "config.json")
+
+	// First notify observes no endpoint.json; missing state must not suppress a
+	// daemon that starts within the 2s lease window.
+	NotifyChanged(target)
+
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	// Write endpoint.json directly without manual wsstate.InvalidateReadCache.
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dashboardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"schema_version": 1,
+		"port":           port,
+		"pid":            os.Getpid(),
+		"token":          "fresh-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dashboardDir, "endpoint.json"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("calls after daemon start within lease = %d, want 1", calls)
+	}
+}

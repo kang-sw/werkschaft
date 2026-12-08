@@ -27,8 +27,8 @@ func readCacheFileReads() int64 {
 // TestKeyedCallReadsKeyAndConfigAtMostOnce: the keyed gate, the handler's
 // root resolution, the config session overlay, and the mailbox piggyback all
 // resolve key.json, and config.get reads the config files; an unchanged file
-// is served by one stat, and a changed one (by any process) is read once and
-// picked up by the very next call.
+// is served from RAM. Config publication reloads before returning; the next
+// keyed call performs zero config reads. Session-key validation retains its stat.
 func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 	server, _, key := manifestServer(t)
 	dirs, err := server.sessions.dirs()
@@ -61,7 +61,7 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		if err := wsstate.AtomicReplaceFile(tmp, configPath); err != nil {
 			t.Fatal(err)
 		}
-		wsstate.InvalidateReadCache(configPath) // same contract as wsconfig writers
+		wsconfig.InvalidatePath(configPath) // same contract as wsconfig writers
 	}
 	id := 961000
 	get := func() (any, int64) {
@@ -94,9 +94,9 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		t.Fatalf("call after a config change = %v, want 9", value)
 	}
 	settle(configPath)
-	wsstate.InvalidateReadCache(configPath)
-	if value, reads := get(); value != float64(9) || reads != 1 {
-		t.Fatalf("call after a settled config change = %v with %d file reads, want 9 and one", value, reads)
+	wsconfig.InvalidatePath(configPath)
+	if value, reads := get(); value != float64(9) || reads != 0 {
+		t.Fatalf("call after a settled config change = %v with %d file reads, want 9 and none", value, reads)
 	}
 
 	// key.json gains a session override: the next call sees it, and the

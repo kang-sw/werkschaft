@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // writeRepoConfig writes a committed repo-scope config file
@@ -26,7 +24,7 @@ func writeRepoConfig(t *testing.T, root string, overrides map[string]string) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), append(raw, '\n'), 0o644); err != nil {
 		t.Fatalf("write repo config: %v", err)
 	}
-	wsstate.InvalidateReadCache(filepath.Join(dir, "config.json"))
+	InvalidatePath(filepath.Join(dir, "config.json"))
 }
 
 // newRepoTestResolver builds a Resolver whose project/global scopes are isolated

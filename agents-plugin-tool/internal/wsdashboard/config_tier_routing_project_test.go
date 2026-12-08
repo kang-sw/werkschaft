@@ -72,6 +72,7 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+legacy+`}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path) // Fixture publishes before opening the stored revision.
 	seeded := stored(wsconfig.ScopeProject)
 	changed := strings.Replace(legacy, "m-p", "different-model", 1)
 	if code, body := save("project", "set", changed, seeded.Revision); code != 400 || !strings.Contains(body, "only be added or changed in Global scope") {

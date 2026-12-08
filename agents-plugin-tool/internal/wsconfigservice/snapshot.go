@@ -46,6 +46,8 @@ type SessionLayer struct {
 }
 
 type Layers struct {
+	// Agents is the immutable revision-cached merged view, when the caller has config options.
+	Agents           *wsconfig.Config
 	Files            map[wsconfig.Scope]wsconfig.Config
 	Session          SessionLayer
 	SessionAvailable bool
@@ -141,7 +143,12 @@ func buildEntry(rule Rule, selectors map[string]string, scope wsconfig.Scope, la
 	e.Seed = rule.Seed
 	harness := selectors["harness"]
 	if rule.Key == "agents.tier" {
-		tier := wsconfig.InspectTier(layers.Files, selectors["tier"], harness)
+		var tier wsconfig.TierInspection
+		if layers.Agents != nil {
+			tier = wsconfig.InspectTier(layers.Files, selectors["tier"], harness, *layers.Agents)
+		} else {
+			tier = wsconfig.InspectTier(layers.Files, selectors["tier"], harness)
+		}
 		e.Default, e.Value, e.SourceScope, e.SourceBucket = tier.Default, tier.Value, tier.Scope, tier.Bucket
 		for _, s := range precedence {
 			leaf, present := tier.Layers[s]

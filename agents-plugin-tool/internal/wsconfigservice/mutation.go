@@ -199,40 +199,53 @@ func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 	if m.Key == "agents.tier" {
 		return layers
 	}
-	file := layers.Files[scope]
-	values := file.Overrides
-	if scope == wsconfig.ScopeSession {
-		values = layers.Session.Own
+	files := maps.Clone(layers.Files)
+	if files == nil {
+		files = make(map[wsconfig.Scope]wsconfig.Config)
 	}
+	layers.Files = files
+	file := layers.Files[scope]
 	if m.Structured != nil || m.IsStructured {
-		if file.StructuredOverrides == nil {
-			file.StructuredOverrides = make(map[string]json.RawMessage)
+		structured := make(map[string]json.RawMessage, len(file.StructuredOverrides))
+		for k, v := range file.StructuredOverrides {
+			structured[k] = slices.Clone(v)
 		}
 		if m.Action == "reset" {
-			delete(file.StructuredOverrides, m.StoredKey)
+			delete(structured, m.StoredKey)
 		} else {
-			file.StructuredOverrides[m.StoredKey] = m.Structured
+			structured[m.StoredKey] = slices.Clone(m.Structured)
+		}
+		file.StructuredOverrides = structured
+	} else if scope == wsconfig.ScopeSession {
+		own := maps.Clone(layers.Session.Own)
+		if own == nil {
+			own = make(map[string]string)
+		}
+		if m.Action == "reset" {
+			delete(own, m.StoredKey)
+		} else {
+			own[m.StoredKey] = m.Scalar
+		}
+		layers.Session.Own = own
+		if m.Action == "set" {
+			effective := maps.Clone(layers.Session.Effective)
+			if effective == nil {
+				effective = make(map[string]string)
+			}
+			effective[m.StoredKey] = m.Scalar
+			layers.Session.Effective = effective
 		}
 	} else {
-		if values == nil {
-			values = make(map[string]string)
+		overrides := maps.Clone(file.Overrides)
+		if overrides == nil {
+			overrides = make(map[string]string)
 		}
 		if m.Action == "reset" {
-			delete(values, m.StoredKey)
+			delete(overrides, m.StoredKey)
 		} else {
-			values[m.StoredKey] = m.Scalar
+			overrides[m.StoredKey] = m.Scalar
 		}
-		if scope == wsconfig.ScopeSession {
-			layers.Session.Own = values
-			if m.Action == "set" {
-				if layers.Session.Effective == nil {
-					layers.Session.Effective = make(map[string]string)
-				}
-				layers.Session.Effective[m.StoredKey] = m.Scalar
-			}
-		} else {
-			file.Overrides = values
-		}
+		file.Overrides = overrides
 	}
 	layers.Files[scope] = file
 	return layers

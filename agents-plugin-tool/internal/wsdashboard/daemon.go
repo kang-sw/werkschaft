@@ -782,6 +782,17 @@ type Daemon struct {
 	metaClosed bool
 	metaWG     sync.WaitGroup
 
+	// configChangedMu/configChangedClosed/configChangedWG gate /config/changed
+	// requests so Close refuses new callers (503) and drains in-flight
+	// invalidations before closing wsconfig watchers.
+	configChangedMu        sync.RWMutex
+	configChangedClosed    bool
+	configChangedWG        sync.WaitGroup
+	unregisterConfigNotify func()
+	// onConfigChanged is a nil-in-production test seam invoked in
+	// handleConfigChanged right before wsconfig.InvalidatePath.
+	onConfigChanged func(path string)
+
 	// daemonBridge holds local-viewer shell tab heartbeats, per-tab push
 	// channels, and pending 1-click confirmations / bridge replies (daemon_bridge.go).
 	daemonBridge                  daemonBridge

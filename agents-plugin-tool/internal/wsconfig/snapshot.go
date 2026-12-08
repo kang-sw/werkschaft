@@ -2,6 +2,7 @@ package wsconfig
 
 // FileLayers captures the raw config from each file scope once. A caller
 // supplies the worktree root only when its inspection context is known.
+// The returned Config maps are shared immutable views; editing boundaries copy them.
 func FileLayers(opts Options) (map[Scope]Config, error) {
 	layers := make(map[Scope]Config, 3)
 	var err error
@@ -38,7 +39,8 @@ type TierLayer struct {
 	Legacy   bool
 }
 
-func InspectTier(files map[Scope]Config, tier, harness string) TierInspection {
+// effective, when supplied, is the revision-cached merged view for files.
+func InspectTier(files map[Scope]Config, tier, harness string, effective ...Config) TierInspection {
 	global, project := files[ScopeGlobal], files[ScopeProject]
 	result := TierInspection{Scope: ScopeBuiltin, Layers: make(map[Scope]TierLayer, 2)}
 	if harness == "werk" || harness == "pi-rpc" {
@@ -65,8 +67,14 @@ func InspectTier(files map[Scope]Config, tier, harness string) TierInspection {
 		}
 		return result
 	}
-	result.Default, _, _ = resolveAliasMapping(effectiveAgentConfig(), tier, "", harness)
-	result.Value, result.Bucket, _ = resolveAliasMapping(effectiveAgentConfig(global, project), tier, "", harness)
+	result.Default, _, _ = resolveAliasMapping(builtinSnapshot(), tier, "", harness)
+	var merged Config
+	if len(effective) > 0 {
+		merged = effective[0]
+	} else {
+		merged = effectiveAgentConfig(global, project)
+	}
+	result.Value, result.Bucket, _ = resolveAliasMapping(merged, tier, "", harness)
 	scopes := []Scope{ScopeProject, ScopeGlobal}
 	// A legacy-seeded codex bucket is the codex harness's own slot, which
 	// config.resolve_agent already reports on codex; show it that way.

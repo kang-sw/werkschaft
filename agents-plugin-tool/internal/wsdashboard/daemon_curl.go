@@ -71,6 +71,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	MetaUnregisterCheckPath:    false,
 	MetaPrunePath:              false,
 	"/internal/user-alert":     false,
+	ConfigChangedPath:          false,
 	"/agents/by-token/":        false,
 	pwaPrefix:                  true,
 	"publicAsset":              true,
@@ -154,6 +155,8 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	case lower == strings.ToLower(LockWakePath) || strings.HasPrefix(lower, strings.ToLower(LockWakePath)+"/"):
 		return true
 	case lower == strings.ToLower(companionChangedPath) || strings.HasPrefix(lower, strings.ToLower(companionChangedPath)+"/"):
+		return true
+	case lower == strings.ToLower(ConfigChangedPath) || strings.HasPrefix(lower, strings.ToLower(ConfigChangedPath)+"/"):
 		return true
 	}
 	return false

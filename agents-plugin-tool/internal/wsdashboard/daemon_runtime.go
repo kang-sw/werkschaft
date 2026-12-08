@@ -337,6 +337,7 @@ func (d *Daemon) Close() {
 		d.director.stop()
 		d.closeGuideMonitors()
 		d.closeMeta()
+		d.closeConfigChanged()
 		d.accountSignIn.stop()
 		d.slotSignIn.stop()
 		d.harnessAuth.stop()
@@ -462,6 +463,7 @@ func (d *Daemon) Close() {
 		d.closeCompanionMemory()
 		d.companionPresence.cancel()
 		d.closeCompanionMessengerRing()
+		d.closeConfigWatchers()
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
 		if d.endLog != nil {

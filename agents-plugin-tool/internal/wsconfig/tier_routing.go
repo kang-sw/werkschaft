@@ -1082,7 +1082,18 @@ func NewProjectTierGraph(roles []TierRole, project, global TierRouting, aliases 
 // read under the config lock. Existing dangling targets can survive a save,
 // while any pointer added or edited by the save must resolve by name.
 func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []TierRole, harnesses []string, current Config) error {
-	global, _, globalErr := LoadTierRoutingRevision(opts)
+	path, pathErr := GlobalPath(opts)
+	if pathErr != nil {
+		return pathErr
+	}
+	fresh, globalErr := readConfigFresh(path)
+	var global TierRouting
+	if globalErr == nil {
+		global, globalErr = ParseTierRouting(fresh.StructuredOverrides[ItemAgentTierRouting])
+		if globalErr == nil {
+			globalErr = ValidateTierRoutingScope(global, ScopeGlobal)
+		}
+	}
 	graph := NewProjectTierGraph(roles, routing, global, nil, harnesses, globalErr)
 	if err := graph.Err(); err != nil {
 		return err
