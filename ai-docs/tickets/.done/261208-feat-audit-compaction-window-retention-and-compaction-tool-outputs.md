@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 33a6263c9a6e9d88
 sage-review-completeness-reviewed: 33a6263c9a6e9d88
+completed: 2026-12-09
 ---
 
 # Audit compaction-window retention and compaction tool outputs
