@@ -278,7 +278,9 @@ func railSnapshotChanged(cached *wslive.Snapshot, r pageReader, replyID string, 
 		return false
 	}
 	last := r.snapshots.lastKnown(r.dir, replyID)
-	if cached == last {
+	// Eviction discards validation state, not evidence of a snapshot change.
+	// Keep the rail-owned value until the session revision changes.
+	if last == nil || cached == last {
 		return false
 	}
 	cp, ce := adapterStampOf(cached, now)

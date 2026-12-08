@@ -117,9 +117,9 @@ func TestStartDaemonCutoverImportsLegacyAndClosesMetaBeforeUnlock(t *testing.T) 
 	if err != nil {
 		t.Fatalf("StartDaemon: %v", err)
 	}
-	if d1.Meta() == nil || d1.MetaSnapshot() == nil {
+	if d1.Meta() == nil || d1.metaSnap != nil || d1.MetaSnapshot() == nil {
 		d1.Close()
-		t.Fatal("expected SQLite meta store and snapshot after cutover")
+		t.Fatal("expected held SQLite store, released internal snapshot, and usable external snapshot after cutover")
 	}
 	if !agents.metaBound.Load() || !agents.validator.Load() || !support.loadedMeta.Load() {
 		d1.Close()

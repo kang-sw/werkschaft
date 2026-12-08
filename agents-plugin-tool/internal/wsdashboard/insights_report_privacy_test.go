@@ -81,11 +81,15 @@ func TestInsightsEditorialPrivacyFreezesLiveIDsAndReopens(t *testing.T) {
 	for _, replacement := range []bool{false, true} {
 		t.Run(fmt.Sprint(replacement), func(t *testing.T) {
 			d, _, _ := seedEditorialHost(t)
-			d.metaSnap = &wsmeta.Snapshot{Records: map[string]wsmeta.AgentRecord{}}
 			if replacement {
-				d.metaSnap.Records["live-reply"] = wsmeta.AgentRecord{JSON: json.RawMessage("{\"backend_session_id\":\"sess-original\"}")}
+				if _, err := d.meta.Cutover(context.Background(), wsmeta.CutoverOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := d.meta.PutRecord(context.Background(), "livereply", "", []byte("{\"backend_session_id\":\"sess-original\"}")); err != nil {
+					t.Fatal(err)
+				}
 			}
-			agents := &insightsPrivacyAgents{ids: []string{"live-reply", "sess-alpha"}}
+			agents := &insightsPrivacyAgents{ids: []string{"livereply", "sess-alpha"}}
 			d.agents = agents
 			before := wsstate.FileIOCounters()
 			privacy := d.reportPrivacy(d.insightsOverview("7d", "all", "", time.Now()))
@@ -116,7 +120,7 @@ func TestInsightsEditorialPrivacyFreezesLiveIDsAndReopens(t *testing.T) {
 			var started map[string]string
 			_ = json.Unmarshal(response.Body.Bytes(), &started)
 			wstestutil.WaitSignal(t, "job owns admission snapshot", entered)
-			agents.ids = []string{"live-reply", "sess-later"}
+			agents.ids = []string{"livereply", "sess-later"}
 			unblock()
 			job := waitReportJob(t, d, started["job_id"])
 			if job.Status != "done" {
@@ -129,7 +133,7 @@ func TestInsightsEditorialPrivacyFreezesLiveIDsAndReopens(t *testing.T) {
 			for _, reopen := range []bool{false, true} {
 				if reopen {
 					d.closeInsightsReports()
-					d.agents, d.metaSnap = nil, nil
+					d.agents = nil
 					d.openInsightsReports()
 				}
 				shared := reportRequest(t, d, "GET", "/api/insights/reports/"+job.ReportID+"/download?variant=shareable", "")

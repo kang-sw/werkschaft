@@ -38,6 +38,7 @@ type FileCache[T any] struct {
 	entries map[string]fileCacheEntry[T]
 	checks  map[string]fileCacheCheck // validation retained for uncached loads
 	slots   map[string]*fileCacheSlot // per-path I/O singleflight
+	seq     uint64                    // monotonic access counter for LRU order
 	// hits and misses count the loads served from the cache and the ones
 	// that read the file; a load of a file that does not stat is neither.
 	hits, misses atomic.Int64
@@ -53,16 +54,19 @@ type fileCacheSlot struct {
 }
 
 type fileCacheEntry[T any] struct {
-	info      os.FileInfo // retained for identity-checked reads
-	size, mod int64
-	val       T
-	checkedAt time.Time
-	racy      bool
+	info       os.FileInfo // retained for identity-checked reads
+	size, mod  int64
+	val        T
+	checkedAt  time.Time
+	lastUsedAt time.Time
+	seq        uint64
+	racy       bool
 }
 
 type fileCacheCheck struct {
 	info os.FileInfo // nil when stat failed; the loader still runs every time
 	at   time.Time
+	seq  uint64
 }
 
 // fileCacheRacyWindow is how recently a file may have been modified and
@@ -126,6 +130,16 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	c.mu.Unlock()
 	now := clock()
 	if elapsed := now.Sub(e.checkedAt); ok && elapsed >= 0 && elapsed < fileCacheValidationInterval {
+		c.mu.Lock()
+		if c.slots[path] == slot && slot.generation == generation {
+			if cur, still := c.entries[path]; still {
+				c.seq++
+				cur.lastUsedAt = now
+				cur.seq = c.seq
+				c.entries[path] = cur
+			}
+		}
+		c.mu.Unlock()
 		c.hits.Add(1)
 		return e.val, nil
 	}
@@ -146,6 +160,8 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 			if c.checks == nil {
 				c.checks = map[string]fileCacheCheck{}
 			}
+			c.seq++
+			check.seq = c.seq
 			c.checks[path] = check
 		}
 		c.mu.Unlock()
@@ -156,6 +172,9 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 		e.checkedAt = now
 		c.mu.Lock()
 		if c.slots[path] == slot && slot.generation == generation {
+			c.seq++
+			e.lastUsedAt = now
+			e.seq = c.seq
 			c.entries[path] = e
 		}
 		c.mu.Unlock()
@@ -177,6 +196,8 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 		if c.checks == nil {
 			c.checks = map[string]fileCacheCheck{}
 		}
+		c.seq++
+		check.seq = c.seq
 		c.checks[path] = check
 		return v, err
 	}
@@ -184,12 +205,19 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	if c.entries == nil {
 		c.entries = map[string]fileCacheEntry[T]{}
 	}
-	c.entries[path] = fileCacheEntry[T]{info: info, size: size, mod: mod, val: v, checkedAt: check.at, racy: racy}
+	c.seq++
+	c.entries[path] = fileCacheEntry[T]{info: info, size: size, mod: mod, val: v, checkedAt: check.at, lastUsedAt: now, seq: c.seq, racy: racy}
 	return v, nil
 }
 
 func (c *FileCache[T]) forget(path string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
+	if slot := c.slots[path]; slot != nil {
+		slot.generation++
+	}
 	delete(c.entries, path)
 	delete(c.checks, path)
 	delete(c.slots, path)
@@ -269,4 +297,114 @@ func (c *FileCache[T]) cachedPaths() []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+type fileCacheEntrySnapshot[T any] struct {
+	path       string
+	val        T
+	lastUsedAt time.Time
+	seq        uint64
+}
+
+type fileCacheCheckSnapshot struct {
+	path string
+	at   time.Time
+	seq  uint64
+}
+
+func (c *FileCache[T]) clock() time.Time {
+	if c == nil {
+		return time.Now()
+	}
+	c.mu.Lock()
+	fn := c.now
+	c.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}
+
+func (c *FileCache[T]) entryAndCheckCounts() (int, int) {
+	if c == nil {
+		return 0, 0
+	}
+	c.mu.Lock()
+	entries, checks := len(c.entries), len(c.checks)
+	c.mu.Unlock()
+	return entries, checks
+}
+
+// snapshotForEviction copies entry and check metadata in memory for eviction
+// classification outside FileCache.mu.
+func (c *FileCache[T]) snapshotForEviction() ([]fileCacheEntrySnapshot[T], []fileCacheCheckSnapshot) {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries := make([]fileCacheEntrySnapshot[T], 0, len(c.entries))
+	for p, e := range c.entries {
+		entries = append(entries, fileCacheEntrySnapshot[T]{
+			path:       p,
+			val:        e.val,
+			lastUsedAt: e.lastUsedAt,
+			seq:        e.seq,
+		})
+	}
+	checks := make([]fileCacheCheckSnapshot, 0, len(c.checks))
+	for p, chk := range c.checks {
+		checks = append(checks, fileCacheCheckSnapshot{
+			path: p,
+			at:   chk.at,
+			seq:  chk.seq,
+		})
+	}
+	return entries, checks
+}
+
+// evictIfUnchanged deletes entrySeqs and checkSeqs whose sequence has not moved
+// since snapshotForEviction and that protected does not retain. Callers must
+// not perform blocking I/O inside protected.
+func (c *FileCache[T]) evictIfUnchanged(entrySeqs map[string]uint64, checkSeqs map[string]uint64, protected func(string) bool) int {
+	if c == nil || (len(entrySeqs) == 0 && len(checkSeqs) == 0) {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	evicted := 0
+	for p, wantSeq := range entrySeqs {
+		if protected != nil && protected(p) {
+			continue
+		}
+		e, ok := c.entries[p]
+		if !ok || e.seq != wantSeq {
+			continue
+		}
+		if slot := c.slots[p]; slot != nil {
+			slot.generation++
+		}
+		delete(c.entries, p)
+		delete(c.checks, p)
+		delete(c.slots, p)
+		evicted++
+	}
+	for p, wantSeq := range checkSeqs {
+		if _, hasEntry := c.entries[p]; hasEntry {
+			continue
+		}
+		if protected != nil && protected(p) {
+			continue
+		}
+		chk, ok := c.checks[p]
+		if !ok || chk.seq != wantSeq {
+			continue
+		}
+		if slot := c.slots[p]; slot != nil {
+			slot.generation++
+		}
+		delete(c.checks, p)
+		delete(c.slots, p)
+	}
+	return evicted
 }

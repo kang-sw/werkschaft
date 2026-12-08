@@ -152,13 +152,14 @@ func (d *Daemon) reportPrivacy(o InsightsOverview) insightsReportPrivacy {
 			p.IDs = append(p.IDs, session.ReplyID)
 		}
 	}
-	// Freeze current native identities from their RAM owner. The startup
-	// snapshot below also retains historical identities for older/cold sessions.
+	// Freeze current native identities from their RAM owner. The held SQLite
+	// store also retains historical identities for older/cold sessions.
 	if host, ok := d.agents.(AgentPrivateIdentityHost); ok {
 		p.IDs = append(p.IDs, host.AgentPrivateIDs()...)
 	}
-	if d.metaSnap != nil {
-		for id, record := range d.metaSnap.Records {
+	if d.meta != nil {
+		records, _ := d.meta.Records(context.Background())
+		for id, record := range records {
 			p.IDs = append(p.IDs, id)
 			var fields map[string]any
 			if json.Unmarshal(record.JSON, &fields) == nil {

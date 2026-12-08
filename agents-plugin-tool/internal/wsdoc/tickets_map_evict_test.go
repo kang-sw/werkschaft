@@ -197,3 +197,9 @@ func TestTicketMapEvictionDuringPlainListingFreesDocs(t *testing.T) {
 		t.Fatalf("after eviction mid-listing root 0 docs=%d tracked=%v, want 0 and untracked", docs, tracked)
 	}
 }
+
+func TestTicketMapRootCapFour(t *testing.T) {
+	if ticketMapRootCap != 4 {
+		t.Fatalf("root cap = %d, want 4", ticketMapRootCap)
+	}
+}
