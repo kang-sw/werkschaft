@@ -428,16 +428,16 @@ func injectWorktreeProfiles(body, block string) string {
 // Keep it inline: compaction must not require an on-demand procedure lookup.
 const parallelWorktreeProcedure = `#### Parallel mode
 
-- Strict dependencies only: blocked-by, prerequisite related/parent, body need-first; overlapping files never defer units.
-- 2+ finished eligible branches/same target: {{ns}}/git.merge_plan(format: "json"), batches <=32 in dependency order, branch-name ties; finish each batch before next.
-- Keep target/source snapshot OIDs; moved tips or conflict repairs require replan. Surface planner errors.
-- Land clean wave serially via {{ns}}/git.merge with release guards. Inspect interactions/overlap hints after earlier merges, delegate resolution/tests; resolve target conflicts/checkout ownership before writing.
-- review_watermark stops the wave: follow diagnostic routes, never replan around refusal.
-- Replan remaining against real target; land waves until empty, then delegate conflict clusters via {{ns}}:lead-delegate.
-- Parallel clusters only when every pair is mutually in parallel_safe_with; pooled full worktrees/bound keys, serial inside cluster.
-- Assign branches/target OID/conflict paths/tests. Delegate verifies assigned target OID, every repaired branch in clean wave, passing tests; moved target: report observed OID/tips.
-- Delegate reports repaired tips/releases checkout; lead replans current target and lands serially. Report commits/conflicts/tests/skips/unresolved decisions with evidence.
-- Single branch or runtime without planner after target moved: inspect git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>; delegate conflicts/interactions/tests.
+- Order units strictly by dependency (blocked-by, prerequisite related or parent, or a body-stated need-first); overlapping files never defer a unit.
+- For two or more finished, dependency-eligible branches targeting the same branch, call {{ns}}/git.merge_plan(format: "json"). If more than 32 qualify, take up to 32 in dependency order with branch-name tie-breaks and finish each batch before planning the next.
+- Keep the planned target and source snapshot OIDs; replan remaining affected branches whenever a tip moves unexpectedly or a conflict repair updates a source. Surface planner errors for diagnosis.
+- Land the clean wave serially via {{ns}}/git.merge, applying normal merge and release guards. After earlier merges move the target, inspect semantic interactions and overlap hints, delegate resolution and affected tests, and clear any target conflict or checkout-ownership blocker before the next target write.
+- On review_watermark, stop the wave and follow one of the diagnostic recovery routes; never replan around the refusal.
+- After each wave lands, replan remaining branches against the real target and repeat until the clean wave is empty, then delegate conflict clusters via {{ns}}:lead-delegate.
+- Run conflict clusters in parallel only when every pair is mutually listed in parallel_safe_with, using pooled full worktrees and destination-bound keys; work serially within each cluster in the recommended order.
+- Give each delegate its branches, target branch, assigned target OID, conflict paths, and required tests. Completion requires the assigned target OID, every repaired branch in the clean wave, and passing tests; if the target moved, report the observed OID and branch tips for the lead to replan.
+- Delegates report repaired tips and release their checkouts before integration; the lead replans against the current target and lands them serially. Report landed commits, resolved conflicts, tests, skips, and unresolved semantic decisions with evidence.
+- For a single finished branch or a runtime without the planner after the target moved, inspect git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch> and delegate conflicts, interactions, and affected tests.
 `
 
 // injectParallelWorktreeDirective places active guidance in the worktree

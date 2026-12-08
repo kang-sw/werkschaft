@@ -1,72 +1,63 @@
 ## Ticket ({{.SkillNamespace}}:lead-ticket)
 
-Lead drafts/settles; ticket-handler promotes/epic-reviews/revises broken ready.
+The lead drafts tickets and settles decisions with the user; `ticket-handler` runs `ready/` promotion, epic review, and `ready/` revisions.
 
 ### Inputs
 
-Once/session `{{.McpNamespace}}/convention.read(name: "ticket-conventions")`; tickets.template(type), **both tickets.checklist phases
-content/intent** against text; target/constraining graph tickets.
+Read `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once per session. Load `tickets.template(type)` for new tickets, check **both `tickets.checklist` phases (`content` and `intent`)** against written text, and read target plus constraining graph tickets.
 
 ### Write
 
-- Trace **before every write**: Decisions, Constraints, phases, verification, Prior Decisions, changed workflow rules. Resolve
-  contradictions/raise knock-ons together; trigger stays queued until settled. Confirmed changes reopen, never self-apply.
-- Only user-confirmed/handler auto_confirmed persist. **Never put unconfirmed decisions into Decisions, even as working state**; queue
-  alternatives/scope/cleanup/mechanisms. Research proposals/questions non-authoritative.
-- Capture decisions/Rejected:, constraints/manuals/tests, obsolete retirement, approved mockup links; compare results side by side.
-- tickets.create_empty; tickets.move/close (git mv only on error). Done/dropped immutable. Title workflow.lang/English; rest/H1 English,
-  ASCII stem.
-- Epic board-level, child detail separately invoked. Result freezes plan; append `#### Edition (<hash>) - <date>`.
+- **Trace first:** check drafts against `## Decisions`, `## Constraints`, phases, verification, `## Prior Decisions`, and changed workflow rules. Resolve contradictions and raise knock-ons together while keeping triggers queued; reopen changes to confirmed decisions rather than self-applying.
+- **Confirmed decisions only:** persist only user-confirmed decisions and handler `auto_confirmed:` items. **Never put unconfirmed decisions into `## Decisions`, even as working state**; queue alternatives, scope, cleanup, and mechanisms first. Research `Proposals` and `Open Questions` are non-authoritative.
+- Record `Rejected:` alternatives, constraints, manuals, verification, obsolete code to retire, and approved mockup links.
+- Create via `tickets.create_empty`, move or close via `tickets.move` or `tickets.close` (`git mv` only on error); never edit `.done/` or `.dropped/`. Frontmatter `title:` uses `workflow.lang` (else English); body and H1 are English with ASCII stem.
+- Keep epics board-level and draft children separately. `### Result` freezes plan text; append `#### Edition (<hash>) - <date>` for tweaks.
 
 ### Open Decision Queue
 
-- Queue **every** unconfirmed ticket-changing item. Announced/technical need **explicit user ack before Decisions**, even if skipped in chat. Unclear reach: state reading/keep open.
-- Announced+technical need ack beyond policy answers; re-ask unacked/later items. Objection/undercut → policy/same ID. Open-policy
-  consequences wait.
-- Target first: `## Open Decision Queue`, `Last ID: (nn)`, `(nn) [open] [policy|technical|announced] <decision>`; statuses
-  open/confirmed/rejected/deferred. Shared items same ID across tickets.
-- Confirmed → Decisions (technical Y → Rejected:); rejected → Rejected: else drop; deferred → Constraints/out-of-scope. Correction
-  reopens/removes from Decisions.
-- Settle: groups acked, policies answered/rejected/deferred; remove **entire queue** before persist/promote. Settlement authorizes persistence; no re-show.
-- Research ledger only: Verified Findings=evidence/Confirmed Decisions=contract, others cannot authorize children. Missing → ask
-  ledger/queue.
+- Queue **every** unconfirmed ticket-changing item. Announced defaults and technical decisions require **explicit user acknowledgement before `## Decisions`**, even if skipped in chat; on unclear reach, state your reading and keep it open.
+- One acknowledgement confirms both groups; policy answers alone leave them `[open]`, and new items need their own acknowledgement. Objections or undercutting answers reclassify an item as `policy` under its ID; hold open-policy consequences for the next round.
+- Create the ticket first with `## Open Decision Queue`, `Last ID: (nn)`, and `(nn) [open] [policy|technical|announced] <decision>` (statuses: `open`, `confirmed`, `rejected`, `deferred`); shared items keep one ID across tickets.
+- On settle: confirmed → `## Decisions` (technical `<Y>` → `Rejected:`); meaningful rejections → `Rejected:` (else drop); deferred → `## Constraints` as out of scope. Corrections reopen items and drop them from `## Decisions`.
+- Once both groups are acknowledged and all policy items are resolved, delete the **entire queue section** before persisting or promoting without re-showing confirmed items.
+- For research-derived children, only the Outcome Ledger is authoritative (`Verified Findings` as evidence, `Confirmed Decisions` as contract); if absent, ask to add one or settle via queue.
 <!-- ws:override:TicketQueueWhiteboard -->
 #### Response format
 
-Heading/groups/statuses English; other text user's language.
+Keep heading, group labels, and status tags in English; write other text in the user's language.
+
 ```text
 # Open Decision Queue
-**Announced defaults** — acknowledge with technical decisions
+**Announced defaults** — acknowledge together with technical decisions
 (01) <decision> — <citation>
 **Technical decisions** — acknowledge or object
 (02) <X> over <Y> — <reason>
 **Policy questions** — answer each
 (03) <decision>
-<context; alternatives>
+<context and alternatives>
 > <recommendation and why>
 ```
-Ask unanswered items, groups in order, omit empty groups. First policy full; re-ask `(nn) [open] <decision>`. Report settled/auto-confirmed
-IDs and decisions.
+
+Ask unanswered items in order, omitting empty groups. Show each policy question once in full, then re-ask as `(nn) [open] <decision>`. Report settled and auto-confirmed IDs and decisions.
 <!-- ws:/override:TicketQueueWhiteboard -->
 
 ### Promote, review an epic, or revise
 
-- Promote actionable prerequisite-first; changed epic design → epic-review before dependent child. Broken contract/facts → revise (facts
-  first). Todo no handler; epic/research never ready.
-- Remove settled queue. **Bundled launch** `ticket-handler`, authority: "workdir-write"; task operation, stems, commit branch.
-- **Revise: stopped worker worktree/impl branch, tier +1 (xlarge stays)**: ticket-handler:<size>, worktree:<path>; task worker
-  tier/**proposed_resolution: verbatim**; reviewer same tier.
-- Missing tools/tier → perform rendered handler; asks to user.
-- decisions → unchanged ODQ ack; send per-ID confirmed/rejected/deferred/corrected digest, user's reason/ack. Corrections reopen.
-- awaiting-confirmation → **read tickets in full**, check intent/correct via handler; **never edit: stamp digests body**. No correction →
-  confirm (your check, no user round).
-- **Same handler** holds baseline. done → settlement/auto-confirmed, revise returns Run/resume; blocked → user stems/blocker, stop.
+- Promote actionable tickets prerequisites-first; run `epic-review` after material epic drift before dependent children; run `revise` for broken contracts or missing Route Facts (facts first). Ordinary `todo/` writes need no handler; epics and research never enter `ready/`.
+- Remove the settled queue, then run **Bundled launch** `ticket-handler`, authority: "workdir-write", naming operation, stems, and branch.
+- **For `revise`:** run in the worker's worktree on its `impl` branch at tier +1 (clamped at `xlarge`) via `ticket-handler:<size>` with `worktree: <path>`, worker tier, and **`proposed_resolution:` verbatim** (same tier for reviewer).
+- If subagents lack tools or tier, render and run the handler yourself, routing asks to the user.
+- Continue the **same handler** across rounds:
+  - `decisions`: ask under ODQ rules; send a per-ID digest (`confirmed`, `rejected`, `deferred`, or `corrected`, which reopens) with reasons and acknowledgement.
+  - `awaiting-confirmation`: **read tickets in full**, check intent, and return corrections; **never edit tickets yourself** (stamp digests body). Reply `confirm` if clean (no user round).
+  - `done`: relay settlement and auto-confirmed items; `revise` returns to `## Run` to resume.
+  - `blocked`: relay stems and blocker and stop.
 
-### Drop, close, stops, output
+### Drop, close, stops, and output
 
-- `{{.McpNamespace}}/tickets.close(stem, status: "dropped")`; done worker-owned except user request.
-- Stop: unsettled queue (except auto_confirmed), blocked handler, unagreed persistence.
-- Occupied impl root → housekeeping/handler there; **revise exception: stopped worker's impl branch**.
-- Lead writes → `{{.McpNamespace}}/git.commit` with remembered expected_branch; handler commits own.
-- Next: child for epic/Run for ready. Ticket terminal: `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on
-  own final line.
+- Drop via `{{.McpNamespace}}/tickets.close(stem, status: "dropped")`; `.done/` is worker-owned unless requested.
+- Stop on unsettled queue items (except `auto_confirmed:`), a blocked handler, or unagreed persistence.
+- On occupied `impl/*` roots, use a `housekeeping` worktree (launch handler there); **`revise` writes on the worker's `impl` branch**.
+- Commit lead writes via `{{.McpNamespace}}/git.commit` using `expected_branch`; the handler commits its own edits.
+- Suggest the next step (child for epic, Run for `ready/`). End standalone Ticket runs with `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on its own final line.

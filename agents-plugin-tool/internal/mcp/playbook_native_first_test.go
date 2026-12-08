@@ -136,7 +136,7 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	manual := connectionManual(t, on, f.hosted)
 	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:",
 		"configured role route.",
-		"Explore: configured small or external fixed tier; broader medium.",
+		"For exploration, use the configured `small` route or an external fixed tier; use `explore:medium` for broader work.",
 	)
 	assertLacks(t, "native-first manual", manual, daemonAgentExplore, "at the tier the question needs", "bindings", "{{")
 	offManual := connectionManual(t, off, f.hosted)

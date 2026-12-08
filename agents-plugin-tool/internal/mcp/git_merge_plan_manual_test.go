@@ -32,11 +32,11 @@ func TestGitMergePlanParallelManualRender(t *testing.T) {
 				tc.namespace + "/git.merge_plan",
 				tc.namespace + "/git.merge",
 				tc.namespace + ":lead-delegate",
-				"Land clean wave serially",
-				"every pair is mutually in",
-				"runtime without planner",
-				"finish each batch before next",
-				"report observed OID/tips",
+				"Land the clean wave serially",
+				"every pair is mutually listed in parallel_safe_with",
+				"runtime without the planner",
+				"finish each batch before planning the next",
+				"report the observed OID and branch tips",
 			} {
 				if !strings.Contains(parallel, line) {
 					t.Errorf("missing parallel procedure wording %q", line)

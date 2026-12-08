@@ -1,18 +1,15 @@
 ## Run ({{.SkillNamespace}}:lead-run)
 
-One ticket/cycle; worker implements/verifies; lead edits no source. Delegate trivial-ticket exception applies.
+Execute one ticket per cycle: the worker implements and verifies while the lead edits no source. `## Delegate`'s trivial-ticket exception applies.
 
 ### Select
 
-Named ticket else **Bundled launch** ticket-selector, authority: "read-only"; pass not-assigned, respect blocked-by/leases. stop → report;
-ready empty → backlog/backlog_omitted, propose Ticket/end.
+A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "read-only" (pass `not-assigned` if given; respects `blocked-by:` and leases). On `stop`, report why; on `ready/ empty`, relay `backlog:` and `backlog_omitted:`, propose Ticket, and stop.
 
 ### Spawn
 
-1. `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: dispatch_blocked → stop. Current blocker → named stops, queue skips. Other assignee → warn/confirm unless not-assigned. Missing Route Facts → **Bundled launch** `ticket-fact-populator`, authority:
-"workdir-write", commit/re-query once; still missing → stop.
-2. Context held → Risk Rubric (risk.* hints); else **Bundled launch** `ticket-classifier`, authority: "read-only", task `Ticket: <path>
-(stem <stem>).`; tier/scale/brief, no body read; blockers stop, missing facts step 1.
+1. Run `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. On a blocker, stop if named or skip if queue-selected; warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing.
+2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body; stop on blockers or populate facts via step 1.
 
 | Tier · scale | Worker playbook | Retry on `next: retry` |
 |---|---|---|
@@ -21,42 +18,34 @@ ready empty → backlog/backlog_omitted, propose Ticket/end.
 | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated:xlarge` |
 | xlarge · any | `ticket-worker-elevated:xlarge` | none (goes to user) |
 
-3. `{{.McpNamespace}}/tickets.acquire(ticket_stem)` **on base branch**; error → report/no dispatch. Override only user takeover, their words
-as reason.
-4. Occupied root → housekeeping; never edit running worker ticket/HEAD.
-5. **Bundled launch** row worker, authority: "workdir-write", can spawn; UI-dominant →
-ticket-worker:design:<size>/ticket-worker-elevated:design:<size> (bundled/fallback). Task: `Ticket: <path> (stem <stem>). Branch:
-<branch>.`, routing additions. Await host completion, no polling.
+3. Call `{{.McpNamespace}}/tickets.acquire(ticket_stem)` **on the base branch**; report errors and stop. Override only on explicit user takeover, passing their words as `reason`.
+4. Never edit the running ticket or move `HEAD`; use a `housekeeping` worktree if root is occupied.
+5. Run **Bundled launch** for the row's worker, authority: "workdir-write", with child-spawn capability (use `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>` for UI-dominant tickets, bundled and fallback). Pass `Ticket: <path> (stem <stem>). Branch: <branch>.` plus routing additions, then await completion without polling.
 
 ### Handle the report
 
-- Malformed → raw/stop. Digest status/landed/decisions/open/tests; relay tell_user/ask faithfully in user's language.
-- Own HEAD write: git.status; continuing impl, else commit/stash/restore.
-- done/merge → `{{.McpNamespace}}/git.merge` merge_confirm:skip else user approval; conflict → Delegate. Last epic child → ask close. review_watermark → diagnostic routes. Release checkout before merge.
-- done/keep-branch → retain impl/HEAD; mid-ticket merge only dependency need/same gate.
-- ask-user → settled in sources: send answer/source; else user; resume or merge with same gates.
-- blocked/retry → row retry **once total/run**, same branch/retry_context; second retry/failed xlarge → user.
-- blocked/revise → Ticket revise: **worker worktree/tier +1, xlarge clamp**, proposed_resolution verbatim/tier/branch; done resume, blocked
-  user.
-- blocked/vouch → context/explore establishes ownership → resume `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem:
-  <stem>}`.
-- blocked/stop → blocker/tell_user. Terminal stop releases unused checkouts.
-- Resume same agent; unavailable → respawn same task `Resume: branch <branch> (at <head> when committed); <answer/vouch/revision>;
-  inspect branch log and ticket.`
+- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language.
+- Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
+- **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval). Send conflicts to Delegate, follow `### Git` on `review_watermark`, and ask to close the parent epic if its last open child landed.
+- **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
+- **`ask-user`:** answer with source if settled; else ask the user and resume or merge under the same gates.
+- **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
+- **`blocked` + `next: revise`:** run Ticket `revise` in the **worker's worktree at tier +1 (clamped at `xlarge`)** with `proposed_resolution:` verbatim, worker tier, and branch; resume on `done`, else escalate.
+- **`blocked` + `next: vouch`:** if context or explore confirms ownership, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}`.
+- **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop.
+- Resume the same agent; if unavailable, respawn with the same task plus `Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect branch log and ticket.`
 
 ### Parallel route (opt-in)
 
-- Approval once/run (worktree/parallel instruction counts); **Bundled launch** `ticket-batch-selector`, authority: "read-only"; present
-  batch unless approved; batch = cap.
-- Each ticket: **Spawn 1–3 first**, then `{{.McpNamespace}}/git.resolve_impl_branch` + worktree.acquire(profile:"full"); bound key, acquired
-  Branch, bundled worktree / fallback root_override. Launch row worker; handle arrivals.
-- `{{.McpNamespace}}/route.resolve_implement`: follow every verdict other than continue as reported; integrate per active Parallel mode.
+- Get user approval once per run (worktree or parallel instruction counts), run **Bundled launch** `ticket-batch-selector`, authority: "read-only", and show its batch unless approved (batch size is the cap).
+- Per ticket: finish **Spawn 1–3**, call `{{.McpNamespace}}/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch the worker with its bound key, `Branch:`, and `worktree` (`root_override` on fallback), handling arrivals as they land.
+- With `{{.McpNamespace}}/route.resolve_implement`, follow every non-`continue` verdict as reported, integrating per active parallel mode.
 
 ### End the turn
 
-- Unanswered user stop → dated `## Blocked (YYYY-MM-DD)` on ticket.
-- Async spawn/resume wait → end for notification, no premature verdict; never declare continuing ticket finished/complete/done.
-- Otherwise exactly one final line, nothing after:
+- On an unanswered user stop, add a dated `## Blocked (YYYY-MM-DD)` note to the ticket.
+- While awaiting async notifications, end without a verdict and never call a continuing ticket finished, complete, or done.
+- Otherwise end on exactly one final line, nothing after:
   - `Active ticket <stem> has phases remaining on its retained impl branch — next cycle: {{.SkillNamespace}}:lead-run continues it.`
   - `Ready queue still has advanceable tickets — next cycle: {{.SkillNamespace}}:lead-run.`
   - `Ready queue is empty — prepare a todo or idea ticket with {{.SkillNamespace}}:lead-ticket before re-invoking {{.SkillNamespace}}:lead-run.`

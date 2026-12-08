@@ -121,13 +121,13 @@ class SkillDispatchContractsTest(unittest.TestCase):
             ["xlarge · any", "`ticket-worker-elevated:xlarge`",
              "none (goes to user)"],
         ])
-        self.assertIn("**once total/run**", lead)
+        self.assertIn("**once total per run**", lead)
         self.assertIn("ticket-worker:design:<size>", lead)
         self.assertNotIn("tier_override", lead)
         rubric = (RSRC_DIR / "risk-rubric.md").read_text(encoding="utf-8")
-        for anchor in ("Blast radius", "Ambiguity", "Security/contract", "Coupling",
-                       "Verification", "multiple Highs or one costly/irreversible",
-                       "2+ phases without Result", "independent verification seams", "bounded: one worker context"):
+        for anchor in ("Blast radius", "Ambiguity", "Security and contract", "Coupling",
+                       "Verification", "multiple Highs or one costly, irreversible",
+                       "2+ phases without Result", "independent verification seams", "`bounded` fits one worker context"):
             self.assertIn(anchor, " ".join(rubric.split()))
 
     def test_elevated_worker_delegates_implementation_with_routed_render(self):
@@ -144,7 +144,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         lead = playbook_source("lead-delegate")
         mutation = " ".join(lead.split("### Assignment", 1)[1].split("### Continuity", 1)[0].split())
         for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>",
-                       "returned prompt/tier (model/effort if host needs them)", 'authority: "workdir-write"'):
+                       "returned prompt and tier (plus model and effort if needed)", 'authority: "workdir-write"'):
             self.assertIn(anchor, mutation)
 
     def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
@@ -152,8 +152,14 @@ class SkillDispatchContractsTest(unittest.TestCase):
             return playbook_source(name)
 
         contracts = {
-            'lead-workflow-manual': ('prose-writer[:<size>] for prose: explicit workdir-write', 'implementers for code.'),
-            'lead-delegate': ('**Bundled launch** prose-writer[:<size>], authority: "workdir-write"', 'mixed: code then prose.'),
+            'lead-workflow-manual': (
+                '`prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly',
+                'keep code on implementation playbooks.',
+            ),
+            'lead-delegate': (
+                '**Bundled launch** `prose-writer[:<size>]`, authority: "workdir-write"',
+                'split mixed tasks so code lands first and prose follows.',
+            ),
             "ticket-worker": (
                 "and spawn `prose-writer:<size>` by {{.SpawnIdiom}} with write access",
                 "code, tests, integration, verification, commit, and `### Result` with you.",
@@ -182,13 +188,13 @@ class SkillDispatchContractsTest(unittest.TestCase):
     def test_command_delegation_routes_before_hand_edits_with_write_authority(self):
         lead = playbook_source("lead-delegate")
         assignment = " ".join(lead.split("### Assignment", 1)[1].split("### Continuity", 1)[0].split())
-        self.assertIn('**Bundled launch** ops-runner[:<size>], authority: "workdir-write"', assignment)
-        self.assertIn("commit/non-force push only if assigned", assignment)
-        self.assertIn("Flow-owned git.* stays lead-owned", assignment)
+        self.assertIn('**Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write"', assignment)
+        self.assertIn("commit or non-force push only if assigned", assignment)
+        self.assertIn("Flow-owned `git.*` stays lead-owned", assignment)
         self.assertIn("delegate-implementer:<size>", assignment)
         self.assertIn('**authority: "workdir-write"**', assignment)
         manual = " ".join(playbook_source("lead-workflow-manual").split())
-        self.assertIn("including fallback/native host permissions", manual)
+        self.assertIn("including fallback and native host permissions", manual)
 
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
         stems = (
@@ -241,14 +247,14 @@ class SkillDispatchContractsTest(unittest.TestCase):
             "ticket-classifier": "read-only",
         }.items():
             with self.subTest(stem=stem):
-                self.assertIn(f'**Bundled launch** {stem}, authority: "{authority}"' if stem == "ticket-selector" else f'**Bundled launch** `{stem}`, authority: "{authority}"', " ".join(lead.split()))
-        self.assertIn("(bundled/fallback)", lead)
+                self.assertIn(f'**Bundled launch** `{stem}`, authority: "{authority}"', " ".join(lead.split()))
+        self.assertIn("bundled and fallback", lead)
 
     def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
         lead = playbook_source("lead-delegate")
         self.assertIn("context: {plan_stem:", lead)
-        self.assertIn("**plan-path before spawn**, immutable afterwards", lead)
-        self.assertIn("**Bundled launch** delegate-report:<size>, explicit assignment authority", lead)
+        self.assertIn("**plan-path before spawn** and leave it immutable", lead)
+        self.assertIn("**Bundled launch** `delegate-report:<size>` with explicit assignment authority", lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
         self.assertIn('playbook.render(name: "delegate-implementer:<size>"', elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)
