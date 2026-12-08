@@ -160,6 +160,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			j.row.LockSync = append([]string(nil), req.Lock.Sync...)
 			j.row.LockFetch = append([]string(nil), req.Lock.Fetch...)
 			j.row.LockProfile, j.row.LockETA, j.row.LockNotice = req.Lock.Profile, req.Lock.ETA, req.Lock.Notice
+			j.row.LockExclusive, j.row.LockPriority, j.row.LockJobBreakaway = req.Lock.Exclusive, req.Lock.Priority, req.Lock.JobBreakaway
 		}
 		err = h.admit(j)
 		if err == nil {
@@ -236,7 +237,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j.remoteCancelAddress, j.remoteCancelToken = address, token
 		h.mu.Unlock()
 	}
-	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken})
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken, LockExclusive: j.row.LockExclusive, LockPriority: j.row.LockPriority, LockJobBreakaway: j.row.LockJobBreakaway})
 	exitCopy := h.exitCopyPath(id)
 	if retained, ok := h.opts.Holders.(interface{ RetainsExits() bool }); ok && retained.RetainsExits() {
 		exitCopy = ""

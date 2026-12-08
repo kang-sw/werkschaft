@@ -85,33 +85,36 @@ var execJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
 
 // execJobView is a job as the HUD reads it.
 type execJobView struct {
-	LockOutcome   string   `json:"lock_outcome,omitempty"`
-	LockState     string   `json:"lock_state,omitempty"`
-	QueuePosition int      `json:"queue_position,omitempty"`
-	LockLane      string   `json:"lock_lane,omitempty"`
-	LockProfile   string   `json:"lock_profile,omitempty"`
-	LockETA       string   `json:"lock_eta,omitempty"`
-	LockNotice    string   `json:"lock_notice,omitempty"`
-	ID            string   `json:"id"`
-	Tool          string   `json:"tool"`
-	Command       string   `json:"command"`
-	Cwd           string   `json:"cwd,omitempty"`
-	State         string   `json:"state"`
-	Error         string   `json:"error,omitempty"`
-	Origin        string   `json:"origin"`
-	Async         bool     `json:"async,omitempty"`
-	ExitCode      *int     `json:"exit_code,omitempty"`
-	Signal        *int     `json:"signal,omitempty"`
-	StartedAt     int64    `json:"started_at,omitempty"`
-	LastOutputAt  int64    `json:"last_output_at,omitempty"`
-	EndedAt       int64    `json:"ended_at,omitempty"`
-	Written       int64    `json:"written"`
-	StoppedByUser bool     `json:"stopped_by_user,omitempty"`
-	StopNotice    string   `json:"stop_notice,omitempty"`
-	OwnerID       string   `json:"owner_id,omitempty"`
-	OwnerLabel    string   `json:"owner_label,omitempty"`
-	OwnerDepth    *int     `json:"owner_depth,omitempty"`
-	OwnerPath     []string `json:"owner_path,omitempty"`
+	LockOutcome      string   `json:"lock_outcome,omitempty"`
+	LockState        string   `json:"lock_state,omitempty"`
+	QueuePosition    int      `json:"queue_position,omitempty"`
+	LockLane         string   `json:"lock_lane,omitempty"`
+	LockProfile      string   `json:"lock_profile,omitempty"`
+	LockETA          string   `json:"lock_eta,omitempty"`
+	LockNotice       string   `json:"lock_notice,omitempty"`
+	LockExclusive    bool     `json:"lock_exclusive,omitempty"`
+	LockPriority     string   `json:"lock_priority,omitempty"`
+	LockJobBreakaway bool     `json:"lock_job_breakaway,omitempty"`
+	ID               string   `json:"id"`
+	Tool             string   `json:"tool"`
+	Command          string   `json:"command"`
+	Cwd              string   `json:"cwd,omitempty"`
+	State            string   `json:"state"`
+	Error            string   `json:"error,omitempty"`
+	Origin           string   `json:"origin"`
+	Async            bool     `json:"async,omitempty"`
+	ExitCode         *int     `json:"exit_code,omitempty"`
+	Signal           *int     `json:"signal,omitempty"`
+	StartedAt        int64    `json:"started_at,omitempty"`
+	LastOutputAt     int64    `json:"last_output_at,omitempty"`
+	EndedAt          int64    `json:"ended_at,omitempty"`
+	Written          int64    `json:"written"`
+	StoppedByUser    bool     `json:"stopped_by_user,omitempty"`
+	StopNotice       string   `json:"stop_notice,omitempty"`
+	OwnerID          string   `json:"owner_id,omitempty"`
+	OwnerLabel       string   `json:"owner_label,omitempty"`
+	OwnerDepth       *int     `json:"owner_depth,omitempty"`
+	OwnerPath        []string `json:"owner_path,omitempty"`
 }
 
 func execJobViewOf(s execjob.HostedSummary) execJobView {
@@ -120,6 +123,7 @@ func execJobViewOf(s execjob.HostedSummary) execJobView {
 		ExitCode: s.ExitCode, Signal: s.Signal, StartedAt: s.StartedAt, EndedAt: s.EndedAt, LastOutputAt: s.LastOutputAt, Written: s.Written,
 		StoppedByUser: s.StoppedByUser, StopNotice: s.StopNotice,
 		LockOutcome: s.LockOutcome, LockState: s.LockState, QueuePosition: s.QueuePosition, LockLane: s.LockLane, LockProfile: s.LockProfile, LockETA: s.LockETA, LockNotice: s.LockNotice,
+		LockExclusive: s.LockExclusive, LockPriority: s.LockPriority, LockJobBreakaway: s.LockJobBreakaway,
 	}
 }
 

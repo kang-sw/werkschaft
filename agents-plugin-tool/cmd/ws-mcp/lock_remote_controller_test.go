@@ -98,7 +98,7 @@ func init() {
 		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 		_ = c.Start(context.Background())
 		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
-		if mode == "fetch-failure" {
+		if mode == "fetch-failure" || mode == "old-worker-no-wave2a" {
 			hello.Features = []string{"deadline", "fetch_always"}
 		}
 		if mode == "mismatch" {
@@ -111,6 +111,20 @@ func init() {
 				if path := os.Getenv("LOCK_CONTROLLER_START"); path != "" {
 					body, _ := json.Marshal(start)
 					_ = os.WriteFile(path, body, 0600)
+				}
+				if mode == "old-worker-no-wave2a" {
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+					<-c.Controls()
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: 0, Outcome: "pass"})
+					for req := range c.Controls() {
+						if req.Type == wslockremote.ControlFinish {
+							_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 0, Outcome: "pass"})
+							break
+						}
+					}
+					_ = c.Close()
+					os.Exit(0)
 				}
 				if mode == "fetch-failure" {
 					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
@@ -211,7 +225,7 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	}
 	f := &controllerFixture{self: self, root: t.TempDir(), remote: t.TempDir(), work: t.TempDir(), profile: filepath.Join(t.TempDir(), "lanes.json"), counter: filepath.Join(t.TempDir(), "connections")}
 	// The target-host profile alone owns its notice.
-	if err = os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2}}}`), 0600); err != nil {
+	if err = os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	config := t.TempDir()
@@ -339,7 +353,7 @@ func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
 }
 
 func TestLockRemoteControllerRejectsBeforeSSH(t *testing.T) {
-	for _, mode := range []string{"unknown", "missing-bin", "invalid-profile", "empty-project", "cwd", "sync", "fetch", "missing-sync", "shell"} {
+	for _, mode := range []string{"unknown", "missing-bin", "invalid-profile", "empty-project", "cwd", "sync", "fetch", "missing-sync", "shell", "invalid-priority"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newControllerFixture(t)
 			opts := f.opts
@@ -362,6 +376,8 @@ func TestLockRemoteControllerRejectsBeforeSSH(t *testing.T) {
 				opts.Remote.Sync = []string{"absent"}
 			case "shell":
 				opts.Remote.Shell = true
+			case "invalid-priority":
+				opts.Priority = "urgent"
 			}
 			a := f.start(t, opts, lockRemoteControllerDeps{})
 			a.wait(t, 2)

@@ -43,7 +43,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	defer fx.h.Close()
 	root := t.TempDir()
 	profile := filepath.Join(root, "profile.json")
-	if err := os.WriteFile(profile, []byte(`{"lanes":{"build":{"max_concurrent":2}}}`), 0600); err != nil {
+	if err := os.WriteFile(profile, []byte(`{"lanes":{"build":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	projection := &testLockProjector{}
@@ -65,7 +65,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	if _, err = uuid.Parse(v.LockDomain); err != nil {
 		t.Fatal(err)
 	}
-	if v.LockLane != "build" || v.LockETA != "15m" || !strings.Contains(v.LockNotice, "max_concurrent=1") {
+	if v.LockLane != "build" || v.LockETA != "15m" || !strings.Contains(v.LockNotice, "reserved resource controls") {
 		t.Fatalf("metadata = %+v", v)
 	}
 	if v.LockState != "queued" || v.QueuePosition != 2 {
@@ -134,7 +134,7 @@ func TestHostedLockStoreT0OldReaderSettles(t *testing.T) {
 	}
 	defer store.Close()
 	root := t.TempDir()
-	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "", LockETA: "1m", LockNotice: "notice", LockSync: []string{"src"}, LockFetch: []string{"logs"}, LockTimeoutSec: 1, LockOutcome: "timeout", LockFetchStatus: `{"state":"partial","fetched":["logs"],"missing":["coverage"]}`}
+	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "", LockETA: "1m", LockNotice: "notice", LockSync: []string{"src"}, LockFetch: []string{"logs"}, LockTimeoutSec: 1, LockOutcome: "timeout", LockFetchStatus: `{"state":"partial","fetched":["logs"],"missing":["coverage"]}`, LockExclusive: true, LockPriority: "user", LockJobBreakaway: true}
 	if err = store.Put(r); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,70 @@ func TestHostedLockStoreT0OldReaderSettles(t *testing.T) {
 	if err != nil || len(newRows) != 1 {
 		t.Fatalf("new reopen=%+v %v", newRows, err)
 	}
-	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.LockTimeoutSec != r.LockTimeoutSec || got.LockOutcome != r.LockOutcome || got.LockFetchStatus != r.LockFetchStatus || !reflect.DeepEqual(got.LockSync, r.LockSync) || !reflect.DeepEqual(got.LockFetch, r.LockFetch) || got.State != HostedExited {
+	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.LockTimeoutSec != r.LockTimeoutSec || got.LockOutcome != r.LockOutcome || got.LockFetchStatus != r.LockFetchStatus || !got.LockExclusive || got.LockPriority != "user" || !got.LockJobBreakaway || !reflect.DeepEqual(got.LockSync, r.LockSync) || !reflect.DeepEqual(got.LockFetch, r.LockFetch) || got.State != HostedExited {
 		t.Fatalf("T0 round trip=%+v", got)
 	}
+}
+
+func TestHostedLockWave2aOptionsPropagation(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	root := t.TempDir()
+	projection := &testLockProjector{}
+	fx.h.opts.LockBinary, fx.h.opts.LockRoot, fx.h.opts.LockProfileFile, fx.h.opts.Locks = "/native/ws-mcp", root, filepath.Join(root, "absent"), projection
+	payload, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.h.Launch(context.Background(), make(chan struct{}), HostedLaunch{
+		Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload},
+		Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "build", Priority: "urgent"},
+	}); err == nil || !strings.Contains(err.Error(), "invalid priority") {
+		t.Fatalf("expected invalid priority rejection, got %v", err)
+	}
+	if len(fx.sessions.approvals) != 0 || len(fx.h.jobs) != 0 {
+		t.Fatal("invalid priority reached admission")
+	}
+	req := HostedLaunch{
+		Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "arg"},
+		Display: "payload arg", Environ: os.Environ(), Async: true,
+		Lock: &LockSpec{Lane: "build", Exclusive: true, Priority: "user", JobBreakaway: true},
+	}
+	req.ApproveModel = func(_ context.Context, _ HostedCall, _ bool) (bool, error) { return true, nil }
+	req.BindJob = func(string) error { return nil }
+	v, err := fx.h.Launch(context.Background(), make(chan struct{}), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.LockExclusive || v.LockPriority != "user" || !v.LockJobBreakaway {
+		t.Fatalf("view=%+v", v)
+	}
+	spawn := fx.holders.spawnOf(v.HolderID)
+	want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "build", "--exclusive", "--priority", "user", "--job-breakaway", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--"}
+	want = append(want, v.Argv...)
+	if !reflect.DeepEqual(spawn.Argv, want) {
+		t.Fatalf("spawn=%q want=%q", spawn.Argv, want)
+	}
+	var session hostedHolderSession
+	fx.holders.mu.Lock()
+	err = json.Unmarshal(fx.holders.launched[v.HolderID].Session, &session)
+	fx.holders.mu.Unlock()
+	if err != nil || !session.LockExclusive || session.LockPriority != "user" || !session.LockJobBreakaway {
+		t.Fatalf("session=%+v err=%v", session, err)
+	}
+	projection.mu.Lock()
+	meta := projection.tracked[v.LockDomain]
+	projection.mu.Unlock()
+	if !meta.Exclusive || meta.Priority != "user" || !meta.JobBreakaway {
+		t.Fatalf("meta=%+v", meta)
+	}
+	sum := fx.h.Jobs("lead")[0]
+	if !sum.LockExclusive || sum.LockPriority != "user" || !sum.LockJobBreakaway {
+		t.Fatalf("summary=%+v", sum)
+	}
+	finish := lockFinish(v.HostedJobRow, v.LockSync, v.LockFetch)
+	if !finish.Exclusive || finish.Priority != "user" || !finish.JobBreakaway {
+		t.Fatalf("finish=%+v", finish)
+	}
+	fx.holders.exit(v.HolderID, 0)
 }

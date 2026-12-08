@@ -72,6 +72,9 @@ type HostedSummary struct {
 	LockState                                  string
 	QueuePosition                              int
 	LockLane, LockProfile, LockETA, LockNotice string
+	LockExclusive                              bool
+	LockPriority                               string
+	LockJobBreakaway                           bool
 	lockDomain                                 string
 }
 
@@ -94,6 +97,7 @@ func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 		StopNotice:    j.stopNotice,
 		LockOutcome:   row.LockOutcome,
 		lockDomain:    row.LockDomain, LockLane: row.LockLane, LockProfile: row.LockProfile, LockETA: row.LockETA, LockNotice: row.LockNotice,
+		LockExclusive: row.LockExclusive, LockPriority: row.LockPriority, LockJobBreakaway: row.LockJobBreakaway,
 	}
 }
 

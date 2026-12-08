@@ -184,7 +184,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		StartedAt: ago(time.Minute), LockState: "queued", QueuePosition: 1, LockLane: "heavy", LockProfile: "builder", LockETA: "12m",
 	}}}})
 
-	var live string
+	var live, w2Slot0, w2Slot1, w2Queue, w2Excl string
 	step := func(name string) string {
 		switch name {
 		case "enqueue":
@@ -206,6 +206,45 @@ func TestLocksTimelineBrowser(t *testing.T) {
 			// Remote cancellation is observed after the remote operator acts;
 			// the dashboard cannot safely stop an SSH controller from a snapshot.
 			p.Untrack(q1)
+		case "wave2a":
+			w2Slot0 = uuid.NewString()
+			p.Track(w2Slot0, execjob.LockMeta{ExecID: "exec_w2_s0", Owner: "lockowner", Lane: "multi", Profile: "builder", Command: "go test ./internal/alpha", Cwd: "agents-plugin-tool", StartedAt: ago(11 * time.Minute), TimeoutSec: 600, Priority: wslock.PriorityUser, JobBreakaway: true})
+			w2Slot1 = uuid.NewString()
+			p.Track(w2Slot1, execjob.LockMeta{ExecID: "exec_w2_s1", Owner: "lockowner", Lane: "multi", Profile: "builder", Command: "go test ./internal/beta", Cwd: "agents-plugin-tool", StartedAt: ago(9 * time.Minute), TimeoutSec: 600})
+			w2Queue = uuid.NewString()
+			p.Track(w2Queue, execjob.LockMeta{ExecID: "exec_w2_q", Owner: "lockowner", Lane: "multi", Profile: "builder", Command: "go test -race ./...", Cwd: "agents-plugin-tool", StartedAt: ago(3 * time.Minute), TimeoutSec: 900, Exclusive: true, Priority: wslock.PriorityUser})
+			w2Excl = uuid.NewString()
+			p.Track(w2Excl, execjob.LockMeta{ExecID: "exec_w2_excl", Owner: "lockowner", Lane: "excl-lane", Profile: "builder", Command: "make dist-full", Cwd: "agents-plugin-tool", StartedAt: ago(13 * time.Minute), TimeoutSec: 1200, Exclusive: true, Priority: wslock.PriorityUser})
+			multiSnap := wslock.Snapshot{
+				Capacity: 3,
+				Attempts: []wslock.Attempt{
+					{ID: w2Slot0, Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser},
+					{ID: w2Slot1, Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 1, Slots: []int{1}},
+					{ID: w2Queue, Phase: "waiting", Liveness: wslock.Alive, Position: 1, Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser},
+				},
+			}
+			exclSnap := wslock.Snapshot{
+				Capacity: 2,
+				Attempts: []wslock.Attempt{
+					{ID: w2Excl, Phase: "held", Liveness: wslock.Alive, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser},
+				},
+			}
+			s0Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4401}, "capacity": 3, "slot": 0, "slots": []int{0}, "priority": wslock.PriorityUser, "job_breakaway": true, "lanes": map[string]wslock.Snapshot{"multi": multiSnap}})
+			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot0, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(10 * time.Minute), JobBreakaway: true}, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser, Notice: "wslock: job_breakaway enabled for this run; broken-away child helpers are outside JobObject Empty() accounting", Remote: s0Remote}); err != nil {
+				t.Fatal(err)
+			}
+			s1Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4402}, "capacity": 3, "slot": 1, "slots": []int{1}})
+			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot1, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(8 * time.Minute)}, Capacity: 3, Slot: 1, Slots: []int{1}, Remote: s1Remote}); err != nil {
+				t.Fatal(err)
+			}
+			qRemote, _ := json.Marshal(map[string]any{"state": "queued", "position": 1, "capacity": 3, "exclusive": true, "priority": wslock.PriorityUser})
+			if err := p.Wake(wslockview.WakeMeta{Domain: w2Queue, Lane: "multi", Profile: "builder", Event: "queued", Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser, Remote: qRemote}); err != nil {
+				t.Fatal(err)
+			}
+			exRemote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4403}, "capacity": 2, "slot": 0, "slots": []int{0, 1}, "exclusive": true, "priority": wslock.PriorityUser, "lanes": map[string]wslock.Snapshot{"excl-lane": exclSnap}})
+			if err := p.Wake(wslockview.WakeMeta{Domain: w2Excl, Lane: "excl-lane", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(12 * time.Minute)}, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser, Remote: exRemote}); err != nil {
+				t.Fatal(err)
+			}
 		case "calls":
 		default:
 			t.Errorf("unknown step %q", name)
@@ -213,7 +252,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		}
 		svc.mu.Lock()
 		defer svc.mu.Unlock()
-		out, _ := json.Marshal(map[string]any{"fenced": svc.fenced, "canceled": svc.canceled, "run": run, "q1": q1, "q2": q2, "live": live})
+		out, _ := json.Marshal(map[string]any{"fenced": svc.fenced, "canceled": svc.canceled, "run": run, "q1": q1, "q2": q2, "live": live, "w2_s0": w2Slot0, "w2_s1": w2Slot1, "w2_q": w2Queue, "w2_excl": w2Excl})
 		return string(out)
 	}
 

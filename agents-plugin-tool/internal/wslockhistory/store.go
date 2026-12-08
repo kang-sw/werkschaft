@@ -53,6 +53,12 @@ type Entry struct {
 	FetchPaths    []string            `json:"fetch_paths"`
 	FetchStatus   *wslock.FetchStatus `json:"fetch_status"`
 	Reason        string              `json:"reason,omitempty"`
+	Capacity      int                 `json:"capacity,omitempty"`
+	SlotIndex     *int                `json:"slot_index,omitempty"`
+	Slots         []int               `json:"slots,omitempty"`
+	Exclusive     bool                `json:"exclusive,omitempty"`
+	Priority      string              `json:"priority,omitempty"`
+	JobBreakaway  bool                `json:"job_breakaway,omitempty"`
 	ReleaseTiming bool                `json:"-"`
 }
 type Snapshot struct {
@@ -202,6 +208,39 @@ func normalize(e Entry) (Entry, error) {
 	e.EnqueuedAt = max(0, e.EnqueuedAt)
 	e.StartedAt = max(0, e.StartedAt)
 	e.FinishedAt = max(0, e.FinishedAt)
+	e.Capacity = max(0, min(e.Capacity, wslock.MaxLaneSlots))
+	if len(e.Slots) > 0 {
+		slots := make([]int, 0, min(len(e.Slots), wslock.MaxLaneSlots))
+		for _, sl := range e.Slots {
+			if sl >= 0 && sl < wslock.MaxLaneSlots {
+				slots = append(slots, sl)
+				if len(slots) >= wslock.MaxLaneSlots {
+					break
+				}
+			}
+		}
+		if len(slots) > 0 {
+			e.Slots = slots
+		} else {
+			e.Slots = nil
+		}
+	} else {
+		e.Slots = nil
+	}
+	if e.SlotIndex != nil {
+		if *e.SlotIndex >= 0 && *e.SlotIndex < wslock.MaxLaneSlots {
+			idx := *e.SlotIndex
+			e.SlotIndex = &idx
+		} else {
+			e.SlotIndex = nil
+		}
+	} else if len(e.Slots) > 0 {
+		idx := e.Slots[0]
+		e.SlotIndex = &idx
+	}
+	if e.Priority != "" && e.Priority != wslock.PriorityNormal && e.Priority != wslock.PriorityUser {
+		e.Priority = ""
+	}
 	e.SyncDirs = paths(e.SyncDirs)
 	e.FetchPaths = paths(e.FetchPaths)
 	if e.ExitCode != nil {
@@ -255,6 +294,22 @@ func merge(old, next Entry) Entry {
 	if out.FetchStatus == nil {
 		out.FetchStatus = next.FetchStatus
 	}
+	if out.Capacity == 0 || next.ReleaseTiming && next.Capacity > 0 {
+		out.Capacity = next.Capacity
+	} else if next.Capacity > out.Capacity {
+		out.Capacity = next.Capacity
+	}
+	if out.SlotIndex == nil || next.ReleaseTiming && next.SlotIndex != nil {
+		out.SlotIndex = next.SlotIndex
+	}
+	if len(out.Slots) == 0 || next.ReleaseTiming && len(next.Slots) > 0 {
+		out.Slots = next.Slots
+	}
+	out.Exclusive = out.Exclusive || next.Exclusive
+	out.JobBreakaway = out.JobBreakaway || next.JobBreakaway
+	if next.Priority == wslock.PriorityUser || out.Priority == "" && next.Priority != "" {
+		out.Priority = next.Priority
+	}
 	if out.EnqueuedAt == 0 || next.ReleaseTiming && next.EnqueuedAt != 0 {
 		out.EnqueuedAt = next.EnqueuedAt
 	}
@@ -277,6 +332,15 @@ func (s *Store) publish() {
 func clone(e Entry) Entry {
 	e.SyncDirs = append([]string{}, e.SyncDirs...)
 	e.FetchPaths = append([]string{}, e.FetchPaths...)
+	if e.SlotIndex != nil {
+		idx := *e.SlotIndex
+		e.SlotIndex = &idx
+	}
+	if len(e.Slots) > 0 {
+		e.Slots = append([]int(nil), e.Slots...)
+	} else {
+		e.Slots = nil
+	}
 	if e.ExitCode != nil {
 		code := *e.ExitCode
 		e.ExitCode = &code

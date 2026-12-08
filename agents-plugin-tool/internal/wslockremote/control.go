@@ -35,6 +35,12 @@ type Control struct {
 	Lane         string            `json:"lane,omitempty"`
 	Domain       string            `json:"domain,omitempty"`
 	ETA          string            `json:"eta,omitempty"`
+	Priority     string            `json:"priority,omitempty"`
+	Exclusive    bool              `json:"exclusive,omitempty"`
+	JobBreakaway bool              `json:"job_breakaway,omitempty"`
+	Capacity     int               `json:"capacity,omitempty"`
+	Slot         int               `json:"slot,omitempty"`
+	Slots        []int             `json:"slots,omitempty"`
 	Project      string            `json:"project,omitempty"`
 	WorktreeKey  string            `json:"worktree_key,omitempty"`
 	RemoteRoot   string            `json:"remote_root,omitempty"`

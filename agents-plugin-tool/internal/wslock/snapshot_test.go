@@ -50,6 +50,11 @@ func TestSnapshotOrderAndDisplayOnly(t *testing.T) {
 	}
 	// Same attempt, later generation: only the latest phase appears.
 	writeAttempt(t, l, entry{boot: l.boot, ticket: 2, id: ids[0], generation: 2, phase: "future"}, l.peers[ids[0]].identity)
+	// Warm each seeded peer through the generation-keyed record loader before
+	// measuring unchanged snapshots; the stub must obey the runtime contract.
+	if _, err := l.Snapshot(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
 	before := l.CountFileIO()
 	var snapshot Snapshot
 	for n := 0; n < 5; n++ {

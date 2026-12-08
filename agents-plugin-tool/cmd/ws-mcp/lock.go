@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,8 @@ const lockDrainTimeout = 3 * time.Second
 type lockControllerOptions struct {
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
+	Priority                                 string
+	Exclusive, JobBreakaway                  bool
 	Executable, Cwd                          string
 	Env                                      []string
 	Payload                                  []string
@@ -51,6 +54,9 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
+	fs.BoolVar(&opts.Exclusive, "exclusive", false, "claim all slots in the lane exclusively")
+	fs.StringVar(&opts.Priority, "priority", wslock.PriorityNormal, "queue priority (normal or user)")
+	fs.BoolVar(&opts.JobBreakaway, "job-breakaway", false, "Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB")
 	fs.DurationVar(&opts.Timeout, "timeout", 0, "payload execution timeout (maximum 168h)")
 	fs.StringVar(&opts.Domain, "domain", "", "containment domain UUID")
 	fs.StringVar(&opts.LockRoot, "lock-root", "", "explicit lock root")
@@ -73,15 +79,20 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
-	var secondsSet, durationSet bool
+	var secondsSet, durationSet, prioritySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "timeout":
 			durationSet = true
 		case "timeout-sec":
 			secondsSet = true
+		case "priority":
+			prioritySet = true
 		}
 	})
+	if prioritySet && opts.Priority == "" {
+		return lockError(stderr, 2, fmt.Errorf("invalid priority %q: must be %q or %q", opts.Priority, wslock.PriorityNormal, wslock.PriorityUser))
+	}
 	if secondsSet && durationSet {
 		return lockError(stderr, 2, errors.New("use only one of --timeout and --timeout-sec"))
 	}
@@ -175,6 +186,8 @@ type lockControllerHooks struct {
 	Notice      func(string)
 	Fail        func(int, error)
 	Event       func(wslock.Event)
+	Configured  func(capacity int, jobBreakaway bool)
+	Acquired    func(*wslock.Lease)
 	Waiting     func(context.Context, *wslock.Lock) func()
 	BeforeRun   func(context.Context) error
 	AfterFence  func(context.Context, int, string) error
@@ -218,6 +231,10 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if err != nil {
 		return fail(2, err)
 	}
+	opts.Priority, err = normalizeLockPriority(opts.Priority)
+	if err != nil {
+		return fail(2, err)
+	}
 	if opts.ETA != "" {
 		if _, err = time.ParseDuration(opts.ETA); err != nil {
 			return fail(2, fmt.Errorf("invalid eta: %w", err))
@@ -239,17 +256,10 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			return fail(2, err)
 		}
 	}
-	profile, notice := wslock.LoadProfile(opts.ProfileFile)
-	_, clamp := profile.Effective(opts.Lane)
-	if notice == "" {
-		notice = clamp
-	}
-	if notice != "" {
-		if hooks.Notice != nil {
-			hooks.Notice(notice)
-		}
-		fmt.Fprintln(diagnostic, "ws-mcp lock: notice: "+strings.Join(strings.Fields(notice), " "))
-	}
+	profile, loadNotice := wslock.LoadProfile(opts.ProfileFile)
+	effective, laneNotice := profile.EffectiveLane(opts.Lane)
+	effectiveBreakaway := effective.JobBreakaway || opts.JobBreakaway
+	notice := joinLockNotices(loadNotice, laneNotice)
 	if opts.Executable == "" {
 		opts.Executable, err = os.Executable()
 		if err != nil {
@@ -280,11 +290,32 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		return fail(3, err)
 	}
 	defer gate.Abort()
-	d, err := wslock.StartDomain(cmd, opts.Domain)
+	d, domainNotice, err := wslock.StartDomainWithOptions(cmd, opts.Domain, wslock.StartDomainOptions{
+		CPUAffinity:  effective.CPUAffinity,
+		JobBreakaway: effectiveBreakaway,
+	})
 	if err != nil {
 		return fail(3, err)
 	}
 	defer d.Close()
+	notice = joinLockNotices(loadNotice, laneNotice, domainNotice)
+	wakes.configure(effective.MaxConcurrent, effectiveBreakaway, notice)
+	if hooks.Configured != nil {
+		hooks.Configured(effective.MaxConcurrent, effectiveBreakaway)
+	}
+	if notice != "" {
+		if hooks.Notice != nil {
+			hooks.Notice(notice)
+		}
+		fmt.Fprintln(diagnostic, "ws-mcp lock: notice: "+strings.Join(strings.Fields(notice), " "))
+	}
+	domainNotices := wslock.DomainNotices(d)
+	emitNotice := func(text string) {
+		emitLockNotice(wakes, hooks.Notice, diagnostic, text)
+	}
+	drainNotices := func() {
+		drainDomainNotices(domainNotices, emitNotice)
+	}
 	// Reap the supervisor concurrently: a killed Unix supervisor may otherwise
 	// remain a zombie while Fence proves the rest of the domain empty.
 	waited := make(chan error, 1)
@@ -307,9 +338,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if err = gate.Started(); err != nil {
 		fenceErr := drain()
 		_, waitErr := join()
+		drainNotices()
 		return fail(3, errors.Join(err, fenceErr, waitErr))
 	}
 	l, err := wslock.New(laneDir, wslock.Options{QueuedCancel: true, Event: func(e wslock.Event) {
+		drainNotices()
 		wakes.event(e)
 		if hooks.Event != nil {
 			hooks.Event(e)
@@ -318,6 +351,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if err != nil {
 		fenceErr := drain()
 		_, waitErr := join()
+		drainNotices()
 		if fenceErr != nil || waitErr != nil {
 			return fail(3, errors.Join(err, fenceErr, waitErr))
 		}
@@ -328,12 +362,17 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if hooks.Waiting != nil {
 		stopWaiting = hooks.Waiting(ctx, l)
 	}
-	lease, err := l.Acquire(ctx, d)
+	lease, err := l.AcquireWithOptions(ctx, d, wslock.AcquireOptions{
+		Capacity:  effective.MaxConcurrent,
+		Exclusive: opts.Exclusive,
+		Priority:  opts.Priority,
+	})
 	stopWaiting()
 	if err != nil {
 		_ = gate.Abort()
 		fenceErr := drain()
 		_, waitErr := join()
+		drainNotices()
 		if fenceErr != nil {
 			return fail(3, errors.Join(err, fenceErr, waitErr))
 		}
@@ -348,6 +387,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		}
 		return fail(3, err)
 	}
+	drainNotices()
+	wakes.lease(lease)
+	if hooks.Acquired != nil {
+		hooks.Acquired(lease)
+	}
 	wakes.send("acquired")
 	// A signal racing acquisition must not open the payload gate.
 	var payloadErr error
@@ -360,7 +404,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hookErr = hooks.BeforeRun(ctx)
 	}
 	if ctx.Err() == nil && hookErr == nil {
-		if err = gate.Open(); err != nil {
+		if err = gate.OpenWithPayload(lockStartPayload(lease, effective.Nice)); err != nil {
 			gateErr = err
 		} else {
 			started = true
@@ -370,13 +414,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 				timer = time.NewTimer(opts.Timeout)
 				deadline = timer.C
 			}
-			select {
-			case payloadErr = <-waited:
-				joined = true
-			case <-ctx.Done():
-			case <-deadline:
-				timedOut = true
-			}
+			payloadErr, joined, timedOut = waitPayloadWithNotices(ctx, waited, deadline, domainNotices, emitNotice)
 			if timer != nil {
 				timer.Stop()
 			}
@@ -385,15 +423,18 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	// Fence first, then wait, then release. On any failed proof retain the record
 	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
 	if err = drain(); err != nil {
+		drainNotices()
 		return fail(3, err)
 	}
 	if !joined {
 		var waitErr error
 		payloadErr, waitErr = join()
 		if waitErr != nil {
+			drainNotices()
 			return fail(3, waitErr)
 		}
 	}
+	drainNotices()
 	// Determine the payload result after fencing and joining, before fetch.
 	// The session parent remains usable when only PayloadStop was cancelled.
 	code = lockPayloadCode(payloadErr)
@@ -470,4 +511,115 @@ func lockSignal(ctx context.Context) string {
 		return stopped.signal.String()
 	}
 	return ""
+}
+
+func normalizeLockPriority(raw string) (string, error) {
+	switch raw {
+	case "", wslock.PriorityNormal:
+		return wslock.PriorityNormal, nil
+	case wslock.PriorityUser:
+		return wslock.PriorityUser, nil
+	default:
+		return "", fmt.Errorf("invalid priority %q: must be %q or %q", raw, wslock.PriorityNormal, wslock.PriorityUser)
+	}
+}
+
+func joinLockNotices(notices ...string) string {
+	var parts []string
+	for _, n := range notices {
+		if n = strings.TrimSpace(n); n != "" {
+			parts = append(parts, n)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func emitLockNotice(wakes *lockWakes, hook func(string), diagnostic io.Writer, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if wakes != nil {
+		wakes.notice(text)
+	}
+	if hook != nil {
+		hook(text)
+	}
+	if diagnostic != nil {
+		fmt.Fprintln(diagnostic, "ws-mcp lock: notice: "+strings.Join(strings.Fields(text), " "))
+	}
+}
+
+func drainDomainNotices(notices <-chan string, emit func(string)) {
+	if notices == nil {
+		return
+	}
+	for {
+		select {
+		case text := <-notices:
+			emit(text)
+		default:
+			return
+		}
+	}
+}
+
+func waitPayloadWithNotices(ctx context.Context, waited <-chan error, deadline <-chan time.Time, notices <-chan string, emit func(string)) (payloadErr error, joined, timedOut bool) {
+	for {
+		select {
+		case payloadErr = <-waited:
+			return payloadErr, true, false
+		case <-ctx.Done():
+			return nil, false, false
+		case <-deadline:
+			return nil, false, true
+		case text := <-notices:
+			emit(text)
+		}
+	}
+}
+
+func formatLockSlots(slots []int, fallback int) string {
+	if len(slots) == 0 {
+		return strconv.Itoa(fallback)
+	}
+	parts := make([]string, len(slots))
+	for i, s := range slots {
+		parts[i] = strconv.Itoa(s)
+	}
+	return strings.Join(parts, ",")
+}
+
+func lockStartPayload(lease *wslock.Lease, nice int) wslock.StartGatePayload {
+	slot := 0
+	var slots []int
+	capacity := 1
+	exclusive := false
+	priority := wslock.PriorityNormal
+	if lease != nil {
+		slot = lease.Slot
+		slots = lease.Slots
+		if lease.Capacity > 0 {
+			capacity = lease.Capacity
+		}
+		exclusive = lease.Exclusive
+		if lease.Priority != "" {
+			priority = lease.Priority
+		}
+	}
+	exclusiveVal := "0"
+	if exclusive {
+		exclusiveVal = "1"
+	}
+	niceVal := nice
+	return wslock.StartGatePayload{
+		Env: map[string]string{
+			"WS_LOCK_SLOT":      strconv.Itoa(slot),
+			"WS_LOCK_SLOTS":     formatLockSlots(slots, slot),
+			"WS_LOCK_CAPACITY":  strconv.Itoa(capacity),
+			"WS_LOCK_EXCLUSIVE": exclusiveVal,
+			"WS_LOCK_PRIORITY":  priority,
+		},
+		Nice: &niceVal,
+	}
 }

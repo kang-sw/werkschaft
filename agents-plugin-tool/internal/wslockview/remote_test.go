@@ -128,3 +128,45 @@ func TestRemoteProjectionWakeLifecycle(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+
+func TestRemoteWave2aMultiSlotExclusivePriorityAndCopy(t *testing.T) {
+	p, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	own, peer := uuid.NewString(), uuid.NewString()
+	p.Track(own, execjob.LockMeta{ExecID: "exec_own", Owner: "lead", Lane: "multi", Profile: "build", Exclusive: true, Priority: wslock.PriorityUser, JobBreakaway: true})
+	raw, _ := json.Marshal(map[string]any{
+		"state": "running", "capacity": 3, "slot": 0, "slots": []int{0, 1, 2}, "exclusive": true, "priority": wslock.PriorityUser, "job_breakaway": true,
+		"holder": map[string]any{"pid": 99},
+		"lanes": map[string]wslock.Snapshot{
+			"multi": {
+				Capacity: 3,
+				Attempts: []wslock.Attempt{
+					{ID: own, Phase: "held", Liveness: wslock.Alive, Capacity: 3, Slot: 0, Slots: []int{0, 1, 2}, Exclusive: true, Priority: wslock.PriorityUser},
+					{ID: peer, Phase: "waiting", Position: 1, Liveness: wslock.Alive, Capacity: 3, Priority: wslock.PriorityUser},
+				},
+			},
+		},
+	})
+	if err = p.Wake(WakeMeta{Domain: own, Lane: "multi", Profile: "build", Event: "running", Remote: raw, Capacity: 3, Slot: 0, Slots: []int{0, 1, 2}, Exclusive: true, Priority: wslock.PriorityUser, Notice: "qos note"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.State()
+	if err != nil || len(s.Remote) != 1 || len(s.Remote[0].Attempts) != 2 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	gotOwn, gotPeer := s.Remote[0].Attempts[0], s.Remote[0].Attempts[1]
+	if gotOwn.Domain != own || gotOwn.Capacity != 3 || gotOwn.Slot != 0 || len(gotOwn.Slots) != 3 || !gotOwn.Exclusive || gotOwn.Priority != wslock.PriorityUser || !gotOwn.JobBreakaway || gotOwn.Notice != "qos note" {
+		t.Fatalf("own = %+v", gotOwn)
+	}
+	if gotPeer.Domain != peer || !gotPeer.External || gotPeer.Capacity != 3 || gotPeer.Priority != wslock.PriorityUser || gotPeer.State != "queued" {
+		t.Fatalf("peer = %+v", gotPeer)
+	}
+	s.Remote[0].Attempts[0].Slots[0] = 77
+	s2, err := p.State()
+	if err != nil || s2.Remote[0].Attempts[0].Slots[0] != 0 {
+		t.Fatalf("remote Slots aliased cache: %+v %v", s2, err)
+	}
+}

@@ -96,3 +96,45 @@ func TestHostedRemoteLockCwdAndPaths(t *testing.T) {
 		t.Fatalf("root cwd: %+v %v", spec, err)
 	}
 }
+
+func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	root := t.TempDir()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	payload := []string{"remote-tool", "--flag"}
+	spec := &LockSpec{
+		Lane: "heavy", Profile: "builder", Project: "Project",
+		Exclusive: true, Priority: "user", JobBreakaway: true,
+	}
+	req := HostedLaunch{
+		Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root,
+		Argv: payload, Display: "remote-tool --flag", Async: true, Lock: spec,
+	}
+	req.ApproveModel = func(_ context.Context, _ HostedCall, _ bool) (bool, error) { return true, nil }
+	req.BindJob = func(string) error { return nil }
+	v, err := fx.h.Launch(context.Background(), make(chan struct{}), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := fx.holders.spawnOf(v.HolderID)
+	var session hostedHolderSession
+	fx.holders.mu.Lock()
+	err = json.Unmarshal(fx.holders.launched[v.HolderID].Session, &session)
+	fx.holders.mu.Unlock()
+	if err != nil || !session.LockExclusive || session.LockPriority != "user" || !session.LockJobBreakaway {
+		t.Fatalf("session=%+v err=%v", session, err)
+	}
+	want := []string{
+		"/native/ws-mcp", "lock",
+		"--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken,
+		"--domain", v.LockDomain, "--lane", "heavy",
+		"--exclusive", "--priority", "user", "--job-breakaway",
+		"--profile", "builder", "--project", "Project", "--worktree", root, "--cwd", "", "--timeout-sec", "0",
+		"--", "remote-tool", "--flag",
+	}
+	if !reflect.DeepEqual(spawn.Argv, want) {
+		t.Fatalf("argv=%q want=%q", spawn.Argv, want)
+	}
+	fx.holders.exit(v.HolderID, 0)
+}

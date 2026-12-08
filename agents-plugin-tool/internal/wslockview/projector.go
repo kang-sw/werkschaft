@@ -19,14 +19,19 @@ import (
 // WakeMeta carries controller transition details joined to observed records by domain.
 type WakeMeta struct {
 	Details
-	Domain  string          `json:"domain"`
-	Lane    string          `json:"lane"`
-	Event   string          `json:"event"`
-	PID     int             `json:"pid,omitempty"`
-	ETA     string          `json:"eta,omitempty"`
-	Profile string          `json:"profile,omitempty"`
-	Notice  string          `json:"notice,omitempty"`
-	Remote  json.RawMessage `json:"remote,omitempty"`
+	Domain    string          `json:"domain"`
+	Lane      string          `json:"lane"`
+	Event     string          `json:"event"`
+	PID       int             `json:"pid,omitempty"`
+	ETA       string          `json:"eta,omitempty"`
+	Profile   string          `json:"profile,omitempty"`
+	Notice    string          `json:"notice,omitempty"`
+	Capacity  int             `json:"capacity,omitempty"`
+	Slot      int             `json:"slot,omitempty"`
+	Slots     []int           `json:"slots,omitempty"`
+	Exclusive bool            `json:"exclusive,omitempty"`
+	Priority  string          `json:"priority,omitempty"`
+	Remote    json.RawMessage `json:"remote,omitempty"`
 }
 
 // Attempt joins protocol metadata with hosted ownership and controller wake details.
@@ -48,9 +53,10 @@ type Attempt struct {
 
 // Lane contains an observed lane with holders and waiters in protocol order.
 type Lane struct {
-	Name    string    `json:"name"`
-	Holders []Attempt `json:"holders"`
-	Waiters []Attempt `json:"waiters"`
+	Name     string    `json:"name"`
+	Capacity int       `json:"capacity,omitempty"`
+	Holders  []Attempt `json:"holders"`
+	Waiters  []Attempt `json:"waiters"`
 }
 
 // State is a caller-owned snapshot of nonempty lanes and their view revision.
@@ -195,6 +201,11 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	}
 	meta.Lane = lane
 	meta.Details = meta.Details.clone()
+	if len(meta.Slots) > 0 {
+		meta.Slots = append([]int(nil), meta.Slots...)
+	} else {
+		meta.Slots = nil
+	}
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
 	if meta.Profile != "" && TerminalWake(meta.Event) {
 		var proof struct {
@@ -242,15 +253,17 @@ func (p *Projector) State() (State, error) {
 func clone(s State) State {
 	result := State{Revision: s.Revision, Lanes: make([]Lane, len(s.Lanes))}
 	for i, l := range s.Lanes {
-		result.Lanes[i] = Lane{Name: l.Name, Holders: append([]Attempt{}, l.Holders...), Waiters: append([]Attempt{}, l.Waiters...)}
+		result.Lanes[i] = Lane{Name: l.Name, Capacity: l.Capacity, Holders: append([]Attempt{}, l.Holders...), Waiters: append([]Attempt{}, l.Waiters...)}
 		for j := range result.Lanes[i].Holders {
 			a := &result.Lanes[i].Holders[j]
 			a.Details = a.Details.clone()
+			a.Slots = append([]int(nil), a.Slots...)
 			a.Remote = append(json.RawMessage(nil), a.Remote...)
 		}
 		for j := range result.Lanes[i].Waiters {
 			a := &result.Lanes[i].Waiters[j]
 			a.Details = a.Details.clone()
+			a.Slots = append([]int(nil), a.Slots...)
 			a.Remote = append(json.RawMessage(nil), a.Remote...)
 		}
 	}
@@ -263,6 +276,7 @@ func clone(s State) State {
 			for j := range result.Remote[i].Attempts {
 				a := &result.Remote[i].Attempts[j]
 				a.Details = a.Details.clone()
+				a.Slots = append([]int(nil), a.Slots...)
 				a.Holder = append(json.RawMessage(nil), a.Holder...)
 			}
 		}
@@ -385,15 +399,29 @@ func (p *Projector) refresh() error {
 		if e != nil {
 			return e
 		}
-		lane := Lane{Name: name, Holders: []Attempt{}, Waiters: []Attempt{}}
+		lane := Lane{Name: name, Capacity: max(1, snap.Capacity), Holders: []Attempt{}, Waiters: []Attempt{}}
 		for _, raw := range snap.Attempts {
 			seen[raw.ID] = true
+			raw.Slots = append([]int(nil), raw.Slots...)
 			a := Attempt{Details: p.details(raw.ID), Attempt: raw, Domain: raw.ID, Lane: name, Owner: "unknown external", External: true}
 			if m, ok := p.wakes[raw.ID]; ok {
 				a.Profile = m.Profile
 				a.ETA = m.ETA
 				a.Notice = m.Notice
 				a.Remote = append(json.RawMessage(nil), m.Remote...)
+				if m.Capacity > a.Capacity {
+					a.Capacity = m.Capacity
+				}
+				if len(a.Slots) == 0 && len(m.Slots) > 0 {
+					a.Slots = append([]int(nil), m.Slots...)
+					a.Slot = m.Slot
+				}
+				if m.Exclusive {
+					a.Exclusive = true
+				}
+				if m.Priority == wslock.PriorityUser || a.Priority == "" && m.Priority != "" {
+					a.Priority = m.Priority
+				}
 			}
 			if m, ok := p.own[raw.ID]; ok {
 				a.ExecID = m.ExecID
@@ -408,8 +436,22 @@ func (p *Projector) refresh() error {
 				if m.Notice != "" {
 					a.Notice = m.Notice
 				}
+				if m.Exclusive {
+					a.Exclusive = true
+				}
+				if m.Priority == wslock.PriorityUser || a.Priority == "" && m.Priority != "" {
+					a.Priority = m.Priority
+				}
+			}
+			if a.Capacity > lane.Capacity {
+				lane.Capacity = a.Capacity
 			}
 			if raw.Phase == "held" {
+				for _, sl := range a.Slots {
+					if sl+1 > lane.Capacity {
+						lane.Capacity = sl + 1
+					}
+				}
 				lane.Holders = append(lane.Holders, a)
 			} else if raw.Phase == "waiting" {
 				lane.Waiters = append(lane.Waiters, a)

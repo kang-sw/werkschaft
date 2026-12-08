@@ -29,6 +29,10 @@ func TestLockRemoteControllerCancelAndDisconnect(t *testing.T) {
 	for _, mode := range []string{"queued", "running", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newControllerFixture(t)
+			// Queue contention and post-cancel slot release require a single-slot lane.
+			if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":1}}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
 			var holder *controllerAttempt
 			if mode == "queued" {
 				opts := f.opts

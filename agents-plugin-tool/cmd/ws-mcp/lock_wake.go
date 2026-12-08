@@ -53,7 +53,12 @@ func newLockWakesSender(opts lockControllerOptions, notice string, factory func(
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+	priority := opts.Priority
+	if priority == "" {
+		priority = wslock.PriorityNormal
+	}
 	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice,
+		Exclusive: opts.Exclusive, Priority: priority, JobBreakaway: opts.JobBreakaway,
 		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: int((opts.Timeout + time.Second - 1) / time.Second),
 		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
@@ -120,6 +125,7 @@ func (w *lockWakes) publishLocked(event string) {
 		w.body.FinishedAt = now
 	}
 	body := w.body
+	body.Slots = append([]int(nil), w.body.Slots...)
 	body.Event = event
 	if w.body.Profile == "" {
 		// Phase 1 has at most three lifecycle messages and preserves each one.
@@ -164,9 +170,47 @@ func (w *lockWakes) fetch(status wslock.FetchStatus) {
 }
 
 func (w *lockWakes) notice(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.body.Notice = text
+	if w.body.Notice == "" {
+		w.body.Notice = text
+		return
+	}
+	if strings.Contains(w.body.Notice, text) {
+		return
+	}
+	w.body.Notice = w.body.Notice + "; " + text
+}
+
+func (w *lockWakes) configure(capacity int, jobBreakaway bool, notice string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if capacity > 0 {
+		w.body.Capacity = capacity
+	}
+	w.body.JobBreakaway = jobBreakaway
+	w.body.Notice = notice
+}
+
+func (w *lockWakes) lease(lease *wslock.Lease) {
+	if lease == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if lease.Capacity > 0 {
+		w.body.Capacity = lease.Capacity
+	}
+	w.body.Slot = lease.Slot
+	w.body.Slots = append([]int(nil), lease.Slots...)
+	w.body.Exclusive = lease.Exclusive
+	if lease.Priority != "" {
+		w.body.Priority = lease.Priority
+	}
 }
 
 // Remote lanes and holder remain raw worker JSON; the controller never
@@ -174,6 +218,22 @@ func (w *lockWakes) notice(text string) {
 func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if m.Capacity > 0 {
+		w.body.Capacity = m.Capacity
+	}
+	if len(m.Slots) > 0 {
+		w.body.Slot = m.Slot
+		w.body.Slots = append([]int(nil), m.Slots...)
+	}
+	if m.Exclusive {
+		w.body.Exclusive = true
+	}
+	if m.Priority != "" {
+		w.body.Priority = m.Priority
+	}
+	if m.JobBreakaway {
+		w.body.JobBreakaway = true
+	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
 		Profile             string          `json:"profile"`
@@ -181,6 +241,12 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		Position            int             `json:"position"`
 		Holder              json.RawMessage `json:"holder"`
 		Lanes               json.RawMessage `json:"lanes"`
+		Capacity            int             `json:"capacity,omitempty"`
+		Slot                int             `json:"slot,omitempty"`
+		Slots               []int           `json:"slots,omitempty"`
+		Exclusive           bool            `json:"exclusive,omitempty"`
+		Priority            string          `json:"priority,omitempty"`
+		JobBreakaway        bool            `json:"job_breakaway,omitempty"`
 		CleanupAcknowledged bool            `json:"cleanup_acknowledged,omitempty"`
 		Code                any             `json:"code"`
 	}
@@ -192,6 +258,22 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	if m.Lanes != nil {
 		last.Lanes = m.Lanes
+	}
+	if m.Capacity > 0 {
+		last.Capacity = m.Capacity
+	}
+	if len(m.Slots) > 0 {
+		last.Slot = m.Slot
+		last.Slots = append([]int(nil), m.Slots...)
+	}
+	if m.Exclusive {
+		last.Exclusive = true
+	}
+	if m.Priority != "" {
+		last.Priority = m.Priority
+	}
+	if m.JobBreakaway {
+		last.JobBreakaway = true
 	}
 	raw, err := json.Marshal(last)
 	if err != nil {

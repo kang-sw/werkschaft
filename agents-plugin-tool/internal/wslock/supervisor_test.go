@@ -34,6 +34,11 @@ func TestGatePayloadFixture(t *testing.T) {
 	if _, present := os.LookupEnv(startChannelEnv); present {
 		os.Exit(91)
 	}
+	if expected := os.Getenv("WSLOCK_EXPECTED_SLOT"); expected != "" {
+		if os.Getenv("WS_LOCK_SLOT") != expected || os.Getenv("WS_LOCK_SLOTS") != expected || os.Getenv("WS_LOCK_CAPACITY") != "3" || os.Getenv("WS_LOCK_PRIORITY") != "user" || os.Getenv("WS_LOCK_EXCLUSIVE") != "0" {
+			os.Exit(95)
+		}
+	}
 	if !verifyPayloadContainment() {
 		os.Exit(94)
 	}

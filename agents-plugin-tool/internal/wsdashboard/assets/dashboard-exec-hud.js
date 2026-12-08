@@ -114,7 +114,12 @@
     if (!j || j.lock_state !== "queued" || xhEnded(j)) return "";
     var where = (j.lock_lane || "") + (j.lock_profile ? "/" + j.lock_profile : "");
     var t = j.queue_position > 0 ? wsT("js.xhud.queued", String(j.queue_position), where) : wsT("js.xhud.queued.np", where);
-    return withEta && j.lock_eta ? t + " · " + wsT("js.xhud.queued.eta", j.lock_eta) : t;
+    if (withEta) {
+      if (j.lock_eta) t += " · " + wsT("js.xhud.queued.eta", j.lock_eta);
+      if (j.lock_priority === "user") t += " · " + wsT("js.lk.prio.user");
+      if (j.lock_exclusive) t += " · " + wsT("js.lk.exclusive");
+    }
+    return t;
   }
   function xhNode(j) {
     var n = xhEl("span", "xnode");
@@ -146,6 +151,8 @@
     b.type = "button";
     b.setAttribute("data-xid", j.id);
     b.setAttribute("data-st", st);
+    if (j.lock_priority === "user") b.setAttribute("data-lock-priority", "user");
+    if (j.lock_exclusive) b.setAttribute("data-lock-exclusive", "true");
     b.setAttribute("aria-haspopup", "dialog");
     b.setAttribute("aria-expanded", xhPeekOpen() && xhPeekId() === j.id ? "true" : "false");
     var q = xhQueueText(j);
@@ -216,7 +223,7 @@
     var t0 = window.performance && performance.now ? performance.now() : 0;
     var now = Date.now(), vis = xhVisible(now), g = xhGroupEl();
     if (!g) return;
-    var sig = vis.map(function (j) { return j.id + ":" + xhSt(j) + ":" + (j.stop_notice || "") + ":" + xhQueueText(j) + ":" + (xhPeekOpen() && xhPeekId() === j.id ? 1 : 0); }).join("|") + "#" + xhHidden;
+    var sig = vis.map(function (j) { return j.id + ":" + xhSt(j) + ":" + (j.stop_notice || "") + ":" + xhQueueText(j) + ":" + (j.lock_priority || "") + ":" + (j.lock_exclusive ? 1 : 0) + ":" + (j.lock_notice || "") + ":" + (xhPeekOpen() && xhPeekId() === j.id ? 1 : 0); }).join("|") + "#" + xhHidden;
     var changed = force || sig !== xhSig;
     if (changed) {
       xhSig = sig;
@@ -410,6 +417,9 @@
       head.appendChild(xhEl("span", "xtt-title", j.id));
       head.appendChild(xhEl("span", "xtt-own", xhOwnerLabel(j)));
       head.appendChild(xhEl("span", "xtt-pill " + xhTone(j), xhStateText(j)));
+      if (j.lock_priority === "user") head.appendChild(xhEl("span", "xtt-pill", wsT("js.lk.prio.user")));
+      if (j.lock_exclusive) head.appendChild(xhEl("span", "xtt-pill warn", wsT("js.lk.exclusive")));
+      if (j.lock_job_breakaway) head.appendChild(xhEl("span", "xtt-pill warn", wsT("js.lk.breakaway")));
       tip.appendChild(head);
       var box = xhEl("div", "xtt-cmdbox");
       box.appendChild(xhEl("pre", "xtt-cmd", j.command));
@@ -427,6 +437,7 @@
       else if (s === "nostart") note = wsT("js.xhud.tt.nostart");
       else if (s === "stopped" && j.stopped_by_user) note = xhStoppedNote(j);
       if (note) tip.appendChild(xhEl("div", "xtt-note", note));
+      if (j.lock_notice) tip.appendChild(xhEl("div", "xtt-note", wsT("js.lk.tip.notice", j.lock_notice)));
       tip.appendChild(xhEl("div", "xtt-hint", j.origin === "user" ? wsT("js.xhud.tt.hint.user") : wsT("js.xhud.tt.hint.run")));
     } else {
       var list = xhFolded, h2 = xhEl("div", "xtt-head");

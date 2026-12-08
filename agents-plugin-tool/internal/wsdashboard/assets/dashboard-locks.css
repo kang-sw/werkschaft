@@ -1417,3 +1417,97 @@
   font: 600 10.5px/1.3 var(--wb-mono);
   color: var(--wb-muted-fg);
 }
+
+/* Wave 2a multi-slot tracks, priority/exclusive badges & notices (borderless tonal) */
+.lk-slot-row.is-multi.is-lane-head .lk-slot-label {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-primary) 50%, transparent);
+}
+.lk-slot-row.is-multi.is-lane-cont .lk-slot-label {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-primary) 26%, transparent);
+}
+.lk-slot-row.is-excl-held {
+  background: color-mix(in srgb, var(--wb-ph-think) 5%, transparent);
+}
+.lk-slot-dot.excl {
+  background: var(--wb-ph-think);
+  opacity: .88;
+}
+.lk-slot-cap {
+  margin-left: 5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font: 700 9px/1 var(--wb-mono);
+  background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  color: var(--wb-muted-fg);
+}
+.lk-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 5px;
+  border-radius: 999px;
+  font: 800 9.5px/1.15 var(--wb-mono);
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+.lk-badge.is-user {
+  background: color-mix(in srgb, var(--wb-primary) 20%, transparent);
+  color: var(--wb-primary);
+}
+.lk-badge.is-excl {
+  background: color-mix(in srgb, var(--wb-ph-think) 22%, transparent);
+  color: var(--wb-ph-think);
+}
+.lk-badge.is-breakaway {
+  background: color-mix(in srgb, var(--wb-warn) 22%, transparent);
+  color: var(--wb-warn-ink);
+}
+.lk-excl-span {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 22px;
+  border: 0;
+  padding: 0 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--wb-ph-think) 18%, var(--lk-sf2)),
+    color-mix(in srgb, var(--wb-ph-think) 18%, var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) 8%, var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) 8%, var(--lk-sf2)) 10px
+  );
+  color: var(--wb-ph-think);
+  transition: filter .12s, opacity .14s;
+}
+.lk-excl-span:hover { filter: brightness(1.08); z-index: 6; }
+.lk-excl-span.is-selected { box-shadow: 0 0 0 2px var(--wb-primary); z-index: 7; }
+.lk-excl-span.is-dimmed { opacity: .14; pointer-events: none; }
+.lk-excl-lbl {
+  font: 700 9.5px/1 var(--wb-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lk-tip-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.lk-tip-notice,
+.lk-insp-notice {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--wb-warn-ink);
+  background: color-mix(in srgb, var(--wb-warn) 13%, var(--lk-well));
+  box-shadow: inset 3px 0 0 var(--wb-warn);
+  word-break: break-word;
+}

@@ -1,6 +1,7 @@
 package wslock
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,13 @@ import (
 
 const startChannelEnv = "WSLOCK_START_CHANNEL"
 const supervisorAbortExit = 125
+const maxStartPayload = 16 << 10
+
+// StartGatePayload is a private controller-to-supervisor handoff.
+type StartGatePayload struct {
+	Env  map[string]string `json:"env,omitempty"`
+	Nice *int              `json:"nice,omitempty"`
+}
 
 // StartGate owns a dedicated pipe for the supervisor start signal. It never
 // consumes the payload's stdin. Abort must be called on a failed launch.
@@ -62,13 +70,30 @@ func (g *StartGate) closeChild() error {
 }
 
 // Open sends permission to start, then closes the pipe. It is safe to repeat.
-func (g *StartGate) Open() error {
+func (g *StartGate) Open() error { return g.OpenWithPayload(StartGatePayload{}) }
+
+func (g *StartGate) OpenWithEnv(extra map[string]string) error {
+	return g.OpenWithPayload(StartGatePayload{Env: extra})
+}
+
+func (g *StartGate) OpenWithPayload(payload StartGatePayload) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.parent == nil {
 		return os.ErrClosed
 	}
-	_, err := g.parent.Write([]byte{'G'})
+	data := []byte{'G'}
+	if len(payload.Env) != 0 || payload.Nice != nil {
+		extra, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		if len(extra) > maxStartPayload {
+			return errors.New("wslock: start payload exceeds 16 KiB")
+		}
+		data = append(data, extra...)
+	}
+	_, err := g.parent.Write(data)
 	err = errors.Join(err, g.parent.Close())
 	g.parent = nil
 	return err
@@ -118,10 +143,10 @@ func SupervisorMain(payload []string, stdin io.Reader, stdout, stderr io.Writer)
 	if gate == nil {
 		return supervisorAbortExit
 	}
-	var signal [1]byte
-	_, err = io.ReadFull(gate, signal[:])
+	handoff, err := readStartPayload(gate)
 	_ = gate.Close()
-	if err != nil || signal[0] != 'G' {
+	if err != nil {
+		fmt.Fprintln(stderr, err)
 		return supervisorAbortExit
 	}
 	if len(payload) == 0 {
@@ -133,11 +158,14 @@ func SupervisorMain(payload []string, stdin io.Reader, stdout, stderr io.Writer)
 		return 127
 	}
 	cmd := exec.Command(path, payload[1:]...)
-	cmd.Env = withoutStartChannel(os.Environ())
+	cmd.Env = mergeGateEnv(withoutStartChannel(os.Environ()), handoff.Env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	// Deliberately no Setsid/Setpgid or Job breakaway: the payload must stay
 	// contained in the supervisor's domain.
-	if err = cmd.Run(); err == nil {
+	if err = startPayloadWithNice(cmd, handoff.Nice); err == nil {
+		err = cmd.Wait()
+	}
+	if err == nil {
 		return 0
 	}
 	var exited *exec.ExitError

@@ -8,13 +8,14 @@ import (
 // Details is display metadata from the hosted launch and controller payload clock.
 // No lookup here calls Hosted: Hosted itself reads this projection under its lock.
 type Details struct {
-	Command    string   `json:"command,omitempty"`
-	Cwd        string   `json:"cwd,omitempty"`
-	EnqueuedAt int64    `json:"enqueued_at,omitempty"`
-	StartedAt  int64    `json:"started_at,omitempty"`
-	TimeoutSec int      `json:"timeout_sec,omitempty"`
-	SyncDirs   []string `json:"sync_dirs,omitempty"`
-	FetchPaths []string `json:"fetch_paths,omitempty"`
+	Command      string   `json:"command,omitempty"`
+	Cwd          string   `json:"cwd,omitempty"`
+	EnqueuedAt   int64    `json:"enqueued_at,omitempty"`
+	StartedAt    int64    `json:"started_at,omitempty"`
+	TimeoutSec   int      `json:"timeout_sec,omitempty"`
+	SyncDirs     []string `json:"sync_dirs,omitempty"`
+	FetchPaths   []string `json:"fetch_paths,omitempty"`
+	JobBreakaway bool     `json:"job_breakaway,omitempty"`
 }
 
 func (d Details) clone() Details {
@@ -43,6 +44,9 @@ func (p *Projector) details(domain string) Details {
 		// Hosted StartedAt is the controller launch, not the payload start.
 		if w.EnqueuedAt == 0 {
 			w.EnqueuedAt = m.StartedAt
+		}
+		if !w.JobBreakaway && m.JobBreakaway {
+			w.JobBreakaway = true
 		}
 	}
 	return w

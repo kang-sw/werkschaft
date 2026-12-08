@@ -23,6 +23,11 @@ type RemoteAttempt struct {
 	Lane      string          `json:"lane"`
 	State     string          `json:"state"`
 	Position  int             `json:"position"`
+	Capacity  int             `json:"capacity,omitempty"`
+	Slot      int             `json:"slot,omitempty"`
+	Slots     []int           `json:"slots,omitempty"`
+	Exclusive bool            `json:"exclusive,omitempty"`
+	Priority  string          `json:"priority,omitempty"`
 	Holder    json.RawMessage `json:"holder,omitempty"`
 	Notice    string          `json:"notice,omitempty"`
 }
@@ -68,13 +73,19 @@ func (p *Projector) remoteState() []RemoteProfile {
 			group = &RemoteProfile{Profile: meta.Profile, Attempts: []RemoteAttempt{}}
 			groups[meta.Profile] = group
 		}
-		a := RemoteAttempt{ETA: meta.ETA, Details: p.details(domain), External: !own, Domain: domain, ExecID: meta.ExecID, Owner: meta.Owner, Lane: meta.Lane, State: "queued"}
+		a := RemoteAttempt{ETA: meta.ETA, Details: p.details(domain), External: !own, Domain: domain, ExecID: meta.ExecID, Owner: meta.Owner, Lane: meta.Lane, State: "queued", Exclusive: meta.Exclusive, Priority: meta.Priority}
 		w, ok := p.wakes[domain]
 		if ok && w.Profile == meta.Profile && w.Lane == meta.Lane {
 			var details struct {
-				State    string          `json:"state"`
-				Position int             `json:"position"`
-				Holder   json.RawMessage `json:"holder"`
+				State        string          `json:"state"`
+				Position     int             `json:"position"`
+				Holder       json.RawMessage `json:"holder"`
+				Capacity     int             `json:"capacity"`
+				Slot         int             `json:"slot"`
+				Slots        []int           `json:"slots"`
+				Exclusive    bool            `json:"exclusive"`
+				Priority     string          `json:"priority"`
+				JobBreakaway bool            `json:"job_breakaway"`
 			}
 			if json.Unmarshal(w.Remote, &details) == nil {
 				switch details.State {
@@ -82,6 +93,45 @@ func (p *Projector) remoteState() []RemoteProfile {
 					a.State, a.Position = details.State, details.Position
 				}
 				a.Holder = append(json.RawMessage(nil), details.Holder...)
+				if details.Capacity > a.Capacity {
+					a.Capacity = details.Capacity
+				}
+				if len(details.Slots) > 0 {
+					a.Slots = append([]int(nil), details.Slots...)
+					a.Slot = details.Slot
+					if a.Slot == 0 {
+						a.Slot = details.Slots[0]
+					}
+				} else if details.Slot > 0 {
+					a.Slot = details.Slot
+				}
+				if details.Exclusive {
+					a.Exclusive = true
+				}
+				if details.Priority == wslock.PriorityUser || a.Priority == "" && details.Priority != "" {
+					a.Priority = details.Priority
+				}
+				if details.JobBreakaway {
+					a.JobBreakaway = true
+				}
+			}
+			if w.Capacity > a.Capacity {
+				a.Capacity = w.Capacity
+			}
+			if len(a.Slots) == 0 && len(w.Slots) > 0 {
+				a.Slots = append([]int(nil), w.Slots...)
+				a.Slot = w.Slot
+				if a.Slot == 0 {
+					a.Slot = w.Slots[0]
+				}
+			} else if a.Slot == 0 && w.Slot > 0 {
+				a.Slot = w.Slot
+			}
+			if w.Exclusive {
+				a.Exclusive = true
+			}
+			if w.Priority == wslock.PriorityUser || a.Priority == "" && w.Priority != "" {
+				a.Priority = w.Priority
 			}
 			a.Notice = w.Notice
 			if w.ETA != "" {
@@ -131,9 +181,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 		// identities and liveness without granting Hosted cancellation authority.
 		var snapshots map[string]wslock.Snapshot
 		if json.Unmarshal(g.Lanes, &snapshots) == nil {
-			existing := map[string]bool{}
-			for _, a := range g.Attempts {
-				existing[a.Domain] = true
+			existing := map[string]int{}
+			for i, a := range g.Attempts {
+				existing[a.Domain] = i
 			}
 			lanes := make([]string, 0, len(snapshots))
 			for lane := range snapshots {
@@ -144,9 +194,33 @@ func (p *Projector) remoteState() []RemoteProfile {
 				if wslock.ValidateLane(lane) != nil {
 					continue
 				}
-				for _, raw := range snapshots[lane].Attempts {
+				snap := snapshots[lane]
+				for _, raw := range snap.Attempts {
 					id, err := uuid.Parse(raw.ID)
-					if err != nil || id == uuid.Nil || id.String() != raw.ID || existing[raw.ID] || raw.Liveness == wslock.Dead {
+					if err != nil || id == uuid.Nil || id.String() != raw.ID || raw.Liveness == wslock.Dead {
+						continue
+					}
+					cap := max(raw.Capacity, snap.Capacity)
+					if idx, ok := existing[raw.ID]; ok {
+						a := &g.Attempts[idx]
+						if cap > a.Capacity {
+							a.Capacity = cap
+						}
+						if len(a.Slots) == 0 && len(raw.Slots) > 0 {
+							a.Slots = append([]int(nil), raw.Slots...)
+							a.Slot = raw.Slot
+							if a.Slot == 0 {
+								a.Slot = raw.Slots[0]
+							}
+						} else if a.Slot == 0 && raw.Slot > 0 {
+							a.Slot = raw.Slot
+						}
+						if raw.Exclusive {
+							a.Exclusive = true
+						}
+						if raw.Priority == wslock.PriorityUser || a.Priority == "" && raw.Priority != "" {
+							a.Priority = raw.Priority
+						}
 						continue
 					}
 					if meta, own := p.own[raw.ID]; own && meta.Profile == profile {
@@ -159,8 +233,12 @@ func (p *Projector) remoteState() []RemoteProfile {
 						continue
 					}
 					holder, _ := json.Marshal(raw.Identity)
-					g.Attempts = append(g.Attempts, RemoteAttempt{Domain: raw.ID, Lane: lane, Owner: "unknown external", External: true, State: state, Position: raw.Position, Holder: holder, Liveness: raw.Liveness, Suspected: raw.Suspected})
-					existing[raw.ID] = true
+					g.Attempts = append(g.Attempts, RemoteAttempt{
+						Domain: raw.ID, Lane: lane, Owner: "unknown external", External: true,
+						State: state, Position: raw.Position, Holder: holder, Liveness: raw.Liveness, Suspected: raw.Suspected,
+						Capacity: cap, Slot: raw.Slot, Slots: append([]int(nil), raw.Slots...), Exclusive: raw.Exclusive, Priority: raw.Priority,
+					})
+					existing[raw.ID] = len(g.Attempts) - 1
 				}
 			}
 		}
