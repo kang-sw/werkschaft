@@ -37,6 +37,8 @@ import importlib.util
 import json
 import math
 import os
+import platform
+import re
 import select
 import shutil
 import signal
@@ -471,7 +473,7 @@ except OSError:
 
 
 def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path = DAEMON_PACKAGE,
-                     *, timeout: float = START_TIMEOUT_SECONDS) -> dict:
+                     *, timeout: float = START_TIMEOUT_SECONDS, perf_watch: bool = True) -> dict:
     env = dict(os.environ)
     # A daemon restart may be initiated from a worker shell. Never let that
     # worker's session identity, authority, or dashboard choice reach the
@@ -494,6 +496,8 @@ def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path =
         env.pop(name, None)
     # restart_daemon retains the starter lock through start and rollback.
     env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
+    if perf_watch:
+        env["WS_MCP_DASHBOARD_PPROF"] = "1"
     # Set, not defaulted: a shell inside a harness session can inherit a
     # versioned plugin-cache path, and this command means this checkout.
     env["WS_RSRC_ROOT"] = str(plugin_dir / "rsrc")
@@ -689,17 +693,211 @@ def capture_reported_process(launcher, daemon_dir: Path, resources: ExitStack, r
     return None
 
 
-def watch_daemon(launcher, port: int, expected: dict, seconds: float) -> dict:
+PERF_LOG = REPO / "ai-docs/perf/reload-perf.local.jsonl"
+
+
+def perf_history():
+    try:
+        lines = PERF_LOG.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            if isinstance(row, dict):
+                rows.append(row)
+        except ValueError:
+            pass  # Ignore torn lines without losing prior history.
+    return rows
+
+
+def perf_append(record):
+    # Owner-requested repo-local history: one append, no intermediate files.
+    PERF_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with PERF_LOG.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=True) + chr(10))
+
+
+def perf_request(endpoint, method, route, headers=None, body=None):
+    conn = http.client.HTTPConnection("127.0.0.1", int(endpoint["port"]), timeout=2)
+    try:
+        start = time.monotonic()
+        conn.request(method, route, body=body, headers=headers or {})
+        response = conn.getresponse()
+        first = response.read(1)
+        ttfb = (time.monotonic() - start) * 1000
+        data = first + response.read()
+        if response.status != 200:
+            raise RuntimeError(f"{route}: HTTP {response.status}")
+        return data.decode("utf-8", errors="replace"), ttfb
+    finally:
+        conn.close()
+
+
+def perf_compare(record, prior):
+    if prior is None:
+        return None
+    change = record["total_ops_s"] - prior["total_ops_s"]
+    sites, old = record["sites_ops_s"], prior["sites_ops_s"]
+    movers = sorted(({"site": k, "delta_ops_s": sites.get(k, 0) - old.get(k, 0)}
+                     for k in sites.keys() | old.keys()),
+                    key=lambda r: (-abs(r["delta_ops_s"]), r["site"]))[:5]
+    return {"delta_ops_s": change,
+            "percent": change / prior["total_ops_s"] * 100 if prior["total_ops_s"] else None,
+            "heap_alloc_mb": record["heap_alloc_mb"] - prior["heap_alloc_mb"],
+            "ttfb_ms": {k: record["ttfb_ms"][k] - prior["ttfb_ms"][k] for k in record["ttfb_ms"]},
+            "max_site_increase_ops_s": max((sites.get(k, 0) - old.get(k, 0) for k in sites.keys() | old.keys()), default=0),
+            "top_movers": movers}
+
+
+def perf_references(rows, host, system):
+    records = [r for r in rows if r.get("kind") == "reload" and
+               (r.get("host"), r.get("os")) == (host, system)]
+    completed = [r for r in records if not r["partial"]]
+    pins = [r["record_id"] for r in rows if r.get("kind") == "baseline" and
+            (r.get("host"), r.get("os")) == (host, system)]
+    baseline = next((r for r in reversed(records) if pins and r["id"] == pins[-1]), None)
+    return (completed or records or [None])[-1], baseline
+
+
+def perf_urgency(record):
+    d = record.get("previous_delta")
+    if d and ((record["total_ops_s"] >= 2 * record["previous_ops_s"] and d["delta_ops_s"] >= 50)
+              or d["max_site_increase_ops_s"] >= 50):
+        return "alarm"
+    return "normal"
+
+
+def perf_log(last=10):
+    print("SHA          partial  I/O ops/s  Heap MB  TTFB ms  delta ops/s")
+    for r in [r for r in perf_history() if r.get("kind") == "reload"][-last:]:
+        d = r.get("previous_delta")
+        print(f"{r['sha'][:12]:12} {str(r['partial']):7} {r['total_ops_s']:9.2f} "
+              f"{r['heap_alloc_mb']:8.2f} {r['ttfb_ms']['dashboard']:8.2f} "
+              + (f"{d['delta_ops_s']:+.2f}" if d else "n/a"))
+    return 0
+
+
+def perf_baseline(pin=None):
+    rows = perf_history()
+    host, system = platform.node(), platform.system()
+    if pin is not None:
+        matches = [r for r in rows if r.get("kind") == "reload" and
+                   (r.get("host"), r.get("os")) == (host, system) and r["sha"].startswith(pin)]
+        if not matches:
+            raise ValueError("no matching reload record on this host/OS")
+        marker = {"kind": "baseline", "host": host, "os": system, "record_id": matches[-1]["id"]}
+        perf_append(marker)
+        rows.append(marker)
+    _, baseline = perf_references(rows, host, system)
+    print(json.dumps(baseline, ensure_ascii=True) if baseline else "No pinned baseline")
+    return 0
+
+
+class PerfWatch:
+    def __init__(self, launcher, expected, seconds, warmup):
+        self.endpoint = launcher.read_daemon_endpoint(launcher.proxy_daemon_dir(dict(os.environ)))
+        self.expected, self.start, self.failed = expected, None, False
+        self.ready = time.monotonic() + min(warmup, seconds / 2)
+        self.rows = perf_history()
+        cookie, _ = perf_request(self.endpoint, "POST", "/auth/cookie",
+                                 {"Authorization": f"Bearer {self.endpoint['token']}"})
+        cookie = json.loads(cookie)
+        if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
+            raise ValueError("cookie exchange failed")
+        self.headers = {"Cookie": f"ws_dashboard_localhost={cookie['value']}"}
+
+    def snapshot(self):
+        streams, _ = perf_request(self.endpoint, "GET", "/debug/pprof/streams", self.headers)
+        counters = {k: float(v) for k, v in json.loads(streams).items() if k.startswith("file_io_")}
+        if "file_io_total" not in counters:
+            raise ValueError("streams missing file_io_total")
+        heap, _ = perf_request(self.endpoint, "GET", "/debug/pprof/heap?debug=1", self.headers)
+        memory = {}
+        for name in ("HeapAlloc", "HeapInuse"):
+            match = re.search(r"^#?\s*" + name + r"\s*=\s*(\d+)", heap, re.MULTILINE)
+            if not match:
+                raise ValueError(f"heap missing {name}")
+            memory[name] = int(match[1]) / (1024 * 1024)
+        ttfb = {name: perf_request(self.endpoint, "GET", route, headers)[1]
+                for name, route, headers in (("health", "/health", {}), ("dashboard", "/", self.headers))}
+        return {"time": time.monotonic(), "counters": counters, "memory": memory, "ttfb_ms": ttfb}
+
+    def tick(self, end=False, early=False):
+        if self.failed:
+            return
+        try:
+            if self.start is None:
+                if time.monotonic() >= self.ready:
+                    self.start = self.snapshot()
+                return
+            if not end:
+                return
+            finish = self.snapshot()
+            elapsed = finish["time"] - self.start["time"]
+            if elapsed <= 0:
+                raise ValueError("empty measurement window")
+            rates = {k: (v - self.start["counters"].get(k, 0)) / elapsed
+                     for k, v in finish["counters"].items()}
+            if any(v < 0 for v in rates.values()):
+                raise ValueError("counter reset during watch")
+            sites = {}
+            for key, value in rates.items():
+                if key.startswith("file_io_site:"):
+                    key = re.sub(r":\d+(?=:[^:]+$)", "", key.removeprefix("file_io_site:"))
+                    sites[key] = sites.get(key, 0) + value
+            record = {"kind": "reload", "id": uuid.uuid4().hex, "timestamp": time.time(),
+                      "host": platform.node(), "os": platform.system(),
+                      "sha": self.expected.get("source_commit", self.expected.get("content_hash", "unknown")),
+                      "duration_s": elapsed, "partial": early or elapsed < 120,
+                      "total_ops_s": rates["file_io_total"], "sites_ops_s": sites,
+                      "counters_ops_s": {k: v for k, v in rates.items() if not k.startswith("file_io_site:")},
+                      "top_raw_sites": dict(sorted(((k, v) for k, v in rates.items() if k.startswith("file_io_site:")),
+                                                   key=lambda pair: -pair[1])[:20]),
+                      "heap_alloc_mb": finish["memory"]["HeapAlloc"],
+                      "heap_inuse_mb": finish["memory"]["HeapInuse"], "ttfb_ms": finish["ttfb_ms"]}
+            previous, baseline = perf_references(self.rows, record["host"], record["os"])
+            record["previous_ops_s"] = previous["total_ops_s"] if previous else None
+            record["previous_delta"] = perf_compare(record, previous)
+            record["baseline_delta"] = perf_compare(record, baseline)
+            summary = {k: record[k] for k in ("sha", "duration_s", "partial", "total_ops_s",
+                       "heap_alloc_mb", "heap_inuse_mb", "ttfb_ms", "previous_delta", "baseline_delta")}
+            print("PERF_DELTA " + json.dumps(summary, ensure_ascii=True, sort_keys=True))
+            perf_append(record)
+            message = (f"리로드 성능: I/O {record['total_ops_s']:.2f} ops/s, "
+                       f"HeapAlloc {record['heap_alloc_mb']:.2f} MB, "
+                       f"TTFB {record['ttfb_ms']['dashboard']:.2f} ms; "
+                       + json.dumps(record['previous_delta'], ensure_ascii=False))
+            perf_request(self.endpoint, "POST", "/internal/user-alert",
+                         {"Authorization": f"Bearer {self.endpoint['token']}", "Content-Type": "application/json"},
+                         json.dumps({"title": "리로드 성능 비교", "message": message,
+                                     "urgency": perf_urgency(record)}).encode("utf-8"))
+        except Exception as exc:
+            self.failed = True
+            print(f"warning: perf watch unavailable ({exc})", file=sys.stderr)
+
+
+def watch_daemon(launcher, port: int, expected: dict, seconds: float, perf=None) -> dict:
     deadline = time.monotonic() + seconds
     while True:
-        time.sleep(min(HEALTH_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
+        if perf:
+            perf.tick()
+        wake = min(deadline, perf.ready) if perf and perf.start is None and not perf.failed else deadline
+        time.sleep(min(HEALTH_INTERVAL_SECONDS, max(0, wake - time.monotonic())))
         try:
             health = launcher.daemon_health(port, 3.0)
         except launcher.DaemonHung as exc:
+            if perf:
+                perf.tick(end=True, early=True)
             raise RuntimeError("replacement stopped answering /health") from exc
         if health is None or any(health.get(key) != expected.get(key) for key in ("pid", "content_hash", "build_time")):
+            if perf:
+                perf.tick(end=True, early=True)
             raise RuntimeError(f"replacement failed its /health check (observed {describe(health)})")
         if time.monotonic() >= deadline:
+            if perf:
+                perf.tick(end=True)
             return health
 
 
@@ -731,7 +929,8 @@ def restore_daemon(launcher, daemon_dir: Path, previous: dict, stop,
 
 
 def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = HEALTH_WINDOW_SECONDS,
-                 staged: Path | str | None = None, embedded: bool = False) -> int:
+                 staged: Path | str | None = None, embedded: bool = False,
+                 perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
     if local and staged is not None:
         raise RuntimeError("--local and --staged are mutually exclusive")
     launcher = load_launcher()
@@ -745,7 +944,7 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
             raise RuntimeError(f"staged binary does not exist: {built}")
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
@@ -754,14 +953,14 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         built = build(launcher, Path(scratch), local)
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
 
 
 def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, digest: str, health_window: float,
-                   *, stage: bool = True, embedded: bool = False) -> int:
+                   *, stage: bool = True, embedded: bool = False, perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     starter = launcher.LauncherStartLock(daemon_dir)
     try:
@@ -836,7 +1035,7 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                 return 1
 
             try:
-                report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout)
+                report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout, perf_watch=not no_perf_watch)
                 endpoint, after = confirm_daemon(launcher, daemon_dir, digest, confirm_deadline, report,
                                                  build_time=target_build_time)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -865,7 +1064,13 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                             stop = capture_daemon_process(process, pid)
                         except OSError:
                             pass  # A dead process may already have released the lock.
-                    after = watch_daemon(launcher, int(endpoint["port"]), after, health_window)
+                    perf = None
+                    if not no_perf_watch:
+                        try:
+                            perf = PerfWatch(launcher, after, health_window, perf_warmup)
+                        except Exception as exc:
+                            print(f"warning: perf watch unavailable ({exc})", file=sys.stderr)
+                    after = watch_daemon(launcher, int(endpoint["port"]), after, health_window, perf=perf)
                 except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                     return rollback_and_report(exc)
             print(f"daemon after:  {describe(after)}")
@@ -955,6 +1160,12 @@ def main(argv: list[str]) -> int:
     daemon.add_argument("--no-seed", action="store_true", help="do not seed the build into the local-devenv plugin runtime dirs")
     daemon.add_argument("--health-window", type=float, default=HEALTH_WINDOW_SECONDS, metavar="SECONDS",
                         help="monitor the replacement before accepting it (default: 300, 0 disables)")
+    daemon.add_argument("--perf-warmup", type=float, default=30)
+    daemon.add_argument("--no-perf-watch", action="store_true")
+    log = sub.add_parser("perf-log", help="show local reload measurements")
+    log.add_argument("--last", type=int, default=10)
+    baseline = sub.add_parser("perf-baseline", help="show or pin local baseline")
+    baseline.add_argument("--pin", nargs="?", const="", default=None, metavar="SHA")
     live = sub.add_parser("live-source", help="inspect, swap, or revert live assets")
     live_sub = live.add_subparsers(dest="action", required=True)
     live_sub.add_parser("status", help="show live asset status")
@@ -963,12 +1174,20 @@ def main(argv: list[str]) -> int:
     live_sub.add_parser("revert", help="restore embedded assets")
     args = parser.parse_args(argv)
     try:
+        if args.command == "perf-log":
+            if args.last <= 0:
+                parser.error("--last must be positive")
+            return perf_log(args.last)
+        if args.command == "perf-baseline":
+            return perf_baseline(args.pin)
         if args.command == "live-source":
             return live_source(args.action, getattr(args, "path", None))
         if args.command == "rerun" and args.target == "daemon":
             if not math.isfinite(args.health_window) or args.health_window < 0:
                 daemon.error("--health-window must be finite and non-negative")
-            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded)
+            if not math.isfinite(args.perf_warmup) or args.perf_warmup < 0:
+                daemon.error("--perf-warmup must be finite and non-negative")
+            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded, args.perf_warmup, args.no_perf_watch)
     except (RuntimeError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

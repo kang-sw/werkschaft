@@ -1086,5 +1086,168 @@ class LiveSourceTest(unittest.TestCase):
         self.assertEqual(conn.close.call_count, 2)
 
 
+class PerfTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patch = mock.patch.object(dev, "PERF_LOG", Path(self.tmp.name) / "perf.local.jsonl")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.launcher = mock.Mock()
+        self.launcher.read_daemon_endpoint.return_value = {"port": 123, "token": "secret"}
+        self.now = 0
+        patch = mock.patch.object(dev.time, "monotonic", side_effect=lambda: self.now)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def request(self, endpoint, method, route, headers=None, body=None):
+        if route == "/auth/cookie":
+            self.assertEqual(headers, {"Authorization": "Bearer secret"})
+            return '{"name":"ws_dashboard_localhost","value":"cookie"}', 1
+        if route == "/internal/user-alert":
+            self.assertNotIn("Origin", headers)
+            self.alert = json.loads(body)
+            return '{}', 1
+        if route != "/health":
+            self.assertEqual(headers, {"Cookie": "ws_dashboard_localhost=cookie"})
+        if route == "/debug/pprof/streams":
+            return json.dumps({"file_io_total": self.now * 100, "file_io_read": self.now * 100,
+                               "file_io_site:pkg/file.go:12:read": self.now * 100}), 1
+        if route == "/debug/pprof/heap?debug=1":
+            return '# HeapAlloc = 1048576' + chr(10) + '# HeapInuse = 2097152', 1
+        return 'ok', 5
+
+    def capture(self, line=12, duration=150):
+        with mock.patch.object(dev, "perf_request", side_effect=self.request), mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            watch = dev.PerfWatch(self.launcher, {"source_commit": "abcdef"}, duration, 0)
+            before = dev.PERF_LOG.read_bytes() if dev.PERF_LOG.exists() else None
+            watch.tick()
+            self.assertEqual(dev.PERF_LOG.read_bytes() if dev.PERF_LOG.exists() else None, before)
+            self.now += duration
+            with mock.patch.object(dev, "perf_append", wraps=dev.perf_append) as append:
+                watch.tick(end=True)
+                append.assert_called_once()
+            self.assertIn('PERF_DELTA', out.getvalue())
+        return dev.perf_history()[-1]
+
+    def test_parsing_cookie_single_append_and_stdout(self):
+        r = self.capture()
+        self.assertEqual(r['total_ops_s'], 100)
+        self.assertEqual(r['sites_ops_s'], {'pkg/file.go:read': 100})
+        self.assertEqual(r['heap_alloc_mb'], 1)
+        self.assertEqual(r['heap_inuse_mb'], 2)
+        self.assertEqual(r['ttfb_ms']['dashboard'], 5)
+        self.assertFalse(r['partial'])
+        self.assertEqual(self.alert['urgency'], 'normal')
+
+    def test_previous_baseline_math_and_cli(self):
+        first = self.capture()
+        with mock.patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(dev.main(['perf-baseline', '--pin', 'abc']), 0)
+        second = self.capture(duration=60)
+        self.assertTrue(second['partial'])
+        self.assertEqual(second['previous_delta']['delta_ops_s'], 0)
+        self.assertEqual(second['baseline_delta']['heap_alloc_mb'], 0)
+        prev, base = dev.perf_references(dev.perf_history(), first['host'], first['os'])
+        self.assertEqual(prev['id'], first['id'])
+        self.assertEqual(base['id'], first['id'])
+        with mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(dev.main(['perf-log', '--last', '1']), 0)
+            self.assertIn('abcdef', out.getvalue())
+            self.assertEqual(dev.main(['perf-baseline']), 0)
+            self.assertIn(first['id'], out.getvalue())
+        with self.assertRaisesRegex(ValueError, 'no matching'):
+            dev.perf_baseline('missing')
+
+    def test_delta_movers_normalization_and_alarm(self):
+        a = self.capture()
+        b = dict(a, total_ops_s=200, heap_alloc_mb=3,
+                 sites_ops_s={'pkg/file.go:read': 160}, ttfb_ms={'health': 8, 'dashboard': 9})
+        d = dev.perf_compare(b, a)
+        self.assertEqual((d['delta_ops_s'], d['percent'], d['heap_alloc_mb']), (100, 100, 2))
+        self.assertEqual(d['ttfb_ms']['dashboard'], 4)
+        self.assertEqual(d['top_movers'][0]['delta_ops_s'], 60)
+        b.update(previous_delta=d, previous_ops_s=100)
+        self.assertEqual(dev.perf_urgency(b), 'alarm')
+        b['total_ops_s'] = 101
+        self.assertEqual(dev.perf_urgency(b), 'alarm')
+        b['previous_delta'] = dev.perf_compare(a, a)
+        self.assertEqual(dev.perf_urgency(b), 'normal')
+        with mock.patch.object(dev, 'perf_request', side_effect=self.request):
+            w = dev.PerfWatch(self.launcher, {}, 200, 0)
+            w.tick()
+            self.now += 150
+            original = w.snapshot
+            def shifted():
+                snap = original()
+                snap['counters']['file_io_site:pkg/file.go:99:read'] = snap['counters'].pop('file_io_site:pkg/file.go:12:read')
+                return snap
+            # Across reload records normalization is stable despite shifted lines.
+            w.snapshot = shifted
+            with mock.patch('builtins.print'):
+                w.tick(end=True)
+        self.assertIn('pkg/file.go:read', dev.perf_history()[-1]['sites_ops_s'])
+
+    def test_fail_open_and_warmup(self):
+        for failure in (RuntimeError('HTTP 404'), OSError('network')):
+            with mock.patch.object(dev, 'perf_request', side_effect=self.request):
+                w = dev.PerfWatch(self.launcher, {}, 10, 30)
+            self.assertEqual(w.ready, self.now + 5)
+            self.now += 5
+            with mock.patch.object(dev, 'perf_request', side_effect=failure), mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+                w.tick()
+                self.assertIn('warning: perf watch', err.getvalue())
+                self.assertTrue(w.failed)
+        self.assertFalse(dev.PERF_LOG.exists())
+
+    def test_alert_failure_keeps_record_and_cookie_failure_is_explicit(self):
+        def request(endpoint, method, route, headers=None, body=None):
+            if route == '/internal/user-alert':
+                raise OSError('alert offline')
+            return self.request(endpoint, method, route, headers, body)
+        with mock.patch.object(dev, 'perf_request', side_effect=request), mock.patch('builtins.print'):
+            w = dev.PerfWatch(self.launcher, {}, 200, 0)
+            w.tick()
+            self.now = 150
+            w.tick(end=True)
+        self.assertEqual(len(dev.perf_history()), 1)
+        with mock.patch.object(dev, 'perf_request', return_value=('{}', 0)):
+            with self.assertRaisesRegex(ValueError, 'cookie exchange'):
+                dev.PerfWatch(self.launcher, {}, 200, 0)
+
+    def test_watch_uses_existing_window_and_marks_early(self):
+        expected = {'pid': 1}
+        self.launcher.daemon_health.return_value = expected
+        def sleep(seconds):
+            self.now += seconds
+        with mock.patch.object(dev, 'perf_request', side_effect=self.request), mock.patch.object(dev.time, 'sleep', side_effect=sleep), mock.patch('builtins.print'):
+            w = dev.PerfWatch(self.launcher, expected, 40, 30)
+            self.assertEqual(dev.watch_daemon(self.launcher, 123, expected, 40, w), expected)
+        self.assertEqual(self.now, 40)
+        self.assertEqual(dev.perf_history()[-1]['duration_s'], 20)
+        self.assertTrue(dev.perf_history()[-1]['partial'])
+
+    def test_http_transport_and_errors(self):
+        conn = mock.Mock()
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [b'{', b'}']
+        with mock.patch.object(dev.http.client, 'HTTPConnection', return_value=conn):
+            self.assertEqual(dev.perf_request({'port': 1}, 'GET', '/')[0], '{}')
+            conn.close.assert_called_once()
+            response.status = 404
+            response.read.side_effect = [b'n', b'o']
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 404'):
+                dev.perf_request({'port': 1}, 'GET', '/')
+
+    def test_pprof_environment_opt_out(self):
+        with mock.patch.object(dev.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr='')) as run:
+            dev.run_daemon_start(None, Path('binary'), 1)
+            self.assertEqual(run.call_args.kwargs['env']['WS_MCP_DASHBOARD_PPROF'], '1')
+            with mock.patch.dict(os.environ, {}, clear=True):
+                dev.run_daemon_start(None, Path('binary'), 1, perf_watch=False)
+            self.assertNotIn('WS_MCP_DASHBOARD_PPROF', run.call_args.kwargs['env'])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -57,3 +57,6 @@ ai-docs/ref/brand/mockup/**/*.avif
 /shared/**/*.avif
 agents-plugin/.claude-plugin/types/
 agents-plugin-wsflow/.claude-plugin/types/
+
+# Local reload performance history
+ai-docs/perf/*.local.jsonl
