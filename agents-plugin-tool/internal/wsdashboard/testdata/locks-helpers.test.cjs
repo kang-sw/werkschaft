@@ -632,16 +632,22 @@ test('demo fixture: 2 running, 1 queued, a 48 h spread of history, valid lanes',
   const ids = [...d.active, ...d.queued, ...d.history].map(x => x.attempt_id);
   assert.equal(new Set(ids).size, ids.length, 'unique ids');
   const ago = x => NOW - x.finished_at;
-  for (const [lo, hi] of [[4 * MIN, 6 * MIN], [20 * MIN, 24 * MIN], [1.4 * H, 1.6 * H], [5.9 * H, 6.1 * H], [17.9 * H, 18.1 * H], [35.9 * H, 36.1 * H]]) {
+  for (const [lo, hi] of [[3.5 * MIN, 4.5 * MIN], [17 * MIN, 19 * MIN], [49 * MIN, 51 * MIN], [2.1 * H, 2.3 * H], [6.4 * H, 6.6 * H], [15.9 * H, 16.1 * H], [33.9 * H, 34.1 * H]]) {
     assert.ok(d.history.some(x => ago(x) >= lo && ago(x) <= hi), 'history around ' + lo / MIN + 'm ago');
   }
-  assert.ok(d.history.every(x => ago(x) < 48 * H && x.started_at < x.finished_at && x.duration_ms === x.finished_at - x.started_at));
+  assert.ok(d.history.every(x => ago(x) < 48 * H && x.started_at < x.finished_at && x.duration_ms === x.finished_at - x.started_at && x.duration_ms >= 45000 && x.duration_ms <= 28 * MIN));
   assert.ok(d.history.some(x => x.outcome === 'timeout') && d.history.some(x => x.outcome === 'fail') && d.history.some(x => x.outcome === 'fenced'));
-  // One exclusive job on w5090 covers its sibling slot; one nested subagent chain carries slashes.
+  // One exclusive job on w5090 covers its sibling slot; the local job carries a
+  // two-level subagent chain whose label holds real slashes.
   const excl = d.active.find(a => a.exclusive);
   assert.equal(excl.host_id, 'demo-w5090');
   assert.deepEqual(Array.from(excl.slots), [0, 1]);
-  assert.ok(excl.session_path.subagents.length >= 2 && excl.session_path.subagents.some(s => s.startsWith('/MP')));
+  assert.equal(excl.session_path.lead_label, '논의');
+  const local = d.active.find(a => a.host_id === 'demo-local');
+  assert.equal(local.session_path.lead_label, '메인');
+  assert.equal(local.session_path.subagents.length, 2);
+  assert.ok(local.session_path.subagents[0].includes('/MP-WPO') && local.session_path.subagents[0].includes('/MP '));
+  assert.deepEqual({ ...d.queued[0].session_path, subagents: Array.from(d.queued[0].session_path.subagents) }, { root_dir: 'devenv', branch: 'develop', lead_label: '확장', subagents: ['Playwright E2E 스모크'] });
   assert.ok(d.active.every(a => NOW - a.started_at > 0 && !a.can_fence), 'demo jobs are running and never fenceable');
   // No running job overlaps another bar on the same slot.
   for (const a of d.active) for (const x of d.history) if (x.host_id === a.host_id && x.slot === a.slot) assert.ok(x.finished_at <= a.started_at, 'history precedes the running job on ' + a.slot);
@@ -666,6 +672,9 @@ test('demo fixture: 2 running, 1 queued, a 48 h spread of history, valid lanes',
   const on = vm.createContext({ window: { localStorage: { getItem: () => null } }, Date, lk: {} });
   vm.runInContext(demoSrc, on);
   assert.equal(on.lk.demo, true, 'default ON for the preview');
+  const guarded = vm.createContext({ window: { __WS_LOCKS_NO_DEMO__: true, localStorage: { getItem: () => null } }, Date, lk: {} });
+  vm.runInContext(demoSrc, guarded);
+  assert.equal(guarded.lk.demo, false, 'the harness guard keeps the demo off');
 });
 
 test('lkMatch searches session_path on every list', () => {

@@ -42,6 +42,7 @@ async function openPage(browser, { theme, vp, idle }) {
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     // The modal's only timer is setInterval(lkTick, 1000); track it live.
     // The preview demo overlay stays off so the fixture's own lanes are asserted.
+    window.__WS_LOCKS_NO_DEMO__ = true;
     try { window.localStorage.setItem('ws.lkDemo', '0'); } catch (e) {}
     const T = window.__lkTimers = { set: 0, live: new Set() };
     const si = window.setInterval, ci = window.clearInterval;

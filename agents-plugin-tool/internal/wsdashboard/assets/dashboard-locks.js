@@ -197,23 +197,24 @@
   function lkDemoView(t0) {
     var M = 60000, H = 3600000, W = "worktree-261019-1353", cwd = "D:/Workspace/Repos/.ws-worktrees/devenv/";
     var A = { root_dir: W, branch: "strata", lead_label: "메인", subagents: [] };
-    var B = { root_dir: "devenv", branch: "impl/develop/fe-lock-monitor-pan-zoom", lead_label: "논의", subagents: ["reviewer-1"] };
+    var B = { root_dir: "devenv", branch: "impl/develop/fe-lock-monitor-pan-zoom", lead_label: "논의", subagents: ["w5090 go test -race ./internal/wsdashboard"] };
+    var C = { root_dir: "devenv", branch: "develop", lead_label: "확장", subagents: ["Playwright E2E 스모크"] };
     var hosts = [
       { id: "demo-w5090", name: "w5090 · demo", domain: "remote", status: "connected", slots: [{ key: "heavy", lane: "heavy" }, { key: "multi#0", lane: "multi", capacity: 2, slot_index: 0 }, { key: "multi#1", lane: "multi", capacity: 2, slot_index: 1 }] },
       { id: "demo-local", name: "Local · demo", domain: "local", status: "online", slots: [{ key: "heavy", lane: "heavy" }, { key: "light", lane: "light" }] }
     ];
     var active = [
-      { attempt_id: "demo-run-excl", host_id: "demo-w5090", slot: "multi#0", lane: "multi", slot_index: 0, capacity: 2, slots: [0, 1], exclusive: true, state: "running", profile: "w5090", pid: 4242, timeout_sec: 3600, started_at: t0 - 14 * M, command: "go test ./... -race -count=1", cwd: cwd + W,
-        session_path: { root_dir: W, branch: "strata", lead_label: "메인", subagents: ["Oracle", "/MP-WPO 제거 + 5개 vcxproj /MP + build.ps1 x64 툴셋 ((906)=a)"] } },
-      { attempt_id: "demo-run-user", host_id: "demo-local", slot: "heavy", lane: "heavy", state: "running", priority: "user", pid: 777, timeout_sec: 900, started_at: t0 - 3 * M, command: "node build.mjs --install", cwd: cwd + "clergyman-lushly-election/agents-plugin-tool/frontend", session_path: B }
+      { attempt_id: "demo-run-local", host_id: "demo-local", slot: "heavy", lane: "heavy", state: "running", pid: 777, timeout_sec: 1800, started_at: t0 - 6 * M, command: "msbuild /m /p:Configuration=Release", cwd: cwd + W,
+        session_path: { root_dir: W, branch: "strata", lead_label: "메인", subagents: ["Oracle /MP-WPO 제거 + 5개 vcxproj /MP + build.ps1 x64 툴셋 ((906)=a)", "MSBuild Release|x64 컴파일 검증"] } },
+      { attempt_id: "demo-run-excl", host_id: "demo-w5090", slot: "multi#0", lane: "multi", slot_index: 0, capacity: 2, slots: [0, 1], exclusive: true, state: "running", profile: "w5090", pid: 4242, timeout_sec: 3600, started_at: t0 - 14 * M, command: "go test -race ./internal/wsdashboard", cwd: cwd + "clergyman-lushly-election/agents-plugin-tool", session_path: B }
     ];
-    var queued = [{ attempt_id: "demo-q1", host_id: "demo-w5090", slot: "heavy", lane: "heavy", queue_position: 1, enqueued_at: t0 - 4 * M, cancelable: false, owner: "claude", command: "go vet ./...", cwd: cwd + W, session_path: A }];
+    var queued = [{ attempt_id: "demo-q1", host_id: "demo-w5090", slot: "heavy", lane: "heavy", queue_position: 1, enqueued_at: t0 - 4 * M, cancelable: false, owner: "claude", command: "node playwright-smoke.cjs", cwd: cwd + "clergyman-lushly-election", session_path: C }];
     // [host, slot, finished ago, duration, outcome]
     var rows = [
-      ["demo-w5090", "heavy", 5 * M, 3 * M, "pass"], ["demo-w5090", "heavy", 22 * M, 9 * M, "fail"], ["demo-w5090", "heavy", 1.5 * H, 25 * M, "timeout"],
-      ["demo-w5090", "heavy", 6 * H, 14 * M, "pass"], ["demo-w5090", "heavy", 18 * H, 40 * M, "pass"], ["demo-w5090", "heavy", 36 * H, 55 * M, "fail"],
-      ["demo-w5090", "multi#1", 1.5 * H, 7 * M, "pass"], ["demo-w5090", "multi#1", 6 * H, 6000, "pass"],
-      ["demo-local", "heavy", 5 * M, 45000, "pass"], ["demo-local", "heavy", 22 * M, M, "fenced"], ["demo-local", "heavy", 18 * H, 20 * M, "pass"], ["demo-local", "heavy", 36 * H, 8000, "pass"]
+      ["demo-w5090", "heavy", 4 * M, 3 * M, "pass"], ["demo-w5090", "heavy", 18 * M, 9 * M, "fail"], ["demo-w5090", "heavy", 2.2 * H, 28 * M, "timeout"],
+      ["demo-w5090", "heavy", 6.5 * H, 14 * M, "pass"], ["demo-w5090", "heavy", 16 * H, 20 * M, "pass"], ["demo-w5090", "heavy", 34 * H, 12 * M, "fail"],
+      ["demo-w5090", "multi#1", 50 * M, 7 * M, "pass"], ["demo-w5090", "multi#1", 6.5 * H, 45000, "pass"],
+      ["demo-local", "heavy", 12 * M, 45000, "pass"], ["demo-local", "heavy", 50 * M, M, "fenced"], ["demo-local", "heavy", 16 * H, 20 * M, "pass"], ["demo-local", "heavy", 34 * H, 2 * M, "pass"]
     ];
     var history = rows.map(function (r, i) {
       var multi = r[1].indexOf("#") > 0, code = r[4] === "pass" ? 0 : r[4] === "fail" ? 1 : r[4] === "timeout" ? 124 : null;
@@ -228,6 +229,7 @@
     return { rev: r.rev, can_fence: r.can_fence, summary: r.summary || {}, hosts: d.hosts.concat(r.hosts || []), active: d.active.concat(r.active || []), queued: d.queued.concat(r.queued || []), history: d.history.concat(r.history || []) };
   }
   function lkDemoRead() {
+    if (window.__WS_LOCKS_NO_DEMO__) return false;
     try { return window.localStorage.getItem(LK_DEMO_KEY) !== "0"; } catch (x) { return true; }
   }
   lk.demo = lkDemoRead();
