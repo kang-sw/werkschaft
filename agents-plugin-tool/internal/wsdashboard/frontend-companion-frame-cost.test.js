@@ -148,7 +148,9 @@ test("VRM render crumbs separate update and draw costs while normal ticks emit n
   const rig = C.makeVrmRig({ id: "cost", rev: "r1", renderer: "vrm", modelFile: "a.vrm", manifest: {} });
   await rig.mount(makeFakeElement("div", doc), { width: 280, height: 240, dpr: 1.5 });
   assert.equal(rig.debugState().loaded, true);
-  fake.stats.lastVrm.update = () => { now += updateCost; };
+  // The spring stepper calls each VRM subsystem directly. Charge the
+  // humanoid update so this clock still measures the real render.vrm phase.
+  fake.stats.lastVrm.humanoid.update = () => { now += updateCost; };
   const view = rig.view("stand", null, "idle", []);
   crumbs.length = 0;
   updateCost = 16;

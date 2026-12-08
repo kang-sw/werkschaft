@@ -4,14 +4,16 @@
   var sessionBooted = false;
   function bootSession() {
     function step(op, fn) { return swapStep(op, fn); }
-    if (cardBoard && !window.WsCards.bound()) {
-      var wasBooting = window.wsDashboardBooting;
-      window.wsDashboardBooting = true;
-      try {
-        if (typeof mountBoardFiles === "function") mountBoardFiles();
-        mountBoardCards();
-      } finally { window.wsDashboardBooting = wasBooting; }
-    }
+    step("mountBoard", function () {
+      if (cardBoard && !window.WsCards.bound()) {
+        var wasBooting = window.wsDashboardBooting;
+        window.wsDashboardBooting = true;
+        try {
+          if (typeof mountBoardFiles === "function") mountBoardFiles();
+          mountBoardCards();
+        } finally { window.wsDashboardBooting = wasBooting; }
+      }
+    });
     step("bootPanes", function () {
       bootingPanes = true;
       try {
@@ -75,7 +77,7 @@
     });
     sessionBooted = true;
   }
-  bootSession();
+  swapStep("bootSession", bootSession);
   if (framed) shFrameInit();
   if (shell && window.WsShell) {
     shShellInit();

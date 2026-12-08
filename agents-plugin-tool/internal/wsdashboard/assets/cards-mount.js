@@ -469,6 +469,7 @@
     revealTopic: revealTopic,
     syncHoldAll: function () { bindUnheldPill(); syncHoldAll(); syncUnheldAsks(); },
     syncUnheldAsks: syncUnheldAsks,
+    countTopics: countTopics,
     onFrameWheel: onFrameWheel,
     zoomSteps: ZOOM_STEPS,
     buildZoomGroup: buildZoomGroup,
