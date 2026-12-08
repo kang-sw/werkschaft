@@ -24,6 +24,7 @@ type lockRemoteOptions struct {
 	Binary                                 string
 	Shell                                  bool
 	Hold                                   bool
+	Probe                                  bool
 	SyncMode                               string
 	Sync, Fetch                            []string
 	EnvJSON                                string
@@ -67,19 +68,40 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if opts.Remote.Hold && (len(opts.Remote.Sync) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway) {
 		return p, s, errors.New("hold rejects sync, fetch, sync_mode, and job_breakaway")
 	}
-	if err = checkLockHoldNesting(*opts, p); err != nil {
-		return p, s, err
+	if opts.Remote.Probe && (opts.Remote.Hold || len(opts.Remote.Sync) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway || opts.Exclusive || opts.Priority == wslock.PriorityUser) {
+		return p, s, errors.New("probe rejects hold, sync, fetch, sync_mode, job_breakaway, exclusive, and priority=user")
+	}
+	// Probe claims no slot, so a held remote domain cannot deadlock it.
+	if !opts.Remote.Probe {
+		if err = checkLockHoldNesting(*opts, p); err != nil {
+			return p, s, err
+		}
 	}
 	if err = lockTimeout(opts.Timeout); err != nil {
 		return p, s, err
 	}
 	timeoutSec := int((opts.Timeout + time.Second - 1) / time.Second)
-	if !opts.Remote.TimeoutSet {
+	if opts.Remote.Probe {
+		if err = wslockremote.ValidateProbeTimeoutSec(int64(timeoutSec)); err != nil {
+			return p, s, err
+		}
+	} else if !opts.Remote.TimeoutSet {
 		timeoutSec = p.EffectiveTimeoutSec(timeoutSec)
 	}
 	opts.Timeout = time.Duration(timeoutSec) * time.Second
 	if _, err = resolveLockRemoteBinary(p); err != nil {
 		return p, s, err
+	}
+	if opts.Remote.Probe && opts.Remote.Project == "" {
+		worktree := opts.Remote.Worktree
+		if worktree == "" {
+			worktree = "."
+		}
+		abs, e := filepath.Abs(worktree)
+		if e != nil {
+			return p, s, e
+		}
+		opts.Remote.Project = filepath.Base(abs)
 	}
 	project := wslockremote.SafeSegment(opts.Remote.Project)
 	if project == "" {
@@ -175,6 +197,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		Excludes: p.SyncExcludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
 	s.SyncMode = opts.Remote.SyncMode
+	if opts.Remote.Probe {
+		s.Mode = wslockremote.ModeProbe
+		s.SyncDriver, s.Excludes = wslockremote.SyncDriverNone, nil
+		s.ProbeCPUPercent, s.ProbeCPUWindowSec = p.EffectiveProbeCPU()
+	}
 	if opts.Remote.Hold {
 		s.Mode = wslockremote.ModeHold
 		s.Excludes = nil // Hold has no sync; profile filters do not constrain it.

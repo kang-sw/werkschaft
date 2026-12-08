@@ -68,6 +68,7 @@ type HostedJobRow struct {
 	// Lock fields are additive start metadata. Argv and Command always name
 	// the payload, never the lock controller used to launch it.
 	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
+	ProbeID, ProbeProfile, ProbeLane, ProbeResult          string
 	LockMode                                               string
 	LockTimeoutSec                                         int
 	LockOutcome                                            string
@@ -251,6 +252,8 @@ func (m HolderManager) Input(id string, data []byte, eof bool) error {
 // marks it for this package, which owns it by ExecID; other holder
 // consumers (and older daemons) leave an unknown kind alone.
 type hostedHolderSession struct {
+	ProbeID          string `json:"probe_id,omitempty"`
+	ProbeProfile     string `json:"probe_profile,omitempty"`
 	Kind             string `json:"kind"`
 	ExecID           string `json:"exec_id"`
 	Owner            string `json:"owner,omitempty"`

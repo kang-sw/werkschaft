@@ -36,12 +36,14 @@ type lockControllerOptions struct {
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(argv) > 0 && argv[0] == "run" {
+	probe := len(argv) > 0 && argv[0] == "probe"
+	if len(argv) > 0 && (argv[0] == "run" || probe) {
 		argv = argv[1:]
 	}
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	opts.Remote.Probe = probe
 	fs.StringVar(&opts.Remote.Profile, "profile", "", "global remote SSH profile")
 	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name")
 	fs.StringVar(&opts.Remote.Worktree, "worktree", "", "source worktree (default current directory)")
@@ -85,6 +87,24 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	if probe {
+		bad := ""
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "sync", "fetch", "sync-mode", "job-breakaway", "exclusive", "priority", "hold", "timeout", "lock-root", "profile-file", "eta":
+				bad = f.Name
+			}
+		})
+		if bad != "" {
+			return lockError(stderr, 2, fmt.Errorf("lock probe rejects --%s", bad))
+		}
+		if opts.Remote.Profile == "" {
+			return lockError(stderr, 2, errors.New("lock probe requires a nonempty --profile"))
+		}
+		if err := wslockremote.ValidateProbeTimeoutSec(int64(timeoutSec)); err != nil {
+			return lockError(stderr, 2, err)
+		}
+	}
 	var secondsSet, durationSet, prioritySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {

@@ -82,7 +82,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		case <-ctx.Done():
 		}
 	}()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
 		return 1
 	}
 	var start wslockremote.Control
@@ -114,6 +114,12 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 			remoteError(c, "protocol", err)
 			return 1
 		}
+	}
+	if start.Type == wslockremote.ControlStart && start.Mode == wslockremote.ModeProbe {
+		if start.KeepaliveSec > 0 {
+			_ = c.SetKeepalive(time.Duration(start.KeepaliveSec) * time.Second)
+		}
+		return runRemoteProbe(ctx, c, start, remoteProbeDeps{DeadlineClock: clock})
 	}
 	if root == "" {
 		root, err = wslock.Root()

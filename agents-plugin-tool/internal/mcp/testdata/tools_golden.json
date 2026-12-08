@@ -1493,6 +1493,60 @@
     "name": "exec.raw.grep"
   },
   {
+    "description": "Unlocked, no-sync remote inspection (status, GPU, logs), guarded by a process-tree CPU circuit breaker. Heavy work uses exec.locked. Requires write authority.",
+    "inputSchema": {
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "async": {
+          "type": "boolean"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "exe": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "timeout_sec": {
+          "description": "Optional wall timeout, integer 0..3600; default 0 disables.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_key",
+        "profile"
+      ],
+      "type": "object"
+    },
+    "name": "exec.probe"
+  },
+  {
     "description": "List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.",
     "inputSchema": {
       "properties": {

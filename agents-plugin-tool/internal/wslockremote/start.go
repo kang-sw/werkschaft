@@ -38,6 +38,16 @@ func ValidateStart(s *Control) error {
 	}
 	switch s.Mode {
 	case "", ModeRun:
+	case ModeProbe:
+		if len(s.Sync) > 0 || len(s.Fetch) > 0 || s.SyncMode != "" || s.JobBreakaway || s.Exclusive || s.Priority == wslock.PriorityUser {
+			return fmt.Errorf("probe rejects sync, fetch, sync_mode, job_breakaway, exclusive, and priority=user")
+		}
+		if err := ValidateProbeTimeoutSec(int64(s.TimeoutSec)); err != nil {
+			return err
+		}
+		if s.ProbeCPUPercent < 0 || s.ProbeCPUWindowSec < 0 {
+			return fmt.Errorf("invalid probe CPU budget")
+		}
 	case ModeHold:
 		if len(s.Sync) > 0 || len(s.Fetch) > 0 || s.SyncMode != "" || s.JobBreakaway {
 			return fmt.Errorf("hold rejects sync, fetch, sync_mode, and job_breakaway")
