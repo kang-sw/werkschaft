@@ -195,6 +195,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		end()
 		return nil, err
 	}
+	s.restoreHistory(info, r, r.segs)
 	if r.readOnly != nil {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
@@ -204,6 +205,8 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.mu.Lock()
 	info.ring = r
 	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
+	info.history.Store(r.historySnapshot())
+	info.historyKnown.Store(true)
 	info.setWindow(r.windowSeq)
 	info.view.Store(r)
 	info.session = session
@@ -228,6 +231,7 @@ func (s *Store) account(info *sessionInfo) {
 	if info.ring == nil {
 		return
 	}
+	info.history.Store(info.ring.historySnapshot())
 	s.segments.syncRaw(info.dir, info.session, info.ring.segs)
 	s.mu.Lock()
 	s.total += info.ring.bytes - info.bytes

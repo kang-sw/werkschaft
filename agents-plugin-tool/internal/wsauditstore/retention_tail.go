@@ -38,7 +38,7 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 	r := info.ring
 	cold := r == nil
 	if cold {
-		r = recoverTail(info.session, filepath.Join(s.opts.Root, info.dir))
+		r = s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
 		if r == nil {
 			info.evictFailed = true
 			return errors.New("cannot recover the closed session tail")

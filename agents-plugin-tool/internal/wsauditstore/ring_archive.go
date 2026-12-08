@@ -25,6 +25,9 @@ func (r *ring) detachSegment(seq uint64, archived bool) {
 		r.invalidateView()
 		r.events = append(append([]eventIndex(nil), r.events[:start]...), r.events[start+seg.events:]...)
 		r.ids = append(append([]*wsaudit.SourceID(nil), r.ids[:start]...), r.ids[start+seg.events:]...)
+		// A crash can leave both copies until reconciliation. A hard RAW
+		// cap may remove that duplicate first; its frozen copy is not loss.
+		archived = archived || historyCovers(r.history, seq)
 		if archived {
 			r.archived = true
 		} else {

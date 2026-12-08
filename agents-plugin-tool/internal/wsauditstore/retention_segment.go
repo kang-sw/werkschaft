@@ -55,7 +55,7 @@ func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retention
 	}
 	// Header probes alone cannot prove the latest boundary is readable. Do
 	// not trim an older recovery point when the tail's full read fails.
-	tail := recoverTail(info.session, filepath.Join(s.opts.Root, info.dir))
+	tail := s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
 	if tail == nil {
 		return state, errors.New("cannot read the recovery tail; nothing removed")
 	}
@@ -126,6 +126,10 @@ func (s *Store) evictRetainedSegment(info *sessionInfo, seg retainedSegment) err
 	info.mu.Lock()
 	defer info.mu.Unlock()
 	defer info.changing()()
+	loss, err := s.checkpointHistoryDrop(info, seg)
+	if err != nil {
+		return err
+	}
 	if seg.raw {
 		if err := removeFile(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("delete segment %d: %w", seg.id.seq, err)
@@ -151,11 +155,8 @@ func (s *Store) evictRetainedSegment(info *sessionInfo, seg retainedSegment) err
 		s.mu.Unlock()
 	}
 	s.logf("retention: delete segment %d of session %s", seg.id.seq, info.dir)
-	if r := info.ring; r != nil {
-		r.view.Lock()
-		r.invalidateView()
-		r.cut = true
-		r.view.Unlock()
+	if loss {
+		s.finishHistoryDrop(info)
 	}
 	return nil
 }

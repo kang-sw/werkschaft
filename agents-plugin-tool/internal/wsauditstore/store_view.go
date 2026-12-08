@@ -213,7 +213,8 @@ func (s *Store) replayCold(ctx context.Context, info *sessionInfo, session strin
 			break // later segments of a newer ring are not ours to parse
 		}
 	}
-	v := View{Events: evs, Cut: len(segs) > 0 && segs[0].seq > 1}
+	s.restoreHistory(info, r, segs)
+	v := View{Events: evs, Cut: r.cut}
 	return v, stable(), nil
 }
 

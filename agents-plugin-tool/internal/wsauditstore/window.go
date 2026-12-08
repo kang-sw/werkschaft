@@ -20,7 +20,7 @@ func (info *sessionInfo) setWindow(seq uint64) {
 // window then stays unknown until a full ring recovery. Known zero means
 // recovery found no retained compaction, so the entire ring is one window.
 func (info *sessionInfo) indexEntry() indexEntry {
-	e := indexEntry{Dir: info.dir, Session: info.session, Seen: formatTime(info.recorded)}
+	e := indexEntry{Dir: info.dir, Session: info.session, Seen: formatTime(info.recorded), History: info.history.Load()}
 	if seq, known := info.window(); known {
 		e.Window = &seq
 	}

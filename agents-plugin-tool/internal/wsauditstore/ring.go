@@ -73,6 +73,7 @@ const (
 )
 
 type headerState struct {
+	History    *historyEvidence  `json:"history,omitempty"`
 	MaxSeq     uint64            `json:"max_seq,omitempty"`
 	Boundaries map[string]uint64 `json:"boundaries,omitempty"`
 	Loss       uint64            `json:"loss,omitempty"`
@@ -127,8 +128,10 @@ type ring struct {
 	// windowSeq is the segment of the latest indexed compaction, or zero
 	// before the first retained cut. Keep it when trimming that segment:
 	// every remaining seq >= windowSeq still belongs to the current window.
-	// Partial recoverTail can only identify cuts in the tail it reads.
-	windowSeq uint64
+	// Partial recoverTail also accepts generation-validated window metadata.
+	windowSeq       uint64
+	history         *historyEvidence // immutable snapshots, guarded by view
+	historyAnchored bool             // writer: generation occurs in a landed RAW header
 
 	// view guards events and ids, the in-memory index readers copy from. The
 	// writer takes it only around in-memory changes, never across disk I/O.
@@ -138,11 +141,9 @@ type ring struct {
 	cached     *View // bounded decoded snapshot, guarded by view
 	events     []eventIndex
 	ids        []*wsaudit.SourceID // parallel to events; nil for an unsourced event
-	// cut is set (under view) once this ring is known to have dropped older
-	// segments to capacity eviction: its oldest segment on disk at recovery
-	// was not the first, or it dropped one since. Time retention and session
-	// deletion remove the whole directory, so a ring started afterwards
-	// begins uncut.
+	// cut is set (under view) for actual segment loss. Recovery checks RAW
+	// gaps against generation-bound freeze coverage before calling them lost.
+	// A recreated RAW generation begins with its own recovery evidence.
 	archived bool // older RAW events moved to cold storage; guarded by view
 	cut      bool
 	readers  map[uint64]*segmentReader // held handles, guarded by view

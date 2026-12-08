@@ -249,6 +249,9 @@ func (s *Store) finishFreeze(info *sessionInfo, seg retainedSegment) error {
 	if r != nil && (len(r.segs) < 2 || r.segs[len(r.segs)-1].seq == seg.id.seq) {
 		return errors.New("newest RAW recovery segment cannot be unlinked")
 	}
+	if err := s.checkpointFreeze(info, seg); err != nil {
+		return err
+	}
 	if err := removeFile(filepath.Join(s.opts.Root, seg.id.dir, segmentName(seg.id.seq))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		info.evictFailed = true
 		return fmt.Errorf("archive committed; RAW unlink deferred: %w", err)

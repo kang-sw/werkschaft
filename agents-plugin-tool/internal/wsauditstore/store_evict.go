@@ -226,7 +226,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 	cold := r == nil
 	dir := filepath.Join(s.opts.Root, info.dir)
 	if cold {
-		r = recoverTail(info.session, dir)
+		r = s.recoverHistoryTail(info, dir)
 		if r == nil {
 			info.mu.Unlock()
 			return fmt.Errorf("evict audit ring of session %s: its segments cannot be listed or read; nothing deleted", info.dir)
@@ -428,7 +428,7 @@ func (s *Store) snapshot() []indexEntry {
 	defer s.mu.Unlock()
 	out := make([]indexEntry, 0, len(s.sessions))
 	for _, info := range s.sessions {
-		if _, known := info.window(); !info.recorded.IsZero() || known {
+		if _, known := info.window(); !info.recorded.IsZero() || known || info.history.Load() != nil {
 			out = append(out, info.indexEntry())
 		}
 	}

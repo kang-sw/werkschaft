@@ -150,7 +150,9 @@ type sessionInfo struct {
 	lastSeen      time.Time
 	tailWritten   time.Time // writer clock of last successful RAW payload, not a heartbeat
 	recorded      time.Time
-	windowStart   atomic.Pointer[windowState] // nil means unknown; survives unload
+	historyKnown  atomic.Bool                     // RAW provenance validated in this process
+	history       atomic.Pointer[historyEvidence] // immutable recovery metadata; survives unload
+	windowStart   atomic.Pointer[windowState]     // nil means unknown; survives unload
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,
 	// Retained, RecoverCompactionBaseline, pin, unpin) under Store.mu for
 	// idle unload, separate from persisted lastSeen (7-day disk retention).
@@ -326,6 +328,7 @@ func Open(opts Options) (*Store, error) {
 			info.session = e.Name()
 		}
 		if rec, ok := recorded[e.Name()]; ok {
+			info.history.Store(rec.History)
 			if rec.Window != nil {
 				info.setWindow(*rec.Window)
 			}

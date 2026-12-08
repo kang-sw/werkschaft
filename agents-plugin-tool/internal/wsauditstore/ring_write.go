@@ -115,6 +115,11 @@ func (r *ring) headerLine() ([]byte, error) {
 		}
 	}
 	l.mu.Unlock()
+	var err error
+	st.History, err = r.headerHistory()
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(st.Lost, func(i, j int) bool { return st.Lost[i].String() < st.Lost[j].String() })
 	if !r.lastSeen.IsZero() {
 		st.LastSeen = r.lastSeen.UTC().Format(time.RFC3339Nano)
@@ -233,6 +238,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			return 0, werr
 		}
 		r.forceRotate = false
+		r.historyAnchored = true
 	}
 	// Open once per segment, never once per query. Read handles are independent
 	// of the append handle, so a slow query cannot serialize an append.

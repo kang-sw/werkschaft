@@ -171,12 +171,6 @@ func (r *ring) recover() error {
 	if err != nil {
 		return err
 	}
-	if len(segs) > 0 && segs[0].seq > 1 {
-		r.view.Lock()
-		r.invalidateView()
-		r.cut = true
-		r.view.Unlock()
-	}
 	for i := range segs {
 		newest := i == len(segs)-1
 		raw, err := readFile(filepath.Join(r.dir, segmentName(segs[i].seq)))
@@ -223,6 +217,7 @@ func (r *ring) recover() error {
 			break
 		}
 	}
+	r.restoreHistory(r.segs, nil)
 	r.led.mu.Lock()
 	r.led.forgot += r.led.fold() // headers' unions can run over the budget
 	r.led.mu.Unlock()
@@ -245,7 +240,7 @@ func (r *ring) recover() error {
 // nil when the ring cannot be listed or has no segment, and fails closed
 // (nil) when a segment of that tail cannot be read: it may alone carry a
 // boundary, and a snapshot taken without it would let a deletion lose it.
-func recoverTail(session, dir string) *ring {
+func recoverTail(session, dir string, evidence ...*historyEvidence) *ring {
 	segs, _, err := listSegments(dir)
 	if err != nil || len(segs) == 0 {
 		return nil
@@ -274,6 +269,11 @@ func recoverTail(session, dir string) *ring {
 		r.bytes += segs[i].size
 	}
 	r.segs = segs
+	var h *historyEvidence
+	if len(evidence) > 0 {
+		h = evidence[0]
+	}
+	r.restoreHistory(segs, h)
 	return r
 }
 
@@ -352,6 +352,7 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 
 // seed merges a segment header's recovery state into the ring's.
 func (r *ring) seed(st *headerState) {
+	r.seedHistory(st.History)
 	l := r.led
 	l.mu.Lock()
 	l.maxSeq = max(l.maxSeq, st.MaxSeq)
