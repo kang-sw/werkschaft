@@ -19,21 +19,31 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 `wb:topic` groups `wb:panel`, `wb:log`, `wb:add`, `wb:state`, `wb:eta`, and `wb:close`. Stems use `[a-z0-9-]` (≤40 chars); `label` renames. Match open topics via `{{.McpNamespace}}/whiteboard.query` before opening a stem. Content reopens closed topics; `wb:close` withdraws open items, so put answers and a closing `wb:log` first.
 
-| Tag | Attributes and content |
-|---|---|
-| `wb:topic` | name, label?; group |
-| `wb:panel` | recap?, id?, name?, src?; body, `wb:change`, or empty |
-| `wb:change` | `wb:old` and `wb:new` |
-| `wb:log` | inline-Markdown line |
-| `wb:add` | id?, class; `wb:title`, `wb:option`..., `wb:recommend?`, `wb:why?`, `wb:link`... |
-| `wb:answer` | id or ids, value, assumed?; verbatim words (root) |
-| `wb:patch` | id, status?, class?, clear?; replaces `wb:add` fields (root) |
-| `wb:state` | value, owner?, eta_minutes?, on? |
-| `wb:eta` | minutes (larger total), reason |
-| `wb:close` | empty |
-| `wb:relate` | agent, ticket, or topic; role? |
-| `wb:unrelate` | agent, ticket, or topic |
-| `wb:floor` | id; raise past queue `Last ID:` |
+```xml
+<!-- ? = optional (omit ? in real XML); pick one target for relate/unrelate and id/ids -->
+<wb:topic name="topic-stem" label?="Display Title">
+  <wb:panel name?="state" id?="pN" recap?="one-line recap" src?="path">
+    Markdown, or <wb:raw>raw HTML / <ws:view></wb:raw>, or:
+    <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
+  </wb:panel>
+  <wb:log>one-line inline-Markdown milestone</wb:log>
+  <wb:add id?="12" class="policy|technical|announced|check">
+    <wb:title>inline Markdown</wb:title>
+    <wb:option?>choice (policy only; auto-lettered a, b, c...)</wb:option>
+    <wb:recommend?>a: why (policy only)</wb:recommend>
+    <wb:why?>rationale or context</wb:why>
+    <wb:link?>supersedes <ws:wref q="12"/></wb:link>
+  </wb:add>
+  <wb:state value="discussing|researching|waiting|implementing|awaiting-confirmation" owner?="..." eta_minutes?="15" on?="..."/>
+  <wb:eta minutes="30" reason="larger total when over budget"/>
+  <wb:relate agent?="id:..." ticket?="stem" topic?="stem" role?="short label"/>
+  <wb:unrelate agent?="id:..." ticket?="stem" topic?="stem"/>
+  <wb:close/>
+</wb:topic>
+<wb:answer id?="14" ids?="14 15" value="ok|no|a, note" assumed?="true">verbatim user line</wb:answer>
+<wb:patch id="16" status?="open|withdrawn|superseded" class?="..." clear?="..."><!-- optional wb:add child fields --></wb:patch>
+<wb:floor id="99"/>
+```
 
 - **Items and patches:** classes are `policy`, `technical`, `announced`, and `check`; **only `policy`** takes options (`a`, `b`, `c`) and `wb:recommend` (`a: <why>`). Omit `id` to mint, or pass a ticket ID. Policy `value` is the letter (optionally `, <text>`) or empty for note-only replies (answer and re-ask); others use `ok`, `no`, or text. Mark vague readings `assumed="true"`. Patch statuses are `open`, `withdrawn`, or `superseded`; editing title, class, options, or reopening re-asks; policy conversion needs `status="open"`, `class="policy"`, and options together.
 - **Panels:** new panels need `recap`; reusing `name` or `id="pN"` versions them; `wb:change` patches the latest version (`wb:old` matches once; empty `wb:new` deletes). `src` snapshots once—re-post edits, never mix with body or `wb:change`, and post full HTML via `src` only. Panel payloads and `wb:option`/`wb:why`/`wb:recommend` take block Markdown (local `![alt](path)` images only; nothing external loads), titles take inline Markdown, HTML blocks stay HTML across blank lines until closed, and angle-bracket text like `` `Vec<T>` `` must be backtick-wrapped or it vanishes as an unknown HTML tag.

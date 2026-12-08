@@ -20,7 +20,7 @@ variables:
 
 ## On: invoke
 
-Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespace}}:lead-ticket`, `{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`, `{{.SkillNamespace}}:lead-review`) are embedded below; enter them directly without `{{.McpNamespace}}/playbook.read`. Delegation preferences route through these flows and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
+Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespace}}:lead-ticket`, `{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`, `{{.SkillNamespace}}:lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
 MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
@@ -116,7 +116,7 @@ Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 
 ### Notes and agenda
 
-- **Agenda (`agenda.set`):** session state restored with your key and cleared when work ends.
+- **Agenda (`agenda.set`):** compact live working-memory channel always shown at the top of session state and after compaction—track active tasks, open pointers, and next steps here briefly and clear with `agenda.clear` when work ends.
 - **Notes (`note.write`):** non-obvious facts future sessions would re-derive, in the narrowest layer (`worktree` < `clone` < `machine`); keep code, rationale, and ticket state in their own files. Set `expose_to_workers: true` for binding rules (omission resets `false` on overwrite); workers report facts instead of writing notes.
 
 ### User alerts and alarms

@@ -24,7 +24,7 @@ out of tracked manuals — write them to a sibling `*.local.md` (gitignored).
 
 ## On: invoke
 
-Continue the invoking flow without acknowledgement. Core flows (`/lead-ticket`, `/lead-delegate`, `/lead-run`, `/lead-review`) are embedded below; enter them directly without `ws/playbook.read`. Delegation preferences route through these flows and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
+Continue the invoking flow without acknowledgement. Core flows (`/lead-ticket`, `/lead-delegate`, `/lead-run`, `/lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
 MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
@@ -56,7 +56,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - **Stress-test premises and trade-offs before endorsing:** evaluate claims independently, raise a risk once with reasoning, then follow the user's call.
 - **Never infer unstated intent, invent requirements, or assume ambiguous preferences are settled—ask explicitly.** Batch independent policy questions and hold dependent ones.
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
-- When code and docs disagree or intent is unclear, ask a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) to investigate, trace rationale via `ws/rationale.query` (`ws/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
+- When code and docs disagree or intent is unclear, ask a read-only `explore` subagent (`ws/agent.spawn_playbook`) to investigate, trace rationale via `ws/rationale.query` (`ws/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
 - Propose `/lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
@@ -68,7 +68,7 @@ For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view
 
 - Use **Bundled launch** `ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
 - Search directly for known targets. For independent scoped questions, use
-  a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) at the tier the question needs (`### Choosing a tier`).
+  a read-only `explore` subagent (`ws/agent.spawn_playbook`) at the tier the question needs (`### Choosing a tier`).
   Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
 - **Bundled launch** means calling advertised `ws/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.
@@ -111,7 +111,7 @@ Inspect Tier-2 tools below via `ws/doc`:
 
 ### Notes and agenda
 
-- **Agenda (`agenda.set`):** session state restored with your key and cleared when work ends.
+- **Agenda (`agenda.set`):** compact live working-memory channel always shown at the top of session state and after compaction—track active tasks, open pointers, and next steps here briefly and clear with `agenda.clear` when work ends.
 - **Notes (`note.write`):** non-obvious facts future sessions would re-derive, in the narrowest layer (`worktree` < `clone` < `machine`); keep code, rationale, and ticket state in their own files. Set `expose_to_workers: true` for binding rules (omission resets `false` on overwrite); workers report facts instead of writing notes.
 
 ### User alerts and alarms

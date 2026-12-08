@@ -121,7 +121,7 @@ func piMCPOnlyTerminology(namespace string) map[string]string {
 }
 
 func hostedExploreIdiom(namespace string) string {
-	return "a read-only subagent via `" + namespace + "/agent.spawn_playbook(playbook: \"explore[:<size>]\", authority: \"read-only\", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`)"
+	return "a read-only `explore` subagent (`" + namespace + "/agent.spawn_playbook`)"
 }
 
 // nativeFirstTerminology is the terminology of text a PreferNativeSubagent
