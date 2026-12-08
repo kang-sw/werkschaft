@@ -29,7 +29,6 @@
   // yet; dashboard-settings.js applies them whenever wsT echoes the key.
   var SCENERY_TEXT = {
     "js.settings.section.scenery": ["풍경", "Scenery"],
-    "js.settings.nav.scenery": ["풍경", "Scenery"],
     "js.settings.section_note.scenery": [
       "3D 무대 풍경과 창 모드, 날씨 배경, ShaderPack 개발 폴더를 한곳에서 설정합니다. 동반자 수준과 상관없이 적용됩니다.",
       "Set the 3D stage scenery and window mode, the weather backdrop, and ShaderPack dev folders in one place. Applies at any companion level."

@@ -151,14 +151,20 @@
     function want() {
       if (disposed) return "hidden";
       if (vrmDocked()) return "hidden";
-      // A scenery-only stage holds the rail slot for its window bay.
-      if (railDocked() && allowDock() && !C.sceneryDockOwned && railEls()) return "rail";
+      if (railDocked() && allowDock() && railEls()) return "rail";
       return "top";
     }
 
     function claim(els) {
       const { rail, slot } = els;
       if (box.parentNode !== slot) slot.append(box);
+      // A scenery-only stage sizes and docks the slot for its window bay: the
+      // entry only rides inside it and never writes the slot's attributes.
+      if (C.sceneryDockOwned) {
+        delete slot.dataset.companionEntry;
+        claimed = els;
+        return;
+      }
       if (slot.dataset.companionEntry !== "1") slot.dataset.companionEntry = "1";
       const px = RAIL_SLOT_PX + "px";
       if (rail.style.getPropertyValue("--companion-slot") !== px) rail.style.setProperty("--companion-slot", px);

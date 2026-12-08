@@ -104,7 +104,9 @@ var wsSettingsChoiceLabels = {
     var text = wsTranslate.apply(null, arguments);
     var fb = text === key && sceneryFallback[key];
     if (!fb) return text;
-    return String(document.documentElement.lang || "").toLowerCase().startsWith("ko") ? fb[0] : fb[1];
+    // The dashboard roots carry data-lang (the resolved locale), not lang.
+    var root = document.documentElement;
+    return String(root.dataset.lang || root.lang || "").toLowerCase().startsWith("ko") ? fb[0] : fb[1];
   }
   var accountSpec = catalog.find(function (spec) { return spec.control === "werk_endpoints"; });
   var voice = null;
