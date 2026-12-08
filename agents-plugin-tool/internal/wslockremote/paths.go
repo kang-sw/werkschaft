@@ -19,7 +19,15 @@ func ValidateRelPath(p string) (string, error) {
 // ValidateSyncRoot also accepts . for a full-worktree sync. Archive entries,
 // cwd and fetch paths still use ValidateRelPath and cannot name the root.
 func ValidateSyncRoot(p string) (string, error) {
-	return validateRelPath(p, true)
+	clean, err := validateRelPath(p, true)
+	if err == nil {
+		for _, part := range strings.Split(clean, "/") {
+			if part == ".ws-staging" || part == ".ws-ephemeral" {
+				return "", fmt.Errorf("sync root %q is reserved for worker-owned transfers", p)
+			}
+		}
+	}
+	return clean, err
 }
 
 func validateRelPath(p string, allowRoot bool) (string, error) {
@@ -92,6 +100,9 @@ func excluded(name string, dir bool, patterns []string) bool {
 	parts := strings.Split(name, "/")
 	for i, part := range parts {
 		isDir := i < len(parts)-1 || dir
+		if isDir && (part == ".ws-staging" || part == ".ws-ephemeral") {
+			return true
+		}
 		for _, pattern := range patterns {
 			if strings.HasSuffix(pattern, "/") && !isDir {
 				continue
@@ -108,6 +119,8 @@ func excluded(name string, dir bool, patterns []string) bool {
 	}
 	return false
 }
+
+func reservedSyncExcludes() []string { return []string{".ws-staging/", ".ws-ephemeral/"} }
 
 // Each ** step keeps only the reachable name prefixes, avoiding exponential
 // backtracking on long paths or repeated recursive segments.

@@ -106,7 +106,7 @@ func ValidateStart(s *Control) error {
 	return validateExcludes(s.Excludes)
 }
 
-// RemoteHasRsync keeps Windows on tar even when an MSYS2 rsync is on PATH:
+// RemoteHasRsync keeps Windows off rsync even when an MSYS2 rsync is on PATH:
 // that receiver cannot create a link before its target exists.
 func RemoteHasRsync(goos string, look func() string) bool {
 	return goos != "windows" && look() != ""

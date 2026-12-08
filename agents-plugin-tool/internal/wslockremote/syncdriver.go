@@ -3,6 +3,7 @@ package wslockremote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ type SyncPlan struct {
 	Deadline                 time.Time
 	StallTimeout             time.Duration
 	Profile                  Profile
+	Env                      []string // same controller/job environment as the control SSH process
 	SSHProgram, BridgeExe    string
 	LocalRsync               string
 	Hello                    Control
@@ -51,32 +53,59 @@ func (noneSyncDriver) Push(context.Context, SyncPlan) error { return nil }
 // or the public Push contract. Capability and preference ordering live below.
 var syncDriverRegistry = map[string]SyncDriver{
 	SyncDriverTar:      muxSyncDriver(SyncDriverTar),
-	SyncDriverRsync:    muxSyncDriver(SyncDriverRsync),
+	SyncDriverRsync:    directRsyncDriver{},
+	SyncDriverSftp:     sftpSyncDriver{},
 	SyncDriverNone:     noneSyncDriver{},
 	SyncDriverExternal: externalSyncDriver{},
 }
 
-// SelectSyncDriver returns ordered candidates. Until out-of-band drivers are
-// available, auto retains ChooseTransport's Wave 1 rsync-over-mux/tar choice.
-// Non-preserve policies use tar in the controller, since legacy rsync cannot
-// express the receiver's skip protections. Explicit unavailable drivers fail.
+// SelectSyncDriver returns ordered candidates. Peers without both sync features
+// retain Wave 1's mux choice; tar is never an auto candidate for capable peers.
 func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([]SyncDriver, error) {
+	v2 := HasFeature(hello.Features, FeatureSyncV2) && HasFeature(hello.Features, FeatureSyncSftp)
 	if profileDriver == "" || profileDriver == SyncDriverAuto {
-		profileDriver = ChooseTransport(localRsync, hello.HasRsync)
+		if !v2 {
+			return []SyncDriver{muxSyncDriver(ChooseTransport(localRsync, hello.HasRsync))}, nil
+		}
+		if localRsync != "" && hello.HasRsync {
+			return []SyncDriver{directRsyncDriver{}, sftpSyncDriver{}}, nil
+		}
+		return []SyncDriver{sftpSyncDriver{}}, nil
 	}
 	switch profileDriver {
 	case SyncDriverRsync:
 		if localRsync == "" || !hello.HasRsync {
-			return nil, fmt.Errorf("rsync sync driver requires rsync locally and remotely")
+			return nil, fmt.Errorf("rsync sync driver requires rsync locally and remotely; install rsync or select sftp")
+		}
+		if !v2 {
+			return []SyncDriver{muxSyncDriver(SyncDriverRsync)}, nil
 		}
 	case SyncDriverSftp:
-		return nil, fmt.Errorf("sftp sync driver is unavailable in this controller; upgrade ws-mcp")
+		if !v2 {
+			return nil, fmt.Errorf("sftp sync driver requires sync_v2 and sync_sftp; upgrade remote_bin_path")
+		}
 	}
 	d, ok := syncDriverRegistry[profileDriver]
 	if !ok {
 		return nil, fmt.Errorf("unknown sync driver %q", profileDriver)
 	}
 	return []SyncDriver{d}, nil
+}
+
+// PushSyncDrivers retries only classified rsync failures. Policy/validation,
+// partial-file and application failures remain fatal, including explicit rsync.
+func PushSyncDrivers(ctx context.Context, drivers []SyncDriver, p SyncPlan) error {
+	for i, d := range drivers {
+		err := d.Push(ctx, p)
+		if err == nil {
+			return nil
+		}
+		var retry *rsyncFallbackError
+		if ctx.Err() != nil || i == len(drivers)-1 || !errors.As(err, &retry) {
+			return err
+		}
+	}
+	return fmt.Errorf("no sync driver selected")
 }
 
 // SyncNeedsV2 identifies schema additions that Wave 1/2a ValidateStart rejects.

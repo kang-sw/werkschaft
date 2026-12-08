@@ -129,6 +129,7 @@ type Control struct {
 	HoldLeaseID       string  `json:"hold_lease_id,omitempty"`        // state "held"
 	SyncMode          string  `json:"sync_mode,omitempty"`            // start: incremental|ephemeral
 	SyncDriver        string  `json:"sync_driver,omitempty"`          // start: requested profile driver; Transport is the negotiated driver
+	WorkDir           string  `json:"work_dir,omitempty"`             // syncing: worker-resolved absolute workspace, shared by every driver
 	SymlinkPolicy     string  `json:"symlink_policy,omitempty"`       // start: preserve|skip|error
 	ProbeCPUPercent   int     `json:"probe_cpu_percent,omitempty"`    // start (probe)
 	ProbeCPUWindowSec int     `json:"probe_cpu_window_sec,omitempty"` // start (probe)

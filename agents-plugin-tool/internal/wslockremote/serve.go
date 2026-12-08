@@ -16,7 +16,7 @@ type Workspace struct {
 	SymlinkPolicy string
 }
 
-// ServeOpen handles rsync (push only), tar_push, or tar_pull. The caller must
+// ServeOpen handles legacy mux transfers and out-of-band sync metadata. The caller must
 // dispatch it off the control router, after acquiring workspace ownership.
 // This handler owns opened, reset, and the successful response half-close.
 // Cancellation resets this channel, never the shared connection.
@@ -71,7 +71,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 		if LookRsync() == "" {
 			return fmt.Errorf("remote rsync is unavailable")
 		}
-	case "tar_push", "tar_pull":
+	case "tar_push", "tar_pull", "sftp_push", "rsync_prepare":
 		if len(req.Argv) != 0 {
 			return fmt.Errorf("unexpected argv for %s", req.Kind)
 		}
@@ -116,6 +116,10 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 		return serveRsync(ctx, ch, root, rel, server, w.Excludes)
 	case "tar_push":
 		return serveTarPush(ctx, ch, target, w.Excludes, rel, policy)
+	case "sftp_push":
+		return serveSftpPush(ctx, ch, root, target, rel, w.Excludes, policy)
+	case "rsync_prepare":
+		return serveRsyncPrepare(ctx, ch, target, w.Excludes, policy)
 	case "tar_pull":
 		return serveTarPull(ctx, ch, root, rel)
 	}
@@ -128,7 +132,7 @@ func serveRsync(ctx context.Context, ch *Channel, root, rel string, args RsyncSe
 		return err
 	}
 	argv := append([]string{"--server"}, args.Options...)
-	for _, p := range filters {
+	for _, p := range append(reservedSyncExcludes(), filters...) {
 		argv = append(argv, "--exclude="+p)
 	}
 	// Rewrite even a validated path; the client never chooses an absolute

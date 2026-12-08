@@ -32,7 +32,7 @@ func TestLockRemoteDeadlineFetchAndStop(t *testing.T) {
 					wantCode, wantOutcome = 124, wslock.OutcomeTimeout
 					if mode == "profile-timeout" {
 						opts.Timeout = 0
-						f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, DefaultTimeoutSec: 1}})
+						f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, DefaultTimeoutSec: 1, SyncDriver: wslockremote.SyncDriverTar}})
 					}
 				} else {
 					wantCode, wantOutcome = 1, wslock.OutcomeStopped

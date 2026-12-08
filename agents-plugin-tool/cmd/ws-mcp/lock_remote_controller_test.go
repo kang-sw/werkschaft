@@ -27,6 +27,39 @@ import (
 // worker through private pipes. Killing this process closes the worker's input
 // rather than leaving the worker holding the controller's original SSH pipe.
 func init() {
+	if os.Getenv("LOCK_CONTROLLER_FAKE_SFTP") == "1" && len(os.Args) > 1 && os.Args[1] == "-b" {
+		// A sibling batch client copies only to the worker-created stage. No
+		// network and no worker mux byte stream is used by this fixture.
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			var source, target string
+			if _, err := fmt.Sscanf(scanner.Text(), "put %q %q", &source, &target); err != nil {
+				os.Exit(93)
+			}
+			input, err := os.Open(source)
+			if err != nil {
+				os.Exit(94)
+			}
+			output, err := os.Create(target)
+			if err != nil {
+				_ = input.Close()
+				os.Exit(95)
+			}
+			_, err = io.Copy(output, input)
+			_ = input.Close()
+			_ = output.Close()
+			if err != nil {
+				os.Exit(96)
+			}
+			if err := os.WriteFile(os.Getenv("LOCK_CONTROLLER_UPLOAD"), []byte(target), 0600); err != nil {
+				os.Exit(97)
+			}
+		}
+		if scanner.Err() != nil {
+			os.Exit(98)
+		}
+		os.Exit(0)
+	}
 	if v := os.Getenv("LOCK_BOOTSTRAP_RELEASE"); v != "" {
 		version = v
 	}
@@ -49,6 +82,12 @@ func init() {
 		return
 	}
 	argv := os.Args[1:]
+	if log := os.Getenv("LOCK_CONTROLLER_SSH_ARGV"); log != "" {
+		b, _ := json.Marshal(argv)
+		if err := os.WriteFile(log, b, 0600); err != nil {
+			os.Exit(99)
+		}
+	}
 	for len(argv) > 0 && argv[0] != "--" {
 		argv = argv[1:]
 	}
@@ -56,6 +95,21 @@ func init() {
 		os.Exit(80)
 	}
 	argv = argv[2:] // --, host
+	if argv[0] == "rsync" {
+		if os.Getenv("LOCK_CONTROLLER_RSYNC_STALL") == "1" {
+			// Withhold the server handshake until rsync's --timeout closes
+			// this fake SSH input. No fixture timer or external host is needed.
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}
+		// Direct rsync opens a second SSH process, outside the worker mux.
+		command := exec.Command(argv[0], argv[1:]...)
+		command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := command.Run(); err != nil {
+			os.Exit(12)
+		}
+		os.Exit(0)
+	}
 	f, err := os.OpenFile(os.Getenv("LOCK_CONTROLLER_COUNTER"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		os.Exit(81)
@@ -233,7 +287,7 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	}
 	config := t.TempDir()
 	t.Setenv(wsconfig.EnvConfigHome, config)
-	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: self}})
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: self, SyncDriver: wslockremote.SyncDriverTar}})
 	f.opts = lockControllerOptions{Lane: "heavy", Domain: uuid.NewString(), Remote: lockRemoteOptions{Profile: "build", Project: "My.Project", Worktree: f.work, SSHProgram: self},
 		Executable: self, Stdin: strings.NewReader("hello stdin"), Payload: []string{self, "remote-fixture", "normal", "0"},
 		Env: append(os.Environ(), "LOCK_CONTROLLER_FAKE_SSH=1", "LOCK_CONTROLLER_ROOT="+f.root, "LOCK_CONTROLLER_PROFILE="+f.profile, "LOCK_CONTROLLER_COUNTER="+f.counter)}
@@ -312,7 +366,7 @@ func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
 				t.Skip("rsync unavailable")
 			}
 			f := newControllerFixture(t)
-			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"local-extra"}}})
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: transport, SyncExcludes: []string{"local-extra"}}})
 			controllerPut(t, filepath.Join(f.work, "tree", "source"), "source contents")
 			controllerPut(t, filepath.Join(f.work, "tree", "local-extra"), "keep me")
 			opts := f.opts

@@ -28,6 +28,8 @@ type syncMessage struct {
 	Excludes []string `json:"excludes,omitempty"`
 	SHA256   string   `json:"sha256,omitempty"`
 	Done     bool     `json:"done,omitempty"`
+	Stage    string   `json:"stage,omitempty"` // sftp_push: worker-owned absolute staging directory
+	Archive  bool     `json:"archive,omitempty"`
 }
 
 // Length-delimited JSON avoids a decoder reading ahead into the following tar.

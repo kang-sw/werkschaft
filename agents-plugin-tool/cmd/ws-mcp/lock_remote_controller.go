@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -184,10 +185,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	}
 	defer errR.Close()
 	defer errW.Close()
-	// Control uses the worker mux. The driver seam supports the out-of-band
-	// order rsync direct SSH -> sftp -> explicitly selected tar-over-mux.
-	// Until those drivers land, auto retains the legacy rsync/tar choice.
-	// Corporate antivirus and SMB behavior belong to external sync hooks.
+	// Control uses the worker mux; auto sync uses rsync over direct SSH, then
+	// sftp out-of-band on an eligible failure. Tar-over-mux is explicit opt-in
+	// (or legacy worker compatibility). Corporate-AV/SMB behavior is outside
+	// Core scope and belongs to optional external sync hooks.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	if err = cmd.Start(); err != nil {
 		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
@@ -578,7 +579,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					continue
 				}
 				phase = "queued"
-				look := wslockremote.LookRsync
+				look := func() string { program, _ := wsexec.LookPath("rsync", opts.Env); return program }
 				if deps.LookRsync != nil {
 					look = deps.LookRsync
 				}
@@ -592,7 +593,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
-				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync {
+				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync &&
+					(!wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncV2) || !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncSftp)) {
 					// Legacy rsync bypasses worker policy checks. Tar enforces the
 					// send policy even when an older worker ignores the start field.
 					syncDrivers, _ = wslockremote.SelectSyncDriver(wslockremote.SyncDriverTar, m, rsync)
@@ -600,7 +602,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				syncPlan = wslockremote.SyncPlan{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
 					Excludes: start.Excludes, SymlinkPolicy: start.SymlinkPolicy, SyncMode: start.SyncMode,
-					Profile: profile, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
+					Profile: profile, Env: opts.Env, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
 					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive()}
 				if err := validateLockRemoteStartFrame(start); err != nil {
 					return lockError(opts.Stderr, 2, err)
@@ -661,13 +663,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					}
 					localDone = heldLocal.done
 				case "syncing":
+					syncPlan.RemoteWorkdir = m.WorkDir
 					if start.TimeoutSec > 0 {
 						syncPlan.Deadline = time.Now().Add(time.Duration(start.TimeoutSec) * time.Second)
 					}
 					transfer(wslockremote.ControlRun, func() error {
-						// B1 has one candidate. Later drivers may retry transport-class
-						// failures using the remaining ordered candidates.
-						return syncDrivers[0].Push(transfers, syncPlan)
+						return wslockremote.PushSyncDrivers(transfers, syncDrivers, syncPlan)
 					})
 				case "running":
 					if start.StdinOpen {

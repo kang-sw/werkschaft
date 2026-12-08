@@ -1,0 +1,513 @@
+//go:build !windows
+
+package wslockremote
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func clientWords(s string) []string {
+	var words []string
+	var word strings.Builder
+	quoted, escaped, active := false, false, false
+	for _, r := range s {
+		if escaped {
+			word.WriteRune(r)
+			escaped = false
+			active = true
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if r == '"' {
+			quoted = !quoted
+			active = true
+			continue
+		}
+		if r == ' ' && !quoted {
+			if active {
+				words = append(words, word.String())
+				word.Reset()
+				active = false
+			}
+			continue
+		}
+		word.WriteRune(r)
+		active = true
+	}
+	if active {
+		words = append(words, word.String())
+	}
+	return words
+}
+
+func TestSyncDriverClientHelper(t *testing.T) {
+	if os.Getenv("WS_CLIENT_HELPER") != "1" {
+		return
+	}
+	args := os.Args
+	for len(args) > 0 && args[0] != "--" {
+		args = args[1:]
+	}
+	if len(args) < 2 {
+		os.Exit(81)
+	}
+	mode, args := args[1], args[2:]
+	if os.Getenv("WS_EXPECT_JOB_ENV") == "1" && os.Getenv("SSH_AUTH_SOCK") != "job-agent-socket" {
+		os.Exit(89)
+	}
+	log, err := os.OpenFile(os.Getenv("WS_CLIENT_LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		os.Exit(82)
+	}
+	_ = json.NewEncoder(log).Encode(append([]string{mode}, args...))
+	_ = log.Close()
+	if mode == "rsync" {
+		if code, _ := strconv.Atoi(os.Getenv("WS_RSYNC_EXIT")); code > 0 {
+			// A deterministic timeout peer validates --timeout before returning
+			// rsync's transport timeout status; no network or real-time wait.
+			if code == 30 && !strings.Contains(strings.Join(args, " "), "--timeout=") {
+				os.Exit(83)
+			}
+			os.Exit(code)
+		}
+		source := args[len(args)-2]
+		_, target, _ := strings.Cut(args[len(args)-1], ":")
+		links := !strings.Contains(strings.Join(args, " "), "--no-links")
+		err = filepath.WalkDir(source, func(p string, d fs.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			rel, e := filepath.Rel(source, p)
+			if e != nil {
+				return e
+			}
+			dst := filepath.Join(target, rel)
+			if d.IsDir() {
+				return os.MkdirAll(dst, 0755)
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if !links {
+					return nil
+				}
+				link, e := os.Readlink(p)
+				if e != nil {
+					return e
+				}
+				return os.Symlink(link, dst)
+			}
+			return copyClientFile(p, dst)
+		})
+	} else {
+		if os.Getenv("WS_SFTP_STALL") == "1" {
+			// A real blocking syscall keeps the fake transfer alive until the
+			// controller's per-transfer deadline kills and joins it.
+			listener, e := net.Listen("tcp", "127.0.0.1:0")
+			if e != nil {
+				os.Exit(84)
+			}
+			defer listener.Close()
+			_, _ = listener.Accept()
+			os.Exit(85)
+		}
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			words := clientWords(scanner.Text())
+			if len(words) != 3 || words[0] != "put" {
+				os.Exit(86)
+			}
+			if path := os.Getenv("WS_UPLOAD_LOG"); path != "" {
+				f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if e != nil {
+					os.Exit(88)
+				}
+				_ = json.NewEncoder(f).Encode(words)
+				_ = f.Close()
+			}
+			if e := copyClientFile(words[1], words[2]); e != nil {
+				err = e
+				break
+			}
+			if os.Getenv("WS_SFTP_CORRUPT") == "1" && strings.HasSuffix(words[2], "/changes.tar") {
+				err = os.WriteFile(words[2], []byte("invalid archive"), 0600)
+			}
+		}
+		if err == nil {
+			err = scanner.Err()
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(87)
+	}
+	os.Exit(0)
+}
+
+func copyClientFile(src, dst string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	g, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(g, f)
+	closeErr := g.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func fakeSyncClients(t *testing.T) (string, string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, mode := range []string{"sftp", "rsync", "ssh"} {
+		body := "#!/bin/sh\nexec '" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "' -test.run=^TestSyncDriverClientHelper$ -- " + mode + " \"$@\"\n"
+		mustSync(t, os.WriteFile(filepath.Join(bin, mode), []byte(body), 0755))
+	}
+	log := filepath.Join(t.TempDir(), "clients.jsonl")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("WS_CLIENT_HELPER", "1")
+	t.Setenv("WS_CLIENT_LOG", log)
+	return filepath.Join(bin, "rsync"), log
+}
+
+func takeClientCalls(t *testing.T, log string) [][]string {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	mustSync(t, err)
+	mustSync(t, os.Remove(log))
+	var out [][]string
+	scanner := bufio.NewScanner(strings.NewReader(string(b)))
+	for scanner.Scan() {
+		var args []string
+		mustSync(t, json.Unmarshal(scanner.Bytes(), &args))
+		out = append(out, args)
+	}
+	return out
+}
+
+func v2SyncHello(rsync bool) Control {
+	return Control{HasRsync: rsync, Features: []string{FeatureSyncV2, FeatureSyncSftp}}
+}
+
+func TestSyncDriverAutoDirectAndFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, exit    string
+		local, remote bool
+		want          string
+	}{
+		{"direct", "", true, true, "rsync"}, {"no local", "", false, true, "sftp"},
+		{"no remote", "", true, false, "sftp"}, {"transport", "12", true, true, "sftp"},
+		{"stall", "30", true, true, "sftp"}, {"start failure", "", true, true, "sftp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rsync, log := fakeSyncClients(t)
+			if !tc.local {
+				rsync = ""
+			}
+			t.Setenv("WS_RSYNC_EXIT", tc.exit)
+			local, remote := t.TempDir(), t.TempDir()
+			putSync(t, local, "tree/file", "UNIQUE FILE CONTENT MUST NEVER CROSS MUX")
+			f := newSyncFixture(t, remote)
+			drivers, err := SelectSyncDriver(SyncDriverAuto, v2SyncHello(tc.remote), rsync)
+			mustSync(t, err)
+			p := SyncPlan{LocalRoot: local, RemoteWorkdir: remote, Dirs: []string{"tree"}, Transport: f, LocalRsync: rsync, Profile: Profile{Host: "host"}, StallTimeout: time.Until(wstestutil.Deadline(t, 15*time.Second))}
+			// The clients must see job overrides, including SSH authentication,
+			// while the parent process retains a different value.
+			p.Env = append(os.Environ(), "WS_EXPECT_JOB_ENV=1", "SSH_AUTH_SOCK=job-agent-socket")
+			if tc.name == "start failure" {
+				p.LocalRsync = filepath.Join(t.TempDir(), "missing")
+			}
+			mustSync(t, PushSyncDrivers(f.ctx, drivers, p))
+			calls := takeClientCalls(t, log)
+			if len(calls) == 0 || calls[len(calls)-1][0] != tc.want {
+				t.Fatalf("calls=%v", calls)
+			}
+			b, err := os.ReadFile(filepath.Join(remote, "tree/file"))
+			mustSync(t, err)
+			if !strings.Contains(string(b), "UNIQUE FILE") {
+				t.Fatal(string(b))
+			}
+			if strings.Contains(string(f.record.take()), string(b)) {
+				t.Fatal("file contents crossed mux")
+			}
+		})
+	}
+}
+
+func TestRsyncDirectPrescanPolicies(t *testing.T) {
+	for _, policy := range []string{SymlinkPreserve, SymlinkSkip, SymlinkError} {
+		for _, target := range []string{"file", "../outside"} {
+			t.Run(policy+"/"+target, func(t *testing.T) {
+				rsync, log := fakeSyncClients(t)
+				local, remote := t.TempDir(), t.TempDir()
+				putSync(t, local, "file", "body")
+				makeSyncLink(t, target, filepath.Join(local, "link"))
+				f := newSyncFixture(t, remote, policy)
+				err := (directRsyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, RemoteWorkdir: remote, Dirs: []string{"."}, SymlinkPolicy: policy, Transport: f, LocalRsync: rsync, Profile: Profile{Host: "host"}})
+				wantError := policy == SymlinkError || policy == SymlinkPreserve && target != "file"
+				if (err != nil) != wantError {
+					t.Fatalf("error=%v", err)
+				}
+				calls := takeClientCalls(t, log)
+				if wantError {
+					if len(calls) > 0 {
+						t.Fatal("client ran before pre-scan")
+					}
+					return
+				}
+				flag := "--links"
+				if policy == SymlinkSkip {
+					flag = "--no-links"
+				}
+				if len(calls) != 1 || !strings.Contains(strings.Join(calls[0], " "), flag) {
+					t.Fatal(calls)
+				}
+				_, err = os.Lstat(filepath.Join(remote, "link"))
+				if policy == SymlinkSkip && !os.IsNotExist(err) {
+					t.Fatal("skip sent link", err)
+				}
+			})
+		}
+	}
+}
+
+func TestSftpManifestDeltasAndStaging(t *testing.T) {
+	_, log := fakeSyncClients(t)
+	uploads := filepath.Join(t.TempDir(), "uploads.jsonl")
+	t.Setenv("WS_UPLOAD_LOG", uploads)
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "src/sp ace[1]$file", "initial")
+	putSync(t, local, ".ws-staging/local/data", "never send")
+	putSync(t, local, ".ws-ephemeral/local/data", "never send")
+	f := newSyncFixture(t, remote)
+	p := SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}, Excludes: []string{"**/cache/"}}
+	push := func(want int, archive bool) {
+		t.Helper()
+		mustSync(t, (sftpSyncDriver{}).Push(f.ctx, p))
+		calls := takeClientCalls(t, log)
+		if len(calls) != want {
+			t.Fatalf("calls=%v want=%d", calls, want)
+		}
+		puts := takeClientCalls(t, uploads)
+		if len(puts) != want {
+			t.Fatalf("uploads=%v want=%d", puts, want)
+		}
+		if want > 0 {
+			if strings.HasSuffix(puts[0][2], "/changes.tar") != archive {
+				t.Fatalf("archive=%v uploads=%v", archive, puts)
+			}
+			b, _ := os.ReadDir(filepath.Join(remote, ".ws-staging"))
+			for _, e := range b {
+				if strings.HasPrefix(e.Name(), "sync-") {
+					t.Fatal("staging not cleaned", b)
+				}
+			}
+		}
+	}
+	push(1, true)
+	push(0, false)
+	// Same size and second-resolution mtime: hashes still detect the change.
+	putSync(t, local, "src/sp ace[1]$file", "changed")
+	push(1, false)
+	putSync(t, remote, "cache/keep", "excluded")
+	putSync(t, remote, ".ws-staging/stale/data", "keep")
+	putSync(t, remote, ".ws-ephemeral/stale/data", "keep")
+	putSync(t, remote, "obsolete/file", "delete")
+	for i := 0; i < 17; i++ {
+		putSync(t, local, fmt.Sprintf("src/file-%02d", i), "many")
+	}
+	push(1, true)
+	for _, name := range []string{"cache/keep", ".ws-staging/stale/data", ".ws-ephemeral/stale/data", "src/sp ace[1]$file"} {
+		if _, err := os.Stat(filepath.Join(remote, name)); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	for _, name := range []string{"obsolete", ".ws-staging/local", ".ws-ephemeral/local"} {
+		if _, err := os.Stat(filepath.Join(remote, name)); !os.IsNotExist(err) {
+			t.Fatal(name, err)
+		}
+	}
+	if strings.Contains(string(f.record.take()), "stale/data") {
+		t.Fatal("reserved paths in diff")
+	}
+}
+
+func TestSftpTransferStallTimeoutAndCleanup(t *testing.T) {
+	_, _ = fakeSyncClients(t)
+	t.Setenv("WS_SFTP_STALL", "1")
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "file", "body")
+	f := newSyncFixture(t, remote)
+	p := SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}, StallTimeout: time.Until(wstestutil.Deadline(t, 5*time.Second))}
+	err := (sftpSyncDriver{}).Push(f.ctx, p)
+	if err == nil || !strings.Contains(err.Error(), "sftp transport transfer timeout") {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "worker removes failed staging", func() (bool, string) {
+		entries, err := os.ReadDir(filepath.Join(remote, ".ws-staging"))
+		return err == nil && len(entries) == 0, fmt.Sprint(entries, err)
+	})
+}
+
+func TestSftpApplyFailureCleansStage(t *testing.T) {
+	_, _ = fakeSyncClients(t)
+	t.Setenv("WS_SFTP_CORRUPT", "1")
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "file", "body")
+	f := newSyncFixture(t, remote)
+	err := (sftpSyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}})
+	if err == nil {
+		t.Fatal("corrupt staged archive applied")
+	}
+	wstestutil.Wait(t, "worker removes corrupt archive stage", func() (bool, string) {
+		entries, err := os.ReadDir(filepath.Join(remote, ".ws-staging"))
+		return err == nil && len(entries) == 0, fmt.Sprint(entries, err)
+	})
+}
+
+func TestSftpManifestStreamsBeyondOneFrame(t *testing.T) {
+	_, log := fakeSyncClients(t)
+	local, remote := t.TempDir(), t.TempDir()
+	// Enough entries to exceed MaxFramePayload, while each record stays small.
+	for i := 0; i < 700; i++ {
+		putSync(t, remote, fmt.Sprintf("old-%04d-%s", i, strings.Repeat("x", 80)), "old")
+	}
+	putSync(t, local, "current", "new")
+	f := newSyncFixture(t, remote)
+	mustSync(t, (sftpSyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}}))
+	if calls := takeClientCalls(t, log); len(calls) != 1 {
+		t.Fatal(calls)
+	}
+	files, err := os.ReadDir(remote)
+	mustSync(t, err)
+	if len(files) != 2 {
+		t.Fatalf("delete set left %d entries", len(files))
+	}
+}
+
+func TestSftpSymlinkPoliciesAndProtectedDeletes(t *testing.T) {
+	for _, policy := range []string{SymlinkPreserve, SymlinkSkip, SymlinkError} {
+		t.Run(policy, func(t *testing.T) {
+			_, _ = fakeSyncClients(t)
+			local, remote := t.TempDir(), t.TempDir()
+			putSync(t, local, "file", "body")
+			makeSyncLink(t, "file", filepath.Join(local, "link"))
+			f := newSyncFixture(t, remote, policy)
+			p := SyncPlan{LocalRoot: local, Dirs: []string{"."}, SymlinkPolicy: policy, Transport: f, Profile: Profile{Host: "host"}}
+			err := (sftpSyncDriver{}).Push(f.ctx, p)
+			if policy == SymlinkError {
+				if err == nil {
+					t.Fatal("link accepted")
+				}
+				return
+			}
+			mustSync(t, err)
+			_, err = os.Lstat(filepath.Join(remote, "link"))
+			if policy == SymlinkSkip && !os.IsNotExist(err) {
+				t.Fatal("sent skipped link")
+			}
+			if policy == SymlinkPreserve {
+				mustSync(t, err)
+			}
+			// Force the individual apply path for a new link or a protected
+			// receiver-only link under a remotely obsolete directory.
+			makeSyncLink(t, "file", filepath.Join(local, "second"))
+			if policy == SymlinkSkip {
+				putSync(t, remote, "orphan/file", "delete")
+				makeSyncLink(t, "/outside", filepath.Join(remote, "orphan/keep"))
+			}
+			mustSync(t, (sftpSyncDriver{}).Push(f.ctx, p))
+			if policy == SymlinkSkip {
+				if _, err := os.Lstat(filepath.Join(remote, "orphan/keep")); err != nil {
+					t.Fatal("deleted protected link", err)
+				}
+			} else if target, err := os.Readlink(filepath.Join(remote, "second")); err != nil || target != "file" {
+				t.Fatal(target, err)
+			}
+		})
+	}
+}
+
+func TestSftpAndRsyncSSHOptions(t *testing.T) {
+	p := SyncPlan{SSHProgram: `C:\Program Files\OpenSSH\ssh.exe`, Profile: Profile{Host: "host", User: "user", Port: 2200, IdentityFile: `C:\keys\space key`, KeepaliveSec: 30}}
+	args := sftpArgs(p)
+	if strings.Contains(strings.Join(args, " "), "-T") || !strings.Contains(strings.Join(args, " "), "-P 2200") || !strings.Contains(strings.Join(args, " "), "-S "+p.SSHProgram) || !strings.Contains(strings.Join(args, " "), "-o User=user") || strings.Contains(strings.Join(args, " "), "-l user") {
+		t.Fatal(args)
+	}
+	got := rsyncShell(p.SSHProgram, sshOptions(p.Profile))
+	if !strings.Contains(got, `"C:/Program Files/OpenSSH/ssh.exe"`) || !strings.Contains(got, `"C:/keys/space key"`) {
+		t.Fatal(got)
+	}
+	quote, err := sftpQuote(`/tmp/a [1] "file"`)
+	mustSync(t, err)
+	if !reflect.DeepEqual(clientWords("put "+quote+" "+quote), []string{"put", `/tmp/a [1] "file"`, `/tmp/a [1] "file"`}) {
+		t.Fatal(quote)
+	}
+}
+
+func TestSyncDriverV2SelectionAndFatalRsync(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		for _, local := range []string{"", "rsync"} {
+			drivers, err := SelectSyncDriver(SyncDriverAuto, v2SyncHello(remote), local)
+			mustSync(t, err)
+			var names []string
+			for _, d := range drivers {
+				names = append(names, d.Name())
+			}
+			want := []string{SyncDriverSftp}
+			if remote && local != "" {
+				want = []string{SyncDriverRsync, SyncDriverSftp}
+			}
+			if !reflect.DeepEqual(names, want) {
+				t.Fatalf("drivers=%v want=%v", names, want)
+			}
+		}
+	}
+	for _, feature := range [][]string{nil, {FeatureDeadline, FeatureFetchAlways, FeatureWave2aOptions}, {FeatureSyncV2}} {
+		drivers, err := SelectSyncDriver(SyncDriverAuto, Control{HasRsync: true, Features: feature}, "rsync")
+		mustSync(t, err)
+		if _, ok := drivers[0].(muxSyncDriver); !ok {
+			t.Fatal("legacy choice lost", drivers)
+		}
+	}
+	rsync, log := fakeSyncClients(t)
+	t.Setenv("WS_RSYNC_EXIT", "23")
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, local, "file", "body")
+	f := newSyncFixture(t, remote)
+	drivers, err := SelectSyncDriver(SyncDriverAuto, v2SyncHello(true), rsync)
+	mustSync(t, err)
+	err = PushSyncDrivers(f.ctx, drivers, SyncPlan{LocalRoot: local, RemoteWorkdir: remote, Dirs: []string{"."}, Transport: f, LocalRsync: rsync, Profile: Profile{Host: "host"}})
+	if err == nil {
+		t.Fatal("partial transfer accepted")
+	}
+	if calls := takeClientCalls(t, log); len(calls) != 1 || calls[0][0] != "rsync" {
+		t.Fatal(calls)
+	}
+	_, err = SelectSyncDriver(SyncDriverTar, v2SyncHello(true), rsync)
+	mustSync(t, err)
+}

@@ -21,7 +21,7 @@ func TestPathsSyncRoots(t *testing.T) {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	for _, p := range []string{"", "..", "a/../b", "/x", "//host/x", "C:/x", "C:x", "a\x00b", "a\\b", "NUL", "a/COM¹", "x."} {
+	for _, p := range []string{"", "..", "a/../b", "/x", "//host/x", "C:/x", "C:x", "a\x00b", "a\\b", "NUL", "a/COM¹", "x.", ".ws-staging", "a/.ws-staging/data", ".ws-ephemeral/run"} {
 		if _, err := ValidateSyncRoot(p); err == nil {
 			t.Errorf("accepted %q", p)
 		}

@@ -40,7 +40,7 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, source, dir str
 	defer l.Close()
 	shell := fmt.Sprintf("%q lock-bridge --socket %q --token %q", opts.BridgeExe, l.Socket(), l.Token())
 	args := []string{"-a", "--delete", "-e", shell}
-	for _, p := range excludes {
+	for _, p := range append(reservedSyncExcludes(), excludes...) {
 		args = append(args, "--exclude="+p)
 	}
 	// GNU rsync treats even C:/... as a remote host operand. Relative slash
