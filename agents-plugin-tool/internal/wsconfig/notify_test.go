@@ -171,6 +171,60 @@ func TestNotifyChangedInProcessSuppressionSkipsHTTPAndUnregisters(t *testing.T) 
 	}
 }
 
+func TestNotifyChangedInProcessCanonicalizesSymlinkedDashboardDir(t *testing.T) {
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real-cache")
+	if err := os.MkdirAll(realCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheHome := filepath.Join(root, "cache-link")
+	if err := os.Symlink(realCache, cacheHome); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv(wsstate.EnvCacheHome, cacheHome)
+	dashboardDir := filepath.Join(cacheHome, "dashboard")
+
+	var (
+		mu        sync.Mutex
+		httpCalls int
+		inProc    []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		httpCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	writeTestNotifyEndpoint(t, dashboardDir, "symlink-secret", srv.URL)
+	unregister := RegisterInProcessNotify(dashboardDir, func(path string) {
+		mu.Lock()
+		inProc = append(inProc, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregister)
+
+	target := filepath.Join(t.TempDir(), "config.json")
+	NotifyChanged(target)
+
+	mu.Lock()
+	if httpCalls != 0 || len(inProc) != 1 || inProc[0] != target {
+		mu.Unlock()
+		t.Fatalf("symlinked dashboard suppression: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+	mu.Unlock()
+
+	unregister()
+	NotifyChanged(target)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if httpCalls != 1 || len(inProc) != 1 {
+		t.Fatalf("after unregister: httpCalls=%d inProc=%v", httpCalls, inProc)
+	}
+}
+
 func TestNotifyChangedBestEffortIgnoresMissingAndStaleEndpoint(t *testing.T) {
 	cacheHome := t.TempDir()
 	t.Setenv(wsstate.EnvCacheHome, cacheHome)

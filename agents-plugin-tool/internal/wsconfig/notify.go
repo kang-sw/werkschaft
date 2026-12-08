@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,11 +65,10 @@ type notifyEndpoint struct {
 // daemon config writes) and optionally invokes fn with the cleaned path.
 // Callers must invoke the returned unregister function on teardown.
 func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
-	dashboardDir = strings.TrimSpace(dashboardDir)
-	if dashboardDir == "" {
+	dir := canonicalNotifyKey(dashboardDir)
+	if dir == "" {
 		return func() {}
 	}
-	dir := filepath.Clean(dashboardDir)
 
 	inProcessNotify.mu.Lock()
 	inProcessNotify.nextID++
@@ -108,7 +108,7 @@ func NotifyChanged(path string) {
 		return
 	}
 	cleanPath := filepath.Clean(path)
-	dashboardDir := notifyDashboardDir(cleanPath)
+	dashboardDir := canonicalNotifyKey(notifyDashboardDir(cleanPath))
 	if dashboardDir == "" {
 		return
 	}
@@ -164,6 +164,40 @@ func envLookup(env []string, key string) string {
 	return ""
 }
 
+// canonicalNotifyKey makes equivalent paths share notification state. Resolve
+// the deepest existing ancestor so a dashboard directory that will be created
+// later still gets the same key as its already-created cache root.
+func canonicalNotifyKey(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	path = filepath.Clean(path)
+	var missing []string
+	for current := path; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			path = filepath.Clean(resolved)
+			for i := len(missing) - 1; i >= 0; i-- {
+				path = filepath.Join(path, missing[i])
+			}
+			break
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
 // recordNotifyCacheRoot associates a config file path resolved from opts with
 // opts's custom CacheHome/Env dashboard directory when non-default, and removes
 // any stale custom mapping when default opts are used for the same path. Kept
@@ -172,7 +206,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	if strings.TrimSpace(configPath) == "" {
 		return
 	}
-	cleanPath := filepath.Clean(configPath)
+	cleanPath := canonicalNotifyKey(configPath)
 	cacheHome := opts.CacheHome
 	if cacheHome == "" && len(opts.Env) > 0 {
 		cacheHome = envLookup(opts.Env, wsstate.EnvCacheHome)
@@ -195,7 +229,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	if err != nil || root == "" {
 		return
 	}
-	dashDir := filepath.Join(root, "dashboard")
+	dashDir := canonicalNotifyKey(filepath.Join(root, "dashboard"))
 
 	notifyScopeCache.mu.Lock()
 	defer notifyScopeCache.mu.Unlock()
@@ -222,6 +256,10 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 }
 
 func notifyScopeLookup(cleanPath string) (string, bool) {
+	cleanPath = canonicalNotifyKey(cleanPath)
+	if cleanPath == "" {
+		return "", false
+	}
 	notifyScopeCache.mu.Lock()
 	defer notifyScopeCache.mu.Unlock()
 	entry, ok := notifyScopeCache.entries[cleanPath]
@@ -236,7 +274,7 @@ func notifyScopeLookup(cleanPath string) (string, bool) {
 
 func notifyDashboardDir(cleanPath string) string {
 	if dashDir, ok := notifyScopeLookup(cleanPath); ok {
-		return dashDir
+		return canonicalNotifyKey(dashDir)
 	}
 	// Project-scope config files live at <CacheRoot>/proj/<rootID>/config.json.
 	// Deriving <CacheRoot> directly handles callers with an explicit Options.CacheHome
@@ -249,17 +287,21 @@ func notifyDashboardDir(cleanPath string) string {
 		if filepath.Base(projDir) == "proj" &&
 			cacheRoot != projDir &&
 			entryBase != "" && entryBase != "." && entryBase != ".." {
-			return filepath.Join(cacheRoot, "dashboard")
+			return canonicalNotifyKey(filepath.Join(cacheRoot, "dashboard"))
 		}
 	}
 	root, err := wsstate.CacheRoot(wsstate.Options{})
 	if err != nil || root == "" {
 		return ""
 	}
-	return filepath.Join(root, "dashboard")
+	return canonicalNotifyKey(filepath.Join(root, "dashboard"))
 }
 
 func dispatchInProcessNotify(dashboardDir, cleanPath string) bool {
+	dashboardDir = canonicalNotifyKey(dashboardDir)
+	if dashboardDir == "" {
+		return false
+	}
 	inProcessNotify.mu.RLock()
 	bucket := inProcessNotify.handlers[dashboardDir]
 	if len(bucket) == 0 {
