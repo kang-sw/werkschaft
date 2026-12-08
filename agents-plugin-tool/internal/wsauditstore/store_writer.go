@@ -44,6 +44,7 @@ func (s *Store) run() {
 					i++
 				}
 			}
+			s.runRetention()
 			// A steady stream of work must not starve retention or idle
 			// handle eviction: ticks that came due run between batches.
 			select {
@@ -61,6 +62,7 @@ func (s *Store) run() {
 			s.logf("dropped %d audit events: write queue full", n)
 		}
 		s.flushPending()
+		s.runRetention()
 		if s.opts.MaxLoadedRings > 0 && s.loadedCount() > s.opts.MaxLoadedRings {
 			s.evictIdleRings(false, nil)
 		}
@@ -141,11 +143,11 @@ func (s *Store) handle(j job) {
 		s.applyScanResult(j.scan)
 	case jobScanComplete:
 		s.inventoryReady = true
-		s.reconcileArchives()
-		s.enforceCaps()
 		if s.sweepDeferred {
 			s.sweepDeferred = false
 			s.sweep()
+		} else if s.retentionStarted {
+			s.enforceCaps()
 		}
 	case jobSweep:
 		s.retentionStarted = true
@@ -157,6 +159,7 @@ func (s *Store) handle(j job) {
 		s.evictIdleRings(true, nil)
 	case jobBarrier:
 		s.flushPending()
+		s.runRetention()
 		if j.fn != nil {
 			j.fn()
 		}
@@ -311,17 +314,14 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 	return nil
 }
 
-// writeLocked writes payload to info's ring, first making room under the
-// store total (preserving protect when non-nil), and syncs the byte accounting.
+// writeLocked applies the hard session cap and schedules store retention.
+// Store retention runs after the batch, with no session lock held.
 // info.mu is held.
 func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionInfo) error {
 	defer info.changing()()
 	info.markScanned()
 	r := info.ring
-	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), func(n int64) {
-		s.account(info) // the ring's own trim first
-		s.makeRoom(info, n, protect)
-	})
+	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), nil)
 	if err == nil && len(payload) > 0 {
 		info.tailWritten = s.opts.Now()
 	}
@@ -331,8 +331,8 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 	s.total += r.bytes - info.bytes
 	info.bytes = r.bytes
 	info.tombstone = false
-	info.evictFailed = false // loaded now: a cold read failure no longer applies
 	s.mu.Unlock()
+	s.scheduleRetention()
 	return err
 }
 

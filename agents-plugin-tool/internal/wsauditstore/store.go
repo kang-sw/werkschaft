@@ -171,16 +171,11 @@ type sessionInfo struct {
 	// newer is set once the ring is known to hold a newer format; age-out and
 	// capacity eviction leave it alone.
 	newer bool
-	// tombstone is set (under Store.mu) while the ring holds only the
-	// recovery state store-wide eviction left of it, and cleared by its next
-	// write: makeRoom never evicts it into another tombstone and removes it
-	// only as the last resort.
+	// tombstone records legacy whole-session recovery fixtures; ordinary
+	// retention preserves the newest recovery segment instead.
 	tombstone bool
-	// evictFailed is set (under Store.mu) once store-wide eviction of this
-	// ring failed (a segment it could not read or delete): makeRoom passes it
-	// over on later writes, which would otherwise retry the same failing
-	// reads and deletions on every append, and the next sweep clears it to
-	// retry once.
+	// evictFailed is writer-owned backoff after a read, freeze or deletion
+	// failure. Pressure writes preserve it; only a sweep permits another try.
 	evictFailed bool
 
 	// gen and busy publish the writer's changes to the ring's files while a
@@ -600,12 +595,12 @@ func (s *Store) RequestSweep() {
 
 // Sweep runs retention now and waits for it.
 func (s *Store) Sweep(ctx context.Context) error {
-	s.RequestSweep()
-	if err := s.WaitInventory(ctx); err != nil {
+	// Queue before waiting: this opens the registry gate and lets scan completion
+	// perform a deferred pass. A second sweep would retry failed victims twice.
+	if _, err := s.call(ctx, job{kind: jobSweep}); err != nil {
 		return err
 	}
-	_, err := s.call(ctx, job{kind: jobSweep})
-	return err
+	return s.WaitInventory(ctx)
 }
 
 // control queues a job that must not be dropped.

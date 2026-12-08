@@ -32,8 +32,6 @@ type retentionSession struct {
 // freezes old windows first; age runs before physical total eviction, and
 // protected windows are eligible only after all unprotected data was tried.
 // Failed victims remain accounted and are retried only by a later sweep.
-// Activation replaces makeRoom/enforceCaps/sweep together, after their legacy
-// whole-session expectations and archive-aware loss recovery are migrated.
 func (s *Store) retentionPass() {
 	if !s.inventoryReady || !s.retentionStarted {
 		return

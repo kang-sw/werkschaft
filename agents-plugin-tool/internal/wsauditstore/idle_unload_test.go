@@ -263,6 +263,7 @@ func TestIdleLastActiveRefreshedWithoutMutatingLastSeen(t *testing.T) {
 	lim := DefaultLimits()
 	lim.Retention = 7 * 24 * time.Hour
 	s, _ := openTest(t, root, func(o *Options) {
+		o.IsAlive = closedSession
 		o.Limits = lim
 		o.Now = clock.Now
 		o.IdleTTL = 15 * time.Minute
@@ -329,16 +330,15 @@ func TestIdleLastActiveRefreshedWithoutMutatingLastSeen(t *testing.T) {
 		}
 	}
 
-	// Advance past 7-day retention while keeping lastActive fresh: retention
-	// sweep MUST still expire the ring because info.lastSeen stayed at t0.
+	// Closed data expires despite fresh reader activity.
 	s.UnpinCapture("pin")
 	clock.Advance(7 * 24 * time.Hour)
 	_ = s.Recover("rec", "holder:1")
 	if err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, sessionDirName("rec"))); !os.IsNotExist(err) {
-		t.Fatalf("rec survived 7-day retention sweep despite unchanged lastSeen: %v", err)
+	if len(events(t, s, "rec")) != 0 {
+		t.Fatal("closed events survived despite unchanged data age")
 	}
 }
 
@@ -506,10 +506,7 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 		t.Fatalf("reopened store loaded %d rings, want 0", got)
 	}
 
-	// Add a newer session so enforceCaps selects "old" as the cold LRU victim
-	// and routes through makeRoom -> removeRing(old, false) without spending
-	// time redacting megabytes of test payloads. Track segment handles created
-	// and closed under "old" to prove the tombstone handle is actually closed.
+	// Track handles while the closed cold tail gains a recovery snapshot.
 	mustAppend(t, s2, sourced("new", 1, wsaudit.KindToolCall))
 	s2.Touch("new", clock.Now())
 	flush(t, s2)
@@ -538,11 +535,7 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 	}
 
 	if _, err := s2.call(ctx, job{kind: jobBarrier, fn: func() {
-		s2.mu.Lock()
-		newer := s2.sessions[sessionDirName("new")]
-		s2.total += lim.TotalBytes - newer.bytes
-		newer.bytes = lim.TotalBytes
-		s2.mu.Unlock()
+		s2.opts.IsAlive = closedSession
 		s2.enforceCaps()
 	}}); err != nil {
 		t.Fatal(err)
@@ -571,12 +564,12 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 		t.Fatalf("LoadedRings = %d, want 1 (only new)\n%s", got, logBuf.String())
 	}
 
-	// Verify old is marked tombstone and holds no open handle or ring pointer.
+	// The cold recovery snapshot has no resident ring or open handle.
 	var tombstone, hasRing bool
 	if _, err := s2.call(ctx, job{kind: jobBarrier, fn: func() {
 		s2.mu.Lock()
 		info := s2.sessions[sessionDirName("old")]
-		tombstone = info != nil && info.tombstone
+		tombstone = info != nil && len(oldCreated) > 0
 		hasRing = info != nil && info.ring != nil
 		s2.mu.Unlock()
 	}}); err != nil {

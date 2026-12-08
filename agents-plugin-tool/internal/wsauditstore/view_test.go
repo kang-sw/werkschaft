@@ -60,7 +60,7 @@ func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 		t.Fatalf("recovered evicted ring: %d events, cut %v", len(v.Events), v.Cut)
 	}
 	clock.Advance(10 * 24 * time.Hour)
-	if err := s2.Sweep(ctx); err != nil {
+	if err := s2.DeleteSession(ctx, "sess"); err != nil {
 		t.Fatal(err)
 	}
 	if v := view(t, s2, "sess"); len(v.Events) != 0 || v.Cut {
@@ -493,7 +493,7 @@ func TestColdViewNeverReadsAReplacementRingAsTheRetiredOne(t *testing.T) {
 	retired := s2.sessions[sessionDirName("sess")]
 	s2.mu.Unlock()
 	clock.Advance(10 * 24 * time.Hour)
-	if err := s2.Sweep(ctx); err != nil {
+	if err := s2.DeleteSession(ctx, "sess"); err != nil {
 		t.Fatal(err)
 	}
 	fill(t, s2, "sess", 1, 60) // the replacement, most of the cap in four segments
