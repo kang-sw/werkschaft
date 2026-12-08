@@ -532,7 +532,14 @@
       "registered_at": "2026-12-08T08:19:35Z"
     },
     "261208-feat-whiteboard-log-auto-fold-and-reply-entry": {
-      "registered_at": "2026-12-08T11:03:27Z"
+      "registered_at": "2026-12-08T11:03:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T13:04:57Z"
+      }
     },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
