@@ -103,30 +103,6 @@ func createPublication(path string) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-// openReadFile opens an existing lock record with full share mode (including
-// FILE_SHARE_DELETE) so readers neither collide with held DELETE publication
-// handles nor block concurrent G1/G2/G3 unlinks.
-func openReadFile(path string) (*os.File, error) {
-	namePtr, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	const shareMode = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
-	h, err := windows.CreateFile(
-		namePtr,
-		windows.GENERIC_READ,
-		shareMode,
-		nil,
-		windows.OPEN_EXISTING,
-		windows.FILE_ATTRIBUTE_NORMAL,
-		0,
-	)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	return os.NewFile(uintptr(h), path), nil
-}
-
 // ntFileRenameInformation matches Windows _FILE_RENAME_INFORMATION for both
 // FileRenameInformationEx (class 65) and classic FileRenameInformation (class 10).
 // On little-endian Windows, Flags=1 sets ReplaceIfExists=TRUE in byte 0.

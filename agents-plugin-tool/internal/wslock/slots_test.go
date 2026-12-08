@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -72,6 +73,11 @@ func (r *slotRun) acquired(t *testing.T) *Lease {
 func (r *slotRun) waitBlocked(t *testing.T, after int64) {
 	t.Helper()
 	wstestutil.Wait(t, "contender inspected a blocking lane", func() (bool, string) {
+		select {
+		case <-r.done:
+			return true, "acquisition completed while waiting for a blocked scan"
+		default:
+		}
 		return r.blocked.Load() > after, fmt.Sprintf("blocked scans=%d want >%d", r.blocked.Load(), after)
 	})
 	select {
@@ -101,9 +107,14 @@ func TestMultiSlotParallelAndSteadyState(t *testing.T) {
 		if a.Slot != i || !reflect.DeepEqual(a.Slots, []int{i}) || a.Capacity != 3 {
 			t.Fatalf("claim %+v", a)
 		}
-		data, err := os.ReadFile(filepath.Join(dir, a.entry.name))
+		f, err := openReadFile(filepath.Join(dir, a.entry.name))
 		if err != nil {
 			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("read publication: %v; close: %v", err, closeErr)
 		}
 		var fields map[string]json.RawMessage
 		if err = json.Unmarshal(data, &fields); err != nil {
@@ -292,7 +303,9 @@ func TestMultiSlotMixedVersionLegacyFirst(t *testing.T) {
 			if err := s.domain.Fence(testContext(t)); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(filepath.Join(dir, e.filename())); err != nil {
+			// A concurrent observer may already have reaped the fenced legacy
+			// domain through G4; that cleanup is a successful outcome.
+			if err := os.Remove(filepath.Join(dir, e.filename())); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			r.acquired(t)
@@ -327,7 +340,7 @@ func TestMultiSlotMixedVersionNormalLegacyUser(t *testing.T) {
 	if err = s.domain.Fence(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(filepath.Join(dir, e.filename())); err != nil {
+	if err = os.Remove(filepath.Join(dir, e.filename())); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	follower.acquired(t)

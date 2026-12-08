@@ -209,7 +209,7 @@ func (l *Lock) event(kind, id string, identity Identity) {
 }
 func (l *Lock) remove(name string) error {
 	l.io.unlinks.Add(1)
-	err := os.Remove(filepath.Join(l.dir, name))
+	err := removeFile(filepath.Join(l.dir, name))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -396,7 +396,7 @@ func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, e
 		return false, false, nil
 	}
 	l.io.stats.Add(1)
-	info, err := os.Stat(filepath.Join(l.dir, e.name))
+	info, err := statFile(filepath.Join(l.dir, e.name))
 	if os.IsNotExist(err) {
 		// The already loaded peer may be in a generation rename; retain its demand.
 		return false, false, nil

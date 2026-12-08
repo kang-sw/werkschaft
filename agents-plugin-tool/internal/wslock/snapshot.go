@@ -73,7 +73,7 @@ func (l *Lock) Snapshot(ctx context.Context) (Snapshot, error) {
 			attempt.Liveness = p.domain.Probe()
 			if attempt.Liveness == Alive {
 				l.io.stats.Add(1)
-				info, statErr := os.Stat(filepath.Join(l.dir, e.name))
+				info, statErr := statFile(filepath.Join(l.dir, e.name))
 				// ENOENT after a loaded record is a generation rename. Preserve
 				// the cached peer and its concrete or conservatively unknown slots.
 				if statErr == nil {
