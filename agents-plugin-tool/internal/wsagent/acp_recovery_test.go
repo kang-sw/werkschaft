@@ -23,6 +23,9 @@ func TestACPDeadSessionRPC(t *testing.T) {
 		{-32603, "THE PROCESS SERVING THIS SESSION EXITED UNEXPECTEDLY", true},
 		{-32602, "Session not found: dead-id", true},
 		{-32602, "SESSION NOT FOUND: dead-id", true},
+		{-32002, "Session not found: dead-id", true},
+		{-32002, "SESSION NOT FOUND: dead-id", true},
+		{-32002, "Invalid params: missing prompt", false},
 		{-32602, "Invalid params: missing prompt", false},
 		{-32603, "Internal error", false},
 		{429, "quota exceeded", false},
@@ -30,9 +33,13 @@ func TestACPDeadSessionRPC(t *testing.T) {
 		{401, "Unauthorized", false},
 		{-32603, "Authentication required", false},
 		{-32603, "cancelled by user", false},
-		{-32603, "Session not found", false},
+		{-32603, "Session not found", true},
+		{-32004, "Session not found: 7c0cf95b-1234-4567-89ab-0123456789ab", true},
+		{-32603, "Failed to read session dead-id; retry, or load it with session/load", true},
+		{-32002, "model/list upstream error", false},
 		{429, "Session not found", false},
-		{-32602, "process serving this session exited unexpectedly", false},
+		{-32602, "process serving this session exited unexpectedly", true},
+		{0, "Session not found: dead-id", false},
 	} {
 		t.Run(fmt.Sprintf("%d/%s", tt.code, tt.text), func(t *testing.T) {
 			if got := acpDeadSessionRPC(tt.code, tt.text); got != tt.want {
@@ -263,6 +270,37 @@ func TestACPDeadSessionCarriesSteersOnce(t *testing.T) {
 	if len(agyPromptIDs(h, fresh)) != 1 || len(h.record(id).Reports) != 0 {
 		t.Fatal("accepted steer requeued as a second turn")
 	}
+}
+
+func TestACPDeadSessionCarriesDrainedMail(t *testing.T) {
+	h, f := deadACPFixture(t)
+	id, old := startDeadACPLead(t, h, f)
+	c := h.runner.conv(id)
+	accepted := false
+	c.do(func() {
+		accepted = c.steerMail(ClaimedMail{Text: "drained mailbox text", Sender: "worker-1"})
+	})
+	if !accepted {
+		t.Fatal("mailbox steer was not accepted for write")
+	}
+	eventually(t, "mailbox steer accepted by old session", func() bool {
+		return len(agyPromptIDs(h, old)) == 2
+	})
+	h.quiesce(id)
+
+	deadID := h.record(id).SessionID
+	promptID := agyPromptIDs(h, old)[0]
+	h.holders.out(old, acpFailureLine(promptID, -32002, "Session not found: "+deadID))
+	fresh := waitDeadACPReplacement(t, h, id, old)
+	rec := h.record(id)
+	if rec.SessionID == "" || rec.SessionID == deadID || rec.SessionID != "sid-"+fresh {
+		t.Fatalf("dead SessionID was not replaced with a fresh binding: dead=%q fresh=%q record=%+v", deadID, fresh, rec)
+	}
+	prompt := string(h.holders.acpInputs(fresh, "session/prompt")[0])
+	if !strings.Contains(prompt, "drained mailbox text") {
+		t.Fatalf("accepted mailbox input was not replayed: %s", prompt)
+	}
+	finishDeadACPTurn(t, h, id, fresh, 0)
 }
 
 func TestACPDeadControlInvalidatesEvenWhenCallerStopsFirst(t *testing.T) {
