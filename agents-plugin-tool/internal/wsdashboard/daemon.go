@@ -379,6 +379,7 @@ type Daemon struct {
 	auditRead auditViewer
 
 	initialRefreshDone chan struct{}
+	mailboxActive      mailboxActiveSnapshot
 
 	dir            string
 	home           string

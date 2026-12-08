@@ -164,9 +164,10 @@ func TestStoreRevisionsUpdateOnLegacyReconcileAndRotationReap(t *testing.T) {
 	storeNow = func() time.Time { return now }
 	t.Cleanup(func() { storeNow = prevNow })
 
-	prevSeg := segmentBytes
+	prevSeg, prevMax := segmentBytes, maxSegmentBytes
 	segmentBytes = 512
-	t.Cleanup(func() { segmentBytes = prevSeg })
+	maxSegmentBytes = segmentBytes
+	t.Cleanup(func() { segmentBytes, maxSegmentBytes = prevSeg, prevMax })
 
 	f := newMemFixture(t)
 	p, err := OpenPersistent(f.paths)

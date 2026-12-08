@@ -37,6 +37,11 @@ const (
 	HistorySent = "sent"
 )
 
+var historyByteCap int64 = 8 << 20
+
+const historyActiveProtectedCount = 10
+const historyActiveWindow = 15 * time.Minute
+
 // HistoryEntry is one history record. Name is its stable key, the legacy
 // entry file name (<stamp>-<random hex>.json), whose stamp is the single
 // source of the exchange time; a conversation ring mail line carries it.

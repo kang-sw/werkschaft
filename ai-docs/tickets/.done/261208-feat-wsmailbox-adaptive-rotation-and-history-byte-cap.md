@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: da62774d3d5537f7
 sage-review-completeness-reviewed: da62774d3d5537f7
+completed: 2026-12-08
 ---
 
 # wsmailbox Adaptive Ring Rotation Threshold and Global History Byte Cap
@@ -120,6 +121,13 @@ Live profiling on corporate Windows + AhnLab V3 (`develop @ a577b62fa`, daemon P
 - **Phase 1 verification checkpoint (must pass before Phase 2 starts):**
   - Verify in `rotation_cap_test.go` + existing `wsmailbox` tests: (a) `ring.open` seeds `lastSnapshotBytes == size - sinceSnapshot` immediately on reopen without waiting for a second rotation; (b) adaptive threshold scales across `[segmentBytes, maxSegmentBytes]` and clamps at `maxSegmentBytes`; (c) `ringWarn` fires ONLY when `r.buf.Len() > maxSegmentBytes` (0 warnings within `[segmentBytes, maxSegmentBytes]`); (d) pinned fixed-threshold tests (`memstore_test.go`, `snapshot_test.go`) pass; (e) in a non-parallel test using before/after `wsstate.FileIOCounters()["file_io_atomic_replace"]` deltas plus actual segment file byte sizes (`os.Stat` / `ring.size` deltas, NOT `FileIOCounters()`), appending `256 KiB` of churn deltas on a `~256 KiB` snapshot (`segmentBytes = 4096`, `maxSegmentBytes = 1 << 20`) produces `<= 2` rotations and `<= 2.2x` total bytes written / delta bytes.
 
+### Result (9ac025f7d) - 2026-12-08
+
+- Implemented adaptive rotation with an exact loaded/written snapshot byte seed, a 1 MiB floor and 16 MiB replay ceiling; warnings now occur only beyond the ceiling. Rotation temp creation and atomic replacement are instrumented.
+- Remote checkpoint before Phase 2: `env -u WS_MCP_NAMESPACE go test -v -count=1 ./internal/wsmailbox/...` on w5090 passed with 0 FAIL and 0 SKIP (`exec_retold-procedure-recliner`).
+- Measured actual segment growth: 262,446 delta bytes, 523,886 written bytes, one rotation, 1.996x amplification. Fixed-threshold tests pin both threshold seams. Loaded snapshot and warning boundaries are covered.
+- Compatibility remains T0: no JSON field/type changes or segment read-size restrictions.
+
 ### Phase 2: Global History Byte Cap, Lock-Free Liveness Push, & Deferred Startup Relief (`internal/wsmailbox/history.go`, `memstore.go`, `legacy.go`, `wsdashboard/daemon_runtime.go`, `cmd/ws-mcp/dashboard.go`)
 
 - **Incremental history byte accounting (`history.go`, `memstore.go:526-537,950-962`):**
@@ -148,6 +156,21 @@ Live profiling on corporate Windows + AhnLab V3 (`develop @ a577b62fa`, daemon P
   - Test tiered eviction & precedence: closed/idle sessions evict oldest-first; active sessions keep `10` entries when sufficient, trim `10 -> 1` deterministically by 4-key tie-break when active total exceeds `historyByteCap`, and preserve the `1` newest entry per active session even when `sum_active(newest) > historyByteCap` with zero error and zero loop/rotation churn.
   - Test `Baseline.History` mtime guard (recent directory `mtime` retains `Baseline.History[key]`; `>30d` expired `mtime` + entries prunes `Baseline.History[key]`) and `<30d` evicted session non-resurrection across reopen.
   - Test unread `Named.Queues` and `Reply.Queues` preservation, `HistoryIfChanged` / `Revisions()` invalidation, and a `-race` concurrent test calling `UpdateActiveSessions` while rotating the ring across goroutines.
+
+### Result (cd86fc232) - 2026-12-08
+
+- Added incremental per-window byte accounting and the 8 MiB history budget. Reaping defers byte-cap eviction until a complete liveness snapshot is ready, evicts closed windows first, then globally trims oldest active entries while preserving each active session's newest entry.
+- The dashboard publishes immutable full/per-ID rosters outside mailbox locks. Startup relief waits for the initial refresh, rotates only after removed bytes, and is canceled/joined before shutdown resets liveness.
+- Retained legacy baselines for early evictions to prevent resurrection; expired baseline pruning checks both entry timestamps and directory mtime. Unread queues, listening markers and recent reply entries remain intact. History and session-mail revisions invalidate memoized readers.
+- Implementation placement: accounting/reaping, immutable liveness, dashboard roster handling and startup lifecycle helpers live in focused sibling files. A heap implements global reselection without rescanning every session per removed entry. Baseline-only cleanup contributes removed bytes so startup persists that cleanup.
+- Verification ran exclusively on w5090 with the prescribed `parallel-run wsmailbox-io 25 --sync` wrapper. Local work used formatting and git checks only.
+  - New mailbox tests: `go test -v -count=1 -run "TestHistory(Byte|Cap|Baseline|Startup|Eviction|ActiveSnapshot|Persistent)" ./internal/wsmailbox/...` passed, 0 FAIL / 0 SKIP (`exec_stifle-stinky-gecko`).
+  - New dashboard roster, MCP eviction-memo and command startup tests passed without race first, 0 FAIL / 0 SKIP (`exec_stream-galvanize-bacterium`).
+  - Final gate (`exec_amperage-scooter-decipher`): `go test -v -count=1 -run "^TestTestwaitRatchet$" ./internal/wstestutil/...`, `go vet ./...`, `GOOS=windows go vet ./...`, `go test -race -count=1 -v ./internal/wsmailbox/...`, and `go test -race -count=1 -v -run "Test(MailboxHistory|DashboardMailboxMemo|MailboxActiveRoster|MailboxStartupRelief)" ./internal/mcp ./internal/wsdashboard ./cmd/ws-mcp` all passed. Full output was read: 0 FAIL / 0 SKIP. The timer ratchet parsed 2,880 test files with 448 unchanged exceptions.
+  - Persistent interactive History/NamedQueue/ReplyQueue/AppendHistory tests assert zero extra instrumented file operations while the append increases the ring size. Concurrent liveness/rotation, retention tiers, protected-floor no-op relief, reopen durability, legacy non-resurrection, and memo invalidation passed under race.
+- Broader command-suite limitation: the attempted exact full `go test -count=1 ./internal/wsmailbox/... ./cmd/ws-mcp/...` passed wsmailbox but failed unrelated command fixtures: missing rsync `libpopt.so.0`, holder `cleanup_pending`, and lock inspection READY timeout. Parent direction at 2026-12-08 03:10Z explicitly narrowed the final gate to affected tests and prohibited debugging these unrelated failures. No unrelated fixture changes were made.
+- Fresh independent `code-review-lite` computed `develop...HEAD` (base `f44aa9a8c86140bf23b723abd1a2367ae48ea624`, head `cd86fc2329dd19b2edf4eab95f87982b75ad978c`): clean, no Critical or Important findings. Full artifact read: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@439570fb/review-paths/e154c94b-01-findings.md`.
+- Omitted: unrelated broad command fixture repairs per parent scope direction; no affected verification omitted. No push or merge performed; the assigned worktree remains checked out.
 
 ## Verification
 
