@@ -483,6 +483,10 @@ func TestDashboardPointerLineFollowsTheLastNudge(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "endpoint.json")); err != nil {
 		t.Fatal(err)
 	}
+	wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
+	if canonical, err := filepath.EvalSymlinks(dir); err == nil {
+		wsstate.InvalidateReadCache(filepath.Join(canonical, "endpoint.json"))
+	}
 	dashCall(t, s, "todo.add", map[string]any{"session_key": key, "key": "k3", "title": "z"})
 	waitFor(t, "the nudge with no daemon", func() bool { return !served() })
 	if got := update(s, key); got != path {
@@ -845,9 +849,9 @@ func TestDashboardBoardMemoKeepsContactsCurrent(t *testing.T) {
 	}
 }
 
-// TestDashboardBoardMemoOffWithDevAssets: with dev assets on the templates
-// are re-read per render, so every read renders the board.
-func TestDashboardBoardMemoOffWithDevAssets(t *testing.T) {
+// Dev assets reuse a board within one published asset generation and rerender
+// after a source refresh publishes the next generation.
+func TestDashboardBoardMemoTracksDevAssetGenerations(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
@@ -862,8 +866,13 @@ func TestDashboardBoardMemoOffWithDevAssets(t *testing.T) {
 	readPageOK(t, src, reg)
 	before := boardRenders(src)
 	readPageOK(t, src, reg)
+	if boardRenders(src) != before {
+		t.Fatal("unchanged dev assets did not reuse the memoized board")
+	}
+	wsdevassets.Swap(root)
+	readPageOK(t, src, reg)
 	if boardRenders(src) == before {
-		t.Fatal("a read with dev assets on reused a memoized board")
+		t.Fatal("a new dev asset generation reused the previous board")
 	}
 }
 

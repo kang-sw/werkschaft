@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "600cc5f7a7ac505dc97df31b4bd3cc289588ab3eb5a4c5d59c2cabf61d60787b",
+  "brief_sha256": "ddf597070ba2e92fca98062dfe583bfb3e04303c48475a029539820e13545fc1",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
@@ -49,7 +49,7 @@
     "daemon.request_permission": "1936c7b4b538c840a0245b847592f003f01e5d11f4fbec8b04fd011cab25e4db",
     "daemon.screenshot": "ac4fdb2dce457144317aeb247acef1832613223617d49477f12204450c9108cb",
     "daemon.tabs": "067fb12586bfebeb855d4fc097d747e79323b138b241b276fd87ab159095e46e",
-    "daemon.ui": "f7e74e7fc29a288ebc16071f8b822dcea2b7d40f999f833851da865d9e9dc44e",
+    "daemon.ui": "9870152e99df6573f5f9e3a6df43700344e3776263d11714b6403ac3825a0a45",
     "dashboard.inbox_drain": "f46fa7707c3bf3b5bef3f098d0e7803926503e99692576889a19f0badd9328cf",
     "dashboard.intake": "142419bac0dac5d3f53cc002ee86f45913868921b171cf8e9886600b774ce31d",
     "delegation.report": "f575de746ef8adebaaa476740d5415f332c1eef886a68c4e46a3b5ea1b082b54",
@@ -221,7 +221,7 @@
     "daemon.request_permission": "183eea3082b4469c2d722f472c8a9d10c419e39fd48abc0fbffcc563f0a504f7",
     "daemon.screenshot": "8ba0d367d31c6df7704d33cc14232942332a91cd5bd4f2618827b3340743413e",
     "daemon.tabs": "8c81af8e67f096188f1a363c8ddcf85046268fbdfc2b2b24012867086d1ee7fb",
-    "daemon.ui": "ffa726b56d546154bfd6547402db3afd28d3d9763ab5ffa601bc40de28b98e0d",
+    "daemon.ui": "28d9fd2f0f46406e5e1524ab04e36bb101132a5b6f4959e8e9da28f4e2eabe9f",
     "dashboard.inbox_drain": "50579505720e5b32bf55921ced928bed1379c17ce5e07d4f9372ed2b055e42c3",
     "dashboard.intake": "9f64b9c24f8ac3d31859af61f5e1a2be767990e88fd1c1051f6a251d1f755bb9",
     "delegation.report": "852d88c3ac60283a7ac6fa54b0c6f923a6afac272f400cb934629b5862c170cb",

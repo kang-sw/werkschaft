@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type callUserHostStub struct {
@@ -310,6 +311,7 @@ func TestSessionCallUserHTTPFallback(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "endpoint.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
 	args := map[string]any{"session_key": key, "message": " Ready ", "alarm_id": " a ", "format": "json"}
 	resp = callUserResponse(t, s, args)
 	if responseIsError(resp) || !strings.Contains(doResponseText(resp), `"alarm_disarmed":false`) {

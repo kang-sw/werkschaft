@@ -1,0 +1,57 @@
+{
+  "en": {
+    "js.remote.text.대화 정보": "Conversation info",
+    "js.remote.text.멤버": "Members",
+    "js.remote.text.응답 전달": "Reply forwarding"
+  },
+  "ko": {
+    "js.remote.text.대화 정보": "대화 정보",
+    "js.remote.text.멤버": "멤버",
+    "js.remote.text.응답 전달": "응답 전달"
+  },
+  "de": {
+    "js.remote.text.대화 정보": "Gesprächsinformationen",
+    "js.remote.text.멤버": "Mitglieder",
+    "js.remote.text.응답 전달": "Antwortweiterleitung"
+  },
+  "es": {
+    "js.remote.text.대화 정보": "Información de la conversación",
+    "js.remote.text.멤버": "Miembros",
+    "js.remote.text.응답 전달": "Reenvío de respuestas"
+  },
+  "fr": {
+    "js.remote.text.대화 정보": "Informations sur la conversation",
+    "js.remote.text.멤버": "Membres",
+    "js.remote.text.응답 전달": "Transmission des réponses"
+  },
+  "it": {
+    "js.remote.text.대화 정보": "Informazioni sulla conversazione",
+    "js.remote.text.멤버": "Membri",
+    "js.remote.text.응답 전달": "Inoltro delle risposte"
+  },
+  "ja": {
+    "js.remote.text.대화 정보": "会話情報",
+    "js.remote.text.멤버": "メンバー",
+    "js.remote.text.응답 전달": "応答の転送"
+  },
+  "pt-BR": {
+    "js.remote.text.대화 정보": "Informações da conversa",
+    "js.remote.text.멤버": "Membros",
+    "js.remote.text.응답 전달": "Encaminhamento de respostas"
+  },
+  "ru": {
+    "js.remote.text.대화 정보": "Информация о беседе",
+    "js.remote.text.멤버": "Участники",
+    "js.remote.text.응답 전달": "Пересылка ответов"
+  },
+  "zh-Hans": {
+    "js.remote.text.대화 정보": "对话信息",
+    "js.remote.text.멤버": "成员",
+    "js.remote.text.응답 전달": "回复转发"
+  },
+  "zh-Hant": {
+    "js.remote.text.대화 정보": "對話資訊",
+    "js.remote.text.멤버": "成員",
+    "js.remote.text.응답 전달": "回覆轉送"
+  }
+}
