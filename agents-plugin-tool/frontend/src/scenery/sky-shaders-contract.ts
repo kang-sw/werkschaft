@@ -196,12 +196,12 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
   float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
   vec4 current;
   if (i == 0) current = cloudFetchBicubic(uCloudLayer0, uv);
-  else if (i == 1) current = cloudFetchBicubic(uCloudLayer1, uv);
+  else if (i == 1) current = textureLod(uCloudLayer1, uv, 0.0);
   else current = textureLod(uCloudLayer3, uv, 0.0);
   if (f >= 0.999) return current;
   vec4 previous;
   if (i == 0) previous = cloudFetchBicubic(uCloudPrev0, uv);
-  else if (i == 1) previous = cloudFetchBicubic(uCloudPrev1, uv);
+  else if (i == 1) previous = textureLod(uCloudPrev1, uv, 0.0);
   else previous = textureLod(uCloudPrev3, uv, 0.0);
   return mix(previous, current, f);
 }

@@ -33,7 +33,20 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
   const cols = Math.ceil(w / TILE_W), rows = Math.ceil(h / TILE_H);
   const targets: SkyTarget[] = [];
   try {
-    for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE));
+    const allocate = (halfFloat: boolean) => {
+      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
+    };
+    const halfFloat = !shadow && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    if (halfFloat) {
+      try {
+        allocate(true);
+      } catch {
+        for (const target of targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
+        targets.length = 0;
+      }
+    }
+    // Resolve the whole bank together: warm-up LINEAR blits require matching formats.
+    if (targets.length === 0) allocate(false);
     return {
       index, spec, w, h, cols, rows, totalTiles: cols * rows, texelRad: spec?.texelRad ?? 0,
       A: targets[0]!, B: targets[1]!, S: targets[2]!,
