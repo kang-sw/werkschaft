@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ac177b46eb006796
 sage-review-completeness-reviewed: ac177b46eb006796
+completed: 2026-12-09
 ---
 
 # Whiteboard Log Auto-Folding, Reply Entries, and Conversation Summaries
