@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // Headless Chromium acceptance test for the lazy-loaded VRM companion runtime.
@@ -106,6 +107,13 @@ func TestCompanionVrmBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	// The dashboard fetches locks on boot; provide its normal projection.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { projection.Close() })
+	f.d.SetLockService(wakeLockService{projection})
 	bindTestAlertHistory(t, f.d)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
 		SchemaVersion: 1,

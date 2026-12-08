@@ -289,7 +289,7 @@
       S.parseSeq = (S.parseSeq || 0) + 1;
       setScrollBounce(0);
       disposeClipRig();
-      springSnapshots.length = 0;
+      springStepper.clear();
       avatar.disposeVrmState();
       // Unparent the CI pin first so deepDispose never frees its GPU resources.
       S.badge?.detach();
@@ -339,42 +339,7 @@
       vp.resetScissorState();
     }
 
-    const springSnapshots = [];
-
-    function updateVrm(dt, kick) {
-      const joints = kick && S.vrm.springBoneManager?.joints;
-      if (!joints?.size) {
-        S.vrm.update(dt);
-        return;
-      }
-      let count = 0;
-      try {
-        for (const { settings } of joints) {
-          const { gravityPower, gravityDir } = settings;
-          const saved = springSnapshots[count] ?? (springSnapshots[count] = {});
-          count++;
-          saved.settings = settings;
-          saved.power = gravityPower;
-          saved.x = gravityDir.x;
-          saved.y = gravityDir.y;
-          saved.z = gravityDir.z;
-          // Add a bounded impulse to the authored gravity vector.
-          gravityDir.multiplyScalar(gravityPower);
-          gravityDir.y += kick;
-          gravityDir.z += kick * 0.35;
-          settings.gravityPower = gravityDir.length();
-          gravityDir.normalize();
-        }
-        S.vrm.update(dt);
-      } finally {
-        while (count) {
-          const saved = springSnapshots[--count];
-          saved.settings.gravityPower = saved.power;
-          saved.settings.gravityDir.set(saved.x, saved.y, saved.z);
-          saved.settings = null;
-        }
-      }
-    }
+    const springStepper = C.vrmSpring.createSpringStepper({ state: S });
 
     function renderClip(dt, kick, extra, velocity) {
       const engine = clipRt?.mixerEngine?.();
@@ -415,6 +380,7 @@
             exprCtrl.update(clipContext.dt);
           },
           spring(step) {
+            if (step.reset) S.vrm.springBoneManager?.reset?.();
             const lookAt = S.vrm.lookAt;
             const auto = lookAt?.autoUpdate;
             if (lookAt) lookAt.autoUpdate = false;
@@ -423,7 +389,7 @@
                 S.vrm.humanoid?.update?.();
                 S.vrm.nodeConstraintManager?.update?.();
                 S.vrm.expressionManager?.update?.();
-              } else updateVrm(step.dt, clipContext.kick);
+              } else springStepper.update(step.dt, clipContext.kick);
             } finally { if (lookAt) lookAt.autoUpdate = auto; }
           },
           baseEyes() {
@@ -498,6 +464,7 @@
       if (lightingFrame) cancelAnimationFrame(lightingFrame);
       lightingFrame = 0;
       let phaseAt = performance.now();
+      springStepper.mark(phaseAt);
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
       const velocity = extra?.railVelocity || 0;
       const acceleration = extra?.railAcceleration || 0;
@@ -514,7 +481,7 @@
         avatar.applyEyeTarget(clampedDt);
         speech.sample(clampedDt);
         exprCtrl.update(clampedDt);
-        updateVrm(clampedDt, kick);
+        springStepper.update(clampedDt, kick);
         exprCtrl.applyEyeSmile();
       }
       S.spawns?.frame(clampedDt);
