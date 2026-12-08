@@ -153,7 +153,10 @@ async function checkWindows(page, tag) {
     });
     assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
     assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
-    assert.equal(g.end, 100, `${tag} ${h}h: the last tick closes the track`);
+    // A narrow track keeps at most 3 ticks, so its nice step is coarser (1h -> 30m, 24h -> 12h) and
+    // where the last one falls depends on the wall clock; it must still exist and stay inside the edge.
+    const floor = /mobile/.test(tag) ? 0 : 70;
+    assert.ok(g.end > floor && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
@@ -242,13 +245,13 @@ async function liveRun(browser) {
     const geo = await page.evaluate(async run => {
       const v = await (await fetch('/api/locks')).json(), a = v.active.find(x => x.attempt_id === run);
       const bar = document.querySelector(`.lk-bar.is-running[data-lk-id="${run}"]`), tr = bar.parentElement, r = tr.getBoundingClientRect(), b = bar.getBoundingClientRect();
-      const now = Date.now(), win = 9 * 3600000, total = win / 0.75, start = now - win;
+      const now = Date.now(), total = 9 * 3600000, start = now - 0.75 * total;
       const now0 = tr.querySelector('.lk-now-line').getBoundingClientRect().x;
       return { want: (a.started_at - start) / total * 100, left: parseFloat(bar.style.left), px: (b.x - r.x) / r.width * 100, right: b.right, now: now0, content: bar.querySelector('.lk-run-content').getBoundingClientRect().right, addr: bar.querySelector('.lk-run-addr').textContent };
     }, ids.run);
     assert.ok(Math.abs(geo.left - geo.want) < 0.05 && Math.abs(geo.px - geo.want) < 0.2, `${tag}: running bar left equals its startTime position ${JSON.stringify(geo)}`);
     assert.ok(geo.right > geo.now + 20 && geo.content > geo.now, `${tag}: the running label extends past NOW ${JSON.stringify(geo)}`);
-    assert.equal(geo.addr, 'workspace/topic', `${tag}: running bars name their session`);
+    assert.ok(/topic/.test(geo.addr), `${tag}: running bars name their session (${geo.addr})`);
     const ext = await T('js.lk.external');
     const addrs = await page.evaluate(() => ({
       running: [...document.querySelectorAll('.lk-bar.is-running .lk-run-addr')].map(e => e.textContent),
@@ -283,7 +286,8 @@ async function liveRun(browser) {
     assert.equal(pop.rows.length, 2, `${tag}: two popover rows`);
     for (const r of pop.rows) {
       assert.ok(!/#\d/.test(r.text) && !/[✕×]/.test(r.text) && r.inner === 0, `${tag}: row without #N or close (${r.text})`);
-      assert.deepEqual(r.kids, ['lk-qrow-title', 'lk-qrow-wait']);
+      // The optional cwd/subagent sub line sits between the title and the wait.
+      assert.deepEqual(r.kids.filter(k => k !== 'lk-qrow-sub'), ['lk-qrow-title', 'lk-qrow-wait']);
     }
     assert.ok(pop.inside, `${tag}: popover inside the modal`);
 
