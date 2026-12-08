@@ -1,17 +1,18 @@
 <!DOCTYPE html>
-<html lang="en" data-look="tinted" data-motion="play">
+<html lang="en" data-look="tinted" data-motion="play" data-scale="compact">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent tree · background exec badges v3 (mockup)</title>
+<title>Agent tree · background exec badges v4 (mockup)</title>
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./shapes.css">
 </head>
 <body>
 <div class="shell">
-  <div class="topbar"><b>Werkschaft</b><span class="tb-hide">exec badges v3</span><span class="sp"></span>
-    <div class="tb-c"><label>Shape</label><div class="seg" data-seg="shape"><button type="button" data-v="circle" aria-pressed="true">Circle</button><button type="button" data-v="diamond" aria-pressed="false">Diamond</button><button type="button" data-v="hexagon" aria-pressed="false">Hexagon</button><button type="button" data-v="pill" aria-pressed="false">Pill</button><button type="button" data-v="chamfer" aria-pressed="false">Chamfer</button><button type="button" data-v="squircle" aria-pressed="false">v2 Ref</button></div></div>
-    <div class="tb-c"><label>Breathe</label><div class="seg" data-seg="motion"><button type="button" data-v="play" aria-pressed="true">Play</button><button type="button" data-v="pause" aria-pressed="false">Pause</button><button type="button" data-v="step" aria-pressed="false">Step</button></div><button class="xbtn" type="button" id="mo-step" hidden>Next ▸</button><span id="mo-frame" hidden></span></div>
+  <div class="topbar"><b>Werkschaft</b><span class="tb-hide">exec badges v4</span><span class="sp"></span>
+    <div class="tb-c"><label for="shape-sel">Variant</label><select id="shape-sel" aria-label="Exec badge variant"><option value="micro-pill">Micro Pill</option><option value="mini-circle">Mini Circle</option><option value="mini-diamond">Mini Diamond</option><option value="mini-hex">Mini Hex</option><option value="mini-chip">Mini Chip</option><option value="tonal-bare">Borderless Tonal</option></select></div>
+    <div class="tb-c"><label>Size</label><div class="seg" data-seg="scale"><button type="button" data-v="compact" aria-pressed="true">Compact 18–20px</button><button type="button" data-v="tiny" aria-pressed="false">Tiny 16–18px</button></div></div>
+    <div class="tb-c"><label>Breathe</label><div class="seg" data-seg="motion"><button type="button" data-v="play" aria-pressed="true">Play</button><button type="button" data-v="pause" aria-pressed="false">Pause</button><button type="button" data-v="step" aria-pressed="false">Step</button></div><button class="xbtn" type="button" id="mo-step" hidden>Next ▸</button><span id="mo-frame">frame 1/8 · opacity 1.00</span></div>
     <div class="tb-c"><label>Theme</label><div class="seg" data-seg="theme"><button type="button" data-v="dark" aria-pressed="true">Dark</button><button type="button" data-v="light" aria-pressed="false">Light</button></div></div></div>
   <div class="main">
     <aside class="rail" aria-label="Sessions and mock controls">
@@ -49,7 +50,7 @@
           </div></div>
         </div>
         <div class="convo">
-          <section class="cmp" aria-label="Silhouette comparison strip"><div class="cmp-h">Silhouette comparison <small>Agent badge stays a vivid rounded square · click a row to apply it to the tree</small></div><div class="cmp-g" id="cmp-g"></div></section>
+          <section class="cmp" aria-label="Silhouette comparison strip"><div class="cmp-h">Variant comparison · 1:1 <small>Agent badge 30px · exec satellites 16–20px · click a row to apply it to the tree</small></div><div class="cmp-g" id="cmp-g"></div></section>
           <div class="msg"><span class="mh">lead</span>Planner is fanning out the hot-swap review. Long-running builds are tracked as background exec jobs.</div>
           <div class="msg me">Show me what each agent is still running in the background.</div>
           <div class="msg"><span class="mh">lead</span>Exec jobs that have run for a minute or longer now appear under their owner in the tree: <code>&gt;_</code> local, lock for locked lanes, server for SSH.</div>
