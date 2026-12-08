@@ -836,6 +836,18 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     else bridge.edit(item);
   }
 
+  function renderQuickMatches(): void {
+    if (!els) return;
+    const ids = quickMatches.map(m => m.id);
+    renderQuickStrip(els, quickMatches, selectedIndex, (index) => {
+      if (!openState || composing || parseCommandInput(inputValue()).mode !== "hybrid") return;
+      const id = ids[index];
+      flushLocal();
+      const current = quickMatches.findIndex(m => m.id === id);
+      if (current >= 0) executeQuickMatch(current);
+    }, win.WsUcmdCard);
+  }
+
   function executeQuickMatch(index: number): void {
     const m = quickMatches[index];
     if (!m) return;
@@ -910,6 +922,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function renderCurrentPrefix(prefix: PrefixKey, loading: boolean, errorText: string, emptyText: string): void {
     if (!els) return;
     if (!loading) loadingPrefix = null;
+    const ids = prefixItems.map(item => item.id);
+    const activateCommand = (action: "run" | "ask" | "edit", command: UcmdItem) => {
+      if (!openState || composing) return;
+      flushLocal();
+      const current = prefixItems.find(item => item.ucmd?.id === command.id)?.ucmd;
+      if (current) executeUcmd(action, current);
+    };
     renderPrefixResults(els, {
       prefix,
       items: prefixItems,
@@ -919,10 +938,16 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       emptyText,
       tr,
       ucmdCard: win.WsUcmdCard ?? null,
-      onPick: (i) => executePrefixResult(i),
-      onUcmdRun: (u) => executeUcmd("run", u),
-      onUcmdAsk: (u) => executeUcmd("ask", u),
-      onUcmdEdit: (u) => executeUcmd("edit", u),
+      onPick: (i) => {
+        if (!openState || composing) return;
+        const id = ids[i];
+        flushLocal();
+        const current = prefixItems.findIndex(item => item.id === id);
+        if (current >= 0) executePrefixResult(current);
+      },
+      onUcmdRun: (u) => activateCommand("run", u),
+      onUcmdAsk: (u) => activateCommand("ask", u),
+      onUcmdEdit: (u) => activateCommand("edit", u),
     });
   }
 
@@ -994,7 +1019,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       const signature = JSON.stringify(quickMatches.map((m) => [m.id, m.title, m.subtitle]));
       if (signature !== quickSignature) {
         quickSignature = signature;
-        renderQuickStrip(els, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
+        renderQuickMatches();
       }
       els.quickStrip.hidden = quickMatches.length === 0;
       loadingPrefix = null;
@@ -1200,7 +1225,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           ev.stopPropagation();
           selectedIndex = out.selectedIndex;
           if (out.action === "move") {
-            if (parsed.mode === "hybrid") renderQuickStrip(els!, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
+            if (parsed.mode === "hybrid") renderQuickMatches();
             else renderCurrentPrefix(parsed.prefix as PrefixKey, false, "", tr("js.cq.empty.results"));
           } else if (out.action === "submit-chat") {
             void submitChatPrompt(out.text);

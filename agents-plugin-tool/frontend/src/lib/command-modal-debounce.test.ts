@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { UcmdCardRenderer } from "./command-modal-render.ts";
+import type { UcmdItem } from "./command-modal-adapters.ts";
 import { setupModalHarness, jsonResp, setupDeferredResetEnv } from "./command-modal-helpers.test.ts";
 
 function setup() {
@@ -124,5 +126,76 @@ for (const ok of [true, false]) {
     env.api.open();
     assert.equal(env.getInput().value, ok ? "" : "typing during reset");
     env.api.close();
+  });
+}
+
+
+function captureCards(env: ReturnType<typeof setup>) {
+  const cards: Array<{ item: Record<string, unknown>; opts: Parameters<UcmdCardRenderer["renderCard"]>[1] }> = [];
+  const renderer: UcmdCardRenderer = {
+    renderCard(item, opts) {
+      cards.push({ item, opts });
+      return { el: env.doc.createElement("button") as unknown as HTMLElement };
+    },
+  };
+  env.win.WsUcmdCard = renderer;
+  return cards;
+}
+
+test("retained hybrid pointer card reconciles its identity with the current query", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const env = setup();
+  const cards = captureCards(env);
+  let themes = 0;
+  env.win.WsShellHost = { toggleTheme: () => { themes++; } };
+  env.typeText("theme");
+  env.pressKey("ArrowDown");
+  const retained = cards.findLast(c => c.item.title === "js.cq.action.theme")!;
+  assert(retained);
+  env.typeText("#needle");
+  retained.opts?.onActivate?.({} as UcmdItem);
+  assert.equal(themes, 0, "pending remote prefix cannot activate a retained hybrid card");
+  env.typeText("zzzznomatch");
+  retained.opts?.onActivate?.({} as UcmdItem);
+  retained.opts?.onAction?.("go", {} as UcmdItem);
+  assert.equal(themes, 0);
+  assert.equal(env.api.isOpen(), true);
+  env.typeText("theme");
+  env.pressKey("ArrowDown");
+  const current = cards.findLast(c => c.item.title === "js.cq.action.theme")!;
+  current.opts?.onActivate?.({} as UcmdItem);
+  assert.equal(themes, 1, "current quick card still activates");
+});
+
+for (const action of ["activate", "run", "ask", "edit"]) {
+  test(`retained command pointer ${action} cannot bypass current-query reconciliation`, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const env = setup();
+    const cards = captureCards(env);
+    const command = { id: "deploy", label: "Deploy", line: "deploy" };
+    const invoked: string[] = [];
+    env.win.WsUcmdBridge = {
+      list: () => [command],
+      run: () => invoked.push("run"),
+      ask: () => invoked.push("ask"),
+      edit: () => invoked.push("edit"),
+    };
+    env.api.open();
+    env.typeText(">deploy");
+    env.pressKey("ArrowDown");
+    const retained = cards.findLast(c => c.item.code === "deploy")!;
+    assert(retained);
+    env.typeText(">zzzznomatch");
+    const click = (card: typeof retained) => action === "activate"
+      ? card.opts?.onActivate?.(command)
+      : card.opts?.onAction?.(action, command);
+    click(retained);
+    assert.deepEqual(invoked, []);
+    assert.equal(env.api.isOpen(), true);
+    env.typeText(">deploy");
+    env.pressKey("ArrowDown");
+    click(cards.findLast(c => c.item.code === "deploy")!);
+    assert.deepEqual(invoked, [action === "activate" ? "run" : action]);
+    assert.equal(env.api.isOpen(), false);
   });
 }
