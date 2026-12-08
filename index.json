@@ -520,17 +520,7 @@
       }
     },
     "261208-feat-daemon-shared-session-store-and-hot-stat-elimination": {
-      "registered_at": "2026-12-08T06:49:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T10:32:58Z",
-        "impl": {
-          "branch": "impl/develop/droop-crook-depth"
-        }
-      }
+      "registered_at": "2026-12-08T06:49:19Z"
     },
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
       "registered_at": "2026-12-08T05:43:58Z"
