@@ -494,3 +494,91 @@ func TestSessionRecordCachePruneForgetsEveryPart(t *testing.T) {
 		t.Fatal("prune retained legacy record")
 	}
 }
+
+// A wake must fence reads even before the source has discovered the key.
+func TestSessionRecordCacheDashboardWakeDuringFirstLoad(t *testing.T) {
+	caches, external, d, _ := sharedRecordFixture(t)
+	external.records = nil
+	key, err := external.mint("/old", roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := caches.cache(d)
+	path := d.partPath(key, partKey)
+	src := NewDashboardSessionSource()
+	src.ShareSessionRecords(caches)
+	stateDir := t.TempDir()
+	src.stateDir = func() (string, error) { return stateDir, nil }
+	reply := wsmailbox.ReplyID(key)
+	for _, phase := range []string{"first", "after-forget"} {
+		t.Run(phase, func(t *testing.T) {
+			c.forgetKey(key)
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			var calls atomic.Int64
+			c.readFile = func(path string) ([]byte, error) {
+				data, err := os.ReadFile(path)
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return data, err
+			}
+			var got string
+			var readErr error
+			go func() {
+				_, value, err := src.readRecordFile(path, func() any { return new(sessionKeyRecord) })
+				readErr = err
+				if err == nil {
+					got = value.(*sessionKeyRecord).Root
+				}
+				close(done)
+			}()
+			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "first load exited", done) })
+			wstestutil.WaitSignal(t, "old bytes captured", entered)
+			if len(src.byReply[reply]) != 0 {
+				t.Fatal("source already discovered key")
+			}
+			want := "/" + phase
+			if err := external.mutateRecordParts(key, partKey, partKey, func(r *sessionRecord) error {
+				r.Root = want
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			src.invalidateSession(wsdashboard.Registration{ReplyID: reply})
+			unblock()
+			wstestutil.WaitSignal(t, "invalidated load retried", done)
+			if readErr != nil || got != want {
+				t.Fatalf("load identity = %q, %v; want %q", got, readErr, want)
+			}
+			if next := recordCacheRead(t, c, path).Root; next != want || calls.Load() != 2 {
+				t.Fatalf("next identity = %q, reads = %d", next, calls.Load())
+			}
+		})
+	}
+}
+
+func TestSessionRecordCacheWakeEvictsMissingAndFailedLoads(t *testing.T) {
+	for _, readErr := range []error{fs.ErrNotExist, fs.ErrPermission} {
+		t.Run(readErr.Error(), func(t *testing.T) {
+			caches, _, d, _ := sharedRecordFixture(t)
+			c := caches.cache(d)
+			key := "missing-or-failed"
+			path := d.partPath(key, partKey)
+			c.readFile = func(string) ([]byte, error) { return nil, readErr }
+			if _, _, err := c.read(path, func() any { return new(sessionKeyRecord) }); !errors.Is(err, readErr) {
+				t.Fatal(err)
+			}
+			c.forgetReply(wsmailbox.ReplyID(key))
+			if len(c.keysForReply(wsmailbox.ReplyID(key))) != 0 {
+				t.Fatal("eviction hint survived forget")
+			}
+			c.readFile = func(string) ([]byte, error) { return []byte(`{"root":"new"}`), nil }
+			if got := recordCacheRead(t, c, path).Root; got != "new" {
+				t.Fatal(got)
+			}
+		})
+	}
+}

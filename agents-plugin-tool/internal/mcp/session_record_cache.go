@@ -164,6 +164,9 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		}
 		done := make(chan struct{})
 		c.loading[path] = done
+		// A wake must fence this load before the source has discovered its key.
+		// Missing and failed loads may leave an eviction hint; it grants no reads.
+		c.indexPath(path)
 		seq := c.seq[path]
 		c.misses.Add(1)
 		c.mu.Unlock()
@@ -184,7 +187,6 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		if !changed {
 			if err == nil || missing {
 				c.entries[path] = &sessionRecordEntry{data: data, missing: missing, loadedAt: c.now(), seq: seq, shared: value}
-				c.indexPath(path)
 			} else {
 				// An expired value cannot hide a transient read or decode failure.
 				delete(c.entries, path)
