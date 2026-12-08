@@ -18,7 +18,7 @@ func TestClosedHistoryRetriesAcrossImageStampChangesUnderNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := whiteboardBridgeFunctions(t, string(asset), "boardImageStamp", "loadClosed") + `
+	script := whiteboardBridgeFunctions(t, string(asset), "boardImageStamp", "decorateClosed", "loadClosed") + `
 var stamp='one', requests=[], installed=[], rid='r', boardSwapGen=0, boardPaged={}, done=false;
 process.on('beforeExit',function(){if(!done){console.error('async closed-history test did not complete');process.exitCode=1;}});
 var window={fetch:true}, doc={querySelector:function(){return {getAttribute:function(){return stamp;}};}};

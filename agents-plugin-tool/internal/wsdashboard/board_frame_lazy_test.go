@@ -294,7 +294,8 @@ func TestBoardFramesMountAtEveryInsert(t *testing.T) {
 		"bands at load":  `if \(window\.wbForm\) window\.wbForm\(\);\n\s+bindCapsuleNotes\(\);\n(\s+//[^\n]*\n)*\s+boardBoxes\(\)\.forEach\(bandBoard\);\n\s+mountFramesPaced\(doc\);`,
 		"bands at swap":  `window\.wbHistory\.sweep\(\);\n\s+ins\.forEach\(bandBoard\);`,
 		"bands adopted":  `adopted: function \(n\) \{\n[^}]*watchBoard\(n\);\n\s+bandBoard\(n\);`,
-		"bands closed":   `watchBoard\(page\);\n\s+bandBoard\(page\);`,
+		"bands closed":   `function decorateClosed\(scope\) \{\n\s+watchBoard\(scope\);\n\s+bandBoard\(scope\);`,
+		"closed batch":   `scopes\.forEach\(decorateClosed\);`,
 	} {
 		if !regexp.MustCompile(pattern).MatchString(board) {
 			t.Errorf("dashboard.js: no mount pass at the %s (%s)", what, pattern)
