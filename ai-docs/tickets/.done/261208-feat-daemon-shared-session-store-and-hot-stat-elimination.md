@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 709a8d2d89a8dfc6
 sage-review-design-reviewed: 709a8d2d89a8dfc6
+completed: 2026-12-09
 ---
 
 # Daemon shared sessionStore and Index fast path, and hot-path stat and held I/O elimination
@@ -802,3 +803,8 @@ Open:
 - The live Windows `FileIOCounters` capture (close gate) is not done, so the
   ticket stays in `ready/`.
 - The remote-lane `-race` run was replaced by local `-race` selectors.
+
+
+## Resolution (2026-12-09)
+
+All 3 phases landed on develop (71ede6241c), live-verified on Office Win reload #12 (PID 75200 @ 4f4b0e167a: file_io_stat down to 21.69 ops/s, Dashboard TTFB 32.09ms), Sweep #90 followups S90-I1 (impolite-untying-acuteness) and S90-M1 (veneering-bubbling-alumni) fixed and merged (179b346e6f), and session_record_cache.go:read_file (+1.66 ops/s) audited and confirmed intentional per decision (2937).
