@@ -275,7 +275,14 @@ async function verifyActive(page, theme) {
   }
   for (const sel of ['.sbn .i', '.ebn .i']) assert.equal((await styles(page, '#motion-panel ' + sel)).filter, 'none');
   for (const sel of ['.d-sbn-sub', '.d-ebn-sub']) assert.ok(Number((await styles(page, '#motion-panel ' + sel)).fontWeight) >= 800);
-  for (const sel of ['.spin', '.tk-job-spin', '.xspinr', '.wb-history-spin']) await masked(page, '#motion-panel ' + sel);
+  for (const sel of ['.spin', '.xspinr', '.wb-history-spin']) await masked(page, '#motion-panel ' + sel);
+  // Tracker jobs use eight conic segments rather than the shared six-path mask.
+  const job = await animation(page, '#motion-panel .tk-job-spin', 'ws-step-rot', '1s');
+  assert.equal(job.animationTimingFunction, 'steps(8)');
+  assert.match(job.maskImage, /radial-gradient/);
+  assert.match(job.backgroundImage, /conic-gradient/);
+  assert.equal(job.width, '14px');
+  assert.equal(job.borderTopWidth, '0px');
   await masked(page, '#motion-panel .d-ov-status-dot', 'ws-step-rot', '::after');
   for (let i = 1; i <= 3; i++) {
     const s = await animation(page, '#motion-panel .ws-spin-blocks > i:nth-child(' + i + ')', 'ws-block-' + (i - 1), '0.5s');
