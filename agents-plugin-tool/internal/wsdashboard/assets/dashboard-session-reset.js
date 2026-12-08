@@ -11,6 +11,7 @@
   // call finds nothing left to dispose of), and every name a page variant
   // may lack is guarded, so one missing module never stops the rest.
   function resetSession() {
+    boardSwapGen++;
     sessionEpoch++;
     if (typeof stopMainStream === "function") stopMainStream();
     if (typeof mainPaused !== "undefined") mainPaused = false;

@@ -66,7 +66,9 @@ E.prototype.appendChild=function(n){this.insertBefore(n,null);return n;};
 function size(n){if(n.tag==='template')return 0;if(n.matches('.timeline-row'))return +(n.getAttribute('data-height')||400);return n.children.reduce(function(s,c){return s+size(c);},0);}
 var geometry=[],guard=false;
 E.prototype.getBoundingClientRect=function(){if(guard){var t=this.closest('.topic');check('owner unfolds before geometry',t&&t.getAttribute('data-size'),'base');geometry.push(this.id);}return {top:0,bottom:size(this),height:size(this)};};
-var loads=0,keeps=[],jumps=[],frames=[];
+// Drive the browser rAF fallback deterministically; Node's native
+// MessageChannel otherwise queues work outside this fixture's flush().
+var MessageChannel=undefined,loads=0,keeps=[],jumps=[],frames=[];
 window.requestAnimationFrame=function(fn){frames.push(fn);};
 window.setTimeout=function(){};window.clearTimeout=function(){};
 window.getComputedStyle=function(){return {position:'static'};};
@@ -133,7 +135,11 @@ window.wbHistory.restore(document,saved);check('swap restores exact membership w
 window.wbHistory.init(document);check('one listener after repeated init',h.on.click.length,1);
 h=board(gap(rows(1,10,400),true)+row(11,20));window.wbHistory.init(document);window.wbHistory.loadTarget(document,'e10');
 check('near-end target fills from the nearest prefix to reach 1000px',liveIDs(h),['e8','e9','e10','e11']);
-h=board(gap(rows(1,100,5),true)+row(101,20));window.wbHistory.init(document);click(h.querySelector('[data-load="up"]'));check('no thirty-line ceiling',liveIDs(h).length,101);
+h=board(gap(rows(1,100,5),true)+row(101,20));window.wbHistory.init(document);click(h.querySelector('[data-load="up"]'));
+check('loaded fill yields after two bounded rounds',liveIDs(h).length,65);
+for(var turn=0;turn<8&&h._wbHistoryPending.length;turn++)flush();
+check('no thirty-line ceiling after scheduled continuation',liveIDs(h).length,101);
+check('continued fill preserves chronology',liveIDs(h),Array.from({length:101},function(_,i){return 'e'+(i+1);}));
 var panels='';for(var i=1;i<=5;i++)panels+=row(i,200,'<article class="wb-entry panel" id="e'+i+'" data-entry="e'+i+'"><details class="entry-panel"><summary>panel</summary></details></article>');
 h=board(gap(panels,true)+row(6,20));window.wbHistory.init(document);click(h.querySelector('[data-load="up"]'));check('exact 1000px has no three-panel ceiling',liveIDs(h),['e1','e2','e3','e4','e5','e6']);
 // First usable frame height resumes a pending load. Late growth cannot recut.

@@ -27,7 +27,7 @@ func WorktreeReleaseLock(ctx context.Context, runner Runner, target string) (*fl
 	if target == "" {
 		return nil, fmt.Errorf("worktree path is required")
 	}
-	dir := worktreeAdminDirNoSpawn(target)
+	dir := WorktreeAdminDirNoSpawn(target)
 	if dir == "" {
 		if runner == nil {
 			return nil, fmt.Errorf("resolve git admin dir for %q: .git is not a directory or gitdir file", target)

@@ -28,10 +28,11 @@ type worktreeReleased struct {
 	ReleasedAt    string `json:"released_at"`
 }
 
-// worktreeAdminDirNoSpawn resolves target's Git admin directory from its .git
+// WorktreeAdminDirNoSpawn resolves target's Git admin directory from its .git
 // entry (a primary .git directory or a linked worktree's gitfile) without
-// starting Git. It reports "" when target has no such entry.
-func worktreeAdminDirNoSpawn(target string) string {
+// starting Git. It reports "" when target has no such entry. The resolved
+// admin directory need not exist: CheckoutRegistrationGone checks its absence.
+func WorktreeAdminDirNoSpawn(target string) string {
 	dotGit := filepath.Join(target, ".git")
 	info, err := os.Stat(dotGit)
 	if err != nil {
@@ -52,7 +53,10 @@ func worktreeAdminDirNoSpawn(target string) string {
 	if dir != "" && !filepath.IsAbs(dir) {
 		dir = filepath.Join(target, dir)
 	}
-	return dir
+	if dir == "" {
+		return ""
+	}
+	return filepath.Clean(dir)
 }
 
 // RecordWorktreeRelease writes target's release marker as completed at at
@@ -62,7 +66,7 @@ func worktreeAdminDirNoSpawn(target string) string {
 // spawn registered before the release always predates the marker and a
 // release whose marker failed keeps its lease.
 func RecordWorktreeRelease(target string, at time.Time) error {
-	dir := worktreeAdminDirNoSpawn(strings.TrimSpace(target))
+	dir := WorktreeAdminDirNoSpawn(strings.TrimSpace(target))
 	if dir == "" {
 		return fmt.Errorf("record worktree release of %q: .git is not a directory or gitfile", target)
 	}
@@ -96,7 +100,7 @@ func RecordWorktreeRelease(target string, at time.Time) error {
 // malformed marker is an error, which callers treat as no recorded release
 // (every binding then counts).
 func WorktreeReleasedAt(target string) (at time.Time, ok bool, err error) {
-	dir := worktreeAdminDirNoSpawn(strings.TrimSpace(target))
+	dir := WorktreeAdminDirNoSpawn(strings.TrimSpace(target))
 	if dir == "" {
 		return time.Time{}, false, nil
 	}
@@ -163,7 +167,7 @@ func CheckoutRegistrationGone(checkout string) bool {
 	if info.IsDir() {
 		return false
 	}
-	dir := worktreeAdminDirNoSpawn(checkout)
+	dir := WorktreeAdminDirNoSpawn(checkout)
 	if dir == "" {
 		return false
 	}

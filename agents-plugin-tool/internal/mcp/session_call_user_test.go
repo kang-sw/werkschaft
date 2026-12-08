@@ -227,11 +227,11 @@ func TestSessionCallUserSchemaAndHostOptions(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Required, []string{"session_key", "message"}) || len(got.Properties) != 7 {
+	if !slices.Equal(got.Required, []string{"session_key", "message"}) || len(got.Properties) != 8 {
 		t.Fatal(string(raw))
 	}
 	for name, prop := range got.Properties {
-		if prop.Type != "string" {
+		if (name == "command" && prop.Type != "object") || (name != "command" && prop.Type != "string") {
 			t.Fatalf("%s: %+v", name, prop)
 		}
 	}
@@ -328,5 +328,48 @@ func TestSessionCallUserHTTPFallback(t *testing.T) {
 	body = "invalid JSON"
 	if resp = callUserResponse(t, s, args); !responseIsError(resp) {
 		t.Fatal(doResponseText(resp))
+	}
+}
+
+func TestSessionCallUserCommandValidationAndIdentity(t *testing.T) {
+	f := newUserCommandFixture(t)
+	s, key := f.s, f.key
+	s.conversation = wsmailbox.ReplyID(key)
+	f.host.leads = map[string]bool{s.conversation: true}
+	h := &callUserHostStub{result: UserAlertResult{AlertID: "cmd", Status: "delivered"}}
+	s.userAlerts = h
+	command := map[string]any{"label": " Run ", "line": "echo hi", "cwd": "sub", "description": " Inspect "}
+	args := map[string]any{"session_key": key, "message": "Inspect", "command": command}
+	if r := callUserResponse(t, s, args); responseIsError(r) {
+		t.Fatal(doResponseText(r))
+	}
+	if len(h.requests) != 1 || h.requests[0].Command.Label != "Run" || h.requests[0].Command.Description != "Inspect" {
+		t.Fatal(h.requests)
+	}
+	for _, bad := range []any{nil, "true", map[string]any{}, map[string]any{"label": 42, "line": "true"}, map[string]any{"label": "a\nb", "line": "true"}, map[string]any{"label": strings.Repeat("界", 65), "line": "true"}, map[string]any{"label": "Run", "line": strings.Repeat("x", 4097)}, map[string]any{"label": "Run", "line": " "}, map[string]any{"label": "Run", "line": "true", "cwd": strings.Repeat("x", 513)}, map[string]any{"label": "Run", "line": "true", "description": strings.Repeat("x", 257)}} {
+		args["command"] = bad
+		if r := callUserResponse(t, s, args); !responseIsError(r) {
+			t.Fatal("accepted invalid command", bad)
+		}
+	}
+	args["command"] = command
+	for _, binding := range []string{"", "other-session"} {
+		s.conversation = binding
+		if r := callUserResponse(t, s, args); !responseIsError(r) {
+			t.Fatal("identity bypass")
+		}
+	}
+	s.conversation = wsmailbox.ReplyID(key)
+	f.host.leads[s.conversation] = false
+	if r := callUserResponse(t, s, args); !responseIsError(r) {
+		t.Fatal("closed lead admitted")
+	}
+	f.host.leads[s.conversation] = true
+	r := runDo(t, s, key, `return ws.session.call_user({message:"Inspect",command:{label:"Run",line:"true"}});`)
+	if responseIsError(r) {
+		t.Fatal(doResponseText(r))
+	}
+	if len(h.requests) != 2 {
+		t.Fatal(h.requests)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -318,5 +319,97 @@ func TestDevSwapAdmissionSymlinkIdentity(t *testing.T) {
 	}
 	if _, err := normalizeDevSource(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("missing dev source admitted")
+	}
+}
+
+func TestDevSwapPooledWorktrees(t *testing.T) {
+	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) { o.Version = "0.55.4-dev" })
+	t.Cleanup(func() { wsdevassets.Revert() })
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	pool := filepath.Join(filepath.Dir(f.project), ".ws-worktrees", filepath.Base(f.project))
+	t.Cleanup(func() { os.RemoveAll(pool) })
+	pooled := filepath.Join(pool, "feature")
+	makeSwapTree(t, filepath.Join(pooled, "agents-plugin-tool"))
+	for i := 0; i < 2; i++ {
+		before := wsdevassets.Current().Gen
+		w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(pooled))
+		if w.Code != 200 || wsdevassets.Current().Gen != before+1 {
+			t.Fatalf("pooled swap = %d %s", w.Code, w.Body.String())
+		}
+	}
+	outside := makeSwapTree(t, t.TempDir())
+	// An adjacent repository's pool must never be admitted.
+	other := filepath.Join(filepath.Dir(pool), filepath.Base(f.project)+"-unregistered")
+	t.Cleanup(func() { os.RemoveAll(other) })
+	unregistered := makeSwapTree(t, filepath.Join(other, "feature", "agents-plugin-tool"))
+	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(unregistered)); w.Code != 403 {
+		t.Fatalf("unregistered pool = %d %s", w.Code, w.Body.String())
+	}
+	t.Run("symlink escape", func(t *testing.T) {
+		link := filepath.Join(pooled, "escape")
+		if err := os.Symlink(outside, link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(link)); w.Code != 403 {
+			t.Fatalf("pool symlink escape = %d %s", w.Code, w.Body.String())
+		}
+	})
+	if w := serve(f.d, local, http.MethodPost, "/dev/ems/revert", ""); w.Code != 303 || wsdevassets.Current().Root != nil {
+		t.Fatalf("pooled revert = %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Exercise the Python helper through the real HTTP access guard. Only endpoint
+// discovery is substituted, so an unauthenticated status GET cannot pass.
+func TestDevLiveSourceCLIStatusAuthentication(t *testing.T) {
+	python := holderPython(t)
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Version = "0.55.4-dev" })
+	response, err := http.Get(f.base + "/api/dev/live-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d", response.StatusCode)
+	}
+	script, err := filepath.Abs("../../../scripts/dev.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := json.Marshal(f.d.Endpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(python, "-B", "-c", `
+import contextlib, importlib.util, io, json, sys
+from types import SimpleNamespace
+spec = importlib.util.spec_from_file_location("dev", sys.argv[1])
+dev = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dev)
+endpoint = json.loads(sys.argv[2])
+dev.load_launcher = lambda: SimpleNamespace(
+    proxy_daemon_dir=lambda env: None,
+    read_daemon_endpoint=lambda directory: endpoint,
+)
+stdout = io.StringIO()
+with contextlib.redirect_stdout(stdout):
+    result = dev.main(["live-source", "status"])
+assert result == 0, stdout.getvalue()
+for field in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
+    assert field + ":" in stdout.getvalue(), stdout.getvalue()
+endpoint["token"] = "invalid-token"
+stderr = io.StringIO()
+with contextlib.redirect_stderr(stderr):
+    result = dev.main(["live-source", "status"])
+assert result == 1 and "HTTP 401" in stderr.getvalue(), stderr.getvalue()
+print("CLI status through real access guard: PASS")
+`, script, string(endpoint))
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatalf("CLI status authentication: %v", err)
 	}
 }

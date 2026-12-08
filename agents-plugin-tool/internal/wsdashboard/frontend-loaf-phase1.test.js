@@ -562,7 +562,7 @@ test("board stage crumbs accumulate per node without changing reads or call orde
       "syncChips","syncMarkers","renderImgs","applySent","syncWbUpdateItems","anchorSettle",
       "boardRecordPending","boardPendingBadge","boardHoldIndicators","boardReturnApply","boardApplied",
       "restoreScroll"]) c[n] = call(n);
-    if (instrumented) vm.runInContext(source("dashboard-jank.js"), c);
+    if (instrumented) { vm.runInContext(source("dashboard-jank.js"), c); c.WsJank.start(); }
     else c.performance.now = () => { throw Error("absent recorder must never read the clock"); };
     c.applyRegions([{name: "board", hash: "b1", html: "incoming"},
       {name: "sessions", hash: "s1", html: "session"}]);
@@ -590,6 +590,7 @@ test("board stage crumbs accumulate per node without changing reads or call orde
 test("accumulated stage records one sanitized breadcrumb and never owns a stall", () => {
   const c = vm.createContext({performance: {now: () => 50}, Date});
   vm.runInContext(source("dashboard-jank.js"), c);
+  c.WsJank.start();
   c.WsJank.stage("board", {op:"apply",region:"board",phase:"history",count:7,secret:"omit"}, 12, 900);
   const crumbs = c.WsJank.getCrumbs();
   assert.equal(crumbs.length, 1);

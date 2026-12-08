@@ -583,6 +583,22 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 .d-ualert-copy { min-width:0; width:100%; }
 .d-ualert-body { white-space:pre-wrap; padding:4px 18px 10px 16px; }
 
+.d-ualert-stack { max-height:calc(100vh - var(--top-h,46px) - 28px); overflow:auto; }
+.d-ualert { flex:none; }
+.d-ualert-command { margin:0 12px 10px 16px; padding:10px; border-radius:10px; background:var(--wb-muted); }
+.d-ualert-command pre { margin:6px 0; padding:8px; border-radius:6px; background:var(--wb-wash); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.5 var(--wb-mono); }
+.d-ualert-command p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.d-ualert-command-status { display:inline-block; padding:2px 8px; border-radius:999px; color:var(--wb-muted-fg); background:var(--wb-wash); overflow-wrap:anywhere; }
+.d-ualert-command-status[data-status="succeeded"] { color:var(--wb-ok); }
+.d-ualert-command-status[data-status="running"] { color:var(--wb-primary); }
+.d-ualert-command-status[data-status="failed"], .d-ualert-command-error { color:var(--wb-fail); }
+.d-ualert-play { position:relative; isolation:isolate; overflow:hidden; border:0; margin-left:8px; padding:6px 10px; border-radius:8px; background:color-mix(in srgb,var(--wb-primary) 16%,var(--wb-card)); color:var(--wb-primary); font:600 12px var(--wb-sans); cursor:pointer; }
+.d-ualert-play:focus-visible { outline:2px solid var(--wb-primary); outline-offset:2px; }
+.d-ualert-play.d-hold-btn::before { content:""; position:absolute; inset:0; z-index:-1; background:var(--wb-primary); opacity:.4; transform:scaleX(0); transform-origin:0 50%; }
+.d-ualert-play.d-hold-active::before { animation:d-hold-bar var(--d-hold-dur,1000ms) linear forwards; }
+.d-ualert-play.d-hold-ready::before { animation:none; transform:scaleX(1); }
+.d-ualert-play:disabled { opacity:.5; cursor:default; }
+
 /* ===== active user-alarm composer chip & floating popover ===== */
 .d-ualarm-chip {
   grid-column: 2;

@@ -103,11 +103,24 @@ func (s *Store) Conversations(ctx context.Context, q ConversationQuery) ([]Conve
 		where += " AND r.kind=?"
 		args = append(args, q.Kind)
 	}
-	query := `SELECT r.*,COALESCE(p.agent_read_opt_in,0) AS agent_read_opt_in,COALESCE(p.allow_approval_mode,0) AS allow_approval_mode,COALESCE(p.local_last_read_ext_msg_id,'') AS local_last_read_ext_msg_id,COALESCE(p.local_last_read_ts_ms,0) AS local_last_read_ts_ms,COALESCE(p.pinned_local,0) AS pinned_local FROM chat_conversations r LEFT JOIN chat_conversation_host_prefs p ON p.plugin_id=r.plugin_id AND p.workspace_ext_id=r.workspace_ext_id AND p.conversation_ext_id=r.conversation_ext_id WHERE ` + where + ` ORDER BY pinned_local DESC,r.is_pinned DESC,r.last_activity_ts_ms DESC,r.conversation_ext_id`
+	query := `SELECT r.*,COALESCE(m.plain_fallback,'') AS preview_plain,COALESCE(m.text_md,'') AS preview_md,COALESCE(m.ts_ms,0) AS last_message_ts_ms,COALESCE(u.display_name,'') AS last_message_sender_name,COALESCE(p.agent_read_opt_in,0) AS agent_read_opt_in,COALESCE(p.allow_approval_mode,0) AS allow_approval_mode,COALESCE(p.local_last_read_ext_msg_id,'') AS local_last_read_ext_msg_id,COALESCE(p.local_last_read_ts_ms,0) AS local_last_read_ts_ms,COALESCE(p.pinned_local,0) AS pinned_local FROM chat_conversations r LEFT JOIN chat_conversation_host_prefs p ON p.plugin_id=r.plugin_id AND p.workspace_ext_id=r.workspace_ext_id AND p.conversation_ext_id=r.conversation_ext_id LEFT JOIN chat_messages m ON m.rowid=(SELECT latest.rowid FROM chat_messages latest WHERE latest.plugin_id=r.plugin_id AND latest.workspace_ext_id=r.workspace_ext_id AND latest.conversation_ext_id=r.conversation_ext_id AND latest.tombstone=0 AND latest.deleted_at_ms=0 AND (latest.thread_root_id='' OR latest.thread_broadcast=1) ORDER BY latest.sort_key DESC,latest.ext_msg_id DESC LIMIT 1) LEFT JOIN chat_users u ON u.plugin_id=m.plugin_id AND u.workspace_ext_id=m.workspace_ext_id AND u.ext_user_id=m.sender_ext_id AND u.tombstone=0 WHERE ` + where + ` ORDER BY pinned_local DESC,r.is_pinned DESC,r.last_activity_ts_ms DESC,r.conversation_ext_id`
 	var result []Conversation
 	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		result, err = readRows[Conversation](ctx, tx, query, args...)
+		rows, err := readRows[struct {
+			Conversation
+			Plain    string `json:"preview_plain"`
+			Markdown string `json:"preview_md"`
+		}](ctx, tx, query, args...)
+		result = []Conversation{}
+		for _, row := range rows {
+			text := strings.TrimSpace(row.Plain)
+			if text == "" {
+				text = strings.TrimSpace(row.Markdown)
+			}
+			row.LastMessagePreview = messagePreview(text)
+			result = append(result, row.Conversation)
+		}
 		return err
 	})
 	return result, err
@@ -151,7 +164,7 @@ func (s *Store) Messages(ctx context.Context, q MessageQuery) (MessagePage, erro
 	args = append(args, limit+1)
 	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
 		result = MessagePage{Messages: []Message{}}
-		messages, err := readRows[Message](ctx, tx, "SELECT r.* FROM chat_messages r WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
+		messages, err := readRows[Message](ctx, tx, "SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name,COALESCE(u.avatar_blob_id,'') AS sender_avatar_blob_id,COALESCE(u.is_self,0) AS sender_is_self FROM chat_messages r LEFT JOIN chat_users u ON u.plugin_id=r.plugin_id AND u.workspace_ext_id=r.workspace_ext_id AND u.ext_user_id=r.sender_ext_id AND u.tombstone=0 WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
 		if err != nil {
 			return err
 		}
@@ -360,7 +373,7 @@ func readRows[T any](ctx context.Context, tx *sql.Tx, query string, args ...any)
 			if bytes, ok := value.([]byte); ok {
 				value = string(bytes)
 			}
-			if oneOf(column, "tombstone", "is_archived", "is_muted", "is_pinned", "thread_broadcast", "is_bot", "is_self", "agent_read_opt_in", "allow_approval_mode", "pinned_local") {
+			if oneOf(column, "sender_is_self", "tombstone", "is_archived", "is_muted", "is_pinned", "thread_broadcast", "is_bot", "is_self", "agent_read_opt_in", "allow_approval_mode", "pinned_local") {
 				number, _ := value.(int64)
 				value = number != 0
 			}
@@ -390,4 +403,13 @@ func readRows[T any](ctx context.Context, tx *sql.Tx, query string, args ...any)
 		result = append(result, item)
 	}
 	return result, rows.Err()
+}
+
+// messagePreview bounds display text by Unicode characters, preserving UTF-8.
+func messagePreview(text string) string {
+	runes := []rune(strings.Join(strings.Fields(text), " "))
+	if len(runes) > 120 {
+		return string(runes[:120]) + "\u2026"
+	}
+	return string(runes)
 }

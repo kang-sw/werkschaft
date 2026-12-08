@@ -29,6 +29,9 @@ type Workspace struct {
 }
 
 type Conversation struct {
+	LastMessagePreview    string `json:"last_message_preview,omitempty"`
+	LastMessageSenderName string `json:"last_message_sender_name,omitempty"`
+	LastMessageTSMS       int64  `json:"last_message_ts_ms,omitempty"`
 	RecordIdentity
 	ConversationExtID     string `json:"conversation_ext_id"`
 	Kind                  string `json:"kind"`
@@ -56,6 +59,9 @@ type Conversation struct {
 }
 
 type Message struct {
+	SenderDisplayName  string `json:"sender_display_name,omitempty"`
+	SenderAvatarBlobID string `json:"sender_avatar_blob_id,omitempty"`
+	SenderIsSelf       bool   `json:"sender_is_self,omitempty"`
 	RecordIdentity
 	ConversationExtID string        `json:"conversation_ext_id"`
 	ExtMsgID          string        `json:"ext_msg_id"`

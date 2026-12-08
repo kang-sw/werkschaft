@@ -401,7 +401,7 @@
     if (hidden) swapDotTimer = setTimeout(flushSwapDots, 0);
     else swapDotFrame = requestAnimationFrame(flushSwapDots);
   }
-  var boardPaged = Object.create(null);
+  var boardPaged = Object.create(null), boardSwapGen = 0;
   var boardReturnTimer = 0, boardReturnFresh = false;
   function topicKey(n) {
     return n.nodeType === 1 && n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic") ? n.getAttribute("data-topic") : null;
@@ -434,6 +434,7 @@
   // morphBoard applies a board region event to el and returns the element
   // nodes it inserted, in order, for the caller to prepare.
   function morphBoard(el, html, prev) {
+    boardSwapGen++;
     var seen = {}, want = [], ins = [], live = {}, liveClosed = [], pages = [], more = null, grafts = [], changed = [];
     var lazyLive = new Map();
     var prevTopics = prev && typeof prev !== "string" ? prev.topics : null;

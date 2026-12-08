@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -124,13 +125,22 @@ func (r worktreeListResult) text() string {
 	return b.String()
 }
 
+const worktreeListConcurrency = 4
+
 // listPoolWorktrees enumerates the worktrees release treats as owned (see
 // ownedPoolRoots), skipping the primary worktree and prunable records whose
 // directory is gone, and reports facts per entry ordered by path. It is
 // read-only: key record mtimes come from keyMtime, which must not touch them.
+// runner and keyMtime must support concurrent reads.
 func listPoolWorktrees(ctx context.Context, runner wsgit.Runner, root, poolConfigValue string, keyMtime keyRecordMtimeFunc) (worktreeListResult, error) {
 	res := worktreeListResult{Worktrees: []worktreeListEntry{}}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	entries, err := listWorktrees(ctx, runner, root)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return res, ctxErr
+	}
 	if err != nil {
 		return res, err
 	}
@@ -139,12 +149,45 @@ func listPoolWorktrees(ctx context.Context, runner wsgit.Runner, root, poolConfi
 	}
 	mainRoot := entries[0].Path
 	res.Pools = ownedPoolRoots(poolConfigValue, mainRoot)
+	var eligible []worktreeEntry
 	for i, e := range entries {
 		if i == 0 || e.Path == mainRoot || e.Prunable || !underAnyPool(res.Pools, e.Path) || inPoolTrash(res.Pools, e.Path) {
 			continue
 		}
-		res.Worktrees = append(res.Worktrees, describePoolWorktree(ctx, runner, e, keyMtime))
+		eligible = append(eligible, e)
 	}
+	results := make([]worktreeListEntry, len(eligible))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(worktreeListConcurrency, len(eligible)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				results[idx] = describePoolWorktree(ctx, runner, eligible[idx], keyMtime)
+			}
+		}()
+	}
+schedule:
+	for idx := range eligible {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break schedule
+		case jobs <- idx:
+		}
+	}
+	close(jobs)
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	res.Worktrees = results
 	sort.Slice(res.Worktrees, func(i, j int) bool { return res.Worktrees[i].Path < res.Worktrees[j].Path })
 	return res, nil
 }
@@ -156,7 +199,13 @@ func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEn
 		out.Branch = &branch
 	}
 
-	if marker, err := readWorktreeMarker(ctx, runner, e.Path); err != nil {
+	adminDir, adminErr := worktreeAdminDir(ctx, runner, e.Path)
+	var marker *worktreeMarker
+	err := adminErr
+	if err == nil {
+		marker, err = readWorktreeMarkerFromDir(e.Path, adminDir)
+	}
+	if err != nil {
 		out.Warnings = append(out.Warnings, "cannot read worktree profile marker: "+err.Error())
 	} else if marker == nil {
 		out.Profile = worktreeLegacyLabel
@@ -165,6 +214,9 @@ func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEn
 		out.Quarantine = marker.Quarantine
 	}
 
+	if ctx.Err() != nil {
+		return out
+	}
 	if dirtyPaths, err := wsgit.PorcelainPaths(ctx, runner, e.Path); err != nil {
 		out.Warnings = append(out.Warnings, "cannot read git status: "+err.Error())
 	} else {
@@ -175,6 +227,9 @@ func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEn
 		}
 	}
 
+	if ctx.Err() != nil {
+		return out
+	}
 	if secs, err := wtRun(ctx, runner, e.Path, "log", "-1", "--format=%ct", "HEAD"); err != nil {
 		out.Warnings = append(out.Warnings, "cannot read HEAD commit time: "+err.Error())
 	} else if n, perr := strconv.ParseInt(secs, 10, 64); perr != nil {
@@ -183,7 +238,14 @@ func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEn
 		out.HeadCommitTime = formatFactTime(time.Unix(n, 0))
 	}
 
-	lease, err := readWorktreeLease(ctx, runner, e.Path)
+	if ctx.Err() != nil {
+		return out
+	}
+	var lease *worktreeLease
+	err = adminErr
+	if err == nil {
+		lease, err = readWorktreeLeaseFromDir(adminDir)
+	}
 	if err != nil {
 		out.Warnings = append(out.Warnings, "cannot read worktree lease: "+err.Error())
 	} else if lease != nil {

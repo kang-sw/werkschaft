@@ -47,7 +47,7 @@ test('template and CSS define borderless tonal #agloading pill without :has()', 
     'CSS reveals .agloading during data-mode="loading"');
 });
 
-test('resetSession enters #agisland loading spinner, applySwap+bootSession renders lazy stub synchronously, and swap failures clear loading', async () => {
+test('resetSession enters #agisland loading spinner, applySwap+bootSession renders lazy stub before tree materialization, and swap failures clear loading', {timeout:5000}, async () => {
   const root = makeEl('html');
   root.setAttribute('data-rid', 'A');
   root.setAttribute('data-mode', 'live');
@@ -135,7 +135,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     setTimeout, clearTimeout,
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
     SVGNS: 'http://www.w3.org/2000/svg',
-    doc, document: doc, root, isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: false, handedPage: false,
+    doc, document: doc, root, grid: makeEl('div', 'dgrid'), isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: false, handedPage: false,
     $: id => doc.$(id),
     q: (sel, inside) => (inside || doc).querySelectorAll(sel),
     region: name => regions[name] || null,
@@ -174,7 +174,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   vm.runInContext(
     scopeSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' +
     'var compactAgentStateKey = "";\n' + extractFn(leadsSrc, 'compactRelayAgentState') + '\n' +
-    statusSrc + '\n' + resetSrc + '\n' +
+    'var boardSwapGen = 0;\n' + statusSrc + '\n' + resetSrc + '\n' +
     fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8') + '\n' +
     extractFn(swapSrc, 'prepareCancelLeave') + '\n' +
     extractFn(swapSrc, 'swapCapable') + '\n' +
@@ -232,13 +232,13 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(pop.hidden, true);
   assert.equal(roots.children.length, 0);
 
-  // 2a. applySwap + bootSession with B's lazyTree stub (1 subagent) projects synchronously BEFORE treeIdle
+  // 2a. The completed swap projects B's lazy tree before materialization.
   store.delete('ws.dashboard.agpop.pin');
   pin.setAttribute('aria-pressed', 'false');
   let projections = 0;
   const project = ctx.hudProject;
   ctx.hudProject = (...args) => { projections++; return project(...args); };
-  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'B', title: 'B', _roots: [{ id: 'b1', label: 'beta', harness: 'claude', state: 'tool' }] } });
+  await ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'B', title: 'B', _roots: [{ id: 'b1', label: 'beta', harness: 'claude', state: 'tool' }] } });
   assert.equal(island.hidden, false);
   assert.equal(island.getAttribute('data-mode'), 'compact', 'B with subagents immediately switches from loading to compact');
   assert.equal(roots.querySelectorAll('.hud-node').length, 1);
@@ -260,7 +260,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   ctx.resetSession();
   assert.equal(island.getAttribute('data-mode'), 'loading');
   assert.equal(island.hidden, false);
-  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'C', title: 'C', _roots: [] } });
+  await ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'C', title: 'C', _roots: [] } });
   assert.equal(island.hidden, true, 'session with zero subagents hides #agisland cleanly instead of stuck in idle or loading');
   assert.equal(island.getAttribute('data-mode'), 'idle');
   assert.equal(sbadge.querySelector('.slabel').textContent, '0');
@@ -320,8 +320,12 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(materializations, beforeOpen);
   assert.equal(pop.hidden, true);
   assert.equal(island.getAttribute('data-mode'), 'loading');
+  const swapped = new Promise(resolve => {
+    const post = ctx.shPost;
+    ctx.shPost = (kind, data) => { post(kind, data); if (kind === 'swapped' && data.ok && data.rid === 'F2') resolve(); };
+  });
   f2.resolve({ ok: true, status: 200, json: async () => ({ v: 1, kind: 'live-full', boot: { rid: 'F2', title: 'F2', _roots: [{ id: 'f2', label: 'zeta', harness: 'agy', state: 'thinking' }] } }) });
-  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+  await swapped;
   assert.equal(island.getAttribute('data-mode'), 'compact');
   assert.equal(roots.querySelector('.hud-node').getAttribute('data-id'), 'f2');
 });
@@ -416,7 +420,7 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
     SVGNS: 'http://www.w3.org/2000/svg',
     Event: class { constructor(t) { this.type = t; } },
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
-    doc, document: doc, root, isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: true, handedPage: false, sseOn: true,
+    doc, document: doc, root, grid: makeEl('div', 'dgrid'), isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: true, handedPage: false, sseOn: true,
     convo,
     $: id => doc.$(id),
     q: (sel, inside) => (inside || doc).querySelectorAll(sel),

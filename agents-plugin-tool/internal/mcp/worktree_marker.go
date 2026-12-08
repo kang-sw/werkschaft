@@ -45,7 +45,11 @@ func readWorktreeMarker(ctx context.Context, runner wsgit.Runner, wtPath string)
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, worktreeMarkerFileName))
+	return readWorktreeMarkerFromDir(wtPath, dir)
+}
+
+func readWorktreeMarkerFromDir(wtPath, adminDir string) (*worktreeMarker, error) {
+	data, err := os.ReadFile(filepath.Join(adminDir, worktreeMarkerFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

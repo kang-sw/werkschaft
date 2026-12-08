@@ -77,10 +77,13 @@ type Host struct {
 	mu     sync.Mutex
 	stores map[string]*store
 	closed bool
-	jobsMu sync.Mutex
-	jobs   map[string]*registrationJob
-	jobsWG sync.WaitGroup
-	tools  wsledger.ToolCache
+	// Poll retry state is process-local and guarded by mu.
+	pollInterval time.Duration
+	pollBackoff  map[string]pollBackoffEntry
+	jobsMu       sync.Mutex
+	jobs         map[string]*registrationJob
+	jobsWG       sync.WaitGroup
+	tools        wsledger.ToolCache
 	// onChange is the change callback StartWatch sets; a late ViewWithin
 	// reload calls it too. nil when no watch runs.
 	onChange func()

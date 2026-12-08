@@ -243,7 +243,9 @@ func TestHistoryCaptureFixtures(t *testing.T) {
 					}
 				}
 				for _, entry := range legacyDoc.Entries {
-					if !strings.Contains(output, `id="`+entry.ID+`"`) || !strings.Contains(output, "immutable legacy creation") {
+					// Attributed creation events project into ask rows; their raw
+					// event text stays in the immutable recorded state above.
+					if !strings.Contains(output, fmt.Sprintf(`id="%s" data-entry="%s" data-entry-item="%d"`, entry.ID, entry.ID, entry.ItemID)) {
 						t.Fatalf("%s/%s/%s missing legacy creation log %s", name, lang, host, entry.ID)
 					}
 				}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"path/filepath"
 	"sync"
 	"time"
@@ -14,19 +15,22 @@ import (
 
 // UserAlert is independent of the channels chosen to reach the user.
 type UserAlert struct {
-	AlertID      string `json:"alert_id"`
-	ReplyID      string `json:"reply_id"`
-	Title        string `json:"title"`
-	Message      string `json:"message"`
-	Urgency      string `json:"urgency"`
-	Topic        string `json:"topic"`
-	AlarmID      string `json:"alarm_id"`
-	CreatedAt    string `json:"created_at"`
-	Workspace    string `json:"workspace,omitempty"`
-	Worktree     string `json:"worktree,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	SessionLabel string `json:"session_label,omitempty"`
-	Harness      string `json:"harness,omitempty"`
+	Command      *wsalerthistory.Command `json:"command,omitempty"`
+	OpenGen      uint64                  `json:"-"`
+	WorktreeRoot string                  `json:"-"`
+	AlertID      string                  `json:"alert_id"`
+	ReplyID      string                  `json:"reply_id"`
+	Title        string                  `json:"title"`
+	Message      string                  `json:"message"`
+	Urgency      string                  `json:"urgency"`
+	Topic        string                  `json:"topic"`
+	AlarmID      string                  `json:"alarm_id"`
+	CreatedAt    string                  `json:"created_at"`
+	Workspace    string                  `json:"workspace,omitempty"`
+	Worktree     string                  `json:"worktree,omitempty"`
+	Branch       string                  `json:"branch,omitempty"`
+	SessionLabel string                  `json:"session_label,omitempty"`
+	Harness      string                  `json:"harness,omitempty"`
 }
 
 type AlertDelivery struct {
@@ -320,6 +324,11 @@ func (d *Daemon) LocalAlertSink() *LocalDashboardSink {
 // DispatchUserAlert disarms a one-shot alarm only after a channel accepted the
 // alert. A disarm failure must not turn accepted delivery into a retry.
 func (d *Daemon) DispatchUserAlert(ctx context.Context, alert UserAlert) (AlertDispatchResult, error) {
+	var err error
+	alert, err = d.prepareAlertCommand(alert)
+	if err != nil {
+		return AlertDispatchResult{}, err
+	}
 	alert = d.enrichUserAlert(alert)
 	result, err := d.UserAlertRouter().Dispatch(ctx, alert)
 	if err != nil {

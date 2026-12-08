@@ -20,6 +20,7 @@ import (
 func (d *Daemon) sessionChanged(replyID string) {
 	defer d.notifyRemoteSession(replyID)
 	defer d.syncCatalogLiveRoots()
+	defer d.syncMailboxActiveSession(replyID)
 	// The companion live-context hook only schedules a debounced in-memory
 	// roster diff (companion_live_context.go); it never blocks this lane.
 	defer d.daemonBridge.notifyLive()
@@ -264,6 +265,7 @@ func (d *Daemon) poll(interval time.Duration) {
 	phase := wsstate.BeginStartupPhase()
 	d.index.HydrateFromSnapshot(d.metaSnap)
 	d.index.Refresh()
+	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
 	if d.initialRefreshDone != nil {
 		close(d.initialRefreshDone)
@@ -291,6 +293,7 @@ func (d *Daemon) poll(interval time.Duration) {
 			return
 		case <-ticker.C:
 			d.index.Refresh()
+			d.syncMailboxActiveSessions()
 			d.pokeHires()
 		case <-clock.C:
 			d.index.RefreshClock()

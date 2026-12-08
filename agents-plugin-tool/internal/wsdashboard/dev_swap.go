@@ -61,11 +61,27 @@ func devSourceWithin(root, target string) bool {
 func (d *Daemon) devSourceRoots() []string {
 	workspaces, worktrees, _ := d.settingsTargets()
 	roots := make([]string, 0, len(workspaces)+len(worktrees))
+	seen := make(map[string]bool)
+	appendRoot := func(path string) {
+		key := admissionPathKey(path)
+		if !seen[key] {
+			seen[key] = true
+			roots = append(roots, path)
+		}
+	}
+	appendSource := func(path string) {
+		appendRoot(path)
+		// Reuse the rail's completed pool configuration; never run Git here.
+		pools, _ := d.rail.cachedRepoPools(path)
+		for _, pool := range worktreePoolRoots(pools, path) {
+			appendRoot(pool)
+		}
+	}
 	for _, path := range workspaces {
-		roots = append(roots, path)
+		appendSource(path)
 	}
 	for _, tree := range worktrees {
-		roots = append(roots, tree.path)
+		appendSource(tree.path)
 	}
 	return roots
 }

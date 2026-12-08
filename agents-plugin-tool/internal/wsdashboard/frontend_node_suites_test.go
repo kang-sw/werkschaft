@@ -105,3 +105,10 @@ func TestCompanionBreakoutActuatorContracts(t *testing.T) {
 func TestFrontendCompanionVrmSpringContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-vrm-spring.test.js")
 }
+
+func TestFrontendLoafPhase4Contracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/conv-closed-batch.test.cjs")
+	runNodeTestSuite(t, "../wswhiteboard/testdata/stream-hydrate.test.cjs")
+	runNodeTestSuite(t, "testdata/loaf-phase4-attribution.test.cjs")
+	runNodeTestSuite(t, "testdata/loaf-phase4-assets.test.cjs")
+}

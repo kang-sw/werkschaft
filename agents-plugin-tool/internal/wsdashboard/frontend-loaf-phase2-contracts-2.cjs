@@ -143,7 +143,7 @@ test('morphBoard retains all 269 identical lazy templates and replaces changed a
   }
   const old = Array.from({length:269}, (_,i) => template(i));
   let incoming = Array.from({length:269}, (_,i) => template(i)), wanted;
-  const c = vm.createContext({ Map, Array, Object, boardSeen: {}, topicKey: () => null,
+  const c = vm.createContext({ Map, Array, Object, boardSwapGen: 0, boardSeen: {}, topicKey: () => null,
     boardNodes: () => incoming, frameKeep: () => [], frameGrafts: () => [], frameKept() {},
     window: { WsCards: { docked: () => [], weave: want => ({board: want, pins: []}), settle: (_,p) => { wanted = p.board; } } } });
   vm.runInContext(fn, c);

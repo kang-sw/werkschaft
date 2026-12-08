@@ -1,0 +1,92 @@
+const {test, assert, fs, vm, path, createHarness} = require('../frontend-loaf-phase2-harness.cjs');
+const dir=path.join(__dirname,'../assets');
+function fixture() {
+  const h=createHarness(), c=h.ctx, frames=[], requests=[], calls=[];
+  const board=h.mount('<div class="board"><section class="topic" data-topic="existing"></section><button class="closed-more" data-closed-next="30" data-closed-more="10"></button></div>').firstElementChild;
+  const proto=Object.getPrototypeOf(board);
+  proto.replaceChild=function(n,old){this.insertBefore(n,old);this.removeChild(old);return old;};
+  // Match selectors against the document before restricting descendants, as
+  // native querySelectorAll allows the scoped root to match an ancestor part.
+  const q=(s,r=board)=>{
+    let tree=r;while(tree.parentNode)tree=tree.parentNode;
+    return Array.from(tree.querySelectorAll(s)).filter(n=>n!==r&&r.contains(n));
+  };
+  Object.assign(c,{window:h.window,doc:h.document,boardSwapGen:0,rid:'r',boardPaged:{},boardSeen:{},
+    q,boardQ:s=>q(s),frag:html=>h.parse(html),requestAnimationFrame:fn=>frames.push(fn),
+    fetch:()=>new Promise(resolve=>requests.push(resolve)),boardKeep:()=>{calls.push('keep');return {h:{apply(){calls.push('apply');}}};},
+    topicKey:n=>n.matches('section.topic[data-topic]')?n.getAttribute('data-topic'):null,
+    topicSeen:n=>n.getAttribute('data-th'),boardNodes:html=>h.parse(html).children.slice(),
+    frameKeep:()=>[],frameKept(){},frameGrafts:()=>[],frameGraftable:()=>null,boardSheetGraftable:()=>null});
+  h.window.fetch=c.fetch;
+  for(const name of ['watchBoard','bandBoard','restoreOpen','bindCapsuleNotes','mermaid','math'])
+    c[name]=scope=>{assert.ok(scope&&scope!==board);assert.notEqual(scope.getAttribute('data-topic'),'existing');calls.push([name,scope]);};
+  for(const name of ['wbBindBoard','wbAgo'])h.window[name]=scope=>calls.push([name,scope]);
+  h.window.WsCards={pinnedTopic:()=>false,decorate:scope=>calls.push(['decorate',scope]),
+    countTopics:()=>calls.push('count'),syncUnheldAsks:()=>calls.push('asks'),
+    docked:()=>[],weave:want=>({board:want,pins:[]}),settle(el,plan){
+      for(const child of el.children.slice())if(!plan.board.includes(child))child.remove();
+      for(const child of plan.board)el.appendChild(child);
+    }};
+  h.window.WsJank={begin(k,m,only){assert.equal(only,true);calls.push(m.op);return {};},end(){calls.push('end');}};
+  h.window.WsBoardAnchor={settle:()=>calls.push('anchor')};
+  c.boardDialSync=()=>calls.push('dial');c.syncWbUpdateItems=()=>calls.push('items');
+  vm.runInContext(fs.readFileSync(path.join(dir,'dashboard-conv-closed.js'),'utf8'),c);
+  const morph=fs.readFileSync(path.join(dir,'dashboard-board.js'),'utf8').split('  function morphBoard(')[1].split('  // --- incremental board inputs')[0];
+  vm.runInContext('function morphBoard('+morph,c);
+  let stamp='one';
+  h.document.querySelector=()=>({getAttribute:()=>stamp});
+  return {h,c,board,q,calls,requests,frames,stamp:v=>{stamp=v;},
+    btn:q('button')[0],step(){assert.ok(frames.length);frames.shift()();}};
+}
+const topic=n=>'<section class="topic closed" data-topic="'+n+'"></section>';
+function page(n,tail=true){return '<div class="closed-page">'+Array.from({length:n},(_,i)=>topic('old'+i)).join('')+(tail?'<button class="closed-more" data-closed-next="35" data-closed-more="5"></button>':'')+'</div>';}
+async function flush(){for(let i=0;i<12;i++)await Promise.resolve();}
+async function respond(f,html){f.requests.at(-1)({ok:true,json:()=>Promise.resolve({html})});await flush();}
+test('closed topics install two per frame, decorate only inserted scopes and finalize once',async()=>{
+  const f=fixture();let settled=false;const p=f.c.loadClosed(f.btn).then(v=>{settled=true;return v;});
+  await respond(f,page(5));assert.equal(f.q('.closed-page').length,0);
+  f.step();assert.equal(f.q('.closed-page > section.topic').length,2);assert.equal(settled,false);
+  let tail=f.q('button.closed-more').at(-1);
+  assert.equal(tail.disabled,true);assert.equal(tail.getAttribute('data-closed-next'),'32');assert.equal(tail.getAttribute('data-closed-more'),'8');
+  f.step();assert.equal(f.q('.closed-page > section.topic').length,4);assert.equal(settled,false);
+  f.step();assert.equal(await p,true);
+  assert.equal(tail.disabled,false);assert.equal(tail.getAttribute('data-closed-next'),'35');assert.equal(tail.getAttribute('data-closed-more'),'5');
+  for(const k of ['keep','apply'])assert.equal(f.calls.filter(x=>x===k).length,3);
+  for(const k of ['count','asks','anchor','dial','items'])assert.equal(f.calls.filter(x=>x===k).length,1);
+  for(const k of ['decorate','bindCapsuleNotes','bandBoard'])assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]===k).length,5);
+  assert.equal(f.calls.filter(x=>x==='closed-topics:batch').length,3);
+});
+test('morph between batches carries the committed page, recomputes cursor and leaves a clickable tail',async()=>{
+  const f=fixture(),p=f.c.loadClosed(f.btn);
+  await respond(f,page(5));f.step();
+  assert.equal(f.q(".closed-page > section.topic",f.q(".closed-page")[0]).length,2,"scoped ancestor selector includes direct children");
+  f.c.morphBoard(f.board,topic('old0')+'<button class="closed-more" data-closed-next="31" data-closed-more="9"></button>');
+  const tail=f.q('button.closed-more').at(-1);
+  assert.ok(tail&&tail.isConnected);assert.equal(tail.getAttribute('data-closed-next'),'32');assert.equal(tail.getAttribute('data-closed-more'),'8');
+  f.step();assert.equal(await p,false);assert.equal(tail.disabled,false);
+  assert.equal(f.q('section.topic[data-topic]').filter(n=>n.getAttribute('data-topic')==='old0').length,1);
+  assert.equal(f.q('section.topic[data-topic]').length,2);
+  const resumed=f.c.loadClosed(tail);await respond(f,'<div class="closed-page">'+topic('old2')+'</div>');f.step();
+  assert.equal(await resumed,true);assert.equal(f.q('section.topic[data-topic]').length,3);
+});
+test('deduplication is checked at commit time and final page reuses the original tail until settled',async()=>{
+  const f=fixture(),p=f.c.loadClosed(f.btn);await respond(f,page(3,false));
+  f.board.insertBefore(f.h.parse(topic('old0')).firstElementChild,f.btn);
+  f.step();assert.equal(f.q('.closed-slot').length,1);assert.equal(f.btn.isConnected,true);assert.equal(f.btn.disabled,true);
+  f.step();assert.equal(await p,true);assert.equal(f.q('button').length,0);
+  assert.equal(f.q('section.topic[data-topic]').filter(n=>n.getAttribute('data-topic')==='old0').length,1);
+});
+test('image stamp changes refetch before any closed topic is installed',async()=>{
+  const f=fixture(),p=f.c.loadClosed(f.btn);f.stamp('two');await respond(f,page(1));
+  assert.equal(f.requests.length,2);assert.equal(f.frames.length,0);
+  await respond(f,page(1));f.step();assert.equal(await p,true);
+});
+test('session reset and detached page cancel queued batches without final synchronization',async()=>{
+  for(const mode of ['reset','detach']){
+    const f=fixture(),p=f.c.loadClosed(f.btn);await respond(f,page(5));f.step();
+    const tail=f.q('button').at(-1),before=f.q('section.topic').length;
+    if(mode==='reset'){f.c.boardSwapGen++;f.c.rid='other';}else f.q('.closed-page')[0].remove();
+    f.step();assert.equal(await p,false);assert.equal(tail.disabled,false);
+    assert.equal(f.calls.includes('count'),false);if(mode==='reset')assert.equal(f.q('section.topic').length,before);
+  }
+});

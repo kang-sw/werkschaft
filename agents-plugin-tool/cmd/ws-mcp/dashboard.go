@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -38,7 +39,12 @@ func (h *proxyHost) CallUser(ctx context.Context, req mcp.UserAlertRequest) (mcp
 	if d == nil {
 		return mcp.UserAlertResult{}, fmt.Errorf("user alerts require the dashboard daemon; start Werkschaft or reconnect after daemon startup")
 	}
+	var command *wsalerthistory.Command
+	if req.Command != nil {
+		command = &wsalerthistory.Command{Label: req.Command.Label, Line: req.Command.Line, Cwd: req.Command.Cwd, Description: req.Command.Description}
+	}
 	result, err := d.DispatchUserAlert(ctx, wsdashboard.UserAlert{
+		Command: command,
 		ReplyID: req.ReplyID, Title: req.Title, Message: req.Message,
 		Urgency: req.Urgency, Topic: req.Topic, AlarmID: req.AlarmID,
 	})
@@ -210,6 +216,7 @@ func dashboardCommand(args []string) {
 	var exportMailbox lateFunc
 	var stopTrackers lateFunc
 	var stopRemoteMail lateFunc
+	var stopMailboxRelief lateFunc
 	var remoteStartupMu sync.Mutex
 	remoteMailCtx, cancelRemoteMail := context.WithCancel(context.Background())
 	defer cancelRemoteMail()
@@ -424,6 +431,8 @@ func dashboardCommand(args []string) {
 			alarmsHost.closeWatcher()
 			remoteStartupMu.Lock()
 			cancelRemoteMail()
+			stopMailboxRelief.call()
+			wsmailbox.ResetActiveSessions()
 			stopRemoteMail.call()
 			remoteStartupMu.Unlock()
 			var wg sync.WaitGroup
@@ -491,6 +500,10 @@ func dashboardCommand(args []string) {
 	mailPhase := wsstate.BeginStartupPhase()
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
+	} else {
+		remoteStartupMu.Lock()
+		stopMailboxRelief.set(startMailboxReliefAfterRefresh(remoteMailCtx, daemon.InitialRefreshDone(), wsmailbox.TriggerStartupRelief))
+		remoteStartupMu.Unlock()
 	}
 	mailPhase.Log(logw, "dashboard", "OpenPersistent")
 	// Serialize worker creation/binding with teardown: cancellation before a

@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 )
 
 // RemoteState is what one remote query established. Absence is only ever a
@@ -66,9 +69,15 @@ func (c *Client) lsRemote(ctx context.Context) (string, RemoteState, error) {
 // commands; local ref reads run on ctx.
 func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error) {
 	temp := fetchTempPrefix + randomHex(8)
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = c.git(cleanupCtx, nil, "update-ref", "-d", temp)
+	}()
 	_, err := c.remote(rctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--no-auto-gc", "--no-recurse-submodules", RemoteName, "+"+RemoteRef+":"+temp)
 	if err != nil {
+		c.sweepStaleFetchLocks()
 		_, state, lsErr := c.lsRemote(rctx)
 		if state == RemoteAbsent {
 			return "", RemoteAbsent, nil
@@ -79,11 +88,6 @@ func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error
 		// The ref exists but the fetch still failed: a transport problem.
 		return "", RemoteUnreachable, err
 	}
-	defer func() {
-		// Best-effort scratch cleanup on a fresh context: the caller's may be
-		// near its deadline.
-		_, _ = c.git(context.Background(), nil, "update-ref", "-d", temp)
-	}()
 	oid, ok, err := c.refOID(ctx, temp)
 	if err != nil {
 		return "", RemoteUnreachable, err
@@ -92,6 +96,29 @@ func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error
 		return "", RemoteAbsent, nil
 	}
 	return oid, RemotePresent, nil
+}
+
+const staleFetchLockAge = 5 * time.Minute
+
+// sweepStaleFetchLocks is failure recovery for this private loose-ref namespace.
+// Fresh locks and refs may belong to a concurrent fetch and stay untouched.
+func (c *Client) sweepStaleFetchLocks() {
+	dir := filepath.Join(c.commonDir, filepath.FromSlash(fetchTempPrefix))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	now := c.now()
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < staleFetchLockAge {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
+	}
 }
 
 // pushOutcome classifies one CAS push.

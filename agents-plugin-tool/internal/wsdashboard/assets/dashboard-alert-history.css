@@ -300,9 +300,6 @@
   color: var(--wb-warn-ink);
 }
 .ah-pop .ah-cancel {
-  position: absolute;
-  right: 12px;
-  bottom: 9px;
   height: 20px;
   padding: 0 8px;
   border: 0;
@@ -374,3 +371,9 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-shell] .top-center .ah-btn { transition: none; }
 }
+
+.ah-pop .ah-row-actions { display:flex; justify-content:flex-end; gap:6px; padding:0 12px 8px; }
+.ah-pop .ah-open { border:0; border-radius:999px; padding:3px 8px; background:var(--wb-wash); color:var(--wb-primary); font:600 11px var(--wb-sans); cursor:pointer; }
+.ah-pop .ah-open:hover { background:color-mix(in srgb,var(--wb-primary) 14%,transparent); }
+.ah-pop .ah-open:focus-visible { outline:2px solid var(--wb-primary); outline-offset:1px; }
+.ah-pop .ah-command { background:color-mix(in srgb,var(--wb-primary) 12%,transparent); color:var(--wb-primary); }

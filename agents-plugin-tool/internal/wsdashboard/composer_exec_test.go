@@ -40,6 +40,11 @@ type composerOpen struct {
 	err error
 }
 
+func (f *composerFake) Root(reply string) (string, uint64, error) {
+	gen, err := f.Open(reply)
+	return "", gen, err
+}
+
 func (f *composerFake) Open(reply string) (uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

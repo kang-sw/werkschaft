@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8d92820541e3ee5f
 sage-review-completeness-reviewed: 8d92820541e3ee5f
+completed: 2026-12-08
 ---
 
 # Dashboard LoAF Phase 4: Whiteboard History/Closed-Topic Slicing and Lightweight Boot/Input Attribution
@@ -120,6 +121,14 @@ Following Phase 3 (`261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing`) an
   - Store `label` alongside `{ epoch: epoch, fn: fn, label: label }` in `pausedSlices` (`#L603`, `#L610`), and pass `{ label: item.label }` when `flushPausedSlices()` (`#L638-L643`) re-schedules paused items.
   - When `label` is set and `window.WsJank` is present, wrap `fn()` execution in an internal breadcrumb-only span (`WsJank.begin("slice", { op: label, site: "scheduleSlice" }, true)` / `WsJank.end(...)` in `try/finally`), adding zero layout reads or timers.
 
+### Result (4e31390) - 2026-12-08
+
+- Extracted and registered `stream-hydrate.js`. Loaded history fills yield after at most two 32-row rounds, preserve the existing `op.explicit` checks, and use the separate owner continuation when frames are paused or withheld. Detached/merged operations release their pins before abandoning work.
+- Hydration stages payload off-board in bounded transfers, validates epoch/root/range identity between chunks, and commits atomically. Automatic and owner jobs remain independent. Slice labels survive pause/resume and close their internal spans in `finally`.
+- Independent lite review found one Important issue in mismatched-gap reconciliation. Fixed in `c768a3e`: this fallback now shares the transfer budget and preserves cursor filtering, ownership, seam merges and anchoring. Added large mismatched-range and reset/detach/cursor-change cancellation coverage. No open review findings remain; lite policy requires no second review.
+- Verification: focused Node suites passed 12/12 with 0 failures/skips. Final `w5090` gate `exec_putt-almanac-earring` passed the whiteboard `-count=1 -v` target (105.315s), including browser, range, chronology and opt-in capture/width cases; asset assembly also passed with `-race` (1.104s). Every target in the combined final gate had 0 FAIL / 0 SKIP.
+- Decisions: retained classic shared-IIFE assembly and one initial topic parse; no server payload/schema change. The legacy Node fixture now explicitly drives its rAF fallback because native Node MessageChannel delivery is outside its deterministic frame queue.
+
 ### Phase 2: Closed-Topic Batched Installation & Scoped Decoration (#3)
 
 - **Extract classic fragment `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conv-closed.js` & export `WsCards.countTopics`:**
@@ -143,6 +152,13 @@ Following Phase 3 (`261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing`) an
   - Once after the final batch settles, run `WsCards.countTopics()`, `WsCards.syncUnheldAsks()`, `WsBoardAnchor.settle()`, `boardDialSync()`, and `syncWbUpdateItems()`.
   - Wrap each closed-topic install slice in an internal `WsJank` breadcrumb-only span (`WsJank.begin("board", { op: "closed-topics:batch", count: ... }, true)` / `end`).
 
+### Result (4e31390) - 2026-12-08
+
+- Extracted and registered `dashboard-conv-closed.js`; exported `WsCards.countTopics`. Closed pages install two topics per frame with per-topic scoped decoration and per-batch scroll anchoring. Count/unheld-ask/anchor/dial/update synchronization runs once at completion.
+- Each committed prefix retains a disabled tail with consistent cursors. Morph/reset generation changes or detached pages abort remaining work and re-enable the carried tail. Immediate deduplication preserves materialized topics and closed slots; the Promise settles after completion or clean cancellation.
+- Verification: five deterministic closed-page cases passed, including real `morphBoard` between batches, clickable carried-tail recovery, late deduplication, image-stamp retry, reset and detachment. The final dashboard `-count=1 -v` gate passed (124.372s), including closed paging, frame mount, board swap profile and topic-range browser tests; 0 FAIL / 0 SKIP.
+- Decisions: updated source-extraction fixtures with the new generation/decorator bindings and retargeted the closed-frame invariant to the scoped helper plus its per-batch invocation. The fake DOM race fixture now implements native scoped ancestor matching.
+
 ### Phase 3: Initial Boot / `DIV.oninput` Target Attribution & `dashboard-jank.js` Invariants (#2)
 
 - **Initial boot attribution (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-lifecycle.js`):**
@@ -156,6 +172,16 @@ Following Phase 3 (`261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing`) an
   - **Structural whitelist only for `target` (`#L326-L360`, `#L434-L450`, `#L1031-L1043`):** Add `sanitizeTarget(raw)` accepting only `{ tag, id, class }` (or reading `tagName`/`id`/`className` on a supplied DOM node without any layout/geometry/text property reads), scrubbing and clamping each string, and dropping `textContent`, `value`, `innerHTML`, `outerHTML`, and any unknown key. Surface `target` in `sanitizeCrumb`, `copyWhitelistedCrumb`, `formatCrumbSummary`, and `minorDetails` / `minorLoaf.recent` entries.
   - **Retain `minorLoaf.recent` target samples when breadcrumbs are empty (`#L752-L779`, `#L929-L931`):** Inside `recordMinorLoaf(entry)`, when `rec.crumbs` is empty, extract `rec.target` strictly by parsing the LoAF script `invoker` (e.g., `DIV#ctext.oninput` or `DIV.wsc-editor.oninput`) into the structural `{ tag, id, class }` whitelist **only** when `invoker` matches a structured DOM element event target (never retaining arbitrary non-element `topInvoker` strings such as `Response.json.then` or `ResizeObserver.callback`, preventing the 16-entry `recent` ring from filling with noise). Update `retainMinorDetails(rec)` (`#L765-L770`) to retain the entry whenever `(rec.crumbs && rec.crumbs.length) || rec.target`, preserving the `16`-entry cap and `wsdashboard.jank.v1` T0 compatibility.
   - Keep `dashboard-jank.js` strictly compliant with `jank-recorder.test.cjs#L182-L187` (0-layout, 0-timer, 0-I/O, no `new Error(`).
+
+### Result (4e31390) - 2026-12-08
+
+- Added nested initial `bootSession`/`mountBoard` attribution and breadcrumb-only spans around all seven selected input paths. Structural targets retain only scrubbed/clamped tag, id and class; no element text/value/HTML or layout is read.
+- Stopped recorder entry points return before metadata/clocks; `span` shares a frozen no-op handle. Structured DOM invokers retain crumb-free minor-frame targets within the existing 16-entry cap and `wsdashboard.jank.v1` envelope.
+- Verification: all 31 jank-recorder cases passed, including strict zero-layout/timer/I/O, stopped-path traps, target privacy, retention and T0 relay. Boot nesting and input `finally` coverage passed. Remote frontend build generated 45 bundles and `npm --prefix agents-plugin-tool/frontend run verify` passed 2,748 tests with 0 failures/skips (`exec_comply-fiddle-deranged`).
+- Final verification: `exec_putt-almanac-earring` on `w5090`, source HEAD `4e31390416c5cf4465722ec83f8a341a15a893f0`, exited 0. Linux and Windows `go vet ./...` passed; both targeted packages ran with `-count=1 -v`; direct session suites passed 26/26; race asset/source-map checks passed. Complete log: `ai-docs/.cache/loaf-phase4-final/gate.log` (SHA256 `79e9c29643a9148e7a962f2d77955579bac1808f64f4501538060ce7e2e05696`). Summary: 394 Go pass records including subtests, 0 FAIL, 0 SKIP, no Node failures/skips. Actual source-map test names were selected explicitly for the race gate.
+- Syntax/assembly/LF/size contracts passed for all touched assets: every non-grandfathered asset remains strictly below 40,960 bytes; the ticket's named oversized exceptions received only the required instrumentation. No generated assets, empty plan stubs, command-modal or dashboard-shell-host changes were committed.
+- Review: one fresh `code-review-lite` pass over `d7dd898d..ff6427fc`; its sole Important finding was resolved by `c768a3e` and regression coverage. Full artifact: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@bea3fc17/review-paths/1c9d8674-01-findings.md`. No open findings; no re-review under lite policy.
+- Decisions: strictly T0 client-only changes. Verification also repaired two pre-existing fixture contracts: capture assertions now check attributed ask-row identity instead of impossible raw creation text, and companion timing injects cost into the subsystem actually called by the spring stepper. No linked visual reference required comparison. Branch retained for lead integration; nothing pushed or merged.
 
 ## Verification
 

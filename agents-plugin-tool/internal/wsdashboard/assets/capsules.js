@@ -624,16 +624,19 @@
       if (!field.dispatchEvent(forward)) e.preventDefault();
     });
     editor.addEventListener("input", function (e) {
-      e.stopPropagation(); syncPin(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
-      var meaningful = Array.prototype.filter.call(editor.childNodes, isMeaningful);
-      if (meaningful.length === 1 && meaningful[0].nodeName === "BR") {
-        text = "";
-        if (pinEl && meaningful[0].parentNode) {
-          meaningful[0].parentNode.removeChild(meaningful[0]);
-          if (mounted && focused(field)) select(0, 0);
+      var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: editor }, true) : null;
+      try {
+        e.stopPropagation(); syncPin(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
+        var meaningful = Array.prototype.filter.call(editor.childNodes, isMeaningful);
+        if (meaningful.length === 1 && meaningful[0].nodeName === "BR") {
+          text = "";
+          if (pinEl && meaningful[0].parentNode) {
+            meaningful[0].parentNode.removeChild(meaningful[0]);
+            if (mounted && focused(field)) select(0, 0);
+          }
         }
-      }
-      syncEmpty(); offsets(); notify(before);
+        syncEmpty(); offsets(); notify(before);
+      } finally { if (inputTok) inputJank.end(inputTok); }
     });
     editor.addEventListener("compositionstart", function () { composing = true; field.dispatchEvent(new Event("compositionstart")); });
     // compositionupdate fires before the DOM shows the new text, and an IME

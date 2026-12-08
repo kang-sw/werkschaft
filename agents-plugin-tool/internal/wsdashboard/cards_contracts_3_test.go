@@ -78,6 +78,7 @@ func TestBoardPinnedClosedPagesCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	runNode(t, "pinned closed pages count", "var CARDS = "+string(lit)+";\n"+cardsDOM+`
+var boardSwapGen = 0;
 // Browser APIs used by keepTopicHead during the real morph.
 Object.defineProperty(El.prototype, "attributes", { get: function () {
   var self = this; return Object.keys(this.attrs).map(function (name) { return { name: name, value: self.attrs[name] }; });

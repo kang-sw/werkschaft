@@ -28,6 +28,10 @@ type composerRunnerFake struct {
 	handErr error
 }
 
+func (r *composerRunnerFake) ComposerRoot(id string) (wsagent.ExecOwner, string, error) {
+	return r.target.Owner, r.target.Root, r.err
+}
+
 func (r *composerRunnerFake) ComposerOpen(id string) (uint64, error) {
 	return r.target.Owner.Gen, r.err
 }

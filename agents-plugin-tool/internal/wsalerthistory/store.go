@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,22 +39,25 @@ var (
 )
 
 type Entry struct {
-	AlertID      string `json:"alert_id"`
-	Kind         string `json:"kind"`
-	Urgency      string `json:"urgency"`
-	ReplyID      string `json:"reply_id"`
-	SessionLabel string `json:"session_label,omitempty"`
-	Worktree     string `json:"worktree,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	Topic        string `json:"topic,omitempty"`
-	Title        string `json:"title"`
-	Message      string `json:"message,omitempty"`
-	AlarmID      string `json:"alarm_id,omitempty"`
-	Condition    string `json:"condition,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	CreatedAt    string `json:"created_at"`
-	ReadAt       string `json:"read_at,omitempty"`
-	DismissedAt  string `json:"dismissed_at,omitempty"`
+	Command      *Command `json:"command,omitempty"`
+	OpenGen      uint64   `json:"-"`
+	WorktreeRoot string   `json:"-"`
+	AlertID      string   `json:"alert_id"`
+	Kind         string   `json:"kind"`
+	Urgency      string   `json:"urgency"`
+	ReplyID      string   `json:"reply_id"`
+	SessionLabel string   `json:"session_label,omitempty"`
+	Worktree     string   `json:"worktree,omitempty"`
+	Branch       string   `json:"branch,omitempty"`
+	Topic        string   `json:"topic,omitempty"`
+	Title        string   `json:"title"`
+	Message      string   `json:"message,omitempty"`
+	AlarmID      string   `json:"alarm_id,omitempty"`
+	Condition    string   `json:"condition,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	CreatedAt    string   `json:"created_at"`
+	ReadAt       string   `json:"read_at,omitempty"`
+	DismissedAt  string   `json:"dismissed_at,omitempty"`
 }
 type Snapshot struct {
 	Entries     []Entry // Newest first; callers must treat entries as read-only.
@@ -139,15 +143,33 @@ func Open(path string, opts ...Option) (*Store, error) {
 			return fail(err)
 		}
 	}
-	rows, err := db.Query("SELECT " + columns + " FROM alert_history ORDER BY seq")
+	if err = s.transaction(func(tx *sql.Tx) error { return ensureExtensions(context.Background(), tx) }); err != nil {
+		return fail(err)
+	}
+	rows, err := db.Query("SELECT " + columns + commandColumns + " FROM alert_history ORDER BY seq")
 	if err != nil {
 		return fail(err)
 	}
 	for rows.Next() {
 		var e Entry
-		if err = rows.Scan(&e.AlertID, &e.Kind, &e.Urgency, &e.ReplyID, &e.SessionLabel, &e.Worktree, &e.Branch, &e.Topic, &e.Title, &e.Message, &e.AlarmID, &e.Condition, &e.Reason, &e.CreatedAt, &e.ReadAt, &e.DismissedAt); err != nil {
+		var raw, status, execID, cmdError, executedAt string
+		var exitCode *int
+		if err = rows.Scan(&e.AlertID, &e.Kind, &e.Urgency, &e.ReplyID, &e.SessionLabel, &e.Worktree, &e.Branch, &e.Topic, &e.Title, &e.Message, &e.AlarmID, &e.Condition, &e.Reason, &e.CreatedAt, &e.ReadAt, &e.DismissedAt, &raw, &status, &execID, &exitCode, &cmdError, &executedAt, &e.OpenGen, &e.WorktreeRoot); err != nil {
 			rows.Close()
 			return fail(err)
+		}
+		if raw != "" {
+			var c Command
+			if err = json.Unmarshal([]byte(raw), &c); err != nil {
+				rows.Close()
+				return fail(err)
+			}
+			c.Status = status
+			c.ExecID = execID
+			c.ExitCode = exitCode
+			c.Error = cmdError
+			c.ExecutedAt = executedAt
+			e.Command = &c
 		}
 		s.entries = append(s.entries, e)
 	}
@@ -213,7 +235,7 @@ func (s *Store) transaction(fn func(*sql.Tx) error) error {
 func (s *Store) publish() {
 	snap := Snapshot{Entries: make([]Entry, len(s.entries))}
 	for i, e := range s.entries {
-		snap.Entries[len(s.entries)-1-i] = e
+		snap.Entries[len(s.entries)-1-i] = cloneEntry(e)
 		if e.ReadAt == "" {
 			snap.TotalUnread++
 			if e.Urgency == "alarm" {
@@ -236,7 +258,7 @@ func (s *Store) Snapshot() Snapshot {
 		if expired(e, now) {
 			continue
 		}
-		out.Entries = append(out.Entries, e)
+		out.Entries = append(out.Entries, cloneEntry(e))
 		if e.ReadAt == "" {
 			out.TotalUnread++
 			if e.Urgency == "alarm" {
@@ -253,6 +275,7 @@ func (s *Store) finish(changed bool) {
 	}
 }
 func (s *Store) Record(e Entry) (Entry, bool, error) {
+	e = cloneEntry(e)
 	s.mu.Lock()
 	changed := false
 	defer func() { s.finish(changed) }()
@@ -279,7 +302,7 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 	}
 	for _, old := range s.entries {
 		if old.AlertID == e.AlertID {
-			return old, false, nil
+			return cloneEntry(old), false, nil
 		}
 		if e.Kind == KindAlarmCancelled && e.AlarmID != "" && old.ReplyID == e.ReplyID && old.AlarmID == e.AlarmID && (old.Kind == KindAlarmFired || old.Kind == KindAlarmCancelled) {
 			return e, false, nil
@@ -288,8 +311,8 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 	next := append(append([]Entry(nil), s.entries...), e)
 	next, dropped := prune(next, s.clock())
 	err := s.transaction(func(tx *sql.Tx) error {
-		_, err := tx.Exec("INSERT INTO alert_history ("+columns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-			e.AlertID, e.Kind, e.Urgency, e.ReplyID, e.SessionLabel, e.Worktree, e.Branch, e.Topic, e.Title, e.Message, e.AlarmID, e.Condition, e.Reason, e.CreatedAt, e.ReadAt, e.DismissedAt)
+		_, err := tx.Exec("INSERT INTO alert_history ("+columns+commandColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			e.AlertID, e.Kind, e.Urgency, e.ReplyID, e.SessionLabel, e.Worktree, e.Branch, e.Topic, e.Title, e.Message, e.AlarmID, e.Condition, e.Reason, e.CreatedAt, e.ReadAt, e.DismissedAt, commandJSON(e.Command), commandValue(e.Command, "status"), commandValue(e.Command, "exec"), commandValue(e.Command, "exit"), commandValue(e.Command, "error"), commandValue(e.Command, "at"), e.OpenGen, e.WorktreeRoot)
 		if err != nil {
 			return err
 		}
@@ -302,7 +325,7 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 	s.ops.Add(1)
 	s.publish()
 	changed = true
-	return e, true, nil
+	return cloneEntry(e), true, nil
 }
 
 // update edits selected entries on a private copy and commits only changed rows.

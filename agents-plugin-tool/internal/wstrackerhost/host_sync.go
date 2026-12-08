@@ -3,6 +3,7 @@ package wstrackerhost
 
 import (
 	"context"
+	"errors"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"log"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 // a store's drawer opens. It is never throttled; its outcome is recorded
 // for every process. A store with no remote only reloads.
 func (h *Host) Check(ctx context.Context, id string) (wsledger.SyncReport, error) {
+	h.resetPollBackoff(id)
 	var rep wsledger.SyncReport
 	err := h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
 		if e.Remote == "" {
@@ -37,6 +39,7 @@ func (h *Host) Check(ctx context.Context, id string) (wsledger.SyncReport, error
 // collapses; its outcome is recorded for every process. With no remote it
 // closes the batch.
 func (h *Host) Sync(ctx context.Context, id string) (wsledger.SyncReport, error) {
+	h.resetPollBackoff(id)
 	var rep wsledger.SyncReport
 	err := h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
 		if e.Remote == "" {
@@ -101,6 +104,13 @@ func (h *Host) attempt(ctx context.Context, st *store, route string, timeout tim
 	rep, err := call(ctx)
 	if err != nil {
 		h.logSyncFailure(route, st.id, "ledger", started, timeout, err)
+	}
+	if err == nil {
+		h.resetPollBackoff(st.id)
+	}
+	// Local contention is not an offline remote. Leave persisted standing intact.
+	if route == "poll" && (errors.Is(err, wsledger.ErrBusy) || errors.Is(err, ErrStoreBusy)) {
+		return err
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()

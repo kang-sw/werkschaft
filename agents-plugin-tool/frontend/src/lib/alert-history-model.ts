@@ -1,3 +1,4 @@
+import { normalizeAlertCommand, commandStatus, type AlertCommand } from "./user-alert-command.ts";
 // Pure model for the topbar alarm-history bell: parses GET /api/alerts/history,
 // derives the trigger badge, filter counts and the unified row list the
 // popover patches by key. No DOM, no clock: callers pass `now`.
@@ -10,6 +11,7 @@ export type Filter = "all" | "unread" | "alarm" | "scheduled";
 export const FILTERS: readonly Filter[] = ["all", "unread", "alarm", "scheduled"];
 
 export type HistoryEntry = {
+  command?: AlertCommand;
   alert_id: string;
   kind: AlertKind;
   urgency: Urgency;
@@ -61,6 +63,7 @@ export type Badge = {
 export type RowTone = "normal" | "alarm" | "fired" | "cancelled" | "armed";
 
 export type Row = {
+  command?: AlertCommand;
   key: string;
   type: "entry" | "armed";
   id: string;
@@ -110,6 +113,7 @@ function parseEntry(raw: unknown): HistoryEntry | null {
     created_at: str(o.created_at),
     read_at: str(o.read_at),
     session_available: o.session_available === true,
+    ...(normalizeAlertCommand(o.command) ? { command: normalizeAlertCommand(o.command)! } : {}),
   };
 }
 
@@ -269,6 +273,7 @@ function entryRow(e: HistoryEntry, t: TranslateFn): Row {
   const tone: RowTone =
     e.kind === "alarm_cancelled" ? "cancelled" : e.kind === "alarm_fired" ? (e.urgency === "alarm" ? "alarm" : "fired") : e.urgency;
   return {
+    ...(e.command ? { command: e.command } : {}),
     key: "e:" + e.alert_id,
     type: "entry",
     id: e.alert_id,
@@ -334,6 +339,7 @@ export function buildRows(p: HistoryPayload | null, f: Filter, t: TranslateFn): 
 export function rowSignature(row: Row, timeText: string): string {
   return [
     row.tone, row.title, row.preview, row.condition, row.label, row.session, row.place,
+    row.command ? commandStatus(row.command) : "", row.command?.exec_id ?? "", row.command?.revision ?? 0,
     row.topic, row.createdAt, timeText, row.unread ? "1" : "0", row.sessionAvailable ? "1" : "0",
   ].join("\u0001");
 }
