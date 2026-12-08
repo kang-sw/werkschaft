@@ -544,19 +544,6 @@
     "261208-feat-ws-dashboard-file-card-scroll-preservation": {
       "registered_at": "2026-12-08T01:40:29Z"
     },
-    "261208-feat-ws-dashboard-loaf-phase4-slicing-and-attribution": {
-      "registered_at": "2026-12-08T00:53:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T01:10:22Z",
-        "impl": {
-          "branch": "impl/develop/mug-atlas-amaze"
-        }
-      }
-    },
     "261208-feat-ws-exec-locked-wave2a-nslots-qos-priority-and-job-compat": {
       "registered_at": "2026-12-08T01:26:24Z",
       "lease": {
@@ -574,7 +561,17 @@
       "registered_at": "2026-12-08T01:26:19Z"
     },
     "261208-feat-wsledger-sigcache-persistence-poll-backoff-and-wsindex-lock": {
-      "registered_at": "2026-12-08T02:36:10Z"
+      "registered_at": "2026-12-08T02:36:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T03:09:03Z",
+        "impl": {
+          "branch": "impl/develop/crock-blend-kick"
+        }
+      }
     },
     "261208-feat-wsmailbox-adaptive-rotation-and-history-byte-cap": {
       "registered_at": "2026-12-08T01:37:34Z",
