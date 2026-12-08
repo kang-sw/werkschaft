@@ -184,3 +184,21 @@ env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsinsights ./internal/
 env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run '^Test(Insights|Audit|StartupObservability)'
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
+
+### Verification checkpoint (63edc77d7) - 2026-12-08
+
+- Implementation checkpoints: Phase 1 source and regressions in `2ec394916b73a58b262db417edb1e411180a716c`; Phase 2 source and regressions in `63edc77d74bffea6fd0a146be6fd03fd04e673ae`. Phase Results remain pending final verification and independent review.
+- Targeted remote run `exec_resisting-thieving-living` passed the new watermark, overflow, hydration, pacing, async report, fingerprint, metadata, and inventory backend tests; the overall command failed because four browser tests failed. This is not a completed 0-FAIL gate.
+- Retried browser verification after building all 45 frontend bundles and package assets, in `exec_reword-hardy-scorebook` (remote job `3e4d722e36b94bf280035fa591d1a8a4`). Full output was read. Result: exit 1; four failing tests, zero skipped tests:
+  - `TestAuditViewBrowser`: missing audit row `c1`, timeout; console 404/503.
+  - `TestAuditViewPhase2Browser`: rendered ConvEntry data-at assertion got 13; console 404/503.
+  - `TestAuditViewPhase3Browser`: missing audit row `p3-c-multi`, timeout; console 404/503.
+  - `TestInsightsPageBrowser`: four console HTTP 503 errors.
+- Building generated assets did not resolve the repeated browser symptoms. Exact failing endpoints and whether the failure reproduces at the base remain unverified. Worker Protocol non-convergence requires a higher-tier retry after this second failure. No further test retry or review was attempted.
+- Pending: diagnose browser fixtures/endpoints, full affected package and race gates, testwait ratchet, Windows vet, independent code-review-lite over `develop...HEAD`, all three Phase Results, ticket closure and verification. No merge or push occurred.
+
+Exact repeated browser command (all Go work remote):
+
+```bash
+bash D:/sys_lock.sh remote w5090 parallel-run drainage-insights 15 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\eastcoast-manpower-irritate' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; export WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright WS_INSIGHTS_SAMPLE_DIR=/tmp/drainage-insights-samples; cd agents-plugin-tool && node frontend/build.mjs --install && python3 scripts/generate-package-assets.py && env -u WS_MCP_NAMESPACE go test -v -count=1 ./internal/wsdashboard -run "^Test(AuditView.*Browser|InsightsPageBrowser)$"'
+```
