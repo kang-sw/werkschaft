@@ -54,6 +54,10 @@ Live performance diagnosis on 2026-12-08 (Windows with AhnLab V3) identified two
    - `gitWatch` is evaluated once when the SSE/WebSocket stream opens (`sse.go#L298-L313`): if an ended session is later resumed (`EndedAt` clears) while an already-open tab stays connected, periodic `gitWatcher` polling resumes on stream reconnect.
    - When `s.EndedAt != ""` and no live session watches `s.Project`, `d.git.badge(view.Project)` (`gitbadge.go#L440-L451`) returns `&GitBadge{State: gitPending, Root: root}` (0 `git` spawns). `dashboard-gitpage.js#L70-L95` already handles `data-state="pending"` cleanly without marking `data-norepo`, opening the Git page explicitly still serves on-demand `GET /s/<reply-id>/git/status` (`gitdrawer.go#L161-L175`) without starting background polling (`POST /s/<reply-id>/git` at `gitbadge.go#L554-L575` is a 204 no-op when unwatched; `d.git.follow` at `gitbadge.go#L404-L426` is already a no-op when `r == nil || r.viewers == 0`).
 
+6. **Mandatory owner scope override (2026-12-08 12:06 KST):**
+   - owner dropped ended-session gitWatcher edit. Omit the `wsdashboard/sse.go` guard and every related gitWatcher/SSE test. Phase 1 implements only the worktree-list admin-dir optimization, request cancellation/30s timeout, and bounded four-worker listing. This overrides the earlier ended-session scope and verification entries.
+   - Preserve hosted callers' Git environment semantics as well as the daemon `GIT_DIR` guard: `Server.gitRunner` uses the caller environment (`internal/mcp/process_env.go:411-416,460-462`), and `ExecRunner` applies its `Env` overlay (`internal/wsgit/git.go:33-52`). Admin discovery must fall back to Git for a caller/runner `GIT_DIR` override too.
+
 ## Constraints
 
 - Convention: `ai-docs/manuals/shipped-surface-boundary.md` (declared for `agents-plugin-wsflow/`, `agents-plugin-tool/`)

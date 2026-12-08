@@ -34,9 +34,27 @@ type worktreeLease struct {
 	AcquiredAt    string `json:"acquired_at"`
 }
 
-// worktreeAdminDir resolves wtPath's Git admin directory. --absolute-git-dir
-// is required: plain --git-dir can return a relative path.
+// worktreeAdminDir resolves an existing Git admin directory without spawning
+// Git when possible. An explicit GIT_DIR or an unresolved .git entry uses Git
+// discovery; --absolute-git-dir keeps that fallback independent of cwd.
 func worktreeAdminDir(ctx context.Context, runner wsgit.Runner, wtPath string) (string, error) {
+	gitDirOverride := os.Getenv("GIT_DIR") != ""
+	// Hosted callers carry their own environment, distinct from the daemon
+	// process. Preserve the same GIT_DIR selection as the runner's git calls.
+	if r, ok := runner.(wsgit.ExecRunner); ok {
+		env := os.Environ()
+		if r.Environ != nil {
+			env = r.Environ()
+		}
+		gitDirOverride = gitDirOverride || newProcEnv(append(env, r.Env...)).get("GIT_DIR") != ""
+	}
+	if !gitDirOverride {
+		if dir := wsgit.WorktreeAdminDirNoSpawn(wtPath); dir != "" {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return dir, nil
+			}
+		}
+	}
 	dir, err := wtRun(ctx, runner, wtPath, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", fmt.Errorf("resolve git admin dir of %q: %v", wtPath, err)
@@ -98,7 +116,11 @@ func readWorktreeLease(ctx context.Context, runner wsgit.Runner, wtPath string) 
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, worktreeLeaseFileName))
+	return readWorktreeLeaseFromDir(dir)
+}
+
+func readWorktreeLeaseFromDir(adminDir string) (*worktreeLease, error) {
+	data, err := os.ReadFile(filepath.Join(adminDir, worktreeLeaseFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
