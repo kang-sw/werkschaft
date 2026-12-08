@@ -528,6 +528,9 @@
     "261208-feat-user-command-locked-steps-and-pipeline-runner": {
       "registered_at": "2026-12-08T08:19:35Z"
     },
+    "261208-feat-whiteboard-log-auto-fold-and-reply-entry": {
+      "registered_at": "2026-12-08T11:03:27Z"
+    },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
