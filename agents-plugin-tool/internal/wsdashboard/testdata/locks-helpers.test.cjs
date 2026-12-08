@@ -349,12 +349,17 @@ test('idle: the only timer is the 1s interval gated on open and visible; a frame
 // The gesture handlers run against stub DOM state on a pinned clock: a 1000 px
 // track at x=100, the modal open, one live view.
 function gestureEnv() {
-  const g = { rendered: 0, tips: 0, frames: [], cancelled: 0, captured: [], released: [], cls: new Set(), reduced: false };
+  const g = { rendered: 0, tips: 0, frames: [], cancelled: 0, captured: [], released: [], cls: new Set(), reduced: false, wl: new Map() };
   const clock = { now: NOW };
   const env = vm.createContext({
     Date: class extends Date { static now() { return clock.now; } },
     Math,
-    window: { matchMedia: () => ({ matches: g.reduced }) },
+    window: {
+      matchMedia: () => ({ matches: g.reduced }),
+      // Window listeners the gesture arms for one press, by event name.
+      addEventListener(t, fn) { if (!g.wl.has(t)) g.wl.set(t, new Set()); g.wl.get(t).add(fn); },
+      removeEventListener(t, fn) { if (g.wl.has(t)) g.wl.get(t).delete(fn); },
+    },
     lkTipHide() { g.tips++; },
     lkRenderTimeline() { g.rendered++; },
     requestAnimationFrame(fn) { g.frames.push(fn); return g.frames.length; },
@@ -700,6 +705,86 @@ test('momentum: pointerdown, zoom, presets, steps, NOW and close all brake it', 
   assert.deepEqual([late.lk.fling, late.frames.length, late.rendered], [null, 1, r], 'a closed modal paints nothing and stops');
   // lkTick skips the 30 s relayout while coasting, like during a drag.
   assert.match(modelSrc, /&& !lk\.drag && !lk\.fling &&/);
+});
+
+test('gestures: a press released outside the scroller ends on window events, never pans on hover, and leaks no listener', () => {
+  const armed = g => ['pointerup', 'pointercancel', 'blur'].map(t => (g.wl.get(t) || new Set()).size);
+  const mouseMove = (x, buttons) => ({ pointerId: 7, pointerType: 'mouse', buttons, clientX: x, clientY: 300, timeStamp: 1000 });
+  // pointerdown arms the three window listeners; a release outside (window pointerup) clears the press.
+  const g = gestureEnv(), lk = g.lk;
+  g.env.lkOnDown(downEv());
+  assert.deepEqual(armed(g), [1, 1, 1]);
+  g.env.lkOnMove(mouseMove(501, 1));
+  assert.ok(lk.drag && !lk.drag.on, 'still below the 3 px threshold');
+  [...g.wl.get('pointerup')][0]({ type: 'pointerup', pointerId: 7, timeStamp: 1010 });
+  assert.equal(lk.drag, null);
+  assert.deepEqual([armed(g), g.frames.length, lk.fling], [[0, 0, 0], 0, null], 'no inertia, no leaked listeners');
+  // Re-entering with no button held does not pan and does not need a prior release.
+  const h = gestureEnv(), s0 = h.lk.span;
+  h.env.lkOnDown(downEv());
+  h.env.lkOnMove(mouseMove(560, 0));
+  assert.equal(h.lk.drag, null, 'a buttonless mouse move aborts the press');
+  assert.deepEqual([h.lk.follow, h.lk.span, h.lk.noClick, h.frames.length, h.lk.fling, armed(h)], [true, s0, false, 0, null, [0, 0, 0]]);
+  h.env.lkOnDown(downEv({ pointerId: 8 }));
+  assert.equal(h.lk.drag.id, 8, 'the next pointerdown starts a fresh press');
+  // The same abort ends an active pan without a coast and repaints once.
+  const a = gestureEnv();
+  a.env.lkOnDown(downEv());
+  a.env.lkOnMove(mouseMove(560, 1));
+  assert.equal(a.lk.drag.on, true);
+  const r0 = a.rendered, f0 = a.frames.length;
+  a.env.lkOnMove(mouseMove(620, 0));
+  assert.deepEqual([a.lk.drag, a.lk.fling, a.rendered, a.cls.has('is-panning'), armed(a)], [null, null, r0 + 1, false, [0, 0, 0]]);
+  assert.equal(a.frames.length, f0, 'no coast frame');
+  // A touch move reports buttons 1 for its contact and is never aborted by this guard.
+  const t = gestureEnv();
+  t.env.lkOnDown(downEv());
+  t.env.lkOnMove({ pointerId: 7, pointerType: 'touch', buttons: 0, clientX: 560, clientY: 300, timeStamp: 1000 });
+  assert.equal(t.lk.drag.on, true);
+  // Window blur and pointercancel end the press like a release without a coast.
+  for (const type of ['blur', 'pointercancel']) {
+    const b = gestureEnv();
+    b.env.lkOnDown(downEv());
+    b.env.lkOnMove(mouseMove(560, 1));
+    [...b.wl.get(type)][0]({ type, pointerId: 7, timeStamp: 1050 });
+    assert.deepEqual([b.lk.drag, b.lk.fling, armed(b)], [null, null, [0, 0, 0]], type);
+  }
+  // Closing the modal mid-press tears the listeners down.
+  const c = gestureEnv();
+  c.env.lkOnDown(downEv());
+  c.env.lkGestureEnd(true);
+  assert.deepEqual(armed(c), [0, 0, 0]);
+  // The scroller no longer owns the release; only pointerdown/move stay on it.
+  assert.doesNotMatch(viewSrc, /sc\.addEventListener\("pointer(up|cancel)"/);
+});
+
+test('session icons: every kind resolves to real SVG content and never undefined', () => {
+  const made = [];
+  const node = html => ({ html, cls: '', style: {}, children: [], setAttribute(k, v) { if (k === 'class') this.cls = v; }, appendChild(c) { this.children.push(c); return c; } });
+  const env = vm.createContext({
+    lkEl: (tag, cls, text) => Object.assign(node(''), { tag, cls, text }),
+    lkSvg: html => { const n = node(html); made.push(html); return n; },
+  });
+  vm.runInContext(extractBlock(viewSrc, /  var LK_ICO = /, /  \/\/ Literal keys keep/), env);
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), env);
+  vm.runInContext(extractBlock(viewSrc, /  \/\/ The vertical session tree/, /\n  function lkAppendBadges\(/), env);
+  const it = { session_path: { root_dir: 'worktree-261019-1353', branch: 'strata', lead_label: 'Main', subagents: ['Oracle', 'Build'] } };
+  const tree = env.lkTreeEl(it, 'x');
+  assert.deepEqual(Array.from(tree.children, r => r.cls), ['lk-tree-row is-root', 'lk-tree-row is-branch', 'lk-tree-row is-lead', 'lk-tree-row is-sub', 'lk-tree-row is-sub']);
+  assert.equal(made.length, 5, 'one icon per tree row');
+  const bar = env.lkBarLabel(it, 'lk-bar-lbl');
+  assert.equal(made.length, 7, 'branch and root each add an icon to the bar label');
+  assert.ok(made.every(h => typeof h === 'string' && h.length > 8 && h.startsWith('<') && !/undefined/.test(h)), 'every icon has real markup');
+  // Each kind draws its own glyph.
+  const ico = k => env.LK_ICO[env.LK_KIND_ICO[k]];
+  assert.deepEqual(['root', 'branch', 'lead', 'sub'].map(k => !!ico(k)), [true, true, true, true]);
+  assert.equal(new Set(['root', 'branch', 'lead', 'sub'].map(ico)).size, 4);
+  assert.equal(made[0], ico('root'));
+  assert.equal(bar.children.filter(c => /lk-bp-ctx/.test(c.cls)).length, 2);
+  // No LK_ICO[...] read can miss a key: names passed directly or through the kind map all exist.
+  for (const m of viewSrc.matchAll(/LK_ICO\.(\w+)/g)) assert.ok(env.LK_ICO[m[1]], 'LK_ICO.' + m[1]);
+  for (const m of viewSrc.matchAll(/lkBtn\("[^"]*", [^,]+, "([a-z]+)"/g)) assert.ok(env.LK_ICO[m[1]], 'lkBtn icon ' + m[1]);
+  for (const k of Object.values(env.LK_KIND_ICO)) assert.ok(env.LK_ICO[k], 'kind icon ' + k);
 });
 
 test('history timeout badge and exit chip follow outcome rather than exit 124', () => {

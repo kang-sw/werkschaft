@@ -17,6 +17,8 @@
     agent: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/>',
     caret: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
   };
+  // The icon each session-path kind (tree rows and bar context) draws.
+  var LK_KIND_ICO = { root: "folder", branch: "branch", lead: "agent", sub: "caret" };
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
     all: "js.lk.f.all", queued: "js.lk.f.queued", running: "js.lk.st.running", syncing: "js.lk.st.syncing", fetching: "js.lk.st.fetching",
@@ -139,8 +141,8 @@
     sc.addEventListener("wheel", lkOnWheel, { passive: false });
     sc.addEventListener("pointerdown", lkOnDown);
     sc.addEventListener("pointermove", lkOnMove);
-    sc.addEventListener("pointerup", lkOnUp);
-    sc.addEventListener("pointercancel", lkOnUp);
+    // The release listeners live on window, attached per press by lkOnDown, so
+    // letting go outside the scroller before the 3 px threshold still ends the press.
     // A drag that began on a bar must not select it on release.
     sc.addEventListener("click", function (e) {
       if (!lk.noClick) return;
@@ -203,10 +205,19 @@
     lk.noClick = false;
     var b = lkCurView();
     lk.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: r.width, start: b.viewStart, span: b.span, on: false, samples: [] };
+    window.addEventListener("pointerup", lkOnUp);
+    window.addEventListener("pointercancel", lkOnUp);
+    window.addEventListener("blur", lkOnUp);
   }
   function lkOnMove(e) {
     var d = lk.drag;
     if (!d || e.pointerId !== d.id) return;
+    // A mouse button released where no pointerup reached us: the press is over.
+    if (e.pointerType === "mouse" && !(e.buttons & 1)) {
+      lkGestureEnd();
+      if (d.on) lkRenderTimeline();
+      return;
+    }
     var dx = e.clientX - d.x;
     if (!d.on) {
       if (Math.hypot(dx, e.clientY - d.y) <= LK_DRAG_PX) return;
@@ -225,11 +236,11 @@
   }
   function lkOnUp(e) {
     var d = lk.drag;
-    if (!d || e.pointerId !== d.id) return;
+    if (!d || (e.type !== "blur" && e.pointerId !== d.id)) return;
     lkGestureEnd();
     if (!d.on) return;
     lkRenderTimeline();
-    if (e.type !== "pointercancel") lkFlingStart(lkVelocity(d.samples, e.timeStamp), d.w);
+    if (e.type !== "pointercancel" && e.type !== "blur") lkFlingStart(lkVelocity(d.samples, e.timeStamp), d.w);
   }
   // Momentum: after a brisk flick the window keeps panning and decays. One
   // frame at a time, armed only while it coasts; any new input, a boundary,
@@ -262,6 +273,9 @@
     var d = lk.drag;
     if (closing) lkStopInertia();
     lk.drag = null;
+    window.removeEventListener("pointerup", lkOnUp);
+    window.removeEventListener("pointercancel", lkOnUp);
+    window.removeEventListener("blur", lkOnUp);
     if (lk.raf && (closing || d && d.on)) { cancelAnimationFrame(lk.raf); lk.raf = 0; }
     if (!lk.E) return;
     lk.E.scroll.classList.remove("is-panning");
@@ -562,7 +576,7 @@
     lkSessionTree(it).forEach(function (r) {
       var row = box.appendChild(lkEl("div", "lk-tree-row is-" + r.kind));
       if (r.depth) row.style.paddingLeft = "calc(10px + " + r.depth * 12 + "px)";
-      row.appendChild(lkSvg(LK_ICO[r.kind === "sub" ? "caret" : r.kind === "lead" ? "agent" : r.kind])).setAttribute("class", "lk-tree-ico");
+      row.appendChild(lkSvg(LK_ICO[LK_KIND_ICO[r.kind]])).setAttribute("class", "lk-tree-ico");
       row.appendChild(lkEl("span", "lk-tree-txt", r.text));
     });
     return box;
@@ -575,7 +589,7 @@
     [["branch", p.branch], ["root", p.root]].forEach(function (c) {
       if (!c[1]) return;
       var x = box.appendChild(lkEl("span", "lk-bp-ctx is-" + c[0]));
-      x.appendChild(lkSvg(LK_ICO[c[0]])).setAttribute("class", "lk-bp-ico");
+      x.appendChild(lkSvg(LK_ICO[LK_KIND_ICO[c[0]]])).setAttribute("class", "lk-bp-ico");
       x.appendChild(lkEl("span", "lk-bp-txt", c[1]));
     });
     return box;
