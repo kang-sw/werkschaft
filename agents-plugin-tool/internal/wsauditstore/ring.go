@@ -103,9 +103,10 @@ const sourceBudget = int(HeaderBound) - lostBudget - 4<<10
 const maxReasonBytes = 256
 
 type segment struct {
-	seq    uint64
-	size   int64
-	events int // retained events that live in this segment
+	modified time.Time // generation identity from listing or rotation seal
+	seq      uint64
+	size     int64
+	events   int // retained events that live in this segment
 	// content distinguishes a header-only segment from one holding control
 	// lines or events, without inspecting the file before a compaction cut.
 	content bool
@@ -119,7 +120,8 @@ type ring struct {
 	dir     string
 
 	segs        []segment
-	file        *os.File // newest segment, held open for appends
+	file        *os.File       // newest segment, held open for appends
+	seal        func(*segment) // optional writer hook, called after closing the prior tail
 	forceRotate bool
 	readOnly    error
 	// windowSeq is the segment of the latest indexed compaction, or zero
@@ -141,6 +143,7 @@ type ring struct {
 	// was not the first, or it dropped one since. Time retention and session
 	// deletion remove the whole directory, so a ring started afterwards
 	// begins uncut.
+	archived bool // older RAW events moved to cold storage; guarded by view
 	cut      bool
 	readers  map[uint64]*segmentReader // held handles, guarded by view
 	unloaded bool                      // a retired ring retries through the store

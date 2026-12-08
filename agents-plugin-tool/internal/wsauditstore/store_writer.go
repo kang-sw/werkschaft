@@ -141,12 +141,14 @@ func (s *Store) handle(j job) {
 		s.applyScanResult(j.scan)
 	case jobScanComplete:
 		s.inventoryReady = true
+		s.reconcileArchives()
 		s.enforceCaps()
 		if s.sweepDeferred {
 			s.sweepDeferred = false
 			s.sweep()
 		}
 	case jobSweep:
+		s.retentionStarted = true
 		s.sweep()
 	case jobUnloadIdle:
 		if j.reply == nil {
@@ -188,6 +190,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	end := info.changing() // recovery may truncate a torn tail
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
+	s.attachSegmentInventory(info, r)
 	if err := r.recover(); err != nil {
 		end()
 		return nil, err
@@ -196,6 +199,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
 	info.markScanned()
+	s.segments.syncRaw(info.dir, session, r.segs)
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
@@ -223,6 +227,7 @@ func (s *Store) account(info *sessionInfo) {
 	if info.ring == nil {
 		return
 	}
+	s.segments.syncRaw(info.dir, info.session, info.ring.segs)
 	s.mu.Lock()
 	s.total += info.ring.bytes - info.bytes
 	info.bytes = info.ring.bytes
@@ -313,6 +318,7 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 		s.makeRoom(info, n, protect)
 	})
 	s.noteEvictErr(info)
+	s.segments.syncRaw(info.dir, info.session, r.segs)
 	s.mu.Lock()
 	s.total += r.bytes - info.bytes
 	info.bytes = r.bytes

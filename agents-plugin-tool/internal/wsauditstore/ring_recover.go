@@ -151,7 +151,7 @@ func listSegments(dir string) ([]segment, time.Time, error) {
 		if err != nil {
 			continue
 		}
-		segs = append(segs, segment{seq: seq, size: info.Size()})
+		segs = append(segs, segment{seq: seq, size: info.Size(), modified: info.ModTime()})
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}

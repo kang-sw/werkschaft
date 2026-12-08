@@ -50,6 +50,12 @@ type Options struct {
 	// Root is the audit store directory; each session's ring is a
 	// subdirectory keyed by session ID.
 	Root string
+	// ArchiveRoot holds cold segments outside Root; empty selects its sibling
+	// named filepath.Base(Root)+"-archive".
+	ArchiveRoot string
+	// IsAlive reads an in-memory registry on the writer, with no store locks.
+	// Nil conservatively protects every known session; unknown IDs are closed.
+	IsAlive func(session string) bool
 	// Limits are the byte caps and retention; the zero value uses
 	// DefaultLimits. Invalid limits are clamped with a logged warning.
 	Limits Limits
@@ -218,12 +224,16 @@ type Store struct {
 	pins     map[string]int            // refcounted active captures, by dir name
 	total    int64
 
-	inventoryReady bool // writer owned
-	sweepDeferred  bool // writer owned
-	scanCancel     context.CancelFunc
-	scanDone       chan struct{}
-	scanWG         sync.WaitGroup
-	scanErrors     atomic.Uint64
+	archiveTemps     map[string]int64 // failed private-temp cleanup, writer owned
+	archiveDeleted   map[string]bool  // explicit deletions fence in-flight archive scans
+	segments         *segmentInventory
+	retentionStarted bool // registry startup gate, writer owned
+	inventoryReady   bool // writer owned
+	sweepDeferred    bool // writer owned
+	scanCancel       context.CancelFunc
+	scanDone         chan struct{}
+	scanWG           sync.WaitGroup
+	scanErrors       atomic.Uint64
 
 	idx        *indexLog                 // writer goroutine only
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only
@@ -246,6 +256,11 @@ var _ wsaudit.SourcedSink = (*Store)(nil)
 func Open(opts Options) (*Store, error) {
 	if opts.Root == "" {
 		return nil, errors.New("wsauditstore: root is required")
+	}
+	var err error
+	opts.ArchiveRoot, err = archiveRoot(opts.Root, opts.ArchiveRoot)
+	if err != nil {
+		return nil, err
 	}
 	if opts.ScanPace == nil {
 		opts.ScanPace = time.After
@@ -287,8 +302,9 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		opts: opts, limits: limits,
-		wake: make(chan struct{}, 1), done: make(chan struct{}),
+		opts: opts, limits: limits, segments: newSegmentInventory(), archiveDeleted: map[string]bool{}, archiveTemps: map[string]int64{},
+		retentionStarted: !opts.DeferFirstSweep,
+		wake:             make(chan struct{}, 1), done: make(chan struct{}),
 		sessions: map[string]*sessionInfo{}, resident: map[*sessionInfo]struct{}{},
 		pins: map[string]int{}, idx: idx, dirty: map[*sessionInfo]struct{}{},
 	}
@@ -328,7 +344,7 @@ func Open(opts Options) (*Store, error) {
 	s.scanCancel, s.scanDone = cancel, make(chan struct{})
 	s.scanWG.Add(1)
 	go s.run()
-	go s.scanInventory(scanCtx, targets)
+	go s.scanInventory(scanCtx, targets, recorded)
 	return s, nil
 }
 

@@ -1,0 +1,223 @@
+package wsauditstore
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// segmentIdentity includes the source mtime, not just its sequence. An older
+// writer may delete a RAW directory and start again at sequence one.
+type segmentIdentity struct {
+	dir  string
+	seq  uint64
+	seal int64
+}
+
+// retainedSegment describes physical representations; both may exist after a
+// committed freeze whose RAW unlink failed. No decoded bodies or handles live
+// here. rawSize is -1 for an archive discovered without opening its body.
+type retainedSegment struct {
+	id            segmentIdentity
+	session       string
+	rawSize       int64
+	archiveSize   int64
+	archiveName   string
+	archiveCopies []archiveCopyInfo
+	raw           bool
+	sealed        bool
+}
+
+type archiveCopyInfo struct {
+	name string
+	size int64
+}
+
+// segmentInventory has one writer. Readers copy metadata under mu and release
+// it before opening files. Revision changes on representation/identity changes,
+// not on every byte appended to the unsealed tail.
+type segmentInventory struct {
+	mu       sync.RWMutex
+	entries  map[segmentIdentity]retainedSegment
+	raw      map[string]map[uint64]segmentIdentity
+	revision uint64
+}
+
+func newSegmentInventory() *segmentInventory {
+	return &segmentInventory{entries: map[segmentIdentity]retainedSegment{}, raw: map[string]map[uint64]segmentIdentity{}}
+}
+
+func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
+	i.mu.RLock()
+	out := make([]retainedSegment, 0)
+	for _, seg := range i.entries {
+		if dir == "" || seg.id.dir == dir {
+			seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
+			out = append(out, seg)
+		}
+	}
+	rev := i.revision
+	i.mu.RUnlock()
+	sort.Slice(out, func(a, b int) bool {
+		x, y := out[a].id, out[b].id
+		if x.seal != y.seal {
+			return x.seal < y.seal
+		}
+		if x.dir != y.dir {
+			return x.dir < y.dir
+		}
+		return x.seq < y.seq
+	})
+	return out, rev
+}
+
+var archivePattern = regexp.MustCompile(`^seg-([0-9]{16})-(-?[0-9]+)-([0-9a-f]{32})\.jsonl\.gz$`)
+
+const archiveTempPrefix = ".freeze-"
+
+func parseArchive(dir, name string, size int64) (retainedSegment, bool) {
+	m := archivePattern.FindStringSubmatch(name)
+	if m == nil {
+		return retainedSegment{}, false
+	}
+	seq, e1 := strconv.ParseUint(m[1], 10, 64)
+	seal, e2 := strconv.ParseInt(m[2], 10, 64)
+	if e1 != nil || e2 != nil || seq == 0 {
+		return retainedSegment{}, false
+	}
+	return retainedSegment{id: segmentIdentity{dir, seq, seal}, rawSize: -1,
+		archiveSize: size, archiveName: name, sealed: true}, true
+}
+
+func archiveName(id segmentIdentity, unique string) string {
+	return fmt.Sprintf("seg-%016d-%d-%s.jsonl.gz", id.seq, id.seal, unique)
+}
+
+// archiveRoot resolves without touching disk; Open must not list another root.
+// Reject nesting in either direction: an old removeAll(Root/session) must never
+// be able to remove the only frozen copy.
+func archiveRoot(root, archive string) (string, error) {
+	if archive == "" {
+		archive = filepath.Join(filepath.Dir(root), filepath.Base(root)+"-archive")
+	}
+	r, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	a, err := filepath.Abs(archive)
+	if err != nil {
+		return "", err
+	}
+	inside := func(parent, child string) bool {
+		rel, err := filepath.Rel(parent, child)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if inside(r, a) || inside(a, r) {
+		return "", errors.New("wsauditstore: RAW and archive roots must be separate directories")
+	}
+	return archive, nil
+}
+
+// syncRaw applies a ring's bounded RAW metadata after a writer action. It never
+// walks cold history or touches disk. Older archived generations are kept.
+func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	old := i.raw[dir]
+	next := make(map[uint64]segmentIdentity, len(segs))
+	for n, seg := range segs {
+		seal := int64(0)
+		if !seg.modified.IsZero() {
+			seal = seg.modified.UnixNano()
+		}
+		id := segmentIdentity{dir, seg.seq, seal}
+		next[seg.seq] = id
+		entry := i.entries[id]
+		if !entry.raw {
+			i.revision++
+		}
+		entry.id, entry.session = id, session
+		entry.raw, entry.rawSize, entry.sealed = true, seg.size, n < len(segs)-1
+		i.entries[id] = entry
+	}
+	for seq, id := range old {
+		if replacement, ok := next[seq]; ok && replacement == id {
+			continue
+		}
+		entry := i.entries[id]
+		if entry.raw {
+			entry.raw = false
+			i.revision++
+			if entry.archiveName == "" {
+				delete(i.entries, id)
+			} else {
+				i.entries[id] = entry
+			}
+		}
+	}
+	if len(next) == 0 {
+		delete(i.raw, dir)
+	} else {
+		i.raw[dir] = next
+	}
+}
+
+func (i *segmentInventory) addArchive(seg retainedSegment) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	entry := i.entries[seg.id]
+	for _, copy := range entry.archiveCopies {
+		if copy.name == seg.archiveName {
+			return false
+		}
+	}
+	if entry.archiveName == "" {
+		if !entry.raw {
+			entry = seg
+			entry.archiveSize = 0
+		}
+		entry.archiveName = seg.archiveName
+	}
+	entry.archiveCopies = append(entry.archiveCopies, archiveCopyInfo{seg.archiveName, seg.archiveSize})
+	entry.archiveSize += seg.archiveSize
+	i.entries[seg.id] = entry
+	i.revision++
+	return true
+}
+
+func (i *segmentInventory) removeSession(dir string) int64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	var bytes int64
+	for id, seg := range i.entries {
+		if id.dir == dir {
+			bytes += seg.archiveSize
+			delete(i.entries, id)
+		}
+	}
+	delete(i.raw, dir)
+	i.revision++
+	return bytes
+}
+
+func (s *Store) alive(info *sessionInfo) bool {
+	// The writer owns session identity. Callback code runs with neither
+	// Store.mu nor info.mu held and must consult an in-memory registry only.
+	return info.session != "" && (s.opts.IsAlive == nil || s.opts.IsAlive(info.session))
+}
+
+func protectedSegment(seg retainedSegment, info *sessionInfo, alive bool) bool {
+	if !alive {
+		return false
+	}
+	start, known := info.window()
+	return !seg.sealed || !known || seg.id.seq >= start
+}
+
+func (seg retainedSegment) sealTime() time.Time { return time.Unix(0, seg.id.seal) }

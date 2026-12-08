@@ -217,6 +217,9 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 		if r.file != nil {
 			_ = closeFile(r.file)
 		}
+		if cur >= 0 && r.seal != nil {
+			r.seal(&r.segs[cur])
+		}
 		r.file = f
 		r.segs = append(r.segs, segment{seq: seq})
 		written, werr := writeFile(f, header)
@@ -288,26 +291,7 @@ func (r *ring) dropOldest() (int64, error) {
 		}
 		return 0, err
 	}
-	r.segs = r.segs[1:]
-	r.bytes -= seg.size
-	r.led.mu.Lock()
-	for _, id := range r.ids[:seg.events] {
-		if id != nil {
-			delete(r.led.retained, *id)
-		}
-	}
-	r.led.mu.Unlock()
-	r.view.Lock()
-	r.invalidateView()
-	r.events = append([]eventIndex(nil), r.events[seg.events:]...)
-	r.ids = append([]*wsaudit.SourceID(nil), r.ids[seg.events:]...)
-	r.cut = true
-	rd := r.readers[seg.seq]
-	delete(r.readers, seg.seq)
-	r.view.Unlock()
-	if rd != nil {
-		rd.release()
-	}
+	r.detachSegment(seg.seq, false)
 	return seg.size, nil
 }
 

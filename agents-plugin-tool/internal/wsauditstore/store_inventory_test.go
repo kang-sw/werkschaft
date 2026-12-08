@@ -30,7 +30,7 @@ func inventorySeed(t *testing.T, root string, count int) {
 }
 
 func TestInventoryOpenConstantIOAndWriterReconciliation(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	inventorySeed(t, root, 80)
 	gate, entered := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -118,7 +118,7 @@ func TestInventoryOpenConstantIOAndWriterReconciliation(t *testing.T) {
 }
 
 func TestInventoryErrorsAndDeferredSweep(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	inventorySeed(t, root, 3)
 	var log syncBuffer
 	s, err := Open(Options{Root: root, Log: &log, SweepInterval: -1, scanBefore: func(_ context.Context, dir string) error {
@@ -160,7 +160,7 @@ func TestInventoryErrorsAndDeferredSweep(t *testing.T) {
 }
 
 func TestInventoryCloseReleasesScannerAndWaiters(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	inventorySeed(t, root, 1)
 	entered := make(chan struct{})
 	s, err := Open(Options{Root: root, SweepInterval: -1, scanBefore: func(ctx context.Context, _ string) error {
@@ -191,7 +191,7 @@ func TestInventoryCloseReleasesScannerAndWaiters(t *testing.T) {
 }
 
 func TestInventoryReconcilesFailedRecoveryGeneration(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	inventorySeed(t, root, 1)
 	want := diskBytes(t, root)
 	originalRead := readFile

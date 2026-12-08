@@ -22,7 +22,7 @@ import (
 // later calls until the next sweep (sessionInfo.evictFailed).
 // active.mu is held.
 func (s *Store) makeRoom(active *sessionInfo, need int64, protect *sessionInfo) {
-	if !s.inventoryReady {
+	if !s.inventoryReady || !s.retentionStarted {
 		return
 	}
 	trimmed := false
@@ -159,6 +159,7 @@ func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
 		size -= segs[0].size
 		segs = segs[1:]
 	}
+	s.segments.syncRaw(info.dir, info.session, segs)
 	s.mu.Lock()
 	s.total += size - info.bytes
 	info.bytes = size
@@ -172,7 +173,7 @@ func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
 // recently seen last (trimmed, keeping its newest segment). Rings of a newer
 // format are left alone. Writer goroutine, or Open before it starts.
 func (s *Store) enforceCaps() {
-	if !s.inventoryReady {
+	if !s.inventoryReady || !s.retentionStarted {
 		return
 	}
 	capBytes := s.limits.EffectiveSessionBytes()
@@ -239,7 +240,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 		if _, err := r.write(nil, s.limits.SegmentBytes(), math.MaxInt64, nil); err != nil {
 			if cold {
 				r.retire()
-				left, _ := ringBytes(dir) // a torn header segment may have landed
+				left, _ := s.remainingRaw(info) // a torn header segment may have landed
 				s.mu.Lock()
 				s.total += left - info.bytes
 				info.bytes = left
@@ -267,10 +268,11 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 			// segment handle (whether it completed as a tombstone or failed
 			// mid-drop): close r.file, account bytes and tombstone state, and
 			// keep info unloaded so the next use replays what remains.
+			s.segments.syncRaw(info.dir, info.session, r.segs)
 			r.retire()
 			left := r.bytes
 			if err != nil {
-				left, _ = ringBytes(dir)
+				left, _ = s.remainingRaw(info)
 			}
 			s.mu.Lock()
 			s.total += left - info.bytes
@@ -289,7 +291,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 		if rerr := removeAll(dir); rerr != nil {
 			err = fmt.Errorf("evict audit ring of session %s: %w", info.dir, rerr)
 		}
-		left, _ := ringBytes(dir)
+		left, _ := s.remainingRaw(info)
 		if cold || left > 0 {
 			r = nil // cold stays unloaded; failed removal reloads from what remains
 		} else {
@@ -349,7 +351,7 @@ func (s *Store) forgetRing(info *sessionInfo) error {
 	if err != nil {
 		// Relisted outside s.mu: every session's Recover, Retained and
 		// AppendSourced take it, and must not wait on this disk.
-		left, _ = ringBytes(dir)
+		left, _ = s.remainingRaw(info)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,7 +363,9 @@ func (s *Store) forgetRing(info *sessionInfo) error {
 	}
 	s.total -= info.bytes
 	info.bytes = 0
-	if s.sessions[info.dir] == info {
+	s.segments.syncRaw(info.dir, info.session, nil)
+	archives, _ := s.segments.snapshot(info.dir)
+	if s.sessions[info.dir] == info && len(archives) == 0 {
 		delete(s.sessions, info.dir)
 	}
 	return nil
@@ -379,13 +383,20 @@ func ringBytes(dir string) (int64, error) {
 
 func (s *Store) deleteSession(session string) error {
 	dir := sessionDirName(wsaudit.NormalizeID(session))
+	s.archiveDeleted[dir] = true
 	s.mu.Lock()
 	info := s.sessions[dir]
 	s.mu.Unlock()
+	var err error
 	if info == nil {
-		return removeAll(filepath.Join(s.opts.Root, dir))
+		err = removeAll(filepath.Join(s.opts.Root, dir))
+	} else {
+		err = s.removeRing(info, true)
 	}
-	return s.removeRing(info, true)
+	if err != nil {
+		return err
+	}
+	return s.deleteArchives(dir)
 }
 
 func (s *Store) touch(session string, at time.Time) {
@@ -429,10 +440,14 @@ func (s *Store) snapshot() []indexEntry {
 // into the store index (refreshLastSeen), then removes every ring last seen
 // longer than the retention period ago, then enforces the byte caps.
 func (s *Store) sweep() {
+	s.retentionStarted = true
 	if !s.inventoryReady {
 		s.sweepDeferred = true
+		s.refreshLastSeen()
+		return
 	}
 	s.refreshLastSeen()
+	s.reconcileArchives()
 	now := s.opts.Now()
 	s.mu.Lock()
 	var expired []*sessionInfo

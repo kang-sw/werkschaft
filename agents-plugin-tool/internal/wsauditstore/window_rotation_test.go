@@ -28,7 +28,7 @@ func windowWriter(t *testing.T, s *Store, fn func() error) {
 
 func windowStore(t *testing.T) *Store {
 	t.Helper()
-	s, _ := openTest(t, t.TempDir(), func(o *Options) { o.IdleCheckInterval = -1 })
+	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.IdleCheckInterval = -1 })
 	return s
 }
 
@@ -259,7 +259,7 @@ func TestCompactionSteadyAppendFileOperationsUnchanged(t *testing.T) {
 }
 
 func TestCompactionSizeRotationKeepsWindowUntilNextCut(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), func(o *Options) {
+	s, _ := openTest(t, tempRoot(t), func(o *Options) {
 		o.Limits = smallLimits(64 * mib)
 		o.IdleCheckInterval = -1
 	})

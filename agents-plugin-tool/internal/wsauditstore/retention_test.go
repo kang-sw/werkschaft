@@ -60,7 +60,7 @@ func segSeqs(t *testing.T, dir string) []string {
 // drops the oldest whole segments, keeps the newest, holds on disk, and reads
 // see only retained events.
 func TestSessionCapDropsOldestWholeSegments(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = smallLimits(64 * mib) })
 	fill(t, s, "sess", 1, 150) // ~9 MiB through a 4 MiB ring
 	dir := filepath.Join(root, "sess")
@@ -100,7 +100,7 @@ func TestSessionCapDropsOldestWholeSegments(t *testing.T) {
 // TestTotalCapEvictsWholeRingsLeastRecentlyUsed pins Decision 3: the store
 // total evicts whole rings, least recently seen first, measured on disk.
 func TestTotalCapEvictsWholeRingsLeastRecentlyUsed(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Now()}
 	s, log := openTest(t, root, func(o *Options) { o.Limits = smallLimits(8 * mib); o.Now = clock.Now })
 	fill(t, s, "old", 1, 50) // ~3 MiB each
@@ -130,7 +130,7 @@ func TestTotalCapEvictsWholeRingsLeastRecentlyUsed(t *testing.T) {
 // eviction removes the session being written last, and that session keeps
 // its newest segment.
 func TestTotalCapEvictsActiveRingLastKeepingNewest(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Now()}
 	lim := Limits{SessionBytes: 64 * mib, TotalBytes: 4 * mib, BodyBytes: 64 * kib, Retention: 7 * 24 * time.Hour}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -164,7 +164,7 @@ func TestRetentionExpiresIdleRingsAndLongerKnobKeepsThem(t *testing.T) {
 		kept      bool
 	}{{"seven days", 7 * 24 * time.Hour, false}, {"lengthened", 30 * 24 * time.Hour, true}} {
 		t.Run(c.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := tempRoot(t)
 			clock := &fakeClock{now: time.Now()}
 			lim := DefaultLimits()
 			lim.Retention = c.retention
@@ -185,7 +185,7 @@ func TestRetentionExpiresIdleRingsAndLongerKnobKeepsThem(t *testing.T) {
 
 // TestDeleteSessionRemovesWholeRing pins Decision 8.
 func TestDeleteSessionRemovesWholeRing(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = smallLimits(64 * mib) })
 	fill(t, s, "gone", 1, 40)
 	mustAppend(t, s, sourced("stays", 1, wsaudit.KindToolCall))
@@ -217,7 +217,7 @@ func ageRing(t *testing.T, dir string, at time.Time) {
 // copy as it drops the session) ages the ring after the registry is gone and
 // the daemon restarted.
 func TestLifecycleLastSeenSurvivesRegistryPruneAndRestart(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	t0 := time.Now().Add(-20 * 24 * time.Hour)
 	clock := &fakeClock{now: t0}
 	s, _ := openTest(t, root, func(o *Options) { o.Now = clock.Now })
@@ -246,7 +246,7 @@ func TestLifecycleLastSeenSurvivesRegistryPruneAndRestart(t *testing.T) {
 // hosted session that heartbeats without captured events keeps its ring
 // across a restart until the retention after its last heartbeat.
 func TestQuietHeartbeatingSessionKeepsRingAcrossRestart(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	t0 := time.Now().Add(-365 * 24 * time.Hour)
 	clock := &fakeClock{now: t0}
 	heartbeat := t0
@@ -327,7 +327,7 @@ func TestLimitsValidateAndClamp(t *testing.T) {
 		t.Fatal("clamping a valid set changed it")
 	}
 	// Open clamps and logs.
-	s, log := openTest(t, t.TempDir(), func(o *Options) { o.Limits = bad })
+	s, log := openTest(t, tempRoot(t), func(o *Options) { o.Limits = bad })
 	if s.Limits() != got || !strings.Contains(log.String(), KeyBodyCapKiB+" lowered") {
 		t.Fatalf("Open used %+v, log %q", s.Limits(), log.String())
 	}
@@ -354,7 +354,7 @@ func TestFailedEvictionsReportAndKeepTheirAccounting(t *testing.T) {
 		return origFile(path)
 	}
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, log := openTest(t, root, func(o *Options) { o.Limits = lim })
 	for seq := uint64(1); seq <= 12; seq++ {
 		mustAppend(t, s, bigRecord("sess", seq, lim))
@@ -375,7 +375,7 @@ func TestFailedEvictionsReportAndKeepTheirAccounting(t *testing.T) {
 	_ = s.Close()
 
 	removeFile = origFile
-	root2 := t.TempDir()
+	root2 := tempRoot(t)
 	lim2 := Limits{SessionBytes: 4 * mib, TotalBytes: 6 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s2, log2 := openTest(t, root2, func(o *Options) { o.Limits = lim2; o.Now = clock.Now })
@@ -426,7 +426,7 @@ func writeNewerRing(t *testing.T, root, session string, size int, mtime time.Tim
 // unopened ring a newer binary wrote survives the retention sweep past its
 // age and store-wide eviction, with a log line each time.
 func TestNewerFormatRingIsNeverAgedOutOrEvicted(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
 	seg := writeNewerRing(t, root, "future", 3*int(mib), clock.now.Add(-30*24*time.Hour))
 	if headerVersion([]byte(`{"t":"h","v":2,"sess`)) != 2 || headerVersion([]byte(`{"v":2,"t":"h","sess`)) != 2 ||
@@ -447,7 +447,7 @@ func TestNewerFormatRingIsNeverAgedOutOrEvicted(t *testing.T) {
 	}
 	_ = s.Close()
 	// A fresh store meets the ring first as an eviction candidate.
-	s2, log2 := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now; o.DeferFirstSweep = true })
+	s2, log2 := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now; o.Limits.Retention = 365 * 24 * time.Hour })
 	for seq := uint64(1); seq <= 8; seq++ {
 		mustAppend(t, s2, bigRecord("now", seq, lim))
 	}
@@ -464,7 +464,7 @@ func TestNewerFormatRingIsNeverAgedOutOrEvicted(t *testing.T) {
 func TestActiveRingTrimsItselfBeforeEvictingOthers(t *testing.T) {
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 5*mib + 256*kib, BodyBytes: 256 * kib, Retention: MinRetention}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
-	s, log := openTest(t, t.TempDir(), func(o *Options) { o.Limits = lim; o.Now = clock.Now })
+	s, log := openTest(t, tempRoot(t), func(o *Options) { o.Limits = lim; o.Now = clock.Now })
 	for seq := uint64(1); seq <= 3; seq++ {
 		mustAppend(t, s, bigRecord("idle", seq, lim))
 	}
@@ -484,7 +484,7 @@ func TestActiveRingTrimsItselfBeforeEvictingOthers(t *testing.T) {
 // (newest segment kept, events still readable), and a lower store total
 // evicts the least recently seen ring.
 func TestOpenEnforcesLoweredCaps(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	wide := Limits{SessionBytes: 16 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	// Keep fixture timestamps ahead of filesystem mtimes, which inventory
 	// correctly treats as activity evidence when reconciling retained rings.
@@ -506,7 +506,7 @@ func TestOpenEnforcesLoweredCaps(t *testing.T) {
 
 	narrow := wide
 	narrow.SessionBytes = 4 * mib
-	s2, log := openTest(t, root, func(o *Options) { o.Limits = narrow; o.Now = clock.Now; o.DeferFirstSweep = true })
+	s2, log := openTest(t, root, func(o *Options) { o.Limits = narrow; o.Now = clock.Now })
 	if got := diskBytes(t, filepath.Join(root, "big")); got > 4*mib {
 		t.Fatalf("lowered session cap not enforced at open: %d bytes\n%s", got, log.String())
 	}
@@ -547,7 +547,7 @@ func TestOpenEnforcesLoweredCaps(t *testing.T) {
 // eviction of a ring not loaded in this run keeps its recovery state durably:
 // after another restart its boundary still refuses a late replay.
 func TestEvictedUnloadedRingKeepsItsFinalizedState(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	ctx := context.Background()
@@ -589,7 +589,7 @@ func TestEvictedUnloadedRingKeepsItsFinalizedState(t *testing.T) {
 // after the registry drops it and the daemon restarts, the ring still ages
 // from that heartbeat.
 func TestSweepRecordsHeartbeatsBeforeAnUnwitnessedPrune(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	t0 := time.Now()
 	clock := &fakeClock{now: t0}
 	heartbeat, registered := t0, true
@@ -624,7 +624,7 @@ func TestSweepRecordsHeartbeatsBeforeAnUnwitnessedPrune(t *testing.T) {
 // older file's entries and replaces both with a fresh snapshot, and a
 // snapshot write that fails leaves the old file and no torn new one.
 func TestIndexRecoveryKeepsOlderFilesUntilASnapshotLands(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	seen := formatTime(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
 	good := `{"dir":"a","session":"a","seen":"` + seen + `"}` + "\n"
 	if err := os.WriteFile(filepath.Join(root, indexName(1)), []byte(good), 0o600); err != nil {
@@ -669,7 +669,7 @@ func TestIndexRecoveryKeepsOlderFilesUntilASnapshotLands(t *testing.T) {
 // dry, a sweep that comes due still runs between batches and ages out an
 // expired ring.
 func TestPeriodicSweepRunsUnderASteadyStreamOfAppends(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	old := filepath.Join(root, "expired")
 	if err := os.MkdirAll(old, 0o700); err != nil {
 		t.Fatal(err)
@@ -746,7 +746,7 @@ func writeRingWithHeader(t *testing.T, root, session, header string, mtime time.
 // automatic sweep, and a newer header this binary cannot decode still makes
 // a loaded ring refuse writes.
 func TestColdNewerFormatGuardFailsClosed(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
 	expired := clock.now.Add(-365 * 24 * time.Hour)
 	reordered := writeRingWithHeader(t, root, "reordered", `{"v":2,"t":"h","session":"reordered"}`, expired)
@@ -822,7 +822,7 @@ func TestLimitsClampAndValidateAgreeAboveSixteenMiBSegments(t *testing.T) {
 // budgets (the stalest sources dropped, the latest kept), and no segment or
 // header outgrows its bound.
 func TestHeaderAndControlLinesStayWithinTheirBounds(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	s, log := openTest(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
@@ -948,7 +948,7 @@ func assertOldBoundaryHolds(t *testing.T, root string, lim Limits, clock *fakeCl
 // state is recovered from the newest complete header and segments after it,
 // not from the torn one, and persisted before the old segments go.
 func TestColdEvictionSkipsATornNewestHeader(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	dir := finalizedOldRing(t, root, lim, clock)
@@ -969,7 +969,7 @@ func TestColdEvictionSkipsATornNewestHeader(t *testing.T) {
 // after the first deletion (simulated: it deletes, then the run stops) still
 // leaves the boundary on disk.
 func TestColdEvictionPersistsStateBeforeDeleting(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	finalizedOldRing(t, root, lim, clock)
@@ -1002,7 +1002,7 @@ func TestColdEvictionPersistsStateBeforeDeleting(t *testing.T) {
 // admission while the file remains, and a replay of them is appended twice
 // or counted as loss. Left unloaded, the next use replays every segment.
 func TestColdEvictionThatLeavesASegmentKeepsItsEvents(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	finalizedOldRing(t, root, lim, clock)
@@ -1059,7 +1059,7 @@ func TestColdEvictionThatLeavesASegmentKeepsItsEvents(t *testing.T) {
 // victim is not retried by later appends under the same cap pressure (each
 // retry rereads its segments on the writer) until the next sweep.
 func TestColdEvictionFailsClosedOnAnUnreadableTailSegment(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -1166,7 +1166,7 @@ func TestColdEvictionFailsClosedOnAnUnreadableTailSegment(t *testing.T) {
 // holding a complete header is kept (over the cap) with its history and
 // boundary, not deleted in favour of the empty file.
 func TestStartupTrimKeepsTheNewestSegmentWithAHeader(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	wide := Limits{SessionBytes: 64 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = wide; o.Now = clock.Now })
@@ -1210,7 +1210,7 @@ func TestStartupTrimKeepsTheNewestSegmentWithAHeader(t *testing.T) {
 // reopened store still recovers the kept segment's events, max sequence and
 // boundary.
 func TestCappedRotationKeepsTheOldHeaderUntilTheNewOneLands(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	wide := Limits{SessionBytes: 64 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = wide; o.Now = clock.Now })
@@ -1258,7 +1258,7 @@ func TestCappedRotationKeepsTheOldHeaderUntilTheNewOneLands(t *testing.T) {
 // empty newest segment would leave nothing on disk to seed it, so a header is
 // written first.
 func TestLoadedTrimPersistsStateWhenTheNewestSegmentHasNoHeader(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 64 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -1306,7 +1306,7 @@ func TestLoadedTrimPersistsStateWhenTheNewestSegmentHasNoHeader(t *testing.T) {
 // bounded tombstone that is not evicted again, and a tombstone itself goes —
 // recovery state and all — once trimming the active ring cannot make room.
 func TestControlOnlyRingsAreEvictableAndTombstonesGoLast(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	s, log := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -1371,7 +1371,7 @@ func TestControlOnlyRingsAreEvictableAndTombstonesGoLast(t *testing.T) {
 // idle flush or Close to persist. Dropped with the failed snapshot, the
 // restarted store would admit a covered record late.
 func TestFailedEvictionSnapshotKeepsQueuedBoundaries(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	ctx := context.Background()
 	s, _ := openTest(t, root, nil)
 	for seq := uint64(1); seq <= 9; seq++ {
@@ -1423,7 +1423,7 @@ func TestFailedEvictionSnapshotKeepsQueuedBoundaries(t *testing.T) {
 // store-wide lock: every session's Recover takes it, and must not wait on
 // one session's slow or failing disk.
 func TestFailedRingRemovalRelistsOutsideTheStoreLock(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	ctx := context.Background()
 	s, _ := openTest(t, root, nil)
 	mustAppend(t, s, sourced("gone", 1, wsaudit.KindToolCall))

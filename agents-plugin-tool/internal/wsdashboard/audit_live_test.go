@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +37,7 @@ func (c *liveClock) advance(d time.Duration) {
 func liveAudit(t *testing.T, clock *liveClock) (*wsauditstore.Store, *Daemon) {
 	t.Helper()
 	opts := wsauditstore.Options{
-		Root:          t.TempDir(),
+		Root:          filepath.Join(t.TempDir(), "audit"),
 		Limits:        wsauditstore.Limits{SessionBytes: 4 << 20, TotalBytes: 64 << 20, BodyBytes: 64 << 10, Retention: 7 * 24 * time.Hour},
 		SweepInterval: -1,
 	}

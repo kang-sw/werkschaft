@@ -58,7 +58,7 @@ func TestCompactionWindowRecoveryAndUnload(t *testing.T) {
 func TestCompactionOldStyleMidSegmentRecovery(t *testing.T) {
 	for _, cutInTail := range []bool{false, true} {
 		t.Run(fmt.Sprint(cutInTail), func(t *testing.T) {
-			root := t.TempDir()
+			root := tempRoot(t)
 			dir := filepath.Join(root, "sess")
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
@@ -219,7 +219,7 @@ func TestCompactionIndexPersistsOncePerCutAndPreservesWindow(t *testing.T) {
 func TestCompactionIndexDistinguishesMissingAndKnownZero(t *testing.T) {
 	for _, member := range []string{"", `,"window":0`, `,"window":17`} {
 		t.Run(member, func(t *testing.T) {
-			root := t.TempDir()
+			root := tempRoot(t)
 			if err := os.Mkdir(filepath.Join(root, "sess"), 0o700); err != nil {
 				t.Fatal(err)
 			}
