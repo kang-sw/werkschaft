@@ -10,13 +10,17 @@ func (s *Store) scheduleRetention() {
 	s.mu.Lock()
 	over := s.total > s.limits.TotalBytes
 	s.mu.Unlock()
-	if over || s.segments.rawSize() > s.limits.EffectiveRawBytes() {
+	if (over || s.segments.rawSize() > s.limits.EffectiveRawBytes()) && !s.retentionStalled() {
 		s.retentionPending = true
 	}
 }
 
 func (s *Store) runRetention() {
-	if s.retentionPending {
+	// Deadlines and config changes can invalidate a stall without a write.
+	if s.retentionStall != nil && !s.retentionStalled() {
+		s.scheduleRetention()
+	}
+	if s.retentionPending && !s.retentionStalled() {
 		s.retentionPass()
 	}
 }
@@ -36,8 +40,11 @@ func (s *Store) retentionPass() {
 	if !s.inventoryReady || !s.retentionStarted {
 		return
 	}
+	wasStalled := s.retentionStalled()
+	s.retentionStall = nil
 	s.retentionPending = false
 	s.retentionPasses++
+	progress := false
 	s.mu.Lock()
 	infos := make([]*sessionInfo, 0, len(s.sessions))
 	for _, info := range s.sessions {
@@ -50,22 +57,7 @@ func (s *Store) retentionPass() {
 		if !info.scanned || info.evictFailed || info.newer {
 			continue
 		}
-		// Resolve hashed identities from RAW before consulting liveness. A nil
-		// callback remains conservative, even when an identity is unavailable.
-		if info.session == "" && info.bytes > 0 {
-			if err := s.resolveRetentionSession(info); err != nil {
-				s.retentionFailure(info, err)
-				continue
-			}
-		}
-		alive := s.alive(info)
-		if !alive && info.bytes > 0 {
-			if err := s.sealClosedTail(info); err != nil {
-				s.retentionFailure(info, err)
-				continue
-			}
-		}
-		state, err := s.retentionRecoveryPoint(info, alive)
+		state, err := s.retentionState(info)
 		if err != nil {
 			s.retentionFailure(info, err)
 			continue
@@ -84,6 +76,8 @@ func (s *Store) retentionPass() {
 		}
 		if err := s.freezeSegment(seg.id); err != nil {
 			s.retentionFailure(state.info, err)
+		} else {
+			progress = true
 		}
 	}
 	// Freezing changes representation and physical size, never the seal age.
@@ -97,6 +91,8 @@ func (s *Store) retentionPass() {
 		}
 		if err := s.evictRetainedSegment(state.info, seg); err != nil {
 			s.retentionFailure(state.info, err)
+		} else {
+			progress = true
 		}
 	}
 	for _, protected := range []bool{false, true} {
@@ -112,15 +108,20 @@ func (s *Store) retentionPass() {
 			}
 			if err := s.evictRetainedSegment(state.info, seg); err != nil {
 				s.retentionFailure(state.info, err)
+			} else {
+				progress = true
 			}
 		}
 	}
-	if raw := s.segments.rawSize(); raw > s.limits.EffectiveRawBytes() {
+	if raw := s.segments.rawSize(); raw > s.limits.EffectiveRawBytes() && !wasStalled {
 		s.logf("RAW cap: %d bytes remain above the %d-byte target; protected or unavailable segments are kept", raw, s.limits.EffectiveRawBytes())
 	}
 	s.mu.Lock()
 	total := s.total
 	s.mu.Unlock()
+	if !progress && total <= s.limits.TotalBytes && s.segments.rawSize() > s.limits.EffectiveRawBytes() {
+		s.stallRetention(states)
+	}
 	if total > s.limits.TotalBytes {
 		s.logf("store total cap: %d bytes remain above the %d-byte cap; recovery points or unavailable segments are kept", total, s.limits.TotalBytes)
 	}

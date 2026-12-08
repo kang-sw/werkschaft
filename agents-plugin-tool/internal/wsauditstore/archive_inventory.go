@@ -43,15 +43,16 @@ type archiveCopyInfo struct {
 // it before opening files. Revision changes on representation/identity changes,
 // not on every byte appended to the unsealed tail.
 type segmentInventory struct {
-	mu       sync.RWMutex
-	entries  map[segmentIdentity]retainedSegment
-	raw      map[string]map[uint64]segmentIdentity
-	revision uint64
-	rawBytes int64
+	mu               sync.RWMutex
+	entries          map[segmentIdentity]retainedSegment
+	raw              map[string]map[uint64]segmentIdentity
+	revision         uint64
+	sessionRevisions map[string]uint64
+	rawBytes         int64
 }
 
 func newSegmentInventory() *segmentInventory {
-	return &segmentInventory{entries: map[segmentIdentity]retainedSegment{}, raw: map[string]map[uint64]segmentIdentity{}}
+	return &segmentInventory{sessionRevisions: map[string]uint64{}, entries: map[segmentIdentity]retainedSegment{}, raw: map[string]map[uint64]segmentIdentity{}}
 }
 
 func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
@@ -146,7 +147,7 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 		next[seg.seq] = id
 		entry := i.entries[id]
 		if !entry.raw {
-			i.revision++
+			i.changed(dir)
 		}
 		entry.id, entry.session = id, session
 		entry.raw, entry.rawSize, entry.sealed = true, seg.size, n < len(segs)-1
@@ -160,7 +161,7 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 		entry := i.entries[id]
 		if entry.raw {
 			entry.raw = false
-			i.revision++
+			i.changed(dir)
 			if entry.archiveName == "" {
 				delete(i.entries, id)
 			} else {
@@ -194,7 +195,7 @@ func (i *segmentInventory) addArchive(seg retainedSegment) bool {
 	entry.archiveCopies = append(entry.archiveCopies, archiveCopyInfo{seg.archiveName, seg.archiveSize})
 	entry.archiveSize += seg.archiveSize
 	i.entries[seg.id] = entry
-	i.revision++
+	i.changed(seg.id.dir)
 	return true
 }
 
@@ -213,6 +214,7 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	}
 	delete(i.raw, dir)
 	i.revision++
+	delete(i.sessionRevisions, dir)
 	return bytes
 }
 

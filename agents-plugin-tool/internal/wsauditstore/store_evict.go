@@ -203,6 +203,7 @@ func (s *Store) touchNormalized(session string, at time.Time) {
 	if info == nil {
 		return
 	}
+	s.observeRetentionLifecycle(info)
 	info.lastSeen = maxTime(info.lastSeen, at)
 	if !at.After(info.recorded) {
 		return
@@ -230,6 +231,7 @@ func (s *Store) snapshot() []indexEntry {
 // sweep records lifecycle timestamps independently from segment data age. Only a
 // sweep resets deletion backoff; pressure appends cannot repeatedly probe failures.
 func (s *Store) sweep() {
+	s.rearmRetention()
 	s.retentionStarted = true
 	s.refreshLastSeen()
 	if !s.inventoryReady {
@@ -238,6 +240,9 @@ func (s *Store) sweep() {
 	}
 	s.mu.Lock()
 	for _, info := range s.sessions {
+		if info.evictFailed {
+			info.retentionMetadata = nil
+		}
 		info.evictFailed = false
 	}
 	s.mu.Unlock()

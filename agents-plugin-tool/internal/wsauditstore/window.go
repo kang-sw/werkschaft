@@ -32,6 +32,7 @@ func (info *sessionInfo) indexEntry() indexEntry {
 // would invite a duplicate retry); RAW recovery still reconstructs the cut.
 func (s *Store) recordWindow(info *sessionInfo) {
 	info.setWindow(info.ring.windowSeq)
+	s.rearmRetention()
 	info.recorded = maxTime(info.recorded, info.lastSeen)
 	if err := s.idx.record(info.indexEntry(), s.snapshot); err != nil {
 		s.logf("record compaction window of session %s: %v", info.session, err)

@@ -286,5 +286,5 @@ func (i *segmentInventory) forgetRaw(id segmentIdentity) {
 	if i.raw[id.dir][id.seq] == id {
 		delete(i.raw[id.dir], id.seq)
 	}
-	i.revision++
+	i.changed(id.dir)
 }

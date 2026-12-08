@@ -214,6 +214,9 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
 	info.history.Store(r.historySnapshot())
 	info.historyKnown.Store(true)
+	if seq, known := info.window(); !known || seq != r.windowSeq {
+		s.rearmRetention()
+	}
 	info.setWindow(r.windowSeq)
 	info.view.Store(r)
 	info.session = session
@@ -336,7 +339,13 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 	info.bytes = r.bytes
 	info.tombstone = false
 	s.mu.Unlock()
-	s.scheduleRetention()
+	// A closed session can receive late capture data in its header-only tail.
+	// Those new bytes need another seal even without an inventory rotation.
+	if cached := info.retentionMetadata; cached != nil && !cached.key.alive && cached.key.bytes != info.bytes {
+		s.rearmRetention()
+	} else {
+		s.scheduleRetention()
+	}
 	return err
 }
 

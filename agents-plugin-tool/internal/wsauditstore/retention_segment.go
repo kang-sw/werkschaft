@@ -185,6 +185,6 @@ func (i *segmentInventory) forgetArchive(id segmentIdentity, name string) int64 
 	} else {
 		i.entries[id] = seg
 	}
-	i.revision++
+	i.changed(id.dir)
 	return size
 }
