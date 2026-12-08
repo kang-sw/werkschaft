@@ -311,9 +311,22 @@ func (d *Daemon) Index() *Index { return d.index }
 // daemon stayed on legacy files after ErrCutoverUnsupported.
 func (d *Daemon) Meta() *wsmeta.Store { return d.meta }
 
-// MetaSnapshot returns recovery metadata only during startup callbacks.
-// The daemon releases the snapshot before StartDaemon returns.
-func (d *Daemon) MetaSnapshot() *wsmeta.Snapshot { return d.metaSnap }
+// MetaSnapshot returns recovery metadata during startup, or loads a caller-owned
+// snapshot through the held SQLite store afterwards. The loaded snapshot is not
+// retained by the daemon. Legacy fallback and unavailable stores return nil.
+func (d *Daemon) MetaSnapshot() *wsmeta.Snapshot {
+	if d.metaSnap != nil {
+		return d.metaSnap
+	}
+	if d.meta == nil {
+		return nil
+	}
+	snap, err := d.meta.Load(context.Background())
+	if err != nil {
+		return nil
+	}
+	return snap
+}
 
 // Endpoint returns what the daemon wrote to its endpoint file.
 func (d *Daemon) Endpoint() Endpoint { return d.endpoint }

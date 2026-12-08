@@ -72,3 +72,47 @@ func TestSnapshotCacheDaemonViewedProtection(t *testing.T) {
 		t.Fatal("idle snapshot retained after viewer disconnect")
 	}
 }
+
+func TestMetaSnapshotHeldStoreWithoutRetention(t *testing.T) {
+	store, startup := openTestMetaStore(t, t.TempDir())
+	d := &Daemon{meta: store, metaSnap: startup}
+	if d.MetaSnapshot() != startup {
+		t.Fatal("startup snapshot was not reused")
+	}
+	d.metaSnap = nil
+	ctx := context.Background()
+	if err := store.PutRecord(ctx, "external", "", []byte(`{"label":"first"}`)); err != nil {
+		t.Fatal(err)
+	}
+	before := wsstate.FileIOCounters()
+	first := d.MetaSnapshot()
+	if first == nil || string(first.Records["external"].JSON) != `{"label":"first"}` {
+		t.Fatalf("external snapshot = %+v", first)
+	}
+	if d.metaSnap != nil {
+		t.Fatal("external load retained on daemon")
+	}
+	if after := wsstate.FileIOCounters(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("extra wrapper file operations: %v -> %v", before, after)
+	}
+	if err := store.PutRecord(ctx, "external", "", []byte(`{"label":"second"}`)); err != nil {
+		t.Fatal(err)
+	}
+	second := d.MetaSnapshot()
+	if second == nil || string(second.Records["external"].JSON) != `{"label":"second"}` {
+		t.Fatalf("fresh external snapshot = %+v", second)
+	}
+	if first == second || d.metaSnap != nil {
+		t.Fatal("caller-owned snapshots were retained or reused")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if d.MetaSnapshot() != nil {
+		t.Fatal("unavailable store returned a snapshot")
+	}
+	d.meta = nil
+	if d.MetaSnapshot() != nil {
+		t.Fatal("legacy fallback returned a snapshot")
+	}
+}
