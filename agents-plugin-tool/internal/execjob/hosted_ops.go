@@ -60,7 +60,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		h.runningChanged()
 		h.save(j, row, rev)
 		if holder != "" {
-			return h.retireHolder(j, holder)
+			return errors.Join(h.retireHolder(j, holder), h.fenceStoppedLock(j))
 		}
 		return nil
 	}
@@ -68,6 +68,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	j.stopAttempt = a
 	h.mu.Unlock()
 	err := h.stopHolderOf(j)
+	err = errors.Join(err, h.fenceStoppedLock(j))
 	h.mu.Lock()
 	if err != nil && !j.row.Terminal() {
 		// The holder did not go: the job may still run, and nothing marks

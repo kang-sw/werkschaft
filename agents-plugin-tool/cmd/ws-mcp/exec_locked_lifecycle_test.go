@@ -470,3 +470,14 @@ func TestHostedLockedTimeoutOutcome(t *testing.T) {
 	f.empty(t, identity)
 	f.release(t, next.ID)
 }
+
+func TestHostedLockedSingleStopFencesTree(t *testing.T) {
+	f := newLockLifecycleFixture(t)
+	job := f.launch(t, "tree", "", "build")
+	f.entered(t, job.ID)
+	identity := f.identity(t, job)
+	if _, err := f.h.Stop("lead", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.empty(t, identity)
+}

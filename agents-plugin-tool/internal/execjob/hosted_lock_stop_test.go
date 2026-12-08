@@ -1,10 +1,13 @@
 package execjob
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"strings"
 	"testing"
+	"time"
 )
 
 type survivorProjection struct {
@@ -72,5 +75,49 @@ func TestHostedUnownedLockRetainedUntilEmpty(t *testing.T) {
 	}
 	if len(fx.h.lockOrphans) != 0 || len(fx.h.LockSurvivors()) != 0 {
 		t.Fatal("empty orphan retained")
+	}
+}
+
+type stopFenceProjection struct {
+	survivorProjection
+	calls int
+}
+
+func (p *stopFenceProjection) FenceDomain(context.Context, string, string) (bool, error) {
+	p.calls++
+	return p.empty, p.err
+}
+func TestHostedLockedExplicitStopFencesDomain(t *testing.T) {
+	for _, empty := range []bool{true, false} {
+		t.Run(fmt.Sprint(empty), func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			v := fx.asyncJob(HostedLaunch{})
+			p := &stopFenceProjection{survivorProjection: survivorProjection{empty: empty}}
+			fx.h.opts.Locks = p
+			fx.h.mu.Lock()
+			j := fx.h.jobs[v.ID]
+			j.row.LockDomain, j.row.LockLane = "domain", "build"
+			j.row.LockJobBreakaway = true
+			j.row.Error = "prior process diagnostic"
+			fx.h.mu.Unlock()
+			var got HostedView
+			var err error
+			if empty {
+				got, err = fx.h.Stop("lead", v.ID)
+			} else {
+				_, err = fx.h.StopByUser("lead", v.ID)
+				got, _ = fx.h.Get("lead", v.ID)
+			}
+			if p.calls != 1 || (err == nil) != empty {
+				t.Fatalf("calls=%d view=%+v err=%v", p.calls, got, err)
+			}
+			if !strings.Contains(got.LockNotice, "outside JobObject accounting") {
+				t.Fatal(got)
+			}
+			if !empty && (!strings.Contains(got.Error, "prior process diagnostic") || !strings.Contains(got.Error, "not proven empty") || !strings.Contains(fx.h.Jobs("lead")[0].LockNotice, "not proven empty")) {
+				t.Fatal(got)
+			}
+		})
 	}
 }

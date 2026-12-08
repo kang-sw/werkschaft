@@ -887,3 +887,30 @@ func TestBreakawayDefaultDeniedAndOptInAllowed(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowsDomainPeerHandlePinsUntilExplicitFence(t *testing.T) {
+	s := startSupervisor(t)
+	id := s.domain.Identity()
+	pin, err := openNamedJob(id.Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(pin)
+	if err := s.domain.Close(); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := openDomain(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if empty, err := peer.Empty(); err != nil || empty {
+		t.Fatalf("pinned domain empty=%v err=%v", empty, err)
+	}
+	if err := peer.Fence(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := peer.Empty(); err != nil || !empty {
+		t.Fatalf("fenced domain empty=%v err=%v", empty, err)
+	}
+}

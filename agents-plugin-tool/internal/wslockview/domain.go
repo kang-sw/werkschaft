@@ -1,6 +1,7 @@
 package wslockview
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -12,15 +13,43 @@ import (
 // fencing it. Absence is empty; unreadable identities and failed OS proofs
 // remain errors. A live supervisor is never killed by this read-only probe.
 func (p *Projector) DomainEmpty(lane, domain string) (bool, error) {
+	return p.domainAction(context.Background(), lane, domain, false)
+}
+
+// FenceDomain authorizes termination only for an explicitly selected stop target.
+// OpenDomain validates the published supervisor identity, including Windows FILETIME.
+func (p *Projector) FenceDomain(ctx context.Context, lane, domain string) (bool, error) {
+	return p.domainAction(ctx, lane, domain, true)
+}
+
+func (p *Projector) domainAction(ctx context.Context, lane, domain string, fence bool) (bool, error) {
+	d, err := p.openRecordedDomain(lane, domain)
+	if err != nil {
+		return false, err
+	}
+	if d == nil {
+		// Published records are removed only after domain emptiness: Lease.Release,
+		// Lock.Fence and inspect(ReapIfDead) all require Empty before cleanup.
+		return true, nil
+	}
+	// The held OS handles pin the identity while cached HUD reads stay available.
+	if fence {
+		err = d.Fence(ctx)
+	}
+	empty, proofErr := d.Empty()
+	return empty, errors.Join(err, proofErr, d.Close())
+}
+
+func (p *Projector) openRecordedDomain(lane, domain string) (wslock.Domain, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastErr = p.refresh()
 	if p.lastErr != nil {
-		return false, p.lastErr
+		return nil, p.lastErr
 	}
 	lane, err := wslock.NormalizeLane(lane)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, l := range p.state.Lanes {
 		if l.Name != lane {
@@ -31,17 +60,12 @@ func (p *Projector) DomainEmpty(lane, domain string) (bool, error) {
 				continue
 			}
 			if a.Identity.PID <= 0 || a.Identity.Domain != domain {
-				return false, fmt.Errorf("wslock: domain %s identity is unknown", domain)
+				return nil, fmt.Errorf("wslock: domain %s identity is unknown", domain)
 			}
-			d, err := wslock.OpenDomain(a.Identity)
-			if err != nil {
-				return false, err
-			}
-			empty, err := d.Empty()
-			return empty, errors.Join(err, d.Close())
+			return wslock.OpenDomain(a.Identity)
 		}
 	}
-	return true, nil
+	return nil, nil
 }
 
 // DomainEmptyProfile never uses local absence as proof for a remote host.
