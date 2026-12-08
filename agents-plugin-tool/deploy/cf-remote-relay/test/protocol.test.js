@@ -184,7 +184,7 @@ test("durability gate serializes send, reconnect flush, ACK and revocation", asy
   assert.equal(next.receive().type, "envelope");
   assert.equal(next.receive().type, "flush_complete", "live delivery never overtakes replay");
   assert.deepEqual(next.take(), { code: 4001 });
-  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
+  assert.ok(ctx.storage.alarm !== null && ctx.storage.alarm <= h.now + 60000, "earlier sweep remains armed");
   await h.hibernate();
   assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol")).response.status, 401);
 });
@@ -236,7 +236,7 @@ test("HTTP and WS reject malformed input, bad credentials and unsupported method
 });
 
 test("binary application frames close and nonfatal frame validation preserves host multiplexing", async t => {
-  const { host, device, ctx } = await online(t);
+  const { h, host, device, ctx } = await online(t);
   for (const text of ["{", "null", "[]", '{"type":"other"}', '{"type":"ack","up_to_seq":-1}']) {
     await host.send(text);
     assert.equal(host.receive().code, "invalid_frame");
@@ -248,7 +248,7 @@ test("binary application frames close and nonfatal frame validation preserves ho
   await device.send(new ArrayBuffer(1));
   assert.deepEqual(device.take(), { code: 1003 });
   assert.equal(host.receive().type, "device_offline");
-  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
+  assert.ok(ctx.storage.alarm !== null && ctx.storage.alarm <= h.now + 60000, "earlier sweep remains armed");
   await send(host, "still-alive", "phone");
   assert.equal(host.receive().type, "accepted");
 });
@@ -329,14 +329,14 @@ test("uint64 allocation reaches its maximum once and cannot wrap", async t => {
   assert.equal(ctx.runtime().store.get("head", "device/phone"), max.toString());
 });
 
-test("send exceptions close with 1013, disarm idle alarm and retain replay", async t => {
+test("send exceptions close with 1013, retain earlier alarm and replay", async t => {
   const { h, host, device, ctx } = await online(t);
   t.mock.method(device.peer, "send", () => { throw new Error("injected transport failure"); });
   await send(host, "retained", "phone");
   assert.equal(host.receive().type, "accepted");
   assert.equal(host.receive().type, "device_offline");
   assert.deepEqual(device.take(), { code: 1013 });
-  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
+  assert.ok(ctx.storage.alarm !== null && ctx.storage.alarm <= h.now + 60000, "earlier sweep remains armed");
   await h.hibernate();
   const { socket: next } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol");
   assert.equal(next.receive().envelope_id, "retained");
@@ -485,7 +485,7 @@ test("idle pair-only alarm survives hibernation and prunes unredeemed and unfetc
   assert.equal(ctx.runtime().store.list("pair").length, 0);
 });
 
-test("pair maintenance preserves an earlier device sweep and terminal fetch disarms pair-only alarm", async t => {
+test("pair maintenance preserves an earlier device sweep and terminal fetch retains one trailing pair-only alarm", async t => {
   const { h, ctx } = await online(t);
   const sweepAt = ctx.storage.alarm;
   h.now += 1000;
@@ -496,7 +496,10 @@ test("pair maintenance preserves an earlier device sweep and terminal fetch disa
   assert.equal(isolated.ctx().storage.alarm, isolated.now + 900000);
   const status = await isolated.http("/v1/hosts/hostaaaa/pair/status?code=" + pairing_code, { token: ticket });
   assert.equal(status.status, 200);
-  assert.equal(isolated.ctx().storage.alarm, null);
+  assert.ok(isolated.ctx().storage.alarm !== null && isolated.ctx().storage.alarm <= isolated.now + 900000);
+  isolated.now = isolated.ctx().storage.alarm;
+  await isolated.sweep();
+  assert.equal(isolated.ctx().storage.alarm, null, "trailing alarm leaves no idle polling");
 });
 
 test("CORS availability, storage failures and health allocation", async t => {

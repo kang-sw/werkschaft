@@ -49,13 +49,17 @@ func FilterRemoteSessions(entries []SessionDirectoryEntry) []SessionDirectoryEnt
 // DiffSessionDirectories compares entries by reply ID. UpdatedAt is activity metadata, not a change signal. Input order never causes
 // spurious updates; output is sorted for deterministic snapshots and clients.
 func DiffSessionDirectories(before, after []SessionDirectoryEntry) (upsert []SessionDirectoryEntry, remove []string) {
+	return diffDirectoryEntries(before, after, sameSessionDirectoryEntry)
+}
+
+func diffDirectoryEntries(before, after []SessionDirectoryEntry, same func(SessionDirectoryEntry, SessionDirectoryEntry) bool) (upsert []SessionDirectoryEntry, remove []string) {
 	old := make(map[string]SessionDirectoryEntry, len(before))
 	for _, entry := range before {
 		old[entry.SessionReplyID] = entry
 	}
 	upsert, remove = []SessionDirectoryEntry{}, []string{}
 	for _, entry := range after {
-		if prior, ok := old[entry.SessionReplyID]; !ok || !sameSessionDirectoryEntry(prior, entry) {
+		if prior, ok := old[entry.SessionReplyID]; !ok || !same(prior, entry) {
 			upsert = append(upsert, entry)
 		}
 		delete(old, entry.SessionReplyID)
@@ -179,4 +183,23 @@ type DirectoryDeltaEnvelope struct {
 func sameSessionDirectoryEntry(a, b SessionDirectoryEntry) bool {
 	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
 	return a == b
+}
+
+// Mesh peers project identity and labels only. SubagentCount,
+// BackgroundTaskCount and busy/idle TurnState are activity telemetry; stopped
+// remains significant so lifecycle transitions still publish immediately.
+func sameMeshDirectoryEntry(a, b SessionDirectoryEntry) bool {
+	a.SubagentCount, b.SubagentCount = 0, 0
+	a.BackgroundTaskCount, b.BackgroundTaskCount = 0, 0
+	if a.TurnState == "busy" || a.TurnState == "idle" {
+		a.TurnState = ""
+	}
+	if b.TurnState == "busy" || b.TurnState == "idle" {
+		b.TurnState = ""
+	}
+	return sameSessionDirectoryEntry(a, b)
+}
+
+func diffMeshDirectories(before, after []SessionDirectoryEntry) (upsert []SessionDirectoryEntry, remove []string) {
+	return diffDirectoryEntries(before, after, sameMeshDirectoryEntry)
 }

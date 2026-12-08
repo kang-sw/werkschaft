@@ -176,4 +176,3 @@ func (b *Bridge) buildDirectory() []SessionDirectoryEntry {
 	sort.Slice(out, func(i, j int) bool { return out[i].SessionReplyID < out[j].SessionReplyID })
 	return out
 }
-

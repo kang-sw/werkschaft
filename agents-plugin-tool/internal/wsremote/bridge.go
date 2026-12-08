@@ -25,25 +25,27 @@ type WebPushDelivery interface {
 }
 
 type BridgeOptions struct {
-	SessionInbox           func(string) (string, bool)
-	Store                  *BridgeStore
-	Mailbox                BridgeMailbox
-	Directory              SessionDirectoryProvider
-	RemoteFactory          func(RelayWSTransportOptions) (RemoteTransport, error)
-	HTTPClient             *http.Client
-	PushSender             WebPushDelivery
-	CFDeploy               CFDeployOptions
-	Now                    func() time.Time
-	AfterFunc              func(time.Duration, func()) func()
-	DirectoryDebounceDelay time.Duration
-	DirectoryDebounceMax   time.Duration
-	Logf                   func(string, ...any)
-	RetryInitial           time.Duration
-	RetryMax               time.Duration
-	AckTimeout             time.Duration
-	PushCooldown           time.Duration
-	MeshNotice             func(string, string) error
-	MeshNotices            MeshNoticeSink
+	SessionInbox               func(string) (string, bool)
+	Store                      *BridgeStore
+	Mailbox                    BridgeMailbox
+	Directory                  SessionDirectoryProvider
+	RemoteFactory              func(RelayWSTransportOptions) (RemoteTransport, error)
+	HTTPClient                 *http.Client
+	PushSender                 WebPushDelivery
+	CFDeploy                   CFDeployOptions
+	Now                        func() time.Time
+	AfterFunc                  func(time.Duration, func()) func()
+	DirectoryDebounceDelay     time.Duration
+	DirectoryDebounceMax       time.Duration
+	MeshDirectoryDebounceDelay time.Duration
+	MeshDirectoryDebounceMax   time.Duration
+	Logf                       func(string, ...any)
+	RetryInitial               time.Duration
+	RetryMax                   time.Duration
+	AckTimeout                 time.Duration
+	PushCooldown               time.Duration
+	MeshNotice                 func(string, string) error
+	MeshNotices                MeshNoticeSink
 }
 
 type ServeStatusView struct {
@@ -195,7 +197,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	b := &Bridge{opts: opts, local: NewLocalDirectTransport(), done: make(chan struct{}),
 		online: map[string]bool{}, turns: map[string]string{}, publishedTurns: map[string]string{}, pendingTurns: map[string]string{},
 		calls: make(chan bridgeCall), wake: make(chan struct{}, 1), directoryWake: make(chan struct{}, 1), localWake: make(chan struct{}, 1),
-		dirTimerWake: dirTimerWake, dirDebounce: newDirectoryDebouncer(opts, dirTimerWake),
+		dirTimerWake: dirTimerWake, dirDebounce: newDirectoryDebouncer(opts, opts.DirectoryDebounceDelay, opts.DirectoryDebounceMax, dirTimerWake),
 		pushJobs: make(chan bridgePush, 64), pushResults: make(chan bridgePushResult, 64),
 		flights: map[string]bridgeFlight{}, retries: map[int64]bridgeRetry{}, localSent: map[int64]bool{}, pushed: map[int64]bool{}}
 	cf := opts.CFDeploy

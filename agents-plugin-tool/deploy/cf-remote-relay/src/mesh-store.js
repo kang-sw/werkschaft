@@ -1,6 +1,9 @@
 import { RelayStore } from "./store.js";
 
 export const MESH_TTL = 7 * 86400000;
+// Logical TTL remains exact; idle physical reclamation coalesces within one hour.
+export const MESH_ALARM_SLACK = 3600000;
+export const meshAlarmAt = expiry => Math.ceil(expiry / MESH_ALARM_SLACK) * MESH_ALARM_SLACK;
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 // Type 3 inboxes and Type 2 heads/effect markers use separate kinds. Older

@@ -460,7 +460,7 @@ func captureMeshRefreshFrames(t *testing.T, f *meshEngineFixture, fn func(e *Mes
 func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 	_, b := newMeshEnginePair(t)
 
-	// Burst coalescing: rapid updates coalesce until trailing 3s.
+	// Burst coalescing: rapid updates coalesce until trailing 15s.
 	got := captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.directory.label("session", "mesh-burst-1")
 		b.bridge.NotifyDirectoryChanged()
@@ -476,21 +476,21 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 		if err := e.refresh(); err != nil {
 			return err
 		}
-		b.advance(2900 * time.Millisecond)
+		b.advance(14900 * time.Millisecond)
 		return e.refresh()
 	})
 	if len(got) != 0 {
-		t.Fatalf("expected 0 mesh frames before trailing 3s, got %d: %+v", len(got), got)
+		t.Fatalf("expected 0 mesh frames before trailing 15s, got %d: %+v", len(got), got)
 	}
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.advance(100 * time.Millisecond)
 		return e.refresh()
 	})
 	if len(got) != 1 || got[0].Type != "send" {
-		t.Fatalf("expected 1 coalesced mesh delta frame at trailing 3s, got %d: %+v", len(got), got)
+		t.Fatalf("expected 1 coalesced mesh delta frame at trailing 15s, got %d: %+v", len(got), got)
 	}
 
-	// Max-wait bound: continuous 1s changes still emit at 5s.
+	// Max-wait bound: continuous 6s changes still emit at 30s.
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		for i := 0; i < 5; i++ {
 			b.directory.label("session", fmt.Sprintf("mesh-max-%d", i))
@@ -499,21 +499,21 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 				return err
 			}
 			if i < 4 {
-				b.advance(time.Second)
+				b.advance(6 * time.Second)
 			}
 		}
-		b.advance(900 * time.Millisecond)
+		b.advance(5900 * time.Millisecond)
 		return e.refresh()
 	})
 	if len(got) != 0 {
-		t.Fatalf("expected 0 mesh frames before 5s max (4.9s), got %d", len(got))
+		t.Fatalf("expected 0 mesh frames before 30s max (29.9s), got %d", len(got))
 	}
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.advance(100 * time.Millisecond)
 		return e.refresh()
 	})
 	if len(got) != 1 || got[0].Type != "send" {
-		t.Fatalf("expected 1 mesh frame at 5s max bound, got %d: %+v", len(got), got)
+		t.Fatalf("expected 1 mesh frame at 30s max bound, got %d: %+v", len(got), got)
 	}
 
 	// No-op (UpdatedAt) and transient revert within window emit 0 frames.
@@ -529,7 +529,7 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 		if err := e.refresh(); err != nil {
 			return err
 		}
-		b.advance(defaultDirectoryDebounceMax)
+		b.advance(defaultMeshDirectoryDebounceMax)
 		return e.refresh()
 	})
 	if len(got) != 0 {
@@ -575,11 +575,11 @@ func TestMeshEngineLiveDebounceTimerDelivery(t *testing.T) {
 	b.syncDirectory()
 	for _, p := range a.mailbox.MeshPeers("session") {
 		if p.Address == h && p.SessionLabel == "live-debounced-1" {
-			t.Fatal("peer received debounced label before 3s elapsed")
+			t.Fatal("peer received debounced label before 15s elapsed")
 		}
 	}
 
-	b.advance(defaultDirectoryDebounceDelay)
+	b.advance(defaultMeshDirectoryDebounceDelay)
 	// No syncDirectory() here: prove MeshEngine.run wakes directly on <-e.dirTimerWake.
 	wstestutil.Wait(t, "peer receives coalesced mesh directory delta", func() (bool, string) {
 		for _, p := range a.mailbox.MeshPeers("session") {
@@ -590,7 +590,7 @@ func TestMeshEngineLiveDebounceTimerDelivery(t *testing.T) {
 		return false, "waiting for debounced mesh label"
 	})
 
-	// Shutdown flushes pending debounced mesh delta without waiting 3s.
+	// Shutdown flushes pending debounced mesh delta without waiting 15s.
 	b.directory.label("session", "live-flush-on-close")
 	b.bridge.NotifyDirectoryChanged()
 	b.syncDirectory()
@@ -705,7 +705,7 @@ func testMeshNewPeerSnapshotABARevert(t *testing.T, pending bool) {
 		if err := e.refresh(); err != nil {
 			return err
 		}
-		b.advance(defaultDirectoryDebounceDelay)
+		b.advance(defaultMeshDirectoryDebounceDelay)
 		return e.refresh()
 	})
 	if len(got) != 1 || got[0].Type != "send" {

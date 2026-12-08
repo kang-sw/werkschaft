@@ -155,10 +155,12 @@ func meshEngineAddress(t *testing.T, from, to *meshEngineFixture) string {
 }
 func meshEngineDelivered(t *testing.T, f *meshEngineFixture) Delivery {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
 	select {
 	case d := <-f.deliveries:
 		return d
-	case <-time.After(time.Until(wstestutil.Deadline(t, 0))):
+	case <-timer.C:
 		t.Fatal("mesh delivery missing")
 		return Delivery{}
 	}
@@ -198,7 +200,7 @@ func TestMeshEngineDeliveryConsumedAndDirectory(t *testing.T) {
 	b.directory.label("session", "renamed")
 	b.bridge.NotifyDirectoryChanged()
 	b.syncDirectory()
-	b.advance(defaultDirectoryDebounceDelay)
+	b.advance(defaultMeshDirectoryDebounceDelay)
 	b.syncDirectory()
 	wstestutil.Wait(t, "mesh directory delta", func() (bool, string) {
 		for _, p := range a.mailbox.MeshPeers("session") {

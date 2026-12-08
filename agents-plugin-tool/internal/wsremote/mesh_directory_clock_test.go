@@ -62,7 +62,7 @@ func TestMeshDirectoryClockRefreshDoesNotSendEnvelopes(t *testing.T) {
 		if err := e.refresh(); err != nil {
 			return err
 		}
-		a.advance(defaultDirectoryDebounceDelay)
+		a.advance(defaultMeshDirectoryDebounceDelay)
 		return e.refresh()
 	})
 	_ = socket.Close()
