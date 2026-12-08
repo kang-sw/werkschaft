@@ -143,6 +143,7 @@ func newHopTestEnv(t *testing.T, withAlternate bool, cfgOverrides map[string]str
 		if err := os.WriteFile(filepath.Join(h.config.Config.ConfigHome, "config.json"), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		wsconfig.InvalidatePath(filepath.Join(h.config.Config.ConfigHome, "config.json"))
 	}
 	if withAlternate {
 		h.config.Backends[BackendWerk] = BackendRegistration{

@@ -443,6 +443,7 @@ func TestClaudeExecCutoverDefaultsOn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.opts.Config.ConfigHome, "config.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(filepath.Join(h.opts.Config.ConfigHome, "config.json"))
 	if on, why := c.execRolloutOn(c.record()); on || !strings.Contains(why, "could not be read") {
 		t.Fatalf("config read error: on=%v, reason=%q", on, why)
 	}
@@ -655,13 +656,13 @@ func TestExecRolloutReadsTheConfigOnce(t *testing.T) {
 	c := h.runner.conv(st.ID)
 	rec := c.record()
 	resolver := c.rolloutResolver(rec)
-	// The counters are process-wide: only the cached-read site config
-	// loading goes through counts, and the least of a few runs stands, so
-	// another goroutine's reads do not.
+	// The counters are process-wide: config snapshots use ReadFileOnce at the
+	// current wsconfig site, and the least of a few runs stands, so another
+	// goroutine's reads do not.
 	configOps := func() int64 {
 		var n int64
 		for site, v := range wsstate.FileIOCounters() {
-			if strings.HasPrefix(site, "file_io_site:wsstate/read_cache.go:") {
+			if strings.HasPrefix(site, "file_io_site:wsconfig/ram_snapshot.go:") {
 				n += v
 			}
 		}
@@ -670,6 +671,9 @@ func TestExecRolloutReadsTheConfigOnce(t *testing.T) {
 	ops := func(f func()) int64 {
 		least := int64(-1)
 		for range 5 {
+			// Lead creation and earlier samples may have warmed the immutable
+			// snapshots. Start every sample with a fresh, uncached fixture.
+			wsconfig.CloseWatchers()
 			before := configOps()
 			f()
 			if d := configOps() - before; least < 0 || d < least {
@@ -703,6 +707,7 @@ func writeOverrides(t *testing.T, path string, values map[string]string) {
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 // A default (bare) harness command fingerprints the file the launch finds
