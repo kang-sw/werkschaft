@@ -153,7 +153,7 @@ async function checkWindows(page, tag) {
     });
     assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
     assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
-    assert.equal(g.end, 100, `${tag} ${h}h: the last tick closes the track`);
+    assert.ok(g.end > 70 && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
@@ -242,7 +242,7 @@ async function liveRun(browser) {
     const geo = await page.evaluate(async run => {
       const v = await (await fetch('/api/locks')).json(), a = v.active.find(x => x.attempt_id === run);
       const bar = document.querySelector(`.lk-bar.is-running[data-lk-id="${run}"]`), tr = bar.parentElement, r = tr.getBoundingClientRect(), b = bar.getBoundingClientRect();
-      const now = Date.now(), win = 9 * 3600000, total = win / 0.75, start = now - win;
+      const now = Date.now(), total = 9 * 3600000, start = now - 0.75 * total;
       const now0 = tr.querySelector('.lk-now-line').getBoundingClientRect().x;
       return { want: (a.started_at - start) / total * 100, left: parseFloat(bar.style.left), px: (b.x - r.x) / r.width * 100, right: b.right, now: now0, content: bar.querySelector('.lk-run-content').getBoundingClientRect().right, addr: bar.querySelector('.lk-run-addr').textContent };
     }, ids.run);

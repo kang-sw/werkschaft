@@ -44,38 +44,187 @@ test('pill state ranks error, warn, active, idle', () => {
   assert.equal(ctx.lkPillState({ summary: { active: 0 } }), 'idle');
 });
 
-test('NOW sits at 75% for every window and the last tick closes the 1/4 runway', () => {
-  for (const hours of ctx.LK_HOURS) {
-    const b = ctx.lkBounds(NOW, hours, 0);
-    assert.equal(ctx.lkPct(NOW, b), 75, hours + 'h NOW');
-    assert.equal(ctx.lkPct(b.viewStart, b), 0);
-    assert.equal(b.trackEnd - b.viewEnd, hours * H / 3, hours + 'h runway is a third of the window');
-    const ticks = ctx.lkTicks(b, hours);
-    assert.equal(ticks[ticks.length - 1].pct, 100);
-    assert.ok(ticks[0].start && ticks[ticks.length - 1].end);
-    const now = ticks.filter(t => t.rel === 'NOW');
-    assert.equal(now.length, 1, hours + 'h single NOW tick');
-    assert.equal(now[0].pct, 75);
+const MIN = 60000;
+const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= (eps == null ? 1e-6 : eps), (msg || '') + ' ' + a + ' vs ' + b);
+
+test('a live view pins NOW at 75% with a 1/4 runway for any span', () => {
+  for (const span of [2 * MIN, 15 * MIN, H, 9 * H, 24 * H, 48 * H]) {
+    const b = ctx.lkView(NOW, span, true, 0);
+    near(ctx.lkPct(NOW, b), 75, 1e-9, span + ' NOW');
+    near(ctx.lkPct(b.viewStart, b), 0, 1e-9);
+    assert.equal(b.viewEnd - b.viewStart, span);
+    near(b.viewEnd - NOW, span / 4, 1e-6, 'runway');
+    assert.equal(b.follow, true);
   }
-  const b9 = ctx.lkBounds(NOW, 9, 0);
-  assert.deepEqual(Array.from(ctx.lkTicks(b9, 9), t => t.rel), ['-9h', '-6h', '-3h', 'NOW', '+1h', '+2h', '+3h']);
-  assert.deepEqual(Array.from(ctx.lkTicks(b9, 9), t => t.future), [false, false, false, false, true, true, true]);
+  // A live view ignores any stale paused start.
+  assert.equal(ctx.lkView(NOW, H, true, NOW - 30 * H).viewStart, NOW - 0.75 * H);
 });
 
-test('panning steps a third of the window and clamps to 0..24h', () => {
-  assert.equal(ctx.lkPan(0, 9, 1), 3 * H);
-  assert.equal(ctx.lkPan(0, 9, -1), 0);
-  assert.equal(ctx.lkPan(23 * H, 9, 1), 24 * H);
-  const b = ctx.lkBounds(NOW, 9, 3 * H);
-  assert.equal(b.viewEnd, NOW - 3 * H);
-  assert.ok(ctx.lkPct(NOW, b) > 75);
+test('span clamps to 2 min .. 48 h and presets stay inside', () => {
+  assert.equal(ctx.lkClampSpan(1), 2 * MIN);
+  assert.equal(ctx.lkClampSpan(1e15), 48 * H);
+  assert.equal(ctx.lkClampSpan(NaN), 9 * H);
+  assert.equal(ctx.lkView(NOW, 5, true, 0).span, 2 * MIN);
+  assert.equal(ctx.lkView(NOW, 1e15, true, 0).span, 48 * H);
+  assert.deepEqual(Array.from(ctx.LK_PRESETS), [0.25, 1, 3, 9, 24]);
+  for (const h of ctx.LK_PRESETS) assert.equal(ctx.lkClampSpan(h * H), h * H);
+});
+
+test('wheel: a discrete notch is one 1.25x step, a smooth pinch is continuous and clamped', () => {
+  const f = ctx.lkWheelFactor;
+  // Discrete: line/page deltaMode, or >= 48 px in pixel mode.
+  assert.equal(f(3, 1), 1.25);
+  assert.equal(f(-3, 1), 1 / 1.25);
+  assert.equal(f(-1, 2), 1 / 1.25);
+  assert.equal(f(100, 0), 1.25, 'a Ctrl+wheel notch');
+  assert.equal(f(-120, 0), 1 / 1.25);
+  assert.equal(f(48, 0), 1.25, '48 px is already a notch');
+  assert.equal(f(-48, 0), 1 / 1.25);
+  assert.equal(f(1000, 0), 1.25, 'a notch never scales with the delta');
+  // Continuous: exp(dy * sensitivity), clamped per event.
+  near(f(5, 0), Math.exp(0.05), 1e-12);
+  near(f(-5, 0), Math.exp(-0.05), 1e-12);
+  near(f(47, 0), Math.exp(0.3), 1e-12, 'a spike below a notch is clamped');
+  near(f(-47, 0), Math.exp(-0.3), 1e-12);
+  assert.ok(f(-5, 0) < 1 && f(5, 0) > 1, 'negative deltaY zooms in (span shrinks)');
+  assert.equal(f(0, 0), 1);
+  assert.equal(f(NaN, 0), 1);
+  assert.equal(f(undefined, 1), 1);
+});
+
+test('cursor-anchored zoom keeps the instant under the cursor fixed', () => {
+  const span = 6 * H, start = NOW - 20 * H;
+  for (const frac of [0, 0.1, 0.4, 0.75, 0.9, 1]) {
+    for (const factor of [0.5, 0.8, 1 / 1.25, 1.25, 2, 1e-9]) {
+      const z = ctx.lkZoomAt(start, span, factor, frac, NOW);
+      const before = start + frac * span, after = z.start + frac * z.span;
+      near(after, before, 1e-3, 'tCursor frac=' + frac + ' factor=' + factor);
+      assert.ok(z.span >= 2 * MIN && z.span <= 48 * H);
+    }
+  }
+  assert.equal(ctx.lkZoomAt(start, span, 1e-9, 0.5, NOW).span, 2 * MIN, 'zooming in bottoms out at 2 min');
+  assert.equal(ctx.lkZoomAt(start, span, 1e9, 0.5, NOW).span, 48 * H, 'zooming out tops out at 48 h');
+  // A cursor outside the track clamps to the edge fraction.
+  assert.deepEqual({ ...ctx.lkZoomAt(start, span, 2, -3, NOW) }, { ...ctx.lkZoomAt(start, span, 2, 0, NOW) });
+  assert.deepEqual({ ...ctx.lkZoomAt(start, span, 2, 9, NOW) }, { ...ctx.lkZoomAt(start, span, 2, 1, NOW) });
+});
+
+test('panning follows the drag and clamps to 48 h back and the live runway', () => {
+  const span = H, live = NOW - 0.75 * span, oldest = NOW - 48 * H - 0.25 * span;
+  assert.equal(ctx.lkLiveStart(NOW, span), live);
+  assert.equal(ctx.lkOldestStart(NOW, span), oldest);
+  // Dragging right 100 px of a 1000 px track moves back 10% of the span.
+  near(ctx.lkPanTo(live - H, 100, 1000, span, NOW), live - H - 0.1 * span, 1e-6);
+  near(ctx.lkPanTo(live - H, -100, 1000, span, NOW), live - H + 0.1 * span, 1e-6);
+  assert.equal(ctx.lkPanTo(live - H, 1e9, 1000, span, NOW), oldest, 'back is capped at 48 h of history plus runway');
+  assert.equal(ctx.lkPanTo(live - H, -1e9, 1000, span, NOW), live, 'forward is capped at the live runway');
+  assert.equal(ctx.lkPanTo(live, -50, 1000, span, NOW), live, 'live cannot be dragged past NOW');
+  assert.equal(ctx.lkPanTo(live, 50, 0, span, NOW), live, 'a zero-width track is inert');
+  const b = ctx.lkView(NOW, span, false, NOW - 100 * H);
+  assert.equal(b.viewStart, oldest);
+  assert.equal(b.oldest, true);
+  assert.equal(b.follow, false);
+  // The full 48 h span still fits.
+  const wide = ctx.lkView(NOW, 48 * H, false, NOW - 1000 * H);
+  assert.equal(wide.viewStart, NOW - 48 * H - 12 * H);
+  assert.equal(ctx.lkView(NOW, 48 * H, true, 0).viewEnd, NOW + 12 * H);
+});
+
+test('a paused view keeps its start while time passes; only live follow moves', () => {
+  const start = NOW - 5 * H, span = 3 * H;
+  const t0 = ctx.lkView(NOW, span, false, start), t1 = ctx.lkView(NOW + 90 * MIN, span, false, start);
+  assert.equal(t0.viewStart, start);
+  assert.equal(t1.viewStart, start, 'ticks and re-reads never yank a paused view');
+  assert.equal(ctx.lkView(NOW + 90 * MIN, span, true, start).viewStart, NOW + 90 * MIN - 0.75 * span);
+  assert.equal(ctx.lkIsLive(ctx.lkLiveStart(NOW, span), span, NOW), true);
+  assert.equal(ctx.lkIsLive(ctx.lkLiveStart(NOW, span) - 0.001 * span, span, NOW), true, 'a sliver short of live is live');
+  assert.equal(ctx.lkIsLive(ctx.lkLiveStart(NOW, span) - 0.05 * span, span, NOW), false);
+});
+
+test('span label is compact', () => {
+  assert.equal(ctx.lkSpanLabel(2 * MIN), '2m');
+  assert.equal(ctx.lkSpanLabel(150000), '2.5m');
+  assert.equal(ctx.lkSpanLabel(15 * MIN), '15m');
+  assert.equal(ctx.lkSpanLabel(42 * MIN + 20000), '42m');
+  assert.equal(ctx.lkSpanLabel(H), '1h');
+  assert.equal(ctx.lkSpanLabel(3.5 * H), '3.5h');
+  assert.equal(ctx.lkSpanLabel(9 * H), '9h');
+  assert.equal(ctx.lkSpanLabel(48 * H), '48h');
+});
+
+test('nice-interval ticks give ~5-8 aligned ticks for any span and width', () => {
+  const want = { [2 * MIN]: 15000, [15 * MIN]: 2 * MIN, [H]: 10 * MIN, [6 * H]: H, [48 * H]: 6 * H };
+  for (const span of [2 * MIN, 15 * MIN, H, 6 * H, 48 * H]) {
+    const b = ctx.lkView(NOW, span, true, 0), ticks = ctx.lkTicks(b, 1200), iv = ctx.lkNiceInterval(span, 1200);
+    assert.equal(iv, want[span], span + ' interval');
+    assert.ok(ticks.length >= 5 && ticks.length <= 9, span + ': ' + ticks.length + ' ticks');
+    ticks.forEach((t, i) => {
+      assert.ok(t.pct > 0 && t.pct < 100, 'inside the track');
+      if (i) assert.equal(t.ts - ticks[i - 1].ts, iv, 'even spacing');
+      const d = new Date(t.ts);
+      if (iv < MIN) assert.equal(d.getSeconds() % (iv / 1000), 0, 'second-aligned');
+      if (iv >= MIN) assert.equal(d.getSeconds(), 0, 'minute-aligned in local time');
+      if (iv >= H) assert.equal(d.getMinutes(), 0, 'hour-aligned in local time');
+      assert.equal(t.start || t.end, false);
+    });
+    // Labels: HH:MM:SS below a minute, HH:MM otherwise.
+    ticks.forEach(t => assert.match(t.label, iv < MIN ? /^\d\d:\d\d:\d\d$/ : /^\d\d:\d\d$/));
+    // The day cue marks the first tick of a midnight-crossing view, and each new day.
+    const cross = ctx.lkDayKey(b.viewStart) !== ctx.lkDayKey(b.viewEnd);
+    assert.equal(!!ticks[0].day, cross, span + ': day cue iff the view crosses midnight');
+    if (ticks[0].day) assert.match(ticks[0].day, /^\d\d\/\d\d$/);
+    ticks.forEach((t, i) => { if (i && ctx.lkDayKey(t.ts) === ctx.lkDayKey(ticks[i - 1].ts)) assert.equal(t.day, '', 'no cue inside a day'); });
+  }
+  const long = ctx.lkTicks(ctx.lkView(NOW, 48 * H, true, 0), 1200);
+  assert.ok(long.some(t => t.day) && long.filter(t => t.day).length >= 2, 'a 48 h view marks both midnights');
+  // Narrow tracks and tiny spans never overlap labels.
+  assert.ok(ctx.lkNiceInterval(H, 300) >= 30 * MIN);
+  assert.equal(ctx.lkNiceInterval(2 * MIN, 1200), 15000);
+  assert.equal(ctx.lkNiceInterval(1e12, 1200), 12 * H, 'the ladder tops out at 12 h');
+  assert.ok(ctx.lkTicks(ctx.lkView(NOW, 2 * MIN, true, 0), 0).length > 0, 'unknown width falls back');
+  // Relative text resolves seconds only on a sub-minute step.
+  assert.equal(ctx.lkRel(90000, 15000), '-1m30s');
+  assert.equal(ctx.lkRel(45000, 15000), '-45s');
+  assert.equal(ctx.lkRel(-20000, 15000), '+20s');
+  assert.equal(ctx.lkRel(60000, 15000), '-1m');
+  assert.equal(ctx.lkRel(3000, 15000), 'NOW');
+  assert.equal(ctx.lkRel(10000), 'NOW');
+  assert.equal(ctx.lkRel(20 * MIN, 5 * MIN), '-20m');
+  const live = ctx.lkTicks(ctx.lkView(NOW, 2 * MIN, true, 0), 1200);
+  assert.ok(live.filter(t => t.rel === 'NOW').length <= 1, 'at most one NOW tick');
+  assert.ok(live.every(t => t.future === (t.ts > NOW + 7500)));
+});
+
+test('bars cull outside the view and clip at its edges (no edge pile-up)', () => {
+  const b = ctx.lkView(NOW, H, false, NOW - 10 * H), vs = b.viewStart, ve = b.viewEnd;
+  assert.equal(ctx.lkSpanGeom(vs - 10 * MIN, vs - MIN, b), null, 'fully before');
+  assert.equal(ctx.lkSpanGeom(vs - 10 * MIN, vs, b), null, 'ending at the left edge');
+  assert.equal(ctx.lkSpanGeom(ve, ve + MIN, b), null, 'starting at the right edge');
+  assert.equal(ctx.lkSpanGeom(ve + MIN, ve + 9 * MIN, b), null, 'fully after (the old 96.5% pile-up)');
+  assert.equal(ctx.lkSpanGeom(0, 5, b), null, 'no start time');
+  const l = ctx.lkSpanGeom(vs - 30 * MIN, vs + 15 * MIN, b);
+  assert.equal(l.left, 0);
+  near(l.width, 25, 1e-9, 'left clip keeps the visible part');
+  const r = ctx.lkSpanGeom(ve - 15 * MIN, ve + 30 * MIN, b);
+  near(r.left + r.width, 100, 1e-9);
+  near(r.width, 25, 1e-9);
+  const over = ctx.lkSpanGeom(vs - H, ve + H, b);
+  assert.deepEqual({ ...over }, { left: 0, width: 100 });
+  // Widths stay true to durations: a 1 s job is 1/3600 of a 1 h span, no 2% floor.
+  const tiny = ctx.lkSpanGeom(vs + 30 * MIN, vs + 30 * MIN + 1000, b);
+  near(tiny.left, 50, 1e-9);
+  near(tiny.width, 100 / 3600, 1e-9);
+  // Near the right edge the CSS 4 px sliver is pulled back inside the track.
+  const edge = ctx.lkSpanGeom(ve - 1000, ve - 500, b, 1000);
+  near(edge.left + 0.4, 100, 1e-9, 'min 4 px of a 1000 px track');
+  assert.equal(ctx.lkSpanGeom(vs + MIN, vs + 2 * MIN, b, 0).left, ctx.lkSpanGeom(vs + MIN, vs + 2 * MIN, b).left);
 });
 
 test('a running bar starts exactly at its startTime and its label runs past NOW', () => {
-  for (const hours of ctx.LK_HOURS) {
-    const b = ctx.lkBounds(NOW, hours, 0);
+  for (const hours of [1, 3, 9, 24]) {
+    const span = hours * H, b = ctx.lkView(NOW, span, true, 0);
     for (const ago of [0.01, 0.2, 0.6]) {
-      const started = NOW - ago * hours * H;
+      const started = NOW - ago * span;
       const g = ctx.lkRunGeom(started, b);
       assert.equal(g.left, ctx.lkPct(started, b), hours + 'h left equals startTime position');
       assert.ok(g.tail && g.left + g.width > 75, 'label extends past NOW');
@@ -83,12 +232,12 @@ test('a running bar starts exactly at its startTime and its label runs past NOW'
       assert.ok(Math.abs(g.split - (75 - g.left) / g.width * 100) < 1e-9, 'solid part ends at NOW');
     }
   }
-  const b = ctx.lkBounds(NOW, 1, 0);
+  const b = ctx.lkView(NOW, H, true, 0);
   const old = ctx.lkRunGeom(NOW - 5 * H, b);
   assert.equal(old.left, 0);
   assert.equal(old.clipped, true);
   const skew = ctx.lkRunGeom(NOW + 60000, b);
-  assert.equal(skew.left, 75, 'a start reported after NOW is held at NOW');
+  near(skew.left, 75, 1e-9, 'a start reported after NOW is held at NOW');
 });
 
 test('clock and duration formatting', () => {
@@ -147,12 +296,31 @@ test('status, exit and queue helpers', () => {
   assert.equal(ctx.lkOldest([]), 0);
 });
 
-test('idle: the only timer is the 1s interval gated on open and visible', () => {
-  for (const src of [modelSrc, viewSrc]) {
-    assert.doesNotMatch(src, /requestAnimationFrame/);
-    assert.doesNotMatch(src, /setTimeout/);
-  }
+test('idle: the only timer is the 1s interval gated on open and visible; a frame exists only per gesture', () => {
+  for (const src of [modelSrc, viewSrc]) assert.doesNotMatch(src, /setTimeout/);
+  assert.doesNotMatch(modelSrc, /requestAnimationFrame/);
   assert.doesNotMatch(viewSrc, /setInterval/);
+  // The single one-shot frame lives in lkSchedule, never re-arms itself, and
+  // nothing but a gesture handler calls it.
+  assert.equal(viewSrc.match(/requestAnimationFrame\(/g).length, 1);
+  const sched = extractBlock(viewSrc, /  function lkSchedule\(\)/, /\n  function lkCurView\(/);
+  const frames = [];
+  const fenv = vm.createContext({ lk: { open: true, raf: 0 }, lkRenderTimeline() { fenv.rendered++; }, rendered: 0, requestAnimationFrame(fn) { frames.push(fn); return frames.length; } });
+  vm.runInContext(sched, fenv);
+  assert.deepEqual(frames, [], 'nothing is scheduled at idle');
+  vm.runInContext('lkSchedule(); lkSchedule(); lkSchedule()', fenv);
+  assert.equal(frames.length, 1, 'bursts coalesce into one frame');
+  frames[0]();
+  assert.equal(fenv.rendered, 1);
+  assert.equal(frames.length, 1, 'the frame never re-arms');
+  assert.equal(fenv.lk.raf, 0);
+  vm.runInContext('lkSchedule()', fenv);
+  assert.equal(frames.length, 2);
+  vm.runInContext('lk.open = false', fenv);
+  frames[1]();
+  assert.equal(fenv.rendered, 1, 'a closed modal paints nothing');
+  const callers = viewSrc.split('\n').filter(l => /lkSchedule\(\)/.test(l) && !/function lkSchedule/.test(l));
+  assert.equal(callers.length, 2, 'only the wheel and drag handlers schedule a frame');
   assert.equal(modelSrc.match(/setInterval\(/g).length, 1);
   const sync = extractBlock(modelSrc, /  function lkTimerSync\(\)/, /\n  function lkTick\(/);
   assert.match(sync, /setInterval\(/);
@@ -174,6 +342,160 @@ test('idle: the only timer is the 1s interval gated on open and visible', () => 
   vm.runInContext('document.hidden = false; lkTimerSync(); lk.open = false; lkTimerSync()', env);
   assert.deepEqual(calls.slice(2), [['set', 1000], ['clear', 7]]);
   assert.equal(env.lk.timer, 0);
+});
+
+// The gesture handlers run against stub DOM state on a pinned clock: a 1000 px
+// track at x=100, the modal open, one live view.
+function gestureEnv() {
+  const g = { rendered: 0, tips: 0, frames: [], cancelled: 0, captured: [], released: [], cls: new Set() };
+  const clock = { now: NOW };
+  const env = vm.createContext({
+    Date: class extends Date { static now() { return clock.now; } },
+    Math,
+    lkTipHide() { g.tips++; },
+    lkRenderTimeline() { g.rendered++; },
+    requestAnimationFrame(fn) { g.frames.push(fn); return g.frames.length; },
+    cancelAnimationFrame() { g.cancelled++; },
+  });
+  vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end lk pure helpers/), env);
+  env.lk = {
+    open: true, span: 9 * H, follow: true, start: 0, tw: 1000, raf: 0, drag: null, noClick: false,
+    E: {
+      ticks: { getBoundingClientRect: () => ({ left: 100, right: 1100, width: 1000 }) },
+      scroll: { classList: { add: c => g.cls.add(c), remove: c => g.cls.delete(c) }, setPointerCapture: id => g.captured.push(id), releasePointerCapture: id => g.released.push(id) },
+    },
+  };
+  vm.runInContext(extractBlock(viewSrc, /  \/\/ --- view gestures/, /  \/\/ --- end view gestures/), env);
+  g.env = env;
+  g.lk = env.lk;
+  g.clock = clock;
+  return g;
+}
+const wheelEv = o => Object.assign({ ctrlKey: true, deltaY: 0, deltaMode: 0, clientX: 600, prevented: 0, preventDefault() { this.prevented++; } }, o);
+const downEv = o => Object.assign({ button: 0, isPrimary: true, pointerId: 7, clientX: 500, clientY: 300, target: { closest: () => null } }, o);
+const live9 = NOW - 0.75 * 9 * H;
+
+test('gestures: only Ctrl+wheel zooms (at the cursor); a plain wheel stays native', () => {
+  const g = gestureEnv(), lk = g.lk;
+  const plain = wheelEv({ ctrlKey: false, deltaY: 100 });
+  g.env.lkOnWheel(plain);
+  assert.equal(plain.prevented, 0, 'a plain wheel is never prevented');
+  assert.deepEqual([lk.span, lk.follow, g.frames.length], [9 * H, true, 0]);
+  // Ctrl + wheel notch at 40% of the track zooms in 1.25x around that instant.
+  const e = wheelEv({ deltaY: -100, clientX: 100 + 400 });
+  g.env.lkOnWheel(e);
+  assert.equal(e.prevented, 1);
+  near(lk.span, 9 * H / 1.25, 1e-3);
+  near(lk.start + 0.4 * lk.span, live9 + 0.4 * 9 * H, 1e-3, 'tCursor stays under the cursor');
+  assert.equal(lk.follow, false, 'zooming away from NOW pauses live follow');
+  assert.ok(g.tips >= 1, 'the tooltip hides while zooming');
+  // A pinch burst coalesces into one frame and zooms continuously.
+  const before = lk.span;
+  g.env.lkOnWheel(wheelEv({ deltaY: 10 }));
+  g.env.lkOnWheel(wheelEv({ deltaY: 10 }));
+  near(lk.span, before * Math.exp(0.2), 1e-3);
+  assert.equal(g.frames.length, 1, 'one frame for the whole burst');
+  g.frames[0]();
+  assert.equal(g.rendered, 1);
+  // A no-op delta still swallows the browser zoom but changes nothing.
+  const z = wheelEv({ deltaY: 0 });
+  g.env.lkOnWheel(z);
+  assert.equal(z.prevented, 1);
+  // The cursor outside the time column (lane labels) anchors at the left edge.
+  const g2 = gestureEnv();
+  g2.env.lkOnWheel(wheelEv({ deltaY: -100, clientX: 20 }));
+  near(g2.lk.start, live9, 1e-3, 'frac 0 keeps viewStart');
+  // A zoom centred on NOW keeps the live follow.
+  const g3 = gestureEnv();
+  g3.env.lkOnWheel(wheelEv({ deltaY: -100, clientX: 100 + 750 }));
+  assert.equal(g3.lk.follow, true);
+  near(g3.lk.span, 9 * H / 1.25, 1e-3);
+  // Zoom bounds hold under any number of notches.
+  const g4 = gestureEnv();
+  for (let i = 0; i < 60; i++) g4.env.lkOnWheel(wheelEv({ deltaY: -100 }));
+  assert.equal(g4.lk.span, 2 * MIN);
+  for (let i = 0; i < 80; i++) g4.env.lkOnWheel(wheelEv({ deltaY: 100 }));
+  assert.equal(g4.lk.span, 48 * H);
+});
+
+test('gestures: a drag pans past 3 px, pauses live follow, and resumes at the live edge', () => {
+  const g = gestureEnv(), lk = g.lk, span = 9 * H;
+  g.env.lkOnDown(downEv());
+  assert.ok(lk.drag && !lk.drag.on);
+  g.env.lkOnMove({ pointerId: 7, clientX: 502, clientY: 301 });
+  assert.deepEqual([lk.drag.on, lk.noClick, g.captured, lk.follow], [false, false, [], true], 'within 3 px is a click');
+  g.env.lkOnMove({ pointerId: 7, clientX: 520, clientY: 300 });
+  assert.deepEqual([lk.drag.on, lk.noClick, g.captured], [true, true, [7]], 'past 3 px pans, captures, and suppresses the click');
+  assert.ok(g.cls.has('is-panning') && g.tips >= 1);
+  near(lk.start, live9 - 0.02 * span, 1e-3, 'dragging right moves back in time');
+  assert.equal(lk.follow, false);
+  g.env.lkOnMove({ pointerId: 7, clientX: 440, clientY: 300 });
+  assert.equal(lk.follow, true, 'dragging back to the live edge resumes follow');
+  assert.equal(lk.start, live9, 'and the runway caps the way forward');
+  g.env.lkOnMove({ pointerId: 7, clientX: 600, clientY: 300 });
+  near(lk.start, live9 - 0.1 * span, 1e-3);
+  assert.equal(lk.follow, false);
+  g.env.lkOnMove({ pointerId: 9, clientX: 900, clientY: 300 });
+  near(lk.start, live9 - 0.1 * span, 1e-3, 'another pointer is ignored');
+  assert.equal(g.frames.length, 1, 'drag moves coalesce into one frame');
+  g.env.lkOnUp({ pointerId: 7 });
+  assert.deepEqual([lk.drag, g.released, g.rendered, g.cancelled, g.cls.size], [null, [7], 1, 1, 0], 'release paints the final state at once');
+  assert.equal(lk.noClick, true, 'the click after a drag is swallowed');
+  // A paused view survives a later tick's now and a second drag starts from it.
+  g.clock.now = NOW + 5 * MIN;
+  g.env.lkOnDown(downEv({ clientX: 800 }));
+  g.env.lkOnMove({ pointerId: 7, clientX: 700, clientY: 300 });
+  near(lk.start, live9 - 0.1 * span + 0.1 * span, 1e-3, 'dragging left moves forward from the paused start');
+  g.env.lkOnUp({ pointerId: 7 });
+  // A press-release below the threshold paints nothing and leaves the click alone.
+  const c = gestureEnv();
+  c.env.lkOnDown(downEv());
+  c.env.lkOnMove({ pointerId: 7, clientX: 501, clientY: 300 });
+  c.env.lkOnUp({ pointerId: 7 });
+  assert.deepEqual([c.lk.noClick, c.lk.follow, c.rendered, c.captured, c.released], [false, true, 0, [], []]);
+});
+
+test('gestures: only the time columns pan, with the primary button', () => {
+  const g = gestureEnv();
+  g.env.lkOnDown(downEv({ clientX: 60 }));
+  assert.equal(g.lk.drag, null, 'the lane label column is not a pan surface');
+  g.env.lkOnDown(downEv({ clientX: 1200 }));
+  assert.equal(g.lk.drag, null);
+  g.env.lkOnDown(downEv({ target: { closest: sel => (sel === '.lk-host-hd' ? {} : null) } }));
+  assert.equal(g.lk.drag, null, 'the host header (queue badge) is not a pan surface');
+  g.env.lkOnDown(downEv({ button: 2 }));
+  assert.equal(g.lk.drag, null);
+  g.env.lkOnDown(downEv({ isPrimary: false }));
+  assert.equal(g.lk.drag, null);
+  g.env.lkOnDown(downEv());
+  const first = g.lk.drag;
+  g.env.lkOnDown(downEv({ pointerId: 8 }));
+  assert.equal(g.lk.drag, first, 'a second pointer never replaces the drag');
+  g.env.lkGestureEnd(true);
+  assert.equal(g.lk.drag, null);
+});
+
+test('gestures: step buttons and presets sit on the continuous model', () => {
+  const g = gestureEnv(), lk = g.lk;
+  g.env.lkStep(-1);
+  assert.equal(lk.follow, false);
+  near(lk.start, live9 - 3 * H, 1e-3, 'back a third of the span');
+  g.env.lkStep(1);
+  assert.equal(lk.follow, true, 'stepping forward to the live edge resumes follow');
+  g.env.lkStep(1);
+  assert.equal(lk.follow, true, 'and cannot pass it');
+  g.env.lkSetSpan(H);
+  assert.deepEqual([lk.span, lk.follow], [H, true], 'a preset keeps live follow');
+  g.env.lkStep(-1);
+  g.env.lkStep(-1);
+  g.env.lkStep(-1);
+  const mid = lk.start + lk.span / 2;
+  g.env.lkSetSpan(3 * H);
+  near(lk.start + lk.span / 2, mid, 1e-3, 'a preset on a paused view zooms about its centre');
+  assert.equal(lk.span, 3 * H);
+  assert.equal(g.rendered, 8,'every button action repaints once, synchronously');
+  // Presets are exactly the pressed span; zooming off a preset matches none.
+  assert.equal(ctx.LK_PRESETS.some(h => Math.abs(2.5 * H - h * H) < h * H * 0.004), false);
 });
 
 test('history timeout badge and exit chip follow outcome rather than exit 124', () => {

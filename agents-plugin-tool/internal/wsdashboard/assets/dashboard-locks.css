@@ -214,6 +214,20 @@
   background: color-mix(in srgb, var(--wb-ok) 18%, var(--lk-sf2));
   color: var(--wb-ok);
 }
+/* Paused in history: NOW invites the way back to the live edge. */
+.lk-now-btn[data-paused="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--lk-sf2));
+  color: var(--wb-primary);
+}
+.lk-span-ind {
+  min-width: 34px;
+  padding: 0 6px;
+  text-align: center;
+  font: 800 10.5px/22px var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+  cursor: default;
+}
 .lk-ctrl-btn:disabled {
   opacity: .38;
   cursor: not-allowed;
@@ -365,9 +379,26 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  /* Vertical scroll stays native; horizontal drags reach the pan handler. */
+  touch-action: pan-y;
   background: var(--lk-sf1);
   display: flex;
   flex-direction: column;
+}
+/* The time columns pan by drag (grab); bars keep their pointer cursor. */
+.lk-axis-xcol,
+.lk-slot-track {
+  cursor: grab;
+  user-select: none;
+}
+.lk-tl-scroll.is-panning,
+.lk-tl-scroll.is-panning * {
+  cursor: grabbing !important;
+}
+.lk-tick-day {
+  margin-right: 4px;
+  font-style: normal;
+  opacity: .7;
 }
 
 /* Sticky X-Axis Time Header (no top border-radius inside clipped modal) */
@@ -743,11 +774,14 @@
 /* Completed History Bars */
 .lk-bar.is-hist {
   height: 24px;
-  min-width: 24px;
+  min-width: 4px;
   z-index: 2;
   font-size: 10.5px;
   font-weight: 700;
 }
+/* Zoomed out, a short job keeps its true (tiny) duration: no label, no padding. */
+.lk-bar.is-hist.is-narrow { padding: 0; }
+.lk-bar.is-hist.is-narrow > * { display: none; }
 .lk-bar.is-hist.out-pass {
   background: color-mix(in srgb, var(--wb-ok) 22%, var(--lk-sf2));
   color: var(--wb-ok);
@@ -1544,6 +1578,7 @@
   top: 50%;
   transform: translateY(-50%);
   height: 22px;
+  min-width: 4px;
   border: 0;
   padding: 0 7px;
   border-radius: 6px;
