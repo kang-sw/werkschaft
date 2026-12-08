@@ -134,6 +134,29 @@
     l.addEventListener("touchstart", cancelRailScroll, { passive: true });
     l.addEventListener("pointerdown", cancelRailScroll, { passive: true });
   }
+  // --rail-list-scrollbar on #rail: the width a classic scrollbar takes from
+  // #rlist (0 for overlay or hidden ones), so the default card gutters stay
+  // symmetric in every Companion mode. One rAF-coalesced read per trigger
+  // (rail swap or #rlist resize), written only when it changed.
+  var railBarRaf = 0, railBarList = null, railBarRO = null;
+  function railBarSync() {
+    railBarRaf = 0;
+    var r = region("rail"), l = $("rlist");
+    if (!r || !r.style || !l) return;
+    var w = Math.max(0, (l.offsetWidth || 0) - (l.clientWidth || 0)) + "px";
+    if (r.style.getPropertyValue("--rail-list-scrollbar") !== w) r.style.setProperty("--rail-list-scrollbar", w);
+  }
+  function railBarQueue() {
+    if (railBarRaf || typeof requestAnimationFrame !== "function") return;
+    var l = $("rlist");
+    if (l && l !== railBarList && typeof ResizeObserver === "function") {
+      if (railBarRO) railBarRO.disconnect();
+      railBarList = l;
+      railBarRO = new ResizeObserver(railBarQueue);
+      railBarRO.observe(l);
+    }
+    railBarRaf = requestAnimationFrame(railBarSync);
+  }
   function railScrollTop() { var l = $("rlist"); return l ? l.scrollTop : null; }
   function restoreRailTop(l, top) {
     if (!l || top == null || l.scrollTop === top) return;
@@ -194,6 +217,7 @@
     admissionSync(true);
     railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
+    railBarQueue();
     if (railDropAfterSwap) {
       // The swap schedules scroll restoration after marks. Reveal on the
       // following frame so even an instant reduced-motion reveal wins.

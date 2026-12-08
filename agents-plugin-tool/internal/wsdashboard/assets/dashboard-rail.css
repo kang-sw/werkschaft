@@ -12,7 +12,7 @@
 :root { --scrim: rgb(0 0 0 / .28); --star: #c98a00; }
 :root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
 .dbody { display: contents; }
-.rail { position: relative; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.rail { position: relative; background: var(--wb-bg); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .rail .rail-session-panel { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
 .rscrim { display: none; }
@@ -58,7 +58,16 @@
 .rail .rref:disabled { cursor: default; color: var(--wb-muted-fg); background: transparent; }
 .rail .rref:disabled > .i { opacity: .4; }
 html:not([data-sysopen]) .rail .rsleep { display: none; }
-.rail .rlist { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; padding-bottom: 12px; scroll-padding-bottom: 12px; display: flex; flex-direction: column; }
+.rail .rlist { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; }
+/* Default card rail: workspaces are rounded --wb-card cards on the deeper --wb-bg
+   rail backdrop, equal 8px gutters and gaps. rail.js measures a classic scrollbar
+   into --rail-list-scrollbar (0 for overlay ones); the Companion menu modes
+   re-skin the same cards translucent (dashboard-companion-window-modes.css). */
+.rail .rlist {
+  padding: 8px max(0px, calc(var(--gutter, 8px) - var(--rail-list-scrollbar, var(--companion-list-scrollbar, 0px)))) 8px var(--gutter, 8px);
+  scroll-padding-bottom: 8px;
+  gap: 8px;
+}
 .rail[data-companion-dock="rail-slot"] .rlist,
 .rail[data-companion-dock="unregistered"] .rlist,
 .rail[data-companion-dock="footer"] .rlist { padding-bottom: calc(var(--companion-slot, 0px) + 28px); scroll-padding-bottom: calc(var(--companion-slot, 0px) + 28px); }
@@ -67,7 +76,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail-companion-window > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .rail .rlist > .empty { padding: 10px 12px; font-size: 12.5px; color: var(--wb-muted-fg); }
 .rail .rws { min-width: 0; max-width: 100%; }
-.rail .rws + .rws { margin-top: 8px; }
+.rail :is(.rws, details.rws-unreg) { flex: none; margin-top: 0; border-radius: 10px; overflow: hidden; background: var(--wb-card); contain: layout style paint; }
 .rail .wsbar { display: flex; align-items: center; gap: 8px; padding: 3px 12px; min-height: 28px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--wb-topic); color: var(--wb-on-topic); cursor: pointer; user-select: none; }
 .rail .wstog { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; background: transparent; color: inherit; cursor: pointer; }
 .rail .wstog:focus-visible { outline: 1.5px solid currentColor; outline-offset: 2px; }

@@ -182,13 +182,15 @@ async function assertRailBounds(page, label) {
     await assertRailBounds(page, 'docked-260px');
     await page.evaluate(() => document.documentElement.style.setProperty('--rail-w', '220px'));
     await assertRailBounds(page, 'docked-220px');
-    await page.evaluate(() => document.documentElement.style.setProperty('--rail-w', '200px'));
-    await assertRailBounds(page, 'docked-200px');
+    // The default card rail spends two 8px gutters on #rlist padding, so 216px
+    // leaves the same 200px of row width this narrowest stress case had before.
+    await page.evaluate(() => document.documentElement.style.setProperty('--rail-w', '216px'));
+    await assertRailBounds(page, 'docked-216px');
 
-    // Verify resting title width gain (long-title .rid wider at rest than on hover) in dark and light themes at 200px and 260px.
+    // Verify resting title width gain (long-title .rid wider at rest than on hover) in dark and light themes at 216px and 260px.
     for (const theme of ['dark', 'light']) {
       await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
-      for (const w of [200, 260]) {
+      for (const w of [216, 260]) {
         await page.evaluate(px => document.documentElement.style.setProperty('--rail-w', px + 'px'), w);
         await page.mouse.move(1660, 880);
         const restMetric = await page.evaluate(() => {
