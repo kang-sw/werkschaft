@@ -158,14 +158,14 @@ func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
 				}
 				return []unix.KinfoProc{*kp}, nil
 			}
-			backoff := func(attempt int) error {
+			backoff := func(_ context.Context, attempt int) error {
 				if attempt != pauses || calls != 2*(pauses+1) {
 					t.Fatalf("retry=%d pauses=%d snapshots=%d", attempt, pauses, calls)
 				}
 				pauses++
 				return nil
 			}
-			members, err := darwinSessionMembersWith(-1, 0, nil, true, snapshot, backoff)
+			members, err := darwinSessionMembersWith(context.Background(), -1, 0, nil, true, snapshot, backoff)
 			if persistent {
 				if !errors.Is(err, errUnstableSnapshot) || calls != 2*darwinMaxEmptySnapshotRetries || pauses != darwinMaxEmptySnapshotRetries-1 {
 					t.Fatalf("persistent churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
@@ -174,5 +174,37 @@ func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
 				t.Fatalf("transient churn: members=%v err=%v calls=%d pauses=%d", members, err, calls, pauses)
 			}
 		})
+	}
+}
+
+func TestDarwinEmptySnapshotCancellationAtRetryAdmission(t *testing.T) {
+	kp, err := queryDarwinProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls, pauses := 0, 0
+	snapshot := func() ([]unix.KinfoProc, error) {
+		calls++
+		if calls == 1 {
+			return []unix.KinfoProc{*kp}, nil
+		}
+		if calls > 2 {
+			t.Fatal("snapshot taken after cancellation at retry admission")
+		}
+		return nil, nil
+	}
+	backoff := func(got context.Context, attempt int) error {
+		pauses++
+		if got != ctx || attempt != 0 {
+			t.Fatal("retry lost caller context or attempt")
+		}
+		cancel()
+		return unixFenceBackoff(got, attempt)
+	}
+	_, err = darwinSessionMembersWith(ctx, -1, 0, nil, true, snapshot, backoff)
+	if !errors.Is(err, context.Canceled) || calls != 2 || pauses != 1 {
+		t.Fatalf("err=%v snapshots=%d pauses=%d", err, calls, pauses)
 	}
 }
