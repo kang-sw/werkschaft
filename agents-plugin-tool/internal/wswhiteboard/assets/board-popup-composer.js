@@ -1627,6 +1627,26 @@
     var docEl = this._doc.documentElement;
     var vw = this._win.innerWidth || (docEl && docEl.clientWidth) || 1024;
     var vh = this._win.innerHeight || (docEl && docEl.clientHeight) || 768;
+    // The dashboard frame spans the viewport beneath shell chrome. Measure
+    // the actual shell rail in its owning document, not the invisible placeholder.
+    var minLeft = margin;
+    var frame = this._win.frameElement;
+    var railDoc = frame ? frame.ownerDocument : this._doc;
+    var rail = railDoc.querySelector(".dbody > .rail");
+    if (rail && rail.getClientRects().length) {
+      var railStyle = railDoc.defaultView.getComputedStyle(rail);
+      var railRect = rail.getBoundingClientRect();
+      var frameLeft = frame ? frame.getBoundingClientRect().left : 0;
+      var railRight = railRect.right - frameLeft;
+      if (railStyle.visibility !== "hidden" && railStyle.display !== "none" &&
+          railRect.width > 0 && railRight > 0 && vw - railRight - margin * 2 >= 280) {
+        minLeft = Math.max(margin, railRight + margin);
+      }
+    }
+    // Reserve the rail only when a usable editor fits beside it. On phones
+    // the lifted frame lets the popup cover the rail instead of crushing controls.
+    // Shrink before measuring so a narrow stage still keeps both edges visible.
+    this._el.style.maxWidth = Math.max(0, vw - minLeft - margin) + "px";
     var popW = this._el.offsetWidth || 370;
     var popH = this._el.offsetHeight || 190;
 
@@ -1636,8 +1656,8 @@
     var anchorBottom = typeof rect.bottom === "number" ? rect.bottom : (anchorTop + (Number(rect.height) || 0));
 
     var left = anchorRight - popW;
-    if (left < margin) left = anchorLeft;
-    left = Math.max(margin, Math.min(vw - popW - margin, left));
+    if (left < minLeft) left = anchorLeft;
+    left = Math.max(minLeft, Math.min(vw - popW - margin, left));
 
     var top = anchorBottom + gap;
     var side = "bottom";
