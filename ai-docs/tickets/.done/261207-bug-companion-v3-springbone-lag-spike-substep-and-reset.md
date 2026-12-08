@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 73090c2cc47e1e49
 sage-review-completeness-reviewed: 73090c2cc47e1e49
+completed: 2026-12-08
 ---
 
 # Companion v3 SpringBone lag-spike and 6fps-wake whip fix: fixed substepping and reset wiring
@@ -94,3 +95,15 @@ Companion v3 exhibits severe hair (SpringBone) whipping on frame-rate stalls, 6 
      - (d) per frame, `humanoid.update`, `lookAt.update(dt)` (also with `autoUpdate === false`), `expressionManager.update`, `nodeConstraintManager.update`, and each material `update(dt)` run exactly once, in `VRM.update` order with the SpringBone substeps in their slot, regardless of substep count.
    - The new suite lives in `frontend-companion-vrm-spring.test.js` (registered via `runNodeTestSuite` in `frontend_node_suites_test.go`); the breakout-abort reset and its already-docked negative case are covered by a Node test that drives the real `abortBreakoutViewport` (`dashboard-companion-vrm-viewport.js`) via `loadCompanion` with a fake VRM whose `springBoneManager.reset` is counted.
    - 40 KiB asset byte-guard tests, the `asset_source_test.go` load-order test, and targeted w5090 companion Go/browser tests pass.
+
+### Result (4eb189a8e) - 2026-12-08
+
+- Implemented decisions (2878)–(2882): the new `vrmSpring` stepper caps physics at 50 ms, divides it into at most four steps no larger than 1/60 s, preserves three-vrm subsystem order and frame dt for other systems, and restores kick gravity in `finally`. Disposal clears snapshots and the frame-gap clock.
+- Wired live `step.reset`, strict >250 ms executed-frame gaps (including spring-off frames), applied bust sink translations, and actual breakout aborts. Kept already-docked and zero-translation operations reset-free. Dynamic scissor and breakout projection remain intact.
+- Registered the asset and Node suite in all four required loading/test surfaces. Updated the fake VRM's subsystem methods to match the real runtime contract. Fixed the browser fixture's missing lock projection after its final HTTP audit exposed `/api/locks` 503; no production fallback was added.
+- Verification on w5090 (full output read): `go test -v -race -count=1 -timeout 10m ./internal/wsdashboard -run 'TestFrontendCompanionVrmSpringContracts|TestCompanionBreakoutActuatorContracts|TestDashboardAssetSourceAssembly|TestCompanionVrmBrowser$'` PASS, 77.446s, zero skipped. Spring suite 13/13 and breakout suite 5/5; browser exercised VRM 0/1, ten switches, active 29.27 fps / idle 5.96 fps and zero hidden frames. Earlier `TestCompanionVrmRailDockBrowser` PASS, 22.56s. Remote frontend build/package asset generation passed; generated outputs remain untracked/ignored.
+- Byte guard PASS: VRM 39,643 B, avatar 34,291 B, viewport 32,413 B, spring 2,280 B, all <40,960 B. Local focused Node suite 13/13, zero skipped; `git diff --check` clean.
+- Independent one-pass lite review CLEAN: `bd01a532-01-findings.md` (reviewer cache artifact); no Critical or Important findings.
+- Residual: initial `TestCompanionVrmStep4Phase1Browser` fails at `companion-vrm-step4-phase1.browser.cjs:200` because its beside-silhouette sample hits the resize slider. This exact baseline is documented in the prerequisite ticket Result (VrmStep4Phase1: resize target); no layout/pointer changes were made here. The passing focused browser/contract gate establishes runtime and call contracts, not a visual hair-stability measurement on a production avatar. No optional angular cap added.
+- Decisions: T0 local runtime only; no MCP/store/manifest changes. Checkpoints: `4eb189a8e`, `8f65ff3d7`.
+- omitted: optional angular cap (deferred by plan), production-avatar visual hair measurement, and linked-reference comparison (no approved visual reference linked).
