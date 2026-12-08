@@ -95,9 +95,11 @@ func TestLocalhostAuthCookiePersistenceAndRotation(t *testing.T) {
 	if got := authCookie(t, restarted).Value; got != cookie.Value {
 		t.Fatal("restart invalidated cookie")
 	}
+	advance := useSecretClock(d)
 	if err := os.Remove(secretPath); err != nil {
 		t.Fatal(err)
 	}
+	advance()
 	if got := authServe(d, r); got.Code != 401 || !strings.Contains(got.Body.String(), "login_required") {
 		t.Fatalf("old cookie after rotation: %d %s", got.Code, got.Body.String())
 	}

@@ -175,7 +175,7 @@ func (s *Server) lookupAgentRecord(key string) (wsagent.Record, bool, error) {
 	client := s.metaHTTPClient()
 	err = s.withDaemonMeta(dir, func() error {
 		var fetchErr error
-		snap, found, fetchErr = wsdashboard.FetchAgentRecord(context.Background(), client, dir, replyID, key)
+		snap, found, fetchErr = wsdashboard.FetchAgentRecord(context.Background(), client, dir, replyID, key, s.endpoint)
 		return fetchErr
 	})
 	if err != nil {
@@ -226,7 +226,7 @@ func (s *Server) lookupHostedDescendant(hosted, key string) (bool, error) {
 	client := s.metaHTTPClient()
 	err = s.withDaemonMeta(dir, func() error {
 		var checkErr error
-		descendant, checkErr = wsdashboard.CheckHostedDescendant(context.Background(), client, dir, hostedReplyID, replyID, key, hostedLineageDepth)
+		descendant, checkErr = wsdashboard.CheckHostedDescendant(context.Background(), client, dir, hostedReplyID, replyID, key, hostedLineageDepth, s.endpoint)
 		return checkErr
 	})
 	return descendant, err
@@ -245,7 +245,7 @@ func (s *Server) lookupHasAgentRecord(dir, replyID string) (bool, error) {
 	client := s.metaHTTPClient()
 	err := s.withDaemonMeta(dir, func() error {
 		var checkErr error
-		has, checkErr = wsdashboard.HasAgentRecord(context.Background(), client, dir, replyID)
+		has, checkErr = wsdashboard.HasAgentRecord(context.Background(), client, dir, replyID, s.endpoint)
 		return checkErr
 	})
 	return has, err

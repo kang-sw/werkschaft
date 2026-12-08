@@ -458,9 +458,11 @@ func TestLANTokenSurvivesARestartAndRotatesWhenDeleted(t *testing.T) {
 		t.Fatalf("token after restart = %d", rec.Code)
 	}
 
+	advance := useSecretClock(second)
 	if err := os.Remove(filepath.Join(dir, LANTokenFileName)); err != nil {
 		t.Fatal(err)
 	}
+	advance()
 	if rec := serve(second, lan(token), http.MethodGet, "/", ""); !refusedByGuard(rec) {
 		t.Fatalf("old token after deleting the file = %d", rec.Code)
 	}

@@ -141,7 +141,7 @@ func (s *Server) dispatchUserAlertHTTP(ctx context.Context, alert UserAlertReque
 	if err != nil {
 		return result, err
 	}
-	ep, err := wsdashboard.ReadEndpoint(dir)
+	ep, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint)
 	if err != nil {
 		return result, fmt.Errorf("%s requires a dashboard daemon; start Werkschaft or connect to a running dashboard daemon: %w", sessionCallUserTool, err)
 	}

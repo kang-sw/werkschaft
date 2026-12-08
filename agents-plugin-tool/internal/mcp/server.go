@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
@@ -40,6 +41,8 @@ type Server struct {
 	codeModeWorkerForwards   bool
 	codeCatalog              codeModeCatalogCache
 	webResearchListed        atomic.Bool
+	webResearchMemoEnabled   bool
+	webResearchMemo          webResearchMemo
 	lastSurfaceMu            sync.Mutex
 	lastSurfaceHash          map[string]string
 	codeModeMu               sync.Mutex
@@ -148,15 +151,17 @@ type Server struct {
 	callerBinding CallerBindingReader
 	// recordReader is the daemon runner's memory-only agent record reader
 	// (ServerOptions.RecordReader); nil on out-of-daemon servers.
-	miniOwnerLookup func(string) (string, bool)
-	recordReader    AgentRecordReader
-	directCall      bool
-	directStdio     bool
-	ensureDaemon    func()
-	ensureMetaOnce  sync.Once
-	metaHTTPMu      sync.Mutex
-	metaTransport   *http.Transport
-	metaClient      *http.Client
+	miniOwnerLookup    func(string) (string, bool)
+	recordReader       AgentRecordReader
+	registrationLookup registrationLookup
+	endpoint           wsdashboard.EndpointProvider
+	directCall         bool
+	directStdio        bool
+	ensureDaemon       func()
+	ensureMetaOnce     sync.Once
+	metaHTTPMu         sync.Mutex
+	metaTransport      *http.Transport
+	metaClient         *http.Client
 	// env is the caller process's environment; nil reads this process's
 	// live (process_env.go). ownerPID is the caller's PID; zero means this
 	// process. debug is the caller's debug ring.

@@ -64,13 +64,17 @@ func TestSettingsProposalDeliversOnceToAnActiveLeadWithoutWritingRepo(t *testing
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Errorf("proposal touched the repo config directory: %v", err)
 	}
-	// Keep the old index entry live while the registration changes under it.
+	// Simulate another process's write that the daemon has not yet observed.
 	reg, err := ReadRegistration(f.dir, "boardsession")
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg.EndedAt = stampFor(time.Now())
-	if err := WriteRegistration(f.dir, reg); err != nil {
+	raw, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(RegistrationPath(f.dir, reg.ReplyID), append(raw, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got := try(body, own); got.Code != 409 || !strings.Contains(got.Body.String(), "no_active_lead") {

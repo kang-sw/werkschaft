@@ -18,8 +18,8 @@ import (
 // workerForwardTimeout bounds a forwarded call.
 const workerForwardTimeout = 60 * time.Second
 
-// workerForward finds the current daemon in this server's cache, since the
-// process's inherited endpoint can name a daemon replaced while it ran.
+// workerForward uses the hosting daemon endpoint in memory, or discovers the
+// current daemon for standalone processes that can outlive a replacement.
 // The inherited endpoint remains a fallback for older setups and tests.
 func (s *Server) workerForward() (token, endpoint string, ok bool) {
 	// Existing worker processes pass these environment names across the daemon boundary.
@@ -27,7 +27,7 @@ func (s *Server) workerForward() (token, endpoint string, ok bool) {
 	endpoint = strings.TrimRight(strings.TrimSpace(s.getenv(wsagent.EnvPiEndpoint)), "/")
 	if token != "" {
 		if dir, err := s.dashboard.stateDir(); err == nil {
-			if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.Port > 0 && ep.Port <= 65535 {
+			if ep, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint); err == nil && ep.Port > 0 && ep.Port <= 65535 {
 				endpoint = fmt.Sprintf("http://127.0.0.1:%d", ep.Port)
 			}
 		}

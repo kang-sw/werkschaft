@@ -67,6 +67,11 @@ func (s *sessionStore) maybePrune() {
 	s.mu.Lock()
 	prunedKeys := pruneSessionDirs(d.sessions, now)
 	prunedKeys = append(prunedKeys, pruneLegacyRecords(d.legacy, now)...)
+	if c := s.recordCache(d); c != nil {
+		for _, key := range prunedKeys {
+			c.forgetKey(key)
+		}
+	}
 	pruneMailboxHistory(s.cacheHome, now)
 	s.mu.Unlock()
 	s.pruneDoStateStores(d, prunedKeys, now)

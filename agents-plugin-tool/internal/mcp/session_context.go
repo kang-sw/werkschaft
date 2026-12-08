@@ -136,15 +136,12 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 		in.key = key
 	}
 	out := sessionContext{key: in.key, hosted: hosted != "" && in.key == hosted}
-	// Keep the preliminary identity read separate from the serialized state
-	// read below. The latter owns the activity touch, so a writer that changes
-	// key.json between the two reads cannot be hidden by the touch throttle.
-	if entry, ok, _ := s.sessions.inspect(in.key); ok {
-		out.found = true
+	// Read identity and touch under the same mutex, so mutations cannot
+	// slip between validation and the read that owns the activity touch.
+	entry, found, transient := s.sessions.inspectAndTouch(in.key)
+	out.found, out.transient = found, transient
+	if found {
 		out.root, out.scope, out.parent, out.companionRole = entry.root, entry.scope, entry.parent, entry.companionRole
-		// Retain the adoption path's second, mutex-serialized read and activity
-		// touch even though no consumer needs its harness metadata.
-		_, _ = s.sessions.readStateWithError(in.key, partKey)
 	}
 	return out, nil
 }

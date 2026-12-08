@@ -84,7 +84,7 @@ func (s *Server) readSessionRoster(replyID string) ([]wsdashboard.SessionRosterR
 	if err != nil {
 		return nil, err
 	}
-	ep, err := wsdashboard.ReadEndpoint(dir)
+	ep, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("read dashboard daemon endpoint: %w", err)
 	}

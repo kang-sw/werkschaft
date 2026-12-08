@@ -412,6 +412,70 @@ one file's sites, so I/O moved into another wrapper or file still counts.
   serves a torn record.
 - `go test -race` over `./internal/mcp/...` on the remote lane.
 
+### Result (ed5d66d4e) - 2026-12-09
+
+Commits: 3ceac6685, 396c7e4af, 69fbe9281, ed5d66d4e (review fix).
+
+- **Shared cache (item 1).** `internal/mcp/session_record_cache.go` adds
+  `SessionRecordCaches`, one `sessionRecordCache` per cache root:
+  - Single-flight read-through.
+  - Write-through under the record lock.
+  - Per-path sequence fences: a slow load cannot overwrite a newer write or
+    forget.
+  - Only `NotExist` results are cached as negatives.
+  - TTL 3 s, clamped to 2-5 s, injectable clock.
+  - Shared touch guards.
+  - A reply-ID -> keys reverse index (Sage note a), so `invalidateSession` /
+    `ForgetSession` also evict keys minted after the dashboard's last scan.
+    Review fix ed5d66d4e indexes a path when its load *starts*, so a wake
+    during a first load fences that load instead of letting stale bytes
+    publish with a fresh TTL.
+- **Wiring.** One registry is built at daemon setup
+  (`cmd/ws-mcp/dashboard_session_records.go`) and bound to: proxy, hosted
+  CLI, mini catalog, hosted-render callbacks, lead mail,
+  `DashboardSessionSource`, `WhiteboardNudges`, and `AgentKeyStore`.
+  Standalone `serve --stdio` stays unshared. Locked read-modify-write paths
+  keep fresh reads.
+- **One read per keyed call (item 2).** `resolveSession` takes identity and
+  the activity touch from one serialized read under `s.mu`.
+- **WhiteboardNudges (item 3).**
+  - Pokes resolve through the shared cache's `loadRecordWith`.
+  - A cached negative is evicted and re-resolved once before a known identity
+    is discarded (Sage note b), so a stale negative cannot hide an external
+    create, and a true delete still cannot resurrect a key.
+  - Discovery keeps its two listings, the `splitDirStamp` gate, the
+    full-validate bound, the quiet period, the same-size replacement rule, and
+    collision handling, and feeds the shared cache.
+  - `deliveryGate`'s initial identity comes from shared RAM. `eligible()`
+    keeps the uncached, sharing-violation-retrying identity read and a fresh
+    registration re-check. `agents.Get` stays before the board lock.
+
+Verification (all Go runs with every `WS_*` variable stripped):
+
+- Fake-clock tests count `FileIOCounters` across all sites:
+  - 13 warm split-key pokes do 0 file operations.
+  - An expired-TTL unchanged recovery does exactly 2 directory listings, and
+    later pokes stay I/O-free.
+- Wiring tests assert the same registry pointer across every daemon-built
+  consumer.
+- Channel-controlled wake tests: wake after a load (DashboardWakeAndNewKey),
+  and wake during a first load / after a forget (ed5d66d4e). Both see the
+  external replacement without advancing the clock.
+- Focused mcp `-race` selectors pass. Native and `GOOS=windows` vet pass, and
+  `TestTestwaitRatchet` passes.
+- Full `./internal/mcp` (no `-short`, 30 m timeout): 27 failing names, all
+  within the 29-name pre-existing macOS baseline; no added names.
+
+Decisions:
+
+- Only the record cache is shared. Per-server board, do-state, and
+  caller-env bindings stay per server.
+
+Omitted:
+
+- The remote-lane `go test -race ./internal/mcp/...` was not run. Local
+  `-race` selectors were run instead.
+
 ### Phase 2: Daemon `ReadRegistration` -> `Index.Session(id)` fast path and immutable held-entry cache
 
 Goal: daemon read-only registration lookups come from `Index` RAM; held inbox
@@ -496,6 +560,83 @@ Verification:
 - Existing `LockRegistration` / holder-exit / downgrade suites pass unchanged
   (`cmd/ws-mcp/holder_exit_test.go`, `cmd/ws-mcp/testdata/werk_0511_downgrade_test.go`).
 
+### Result (56cc1b11a) - 2026-12-09
+
+Commits: 2359af540, 3617f1b50, 55599d5bc, 785f1718b, 56cc1b11a (review fix).
+
+- **T7 listener (item 1).**
+  - `WriteRegistration` and `RemoveRegistration` notify the daemon `Index`
+    synchronously (`index_registration.go`). Prune's `afterRemove` goes
+    through the same path.
+  - A generation fence keeps a disk read begun before a listener event from
+    overwriting the newer row or the removal. The fence covers reads,
+    hydration, retries, and persistence.
+  - Refresh collects pending removals and joins unseen listener-touched held
+    lanes, so removal hooks (entries / entryFiles / snapshots / ring cleanup)
+    finish before Refresh returns (3617f1b50, 55599d5bc).
+  - Review fix 56cc1b11a replaces per-row counters with a per-Index
+    generation plus a floor for absent rows. A settled record is reclaimed
+    only after its removal hooks finish, so fencing state is bounded by live
+    sessions instead of every historical session.
+- **Routed callers (item 2).** `Index.Registration` / `Daemon.Registration`
+  give a raw RAM lookup with a `ReadRegistration` fallback for un-indexed
+  sessions. It is used by:
+  - `deliveryGate`'s initial read;
+  - `guideOwnerLive`;
+  - `handleHiringFlag`;
+  - `readError` after `Loaded()`;
+  - `dashboardTouch`'s Hosted probe, through an injected lookup;
+  - `RereadLive` for owned-live sessions.
+- **Unchanged on purpose (item 3).** `LockRegistration` paths, `eligible()`'s
+  fresh re-check, and external `Nudge` / `Refresh`.
+- **Held-entry cache (item 4, T8).** `sessionFiles.held` holds the name-keyed
+  cache:
+  - `readHeld(replyID, dir)` / `readHeldComplete(replyID, dir)` read only
+    uncached names.
+  - Unreadable names stay retryable and departed names are dropped.
+  - The cache is dropped with the session.
+  - Filtering and ordering are shared with `wsinbox.HeldComplete` through the
+    new `wsinbox.HeldRecords`.
+  - `heldFileReads` counts actual entry reads.
+
+Wave A-2 reconciliation:
+
+- `ReadRegistration`'s 2 s lease and `ReadRegistrationFresh` are kept.
+  `eligible()` uses the fresh read, and in-process writes forget the lease
+  entry.
+- The A-2 held-entry delegation is replaced by the per-session cache.
+
+Verification (`WS_*` stripped):
+
+- Deterministic I/O, listener, prune, stale-read ordering, external-writer,
+  daemon touch, and holder-exit tests pass.
+- A channel-controlled test parks the real listener drain inside `OnChange`
+  and shows Refresh waiting for it.
+- New 24-cycle create/remove/settle tests across 4 modes leave registration
+  state bounded. New stale-read (ABA) tests cover the snapshot, the floor,
+  persistence, and hydration.
+- Held-cache tests:
+  - Warm reads do 0 entry reads.
+  - A Steer adds exactly 1 read; a refused steer adds 0.
+  - Removals match uncached output.
+  - Unreadable entries are retried.
+- Full `wsinbox` passes.
+- Full `./internal/wsdashboard` (no `-short`): 47 failing names. That is the
+  46 pre-existing baseline names plus `TestCompanionRemoteIdleTimeoutDirectory`,
+  a known flake that also fails 2/5 isolated at base. It is an exact match
+  with the pre-fix run.
+- wsdashboard `-race` selectors: only the baseline
+  `TestExtChatAPIInstallUninstallNameIndex` fails; no race reports.
+- Full `./cmd/ws-mcp`: 2 failing names, a subset of the 3-name baseline.
+  Holder-exit suites pass.
+
+Decisions:
+
+- `config_proposals_test` now simulates an out-of-process registration write,
+  because T7 makes in-process writes visible at once.
+- `transient_read_test` refreshes after external corruption, because
+  `readError` is authoritative once `Loaded()` is true.
+
 ### Phase 3: Daemon `ReadFileCached` and `gitIdentity` hot-path stat elimination, plus syscall regression tests
 
 Goal: no `read_cache.go:39` or `paths.go:305` `stat` on per-request or
@@ -568,3 +709,96 @@ per-render daemon paths.
 Close gate (all phases): a live Windows `FileIOCounters` capture on the same
 workload, compared site by site with the table in `## Background`, shows the
 six sites flat or reduced to their stated windows.
+
+### Result (86d15291f) - 2026-12-09
+
+Commits: 301517e9f, 0bff6a37f, 86d15291f.
+
+**Item 3 (`wsconfig` T6 TTL) was cleanly delegated to Office Win Wave B-1 to
+avoid merge conflict.** Wave B-1 owns `internal/wsconfig/config.go` and
+`internal/wsconfig/repo.go` caching, plus the `LoadTierRoutingRevision` /
+`SetStructuredIf` fresh-read coherence fix. This branch makes no change under
+`internal/wsconfig/`. Item 3's tests (config TTL and the cross-scope
+`tier_routing` race) and its `-race ./internal/wsconfig/...` lane belong to
+B-1.
+
+- **T3 secrets (item 1, 301517e9f).**
+  - `lan-token` and `localhost-secret` are served from RAM, seeded at
+    `StartDaemon`, with at most one validation `stat` per 2 s window.
+  - Fresh mints are serialized under `tokenMu` with a `ReadFileOnce` recheck.
+  - The Windows sharing-violation retries, `publishedSecretFor`, and the
+    `d.secretRead` seam are kept.
+  - The next-request rotation comments now state the 2 s bound.
+  - Three existing tests now advance an injected clock instead of assuming
+    next-request rotation: TestCompanionPackIOCounts,
+    TestBgExecOutputStreamAvoidsPerSampleAuthIO, and
+    TestDaemonCurlValidationForbiddenPathsAndRedaction.
+- **T4 endpoint (item 2, 301517e9f).**
+  - A late-bound endpoint provider goes through `ServerOptions` to
+    daemon-built servers: worker forward, dashboard sessions, session hire,
+    `call_user`, dashboard config, metadata and session-peer clients, and
+    workspace peers.
+  - `ReadEndpoint` goes back to lease 0, reverting the Wave A-2 2 s lease, so
+    standalone and successor detection see a replacement at once.
+  - These stay file-backed: the proxy daemon-start readers, `lock_wake`, and
+    the account/credential readers.
+- **Item 4 (0bff6a37f).**
+  - `wsstate.EnableGitIdentityWindow` is a daemon-only opt-in
+    (`cmd/ws-mcp/daemon_process_caches.go`, enabled beside
+    `wsmailbox.EnablePersistent`): 3 s default, 2-5 s range, injectable clock.
+    Standalone processes stat `.git` on every call. This reverts the Wave A-2
+    unconditional 5 s identity/path TTLs.
+  - The `ParallelWorktreeMode` clean-path alias has no TTL and applies to
+    exact top levels only. It is evicted with its `WorktreeMeta` entry.
+    `WorktreeMeta` is derived from the common-root and worktree paths, so an
+    external remove/re-add at the same path keeps its key.
+  - Identities and aliases are invalidated on: worktree acquire (add
+    completion, errors included, and mint/reuse, through
+    `internal/mcp/worktree_identity_runner.go`), release/remove,
+    `moveIntoPoolTrash`, and `railgitinit` through `ForgetPlainRoot`.
+- **Lead-directed addition (86d15291f), not in the plan text.**
+  - `internal/mcp/server_dispatch.go` resolves web-research admission once per
+    dispatch instead of at both `:58` and `:188`.
+  - A daemon-only 1 s memo (`server_web_research_memo.go`, one bounded slot,
+    complete identity/authority key, injectable clock) is invalidated
+    process-wide by `config.tune`, session-adapter Set/Delete, and
+    `DashboardConfigBackend.Changed` (dashboard/profile/transfer writes).
+  - The post-`config.tune` refresh and standalone per-dispatch resolution are
+    kept.
+
+Verification (`WS_*` stripped):
+
+- Secrets: 12 guarded requests do 0 file operations inside a mint-populated
+  window and 1 validation stat on expiry. External replacement or deletion is
+  seen at the next window. A concurrent first mint publishes once.
+- Endpoint:
+  - 8 rounds of worker/metadata/workspace-peer forwarding do 0 file I/O with
+    the provider, against 24 stats standalone.
+  - 6 rounds over 5 metadata APIs do 0 with the provider, against 30
+    standalone.
+  - `ReadEndpoint` sees an external successor immediately.
+- Rail renders over 4 real worktrees do 0 warm `FileIOCounters` operations.
+  Standalone identity reads stat on every call. Daemon hits do 0 until one
+  stat at fake-clock expiry. Invalidation, plain-folder promotion, the
+  subdirectory exclusion, and linked remove/re-add are covered.
+- Web research: resolution-count tests cover dispatch dedup, TTL expiry,
+  cross-server `config.tune` invalidation, and root/role/session/provider/record
+  isolation.
+- `wsstate` full and `-race` pass.
+- Full `./internal/mcp`: 27 names, a subset of the 29-name pre-existing
+  baseline. Full `./cmd/ws-mcp`: 2 names, a subset of the 3-name baseline.
+  Full `./internal/wsdashboard` matches its 47-name baseline exactly (see
+  Phase 2).
+- Native and `GOOS=windows` vet pass; `TestTestwaitRatchet` passes.
+- Range checks: authored files are LF-only and at most 40,960 B, except the
+  pre-existing oversize `session_state.go`, which shrank from 54,655 B to
+  54,579 B. No new `time.Sleep` / `time.After`; `git diff --check` is clean.
+- Lite review (`code-review-lite` plus `code-review-performance:medium` over
+  9dcfe90b3..86d15291f) found 2 Important and no Critical findings. Both were
+  fixed in ed5d66d4e (Phase 1) and 56cc1b11a (Phase 2).
+
+Open:
+
+- The live Windows `FileIOCounters` capture (close gate) is not done, so the
+  ticket stays in `ready/`.
+- The remote-lane `-race` run was replaced by local `-race` selectors.

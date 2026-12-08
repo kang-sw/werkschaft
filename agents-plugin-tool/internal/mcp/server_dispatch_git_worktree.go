@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsreview"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) response {
@@ -222,7 +223,8 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	// The worktree key never exceeds the caller's scope: a delegate's acquire
 	// mints a delegate key, so leasing a worktree cannot escalate to lead.
 	mintScope := entry.scope
-	result, err := acquireWorktreeWith(ctx, s.gitRunner(), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
+	result, err := acquireWorktreeWith(ctx, worktreeIdentityRunner(s.gitRunner(), wsstate.NewManager(s.stateOptions())), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
+		wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(mintPath)
 		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
 		return resolved.key, err
 	}, s.worktreeBusy, s.worktreeAcquireExecFence)
@@ -290,6 +292,7 @@ func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, 
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
 	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	defer wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(path)
 	result, err := releaseWorktreeAs(ctx, s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -337,6 +340,7 @@ func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) r
 		callerRoot = lead.root
 		worktreeTrash.maybeSweep(s.gitRunner(), callerRoot, poolRV.Value)
 	}
+	defer wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(path)
 	result, err := removeWorktreeFenced(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, staleAfter, time.Now(), lookup, s.worktreeExecFence, s.worktreeOccupancy, callerRoot)
 	if err != nil {
 		return toolTextResponse(id, "", err)

@@ -86,6 +86,7 @@ func TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard(t *testing.T) {
 func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	f, fake := startHUDFixture(t)
 	f.d.SetExecJobs(&execTreeFake{execJobsFake: fake})
+	advance := useSecretClock(f.d)
 	const jobID = "exec_a-b-c"
 	const samples = 4
 	url := f.base + "/s/livesession/exec/bg/" + jobID + "/output?from=0&limit=16384"
@@ -128,8 +129,8 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 		elapsed = append(elapsed, time.Since(start))
 	}
 	pollReads, pollStats := secretCacheIO()
-	if pollReads != reads || pollStats-stats != samples {
-		t.Fatalf("%d snapshot requests used %d reads and %d stats, want 0 and %d", samples, pollReads-reads, pollStats-stats, samples)
+	if pollReads != reads || pollStats != stats {
+		t.Fatalf("%d snapshot requests used %d reads and %d stats, want 0 and 0", samples, pollReads-reads, pollStats-stats)
 	}
 
 	setOutput := func(n int, state string) {
@@ -183,7 +184,7 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	streamReads, streamStats := secretCacheIO()
-	if connectReads != pollReads || connectStats-pollStats != 1 || streamReads != connectReads || streamStats != connectStats {
+	if connectReads != pollReads || connectStats != pollStats || streamReads != connectReads || streamStats != connectStats {
 		t.Fatalf("stream connect used %d reads and %d stats, follow-up samples used %d reads and %d stats", connectReads-pollReads, connectStats-pollStats, streamReads-connectReads, streamStats-connectStats)
 	}
 	t.Logf("%d authenticated samples: JSON polls %d reads/%d stats (p50 %v), SSE %d reads/%d stats (first sample %v), zero auth file operations after connect",
@@ -196,6 +197,7 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	if err := writePrivateFile(f.dir, localhostSecretFile, []byte(fresh+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	advance()
 	res := get("text/event-stream")
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {

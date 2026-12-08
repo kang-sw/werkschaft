@@ -82,7 +82,7 @@ func TestRegistrationLeaseWarmWritesLocksAndExpiry(t *testing.T) {
 	}
 }
 
-func TestEndpointLeaseAndAuthoritativeOwnership(t *testing.T) {
+func TestEndpointStatValidationAndAuthoritativeOwnership(t *testing.T) {
 	dir := t.TempDir()
 	ep := Endpoint{Port: 1234, Token: "first"}
 	if err := writeEndpoint(dir, ep); err != nil {
@@ -91,14 +91,14 @@ func TestEndpointLeaseAndAuthoritativeOwnership(t *testing.T) {
 	if _, err := ReadEndpoint(dir); err != nil {
 		t.Fatal(err)
 	}
-	before := wsstate.FileIOCounters()["file_io_total"]
+	before := wsstate.FileIOCounters()["file_io_stat"]
 	for range 10 {
 		if got, err := ReadEndpoint(dir); err != nil || got.Token != "first" {
 			t.Fatalf("endpoint=%+v %v", got, err)
 		}
 	}
-	if n := wsstate.FileIOCounters()["file_io_total"] - before; n != 0 {
-		t.Fatalf("warm endpoint=%d file operations", n)
+	if n := wsstate.FileIOCounters()["file_io_stat"] - before; n != 10 {
+		t.Fatalf("standalone endpoint=%d stats, want 10", n)
 	}
 	ep.Token = "local"
 	if err := writeEndpoint(dir, ep); err != nil {
@@ -118,6 +118,9 @@ func TestEndpointLeaseAndAuthoritativeOwnership(t *testing.T) {
 	}
 	if err := os.Rename(path+".external", path); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := ReadEndpoint(dir); err != nil || got.Token != "successor" {
+		t.Fatalf("external successor not immediately visible: %+v %v", got, err)
 	}
 	removeEndpointIfOwned(dir, "local")
 	if got, err := ReadEndpoint(dir); err != nil || got.Token != "successor" {

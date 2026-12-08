@@ -391,10 +391,19 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			return c1 || c2
 		}
 	}
+	if _, _, err := d.persistedSecret(localhostSecretFile); err != nil {
+		fmt.Fprintf(logw, "dashboard: localhost secret unavailable: %v\n", err)
+	}
 	if d.lan {
 		// Mint the token now, so the localhost index shows it before any
 		// LAN request; a failure leaves every LAN request refused.
 		if _, err := d.lanToken(); err != nil {
+			fmt.Fprintf(logw, "dashboard: LAN access token unavailable: %v\n", err)
+		}
+	}
+	if !d.lan {
+		// Seed an existing LAN secret without minting one in loopback mode.
+		if _, err := d.readSecret(LANTokenFileName); err != nil {
 			fmt.Fprintf(logw, "dashboard: LAN access token unavailable: %v\n", err)
 		}
 	}
@@ -425,6 +434,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
+		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()
 	d.openInsights()
@@ -487,6 +497,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		if d.agents != nil {
 			d.agents.Close()
+		}
+		if d.index != nil {
+			d.index.Close()
 		}
 		// OnMetaReady may have opened daemon-owned stores before the runner
 		// started. Drain them under the singleton on publication failure too.

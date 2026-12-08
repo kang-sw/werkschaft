@@ -270,10 +270,12 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 	}
 
 	// Redaction scrubs daemon secrets, LAN tokens, query tokens, bearer tokens, and cookies.
+	advance := useSecretClock(f.d)
 	lanPath := filepath.Join(f.d.dir, LANTokenFileName)
 	if err := os.WriteFile(lanPath, []byte("lan-secret-token-xyz123\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	advance() // External replacement is observed within the 2 s secret window.
 	cookieVal, err := f.d.localhostCookieValue()
 	if err != nil {
 		t.Fatal(err)
