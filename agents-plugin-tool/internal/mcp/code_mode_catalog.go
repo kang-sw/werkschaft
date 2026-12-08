@@ -276,7 +276,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
 			}
-			body := guidance + "\n" + codeModeStateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```"
+			body := guidance + "\n" + codeModeStateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {
@@ -372,4 +372,40 @@ func (s *Server) applyCodeModeSurfacePiggyback(resp response, tool, key string, 
 		s.lastSurfaceHash[key] = current
 	}
 	return resp
+}
+
+// renderTier2BriefIndex lists the launch-visible on-demand surface without
+// repeating tools promoted into the TypeScript declarations. Live grants keep
+// using the separate surface hash and ws/doc refresh path.
+func (s *Server) renderTier2BriefIndex(visible []map[string]any, companionRole string) string {
+	lines := map[string]string{}
+	for _, tool := range visible {
+		name := tool["name"].(string)
+		canonical := s.connectionDescriptor().aliases.canonical(name)
+		meta, ok := ToolCatalogMetadata(canonical)
+		if !ok || meta.Tier != ToolTierOnDemand || canonical == "whiteboard.update" {
+			continue
+		}
+		if companionRole == CompanionRoleRigStudio {
+			if isStudioTool(canonical) || isFSReadTool(canonical) || isFSWriteTool(canonical) {
+				continue
+			}
+			name = canonical
+		}
+		lines[name] = strings.Join(strings.Fields(catalogText(meta.Brief, BriefCatalogOptions{Namespace: s.runtimeNamespace()})), " ")
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(lines))
+	for name := range lines {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("\n\nTier 2 tools (inspect with ws/doc):\n")
+	for _, name := range names {
+		fmt.Fprintf(&b, "ws.%s — @brief %s\n", name, lines[name])
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
