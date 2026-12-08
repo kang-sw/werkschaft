@@ -16,6 +16,25 @@
   // in over the page, and Esc, the scrim, or picking a session closes it.
   // The arrow stays a link to the sessions index for a modified click.
   var railEl = $("rail"), railBtn = $("railbtn"), rscrim = $("rscrim"), WsRail = window.WsRail;
+  // Keep focus-within atomic while tabbing into initially hidden actions.
+  // Pointer focus suppresses only focus reveals, not hover or held controls.
+  doc.addEventListener("pointerdown", function () {
+    doc.documentElement.setAttribute("data-rail-ptr", "");
+  }, true);
+  doc.addEventListener("keydown", function (e) {
+    var text = e.target && e.target.closest && e.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+    if (e.key === "Tab" || (!e.metaKey && !e.ctrlKey && !e.altKey && !text &&
+        /^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(e.key))) {
+      doc.documentElement.removeAttribute("data-rail-ptr");
+    }
+  }, true);
+  // Clear pointer focus before a rail refresh can restore it as keyboard focus.
+  // This also covers standalone navigation; keyboard activation keeps focus.
+  if (railEl) railEl.addEventListener("click", function (e) {
+    if (e.detail <= 0 || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (a && railEl.contains(a)) a.blur();
+  }, true);
   var railDropAfterSwap = null;
   if (framed) window.WsRailDropHost = {
     framed: true,
