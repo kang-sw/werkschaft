@@ -216,7 +216,7 @@ func TestCodeModeCutoverSchemas(t *testing.T) {
 			}
 			names := codeModeListedNames(t, s)
 			for _, name := range append(append([]string{}, cutoverExecTools...), append(fsReadToolNames, "fs.edit", "fs.write")...) {
-				if names[name] != enabled {
+				if names[name] != (enabled && s.toolSchemaVisible(name)) {
 					t.Errorf("%s listed=%v want %v", name, names[name], enabled)
 				}
 			}

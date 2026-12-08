@@ -139,6 +139,9 @@ func (s *Server) cutoverListed(name string) bool {
 }
 
 func (s *Server) cutoverListedForRole(name string, entry sessionEntry) bool {
+	if !s.toolSchemaVisible(name) {
+		return false
+	}
 	switch {
 	case isFSWriteTool(name):
 		return s.fileWriteToolsForRole(entry)

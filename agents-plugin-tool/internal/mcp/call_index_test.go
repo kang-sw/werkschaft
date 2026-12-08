@@ -29,6 +29,7 @@ func bindUserCommandsLead(s *Server) {
 func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
+	s.version = "dev"
 	defer s.Close()
 	bindUserCommandsLead(s)
 	reg := descriptorRegistrations()[wsagent.BackendAgy]
@@ -108,6 +109,7 @@ func TestCallIndexOnlyWithDescriptorFlag(t *testing.T) {
 func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
+	s.version = "dev"
 	defer s.Close()
 	bindUserCommandsLead(s)
 	hosted := &execjob.Hosted{}
@@ -209,6 +211,7 @@ func TestCallIndexMarksCompactDirectOnAgyLead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, regs)
 			ordinaryToolInventory(t, s)
+			s.version = "dev"
 			defer s.Close()
 			s.agentBackendSource = s.agents.(AgentBackendRegistry)
 			s.agents = &compactSchemaRunner{

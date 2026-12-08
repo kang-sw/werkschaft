@@ -405,3 +405,27 @@ for (var i=0;i<4;i++) {
 check('connected owner stays installed',bcol.wbScrollOwner,true);
 `)
 }
+
+func TestViewKitPanelTopAlignmentUnderNode(t *testing.T) {
+	runViewKit(t, `
+win.matchMedia=function(){return {matches:false};};
+El.prototype.scrollTo=function(o){this.scrollTop=o.top;};
+var k=viewKit(win), a=topic(board,'panel',bcol,1000), c=80;
+k.jump(a,{centerVisible:true,alignTop:true,clearance:function(){return c;}});
+check('short panel flush below clearance',bcol.scrollTop,920);
+c=110;advance(2100);
+check('destination clearance rechecked',bcol.scrollTop,890);
+a.y+=70;k.jump(a,{centerVisible:true,alignTop:true,clearance:110});
+a.y+=50;advance(48);check('late layout follows top alignment',bcol.scrollTop,1010);advance(2100);
+a.y=20;k.jump(a,{centerVisible:true,alignTop:true,clearance:110});check('home clamp',bcol.scrollTop,0);advance(2100);
+a.y=5000;k.jump(a,{centerVisible:true,alignTop:true,clearance:110});check('end clamp',bcol.scrollTop,3500);advance(2100);
+a.y=1000;k.jump(a,{centerVisible:true,clearance:80});check('question remains centered',bcol.scrollTop,730);advance(2100);
+var landed=[], recheck;
+win.WsBoardAnchor={free:function(){return true;},land:function(n,y,s,o,r){landed.push(y);recheck=r;return true;}};
+c=80;k.jump(a,{centerVisible:true,alignTop:true,clearance:function(){return c;}});
+check('free canvas top alignment',landed,[920]);c=110;check('free canvas recheck',recheck(),890);
+win.WsBoardAnchor=null;
+win.WsBoardScroll={owns:function(s){return s===bcol;},jump:function(y){landed.push(y);},keep:function(){return {};},keeping:function(){return null;}};
+k.jump(a,{centerVisible:true,alignTop:true,clearance:110});check('board owner top alignment',landed,[920,890]);
+`)
+}

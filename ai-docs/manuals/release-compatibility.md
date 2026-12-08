@@ -157,6 +157,15 @@ Likewise, a new reader that rejects old history is T4 until a migration is
 implemented and its old-data read path verified; no such change is approved by
 this sheet.
 
+## Dev-only MCP schemas
+
+MCP tools annotated `@dev_only` and never shipped in an official release are
+exempt from T0–T4 tool-schema constraints while the annotation remains set:
+names, arguments, and schemas may change without aliases or T3 minor bumps.
+Removing `@dev_only` graduates the tool into releases and starts standard
+T0–T4 governance. Shared persistent on-disk stores that these tools mutate
+and released binaries read still follow T0–T4 throughout development.
+
 ## Release Rules
 
 1. **Patches may carry T0–T2.** Retain legacy call behavior and cite any T2

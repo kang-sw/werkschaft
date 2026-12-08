@@ -394,7 +394,7 @@ func TestCronToolSchemaInventoryAndShippedText(t *testing.T) {
 	if !s.toolAllowed("cron") {
 		t.Fatal("a lead connection does not list cron")
 	}
-	if !slices.Contains(LeadToolNames(), "cron") {
+	if !slices.Contains(LeadToolNames("dev"), "cron") {
 		t.Fatal("the lead tool inventory lacks cron")
 	}
 	// Shipped text names nothing of this repository and no namespace form that

@@ -60,7 +60,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		filters.Tier = &tier
 	}
 	opts := BriefCatalogOptions{
-		Namespace: s.runtimeNamespace(), RootIdent: s.runtimeNamespace(),
+		Version: s.version, Namespace: s.runtimeNamespace(), RootIdent: s.runtimeNamespace(),
 		Aliases: s.connectionDescriptor().aliases.catalogAliases(),
 	}
 	visible := s.codeModeDiscoveryTools(key, caller, found)

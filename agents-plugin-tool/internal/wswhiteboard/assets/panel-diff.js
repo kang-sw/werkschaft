@@ -138,7 +138,7 @@
               if (window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
               var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
               if (card) anchor.select(card, { smooth: false });
-              if (target !== card) target.scrollIntoView({ block: 'center', behavior: 'instant' });
+              if (target !== card) target.scrollIntoView({ block: 'start', behavior: 'instant' });
             }
           }
         }

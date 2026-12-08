@@ -22,6 +22,7 @@ type ToolCatalogEntry struct {
 	Name           string
 	TSPath         string
 	Tier           ToolTier
+	DevOnly        bool
 	Brief          string
 	ReturnType     string
 	ReturnShape    string // Response documentation only; signatures retain ReturnType.

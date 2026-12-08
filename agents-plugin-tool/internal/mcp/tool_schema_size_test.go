@@ -174,6 +174,9 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 			}
 			if tc.cutover != "" {
 				for _, name := range cutoverExecTools {
+					if !f.server.toolSchemaVisible(name) {
+						continue
+					}
 					sz, ok := seenExec[name]
 					if !ok {
 						t.Errorf("cutover surface missing %s", name)

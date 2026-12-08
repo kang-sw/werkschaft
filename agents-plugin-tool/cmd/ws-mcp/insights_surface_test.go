@@ -41,7 +41,7 @@ func TestInsightsAbsentFromToolsListAndRuntimeInventory(t *testing.T) {
 		}
 	}
 	for _, mode := range [][]string{nil, {"WS_NO_AGENT=1"}} {
-		for _, name := range mcp.LeadToolNamesFromEnv(mode) {
+		for _, name := range mcp.LeadToolNamesFromEnv(mode, version) {
 			if strings.Contains(strings.ToLower(name), "insights") {
 				t.Fatalf("insights inventory entry: %s", name)
 			}

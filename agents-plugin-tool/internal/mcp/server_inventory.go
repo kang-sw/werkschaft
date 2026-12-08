@@ -308,16 +308,22 @@ func workflowPreferenceWriterTool(name string) bool {
 // "news/", "rows:", "workflows/") are never mangled.
 var wsNamespaceRef = regexp.MustCompile(`\bws([/:])`)
 
-func LeadToolNames() []string { return leadToolNames(os.Getenv) }
+func LeadToolNames(version string) []string { return leadToolNames(version, os.Getenv) }
 
 // LeadToolNamesFromEnv reports the runtime inventory under a connecting
 // caller's product mode, without applying a session's tool-profile filter.
-func LeadToolNamesFromEnv(env []string) []string { return leadToolNames(newProcEnv(env).get) }
+func LeadToolNamesFromEnv(env []string, version string) []string {
+	return leadToolNames(version, newProcEnv(env).get)
+}
 
-func leadToolNames(getenv func(string) string) []string {
+func leadToolNames(version string, getenv func(string) string) []string {
 	names := make([]string, 0, len(tools()))
 	for _, tool := range tools() {
 		name, _ := tool["name"].(string)
+		meta, _ := ToolCatalogMetadata(name)
+		if !toolSchemaVisible(meta, version) {
+			continue
+		}
 		if permanentlyHiddenTool(name) || isStudioTool(name) || name == "call" {
 			// call is connection-descriptor-only and studio.* is Rig Studio
 			// binding-only; neither is a default runtime tool.
@@ -353,6 +359,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if !s.toolSchemaVisible(name) {
+			continue
+		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
 			continue
 		}
