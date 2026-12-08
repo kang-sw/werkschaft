@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,6 +175,96 @@ func TestRailWarmRollupUsesExecAndTreeRevisions(t *testing.T) {
 	d.railBaseView(pages)
 	if tree.walks != 3 || d.railInputs.exec["lead"].count != 9 {
 		t.Fatal("tree revision did not refresh")
+	}
+	// A job finishes after the owner snapshot was captured but before that
+	// read returns. The old snapshot must not acquire the new revision.
+	d.execRev.Add(1)
+	d.hostedExecJobs = func() map[string]int {
+		old := owners
+		owners = map[string]int{}
+		d.execRev.Add(1)
+		d.hostedExecJobs = func() map[string]int { return owners }
+		return old
+	}
+	d.railBaseView(pages)
+	if d.railInputs.exec["lead"].execRev == d.execRev.Load() {
+		t.Fatal("obsolete ownership snapshot stamped with latest revision")
+	}
+	d.railBaseView(pages)
+	if d.railInputs.exec["lead"].count != 0 {
+		t.Fatal("next render did not repair the obsolete ownership snapshot")
+	}
+	walks := tree.walks
+	d.railBaseView(pages)
+	if tree.walks != walks {
+		t.Fatal("repaired rollup did not remain cached")
+	}
+}
+
+func TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged(t *testing.T) {
+	responses := make(chan RepoWorktrees, 3)
+	entered := make(chan struct{}, 3)
+	stop := make(chan struct{})
+	var provider *hotfixDirectory
+	var root, linked string
+	f := remoteFixture(t, nil, func(o *wsremote.BridgeOptions) {
+		d := o.Directory.(remoteSessionDirectory).d
+		d.broker = newBroker(&streamStats{})
+		root = filepath.Join(d.dir, "repo")
+		linked = filepath.Join(root, "linked")
+		remotePutSession(d, remoteTestSession("session", linked))
+		d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) {
+			entered <- struct{}{}
+			return <-responses, nil
+		}, d.railListsChanged, stop)
+		d.rail.probe = func(string) (string, error) { return "", nil }
+		d.rail.after = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
+		provider = &hotfixDirectory{SessionDirectoryProvider: o.Directory}
+		o.Directory = provider
+	})
+	l := f.d.rail
+	cold := f.bridge.ListSessions()[0]
+	if !cold.IsPlainFolder || cold.BranchName != "" {
+		t.Fatalf("fixture not cold: %+v", cold)
+	}
+	list := RepoWorktrees{Worktrees: []RepoWorktree{{Path: root, Branch: "main"}, {Path: linked, Branch: "before"}}}
+	responses <- list
+	l.lists(map[string][]Registration{root: nil})
+	release := l.watch()
+	t.Cleanup(func() {
+		close(responses) // release a blocked fixture read even on assertion failure
+		release()
+		wstestutil.Wait(t, "rail reader stopped", func() (bool, string) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return !l.running, "rail read still running"
+		})
+		close(stop)
+	})
+	wstestutil.WaitSignal(t, "cold rail read entered", entered)
+	wstestutil.Wait(t, "cold list updates remote workspace and branch", func() (bool, string) {
+		entry := f.bridge.ListSessions()[0]
+		return !entry.IsPlainFolder && entry.BranchName == "before" && entry.WorkspaceKey == remoteDirectoryKey(root), fmt.Sprint(entry)
+	})
+	before := provider.calls.Load()
+	// The next identical read must finish before the following read enters.
+	// Hold that following read at its input channel while checking cache reuse.
+	responses <- list
+	l.reread(root)
+	wstestutil.WaitSignal(t, "unchanged rail read entered", entered)
+	l.reread(root)
+	wstestutil.WaitSignal(t, "following read entered after unchanged completion", entered)
+	if entry := f.bridge.ListSessions()[0]; entry.BranchName != "before" || provider.calls.Load() != before {
+		t.Fatalf("unchanged list rebuilt remote projection: entry=%+v calls=%d->%d", entry, before, provider.calls.Load())
+	}
+	changed := RepoWorktrees{Worktrees: []RepoWorktree{{Path: root, Branch: "main"}, {Path: linked, Branch: "after"}}}
+	responses <- changed
+	wstestutil.Wait(t, "branch-only list change updates cached remote directory", func() (bool, string) {
+		entry := f.bridge.ListSessions()[0]
+		return entry.BranchName == "after", fmt.Sprint(entry)
+	})
+	if provider.calls.Load() != before+1 {
+		t.Fatalf("branch change projections=%d, want 1", provider.calls.Load()-before)
 	}
 }
 

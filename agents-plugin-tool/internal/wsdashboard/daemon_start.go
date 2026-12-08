@@ -359,7 +359,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		railRead = src.ReadRepoWorktrees
 	}
 	d.railMsgs = newRailMessages()
-	d.rail = newRailLister(railRead, func() { d.broker.wake(railListRepoKey) }, d.stop)
+	d.rail = newRailLister(railRead, d.railListsChanged, d.stop)
 	d.rail.probe = gitStamps.probe
 	d.rail.probeFresh = gitStamps.probeFresh
 	d.workspaces = openWorkspaceStore(opts.WorkspacesFile)

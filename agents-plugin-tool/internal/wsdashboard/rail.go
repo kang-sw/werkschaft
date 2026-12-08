@@ -73,6 +73,9 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	now := r.clock()
 	var inputs []railInput
 	wanted := map[string][]Registration{}
+	// Read the revision before its owner snapshot: a concurrent job change
+	// must leave this pass stamped old so the next render repairs it.
+	execRev := d.execRev.Load()
 	var jobs, owned map[string]int
 	if d.execJobs != nil {
 		jobs = d.execJobs() // once per render, from memory
@@ -88,7 +91,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	if d.railInputs.exec == nil {
 		d.railInputs.exec = map[string]cachedRailExec{}
 	}
-	svc, execRev := d.execHUD.Load(), d.execRev.Load()
+	svc := d.execHUD.Load()
 	var tree ExecDescendantService
 	var treeRev uint64
 	if svc != nil {
@@ -208,6 +211,15 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	view.CanAdd = d.workspaces != nil
 	view.CanSpawn = d.agents != nil
 	return view
+}
+
+// railListsChanged runs only after the lister observes changed RAM metadata.
+// Branches and workspace identities feed the remote directory as well as rail.
+func (d *Daemon) railListsChanged() {
+	if b := d.remoteBridge.Load(); b != nil {
+		b.NotifyDirectoryChanged()
+	}
+	d.broker.wake(railListRepoKey)
 }
 
 func (d *Daemon) stateOptions() wsstate.Options {
