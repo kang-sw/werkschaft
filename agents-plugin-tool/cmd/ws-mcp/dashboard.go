@@ -128,7 +128,7 @@ func dashboardCommand(args []string) {
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	records, sessions, readers := newDaemonReaders(boards)
-	wsmailbox.EnablePersistent()
+	enableDaemonProcessCaches()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
 	var trackerChanged lateFunc

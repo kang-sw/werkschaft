@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
-	"time"
 )
 
 // ErrNotGitWorktree is returned when attempting to configure a Git-worktree-only
@@ -17,17 +17,8 @@ var ErrNotGitWorktree = errors.New("parallel worktree mode requires a Git worktr
 var parallelWorktreeCache struct {
 	mu      sync.RWMutex
 	entries map[string]bool
-	paths   map[string]parallelWorktreePath
+	paths   map[string]string // clean top-level repoPath + GIT_* env + cache root -> WorktreeMeta
 }
-
-// Identity resolution stats .git; keep its result off warm interactive reads.
-// Bound negative/plain answers so a folder promoted to Git is discovered.
-type parallelWorktreePath struct {
-	meta  string
-	until time.Time
-}
-
-const parallelWorktreePathTTL = 5 * time.Second
 
 func setParallelWorktreeCache(metaPath string, enabled bool) {
 	if metaPath == "" {
@@ -38,6 +29,7 @@ func setParallelWorktreeCache(metaPath string, enabled bool) {
 	if parallelWorktreeCache.entries == nil {
 		parallelWorktreeCache.entries = map[string]bool{}
 	}
+	// Aliases reference this key, so every alias sees the new value together.
 	parallelWorktreeCache.entries[key] = enabled
 	parallelWorktreeCache.mu.Unlock()
 }
@@ -50,22 +42,25 @@ func deleteParallelWorktreeCache(metaPath string) {
 	parallelWorktreeCache.mu.Lock()
 	delete(parallelWorktreeCache.entries, key)
 	for path, entry := range parallelWorktreeCache.paths {
-		if entry.meta == key {
+		if entry == key {
 			delete(parallelWorktreeCache.paths, path)
 		}
 	}
 	parallelWorktreeCache.mu.Unlock()
 }
 
-func clearParallelWorktreePaths(metaPath string) {
-	key := filepath.Clean(metaPath)
+// forgetParallelWorktreeRoot drops aliases even after the checkout disappears,
+// when Resolve can no longer recover its metadata path. All cache roots and
+// GIT_* environments for the affected top level are invalidated together.
+func forgetParallelWorktreeRoot(root string) {
 	parallelWorktreeCache.mu.Lock()
-	for path, entry := range parallelWorktreeCache.paths {
-		if entry.meta == key {
+	defer parallelWorktreeCache.mu.Unlock()
+	for path, meta := range parallelWorktreeCache.paths {
+		if strings.SplitN(path, "\x00", 2)[0] == root {
+			delete(parallelWorktreeCache.entries, meta)
 			delete(parallelWorktreeCache.paths, path)
 		}
 	}
-	parallelWorktreeCache.mu.Unlock()
 }
 
 // ClearParallelWorktreeModeCache drops all cached per-worktree parallel mode
@@ -85,6 +80,7 @@ func (m Manager) InvalidateParallelWorktreeMode(repoPath string) {
 	}
 	if abs, err := filepath.Abs(repoPath); err == nil {
 		forgetGitIdentityRoot(filepath.Clean(abs))
+		defer forgetGitIdentityRoot(filepath.Clean(abs))
 	}
 	layout, _, _, err := m.Resolve(repoPath)
 	if err != nil || layout.Plain {
@@ -110,22 +106,18 @@ func (m Manager) ParallelWorktreeMode(repoPath string) bool {
 		return false
 	}
 	pathKey := gitIdentityKey(m.opts.Env, filepath.Clean(abs)) + "\x00" + cacheRoot
-	now := time.Now()
-	if m.opts.Now != nil {
-		now = m.opts.Now()
-	}
 	parallelWorktreeCache.mu.RLock()
-	path, havePath := parallelWorktreeCache.paths[pathKey]
-	enabled, haveValue := parallelWorktreeCache.entries[path.meta]
+	meta, havePath := parallelWorktreeCache.paths[pathKey]
+	enabled, haveValue := parallelWorktreeCache.entries[meta]
 	parallelWorktreeCache.mu.RUnlock()
-	if havePath && now.Before(path.until) && (path.meta == "" || haveValue) {
+	if havePath && haveValue {
 		return enabled
 	}
-	layout, _, _, err := m.Resolve(repoPath)
+	layout, _, worktree, err := m.Resolve(repoPath)
 	if err != nil {
 		return false
 	}
-	meta := ""
+	meta = ""
 	if !layout.Plain {
 		meta = filepath.Clean(layout.WorktreeMeta)
 		parallelWorktreeCache.mu.RLock()
@@ -137,12 +129,16 @@ func (m Manager) ParallelWorktreeMode(repoPath string) bool {
 	} else {
 		enabled = false
 	}
-	parallelWorktreeCache.mu.Lock()
-	if parallelWorktreeCache.paths == nil {
-		parallelWorktreeCache.paths = map[string]parallelWorktreePath{}
+	// Subdirectories must discover nested repositories; plain folders must
+	// discover promotion. Only an exact top-level spelling may bypass Resolve.
+	if !layout.Plain && filepath.Clean(abs) == worktree.WorktreePath {
+		parallelWorktreeCache.mu.Lock()
+		if parallelWorktreeCache.paths == nil {
+			parallelWorktreeCache.paths = map[string]string{}
+		}
+		parallelWorktreeCache.paths[pathKey] = meta
+		parallelWorktreeCache.mu.Unlock()
 	}
-	parallelWorktreeCache.paths[pathKey] = parallelWorktreePath{meta: meta, until: now.Add(parallelWorktreePathTTL)}
-	parallelWorktreeCache.mu.Unlock()
 	return enabled
 }
 
@@ -157,7 +153,7 @@ func (m Manager) ParallelWorktreeModeFresh(repoPath string) bool {
 	if err != nil || layout.Plain {
 		return false
 	}
-	clearParallelWorktreePaths(layout.WorktreeMeta)
+	deleteParallelWorktreeCache(layout.WorktreeMeta)
 	return m.readAndCacheParallelWorktreeMode(filepath.Clean(layout.WorktreeMeta), true)
 }
 
@@ -199,7 +195,6 @@ func (m Manager) SetParallelWorktreeMode(repoPath string, enabled bool) error {
 		return ErrNotGitWorktree
 	}
 
-	clearParallelWorktreePaths(layout.WorktreeMeta)
 	metaPath := filepath.Clean(layout.WorktreeMeta)
 	metadataWriteMu.Lock()
 	defer metadataWriteMu.Unlock()

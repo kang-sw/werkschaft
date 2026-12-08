@@ -172,8 +172,8 @@ func (d *Daemon) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// The folder's state keys equal the ones a plain folder already had, so
-	// nothing moves; only the remembered "plain" answer must go, so the next
-	// resolution reports Git at once instead of after its TTL.
+	// nothing moves. Drop plain/Git identities and top-level mode aliases so
+	// the next resolution reports Git at once instead of after its window.
 	wsstate.ForgetPlainRoot(canonical)
 	// A session registered while the folder was plain has no git common dir
 	// and resolves its repository through the memoized fallback, which still
