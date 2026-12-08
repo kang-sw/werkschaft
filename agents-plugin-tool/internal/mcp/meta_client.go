@@ -102,6 +102,9 @@ func (s *Server) withDaemonMeta(dir string, fn func() error) error {
 			s.ensureDaemon()
 		})
 		if ensured {
+			// Ensure may publish from another process.
+			// Retry discovery without the failed endpoint read's lease.
+			wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
 			if retryErr := fn(); retryErr == nil {
 				return nil
 			} else if !errors.Is(retryErr, wsdashboard.ErrDaemonUnavailable) {

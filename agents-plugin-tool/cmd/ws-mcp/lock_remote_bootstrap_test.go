@@ -146,6 +146,11 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses sh")
 	}
+	// Platform and binary caches otherwise live under the user's real cache on
+	// macOS. Keep this end-to-end fixture independent from a prior run's
+	// architecture hint or downloaded binary.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	old := version
 	version = "0.55.3"
 	defer func() { version = old }()

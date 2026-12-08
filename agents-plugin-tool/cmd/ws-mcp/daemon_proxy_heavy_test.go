@@ -209,15 +209,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		slowKey = slow.login(h.project)
 	}
 
-	config := `{"schema_version": 1, "overrides": {"dashboard.lan_enabled": "true"}}`
-	// The daemon creates the config directory lazily, and not before this
-	// point on every platform.
-	if err := os.MkdirAll(h.configHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h.configHome, "config.json"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	setHostedDashboardLAN(t, before, true)
 
 	// The slow call starts before the trigger; its answer must still come.
 	var slowCallID int
@@ -327,10 +319,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 	// carries a WS_CONFIG_HOME other than the daemon's. Each resolves
 	// lan_enabled=false against the LAN successor (the global file now says
 	// false too), so only the guards keep the successor in place.
-	config = `{"schema_version": 1, "overrides": {"dashboard.lan_enabled": "false"}}`
-	if err := os.WriteFile(filepath.Join(h.configHome, "config.json"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	setHostedDashboardLAN(t, after, false)
 	for name, overrides := range map[string]map[string]string{
 		"no manifest":       {"WS_MCP_CONFIG_MANIFESTS": ""},
 		"dashboard off":     {"WS_MCP_NO_DASHBOARD": "1"},
@@ -356,6 +345,25 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, successor); err != nil || !info.LAN {
 		t.Fatalf("health after the ignored hellos = %+v, %v", info, err)
+	}
+}
+
+func setHostedDashboardLAN(t *testing.T, c *hostedConn, enabled bool) {
+	t.Helper()
+	resp := c.call("tools/call", map[string]any{
+		"name": "config.tune",
+		"arguments": map[string]any{
+			"key":   "dashboard.lan_enabled",
+			"value": strconv.FormatBool(enabled),
+			"scope": "global",
+		},
+	})
+	if errValue, ok := resp["error"]; ok {
+		t.Fatalf("config.tune dashboard.lan_enabled=%t: %v", enabled, errValue)
+	}
+	result, _ := resp["result"].(map[string]any)
+	if result["isError"] == true {
+		t.Fatalf("config.tune dashboard.lan_enabled=%t returned an error: %v", enabled, resp)
 	}
 }
 

@@ -34,5 +34,9 @@ func TestDashboardServerTimingBoardMemo(t *testing.T) {
 	}
 	wsdevassets.Swap(assets)
 	t.Cleanup(func() { wsdevassets.Revert() })
-	read("dev-bypass")
+	read("miss")
+	read("miss")
+	read("hit")
+	wsdevassets.Swap(assets)
+	read("miss")
 }

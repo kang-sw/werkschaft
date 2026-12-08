@@ -139,8 +139,18 @@ func waitDeadACPReplacement(t *testing.T, h *leadHarness, id, old string) string
 		if err != nil || holder == "" || holder == old {
 			return false
 		}
+		prompts := h.holders.acpInputs(holder, "session/prompt")
+		if len(prompts) != 1 {
+			return false
+		}
+		var params struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(prompts[0], &params) != nil || params.SessionID == "" || rec.SessionID != params.SessionID {
+			return false
+		}
 		stage = "restored prompt acceptance"
-		return len(agyPromptIDs(h, holder)) == 1
+		return true
 	})
 	stage = "replacement turn settlement"
 	h.quiesce(id)

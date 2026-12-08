@@ -14,6 +14,7 @@ import (
 
 // Captured from the exact implementation base before ReturnShape was added.
 // The do entry and brief hash include its later optional trace argument.
+// The daemon.ui hashes also include its additive scenery settings section.
 // Hashes pin every byte without duplicating the complete catalog and doc output.
 type returnDocBaseline struct {
 	Brief   string            `json:"brief_sha256"`
@@ -33,7 +34,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 	}
 	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 	if got := hash(RenderBriefCatalog(tools(), BriefCatalogOptions{})); got != baseline.Brief {
-		t.Fatal("brief catalog differs from the pre-shape baseline")
+		t.Errorf("brief catalog differs from the pre-shape baseline: got %s, want %s", got, baseline.Brief)
 	}
 	if len(baseline.Returns) != len(toolCatalog) {
 		t.Fatal("baseline tool inventory changed")
@@ -70,7 +71,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			delete(payload, "returns")
 		}
 		if got := hash(catalogLiteral(payload)); got != baseline.JSON[detail.Name] {
-			t.Errorf("%s pre-existing JSON fields changed", detail.Name)
+			t.Errorf("%s pre-existing JSON fields changed: got %s, want %s", detail.Name, got, baseline.JSON[detail.Name])
 		}
 		text := formatDocDetail(detail)
 		before, section, has := strings.Cut(text, "\n\nReturns")
@@ -88,7 +89,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s unexpected Returns section", detail.Name)
 		}
 		if got := hash(before); got != baseline.Text[detail.Name] {
-			t.Errorf("%s pre-existing text changed", detail.Name)
+			t.Errorf("%s pre-existing text changed: got %s, want %s", detail.Name, got, baseline.Text[detail.Name])
 		}
 		// This is the same predicate ws/do uses; ReturnShape must never decide it.
 		meta, _ := ToolCatalogMetadata(detail.CanonicalName)
