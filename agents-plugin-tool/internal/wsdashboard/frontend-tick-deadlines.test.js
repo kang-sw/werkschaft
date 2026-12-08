@@ -35,3 +35,33 @@ test("ticks query no DOM, coalesce bursts, honor deadlines and prune detached no
   t.isConnected = false; now = 2000; c.tickTimes();
   assert.equal(c.tickSets.times.size, 0);
 });
+
+test("production formatter and ticks switch from months to years at day 365", () => {
+  const { readAssetSource } = require("./testdata/asset-source.cjs");
+  const dashboard = readAssetSource("wsdashboard", "dashboard.js");
+  const begin = dashboard.indexOf("  // --- times:");
+  const end = dashboard.indexOf("  // fmtTimes formats every time", begin);
+  const c = fixture(), day = 86400000, stamp = 1000000000000;
+  let now = stamp + 364 * day;
+  Object.assign(c, {
+    Date: class extends Date { static now() { return now; } },
+    docHidden: () => false, shHidden: false,
+    wsI18n: { lang: "en" }, wsT: (key, n) => key + ":" + n
+  });
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-time-format.js") + dashboard.slice(begin, end), c);
+  const attrs = { "data-ms": stamp, "data-f": "relago" };
+  const t = { isConnected: true, getAttribute: name => attrs[name], textContent: "" };
+  c.fmtTime(t, now);
+  assert.equal(t.textContent, "js.relago.mo:12");
+  assert.equal(c.tickSets.times.get(t), stamp + 365 * day);
+  now = stamp + 365 * day - 1000;
+  c.tickTimes();
+  assert.equal(t.textContent, "js.relago.mo:12");
+  now += 1000;
+  c.tickTimes();
+  assert.equal(t.textContent, "js.relago.y:1");
+  assert.equal(c.tickSets.times.get(t), stamp + 730 * day);
+  now = stamp + 730 * day;
+  c.tickTimes();
+  assert.equal(t.textContent, "js.relago.y:2");
+});

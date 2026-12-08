@@ -18,6 +18,8 @@
     }
     // Future deletion countdowns keep a one-second deadline (including due/soon).
     var delay = unit - ((age + shift) % unit + unit) % unit;
+    // The final month bucket ends at the formatter's year threshold, not day 390.
+    if (kind === "relago" && age >= 30 * 86400000 && age < 365 * 86400000) delay = Math.min(delay, 365 * 86400000 - age);
     if (kind === "user" && age >= 3600000) delay = Math.min(delay, 60000 - now % 60000);
     tickSets.times.set(el, now + delay);
   }
