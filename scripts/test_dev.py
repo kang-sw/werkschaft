@@ -1012,5 +1012,28 @@ class OutOfJobTest(unittest.TestCase):
                     kernel.CloseHandle(handle)
 
 
+class LiveSourceTest(unittest.TestCase):
+    def test_status_uses_cookie_exchange_before_get(self):
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
+        auth = mock.Mock(status=200)
+        auth.read.return_value = b'{"name":"ws_dashboard_localhost","value":"local-cookie"}'
+        status = mock.Mock(status=200)
+        status.read.return_value = b'{"active":false,"generation":0}'
+        conn = mock.Mock()
+        conn.getresponse.side_effect = [auth, status]
+        with mock.patch.object(dev, "load_launcher", return_value=launcher), \
+             mock.patch.object(dev.http.client, "HTTPConnection", return_value=conn), \
+             mock.patch("builtins.print"):
+            self.assertEqual(dev.main(["live-source", "status"]), 0)
+        self.assertEqual(conn.request.call_args_list, [
+            mock.call("POST", "/auth/cookie", body=None,
+                      headers={"Authorization": "Bearer endpoint-token"}),
+            mock.call("GET", "/api/dev/live-source", body=None,
+                      headers={"Cookie": "ws_dashboard_localhost=local-cookie"}),
+        ])
+        self.assertEqual(conn.close.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
