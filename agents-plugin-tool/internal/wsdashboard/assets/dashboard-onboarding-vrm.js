@@ -165,7 +165,7 @@
       toggle.disabled = weather.loading || !weather.available || weather.saving;
       weatherHost.appendChild(toggle);
       var link = button("wob-link", t("js.weather.onboarding_settings"), function () {
-        ctx.openSettings("/settings?section=appearance");
+        ctx.openSettings("/settings?section=scenery");
       });
       link.setAttribute("data-onboarding-weather-settings", "1");
       weatherHost.appendChild(link);

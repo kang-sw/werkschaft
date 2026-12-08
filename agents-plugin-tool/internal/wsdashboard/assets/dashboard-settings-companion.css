@@ -417,6 +417,19 @@
 .cs-callout.warn .cs-callout-copy .i { color: currentColor; }
 .cs-group > .cs-level-banner { margin: 0 16px 14px; }
 
+/* Scenery panel: the Weather and ShaderPack cards sit inside a group, which
+   already carries the surface and the title, so they drop their own. */
+.cs-panel .cs-group > .weather-card,
+.cs-panel .cs-group > .shader-dev-card {
+  background: transparent;
+  box-shadow: none;
+  margin-top: 0;
+  padding: 4px 16px 16px;
+}
+.cs-panel .cs-group > .weather-card > h3,
+.cs-panel .cs-group > .shader-dev-card > h3 { display: none; }
+.cs-panel > .cs-scenery-hint { margin-top: 2px; }
+
 /* A card or block the current level does not run: faded and inert. */
 .cs-panel [data-dim="1"] {
   opacity: .44;

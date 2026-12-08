@@ -29,7 +29,8 @@
     voice: "js.settings.search.panel.voice",
     extensions: "js.settings.search.panel.extensions",
     companion_avatars: "js.settings.search.panel.companion_avatars",
-    companion_soul: "js.settings.search.panel.companion_soul"
+    companion_soul: "js.settings.search.panel.companion_soul",
+    scenery: "js.settings.search.panel.scenery"
   };
 
   var compactionRoleByKey = {
@@ -43,7 +44,12 @@
     "dashboard.companion_pack": "companion_avatars",
     "dashboard.companion_sources": "companion_avatars",
     "dashboard.companion_soul": "companion_soul",
-    "dashboard.companion_soul_dir": "companion_soul"
+    "dashboard.companion_soul_dir": "companion_soul",
+    "dashboard.companion_stage_scene": "scenery",
+    "dashboard.companion_window_mode": "scenery",
+    "dashboard.companion_stage_scene_view": "scenery",
+    "dashboard.companion_stage_scene_tod": "scenery",
+    "dashboard.companion_stage_scene_quality": "scenery"
   };
 
   function subgroupLabelKey(id) {

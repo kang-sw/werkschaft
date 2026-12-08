@@ -39,10 +39,13 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "tiers", "tier_routing", "agents", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
+  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "tiers", "tier_routing", "agents", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
+  // Scenery rides the companion machinery: machine-global scope, no scope or
+  // filter chrome, and WsSettingsCompanion.render owns its panel. Its keys are
+  // catalog section "companion" or "appearance"; sectionEntries routes them.
   function isCompanionSection(name) {
-    return name === "companion" || name === "companion_avatars" || name === "companion_soul";
+    return name === "companion" || name === "companion_avatars" || name === "companion_soul" || name === "scenery";
   }
   function isMachineSection(name) {
     return name === "account" || name === "voice" || name === "extensions" || isCompanionSection(name);
@@ -50,14 +53,14 @@ var wsSettingsChoiceLabels = {
   var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
   var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
-    workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", tiers: "js.settings.section.tiers", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
+    workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", scenery: "js.settings.section.scenery", tiers: "js.settings.section.tiers", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
     adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
     companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
-    workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", tiers: "js.settings.section_note.tiers", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
+    workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", scenery: "js.settings.section_note.scenery", tiers: "js.settings.section_note.tiers", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
     adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
     companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
@@ -93,7 +96,18 @@ var wsSettingsChoiceLabels = {
   var search = view.querySelector("[data-settings-search]");
   var count = view.querySelector("[data-settings-count]");
 
-  var tr = window.wsT;
+  // Scenery strings land in wsi18n with the backend contract lock; until the
+  // running daemon carries them wsT echoes the key, so fall back to ko/en here.
+  var sceneryFallback = window.WsSettingsCompanion && window.WsSettingsCompanion.sceneryText || {};
+  var wsTranslate = window.wsT;
+  function tr(key) {
+    var text = wsTranslate.apply(null, arguments);
+    var fb = text === key && sceneryFallback[key];
+    if (!fb) return text;
+    // The dashboard roots carry data-lang (the resolved locale), not lang.
+    var root = document.documentElement;
+    return String(root.dataset.lang || root.lang || "").toLowerCase().startsWith("ko") ? fb[0] : fb[1];
+  }
   var accountSpec = catalog.find(function (spec) { return spec.control === "werk_endpoints"; });
   var voice = null;
   var voicePanel = null;
@@ -559,9 +573,13 @@ var wsSettingsChoiceLabels = {
     renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
     visible: sectionVisible, callerState: {},
     extraSearchEntries: function () {
-      return window.WsSettingsAppearance && typeof window.WsSettingsAppearance.searchEntries === "function"
+      var entries = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.searchEntries === "function"
         ? window.WsSettingsAppearance.searchEntries(tr)
         : [];
+      // Weather and ShaderPack dev folders live in the Scenery section.
+      if (window.WsSettingsAppearanceWeather) entries = entries.concat(window.WsSettingsAppearanceWeather.searchEntries(tr));
+      if (window.WsSettingsAppearanceShaderDev) entries = entries.concat(window.WsSettingsAppearanceShaderDev.searchEntries(tr));
+      return entries;
     },
     view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
     adapters, scopes, filterLabels, sectionNotes,
@@ -663,12 +681,21 @@ var wsSettingsChoiceLabels = {
 
   function sectionEntries(name) {
     if (name === "appearance") return [];
+    var sceneryKeys = window.WsSettingsCompanion && window.WsSettingsCompanion.sceneryKeys || [];
+    if (name === "scenery") {
+      return snapshot ? snapshot.entries.filter(function (entry) { return sceneryKeys.includes(entry.key); }) : [];
+    }
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
       var spec = specFor(entry.key);
+      if (target === "companion" && sceneryKeys.includes(entry.key)) return false;
       return spec && !spec.surface && (target === "adapters" ? adapters.includes(spec.section) : spec.section === target);
     }) : [];
   }
+
+  // Weather rows stay catalog section "appearance" (T0 catalog); the Scenery
+  // panel owns them, so they count there rather than under Appearance.
+  function isWeatherKey(key) { return key.startsWith("dashboard.weather_"); }
 
   function renderCounts() {
     var n = snapshot ? snapshot.entries.filter(function (entry) { return rows.selected(entry) !== undefined; }).length : 0;
@@ -677,11 +704,13 @@ var wsSettingsChoiceLabels = {
     renderCompanionSoulCount();
     for (var node of view.querySelectorAll("[data-settings-section]")) {
       var sec = node.dataset.settingsSection;
-      if (isMachineSection(sec)) continue;
-      var counted = sec === "appearance"
+      if (isMachineSection(sec) && sec !== "scenery") continue;
+      var counted = sec === "scenery"
+        ? (snapshot ? snapshot.entries.filter(function (entry) { return isWeatherKey(entry.key); }).concat(sectionEntries("scenery")) : [])
+        : sec === "appearance"
         ? (snapshot ? snapshot.entries.filter(function (entry) {
           var spec = specFor(entry.key);
-          return spec && !spec.surface && spec.section === "appearance";
+          return spec && !spec.surface && spec.section === "appearance" && !isWeatherKey(entry.key);
         }) : [])
         : sectionEntries(sec);
       var total = counted.filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
@@ -889,6 +918,9 @@ var wsSettingsChoiceLabels = {
         section: activeSection,
         el: el, button: button, append: append, svgIcon: svgIcon, tr: tr,
         scope: "global", entries: entries, specFor: specFor,
+        selectSection: selectSection,
+        getSnapshot: function () { return snapshot; },
+        getRows: function () { return rows; },
         matches: function () { return true; }, editable: editable, selected: rows.selectedGlobal,
         filter: "all", searchTerm: "",
         renderRow: rows.renderRow,
@@ -1082,6 +1114,11 @@ var wsSettingsChoiceLabels = {
     if (appearancePanel && typeof appearancePanel.destroy === "function") {
       window.addEventListener("pagehide", function () {
         appearancePanel.destroy();
+      });
+    }
+    if (window.WsSettingsCompanion && typeof window.WsSettingsCompanion.destroy === "function") {
+      window.addEventListener("pagehide", function () {
+        window.WsSettingsCompanion.destroy();
       });
     }
     if (account) {

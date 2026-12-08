@@ -672,7 +672,7 @@ test('weather bridge is lazy, plus-only and driven by visibility and config even
   s.toggle(); await s.flush(); assert.equal(calls.length,1); assert.match(calls[0], /weather\/state\?tz=/);
   assert.equal(channels[0].name,'ws-weather-config'); assert.equal(s.applied.at(-1),null);
   const hint = s.find('gl-weather-hint');
-  assert.equal(hint.getAttribute('href'),'/settings?section=appearance#settings-weather-card');
+  assert.equal(hint.getAttribute('href'),'/settings?section=scenery#settings-weather-card');
   assert.equal(hint.getAttribute('aria-label'),T('js.weather.hint')); assert.equal(hint.hidden,false);
   state={enabled:true,locationUnset:false,source:'fallback',wmoCode:63};
   channels[0].onmessage(); await s.flush(); assert.equal(s.applied.at(-1).wmoCode,63); assert.equal(hint.hidden,true);

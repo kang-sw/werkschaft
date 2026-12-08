@@ -88,7 +88,7 @@
         if (shCompanion && typeof shCompanion.setMood === "function") shCompanion.setMood(brain.mood);
         else window.WsCompanion?.setCompanionMood?.(brain.mood);
       }
-      if (shCompanion) window.WsCompanion?.reflex?.onBrainState?.(brain);
+      if (shCompanionKind === "avatar") window.WsCompanion?.reflex?.onBrainState?.(brain);
     }
     function configureCompanion(config) {
       var prev = shCompanion;
@@ -101,7 +101,7 @@
       }
     }
     doc.addEventListener("ws-companion-config", function (event) { configureCompanion(event.detail); });
-    doc.addEventListener("ws-companion-command", function (event) { if (shCompanion) shCompanion.command(event.detail); });
+    doc.addEventListener("ws-companion-command", function (event) { if (shCompanionKind === "avatar") shCompanion.command(event.detail); });
     doc.addEventListener("ws-companion-phone", function (event) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(event.detail);
       if (shCompanionHost) shCompanionHost.phoneState(event.detail);
@@ -117,7 +117,7 @@
         else window.WsCompanion?.setCompanionMood?.(detail.mood);
       }
       // Only the avatar stage has a body for the reflex layer to move.
-      if (shCompanion) window.WsCompanion?.reflex?.onBrainState?.(detail);
+      if (shCompanionKind === "avatar") window.WsCompanion?.reflex?.onBrainState?.(detail);
       if (detail.kind === "handoff") window.WsCompanionMessenger?.onBrainChanged?.(detail);
     });
     doc.addEventListener("ws-companion-brain-unread", function (event) {

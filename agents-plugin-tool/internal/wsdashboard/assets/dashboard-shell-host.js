@@ -40,7 +40,7 @@
     });
   }
   var shSettingsDialog = $("workflow-settings"), shSettingsEntry = null;
-  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
+  var shCompanion = null, shCompanionKind = "", shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
 
   function shCompanionTarget(ent, refreshed, switched) {
     if (!shCompanion || shCompanionFrame === ent && !refreshed) return;
@@ -57,6 +57,7 @@
     if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("stage.dispose", { reason: shCompanionMuted ? "muted" : "level-change" });
     shCompanion.dispose();
     shCompanion = null;
+    shCompanionKind = "";
   }
   function shCompanionHostStop() {
     if (!shCompanionHost) return;
@@ -77,25 +78,31 @@
       }
     }
     shCompanionLevel = level;
-    if (level !== "avatar" || shCompanionMuted) shCompanionStop();
+    // The stage kind follows the level and the scenery setting independently:
+    // the avatar stage at the avatar level, otherwise a scenery-only stage
+    // (rail window, no character) while a scene is chosen, otherwise none.
+    var avatar = level === "avatar" && !shCompanionMuted;
+    var scenery = !!config.stageScene && config.stageScene !== "off";
+    var kind = avatar ? "avatar" : scenery ? "scenery" : "";
+    if (shCompanionKind !== kind) shCompanionStop();
     if (level !== "messenger") shCompanionHostStop();
     if (level === "messenger") {
       if (shCompanionHost) shCompanionHost.apply(config);
       else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings);
       window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
-      return;
     }
-    if (level !== "avatar" || shCompanionMuted) return;
+    if (!kind) return;
     if (shCompanion) shCompanion.apply(config);
     else {
-      if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("stage.mount", { reason: "avatar-level" });
+      if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("stage.mount", { reason: kind + "-level" });
+      shCompanionKind = kind;
       shCompanion = window.WsCompanion.mount(config, function () {
         shCompanionMuted = true;
         shCompanionStop();
-      }, shCompanionSettings);
+      }, shCompanionSettings, undefined, { sceneryOnly: kind === "scenery" });
       if (!shWant && shOn?.loaded) shCompanionTarget(shOn);
     }
-    window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
+    if (kind === "avatar") window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
   }
   function shHistoryIndex() { return history.state && Number.isSafeInteger(history.state.wsShellIndex) ? history.state.wsShellIndex : shIndex; }
   function shPush(f) {

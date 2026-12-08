@@ -415,7 +415,12 @@ const panel = doc.createElement("div");
 panel.className = "cs-panel";
 panel.dataset.companionSettingsPanel = "1";
 panel.dataset.subpage = cfg.section;
-if (cfg.section === "companion_avatars") {
+if (cfg.section === "scenery") {
+// The real module hosts the Weather card inside the Scenery section.
+const weather = win.WsSettingsAppearanceWeather.create(cfg);
+if (typeof weather.sync === "function") weather.sync();
+panel.append(weather.element);
+} else if (cfg.section === "companion_avatars") {
 const hero = doc.createElement("section");
 hero.dataset.companionAvatarHero = "1";
 const srcGroup = doc.createElement("section");
@@ -916,13 +921,15 @@ assert.ok(koGalleryHit, `Korean query ${koQuery} finds messenger theme gallery`)
 }
 });
 
-test("weather search opens and focuses the Appearance card with graceful missing API", async () => {
-const h = await mountSettings();
+test("weather search opens and focuses the Scenery card with graceful missing API", async () => {
+const h = await mountSettings({withCompanion: true});
 h.typeSearch("weather");
-const hit = h.content.querySelector("[data-search-hit-target='appearance-weather']");
+const hit = h.content.querySelector("[data-search-hit-target='scenery-weather']");
 assert.ok(hit);
 hit.click();
-const card = h.content.querySelector("[data-settings-search-target='appearance-weather']");
+// The Scenery section builds the card on this click, so its load settles after.
+for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
+const card = h.content.querySelector("[data-settings-search-target='scenery-weather']");
 assert.ok(card);
 assert.ok(card.focused > 0);
 assert.equal(card.querySelector(".weather-status").textContent, readLocale("en")["js.settings.weather.unavailable"]);

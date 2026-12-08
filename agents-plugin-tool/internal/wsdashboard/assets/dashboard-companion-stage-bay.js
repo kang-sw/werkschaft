@@ -45,7 +45,8 @@
     }
 
     function syncCrown() {
-      const hidden = !shown || !pinned() || !!S.characterHidden;
+      // A scenery-only stage has no character for the crown to size.
+      const hidden = !shown || !pinned() || !!S.characterHidden || !!S.sceneryOnly;
       if (crown && crown.hidden !== hidden) crown.hidden = hidden;
     }
 

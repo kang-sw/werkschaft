@@ -158,6 +158,13 @@
     function claim(els) {
       const { rail, slot } = els;
       if (box.parentNode !== slot) slot.append(box);
+      // A scenery-only stage sizes and docks the slot for its window bay: the
+      // entry only rides inside it and never writes the slot's attributes.
+      if (C.sceneryDockOwned) {
+        delete slot.dataset.companionEntry;
+        claimed = els;
+        return;
+      }
       if (slot.dataset.companionEntry !== "1") slot.dataset.companionEntry = "1";
       const px = RAIL_SLOT_PX + "px";
       if (rail.style.getPropertyValue("--companion-slot") !== px) rail.style.setProperty("--companion-slot", px);
@@ -197,6 +204,8 @@
       if (open) window.WsCompanionMessenger?.reposition?.();
     }
     wideMq?.addEventListener?.("change", onChange, listen);
+    // The scenery stage takes or returns the rail slot (see stage-layout).
+    win.addEventListener("ws-companion-scenery-dock", onChange, listen);
     let observer = null;
     if (typeof MutationObserver === "function" && root) {
       observer = new MutationObserver(onChange);
@@ -241,6 +250,13 @@
         const r = host.getBoundingClientRect();
         if (!r || !(r.width > 0) || !(r.height > 0)) return null;
         if (place !== "rail") return r;
+        // A scenery stage sizes the slot for its bay (taller than the footer):
+        // the entry sits at its foot, so anchor the popup to a footer-sized
+        // strip there, as it would sit in the 58px slot.
+        if (C.sceneryDockOwned) {
+          const strip = Math.min(r.height, RAIL_SLOT_PX);
+          return { left: r.left, top: r.bottom - strip, right: r.right, bottom: r.bottom - RAIL_POPUP_LIFT, width: r.width, height: Math.max(1, strip - RAIL_POPUP_LIFT) };
+        }
         const height = Math.max(1, r.height - RAIL_POPUP_LIFT);
         return { left: r.left, top: r.top, right: r.right, bottom: r.top + height, width: r.width, height };
       },
