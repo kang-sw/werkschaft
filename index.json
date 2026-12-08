@@ -541,6 +541,9 @@
           "branch": "impl/develop/mug-atlas-amaze"
         }
       }
+    },
+    "261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune": {
+      "registered_at": "2026-12-08T01:26:19Z"
     }
   }
 }
