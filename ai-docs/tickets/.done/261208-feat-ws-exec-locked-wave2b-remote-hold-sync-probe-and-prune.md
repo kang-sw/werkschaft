@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 229bb90443503464
 sage-review-completeness-reviewed: 229bb90443503464
+completed: 2026-12-09
 ---
 
 # `ws/exec.locked` Wave 2b: Remote `hold`, `ControlTransport`/`SyncDriver`, `ws/exec.probe` CPU Circuit Breaker & Remote Auto-`prune`
