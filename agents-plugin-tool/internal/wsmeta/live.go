@@ -608,6 +608,9 @@ func (s *Store) DeleteSession(ctx context.Context, replyID string) error {
 		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM mini_assistant_state WHERE lead_reply_id = ? OR mini_reply_id = ?`, replyID, replyID); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM insights_ring_watermarks WHERE session_id = ?`, replyID); err != nil {
+			return err
+		}
 		return nil
 	})
 }

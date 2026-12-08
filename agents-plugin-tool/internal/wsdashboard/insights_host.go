@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +41,17 @@ type insightsHost struct {
 	resolveWorkspace func(string) string
 	mu               sync.Mutex
 	queue            []insightsDelta
+	queueRecords     int
+	dirtyOverflow    map[string]bool
+	overflowRescan   bool
+	watermarks       map[string]wsinsights.RingWatermark
+	evidenceHydrated map[string]bool
+	evidenceEpoch    map[string]uint64
+	pendingStartup   []string
+	readRingRecords  func(string) ([]wslive.RingRecord, error)
+	ringReads        int
+	pace             func(time.Duration) <-chan time.Time
+	hydrate          chan *insightsHydrationRequest
 	wake             chan struct{}
 	start            chan struct{}
 	startOnce        sync.Once
@@ -50,8 +59,7 @@ type insightsHost struct {
 	done             chan struct{}
 	flush            chan insightsFlushRequest
 	unobserve        func()
-	// The loop owns these maps. Even sessions with an existing cursor read
-	// retained history once after restart to recover entries written offline.
+	// The loop owns these maps. Closed sessions skip unchanged generations.
 	backfilled    map[string]bool
 	registrations map[string]Registration
 	known         map[string]bool
@@ -109,7 +117,11 @@ func (d *Daemon) openInsights() {
 	h := &insightsHost{
 		aggregate: wsinsights.New(state), projects: newInsightsProjects(),
 		wake: make(chan struct{}, 1), start: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}), flush: make(chan insightsFlushRequest),
+		readRingRecords: wslive.ReadRingRecords, pace: time.After, hydrate: make(chan *insightsHydrationRequest), watermarks: map[string]wsinsights.RingWatermark{}, dirtyOverflow: map[string]bool{}, evidenceHydrated: map[string]bool{}, evidenceEpoch: map[string]uint64{},
 		backfilled: map[string]bool{}, registrations: map[string]Registration{}, known: map[string]bool{},
+	}
+	for _, wm := range state.Watermarks {
+		h.watermarks[wm.SessionID] = wm
 	}
 	h.resolveWorkspace = h.projects.resolve
 	d.insights = h
@@ -130,9 +142,7 @@ func (d *Daemon) openInsights() {
 		if !ok {
 			return
 		}
-		h.mu.Lock()
-		h.queue = append(h.queue, insightsDelta{id, append([]wslive.RingRecord(nil), added...)})
-		h.mu.Unlock()
+		h.enqueueDelta(id, added)
 		select {
 		case h.wake <- struct{}{}:
 		default:
@@ -202,68 +212,33 @@ func (d *Daemon) insightsSession(h *insightsHost, id string) wsinsights.Session 
 	return info
 }
 
-func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
-	if h.backfilled[id] {
-		return
-	}
-	// Cache registration once for retired sessions absent from the live index;
-	// this is startup/recovery I/O, never on the observer or request path.
-	insightsFileOperation("registration-read")
-	if reg, err := ReadRegistration(d.dir, id); err == nil {
-		h.registrations[id] = reg
-	}
-	insightsFileOperation("ring-history-read")
-	records, err := wslive.ReadRingRecords(filepath.Join(SessionDir(d.dir, id), "ring"))
-	if err != nil {
-		d.logInsights("backfill %s: %v", id, err)
-		return
-	}
-	h.backfilled[id] = true
-	h.known[id] = true
-	session := d.insightsSession(h, id)
-	h.aggregate.Ingest(session, records)
-	rememberInsightsEvidence(h, session, records)
-}
-
-func (d *Daemon) insightsStartup(h *insightsHost) {
-	ids := map[string]bool{}
-	if d.index != nil {
-		for _, s := range d.index.Sessions() {
-			ids[s.ReplyID] = true
-			h.registrations[s.ReplyID] = s.Registration
-		}
-	}
-	insightsFileOperation("sessions-readdir")
-	if entries, err := os.ReadDir(filepath.Join(d.dir, sessionsDirName)); err == nil {
-		for _, ent := range entries {
-			if ent.IsDir() && ValidReplyID(ent.Name()) {
-				ids[ent.Name()] = true
-			}
-		}
-	}
-	keys := make([]string, 0, len(ids))
-	for id := range ids {
-		keys = append(keys, id)
-		h.known[id] = true
-	}
-	sort.Strings(keys)
-	for _, id := range keys {
-		d.insightsBackfill(h, id)
-	}
-}
-
 func (d *Daemon) insightsDrain(h *insightsHost) {
 	for {
 		h.mu.Lock()
 		batch := h.queue
 		h.queue = nil
+		h.queueRecords = 0
+		overflow, rescan := h.dirtyOverflow, h.overflowRescan
+		h.dirtyOverflow, h.overflowRescan = map[string]bool{}, false
 		h.mu.Unlock()
+		if rescan {
+			h.backfilled = map[string]bool{}
+			d.insightsStartup(h)
+		} else {
+			for id := range overflow {
+				delete(h.backfilled, id)
+				h.invalidateWatermark(id)
+				d.insightsBackfill(h, id)
+			}
+		}
 		if len(batch) == 0 {
 			break
 		}
 		for _, v := range batch {
+			h.invalidateWatermark(v.id)
 			// Do not let a fresh live cursor leap over retained older entries.
 			d.insightsBackfill(h, v.id)
+			h.invalidateWatermark(v.id)
 			if !h.backfilled[v.id] {
 				continue
 			}
@@ -294,13 +269,12 @@ func (d *Daemon) insightsLoop(h *insightsHost) {
 	// deltas advance a cursor. Shutdown also releases this startup barrier.
 	select {
 	case <-h.start:
-		d.insightsStartup(h)
+		h.pendingStartup = d.insightsStartupIDs(h)
 	case <-h.stop:
 		d.insightsDrain(h)
 		_ = d.insightsPersist(h)
 		return
 	}
-	d.insightsDrain(h)
 	// Coalesce dirty records for 30s after the first pending change, like
 	// usage buckets. Continuous traffic cannot postpone persistence forever.
 	var timer *time.Timer
@@ -323,13 +297,41 @@ func (d *Daemon) insightsLoop(h *insightsHost) {
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	arm()
+	var step <-chan time.Time
+	if len(h.pendingStartup) > 0 {
+		step = h.pace(0)
+	}
+	var hydration *insightsHydrationRequest
 	for {
 		select {
+		case <-step:
+			step = nil
+			if len(h.pendingStartup) > 0 {
+				d.insightsBackfillStep(h)
+			} else if hydration != nil {
+				if d.insightsHydrationStep(h, hydration) {
+					hydration = nil
+				}
+			}
+			if len(h.pendingStartup) > 0 || hydration != nil {
+				step = h.pace(insightsBackfillPaceInterval)
+			}
+			arm()
+		case req := <-h.hydrate:
+			if hydration != nil {
+				hydration.done <- fmt.Errorf("evidence hydration busy")
+			}
+			hydration = req
+			d.insightsHydrationCandidates(h, req)
+			step = h.pace(0)
 		case <-h.wake:
 			d.insightsDrain(h)
 			arm()
 		case req := <-h.flush:
 			stopTimer()
+			for len(h.pendingStartup) > 0 && !h.stopping() {
+				d.insightsBackfillStep(h)
+			}
 			d.insightsDrain(h)
 			req.done <- d.insightsPersist(h)
 			arm()

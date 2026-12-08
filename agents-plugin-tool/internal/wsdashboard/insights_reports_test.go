@@ -33,19 +33,23 @@ func reportTestHost(t *testing.T) (*Daemon, *atomic.Int64, []string) {
 		t.Fatal(err)
 	}
 	d := &Daemon{dir: dir, meta: meta}
-	projects := newInsightsProjects()
 	roots := []string{t.TempDir(), t.TempDir()}
 	var buckets []wsinsights.Bucket
 	for i, root := range roots {
-		projects.aliases[root] = root
 		buckets = append(buckets, wsinsights.Bucket{Key: wsinsights.Key{BucketStart: wsinsights.FloorHour(time.Now().UnixMilli()), Workspace: root, Harness: "codex", Role: "lead"}, Counters: wsinsights.Counters{Sessions: int64(i + 1), ToolCalls: 10}})
 	}
-	d.insights = &insightsHost{aggregate: wsinsights.New(wsinsights.State{Buckets: buckets}), projects: projects}
+	if err := meta.ApplyInsights(context.Background(), wsinsights.Batch{State: wsinsights.State{Buckets: buckets}}); err != nil {
+		t.Fatal(err)
+	}
+	d.openInsights()
+	if err := d.FlushInsights(); err != nil {
+		t.Fatal(err)
+	}
 	d.openInsightsReports()
 	if d.insightsReports == nil {
 		t.Fatal("host did not open")
 	}
-	t.Cleanup(func() { d.closeInsightsReports(); meta.Close() })
+	t.Cleanup(func() { d.closeInsightsReports(); d.closeInsights(); meta.Close() })
 	return d, &commits, roots
 }
 func waitReportJob(t *testing.T, d *Daemon, id string) insightsReportJob {

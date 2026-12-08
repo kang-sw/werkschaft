@@ -276,6 +276,11 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS insights_session_cursors (
 		session_id TEXT PRIMARY KEY, cursor_json TEXT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS insights_ring_watermarks (
+ session_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+ cursor_name TEXT NOT NULL DEFAULT '', cursor_entries INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL
+ )`,
 	sessionIndexSchema,
 	werkEffortsSchema,
 	// The capture journal: the durable original bytes of every bundled

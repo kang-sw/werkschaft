@@ -3,6 +3,7 @@ package wslive
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1136,6 +1137,44 @@ func RingFingerprint(dir string) ([]string, error) {
 	}
 	sort.Strings(tokens)
 	return tokens, nil
+}
+
+// RingWatermarkFingerprint fingerprints the complete disk generation without
+// opening ring files. Errors never yield a usable partial fingerprint.
+func RingWatermarkFingerprint(dir string) (string, error) {
+	entries, err := wsstate.ReadDir(filepath.Clean(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "empty", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return ringWatermarkEntries(entries)
+}
+
+func ringWatermarkEntries(entries []os.DirEntry) (string, error) {
+	tokens := []string{}
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		if seq, ok := parseRingSegmentSeq(name); ok {
+			info, err := de.Info()
+			if err != nil {
+				return "", err
+			}
+			tokens = append(tokens, fmt.Sprintf("seg:%d:%d:%d", seq, info.Size(), info.ModTime().UnixNano()))
+		} else if isRingEntryName(name) {
+			tokens = append(tokens, "legacy:"+name)
+		}
+	}
+	if len(tokens) == 0 {
+		return "empty", nil
+	}
+	sort.Strings(tokens)
+	sum := sha256.Sum256([]byte(strings.Join(tokens, "\n")))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func listRingNames(dir string) ([]string, error) {
