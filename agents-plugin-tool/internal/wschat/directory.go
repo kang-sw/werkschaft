@@ -141,14 +141,19 @@ func (s *Service) Members(ctx context.Context, plugin string, p MembersParams) (
 		}
 	}
 	ids := []string{}
+	seen := map[string]bool{}
 	for _, m := range result.Members {
 		i, ok := indices[m.ExtUserID]
-		if !ok || result.Users[i].DisplayName == "" {
+		if (!ok || result.Users[i].DisplayName == "") && !seen[m.ExtUserID] {
+			seen[m.ExtUserID] = true
 			ids = append(ids, m.ExtUserID)
 		}
 	}
-	if len(ids) > 0 {
-		users, err := s.Store.Users(ctx, UserQuery{PluginID: plugin, WorkspaceID: p.WorkspaceID, IDs: ids})
+	// Leave room for plugin/workspace parameters even on SQLite builds with a 999-variable limit.
+	const rosterEnrichChunkSize = 500
+	for start := 0; start < len(ids); start += rosterEnrichChunkSize {
+		chunk := ids[start:min(start+rosterEnrichChunkSize, len(ids))]
+		users, err := s.Store.Users(ctx, UserQuery{PluginID: plugin, WorkspaceID: p.WorkspaceID, IDs: chunk})
 		if err != nil {
 			return result, err
 		}

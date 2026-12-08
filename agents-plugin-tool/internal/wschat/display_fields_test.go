@@ -3,8 +3,12 @@ package wschat
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 func TestDrawerDisplayFields(t *testing.T) {
@@ -101,5 +105,54 @@ func TestDrawerMembersEnrichment(t *testing.T) {
 	}
 	if got.Users[0].DisplayName != "Local" || got.Users[0].Email != "adapter@example.com" || got.Users[1].DisplayName != "Other" {
 		t.Fatalf("profiles=%+v", got.Users)
+	}
+}
+
+func TestDrawerMembersLargeRosterEnrichment(t *testing.T) {
+	s, r := serviceFixture(t)
+	const count = 1205
+	records := make([]wsext.CacheUpsertRecord, 0, count)
+	members := make([]Member, 0, count+33000)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("user-%04d", i)
+		records = append(records, chatRecord("chat.user", id, map[string]any{"display_name": id, "email": id + "@example.com"}))
+		members = append(members, Member{ExtUserID: id, Role: "member"})
+	}
+	chatUpsert(t, s.cache, "test-chat", records...)
+	// An untrusted RPC response can exceed the requested page size and SQLite's
+	// default 32766-variable ceiling even when most member IDs are duplicates.
+	for i := 0; i < 33000; i++ {
+		members = append(members, members[i%count])
+	}
+	r.handle = func(method string, in, out any) error {
+		return reply(out, MembersResult{Members: members, TotalCount: count, Users: []UserProfile{{WorkspaceID: "w", ExtUserID: "user-0000", Email: "adapter@example.com"}}})
+	}
+	fetch := func() []UserProfile {
+		t.Helper()
+		got, err := s.Members(context.Background(), "test-chat", MembersParams{ConversationTarget: ConversationTarget{"w", "c"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Users) != count {
+			t.Fatalf("profiles=%d want=%d", len(got.Users), count)
+		}
+		seen := map[string]bool{}
+		for _, u := range got.Users {
+			if seen[u.ExtUserID] {
+				t.Fatalf("duplicate profile %s", u.ExtUserID)
+			}
+			seen[u.ExtUserID] = true
+			if u.DisplayName != u.ExtUserID {
+				t.Fatalf("missing cached name: %+v", u)
+			}
+		}
+		if got.Users[0].Email != "adapter@example.com" {
+			t.Fatalf("adapter profile overwritten: %+v", got.Users[0])
+		}
+		return got.Users
+	}
+	first := fetch()
+	if second := fetch(); !reflect.DeepEqual(first, second) {
+		t.Fatal("roster enrichment order changed between calls")
 	}
 }
