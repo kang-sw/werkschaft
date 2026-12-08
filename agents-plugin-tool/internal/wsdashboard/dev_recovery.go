@@ -20,8 +20,8 @@ type generationAssetRecord struct {
 	id  string
 }
 
-// Only generation wakes share a build. Connects and pages must reread live
-// files, since edits within a generation deliberately need no watcher.
+// Generation wakes, connects and pages share compiled builds. Native source
+// notifications publish a new immutable generation for in-place edits.
 var liveBuilds struct {
 	buildMu   sync.Mutex
 	mu        sync.Mutex
@@ -41,6 +41,8 @@ func recordLiveBuildError(snap *wsdevassets.Snapshot, err error) {
 }
 
 func lastLiveBuildError() *liveBuildError {
+	snap := wsdevassets.Current()
+	recordLiveBuildError(snap, snap.BuildError())
 	liveBuilds.mu.Lock()
 	defer liveBuilds.mu.Unlock()
 	if liveBuilds.lastError == nil {

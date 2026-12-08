@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // devTree copies the embedded asset directories into a temp source root and
@@ -37,6 +38,18 @@ func devTree(t *testing.T) func(name string) string {
 	return func(name string) string { return filepath.Join(wb, name) }
 }
 
+func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) error {
+	t.Helper()
+	snap := wsdevassets.Current()
+	if err := os.WriteFile(path, raw, mode); err != nil {
+		return err
+	}
+	if snap.Root != nil && strings.HasPrefix(path, snap.Root.Dir()+string(filepath.Separator)) {
+		wstestutil.WaitSignal(t, "whiteboard asset edit published", snap.Changed())
+	}
+	return nil
+}
+
 func editAsset(t *testing.T, path, old, repl string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -46,7 +59,7 @@ func editAsset(t *testing.T, path, old, repl string) {
 	if !strings.Contains(string(raw), old) {
 		t.Fatalf("%s lacks %q", path, old)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), old, repl, 1)), 0o644); err != nil {
+	if err := writeLiveAsset(t, path, []byte(strings.Replace(string(raw), old, repl, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -110,13 +123,13 @@ func TestDevAssetsReportABrokenTemplateAndRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path("page.tmpl"), []byte(`{{define "board"}}{{if}}`), 0o644); err != nil {
+	if err := writeLiveAsset(t, path("page.tmpl"), []byte(`{{define "board"}}{{if}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RenderRegions(devView()); err == nil {
 		t.Error("a broken template rendered regions")
 	}
-	if err := os.WriteFile(path("page.tmpl"), good, 0o644); err != nil {
+	if err := writeLiveAsset(t, path("page.tmpl"), good, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RenderRegions(devView()); err != nil {
@@ -136,7 +149,7 @@ func TestDevAssetsRequireStyleFragments(t *testing.T) {
 		}
 		_, assetErr := PageAssets()
 		_, pageErr := RenderRegions(devView())
-		if err := os.WriteFile(path(name), raw, 0o644); err != nil {
+		if err := writeLiveAsset(t, path(name), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if assetErr == nil || pageErr == nil {
@@ -151,7 +164,7 @@ func TestDevAssetsRefuseASymlinkOutTheRoot(t *testing.T) {
 	}
 	path := devTree(t)
 	outside := filepath.Join(t.TempDir(), "evil.css")
-	if err := os.WriteFile(outside, []byte("evil{}"), 0o644); err != nil {
+	if err := writeLiveAsset(t, outside, []byte("evil{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path("page.css")); err != nil {

@@ -205,15 +205,15 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	started := timing.Start()
 	decision := "miss"
 	defer func() { timing.End("board", started, decision) }()
-	if snap.Root != nil {
-		decision = "dev-bypass"
-		return src.renderBoardTopicsWithMailFor(snap, key, record, replyID, lang, servedImagePaths(record), pre, nil)
+	assetRevision, assetErr := wswhiteboard.AssetRevisionFor(snap)
+	if assetErr != nil {
+		return boardRender{}, false
 	}
 	if !pre.ready {
 		pre.print, pre.marker, pre.hasMarker, _ = src.sessionMailStateMemo(replyID, key)
 		pre.ready = true
 	}
-	memoKey := replyID + "\x00" + lang
+	memoKey := replyID + "\x00" + lang + fmt.Sprintf("/assets/%d", assetRevision)
 	base := boardMemoBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
 	m := &src.boards
 	m.mu.Lock()

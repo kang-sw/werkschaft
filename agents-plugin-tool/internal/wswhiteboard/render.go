@@ -170,7 +170,21 @@ func PageAssetsFor(snap *wsdevassets.Snapshot) (SharedAssets, error) {
 	if err != nil {
 		return SharedAssets{}, fmt.Errorf("whiteboard page assets: %w", err)
 	}
-	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers + "\n;\n" + a.boardPopupComposer), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}, nil
+	return sharedPageAssets(a), nil
+}
+
+func sharedPageAssets(a *pageAssets) SharedAssets {
+	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers + "\n;\n" + a.boardPopupComposer), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}
+}
+
+// PageAssetsAndFragmentsFor resolves the shared assets and their source
+// fragments together, so consumers assemble one coherent compiled output.
+func PageAssetsAndFragmentsFor(snap *wsdevassets.Snapshot) (SharedAssets, []ScriptFragment, []ScriptFragment, error) {
+	a, err := loadAssetsFor(snap)
+	if err != nil {
+		return SharedAssets{}, nil, nil, fmt.Errorf("whiteboard page assets: %w", err)
+	}
+	return sharedPageAssets(a), append([]ScriptFragment(nil), a.formParts...), append([]ScriptFragment(nil), a.viewerParts...), nil
 }
 
 // PageScriptFragments returns the ordered source and separator fragments for

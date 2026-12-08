@@ -148,12 +148,16 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 }
 
 func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	a, err := loadDashboardAssetsFor(snap)
+	if err != nil {
+		return sessionPageData{}, pageRender{assetErr: err}, 0
+	}
 	timing := requestTiming(r)
 	started := timing.Start()
 	lang, pref := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWithFor(snap, replyID, lang, theme, true, timing)
+	src := d.sessionPageSourceWithAssetsFor(snap, a, replyID, lang, theme, true, timing)
 	held := d.cache.acquire(src.key, timing)
 	pr := d.cache.renderFresh(held, src)
 	if pr.err != nil || !pr.ok || pr.view == nil {
@@ -173,7 +177,7 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	view.Holders = d.holdersOffered()
 	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
 	compact := r.URL.Query().Get("compact") == "1"
-	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, HideComposer: compact && r.URL.Query().Get("hide_composer") == "1", Companion: d.companion.current().config}
+	page := sessionPageData{resolvedAssets: a, SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, HideComposer: compact && r.URL.Query().Get("hide_composer") == "1", Companion: d.companion.current().config}
 	if d.offersTerminals(r) {
 		page.Terminal, _ = XtermAsset()
 	}
@@ -192,7 +196,11 @@ func frameKind(p sessionPageData) string {
 
 func frameKindFor(snap *wsdevassets.Snapshot, p sessionPageData) string {
 	var script, css string
-	if a, err := loadDashboardAssetsFor(snap); err == nil {
+	a := p.resolvedAssets
+	if a == nil {
+		a, _ = loadDashboardAssetsFor(snap)
+	}
+	if a != nil {
 		script, css = a.data.FrameScriptFile, a.data.FrameCSSFile
 	}
 	parts := []string{
@@ -219,15 +227,20 @@ func sessionFragment(p sessionPageData) ([]byte, error) {
 }
 
 func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {
+	a := p.resolvedAssets
+	var err error
+	if a == nil {
+		a, err = loadDashboardAssetsFor(snap)
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.resolvedAssets = a
 	doc, err := renderSessionPageDataFor(snap, p)
 	if err != nil {
 		return nil, err
 	}
 	out, err := splitFramedPage(doc)
-	if err != nil {
-		return nil, err
-	}
-	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return nil, err
 	}

@@ -43,6 +43,7 @@ func renderRegionElement(host regionHost, name string) template.HTML {
 }
 
 type sessionPageData struct {
+	resolvedAssets *dashboardAssets
 	SessionView
 	Assets pageAssetsData
 	// LAN is used only by standalone local Settings, never a shared region.
@@ -101,6 +102,7 @@ func (p sessionPageData) Mode() string {
 // from the frames. Settings and its local-only LAN block are outside those
 // regions, so no shared stream ever discloses the token.
 type shellPageData struct {
+	resolvedAssets        *dashboardAssets
 	Agents                bool
 	Lang, LangPref, Theme string
 	Assets                pageAssetsData
@@ -338,7 +340,11 @@ func renderSessionPageData(p sessionPageData, origin ...string) (string, error) 
 }
 
 func renderSessionPageDataFor(snap *wsdevassets.Snapshot, p sessionPageData, origin ...string) (string, error) {
-	a, err := loadDashboardAssetsFor(snap)
+	a := p.resolvedAssets
+	var err error
+	if a == nil {
+		a, err = loadDashboardAssetsFor(snap)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -356,7 +362,11 @@ func renderShellPage(p shellPageData, view *SessionView, origin ...string) (stri
 }
 
 func renderShellPageFor(snap *wsdevassets.Snapshot, p shellPageData, view *SessionView, origin ...string) (string, error) {
-	a, err := loadDashboardAssetsFor(snap)
+	a := p.resolvedAssets
+	var err error
+	if a == nil {
+		a, err = loadDashboardAssetsFor(snap)
+	}
 	if err != nil {
 		return "", err
 	}

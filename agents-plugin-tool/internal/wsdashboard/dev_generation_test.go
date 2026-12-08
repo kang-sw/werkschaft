@@ -2,8 +2,6 @@ package wsdashboard
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,11 +86,11 @@ func TestDevGenerationStreamWake(t *testing.T) {
 		t.Fatalf("one swap read dashboard.tmpl %d times for %d streams", got, streamCount)
 	}
 	restore()
-	// In-place edits keep the generation, but new connects must bypass its
-	// recorded wake id and match a freshly rendered page.
+	// In-place edits publish a new revision, wake streams and share the build
+	// with new connections and pages.
 	editFile(t, dash("dashboard.css"), "generation-swap", "in-place-edit")
-	if wsdevassets.Current() != snap {
-		t.Fatal("file edit published a generation")
+	if wsdevassets.Current() == snap {
+		t.Fatal("file edit did not publish a generation")
 	}
 	code, body := get(t, f.base+"/?frame=1")
 	if code != 200 {
@@ -102,12 +100,17 @@ func TestDevGenerationStreamWake(t *testing.T) {
 	if fresh == newID || fresh != dataAssets(t, body) {
 		t.Fatalf("fresh stream id %q; page %q; cached %q", fresh, dataAssets(t, body), newID)
 	}
-	if err := os.WriteFile(dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {
+	for _, events := range streams {
+		if got := nextDevAssetID(t, events); got != fresh {
+			t.Fatalf("edit wake id = %q, want %q", got, fresh)
+		}
+	}
+	if err := writeLiveAsset(t, dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	broken := wsdevassets.Swap(root)
+	broken := wsdevassets.Current()
 	for _, events := range streams {
-		if got := nextDevAssetID(t, events); got != fmt.Sprintf("dev-error-%d", broken.Gen) {
+		if got := nextDevAssetID(t, events); got != fresh {
 			t.Fatalf("broken generation assets = %q", got)
 		}
 	}

@@ -16,15 +16,20 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Snapshot is one published generation of the live asset source. Root nil
 // means inactive: the embedded assets, with no file I/O. Gen increases on
-// every published change (a swap, or a revert from an active root).
+// every published change (swap, content edit, or revert from an active root).
 // Snapshots are immutable once published; compare them by pointer.
 type Snapshot struct {
 	Root *Root
 	Gen  uint64
+	// Revision increases for in-place edits; Gen advances on every publication.
+	Revision uint64
+	problem  atomic.Pointer[error]
 	// changed is closed when a newer snapshot replaces this one. The pinned
 	// Embedded snapshot has none, so its Changed channel never fires.
 	changed chan struct{}
@@ -72,20 +77,49 @@ func Revert() *Snapshot {
 	return publish(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
 }
 
+// RecordError retains a live build or watcher error for recovery/status readers.
+func (s *Snapshot) RecordError(err error) {
+	if err != nil {
+		s.problem.Store(&err)
+	}
+}
+
+// BuildError returns the last error observed while compiling this revision.
+func (s *Snapshot) BuildError() error {
+	if err := s.problem.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
 func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
-	for {
-		prev := current.Load()
-		root, change := next(prev)
-		if !change {
-			return prev
+	publication.Lock()
+	defer publication.Unlock()
+	prev := current.Load()
+	root, change := next(prev)
+	if !change {
+		return prev
+	}
+	snap := &Snapshot{Root: root, Gen: prev.Gen + 1, changed: make(chan struct{})}
+	if root == prev.Root {
+		snap.Revision = prev.Revision
+	}
+	if root != prev.Root {
+		publication.epoch++
+		if publication.stop != nil {
+			publication.stop()
+			publication.stop = nil
 		}
-		snap := &Snapshot{Root: root, Gen: prev.Gen + 1, changed: make(chan struct{})}
-		if current.CompareAndSwap(prev, snap) {
-			// Exactly one CAS replaces prev, so its channel closes once.
-			close(prev.changed)
-			return snap
+		if root != nil {
+			epoch := publication.epoch
+			stop, err := watchRoot(root, func() { contentChanged(root, epoch) })
+			snap.RecordError(err)
+			publication.stop = stop
 		}
 	}
+	current.Store(snap)
+	close(prev.changed)
+	return snap
 }
 
 // readObserver, when set, sees the relative path of every ReadFile on any
@@ -105,8 +139,8 @@ func ObserveReads(fn func(rel string)) (restore func()) {
 }
 
 // readHook, when set by this package's tests, runs at the named ReadFile
-// stage: "resolved" after the first resolution, before the open; "opened"
-// after the open, before the re-resolution.
+// stage: "resolved" after lexical validation, before the open; "opened"
+// after the open, before resolution and confinement.
 var readHook func(stage, rel string)
 
 // AssetDirs are the asset directories, relative to the source root, a dev
@@ -152,23 +186,20 @@ func (r *Root) Dir() string { return r.real }
 // root. It refuses an absolute or ".."-escaping rel, and a file whose real
 // path is outside the root.
 //
-// go.mod predates os.Root, so a swap of the file for an out-of-root symlink
-// between the resolution and the open is caught after the fact: ReadFile
-// resolves and confines rel, opens the resolved path, resolves and confines
-// rel again, and requires the opened handle and the re-resolved path to be
-// the same file.
+// Open first, then resolve and confine once before reading any bytes. Matching
+// the handle to the resolved path rejects replacement both before and after
+// open, including a parent-directory symlink substitution.
 func (r *Root) ReadFile(rel string) ([]byte, error) {
 	if fn := readObserver.Load(); fn != nil {
 		(*fn)(rel)
 	}
-	path, err := r.resolve(rel)
-	if err != nil {
-		return nil, err
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("dev assets: %q is not a path under the source root", rel)
 	}
 	if readHook != nil {
 		readHook("resolved", rel)
 	}
-	f, err := os.Open(path)
+	f, err := wsstate.Open(filepath.Join(r.real, rel))
 	if err != nil {
 		return nil, fmt.Errorf("dev assets: %w", err)
 	}
@@ -180,17 +211,19 @@ func (r *Root) ReadFile(rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	wsstate.CountFileIO("stat")
 	opened, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("dev assets: %w", err)
 	}
-	now, err := os.Stat(again)
+	now, err := wsstate.Stat(again)
 	if err != nil {
 		return nil, fmt.Errorf("dev assets: %w", err)
 	}
 	if !os.SameFile(opened, now) {
 		return nil, fmt.Errorf("dev assets: %q changed while it was read", rel)
 	}
+	wsstate.CountFileIO("read_file")
 	var buf bytes.Buffer
 	if size := opened.Size(); size > 0 && int64(int(size)) == size {
 		buf.Grow(int(size) + bytes.MinRead)
@@ -205,6 +238,7 @@ func (r *Root) resolve(rel string) (string, error) {
 	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("dev assets: %q is not a path under the source root", rel)
 	}
+	wsstate.CountFileIO("eval_symlinks")
 	real, err := filepath.EvalSymlinks(filepath.Join(r.real, rel))
 	if err != nil {
 		return "", fmt.Errorf("dev assets: %w", err)

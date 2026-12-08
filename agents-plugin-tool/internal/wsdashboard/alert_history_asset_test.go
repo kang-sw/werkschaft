@@ -64,7 +64,9 @@ func TestAlertHistoryModuleDevRootAndRoute(t *testing.T) {
 	}
 
 	const body = "export function mountAlertHistory() {}"
-	writeFile(t, filepath.Join(gen, alertHistoryModule), body)
+	if err := writeLiveAsset(t, filepath.Join(gen, alertHistoryModule), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := generatedAssetFrom(root, alertHistoryModule); err != nil || string(got) != body {
 		t.Fatalf("%q %v", got, err)
 	}

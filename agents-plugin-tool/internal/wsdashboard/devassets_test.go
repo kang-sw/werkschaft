@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // devSource copies both embedded asset directories into a temp source root
@@ -42,6 +43,32 @@ func devSource(t *testing.T) (dashboard func(name string) string, whiteboard fun
 	return func(name string) string { return filepath.Join(dash, name) }, func(name string) string { return filepath.Join(wb, name) }
 }
 
+// writeLiveAsset waits for publication, rather than assuming scheduler speed
+// between a save and its asynchronous source notification.
+func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) error {
+	t.Helper()
+	snap := wsdevassets.Current()
+	if err := os.WriteFile(path, raw, mode); err != nil {
+		return err
+	}
+	if snap.Root != nil && strings.HasPrefix(path, snap.Root.Dir()+string(filepath.Separator)) {
+		wstestutil.WaitSignal(t, "live source edit published", snap.Changed())
+	}
+	return nil
+}
+
+func removeLiveAsset(t *testing.T, path string) error {
+	t.Helper()
+	snap := wsdevassets.Current()
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	if snap.Root != nil && strings.HasPrefix(path, snap.Root.Dir()+string(filepath.Separator)) {
+		wstestutil.WaitSignal(t, "live source removal published", snap.Changed())
+	}
+	return nil
+}
+
 func editFile(t *testing.T, path, old, repl string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -51,7 +78,7 @@ func editFile(t *testing.T, path, old, repl string) {
 	if !strings.Contains(string(raw), old) {
 		t.Fatalf("%s lacks %q", path, old)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), old, repl, 1)), 0o644); err != nil {
+	if err := writeLiveAsset(t, path, []byte(strings.Replace(string(raw), old, repl, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -116,7 +143,7 @@ func TestDevAssetsReportABrokenTemplateAndRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{{define "r-head"}}{{if}}{{end}}`), 0o644); err != nil {
+	if err := writeLiveAsset(t, path, []byte(`{{define "r-head"}}{{if}}{{end}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Even with broken dev assets, the real server must reject an untrusted
@@ -130,7 +157,7 @@ func TestDevAssetsReportABrokenTemplateAndRecover(t *testing.T) {
 	if resp, body := requestFrame(http.MethodGet, ""); resp.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "render failed") {
 		t.Errorf("a broken template served %d: %s, want 500 with render failed", resp.StatusCode, body)
 	}
-	if err := os.WriteFile(path, good, 0o644); err != nil {
+	if err := writeLiveAsset(t, path, good, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resp, body := requestFrame(http.MethodGet, "")
@@ -146,22 +173,24 @@ func TestDevAssetsReportABrokenTemplateAndRecover(t *testing.T) {
 }
 
 func TestDevAssetsRequireSourceFragments(t *testing.T) {
-	dash, wb := devSource(t)
 	f := startPageFixture(t)
-	for _, path := range []string{dash("dashboard-board.js"), dash("dashboard-board.css"), wb("page-sticky.css")} {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+	for _, source := range []struct {
+		name  string
+		board bool
+	}{{"dashboard-board.js", false}, {"dashboard-board.css", false}, {"page-sticky.css", true}} {
+		dash, wb := devSource(t)
+		path := dash(source.name)
+		if source.board {
+			path = wb(source.name)
 		}
+		snap := wsdevassets.Current()
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
+		wstestutil.WaitSignal(t, "source fragment removal published", snap.Changed())
 		code, _ := get(t, f.base+"/s/livesession")
-		if err := os.WriteFile(path, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
 		if code != http.StatusInternalServerError {
-			t.Errorf("missing fragment %s served status %d, want 500", path, code)
+			t.Errorf("missing initial fragment %s served status %d, want 500", path, code)
 		}
 	}
 }
@@ -173,7 +202,7 @@ func TestDevAssetsRefuseASymlinkOutTheRoot(t *testing.T) {
 	dash, _ := devSource(t)
 	f := startPageFixture(t)
 	outside := filepath.Join(t.TempDir(), "evil.css")
-	if err := os.WriteFile(outside, []byte("evil{}"), 0o644); err != nil {
+	if err := writeLiveAsset(t, outside, []byte("evil{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(dash("dashboard.css")); err != nil {

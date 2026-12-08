@@ -46,7 +46,7 @@ func assertDevHeaders(t *testing.T, h http.Header, referrer string) {
 func TestDevRecoveryRoutes(t *testing.T) {
 	f := startPageFixture(t, func(o *DaemonOptions) { o.LAN = true; o.Version = "0.55.4-dev" })
 	dash, _ := devSource(t)
-	if err := os.WriteFile(dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {
+	if err := writeLiveAsset(t, dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
@@ -103,15 +103,19 @@ func TestDevRecoveryRoutes(t *testing.T) {
 
 func TestDevLiveAssetErrors(t *testing.T) {
 	f := startPageFixture(t, func(o *DaemonOptions) { o.LAN = true })
-	dash, wb := devSource(t)
 	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
 	lan := viewer{peer: "192.168.7.30:55000", host: "dev.example:29417", cookie: readLANToken(t, f.dir)}
-	for _, path := range []string{dash("dashboard.tmpl"), wb("page.tmpl")} {
+	for _, board := range []bool{false, true} {
+		dash, wb := devSource(t)
+		path := dash("dashboard.tmpl")
+		if board {
+			path = wb("page.tmpl")
+		}
 		good, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("{{if}}"), 0o644); err != nil {
+		if err := writeLiveAsset(t, path, []byte("{{if}}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		snap := wsdevassets.Current()
@@ -139,7 +143,7 @@ func TestDevLiveAssetErrors(t *testing.T) {
 		if wsdevassets.Current() != snap {
 			t.Fatal("live failure auto-reverted")
 		}
-		if err := os.WriteFile(path, good, 0o644); err != nil {
+		if err := writeLiveAsset(t, path, good, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if w := serve(f.d, local, http.MethodGet, "/s/livesession?frame=1", ""); w.Code != 200 {
@@ -148,6 +152,7 @@ func TestDevLiveAssetErrors(t *testing.T) {
 	}
 	// An embedded-carried module is mandatory in a live tree.
 	if _, err := generatedFS.ReadFile("assets/generated/" + voiceChunkerModule); err == nil {
+		dash, _ := devSource(t)
 		if err := os.Remove(dash("generated/" + voiceChunkerModule)); err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +175,7 @@ func TestDevLiveInsightsErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("{{if}}"), 0o644); err != nil {
+	if err := writeLiveAsset(t, path, []byte("{{if}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	snap := wsdevassets.Current()
@@ -189,7 +194,7 @@ func TestDevLiveInsightsErrors(t *testing.T) {
 	if wsdevassets.Current() != snap {
 		t.Fatal("live insights failure auto-reverted")
 	}
-	if err := os.WriteFile(path, good, 0o644); err != nil {
+	if err := writeLiveAsset(t, path, good, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if w := serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", ""); w.Code != 200 {
@@ -262,7 +267,7 @@ func TestDevLiveTemplateExecutionError(t *testing.T) {
 		if source == string(good) {
 			t.Fatalf("missing template definition %s", tc.name)
 		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		if err := writeLiveAsset(t, path, []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		// Parsing succeeds: this failure must travel through the Execute branch.
@@ -298,7 +303,7 @@ func TestDevLiveRemintErrors(t *testing.T) {
 		t.Fatal("missing file-remint template")
 	}
 	for _, source := range []string{"{{if}}", execution} {
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		if err := writeLiveAsset(t, path, []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest(http.MethodGet, link.View, nil)

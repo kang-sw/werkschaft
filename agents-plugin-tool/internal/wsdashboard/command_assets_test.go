@@ -30,11 +30,13 @@ func TestCommandShortcutGeneratedAssetsUseDevRoot(t *testing.T) {
 		// only a module the binary lacks too stays optional.
 		_, missingErr := generatedAssetFrom(root, name)
 		assertMissingGeneratedModule(t, name, missingErr)
-		read := readWithWordNav(func(string) ([]byte, error) { t.Fatal("generated module reached static reader"); return nil, nil })
+		read := func(name string) ([]byte, error) {
+			return readWithWordNav(func(string) ([]byte, error) { t.Fatal("generated module reached static reader"); return nil, nil })(name)
+		}
 		got, readErr := read(name)
 		assertMissingOptionalModuleRead(t, name, got, readErr)
 		body := []byte("window.built = true;")
-		if err := os.WriteFile(filepath.Join(gen, name), body, 0644); err != nil {
+		if err := writeLiveAsset(t, filepath.Join(gen, name), body, 0644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := read(name)

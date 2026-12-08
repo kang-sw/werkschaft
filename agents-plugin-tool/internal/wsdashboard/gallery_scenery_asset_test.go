@@ -41,7 +41,7 @@ func TestGallerySceneryAsset(t *testing.T) {
 	expected := fmt.Sprintf("gallery-scenery-%x.mjs", sum[:12])
 	for _, present := range []bool{false, true} {
 		if present {
-			if err := os.WriteFile(filepath.Join(gen, gallerySceneryModule), []byte(body), 0644); err != nil {
+			if err := writeLiveAsset(t, filepath.Join(gen, gallerySceneryModule), []byte(body), 0644); err != nil {
 				t.Fatal(err)
 			}
 			got, err := generatedAssetFrom(root, gallerySceneryModule)

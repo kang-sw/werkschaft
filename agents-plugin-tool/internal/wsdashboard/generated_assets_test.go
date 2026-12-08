@@ -75,7 +75,7 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	}
 	// A rebuild between requests is visible: dev assets read the disk each time.
 	for _, body := range []string{"export const v = 1;\n", "export const v = 2;\n"} {
-		if err := os.WriteFile(filepath.Join(genDir, companionStageModule), []byte(body), 0o644); err != nil {
+		if err := writeLiveAsset(t, filepath.Join(genDir, companionStageModule), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := generatedAssetFrom(root, companionStageModule)
@@ -84,7 +84,7 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 		}
 	}
 	classic := []byte("window.WsTextFile = {};\n")
-	if err := os.WriteFile(filepath.Join(genDir, "textfile-classic.mjs"), classic, 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(genDir, "textfile-classic.mjs"), classic, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, "textfile-classic.mjs"); err != nil || !bytes.Equal(got, classic) {
@@ -119,17 +119,20 @@ func TestReadWithWordNavServesVoiceChunker(t *testing.T) {
 	t.Cleanup(func() { wsdevassets.Revert() })
 
 	var seen []string
-	read := readWithWordNav(func(name string) ([]byte, error) {
-		seen = append(seen, name)
-		return nil, fs.ErrNotExist
-	})
+	read := func(name string) ([]byte, error) {
+		// A new call captures the source revision published by the save.
+		return readWithWordNav(func(name string) ([]byte, error) {
+			seen = append(seen, name)
+			return nil, fs.ErrNotExist
+		})(name)
+	}
 	got, readErr := read(voiceChunkerModule)
 	assertMissingOptionalModuleRead(t, voiceChunkerModule, got, readErr)
 	if len(seen) != 0 {
 		t.Fatalf("%s reached the wrapped reader: %v", voiceChunkerModule, seen)
 	}
 	const body = "window.WsVoiceChunker = (() => ({}))();\n"
-	if err := os.WriteFile(filepath.Join(gen, voiceChunkerModule), []byte(body), 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, voiceChunkerModule), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := read(voiceChunkerModule); err != nil || string(got) != body {
@@ -264,7 +267,7 @@ func TestWrefHoverModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function mount() {}"
-	if err := os.WriteFile(filepath.Join(gen, wrefHoverModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, wrefHoverModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, wrefHoverModule); err != nil || string(got) != body {
@@ -314,7 +317,7 @@ func TestRemoteChatModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function bootstrapDesktopRemoteChat() {}"
-	if err := os.WriteFile(filepath.Join(gen, remoteChatModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, remoteChatModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, remoteChatModule); err != nil || string(got) != body {
@@ -338,7 +341,7 @@ func TestExtChatDrawerModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function mount() {}"
-	if err := os.WriteFile(filepath.Join(gen, extChatDrawerModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, extChatDrawerModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, extChatDrawerModule); err != nil || string(got) != body {
@@ -413,7 +416,7 @@ func TestUserAlertModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function mountUserAlerts() {}"
-	if err := os.WriteFile(filepath.Join(gen, userAlertModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, userAlertModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, userAlertModule); err != nil || string(got) != body {
@@ -470,7 +473,7 @@ func TestAlarmCommandModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function mountUserAlarms() {}"
-	if err := os.WriteFile(filepath.Join(gen, alarmCommandModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, alarmCommandModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, alarmCommandModule); err != nil || string(got) != body {
@@ -532,7 +535,7 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 	for _, mod := range []string{"ws-overlay-broker-classic.mjs", "command-shortcut-classic.mjs"} {
 		raw, err := generatedAssetFrom(nil, mod)
 		if err == nil {
-			if err := os.WriteFile(filepath.Join(gen, mod), raw, 0o644); err != nil {
+			if err := writeLiveAsset(t, filepath.Join(gen, mod), raw, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -547,7 +550,7 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 			wsViewModule:        "export function createView() {} // " + version,
 			wsViewClassicModule: "window.WsView = {}; // " + version,
 		} {
-			if err := os.WriteFile(filepath.Join(gen, name), []byte(body), 0o644); err != nil {
+			if err := writeLiveAsset(t, filepath.Join(gen, name), []byte(body), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if got, err := generatedAssetFrom(root, name); err != nil || string(got) != body {
@@ -588,7 +591,7 @@ func TestRailFolderDropModuleDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "export function mount() {}"
-	if err := os.WriteFile(filepath.Join(gen, railFolderDropModule), []byte(body), 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, railFolderDropModule), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, railFolderDropModule); err != nil || string(got) != body {

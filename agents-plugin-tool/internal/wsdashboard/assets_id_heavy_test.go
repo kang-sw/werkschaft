@@ -79,11 +79,11 @@ func TestDevAssetsIDFollowsEverySourceFragment(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := os.WriteFile(path, raw, 0o644); err != nil {
+				if err := writeLiveAsset(t, path, raw, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}()
-			if err := os.WriteFile(path, append(append([]byte{}, raw...), "\n/*fragment edit*/"...), 0o644); err != nil {
+			if err := writeLiveAsset(t, path, append(append([]byte{}, raw...), "\n/*fragment edit*/"...), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			a, err := loadDashboardAssets()
@@ -117,12 +117,12 @@ func TestWhiteboardFragmentChangesFrameAsset(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := os.WriteFile(path, raw, 0o644); err != nil {
+				if err := writeLiveAsset(t, path, raw, 0o644); err != nil {
 					t.Error(err)
 				}
 			})
 			const marker = "\n/* whiteboard cache identity regression */\n"
-			if err := os.WriteFile(path, append(append([]byte(nil), raw...), marker...), 0o644); err != nil {
+			if err := writeLiveAsset(t, path, append(append([]byte(nil), raw...), marker...), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			changed, err := loadDashboardAssets()

@@ -83,7 +83,7 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 			}
 			var previous string
 			for _, body := range []string{"export const v = 1;", "export const v = 2;"} {
-				if err := os.WriteFile(filepath.Join(gen, module), []byte(body), 0o644); err != nil {
+				if err := writeLiveAsset(t, filepath.Join(gen, module), []byte(body), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				raw, err := generatedAssetFrom(root, module)
@@ -123,7 +123,7 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 			if got := route(missing, true); got.StatusCode != http.StatusNotFound {
 				t.Fatalf("wrong hash: %d", got.StatusCode)
 			}
-			if err := os.Remove(filepath.Join(gen, module)); err != nil {
+			if err := removeLiveAsset(t, filepath.Join(gen, module)); err != nil {
 				t.Fatal(err)
 			}
 			if got := route(previous, true); got.StatusCode != http.StatusNotFound {

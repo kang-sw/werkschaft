@@ -184,17 +184,18 @@ func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration
 		}
 		names = []string{name}
 	}
-	key := q.memoKey(reg, lang)
+	assetRevision, assetErr := wswhiteboard.AssetRevisionFor(snap)
+	if assetErr != nil {
+		return nil, false
+	}
+	key := fmt.Sprintf("%s\x00assets:%d", q.memoKey(reg, lang), assetRevision)
 	tickets := func(stem string) (string, bool) { return src.ticketDirs.status(record.Root, stem) }
 	image := src.historyImageSrc(record.Root, reg.ReplyID)
 	stamp := func(ids []string) string { return src.BoardAgentStamp(reg.ReplyID, ids) }
-	memo := snap.Root == nil
 	flightKey := fmt.Sprintf("%d\x00", snap.Gen) + board + "\x00" + reg.ReplyID + "\x00" + lang + "\x00" + q.normalized()
 	for {
-		if memo {
-			if frags, hit := src.history.lookup(key, board, names, tickets, image, stamp); hit {
-				return frags, true
-			}
+		if frags, hit := src.history.lookup(key, board, names, tickets, image, stamp); hit {
+			return frags, true
 		}
 		f, leader := src.history.startTopicFlight(flightKey)
 		if !leader {
@@ -207,11 +208,9 @@ func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration
 		}
 		return func() ([]wswhiteboard.TopicFragment, bool) {
 			defer src.history.finishTopicFlight(flightKey, f)
-			if memo {
-				if frags, hit := src.history.lookup(key, board, names, tickets, image, stamp); hit {
-					f.view = src.history.current(key)
-					return frags, true
-				}
+			if frags, hit := src.history.lookup(key, board, names, tickets, image, stamp); hit {
+				f.view = src.history.current(key)
+				return frags, true
 			}
 			return src.buildTopicRequest(snap, reg, lang, q, names, key, sessionKey, record, f)
 		}()
@@ -265,7 +264,7 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 	src.observeTopicHistory("topic-history-build")
 	rendered := map[string]topicHistoryEntry{}
 	reuse := func(name, revision string, render func() (template.HTML, error)) (template.HTML, error) {
-		if snap.Root == nil && prev != nil {
+		if prev != nil {
 			if old, found := prev.topics[name]; found && old.revision == revision && imagesCurrent(old.images, image) {
 				rendered[name] = old
 				return old.html, nil
@@ -337,7 +336,7 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 	ids, stamp := agents.captured()
 	src.observeTopicHistory("topic-history-publish")
 	f.view = &topicHistoryView{board: board, tickets: tickets.seen, known: known, topics: rendered, agents: ids, agentStamp: stamp}
-	if snap.Root == nil && wsdevassets.Current() == snap {
+	if wsdevassets.Current() == snap {
 		src.history.store(key, board, tickets.seen, known, rendered, ids, stamp)
 	}
 	return out, true

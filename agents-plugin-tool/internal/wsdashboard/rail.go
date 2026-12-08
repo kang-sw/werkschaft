@@ -296,6 +296,10 @@ func renderRailRegionFor(snap *wsdevassets.Snapshot, view RailView, lang string)
 	if err != nil {
 		return renderedRegion{}, err
 	}
+	return renderRailRegionWithAssets(a, view, lang)
+}
+
+func renderRailRegionWithAssets(a *dashboardAssets, view RailView, lang string) (renderedRegion, error) {
 	var buf bytes.Buffer
 	if err := a.templateFor(lang).ExecuteTemplate(&buf, "r-"+regionRail, view); err != nil {
 		return renderedRegion{}, fmt.Errorf("dashboard region %s: %w", regionRail, err)
