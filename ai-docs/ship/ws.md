@@ -35,11 +35,10 @@ merges; the Execute delegate performs Pre-flight in the supplied worktree.
 - If `git merge-base --is-ancestor main <cut>` fails, merge `main` with
   `git merge --no-ff main` in this worktree before resolving the version.
 - Frozen scope: the reviewed cut, prescribed main integration, version edits,
-  and multilingual release notes. When Pre-flight or CI Gate fails, an
-  independently reviewed surgical regression/test fix may be cherry-picked
-  from `develop` or authored directly here and merged back in Post-ship.
-  New features/subsystems are strictly forbidden. Never merge moving
-  `develop` into the frozen branch to repair a gate failure.
+  and multilingual release notes. Once cut, never re-cut or merge new features
+  onto `release/<version>`. Fix release-blocking CI failures on `develop`
+  first; cherry-pick only independently reviewed minimal CI-fix commits onto
+  the frozen branch. Never merge moving `develop` to repair a gate failure.
 - After a surgical fix, rerun affected Pre-flight checks, record a new
   `<release-head>`, and obtain a new Final Gate approval for that exact SHA.
 - Resolve integration conflicts in the release worktree: take the higher
@@ -63,7 +62,14 @@ merges; the Execute delegate performs Pre-flight in the supplied worktree.
    Stop if `git merge-base --is-ancestor <cut> main` succeeds: nothing new ships.
 3. Record the owner's long-test choice once before delegation/Final Gate:
    default **no**; **yes** requires both CI long legs. Other gates always apply.
-4. Cut the isolated release branch, integrate main if needed, resolve/bump
+4. **Before cutting**, run the local Go/frontend/package-asset sanity gate
+   on the eligible cut: build and verify frontend, generate package assets,
+   then check them and run Go suites in the CI-parity environment documented
+   in [ws-mcp](../manuals/ws-mcp.md#development-verification), without Playwright.
+   Per `pref.local-and-thinkpad-verify-before-ci`, require `CI=1` pre-verification
+   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch;
+   repair baseline drift on `develop` and revalidate the cut first.
+   Then cut the isolated release branch, integrate main if needed, resolve/bump
    the version and rename per Release Branch and Version Strategy.
 5. Require `git ls-remote --tags origin v<version>` to be empty.
    If concurrently claimed, increment the patch, commit regenerated edits,
@@ -150,7 +156,7 @@ Merge back in the release worktree: checkout `release/<version>`, merge
 `develop --no-ff`, resolve conflicts there and recheck the release contract.
 Repeat if develop moved, until develop is an ancestor of the release branch.
 Then the lead merges that branch into develop from the shared checkout and
-pushes `origin develop`. This carries direct surgical fixes and release edits
+pushes `origin develop`. This carries cherry-picked fixes and release edits
 back and keeps main an ancestor of develop.
 Release the worktree, delete only this remote `release/<version>` branch and
 its local branch. A Post-ship failure retains the branch for retry.

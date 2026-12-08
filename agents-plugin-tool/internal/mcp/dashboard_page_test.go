@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -856,7 +857,18 @@ func TestDashboardBoardMemoTracksDevAssetGenerations(t *testing.T) {
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>q</wb:title></wb:add></wb:topic>`)
-	root, err := wsdevassets.Open(filepath.Join("..", ".."))
+	// Isolate the watched tree from build/watch activity in the checkout.
+	dir := wstestutil.CanonicalTempDir(t)
+	for _, assets := range wsdevassets.AssetDirs {
+		dst := filepath.Join(dir, assets)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.CopyFS(dst, os.DirFS(filepath.Join("..", "..", assets))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,7 +881,21 @@ func TestDashboardBoardMemoTracksDevAssetGenerations(t *testing.T) {
 	if boardRenders(src) != before {
 		t.Fatal("unchanged dev assets did not reuse the memoized board")
 	}
-	wsdevassets.Swap(root)
+	baseline := wsdevassets.Current()
+	css := filepath.Join(dir, "internal", "wswhiteboard", "assets", "ws-view.css")
+	raw, err := os.ReadFile(css)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(css, append(raw, []byte("\n.watcher-test { color: red; }\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Swap finishes watcher registration and its initial metadata baseline.
+	// Wait for the edit publication before reading the new compiled generation.
+	wstestutil.Wait(t, "dev asset edit publication", func() (bool, string) {
+		current := wsdevassets.Current()
+		return current.Revision > baseline.Revision, fmt.Sprintf("revision %d, baseline %d", current.Revision, baseline.Revision)
+	})
 	readPageOK(t, src, reg)
 	if boardRenders(src) == before {
 		t.Fatal("a new dev asset generation reused the previous board")

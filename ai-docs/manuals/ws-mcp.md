@@ -2871,6 +2871,45 @@ across local rebuilds:
 Use three verification levels while developing `ws-mcp` and plugin-managed
 runtime behavior.
 
+For CI parity, follow `.github/workflows/ws-mcp-ci.yml`, the required test
+gate consumed by `.github/workflows/ws-mcp-release.yml`. Strip **all**
+inherited `WS_*` variables from hosted sessions; set only
+`WS_TEST_EMBEDDED_PACKAGES=1` and `WS_REQUIRE_FRONTEND_BUILD=1`.
+Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally opting into Chromium
+browser tests. From the repository root, this portable wrapper prepares inputs
+before asset drift checks and embedded Go tests:
+
+```bash
+python3 - <<'PY'
+import os
+import subprocess
+
+env = {k: v for k, v in os.environ.items() if not k.upper().startswith("WS_")}
+env.update(CI="1", WS_TEST_EMBEDDED_PACKAGES="1", WS_REQUIRE_FRONTEND_BUILD="1")
+commands = [
+    ["node", "agents-plugin-tool/frontend/build.mjs", "--install"],
+    ["npm", "run", "--prefix", "agents-plugin-tool/frontend", "verify"],
+    ["python3", "agents-plugin-tool/scripts/generate-package-assets.py"],
+    ["python3", "agents-plugin-tool/scripts/generate-package-assets.py", "--check"],
+]
+for command in commands:
+    subprocess.run(command, env=env, check=True)
+subprocess.run(["bash", "scripts/ci-test-shard.sh", "lite", "all"],
+               cwd="agents-plugin-tool", env=env, check=True)
+# Run required heavy selectors in the same environment before release.
+PY
+```
+
+Pre-verify full `CI=1` suites on Mac, ThinkPad Windows and OrbStack Linux
+before triggering release CI (`pref.local-and-thinkpad-verify-before-ci`).
+GitHub Actions Windows runners may supply NTFS 8.3 paths in `TEMP`, `TMP`
+or `USERPROFILE`, such as `C:\Users\RUNNER~1\AppData\Local\Temp`.
+On ThinkPad Windows, exercise short-path `TEMP` when pre-verifying or changing
+path normalization/validation, or explicitly guard canonical symlink/short-path
+equivalence. Compare resolved identities rather than rejecting equivalent
+short and long spellings; retain confinement checks.
+
+
 Level 1 validates routine Go and MCP changes:
 
 ```bash
