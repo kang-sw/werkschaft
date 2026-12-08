@@ -520,7 +520,17 @@
       }
     },
     "261208-feat-daemon-startup-insights-watermark-and-audit-async-scan": {
-      "registered_at": "2026-12-08T01:37:49Z"
+      "registered_at": "2026-12-08T01:37:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T02:31:30Z",
+        "impl": {
+          "branch": "impl/develop/envoy-brush-dowry"
+        }
+      }
     },
     "261208-feat-ws-dashboard-file-card-scroll-preservation": {
       "registered_at": "2026-12-08T01:40:29Z"
@@ -555,7 +565,17 @@
       "registered_at": "2026-12-08T01:26:19Z"
     },
     "261208-feat-wsmailbox-adaptive-rotation-and-history-byte-cap": {
-      "registered_at": "2026-12-08T01:37:34Z"
+      "registered_at": "2026-12-08T01:37:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T01:55:40Z",
+        "impl": {
+          "branch": "impl/develop/petal-stir-shed"
+        }
+      }
     }
   }
 }
