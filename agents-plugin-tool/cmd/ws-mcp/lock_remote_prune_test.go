@@ -19,7 +19,7 @@ import (
 func pruneFixture(t *testing.T) remotePruneOptions {
 	t.Helper()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	return remotePruneOptions{Root: t.TempDir(), LockRoot: t.TempDir(), Now: func() time.Time { return now }}
+	return remotePruneOptions{Root: t.TempDir(), LockRoot: t.TempDir(), Now: func() time.Time { return now }, Settle: func(time.Duration) {}}
 }
 func pruneDir(t *testing.T, o remotePruneOptions, rel string, age time.Duration, n int) string {
 	t.Helper()

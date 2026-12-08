@@ -21,6 +21,8 @@ type remotePruneOptions struct {
 	TTLHours       int
 	MaxBytes       int64
 	Now            func() time.Time
+	SettleInterval time.Duration
+	Settle         func(time.Duration)
 	// Deterministic boundary and failure injection, absent in production.
 	BeforeAdmission func()
 	AfterRename     func()
@@ -198,10 +200,16 @@ func remotePrune(o remotePruneOptions) error {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.SettleInterval == 0 {
+		o.SettleInterval = 3 * time.Second
+	}
+	if o.Settle == nil {
+		o.Settle = time.Sleep
+	}
 	if o.TTLHours == 0 {
 		o.TTLHours = wslockremote.DefaultPruneTTLHours
 	}
-	if o.TTLHours < 0 || o.TTLHours > 87600 || o.MaxBytes < 0 {
+	if o.TTLHours < 0 || o.TTLHours > 87600 || o.MaxBytes < 0 || o.SettleInterval < 0 {
 		return fmt.Errorf("invalid prune limits")
 	}
 	if o.Remove == nil {
@@ -297,6 +305,10 @@ func remotePrune(o remotePruneOptions) error {
 	var errs []error
 	sizes := make(map[string]int64)
 	moved := make(map[string]bool)
+	type movedWorkspace struct {
+		original, trash, id string
+	}
+	var quarantined []movedWorkspace
 	for _, c := range idle {
 		if !c.auxiliary {
 			sizes[remoteWorkspaceID(c.project, c.name)] = c.bytes
@@ -319,13 +331,15 @@ func remotePrune(o remotePruneOptions) error {
 			errs = append(errs, err)
 			return
 		}
-		if err := os.Rename(c.path, filepath.Join(dir, uuid.NewString())); err != nil {
+		destination := filepath.Join(dir, uuid.NewString())
+		if err := os.Rename(c.path, destination); err != nil {
 			errs = append(errs, err)
 			return
 		}
 		moved[c.path] = true
 		trash = append(trash, dir)
 		id := remoteWorkspaceID(c.project, c.name)
+		quarantined = append(quarantined, movedWorkspace{c.path, destination, id})
 		if !c.auxiliary {
 			total -= sizes[id]
 			sizes[id] = 0
@@ -365,6 +379,42 @@ func remotePrune(o remotePruneOptions) error {
 	if o.AfterRename != nil {
 		o.AfterRename()
 	}
+	if len(trash) == 0 {
+		return errors.Join(errs...)
+	}
+	// Legacy workers do not take the admission gate. Give publications that
+	// raced quarantine a settling window, then restore any newly live workspace.
+	// Residual mixed-version window: an old worker can mkdir before rename but
+	// publish after this second snapshot. Only an admission-aware worker closes it.
+	o.Settle(o.SettleInterval)
+	liveAfter, snapshotErr := o.Snapshot()
+	// Any snapshot uncertainty (including an identity-less legacy record) restores
+	// the whole pass and skips all deletion, retaining the first-snapshot fail-safe.
+	keepTrash := make(map[string]bool)
+	sort.Slice(quarantined, func(i, j int) bool { return len(quarantined[i].original) < len(quarantined[j].original) })
+	for _, moved := range quarantined {
+		if snapshotErr == nil && !liveAfter[moved.id] {
+			continue
+		}
+		keepTrash[moved.trash] = true
+		if err := remotePruneConfined(o.Root, moved.original); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s: %w", moved.original, err))
+			continue
+		}
+		if _, err := os.Lstat(moved.original); err == nil {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s exists; retained %s for next sweep", moved.original, moved.trash))
+			continue
+		} else if !os.IsNotExist(err) {
+			errs = append(errs, err)
+			continue
+		}
+		if err := os.Rename(moved.trash, moved.original); err != nil {
+			errs = append(errs, fmt.Errorf("prune restore notice: %s: %w", moved.original, err))
+		}
+	}
+	if snapshotErr != nil {
+		return errors.Join(append(errs, snapshotErr)...)
+	}
 	seen := make(map[string]bool)
 	for _, dir := range trash {
 		if seen[dir] {
@@ -382,6 +432,9 @@ func remotePrune(o remotePruneOptions) error {
 		}
 		for _, e := range entries {
 			path := filepath.Join(dir, e.Name())
+			if keepTrash[path] {
+				continue
+			}
 			if err := remotePruneConfined(o.Root, path); err != nil {
 				errs = append(errs, err)
 				continue
