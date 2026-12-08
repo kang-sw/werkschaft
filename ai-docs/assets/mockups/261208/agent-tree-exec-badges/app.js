@@ -10,7 +10,7 @@
     ssh: { name: "exec.locked", tag: "ssh", glyph: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="3.2" width="11.4" height="4.6" rx="1.4"/><rect x="3.3" y="10.2" width="11.4" height="4.6" rx="1.4"/><path d="M9 7.8v2.4"/><circle cx="5.9" cy="5.5" r=".7" fill="currentColor" stroke="none"/><circle cx="5.9" cy="12.5" r=".7" fill="currentColor" stroke="none"/></svg>' }
   };
   var $ = function (id) { return document.getElementById(id); };
-  var S = { tree: null, jobs: [], now: Date.now(), popup: false, focus: null, active: "", seen: {}, loaded: false, error: null, hoverKey: "", scheduled: 0, lastSig: "" };
+  var S = { tree: null, jobs: [], now: Date.now(), popup: false, focus: null, active: "", seen: {}, loaded: false, error: null, hoverKey: "", scheduled: 0, lastSig: "", shape: "circle", frame: 0 };
   var edges = [], registry = {};
 
   function fmt(ms) { var s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? h + ":" + p2(m % 60) + ":" + p2(s % 60) : m + ":" + p2(s % 60); }
@@ -73,23 +73,95 @@
     registry[n.id] = { type: "agent", el: btn, node: n };
     return wrap;
   }
-  function buildExec(g) {
-    var id = "x:" + g.key, n = g.jobs.length, wrap = el("div", "tree-node"), slot = el("div", "node-slot");
-    slot.setAttribute("data-xk", g.kind); slot.setAttribute("data-xk-state", g.state);
-    if (!S.seen[id]) slot.classList.add("xk-enter");
+  /* ---- exec silhouettes (SVG outline so dashed queued edges are crisp on every shape) ---- */
+  var SHAPES = {
+    circle: { w: 26, h: 26, label: "Circle", ko: "구형" }, diamond: { w: 30, h: 30, label: "Diamond", ko: "마름모" },
+    hexagon: { w: 28, h: 26, label: "Hexagon", ko: "육각형" }, pill: { w: 40, h: 22, wn: 60, label: "Pill", ko: "가로 캡슐" },
+    chamfer: { w: 26, h: 26, label: "Chamfer", ko: "모따기 칩" }, squircle: { w: 24, h: 24, label: "v2 Ref", ko: "기존 사각" }
+  };
+  function rpoly(pts, r) {
+    var d = "";
+    pts.forEach(function (p, i) {
+      var a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length];
+      function toward(q, k) { var dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy), t = Math.min(k, l / 2) / l; return [p[0] + dx * t, p[1] + dy * t]; }
+      var p1 = toward(a, r), p2 = toward(b, r);
+      d += (i ? "L" : "M") + p1[0].toFixed(2) + " " + p1[1].toFixed(2) + "Q" + p[0] + " " + p[1] + " " + p2[0].toFixed(2) + " " + p2[1].toFixed(2);
+    });
+    return d + "Z";
+  }
+  function shapeD(shape, w, h) {
+    var i = .8, x1 = w - i, y1 = h - i, cx = w / 2, cy = h / 2, r;
+    if (shape === "circle") { r = w / 2 - i; return "M" + i + " " + cy + "a" + r + " " + r + " 0 1 0 " + 2 * r + " 0a" + r + " " + r + " 0 1 0 " + (-2 * r) + " 0Z"; }
+    if (shape === "pill") { r = h / 2 - i; return "M" + (i + r) + " " + i + "H" + (x1 - r) + "A" + r + " " + r + " 0 0 1 " + (x1 - r) + " " + y1 + "H" + (i + r) + "A" + r + " " + r + " 0 0 1 " + (i + r) + " " + i + "Z"; }
+    if (shape === "squircle") { r = 7; return "M" + (i + r) + " " + i + "H" + (x1 - r) + "A" + r + " " + r + " 0 0 1 " + x1 + " " + (i + r) + "V" + (y1 - r) + "A" + r + " " + r + " 0 0 1 " + (x1 - r) + " " + y1 + "H" + (i + r) + "A" + r + " " + r + " 0 0 1 " + i + " " + (y1 - r) + "V" + (i + r) + "A" + r + " " + r + " 0 0 1 " + (i + r) + " " + i + "Z"; }
+    if (shape === "diamond") return rpoly([[cx, i], [x1, cy], [cx, y1], [i, cy]], 4);
+    if (shape === "hexagon") return rpoly([[w * .25, i], [w * .75, i], [x1, cy], [w * .75, y1], [w * .25, y1], [i, cy]], 3);
+    var c = 7; return rpoly([[c, i], [w - c, i], [x1, c], [x1, h - c], [w - c, y1], [c, y1], [i, h - c], [i, c]], 1.4);
+  }
+  function shapeDims(shape, n) { var s = SHAPES[shape]; return { w: shape === "pill" && n > 1 ? s.wn : s.w, h: s.h }; }
+  function shapeSvg(shape, w, h, cls, full) {
+    var d = shapeD(shape, w, h), svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("class", cls); svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("aria-hidden", "true");
+    (full ? ["xk-fill", "xk-tint", "xk-edge"] : ["xk-fill", "xk-edge"]).forEach(function (c) { var p = document.createElementNS(SVGNS, "path"); p.setAttribute("class", c); p.setAttribute("d", d); svg.appendChild(p); });
+    return svg;
+  }
+  /* shared badge builder: tree (interactive button) and comparison strip (static span) */
+  function makeBadge(o) {
+    var n = o.n || 1, dm = shapeDims(o.shape, n), wrap = el("div", "tree-node"), slot = el("div", "node-slot");
+    slot.setAttribute("data-xk", o.kind); slot.setAttribute("data-xk-state", o.state); slot.setAttribute("data-shape", o.shape);
+    if (o.enter) slot.classList.add("xk-enter");
     if (n > 2) slot.classList.add("xk-3");
-    if (n > 1) { slot.classList.add("xk-stack"); slot.appendChild(el("span", "xk-layer l2")); slot.appendChild(el("span", "xk-layer l1")); }
-    var btn = el("button", "hud-node xk"); btn.type = "button"; btn.setAttribute("data-id", id); btn.setAttribute("data-state", g.state);
-    btn.setAttribute("aria-label", ownerLabel(g.owner) + " · " + KIND[g.kind].name + " " + KIND[g.kind].tag + (n > 1 ? " ×" + n : "") + " (" + g.state + ")");
-    if (S.active === id) btn.classList.add("is-active");
-    var ring = el("span", "hud-ring"); ringInto(ring, g.state === "running", id);
-    var emb = el("span", "hud-emblem"); emb.setAttribute("data-k", g.kind); emb.innerHTML = KIND[g.kind].glyph;
-    btn.appendChild(ring); btn.appendChild(emb);
+    if (n > 1) { slot.classList.add("xk-stack"); if (n > 2) slot.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-layer l2")); slot.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-layer l1")); }
+    var btn = el(o.id ? "button" : "span", "hud-node xk"); if (o.id) { btn.type = "button"; btn.setAttribute("data-id", o.id); }
+    btn.setAttribute("data-state", o.state); btn.style.setProperty("--w", dm.w + "px"); btn.style.setProperty("--h", dm.h + "px");
+    btn.setAttribute("aria-label", o.label);
+    btn.appendChild(shapeSvg(o.shape, dm.w, dm.h, "xk-shape", true));
+    btn.appendChild(el("span", "xk-dot"));
+    var emb = el("span", "hud-emblem"); emb.setAttribute("data-k", o.kind); emb.innerHTML = KIND[o.kind].glyph; emb.firstChild.setAttribute("class", "xk-glyph");
+    btn.appendChild(emb);
     if (n > 1) btn.appendChild(el("span", "xk-n", "×" + n));
     slot.appendChild(btn); wrap.appendChild(slot);
-    registry[id] = { type: "exec", el: btn, group: g };
+    return { wrap: wrap, btn: btn };
+  }
+  function buildExec(g) {
+    var id = "x:" + g.key, n = g.jobs.length;
+    var b = makeBadge({ id: id, kind: g.kind, state: g.state, n: n, shape: S.shape, enter: !S.seen[id],
+      label: ownerLabel(g.owner) + " · " + KIND[g.kind].name + " " + KIND[g.kind].tag + (n > 1 ? " ×" + n : "") + " (" + g.state + ")" });
+    if (S.active === id) b.btn.classList.add("is-active");
+    registry[id] = { type: "exec", el: b.btn, group: g };
     S.seen[id] = true;
-    return wrap;
+    return b.wrap;
+  }
+  /* ---- silhouette comparison strip ---- */
+  function agentRef() {
+    var w = el("div", "tree-node"), s = el("div", "node-slot"), b = el("span", "hud-node"); b.setAttribute("data-state", "tool"); b.setAttribute("aria-label", "Agent badge (reference)");
+    var ring = el("span", "hud-ring"); ringInto(ring, false, "ref"); var emb = el("span", "hud-emblem", "Cl"); emb.setAttribute("data-h", "claude");
+    b.appendChild(ring); b.appendChild(emb); s.appendChild(b); w.appendChild(s); return w;
+  }
+  function renderStrip() {
+    var g = $("cmp-g"); g.textContent = "";
+    ["Shape", "Agent", "Running · 8f 1.5s breathe", "Stacked ×3", "Queued ≥1m · dashed", "Failed · muted red"].forEach(function (t) { g.appendChild(el("div", "ch", t)); });
+    var COLS = [["running", 1], ["stacked", 3], ["queued", 1], ["failed", 1]];
+    Object.keys(SHAPES).forEach(function (sh) {
+      var rl = el("button", "rl"); rl.type = "button"; rl.setAttribute("data-shape", sh); rl.innerHTML = SHAPES[sh].label + "<small>" + SHAPES[sh].ko + "</small>";
+      rl.title = "Use " + SHAPES[sh].label + " in the tree"; g.appendChild(rl);
+      var a = el("div", "cell"); a.setAttribute("data-shape", sh); a.appendChild(agentRef()); g.appendChild(a);
+      COLS.forEach(function (c) {
+        var cell = el("div", "cell"); cell.setAttribute("data-shape", sh);
+        (c[0] === "running" ? ["shell", "locked", "ssh"] : [c[0] === "queued" ? "locked" : c[0] === "failed" ? "ssh" : "shell"]).forEach(function (k) {
+          var st = c[0] === "stacked" ? "running" : c[0];
+          cell.appendChild(makeBadge({ kind: k, state: st, n: c[1], shape: sh, label: SHAPES[sh].label + " " + k + " " + c[0] }).wrap);
+        });
+        g.appendChild(cell);
+      });
+    });
+    syncStrip();
+  }
+  function syncStrip() { document.querySelectorAll("#cmp-g .rl, #cmp-g .cell").forEach(function (n) { n.classList.toggle("on", n.getAttribute("data-shape") === S.shape); }); }
+  function setShape(v) {
+    if (!SHAPES[v]) return; S.shape = v; hideTip();
+    document.querySelectorAll('[data-seg="shape"] button').forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-v") === v ? "true" : "false"); });
+    syncStrip(); if (S.tree) renderTree();
   }
   function renderTree() {
     var roots = $("hud-roots"), groups = visibleGroups();
@@ -306,8 +378,12 @@
   /* controls */
   function seg(name, fn) { var box = document.querySelector('[data-seg="' + name + '"]'); box.addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; box.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); }); fn(b.getAttribute("data-v")); }); }
   seg("theme", function (v) { if (v === "light") document.documentElement.setAttribute("data-theme", "light"); else document.documentElement.removeAttribute("data-theme"); scheduleLines(); });
-  seg("stack", function (v) { document.documentElement.setAttribute("data-stack", v); scheduleLines(); });
-  seg("look", function (v) { document.documentElement.setAttribute("data-look", v); scheduleLines(); });
+  seg("shape", setShape);
+  function applyFrame() { var r = document.documentElement; r.style.setProperty("--bm", "var(--bt" + S.frame + ")"); $("mo-frame").textContent = "frame " + (S.frame + 1) + "/8"; }
+  seg("motion", function (v) { var r = document.documentElement; r.setAttribute("data-motion", v); $("mo-step").hidden = $("mo-frame").hidden = v !== "step"; if (v === "step") applyFrame(); });
+  $("mo-step").addEventListener("click", function () { S.frame = (S.frame + 1) % 8; applyFrame(); });
+  document.querySelector('[data-seg="shape"]').addEventListener("click", function () { scheduleLines(); });
+  $("cmp-g").addEventListener("click", function (e) { var b = e.target.closest(".rl"); if (b) setShape(b.getAttribute("data-shape")); });
   $("sc-start").addEventListener("click", function () { MockApi.startJob($("sc-owner").value, $("sc-kind").value, 40); });
   $("sc-skip").addEventListener("click", function () { MockApi.skipToBoundary(); });
   $("sc-adv").addEventListener("click", function () { MockApi.advance(MIN); });
@@ -318,7 +394,9 @@
   document.querySelectorAll(".legend .xl-emb").forEach(function (n) { n.innerHTML = KIND[n.getAttribute("data-k")].glyph; });
 
   var qs = location.hash || ""; if (qs.indexOf("light") >= 0) { document.documentElement.setAttribute("data-theme", "light"); document.querySelector('[data-seg="theme"] [data-v="light"]').click(); }
-  ["tinted", "v1"].forEach(function (l) { if (qs.indexOf(l) >= 0) document.querySelector('[data-seg="look"] [data-v="' + l + '"]').click(); });
-  if (qs.indexOf("deck") >= 0) document.querySelector('[data-seg="stack"] [data-v="deck"]').click();
+  Object.keys(SHAPES).forEach(function (s) { if (qs.indexOf("shape=" + s) >= 0) setShape(s); });
+  if (qs.indexOf("motion=pause") >= 0) document.querySelector('[data-seg="motion"] [data-v="pause"]').click();
+  if (qs.indexOf("motion=step") >= 0) document.querySelector('[data-seg="motion"] [data-v="step"]').click();
+  renderStrip();
   refresh().then(function () { setInterval(tick, 1000); tick(); });
 })();

@@ -1,0 +1,92 @@
+/* v3 exec grammar: Soft Tinted Ink (sole palette), 6 switchable silhouettes, 8-frame breathe.
+   Agents keep the vivid rounded-square emblem; exec badges are quiet tonal leaves whose outer
+   silhouette is an SVG (so dashed queued edges stay razor-sharp on every shape). */
+:root { --t-shell: #5d6672; --t-locked: #8f6b2c; --t-ssh: #3f767b; --t-fail: #a8575b;
+  --xk-surf: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card));
+  /* breathe table: 8 discrete frames over one 1.5s cycle (single source for keyframes + step mode) */
+  --bt0: .02; --bt1: .08; --bt2: .16; --bt3: .24; --bt4: .30; --bt5: .24; --bt6: .16; --bt7: .08; }
+:root:not([data-theme="light"]) { --t-shell: #a3acba; --t-locked: #cfa670; --t-ssh: #84b4b8; --t-fail: #d98a8e; }
+@property --bv { syntax: "<number>"; inherits: true; initial-value: .15; }
+
+/* tinted ink per kind (tile, popup rows, legend, chip, tooltip) */
+.node-slot[data-xk="shell"], .xl-emb[data-k="shell"], .xemb { --xk-ink: var(--t-shell); }
+.node-slot[data-xk="locked"], .xl-emb[data-k="locked"] { --xk-ink: var(--t-locked); }
+.node-slot[data-xk="ssh"], .xl-emb[data-k="ssh"] { --xk-ink: var(--t-ssh); }
+.node-slot[data-xk][data-xk-state="failed"] { --xk-ink: var(--t-fail); }
+.node-slot[data-xk], .xl-emb[data-k], .xemb { --xk-hair: color-mix(in srgb, var(--xk-ink) 52%, transparent); }
+.xl-emb[data-k], .xemb { background: var(--xk-surf); color: var(--xk-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--xk-ink) 42%, transparent); }
+.xl-emb svg, .xemb svg, .xk svg.xk-glyph { stroke-width: 1.5; }
+.xl-emb svg [fill-opacity], .xemb svg [fill-opacity], .xk svg.xk-glyph [fill-opacity] { fill-opacity: 0; }
+
+/* exec badge box: size comes from inline --w/--h (per silhouette) */
+.hud-node.xk { width: var(--w); height: var(--h); border-radius: 0; background: transparent; color: var(--xk-ink); gap: 4px; }
+.hud-node.xk:is(:hover, :focus-visible, .is-hovered) { background: transparent; box-shadow: none; }
+.hud-node.xk:focus-visible .xk-edge, .hud-node.xk.is-active .xk-edge { stroke: var(--wb-primary); stroke-width: 1.7; stroke-opacity: 1; }
+.hud-node.xk.is-active { box-shadow: none; }
+.hud-node.xk.is-active svg.xk-shape { filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--wb-primary) 60%, transparent)); }
+svg.xk-shape, svg.xk-layer { position: absolute; left: 0; top: 0; display: block; overflow: visible; pointer-events: none; }
+svg.xk-shape { z-index: 0; }
+.xk-fill { fill: var(--xk-surf); }
+.xk-tint { fill: var(--xk-ink); opacity: 0; }
+.xk-edge { fill: none; stroke: var(--xk-hair); stroke-width: 1.2; stroke-linejoin: round; }
+.hud-node.xk[data-state="queued"] .xk-edge, .xk-badge[data-state="queued"] .xk-edge { stroke-dasharray: 2.6 2.4; stroke: color-mix(in srgb, var(--wb-warn) 48%, var(--wb-muted-fg)); }
+.node-slot[data-xk-state="failed"] .xk-edge { stroke: color-mix(in srgb, var(--t-fail) 70%, transparent); }
+.xk .hud-emblem { position: relative; z-index: 2; width: 16px; height: 16px; background: transparent; box-shadow: none; color: var(--xk-ink); }
+.xk svg.xk-glyph { width: 13px; height: 13px; display: block; }
+.xk-dot { position: absolute; z-index: 4; width: 5px; height: 5px; border-radius: 50%; background: var(--wb-ok); box-shadow: 0 0 0 1.5px var(--d-stage-bg); pointer-events: none; opacity: .85; }
+[data-state="queued"] > .xk-dot { background: var(--wb-warn); }
+[data-xk-state="failed"] .xk-dot { background: var(--wb-fail); }
+.xk-n { position: absolute; z-index: 4; height: 11px; min-width: 14px; padding: 0 3px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-card)); color: var(--wb-muted-fg); font: 700 7.5px/11px var(--wb-mono); text-align: center; box-shadow: 0 0 0 1px var(--d-stage-bg), inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 14%, transparent); pointer-events: none; font-variant-numeric: tabular-nums; }
+/* per-silhouette anchors: status dot rides the rim, xN tucks into the empty corner */
+[data-shape="circle"] .xk-dot { left: 1px; top: 1px; } [data-shape="circle"] .xk-n { right: -5px; bottom: -3px; }
+[data-shape="diamond"] .xk-dot { left: 4.5px; top: 4.5px; } [data-shape="diamond"] .xk-n { right: -6px; bottom: -1px; }
+[data-shape="hexagon"] .xk-dot { left: 1px; top: 3.5px; } [data-shape="hexagon"] .xk-n { right: -5px; bottom: -4px; }
+[data-shape="chamfer"] .xk-dot { left: 1px; top: 1px; } [data-shape="chamfer"] .xk-n { right: -5px; bottom: -3px; }
+[data-shape="squircle"] .xk-dot { left: -2px; top: -2px; } [data-shape="squircle"] .xk-n { right: -4px; bottom: -3px; }
+/* pill: dot + glyph + xN live inline inside one lozenge */
+[data-shape="pill"] .hud-node.xk, [data-shape="pill"] .xk-badge { padding: 0 7px 0 8px; justify-content: flex-start; }
+[data-shape="pill"] .xk-dot { position: relative; flex: none; box-shadow: none; }
+[data-shape="pill"] .xk-n { position: relative; min-width: 0; height: auto; padding: 0; background: none; box-shadow: none; color: var(--xk-ink); font-size: 8.5px; line-height: 1; }
+[data-shape="pill"] .xk .hud-emblem { width: 14px; }
+[data-shape="diamond"] svg.xk-glyph { width: 12px; height: 12px; }
+
+/* stack: rear layer(s) of the same silhouette peek out; 2nd layer only at x3+ */
+.node-slot.xk-stack { margin-right: 4px; } .node-slot.xk-3 { margin-right: 6px; }
+svg.xk-layer { z-index: 0; opacity: .9; transform: translate(2px, -2px); }
+svg.xk-layer.l2 { opacity: .55; transform: translate(4px, -4px); }
+.xk-layer .xk-fill { fill: color-mix(in srgb, var(--wb-fg) 5%, var(--wb-card)); } .xk-layer .xk-edge { stroke: color-mix(in srgb, var(--wb-fg) 18%, transparent); stroke-dasharray: none; }
+.tree-kids { padding-top: 14px; }
+.node-slot.xk-enter { animation: xk-enter .22s ease-out; }
+
+/* 8-frame breathe: one 1.5s cycle, every frame held (steps(1,end) between 8 keyframes).
+   --bv drives tint wash, status dot and edge ink; no spinner, no ring, no continuous pulse. */
+@keyframes exec-breathe { 0% { --bv: var(--bt0); } 12.5% { --bv: var(--bt1); } 25% { --bv: var(--bt2); } 37.5% { --bv: var(--bt3); }
+  50% { --bv: var(--bt4); } 62.5% { --bv: var(--bt5); } 75% { --bv: var(--bt6); } 87.5% { --bv: var(--bt7); } 100% { --bv: var(--bt0); } }
+.xk[data-state="running"] { animation: exec-breathe 1.5s steps(1, end) infinite; }
+html[data-motion="pause"] .xk[data-state="running"] { animation-play-state: paused; }
+html[data-motion="step"] .xk[data-state="running"] { animation: none; --bv: var(--bm, var(--bt0)); }
+.xk[data-state="running"] .xk-tint { opacity: var(--bv); }
+.xk[data-state="running"] .xk-dot { opacity: calc(.5 + var(--bv) * 1.6); }
+.xk[data-state="running"] .xk-edge { stroke-opacity: calc(.65 + var(--bv) * 1.1); }
+@media (prefers-reduced-motion: reduce) { .xk[data-state="running"] { animation: none !important; --bv: .15; } }
+
+/* comparison strip */
+.cmp { flex: none; align-self: flex-start; width: min(100%, 640px); padding: 8px 10px 9px; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow); }
+.cmp-h { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 5px; font: 800 11px var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.cmp-h small { font: 600 10.5px var(--wb-sans); letter-spacing: 0; text-transform: none; }
+.cmp-g { display: grid; grid-template-columns: 104px 40px 150px 104px 84px 70px; align-items: center; }
+.cmp-g > * { min-height: 38px; display: flex; align-items: center; padding-left: 4px; }
+.cmp-g .ch { min-height: 20px; font: 700 9.5px/1.2 var(--wb-sans); color: var(--wb-muted-fg); }
+.cmp-g .rl { font: 700 11px var(--wb-sans); color: var(--wb-muted-fg); border: 0; background: none; text-align: left; cursor: pointer; border-radius: 7px; padding-left: 6px; }
+.cmp-g .rl small { display: block; font: 600 9.5px var(--wb-sans); opacity: .8; }
+.cmp-g .rl:hover { background: var(--wb-wash); }
+.cmp-g .on { background: color-mix(in srgb, var(--wb-primary) 9%, transparent); }
+.cmp-g .rl.on { color: var(--wb-fg); box-shadow: inset 2.5px 0 0 var(--wb-primary); }
+.cmp-g .cell { gap: 9px; }
+.cmp-g .node-slot { margin-top: 2px; }
+.cmp-g .hud-node { cursor: default; }
+
+.topbar { gap: 14px; } .tb-c { display: flex; align-items: center; gap: 6px; } .tb-c > label { font: 700 10.5px var(--wb-sans); }
+.topbar .seg button { height: 22px; padding: 0 8px; } .topbar .xbtn { height: 24px; } #mo-frame { font: 700 10.5px var(--wb-mono); min-width: 52px; }
+@media (max-width: 1280px) { .tb-hide { display: none; } }
+.convo { padding-top: 178px; }

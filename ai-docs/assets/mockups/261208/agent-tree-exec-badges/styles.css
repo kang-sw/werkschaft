@@ -59,7 +59,7 @@ button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2
 
 .stage { position: relative; min-height: 0; border-radius: 12px; background: var(--d-stage-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); display: flex; flex-direction: column; overflow: hidden; }
 .convo-shell { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.convo { flex: 1; min-height: 0; overflow: hidden; padding: 150px 28px 0 28px; display: flex; flex-direction: column; gap: 12px; }
+.convo { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 28px 0 28px; display: flex; flex-direction: column; gap: 12px; }
 .msg { max-width: 640px; padding: 9px 12px; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow); font-size: 13px; }
 .msg.me { align-self: flex-end; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
 .msg .mh { display: block; font-size: 11.5px; color: var(--wb-muted-fg); margin-bottom: 2px; }
@@ -118,85 +118,8 @@ button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2
 @keyframes xk-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-primary) 60%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
 @media (prefers-reduced-motion: reduce) { .ws-ring-head, .ws-ring-tail, .xk-enter, .xk-enter * { animation: none !important; } }
 
-/* ---------- exec tiles: same 24px footprint as agent tiles ---------- */
-.node-slot.xk-enter { animation: xk-enter .22s ease-out; }
-.hud-node.xk .hud-emblem svg { width: 14px; height: 14px; display: block; }
-.hud-node.xk .hud-emblem[data-k="shell"] { background: var(--xk-shell); color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
-.hud-node.xk .hud-emblem[data-k="locked"] { background: var(--xk-lock); color: #f2c58f; box-shadow: inset 0 0 0 1px #7a5a2e; }
-.hud-node.xk .hud-emblem[data-k="ssh"] { background: var(--xk-ssh); color: #e9fbff; box-shadow: inset 0 0 0 1px #3aa0b3; }
-/* ring state: running = chasing ring, queued = dashed amber ring (no chase) */
-.hud-node.xk[data-state="running"] .hud-ring { --ws-ring-c: var(--ring-tool); }
-.hud-node.xk[data-state="queued"] .hud-ring { --ws-ring-c: var(--ring-hold); }
-.hud-node.xk[data-state="queued"] .ws-ring-trk { opacity: 1; stroke-dasharray: 3 2.5; }
-.hud-node.xk.is-active { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 70%, transparent); }
-.hud-node.xk.is-active .hud-ring { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--wb-primary) 60%, transparent)); }
-/* stacked: rear layers (siblings behind the tile) + corner count pill in the tier-pip slot */
-.node-slot.xk-stack { margin-right: 6px; }
-.xk-layer { position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 7px; pointer-events: none; z-index: 0;
-  background: color-mix(in srgb, var(--layer-c) 38%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--layer-r) 55%, transparent); }
-.node-slot.xk-stack > .hud-node { z-index: 1; background: color-mix(in srgb, var(--wb-card) 82%, transparent); }
-.node-slot[data-xk="shell"] { --layer-c: #5a5a5a; --layer-r: var(--ring-tool); }
-.node-slot[data-xk="locked"] { --layer-c: #7a5a2e; --layer-r: var(--ring-tool); }
-.node-slot[data-xk="ssh"] { --layer-c: #1d6b78; --layer-r: var(--ring-tool); }
-.node-slot[data-xk-state="queued"] { --layer-r: var(--ring-hold); }
-/* style A: subtle 2-layer offset */
-[data-stack="subtle"] .xk-layer.l2 { display: none; }
-[data-stack="subtle"] .xk-layer.l1 { transform: translate(3px, -3px); opacity: .85; }
-/* style B: crisp stepped deck */
-[data-stack="deck"] .node-slot.xk-stack { margin-right: 8px; }
-[data-stack="deck"] .xk-layer.l1 { transform: translate(3px, -3px); }
-[data-stack="deck"] .xk-layer.l2 { transform: translate(6px, -6px); opacity: .7; }
-.xk-n { position: absolute; right: -4px; bottom: -3px; z-index: 4; height: 11px; min-width: 14px; padding: 0 3px; border-radius: 999px; background: var(--tier-body); color: #e6e6e6; font: 800 8px/11px var(--wb-mono); text-align: center; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; font-variant-numeric: tabular-nums; }
-
-/* ---------- v2 calm exec grammar ----------
-   Agents stay vibrant heroes; exec tiles become quiet tonal leaves.
-   data-look: quiet (Quiet Slate, default) | tinted (Soft Tinted Ink) | v1 (before, rules above untouched). */
-:root { --t-shell: #5d6672; --t-locked: #8f6b2c; --t-ssh: #3f767b; }
-:root:not([data-theme="light"]) { --t-shell: #a3acba; --t-locked: #cfa670; --t-ssh: #84b4b8; }
-:root[data-look]:not([data-look="v1"]) { --xk-surf: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card)); }
-:root[data-look]:not([data-look="v1"]) .tree-kids { padding-top: 14px; }
-/* quiet tonal emblem: neutral surface, hairline, thin outline glyph */
-:root[data-look="quiet"] :is(.hud-emblem, .xl-emb)[data-k], :root[data-look="quiet"] .xemb, :root[data-look="tinted"] .xemb {
-  --xk-ink: color-mix(in srgb, var(--wb-fg) 60%, var(--wb-card)); --xk-hair: color-mix(in srgb, var(--wb-fg) 17%, transparent); }
-:root[data-look]:not([data-look="v1"]) :is(.hud-emblem, .xl-emb)[data-k], :root[data-look]:not([data-look="v1"]) .xemb {
-  background: var(--xk-surf); color: var(--xk-ink); box-shadow: inset 0 0 0 1px var(--xk-hair); }
-:root[data-look]:not([data-look="v1"]) .xk svg, :root[data-look]:not([data-look="v1"]) .xl-emb svg, :root[data-look]:not([data-look="v1"]) .xemb svg { stroke-width: 1.5; }
-:root[data-look]:not([data-look="v1"]) :is(.xk, .xl-emb, .xemb) svg [fill-opacity] { fill-opacity: 0; }
-/* soft tinted ink: glyph + hairline carry a desaturated kind tint */
-:root[data-look="tinted"] :is(.hud-emblem, .xl-emb)[data-k="shell"] { --xk-ink: var(--t-shell); --xk-hair: color-mix(in srgb, var(--t-shell) 42%, transparent); }
-:root[data-look="tinted"] :is(.hud-emblem, .xl-emb)[data-k="locked"] { --xk-ink: var(--t-locked); --xk-hair: color-mix(in srgb, var(--t-locked) 42%, transparent); }
-:root[data-look="tinted"] :is(.hud-emblem, .xl-emb)[data-k="ssh"] { --xk-ink: var(--t-ssh); --xk-hair: color-mix(in srgb, var(--t-ssh) 42%, transparent); }
-:root[data-look="tinted"] .node-slot[data-xk="shell"] { --xk-hair: color-mix(in srgb, var(--t-shell) 55%, transparent); }
-:root[data-look="tinted"] .node-slot[data-xk="locked"] { --xk-hair: color-mix(in srgb, var(--t-locked) 55%, transparent); }
-:root[data-look="tinted"] .node-slot[data-xk="ssh"] { --xk-hair: color-mix(in srgb, var(--t-ssh) 55%, transparent); }
-:root[data-look="quiet"] .node-slot[data-xk] { --xk-hair: color-mix(in srgb, var(--wb-fg) 24%, transparent); }
-/* no chasing ring / glow on exec tiles */
-:root[data-look]:not([data-look="v1"]) .hud-node.xk .ws-ring-svg, :root[data-look]:not([data-look="v1"]) .hud-node.xk .ws-ring-mask,
-:root[data-look]:not([data-look="v1"]) .xring .ws-ring-svg, :root[data-look]:not([data-look="v1"]) .xring .ws-ring-mask { display: none; }
-:root[data-look]:not([data-look="v1"]) .hud-node.xk .hud-emblem { box-shadow: none; background: var(--xk-surf); }
-/* hairline frame (running = solid, queued = low-contrast dashed) + tiny status dot */
-:root[data-look]:not([data-look="v1"]) .hud-node.xk::before { content: ""; position: absolute; inset: 0; border-radius: 7px; border: 1px solid var(--xk-hair); pointer-events: none; z-index: 2; }
-:root[data-look]:not([data-look="v1"]) .hud-node.xk[data-state="queued"]::before { border-style: dashed; border-color: color-mix(in srgb, var(--wb-fg) 20%, transparent); }
-:root[data-look]:not([data-look="v1"]) .hud-node.xk::after { content: ""; position: absolute; left: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); box-shadow: 0 0 0 1.5px var(--d-stage-bg); z-index: 4; pointer-events: none; opacity: .85; }
-:root[data-look]:not([data-look="v1"]) .hud-node.xk[data-state="queued"]::after { background: var(--wb-warn); }
-@keyframes xk-shimmer { 0%, 100% { opacity: .3; } 50% { opacity: .85; } }
-:root[data-look="tinted"] .hud-node.xk[data-state="running"]::before { animation: xk-shimmer 6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .hud-node.xk::before { animation: none !important; } }
-.hud-node.xk.is-active { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 65%, transparent); }
-:root[data-look]:not([data-look="v1"]) .hud-node.xk.is-active .hud-ring { filter: none; }
-/* calm xN pill */
-:root[data-look]:not([data-look="v1"]) .xk-n { background: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-card)); color: var(--wb-muted-fg); font: 700 7.5px/11px var(--wb-mono); box-shadow: 0 0 0 1px var(--d-stage-bg), inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 14%, transparent); }
-/* tight, calm stack: 1 rear layer (+2px); 2nd layer only at x3+; extra top clearance from bus lines */
-:root[data-look]:not([data-look="v1"]) .node-slot.xk-stack { margin-right: 4px; }
-:root[data-look]:not([data-look="v1"]) .xk-layer { background: color-mix(in srgb, var(--wb-fg) 5%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 14%, transparent); }
-:root[data-look]:not([data-look="v1"]) .xk-layer.l1 { display: block; transform: translate(2px, -2px); opacity: .9; }
-:root[data-look]:not([data-look="v1"]) .xk-layer.l2 { display: none; }
-:root[data-look]:not([data-look="v1"]) .node-slot.xk-3 { margin-right: 6px; }
-:root[data-look]:not([data-look="v1"]) .node-slot.xk-3 .xk-layer.l2 { display: block; transform: translate(4px, -4px); opacity: .6; }
-:root[data-look]:not([data-look="v1"])[data-stack="deck"] .xk-layer.l1 { transform: translate(2.5px, -2.5px); opacity: 1; }
-:root[data-look]:not([data-look="v1"])[data-stack="deck"] .node-slot.xk-3 .xk-layer.l2 { transform: translate(5px, -5px); opacity: .75; }
-:root[data-look]:not([data-look="v1"])[data-stack="deck"] .node-slot.xk-3 { margin-right: 7px; }
-:root[data-look]:not([data-look="v1"]) .xl-state { background: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card)); }
+/* v3: exec visuals (silhouettes, tinted ink, 8-frame breathe) live in shapes.css */
+.xl-state:not(.q) { background: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card)); }
 
 /* tooltip (dashboard-composer.css .hud-tooltip) */
 .hud-tooltip { position: fixed; z-index: 44; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100vw - 16px)); padding: 9px 11px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); pointer-events: none; display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; }
@@ -243,9 +166,6 @@ button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2
 .xl-row:hover { background: var(--wb-wash); }
 .xl-emb { width: 22px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; }
 .xl-emb svg { width: 15px; height: 15px; }
-.xl-emb[data-k="shell"] { background: var(--xk-shell); color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
-.xl-emb[data-k="locked"] { background: var(--xk-lock); color: #f2c58f; box-shadow: inset 0 0 0 1px #7a5a2e; }
-.xl-emb[data-k="ssh"] { background: var(--xk-ssh); color: #e9fbff; box-shadow: inset 0 0 0 1px #3aa0b3; }
 .xl-main { min-width: 0; display: grid; gap: 1px; }
 .xl-cmd { font: 11.5px/1.35 var(--wb-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xl-cmd::before { content: "$ "; color: var(--wb-muted-fg); }
