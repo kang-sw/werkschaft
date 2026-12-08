@@ -121,60 +121,6 @@ func (d *cutoverDaemon) stop(t *testing.T) {
 	}
 }
 
-func (d *cutoverDaemon) stopAllHolders(t *testing.T) {
-	t.Helper()
-	// Stop all holders spawned under d.dir so no stray python holder outlives the test.
-	holdersDir := filepath.Join(d.dir, "holders")
-	entries, err := os.ReadDir(holdersDir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || e.Name() == "bin" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(holdersDir, e.Name(), "descriptor.json"))
-		if err != nil {
-			continue
-		}
-		var desc struct {
-			PID int `json:"pid"`
-		}
-		if json.Unmarshal(raw, &desc) == nil && desc.PID > 0 {
-			if p, err := os.FindProcess(desc.PID); err == nil {
-				_ = p.Kill()
-				_ = p.Release()
-			}
-		}
-	}
-}
-
-func stopAllHoldersInDir(dir string) {
-	holdersDir := filepath.Join(dir, "holders")
-	entries, err := os.ReadDir(holdersDir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || e.Name() == "bin" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(holdersDir, e.Name(), "descriptor.json"))
-		if err != nil {
-			continue
-		}
-		var desc struct {
-			PID int `json:"pid"`
-		}
-		if json.Unmarshal(raw, &desc) == nil && desc.PID > 0 {
-			if p, err := os.FindProcess(desc.PID); err == nil {
-				_ = p.Kill()
-				_ = p.Release()
-			}
-		}
-	}
-}
-
 func daemonCookie(t *testing.T, ep wsdashboard.Endpoint) *http.Cookie {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/auth/cookie", ep.Port), nil)
@@ -281,7 +227,7 @@ func writeFakeClaudeOnPath(t *testing.T, env []string) []string {
 	}
 	binDir := t.TempDir()
 	script := `#!/usr/bin/env python3
-import json, os, sys, time
+import json, os, sys, time, queue, threading
 
 if "--version" in sys.argv:
     print("2.1.326 (fake)")
@@ -298,7 +244,18 @@ init = {
 }
 print(json.dumps(init), flush=True)
 
-for line in sys.stdin:
+# A reader observes EOF even while the main loop is waiting on a turn gate.
+lines = queue.Queue()
+eof = threading.Event()
+def read_input():
+    try:
+        for line in sys.stdin:
+            lines.put(line)
+    finally:
+        eof.set()
+        lines.put(None)
+threading.Thread(target=read_input, daemon=True).start()
+for line in iter(lines.get, None):
     line = line.strip()
     if not line:
         continue
@@ -324,7 +281,8 @@ for line in sys.stdin:
             if gate:
                 deadline = time.time() + 180
                 while time.time() < deadline and not os.path.exists(gate):
-                    time.sleep(0.05)
+                    if eof.wait(0.05):
+                        sys.exit(0)
         print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ack"}]}}), flush=True)
         print(json.dumps({"type": "result", "subtype": "success", "session_id": "fake-claude-sess-1", "result": "ack", "duration_ms": 5}), flush=True)
 `
@@ -355,7 +313,7 @@ func envWithManifest(t *testing.T, dashboardEnabled bool) ([]string, string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { stopAllHoldersInDir(dir) })
+	t.Cleanup(func() { cleanupMetaHolders(t, dir) })
 	return env, dir
 }
 

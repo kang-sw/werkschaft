@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"testing"
 	"time"
 
@@ -186,6 +187,7 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 	t.Helper()
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
 	defer cancel()
+	identities := map[int]string{}
 	pidSet := make(map[int]bool, len(knownPIDs))
 	for _, pid := range knownPIDs {
 		if pid > 0 {
@@ -204,19 +206,26 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 			pidSet[entry.Record.PID] = true
 		}
 		if entry.Authenticated {
+			// Capture a kernel identity while the endpoint proves this is our holder.
+			if stamp, err := dashboardProcessIdentity(entry.Record.PID); err == nil && stamp != "" {
+				identities[entry.Record.PID] = stamp
+			}
 			c, attachErr := core.Attach(ctx, entry.Record)
 			if attachErr != nil {
-				t.Errorf("attach holder %s: %v", entry.Record.ID, attachErr)
+				t.Logf("attach holder %s before fallback: %v", entry.Record.ID, attachErr)
 				continue
 			}
 			res, shutErr := c.Shutdown(ctx, core.ShutdownOptions{})
 			c.Close()
 			if shutErr != nil || !res.ShuttingDown {
-				t.Errorf("shutdown holder %s: result=%+v err=%v", entry.Record.ID, res, shutErr)
+				t.Logf("shutdown holder %s before fallback: result=%+v err=%v", entry.Record.ID, res, shutErr)
 			}
 		} else if !entry.Dead {
 			t.Errorf("unauthenticated live holder %+v: %v", entry.Record, entry.Err)
 		}
+	}
+	for pid, stamp := range identities {
+		cleanupHolderProcess(t, pid, stamp)
 	}
 	ownerLock := filepath.Join(state, "holders-go", identity.Generation()+".owner.lock")
 	if _, statErr := os.Stat(ownerLock); statErr == nil {
@@ -242,4 +251,58 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 			return !wsstate.ProcessAlive(pid), fmt.Sprintf("pid=%d", pid)
 		})
 	}
+}
+
+// Bound graceful exit, then revalidate the captured kernel identity before each
+// fallback signal. KillTree covers the holder's process group and descendants.
+func cleanupHolderProcess(t *testing.T, pid int, identity string) {
+	t.Helper()
+	gone := func() bool {
+		if !wsstate.ProcessAlive(pid) {
+			return true
+		}
+		current, err := dashboardProcessIdentity(pid)
+		return err == nil && current != identity
+	}
+	wait := func(budget time.Duration) bool {
+		end := wstestutil.Deadline(t, budget)
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if gone() {
+				return true
+			}
+			if !time.Now().Before(end) {
+				return false
+			}
+			<-ticker.C
+		}
+	}
+	if wait(5 * time.Second) {
+		return
+	}
+	for _, kill := range []bool{false, true} {
+		current, err := dashboardProcessIdentity(pid)
+		if err != nil || current == "" || identity == "" || current != identity {
+			if !gone() {
+				t.Errorf("refusing holder %d fallback: kernel identity unavailable", pid)
+			}
+			return
+		}
+		if kill {
+			if err := execjob.KillTree(pid); err != nil {
+				t.Logf("holder %d tree kill: %v", pid, err)
+			}
+		} else if p, err := os.FindProcess(pid); err == nil {
+			err = p.Signal(syscall.SIGTERM)
+			_ = p.Release()
+			if err != nil {
+				t.Logf("holder %d TERM: %v", pid, err)
+			}
+		}
+		if wait(5 * time.Second) {
+			return
+		}
+	}
+	t.Errorf("holder %d survived graceful/TERM/tree KILL cleanup", pid)
 }
