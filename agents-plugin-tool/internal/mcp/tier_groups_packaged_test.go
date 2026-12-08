@@ -16,7 +16,7 @@ var packagedTierGroupMapping = map[string][]string{
 	"triage":      {"ticket-selector", "ticket-batch-selector", "ticket-classifier"},
 	"implement":   {"implementer", "delegate-implementer", "ticket-worker"},
 	"orchestrate": {"ticket-worker-elevated", "ticket-handler", "ship-handler", "review-handler"},
-	"review":      {"reviewer", "code-review-correctness", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
+	"review":      {"reviewer", "code-review-correctness", "code-review-performance", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
 	"critique":    {"ticket-reviewer-design", "code-review-fit", "fresh-reader-audit", "fresh-read-doc-auditor"},
 	"design":      {"mockup-writer", "prose-writer"},
 	"ops":         {"ops-runner"},
@@ -47,8 +47,8 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 25 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 25", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 26 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 26", len(packagedTierGroupMapping), routed)
 	}
 	for name, parent := range parents {
 		if parent == "" {

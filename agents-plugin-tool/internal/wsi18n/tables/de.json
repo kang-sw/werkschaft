@@ -5105,6 +5105,7 @@
   "js.tiers.playbook.code-review-correctness.description": "Review logic, error handling, concurrency, and edge cases for correctness.",
   "js.tiers.playbook.code-review-fit.description": "Review how changes fit project conventions, architecture, and existing patterns.",
   "js.tiers.playbook.code-review-lite.description": "Review correctness and test integrity together for a bounded change.",
+  "js.tiers.playbook.code-review-performance.description": "Prüft Laufzeitleistung, CPU-/GPU-Kosten im Leerlauf, Speichergrenzen, I/O-Spitzen und Skalierungsregressionen.",
   "js.tiers.playbook.code-review-test.description": "Review test coverage, assertions, fixtures, and regression protection.",
   "js.tiers.playbook.compaction-summary.description": "Summarize the conversation so work can continue after context compaction.",
   "js.tiers.playbook.delegate-implementer.description": "Carry out a bounded delegated task and report the result to the lead.",

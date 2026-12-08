@@ -29,8 +29,8 @@ func TestEnterImplementTicketTargetRoutesFromTicketFacts(t *testing.T) {
 	if result.RouteFacts != "read from the ticket" {
 		t.Fatalf("route facts = %q, want the ticket source", result.RouteFacts)
 	}
-	if result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test" {
-		t.Fatalf("review alloc = %q, want the ticket facts' partition", result.Verdict.ReviewAlloc)
+	if result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test, performance" {
+		t.Fatalf("review alloc = %q, want the full review's four lenses", result.Verdict.ReviewAlloc)
 	}
 	for _, want := range []string{"span=multi-file", "surface=public-interface", "correctness-risk=high", "route-facts=ticket"} {
 		if !containsString(result.Conditions, want) {
@@ -38,7 +38,7 @@ func TestEnterImplementTicketTargetRoutesFromTicketFacts(t *testing.T) {
 		}
 	}
 
-	// The same ticket, one fact edited, reroutes without the caller changing.
+	// Full review retains all four lenses after lowering the ticket risk facts.
 	facts := implementReadyFacts()
 	facts["risk.correctness"] = "low"
 	facts["risk.fit"] = "low"
@@ -50,8 +50,8 @@ func TestEnterImplementTicketTargetRoutesFromTicketFacts(t *testing.T) {
 	if err := json.Unmarshal([]byte(callToolWithKey(t, server, 3, key, "route.resolve_implement", implementReadyArgs("json"))), &result); err != nil {
 		t.Fatalf("json verdict did not parse: %v", err)
 	}
-	if result.Verdict.ReviewAlloc != "single" || !result.Verdict.NeedReview {
-		t.Fatalf("edited ticket facts did not reroute: %q need=%v", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
+	if result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test, performance" || !result.Verdict.NeedReview {
+		t.Fatalf("lower-risk facts lost full review: %q need=%v", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
 	}
 }
 

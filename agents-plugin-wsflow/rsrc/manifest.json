@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "files": {
-    "code-review-correctness/code-review-correctness.md": "cf4fc74ce583962513236a6db4c4d3f2fe4b0a0a2eb716d3eb93262f7e9c50ac",
-    "code-review-fit/code-review-fit.md": "fc8c955c515d95d0439952c8d8bc997ddad0f75144b0bc67e443ea9c206f5ff8",
-    "code-review-lite/code-review-lite.md": "d260bf4c8d05c537135771678aff0a94f3e2af4198048c2c78568460ed225862",
-    "code-review-test/code-review-test.md": "c3c05c4b0095af5d40ade9492f06ad493acd850d6008acaf45b639961d9d6e56",
-    "code-reviewer.md": "99116b5a9dfdd3fd22fdd904e2f85f4dc704e21031bcfd64758ea23826885902",
+    "code-review-correctness/code-review-correctness.md": "4e5c4df922e7ceb8c2bf1f814718e4d621d39813d1609e41144a4d5e7c259342",
+    "code-review-fit/code-review-fit.md": "69042011cf68d939422905943be33f5e7371b4336ec9c15bf809415568c9250e",
+    "code-review-lite/code-review-lite.md": "30a234273b30cb26f230fec217270e107d3e1be978a1e51f09affb2a1bb9c175",
+    "code-review-performance/code-review-performance.md": "bebb9f935c774ec3a69403409b4694bcd9dab2961d43af94ddaf16694ced50eb",
+    "code-review-test/code-review-test.md": "610b9b8d7d16bad60e848e739adbf9bfb01d5bff65830d71211b98dc1b3d282d",
+    "code-reviewer.md": "e517f0c839d04980c15fb2b128457f966c7d1f0b03286c29419b453a176d5d28",
     "compaction-summary/compaction-summary.md": "c7e123ce4df907b24ae6df3a1bda3bf17db0dfb56020aeb15e8055b48f1bdb90",
-    "delegate-implementer/delegate-implementer.md": "82af02e88de8090b1ab32e03cf9ac7579227e1228d44d1c0dc6361db5852246c",
+    "delegate-implementer/delegate-implementer.md": "d6e8ed1cdf9464093e14f6947cf3b6ed232658da70bf79ebf825a1d80252ce17",
     "delegate-report.md": "5e65dbae4e07b002152cdd16829dee616652a561c9df82e57ab6ae2c4c0e1f00",
     "delegate-sample/delegate-sample.md": "b727304ac2039a36ed742d9867de4885602abdc2014a2732e25ede64d3c14b9d",
     "executor-wrapup.md": "c4e5a8db074933e89bbdff8fd1162bd45c9650dbe075f7b602189ab7ec1342d5",
@@ -40,7 +41,7 @@
     "prose-writer/prose-writer.md": "33d309c492aeb4903a9cb88a90a30743030eb58d3b0714066106e5345eb8acdf",
     "reference-discovery/reference-discovery.md": "bbf824b62da0aa88fee0194e956ec1aa3a354336f9cc311b0933d9df61f46417",
     "review-config/review-config.md": "22030914f7fc6c96a48444fadf0f54859a5505bd2f062454ec908cf77355fcce",
-    "review-handler/review-handler.md": "32978726a7b67fbc791887bf83a44b62e5f51d065e1f5f6e498a1451c354f258",
+    "review-handler/review-handler.md": "4a9452a55993ed348624bcd1243576335e5db77f68dba915d3799729e2e12b37",
     "reviewer/reviewer.md": "0a6626d239be14cc2884d5207164b2f3a994876399adf5f380390b7c03b97e45",
     "risk-rubric.md": "417744b5108e4ead11757b23f2a7d72e457d628187caa16ded6c59813064d1db",
     "sample-conventions.md": "fd90dadec24fbd89a8489172239a7abe97d450ec16526b54818c9c7634aaeb91",
@@ -64,7 +65,7 @@
     "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
     "web-research/web-research.md": "40219836bf967a457c0dcae95360096ddad0a66bf2fc0c4f3be39b31001ae57c",
     "whiteboard/whiteboard.md": "6da2a845669725faadfeb4c72b1962364096100f2e880eae912682c3c8ccb3e7",
-    "worker-stop-protocol.md": "bc4b91c68a63605147d84ccfd3e669168ab6c5a2438324b01c08e603953671e3",
+    "worker-stop-protocol.md": "41b5f7b1c0727bf3620cc820fdbcf7d07d0d4898fd8d404ca6fdaf7b973be256",
     "worker-supervisor-alert/worker-supervisor-alert.md": "aece3a99052e0f39bfecf5d426607c65306645ebfa5dc9026618369f6a730b78",
     "worker-supervisor-triage/worker-supervisor-triage.md": "9fd1c00a767dcc59693166d05feaee742a1b82e6f38fa394ccc061a5f554772f"
   }

@@ -79,9 +79,12 @@ it and name its path in your report when work continues there.
 
 ## Review dispatch
 
-Only when the assignment requires independent review, render `reviewer` for a
-single full-scope reviewer, or `code-review-correctness`, `code-review-fit`, and
-`code-review-test` for the selected partitions. Do not render `code-reviewer` as
+Only when the assignment requires independent review, render `code-review-lite` for a
+lite review alongside `code-review-performance:medium` in parallel for runtime
+code/assets (skip performance for docs, tickets, localization tables, or static
+notes only), or `code-review-correctness:large`, `code-review-fit:large`,
+`code-review-test:large`, and `code-review-performance:large` in parallel for
+full review. Do not render `code-reviewer` as
 a delegated role: it is a shared include, so delegated provenance admission
 rejects it. Otherwise this floor adds no independent review.
 

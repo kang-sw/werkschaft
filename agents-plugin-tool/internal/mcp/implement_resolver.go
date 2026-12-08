@@ -706,7 +706,7 @@ func validObservedBranch(branch string) bool {
 const implementReviewAllocNone = "none"
 
 // implementReviewAllocLite is the allocation for the review_phase lite tier:
-// one fresh medium-tier reviewer covering correctness and test integrity, one
+// parallel medium-tier correctness/test and runtime performance reviewers, one
 // pass with no re-review.
 const implementReviewAllocLite = "lite"
 
@@ -722,15 +722,9 @@ func normalizeReviewPhase(value string) string {
 	}
 }
 
-// deriveImplementReviewAlloc allocates per-phase independent review. An
-// explicit policy.review.override of single/partitioned always dispatches,
-// whatever review_phase says. Otherwise review_phase off allocates none (the
-// pre-merge range review is the integration net), lite allocates the single
-// lite reviewer regardless of the risk facts, and full allocates by risk. Any
-// allocated review is a fresh reviewer: the caller executes the change, so no
-// allocation resolves to the caller reviewing its own work. Only the breadth
-// varies — the lite reviewer, one full-scope reviewer, or a risk-keyed
-// partition.
+// deriveImplementReviewAlloc honors explicit overrides, skips review when off,
+// pairs lite review with runtime performance review, and gives full review all
+// four lenses. Explicit partition overrides retain the risk-selected breadth.
 func deriveImplementReviewAlloc(n normalizedImplementFacts) string {
 	if n.ReviewOverride != "" && n.ReviewOverride != "auto" {
 		switch n.ReviewOverride {
@@ -744,15 +738,10 @@ func deriveImplementReviewAlloc(n normalizedImplementFacts) string {
 	case "off":
 		return implementReviewAllocNone
 	case "full":
-		// fall out to the risk-keyed allocation below
+		return "partitioned: correctness, fit, test, performance"
 	default:
 		return implementReviewAllocLite
 	}
-	parts := implementReviewPartitions(n)
-	if len(parts) <= 1 {
-		return "single"
-	}
-	return "partitioned: " + strings.Join(parts, ", ")
 }
 
 func implementReviewPartitions(n normalizedImplementFacts) []string {

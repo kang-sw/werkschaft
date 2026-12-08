@@ -47,8 +47,8 @@ func TestResolveImplementSmallestSafeChangeStillGetsIndependentReview(t *testing
 	if result.Verdict.Delegation != "delegated" {
 		t.Fatalf("delegation = %q, want delegated", result.Verdict.Delegation)
 	}
-	if result.Verdict.ReviewAlloc != "single" || !result.Verdict.NeedReview {
-		t.Fatalf("review = %q need=%v, want single true", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
+	if result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test, performance" || !result.Verdict.NeedReview {
+		t.Fatalf("review = %q need=%v, want four lenses true", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
 	}
 	for _, forbidden := range []string{"plan-populator", "path.generate", "Plan Depth", "direct-edit", "lead-only"} {
 		if strings.Contains(result.Raw, forbidden) {
@@ -80,7 +80,7 @@ func containsPrefixed(conditions []string, prefix string) bool {
 	return false
 }
 
-func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
+func TestDeriveImplementFullReviewAllocFourLenses(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		facts normalizedImplementFacts
@@ -92,7 +92,7 @@ func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
 				Surface: "public-interface", TestSurface: "existing", ReusePoints: "confirmed",
 				CorrectnessRisk: "low", FitRisk: "low", TestRisk: "low", SecurityOrContractRisk: "low",
 			},
-			want: "single",
+			want: "partitioned: correctness, fit, test, performance",
 		},
 		{
 			name: "one correctness partition still uses one reviewer",
@@ -100,7 +100,7 @@ func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
 				Surface: "public-interface", TestSurface: "existing", ReusePoints: "confirmed", NewPublicSymbol: "yes",
 				CorrectnessRisk: "low", FitRisk: "low", TestRisk: "low", SecurityOrContractRisk: "low",
 			},
-			want: "single",
+			want: "partitioned: correctness, fit, test, performance",
 		},
 		{
 			name: "independent cross-module and new-test risks stay partitioned",
@@ -108,7 +108,7 @@ func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
 				Surface: "cross-module", TestSurface: "new-files", ReusePoints: "confirmed",
 				CorrectnessRisk: "low", FitRisk: "low", TestRisk: "low", SecurityOrContractRisk: "low",
 			},
-			want: "partitioned: fit, test",
+			want: "partitioned: correctness, fit, test, performance",
 		},
 		{
 			name: "all-unknown fact set is a non-signal and lands on single",
@@ -116,7 +116,7 @@ func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
 				Surface: "unknown", TestSurface: "unknown", ReusePoints: "unknown",
 				CorrectnessRisk: "unknown", FitRisk: "unknown", TestRisk: "unknown", SecurityOrContractRisk: "unknown",
 			},
-			want: "single",
+			want: "partitioned: correctness, fit, test, performance",
 		},
 		{
 			name: "correctness risk plus unconfirmed fit yields two partitions",
@@ -124,7 +124,7 @@ func TestDeriveImplementReviewAllocProportionalPartitions(t *testing.T) {
 				Surface: "internal", TestSurface: "existing", ReusePoints: "unconfirmed",
 				CorrectnessRisk: "moderate", FitRisk: "low", TestRisk: "low", SecurityOrContractRisk: "low",
 			},
-			want: "partitioned: correctness, fit",
+			want: "partitioned: correctness, fit, test, performance",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1119,8 +1119,8 @@ func TestNormalizeImplementFactsInlineUnaffected(t *testing.T) {
 }
 
 // TestResolveImplementReviewPhaseGatesAllocation pins the review_phase knob:
-// unset, unknown, the retired "on", and lite allocate the single lite reviewer
-// whatever the risk facts say; full reproduces the risk-keyed allocation; off
+// unset, unknown, the retired "on", and lite allocate the lite reviewer pair
+// whatever the risk facts say; full allocates all four lenses; off
 // allocates no per-phase review and installs no review todo; and an explicit
 // policy.review.override of single or partitioned wins under every value and
 // installs the two-round review todo, while auto follows the knob.
@@ -1141,7 +1141,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			},
 		}
 	}
-	// quietFacts would allocate the single full-scope reviewer under full, so
+	// quietFacts keeps all four lenses under full, so
 	// lite's result over it shows the lite reviewer is not risk-derived.
 	quietFacts := func() implementFactsInput {
 		return implementFactsInput{
@@ -1174,8 +1174,8 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 		{name: "retired on is lite", reviewPhase: "on", wantAlloc: "lite", wantCondition: "review-phase=lite"},
 		{name: "lite ignores high risk", reviewPhase: "lite", wantAlloc: "lite", wantCondition: "review-phase=lite"},
 		{name: "lite ignores low risk", reviewPhase: "lite", quiet: true, wantAlloc: "lite", wantCondition: "review-phase=lite"},
-		{name: "full keeps the risk-keyed partition", reviewPhase: "full", wantAlloc: "partitioned: correctness, fit, test", wantCondition: "review-phase=full"},
-		{name: "full keeps the single low-risk reviewer", reviewPhase: "FULL", quiet: true, wantAlloc: "single", wantCondition: "review-phase=full"},
+		{name: "full uses all four lenses", reviewPhase: "full", wantAlloc: "partitioned: correctness, fit, test, performance", wantCondition: "review-phase=full"},
+		{name: "full uses all four lenses even at low risk", reviewPhase: "FULL", quiet: true, wantAlloc: "partitioned: correctness, fit, test, performance", wantCondition: "review-phase=full"},
 		{name: "off", reviewPhase: "off", wantAlloc: "none", wantCondition: "review-phase=off"},
 		{name: "explicit single wins under off", reviewPhase: "off", override: "single", wantAlloc: "single", wantCondition: "review-phase=off"},
 		{name: "explicit partitioned wins under off", reviewPhase: "off", override: "partitioned", wantAlloc: "partitioned: correctness, fit, test", wantCondition: "review-phase=off"},
@@ -1185,7 +1185,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 		{name: "explicit partitioned wins under full", reviewPhase: "full", override: "partitioned", quiet: true, wantAlloc: "partitioned: correctness", wantCondition: "review-phase=full"},
 		{name: "explicit auto follows off", reviewPhase: "off", override: "auto", wantAlloc: "none", wantCondition: "review-phase=off"},
 		{name: "explicit auto follows lite", reviewPhase: "lite", override: "auto", wantAlloc: "lite", wantCondition: "review-phase=lite"},
-		{name: "explicit auto follows full", reviewPhase: "full", override: "auto", wantAlloc: "partitioned: correctness, fit, test", wantCondition: "review-phase=full"},
+		{name: "explicit auto follows full", reviewPhase: "full", override: "auto", wantAlloc: "partitioned: correctness, fit, test, performance", wantCondition: "review-phase=full"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			facts := riskyFacts()
