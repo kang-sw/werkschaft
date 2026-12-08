@@ -383,13 +383,15 @@ async function assertStickyPanel(page, label) {
   await page.mouse.click(visibleTitlePoint.x, visibleTitlePoint.y);
   assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: visible clipped sticky title folds`);
   await page.locator('#p1 > summary .pchev').click();
+  // Mention checks above can leave the shared note editor over the header.
+  await page.evaluate(() => BoardPopupComposer.shared().close('fold-fixture'));
   for (const target of ['.entry-recap', '.ptime', ':scope']) {
     await settlePanelHeader(page);
     const sum = page.locator('#p1 > summary');
     const point = await sum.evaluate((sum, target) => {
       const node = target === ':scope' ? sum : sum.querySelector(target);
       const r = node.getBoundingClientRect();
-      if (target === '.entry-recap') {
+      if (target === '.entry-recap' || target === '.ptime') {
         const range = document.createRange(); range.selectNodeContents(node);
         const text = range.getClientRects()[0];
         return { x: text.left + 2, y: text.top + text.height / 2 };
@@ -410,6 +412,65 @@ async function assertStickyPanel(page, label) {
   assert.equal(bodyClick.open, true, `${label}: body click leaves panel open`);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.waitForFunction(() => !document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+}
+
+async function assertInventoryAdmission(page) {
+  await page.addScriptTag({ url: baseURL + '/virtual.js' });
+  await page.evaluate(async () => {
+    const host = document.querySelector('#bcol');
+    window.wbRail.off();
+    host.style.cssText = 'height:650px;overflow-y:auto;position:relative';
+
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  await page.addScriptTag({ url: baseURL + '/rail.js' });
+  for (const mode of ['children', 'stashed', 'history', 'bind']) {
+    await page.evaluate(async mode => {
+      const host = document.querySelector('#bcol'), p = document.querySelector('#p1');
+      host.scrollTop = 0;
+      const topic = p.closest('.topic'), head = topic.querySelector(':scope > .tophead');
+      topic.style.minHeight = topic.getBoundingClientRect().height + 'px';
+      window.__shellHeight = topic.style.minHeight;
+      const children = [...topic.childNodes].filter(n => n !== head);
+      const incoming = topic.cloneNode(true);
+      children.forEach(n => n.remove());
+      window.wbRail.refresh();
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      if (mode === 'children' || mode === 'stashed') {
+        topic.setAttribute('data-wb-virtual', '1');
+        window.seedHydration(topic, mode === 'children' ? { children } : { stashed: incoming });
+        window.WsBoardVirtual.hydrate(topic, { fromReconcile: true });
+      } else {
+        children.forEach(n => topic.append(n));
+        if (mode === 'bind') window.wbBindBoard(topic);
+        else topic.dispatchEvent(new CustomEvent('wbhistoryload', { bubbles: true, detail: { root: topic } }));
+      }
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      if (topic.style.minHeight !== window.__shellHeight) throw Error('shell height changed');
+      const panel = document.querySelector('#p1');
+      host.scrollTop += panel.parentElement.getBoundingClientRect().top - host.getBoundingClientRect().top + 180;
+    }, mode);
+    await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+    const result = await page.evaluate(async () => {
+      const host = document.querySelector('#bcol'), sum = document.querySelector('#p1 > summary');
+      let wrap = host.querySelector('.oq-wrap.wb-oq-top');
+      if (!wrap) { wrap = document.createElement('div'); wrap.className = 'oq-wrap wb-oq-top'; host.prepend(wrap); }
+      wrap.innerHTML = '<button class="oq-pill">↑</button>';
+      wrap.style.visibility = 'visible';
+      window.wbRail.refresh();
+      for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+      const overlap = wrap.querySelector('.oq-pill').getBoundingClientRect().top < sum.getBoundingClientRect().bottom;
+      const hidden = [...sum.querySelectorAll('.mref')].every(n => !n.getClientRects().length);
+      const oneRow = sum.getBoundingClientRect().height <= parseFloat(getComputedStyle(sum.querySelector('.entry-recap')).lineHeight) + 26;
+      host.scrollTop = 0;
+      for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+      const clearance = parseFloat(wrap.style.getPropertyValue('--wb-rail-h'));
+      const headHeight = sum.closest('.topic').querySelector('.tophead').offsetHeight;
+      return { overlap, hidden, oneRow, unstuck: !sum.classList.contains('wb-panel-stuck'), clearance, headHeight };
+    });
+    assert(!result.overlap && result.hidden && result.oneRow && result.unstuck, mode + ': ' + JSON.stringify(result));
+    assert(Math.abs(result.clearance - result.headHeight) <= 2, mode + ': resting pill clears only topic head');
+  }
 }
 
 // Controlled geometry exercises the production capture handler with real pointer events.
@@ -566,7 +627,7 @@ async function assertPointerGeometry(page) {
       }
       await assertStickyPanel(page, sc.name);
       await assertInvariantScroll(page, sc.name);
-      if (sc.name === 'wide-light-1280') await assertPanelMeasurementCost(page);
+      if (sc.name === 'wide-light-1280') { await assertPanelMeasurementCost(page); await assertInventoryAdmission(page); }
       if (sc.width === 360) {
         const geometry = await page.locator('#p2').evaluate(panel => {
           const topic = panel.closest('section.topic').getAttribute('data-topic');
@@ -599,6 +660,7 @@ async function assertPointerGeometry(page) {
           await page.locator('#p1 > summary').screenshot({ path: path.join(shotsDir, sc.name + '-hover.png') });
         }
       }
+      console.log(sc.name + ': passed');
       await page.close();
     }
     assert.deepEqual(errors, [], 'browser page errors');

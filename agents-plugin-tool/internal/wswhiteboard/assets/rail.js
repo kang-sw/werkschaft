@@ -24,6 +24,14 @@
     st.refresh();
     return;
   } else if (st.off) st.off();
+  if (window.wbBindBoard && !window.wbBindBoard.wbRailBound) {
+    var bindBoard = window.wbBindBoard;
+    window.wbBindBoard = function (node) {
+      bindBoard(node);
+      if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+    };
+    window.wbBindBoard.wbRailBound = true;
+  }
   st.host = host;
   st.sessionID = sessionID;
   host.classList.add("wb-rail");
@@ -67,7 +75,7 @@
   function keyOf(t) { return isTopic(t) ? t.getAttribute("data-topic") : "\u0001" + t.getAttribute("data-rail"); }
 
 
-  var panelRows = [], panelDirty = true, panelStuck = null;
+  var panelRows = [], panelDirty = true, panelStuck = null, panelHeadH = 0;
   var panelSizeCache = new WeakMap();
   // Read cache keys first, insert all uncached probes together, then read both
   // layouts together. Body-only resizes reuse header dimensions without probes.
@@ -76,6 +84,9 @@
     panels.forEach(function (p) {
       var sum = p.querySelector(':scope > summary');
       if (!sum) return;
+      // Skipped content has no usable header geometry. Its visibility event
+      // invalidates the inventory when the browser renders it again.
+      if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return;
       var width = p.getBoundingClientRect().width;
       var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim();
       var cached = panelSizeCache.get(p);
@@ -116,13 +127,14 @@
     var panels = Array.prototype.slice.call(host.querySelectorAll('details.entry-panel[open]:not([data-max])'));
     measurePanels(panels);
     panelRows = panels.map(function (p) {
+      if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return null;
       var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
       var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       return { panel: p, sum: sum, start: a.top - origin + scroll,
         comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
-    }).filter(function (r) { return r.sum && r.end > r.start; });
+    }).filter(function (r) { return r && r.sum && r.end > r.start; });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
     observeLayoutTargets();
   }
@@ -136,8 +148,17 @@
       if (panelRows[mid].start - panelRows[mid].headH <= line) lo = mid + 1;
       else hi = mid;
     }
-    var row = panelRows[lo - 1];
-    var next = row && row.panel.open && row.start + row.comp <= line + row.headH && row.end > row.start + row.comp + row.compact && row.end > line + row.headH ? row.sum : null;
+    // The latest start can belong to a short/non-qualifying panel. Search
+    // earlier cached intervals too; this path performs no layout reads.
+    var row = null, next = null;
+    while (lo > 0) {
+      var candidate = panelRows[--lo];
+      if (candidate.panel.open && candidate.start + candidate.comp <= line + candidate.headH &&
+          candidate.end > candidate.start + candidate.comp + candidate.compact && candidate.end > line + candidate.headH) {
+        row = candidate; next = row.sum; break;
+      }
+    }
+    panelHeadH = row ? row.compact : 0;
     (window.wsWritePhase || function (f) { f(); })(function () {
       if (stopped) return;
       if (publishOffsets) panelRows.forEach(function (r) {
@@ -251,7 +272,7 @@
   }
   function publish(s) {
     var key = s ? [inset, s.stuck, names([s.cur])].join("|") : "" + inset;
-    var nextH = inset + (s ? (s.barOff || 0) + (s.barH || 0) : 0) + "px";
+    var nextH = inset + (s ? (s.barOff || 0) + (s.barH || 0) : 0) + panelHeadH + "px";
     // A re-queried board can hold heads that never got the offset, and the
     // current head may have changed height (a note opened, a summary line
     // wrapping) or shifted near the top of the board.
@@ -365,6 +386,8 @@
   observeLayoutTargets();
 
   host.addEventListener('toggle', reflow, true);
+  host.addEventListener('wbhistoryload', reflow);
+  host.addEventListener('contentvisibilityautostatechange', reflow, true);
   kick();
 
   st.refresh = function () {
@@ -385,7 +408,6 @@
     panelDirty = true;
     insetDirty = true;
     last = null;
-    observeLayoutTargets();
     reflow();
   };
   st.off = function () {
@@ -398,6 +420,8 @@
     if (observedLayoutTargets) observedLayoutTargets.clear();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
+    host.removeEventListener("wbhistoryload", reflow);
+    host.removeEventListener("contentvisibilityautostatechange", reflow, true);
     st.host = null;
     st.sessionID = null;
     clearPanel(panelStuck);

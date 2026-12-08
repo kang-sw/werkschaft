@@ -262,6 +262,7 @@
         if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         if (typeof indexFrames === "function") indexFrames(s);
       }
+      if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
       virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
       if (upd) BoardScroll.applyGeometryDelta("hydrate");
