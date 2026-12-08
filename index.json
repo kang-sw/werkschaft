@@ -535,7 +535,14 @@
       "registered_at": "2026-12-08T05:49:19Z"
     },
     "261209-feat-agent-tree-hud-background-exec-badges": {
-      "registered_at": "2026-12-08T15:53:33Z"
+      "registered_at": "2026-12-08T15:53:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-08T21:48:18Z"
+      }
     },
     "261209-feat-remote-relay-steady-state-write-reduction": {
       "registered_at": "2026-12-08T21:31:19Z",
