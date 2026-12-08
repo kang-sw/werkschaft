@@ -186,6 +186,7 @@ type lockControllerHooks struct {
 	Notice      func(string)
 	Fail        func(int, error)
 	Event       func(wslock.Event)
+	Configured  func(capacity int, jobBreakaway bool)
 	Acquired    func(*wslock.Lease)
 	Waiting     func(context.Context, *wslock.Lock) func()
 	BeforeRun   func(context.Context) error
@@ -299,6 +300,9 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	defer d.Close()
 	notice = joinLockNotices(loadNotice, laneNotice, domainNotice)
 	wakes.configure(effective.MaxConcurrent, effectiveBreakaway, notice)
+	if hooks.Configured != nil {
+		hooks.Configured(effective.MaxConcurrent, effectiveBreakaway)
+	}
 	if notice != "" {
 		if hooks.Notice != nil {
 			hooks.Notice(notice)

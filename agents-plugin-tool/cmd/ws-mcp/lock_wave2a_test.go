@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -231,5 +232,110 @@ func TestWave2aRemoteWakePreservesSlotAcrossTransitions(t *testing.T) {
 	last := bodies[len(bodies)-1]
 	if last.Capacity != 3 || last.Slot != 1 || !reflect.DeepEqual(last.Slots, []int{1}) || !last.Exclusive || last.Priority != wslock.PriorityUser || !last.JobBreakaway {
 		t.Fatalf("last wake=%+v", last)
+	}
+}
+
+func TestWave2aRemoteProfileOnlyJobBreakawayWakes(t *testing.T) {
+	// Unit verification: caller omits JobBreakaway; worker reports it on active state
+	// and omits it on a later transition; controller must preserve it on active and terminal wakes.
+	var unitBodies []wsdashboard.LockWakeBody
+	w := newLockWakesSender(lockControllerOptions{
+		Remote: lockRemoteOptions{Profile: "build"},
+		Domain: uuid.NewString(),
+		Lane:   "heavy",
+	}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+		return func(_ context.Context, b wsdashboard.LockWakeBody) { unitBodies = append(unitBodies, b) }
+	})
+	w.remote("running", wslockremote.Control{State: "running", Capacity: 2, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityNormal, JobBreakaway: true})
+	w.remote("released", wslockremote.Control{Type: wslockremote.ControlExit, State: "released", Code: 0})
+	w.close()
+	if len(unitBodies) == 0 {
+		t.Fatal("expected wakes")
+	}
+	unitLast := unitBodies[len(unitBodies)-1]
+	if !unitLast.JobBreakaway {
+		t.Fatalf("terminal wake lost profile-only JobBreakaway: %+v", unitLast)
+	}
+	var unitRemote map[string]json.RawMessage
+	if err := json.Unmarshal(unitLast.Remote, &unitRemote); err != nil || string(unitRemote["job_breakaway"]) != "true" {
+		t.Fatalf("terminal remote json=%s err=%v", unitLast.Remote, err)
+	}
+
+	// End-to-end verification: target profile enables job_breakaway while caller leaves it false.
+	f := newControllerFixture(t)
+	if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2,"job_breakaway":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	controllerPut(t, filepath.Join(f.work, "tree", "input"), "source")
+	stdinR, stdinW := io.Pipe()
+	t.Cleanup(func() { _ = stdinW.Close(); _ = stdinR.Close() })
+	opts := f.opts
+	opts.Remote.Sync = []string{"tree"}
+	opts.Remote.Fetch = []string{"tree/result"}
+	opts.JobBreakaway = false
+	opts.Stdin = stdinR
+	events := make(chan wsdashboard.LockWakeBody, 128)
+	a := f.start(t, opts, lockRemoteControllerDeps{
+		Wakes:     controllerWakeEvents(events),
+		LookRsync: func() string { return "" },
+	})
+	// Payload prints its JSON header and blocks on stdin until stdinW closes, so
+	// an active wake is deterministically observable before release.
+	a.out.line(t, "{")
+	var active wsdashboard.LockWakeBody
+	for {
+		active = spikeResult(t, "active profile-only breakaway wake", events)
+		if active.FinishedAt != 0 {
+			t.Fatalf("received terminal wake before active wake: %+v", active)
+		}
+		if active.JobBreakaway && (active.Event == "syncing" || active.Event == "running") {
+			break
+		}
+	}
+	var activeRemote map[string]json.RawMessage
+	if err := json.Unmarshal(active.Remote, &activeRemote); err != nil || string(activeRemote["job_breakaway"]) != "true" {
+		t.Fatalf("active remote json=%s err=%v", active.Remote, err)
+	}
+	// Verify wslockview projects the active remote wake with JobBreakaway=true.
+	proj, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proj.Close() })
+	if err := proj.Wake(wslockview.WakeMeta{
+		Details:   wslockview.Details{Command: active.Command, Cwd: active.Cwd, EnqueuedAt: active.EnqueuedAt, StartedAt: active.StartedAt, JobBreakaway: active.JobBreakaway},
+		Domain:    active.Domain,
+		Lane:      active.Lane,
+		Event:     active.Event,
+		Profile:   active.Profile,
+		Notice:    active.Notice,
+		Capacity:  active.Capacity,
+		Slot:      active.Slot,
+		Slots:     active.Slots,
+		Exclusive: active.Exclusive,
+		Priority:  active.Priority,
+		Remote:    active.Remote,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := proj.State()
+	if err != nil || len(state.Remote) != 1 || len(state.Remote[0].Attempts) != 1 || !state.Remote[0].Attempts[0].JobBreakaway {
+		t.Fatalf("projected active remote state=%+v err=%v", state.Remote, err)
+	}
+
+	if err := stdinW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.wait(t, 0)
+	var final wsdashboard.LockWakeBody
+	for final.FinishedAt == 0 {
+		final = spikeResult(t, "terminal profile-only breakaway wake", events)
+	}
+	if final.Event != "released" || !final.JobBreakaway || final.Capacity != 2 || len(final.Slots) != 1 {
+		t.Fatalf("terminal wake=%+v", final)
+	}
+	var finalRemote map[string]json.RawMessage
+	if err := json.Unmarshal(final.Remote, &finalRemote); err != nil || string(finalRemote["job_breakaway"]) != "true" {
+		t.Fatalf("terminal remote json=%s err=%v", final.Remote, err)
 	}
 }

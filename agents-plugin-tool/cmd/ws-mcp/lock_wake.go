@@ -231,6 +231,9 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	if m.Priority != "" {
 		w.body.Priority = m.Priority
 	}
+	if m.JobBreakaway {
+		w.body.JobBreakaway = true
+	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
 		Profile             string          `json:"profile"`
@@ -243,6 +246,7 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		Slots               []int           `json:"slots,omitempty"`
 		Exclusive           bool            `json:"exclusive,omitempty"`
 		Priority            string          `json:"priority,omitempty"`
+		JobBreakaway        bool            `json:"job_breakaway,omitempty"`
 		CleanupAcknowledged bool            `json:"cleanup_acknowledged,omitempty"`
 		Code                any             `json:"code"`
 	}
@@ -267,6 +271,9 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	if m.Priority != "" {
 		last.Priority = m.Priority
+	}
+	if m.JobBreakaway {
+		last.JobBreakaway = true
 	}
 	raw, err := json.Marshal(last)
 	if err != nil {
