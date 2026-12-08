@@ -25,7 +25,7 @@
      every width, dashboard-companion-stage-layout.js), laid out as from
      1600px: one card rail, the session panel flat on it, the slot over the
      list's foot. */
-  :root[data-shell][data-home-rail] #rail[data-companion-dock="rail-slot"] { background: var(--wb-card); overflow: hidden; }
+  :root[data-shell][data-home-rail] #rail[data-companion-dock="rail-slot"] { background: var(--wb-bg); overflow: hidden; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] > .r-rail { gap: 0; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-session-panel { background: transparent; border-radius: 0; box-shadow: none; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-companion-slot { display: block !important; height: var(--companion-slot, 240px); }

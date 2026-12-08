@@ -15,7 +15,9 @@ import (
 // workspace bar (.wsbar) orders its right-edge cluster as [gear] [memo-count]
 // [ct], keeps [memo-count] and [ct] adjacent at the right edge both with and
 // without data-can-control, reveals the gear on hover with zero horizontal
-// shift, and produces zero console/page errors or overflow.
+// shift, and produces zero console/page errors or overflow. It also pins the
+// default (Scenery-off) card rail: rounded borderless --wb-card .rws cards on
+// the --wb-bg rail backdrop with equal 8px gutters and gaps.
 // WS_RAIL_WSBAR_SHOTS, when set to an absolute directory, writes idle/hover
 // dark/light PNG captures there.
 func TestRailWsbarGearLayoutBrowser(t *testing.T) {

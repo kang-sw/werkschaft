@@ -236,10 +236,7 @@ dialog.rsleepdlg { line-height: 1.4; }
    bottom scroll clearance) so sparse rails have no mid-rail void and rich rails
    scroll it cleanly above the foreground Companion overlay. */
 .rail details.rws-unreg {
-  flex: none;
-  margin-top: 8px;
   border-top: 0;
-  background: transparent;
 }
 
 .rail details.rws-unreg > summary.unreg-sum {
