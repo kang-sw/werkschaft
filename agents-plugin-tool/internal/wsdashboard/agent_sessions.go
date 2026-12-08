@@ -644,7 +644,7 @@ func (c *SnapshotCache) HashLiveStores(h io.Writer, stateDir, replyID string, no
 	return updatedAt
 }
 
-// LiveStores names the directories a write can change. Snapshot evidence is
+// LiveStores names the stores a write can change. Snapshot evidence is
 // always refreshed; it needs no directory listing. Unknown writes name all.
 type LiveStores uint8
 
@@ -655,7 +655,7 @@ const (
 	AllLiveStores = LiveRing | LiveInbox | LiveObserved
 )
 
-// LiveStoreFingerprint retains directory-name prints, not entry contents.
+// LiveStoreFingerprint retains evidence metadata and ring/inbox name prints.
 // It belongs to one indexed session and is copied with its last full read.
 type LiveStoreFingerprint struct {
 	known LiveStores
@@ -669,13 +669,13 @@ func (c *SnapshotCache) HashLiveStoresClock(h io.Writer, stateDir, replyID strin
 	return updatedAt, staleAt
 }
 
-// ReadLiveStoresClock refreshes only named directories once initialized, folding
-// retained prints for the rest. A cold read still initializes every directory.
+// ReadLiveStoresClock refreshes only named stores once initialized, folding
+// retained prints for the rest. A cold read still initializes every store.
 func (c *SnapshotCache) ReadLiveStoresClock(h io.Writer, stateDir, replyID string, now time.Time, previous LiveStoreFingerprint, stores LiveStores) (LiveStoreFingerprint, time.Time, time.Time) {
 	return c.readLiveStoresClock(h, stateDir, replyID, now, previous, stores, nil)
 }
 
-// list is an instance-local counting seam; nil performs the ordinary listing.
+// list is an instance-local counting seam; nil reads each store fingerprint.
 func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID string, now time.Time, previous LiveStoreFingerprint, stores LiveStores, list func(string, func() ([]string, error)) ([]string, error)) (LiveStoreFingerprint, time.Time, time.Time) {
 	var updatedAt, staleAt time.Time
 	sessionDir := SessionDir(stateDir, replyID)
@@ -692,14 +692,19 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 		names func() ([]string, error)
 	}{
 		{"model-evidence", LiveObserved, func() ([]string, error) {
-			entries, err := wsstate.ReadDir(filepath.Join(sessionDir, wslive.ObservedDirName))
 			var names []string
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-					names = append(names, e.Name())
+			for _, name := range []string{wslive.ObservedLogName, wslive.ObservedLogPreviousName, wslive.ObservedDirName} {
+				info, err := wsstate.Stat(filepath.Join(sessionDir, name))
+				if os.IsNotExist(err) {
+					names = append(names, name+" absent")
+					continue
 				}
+				if err != nil {
+					return nil, err
+				}
+				names = append(names, fmt.Sprintf("%s size=%d mtime=%d", name, info.Size(), info.ModTime().UnixNano()))
 			}
-			return names, err
+			return names, nil
 		}},
 		{"ring", LiveRing, func() ([]string, error) { return wslive.RingFingerprint(wslive.RingDir(sessionDir)) }},
 		{"inbox", LiveInbox, func() ([]string, error) {

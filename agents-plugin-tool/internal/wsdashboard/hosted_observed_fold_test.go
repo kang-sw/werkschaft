@@ -11,13 +11,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// evidenceReadIO sums the file I/O counted at the evidence reader's own sites:
-// the directory stat, the listing, and any record stat. Record opens are
-// ObservedCache.Opens.
+// evidenceReadIO sums evidence-site I/O, including legacy and segment reads.
+// ObservedCache.Opens separately counts the cache's record and segment opens.
 func evidenceReadIO() int64 {
 	var n int64
 	for site, v := range wsstate.FileIOCounters() {
-		if strings.HasPrefix(site, "file_io_site:wslive/observed_cache.go:") {
+		if strings.HasPrefix(site, "file_io_site:wslive/observed") {
 			n += v
 		}
 	}
@@ -30,13 +29,20 @@ func evidenceReadIO() int64 {
 // repeats stay in memory alone). It returns that writer's snapshot.
 func hostedFoldWriter(t *testing.T, sessionDir string) wslive.Snapshot {
 	t.Helper()
+	return hostedFoldWriterWithStore(t, sessionDir, func(records []wslive.ObservedRecord) error {
+		return wslive.AppendObserved(sessionDir, records)
+	})
+}
+
+func hostedFoldWriterWithStore(t *testing.T, sessionDir string, appendObserved func([]wslive.ObservedRecord) error) wslive.Snapshot {
+	t.Helper()
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	obs := func(id, model string, at int64) wslive.ModelObservation {
 		return wslive.ModelObservation{ID: id, Model: model, Source: "pi.assistant", At: at}
 	}
-	if err := wslive.AppendObserved(sessionDir, []wslive.ObservedRecord{
+	if err := appendObserved([]wslive.ObservedRecord{
 		{ModelObservation: obs("a", "m1", 1000)},
 		{ModelObservation: obs("b", "m2", 2000)},
 		{AgentID: "child", ModelObservation: obs("c1", "m4", 1200)},
@@ -72,7 +78,7 @@ func hostedFoldWriter(t *testing.T, sessionDir string) wslive.Snapshot {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := wslive.AppendObserved(sessionDir, res.Observed); err != nil {
+		if err := appendObserved(res.Observed); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -225,4 +231,27 @@ func TestHostedSlotObservedFoldWiring(t *testing.T) {
 	}
 	taker.Close()
 	slot.Close()
+}
+
+// The complete hosted fold also stands for the new segment store. Count all
+// evidence-reader sites, including segment validation and tail reads.
+func TestHostedFoldedSegmentSnapshotReadsNoEvidence(t *testing.T) {
+	dir, id := t.TempDir(), "hostedsegments"
+	sessionDir := SessionDir(dir, id)
+	log := wslive.NewObservedLog(sessionDir)
+	defer log.Close()
+	snap := hostedFoldWriterWithStore(t, sessionDir, log.Append)
+	cache := &SnapshotCache{}
+	cache.setLive(dir, id, snap, true)
+	var oracle wslive.ObservedCache
+	want := snap
+	oracle.Load(sessionDir).Overlay(&want)
+	beforeIO, beforeOpens := evidenceReadIO(), cache.observed.Opens()
+	got, err := cache.snapshotResult(dir, id)
+	if err != nil || got == nil || jsonOf(t, got) != jsonOf(t, &want) {
+		t.Fatalf("folded segment snapshot differs: got=%+v want=%+v err=%v", got, want, err)
+	}
+	if io, opens := evidenceReadIO()-beforeIO, cache.observed.Opens()-beforeOpens; io != 0 || opens != 0 {
+		t.Fatalf("folded segment snapshot made %d evidence I/O and %d opens, want none", io, opens)
+	}
 }

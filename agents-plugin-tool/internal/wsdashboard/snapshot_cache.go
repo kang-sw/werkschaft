@@ -302,8 +302,8 @@ func (c *SnapshotCache) snapshotResult(stateDir, replyID string) (*wslive.Snapsh
 }
 
 // foldedCopy is the hosted copy at snapshot path when it stands for its
-// session's evidence directory. Its writer seeded from the directory and
-// applies each record it writes there itself, so the directory holds no
+// session's evidence store (both segments and the legacy directory). Its writer
+// seeded from the whole store and applies each record it writes, so it holds no
 // record the copy lacks, and the overlay would rebuild the copy's own fold:
 // the same Current and History per producer. No copy, an undeclared one, or a
 // shared one (another writer) is overlaid instead.

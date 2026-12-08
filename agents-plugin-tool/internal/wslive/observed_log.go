@@ -13,7 +13,8 @@ import (
 
 const (
 	ObservedLogName         = "model-evidence.jsonl"
-	observedLogPreviousName = "model-evidence.previous.jsonl"
+	ObservedLogPreviousName = "model-evidence.previous.jsonl"
+	observedLogPreviousName = ObservedLogPreviousName
 	observedLogSegmentBytes = 64 * 1024
 	observedLogStaleCheck   = 60 * time.Second
 	observedLineCap         = 4096

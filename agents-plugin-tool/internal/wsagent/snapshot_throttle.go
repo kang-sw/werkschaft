@@ -280,7 +280,7 @@ func (w *liveWriter) setAdapter(name string) {
 }
 
 func (w *liveWriter) writeObserved(records []wslive.ObservedRecord) {
-	if err := wslive.AppendObserved(w.dir, records); err != nil {
+	if err := w.observedLog.Append(records); err != nil {
 		fmt.Fprintf(w.log, "agent %s: model evidence write: %v\n", w.st.ReplyID(), err)
 	}
 }
@@ -371,7 +371,10 @@ func (w *liveWriter) publishSnapshotToSlot(slot wsdashboard.HostedSlot, snap wsl
 
 func (w *liveWriter) closeSlot() {
 	w.stopStreamTimer()
-	defer func() { _ = w.outputRates.Close() }()
+	defer func() {
+		_ = w.outputRates.Close()
+		_ = w.observedLog.Close()
+	}()
 	slot := w.currentSlot()
 	if slot == nil {
 		if w.streamPending && w.flushSnapshot(snapshotFlushClose) && w.wake != nil {

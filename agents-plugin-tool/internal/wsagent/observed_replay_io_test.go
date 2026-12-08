@@ -18,7 +18,7 @@ import (
 func evidenceFileIO() int64 {
 	var n int64
 	for site, v := range wsstate.FileIOCounters() {
-		if strings.Contains(site, "wslive/observed.go:") {
+		if strings.Contains(site, "wslive/observed") {
 			n += v
 		}
 	}
@@ -63,6 +63,7 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 	files := evidenceFiles(t, dir)
 
 	w := newLiveWriter(dir, "replay-key", "pi", time.Now, io.Discard)
+	t.Cleanup(w.closeSlot)
 	want := w.st.Snapshot(0)
 	before := evidenceFileIO()
 	for i := range own {
@@ -82,10 +83,14 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 		t.Fatalf("replay changed the fold: %+v / %+v", got, want)
 	}
 
+	beforeWrites := observedWriterIO()["write"]
 	ownChange, childChange := obs("own-new", "lead-next", 2000), obs("child-new", "child-next", 2000)
 	w.apply(wslive.Event{Kind: wslive.KindStatus, Observed: &ownChange})
 	for _, ev := range SpawnAgentEvents(State{ID: "kid", Observations: append(child, childChange)}, "kid-key") {
 		w.applyQuiet(ev)
+	}
+	if delta := observedWriterIO()["write"] - beforeWrites; delta != 2 {
+		t.Fatalf("model changes appended %d batches, want 2", delta)
 	}
 	for _, r := range []wslive.ObservedRecord{{ModelObservation: ownChange}, {AgentID: "pi:kid", ModelObservation: childChange}} {
 		found := false
@@ -100,7 +105,7 @@ func TestObservedReplayAndSpawnReseedTouchNoEvidence(t *testing.T) {
 			t.Fatalf("model change %+v not written", r)
 		}
 	}
-	if n := len(evidenceFiles(t, dir)); n != len(files)+2 {
-		t.Fatalf("model changes wrote %d files, want 2", n-len(files))
+	if got := evidenceFiles(t, dir); !reflect.DeepEqual(got, files) {
+		t.Fatalf("model changes modified legacy files: %v -> %v", files, got)
 	}
 }
