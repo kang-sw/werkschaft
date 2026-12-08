@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b2064406f2d1fce6
 sage-review-design-reviewed: b2064406f2d1fce6
+completed: 2026-12-08
 ---
 
 # Owner-called one-shot command action on `ws/session.call_user`
@@ -351,6 +352,49 @@ Settled baseline contracts this ticket extends without altering their core guara
     fence, `(2887)=a` `PassiveHand` / async notice parity, and SSE
     `user-alert-update` / `alert-history` rev emission.
 
+### Result (f20ef48) - 2026-12-08
+
+- Implemented the optional validated command payload and hosted-lead identity
+  gate, input-only proxy copy, authoritative daemon root/generation derivation,
+  dispatch/run cwd checks, trusted local authenticated `/run`, deterministic
+  composer submission, durable single-winner CAS, refusal rollback, completion
+  and lost-job settlement, and command SSE/history updates.
+- Kept SQLite schema version 1 with the eight defaulted extension columns;
+  startup reconciles running commands to lost. Snapshots deep-copy command
+  state and remain RAM-only. Legacy explicit-column read/dismiss updates retain
+  command data. Normal execution adds one claim and one completion WAL write;
+  async exec-id publication stays in RAM. `execjob` and `wsagent` are unchanged.
+- Independent `code-review-lite` reviewed `develop...faee8f9`: no Critical and
+  one Important finding (unordered cross-tab updates). Fixed in `f20ef48`:
+  authoritative command revisions travel in SSE/history/tab messages and are
+  persisted in existing `cmd_json` within the same transition writes. Even
+  durable revisions reserve the next odd revision for async conversion;
+  restart recovery advances beyond both. A stale publisher cannot regress the
+  live ring. This adds no schema column or version boundary (T0 JSON, T1 store).
+- Verification ran only on w5090 through `sys_lock.sh remote w5090 parallel-run`
+  with sync inside the slot and both Playwright environment variables set:
+  - `go test -v ./internal/mcp -run 'TestSessionCallUser|TestToolsGeneratedFreshness|TestToolsGoldenParity|TestListedToolSchemasFitByteCap|TestDocReturnShapePreservesExistingSurfaces|TestHarnessWordingGolden' -count=1`:
+    PASS, 0 FAIL / 0 SKIP; includes codegen/golden parity and 1450-byte schema cap.
+  - `go test -v ./cmd/ws-mcp -run 'Test.*Composer|Test.*UserAlert|Test.*CallUser' -count=1`:
+    PASS, 0 FAIL / 0 SKIP; exercises proxy and in-window/async receipt behavior.
+  - Final post-review `go test -race -v ./internal/wsalerthistory ./internal/wsdashboard -run 'Test.*Alert|Test.*CallUser' -count=1`:
+    PASS (1.333s / 25.553s), 0 FAIL / 0 SKIP, no race reports. Includes CAS,
+    migration/legacy writer, revision rollback/conversion/restart persistence,
+    access/cwd/generation fences, refusal, completion/pruned settlement, SSE,
+    RAM-only reads, and Chromium `TestAlertHistoryBrowser` (12.13s).
+- Broader requested five-package Go run was attempted: MCP, history, and i18n
+  passed; dashboard timed out at 600s amid unrelated board/audit browser
+  failures, and cmd fixtures failed on rsync's missing `libpopt.so.0` and lock
+  inspection timeouts. Its platform/opt-in skips are not counted as targeted
+  passes. The parent explicitly directed completion using the ticket's
+  targeted gates, leaving unrelated failures outside this change.
+- Commits: `e04598bb4759dff519d380fddaef892224f47a14` (ticket metadata),
+  `6eaf7bf88767da1b804969c8ba7a20e3efb0a441` (implementation),
+  `d788fb9544508bace36b04042b3c40716c8abeff` (generated contracts), and
+  `f20ef48145b5ba811ad9908b1451ccb9812bbe17` (review fix).
+- Omitted: independent reviewer test execution (read-only review); no second
+  review round, as required by the lite allocation. No feature finding remains.
+
 ### Phase 2: Frontend alert banner & history popover UI, 11-locale i18n, tests, and shipped lead guidance
 
 - **Live alert card (`user-alert.ts` + `lib/user-alert-address.ts` + `dashboard.css`):**
@@ -413,6 +457,63 @@ Settled baseline contracts this ticket extends without altering their core guara
     (reusable worktree command card), with zero repo-specific leaks, and
     update affected `harness-wording` golden tests.
 
+### Result (f20ef48) - 2026-12-08
+
+- Added the inline command/working-directory preview, optional description,
+  local-viewer-only 1s `WsHoldConfirm` Play action, live status/exec-id/exit/error
+  display, and SSE/BroadcastChannel synchronization. Running does not dismiss
+  the card. Missing hold controls fail closed.
+- History row bodies now silently reopen full cards through `reopenSilent`,
+  isolated from live read/dismiss echoes and delivery TTL/audio/OS notification
+  paths. Compact history rows show status chips; sibling `Open` actions retain
+  direct session/topic navigation and armed cancel actions without nested buttons.
+- Added all strings to 11 locales, downstream-neutral one-shot versus reusable
+  command guidance to the canonical manual, refreshed its manifest/harness
+  goldens, and regenerated MCP artifacts. No generated `.mjs` changes were
+  committed. Removed the temporary retry plan and Execution Checkpoint notes.
+- Fixed the lite review's Important cross-tab ordering finding in `f20ef48`.
+  The controller rejects older authoritative revisions across SSE, tab echoes,
+  POST responses, history reopening, and live replay; its bounded command cache
+  retains state before a card opens. A newer running-to-pending refusal rollback
+  remains valid. The deterministic two-tab test queues old running broadcasts
+  until both tabs have already processed terminal SSE, then proves terminal
+  status and exit code survive delivery.
+- Verification on w5090 (full logs inspected):
+  - Final `node build.mjs`: PASS, 45 bundles. Final `npm run verify`: PASS,
+    2741 tests, 0 FAIL / 0 SKIP, including both strict TypeScript configurations
+    and the delayed cross-tab regression test.
+  - Final race run listed in Phase 1 includes Chromium `TestAlertHistoryBrowser`:
+    PASS, 0 SKIP. Covers inline preview, click refusal/1s keyboard hold, running
+    retention/exec id, two-tab completion, silent unread-live history reopening
+    through read/dismiss echoes, direct Open, older-than-30m command availability,
+    and reopened-generation/closed-lead unavailability.
+  - `go test -v ./internal/wsi18n -count=1`: PASS, 0 FAIL / 0 SKIP;
+    all 11 locale tables match keys and placeholders, with no unused keys.
+  - Focused wsflow mirror tests (`test_skill_dispatch_contracts`,
+    `test_wsflow_skill_bundle`, and
+    `test_shipped_surfaces_downstream_neutral.ShippedSurfacesDownstreamNeutralTest.test_text_trees_downstream_neutral`):
+    PASS, 29 tests, 0 SKIP. The sync-only checkout used a disposable Git index
+    of the exact 12270 local tracked paths for the guard; all helper metadata
+    and temporary files were removed.
+  - `go generate ./internal/mcp`, manifest regeneration via
+    `WSRSRC_REGEN=1 go test -v ./internal/wsrsrc -run TestGenerateRealManifest -count=1`,
+    harness-wording regeneration, and `generate-package-assets.py --check` ran
+    on w5090; generated freshness, harness and schema parity subsequently PASS.
+- Broader mirror checks exposed an existing guard false positive on the
+  functional `filepath.Join(path, "agents-plugin-tool")` literal in unchanged
+  `dev_swap.go:38`, plus environment/platform-only checks. The parent explicitly
+  directed leaving that unrelated file untouched. Broader Go limitations are
+  recorded in Phase 1; all ticket-specific targeted browser/Go gates have zero skips.
+- Review artifact:
+  `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@6c551ccf/review-paths/e57048fa-01-findings.md`.
+  One Important fixed, no Critical; no re-review per lite policy.
+- Commits: shared implementation/contracts above, plus
+  `faee8f961d75006fd2f159a01c86803eee2fbede` (explicit translation references,
+  generation/closed-lead browser coverage and retry cleanup) and
+  `f20ef48145b5ba811ad9908b1451ccb9812bbe17` (revision ordering fix).
+- Omitted: visual reference comparison (none linked), exhaustive linguistic
+  review of translations, and unrelated suite repairs as directed by the parent.
+
 ## Verification
 
 - **Go backend & i18n (on `w5090` per project notes, from `agents-plugin-tool/`):**
@@ -424,3 +525,8 @@ Settled baseline contracts this ticket extends without altering their core guara
 - **Browser E2E & shipped-surface checks:**
   - Playwright browser tests covering live banner inline preview + 1s `WsHoldConfirm`, >10s `running` + `exec_id` SSE completion, cross-tab status sync, Alarm History row click -> silent `d-ualert` reopen (even on unread live alert within 30m TTL with `user-alert-dismiss`), `Open ↗` direct jump, and `OpenGen`/closed-lead unavailability.
   - `ws/tickets.verify` and `harness-wording` / `wsflow` mirror tests pass with zero repo-specific leaks.
+
+
+## Resolution (2026-12-08)
+
+Completed Phases 1 and 2, targeted w5090 verification and independent lite review; fixed the cross-tab revision ordering finding. Broader unrelated verification failures are recorded in the phase Results.
