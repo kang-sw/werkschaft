@@ -20,7 +20,7 @@ alert, which the owner can review inline and execute with a 1s press-and-hold
 (`WsHoldConfirm`) from either the live alert banner or a silently reopened
 alert card from the topbar Alarm History popover.
 
-## Prior Decisions
+### Settled baseline contracts
 
 Settled baseline contracts this ticket extends without altering their core guarantees:
 
@@ -192,6 +192,17 @@ Settled baseline contracts this ticket extends without altering their core guara
 
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin-wsflow/rsrc/, agents-plugin-wsflow/skills/, agents-plugin-tool/internal/wsdoc/conventions/)
+- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-typescript.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/generated/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+
 ### Applicable `AGENTS.md` Implementation Conventions
 
 | paths | manual |
@@ -231,6 +242,11 @@ Settled baseline contracts this ticket extends without altering their core guara
   no raw `time.Sleep` or sub-second `time.After` (`TestTestwaitRatchet`).
   Note: remote builds/tests run on `w5090` per project notes.
 
+## Prior Decisions
+
+- 073a59310 (2026-12-07, commit): "Use held SQLite WAL recovery storage with explicit columns and delta transactions; immutable atomic snapshots avoid waiting behind writes and filter age in RAM." — bearing: constrains
+- bbdbba130 (2026-11-24, commit): "Keep storeSchemaVersion=2 (T0/T1 patch-safe) by adding root_user_commands table and idempotent ALTER TABLE user_commands ADD COLUMN prompt/cwd instead of bumping schema version." — bearing: supports
+
 ## Route Facts
 
 | fact | value | evidence |
@@ -239,7 +255,7 @@ Settled baseline contracts this ticket extends without altering their core guara
 | scope.surface | cross-module | MCP `session.call_user` -> `/internal/user-alert` -> `wsalerthistory` + `ComposerExecService` + SSE -> `user-alert.ts` & `alert-history.ts` |
 | scope.new_public_symbol | yes | `wsalerthistory.Store` command CAS methods (`ClaimCommand`, `CompleteCommand`), `wsalerthistory.Entry` command fields, `UserAlert` command fields |
 | scope.new_type_contract | yes | Optional `command` on `session.call_user` (T0), `POST /api/alerts/{id}/run`, `user-alert-update` SSE, `alert-history.db` v1 additive columns (T1) |
-| scope.test_surface | existing-plus-new | Existing `session_call_user_test.go`, `user_alert_test.go`, `wsalerthistory` tests, `user-alert-render.test.ts`, `alert-history.browser.cjs`, plus new CAS/run/E2E tests |
+| scope.test_surface | existing | Existing `session_call_user_test.go`, `user_alert_test.go`, `wsalerthistory` tests, `user-alert-render.test.ts`, `alert-history.browser.cjs`, plus new CAS/run/E2E tests |
 | complexity.reuse_points | confirmed | Reuses `wsusercmd` bounds & `ValidateWorktreeCwd`, `ensureV2Extensions` pattern, `TrustedWrite`, `ComposerExecService.Launch`/`Hand`, `WsHoldConfirm` |
 | complexity.side_effect_risk | moderate | One-shot command execution spawns a shell under the lead's worktree and writes a `PassiveHand` receipt; guarded by `TrustedWrite`, `OpenGen` fence, `WsHoldConfirm`, and CAS |
 | risk.correctness | moderate | Concurrent `/run` deduplication (`409 Conflict`), `OpenGen` + `worktree_root` fence, and silent Alert History reopen without audio/OS notification |
