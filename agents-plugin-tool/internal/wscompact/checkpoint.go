@@ -44,6 +44,7 @@ type CheckpointInput struct {
 	Prose             []string
 	Rereads           string
 	Dialog            string
+	Transcript        *Transcript
 	Secrets           []string
 }
 
@@ -262,7 +263,11 @@ func BuildCheckpoint(in CheckpointInput) string {
 		out.WriteString(rereads)
 		out.WriteString("\n")
 	}
-	if dialog := strings.TrimSpace(in.Dialog); dialog != "" {
+	dialog := in.Dialog
+	if in.Transcript != nil {
+		dialog = in.Transcript.Section(100)
+	}
+	if dialog := strings.TrimSpace(dialog); dialog != "" {
 		out.WriteString("\n")
 		out.WriteString(dialog)
 		out.WriteString("\n")
