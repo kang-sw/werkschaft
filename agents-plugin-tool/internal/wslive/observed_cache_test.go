@@ -301,6 +301,7 @@ func TestObservedCacheMatchesUncachedValidationAndOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock = clock.Add(observedValidationInterval)
+	cache.Invalidate(dir) // absent legacy directories are otherwise held until resweep
 	if got := cache.Load(dir); got.models[""].Current.Model != "restored" {
 		t.Fatal("directory recreation missed")
 	}
@@ -339,8 +340,13 @@ func TestObservedCacheMissingDirectoryValidation(t *testing.T) {
 	}
 	clock = clock.Add(time.Nanosecond)
 	burst()
+	if stats.Load() != 1 {
+		t.Fatalf("missing validation rechecked legacy directory: stats=%d, want 1", stats.Load())
+	}
+	clock = clock.Add(observedResweep)
+	burst()
 	if stats.Load() != 2 {
-		t.Fatalf("missing validation: stats=%d, want 2", stats.Load())
+		t.Fatalf("missing resweep: stats=%d, want 2", stats.Load())
 	}
 	if err := AppendObserved(dir, []ObservedRecord{observedCacheRecord("one", "new")}); err != nil {
 		t.Fatal(err)

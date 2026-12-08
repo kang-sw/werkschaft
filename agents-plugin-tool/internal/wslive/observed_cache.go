@@ -1,6 +1,8 @@
 package wslive
 
 import (
+	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,24 +37,20 @@ const (
 	observedSessionCap = 256
 )
 
-// ObservedCache retains immutable decoded evidence and its derived model
-// histories. Evidence files are write-once (AppendObserved creates each name
-// exclusively and skips an existing valid one), so every legitimate change
-// adds or removes a directory entry and moves the directory's mtime. Loads
-// validate at most once per second per session; Invalidate and Forget bypass
-// that delay.
-// Validation trusts the directory's own stat while it is unchanged and its
-// mtime is older than the racy window (observedRacyWindow) of the stat that
-// recorded it. Otherwise it lists the directory, reuses each known name
-// without a stat, and reads only new names; a vanished name drops.
-// A full sweep, which checks every record's listed metadata (stat'ing only a
-// non-regular entry, following symlinks) and re-reads one whose identity
-// metadata, size, mode or mtime moved, runs every
-// observedResweep and whenever the directory stat is unusable: it bounds the
-// staleness of an in-place child edit, a same-name replacement, or a
-// coarse-mtime collision. The prior per-load full sweep cost one stat per
-// record on every snapshot read, which a long session's thousands of records
-// made the dashboard's dominant cost. The zero value is ready.
+// ObservedCache retains immutable evidence and derived model histories from
+// legacy record files, then previous and active append-only NDJSON segments.
+// Loads share validation for one second; Invalidate and Forget bypass it.
+// Each segment gets one counted identity/size probe per validation. Growth
+// tails from the last complete newline through a share-delete handle, while
+// replacement, shrinkage or rotation rebuilds from both segments. Segment
+// checks need no racy window. Late records or earlier duplicate winners
+// rebuild the projection from retained records without another file read.
+// While the legacy directory exists, its unchanged, settled stat is trusted;
+// otherwise a listing reuses known names and reads only new ones. A full
+// sweep checks listed metadata every observedResweep or when the directory
+// stat is unusable, bounding in-place edits and name reuse. An absent legacy
+// directory is checked only after observedResweep or Invalidate. The zero
+// value is ready.
 type ObservedCache struct {
 	mu       sync.Mutex
 	sessions map[string]*observedSlot
@@ -64,6 +62,10 @@ type ObservedCache struct {
 	stat    func(string) (os.FileInfo, error)
 	readDir func(string) ([]os.DirEntry, error)
 	now     func() time.Time
+	// Segment seams use counted, share-delete operations by default.
+	statPath    func(string) (wsstate.FileStamp, error)
+	segmentOpen func(string) (*os.File, error)
+	segmentRead func(io.Reader) ([]byte, error)
 }
 
 type observedSlot struct {
@@ -77,9 +79,14 @@ type observedSlot struct {
 type observedRead struct {
 	files    map[string]observedFile
 	evidence *ObservedEvidence
-	// winners records lexical first-write precedence for normalized producer
-	// identities. It is private to the slot, never part of a published view.
-	winners map[string]string
+	// winners records source/line precedence for normalized producer identities.
+	// It is private to the slot, never part of a published view.
+	winners       map[string]observedPosition
+	segments      [2]observedSegment
+	segmentsRead  bool
+	legacyAbsent  bool
+	legacyAt      time.Time
+	legacyRecheck bool // invalidations, including ones racing publication
 	// dirInfo is the evidence directory's stat taken before the last listing,
 	// dirAt the clock reading before that stat, and sweptAt the clock reading
 	// before the last full sweep.
@@ -210,6 +217,7 @@ func (c *ObservedCache) Load(dir string) *ObservedEvidence {
 		shared.mu.Lock()
 		if shared.generation != generation {
 			work.checked = false
+			work.legacyRecheck = true
 		}
 		shared.read = work
 		close(shared.loading)
@@ -220,13 +228,30 @@ func (c *ObservedCache) Load(dir string) *ObservedEvidence {
 }
 
 func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Time) *ObservedEvidence {
+	slot.checkedAt, slot.checked = now, true
+	if err := c.loadSegments(dir, slot); err != nil {
+		slot.checked = false
+		return slot.evidence
+	}
+	return c.loadLegacy(dir, slot, now)
+}
+
+func (c *ObservedCache) loadLegacy(dir string, slot *observedRead, now time.Time) *ObservedEvidence {
+	if elapsed := now.Sub(slot.legacyAt); slot.legacyAbsent && !slot.legacyRecheck && elapsed >= 0 && elapsed < observedResweep {
+		return slot.evidence
+	}
+	slot.legacyRecheck = false
 	stat := c.stat
 	if stat == nil {
 		stat = wsstate.Stat
 	}
 	evidenceDir := filepath.Join(dir, ObservedDirName)
-	slot.checkedAt, slot.checked = now, true
 	dirInfo, dirErr := stat(evidenceDir)
+	if errors.Is(dirErr, os.ErrNotExist) {
+		slot.missingLegacy(now)
+		return slot.evidence
+	}
+	slot.legacyAbsent = false
 	if dirErr == nil && slot.trusted(dirInfo, now) {
 		return slot.evidence
 	}
@@ -236,11 +261,15 @@ func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Ti
 	}
 	entries, err := readDir(evidenceDir)
 	if err != nil {
-		slot.files = nil
-		slot.evidence = nil
-		slot.winners = nil
-		slot.dirInfo = nil
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			slot.missingLegacy(now)
+		} else {
+			// Preserve both legacy records and segment evidence on a failed
+			// listing; the next validation must try again.
+			slot.dirInfo = nil
+			slot.checked = false
+		}
+		return slot.evidence
 	}
 	full := slot.sweepDue(now) || dirErr != nil
 	// An unusable directory stat leaves nothing to trust: every load sweeps.
@@ -333,22 +362,16 @@ func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Ti
 		}
 	}
 	if changed {
-		if !appendOnly || !slot.extend(files, added) {
-			// ReadObserved consumes files in lexical order. Normalize only on
-			// file intake, but retain its first-write-wins duplicate precedence.
-			records := make(map[string]ObservedRecord, len(files))
-			slot.winners = make(map[string]string, len(files))
-			for _, entry := range entries {
-				if f, ok := files[entry.Name()]; ok && f.valid {
-					key := observationKey(f.record)
-					if _, exists := records[key]; !exists {
-						records[key], slot.winners[key] = f.record, entry.Name()
-					}
-				}
+		var additions []positionedObservation
+		for _, name := range added {
+			if f := files[name]; f.valid {
+				additions = append(additions, positionedObservation{f.record, observedPosition{name: name}})
 			}
-			slot.evidence = &ObservedEvidence{models: summarizeObserved(records)}
 		}
 		slot.files = files
+		if !appendOnly || !slot.extend(additions) {
+			slot.rebuild()
+		}
 	}
 	return slot.evidence
 }
@@ -372,18 +395,14 @@ func observedEntryInfo(entry os.DirEntry, path string, stat func(string) (os.Fil
 // retained records. Nothing published is modified: touched models own new
 // histories, and untouched producers keep their existing immutable projections.
 // Less common changes fall back to the canonical retained-record rebuild.
-func (s *observedRead) extend(files map[string]observedFile, names []string) bool {
+func (s *observedRead) extend(added []positionedObservation) bool {
 	var additions []ObservedRecord
-	winners := make(map[string]string, len(names))
-	for _, name := range names { // ReadDir's lexical order
-		f := files[name]
-		if !f.valid {
-			continue
-		}
-		r := f.record
+	winners := make(map[string]observedPosition, len(added))
+	for _, addition := range added { // canonical source order
+		r, at := addition.record, addition.at
 		key := observationKey(r)
 		if prev, ok := s.winners[key]; ok {
-			if name < prev {
+			if at.before(prev) {
 				return false
 			}
 			continue
@@ -397,7 +416,7 @@ func (s *observedRead) extend(files map[string]observedFile, names []string) boo
 				return false
 			}
 		}
-		winners[key] = name
+		winners[key] = at
 		additions = append(additions, r)
 	}
 	if len(additions) == 0 {
@@ -462,6 +481,7 @@ func (c *ObservedCache) Invalidate(dir string) {
 	if slot != nil {
 		slot.mu.Lock()
 		slot.read.checked = false
+		slot.read.legacyRecheck = true
 		slot.generation++
 		slot.mu.Unlock()
 	}
@@ -477,7 +497,7 @@ func (c *ObservedCache) Forget(dir string) {
 	c.mu.Unlock()
 }
 
-// Opens reports record-file open attempts, excluding directory listings.
+// Opens reports record-file and segment open attempts, excluding listings and stats.
 func (c *ObservedCache) Opens() int64 {
 	if c == nil {
 		return 0
