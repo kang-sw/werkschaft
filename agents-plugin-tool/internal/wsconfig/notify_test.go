@@ -376,6 +376,33 @@ func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	}
 }
 
+func TestNotifyScopeWarmPathResolutionDoesNotProbeFilesystem(t *testing.T) {
+	cacheHome := t.TempDir()
+	configHome := t.TempDir()
+	repoRoot := t.TempDir()
+	globalOpts := Options{CacheHome: cacheHome, ConfigHome: configHome}
+	repoOpts := Options{CacheHome: cacheHome, RepoRoot: repoRoot}
+	if _, err := GlobalPath(globalOpts); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := RepoPath(repoOpts); !ok {
+		t.Fatal("RepoPath returned ok=false")
+	}
+
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	for range 100 {
+		if _, err := GlobalPath(globalOpts); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := RepoPath(repoOpts); !ok {
+			t.Fatal("RepoPath returned ok=false")
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("warmed GlobalPath/RepoPath resolution performed %d EvalSymlinks probes", delta)
+	}
+}
+
 func TestNotifyChangedDefaultAfterCustomCacheHomeRouting(t *testing.T) {
 	defaultCache := t.TempDir()
 	t.Setenv(wsstate.EnvCacheHome, defaultCache)

@@ -47,9 +47,16 @@ type notifyScopeEntry struct {
 	used         uint64
 }
 
+type notifyScopeRawEntry struct {
+	canonicalPath string
+	dashboardDir  string
+	cacheHome     string
+}
+
 var notifyScopeCache struct {
 	mu      sync.Mutex
 	entries map[string]notifyScopeEntry
+	raw     map[string]notifyScopeRawEntry
 	clock   uint64
 }
 
@@ -108,7 +115,7 @@ func NotifyChanged(path string) {
 		return
 	}
 	cleanPath := filepath.Clean(path)
-	dashboardDir := canonicalNotifyKey(notifyDashboardDir(cleanPath))
+	dashboardDir := notifyDashboardDir(cleanPath)
 	if dashboardDir == "" {
 		return
 	}
@@ -168,16 +175,13 @@ func envLookup(env []string, key string) string {
 // the deepest existing ancestor so a dashboard directory that will be created
 // later still gets the same key as its already-created cache root.
 func canonicalNotifyKey(path string) string {
-	path = strings.TrimSpace(path)
+	path = notifyRawPath(path)
 	if path == "" {
 		return ""
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		path = abs
-	}
-	path = filepath.Clean(path)
 	var missing []string
 	for current := path; ; {
+		wsstate.CountFileIO("eval_symlinks")
 		if resolved, err := filepath.EvalSymlinks(current); err == nil {
 			path = filepath.Clean(resolved)
 			for i := len(missing) - 1; i >= 0; i-- {
@@ -198,6 +202,17 @@ func canonicalNotifyKey(path string) string {
 	return path
 }
 
+func notifyRawPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return filepath.Clean(path)
+}
+
 // recordNotifyCacheRoot associates a config file path resolved from opts with
 // opts's custom CacheHome/Env dashboard directory when non-default, and removes
 // any stale custom mapping when default opts are used for the same path. Kept
@@ -206,7 +221,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	if strings.TrimSpace(configPath) == "" {
 		return
 	}
-	cleanPath := canonicalNotifyKey(configPath)
+	rawPath := notifyRawPath(configPath)
 	cacheHome := opts.CacheHome
 	if cacheHome == "" && len(opts.Env) > 0 {
 		cacheHome = envLookup(opts.Env, wsstate.EnvCacheHome)
@@ -216,8 +231,9 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 			return
 		}
 		notifyScopeCache.mu.Lock()
-		if len(notifyScopeCache.entries) > 0 {
-			delete(notifyScopeCache.entries, cleanPath)
+		if raw, ok := notifyScopeCache.raw[rawPath]; ok {
+			delete(notifyScopeCache.entries, raw.canonicalPath)
+			delete(notifyScopeCache.raw, rawPath)
 			if len(notifyScopeCache.entries) == 0 {
 				notifyScopeActive.Store(false)
 			}
@@ -225,6 +241,14 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 		notifyScopeCache.mu.Unlock()
 		return
 	}
+	cacheHome = filepath.Clean(cacheHome)
+	notifyScopeCache.mu.Lock()
+	if raw, ok := notifyScopeCache.raw[rawPath]; ok && raw.cacheHome == cacheHome {
+		notifyScopeCache.mu.Unlock()
+		return
+	}
+	notifyScopeCache.mu.Unlock()
+	cleanPath := canonicalNotifyKey(configPath)
 	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cacheHome})
 	if err != nil || root == "" {
 		return
@@ -236,6 +260,12 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	if notifyScopeCache.entries == nil {
 		notifyScopeCache.entries = make(map[string]notifyScopeEntry)
 	}
+	if notifyScopeCache.raw == nil {
+		notifyScopeCache.raw = make(map[string]notifyScopeRawEntry)
+	}
+	if previous, exists := notifyScopeCache.raw[rawPath]; exists && previous.canonicalPath != cleanPath {
+		delete(notifyScopeCache.entries, previous.canonicalPath)
+	}
 	if _, exists := notifyScopeCache.entries[cleanPath]; !exists && len(notifyScopeCache.entries) >= maxNotifyScopeEntries {
 		var victim string
 		var oldest uint64 = ^uint64(0)
@@ -246,16 +276,43 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 			}
 		}
 		delete(notifyScopeCache.entries, victim)
+		for rawPath, raw := range notifyScopeCache.raw {
+			if raw.canonicalPath == victim {
+				delete(notifyScopeCache.raw, rawPath)
+			}
+		}
 	}
 	notifyScopeCache.clock++
 	notifyScopeCache.entries[cleanPath] = notifyScopeEntry{
 		dashboardDir: dashDir,
 		used:         notifyScopeCache.clock,
 	}
+	notifyScopeCache.raw[rawPath] = notifyScopeRawEntry{
+		canonicalPath: cleanPath,
+		dashboardDir:  dashDir,
+		cacheHome:     cacheHome,
+	}
 	notifyScopeActive.Store(true)
 }
 
 func notifyScopeLookup(cleanPath string) (string, bool) {
+	rawPath := notifyRawPath(cleanPath)
+	if rawPath == "" {
+		return "", false
+	}
+	notifyScopeCache.mu.Lock()
+	if raw, ok := notifyScopeCache.raw[rawPath]; ok {
+		entry, exists := notifyScopeCache.entries[raw.canonicalPath]
+		if exists {
+			notifyScopeCache.clock++
+			entry.used = notifyScopeCache.clock
+			notifyScopeCache.entries[raw.canonicalPath] = entry
+			notifyScopeCache.mu.Unlock()
+			return entry.dashboardDir, true
+		}
+		delete(notifyScopeCache.raw, rawPath)
+	}
+	notifyScopeCache.mu.Unlock()
 	cleanPath = canonicalNotifyKey(cleanPath)
 	if cleanPath == "" {
 		return "", false
@@ -274,7 +331,7 @@ func notifyScopeLookup(cleanPath string) (string, bool) {
 
 func notifyDashboardDir(cleanPath string) string {
 	if dashDir, ok := notifyScopeLookup(cleanPath); ok {
-		return canonicalNotifyKey(dashDir)
+		return dashDir
 	}
 	// Project-scope config files live at <CacheRoot>/proj/<rootID>/config.json.
 	// Deriving <CacheRoot> directly handles callers with an explicit Options.CacheHome
@@ -298,7 +355,6 @@ func notifyDashboardDir(cleanPath string) string {
 }
 
 func dispatchInProcessNotify(dashboardDir, cleanPath string) bool {
-	dashboardDir = canonicalNotifyKey(dashboardDir)
 	if dashboardDir == "" {
 		return false
 	}
