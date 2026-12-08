@@ -1,29 +1,42 @@
-  // --- ticks (dashboard.js) ------------------------------------------------
-  // The per-second tick visits only what follows the clock: the relative
-  // times and the usage paces. A hidden tab skips it, and showing the tab
-  // again catches up at once rather than on the next tick. The two sets are
-  // kept (tickSets) and collected again only once the page changed: one
-  // observer on the document drops them on any insertion or removal, and on
-  // a change to an attribute they select on, wherever it happens (a board
-  // swap, a conversation entry, a history load, a node this script builds),
-  // except the tick's own text writes inside a time or a pace.
-  var tickSets = null;
-  function tickDirty(records) {
-    if (records.some(function (r) {
-      var n = r.target;
-      return !(r.type === "childList" && (n.tagName === "TIME" || (n.tagName === "EM" && n.classList.contains("u-pace"))));
-    })) tickSets = null;
+  // Mount-time formatting registers clocks; ticks never search the document.
+  // Lazy state also supports fmtTime calls during dashboard initialization.
+  var tickSets, tickLast;
+  function tickTrack(el, kind, now) {
+    if (!tickSets) tickSets = { times: new Map(), paces: new Set() };
+    if (kind === "pace") { tickSets.paces.add(el); return; }
+    if (!/^(since|ago|rel|relago|del|user)$/.test(kind)) return;
+    var ms = +el.getAttribute("data-ms"), age = now - ms, unit = 1000, shift = 0;
+    if (kind === "since" || kind === "ago") {
+      shift = 500;
+      if (age + shift >= 3600000) unit = 60000;
+    } else if (kind === "user") {
+      // A minute tick also catches sender-local midnight without zone parsing.
+      unit = 60000;
+    } else if (kind !== "del" && age >= 60000) {
+      unit = age < 3600000 ? 60000 : age < 86400000 ? 3600000 : 86400000;
+      if (kind === "relago" && age >= 30 * 86400000) unit = age < 365 * 86400000 ? 30 * 86400000 : 365 * 86400000;
+    }
+    // Future deletion countdowns keep a one-second deadline (including due/soon).
+    var delay = unit - ((age + shift) % unit + unit) % unit;
+    // The final month bucket ends at the formatter's year threshold, not day 390.
+    if (kind === "relago" && age >= 30 * 86400000 && age < 365 * 86400000) delay = Math.min(delay, 365 * 86400000 - age);
+    if (kind === "user" && age >= 3600000) delay = Math.min(delay, 60000 - now % 60000);
+    tickSets.times.set(el, now + delay);
   }
-  if (window.MutationObserver) new MutationObserver(tickDirty).observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-ms", "data-f", "data-reset"] });
   function tickTimes() {
     if (docHidden() || shHidden) return;
     var now = Date.now();
-    if (!tickSets || !window.MutationObserver) tickSets = {
-      times: q('time[data-ms][data-f="since"], time[data-ms][data-f="ago"], time[data-ms][data-f="rel"], time[data-ms][data-f="relago"], time[data-ms][data-f="del"], time[data-ms][data-f="user"]'),
-      paces: q("em.u-pace[data-reset]")
-    };
-    tickSets.times.forEach(function (t) { if (t.isConnected !== false) fmtTime(t, now); });
-    tickSets.paces.forEach(function (e) { pace(e, now); });
+    if (tickLast && now >= tickLast && now - tickLast < 500) return;
+    tickLast = now;
+    if (!tickSets) return;
+    tickSets.times.forEach(function (due, t) {
+      if (t.isConnected === false) { tickSets.times.delete(t); return; }
+      if (now >= due) fmtTime(t, now);
+    });
+    tickSets.paces.forEach(function (e) {
+      if (e.isConnected === false) tickSets.paces.delete(e);
+      else pace(e, now);
+    });
   }
   var tickTimer = null;
   function syncTickTimer() {
@@ -32,6 +45,8 @@
       return;
     }
     if (tickTimer === null) tickTimer = setInterval(tickTimes, 1000);
+    tickLast = 0;
+    if (tickSets) tickSets.times.forEach(function (_, t) { tickSets.times.set(t, 0); });
     tickTimes();
   }
   doc.addEventListener("ws-page-visibility", syncTickTimer);

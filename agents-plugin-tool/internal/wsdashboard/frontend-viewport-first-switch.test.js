@@ -341,6 +341,7 @@ function fmtCtx(skipFile) {
     tickSets: null, fmted: [],
   };
   vm.createContext(ctx);
+  vm.runInContext('var tickSets, tickLast;'+extractFunc(dashSrc, 'tickTrack'), ctx);
   const body = ['two', 'dur', 'relAge', 'relAgo', 'fmtTime'].map(n => extractFunc(dashSrc, n)).join('');
   vm.runInContext(skipFile ? body : asset('dashboard-time-format.js') + body, ctx);
   return ctx;
@@ -404,7 +405,7 @@ test('tickTimes skips detached time elements', () => {
   const ctx = {
     docHidden: () => false, shHidden: false, window: { MutationObserver: function () {} }, Date, q: () => [],
     fmtTime: t => seen.push(t.id), pace() {},
-    tickSets: { times: [{ id: 'live', isConnected: true }, { id: 'stashed', isConnected: false }], paces: [] },
+    tickLast: 0, tickSets: { times: new Map([[{ id: 'live', isConnected: true }, 0], [{ id: 'stashed', isConnected: false }, 0]]), paces: new Set() },
   };
   vm.createContext(ctx);
   vm.runInContext(extractFunc(dashSrc, 'tickTimes'), ctx);

@@ -461,7 +461,7 @@ a { color: var(--wb-primary); }
 .wb-topic-hold:disabled { cursor: default; opacity: .45; }
 .wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 
-@keyframes ws-ring-chase { to { stroke-dashoffset: -80; rotate: var(--ws-chase-rotation, 0deg); } }
+@keyframes ws-ring-chase { to { transform: rotate(360deg); } }
 @keyframes ws-step-rot { to { transform: rotate(360deg); } }
 @keyframes ws-caret-blink { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes ws-edge-march { to { stroke-dashoffset: -12; } }

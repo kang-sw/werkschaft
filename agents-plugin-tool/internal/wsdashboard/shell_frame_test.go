@@ -93,7 +93,7 @@ function setTheme() {}
 var settings = [];
 function setLayout(v) { settings.push(["layout", v]); }
 function setInput(v) { settings.push(["input", v]); }
-var times = 0, tickSets = null;
+var times = 0, tickLast = 0, tickSets = { times: new Map([[{}, 0]]), paces: new Set() };
 function fmtTime() { times++; }
 function pace() {}
 Date.now = function () { return 0; };

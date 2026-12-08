@@ -150,11 +150,11 @@ func TestUserMessageClockAndMinuteRefresh(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	fns := composerFunc(t, src, "fmtTime") + composerFunc(t, src, "tickTimes")
+	fns := composerFunc(t, src, "tickTrack") + composerFunc(t, src, "fmtTime") + composerFunc(t, src, "tickTimes")
 	runNode(t, "user message time", `
 var bad=[]; function check(name,got,want){if(got!==want)bad.push(name+": "+got+" != "+want);}
 var wsI18n={lang:"ko"}; function wsT(k,n){return n+"분 전";}
-var clock=Date.parse("2026-11-15T11:42:00+09:00"), doc={hidden:false},shHidden=false,window={MutationObserver:function(){}},tickSets=null;
+var clock=Date.parse("2026-11-15T11:42:00+09:00"), doc={hidden:false},shHidden=false,window={MutationObserver:function(){}},tickSets=null,tickLast=0;
 function docHidden(){return !!doc.hidden;}
 var attrs={"data-ms":clock,"data-f":"user","datetime":"2026-11-15T11:42+09:00"};
 var t={getAttribute:function(k){return attrs[k];},textContent:""};
@@ -164,7 +164,7 @@ function pace(){}
 fmtTime(t,clock+59*60000);check("59 minutes",t.textContent,"59분 전");check("hover",t.title,"2026-11-15T11:42+09:00");
 fmtTime(t,clock+60*60000);check("60 minutes",t.textContent,"11:42");
 fmtTime(t,Date.parse("2026-11-16T00:00:00+09:00"));check("other day",t.textContent,"11/15 11:42");
-Date.now=function(){return clock+2*60000;};tickTimes();check("tick",t.textContent,"2분 전");
+tickSets.times.set(t,0); Date.now=function(){return clock+2*60000;};tickTimes();check("tick",t.textContent,"2분 전");
 Date.now=function(){return clock+3*60000;};tickTimes();check("minute advances",t.textContent,"3분 전");
 attrs.datetime="2026-11-15T23:50-03:30";attrs["data-ms"]=Date.parse(attrs.datetime);fmtTime(t,Date.parse("2026-11-16T01:00-03:30"));check("negative offset midnight",t.textContent,"11/15 23:50");
 process.stdout.write(bad.join("\n"));`)

@@ -124,7 +124,7 @@ const ringActive = '.ws-ring-head, .ws-ring-tail';
 const freezeProbes = [
   ['#motion-panel .ws-ring-head'], ['#motion-panel .ws-ring-tail'],
   ['#motion-panel .pulse'], ['#motion-panel .dskel i'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
-  ['#motion-panel .spin'], ['#motion-panel .tk-qspin'], ['#motion-panel .xspinr'],
+  ['#motion-panel .spin'], ['#motion-panel .tk-job-spin'], ['#motion-panel .xspinr'],
   ['#motion-panel .wb-history-spin'], ['#motion-panel .d-ov-status-dot', '::after'],
   ['#motion-panel .ws-spin-blocks > i:nth-child(1)'],
   ['#motion-panel .ws-spin-blocks > i:nth-child(2)'],
@@ -212,7 +212,7 @@ async function buildPanel(page, railHTML) {
     const perm = lead.cloneNode(true); perm.classList.add('perm');
     perm.querySelector('.hbr').remove(); rail.append(perm);
     rail.insertAdjacentHTML('beforeend', '<span class="sbn"><i class="i">♟</i><sub class="d-sbn-sub">×4</sub></span><span class="ebn"><i class="i">&gt;_</i><sub class="d-ebn-sub">×1</sub></span><span class="rs attn"><span class="qbn"></span>needs attention</span>');
-    row('3D · Digital rings').innerHTML += '<span class="spin"></span><span class="sess"><span class="spin"></span></span><span class="agp-act"><span class="spin"></span></span><span class="tk"><i class="tk-qspin"></i></span><span class="xbtn"><i class="xspinr"></i></span><span class="wb-history-placeholder"><i class="wb-history-spin"></i></span><span class="d-ov-status-dot" data-spinning="true"></span><span class="ws-spin-blocks"><i></i><i></i><i></i></span>';
+    row('3D · Digital rings').innerHTML += '<span class="spin"></span><span class="sess"><span class="spin"></span></span><span class="agp-act"><span class="spin"></span></span><span class="tk"><i class="tk-job-spin"></i></span><span class="xbtn"><i class="xspinr"></i></span><span class="wb-history-placeholder"><i class="wb-history-spin"></i></span><span class="d-ov-status-dot" data-spinning="true"></span><span class="ws-spin-blocks"><i></i><i></i><i></i></span>';
     row('4 · Active states').innerHTML += '<i class="pulse"></i><i class="caret"></i><span class="xout live">stream</span><button class="cvox" data-state="recording">●</button><button class="cvox" data-state="transcribing">T</button><span data-voice-span="listening" data-label="listening">voice</span><button class="cvox" data-state="idle">idle</button><button class="cvox" data-state="saturated">full</button><span data-voice-span="idle">idle</span>';
     row('4 · Scan / skeleton').innerHTML += '<div class="gp-scan" data-scan="busy" style="width:100px"><i class="gp-scan-prog"></i></div><div class="dskel" style="width:100px"><i></i></div><span class="entry-body" data-lazy data-loading style="width:80px;height:15px"></span><span class="oq-pill board-updated">board updated</span>';
     row('4 · Ambient static').innerHTML += '<i class="dc-grant-dot"></i><span class="ep-trigger" data-state="on"><i class="ep-dot"></i></span><span class="ep-st ep-st-on"></span><i class="b-dot"></i>';
@@ -228,9 +228,9 @@ async function verifyActive(page, theme) {
     assert.equal(await page.locator(sel).count(), 1, 'real HUD ' + state);
     assert.equal(await page.locator(sel + ' .ws-ring-svg .ws-ring-trk').count(), 1);
     const track = await styles(page, sel + ' .ws-ring-trk');
-    visible(track, state);
+    if (state !== 'permission') visible(track, state);
     if (['thinking', 'tool'].includes(state)) {
-      assert.equal(await page.locator(sel + ' .ws-ring-svg rect').count(), 3);
+      assert.equal(await page.locator(sel + ' .ws-ring-svg rect').count(), 1);
       const head = await animation(page, sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
       const tail = await animation(page, sel + ' .ws-ring-tail', 'ws-ring-chase', '1s');
       assert.ok(head.phase.trim().endsWith('ms'), 'real phase stamp');
@@ -240,7 +240,7 @@ async function verifyActive(page, theme) {
         probe.style.stroke = 'var(--ring-' + (state === 'thinking' ? 'think' : 'tool') + ')';
         e.append(probe); const color = getComputedStyle(probe).stroke; probe.remove(); return color;
       }, state));
-    } else if (state === 'permission') await animation(page, sel + ' .ws-ring-trk', 'ws-ring-chase', '1s');
+    } else if (state === 'permission') await animation(page, sel + ' .ws-ring-permission', 'ws-ring-chase', '1s');
     else {
       assert.equal(track.animationName, 'none', state);
       assert.equal(await page.locator(sel + ' .ws-ring-head,' + sel + ' .ws-ring-tail').count(), 0);
@@ -261,7 +261,7 @@ async function verifyActive(page, theme) {
     const sel = '#motion-panel .xnode[data-st="' + state + '"]';
     assert.equal(await page.locator(sel).count(), 1);
     if (state === 'running') await animation(page, sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
-    else if (state === 'stopping') await animation(page, sel + ' .xring .ws-ring-trk', 'ws-ring-chase', '1s');
+    else if (state === 'stopping') await animation(page, sel + ' .xring .ws-ring-permission', 'ws-ring-chase', '1s');
     else await staticIndicator(page, sel + ' .ws-ring-trk');
   }
   for (const sel of ['.hb:not(.sm):not(.perm) .hbr', '.hb.sm .hbr.kidorb']) {
@@ -275,7 +275,14 @@ async function verifyActive(page, theme) {
   }
   for (const sel of ['.sbn .i', '.ebn .i']) assert.equal((await styles(page, '#motion-panel ' + sel)).filter, 'none');
   for (const sel of ['.d-sbn-sub', '.d-ebn-sub']) assert.ok(Number((await styles(page, '#motion-panel ' + sel)).fontWeight) >= 800);
-  for (const sel of ['.spin', '.tk-qspin', '.xspinr', '.wb-history-spin']) await masked(page, '#motion-panel ' + sel);
+  for (const sel of ['.spin', '.xspinr', '.wb-history-spin']) await masked(page, '#motion-panel ' + sel);
+  // Tracker jobs use eight conic segments rather than the shared six-path mask.
+  const job = await animation(page, '#motion-panel .tk-job-spin', 'ws-step-rot', '1s');
+  assert.equal(job.animationTimingFunction, 'steps(8)');
+  assert.match(job.maskImage, /radial-gradient/);
+  assert.match(job.backgroundImage, /conic-gradient/);
+  assert.equal(job.width, '14px');
+  assert.equal(job.borderTopWidth, '0px');
   await masked(page, '#motion-panel .d-ov-status-dot', 'ws-step-rot', '::after');
   for (let i = 1; i <= 3; i++) {
     const s = await animation(page, '#motion-panel .ws-spin-blocks > i:nth-child(' + i + ')', 'ws-block-' + (i - 1), '0.5s');
@@ -361,7 +368,7 @@ async function pauseCoverage(page, theme) {
   await verifyFreeze(page, 'popover open');
   await page.evaluate(() => {
     document.documentElement.classList.remove('rpop-open');
-    document.querySelectorAll('#motion-panel .pulse,#motion-panel .dskel i,#motion-panel .cvox,#motion-panel [data-voice-span],#motion-panel .hud-ring,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-qspin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
+    document.querySelectorAll('#motion-panel .pulse,#motion-panel .dskel i,#motion-panel .cvox,#motion-panel [data-voice-span],#motion-panel .hud-ring,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-job-spin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
   });
   await verifyFreeze(page, 'popover host descendants');
   await page.evaluate(() => document.querySelectorAll('.rpop-motion-paused').forEach(e => e.classList.remove('rpop-motion-paused')));

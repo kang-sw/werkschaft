@@ -95,7 +95,7 @@
     if (row.hidden || row.hasAttribute("data-absorbed") || row.hasAttribute("data-turn-absorbed") ||
         row.hasAttribute("data-turn-live-absorbed") || row.getAttribute("data-mail-wake") === "suppressed") return true;
     if (row.hasAttribute("data-wb-folded") || row.hasAttribute("data-wb-clustered") || row.hasAttribute("data-wb-merged")) return false;
-    return typeof getComputedStyle === "function" && getComputedStyle(row).display === "none";
+    return row.style.display === "none";
   }
   function wbFoldSnapshot(box, live) {
       var tailRows = [];
