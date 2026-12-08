@@ -306,7 +306,7 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 type compactArchive struct {
 	secrets      []string
 	items        []wscompact.DialogItem
-	tools        []wscompact.ToolEvidence
+	tools        *wscompact.EvidenceCollector
 	order        uint64
 	selfCalls    map[string]bool
 	postCutStart int
@@ -335,7 +335,7 @@ func (a *compactArchive) markCheckpoint() {
 }
 
 func (a *compactArchive) hasPostCutDelta() bool {
-	return a != nil && (len(a.items) > a.postCutStart || len(a.tools) > 0)
+	return a != nil && (len(a.items) > a.postCutStart || a.tools.Len() > 0)
 }
 
 func (a *compactArchive) effectiveTicket() string {

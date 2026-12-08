@@ -17,7 +17,10 @@ func (a *compactArchive) nextOrder() uint64 {
 
 func (a *compactArchive) observeTool(kind wscompact.ToolEvidenceKind, callID, name, body string, binary bool) {
 	order := a.nextOrder()
-	a.tools = append(a.tools, wscompact.ToolEvidence{
+	if a.tools == nil {
+		a.tools = wscompact.NewEvidenceCollector(a.secrets...)
+	}
+	a.tools.Add(wscompact.ToolEvidence{
 		Kind: kind, ID: fmt.Sprintf("journal-%d", order), Seq: order,
 		CallID: callID, Tool: name, Body: body, Binary: binary,
 	})
@@ -26,7 +29,7 @@ func (a *compactArchive) observeTool(kind wscompact.ToolEvidenceKind, callID, na
 func (a *compactArchive) transcript(path string) *wscompact.Transcript {
 	return wscompact.BuildTranscript(wscompact.TranscriptInput{
 		Dialog: a.items[a.postCutStart:], Pointer: "Raw conversation log (relative to the session directory): " + path,
-		Tools:   wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: a.tools},
+		Tools:   a.tools.Set(),
 		Secrets: a.secrets, SharedOrder: true,
 	})
 }

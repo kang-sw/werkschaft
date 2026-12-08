@@ -68,7 +68,7 @@ func BuildTranscript(in TranscriptInput) *Transcript {
 	items := make([]DialogItem, 0, len(in.Dialog))
 	for _, item := range in.Dialog {
 		if item.Kind == DialogTool && item.ToolCallID != "" {
-			if _, ok := calls[item.ToolCallID]; ok {
+			if _, ok := calls[sha256.Sum256([]byte(item.ToolCallID))]; ok {
 				continue
 			}
 		}

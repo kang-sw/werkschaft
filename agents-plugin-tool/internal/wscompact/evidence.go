@@ -1,6 +1,9 @@
 package wscompact
 
-import "time"
+import (
+	"crypto/sha256"
+	"time"
+)
 
 // ToolEvidenceKind distinguishes a source call from its result.
 type ToolEvidenceKind string
@@ -28,6 +31,15 @@ type ToolEvidence struct {
 	Truncated  bool
 	Redacted   bool
 	Binary     bool
+
+	// Prepared candidates preserve source lengths and identities after bounding.
+	prepared      bool
+	rawBounded    bool
+	bodyCut       int
+	fieldCuts     [5]int
+	bodyBytes     int
+	callIdentity  [sha256.Size]byte
+	eventIdentity [sha256.Size]byte
 }
 
 // EvidenceStatus describes source availability independently of record count.
