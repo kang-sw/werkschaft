@@ -8,8 +8,8 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Spawn
 
-1. Run `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. When it reports `blocked_headings`, read that `## Blocked` section and treat it as blocking only if still current: report it and stop for a named ticket, or drop a queue-selected ticket and return to Select (reporting every blocker and stopping if none remain). Warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing.
-2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body; stop on blockers or populate facts via step 1.
+1. Run `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. When it reports `blocked_headings`, read that `## Blocked` section and treat it as blocking only if still current: report it and stop for a named ticket, or drop a queue-selected ticket and return to Select (reporting every blocker and stopping if none remain). Warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing or reported incomplete, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing or incomplete.
+2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body. If `flags:` reports blockers or contradicts Route Facts, re-check/re-dispatch or raise with the user rather than guessing; populate missing or incomplete facts via step 1.
 
 | Tier · scale | Worker playbook | Retry on `next: retry` |
 |---|---|---|
@@ -24,7 +24,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Handle the report
 
-- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language.
+- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
 - **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval). Send conflicts to Delegate, follow `### Git` on `review_watermark`, and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.

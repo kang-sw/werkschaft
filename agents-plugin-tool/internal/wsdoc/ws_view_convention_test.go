@@ -21,11 +21,11 @@ func TestReadConventionWsView(t *testing.T) {
 			"danger", "accent", "ok", "warn",
 			"formula", "HTML fragments", "blank line",
 			"stateDiagram-v2", "classDiagram", "erDiagram", "sequenceDiagram", "gantt",
-			"not-empty", "ws-set", "ws-toggle", "100%", "Fit",
-			"embedded 3-tier cards", "recessed detail body rendered inline",
-			"auto-sized for Dagre", "click focus/selection", "no detail popover or side-sheet",
-			"click-triggered detail popovers/side-sheets", "full 3-tier content directly",
-			"side sheets on wide panes", "beat rails",
+			"not-empty", "ws-set", "ws-toggle", "presence flags", "Never invent",
+			"auto-sized 3-tier inline cards", "body stacks below key",
+			"omit `w`/`h`", "initial node", "no popover",
+			"popovers/side-sheets", "overview + beats",
+			"single-escaped entities", "editorial",
 			"flowchart TD", "360–720px", "440–720px", `height="auto"`,
 		} {
 			if !strings.Contains(body, want) {

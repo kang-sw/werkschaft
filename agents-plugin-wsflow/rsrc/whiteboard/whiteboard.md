@@ -34,7 +34,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
     <wb:why?>rationale or context</wb:why>
     <wb:link?>supersedes <ws:wref q="12"/></wb:link>
   </wb:add>
-  <wb:state value="discussing|researching|waiting|implementing|awaiting-confirmation" owner?="..." eta_minutes?="15" on?="..."/>
+  <wb:state value="discussing|researching|waiting|implementing|awaiting-confirmation" owner?="..." eta_minutes?="15" on?="topic:<stem>|ticket:<stem>|owner|exec:<label>"/>
   <wb:eta minutes="30" reason="larger total when over budget"/>
   <wb:relate agent?="id:..." ticket?="stem" topic?="stem" role?="short label"/>
   <wb:unrelate agent?="id:..." ticket?="stem" topic?="stem"/>
@@ -44,6 +44,8 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 <wb:patch id="16" status?="open|withdrawn|superseded" class?="..." clear?="..."><!-- optional wb:add child fields --></wb:patch>
 <wb:floor id="99"/>
 ```
+
+- `wb:relate` links are non-blocking (`ticket` takes no `role`); blocking dependencies use `wb:state value="waiting" on="..."`.
 
 - **Items and patches:** classes are `policy`, `technical`, `announced`, and `check`; **only `policy`** takes options (`a`, `b`, `c`) and `wb:recommend` (`a: <why>`). Omit `id` to mint, or pass a ticket ID. Policy `value` is the letter (optionally `, <text>`) or empty for note-only replies (answer and re-ask); others use `ok`, `no`, or text. Mark vague readings `assumed="true"`. Patch statuses are `open`, `withdrawn`, or `superseded`; editing title, class, options, or reopening re-asks; policy conversion needs `status="open"`, `class="policy"`, and options together.
 - **Panels:** new panels need `recap`; reusing `name` or `id="pN"` versions them; `wb:change` patches the latest version (`wb:old` matches once; empty `wb:new` deletes). `src` snapshots once—re-post edits, never mix with body or `wb:change`, and post full HTML via `src` only. Panel payloads and `wb:option`/`wb:why`/`wb:recommend` take block Markdown (local `![alt](path)` images only; nothing external loads), titles take inline Markdown, HTML blocks stay HTML across blank lines until closed, and angle-bracket text like `` `Vec<T>` `` must be backtick-wrapped or it vanishes as an unknown HTML tag.

@@ -116,7 +116,7 @@ Inspect Tier-2 tools below via `ws/doc`:
 
 ### User alerts and alarms
 
-Call `ws/session.call_user` (`ws/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`.
+Call `ws/session.call_user` (`ws/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: runs finishing within 10s return a receipt next turn without waking; longer runs become exec jobs that wake on completion.
 
 ### User commands
 
@@ -241,8 +241,8 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Spawn
 
-1. Run `ws/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. When it reports `blocked_headings`, read that `## Blocked` section and treat it as blocking only if still current: report it and stop for a named ticket, or drop a queue-selected ticket and return to Select (reporting every blocker and stopping if none remain). Warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing.
-2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body; stop on blockers or populate facts via step 1.
+1. Run `ws/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. When it reports `blocked_headings`, read that `## Blocked` section and treat it as blocking only if still current: report it and stop for a named ticket, or drop a queue-selected ticket and return to Select (reporting every blocker and stopping if none remain). Warn and confirm if assigned elsewhere unless `not-assigned` was passed. If Route Facts are missing or reported incomplete, run **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", commit, and re-query once; stop if still missing or incomplete.
+2. Pick tier and scale via `### Risk Rubric` if you hold context (`risk.*` are hints); else run **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust its `tier:`, `scale:`, and `brief:` without reading the body. If `flags:` reports blockers or contradicts Route Facts, re-check/re-dispatch or raise with the user rather than guessing; populate missing or incomplete facts via step 1.
 
 | Tier · scale | Worker playbook | Retry on `next: retry` |
 |---|---|---|
@@ -257,7 +257,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Handle the report
 
-- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language.
+- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
 - **`done` + `next: merge`:** release any checkout, then call `ws/git.merge` (auto on `merge_confirm: skip`, else on approval). Send conflicts to Delegate, follow `### Git` on `review_watermark`, and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
@@ -289,11 +289,10 @@ Grade holistically and record tier, scale, and driving axes. **Low** is containe
 
 | Axis | Assess |
 |---|---|
-| Blast radius | Correctness, concurrency, invariants, and affected users. |
-| Ambiguity | Uncertainty in diagnosis or approach. |
-| Security and contract | Public interfaces, data contracts, security, or external boundaries. |
-| Coupling | Fit with architecture, conventions, and in-flight work. |
-| Verification | Exercised paths or docs are low; indirect coverage is moderate; unverified or self-rewritten tests are high. |
+| Correctness | Subtle bugs ordinary tests miss: concurrency, edge cases, cross-cutting invariants. |
+| Fit | Conflict with architecture, conventions, or known in-flight work versus an established pattern. |
+| Test | Exercised paths or docs are low; indirect coverage is moderate; unverified behavior or self-rewritten tests alone are high. |
+| Security or contract | Public interfaces, data contracts, security boundaries, or external consumer impact. |
 
 - **Tier:** `medium` for low-to-moderate risk; `large` for any High axis or compounding moderates; **`xlarge` proactively for multiple Highs or one costly, irreversible contract or security High**.
 - **Scale:** `large` when 2+ phases without Result land together or one cross-module phase has independent verification seams; `bounded` fits one worker context. `## Run`'s table governs.

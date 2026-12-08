@@ -1132,7 +1132,7 @@ func TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree(t *testing.
 	if count := strings.Count(got, "</"+ambientBlockName+">"); count != 1 {
 		t.Fatalf("ambient closing block count = %d, want 1: %q", count, got)
 	}
-	for _, forbidden := range []string{"# Interactive views", "v:mermaid height/title/active"} {
+	for _, forbidden := range []string{"# Interactive views", "presence flags"} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("ambient unexpectedly embeds ws-view convention %q: %q", forbidden, got)
 		}
