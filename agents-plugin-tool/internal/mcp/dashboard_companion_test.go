@@ -162,6 +162,7 @@ func TestCompanionWardrobeConfig(t *testing.T) {
 	}
 	mustWrite(t, filepath.Dir(path), filepath.Base(path), `{"overrides":{"dashboard.companion_outfit":"Street","dashboard.companion_hair":"-x",`+
 		`"dashboard.companion_eyes":"a b","dashboard.companion_attachments":"tail=","dashboard.companion_palette":"skin=red"}}`)
+	wsconfig.InvalidatePath(path) // Publish fixture bytes before checking value normalization.
 	got, err = dashboardCompanionConfig(catalog, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -491,6 +492,7 @@ func TestCompanionSceneConfigValidationAndPreservation(t *testing.T) {
 	}
 	for _, scene := range []string{"colosseum", "moraine"} {
 		mustWrite(t, filepath.Dir(path), filepath.Base(path), `{"overrides":{"dashboard.companion_stage_scene":"`+scene+`","dashboard.companion_stage_scene_tod":"blue","dashboard.companion_stage_scene_quality":"high"}}`)
+		wsconfig.InvalidatePath(path) // Publish fixture bytes before checking value normalization.
 		got, err := dashboardCompanionConfig(catalog, opts)
 		if err != nil || got.WindowMode != "bottom" || got.StageScene != scene || got.StageSceneTod != "blue" || got.StageSceneQuality != "high" {
 			t.Fatalf("scene: %+v, %v", got, err)

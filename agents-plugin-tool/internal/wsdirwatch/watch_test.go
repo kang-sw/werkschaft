@@ -1,6 +1,8 @@
 package wsdirwatch
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -345,4 +347,72 @@ func TestWatchReportsRemovedAndMovedDir(t *testing.T) {
 		stop()
 		stop()
 	})
+}
+
+func TestWatchReportsAncestorNamespaceReplacement(t *testing.T) {
+	for _, depth := range []int{1, 2, 3} {
+		t.Run(fmt.Sprint(depth), func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			dir := filepath.Join(root, "a", "b", "c", "cfg")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			failedCh := make(chan struct{}, 1)
+			stop, err := Start(dir, func(string) {}, func() { notifySignal(failedCh) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(stop)
+			moved := dir
+			for range depth {
+				moved = filepath.Dir(moved)
+			}
+			if err := os.Rename(moved, filepath.Join(root, "retired")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"new":true}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.WaitSignal(t, "ancestor move invalidates namespace trust", failedCh)
+			stop()
+			changedCh := make(chan struct{}, 1)
+			stop, err = Start(dir, func(string) { notifySignal(changedCh) }, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(stop)
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"new":false}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.WaitSignal(t, "replacement directory delivers later edit", changedCh)
+		})
+	}
+}
+
+func TestNamespaceAdmissionFailureClosesAllAcquiredWatches(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	dir := filepath.Join(root, "a", "cfg")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, failLeaf := range []bool{false, true} {
+		t.Run(fmt.Sprint(failLeaf), func(t *testing.T) {
+			starts, stops := 0, 0
+			enteredLeaf := false
+			injected := errors.New("injected namespace admission failure")
+			_, err := startWithNamespace(dir, func(string) {}, func() {}, func(_ string, _ func()) (func(), error) {
+				if starts == 1 && !failLeaf {
+					return nil, injected
+				}
+				starts++
+				return func() { stops++ }, nil
+			}, func(string, func(string), func()) (func(), error) { enteredLeaf = true; return nil, injected })
+			if !errors.Is(err, injected) || starts != stops || enteredLeaf != failLeaf {
+				t.Fatalf("err=%v starts=%d stops=%d enteredLeaf=%v", err, starts, stops, enteredLeaf)
+			}
+		})
+	}
 }

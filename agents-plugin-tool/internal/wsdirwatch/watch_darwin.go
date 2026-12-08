@@ -39,6 +39,14 @@ type darwinWatcher struct {
 }
 
 func platformStart(dir string, changed func(string), failed func()) (func(), error) {
+	return startDarwinDirectory(dir, changed, failed, false)
+}
+
+func platformNamespaceStart(dir string, invalid func()) (func(), error) {
+	return startDarwinDirectory(dir, nil, invalid, true)
+}
+
+func startDarwinDirectory(dir string, changed func(string), failed func(), namespace bool) (func(), error) {
 	wsstate.CountFileIO("open")
 	dirFD, err := unix.Open(dir, unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -53,12 +61,16 @@ func platformStart(dir string, changed func(string), failed func()) (func(), err
 	unix.CloseOnExec(kq)
 
 	wsstate.CountFileIO("watch")
+	flags := uint32(darwinDirFlags)
+	if namespace {
+		flags = unix.NOTE_DELETE | unix.NOTE_RENAME | unix.NOTE_REVOKE
+	}
 	initial := []unix.Kevent_t{
 		{
 			Ident:  uint64(dirFD),
 			Filter: unix.EVFILT_VNODE,
 			Flags:  unix.EV_ADD | unix.EV_CLEAR,
-			Fflags: darwinDirFlags,
+			Fflags: flags,
 		},
 		{
 			Ident:  1,
@@ -83,9 +95,11 @@ func platformStart(dir string, changed func(string), failed func()) (func(), err
 		failed:   failed,
 	}
 
-	if err := w.syncFiles(); err != nil {
-		w.closeAll()
-		return nil, err
+	if !namespace {
+		if err := w.syncFiles(); err != nil {
+			w.closeAll()
+			return nil, err
+		}
 	}
 
 	go w.run()

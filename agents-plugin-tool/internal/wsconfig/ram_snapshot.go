@@ -41,11 +41,13 @@ type fileSnapshot struct {
 	effective, global         Config
 }
 type configDirectory struct {
-	revision  atomic.Uint64
-	healthy   atomic.Bool
-	rearm     atomic.Bool
-	stop      func()
-	attempted time.Time
+	revision     atomic.Uint64
+	healthy      atomic.Bool
+	rearm        atomic.Bool
+	recover      atomic.Bool
+	lastRecovery time.Time
+	stop         func()
+	attempted    time.Time
 }
 type agentSnapshot struct {
 	global, project *fileSnapshot
@@ -99,7 +101,7 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		} else if name == "" || configWatchNameEqual(name, "config.json") {
 			d.revision.Add(1)
 		}
-	}, func() { d.healthy.Store(false); d.revision.Add(1) })
+	}, func() { d.healthy.Store(false); d.recover.Store(true); d.revision.Add(1) })
 	if err != nil || stop == nil {
 		d.healthy.Store(false)
 	}
@@ -138,8 +140,16 @@ func configSnapshotLocked(path string) (*fileSnapshot, error) {
 		d = &configDirectory{}
 		snapshots.dirs[dir] = d
 		d.start(dir, now)
-	} else if d.rearm.Swap(false) || (!d.healthy.Load() && now.Sub(d.attempted) >= configRevalidate) {
-		d.start(dir, now)
+	} else {
+		// Permit prompt recovery once, then retain the bounded retry interval if
+		// native admission succeeds but immediately fails again under a burst.
+		recovery := d.recover.Swap(false) && (d.lastRecovery.IsZero() || now.Sub(d.lastRecovery) >= configRevalidate)
+		if d.rearm.Swap(false) || recovery || (!d.healthy.Load() && now.Sub(d.attempted) >= configRevalidate) {
+			if recovery {
+				d.lastRecovery = now
+			}
+			d.start(dir, now)
+		}
 	}
 	snapshots.clock++
 	revision := d.revision.Load()

@@ -51,6 +51,14 @@ type linuxWatcher struct {
 }
 
 func platformStart(dir string, changed func(string), failed func()) (func(), error) {
+	return startLinuxDirectory(dir, linuxWatchMask, changed, failed)
+}
+
+func platformNamespaceStart(dir string, invalid func()) (func(), error) {
+	return startLinuxDirectory(dir, unix.IN_ONLYDIR|unix.IN_DELETE_SELF|unix.IN_MOVE_SELF, nil, invalid)
+}
+
+func startLinuxDirectory(dir string, mask uint32, changed func(string), failed func()) (func(), error) {
 	wsstate.CountFileIO("open")
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
@@ -58,7 +66,7 @@ func platformStart(dir string, changed func(string), failed func()) (func(), err
 	}
 	file := os.NewFile(uintptr(fd), "wsdirwatch-inotify")
 	wsstate.CountFileIO("watch")
-	if _, err := unix.InotifyAddWatch(fd, dir, linuxWatchMask); err != nil {
+	if _, err := unix.InotifyAddWatch(fd, dir, mask); err != nil {
 		_ = file.Close()
 		return nil, err
 	}

@@ -131,7 +131,7 @@ func TestRAMSnapshotWatcherFailureAndRecovery(t *testing.T) {
 	starts, stops := 0, 0
 	startConfigWatch = func(_ string, _ func(string), failure func()) (func(), error) {
 		starts++
-		if starts == 1 {
+		if starts == 1 || starts == 3 {
 			return nil, errors.New("native setup failure")
 		}
 		failed = failure
@@ -331,5 +331,89 @@ func TestRAMSnapshotPublicationCannotSwallowExternalEvent(t *testing.T) {
 	got, err := loadConfigView(path, "test")
 	if err != nil || got.Overrides["x"] != "external" {
 		t.Fatalf("publication swallowed external revision: %+v %v", got, err)
+	}
+}
+
+func TestRAMSnapshotAncestorReplacementRearms(t *testing.T) {
+	for _, depth := range []int{1, 2, 3} {
+		t.Run(fmt.Sprint(depth), func(t *testing.T) {
+			CloseWatchers()
+			t.Cleanup(CloseWatchers)
+			root := wstestutil.CanonicalTempDir(t)
+			dir := filepath.Join(root, "a", "b", "c", "cfg")
+			path := filepath.Join(dir, "config.json")
+			write := func(value string) {
+				t.Helper()
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(`{"overrides":{"x":"`+value+`"}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wait := func(value string) {
+				t.Helper()
+				wstestutil.Wait(t, "ancestor replacement config "+value, func() (bool, string) {
+					cfg, err := loadConfigView(path, "test")
+					return err == nil && cfg.Overrides["x"] == value, fmt.Sprintf("%+v %v", cfg, err)
+				})
+			}
+			write("old")
+			wait("old")
+			ancestor := dir
+			for range depth {
+				ancestor = filepath.Dir(ancestor)
+			}
+			if err := os.Rename(ancestor, filepath.Join(root, "retired")); err != nil {
+				t.Fatal(err)
+			}
+			write("new")
+			wait("new")
+			// A fresh subscription must cover subsequent edits to the replacement.
+			write("edited")
+			wait("edited")
+			snapshots.Lock()
+			healthy := snapshots.dirs[dir].healthy.Load()
+			snapshots.Unlock()
+			if !healthy {
+				t.Fatal("namespace replacement never recovered native trust")
+			}
+		})
+	}
+}
+
+func TestRAMSnapshotRepeatedNativeFailuresKeepRetryBounded(t *testing.T) {
+	CloseWatchers()
+	original := startConfigWatch
+	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
+	starts, stops := 0, 0
+	var fail func()
+	startConfigWatch = func(_ string, _ func(string), failed func()) (func(), error) {
+		starts++
+		fail = failed
+		return func() { stops++ }, nil
+	}
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+	read := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"overrides":{"x":"`+value+`"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadConfigView(path, "test")
+		if err != nil || cfg.Overrides["x"] != value {
+			t.Fatalf("%+v %v", cfg, err)
+		}
+	}
+	read("one")
+	fail()
+	read("two") // First failure recovers immediately.
+	fail()
+	read("three") // Repeated failure reloads but does not churn native setup.
+	if starts != 2 {
+		t.Fatalf("repeated failure made %d native admissions, want2", starts)
+	}
+	CloseWatchers()
+	if stops != starts {
+		t.Fatalf("stopped %d/%d watchers", stops, starts)
 	}
 }
