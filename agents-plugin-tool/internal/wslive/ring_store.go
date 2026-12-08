@@ -541,6 +541,10 @@ func readSegmentNames(path string) ([]string, error) {
 // Non-ErrNotExist segment read errors are returned rather than silently
 // dropping the newest segment and resetting segSeq to 0.
 func loadRingDir(dir string, cutTail bool) (loadedRing, error) {
+	return loadRingDirMode(dir, cutTail, false)
+}
+
+func loadRingDirMode(dir string, cutTail, strict bool) (loadedRing, error) {
 	dirEntries, err := wsstate.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return loadedRing{}, nil
@@ -578,7 +582,7 @@ func loadRingDir(dir string, cutTail bool) (loadedRing, error) {
 		isNewest := i == len(segSeqs)-1
 		recs, size, torn, rerr := readSegmentFile(path, cutTail && isNewest)
 		if rerr != nil {
-			if errors.Is(rerr, fs.ErrNotExist) {
+			if errors.Is(rerr, fs.ErrNotExist) && !strict {
 				if isNewest {
 					// Preserve monotonic sequence so we never reopen seg-1.
 					lastSeq = seq
@@ -617,6 +621,8 @@ func loadRingDir(dir string, cutTail bool) (loadedRing, error) {
 		}
 		if rec, ok := readLegacyRingEntry(dir, name); ok {
 			byName[name] = rec
+		} else if strict {
+			return loadedRing{}, fmt.Errorf("incomplete conversation ring: cannot read legacy entry %s", name)
 		}
 	}
 
@@ -1321,6 +1327,17 @@ func ReadRingRecords(dir string) ([]RingRecord, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	return loaded.records, nil
+}
+
+// ReadRingRecordsForReconcile reads an authoritative disk snapshot. Unlike
+// tolerant display reads, a failed legacy read rejects the snapshot so index
+// reconciliation cannot interpret temporary unreadability as retention removal.
+func ReadRingRecordsForReconcile(dir string) ([]RingRecord, error) {
+	loaded, err := loadRingDirMode(filepath.Clean(dir), false, true)
+	if err != nil {
 		return nil, err
 	}
 	return loaded.records, nil
