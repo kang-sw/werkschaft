@@ -5,7 +5,12 @@ function fixture() {
   const board=h.mount('<div class="board"><section class="topic" data-topic="existing"></section><button class="closed-more" data-closed-next="30" data-closed-more="10"></button></div>').firstElementChild;
   const proto=Object.getPrototypeOf(board);
   proto.replaceChild=function(n,old){this.insertBefore(n,old);this.removeChild(old);return old;};
-  const q=(s,r=board)=>Array.from(r.querySelectorAll(s));
+  // Match selectors against the document before restricting descendants, as
+  // native querySelectorAll allows the scoped root to match an ancestor part.
+  const q=(s,r=board)=>{
+    let tree=r;while(tree.parentNode)tree=tree.parentNode;
+    return Array.from(tree.querySelectorAll(s)).filter(n=>n!==r&&r.contains(n));
+  };
   Object.assign(c,{window:h.window,doc:h.document,boardSwapGen:0,rid:'r',boardPaged:{},boardSeen:{},
     q,boardQ:s=>q(s),frag:html=>h.parse(html),requestAnimationFrame:fn=>frames.push(fn),
     fetch:()=>new Promise(resolve=>requests.push(resolve)),boardKeep:()=>{calls.push('keep');return {h:{apply(){calls.push('apply');}}};},
@@ -54,6 +59,7 @@ test('closed topics install two per frame, decorate only inserted scopes and fin
 test('morph between batches carries the committed page, recomputes cursor and leaves a clickable tail',async()=>{
   const f=fixture(),p=f.c.loadClosed(f.btn);
   await respond(f,page(5));f.step();
+  assert.equal(f.q(".closed-page > section.topic",f.q(".closed-page")[0]).length,2,"scoped ancestor selector includes direct children");
   f.c.morphBoard(f.board,topic('old0')+'<button class="closed-more" data-closed-next="31" data-closed-more="9"></button>');
   const tail=f.q('button.closed-more').at(-1);
   assert.ok(tail&&tail.isConnected);assert.equal(tail.getAttribute('data-closed-next'),'32');assert.equal(tail.getAttribute('data-closed-more'),'8');

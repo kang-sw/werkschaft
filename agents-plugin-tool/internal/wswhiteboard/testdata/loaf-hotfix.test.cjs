@@ -7,7 +7,7 @@ const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), '
 test('automatic hydration uses slices while explicit owner hydration uses guarded microtasks', async () => {
   const src = asset('stream-hydrate.js').split('function enqueueHydrate(')[1].split('function hydrateTopic(')[0];
   const calls = [], queue = [];
-  const ctx = {historyEpoch: 1, hydrateQueue: queue, hydrateScheduled: null,
+  const ctx = {window: {setTimeout}, historyEpoch: 1, hydrateQueue: queue, hydrateScheduled: null,
     scheduleSlice: f => {calls.push('slice'); return f;}, runHydrateSlice() {},
     advanceHydrate(job) { const cancelled = job.epoch !== ctx.historyEpoch; if (!cancelled) calls.push('hydrate'); job.onDone(cancelled ? 0 : 1, cancelled); return true; }};
   vm.createContext(ctx);

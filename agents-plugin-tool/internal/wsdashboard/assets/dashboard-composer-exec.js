@@ -186,12 +186,12 @@
     ctext.addEventListener("input", function () {
       var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: ctext.wsc && ctext.wsc.editor || ctext }, true) : null;
       try {
-      var t = cexecTrack;
-      if (!t || !t.intact) return;
-      var sel = cexecSel;
-      cexecSel = null;
-      var append = sel && sel[0] === sel[1] && sel[0] === sel[2] && sel[2] === t.cur.length && ctext.value.length >= t.cur.length && ctext.value.indexOf(t.cur) === 0;
-      if (append) t.cur = ctext.value; else t.intact = false;
+        var t = cexecTrack;
+        if (!t || !t.intact) return;
+        var sel = cexecSel;
+        cexecSel = null;
+        var append = sel && sel[0] === sel[1] && sel[0] === sel[2] && sel[2] === t.cur.length && ctext.value.length >= t.cur.length && ctext.value.indexOf(t.cur) === 0;
+        if (append) t.cur = ctext.value; else t.intact = false;
       } finally { if (inputTok) inputJank.end(inputTok); }
     });
   }

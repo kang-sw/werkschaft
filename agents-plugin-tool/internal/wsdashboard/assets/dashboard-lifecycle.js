@@ -5,14 +5,14 @@
   function bootSession() {
     function step(op, fn) { return swapStep(op, fn); }
     step("mountBoard", function () {
-    if (cardBoard && !window.WsCards.bound()) {
-      var wasBooting = window.wsDashboardBooting;
-      window.wsDashboardBooting = true;
-      try {
-        if (typeof mountBoardFiles === "function") mountBoardFiles();
-        mountBoardCards();
-      } finally { window.wsDashboardBooting = wasBooting; }
-    }
+      if (cardBoard && !window.WsCards.bound()) {
+        var wasBooting = window.wsDashboardBooting;
+        window.wsDashboardBooting = true;
+        try {
+          if (typeof mountBoardFiles === "function") mountBoardFiles();
+          mountBoardCards();
+        } finally { window.wsDashboardBooting = wasBooting; }
+      }
     });
     step("bootPanes", function () {
       bootingPanes = true;

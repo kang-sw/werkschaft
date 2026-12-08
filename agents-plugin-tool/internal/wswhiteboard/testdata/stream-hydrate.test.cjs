@@ -107,3 +107,27 @@ test('slice labels survive pause and resume and internal spans end even on excep
   await assert.rejects(h.stepOneIdleSlice(),/sentinel/);
   assert.equal(log.at(-1),'end');
 });
+
+test('owner hydration completes a large paused topic through bounded task transfers',async()=>{
+  const h=world(),board=h.mount(topicHtml('large',{lazy:true,gapCount:200,anchor:201}));
+  h.document.hidden=true;
+  const p=h.window.phase4.enqueue(board,[{name:'large',html:topicHtml('large',{gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201})}],null,null,{immediate:true});
+  await h.drainMicrotasks();
+  assert.equal(board.querySelector('template').content.children.length,0);
+  for(let i=0;i<20&&h.timerQueue.size;i++){timers(h);await h.drainMicrotasks();}
+  assert.equal(await p,1);
+  assert.equal(board.querySelector('template').content.children.length,200);
+  assert.equal(h.stat.readTasks.promise||0,0);
+});
+test('replaced virtual roots abandon staged hydration at the next transfer boundary',async()=>{
+  const h=world(),board=h.mount('<div></div>');
+  const detached=h.parse(topicHtml('large',{lazy:true,gapCount:200,anchor:201})).firstElementChild;
+  let retained=[detached];
+  const p=h.window.phase4.enqueue(board,[{name:'large',html:topicHtml('large',{gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201})}],()=>retained);
+  await h.stepOneIdleSlice();
+  retained=[];
+  while(await h.stepOneIdleSlice()){}
+  assert.equal(await p,0);
+  assert.equal(detached.querySelector('template').content.children.length,0);
+  assert.equal(detached.querySelector('.history-gap').hasAttribute('data-lazy'),true);
+});

@@ -57,7 +57,7 @@
     function attached(n) {
       // A retained virtual body is detached intentionally; its owner job
       // validates the live root and the current detached-root membership.
-      return (!validRoot || validRoot()) && (roots || []).some(function (r) { return r && (r === n || r.contains(n)); });
+      return (!validRoot || validRoot(n)) && (roots || []).some(function (r) { return r && (r === n || r.contains(n)); });
     }
     (roots || []).forEach(function (r) {
       if (!r || r.nodeType !== 1) return;
@@ -149,7 +149,9 @@
     });
     if (hasDetached) work.push(function () {
       var current = getDetachedRoots(t.name) || [];
-      return fillRoots(detached.filter(function (r) { return current.indexOf(r) >= 0; }), full, work);
+      return fillRoots(detached.filter(function (r) { return current.indexOf(r) >= 0; }), full, work, function (n) {
+        return (getDetachedRoots(t.name) || []).some(function (r) { return detached.indexOf(r) >= 0 && (r === n || r.contains(n)); });
+      });
     });
     if (own) drainHydrateWork(work, Infinity);
     return work.filled || 0;
@@ -194,7 +196,9 @@
       function run() {
         if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch,
           onDone: function (n, cancelled) { total += n; if (onEachDone) onEachDone(list[index], n, cancelled); } };
-        if (advanceHydrate(job)) { job = null; index++; }
+        var jank = window.WsJank, tok = jank ? jank.begin('slice', { op: 'wb-history:hydrate', site: 'owner' }, true) : null, done;
+        try { done = advanceHydrate(job); } finally { if (tok) jank.end(tok); }
+        if (done) { job = null; index++; }
         if (index === list.length) { resolve(total); return; }
         if (epoch !== historyEpoch) Promise.resolve().then(run);
         else window.setTimeout(run, 0);

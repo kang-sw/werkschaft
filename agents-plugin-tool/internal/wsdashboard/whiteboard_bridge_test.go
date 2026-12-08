@@ -230,7 +230,7 @@ func TestBoardHistoryClosedPagingSkipsMaterializedTopics(t *testing.T) {
 	loader := whiteboardBridgeFunctions(t, js, "loadClosed")
 	// A topic not yet on the board stays in the page (its clone also feeds the
 	// viewed staging cache); a materialized one becomes a count-preserving slot.
-	if !regexp.MustCompile(`if \(!boardTopicPresent\(name\)\) \{[^\n}]*return; \}`).MatchString(loader) || !strings.Contains(loader, `s.setAttribute("data-slot", name)`) {
+	if !strings.Contains(loader, `if (boardTopicPresent(name)) {`) || !strings.Contains(loader, `t.setAttribute("data-slot", name)`) || !strings.Contains(loader, `page.insertBefore(t, tailBtn)`) {
 		t.Fatal("closed paging does not replace already materialized topics with count-preserving slots")
 	}
 	runNode(t, "closed topic deduplication", `

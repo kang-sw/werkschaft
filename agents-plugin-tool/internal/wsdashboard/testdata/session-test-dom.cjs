@@ -110,6 +110,19 @@ function makeEl(tag = 'div', cls = '', text = '') {
       if (on) el.setAttribute(k, ''); else el.removeAttribute(k);
       return on;
     },
+    // HUD rank insignia use native fragment insertion during session boot.
+    insertAdjacentHTML(position, html) {
+      if (position !== 'beforeend') throw Error('unsupported insertion position ' + position);
+      const stack = [el];
+      for (const token of String(html).matchAll(/<(\/?)([\w-]+)([^>]*?)>|([^<]+)/g)) {
+        if (token[4]) { stack.at(-1)._text += token[4]; continue; }
+        if (token[1]) { stack.pop(); continue; }
+        const child = makeEl(token[2]);
+        for (const attr of token[3].matchAll(/([\w:-]+)="([^"]*)"/g)) child.setAttribute(attr[1], attr[2]);
+        stack.at(-1).appendChild(child);
+        if (!token[3].endsWith('/')) stack.push(child);
+      }
+    },
     appendChild(child) { return el.insertBefore(child, null); },
     insertBefore(child, ref) {
       if (child && child.isFrag) {

@@ -571,12 +571,12 @@
     function onInput() {
       var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: field.wsc && field.wsc.editor || field }, true) : null;
       try {
-      tabOut = false;
-      trackMentions();
-      syncGrow();
-      syncMarkdown();
-      if (draftAdapter && typeof draftAdapter.set === "function") draftAdapter.set(field.value);
-      if (typeof opts.onChange === "function") opts.onChange(field.value, api);
+        tabOut = false;
+        trackMentions();
+        syncGrow();
+        syncMarkdown();
+        if (draftAdapter && typeof draftAdapter.set === "function") draftAdapter.set(field.value);
+        if (typeof opts.onChange === "function") opts.onChange(field.value, api);
       } finally { if (inputTok) inputJank.end(inputTok); }
     }
 
