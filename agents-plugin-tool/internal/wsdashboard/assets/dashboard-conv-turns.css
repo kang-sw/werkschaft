@@ -406,6 +406,5 @@
 .wbupdate-reply-more:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
 .wbupdate-reply-more[hidden], .wbupdate-reply-more[aria-expanded="true"] .wbupdate-reply-open, .wbupdate-reply-more:not([aria-expanded="true"]) .wbupdate-reply-close { display: none; }
 .wbupdate-reply-cut { color: var(--wb-muted-fg); font-weight: 800; letter-spacing: .5px; cursor: help; }
-.wbupdate-reply-jump { display: inline-flex; align-items: center; height: 18px; margin-right: 2px; padding: 0 7px 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); color: var(--wb-primary); font: 600 11px/18px var(--wb-mono); text-decoration: none; white-space: nowrap; }
-.wbupdate-reply-jump:hover { background: color-mix(in srgb, var(--wb-primary) 20%, transparent); }
-.wbupdate-reply :is(.wbupdate-reply-more, .wbupdate-reply-jump):focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.wbupdate-reply-jump { margin-right: 2px; color: var(--wb-primary); white-space: nowrap; }
+.wbupdate-reply :is(.wbupdate-reply-more, .wbupdate-reply-jump):focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 4px; }
