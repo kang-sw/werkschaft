@@ -100,7 +100,7 @@ the `wb:panel`, `wb:log`, `wb:reply`, `wb:add`, `wb:state`, `wb:eta`,
 | `wb:panel` | `recap?`, `id?`, `name?`, `src?` | payload, `wb:change` bundles, or none with `src` |
 | `wb:change` | none | one `wb:old` and one `wb:new` |
 | `wb:log` | none | one line of inline Markdown |
-| `wb:reply` | `about?` | compact block Markdown (`<ws:wref>` allowed; no HTML, images, or active `wb:`/`ws:view`) |
+| `wb:reply` | `about?` | compact block Markdown (`<ws:wref>` allowed; no HTML, images, or active `<wb:...>`/`<ws:view>`) |
 | `wb:add` | `id?`, `class` | `wb:title`, `wb:option`..., `wb:recommend?`, `wb:why?`, `wb:link`... |
 | `wb:state` | `value`, `owner?`, `eta_minutes?`, `on?` | none |
 | `wb:eta` | `minutes`, `reason` | none |
