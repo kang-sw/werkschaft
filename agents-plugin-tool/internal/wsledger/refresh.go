@@ -3,6 +3,7 @@ package wsledger
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"time"
 )
@@ -119,12 +120,45 @@ func (l *Ledger) checkSignatures(ctx context.Context) error {
 	if len(oids) == 0 {
 		return nil
 	}
-	res, err := l.git.verifySigs(ctx, oids, allowedSigners(l.genesis.roles, list, l.claims))
+	allowed := allowedSigners(l.genesis.roles, list, l.claims)
+	digest := canonicalSignersDigest(allowed)
+	path := filepath.Join(l.opts.Dir, sigCacheFile)
+	if l.sigDisk == nil || l.sigDiskDigest != digest {
+		l.sigDisk, l.sigDiskStale = loadSigCache(path, digest)
+		l.sigDiskDigest = digest
+	}
+	misses := oids[:0]
+	for _, oid := range oids {
+		if info, ok := l.sigDisk[oid]; ok {
+			l.sigCache[oid] = info
+		} else {
+			misses = append(misses, oid)
+		}
+	}
+	if len(misses) == 0 {
+		return nil
+	}
+	res, err := l.git.verifySigs(ctx, misses, allowed)
 	if err != nil {
 		return err
 	}
+	newEntries := map[string]sigInfo{}
 	for oid, info := range res {
 		l.sigCache[oid] = info
+		if persistableSig(info) {
+			newEntries[oid] = info
+			l.sigDisk[oid] = info
+		}
+	}
+	if len(newEntries) > 0 {
+		// This cache is best effort: a failed write never fails refresh.
+		if l.sigDiskStale > 0 && l.sigDiskStale > len(l.sigDisk) {
+			if compactSigCache(path, digest, l.sigDisk) == nil {
+				l.sigDiskStale = 0
+			}
+		} else {
+			_ = appendSigCache(path, digest, newEntries)
+		}
 	}
 	return nil
 }

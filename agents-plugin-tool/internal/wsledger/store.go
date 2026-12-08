@@ -124,6 +124,9 @@ type Ledger struct {
 	refs           map[string]*refState  // member ref -> parsed history
 	claims         map[string]*commitRec // member id -> claim commit
 	sigCache       map[string]sigInfo
+	sigDiskDigest  string
+	sigDisk        map[string]sigInfo
+	sigDiskStale   int
 	badRefs        []Warning
 
 	// Attachments (attach.go).
