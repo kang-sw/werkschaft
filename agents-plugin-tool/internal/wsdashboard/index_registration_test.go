@@ -113,7 +113,7 @@ func TestIndexRegistrationRemovalVisibilityAndDeferredHooks(t *testing.T) {
 	if removed != 0 || changed != 0 {
 		t.Fatal("listener ran a lane hook synchronously")
 	}
-	x.RefreshSession(reg.ReplyID)
+	x.Refresh()
 	if removed != 1 || changed != 1 {
 		t.Fatalf("deferred hooks: removed=%d changed=%d", removed, changed)
 	}

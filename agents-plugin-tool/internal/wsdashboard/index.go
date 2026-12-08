@@ -377,6 +377,13 @@ func (x *Index) Refresh() {
 			gone = append(gone, id)
 		}
 	}
+	for id, state := range x.registrations {
+		if state.removed != nil && !seen[id] {
+			// A listener already hid this row. A synchronous sweep must still
+			// finish its normal removal hooks, even if its async read is queued.
+			gone = append(gone, id)
+		}
+	}
 	x.mu.Unlock()
 	for _, id := range gone {
 		// A listing omits unreadable registrations too. Confirm absence;
