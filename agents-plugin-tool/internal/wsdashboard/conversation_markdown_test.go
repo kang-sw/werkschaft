@@ -38,7 +38,7 @@ func TestLeadReplyRendersAsMarkdown(t *testing.T) {
 	text := "# Plan\n\n- one\n- two\n\n```go\nfmt.Println(1)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
 	html := leadMarkdownView(t, []wslive.RingEntry{{Kind: wslive.RingReply, Text: text}}, "")
 	for _, want := range []string{
-		`<div class="bub md">`, "<h1>Plan</h1>", "<li>one</li>", `<pre><code class="language-go">fmt.Println(1)`, "<table>", "<td>2</td>",
+		`<div class="bub md">`, "<h1>Plan</h1>", "<li>one</li>", `<pre><code class="language-go">fmt.<span class="wb-hl-nf">Println</span>(<span class="wb-hl-m">1</span>)`, "<table>", "<td>2</td>",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("reply lacks %q:\n%s", want, html)

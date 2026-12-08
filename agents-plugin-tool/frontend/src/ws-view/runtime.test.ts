@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import { bootstrapClassicViews } from "./bootstrap.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
 import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
+import { enhanceCodeBlocks } from "./code-blocks.ts";
 import type { MountTargetWithDiff } from "./compiler.ts";
 import type { DiagramController, DiffPayload, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
 
@@ -35,6 +36,7 @@ class FixtureNode {
   offsetWidth = 240;
   offsetHeight = 120;
   focusCount = 0;
+  value = "";
   private text = "";
   readonly style: Record<string, string | ((name: string, value: string) => void)> = {
     setProperty: (name: string, value: string) => { this.style[name] = value; }
@@ -71,6 +73,7 @@ class FixtureNode {
   get classList() {
     const tokens = () => this.className.split(/\s+/).filter(Boolean);
     return {
+      [Symbol.iterator]: () => tokens()[Symbol.iterator](),
       contains: (name: string) => tokens().includes(name),
       add: (...names: string[]) => { this.className = [...new Set([...tokens(), ...names])].join(" "); },
       remove: (...names: string[]) => { this.className = tokens().filter(n => !names.includes(n)).join(" "); },
@@ -132,6 +135,8 @@ class FixtureNode {
   matches(selector: string): boolean {
     return selector.split(",").some(raw => {
       const s = raw.trim().replace(/\\:/g, ":");
+      const child = s.split(/\s*>\s*/);
+      if (child.length === 2) return this.matches(child[1]!) && !!this.parentNode?.matches(child[0]!);
       if (s === "*") return this.nodeType === 1;
       const tag = /^[\w:-]+/.exec(s)?.[0];
       if (tag && this.tagName.toLowerCase() !== tag.toLowerCase()) return false;
@@ -153,6 +158,15 @@ class FixtureNode {
   querySelector(selector: string): FixtureNode | null { return this.querySelectorAll(selector)[0] || null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }; }
   focus(): void { this.focusCount++; }
+  select(): void {}
+  remove(): void { this.parentNode?.removeChild(this); }
+  cloneNode(deep = false): FixtureNode {
+    const clone = new FixtureNode(this.tagName, this.ownerDocument, this.nodeType);
+    for (const [key, value] of this.attrs) clone.setAttribute(key, value);
+    clone.text = this.text;
+    if (deep) this.childNodes.forEach(child => clone.appendChild(child.cloneNode(true)));
+    return clone;
+  }
   addEventListener(type: string, listener: Listener): void {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type)!.add(listener);
@@ -261,6 +275,91 @@ function requireNode(parent: FixtureNode, selector: string): FixtureNode {
   assert.ok(node, selector);
   return node;
 }
+
+test("code compiler retains only language and renderer token classes in code context", async t => {
+  const f = fixture(t);
+  const { root, view } = f.mount('<ws:view><v:article><pre><code class="language-c++ language-C language-bad.bad arbitrary"><span class="wb-hl-k wb-hl-kt wb-hl-kc wb-hl-nf wb-hl-nt wb-hl-na wb-hl-s wb-hl-m wb-hl-c wb-hl-cp wb-hl-evil wb-diff-add wb-diff-remove wb-diff-hunk wb-diff-file wb-diff-evil arbitrary" onclick="bad()" style="position:fixed">first\nsecond\n</span></code></pre><span class="language-go wb-hl-k wb-diff-add arbitrary">outside</span></v:article></ws:view>');
+  await view.ready;
+  const code = requireNode(root, "code");
+  assert.equal(code.className, "language-c++");
+  const token = requireNode(code, ".wb-hl-k");
+  assert.equal(token.className, "wb-hl-k wb-hl-kt wb-hl-kc wb-hl-nf wb-hl-nt wb-hl-na wb-hl-s wb-hl-m wb-hl-c wb-hl-cp wb-diff-add wb-diff-remove wb-diff-hunk wb-diff-file");
+  assert.equal(token.hasAttribute("onclick"), false);
+  assert.equal(token.hasAttribute("style"), false);
+  const outside = root.querySelectorAll("span").find(el => el.textContent === "outside")!;
+  assert.equal(outside.className, "");
+  assert.equal(requireNode(root, ".wsv-code-language").textContent, "c++");
+});
+
+test("code copy captures original source while wrap preserves multiline nested tokens and numbering", async t => {
+  const f = fixture(t);
+  const copies: string[] = [];
+  let success = true;
+  Object.assign(f.doc, { execCommand(command: string) {
+    assert.equal(command, "copy");
+    copies.push(requireNode(f.doc.body, "textarea").value);
+    return success;
+  } });
+  const { root, view } = f.mount('<ws:view><pre><code class="language-go"><span class="wb-hl-c">/* first\n\n<span class="wb-hl-s">nested\nlast</span> */</span>\n</code></pre></ws:view>');
+  await view.ready;
+  const code = requireNode(root, "code"), source = "/* first\n\nnested\nlast */\n";
+  assert.equal(code.textContent, source);
+  const lines = code.querySelectorAll(".wsv-code-line");
+  assert.deepEqual(lines.map(line => line.getAttribute("data-n")), ["1", "2", "3", "4"]);
+  assert.equal(code.querySelectorAll(".wb-hl-c").length, 4);
+  assert.equal(code.querySelectorAll(".wb-hl-s").length, 2);
+  const tokens = [...code.querySelectorAll(".wb-hl-c")];
+  const toggle = requireNode(root, ".wsv-code-wrap");
+  for (const pressed of ["true", "false", "true", "false"]) {
+    assert.equal(toggle.emit("click").stopped, true);
+    assert.equal(toggle.getAttribute("aria-pressed"), pressed);
+    assert.equal(code.textContent, source);
+    assert.deepEqual(code.querySelectorAll(".wb-hl-c"), tokens, "wrapping keeps token node identity");
+  }
+  const copy = requireNode(root, ".wsv-code-copy");
+  assert.equal(copy.emit("click").stopped, true);
+  assert.deepEqual(copies, [source]);
+  assert.equal(copy.textContent, "Copied");
+  assert.equal(copy.getAttribute("aria-label"), "Copied");
+  assert.equal(f.doc.body.querySelectorAll("textarea").length, 0);
+  assert.equal(f.timers.size, 1);
+  for (const fn of f.timers.values()) fn();
+  assert.equal(copy.getAttribute("aria-label"), "Copy");
+  success = false;
+  copy.emit("click");
+  assert.equal(copy.textContent, "");
+  view.destroy();
+  assert.equal(f.timers.size, 0, "unmount clears feedback timers");
+});
+
+test("code enhancer is idempotent and remount creates one control pair per new block", async t => {
+  const f = fixture(t);
+  const { root, target, view } = f.mount('<ws:view><pre><code>one\n</code></pre><pre><code>\n\n</code></pre></ws:view>');
+  await view.ready;
+  enhanceCodeBlocks(root.dom);
+  enhanceCodeBlocks(root.dom);
+  assert.equal(root.querySelectorAll(".wsv-code").length, 2);
+  assert.equal(root.querySelectorAll("button").length, 4);
+  assert.equal(root.querySelectorAll(".wsv-code-line[data-n]").length, 2);
+  view.destroy();
+  const next = createView('<ws:view><pre><code>again</code></pre></ws:view>', target.dom)!;
+  t.after(() => next.destroy());
+  await next.ready;
+  assert.equal(target.querySelectorAll(".wsv-code").length, 1);
+  assert.equal(target.querySelectorAll("button").length, 2);
+  assert.equal(requireNode(target, "code").textContent, "again");
+});
+
+test("line splitting does not leave empty tokens when a span ends at LF before its sibling", async t => {
+  const f = fixture(t);
+  const { root, view } = f.mount('<ws:view><pre><code class="language-diff"><span class="wb-diff-remove">-old\n</span><span class="wb-diff-add">+first\n</span><span class="wb-diff-add">+second\n</span></code></pre></ws:view>');
+  await view.ready;
+  const code = requireNode(root, "code");
+  assert.equal(code.querySelectorAll(".wb-diff-add").length, 2);
+  assert.equal(code.querySelectorAll(".wb-diff-remove").length, 1);
+  assert.equal(code.textContent, "-old\n+first\n+second\n");
+  assert.deepEqual(code.querySelectorAll(".wsv-code-line").map(line => line.textContent), ["-old\n", "+first\n", "+second\n"]);
+});
 
 test("compiler resolves diff anchors, headers, containers and root fallback in both script orders", async t => {
   const f = fixture(t);
