@@ -174,7 +174,7 @@ type nudgeListing struct {
 // split entry of any type and a non-regular legacy entry, takes the stat path.
 // A split file created after the listing is caught by the after-read check
 // when the key is reread; a key whose listed stamp still matches keeps its
-// legacy identity until the next poke (discoverTarget always stats) or pass.
+// legacy identity until the next uncached poke or pass.
 // That window is the pass's length, not the stat-to-use gap it was, and stays
 // within the recovery bound.
 func (n *WhiteboardNudges) listedIdentity(d sessionDirs, key string, l *nudgeListing) (string, os.FileInfo, error) {
@@ -194,7 +194,7 @@ func nudgeSameIdentity(a, b os.FileInfo) bool {
 // in-tree writer creates (claim) or renames (atomic replace) the key file in
 // that directory, which moves the directory's mtime; only a foreign in-place
 // edit would not, and this bound lets even that surface within the hour. A poke
-// (discoverTarget, listed == nil) always stats and is unaffected.
+// without the daemon's shared cache still stats; shared pokes use its TTL.
 const nudgeFullValidateInterval = time.Hour
 
 // splitDirStamp is the key directory's listing stamp, taken before the key
@@ -212,12 +212,14 @@ func (l *nudgeListing) splitDirStamp() os.FileInfo {
 }
 
 func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudgeIdentity, listed *nudgeListing) (nudgeKeyIdentity, *nudgeIdentity, bool) {
+	feed := n.discoveryRecords(d, key)
 	// A split key whose directory still carries the stamp it had when its key
 	// file was last checked needs no stat and no read: a warm pass over
 	// ~1,000 split keys made one key-file stat each under on-access antivirus.
 	dirStamp := listed.splitDirStamp()
 	if dirStamp != nil && prior.info != nil && prior.dirInfo != nil && prior.path == d.partPath(key, partKey) &&
 		time.Since(prior.verified) < nudgeFullValidateInterval && wsstate.SameDirMetadata(prior.dirInfo, dirStamp) {
+		feed.renew(prior.path)
 		return prior.key, &prior, true
 	}
 	if dirStamp != nil && time.Since(dirStamp.ModTime()) <= nudgeIdentityQuietPeriod {
@@ -225,6 +227,7 @@ func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudge
 	}
 	path, info, err := n.listedIdentity(d, key, listed)
 	if err != nil || !info.Mode().IsRegular() {
+		feed.discard()
 		return nudgeKeyIdentity{}, nil, false
 	}
 	// Wall-clock recent/future metadata is uncertain; always reread it.
@@ -234,6 +237,7 @@ func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudge
 	}
 	if stable && prior.info != nil && path == prior.path && nudgeSameIdentity(info, prior.info) {
 		prior.dirInfo, prior.verified = dirStamp, time.Now()
+		feed.renew(path)
 		return prior.key, &prior, true
 	}
 	read := n.read
@@ -252,15 +256,18 @@ func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudge
 			return base(p, newValue)
 		}
 	}
-	r, _, err := loadRecordWith(d, key, partKey, nil, read)
+	r, _, err := loadRecordWith(d, key, partKey, nil, feed.reader(read))
 	if err != nil {
+		feed.discard()
 		return nudgeKeyIdentity{}, nil, false
 	}
 	// A replace/migration between stat and read cannot publish a stale stamp.
 	afterPath, after, err := n.discoveryIdentity(d, key)
 	if err != nil || path != afterPath || !nudgeSameIdentity(info, after) {
+		feed.discard()
 		return nudgeKeyIdentity{}, nil, false
 	}
+	feed.install()
 	identity := nudgeKeyIdentity{r.Root, r.Scope, r.Parent}
 	if stable {
 		return identity, &nudgeIdentity{path, after, identity, dirStamp, time.Now()}, true
@@ -369,7 +376,7 @@ func nudgeSuppressCollisions(out map[nudgeTarget]time.Time, associations map[str
 // discoverTarget checks only a poked identity. Collision checks use
 // the in-memory discovery evidence, never an enumeration of unrelated keys.
 func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
-	r, stamp, ok := n.discoverRecord(n.dirs(), t.key, n.identities[t.key], nil)
+	r, stamp, ok := n.pokedRecord(t)
 	if !ok {
 		delete(n.identities, t.key)
 		delete(n.known, t.key)
@@ -418,7 +425,7 @@ func nudgeIdentityUnique(target string, known map[string]nudgeKeyIdentity, reply
 }
 
 func (n *WhiteboardNudges) deliveryGate(t nudgeTarget) func() bool {
-	initial, ok := n.identity(t)
+	initial, ok := n.initialIdentity(t)
 	if !ok {
 		return func() bool { return false }
 	}
@@ -508,7 +515,7 @@ func (n *WhiteboardNudges) registrationEligible(t nudgeTarget) bool {
 	} else if r.HostPID != 0 || r.HarnessPID <= 0 || !n.alive(r.HarnessPID) {
 		return false
 	}
-	_, ok := n.identity(t)
+	_, ok := n.initialIdentity(t)
 	return ok
 }
 

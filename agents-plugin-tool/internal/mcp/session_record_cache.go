@@ -214,6 +214,43 @@ func (c *sessionRecordCache) install(path string, data []byte, missing bool) {
 	c.indexPath(path)
 }
 
+// seqOf fences discovery evidence before its metadata checks or file read.
+func (c *sessionRecordCache) seqOf(path string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seq[path]
+}
+
+// installIfUnchanged cannot replace a newer write-through or undo a forget.
+// Advancing the sequence also fences a read-through already in flight.
+func (c *sessionRecordCache) installIfUnchanged(path string, data []byte, missing bool, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seq[path] != seq {
+		return
+	}
+	c.seq[path]++
+	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: c.seq[path]}
+	c.indexPath(path)
+}
+
+func (c *sessionRecordCache) renewIfUnchanged(path string, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[path]; e != nil && c.seq[path] == seq {
+		e.loadedAt = c.now()
+	}
+}
+
+func (c *sessionRecordCache) forgetIfUnchanged(path string, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seq[path] == seq {
+		c.seq[path]++
+		delete(c.entries, path)
+	}
+}
+
 func (c *sessionRecordCache) forgetKeyLocked(key string) {
 	for _, part := range recordParts {
 		path := c.dirs.partPath(key, part)
