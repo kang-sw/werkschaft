@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
@@ -108,6 +109,11 @@ func dashboardCommand(args []string) {
 	devRoot, err := wsdashboard.EnableDevAssets(os.Getenv(wsdashboard.DevSourceEnv))
 	if err != nil {
 		fatal("dashboard", err)
+	}
+	// Preflight may return before a daemon takes ownership of this mount.
+	if devRoot != nil {
+		owner := wsdevassets.OwnWatcher()
+		defer owner.Close()
 	}
 	// One tracker host per daemon, shared by the poll and the tracker
 	// routes; a host that cannot be created still goes in, so the page

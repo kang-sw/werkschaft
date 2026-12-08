@@ -95,6 +95,10 @@ func (s *Snapshot) BuildError() error {
 func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	publication.Lock()
 	defer publication.Unlock()
+	return publishLocked(next)
+}
+
+func publishLocked(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	prev := current.Load()
 	root, change := next(prev)
 	if !change {
@@ -112,7 +116,7 @@ func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 		}
 		if root != nil {
 			epoch := publication.epoch
-			stop, err := watchRoot(root, func() { contentChanged(root, epoch) })
+			stop, err := newRootWatcher(root, func() { contentChanged(root, epoch) })
 			snap.RecordError(err)
 			publication.stop = stop
 		}
@@ -120,6 +124,31 @@ func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	current.Store(snap)
 	close(prev.changed)
 	return snap
+}
+
+// WatchOwner owns the process-wide live mount until a newer owner takes over.
+// Its zero value owns nothing. Copies share the same idempotent Close.
+type WatchOwner struct{ id uint64 }
+
+// OwnWatcher transfers live-mount teardown to a daemon (or its starter).
+// A predecessor's Close cannot unmount a successor's source.
+func OwnWatcher() WatchOwner {
+	publication.Lock()
+	defer publication.Unlock()
+	publication.owner++
+	return WatchOwner{id: publication.owner}
+}
+
+// Close unmounts the source and joins its watcher if this is still the owner.
+// Call it after draining requests, which may themselves swap the source.
+func (o WatchOwner) Close() {
+	publication.Lock()
+	defer publication.Unlock()
+	if o.id == 0 || o.id != publication.owner {
+		return
+	}
+	publication.owner++
+	publishLocked(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
 }
 
 // readObserver, when set, sees the relative path of every ReadFile on any

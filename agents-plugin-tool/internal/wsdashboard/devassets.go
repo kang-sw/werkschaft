@@ -30,6 +30,25 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	return root, nil
 }
 
+// Serialize source changes with teardown even if HTTP Shutdown exhausts its
+// drain budget while a swap request is still validating a source path.
+func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (*wsdevassets.Snapshot, bool) {
+	d.liveAssetsMu.Lock()
+	defer d.liveAssetsMu.Unlock()
+	select {
+	case <-d.stop:
+		return wsdevassets.Current(), false
+	default:
+		return wsdevassets.Swap(root), true
+	}
+}
+
+func (d *Daemon) closeDevAssets() {
+	d.liveAssetsMu.Lock()
+	defer d.liveAssetsMu.Unlock()
+	d.liveAssetWatcher.Close()
+}
+
 // LogDevAssets writes the one-line notice that the daemon serves dev assets.
 func LogDevAssets(w io.Writer, root *wsdevassets.Root) {
 	if root != nil && w != nil {

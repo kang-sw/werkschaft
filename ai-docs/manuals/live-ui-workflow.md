@@ -59,9 +59,9 @@ Live dev source swap and emergency recovery (`(2832)=a`, `(2833)=a`, `(2834)=a`,
 
 5. **Reload rules.**
    - `scripts/dev.py rerun daemon` automatically restores an active live-source mount after the replacement passes health checks, using normal swap admission. Pass `--embedded` to reset to embedded assets. Missing or rejected paths warn and fall back safely to embedded assets. Carry-over lives only in CLI memory, with zero daemon persistence or startup file I/O.
-   - The active mount watches asset directories with native notifications on Windows/Linux and a one-second background metadata check on other platforms. Save bursts are debounced before publishing a new content revision and generation.
+   - The active mount watches asset directories with native notifications on Windows/Linux. A one-second background metadata check covers confined symlink targets, platforms without a native adapter, and native watcher setup failures. Ordinary native mounts without symlinks do no periodic file scans. Save bursts are debounced before publishing a new content revision and generation.
    - Published edits invalidate compiled templates and conversation-entry HTML, and push an `assets` SSE event to open tabs. Warm page, stream, fragment and subresource requests share the compiled output from RAM.
-   - Re-POSTing `POST /api/dev/live-source/swap` with the same `path` remains an explicit forced refresh.
+   - Re-POSTing `POST /api/dev/live-source/swap` with the same `path` remains an explicit forced refresh. Closing the owning daemon unmounts the source and joins its watcher; an older daemon cannot unmount a successor's source.
 
 6. **Emergency recovery (`/dev/ems`).**
    - Broken live assets keep the last-good compiled output for the same source root. `/api/dev/live-source` and `/dev/ems` report the build error. Before the first successful build, failures still return `500` with a Go-literal error page linking to `/dev/ems` (fragments/JSON return error text; LAN viewers get `"render failed"`). Template execution failures also retain this error response. Recovery keeps the mount active until the owner reverts it.

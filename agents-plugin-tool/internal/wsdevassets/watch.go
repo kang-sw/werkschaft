@@ -16,7 +16,11 @@ var publication struct {
 	sync.Mutex
 	stop  func()
 	epoch uint64
+	owner uint64
 }
+
+// newRootWatcher is replaced only by same-package setup-failure tests.
+var newRootWatcher = watchRoot
 
 // watchDirectories walks only admitted asset trees. Symlinks are never followed
 // by the directory walk; file reads retain their independent confinement check.
@@ -55,16 +59,27 @@ func contentChanged(root *Root, epoch uint64) {
 // Debounce save/rename bursts off the request path. Stopping cancels pending
 // invalidation and joins both the OS watcher and its timer loop.
 func watchRoot(root *Root, changed func()) (func(), error) {
+	return watchRootWith(root, changed, platformWatchRoot)
+}
+
+func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(), error)) (func(), error) {
 	events := make(chan struct{}, 1)
-	stopNative, err := platformWatchRoot(root, func() {
+	stopNative, err := native(root, func() {
 		select {
 		case events <- struct{}{}:
 		default:
 		}
 	})
-	if err != nil {
-		return nil, err
+	// Failed/unsupported native setup uses the same background detector as
+	// confined symlink targets. No request performs this metadata scan.
+	fullScan := stopNative == nil
+	roots := assetPaths(root)
+	_, links := sourceState(root, roots)
+	polled := links
+	if fullScan {
+		polled = roots
 	}
+	previous, _ := sourceState(root, polled)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -72,19 +87,36 @@ func watchRoot(root *Root, changed func()) (func(), error) {
 		timer.Stop()
 		defer timer.Stop()
 		var tick <-chan time.Time
+		poll := time.NewTicker(time.Second)
+		defer poll.Stop()
+		reset := func() {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(40 * time.Millisecond)
+			tick = timer.C
+		}
 		for {
 			select {
 			case <-stop:
 				return
 			case <-events:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
+				// Discover newly saved links before the next background tick.
+				if !fullScan {
+					_, polled = sourceState(root, roots)
+					previous, _ = sourceState(root, polled)
+				}
+				reset()
+			case <-poll.C:
+				if len(polled) != 0 {
+					if next, _ := sourceState(root, polled); next != previous {
+						previous = next
+						reset()
 					}
 				}
-				timer.Reset(40 * time.Millisecond)
-				tick = timer.C
 			case <-tick:
 				tick = nil
 				go changed()
@@ -92,5 +124,13 @@ func watchRoot(root *Root, changed func()) (func(), error) {
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(stop); stopNative(); <-done }) }, nil
+	return func() {
+		once.Do(func() {
+			close(stop)
+			if stopNative != nil {
+				stopNative()
+			}
+			<-done
+		})
+	}, err
 }

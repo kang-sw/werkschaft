@@ -157,7 +157,11 @@ func (d *Daemon) handleDevRevert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	snap := wsdevassets.Revert()
+	snap, running := d.swapDevAssets(nil)
+	if !running {
+		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
+		return
+	}
 	fmt.Fprintf(d.log, "dashboard: reverted live assets to embedded generation=%d\n", snap.Gen)
 	http.Redirect(w, r, "/dev/ems?reverted=1", http.StatusSeeOther)
 }
