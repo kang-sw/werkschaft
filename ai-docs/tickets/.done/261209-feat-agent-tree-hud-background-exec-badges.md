@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7f462da18953ae2c
 sage-review-completeness-reviewed: 7f462da18953ae2c
+completed: 2026-12-09
 ---
 
 # Agent Tree HUD Background Exec Child Badges
@@ -135,3 +136,38 @@ This ticket adds calm, flat, grid-aligned background exec child badges directly 
      - `Cursor Blink` toggles `steps(1)` and stops under `prefers-reduced-motion: reduce`;
      - zero console/page errors; side-by-side visual screenshot comparison against mockup v5 (`recessed-cell` + `cursor-blink`).
    - Run `GOOS=windows go vet ./...` and verify zero new file-I/O regressions.
+
+### Result (83f370386) - 2026-12-09
+
+Landed on `impl/develop/virus-slot-cried` (`61507cfc7..83f370386`):
+
+- **Backend (346522c05):**
+  - `execJobView.EnqueuedAt` (`enqueued_at,omitempty`) is filled from the daemon's cached lock projection: `Projector.CachedEnqueuedAt` via `execjob` `LockEnqueuedAt`. It does no disk I/O and only reads for locked jobs.
+  - Unit tests cover presence and omission.
+- **Frontend module (5abb0cb3a):** `frontend/src/hud-exec-badges.ts` plus Node tests.
+  - Pure grouping, kind and owner resolution, the 60,000 ms threshold, running-first then newest-first ordering, the next-crossing timer controller, and the 24×24 Recessed Flat Cell / Cursor Blink badge and tooltip DOM.
+  - Built as the classic `window.WsHudExecBadges` bundle and shipped in the overview script bundle. The readWithWordNav allowlist and the generated-asset tests are updated.
+- **HUD glue:**
+  - `dashboard-hud.js` reconciles badges by index around agent nodes. Lead groups lead `.hud-roots`. `.tree-kids` is created for exec groups. Badges get registry and connector edges under `x:<owner>|<kind>` ids. The tooltip and click paths are guarded, and `hudReset` tears everything down.
+  - `dashboard-bg-exec-monitor.js`: `wsBgExecJump(id, anchor, groupIds)` sets the group highlight (`.bgp-row.is-group`) and scrolls to it.
+  - A closed popup reads the list only on an `execjobs` SSE wake, only while the HUD shows agents and the page is visible by `pageHidden()`. It never reads output tails while closed and never polls.
+  - The CSS goes in `dashboard-composer.css` / `dashboard-bg-exec-monitor.css`. The 11-locale strings are in `wsi18n/supplemental/hud_exec_badges.json`.
+- **Browser acceptance (d264e9a51, 83f370386):** `TestHUDExecBadgesBrowser` + `testdata/hud-exec-badges.browser.cjs`.
+  - `bg-exec-monitor.browser.cjs` is revised to the closed-popup contract.
+  - The browser test exposed and fixed an init-order crash. The HUD's first projection ran before the monitor had initialized, so `bgXkPull` now guards it and the monitor pulls once at the end of its init.
+  - The lite review found that a failed closed-popup read dropped the stale flag. `bgListFailed` now keeps it, and the next visibility change or wake retries; HUD projections never retry. Regression step 10b covers it.
+
+Verification:
+- `npm run verify` (frontend): 2828 pass.
+- `go test ./internal/wsi18n ./internal/execjob ./internal/wslockview`: ok.
+- `go test -timeout 25m ./internal/wsdashboard`: ok (747s; the default 10m timeout is too short for this package).
+- Chromium with playwright 1.65.2: `TestHUDExecBadgesBrowser`, `TestBgExecMonitorBrowser`, `TestHUDOrgChartBrowser` and `TestHUDTierOverflowBrowser` pass.
+- `GOOS=windows go vet ./...`: clean.
+- `generate-package-assets.py`: no diff.
+- Every authored file is under 40,960 B and LF-only, with no new `time.Sleep` / `time.After`.
+- Captured dark and light `#agisland` screenshots and compared them with the mockup's `recessed-cell` + `cursor-blink` dark and light renders: match. Cell tone, the ×N corner cutout, the dashed queued ring and the connectors agree; the cursor bar's off phase is the blink.
+
+Decisions:
+- The near-boundary job is added through the fixture controller at a 58.8 s age at call time, so the crossing does not depend on page-load time.
+- The existing hidden-tab step in `bg-exec-monitor.browser.cjs` was already broken on the base. Since ee85400c5 a frame defers to its top window's visibility, so the step now hides the top document too, as a real hidden tab does.
+- Review: lite plus performance:medium. Performance was clean. Lite found 1 Important, which is fixed, and the re-review was clean.
