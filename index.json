@@ -513,7 +513,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-08T10:32:36Z"
+        "touched_at": "2026-12-08T10:32:58Z",
+        "impl": {
+          "branch": "impl/develop/droop-crook-depth"
+        }
       }
     },
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
