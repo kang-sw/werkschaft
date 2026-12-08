@@ -512,7 +512,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-08T13:19:59Z",
         "impl": {
           "branch": "impl/develop/map-large-spiny"
@@ -546,9 +546,6 @@
           "branch": "impl/develop/virus-slot-cried"
         }
       }
-    },
-    "261209-feat-remote-relay-steady-state-write-reduction": {
-      "registered_at": "2026-12-08T21:31:19Z"
     }
   }
 }
