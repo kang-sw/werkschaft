@@ -522,17 +522,7 @@
       "registered_at": "2026-12-08T05:49:19Z"
     },
     "261209-feat-agent-tree-hud-background-exec-badges": {
-      "registered_at": "2026-12-08T15:53:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T21:48:35Z",
-        "impl": {
-          "branch": "impl/develop/virus-slot-cried"
-        }
-      }
+      "registered_at": "2026-12-08T15:53:33Z"
     }
   }
 }
