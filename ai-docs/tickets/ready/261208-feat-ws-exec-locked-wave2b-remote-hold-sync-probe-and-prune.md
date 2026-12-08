@@ -181,6 +181,13 @@ Acceptance:
 - Cancel releases the remote slot (no leaked holder after worker exit).
 - A Wave 2a worker (no `hold` token) yields the actionable upgrade error before `start`.
 
+### Result (cc93d7d43) - 2026-12-09
+
+- Landed: spine `adf5595b9` (feature tokens + `HasFeature`, mode/sync/driver/symlink constants, new `Control`/`Profile` fields with validation and defaults); hold core `269da53b4` (worker `held` state + lease, controller local spawn in own group/JobObject with `WS_LOCK_HOLD_CONTEXT` + `WS_LOCK_SLOT*`, deadline/SSH-loss tree kill, `WS_LOCK_HOLD_CONTEXT` nesting guard keyed on `(host, remote_root, lane)`, `ws-mcp lock run --hold`); hosted/MCP `cc93d7d43` (`mode` on `ws/exec.locked`, hold argument rejection, `mode: hold` in replies, schema regenerated; `@dev_only` gate preserved).
+- Decisions: `held` maps to `running` in wakes/remote JSON; hold payloads are prepared with LOCAL shell semantics (the command runs locally); a `read-only` caller is refused for hold.
+- Verification (w5090, final integrated gate after review fixes): `go test ./internal/wslockremote/ ./internal/wslock/ ./internal/cpubudget/ ./cmd/ws-mcp/ -run "Hold|Sync|Probe|Prune|Ephemeral|LockRemote|Workspace|CPU|Budget|Breaker|Sampler|External|Watch" -count=1 -v` → 401 run / 401 PASS / 0 FAIL / 0 SKIP; `go test -race ./cmd/ws-mcp/ -run "Hold|Sync|Probe|Prune|Ephemeral|LockRemote|External"` → ok; `go test -race` wslockremote/wslock/cpubudget/execjob → ok; `go test ./internal/mcp/ -run "Locked|Probe|Catalog|Schema|Exec"` → ok; `GOOS=windows GOARCH=amd64 go vet` + `go test -c` for all six touched packages → clean.
+- Not done: the real-SSH dogfood from Windows (hold + nested rejection) is left for owner dogfooding.
+
 ### Phase 2: 2-Layer `ControlTransport` + `SyncDriver` & Sync Schema Upgrades
 
 Behavior: remote sync runs through the `(2923)` `auto` order; `.` syncs the whole worktree root; `**` excludes work; `sync_mode: "ephemeral"` syncs into a fresh per-run workspace `<remote_root>/Projects/<ProjName>/.ws-ephemeral/<WorktreeKey>__<Lane>__<nonce>/`, removed after the run; `symlink_policy` governs links on every driver, including the direct-SSH `rsync` pre-scan.
@@ -205,6 +212,13 @@ Acceptance:
 - On every driver: the default `symlink_policy: preserve` reproduces current behavior (relative in-root links recreated, escaping links fail the sync; agents-plugin-tool/internal/wslockremote/manifest.go#L68-L90), `skip` omits all links, and `error` fails on any link.
 - A Wave 2a worker (no `sync_v2`) still syncs via the Wave 1 `rsync`/`tar` choice.
 
+### Result (5c7150e80) - 2026-12-09
+
+- Landed: `b0caf61f2` (sync schema `.` roots + `**` excludes, `ControlTransport`, `SyncDriver` registry with `none`/`external`/opt-in `tar`, `symlink_policy` on every driver); `a6f0c86fe` (direct-SSH `rsync` with `scanTree` pre-scan + `--timeout`, `sftp` driver, `auto` order rsync-direct → sftp); `710623a47` (`sync_mode: "ephemeral"` per-run workspaces under `.ws-ephemeral/`, removed after the run); review fix `5c7150e80` (the `external` hook runs in an owned process group (Unix) or the wslock no-breakaway JobObject (Windows); the tree is fenced on cancel, deadline and completion; `WaitDelay` 1s bounds the pipe drain).
+- Decisions: `skip` symlink policy also protects existing remote links from deletes (Wave 2a workers enforce it send-side only); rsync `/**/` zero-directory expansion is capped at 1024 filters / 24 KiB; rsync exits 5, 10, 11, 12, 30, 35 and 255 are fallback-eligible; sftp sends individual files when ≤16 files and ≤8 MiB changed, otherwise one archive; sync clients use the job env, not the process env. No git-diff incremental sync (Wave 2c).
+- Verification: same final w5090 gate as Phase 1 (401/401 PASS, race ok, Windows vet/test-c clean). R1 also ran `go test ./internal/wslockremote/ ./internal/cpubudget/ ./cmd/ws-mcp/ -run 'External|Watch|Sampler|Probe|Prune' -count=1 -v` → 56 top-level PASS, 0 FAIL/SKIP.
+- Not done: the real-SSH `sync_dirs: ["."]` `auto` dogfood from Windows is left for owner dogfooding.
+
 ### Phase 3: `ws/exec.probe` T0 MCP Tool & Process-Tree CPU Circuit Breaker
 
 Behavior: per Technical Decision — exec.probe.
@@ -222,6 +236,13 @@ Acceptance:
 - A `read-only` caller is refused by `CheckRemoteReadOnly` with its existing fail-closed message and no SSH session is opened; a `workdir-write` caller runs the probe.
 - No slot appears in the remote lock dir during a probe, even with all build slots held.
 - A Wave 2a worker yields the actionable upgrade error.
+
+### Result (c427b40cb) - 2026-12-09
+
+- Landed: `a1e1a4bae` (`internal/cpubudget`: Linux process-group and Windows JobObject samplers, rolling-window breaker, injectable clock/sampler); `509982d86` (`ws/exec.probe` @tier0 @dev_only, hosted `ProbeSpec`, worker `probe` start type, `lock probe` CLI, `CheckRemoteReadOnly` refusal for read-only, `probe_cpu_percent`/`probe_cpu_window_sec`, max `timeout_sec` 3600); review fix `c427b40cb` (Linux sampler skips unreadable unrelated PIDs; `Watch` returns `ErrAccountingUnavailable` after 3 consecutive failures; the worker fences the tree with reason `cpu_budget_accounting_unavailable`).
+- Decisions: `exec.probe` carries `@dev_only` like `exec.locked`; a trip records outcome `fenced` with `circuit_breaker: "cpu_budget_exceeded"`; the accounting-failure reason is an additive telemetry string (no schema enum).
+- Verification: same final w5090 gate (401/401 PASS incl. CPU/Budget/Breaker/Sampler/Watch/Probe; cpubudget race ok; mcp `Locked|Probe|Catalog|Schema|Exec` ok; Windows vet/test-c clean).
+- Not done: the real-SSH `nvidia-smi` probe dogfood with all slots held is left for owner dogfooding.
 
 ### Phase 4: Isolated Remote Workspace Auto-`prune`
 
@@ -243,6 +264,19 @@ Acceptance:
 - Concurrent workers run at most one prune pass; prune failure never changes the job's exit result.
 - Older peers decode records with the new `workspace` field unchanged (lenient decode). An active or queued record without it skips the entire prune pass for that sweep (nothing deleted).
 - A leftover `.ws-ephemeral/` or `.ws-staging/` dir older than `24h` with no live lock for its workspace is removed; one belonging to a live run survives.
+
+### Result (fde610c96) - 2026-12-09
+
+- Landed: `3d2b3c6ef` (optional `record.workspace {project, worktree_key, lane}` on wslock v1 records, exposed in snapshots); `aaba16b62` (worker last-use sidecar `.ws-prune`, detached self-exec prune helper after slot release, hourly `.ws-prune.lock` + `.ws-prune-last` gate, TTL + LRU `prune_max_bytes`, a shared `.ws-prune-admission.lock` spanning workspace setup → waiting publication, exclusive try-lock + trash rename, `Common/` and `/storage` + direct-children protection, no symlink following, `FeaturePrune`); `82b9dde21` (11-locale `supplemental/exec_lock_profiles.json` docs for every new Phase 2–4 profile field; the settings catalog is key-only, so it is unchanged); review fix `fde610c96` (after the quarantine renames: an injectable 3s settle, then a second snapshot; newly live workspaces are restored, and a new identity-less record restores everything and skips deletion).
+- Decisions: absent prune fields mean the 168h default with no byte budget; `/storage` is read as `/storage` and its direct children. The admission gate + trash rename was a parent-approved addition that closes the prune-vs-new-run race between new workers.
+- Residual (unresolved, documented in code): a Wave 2a worker that runs `mkdir` before the quarantine rename and publishes only after the second snapshot can still lose an expired workspace. Wave 2a workers respect no shared gate, so this closes fully only once every worker on a `remote_root` is ≥ Wave 2b.
+- T0 compatibility verdict (release-compatibility tiers): **T0 additive**.
+  - `record.workspace` is optional and old peers decode leniently (`internal/wslock/lock.go` record at :116, lenient decode :314-320).
+  - The new `Control` fields (mode, sync_mode, symlink policy, prune/probe limits) are omitempty and unmarshal leniently on old workers (`internal/wslockremote/control.go:140-141`, `cmd/ws-mcp` mux decode at `mux.go:233`). New capabilities are feature-gated by hello tokens: a Wave 2a worker gets the upgrade error for hold/probe, keeps Wave 1 sync, and skips prune.
+  - `ws/exec.probe` is a new `@dev_only` tool; `mode`/`sync_mode` are additive optional arguments.
+  - Mixed-version settings write: `ParseProfiles` reads leniently but `ValidateProfilesJSON` is strict (`internal/wslockremote/profile.go:98-101`), so a profile written with the new fields cannot be re-saved through an older daemon's settings UI.
+- Verification: same final w5090 gate (401/401 PASS incl. Prune/Workspace; wslock race ok; cmd race ok); D2 `go test ./internal/wsdashboard/ -run 'SettingsCatalog|Catalog|I18n|Locale'` and `go test ./internal/mcp/ -run 'ConfigRegistry|Catalog'` → PASS. `go test ./internal/wsi18n/` fails only at the pre-existing `TestEveryUsedKeyIsInTheEnglishTable` (3 unrelated `js.remote.text.*` remote-chat keys); supplemental-table parity passed.
+- Not done: the forced prune pass against real w5090 is left for owner dogfooding.
 
 ## Verification
 
