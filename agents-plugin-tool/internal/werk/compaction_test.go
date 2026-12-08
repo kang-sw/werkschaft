@@ -79,8 +79,8 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 	}
 	requests := model.requests()
 	summary := requests[len(requests)-1]
-	if len(summary.Tools) != 0 || len(summary.Input) != 1 || bytes.Contains(summary.Input[0], []byte("TOOL-RESULT-SENTINEL")) {
-		t.Fatal("summary call exposed tools or tool results")
+	if len(summary.Tools) != 0 || len(summary.Input) != 1 || !bytes.Contains(summary.Input[0], []byte("TOOL-RESULT-SENTINEL")) {
+		t.Fatal("summary call exposed tools or omitted bounded tool evidence")
 	}
 	if strings.Contains(cp.Text, "TOOL-RESULT-SENTINEL") {
 		t.Fatal("tool result escaped the raw archive")
