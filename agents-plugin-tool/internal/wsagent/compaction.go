@@ -1551,16 +1551,13 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			return false, fmt.Errorf("resolve profile: %w", err)
 		}
 	}
-	var records []wslive.RingRecord
-	if c.dir != "" {
-		records = c.readRingRecords()
-	}
+	tools := c.captureCompactionEvidence(rec.ReplyID)
+	records := c.readRingRecords()
 	if req.fromNativeNoShrink {
-		// A native cut without a useful checkpoint cannot hide prior dialog,
-		// metadata, or file activity from the recovery checkpoint.
+		// A useless native cut must not hide prior recovery evidence.
 		records = withoutNewestRingCompact(records)
 	}
-	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records)
+	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
 	dialogRes := wscompact.BuildRingDialog(records, "ring")
 	postCutDialog := wscompact.BuildPostCutRingDialog(records, "ring")
@@ -1583,6 +1580,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			}
 		}
 	}
+	in := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
+	captureRotationTranscripts(&in, tools)
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
 	rereadBudget := wscompact.RereadBytes
@@ -1605,20 +1604,14 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	default:
 		priorProse := wscompact.ProseOnlyDraft(priorSummary)
 		priorProseSummary = priorProse.Summary()
-		if !rec.Lead {
-			fb := wscompact.BuildWorkerFallbackSummary(records, rec.Root)
-			summary = wscompact.DraftFromSummary(fb).Overlay(priorProse).Summary()
-			rereadBudget = wscompact.FallbackRereadBytes
-			autoFallback = len(fb.Paths) > 0
-		} else {
-			summary = priorProseSummary.Clone()
-		}
+		summary, rereadBudget, autoFallback = rotationFallback(records, rec, in.summaryTranscript, priorProse)
 	}
 	if summary == nil {
 		summary = emptyWorkerSummary()
 	}
-	in := externalRotationInput{
-		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
+	in = externalRotationInput{
+		rec: rec, rp: rp, dialog: dialogRes,
+		checkpointTranscript: in.checkpointTranscript, summaryTranscript: in.summaryTranscript,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
@@ -1634,11 +1627,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	rec, rp, dialogRes := in.rec, in.rp, in.dialog
 	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
 	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
-	prose := make([]string, len(summary.Prose))
-	for i, text := range summary.Prose {
-		// Carried whole: caller-supplied prose has no per-field cap (ParseLeadSummaryDraft).
-		prose[i] = wscompact.Scrub(text)
-	}
+	prose := scrubRotationProse(summary)
 	var rereads string
 	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {
@@ -1672,7 +1661,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		OmitChildren:      rec.Lead && c.r.opts.RestoreBundle != nil,
 		Prose:             prose,
 		Rereads:           rereads,
-		Dialog:            dialogRes.Dialog,
+		Transcript:        in.checkpointTranscript,
 	})
 
 	preTokens := int64(math.Round(c.compactTokens))
