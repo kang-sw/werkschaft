@@ -24,6 +24,18 @@ import (
 // WS_RAIL_ROW_META_SHOTS, when set to an absolute directory, also takes
 // dark and light screenshots there (expanded and collapsed).
 func TestRailRowMetaBrowser(t *testing.T) {
+	testRailRowMetaBrowser(t, false)
+}
+
+func TestRailPointerFocusHoverBrowser(t *testing.T) {
+	testRailRowMetaBrowser(t, true)
+}
+
+func testRailRowMetaBrowser(t *testing.T, focusOnly bool) {
+	t.Helper()
+	if focusOnly {
+		t.Setenv("WS_RAIL_POINTER_FOCUS_ONLY", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

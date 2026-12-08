@@ -342,8 +342,10 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):hover .drtail > * { display: none; }
   :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):hover .d-rhover { display: inline-flex; }
 }
-:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(:has(:focus-visible), .d-holding, .d-rfocus) .drtail > * { display: none; }
-:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(:has(:focus-visible), .d-holding, .d-rfocus) .d-rhover { display: inline-flex; }
+:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(.d-holding, .d-rfocus) .drtail > *,
+:where(:root:not(.rdragging):not([data-rail-ptr])) .rail .rs:not(.rdkid):focus-within .drtail > * { display: none; }
+:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(.d-holding, .d-rfocus) .d-rhover,
+:where(:root:not(.rdragging):not([data-rail-ptr])) .rail .rs:not(.rdkid):focus-within .d-rhover { display: inline-flex; }
 
 :root .rail .rs .s1:has(.drinp) .d-rhover { display: none; }
 .rail .rs.rdkid .drtail { visibility: hidden; }
@@ -365,7 +367,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   @media (hover: hover) {
     .rail .rs:hover :is(.sbn, .ebn) { display: none; }
   }
-  .rail .rs:has(:focus-visible) :is(.sbn, .ebn),
+  :root:not([data-rail-ptr]) .rail .rs:focus-within :is(.sbn, .ebn),
   .rail .rs.d-holding :is(.sbn, .ebn),
   .rail .rs.d-rfocus :is(.sbn, .ebn) { display: none; }
 }
@@ -422,7 +424,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .wthd-tog::after { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 5px; background: var(--wt-toggle-fill, transparent); transition: background .12s ease; pointer-events: none; z-index: -1; }
 .rail .wthd-tog .i { width: 12px; height: 12px; stroke-width: 1.9; transition: transform .15s ease; }
 .rail .wthd:hover > .wthd-tog,
-.rail .wthd:has(:focus-visible) > .wthd-tog,
+:root:not([data-rail-ptr]) .rail .wthd:focus-within > .wthd-tog,
 .rail .wthd-tog:focus-visible { opacity: .82; }
 @media (hover: none) { .rail .wthd-tog { opacity: .5; } }
 .rail .wthd-tog:hover { opacity: 1; color: var(--wb-fg); --wt-toggle-fill: var(--wb-muted); }
@@ -444,7 +446,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .rwt.wtcol > .wthd > :is(.rnew, .rficons, .rpwt, .rdel, .gs) { order: 2; }
 @media (hover: hover) {
   .rail .rwt.wtcol > .wthd:hover > .wt-rollup,
-  .rail .rwt.wtcol > .wthd:has(:focus-visible) > .wt-rollup { display: none; }
+  :root:not([data-rail-ptr]) .rail .rwt.wtcol > .wthd:focus-within > .wt-rollup { display: none; }
 }
 .rail .wt-rollup-cnt { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }
 .rail .wt-rollup-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-accent-policy); box-shadow: 0 0 0 1.5px var(--wb-card); flex: none; }

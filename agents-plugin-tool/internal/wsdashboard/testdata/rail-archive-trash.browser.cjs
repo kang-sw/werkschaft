@@ -244,7 +244,7 @@ async function resolvedTokenColor(page, token) {
     // 5. Keyboard path: Tab focus reveals .d-rhover, short Space no POST, Escape/early-keyup cancel, 1500ms ready then release moves Archive -> Deleted.
     await page.locator(`${POP} .rftab[data-k="arch"]`).click();
     await page.locator(`${POP} .rftab[data-k="arch"][aria-selected="true"]`).waitFor();
-    await page.mouse.move(5, 5); // clear hover so :has(:focus-visible) is exercised cleanly
+    await page.mouse.move(5, 5); // clear hover so keyboard focus is exercised cleanly
 
     const kbdRow = page.locator(popRow('archkbd'));
     const kbdTrash = kbdRow.locator('.dracts .d-rarchive-trash');
@@ -263,7 +263,7 @@ async function resolvedTokenColor(page, token) {
       true,
       'Tab reaches .d-rarchive-trash inside archived popup row'
     );
-    assert.equal(await kbdRow.locator('.d-rhover').isVisible(), true, ':has(:focus-visible) reveals .d-rhover');
+    assert.equal(await kbdRow.locator('.d-rhover').isVisible(), true, 'keyboard focus reveals .d-rhover');
 
     // 5a. Short Space press sends no POST.
     const countBeforeKbd = closeRequests.length;

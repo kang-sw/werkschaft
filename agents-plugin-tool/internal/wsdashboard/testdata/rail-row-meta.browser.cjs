@@ -40,9 +40,9 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await page.locator(row('dotrow')).waitFor();
       // Keep this fixture on the board while exercising the real pointer handler.
       await page.evaluate(() => {
-      document.addEventListener('click', e => {
-        if (e.target.closest('.rs[data-rid="actreply"] .rl')) e.preventDefault();
-      }, { once: true });
+        document.addEventListener('click', e => {
+          if (e.target.closest('.rs[data-rid="actreply"] .rl')) e.preventDefault();
+        }, { once: true });
       });
       await page.locator(row('actreply') + ' .rl').click();
       await page.mouse.move(1660, 990);
@@ -50,8 +50,42 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(await page.locator(row('actreply') + ' .rl').evaluate(a => a === document.activeElement || a.matches(':focus-visible')), false, 'pointer focus stays cleared after rail restoration');
       assert.equal(await page.locator(row('actreply') + ' .d-rhover').isVisible(), false, 'pointer actions hide after rail restoration');
       assert.notEqual(await page.locator(row('actreply') + ' .ract').evaluate(e => getComputedStyle(e).display), 'none', 'pointer metadata remains visible');
+      await tabTo(page, row('actreply') + ' .rl');
+      assert.equal(await page.locator(row('actreply') + ' .d-rhover').isVisible(), true, 'Tab reveals row actions');
       await page.keyboard.press('Tab');
-      console.log(scheme + ': pointer click and rail restoration regression passed');
+      assert.equal(await page.locator(row('actreply') + ' .d-rhover').evaluate(e => e.contains(document.activeElement)), true, 'Tab enters row actions without dropping focus');
+      await page.evaluate(() => document.activeElement.blur());
+      // This single-root fixture has no worktree subgroup. Supply the same
+      // header/gear structure to exercise its production CSS and modality.
+      await page.evaluate(() => {
+        if (document.querySelector('#rail .wthd > .r-config-gear')) return;
+        const header = document.createElement('div');
+        header.className = 'wthd';
+        header.dataset.focusFixture = '';
+        header.append(document.querySelector('#rail .wsbar > .r-config-gear').cloneNode(true));
+        document.querySelector('#r-rail').prepend(header);
+      });
+      for (const header of ['.wsbar', '.wthd']) {
+        const button = page.locator('#rail ' + header + ' > .r-config-gear').first();
+        // Exercise native pointer modality and focus while avoiding settings navigation.
+        await page.evaluate(() => document.addEventListener('click', e => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }, { capture: true, once: true }));
+        await button.click();
+        await page.mouse.move(1660, 990);
+        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) === 0, '#rail ' + header + ' > .r-config-gear');
+        await page.keyboard.press('Tab');
+        await button.focus();
+        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) > 0, '#rail ' + header + ' > .r-config-gear');
+        await button.evaluate(e => e.blur());
+      }
+      await page.evaluate(() => document.querySelector('[data-focus-fixture]')?.remove());
+      console.log(scheme + ': pointer restoration, keyboard action traversal and header modality passed');
+      if (process.env.WS_RAIL_POINTER_FOCUS_ONLY === '1') {
+        await ctx.close();
+        continue;
+      }
       // Wait for applyRailRemoteMarks() to stamp .remote-dot from /api/remote/sessions.
       await page.locator(row('metaparent') + ' .remote-dot').waitFor({ state: 'attached' });
       const left = (sel) => page.locator(sel).first().evaluate(e => e.getBoundingClientRect().left);
@@ -389,7 +423,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           assert.equal(restMetrics.actreply.ractWeight, '550', `${scheme}@${railW}px: reply font-weight 550`);
           assert.equal(restMetrics.actwork.ractWeight, '500', `${scheme}@${railW}px: working font-weight 500`);
         }
-        // Hover and :has(:focus-visible) on actreply hide .ract cleanly while keeping 28px row height.
+        // Hover and keyboard focus on actreply hide .ract cleanly while keeping 28px row height.
         await page.locator(row('actreply')).hover();
         const hoverReply = await page.locator(row('actreply')).evaluate(rs => ({
           s1H: rs.querySelector('.s1').getBoundingClientRect().height,
@@ -407,9 +441,9 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           ractDisp: getComputedStyle(rs.querySelector('.ract')).display,
           rhoverDisp: getComputedStyle(rs.querySelector('.d-rhover')).display,
         }));
-        assert.equal(focusReply.ractDisp, 'none', `${scheme}@${railW}px actreply: :has(:focus-visible) hides .ract`);
-        assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :has(:focus-visible) shows .d-rhover`);
-        assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :has(:focus-visible) keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
+        assert.equal(focusReply.ractDisp, 'none', `${scheme}@${railW}px actreply: keyboard focus hides .ract`);
+        assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: keyboard focus shows .d-rhover`);
+        assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: keyboard focus keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
         // Unclipped .qbn in the right tail, plus .hstar and .remote-dot in metaparent.
         const mp = restMetrics.metaparent;
@@ -497,8 +531,8 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           await page.mouse.move(1660, 990);
           await tabTo(page, row('agentsrow') + ' .rl');
           const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
-          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: :has(:focus-visible) hides .qbn with .drtail contents`);
-          assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :has(:focus-visible) hides .sbn`);
+          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: keyboard focus hides .qbn with .drtail contents`);
+          assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow keyboard focus hides .sbn`);
         } else if (railW >= 260) {
           assert.ok(hoverAgents.s1W > 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) > 186px`);
           assert.ok(hoverAgents.sbnDisplay === 'inline-flex' || hoverAgents.sbnDisplay === 'flex', `${scheme}@${railW}px: wide hover keeps .sbn visible (got ${hoverAgents.sbnDisplay})`);
@@ -580,7 +614,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await ctx.close();
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: rail rows carry the subagent count and open-ask counter, the toggle on the second line, one-line children');
+    console.log(process.env.WS_RAIL_POINTER_FOCUS_ONLY === '1' ? 'PASS: rail pointer focus and keyboard traversal' : 'PASS: rail rows carry the subagent count and open-ask counter, the toggle on the second line, one-line children');
   } finally {
     await browser.close();
   }
