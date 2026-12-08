@@ -7,6 +7,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +24,8 @@ import (
 // or a test's fixture.
 type auditViewer interface {
 	View(ctx context.Context, session string) (wsauditstore.View, error)
+	ReadPage(context.Context, string, wsauditstore.EventReadQuery) (wsauditstore.EventPage, error)
+	InventoryRevision() uint64
 }
 
 // auditViewerFor is the reader the audit routes use, nil when the audit
@@ -60,37 +63,45 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 		http.NotFound(w, r)
 		return
 	}
-	var serve func(http.ResponseWriter, *http.Request, wsauditstore.View) error
+	reader := d.auditViewerFor()
+	if reader == nil {
+		auditError(w, http.StatusServiceUnavailable, "audit store unavailable")
+		return
+	}
+	var err error
 	switch {
 	case rest == "events":
-		serve = serveAuditEvents
+		err = serveAuditEventsRead(w, r, reader, replyID)
 	case rest == "search":
-		serve = serveAuditSearch
+		var include bool
+		include, err = auditArchiveFlag(r)
+		if err == nil {
+			if include {
+				err = serveAuditArchivedSearch(w, r, reader, replyID)
+			} else {
+				var v wsauditstore.View
+				v, err = reader.View(r.Context(), replyID)
+				err = auditReadError(err)
+				if err == nil {
+					err = serveAuditSearch(w, r, v)
+				}
+			}
+		}
 	case strings.HasPrefix(rest, "event/") && len(rest) > len("event/"):
-		// The path is already unescaped: an event ID's '/' and '#' arrive
-		// percent-encoded and are taken whole from here to the end.
 		id := strings.TrimPrefix(rest, "event/")
-		serve = func(w http.ResponseWriter, r *http.Request, v wsauditstore.View) error {
-			return serveAuditEvent(w, r, v, id)
+		if err = auditID("event id", id); err == nil {
+			var page wsauditstore.EventPage
+			page, err = reader.ReadPage(r.Context(), replyID, wsauditstore.EventReadQuery{IncludeArchived: true, EventID: id, MaxRecords: 1})
+			err = auditReadError(err)
+			if err == nil {
+				err = serveAuditEvent(w, r, page.View, id)
+			}
 		}
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	viewer := d.auditViewerFor()
-	if viewer == nil {
-		auditError(w, http.StatusServiceUnavailable, "audit store unavailable")
-		return
-	}
-	v, err := viewer.View(r.Context(), replyID)
-	if err != nil {
-		if r.Context().Err() == nil {
-			fmt.Fprintf(d.log, "dashboard: audit %s: %v\n", replyID, err)
-		}
-		auditError(w, http.StatusServiceUnavailable, "audit data temporarily unavailable")
-		return
-	}
-	err = serve(w, r, v)
+
 	var bad auditBadRequest
 	switch {
 	case err == nil:
@@ -98,6 +109,8 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 		auditError(w, http.StatusBadRequest, bad.Error())
 	case errors.Is(err, errStaleCursor):
 		auditError(w, http.StatusGone, errStaleCursor.Error())
+	case errors.Is(err, wsauditstore.ErrUnavailable), errors.Is(err, wsauditstore.ErrClosed):
+		auditError(w, http.StatusServiceUnavailable, "audit data temporarily unavailable")
 	case errors.Is(err, errAuditNotFound):
 		auditError(w, http.StatusNotFound, err.Error())
 	default:
@@ -354,6 +367,14 @@ func serveAuditEvent(w http.ResponseWriter, r *http.Request, v wsauditstore.View
 			return nil
 		}
 		body, err := envelopeAnswer(v.Events[i], matches)
+		if err == nil && i < len(v.Origins) && v.Origins[i].Archived {
+			var fields map[string]json.RawMessage
+			if err = json.Unmarshal(body, &fields); err == nil {
+				fields["archived"] = json.RawMessage("true")
+				fields["archive_generation"], _ = json.Marshal(v.Origins[i].Generation)
+				body, err = json.Marshal(fields)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -399,39 +420,20 @@ func serveAuditEvent(w http.ResponseWriter, r *http.Request, v wsauditstore.View
 // serveAuditSearch serves /audit/search: the stored in and out bodies'
 // matching lines, newest event first, in pages joined by an opaque cursor.
 func serveAuditSearch(w http.ResponseWriter, r *http.Request, v wsauditstore.View) error {
-	q, err := auditQuery(r)
+	s, cursor, include, err := auditSearchRequest(r, v.InventoryRevision)
 	if err != nil {
 		return err
 	}
-	text, regex, caseSensitive, err := auditPattern(q)
-	if err != nil {
-		return err
-	}
-	kinds, kindsRaw, err := auditKinds(q)
-	if err != nil {
-		return err
-	}
-	n, err := auditCount(q, "n", auditSearchDefault, auditSearchMax)
-	if err != nil {
-		return err
-	}
-	s, err := newAuditSearch(text, regex, caseSensitive, kinds, kindsRaw, n)
-	if err != nil {
-		return auditBadRequest("q is not a valid regular expression: " + err.Error())
-	}
-	var cursor *searchPos
-	if raw, ok := q["cursor"]; ok {
-		p, err := decodeSearchCursor(raw[0], s.query)
-		if err != nil {
-			return auditBadRequest(err.Error())
-		}
-		cursor = &p
-	}
+	_ = include
+
 	ctx := r.Context()
 	ans, err := s.run(v.Events, cursor, func() bool { return ctx.Err() != nil })
 	if err != nil {
 		return err
 	}
+	ans.HistoryUnknown = v.HistoryUnknown
+	ans.ArchivedOmitted = v.ArchivedOmitted
+	ans.InventoryRevision = v.InventoryRevision
 	writeAuditJSON(w, ans)
 	return nil
 }

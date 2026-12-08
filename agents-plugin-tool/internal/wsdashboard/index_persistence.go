@@ -87,7 +87,11 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		x.lanesMu.Unlock()
 		lane.mu.Lock()
 		x.mu.Lock()
-		existing := x.sessions[id] != nil
+		_, touched := x.registrations[id]
+		// Once a listener row was reclaimed, the snapshot cannot distinguish it
+		// from an untouched ID. Discover remaining absent rows from the registry
+		// rather than resurrecting one from historical startup state.
+		existing := x.sessions[id] != nil || touched || x.registrationFloor != 0
 		if !existing {
 			x.sessions[id] = entry
 		}
@@ -126,11 +130,15 @@ func (x *Index) rowLocked(id string, entry *indexEntry) wsmeta.SessionIndexEntry
 }
 
 // persistIndex runs under the session lane, after releasing the index mutex.
-func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp) {
+func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, seq uint64) {
 	if x.opts.SessionIndex == nil {
 		return
 	}
 	x.mu.Lock()
+	if x.registrationSequenceLocked(id) != seq {
+		x.mu.Unlock()
+		return
+	}
 	entry := x.sessions[id]
 	if entry == nil {
 		pending := x.indexDeletes[id]
@@ -176,7 +184,7 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp) {
 	x.mu.Unlock()
 	err := x.opts.SessionIndex.PutSessionIndex(context.Background(), row)
 	x.mu.Lock()
-	if err == nil {
+	if err == nil && x.registrationSequenceLocked(id) == seq && x.sessions[id] == entry {
 		entry.persistPending = false
 		entry.dirStampPersisted = row.DirIdentity != ""
 	}
@@ -257,7 +265,7 @@ func (x *Index) persistAgedStamp(id string, stamp wsstate.DirStamp) {
 		entry.persistPending = true
 	}
 	x.mu.Unlock()
-	x.persistIndex(id, false, wsstate.DirStamp{})
+	x.persistIndex(id, false, wsstate.DirStamp{}, x.registrationSequence(id))
 }
 
 // seedSessionIndex commits the marker only after every discovered row is sound.
@@ -295,9 +303,16 @@ func (x *Index) seedSessionIndex() {
 	}
 }
 
-func (x *Index) applyReadStamped(id string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep, stamp wsstate.DirStamp) bool {
-	changed := x.applyReadMemory(id, reg, full, stores, sweep)
-	x.persistIndex(id, changed, stamp)
+func (x *Index) applyReadStamped(id string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep, stamp wsstate.DirStamp, seq uint64) bool {
+	changed, applied := x.applyReadMemory(id, reg, full, stores, sweep, seq)
+	if applied {
+		x.persistIndex(id, changed, stamp, seq)
+	} else if x.registrationSequence(id) != seq && !x.holds(id) {
+		// A startup reconciliation may itself write a previously unindexed row.
+		// Its listener advances the sequence without indexing it; this normal
+		// read path supplies the trailing discovery that now needs fresh bytes.
+		x.scheduleRegistrationRead(id)
+	}
 	return changed
 }
 

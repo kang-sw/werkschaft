@@ -281,13 +281,19 @@ func HeldCompleteWithin(dir string, maxAge time.Duration) ([]Record, bool, error
 	if err != nil {
 		return records, complete, err
 	}
-	out := records[:0]
+	return HeldRecords(records), complete, nil
+}
+
+// HeldRecords filters interrupt entries and orders stamp-ordered records into
+// the steer and follow-up queues. It does not modify the input slice.
+func HeldRecords(records []Record) []Record {
+	out := make([]Record, 0, len(records))
 	for _, r := range records {
 		if !r.Entry.Interrupt {
 			out = append(out, r)
 		}
 	}
-	return queueRecords(out), complete, nil
+	return queueRecords(out)
 }
 
 // Drained reads the drained records of the inbox at dir, oldest first.

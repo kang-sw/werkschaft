@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -16,12 +17,18 @@ import (
 // eventIndex retains no body, Meta map, redaction list or decoded envelope.
 // Keys allow point/call queries to read only their matching records.
 type eventIndex struct {
-	segment    uint64
-	offset     int64
-	size       int
-	ID, CallID string
-	Kind       wsaudit.Kind
-	manualCut  bool
+	Seq                    uint64
+	segment                uint64
+	offset                 int64
+	size                   int
+	ID, CallID             string
+	ParentID               string
+	At                     time.Time
+	Kind                   wsaudit.Kind
+	Subkind                string
+	RequestID, RequestPrev string
+	RequestCtx             *int64
+	manualCut              bool
 }
 
 var errRingUnloaded = errors.New("audit ring unloaded during lookup")

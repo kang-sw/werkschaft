@@ -11,7 +11,7 @@ var itemFieldNames = []string{"title", "option", "recommend", "why", "link"}
 
 // grammar is the whiteboard's command language; the commands follow the
 // order of the playbook's table. A wb:topic group names the topic its
-// commands (wb:body, wb:edit, wb:panel, wb:log, wb:add, wb:close) act on, so a topic's long
+// commands (wb:body, wb:edit, wb:panel, wb:log, wb:reply, wb:add, wb:close) act on, so a topic's long
 // name is written once per batch; its optional label attribute makes the
 // name a stem and sets the topic's label (applyLabel), its optional tickets
 // attribute replaces the topic's linked ticket stems (applyGroup), and a
@@ -31,6 +31,7 @@ var grammar = wsxmlcmd.Grammar{
 		"edit":      {Kind: wsxmlcmd.Container, Attrs: []string{"replace_all"}, Fields: []string{"old", "new"}, Scoped: true},
 		"panel":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "name", "recap", "src"}, Wrapper: "change", Fields: []string{"old", "new"}, Scoped: true},
 		"log":       {Kind: wsxmlcmd.Leaf, Scoped: true},
+		"reply":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"about"}, Scoped: true},
 		"add":       {Kind: wsxmlcmd.Container, Attrs: []string{"id", "class"}, Fields: itemFieldNames, Scoped: true},
 		"close":     {Kind: wsxmlcmd.Empty, HiddenAttrs: []string{"result"}, Scoped: true},
 		"state":     {Kind: wsxmlcmd.Empty, Attrs: []string{"value", "owner", "eta_minutes", "on"}, Scoped: true},

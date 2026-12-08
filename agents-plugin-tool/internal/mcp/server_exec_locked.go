@@ -18,6 +18,24 @@ import (
 // lockedLaunchSpec validates the additive tool's envelope. Payload preparation
 // still follows callHostedExec's ordinary argv/shell and read-only paths.
 func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
+	mode := wslockremote.ModeRun
+	if raw, present := args["mode"]; present {
+		value, ok := raw.(string)
+		if !ok || (value != wslockremote.ModeRun && value != wslockremote.ModeHold) {
+			return nil, errors.New("exec.locked: mode must be run or hold")
+		}
+		mode = value
+	}
+	if mode == wslockremote.ModeHold {
+		if profile, _ := args["profile"].(string); profile == "" {
+			return nil, errors.New("exec.locked: hold requires a remote profile")
+		}
+		for _, field := range []string{"sync_dirs", "fetch_paths", "sync_mode", "job_breakaway"} {
+			if _, present := args[field]; present {
+				return nil, fmt.Errorf("exec.locked: %s is not permitted in hold mode", field)
+			}
+		}
+	}
 	_, timeoutSet := args["timeout_sec"]
 	timeoutSec, err := exactIntegerArgument(args, "timeout_sec", 0)
 	if err != nil {
@@ -40,6 +58,17 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		return nil, errors.New("exec.locked: args requires exe")
 	}
 	profile, _ := args["profile"].(string)
+	syncMode := ""
+	if raw, present := args["sync_mode"]; present {
+		value, ok := raw.(string)
+		if !ok || (value != "incremental" && value != "ephemeral") {
+			return nil, errors.New("sync_mode must be incremental or ephemeral")
+		}
+		if profile == "" {
+			return nil, errors.New("sync_mode requires a remote profile")
+		}
+		syncMode = value
+	}
 	if profile != "" {
 		if err := wslockremote.ValidateProfileName(profile); err != nil {
 			return nil, err
@@ -79,7 +108,11 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			}
 			for i, path := range entries {
 				var err error
-				entries[i], err = wslockremote.ValidateRelPath(path)
+				validate := wslockremote.ValidateRelPath
+				if field == "sync_dirs" {
+					validate = wslockremote.ValidateSyncRoot
+				}
+				entries[i], err = validate(path)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", field, err)
 				}
@@ -126,6 +159,8 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		jobBreakaway = v
 	}
 	return &execjob.LockSpec{
+		Mode:         mode,
+		SyncMode:     syncMode,
 		Lane:         lane,
 		ETA:          eta,
 		TimeoutSec:   timeoutSec,
@@ -147,6 +182,9 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	fmt.Fprintf(b, "lock_state: %s\n", v.LockState)
 	if v.LockState == "queued" {
 		fmt.Fprintf(b, "queue_position: %d\n", v.QueuePosition)
+	}
+	if v.LockMode == wslockremote.ModeHold {
+		b.WriteString("mode: hold\n")
 	}
 	fmt.Fprintf(b, "lane: %s\n", v.LockLane)
 	if v.LockProfile != "" {
@@ -183,6 +221,15 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 
 // remoteLockedLaunch keeps target-native payloads opaque on the controller.
 func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[string]any, overlay map[string]string, spec *execjob.LockSpec, readOnly bool, reach execjob.Reach) (execjob.HostedLaunch, error) {
+	raw, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	profiles, err := wslockremote.ParseProfiles(raw)
+	if err != nil {
+		return execjob.HostedLaunch{}, err
+	}
+	profile := profiles[spec.Profile]
+	if err := wslockremote.CheckHoldNestingEnv(execjob.OverlayEnv(s.environ(), overlay), profile.Host, profile.RemoteRoot, spec.Lane); err != nil {
+		return execjob.HostedLaunch{}, fmt.Errorf("hold_nesting: %w", err)
+	}
 	cwd, err := execjob.ResolveWorkingDir(root, cwdArg)
 	if err != nil {
 		return execjob.HostedLaunch{}, err
@@ -205,6 +252,14 @@ func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[s
 		line, _ := args["cmd"].(string)
 		spec.Shell = true
 		req.Argv = []string{line}
+		if spec.Mode == wslockremote.ModeHold {
+			req.Argv, err = execjob.ShellArgv(line, req.Environ)
+			if err != nil {
+				return req, err
+			}
+			spec.Shell = false
+			req.Shell = req.Argv[0]
+		}
 		req.Command, req.Display = line, line
 	}
 	if readOnly {

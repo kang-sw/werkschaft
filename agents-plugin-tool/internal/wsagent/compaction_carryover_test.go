@@ -195,6 +195,7 @@ func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
 	t.Cleanup(func() { _ = coldStore.Close() })
 	h.runner.opts.AuditSink = coldStore
 	h.runner.opts.AuditViewer = coldStore
+	h.runner.opts.AuditWindow = coldStore
 
 	pool := newControlledSummaryPool()
 	installPooledSummary(t, h.runner, pool)
@@ -567,6 +568,7 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 	t.Cleanup(func() { _ = switchStore.Close() })
 	env.runner.opts.AuditSink = switchStore
 	env.runner.opts.AuditViewer = switchStore
+	env.runner.opts.AuditWindow = switchStore
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "switch base prompt", env.claude, "sw-sid-1")
 	switchRec := env.runner.conv(st.ID).record()
@@ -632,6 +634,7 @@ func TestCompanionHandoffCarryPreservesPriorSummaryAndRollingDialog(t *testing.T
 	r := carryRunner(t, "a", "b")
 	r.opts.AuditSink = store
 	r.opts.AuditViewer = store
+	r.opts.AuditWindow = store
 
 	// Write dialog before a RingCompact cut so rolling dialog must cross it.
 	if err := wslive.AppendRing(carryRing(r, "a"), []wslive.RingEntry{
@@ -703,6 +706,7 @@ func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T
 	r := carryRunner(t, "legacy", "oversized", "empty")
 	r.opts.AuditSink = store
 	r.opts.AuditViewer = store
+	r.opts.AuditWindow = store
 
 	// 1. Legacy KindCompaction without Meta["compaction_summary"] -> parsed from Envelope.Out.
 	legacyProse := make([]string, len(wscompact.ProseFields()))
@@ -791,6 +795,7 @@ func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T
 	}
 	r.opts.AuditSink = nil
 	r.opts.AuditViewer = nil
+	r.opts.AuditWindow = nil
 	if gotNil := r.loadPriorCompactionSummary(context.Background(), "legacy"); gotNil != nil {
 		t.Fatalf("nil audit store returned %+v, want nil", gotNil)
 	}

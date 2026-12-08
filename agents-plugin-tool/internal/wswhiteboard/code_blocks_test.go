@@ -11,7 +11,9 @@ import (
 
 // codeBody is a topic body with a three-line block, a one-line block, and a
 // diagram, whose code carries digits a copy must not mix with line numbers.
-const codeBody = "intro\n\n```go\nx := 1\ny := 2\nz := 3\n```\n\n```\none line\n```\n\n```mermaid\ngraph TD; A-->B\n```\n"
+// This minimal DOM covers plain code; code_blocks_browser_test.go exercises
+// token markup with the browser's real text-node and cloning semantics.
+const codeBody = "intro\n\n```\nx := 1\ny := 2\nz := 3\n```\n\n```\none line\n```\n\n```mermaid\ngraph TD; A-->B\n```\n"
 
 // TestCodeBlocksScriptReachesEveryPageAndFrame pins where code.js runs: the
 // dashboard's shared form script and a served topic-body frame, whose document

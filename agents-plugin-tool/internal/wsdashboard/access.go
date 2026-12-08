@@ -79,8 +79,8 @@ type publishedSecret struct {
 }
 
 // lanToken returns the LAN access token, minting and persisting one when its
-// file is missing or blank. Every call revalidates the file (persistedSecret),
-// so deleting it rotates the token without a daemon restart.
+// file is missing or blank. The file is revalidated at most once per 2 s
+// window, so deleting it rotates the token within 2 s without a restart.
 func (d *Daemon) lanToken() (string, error) {
 	token, minted, err := d.persistedSecret(LANTokenFileName)
 	if minted {
@@ -91,10 +91,9 @@ func (d *Daemon) lanToken() (string, error) {
 
 // persistedSecret returns the secret in the state directory's file name,
 // minting and persisting a new one when the file is missing or blank; the
-// bool reports a mint. It runs on every guarded request, so a hit holds no
-// lock and opens no file: readSecret serves it from memory after one stat.
-// tokenMu serializes only minting, and the file is read again under it, so
-// concurrent first requests agree on one secret.
+// bool reports a mint. Guarded requests use RAM for a 2 s window. tokenMu
+// serializes cache validation and minting; the mint path reads afresh under
+// it so concurrent first requests agree on one secret.
 func (d *Daemon) persistedSecret(name string) (string, bool, error) {
 	if secret, err := d.readSecretState(name, false); err != nil || secret != "" {
 		return secret, false, err
@@ -119,17 +118,16 @@ func (d *Daemon) persistedSecret(name string) (string, bool, error) {
 	} else {
 		delete(d.publishedSecrets, name)
 	}
+	d.rememberSecret(name, secret, nil)
 	return secret, true, nil
 }
 
 // readSecret returns the trimmed secret in the state directory's file name,
-// "" when the file is missing or blank. It is stat-revalidated
-// (wsstate.ReadFileCached): each call stats the file, and one replaced,
-// rewritten or deleted since the cached read is read again, so the next
-// request after a rotation sees the new secret or its absence. Only a
-// rewrite that keeps mode, size, mtime and file identity (an in-place edit
-// that restores the old stamp, as touch -r does) goes unseen; every writer
-// here replaces the file with a fresh mtime. Transient Windows
+// "" when the file is missing or blank. RAM is revalidated at most once per
+// 2 s window through wsstate.ReadFileCached, so external deletion or
+// replacement is observed within 2 s. Only an in-place rewrite that keeps
+// mode, size, mtime and file identity can go unseen; every writer here
+// replaces the file with a fresh mtime. Transient Windows
 // ERROR_SHARING_VIOLATION errors (concurrent publish or scanner hold) are
 // resolved from the daemon's own published copy when metadata still matches,
 // or retried briefly; any other stat or read failure (including
@@ -138,11 +136,15 @@ func (d *Daemon) readSecret(name string) (string, error) {
 	return d.readSecretState(name, false)
 }
 
-func (d *Daemon) readSecretState(name string, tokenMuHeld bool) (string, error) {
+// readSecretFile runs under tokenMu. A mint recheck bypasses both caches.
+func (d *Daemon) readSecretFile(name string, fresh bool) (string, error) {
 	path := filepath.Join(d.dir, name)
 	readFn := d.secretRead
 	if readFn == nil {
 		readFn = wsstate.ReadFileCached
+		if fresh {
+			readFn = wsstate.ReadFileOnce
+		}
 	}
 	isSharing := d.secretSharing
 	if isSharing == nil {
@@ -158,7 +160,7 @@ func (d *Daemon) readSecretState(name string, tokenMuHeld bool) (string, error) 
 	if !isSharing(err) {
 		return "", err
 	}
-	if secret, ok := d.publishedSecretFor(name, path, tokenMuHeld); ok {
+	if secret, ok := d.publishedSecretFor(name, path, true); ok {
 		return secret, nil
 	}
 	wait := d.secretRetryWait
@@ -189,7 +191,7 @@ func (d *Daemon) readSecretState(name string, tokenMuHeld bool) (string, error) 
 		if !isSharing(err) {
 			return "", err
 		}
-		if secret, ok := d.publishedSecretFor(name, path, tokenMuHeld); ok {
+		if secret, ok := d.publishedSecretFor(name, path, true); ok {
 			return secret, nil
 		}
 	}

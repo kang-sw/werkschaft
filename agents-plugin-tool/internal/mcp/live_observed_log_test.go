@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func observedIntakeIO() map[string]int64 {
@@ -134,6 +135,49 @@ func TestObservedLiveSessionStopAndFinishCloseLog(t *testing.T) {
 			ls.stop()
 			if delta := observedIntakeIO()["close"] - after["close"]; delta != 0 {
 				t.Fatalf("repeated stop closes=%d, want 0", delta)
+			}
+		})
+	}
+}
+
+// Hold the same admission lock as intake after it releases mu and before Append.
+func TestObservedTeardownDrainsAdmittedAppend(t *testing.T) {
+	for _, how := range []string{"stop", "finish", "hosted_finish"} {
+		t.Run(how, func(t *testing.T) {
+			h := &liveHub{}
+			if how == "hosted_finish" {
+				h.host = observedFoldHost{&observedFoldSlot{}}
+			}
+			ls, _ := h.session("drain-key", t.TempDir(), "", func() {}, func() bool { return true }, func(string, map[string]any) {})
+			ls.mu.Lock()
+			ls.ringMu.Lock()
+			ls.mu.Unlock()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if how == "stop" {
+					ls.stop()
+				} else {
+					ls.finish()
+				}
+			}()
+			// Once halt has published stopped, no new append can be admitted.
+			wstestutil.Wait(t, "teardown halted", func() (bool, string) { return ls.isStopped(), "waiting for halt" })
+			record := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{ID: "admitted", Model: "m", Source: "pi.assistant", At: 1}}
+			err := ls.observedLog.Append([]wslive.ObservedRecord{record})
+			ls.ringMu.Unlock()
+			wstestutil.WaitSignal(t, "teardown completed", done)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := observedIntakeIO()
+			ls.stop()
+			if delta := observedIntakeIO()["close"] - before["close"]; delta != 0 {
+				t.Fatalf("admitted append reopened handle after teardown: closes=%d", delta)
+			}
+			records, complete, err := wslive.ReadObservedFold(ls.dir)
+			if err != nil || !complete || len(records) != 1 {
+				t.Fatalf("records=%v complete=%t err=%v", records, complete, err)
 			}
 		})
 	}

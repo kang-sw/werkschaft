@@ -10,6 +10,8 @@ import (
 // RingDialogResult holds the recent-dialog excerpt and metadata derived from a
 // conversation's wslive ring entries.
 type RingDialogResult struct {
+	// Items is the exact pre-render selection input, including compacted wakes.
+	Items         []DialogItem
 	Dialog        string
 	Ticket        string
 	Playbook      string
@@ -193,6 +195,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 		out.Playbook = prePlaybook
 	}
 	compactConsumedExecWakes(items)
+	out.Items = items
 	pointer := ""
 	if ref := strings.TrimSpace(ringRef); ref != "" {
 		pointer = "Conversation ring (relative to the session directory): " + ref
@@ -217,6 +220,7 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 			observe(name+" "+call.ArgsPreview, false)
 			items = append(items, DialogItem{
 				Kind:       DialogTool,
+				ToolCallID: call.ID,
 				ToolName:   name,
 				ToolArgs:   call.ArgsPreview,
 				ToolFailed: call.Failed,

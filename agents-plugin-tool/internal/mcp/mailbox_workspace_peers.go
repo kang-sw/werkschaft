@@ -51,5 +51,5 @@ func (s *Server) readWorkspacePeers(replyID string) ([]wsdashboard.SessionPeer, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return wsdashboard.FetchSessionPeers(ctx, s.metaHTTPClient(), dir, replyID)
+	return wsdashboard.FetchSessionPeers(ctx, s.metaHTTPClient(), dir, replyID, s.endpoint)
 }

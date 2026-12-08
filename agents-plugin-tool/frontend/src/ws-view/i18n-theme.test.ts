@@ -13,7 +13,7 @@ test("all translation defaults and camera keys resolve; placeholders and wsT fal
   const g = globalThis as unknown as WsViewGlobal;
   const saved = g.wsT;
   t.after(() => { if (saved) g.wsT = saved; else delete g.wsT; });
-  assert.equal(Object.keys(VIEW_I18N).length, 15);
+  assert.equal(Object.keys(VIEW_I18N).length, 18);
   for (const [key, value] of Object.entries(VIEW_I18N)) assert.equal(viewT(key), value);
   for (const key of ["reset", "reset_title", "zoomout", "fit", "fit_title", "zoomin", "expand", "fullscreen", "exit_fullscreen"]) {
     assert.ok(Object.hasOwn(VIEW_I18N, "js.wb.view.cam." + key));

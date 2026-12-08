@@ -760,6 +760,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				applyPanel(p, work, origins, statusCommand(cmd, env), topicOf, mark, env.Now, env, &pendingBundles)
 			case "wb:log":
 				applyLog(p, work, statusCommand(cmd, env), topicOf, env.Now)
+			case "wb:reply":
+				applyReply(p, work, cmd, topicOf, env.Now)
 			case "wb:state":
 				applyTopicState(p, work, cmd, topicOf, env.Now)
 			case "wb:relate", "wb:unrelate":

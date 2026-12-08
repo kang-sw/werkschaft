@@ -360,16 +360,20 @@ func TestInsightsHydrationNewestBudgetPartialAndEviction(t *testing.T) {
 	d := &Daemon{dir: t.TempDir()}
 	h := watermarkHost()
 	now := time.Now()
+	ws := filepath.Clean("/p")
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprintf("hydrate%07d", i)
 		rec := wslive.RingRecord{Name: "x", At: now.Add(time.Duration(i) * time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "quote"}}
-		h.aggregate.Ingest(wsinsights.Session{ID: id, Workspace: "/p"}, []wslive.RingRecord{rec})
+		h.aggregate.Ingest(wsinsights.Session{ID: id, Workspace: ws}, []wslive.RingRecord{rec})
 		h.known[id] = true
-		h.registrations[id] = Registration{EndedAt: now.Format(time.RFC3339Nano), Project: "/p"}
+		h.registrations[id] = Registration{EndedAt: now.Format(time.RFC3339Nano), Project: ws}
 	}
-	snapshot := InsightsOverview{SinceMs: now.Add(-time.Hour).UnixMilli(), UntilMs: now.Add(time.Hour).UnixMilli(), Workspaces: []InsightsWorkspace{{Key: "/p"}}}
+	snapshot := InsightsOverview{SinceMs: now.Add(-time.Hour).UnixMilli(), UntilMs: now.Add(time.Hour).UnixMilli(), Workspaces: []InsightsWorkspace{{Key: ws}}}
 	req := &insightsHydrationRequest{ctx: context.Background(), snapshot: snapshot, done: make(chan error, 1)}
 	d.insightsHydrationCandidates(h, req)
+	if len(req.ids) == 0 {
+		t.Fatal("no hydration candidates")
+	}
 	if req.ids[0] != "hydrate0000019" {
 		t.Fatalf("newest=%v", req.ids)
 	}
@@ -381,7 +385,7 @@ func TestInsightsHydrationNewestBudgetPartialAndEviction(t *testing.T) {
 	if reads != insightsBackfillBatchRingReads {
 		t.Fatalf("step reads=%d", reads)
 	}
-	session := wsinsights.Session{ID: "old", Workspace: "/p"}
+	session := wsinsights.Session{ID: "old", Workspace: ws}
 	record := wslive.RingRecord{Name: "old", At: now, RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "quote"}}
 	rememberInsightsEvidence(h, session, []wslive.RingRecord{record})
 	if h.evidenceHydrated["old"] {
@@ -392,7 +396,7 @@ func TestInsightsHydrationNewestBudgetPartialAndEviction(t *testing.T) {
 	for i := range many {
 		many[i] = wslive.RingRecord{Name: fmt.Sprint(i), At: now.Add(time.Hour), RingEntry: record.RingEntry}
 	}
-	rememberInsightsEvidence(h, wsinsights.Session{ID: "new", Workspace: "/p"}, many)
+	rememberInsightsEvidence(h, wsinsights.Session{ID: "new", Workspace: ws}, many)
 	if h.evidenceHydrated["old"] || len(h.evidence) != insightsEvidenceCacheItems {
 		t.Fatal("eviction left stale hydration")
 	}

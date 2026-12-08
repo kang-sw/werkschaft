@@ -344,11 +344,13 @@ func TestCompanionPackIOCounts(t *testing.T) {
 	companionTestPack(t, home, "one", companionTestManifest("one", "model.vrm", ""))
 	d := authFixture(t)
 	d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
+	advance := useSecretClock(d)
 	cookie := authCookie(t, d)
 	old := time.Now().Add(-time.Minute)
 	if err := os.Chtimes(filepath.Join(d.dir, localhostSecretFile), old, old); err != nil {
 		t.Fatal(err)
 	}
+	advance() // Revalidate the backdated secret once, before warm requests.
 	opens, stats, dirs := 0, 0, 0
 	d.companionPacks.open = func(p companionPackFile, n string, d bool) (companionPackFile, error) {
 		opens++
@@ -383,11 +385,11 @@ func TestCompanionPackIOCounts(t *testing.T) {
 		t.Fatalf("warm opens=%d stats=%d readdir=%d", opens, stats, dirs)
 	}
 	warmStats, warmReads := companionAuthIOCounts()
-	if warmStats-afterStats != 3 || warmReads-afterReads != 0 {
+	if warmStats-afterStats != 0 || warmReads-afterReads != 0 {
 		t.Fatalf("warm auth stats=%d reads=%d", warmStats-afterStats, warmReads-afterReads)
 	}
 	t.Log("pack store cold: 6 opens (missing sidecar and clips-v2), 4 stats, 1 ReadDir. Warm: zero on catalog, manifest and asset.")
-	t.Log("auth credential cold: 1 stat and 1 file read. Warm: 1 stat per request and zero file reads.")
+	t.Log("auth credential revalidation: 1 stat and 1 file read. Warm: zero stats and zero file reads per 2 s window.")
 }
 
 func companionAuthIOCounts() (stats, reads int64) {

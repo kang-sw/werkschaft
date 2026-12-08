@@ -98,6 +98,9 @@ func TestGitInitListedFolderAndUnbornRail(t *testing.T) {
 // A plain folder that `git init` promotes keeps its state keys byte for byte;
 // only the plain flag flips, at once, with no wait for the plain cache's TTL.
 func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
+	wsstate.EnableGitIdentityWindow()
+	wsstate.ClearParallelWorktreeModeCache()
+	t.Cleanup(wsstate.ClearParallelWorktreeModeCache)
 	f, folder := gitInitFixture(t)
 	manager := wsstate.NewManager(wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")})
 	before, _, _, err := manager.Resolve(folder)
@@ -106,6 +109,9 @@ func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
 	}
 	if !before.Plain {
 		t.Fatalf("before init: Plain = false, layout %+v", before)
+	}
+	if manager.ParallelWorktreeMode(folder) {
+		t.Fatal("plain folder has parallel mode")
 	}
 	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
 		t.Fatalf("git init = %d %s", code, raw)
@@ -116,6 +122,12 @@ func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
 	}
 	if after.Plain {
 		t.Fatalf("after init: Plain still true, layout %+v", after)
+	}
+	if err := manager.SetParallelWorktreeMode(folder, true); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.ParallelWorktreeMode(folder) {
+		t.Fatal("promotion retained a plain mode alias")
 	}
 	if after.ProjectKey != before.ProjectKey || after.WorktreeKey != before.WorktreeKey {
 		t.Fatalf("keys moved: %q/%q -> %q/%q", before.ProjectKey, before.WorktreeKey, after.ProjectKey, after.WorktreeKey)

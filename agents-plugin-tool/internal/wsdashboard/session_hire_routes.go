@@ -161,7 +161,7 @@ func (d *Daemon) handleHiringFlag(w http.ResponseWriter, r *http.Request, replyI
 	}
 	d.hireMu.Lock()
 	defer d.hireMu.Unlock()
-	reg, err := ReadRegistration(d.dir, replyID)
+	reg, err := d.readIndexedRegistration(replyID)
 	if err != nil || reg.Agent || reg.Unlisted {
 		http.NotFound(w, r)
 		return

@@ -2,6 +2,7 @@ import { directory, internalRequest } from "./account.js";
 import { decode64 } from "./account-records.js";
 import { meshTokens } from "./mesh-directory.js";
 import { pauseFrame } from "./mesh-pause.js";
+import { MESH_TTL, meshAlarmAt } from "./mesh-store.js";
 
 const PROTOCOL = "ws-remote-relay.v1";
 const HOST = /^[a-z0-9_-]{8,64}$/;
@@ -196,8 +197,8 @@ async function append(relay, input) {
     const changes = [...queue.changes, bucket.change];
     if (!duplicate) {
       // Pre-arm expiry before committing, so eviction cannot strand a row.
-      const current = await relay.ctx.storage.getAlarm(), expires = value.at + 7 * 86400000;
-      if (current === null || current > expires) await relay.ctx.storage.setAlarm(expires);
+      const current = await relay.ctx.storage.getAlarm(), due = meshAlarmAt(value.at + MESH_TTL);
+      if (current === null || current > due) await relay.ctx.storage.setAlarm(due);
       changes.push(["mesh-head", src, value.seq], ["mesh-envelope", src + "/" + String(value.seq).padStart(20, "0"), value]);
       for (const row of queue.live.slice(0, Math.max(0, queue.live.length + 1 - 1000))) changes.push(["mesh-envelope", row.id, undefined]);
     }

@@ -51,7 +51,10 @@ func TestBoardKeepWiring(t *testing.T) {
 			t.Errorf("retired ordinary target selection remains: %s", retired)
 		}
 	}
-	if !strings.Contains(js, "\n  boardBoxes().forEach(watchBoard);\n") || !strings.Contains(js, "btn.parentNode.replaceChild(page, btn);\n      watchBoard(page);") {
+	if !strings.Contains(js, "\n  boardBoxes().forEach(watchBoard);\n") ||
+		!strings.Contains(js, "function decorateClosed(scope) {\n    watchBoard(scope);") ||
+		!strings.Contains(js, "btn.parentNode.replaceChild(page, btn);") ||
+		!strings.Contains(js, "scopes.forEach(decorateClosed);") {
 		t.Error("initial and fetched board sections must remain watched")
 	}
 	for _, re := range []string{

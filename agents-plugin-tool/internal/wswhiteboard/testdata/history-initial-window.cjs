@@ -4,9 +4,14 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
   const b = await chromium.launch();
   try {
+    // A closed log fold counts at its expanded height, as the window does.
     const meas = (p) => p.evaluate(() => {
       const rows = [...document.querySelectorAll('.history-live > .timeline-row')];
-      return { rows: rows.length, gaps: document.querySelectorAll('.history-live > .history-gap').length, h: rows.reduce((s, r) => s + r.getBoundingClientRect().height, 0) };
+      const shut = [...document.querySelectorAll('.history-live details.wb-lfold:not([open])')];
+      shut.forEach(f => { f.open = true; });
+      const h = rows.reduce((s, r) => s + r.getBoundingClientRect().height, 0);
+      shut.forEach(f => { f.open = false; });
+      return { rows: rows.length, folds: shut.length, gaps: document.querySelectorAll('.history-live > .history-gap').length, h };
     });
     const long = await b.newPage({ viewport: { width: 1600, height: 900 } });
     await long.goto('file://' + process.argv[2]); await long.waitForTimeout(600);

@@ -16,7 +16,7 @@ import (
 // path under the whiteboard asset directory.
 func devTree(t *testing.T) func(name string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
 	for _, dir := range []string{filepath.Dir(wb), filepath.Join(root, "internal", "wsdashboard")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -41,13 +41,42 @@ func devTree(t *testing.T) func(name string) string {
 func writeLiveAsset(t *testing.T, path string, raw []byte, mode os.FileMode) error {
 	t.Helper()
 	snap := wsdevassets.Current()
+	if snap.Root != nil {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+	}
 	if err := os.WriteFile(path, raw, mode); err != nil {
 		return err
 	}
-	if snap.Root != nil && strings.HasPrefix(path, snap.Root.Dir()+string(filepath.Separator)) {
+	if snap.Root != nil && strings.HasPrefix(canonicalAssetPath(path), snap.Root.Dir()+string(filepath.Separator)) {
 		wstestutil.WaitSignal(t, "whiteboard asset edit published", snap.Changed())
 	}
 	return nil
+}
+
+func canonicalAssetPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	missing := []string{}
+	for current := abs; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
 }
 
 func editAsset(t *testing.T, path, old, repl string) {
@@ -144,9 +173,11 @@ func TestDevAssetsRequireStyleFragments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		snap := wsdevassets.Current()
 		if err := os.Remove(path(name)); err != nil {
 			t.Fatal(err)
 		}
+		wstestutil.WaitSignal(t, "style fragment removal published", snap.Changed())
 		_, assetErr := PageAssets()
 		_, pageErr := RenderRegions(devView())
 		if err := writeLiveAsset(t, path(name), raw, 0o644); err != nil {

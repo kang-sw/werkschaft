@@ -251,7 +251,9 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 				}
 			}
 		}
-		if e.Kind == EntrySystem && e.Item == nil && !r.Ask && !r.Answer && !e.OwnerAnswer() {
+		// Fold Bar B: an eligible row joins its neighbours' fold
+		// (appendTimelineRow); asks, answers and every other row stay shown.
+		if !r.Ask && !r.Answer && foldEligible(e) {
 			r.Page.Runs = []EntryRun{{Systems: []EntryView{e}}}
 		}
 		rows = append(rows, r)

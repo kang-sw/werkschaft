@@ -61,6 +61,10 @@ export interface TrackMemory {
   cue?: Cue;
   last?: Channel;
   from?: Channel;
+  fromIKPoint?: Vec3;
+  fromIKPalmIndex?: Vec3;
+  fromIKPalmLittle?: Vec3;
+  fromIKPole?: Vec3;
   pin?: Transform;
   propRest?: Transform;
 }
@@ -340,6 +344,17 @@ function withoutPalm<T extends IKTarget>(target: T): T {
     ...(target.blendFrom ? { blendFrom: withoutPalm(target.blendFrom) } : {}) };
 }
 
+function sharedAnchor(a: ValueProgram | undefined, b: ValueProgram | undefined, frame: ValueFrame): boolean {
+  return !!a?.anchors.some(first => b?.anchors.some(second =>
+    anchorName(first, frame.mirrorIK) === anchorName(second, frame.mirrorIK)));
+}
+
+function displacedPoint(point: Vec3 | undefined, program: ValueProgram | undefined, start: Vec3 | undefined, frame: ValueFrame): Vec3 | undefined {
+  if (!point || !start) return point;
+  const live = vector(program, frame);
+  return live ? add(point, sub(live, start)) : point;
+}
+
 export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: Effector, mirrorIK?: boolean, omitPalm = false): Channel | undefined {
   const { cue, previous, memory, totalAtCue } = track;
   const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
@@ -374,6 +389,22 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     memory.cue = cue;
     memory.pin = undefined;
     memory.propRest = undefined;
+    // Keep the captured interruption pose, but move its origin with a shared
+    // live target anchor. Freezing the world point makes a long overlap lag
+    // behind a moving prop. Unrelated anchors retain ordinary pose blending.
+    memory.fromIKPoint = cue.kind === "ik" && previous?.kind === "ik" && !track.releaseFrom
+      && cue.solver === previous.solver && cue.tip === previous.tip
+      && !isPin(cue.target) && !isPin(previous.target)
+      && sharedAnchor(cue.target, previous.target, frame)
+      // A changed palm reference keeps the entire captured frame on ordinary
+      // interpolation; compensating only the wrist would shear the palm.
+      && (!(cue.palmIndex || previous.palmIndex) || sharedAnchor(cue.palmIndex, previous.palmIndex, frame))
+      && (!(cue.palmLittle || previous.palmLittle) || sharedAnchor(cue.palmLittle, previous.palmLittle, frame))
+      ? vector(cue.target, frame) : undefined;
+    memory.fromIKPalmIndex = memory.fromIKPoint && cue.kind === "ik" ? vector(cue.palmIndex, frame) : undefined;
+    memory.fromIKPalmLittle = memory.fromIKPoint && cue.kind === "ik" ? vector(cue.palmLittle, frame) : undefined;
+    memory.fromIKPole = memory.fromIKPoint && cue.kind === "ik" && previous?.kind === "ik"
+      && sharedAnchor(cue.pole, previous.pole, frame) ? vector(cue.pole, frame) : undefined;
   }
   const u = track.fraction >= 1 ? 1 : ease(track.fraction, cue.ease);
   let next: Channel | undefined;
@@ -381,7 +412,17 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     if (memory.from?.kind === "ik") next = { ...memory.from, weight: memory.from.weight * (1 - clamp(u)) };
   } else {
     const target = evaluate(cue, frame, host, memory, totalAtCue, effector);
-    if (target) next = transition(cue, memory.from, target, u, frame);
+    let from = memory.from;
+    if (target?.kind === "ik" && from?.kind === "ik" && memory.fromIKPoint && !from.blendFrom) {
+      if (cue.kind === "ik" && !isPin(cue.target)) from = {
+        ...from,
+        point: displacedPoint(from.point, cue.target, memory.fromIKPoint, frame)!,
+        palmIndex: displacedPoint(from.palmIndex, cue.palmIndex, memory.fromIKPalmIndex, frame),
+        palmLittle: displacedPoint(from.palmLittle, cue.palmLittle, memory.fromIKPalmLittle, frame),
+        pole: displacedPoint(from.pole, cue.pole, memory.fromIKPole, frame),
+      };
+    }
+    if (target) next = transition(cue, from, target, u, frame);
   }
   let candidate = finiteChannel(next) ? next : frame.scrub ? undefined : memory.last;
   if (omitPalm && candidate?.kind === "ik") candidate = withoutPalm(candidate);

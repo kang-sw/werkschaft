@@ -8,7 +8,7 @@
 // numbered block drops the gutter and splits its text into one span.cl per
 // line, each carrying its own number (data-n, drawn by CSS), so every number
 // sits at the top of its wrapped line whatever the width; unwrapping restores
-// the plain text.
+// the original token markup.
 // A block is wired once (pre.wbCode): a dashboard board swap and a fetched
 // closed topic run this over nodes the page kept.
 function wbCodeBlocks(root) {
@@ -32,10 +32,11 @@ function wbCodeBlocks(root) {
   }
   Array.prototype.slice.call(root.querySelectorAll(".md pre > code")).forEach(function (code) {
     var pre = code.parentNode;
+    if (pre.closest(".wsv-view")) return;
     if (pre.wbCode) return;
     pre.wbCode = true;
     var src = code.textContent, lines = src.replace(/\n$/, "").split("\n").length;
-    var diffMarkup = /(?:^|\s)language-(?:diff|patch)(?:\s|$)/.test(code.className) ? code.innerHTML : "";
+    var tokenMarkup = code.children.length ? code.innerHTML : "";
     var wrap = d.createElement("div"), btn = d.createElement("button"), wbtn = d.createElement("button"), timer = 0;
     wrap.className = "cb" + (lines > 1 ? " cb-ln" : "");
     pre.parentNode.insertBefore(wrap, pre);
@@ -69,14 +70,44 @@ function wbCodeBlocks(root) {
       wbtn.className = "cb-wrapbtn" + (on ? " on" : "");
       wbtn.setAttribute("aria-pressed", on ? "true" : "false");
       if (lines < 2) return;
-      if (diffMarkup) {
-        code.innerHTML = diffMarkup;
+      if (tokenMarkup) {
+        code.innerHTML = tokenMarkup;
         if (on) {
           wrap.setAttribute("style", "--nd:" + String(lines).length);
-          Array.prototype.slice.call(code.children).forEach(function (span, i) {
-            span.className += " cl";
-            span.setAttribute("data-n", String(i + 1));
-            span.textContent = span.textContent.replace(/\n$/, "");
+          var rows = [], row = d.createElement("span"), parents = [row], ancestors = [];
+          // Reopen a multiline token on each logical line; never flatten spans.
+          function nextLine() {
+            rows.push(row); row = d.createElement("span"); parents = [row];
+            ancestors.forEach(function (node) {
+              var clone = node.cloneNode(false);
+              parents[parents.length - 1].appendChild(clone); parents.push(clone);
+            });
+          }
+          function visit(node) {
+            if (node.nodeType === 3) {
+              var parts = node.textContent.split("\n");
+              parts.forEach(function (part, i) {
+                if (part) parents[parents.length - 1].appendChild(d.createTextNode(part));
+                if (i < parts.length - 1) {
+                  parents[parents.length - 1].appendChild(d.createTextNode("\n")); nextLine();
+                }
+              });
+            } else if (node.nodeType === 1) {
+              var clone = node.cloneNode(false);
+              parents[parents.length - 1].appendChild(clone); parents.push(clone); ancestors.push(node);
+              Array.prototype.slice.call(node.childNodes).forEach(visit);
+              parents.pop(); ancestors.pop();
+            }
+          }
+          Array.prototype.slice.call(code.childNodes).forEach(visit);
+          if (row.textContent || !rows.length) rows.push(row);
+          code.textContent = "";
+          rows.forEach(function (span, i) {
+            Array.prototype.slice.call(span.querySelectorAll("span")).forEach(function (token) {
+              if (!token.textContent) token.parentNode.removeChild(token);
+            });
+            span.className = "cl"; span.setAttribute("data-n", String(i + 1));
+            code.appendChild(span);
           });
         }
         return;

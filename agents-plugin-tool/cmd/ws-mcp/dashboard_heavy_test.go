@@ -255,9 +255,13 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	if err := waitExit(t, serve, 10*time.Second); err != nil {
 		t.Fatalf("serve exit: %v", err)
 	}
-	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.BuildTime != newBuildTime {
+	info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp)
+	if err != nil || info.BuildTime != newBuildTime {
 		t.Fatalf("new daemon health = %+v, %v; want build_time %d", info, err, newBuildTime)
 	}
+	// This replacement-specific poll did not use waitForEndpoint. Register the
+	// authenticated successor identity before a stale endpoint can reach cleanup.
+	trackDashboardTestDaemon(t, dir, newEp)
 
 	// Running the older binary (different content hash, older mtime) must NOT
 	// replace the newer daemon back (no ping-pong).

@@ -43,7 +43,7 @@ func isRingLoaded(t *testing.T, s *Store, session string) bool {
 }
 
 func TestIdleTTLUnloadsIdleUnpinnedRingsOnly(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -119,7 +119,7 @@ func TestIdleTTLUnloadsIdleUnpinnedRingsOnly(t *testing.T) {
 }
 
 func TestIdlePeriodicTickerUnloadsIdleRings(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -144,7 +144,7 @@ func TestIdlePeriodicTickerUnloadsIdleRings(t *testing.T) {
 }
 
 func TestIdleLRUCeilingEvictsOldestUnpinnedWithinTTL(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	// Default MaxLoadedRings is 64 and DefaultIdleTTL is 15m.
 	s, _ := openTest(t, root, func(o *Options) {
@@ -176,7 +176,7 @@ func TestIdleLRUCeilingEvictsOldestUnpinnedWithinTTL(t *testing.T) {
 }
 
 func TestIdlePinnedRingsSkipEvictionAndDrainOnUnpin(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -257,12 +257,13 @@ func TestIdlePinnedRingsSkipEvictionAndDrainOnUnpin(t *testing.T) {
 }
 
 func TestIdleLastActiveRefreshedWithoutMutatingLastSeen(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	t0 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	clock := &fakeClock{now: t0}
 	lim := DefaultLimits()
 	lim.Retention = 7 * 24 * time.Hour
 	s, _ := openTest(t, root, func(o *Options) {
+		o.IsAlive = closedSession
 		o.Limits = lim
 		o.Now = clock.Now
 		o.IdleTTL = 15 * time.Minute
@@ -329,21 +330,20 @@ func TestIdleLastActiveRefreshedWithoutMutatingLastSeen(t *testing.T) {
 		}
 	}
 
-	// Advance past 7-day retention while keeping lastActive fresh: retention
-	// sweep MUST still expire the ring because info.lastSeen stayed at t0.
+	// Closed data expires despite fresh reader activity.
 	s.UnpinCapture("pin")
 	clock.Advance(7 * 24 * time.Hour)
 	_ = s.Recover("rec", "holder:1")
 	if err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, sessionDirName("rec"))); !os.IsNotExist(err) {
-		t.Fatalf("rec survived 7-day retention sweep despite unchanged lastSeen: %v", err)
+	if len(events(t, s, "rec")) != 0 {
+		t.Fatal("closed events survived despite unchanged data age")
 	}
 }
 
 func TestIdleUnloadFlushesPendingLinesAndAbortsOnFailure(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -418,7 +418,7 @@ func TestIdleUnloadFlushesPendingLinesAndAbortsOnFailure(t *testing.T) {
 }
 
 func TestReopenAfterIdleUnloadUsesOpenAppendWithoutSpuriousRotation(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -484,7 +484,7 @@ func TestReopenAfterIdleUnloadUsesOpenAppendWithoutSpuriousRotation(t *testing.T
 }
 
 func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Now().UTC().Add(time.Hour)}
 	ctx := context.Background()
@@ -506,10 +506,7 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 		t.Fatalf("reopened store loaded %d rings, want 0", got)
 	}
 
-	// Add a newer session so enforceCaps selects "old" as the cold LRU victim
-	// and routes through makeRoom -> removeRing(old, false) without spending
-	// time redacting megabytes of test payloads. Track segment handles created
-	// and closed under "old" to prove the tombstone handle is actually closed.
+	// Track handles while the closed cold tail gains a recovery snapshot.
 	mustAppend(t, s2, sourced("new", 1, wsaudit.KindToolCall))
 	s2.Touch("new", clock.Now())
 	flush(t, s2)
@@ -538,11 +535,7 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 	}
 
 	if _, err := s2.call(ctx, job{kind: jobBarrier, fn: func() {
-		s2.mu.Lock()
-		newer := s2.sessions[sessionDirName("new")]
-		s2.total += lim.TotalBytes - newer.bytes
-		newer.bytes = lim.TotalBytes
-		s2.mu.Unlock()
+		s2.opts.IsAlive = closedSession
 		s2.enforceCaps()
 	}}); err != nil {
 		t.Fatal(err)
@@ -571,12 +564,12 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 		t.Fatalf("LoadedRings = %d, want 1 (only new)\n%s", got, logBuf.String())
 	}
 
-	// Verify old is marked tombstone and holds no open handle or ring pointer.
+	// The cold recovery snapshot has no resident ring or open handle.
 	var tombstone, hasRing bool
 	if _, err := s2.call(ctx, job{kind: jobBarrier, fn: func() {
 		s2.mu.Lock()
 		info := s2.sessions[sessionDirName("old")]
-		tombstone = info != nil && info.tombstone
+		tombstone = info != nil && len(oldCreated) > 0
 		hasRing = info != nil && info.ring != nil
 		s2.mu.Unlock()
 	}}); err != nil {
@@ -594,7 +587,7 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 }
 
 func TestLedgerRetainedPreservedAfterIdleUnloadAndReload(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -637,7 +630,7 @@ func TestLedgerRetainedPreservedAfterIdleUnloadAndReload(t *testing.T) {
 }
 
 func TestConcurrentViewDuringIdleUnloadViaChanging(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -767,7 +760,7 @@ func writeForeignRing(t *testing.T, root, session string, size int64, modTime ti
 func TestInfoColdReloadProtectsTombstoneFromForgetDuringUnloadFlush(t *testing.T) {
 	for _, caller := range []string{"Append", "AppendSourced", "RecordLoss", "Finalize", "Events"} {
 		t.Run(caller, func(t *testing.T) {
-			root := t.TempDir()
+			root := tempRoot(t)
 			t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 			clock := &fakeClock{now: t0}
 			lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
@@ -911,7 +904,7 @@ func TestInfoColdReloadProtectsTombstoneFromForgetDuringUnloadFlush(t *testing.T
 func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testing.T) {
 	for _, caller := range []string{"Append", "AppendSourced", "RecordLoss", "Finalize", "Events"} {
 		t.Run(caller, func(t *testing.T) {
-			root := t.TempDir()
+			root := tempRoot(t)
 			t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 			clock := &fakeClock{now: t0}
 			lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
@@ -1057,7 +1050,7 @@ func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testi
 }
 
 func TestConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Limits = lim
@@ -1113,7 +1106,7 @@ func TestConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T) {
 }
 
 func TestMakeRoomTerminatesWithActiveAndProtectOnly(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 64 * kib, Retention: 30 * 24 * time.Hour}
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Limits = lim

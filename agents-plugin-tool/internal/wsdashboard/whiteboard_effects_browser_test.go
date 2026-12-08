@@ -358,3 +358,76 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 		t.Fatalf("view receipt Chromium acceptance: %v", err)
 	}
 }
+
+// Chat projection of committed wb:reply entries (R1-a) on the production
+// saved-chat page: rails, placement, clamp/expander, cut marker, jump and the
+// clamp module's DOM/layout budget, in Dark and Light.
+func TestWhiteboardReplyBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	}
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	artifacts := os.Getenv("WS_WHITEBOARD_EFFECTS_ARTIFACTS")
+	if artifacts == "" {
+		artifacts = t.TempDir()
+	}
+	if !filepath.IsAbs(artifacts) {
+		t.Fatal("WS_WHITEBOARD_EFFECTS_ARTIFACTS must be absolute")
+	}
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	long := "LONG-REPLY Three keeps the **latest context** visible, so the fold only hides older logs. See <ws:wref topic=\"replies\"/>.\n\n" +
+		"- replies never fold\n- logs past three fold into one bar\n- `wb:reply` stays immutable\n\n" + strings.Repeat("The rest of the explanation continues with enough prose to overflow five lines. ", 6)
+	medium := "MEDIUM-REPLY " + strings.Repeat("Wide panes keep this reply within five lines. ", 7)
+	cut := "CUT-REPLY " + strings.Repeat("Bounded carrier body. ", 240)
+	state := &wswhiteboard.State{}
+	out, problems := wswhiteboard.Apply(state, `<wb:topic name="replies" label="Replies"><wb:log>log before the reply</wb:log>`+
+		`<wb:reply about="Why does the &lt;b&gt;fold&lt;/b&gt; keep three logs when the owner asked for a much longer window of context that would never fit on one line?">`+long+`</wb:reply>`+
+		`<wb:log>log after the reply</wb:log><wb:reply>SHORT-REPLY Done.</wb:reply><wb:reply about="Medium?">`+medium+`</wb:reply>`+
+		`<wb:reply about="Cut?">`+cut+`</wb:reply></wb:topic>`, wswhiteboard.Env{Now: time.Now()})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	entry, ok := wslive.NewWhiteboardEffects(out.Effects)
+	if !ok {
+		t.Fatal("reply effects fixture was rejected")
+	}
+	board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
+	register(t, f.dir, "boardsession", f.project, time.Now())
+	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: 1, Board: board})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), []wslive.RingEntry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+	})
+	f.base = endpointURL(f.d.Endpoint(), "")
+	waitFor(t, "reply session to be indexed", func() bool {
+		_, ok := f.d.Index().Session("boardsession")
+		return ok
+	})
+	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `<div class="wbupdate-reply"`) != 4 || !strings.Contains(page, "/s/wbupdate-reply-") {
+		_ = os.WriteFile(filepath.Join(artifacts, "reply-preflight.html"), []byte(page), 0o600)
+		t.Fatalf("reply browser preflight: status=%d, missing reply blocks or module (see reply-preflight.html)", code)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/whiteboard-reply-browser.cjs", f.base, artifacts)
+	cmd.WaitDelay = 5 * time.Second
+	output, err := cmd.CombinedOutput()
+	t.Log(string(output))
+	if writeErr := os.WriteFile(filepath.Join(artifacts, "reply-browser.log"), output, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if err != nil {
+		t.Fatalf("reply Chromium acceptance: %v", err)
+	}
+}

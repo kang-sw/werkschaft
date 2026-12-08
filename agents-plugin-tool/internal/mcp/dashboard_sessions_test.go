@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -187,6 +188,10 @@ func startFakeDaemon(t *testing.T, dir string, status int, hang bool) *fakeDaemo
 	endpoint := fmt.Sprintf(`{"schema_version": 1, "port": %d, "pid": 1, "version": "test", "token": "t"}`, port)
 	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), []byte(endpoint), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
+	if canonical, err := filepath.EvalSymlinks(dir); err == nil {
+		wsstate.InvalidateReadCache(filepath.Join(canonical, "endpoint.json"))
 	}
 	return fake
 }

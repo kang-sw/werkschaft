@@ -3,6 +3,7 @@ package wslive
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -286,5 +287,141 @@ func TestObservedLogFailedReopenAfterRename(t *testing.T) {
 	appendLog(t, l, second)
 	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels([]ObservedRecord{first, second})) {
 		t.Fatalf("lazy reopen lost fold: %+v", got)
+	}
+}
+
+func TestObservedLogRepeatedInterruptedRotationsFromPreviousOnly(t *testing.T) {
+	dir := t.TempDir()
+	first := logRecord("", 0, "m-0")
+	second := logRecord("", 1, "m-1")
+	third := logRecord("", 2, "m-2")
+	fourth := logRecord("", 3, "m-3")
+	fifth := logRecord("", 4, "m-4")
+
+	// Start from a previous-only store (as left by a crash between rename and snapshot write).
+	if err := WriteObserved(dir, []ObservedRecord{first}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsstate.ReplaceFileOnce(ObservedLogPath(dir), filepath.Join(dir, observedLogPreviousName)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rotation 1: restarted writer appends second, then opening-snapshot write fails with 0 bytes.
+	l1 := NewObservedLog(dir)
+	l1.maxBytes = 1
+	appendLog(t, l1, second)
+	writes := 0
+	l1.writeFile = func(f *os.File, b []byte) (int, error) {
+		writes++
+		if writes == 2 { // 1 = pre-append to active, 2 = opening snapshot after replace
+			return 0, errors.New("injected snapshot write failure")
+		}
+		return f.Write(b)
+	}
+	if err := l1.Append([]ObservedRecord{third}); err == nil {
+		t.Fatal("want opening-snapshot write error")
+	}
+	if err := l1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels([]ObservedRecord{first, second})) {
+		t.Fatalf("round 1 lost fold: %+v", got)
+	}
+
+	// Rotation 2: restarted writer appends third, then opening-snapshot write tears mid-batch.
+	l2 := NewObservedLog(dir)
+	l2.maxBytes = 1
+	appendLog(t, l2, third)
+	writes = 0
+	l2.writeFile = func(f *os.File, b []byte) (int, error) {
+		writes++
+		if writes == 2 {
+			half := len(b) / 2
+			n, _ := f.Write(b[:half])
+			return n, io.ErrShortWrite
+		}
+		return f.Write(b)
+	}
+	if err := l2.Append([]ObservedRecord{fourth}); err == nil {
+		t.Fatal("want short write error on opening snapshot")
+	}
+	if err := l2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels([]ObservedRecord{first, second, third})) {
+		t.Fatalf("round 2 lost fold: %+v", got)
+	}
+
+	// Rotation 3: restarted writer hits partial active (> maxBytes), pre-appends fold, and fails reopen after rename.
+	l3 := NewObservedLog(dir)
+	l3.maxBytes = 1
+	l3.replace = func(src, dst string) error {
+		if err := wsstate.ReplaceFileOnce(src, dst); err != nil {
+			return err
+		}
+		return os.Mkdir(src, 0700)
+	}
+	if err := l3.Append([]ObservedRecord{fourth}); err == nil {
+		t.Fatal("want reopen failure after rename")
+	}
+	if err := os.Remove(ObservedLogPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels([]ObservedRecord{first, second, third})) {
+		t.Fatalf("round 3 lost fold: %+v", got)
+	}
+
+	// Recovery append and clean rotation settle active with the full fold.
+	l3.replace = nil
+	appendLog(t, l3, fourth)
+	appendLog(t, l3, fifth)
+	if err := l3.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := []ObservedRecord{first, second, third, fourth, fifth}
+	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels(want)) {
+		t.Fatalf("final fold=%+v want=%+v", got, want)
+	}
+	activeRaw, err := wsstate.ReadFileShared(ObservedLogPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotActive := parseObservedLines(activeRaw); !reflect.DeepEqual(logModels(gotActive), logModels(want)) {
+		t.Fatalf("settled active does not hold full fold: %+v", gotActive)
+	}
+}
+
+func TestObservedLogStaleHandleDuringRecoveryRotation(t *testing.T) {
+	dir := t.TempDir()
+	clock := time.Unix(1000, 0)
+	stale := NewObservedLog(dir)
+	defer stale.Close()
+	rotator := NewObservedLog(dir)
+	defer rotator.Close()
+	stale.now = func() time.Time { return clock }
+	rotator.now = stale.now
+	stale.maxBytes = 1 << 20
+	rotator.maxBytes = 1
+
+	first := logRecord("stale", 0, "m-0")
+	second := logRecord("rotator", 1, "m-1")
+	staleRec := logRecord("stale", 2, "m-2")
+	afterStale := logRecord("stale", 3, "m-3")
+
+	appendLog(t, stale, first)
+	appendLog(t, rotator, second)
+	// Trigger rotator's rotation so stale now holds previous.
+	third := logRecord("rotator", 4, "m-4")
+	appendLog(t, rotator, third)
+
+	// Stale appends to previous within the stale-check interval, then crosses its
+	// own maxBytes so the next Append enters rotate with !activeCoversSnapshot.
+	stale.maxBytes = 1
+	appendLog(t, stale, staleRec)
+	appendLog(t, stale, afterStale)
+
+	want := []ObservedRecord{first, second, third, staleRec, afterStale}
+	if got := readLog(t, dir); !reflect.DeepEqual(logModels(got), logModels(want)) {
+		t.Fatalf("stale recovery rotation lost records: %+v", got)
 	}
 }

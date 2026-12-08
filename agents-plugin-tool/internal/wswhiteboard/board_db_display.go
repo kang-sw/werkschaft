@@ -15,7 +15,8 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // Bump whenever the selected facts or their interpretation changes.
 // Format 5 rebuilds format-4 caches so the last renderable entry is anchored
 // and selected even when hidden raw entries push it outside the tail.
-const summaryFormat = 5
+// Format 6 adds each topic's whole-history latest logs for Fold Bar B.
+const summaryFormat = 6
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection

@@ -255,7 +255,7 @@ func (u *topicUpdates) summaries(before, after *State) []string {
 
 func summaryTags(t *topicUpdate, effects []Effect, before, after *State) []string {
 	added, answered, patched, commented := map[int]bool{}, map[int]bool{}, map[int]bool{}, map[int]bool{}
-	panels, logs := map[string]bool{}, map[string]bool{}
+	panels, logs, replies := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	body, tickets, closed, reopened := false, false, false, false
 	for _, e := range effects {
 		switch e.Kind {
@@ -278,7 +278,11 @@ func summaryTags(t *topicUpdate, effects []Effect, before, after *State) []strin
 		case "panel":
 			panels[e.EntryID] = true
 		case "log":
-			logs[e.EntryID] = true
+			if e.Role == EntryRoleReply {
+				replies[e.EntryID] = true
+			} else {
+				logs[e.EntryID] = true
+			}
 		case "topic":
 			switch e.Field {
 			case "body":
@@ -294,7 +298,7 @@ func summaryTags(t *topicUpdate, effects []Effect, before, after *State) []strin
 	for _, count := range []struct {
 		name string
 		n    int
-	}{{"added", len(added)}, {"answered", len(answered)}, {"commented", len(commented)}, {"patched", len(patched)}, {"panels", len(panels)}, {"logged", len(logs)}} {
+	}{{"added", len(added)}, {"answered", len(answered)}, {"commented", len(commented)}, {"patched", len(patched)}, {"panels", len(panels)}, {"logged", len(logs)}, {"replied", len(replies)}} {
 		if count.n > 0 {
 			tags = append(tags, fmt.Sprintf("%s %d", count.name, count.n))
 		}

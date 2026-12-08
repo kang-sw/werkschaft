@@ -48,7 +48,7 @@ func (h *Hosted) cancelRemoteAndWait(j *hostedJob, address, token string) error 
 // a stop, without an exec.write or reconciliation replay to restore metadata.
 func (h *Hosted) refreshRemoteCancel(j *hostedJob) {
 	h.mu.Lock()
-	needed, holder := j.row.LockProfile != "" && j.remoteCancelAddress == "", j.row.HolderID
+	needed, holder := (j.row.LockProfile != "" || j.row.ProbeProfile != "") && j.remoteCancelAddress == "", j.row.HolderID
 	h.mu.Unlock()
 	if !needed {
 		return

@@ -22,8 +22,13 @@ type scanTarget struct {
 }
 type scanResult struct {
 	scanTarget
-	bytes  int64
-	newest time.Time
+	bytes          int64
+	newest         time.Time
+	segments       []segment
+	archiveScan    bool
+	archiveSession string
+	archives       []retainedSegment
+	temps          map[string]int64
 }
 
 func (info *sessionInfo) markScanned() {
@@ -31,7 +36,7 @@ func (info *sessionInfo) markScanned() {
 	info.scannedAtomic.Store(true)
 }
 
-func (s *Store) scanInventory(ctx context.Context, targets []scanTarget) {
+func (s *Store) scanInventory(ctx context.Context, targets []scanTarget, recorded map[string]indexEntry) {
 	defer s.scanWG.Done()
 	defer close(s.scanDone)
 	for i, target := range targets {
@@ -59,6 +64,7 @@ func (s *Store) scanInventory(ctx context.Context, targets []scanTarget) {
 		if err == nil {
 			var segs []segment
 			segs, result.newest, err = listSegments(filepath.Join(s.opts.Root, target.dir))
+			result.segments = segs
 			for _, seg := range segs {
 				result.bytes += seg.size
 			}
@@ -77,12 +83,19 @@ func (s *Store) scanInventory(ctx context.Context, targets []scanTarget) {
 	if ctx.Err() != nil {
 		return
 	}
+	if err := s.scanArchives(ctx, recorded, len(targets)); err != nil {
+		return
+	}
 	// The acknowledgement includes cap enforcement and every deferred sweep.
 	// scanDone cannot close before those writer operations have completed.
 	_, _ = s.call(ctx, job{kind: jobScanComplete})
 }
 
 func (s *Store) applyScanResult(result scanResult) {
+	if result.archiveScan {
+		s.applyArchiveScanResult(result)
+		return
+	}
 	info := result.info
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -95,6 +108,7 @@ func (s *Store) applyScanResult(result scanResult) {
 		info.busy.Load() != 0 {
 		return
 	}
+	s.segments.syncRaw(info.dir, info.session, result.segments)
 	info.bytes = result.bytes
 	info.lastSeen = maxTime(info.lastSeen, result.newest)
 	info.markScanned()

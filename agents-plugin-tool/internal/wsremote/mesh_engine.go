@@ -128,7 +128,7 @@ func (b *Bridge) initMesh() {
 	dirTimerWake := make(chan struct{}, 1)
 	e := &MeshEngine{bridge: b, store: m.MeshStore(), notice: b.opts.MeshNotice,
 		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), dirTimerWake: dirTimerWake,
-		dirDebounce: newDirectoryDebouncer(b.opts, dirTimerWake), calls: make(chan meshEngineCall),
+		dirDebounce: newDirectoryDebouncer(b.opts, b.opts.MeshDirectoryDebounceDelay, b.opts.MeshDirectoryDebounceMax, dirTimerWake), calls: make(chan meshEngineCall),
 		reads: make(chan meshRead, 128), done: make(chan struct{}),
 		peers: map[string]meshEnginePeer{}, capSeen: map[string]bool{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
 		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
@@ -569,7 +569,7 @@ func (e *MeshEngine) refresh() error {
 		// skip removed peers that are no longer in e.peers.
 		if len(newPeers) > 0 && e.enabled {
 			if (dirChanged || e.dirDebounce.active) && len(existingPeers) > 0 {
-				if up, rm := DiffSessionDirectories(e.directory, remoteNext); len(up)+len(rm) > 0 {
+				if up, rm := diffMeshDirectories(e.directory, remoteNext); len(up)+len(rm) > 0 {
 					if err = e.sendDirectoryDeltaTo(existingPeers, up, rm); err != nil {
 						return err
 					}
@@ -639,7 +639,7 @@ func (e *MeshEngine) syncDirectoryDelta(remoteNext []SessionDirectoryEntry) erro
 		return nil
 	}
 	immediate := e.dirImmediate.Swap(false)
-	up, remove := DiffSessionDirectories(e.directory, remoteNext)
+	up, remove := diffMeshDirectories(e.directory, remoteNext)
 	if len(up) == 0 && len(remove) == 0 {
 		e.resetDirDebounce()
 		e.directory = remoteNext
@@ -654,8 +654,10 @@ func (e *MeshEngine) syncDirectoryDelta(remoteNext []SessionDirectoryEntry) erro
 		return nil
 	}
 	if e.dirDebounce.active {
-		upPending, rmPending := DiffSessionDirectories(e.dirPending, remoteNext)
+		upPending, rmPending := diffMeshDirectories(e.dirPending, remoteNext)
 		if len(upPending) == 0 && len(rmPending) == 0 {
+			// Keep the timer, but carry the latest telemetry with the real change.
+			e.dirPending = remoteNext
 			return nil
 		}
 	}

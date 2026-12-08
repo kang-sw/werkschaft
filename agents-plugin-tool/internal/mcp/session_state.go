@@ -700,7 +700,7 @@ func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write 
 	if err := s.writeParts(d, sessionKey, &record, write&^partWhiteboard); err != nil {
 		return err
 	}
-	removeLegacyRecord(d, sessionKey)
+	s.removeLegacyRecord(d, sessionKey)
 	s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
 	return nil
 }
@@ -714,8 +714,7 @@ func (s *sessionStore) readState(sessionKey string, parts recordPart) (sessionRe
 	return record, err == nil
 }
 
-// readStateWithError preserves load failures for callers that distinguish a
-// missing session key from an unreadable part or authoritative whiteboard.
+// readStateWithError distinguishes missing keys from unreadable records.
 func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (sessionRecord, error) {
 	d, err := s.dirs()
 	if err != nil {
@@ -723,7 +722,7 @@ func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, _, err := loadRecordWithBoard(d, sessionKey, parts, nil, s.readOnlyReader(), s.openWhiteboard)
+	record, _, err := loadRecordWithBoard(d, sessionKey, parts, nil, s.readOnlyReader(d), s.openWhiteboard)
 	if err != nil {
 		return sessionRecord{}, err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -235,6 +236,7 @@ func writeGlobalProfiles(t *testing.T, profiles map[string]string) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(filepath.Join(dir, "config.json"))
 }
 
 // TestTrackerShowCardsOwnStoreOnly: an item of the conversation's store

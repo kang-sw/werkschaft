@@ -44,7 +44,7 @@ func (s *Server) notifyScalarTune(key string, opts wsconfig.Options) {
 	if host, ok := s.live.host.(wsdashboard.CompanionConfigHost); ok && host.NotifyCompanionConfigChange(dir, path) {
 		return
 	}
-	endpoint, err := wsdashboard.ReadEndpoint(dir)
+	endpoint, err := wsdashboard.ReadEndpointFrom(dir, s.endpoint)
 	if err != nil {
 		return
 	}
@@ -89,7 +89,7 @@ var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},
 	wsdashboard.CompanionAttachmentsKey: {}, wsdashboard.CompanionPaletteKey: {},
 	wsauditstore.KeySessionCapMiB: {}, wsauditstore.KeyTotalCapMiB: {},
-	wsauditstore.KeyBodyCapKiB: {}, wsauditstore.KeyRetentionDays: {},
+	wsauditstore.KeyRawCapMiB: {}, wsauditstore.KeyBodyCapKiB: {}, wsauditstore.KeyRetentionDays: {},
 	wsdashboard.CompanionAgentCooldownKey: {}, wsdashboard.CompanionAgentHourlyCapKey: {},
 	wsdashboard.CompanionSourcesKey: {},
 	wsdashboard.CompanionSoulKey:    {}, wsdashboard.CompanionSoulDirKey: {},

@@ -90,6 +90,7 @@ var transferPortableKeys = map[string]string{
 	"agy.avoid_agy_subagent":                      "adapters",
 	"dashboard.audit_session_cap_mib":             "adapters",
 	"dashboard.audit_total_cap_mib":               "adapters",
+	"dashboard.audit_raw_cap_mib":                 "adapters",
 	"dashboard.audit_body_cap_kib":                "adapters",
 	"dashboard.session_retention_days":            "adapters",
 	"dashboard.audit_retention_days":              "adapters",
@@ -163,7 +164,7 @@ func transferExcludedKey(key string) bool {
 	case "computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url":
 		// Executable selection and corporate mirrors belong to this machine.
 		return true
-	case "exec.lock_profiles":
+	case "exec.lock_profiles", "exec.lock_sync_excludes":
 		// SSH destinations and workspace paths belong to this machine.
 		return true
 	case "agent.werk_endpoints":

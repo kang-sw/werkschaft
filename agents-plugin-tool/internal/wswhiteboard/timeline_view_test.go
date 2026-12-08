@@ -20,6 +20,17 @@ func timelineRows(tv TopicView) (live, held []timelineRow) {
 	return
 }
 
+// rowEntries counts the entries rows hold; one Fold Bar B row holds many.
+func rowEntries(rows []timelineRow) int {
+	n := 0
+	for _, r := range rows {
+		for _, run := range r.Page.Runs {
+			n += max(1, len(run.Systems))
+		}
+	}
+	return n
+}
+
 // allTimelineRows returns live and folded rows in timeline order.
 func allTimelineRows(tv TopicView) []timelineRow {
 	var out []timelineRow
@@ -49,8 +60,8 @@ func TestTimelineAnchorsOutsidePagingAndGapRanges(t *testing.T) {
 	}
 	// Ask lines, open or not, fold like logs; the latest batch (the answer)
 	// stays live. The open ask stacks after the history instead.
-	if asks != 0 || answers != 1 || len(held) < 100 {
-		t.Fatalf("anchors: asks=%d answers=%d hidden=%d", asks, answers, len(held))
+	if asks != 0 || answers != 1 || rowEntries(held) < 100 {
+		t.Fatalf("anchors: asks=%d answers=%d hidden=%d", asks, answers, rowEntries(held))
 	}
 	if len(tv.Asks) != 1 || tv.Asks[0].Kind != "ack" || len(tv.Asks[0].Asks) != 1 || tv.Asks[0].Asks[0].Item.ID != 2 || tv.Asks[0].Asks[0].Entry == "" {
 		t.Fatalf("open asks: %+v", tv.Asks)

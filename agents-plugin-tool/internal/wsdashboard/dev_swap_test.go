@@ -16,15 +16,18 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const devSwapRoute = "/api/dev/live-source/swap"
 
 func writeSwapOverride(t *testing.T, home, raw string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(raw), 0o600); err != nil {
+	path := filepath.Join(home, "config.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 func TestDevSwapAllowed(t *testing.T) {
@@ -47,9 +50,11 @@ func TestDevSwapAllowed(t *testing.T) {
 			t.Errorf("invalid/unset config enabled swap: %s", raw)
 		}
 	}
-	if err := os.Remove(filepath.Join(home, "config.json")); err != nil {
+	path := filepath.Join(home, "config.json")
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	for _, backend := range []*ConfigBackend{nil, cfg} {
 		if allowed, _ := swapAllowed("0.55.4", backend); allowed {
 			t.Fatal("nil/missing config enabled release swap")
@@ -258,7 +263,7 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 		return false
 	})
 	worktreeTool := filepath.Join(worktree, "agents-plugin-tool")
-	if err := os.Rename(tool, worktreeTool); err != nil {
+	if err := os.CopyFS(worktreeTool, os.DirFS(tool)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := normalizeDevSource(worktree); err != nil || !admittedDevSource(got, []string{worktreeTool}) || !admittedDevSource(got, f.d.devSourceRoots()) {
@@ -267,15 +272,44 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(worktree)); w.Code != 200 {
 		t.Fatalf("worktree swap = %d %s", w.Code, w.Body.String())
 	}
-	if got := nextDevAssetID(t, events); got == embeddedID || strings.HasPrefix(got, "dev-error-") {
-		t.Fatalf("worktree swap id = %s", got)
+	liveID := nextDevAssetID(t, events)
+	if liveID == embeddedID || strings.HasPrefix(liveID, "dev-error-") {
+		t.Fatalf("worktree swap id = %s", liveID)
 	}
 	w := serve(f.d, local, http.MethodPost, "/dev/ems/revert", "")
 	if w.Code != 303 || wsdevassets.Current().Root != nil {
 		t.Fatalf("revert = %d", w.Code)
 	}
-	if got := nextDevAssetID(t, events); got != embeddedID {
-		t.Fatalf("revert id %s, want %s", got, embeddedID)
+	// Windows may deliver delayed CopyFS write notifications after the new
+	// root's watcher is armed. Each revision emits an assets event even when
+	// its content ID is unchanged; those live events can precede the revert.
+	// Ignore only that known live ID, and require the next changed ID to be
+	// exactly the original embedded ID, within one bounded event budget.
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	defer timer.Stop()
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("stream closed waiting for reverted assets")
+			}
+			if ev.name != "assets" {
+				continue
+			}
+			var got assetsEvent
+			if err := json.Unmarshal([]byte(ev.data), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ID == liveID {
+				continue
+			}
+			if got.ID != embeddedID {
+				t.Fatalf("revert id %s, want %s", got.ID, embeddedID)
+			}
+			return
+		case <-timer.C:
+			t.Fatalf("stream never reverted from %s to %s", liveID, embeddedID)
+		}
 	}
 }
 
@@ -411,5 +445,45 @@ print("CLI status through real access guard: PASS")
 	t.Logf("%s", out)
 	if err != nil {
 		t.Fatalf("CLI status authentication: %v", err)
+	}
+}
+
+func TestDevSwapNormalizeAssetDirectories(t *testing.T) {
+	for _, scenario := range []string{"direct", "single child", "ambiguous", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			want := ""
+			switch scenario {
+			case "direct":
+				want = makeSwapTree(t, root)
+				makeSwapTree(t, filepath.Join(root, "also-matches"))
+			case "single child":
+				want = makeSwapTree(t, filepath.Join(root, "custom-package"))
+				if err := os.Mkdir(filepath.Join(root, "unrelated"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "ambiguous":
+				makeSwapTree(t, filepath.Join(root, "first"))
+				makeSwapTree(t, filepath.Join(root, "second"))
+			}
+			got, err := normalizeDevSource(root)
+			if want == "" {
+				message := "source path must contain the asset directories"
+				if scenario == "ambiguous" {
+					message = "ambiguous"
+				}
+				if err == nil || !strings.Contains(err.Error(), message) || got != "" {
+					t.Fatalf("normalize = %q, %v; want %q error", got, err, message)
+				}
+				return
+			}
+			want, resolveErr := filepath.EvalSymlinks(want)
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			if err != nil || got != want {
+				t.Fatalf("normalize = %q, %v; want %q", got, err, want)
+			}
+		})
 	}
 }

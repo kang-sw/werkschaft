@@ -148,6 +148,10 @@ declare namespace ws {
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
+      /** Run payload (default), or hold a remote slot while running locally. */
+      mode?: "run" | "hold";
+      /** Remote workspace lifetime; requires profile. */
+      sync_mode?: "incremental" | "ephemeral";
       session_key: string;
       /** Shell line. */
       cmd?: string;
@@ -676,3 +680,27 @@ declare namespace ws {
   }
 }
 
+declare namespace ws {
+  namespace exec {
+    /**
+      * Unlocked, no-sync remote inspection (status, GPU, logs), guarded by a process-tree CPU circuit breaker. Heavy work uses exec.locked. Requires write authority.
+      * @tier 0
+      * @dev_only
+      * @brief Unlocked remote inspection with CPU circuit breaker.
+      */
+    function probe(args: {
+      session_key: string;
+      profile: string;
+      cmd?: string;
+      exe?: string;
+      args?: string[];
+      cwd?: string;
+      env?: Record<string, string>;
+      lane?: string;
+      /** Optional wall timeout, integer 0..3600; default 0 disables. */
+      timeout_sec?: int;
+      async?: boolean;
+      max_bytes?: int;
+    }): string;
+  }
+}

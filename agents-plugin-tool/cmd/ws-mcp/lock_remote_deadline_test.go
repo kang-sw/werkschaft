@@ -32,7 +32,7 @@ func TestLockRemoteDeadlineFetchAndStop(t *testing.T) {
 					wantCode, wantOutcome = 124, wslock.OutcomeTimeout
 					if mode == "profile-timeout" {
 						opts.Timeout = 0
-						f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, DefaultTimeoutSec: 1}})
+						f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, DefaultTimeoutSec: 1, SyncDriver: wslockremote.SyncDriverTar}})
 					}
 				} else {
 					wantCode, wantOutcome = 1, wslock.OutcomeStopped
@@ -45,11 +45,12 @@ func TestLockRemoteDeadlineFetchAndStop(t *testing.T) {
 			}
 			events := make(chan wsdashboard.LockWakeBody, 128)
 			a := f.start(t, opts, lockRemoteControllerDeps{Wakes: controllerWakeEvents(events), LookRsync: func() string { return "" }})
-			if mode == "timeout" || mode == "profile-timeout" || mode == "stopped" {
+			// Cancellation needs a running payload. A deadline may legitimately
+			// expire during child startup, before READY, on a loaded runner.
+			// Both timeout paths still prove exit 124, fetch, and lease release.
+			if mode == "stopped" {
 				a.out.line(t, "READY ")
-				if mode == "stopped" {
-					a.cancel()
-				}
+				a.cancel()
 			}
 			a.wait(t, wantCode)
 			outcome, status, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, wantCode)

@@ -230,9 +230,15 @@ type Index struct {
 	scheduledNow  func() time.Time
 	scheduledWait func(time.Duration)
 
-	mu         sync.Mutex
-	sessions   map[string]*indexEntry
-	readErrors map[string]bool // transient reads, including not-yet-indexed sessions
+	mu                                 sync.Mutex
+	sessions                           map[string]*indexEntry
+	readErrors                         map[string]bool // transient reads, including not-yet-indexed sessions
+	registrations                      map[string]indexRegistration
+	registrationGen, registrationFloor uint64
+	// Instance-local seams for reads captured before a listener event and the
+	// trailing async reread; configured before the index starts.
+	registrationRead   func(string, string) (Registration, error)
+	registrationReread func(string)
 	// Hosted clock handoffs can precede the first source read/insertion.
 	liveClocks    map[string]indexLiveClock
 	nextLiveClock uint64
@@ -324,6 +330,7 @@ func (x *Index) Refresh() {
 	x.sweepProbe.Store(probe)
 	defer x.sweepProbe.CompareAndSwap(probe, nil)
 	sweep := &RefreshSweep{}
+	sequences := x.snapshotRegistrations()
 	seen := map[string]bool{}
 	type listedRow struct {
 		reg         Registration
@@ -336,7 +343,7 @@ func (x *Index) Refresh() {
 		// Remember unreadable startup rows too. This uses the listing's
 		// existing read, not a second probe of an already failed file.
 		seen[id] = true
-		x.retry(id)
+		x.retryRegistration(id, sequences.sequence(id))
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", id, err)
 	}, func(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool) {
 		rows = append(rows, listedRow{reg, stamp, changed, revalidated})
@@ -366,6 +373,17 @@ func (x *Index) Refresh() {
 			gone = append(gone, id)
 		}
 	}
+	x.lanesMu.Lock()
+	for id, state := range x.registrations {
+		if !seen[id] && (state.removed != nil || x.sessions[id] == nil || x.lanes[id] != nil) {
+			// The listener may have consumed its tombstone while its lane still
+			// runs removal hooks. Also settle unseen writes to unindexed sessions.
+			// Join that lane even after the row disappeared,
+			// so this synchronous sweep returns only once those hooks finish.
+			gone = append(gone, id)
+		}
+	}
+	x.lanesMu.Unlock()
 	x.mu.Unlock()
 	for _, id := range gone {
 		// A listing omits unreadable registrations too. Confirm absence;
@@ -587,6 +605,7 @@ func (x *Index) Settle() {
 // asynchronous rereads, waits for in-flight workers to finish, and rejects new
 // async schedules. Safe to call multiple times.
 func (x *Index) Close() {
+	x.unlistenRegistrations()
 	x.lanesMu.Lock()
 	if !x.closing {
 		x.closing = true
@@ -736,9 +755,11 @@ func (x *Index) purge(replyID string) error {
 	if err != nil {
 		return err
 	}
+	seq := x.registrationSequence(replyID)
 	if x.apply(replyID, nil) && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	}
+	x.reclaimRegistration(replyID, seq)
 	return err
 }
 
@@ -751,10 +772,12 @@ func (x *Index) readLane(replyID string, l *lane, full bool, stores LiveStores, 
 }
 
 func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) {
+	seq := x.registrationSequence(replyID)
 	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep)
 	if changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	}
+	x.reclaimRegistration(replyID, seq)
 }
 
 func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) bool {
@@ -762,18 +785,32 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 		x.readSem <- struct{}{}
 		defer func() { <-x.readSem }()
 	}
-	stamp := x.readIndexStamp(replyID)
-	reg, err := readRegistration(x.opts.Dir, replyID, 0)
+	seq := x.registrationSequence(replyID)
+	var reg Registration
+	var err error
+	var stamp wsstate.DirStamp
+	fromMemory := false
+	if !full && x.opts.OwnedLive != nil && x.opts.OwnedLive(replyID) {
+		reg, fromMemory = x.Registration(replyID)
+	}
+	if !fromMemory {
+		stamp = x.readIndexStamp(replyID)
+		if x.registrationRead != nil {
+			reg, err = x.registrationRead(x.opts.Dir, replyID)
+		} else {
+			reg, err = readRegistration(x.opts.Dir, replyID, 0)
+		}
+	}
 	switch {
 	case err == nil:
 		if !x.loaded.Load() && x.opts.ReconcileRegistration != nil {
 			reg = x.opts.ReconcileRegistration(reg)
 		}
-		return x.applyReadStamped(replyID, &reg, full, stores, sweep, stamp)
+		return x.applyReadStamped(replyID, &reg, full, stores, sweep, stamp, seq)
 	case errors.Is(err, os.ErrNotExist) || errors.Is(err, errRegistrationMismatch):
-		return x.apply(replyID, nil)
+		return x.applyReadStamped(replyID, nil, full, stores, sweep, stamp, seq)
 	default:
-		x.retry(replyID)
+		x.retryRegistration(replyID, seq)
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", replyID, err)
 		return false
 	}
@@ -786,13 +823,17 @@ func (x *Index) apply(replyID string, reg *Registration) bool {
 }
 
 func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep) bool {
-	return x.applyReadStamped(replyID, reg, full, stores, sweep, wsstate.DirStamp{})
+	return x.applyReadStamped(replyID, reg, full, stores, sweep, wsstate.DirStamp{}, x.registrationSequence(replyID))
 }
 
-func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep) bool {
+func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep, seq uint64) (bool, bool) {
 	// A hosted heartbeat can publish while the source read is in flight.
 	// Its newer clock handoff must not be rolled back by that older read.
 	x.mu.Lock()
+	if x.registrationSequenceLocked(replyID) != seq {
+		x.mu.Unlock()
+		return false, false
+	}
 	liveGeneration := x.liveClocks[replyID].generation
 	var previous SessionData
 	if entry := x.sessions[replyID]; entry != nil && reg != nil &&
@@ -825,9 +866,9 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 			data, keep, err = x.opts.Source.ReadSession(*reg)
 		}
 		if err != nil {
-			x.retry(replyID)
+			x.retryRegistration(replyID, seq)
 			fmt.Fprintf(x.opts.Log, "dashboard: read session %s: %v\n", replyID, err)
-			return false
+			return false, false
 		}
 		if x.opts.LabelLookup != nil {
 			label = x.opts.LabelLookup(replyID)
@@ -856,22 +897,34 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	state := x.registrations[replyID]
+	if x.registrationSequenceLocked(replyID) != seq {
+		return false, false
+	}
 	delete(x.readErrors, replyID)
 	entry, known := x.sessions[replyID]
+	if !known && state.removed != nil {
+		entry, known = state.removed, true
+	}
+	pendingChange := state.changed
+	state.removed, state.changed = nil, false
+	if state.sequence != 0 {
+		x.registrations[replyID] = state
+	}
 	if !keep {
 		delete(x.liveClocks, replyID)
 		x.lanesMu.Lock()
 		delete(x.lastScheduled, replyID)
 		x.lanesMu.Unlock()
 		if !known {
-			return false
+			return false, true
 		}
 		delete(x.sessions, replyID)
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s removed (project %s)\n", replyID, entry.session.Project)
 		if x.opts.OnRemove != nil {
 			x.opts.OnRemove(replyID, entry.session.Registration)
 		}
-		return true
+		return true, true
 	}
 	if clock := x.liveClocks[replyID]; clock.generation != 0 && clock.generation != liveGeneration {
 		data.SnapshotUpdatedAt = clock.at
@@ -879,11 +932,11 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	}
 	snapshotStale := !data.SnapshotStaleAt.IsZero() && !now.Before(data.SnapshotStaleAt)
 	next := Session{Registration: *reg, Live: reg.Live(now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: DeriveSessionLifecycle(*reg, hidden, now)}
-	if !known {
+	if x.sessions[replyID] == nil {
 		next.Rev = 1
 		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now}
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s added (project %s)\n", replyID, reg.Project)
-		return true
+		return true, true
 	}
 	entry.retry = false
 	if full {
@@ -900,13 +953,16 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	// alone. Live and Lifecycle are still compared, including stale/recovery.
 	same.HeartbeatAt = entry.session.HeartbeatAt
 	if same.equal(entry.session) && data.Fingerprint == entry.fingerprint && sameClock {
+		if pendingChange {
+			next.Rev++
+		}
 		entry.session = next
-		return false
+		return pendingChange, true
 	}
 	next.Rev++
 	entry.session = next
 	entry.fingerprint = data.Fingerprint
-	return true
+	return true, true
 }
 
 // retry keeps ended entries eligible for the daemon's scheduled Refresh.
@@ -929,6 +985,9 @@ func (x *Index) readError(replyID string) error {
 	x.mu.Unlock()
 	if pending {
 		return errors.New("session read pending retry")
+	}
+	if x.Loaded() {
+		return nil
 	}
 	_, err := readRegistration(x.opts.Dir, replyID, 0)
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {

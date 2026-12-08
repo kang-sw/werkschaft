@@ -51,6 +51,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 }
 
 func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) response {
+	defer webResearchConfigGeneration.Add(1)
 	// Generic per-key config writer (260814 Phase 2): subsumes the eight
 	// per-knob writers. The concrete contract for each key is surfaced by
 	// config.list; here we route to the correct write path by the resolved

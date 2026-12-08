@@ -68,7 +68,7 @@ func TestTouchConcurrentExpiredEntryStatsOnce(t *testing.T) {
 	}
 }
 
-func TestResolveSessionLookupRetainsSecondReadAndTouch(t *testing.T) {
+func TestResolveSessionLookupSerializesReadAndTouch(t *testing.T) {
 	root, s := hostedLoginEnv(t)
 	t.Setenv(envHostedSession, "")
 	key, err := s.sessions.mint(root, roleLead, "")
@@ -84,9 +84,13 @@ func TestResolveSessionLookupRetainsSecondReadAndTouch(t *testing.T) {
 	reads := 0
 	s.sessions.readFile = func(path string, newValue func() any) ([]byte, any, error) {
 		reads++
-		if reads == 2 {
-			// Another writer may replace/backdate the activity mark after lookup's
-			// first touch. The serialized read must still perform its own touch.
+		if reads == 1 {
+			if s.sessions.mu.TryLock() {
+				s.sessions.mu.Unlock()
+				t.Fatal("identity read was not serialized")
+			}
+			// Backdate the activity mark at the serialized read boundary.
+			// The same operation must own the activity touch.
 			if err := os.Chtimes(path, old, old); err != nil {
 				t.Fatal(err)
 			}
@@ -94,14 +98,14 @@ func TestResolveSessionLookupRetainsSecondReadAndTouch(t *testing.T) {
 		return readRecordFile(path, newValue)
 	}
 	got, err := s.resolveSession(sessionAccess{mode: sessionAccessLookup, key: key})
-	if err != nil || !got.found || reads != 2 {
-		t.Fatalf("lookup = %+v, %v; reads %d, want 2", got, err, reads)
+	if err != nil || !got.found || reads != 1 {
+		t.Fatalf("lookup = %+v, %v; reads %d, want 1", got, err, reads)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !info.ModTime().After(old) {
-		t.Fatalf("second read left activity mark at %v", info.ModTime())
+		t.Fatalf("serialized read left activity mark at %v", info.ModTime())
 	}
 }

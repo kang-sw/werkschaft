@@ -29,7 +29,7 @@ func TestEntryFilesDerivedInboxWarmListingsAndFreshness(t *testing.T) {
 	files := newEntryFiles()
 	check := func(heldCount, drainedCount int) {
 		t.Helper()
-		held, hc, he := files.readHeldComplete(dir)
+		held, hc, he := files.readHeldComplete(replyID, dir)
 		drained, dc, de := files.readDrainedComplete("session", dir)
 		if he != nil || de != nil || !hc || !dc || len(held) != heldCount || len(drained) != drainedCount {
 			t.Fatalf("held=%v (%t, %v), drained=%v (%t, %v)", held, hc, he, drained, dc, de)
@@ -52,7 +52,7 @@ func TestEntryFilesDerivedInboxWarmListingsAndFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := files.readHeldComplete(dir); len(got) != 1 || got[0].Name != steered || !got[0].Entry.Steer {
+	if got, _, _ := files.readHeldComplete(replyID, dir); len(got) != 1 || got[0].Name != steered || !got[0].Entry.Steer {
 		t.Fatalf("local steer retained stale held entries: %v", got)
 	}
 	if _, err := wsinbox.Drain(dir); err != nil {
@@ -84,7 +84,7 @@ func TestEntryFilesDerivedInboxWarmListingsAndFreshness(t *testing.T) {
 	}
 	// Page/acknowledgement wrappers retain next-check external freshness even
 	// when their derived counterparts already warmed a listing.
-	held, he := files.readHeld(dir)
+	held, he := files.readHeld(replyID, dir)
 	drained, de := files.readDrained("session", dir)
 	if he != nil || de != nil || len(held) != 2 || len(drained) != 3 {
 		t.Fatalf("authoritative external delivery: held=%v, %v; drained=%v, %v", held, he, drained, de)

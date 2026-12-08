@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	EntryPanel  = "panel"
-	EntryAgent  = "agent"
-	EntrySystem = "system"
+	EntryPanel     = "panel"
+	EntryAgent     = "agent"
+	EntrySystem    = "system"
+	EntryRoleReply = "reply"
 
 	// MaxPanelBytes caps a panel payload in UTF-8 bytes, not characters.
 	// Larger material belongs in an external file linked from the panel.
@@ -27,7 +28,7 @@ const (
 // Entry is one immutable topic-stream record. Every entry, including each
 // full panel version, has a board-wide durable eN ID. PanelID is the stable,
 // board-wide pN target shared by a panel's versions; their entry IDs differ.
-// Text is the raw panel payload or log text. Imported marks legacy provenance.
+// Text is the raw panel payload, reply Markdown, or log text. Imported marks legacy provenance.
 // Folder-store schema versioning belongs to the persistence boundary, not State.
 type Entry struct {
 	ID      string `json:"id"`
@@ -41,6 +42,8 @@ type Entry struct {
 	ItemID        int    `json:"item_id,omitempty"`
 	Recap         string `json:"recap,omitempty"`
 	Text          string `json:"text,omitempty"`
+	Role          string `json:"role,omitempty"`
+	About         string `json:"about,omitempty"`
 	At            string `json:"at"`
 	Imported      bool   `json:"imported,omitempty"`
 	// TopicState is immutable machine metadata, parsed separately from Text.
@@ -60,6 +63,12 @@ type Entry struct {
 	unknown      map[string]json.RawMessage
 }
 
+// IsReply identifies an agent answer without a panel lifecycle.
+func (e Entry) IsReply() bool { return e.Kind == EntryAgent && e.Role == EntryRoleReply }
+
+// IsLog identifies status telemetry, excluding replies and future roles.
+func (e Entry) IsLog() bool { return e.Kind == EntryAgent && e.Role == "" }
+
 // LatestAgent returns the newest agent-authored log entry, never a panel or
 // system event. Equal timestamps use the larger durable eN ID.
 func (d TopicDoc) LatestAgent() (Entry, bool) {
@@ -67,7 +76,7 @@ func (d TopicDoc) LatestAgent() (Entry, bool) {
 	var latestAt time.Time
 	found := false
 	for _, e := range d.Entries {
-		if e.Kind != EntryAgent {
+		if !e.IsLog() {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
@@ -86,7 +95,7 @@ func (d TopicDoc) LatestSummary() *Entry {
 	var latestAt time.Time
 	for i := range d.Entries {
 		e := &d.Entries[i]
-		if e.Kind != EntryAgent && e.Kind != EntryPanel {
+		if !e.IsLog() && e.Kind != EntryPanel {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
@@ -97,7 +106,8 @@ func (d TopicDoc) LatestSummary() *Entry {
 	return latest
 }
 
-// Summary is the display text of a log or panel, never a panel's payload.
+// Summary is entry display text, using recaps for panels. Status heads are
+// selected separately by LatestSummary, which excludes replies.
 func (e Entry) Summary() string {
 	if e.Kind == EntryPanel {
 		return e.Recap

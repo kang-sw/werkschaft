@@ -2,7 +2,6 @@ package wswhiteboard
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +35,7 @@ func TestHistoryLoadAnchorBrowser(t *testing.T) {
 		logs := func(n int) {
 			for i := 0; i < n; i++ {
 				seq++
-				mustApply(t, st, fmt.Sprintf(`<wb:topic name="t"><wb:log>log %d: a reasonably long line of text for the history window</wb:log></wb:topic>`, seq))
+				mustApply(t, st, windowLine("t", seq))
 			}
 		}
 		logs(150)

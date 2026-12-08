@@ -29,6 +29,16 @@ func (p *cachedHUDProjector) CachedStatus(string, string) (string, int) {
 	return p.state, p.position
 }
 func (*cachedHUDProjector) Notice(string) string { return "worker notice" }
+func (p *cachedHUDProjector) CachedEnqueuedAt(domain string) int64 {
+	if !p.h.mu.TryLock() {
+		panic("projector called while hosted mutex held")
+	}
+	p.h.mu.Unlock()
+	if domain != "domain" {
+		return 0
+	}
+	return 1234
+}
 
 func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
@@ -51,6 +61,9 @@ func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 		if sum.LockState != want || sum.LockLane != "heavy" || sum.LockProfile != "build" || sum.LockETA != "15m" || sum.LockNotice != "worker notice" {
 			t.Fatal(sum)
 		}
+		if sum.LockEnqueuedAt != 1234 {
+			t.Fatal("cached enqueued clock", sum)
+		}
 		if state != "absent" && sum.QueuePosition != 2 {
 			t.Fatal(sum)
 		}
@@ -66,14 +79,14 @@ func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 	calls := p.calls
 	fx.holders.exit(v.HolderID, 0)
 	sum := fx.h.Jobs("lead")[0]
-	if sum.LockState != "done" || sum.QueuePosition != 0 || p.calls != calls {
+	if sum.LockState != "done" || sum.QueuePosition != 0 || sum.LockEnqueuedAt != 0 || p.calls != calls {
 		t.Fatal(sum, p.calls)
 	}
 
 	// A plain row remains free of lock metadata.
 	plain := fx.asyncJob(HostedLaunch{})
 	for _, s := range fx.h.Jobs("lead") {
-		if s.ID == plain.ID && (s.LockState != "" || s.QueuePosition != 0 || s.LockLane != "" || s.LockProfile != "" || s.LockETA != "" || s.LockNotice != "") {
+		if s.ID == plain.ID && (s.LockState != "" || s.QueuePosition != 0 || s.LockLane != "" || s.LockProfile != "" || s.LockETA != "" || s.LockNotice != "" || s.LockEnqueuedAt != 0) {
 			t.Fatal(s)
 		}
 	}
@@ -136,7 +149,7 @@ func TestHostedSummaryLegacyProjectorDefaultsQueued(t *testing.T) {
 	h := &Hosted{}
 	h.opts.Locks = &testLockProjector{}
 	s := h.summaryLockView(HostedSummary{lockDomain: "domain", State: HostedRunning})
-	if s.LockState != "queued" || s.QueuePosition != 0 {
+	if s.LockState != "queued" || s.QueuePosition != 0 || s.LockEnqueuedAt != 0 {
 		t.Fatal(s)
 	}
 }

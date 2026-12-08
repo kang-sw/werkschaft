@@ -1,0 +1,464 @@
+/* v5 flat, borderless Material tonal exec badges:
+   - Exact 24x24px (radius 7px) Swiss-grid cell matching the real Agent .hud-node
+   - Zero drop-shadow, zero 3D bevel, zero medal outlines
+   - Subordinate hierarchy via quieter flat tonal surface + softer ink + smaller inner symbol
+   - 3 flat surface treatments: tonal-match (default), recessed-cell, ghost-grid
+   - 4 discrete stepped micro-motion presets: cursor-blink (default), pixel-march, chevron-tick, steady-pip */
+
+:root {
+  /* Light theme soft tinted inks & flat tonal wells */
+  --xk-shell-ink: #4e5661;
+  --xk-locked-ink: #8c6222;
+  --xk-ssh-ink: #2d6d74;
+  --xk-fail-ink: #b23b41;
+  --xk-recess: #d8d7d1;
+  --xk-recess-hi: #cecdc6;
+  --xk-tonal-base: #f0efeb;
+  --xk-count-bg: #e1e0da;
+  --xk-count-fg: #3b4048;
+  --xk-qstroke: color-mix(in srgb, var(--wb-warn-ink) 56%, transparent);
+}
+:root:not([data-theme="light"]) {
+  /* Dark theme soft tinted inks & flat tonal wells */
+  --xk-shell-ink: #adb4bf;
+  --xk-locked-ink: #cfa46d;
+  --xk-ssh-ink: #7cb5b9;
+  --xk-fail-ink: #df8287;
+  --xk-recess: #121418;
+  --xk-recess-hi: #1a1c22;
+  --xk-tonal-base: var(--wb-muted);
+  --xk-count-bg: #2c2f36;
+  --xk-count-fg: #c9cdd4;
+  --xk-qstroke: color-mix(in srgb, var(--wb-warn-ink) 58%, transparent);
+}
+
+/* Kind ink mapping (shared by tree cells, legend, popup rows, tooltips) */
+[data-xk="shell"], .xl-emb[data-k="shell"] { --xk-ink: var(--xk-shell-ink); }
+[data-xk="locked"], .xl-emb[data-k="locked"] { --xk-ink: var(--xk-locked-ink); }
+[data-xk="ssh"], .xl-emb[data-k="ssh"] { --xk-ink: var(--xk-ssh-ink); }
+[data-xk][data-xk-state="failed"] { --xk-ink: var(--xk-fail-ink); }
+
+/* Legend & popup row icons share the same flat borderless tonal language */
+.xl-emb[data-k] {
+  background: color-mix(in srgb, var(--xk-ink) 11%, var(--wb-muted));
+  color: var(--xk-ink);
+}
+
+/* ---------- Uniform 24x24px Exec Cell (strict 1:1 grid match with Agent .hud-node) ---------- */
+.hud-node.xk {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  color: var(--xk-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: transparent;
+}
+.hud-node.xk:hover,
+.hud-node.xk:focus-visible,
+.hud-node.xk.is-hovered {
+  transform: translateY(-1px);
+  outline: none;
+}
+.hud-node.xk:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--wb-primary);
+}
+.hud-node.xk.is-active {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  box-shadow: inset 0 0 0 1.5px var(--wb-primary);
+}
+.node-slot.xk-enter { animation: xk-enter .18s ease-out; }
+
+/* Inner miniature symbol (~55-62% of the 18px Agent emblem's optical mass) */
+.xk-glyph {
+  position: relative;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+.node-slot.xk-stack .xk-glyph { transform: translate(-1.2px, -1px); }
+
+/* Queued >=1m flat dashed hairline perimeter ((2991)=a) — ONLY rendered on queued state */
+.xk-qring {
+  position: absolute;
+  inset: 0;
+  width: 24px;
+  height: 24px;
+  z-index: 1;
+  pointer-events: none;
+  display: block;
+}
+.xk-qring rect {
+  fill: none;
+  stroke: var(--xk-qstroke);
+  stroke-width: 1.25;
+  stroke-dasharray: 2.5 2.5;
+}
+
+/* Flat corner stack count (exact -2px overhang as Agent .hud-tier-insignia; zero layout shift) */
+.xk-n {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  z-index: 4;
+  height: 11px;
+  min-width: 13px;
+  padding: 0 2.5px;
+  border-radius: 4px;
+  background: var(--xk-count-bg);
+  color: var(--xk-count-fg);
+  box-shadow: 0 0 0 1.5px var(--xk-cutout, var(--d-stage-bg));
+  font: 800 8px/11px var(--wb-mono);
+  letter-spacing: -.03em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   3 Quiet Flat Surface-Tone Treatments (all 24x24px, radius 7px, zero 3D)
+   Selectors match either root html[data-surface] or a comparison row's [data-surface].
+   ========================================================================== */
+
+/* 1. tonal-match (Default): borderless flat tonal tile, one step quieter than Agent badges */
+:is([data-surface="tonal-match"]) .hud-node.xk:not(.is-active) {
+  background: color-mix(in srgb, var(--xk-ink) 11%, var(--xk-tonal-base));
+}
+:is([data-surface="tonal-match"]) .hud-node.xk:not(.is-active):is(:hover, .is-hovered) {
+  background: color-mix(in srgb, var(--xk-ink) 18%, var(--xk-tonal-base));
+}
+:is([data-surface="tonal-match"]) .hud-node.xk[data-state="queued"]:not(.is-active) {
+  background: color-mix(in srgb, var(--wb-warn) 6%, transparent);
+}
+:is([data-surface="tonal-match"]) .hud-node.xk[data-state="failed"]:not(.is-active) {
+  background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card));
+}
+
+/* 2. recessed-cell: pure flat tonal step DOWN into a calm matte well (zero inset shadow) */
+:is([data-surface="recessed-cell"]) .hud-node.xk:not(.is-active) {
+  background: var(--xk-recess);
+}
+:is([data-surface="recessed-cell"]) .hud-node.xk:not(.is-active):is(:hover, .is-hovered) {
+  background: var(--xk-recess-hi);
+}
+:is([data-surface="recessed-cell"]) .hud-node.xk[data-state="queued"]:not(.is-active) {
+  background: color-mix(in srgb, var(--wb-warn) 5%, var(--xk-recess));
+}
+:is([data-surface="recessed-cell"]) .hud-node.xk[data-state="failed"]:not(.is-active) {
+  background: color-mix(in srgb, var(--wb-fail) 13%, var(--xk-recess));
+}
+
+/* 3. ghost-grid: transparent cell on the exact 24x24 grid; subtle flat wash only on hover/fail */
+:is([data-surface="ghost-grid"]) .hud-node.xk:not(.is-active) {
+  background: transparent;
+}
+:is([data-surface="ghost-grid"]) .hud-node.xk:not(.is-active):is(:hover, .is-hovered) {
+  background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+}
+:is([data-surface="ghost-grid"]) .hud-node.xk[data-state="queued"]:not(.is-active) {
+  background: transparent;
+}
+:is([data-surface="ghost-grid"]) .hud-node.xk[data-state="failed"]:not(.is-active) {
+  background: color-mix(in srgb, var(--wb-fail) 11%, transparent);
+}
+
+/* Override specificity when a comparison cell explicitly sets data-surface */
+.cmp-row[data-surface="tonal-match"] .hud-node.xk:not(.is-active) { background: color-mix(in srgb, var(--xk-ink) 11%, var(--xk-tonal-base)); }
+.cmp-row[data-surface="tonal-match"] .hud-node.xk[data-state="queued"]:not(.is-active) { background: color-mix(in srgb, var(--wb-warn) 6%, transparent); }
+.cmp-row[data-surface="tonal-match"] .hud-node.xk[data-state="failed"]:not(.is-active) { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); }
+.cmp-row[data-surface="recessed-cell"] .hud-node.xk:not(.is-active) { background: var(--xk-recess); }
+.cmp-row[data-surface="recessed-cell"] .hud-node.xk[data-state="queued"]:not(.is-active) { background: color-mix(in srgb, var(--wb-warn) 5%, var(--xk-recess)); }
+.cmp-row[data-surface="recessed-cell"] .hud-node.xk[data-state="failed"]:not(.is-active) { background: color-mix(in srgb, var(--wb-fail) 13%, var(--xk-recess)); }
+.cmp-row[data-surface="ghost-grid"] .hud-node.xk:not(.is-active) { background: transparent; }
+.cmp-row[data-surface="ghost-grid"] .hud-node.xk[data-state="queued"]:not(.is-active) { background: transparent; }
+.cmp-row[data-surface="ghost-grid"] .hud-node.xk[data-state="failed"]:not(.is-active) { background: color-mix(in srgb, var(--wb-fail) 11%, transparent); }
+
+/* ==========================================================================
+   4 Discrete Stepped Micro-Motion Presets (zero glow/blur/spinner; steps(1))
+   ========================================================================== */
+
+/* Elements for scan bar & corner pip (hidden unless their preset is active) */
+.xk-scan {
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.xk-scan i {
+  display: block;
+  width: 2px;
+  height: 2px;
+  border-radius: .5px;
+  background: var(--xk-ink);
+  opacity: .22;
+}
+.xk-pip {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 3;
+  display: none;
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--xk-ink);
+  pointer-events: none;
+}
+
+/* Preset 1: cursor-blink (Default) — binary 1/0 blink on ONLY .xk-cur (_ / lock pip / ssh dot) */
+@keyframes xk-cursor-blink {
+  0%, 54% { opacity: 1; }
+  54.01%, 100% { opacity: 0; }
+}
+html[data-anim="cursor-blink"] .agisland .hud-node.xk[data-state="running"] .xk-cur,
+html[data-anim="cursor-blink"] #cmp-surf .hud-node.xk[data-state="running"] .xk-cur,
+.cmp-row[data-anim="cursor-blink"] .hud-node.xk[data-state="running"] .xk-cur {
+  animation: xk-cursor-blink 1.06s steps(1, end) infinite;
+}
+
+/* Preset 2: pixel-march — 3-pixel hairline scan bar directly under the miniature symbol */
+@keyframes xk-march-1 {
+  0%, 33.33% { opacity: 1; }
+  33.34%, 100% { opacity: .2; }
+}
+@keyframes xk-march-2 {
+  0%, 33.33% { opacity: .2; }
+  33.34%, 66.66% { opacity: 1; }
+  66.67%, 100% { opacity: .2; }
+}
+@keyframes xk-march-3 {
+  0%, 66.66% { opacity: .2; }
+  66.67%, 100% { opacity: 1; }
+}
+html[data-anim="pixel-march"] .agisland .hud-node.xk[data-state="running"] .xk-glyph,
+html[data-anim="pixel-march"] #cmp-surf .hud-node.xk[data-state="running"] .xk-glyph,
+.cmp-row[data-anim="pixel-march"] .hud-node.xk[data-state="running"] .xk-glyph {
+  transform: translateY(-2px);
+}
+html[data-anim="pixel-march"] .agisland .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-glyph,
+html[data-anim="pixel-march"] #cmp-surf .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-glyph,
+.cmp-row[data-anim="pixel-march"] .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-glyph {
+  transform: translate(-1.2px, -2.2px);
+}
+html[data-anim="pixel-march"] .agisland .hud-node.xk[data-state="running"] .xk-scan,
+html[data-anim="pixel-march"] #cmp-surf .hud-node.xk[data-state="running"] .xk-scan,
+.cmp-row[data-anim="pixel-march"] .hud-node.xk[data-state="running"] .xk-scan {
+  display: inline-flex;
+}
+html[data-anim="pixel-march"] .agisland .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-scan,
+html[data-anim="pixel-march"] #cmp-surf .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-scan,
+.cmp-row[data-anim="pixel-march"] .node-slot.xk-stack .hud-node.xk[data-state="running"] .xk-scan {
+  left: 3px;
+  transform: none;
+}
+html[data-anim="pixel-march"] .agisland .hud-node.xk[data-state="running"] .xk-scan i:nth-child(1),
+html[data-anim="pixel-march"] #cmp-surf .hud-node.xk[data-state="running"] .xk-scan i:nth-child(1),
+.cmp-row[data-anim="pixel-march"] .hud-node.xk[data-state="running"] .xk-scan i:nth-child(1) {
+  animation: xk-march-1 1.2s steps(1, end) infinite;
+}
+html[data-anim="pixel-march"] .agisland .hud-node.xk[data-state="running"] .xk-scan i:nth-child(2),
+html[data-anim="pixel-march"] #cmp-surf .hud-node.xk[data-state="running"] .xk-scan i:nth-child(2),
+.cmp-row[data-anim="pixel-march"] .hud-node.xk[data-state="running"] .xk-scan i:nth-child(2) {
+  animation: xk-march-2 1.2s steps(1, end) infinite;
+}
+html[data-anim="pixel-march"] .agisland .hud-node.xk[data-state="running"] .xk-scan i:nth-child(3),
+html[data-anim="pixel-march"] #cmp-surf .hud-node.xk[data-state="running"] .xk-scan i:nth-child(3),
+.cmp-row[data-anim="pixel-march"] .hud-node.xk[data-state="running"] .xk-scan i:nth-child(3) {
+  animation: xk-march-3 1.2s steps(1, end) infinite;
+}
+
+/* Preset 3: chevron-tick — binary two-level internal stroke contrast toggle (1.0s steps(1)) */
+@keyframes xk-tick-a {
+  0%, 49.99% { opacity: 1; }
+  50%, 100% { opacity: .4; }
+}
+@keyframes xk-tick-b {
+  0%, 49.99% { opacity: .35; }
+  50%, 100% { opacity: 1; }
+}
+html[data-anim="chevron-tick"] .agisland .hud-node.xk[data-state="running"] .xk-p1,
+html[data-anim="chevron-tick"] #cmp-surf .hud-node.xk[data-state="running"] .xk-p1,
+.cmp-row[data-anim="chevron-tick"] .hud-node.xk[data-state="running"] .xk-p1 {
+  animation: xk-tick-a 1.0s steps(1, end) infinite;
+}
+html[data-anim="chevron-tick"] .agisland .hud-node.xk[data-state="running"] :is(.xk-p2, .xk-p1b),
+html[data-anim="chevron-tick"] #cmp-surf .hud-node.xk[data-state="running"] :is(.xk-p2, .xk-p1b),
+.cmp-row[data-anim="chevron-tick"] .hud-node.xk[data-state="running"] :is(.xk-p2, .xk-p1b) {
+  animation: xk-tick-b 1.0s steps(1, end) infinite;
+}
+
+/* Preset 4: steady-pip — calm static symbol + crisp 3px corner status pixel blinking 1/0 */
+@keyframes xk-pip-blink {
+  0%, 54% { opacity: 1; }
+  54.01%, 100% { opacity: .14; }
+}
+html[data-anim="steady-pip"] .agisland .hud-node.xk .xk-pip,
+html[data-anim="steady-pip"] #cmp-surf .hud-node.xk .xk-pip,
+.cmp-row[data-anim="steady-pip"] .hud-node.xk .xk-pip {
+  display: block;
+}
+html[data-anim="steady-pip"] .agisland .hud-node.xk[data-state="running"] .xk-pip,
+html[data-anim="steady-pip"] #cmp-surf .hud-node.xk[data-state="running"] .xk-pip,
+.cmp-row[data-anim="steady-pip"] .hud-node.xk[data-state="running"] .xk-pip {
+  animation: xk-pip-blink 1.1s steps(1, end) infinite;
+}
+.hud-node.xk[data-state="queued"] .xk-pip { background: var(--wb-warn-ink); opacity: .75; }
+.hud-node.xk[data-state="failed"] .xk-pip { background: var(--xk-fail-ink); opacity: .95; }
+
+/* Queued & Failed are ALWAYS static (never running blink) */
+.hud-node.xk:is([data-state="queued"], [data-state="failed"]) :is(.xk-cur, .xk-p1, .xk-p1b, .xk-p2, .xk-pip) {
+  animation: none !important;
+}
+.hud-node.xk[data-state="queued"] .xk-glyph { opacity: .82; }
+
+/* Pause toggle & prefers-reduced-motion: reduce */
+html[data-play="pause"] :is(.xk-cur, .xk-p1, .xk-p1b, .xk-p2, .xk-scan i, .xk-pip, .ws-ring-head, .ws-ring-tail) {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .xk-cur, .xk-p1, .xk-p1b, .xk-p2, .xk-scan i, .xk-pip, .ws-ring-head, .ws-ring-tail, .xk-enter, .xl-row.is-focus {
+    animation: none !important;
+  }
+  .xk-cur, .xk-p1, .xk-p1b, .xk-p2, .xk-pip { opacity: 1 !important; }
+  .xk-scan i { opacity: .35 !important; }
+  .xk-scan i:nth-child(2) { opacity: .95 !important; }
+  .hud-node { transition: none !important; }
+}
+
+/* ==========================================================================
+   Comparison Studio Strip (clean, uncramped, 1:1 exact 24x24px alignment)
+   ========================================================================== */
+.cmp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 780px);
+  flex: none;
+}
+.cmp {
+  padding: 10px 12px 11px;
+  border-radius: 12px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  --xk-cutout: var(--wb-card);
+}
+.cmp-h {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 2px 7px;
+  font: 800 11px/1.3 var(--wb-sans);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--wb-muted-fg);
+}
+.cmp-h small {
+  font: 500 11px/1.3 var(--wb-sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--wb-muted-fg);
+  opacity: .88;
+}
+.cmp-g {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cmp-head, .cmp-row {
+  display: grid;
+  grid-template-columns: 186px 56px 124px 80px 88px 68px;
+  align-items: center;
+  gap: 8px;
+}
+.cmp-head {
+  padding: 0 8px 4px;
+  font: 700 10px/1.2 var(--wb-sans);
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--wb-muted-fg);
+}
+.cmp-row {
+  position: relative;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.cmp-row:hover {
+  background: var(--wb-wash);
+}
+.cmp-row.is-on {
+  background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card));
+  --xk-cutout: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card));
+}
+.cmp-row.is-on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--wb-primary);
+}
+.cmp-row:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1px;
+}
+.cmp-lbl {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cmp-lbl strong {
+  font: 700 12px/1.25 var(--wb-sans);
+  color: var(--wb-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cmp-lbl small {
+  font: 500 10.5px/1.25 var(--wb-sans);
+  color: var(--wb-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-def {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+  color: var(--wb-primary);
+  font: 700 9px/1.3 var(--wb-sans);
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+.cmp-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.cmp-row .hud-node { cursor: pointer; }
+.cmp-row .hud-node:hover { transform: none; }

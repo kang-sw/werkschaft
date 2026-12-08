@@ -9,13 +9,14 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -24,6 +25,7 @@ const lockRemoteStopTimeout = 8 * time.Second
 
 // These dependencies keep the production SSH path intact in deterministic tests.
 type lockRemoteControllerDeps struct {
+	LocalStarted    func(wslock.Identity)
 	Clock           wslockremote.Clock
 	Keepalive       time.Duration
 	LookRsync       func() string
@@ -35,6 +37,7 @@ type lockRemoteControllerDeps struct {
 	FetchStatus     *wslock.FetchStatus
 	RemoteStarted   *bool
 	CleanupReported *bool
+	ProbeResult     *wslockremote.ProbeResult
 }
 
 type lockRemoteWriter struct {
@@ -60,9 +63,18 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	remoteStarted, cleanupReported := false, false
 	deps.RemoteStarted, deps.CleanupReported = &remoteStarted, &cleanupReported
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
+	probeResult := wslockremote.ProbeResult{}
+	if opts.Remote.Probe {
+		deps.ProbeResult = &probeResult
+	}
 	defer func() {
 		if outcome == "" {
 			outcome = wslock.OutcomeFromExit(code)
+		}
+		if opts.Remote.Probe {
+			probeResult.Outcome, probeResult.Code = outcome, code
+			fmt.Fprint(opts.Stderr, wslockremote.FormatProbeResult(opts.Domain, probeResult))
+			return
 		}
 		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, &fetchStatus))
 		if !remoteStarted && !cleanupReported {
@@ -184,11 +196,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	}
 	defer errR.Close()
 	defer errW.Close()
-	// Win32-OpenSSH 9.5p1 exec stdin can freeze at ~0.5–1 MiB (sshd
-	// "rcvd adjust"), even with stdin kept open. tar_push and the rsync bridge
-	// share this pipe; use sftp staging if the field failure reproduces.
-	// AhnLab V3 also blocked large SFTP staging transfers (hundreds of MB to GB);
-	// any future transport change needs owner/AV review.
+	// Control uses the worker mux; auto sync uses rsync over direct SSH, then
+	// sftp out-of-band on an eligible failure. Tar-over-mux is explicit opt-in
+	// (or legacy worker compatibility). Corporate-AV/SMB behavior is outside
+	// Core scope and belongs to optional external sync hooks.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	if err = cmd.Start(); err != nil {
 		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
@@ -259,7 +270,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		}
 	}()
 	var wakes *lockWakes
-	if deps.Wakes != nil {
+	if opts.Remote.Probe {
+		// No endpoint lookup or lock/HUD wake: probe has no queue or lease.
+		wakes = newLockWakesSender(opts, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) { return nil })
+	} else if deps.Wakes != nil {
 		wakes = deps.Wakes(opts)
 	} else {
 		wakes = newLockWakes(opts, "")
@@ -299,6 +313,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	defer cancelFetches()
 	transfers, cancelTransfers := context.WithCancel(context.Background())
 	defer cancelTransfers()
+	var syncDrivers []wslockremote.SyncDriver
+	var syncPlan wslockremote.SyncPlan
 	type transferResult struct {
 		next  string
 		err   error
@@ -354,6 +370,21 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	defer func() {
 		if stopTimer != nil {
 			stopTimer.Stop()
+		}
+	}()
+	var heldLocal *localHoldProcess
+	var localDone <-chan struct{}
+	stopLocal := func() error {
+		if heldLocal == nil {
+			return nil
+		}
+		localDone = nil
+		return heldLocal.stop()
+	}
+	defer func() {
+		if err := stopLocal(); err != nil {
+			lockError(opts.Stderr, 3, err)
+			code = 3
 		}
 	}()
 	phase := "hello"
@@ -413,7 +444,28 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		select {
 		case <-helloDeadline:
 			return lockError(opts.Stderr, 3, errors.New("remote worker connection lost: hello timeout; check remote_bin_path and upgrade the remote worker"))
+		case <-localDone:
+			localDone = nil
+			// Cancellation can close both channels in either order; it must
+			// never be reported as a natural local exit or release via finish.
+			if ctx.Err() != nil {
+				continue
+			}
+			if heldLocal.err != nil {
+				localFailure = heldLocal.err
+				cancel(localFailure)
+				continue
+			}
+			payloadCode, payloadNativeCode = heldLocal.code, heldLocal.code
+			payloadEnded = true
+			phase = "fetching"
+			send(wslockremote.Control{Type: wslockremote.ControlFinish})
 		case <-stop:
+			if err := stopLocal(); err != nil {
+				localFailure = err
+				wakes.finish("canceled", wslock.OutcomeFail, 3, lockSignal(ctx))
+				return lockError(opts.Stderr, 3, err)
+			}
 			stopped = true
 			stop = nil
 			helloDeadline = nil
@@ -447,6 +499,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			}
 			send(wslockremote.Control{Type: result.next})
 		case err := <-writeErrs:
+			if start.Mode == wslockremote.ModeHold && !stopped {
+				_ = stopLocal()
+				return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
+			}
 			if phase == "fetching" && len(start.Fetch) > 0 {
 				fetchStatus.State = wslock.FetchFailed
 				fetchStatus.Error = fmt.Sprintf("remote fetch connection lost: %v", err)
@@ -468,6 +524,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
 		case m, ok := <-c.Controls():
 			if !ok {
+				if start.Mode == wslockremote.ModeHold && phase != "hello" && !stopped {
+					_ = stopLocal()
+					return lost()
+				}
 				if !stopped && phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
 					*deps.CacheMiss = true
 					return 3
@@ -511,11 +571,28 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					}
 					return lockError(opts.Stderr, 3, errors.New("remote worker protocol mismatch; set remote_bin_path to an upgraded compatible ws-mcp"))
 				}
-				if start.TimeoutSec > 0 && !slices.Contains(m.Features, "deadline") {
-					return lockError(opts.Stderr, 3, errors.New("remote worker lacks deadline support; upgrade remote_bin_path to a ws-mcp with the deadline feature"))
+				if start.Mode == wslockremote.ModeProbe {
+					if err := requireRemoteFeature(m.Features, wslockremote.FeatureProbe); err != nil {
+						return lockError(opts.Stderr, 3, err)
+					}
 				}
-				if lockRemoteNeedsWave2aOptions(start) && !slices.Contains(m.Features, "wave2a_options") {
+				if start.Mode == wslockremote.ModeHold {
+					if err := requireRemoteFeature(m.Features, wslockremote.FeatureHold); err != nil {
+						return lockError(opts.Stderr, 3, err)
+					}
+				}
+				if start.TimeoutSec > 0 {
+					if err := requireRemoteFeature(m.Features, wslockremote.FeatureDeadline); err != nil {
+						return lockError(opts.Stderr, 3, err)
+					}
+				}
+				if lockRemoteNeedsWave2aOptions(start) && !wslockremote.HasFeature(m.Features, wslockremote.FeatureWave2aOptions) {
 					return lockError(opts.Stderr, 3, errors.New("remote worker lacks wave2a_options support (exclusive/priority/job_breakaway); upgrade remote_bin_path to a ws-mcp with the wave2a_options feature"))
+				}
+				if start.SyncMode == "ephemeral" || wslockremote.SyncNeedsV2(start.Sync, start.Excludes) {
+					if err := requireRemoteFeature(m.Features, wslockremote.FeatureSyncV2); err != nil {
+						return lockError(opts.Stderr, 3, err)
+					}
 				}
 				helloDeadline = nil
 				helloTimer.Stop()
@@ -523,12 +600,34 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					continue
 				}
 				phase = "queued"
-				look := wslockremote.LookRsync
+				look := func() string { program, _ := wsexec.LookPath("rsync", opts.Env); return program }
 				if deps.LookRsync != nil {
 					look = deps.LookRsync
 				}
-				rsync := look()
-				start.Transport = wslockremote.ChooseTransport(rsync, m.HasRsync)
+				rsync := ""
+				if start.Mode != wslockremote.ModeProbe {
+					rsync = look()
+				}
+				driver := profile.EffectiveSyncDriver()
+				if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
+					driver = wslockremote.SyncDriverNone
+				}
+				syncDrivers, err = wslockremote.SelectSyncDriver(driver, m, rsync)
+				if err != nil {
+					return lockError(opts.Stderr, 3, err)
+				}
+				start.Transport = syncDrivers[0].Name()
+				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync &&
+					(!wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncV2) || !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncSftp)) {
+					// Legacy rsync bypasses worker policy checks. Tar enforces the
+					// send policy even when an older worker ignores the start field.
+					syncDrivers, _ = wslockremote.SelectSyncDriver(wslockremote.SyncDriverTar, m, rsync)
+					start.Transport = wslockremote.SyncDriverTar
+				}
+				syncPlan = wslockremote.SyncPlan{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
+					Excludes: start.Excludes, SymlinkPolicy: start.SymlinkPolicy, SyncMode: start.SyncMode,
+					Profile: profile, Env: opts.Env, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
+					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive()}
 				if err := validateLockRemoteStartFrame(start); err != nil {
 					return lockError(opts.Stderr, 2, err)
 				}
@@ -546,10 +645,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				return lockError(opts.Stderr, code, fmt.Errorf("remote worker %v: %s", m.Code, m.Text))
 			case wslockremote.ControlState:
-				valid := m.State == "queued" && phase == "queued" ||
-					m.State == "syncing" && phase == "queued" ||
+				valid := m.State == "running" && phase == "queued" && start.Mode == wslockremote.ModeProbe ||
+					m.State == "held" && phase == "queued" && start.Mode == wslockremote.ModeHold ||
+					m.State == "queued" && phase == "queued" ||
+					m.State == "syncing" && phase == "queued" && start.Mode != wslockremote.ModeHold && start.Mode != wslockremote.ModeProbe ||
 					m.State == "running" && phase == "syncing" ||
-					m.State == "fetching" && phase == "running"
+					m.State == "fetching" && (phase == "running" || start.Mode == wslockremote.ModeHold && phase == "fetching" && payloadEnded) && start.Mode != wslockremote.ModeProbe
 				if !valid {
 					return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote state %q after %q", m.State, phase))
 				}
@@ -557,16 +658,42 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if m.State == "syncing" {
 					acquired = true
 				}
-				wakes.remote(m.State, m)
+				if m.State == "held" {
+					// Existing wake consumers understand running; held is wire-only.
+					acquired = true
+					running := m
+					running.State = "running"
+					wakes.remote("acquired", running)
+					wakes.remote("running", running)
+				} else {
+					wakes.remote(m.State, m)
+				}
 				switch m.State {
+				case "held":
+					phase = "running"
+					if stopped {
+						continue
+					}
+					if m.HoldLeaseID == "" {
+						return lockError(opts.Stderr, 3, errors.New("held state missing lease id"))
+					}
+					heldLocal, err = startLocalHold(ctx, opts, profile, m)
+					if err != nil {
+						localFailure = err
+						cancel(err)
+						continue
+					}
+					if deps.LocalStarted != nil {
+						deps.LocalStarted(heldLocal.identity)
+					}
+					localDone = heldLocal.done
 				case "syncing":
+					syncPlan.RemoteWorkdir = m.WorkDir
+					if start.TimeoutSec > 0 {
+						syncPlan.Deadline = time.Now().Add(time.Duration(start.TimeoutSec) * time.Second)
+					}
 					transfer(wslockremote.ControlRun, func() error {
-						look := wslockremote.LookRsync
-						if deps.LookRsync != nil {
-							look = deps.LookRsync
-						}
-						return wslockremote.PushSync(transfers, router, wslockremote.SyncOptions{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
-							Excludes: start.Excludes, Transport: start.Transport, BridgeExe: opts.Executable, Rsync: look()})
+						return wslockremote.PushSyncDrivers(transfers, syncDrivers, syncPlan)
 					})
 				case "running":
 					if start.StdinOpen {
@@ -577,13 +704,32 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}()
 					}
 				case "fetching":
-					if native, portable, ok := parseRemoteExitCode(m.Code); ok {
+					alreadyEnded := start.Mode == wslockremote.ModeHold && payloadEnded
+					if native, portable, ok := parseRemoteExitCode(m.Code); ok && !alreadyEnded {
 						payloadCode = portable
 						payloadNativeCode = int(native)
 						payloadEnded = true
 					}
 					if wslock.ValidOutcome(m.Outcome) {
 						remoteOutcome = m.Outcome
+					}
+					if alreadyEnded {
+						continue
+					}
+					if start.Mode == wslockremote.ModeHold {
+						if err := stopLocal(); err != nil {
+							localFailure = err
+							wakes.finish("canceled", wslock.OutcomeFail, 3, lockSignal(ctx))
+							return lockError(opts.Stderr, 3, err)
+						}
+						if !stopped {
+							if stopTimer != nil {
+								stopTimer.Stop()
+								stopDeadline = nil
+							}
+							send(wslockremote.Control{Type: wslockremote.ControlFinish})
+						}
+						continue
 					}
 					if stopTimer != nil {
 						stopTimer.Stop()
@@ -597,6 +743,45 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					}()
 				}
 			case wslockremote.ControlExit:
+				if start.Mode == wslockremote.ModeProbe {
+					if phase != "running" && !stopped {
+						return lockError(opts.Stderr, 3, errors.New("probe exit before running"))
+					}
+					_, portable, ok := parseRemoteExitCode(m.Code)
+					if !ok || !wslock.ValidOutcome(m.Outcome) {
+						return lockError(opts.Stderr, 3, errors.New("invalid probe result"))
+					}
+					remoteOutcome = m.Outcome
+					if deps.ProbeResult != nil {
+						*deps.ProbeResult = wslockremote.ProbeResult{Outcome: m.Outcome, Code: portable, CircuitBreaker: m.CircuitBreaker, CPUPercent: m.CPUPercent, WindowSec: float64(m.WindowSec), ElapsedMs: m.ElapsedMs}
+					}
+					return portable
+				}
+				if start.Mode == wslockremote.ModeHold {
+					if err := stopLocal(); err != nil {
+						localFailure = err
+						return lockError(opts.Stderr, 3, err)
+					}
+					m.State = "released"
+					if m.Outcome == wslock.OutcomeTimeout {
+						remoteOutcome = wslock.OutcomeTimeout
+						wakes.result(remoteOutcome, wslock.TimeoutExitCode, "")
+						wakes.remote("released", m)
+						return wslock.TimeoutExitCode
+					}
+					if stopped || ctx.Err() != nil {
+						return stopResult(m)
+					}
+					if !payloadEnded {
+						return lockError(opts.Stderr, 3, errors.New("remote hold lease ended before local command"))
+					}
+					if !stopped {
+						remoteOutcome = wslock.OutcomeFromExit(payloadCode)
+						wakes.result(remoteOutcome, payloadNativeCode, "")
+						wakes.remote("released", m)
+						return payloadCode
+					}
+				}
 				if !stopped && sshFailed.Load() {
 					return lost()
 				}

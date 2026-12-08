@@ -115,6 +115,7 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	switch {
 	case msg.Error != nil:
 		ev.TurnError = m.d.label() + ": " + msg.Error.Message
+		ev.TurnErrorVal = &backendTurnError{Message: ev.TurnError, RPCCode: msg.Error.Code, HasRPCCode: true, Data: append(json.RawMessage(nil), msg.Error.Data...)}
 		if isACPAuthError(msg) {
 			// Preserve typed status/data evidence when the human message is generic,
 			// so an in-flight watchdog cancellation cannot retry an auth failure.

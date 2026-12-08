@@ -43,6 +43,11 @@ func ValidateRsyncServerArgv(argv []string) (RsyncServerArgs, error) {
 		return reject()
 	}
 	out.Path = argv[i+1]
+	// A full-worktree receiver operand is ./ (or .). Keep the wire spelling
+	// here; ServeOpen compares its ValidateSyncRoot result against open.path.
+	if _, err := ValidateSyncRoot(out.Path); err != nil {
+		return reject()
+	}
 	return out, nil
 }
 func validRsyncCluster(s string) bool {

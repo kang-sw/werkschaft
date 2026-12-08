@@ -16,12 +16,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// secretCacheIO counts the reads and stats wsstate.ReadFileCached made, the
-// helper the access guard reads both secret files through. The counters are
-// process-wide, so a caller bounds them rather than matching them exactly.
+// secretCacheIO sums every instrumented site so moving I/O into a different
+// wrapper cannot hide a hot-path regression. Fixtures here have no background I/O.
 func secretCacheIO() (reads, stats int64) {
 	for site, n := range wsstate.FileIOCounters() {
-		if !strings.HasPrefix(site, "file_io_site:wsstate/read_cache.go:") {
+		if !strings.HasPrefix(site, "file_io_site:") {
 			continue
 		}
 		switch {
@@ -101,84 +100,67 @@ func secretCases() []secretCase {
 	}
 }
 
-// TestAccessGuardServesSecretsFromMemory: repeated requests revalidate a
-// secret file by one stat each and read it only when it changed, and a
-// rewrite or a deletion is seen by the very next request.
+// useSecretClock installs a thread-safe clock before exercising the guard.
+func useSecretClock(d *Daemon) func() {
+	var offset atomic.Int64
+	start := time.Now()
+	d.secretNow = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+	return func() { offset.Add(int64(secretRevalidateWindow)) }
+}
+
 func TestAccessGuardServesSecretsFromMemory(t *testing.T) {
 	for _, c := range secretCases() {
 		t.Run(c.name, func(t *testing.T) {
 			d := authFixture(t)
 			d.lan = true
+			advance := useSecretClock(d)
 			path := filepath.Join(d.dir, c.file)
 			cred := c.cred(t, d)
-			stamp := backdateSecret(t, path, time.Hour)
-
-			reads, stats := secretCacheIO()
-			const requests = 5
-			for i := 0; i < requests; i++ {
-				if code := guardCode(d, c.req(cred)); code != http.StatusNoContent {
-					t.Fatalf("request %d = %d, want 204", i, code)
+			backdateSecret(t, path, time.Hour)
+			const requests = 12
+			checkWindow := func(wantStats int64) {
+				t.Helper()
+				reads, stats := secretCacheIO()
+				for i := range requests {
+					if code := guardCode(d, c.req(cred)); code != http.StatusNoContent {
+						t.Fatalf("request %d = %d, want 204", i, code)
+					}
+				}
+				gotReads, gotStats := secretCacheIO()
+				if gotStats-stats != wantStats || gotReads-reads > wantStats {
+					t.Fatalf("window I/O: reads=%d stats=%d, want <=%d reads and %d stats", gotReads-reads, gotStats-stats, wantStats, wantStats)
 				}
 			}
-			gotReads, gotStats := secretCacheIO()
-			if n := gotReads - reads; n < 1 || n >= requests {
-				t.Fatalf("%d requests made %d cached reads, want the one refill after the backdate", requests, n)
-			}
-			if n := gotStats - stats; n < requests {
-				t.Fatalf("%d requests statted the secret file %d times, want one each", requests, n)
-			}
+			checkWindow(0) // The local mint already populated daemon RAM.
+			advance()
+			checkWindow(1)
+			checkWindow(0)
 
-			// Proof by content, independent of the counters: an in-place
-			// rewrite that keeps mode, size, mtime and file identity is not
-			// read, so the cached credential still passes. Only a rewrite
-			// that restores the exact stamp hides this way; the rotations
-			// below change it.
-			same, err := newToken()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(same+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chtimes(path, stamp, stamp); err != nil {
-				t.Fatal(err)
-			}
-			if code := guardCode(d, c.req(cred)); code != http.StatusNoContent {
-				t.Fatalf("a request after an unseen in-place rewrite = %d, want 204 from memory", code)
-			}
-
-			// A rewrite by temp and rename, past the racy window, as a
-			// rotation leaves it: the old credential stops passing at once.
-			fresh, err := newToken()
-			if err != nil {
-				t.Fatal(err)
-			}
+			const fresh = "externally-replaced-secret"
 			if err := writePrivateFile(d.dir, c.file, []byte(fresh+"\n")); err != nil {
 				t.Fatal(err)
 			}
-			backdateSecret(t, path, 30*time.Minute)
+			checkWindow(0) // An external writer cannot bypass the bounded window.
+			advance()
 			if code := guardCode(d, c.req(cred)); code == http.StatusNoContent {
-				t.Fatal("the credential rotated away by a rewrite still passes")
+				t.Fatal("external replacement was not observed within one window")
 			}
-			rotated := c.cred(t, d)
-			if rotated == cred {
-				t.Fatal("the rewrite did not change the credential")
-			}
-			if code := guardCode(d, c.req(rotated)); code != http.StatusNoContent {
-				t.Fatalf("the rewritten credential = %d, want 204", code)
-			}
-
-			// A deletion: the old credential stops passing and a new secret
-			// is minted, as before the cache.
+			cred = c.cred(t, d)
+			checkWindow(0)
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if code := guardCode(d, c.req(rotated)); code == http.StatusNoContent {
-				t.Fatal("the credential rotated away by deletion still passes")
+			checkWindow(0)
+			advance()
+			if code := guardCode(d, c.req(cred)); code == http.StatusNoContent {
+				t.Fatal("external deletion was not observed within one window")
 			}
-			if again := c.cred(t, d); again == rotated {
-				t.Fatal("deleting the secret file kept the credential")
+			if again := c.cred(t, d); again == cred {
+				t.Fatal("deletion kept the credential")
+			} else {
+				cred = again
 			}
+			checkWindow(0)
 		})
 	}
 }
@@ -191,6 +173,7 @@ func TestAccessGuardRefusesAnUnreadableSecret(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			d := authFixture(t)
 			d.lan = true
+			advance := useSecretClock(d)
 			path := filepath.Join(d.dir, c.file)
 			cred := c.cred(t, d)
 			backdateSecret(t, path, time.Hour)
@@ -205,6 +188,7 @@ func TestAccessGuardRefusesAnUnreadableSecret(t *testing.T) {
 			if err := os.Mkdir(path, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			advance()
 			// The error refuses before any mint: no replacement is
 			// attempted, not merely one that fails on the directory.
 			replaces := wsstate.FileIOCounters()["file_io_atomic_replace"]
@@ -227,6 +211,7 @@ func TestAccessGuardRefusesAnUnreadableSecret(t *testing.T) {
 // mint agree on one secret, since the miss path rereads under tokenMu.
 func TestPersistedSecretConcurrentFirstUseMintsOnce(t *testing.T) {
 	d := authFixture(t)
+	before := wsstate.FileIOCounters()["file_io_atomic_replace"]
 	const callers = 8
 	got := make([]string, callers)
 	errs := make([]error, callers)
@@ -239,6 +224,9 @@ func TestPersistedSecretConcurrentFirstUseMintsOnce(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+	if n := wsstate.FileIOCounters()["file_io_atomic_replace"] - before; n != 1 {
+		t.Fatalf("concurrent first requests minted %d times, want 1", n)
+	}
 	for i := range got {
 		if errs[i] != nil {
 			t.Fatalf("caller %d: %v", i, errs[i])
@@ -267,6 +255,7 @@ func TestPersistedSecretSharingViolationRecoveryAndAccessDeniedFastFail(t *testi
 			return nil, errSharing
 		}
 		d.secretRetryWait = 250 * time.Millisecond
+		useSecretClock(d)()
 
 		start := time.Now()
 		got, mintedAgain, err := d.persistedSecret(LANTokenFileName)
@@ -310,6 +299,7 @@ func TestPersistedSecretSharingViolationRecoveryAndAccessDeniedFastFail(t *testi
 			return wsstate.ReadFileCached(p)
 		}
 		d.secretRetryWait = 300 * time.Millisecond
+		useSecretClock(d)()
 
 		got, mintedAgain, err := d.persistedSecret(LANTokenFileName)
 		if err != nil || mintedAgain || got != rotated {
@@ -334,6 +324,7 @@ func TestPersistedSecretSharingViolationRecoveryAndAccessDeniedFastFail(t *testi
 			return nil, fs.ErrPermission
 		}
 		d.secretRetryWait = 500 * time.Millisecond
+		useSecretClock(d)()
 
 		start := time.Now()
 		_, _, err = d.persistedSecret(LANTokenFileName)
@@ -354,4 +345,19 @@ func TestPersistedSecretSharingViolationRecoveryAndAccessDeniedFastFail(t *testi
 			t.Fatalf("accessGuard on permission error = %d, want 503", code)
 		}
 	})
+}
+
+func TestPersistedSecretMintRechecksAWindowMiss(t *testing.T) {
+	d := authFixture(t)
+	if got, err := d.readSecretState(LANTokenFileName, false); got != "" || err != nil {
+		t.Fatalf("initial miss = %q %v", got, err)
+	}
+	const external = "published-after-window-miss"
+	if err := writePrivateFile(d.dir, LANTokenFileName, []byte(external)); err != nil {
+		t.Fatal(err)
+	}
+	got, minted, err := d.persistedSecret(LANTokenFileName)
+	if err != nil || minted || got != external {
+		t.Fatalf("mint recheck = %q %v %v", got, minted, err)
+	}
 }

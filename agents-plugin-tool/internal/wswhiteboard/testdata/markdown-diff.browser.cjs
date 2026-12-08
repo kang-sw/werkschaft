@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { chromium } = require(process.env.CODE_BLOCK_PLAYWRIGHT_MODULE || process.env.WS_PLAYWRIGHT_MODULE);
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -41,7 +41,9 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const wrap = frame.locator('.cb-wrapbtn');
       await wrap.click();
       assert.equal(await code.locator('.cl').count(), 9);
-      assert.equal(await code.locator('.wb-diff-add.cl').count(), 2);
+      assert.equal(await code.locator('.cl > .wb-diff-add').count(), 2);
+      assert.equal(await code.locator('.wb-diff-add').first().evaluate(n => getComputedStyle(n).color), add);
+      assert.equal(await code.locator('.wb-diff-remove').first().evaluate(n => getComputedStyle(n).color), remove);
       await wrap.click();
       assert.equal(await code.textContent(), source);
       assert.equal(await code.locator('.wb-diff-remove').count(), 1);

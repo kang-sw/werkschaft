@@ -153,6 +153,7 @@ func TestConfigListGlobalBareReportsAnError(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"schema_version":1,"structured_overrides":{"agent.tier_routing":{"bare":{"large":"agy.large"}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	resp := callRaw(t, f, 1, "config.list", map[string]any{"format": "json"})
 	if toolIsError(t, resp) {
 		t.Fatalf("config.list failed: %s", toolText(t, resp))

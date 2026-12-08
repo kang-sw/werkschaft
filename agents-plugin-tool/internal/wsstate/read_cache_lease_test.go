@@ -104,6 +104,9 @@ func TestReadCachePrefixAndInflightInvalidation(t *testing.T) {
 }
 
 func TestGitIdentityLeaseWarmAndExplicitInvalidation(t *testing.T) {
+	oldWindow := gitIdentityWindow.Load()
+	EnableGitIdentityWindow()
+	t.Cleanup(func() { gitIdentityWindow.Store(oldWindow) })
 	repo := initRepo(t)
 	if _, _, _, err := gitIdentity(nil, repo); err != nil {
 		t.Fatal(err)

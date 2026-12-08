@@ -35,7 +35,7 @@ func holdAuditWriter(t *testing.T, s *Store) func() {
 }
 
 func TestReadyAppendsBatchAndFlushLatestBoundary(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	orig := writeFile
@@ -90,7 +90,7 @@ func TestReadyAppendsBatchAndFlushLatestBoundary(t *testing.T) {
 }
 
 func TestBatchFailureKeepsHealthyPeers(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
@@ -124,7 +124,7 @@ func TestBatchFailureKeepsHealthyPeers(t *testing.T) {
 }
 
 func TestBatchShortWritePublishesWholePrefixExactlyOnce(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	orig := writeFile
@@ -167,7 +167,7 @@ func TestBatchShortWritePublishesWholePrefixExactlyOnce(t *testing.T) {
 // Recover a sizable pinned history with distinct decoded bodies. Retained
 // heap must scale with its offsets/keys, rather than its eight MiB payload.
 func TestPinnedRecoveryRetainsIndexNotBodies(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	dir := filepath.Join(root, "sess")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestPinnedRecoveryRetainsIndexNotBodies(t *testing.T) {
 }
 
 func TestOffsetSnapshotSurvivesDeletionWithoutBlockingWriter(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	for i := uint64(1); i <= 10; i++ {
 		mustAppend(t, s, sourced("sess", i, wsaudit.KindToolCall))
 	}
@@ -250,7 +250,7 @@ func TestOffsetSnapshotSurvivesDeletionWithoutBlockingWriter(t *testing.T) {
 }
 
 func TestOffsetPointAndCallLookupReadOnlyMatches(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	for i := uint64(1); i <= 20; i++ {
 		ev := sourced("sess", i, wsaudit.KindToolCall)
 		if i%5 == 0 {
@@ -278,7 +278,7 @@ func TestOffsetPointAndCallLookupReadOnlyMatches(t *testing.T) {
 // That contract decodes numeric Meta through float64; the retained JSONL bytes
 // still preserve the producer's exact integer encoding.
 func TestOffsetDecodeMatchesEnvelopeRecovery(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	ev := sourced("sess", 1, wsaudit.KindToolCall)
 	ev.Meta = map[string]any{"large": int64(9007199254740993), "nested": map[string]any{"negative": int64(-9007199254740993)}}
@@ -326,7 +326,7 @@ func TestOffsetDecodeMatchesEnvelopeRecovery(t *testing.T) {
 }
 
 func TestOffsetReadsAfterCloseReturnClosed(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	_ = s.Close()
@@ -343,7 +343,7 @@ func TestOffsetReadsAfterCloseReturnClosed(t *testing.T) {
 }
 
 func TestOffsetRejectsShortRecordRead(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	orig := readRecord

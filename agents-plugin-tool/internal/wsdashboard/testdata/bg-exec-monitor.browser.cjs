@@ -97,11 +97,24 @@ async function main() {
     const userChip = view.locator('.xgroup .xchip[data-xid="exec_user_cmd"]');
     assert.equal(await userChip.count(), 1, 'expected user-origin chip in .xgroup');
 
-    // 2. Zero /exec/bg/* polling while popover is closed.
+    // 2. While the popover is closed: zero output-tail reads ever; list reads only
+    //    follow SSE exec revisions (bounded, one per revision at most) and only when
+    //    the Agent Tree HUD shows agents. This fixture has no HUD agents, so zero.
     await sleep(1200);
     const closedStats = await ctlGet('/stats');
-    assert.equal(closedStats.counts.bgList || 0, 0, 'zero bg/jobs requests while closed');
+    assert.equal(closedStats.counts.bgList || 0, 0, 'zero bg/jobs reads while closed without HUD agents');
     assert.equal(closedStats.counts.bgOutput || 0, 0, 'zero bg/output requests while closed');
+    await ctlPost('/reset');
+    await ctlPost('/syncsnap');
+    await ctlPost('/syncsnap');
+    await sleep(600);
+    const bumped = await ctlGet('/stats');
+    assert.ok((bumped.counts.bgList || 0) <= 2, `closed list reads must stay bounded by SSE revisions, got ${bumped.counts.bgList}`);
+    assert.equal(bumped.counts.bgOutput || 0, 0, 'zero bg/output requests while closed after SSE revisions');
+    await ctlPost('/reset');
+    await sleep(1200);
+    const idle = await ctlGet('/stats');
+    assert.equal(idle.counts.bgList || 0, 0, 'zero periodic bg/jobs polling while closed and idle');
 
     // 3. Open C-variant popover by clicking #bgbadge.
     await view.locator('#bgbadge').click();
@@ -321,7 +334,8 @@ async function main() {
     assert.equal(afterHold.counts['bgStop:exec_l1_run'], 1, '1.5s hold must invoke POST /exec/bg/exec_l1_run/stop');
     await ctlPost('/syncsnap');
 
-    // 9. Escape closes popover, and zero /exec/bg/* requests happen after closing.
+    // 9. Escape closes popover; with no HUD agents and no new SSE revision, zero
+    //    /exec/bg/* requests happen after closing (no polling, no output tail).
     await view.locator('#bgpop').focus().catch(() => {});
     await page.keyboard.press('Escape');
     await view.waitForFunction(() => document.getElementById('bgpop')?.hidden === true, null, { timeout: 3000 });
@@ -396,6 +410,18 @@ async function main() {
     });
     await ctlPost('/syncsnap');
     await view.waitForFunction(() => window.listFetches === 1);
+    // A frame defers to its top window's visibility, so a hidden tab hides
+    // both documents and the top loses system focus.
+    const topHidden = (hidden) => page.evaluate((hidden) => {
+      if (hidden) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.hasFocus = () => false;
+      } else {
+        delete document.hidden;
+        delete document.hasFocus;
+      }
+    }, hidden);
+    await topHidden(true);
     await view.evaluate(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -406,6 +432,7 @@ async function main() {
     await sleep(300);
     assert.equal(await view.evaluate(() => window.listFetches), 1, 'hidden browser tab does not fetch after job revisions');
     const showList = page.waitForResponse((r) => r.url().endsWith('/exec/bg/jobs') && r.ok());
+    await topHidden(false);
     await view.evaluate(() => {
       delete document.hidden;
       document.dispatchEvent(new Event('visibilitychange'));

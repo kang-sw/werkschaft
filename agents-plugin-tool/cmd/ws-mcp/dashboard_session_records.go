@@ -1,0 +1,75 @@
+package main
+
+import (
+	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+// One registry spans caller cache roots while each server retains its own
+// environment, board owner and do-state bindings.
+func newDaemonSessionRecords(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCaches, *mcp.DashboardSessionSource) {
+	records := mcp.NewSessionRecordCaches()
+	src := mcp.NewDashboardSessionSource(boards)
+	src.ShareSessionRecords(records)
+	return records, src
+}
+
+type daemonReaders struct {
+	live atomic.Pointer[wsdashboard.Daemon]
+}
+
+func newDaemonReaders(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCaches, *mcp.DashboardSessionSource, *daemonReaders) {
+	records, src := newDaemonSessionRecords(boards)
+	return records, src, &daemonReaders{}
+}
+
+func (r *daemonReaders) registration(dir, id string) (wsdashboard.Registration, bool) {
+	return daemonRegistration(r.live.Load(), dir, id)
+}
+
+func (h *proxyHost) registration(dir, id string) (wsdashboard.Registration, bool) {
+	return daemonRegistration(h.live.Load(), dir, id)
+}
+
+func daemonRegistration(d *wsdashboard.Daemon, dir, id string) (wsdashboard.Registration, bool) {
+	if d == nil {
+		return wsdashboard.Registration{}, false
+	}
+	return d.Registration(dir, id)
+}
+
+func (r *daemonReaders) bind(h *proxyHost, d *wsdashboard.Daemon) {
+	r.live.Store(d)
+	h.live.Store(d)
+}
+
+func (r *daemonReaders) bindNudges(n *mcp.WhiteboardNudges, records *mcp.SessionRecordCaches, dir string) {
+	n.ShareSessionRecords(records)
+	n.SetRegistrationLookup(func(id string) (wsdashboard.Registration, bool) {
+		return r.registration(dir, id)
+	})
+}
+
+func daemonEndpoint(d *wsdashboard.Daemon) (wsdashboard.Endpoint, bool) {
+	if d == nil {
+		return wsdashboard.Endpoint{}, false
+	}
+	return d.Endpoint(), true
+}
+
+func (r *daemonReaders) endpoint() (wsdashboard.Endpoint, bool) {
+	return daemonEndpoint(r.live.Load())
+}
+
+func (h *proxyHost) endpoint() (wsdashboard.Endpoint, bool) {
+	return daemonEndpoint(h.live.Load())
+}
+
+func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks companionRunnerHooks) companionRunnerHooks {
+	hooks.sessionRecords = records
+	hooks.registrationLookup = r.registration
+	hooks.endpoint = r.endpoint
+	return hooks
+}

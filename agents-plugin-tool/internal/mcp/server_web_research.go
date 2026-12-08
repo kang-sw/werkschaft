@@ -48,7 +48,7 @@ func (s *Server) webResearchTools() bool {
 // The caller supplies already-resolved identity. Only explicit admission paths
 // refresh configuration; Code Mode response projection reads the cached result.
 func (s *Server) webResearchToolsForRole(entry sessionEntry) bool {
-	allowed := s.resolveWebResearchTools(entry)
+	allowed := s.memoWebResearchTools(entry)
 	s.webResearchListed.Store(allowed)
 	return allowed
 }

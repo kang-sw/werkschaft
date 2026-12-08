@@ -1,0 +1,293 @@
+package wsauditstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// EventOrigin labels cold provenance without putting archived recovery ledgers
+// into the current RAW generation. It is parallel to EventPage.Events.
+type EventOrigin struct {
+	// Position is an opaque, revision-bound cursor location. IDs and event
+	// sequences can repeat across archived session generations.
+	Position   string `json:"-"`
+	Archived   bool   `json:"archived"`
+	Generation string `json:"generation,omitempty"`
+}
+
+// Unknown legacy generations are scoped to their physical archive segment;
+// there is no evidence that another generation shares their call identities.
+func originScope(o EventOrigin) string {
+	if o.Generation != "" {
+		return "g:" + o.Generation
+	}
+	if o.Archived {
+		return o.Position[:max(0, strings.LastIndex(o.Position, ":"))]
+	}
+	return "r"
+}
+
+type recordRef struct {
+	entry   eventIndex
+	reader  *segmentReader
+	archive *retainedSegment
+	origin  EventOrigin
+}
+
+func recordPosition(seg retainedSegment, offset int64) string {
+	if seg.raw {
+		return fmt.Sprintf("r:%d:%d", seg.id.seq, offset)
+	}
+	return fmt.Sprintf("a:%d:%d:%d", seg.id.seal, seg.id.seq, offset)
+}
+
+func (r recordRef) retain() {
+	if r.reader != nil {
+		r.reader.retain()
+	}
+}
+func (r recordRef) release() {
+	if r.reader != nil {
+		r.reader.release()
+	}
+}
+
+type recordSelection struct {
+	refs      []recordRef
+	bytes     int64
+	truncated bool
+	limits    WindowReadLimits
+}
+
+func (q *recordSelection) clear() {
+	for _, r := range q.refs {
+		r.release()
+	}
+	q.refs = nil
+	q.bytes = 0
+}
+func (q *recordSelection) add(r recordRef) {
+	r.retain()
+	q.refs = append(q.refs, r)
+	q.bytes += int64(r.entry.size)
+	for len(q.refs) > 0 && ((q.limits.MaxRecords > 0 && len(q.refs) > q.limits.MaxRecords) || (q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)) {
+		old := q.refs[0]
+		q.refs[0] = recordRef{}
+		q.refs = q.refs[1:]
+		q.bytes -= int64(old.entry.size)
+		old.release()
+		q.truncated = true
+	}
+}
+
+func rawSegments(entries []retainedSegment) []retainedSegment {
+	raw := make([]retainedSegment, 0)
+	for _, seg := range entries {
+		if seg.raw {
+			raw = append(raw, seg)
+		}
+	}
+	sort.Slice(raw, func(i, j int) bool { return raw[i].id.seq < raw[j].id.seq })
+	return raw
+}
+func (s *Store) readLineBound() int64 { return max(HeaderBound, s.limits.MaxRecordBytes()) }
+
+func (s *Store) viewHistory(session string, v View) View {
+	h := s.historyState(session)
+	v.ArchivedOmitted = h.ArchiveSegments
+	v.InventoryRevision = h.Revision
+	v.HistoryUnknown = v.HistoryUnknown || h.CoverageUnknown
+	if v.HistoryUnknown {
+		v.Cut = false
+	}
+	return v
+}
+
+// InventoryRevision is representation identity, not an append/event cursor.
+// It is RAM-only and changes on freeze, deletion, scan and sequence reuse.
+func (s *Store) InventoryRevision() uint64 {
+	s.segments.mu.RLock()
+	defer s.segments.mu.RUnlock()
+	return s.segments.revision
+}
+
+func metadataEntry(m readMetadata, seq uint64, offset int64, size int) eventIndex {
+	e := eventIndex{segment: seq, offset: offset, size: size}
+	if m.Event != nil {
+		e.Seq = m.Event.Seq
+		e.Subkind = m.Event.Subkind
+		var request requestProjection
+		if json.Unmarshal(m.Event.Meta.Request, &request) == nil {
+			e.RequestID = request.ID
+			e.RequestPrev = request.Prev
+			var ctx int64
+			if json.Unmarshal(request.Ctx, &ctx) == nil {
+				e.RequestCtx = &ctx
+			}
+		}
+		e.ID = m.Event.ID
+		e.CallID = m.Event.CallID
+		e.ParentID = m.Event.ParentID
+		e.Kind = m.Event.Kind
+		e.At = m.Event.At
+		e.manualCut = e.Kind == wsaudit.KindCompaction && m.Event.Meta.InferredBy == "command_end"
+	}
+	return e
+}
+
+// inspectRaw owns one share-delete handle at a time. Selected references
+// borrow it; unselected handles close before inspecting the next segment.
+func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error)) error {
+	f, err := openSegmentReader(filepath.Join(s.opts.Root, dir, segmentName(seg.id.seq)))
+	if err != nil {
+		return err
+	}
+	rd := &segmentReader{file: f, refs: 1}
+	defer rd.release()
+	return scanLines(ctx, io.LimitReader(archiveReader{f}, seg.rawSize), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+		m, err := metadata(raw)
+		if err != nil {
+			return false, err
+		}
+		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), reader: rd})
+	})
+}
+
+// inspectArchive makes no files and retains no decoded envelopes. Metadata
+// selection runs first; only chosen offsets are decoded on a second stream.
+func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error)) error {
+	f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
+	if err != nil {
+		return err
+	}
+	defer closeFile(f)
+	gz, err := openGzip(contextReader{ctx, archiveReader{f}})
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	generation := ""
+	first := true
+	err = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+		m, err := metadata(raw)
+		if err != nil {
+			return false, err
+		}
+		if first {
+			first = false
+			if m.T != lineHeader || m.State == nil || sessionDirName(m.Session) != seg.id.dir {
+				return false, ErrUnavailable
+			}
+			if m.State.History != nil {
+				generation = m.State.History.Generation
+			}
+		}
+		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), archive: &seg, origin: EventOrigin{Archived: true, Generation: generation}})
+	})
+	if err == nil && first {
+		return ErrUnavailable
+	}
+	return err
+}
+
+func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Envelope, error) {
+	out := make([]wsaudit.Envelope, len(refs))
+	archives := map[segmentIdentity][]int{}
+	for i, r := range refs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if r.archive != nil {
+			archives[r.archive.id] = append(archives[r.archive.id], i)
+			continue
+		}
+		if r.reader == nil {
+			return nil, ErrUnavailable
+		}
+		raw := make([]byte, r.entry.size)
+		n, err := readRecord(r.reader.file, raw, r.entry.offset)
+		if err != nil {
+			return nil, err
+		}
+		if n != len(raw) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		ev, err := decodeRecord(raw)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
+	}
+	for _, idx := range archives {
+		seg := *refs[idx[0]].archive
+		wanted := make(map[int64]int, len(idx))
+		for _, i := range idx {
+			wanted[refs[i].entry.offset] = i
+		}
+		// Do not use inspectArchive here: decoding is measured separately from
+		// metadata inspection, and a selected line need not be parsed twice.
+		f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
+		if err != nil {
+			return nil, err
+		}
+		gz, e := openGzip(contextReader{ctx, archiveReader{f}})
+		if e == nil {
+			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+				i, ok := wanted[off]
+				if !ok {
+					return true, nil
+				}
+				ev, err := decodeRecord(raw)
+				if err != nil {
+					return false, err
+				}
+				out[i] = ev
+				delete(wanted, off)
+				return len(wanted) > 0, nil
+			})
+			_ = gz.Close()
+		}
+		_ = closeFile(f)
+		if e != nil {
+			return nil, e
+		}
+		if len(wanted) > 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+	}
+	return out, nil
+}
+
+func unavailable(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrClosed) {
+		return err
+	}
+	return errors.Join(ErrUnavailable, err)
+}
+
+// A pending last-copy deletion has durable intent but may have crashed on
+// either side of unlink. Resolve that one name without opening any gzip.
+func (s *Store) restoreReadHistory(info *sessionInfo, r *ring, segs []segment) {
+	r.restoreHistory(segs, info.history.Load())
+	h := r.historySnapshot()
+	if h == nil || h.Pending == nil || !validHistoryDrop(info.dir, h.Pending) {
+		return
+	}
+	wsstate.CountFileIO("stat")
+	_, err := os.Stat(filepath.Join(s.opts.ArchiveRoot, info.dir, h.Pending.Archive))
+	if errors.Is(err, fs.ErrNotExist) {
+		h.Cut = true
+		r.restoreHistory(segs, h)
+	}
+}

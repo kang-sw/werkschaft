@@ -296,6 +296,7 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		}
 		return true
 	}, func(replyID string, hosted bool) {
+		notifyRegistration(d.dir, replyID, nil)
 		if hosted && checker != nil {
 			checker.ForgetClosed(replyID)
 		}
@@ -304,7 +305,7 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		}
 		d.deleteConvIndexSession(replyID)
 		if d.index != nil {
-			d.index.Reread(replyID)
+			d.index.scheduleRegistrationRead(replyID)
 		}
 	})
 }

@@ -92,6 +92,9 @@ func TestTransientReadInitialIndexFailureIsUnavailableUntilAbsent(t *testing.T) 
 	if err := os.WriteFile(RegistrationPath(dir, reg.ReplyID), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// After the initial sweep, external writes become authoritative through
+	// the normal refresh/nudge path; request-time readError only consults RAM.
+	x.Refresh()
 	if got := status(); got != http.StatusServiceUnavailable {
 		t.Fatalf("unreadable registration status=%d", got)
 	}

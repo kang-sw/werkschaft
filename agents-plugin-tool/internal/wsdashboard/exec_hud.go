@@ -123,6 +123,7 @@ type execJobView struct {
 	ExitCode         *int     `json:"exit_code,omitempty"`
 	Signal           *int     `json:"signal,omitempty"`
 	StartedAt        int64    `json:"started_at,omitempty"`
+	EnqueuedAt       int64    `json:"enqueued_at,omitempty"`
 	LastOutputAt     int64    `json:"last_output_at,omitempty"`
 	EndedAt          int64    `json:"ended_at,omitempty"`
 	Written          int64    `json:"written"`
@@ -140,7 +141,7 @@ func execJobViewOf(s execjob.HostedSummary) execJobView {
 		ExitCode: s.ExitCode, Signal: s.Signal, StartedAt: s.StartedAt, EndedAt: s.EndedAt, LastOutputAt: s.LastOutputAt, Written: s.Written,
 		StoppedByUser: s.StoppedByUser, StopNotice: s.StopNotice,
 		LockOutcome: s.LockOutcome, LockState: s.LockState, QueuePosition: s.QueuePosition, LockLane: s.LockLane, LockProfile: s.LockProfile, LockETA: s.LockETA, LockNotice: s.LockNotice,
-		LockExclusive: s.LockExclusive, LockPriority: s.LockPriority, LockJobBreakaway: s.LockJobBreakaway,
+		LockExclusive: s.LockExclusive, LockPriority: s.LockPriority, LockJobBreakaway: s.LockJobBreakaway, EnqueuedAt: s.LockEnqueuedAt,
 	}
 }
 

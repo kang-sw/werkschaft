@@ -136,6 +136,10 @@ type conversationEffectRow struct {
 	Kind, Target, ID, Text string
 	TextHTML               template.HTML
 	PreviewHTML            template.HTML
+	// Reply rows only: the committed owner inquiry, the topic jump target,
+	// and whether the ring writer cut the body (WhiteboardReplyCut).
+	About, TopicTarget string
+	Cut                bool
 }
 
 type conversationEffectRowGroup struct {
@@ -151,6 +155,8 @@ type conversationEffectTopic struct {
 
 // RowGroups groups contiguous log rows so templates can wrap consecutive logs
 // in a single shared well while leaving Rows flat for existing callers/tests.
+// Replies were split into their own "reply" kind by WhiteboardCard, so a reply
+// between logs ends one well and starts the next, keeping committed order.
 func (t conversationEffectTopic) RowGroups() []conversationEffectRowGroup {
 	if len(t.Rows) == 0 {
 		return nil
@@ -213,6 +219,14 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			if conversationEntryID.MatchString(effect.EntryID) {
 				target = effect.EntryID
 			}
+			// A reply shares the log effect shape but is its own row kind, so
+			// RowGroups never puts it in a log well. Only the committed payload
+			// renders; the board is never read to restore a cut body.
+			if effect.Role == wswhiteboard.EntryRoleReply {
+				text, cut := wslive.WhiteboardReplyCut(effect)
+				topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "reply", Target: target, Text: text, About: effect.About, TopicTarget: topic.Target, Cut: cut})
+				break
+			}
 			topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "log", Target: target, Text: e.effectReferenceSource(effect)})
 		case "panel":
 			// A payload and its recap describe one immutable panel revision.
@@ -255,6 +269,8 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			row := &card.Topics[i].Rows[j]
 			if row.Kind == "log" {
 				row.TextHTML = renderConversationLogMarkdown(row.Text, e.referenceLookup(row.Text))
+			} else if row.Kind == "reply" {
+				row.TextHTML = renderConversationReplyMarkdown(row.Text, e.Lang, e.referenceLookup(row.Text))
 			} else {
 				refs := wswhiteboard.PrepareReferenceText(row.Text, e.referenceLookup(row.Text))
 				row.TextHTML = refs.HTML(template.HTMLEscapeString(refs.Source))

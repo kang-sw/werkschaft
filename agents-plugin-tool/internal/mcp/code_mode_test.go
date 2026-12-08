@@ -431,6 +431,7 @@ func TestCodeModeReadErrorsFailClosedAndDoNotInvalidateLatch(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	// A reread would now fail closed. The live connection must use only its latch.
 	for i := 0; i < 10; i++ {
 		if !s.codeModeEnabled() {

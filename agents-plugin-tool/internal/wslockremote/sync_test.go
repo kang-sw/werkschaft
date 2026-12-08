@@ -50,8 +50,12 @@ func (r *syncRecorder) take() []byte {
 	return b
 }
 
-func newSyncFixture(t *testing.T, root string) *syncFixture {
+func newSyncFixture(t *testing.T, root string, policies ...string) *syncFixture {
 	t.Helper()
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
 	a, b := net.Pipe()
 	n, err := NewNonce()
@@ -77,7 +81,7 @@ func newSyncFixture(t *testing.T, root string) *syncFixture {
 			jobs.Add(1)
 			go func(req Control) {
 				defer jobs.Done()
-				if err := (Workspace{Root: root}).ServeOpen(ctx, f.worker.Channel(req.Channel), req); err != nil {
+				if err := (Workspace{Root: root, SymlinkPolicy: policy}).ServeOpen(ctx, f.worker.Channel(req.Channel), req); err != nil {
 					f.errors <- err
 				}
 			}(req)
@@ -96,6 +100,8 @@ func newSyncFixture(t *testing.T, root string) *syncFixture {
 	})
 	return f
 }
+
+func (f *syncFixture) SendControl(m Control) error { return f.controller.SendControl(m) }
 func (f *syncFixture) Open(ctx context.Context, kind string, argv []string, p string) (*Channel, error) {
 	id := f.controller.NextChannel()
 	ch := f.controller.Channel(id)
@@ -256,7 +262,7 @@ func TestValidateRelPathAndExcludes(t *testing.T) {
 	for _, p := range []string{"*.o", "node_modules", "/a/b", "cache/", "/a/b/", "a?"} {
 		mustSync(t, validateExcludes([]string{p}))
 	}
-	for _, p := range []string{"", "/", "a/b", "**", "[ab]", "/../a", `a\b`, "/a/*"} {
+	for _, p := range []string{"", "/", "[ab]", "/../a", `a\b`, "a/**b"} {
 		if err := validateExcludes([]string{p}); err == nil {
 			t.Errorf("accepted exclude %q", p)
 		}

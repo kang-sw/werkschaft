@@ -11,10 +11,17 @@ const [file, meta, shots] = process.argv.slice(2);
 const labels = JSON.parse(fs.readFileSync(meta, 'utf8'));
 const WINDOW = 1000;
 
-// The live history as a list of gaps and rows (key, label, height).
-const parts = (p) => p.evaluate((labels) => [...document.querySelector('.history-live').children].map(n => n.matches('.history-gap')
-  ? { gap: true, count: +n.getAttribute('data-count') }
-  : { key: n.getAttribute('data-row'), label: labels[n.getAttribute('data-row')] || '?', h: n.getBoundingClientRect().height }), labels);
+// The live history as a list of gaps and rows (key, label, height). A closed
+// log fold counts at its expanded height, as the window accounting does.
+const parts = (p) => p.evaluate((labels) => {
+  const shut = [...document.querySelectorAll('.history-live details.wb-lfold:not([open])')];
+  shut.forEach(f => { f.open = true; });
+  const out = [...document.querySelector('.history-live').children].map(n => n.matches('.history-gap')
+    ? { gap: true, count: +n.getAttribute('data-count') }
+    : { key: n.getAttribute('data-row'), label: labels[n.getAttribute('data-row')] || '?', h: n.getBoundingClientRect().height });
+  shut.forEach(f => { f.open = false; });
+  return out;
+}, labels);
 const sum = (rows) => rows.reduce((s, r) => s + r.h, 0);
 
 // Whole rows up to >= WINDOW, the crossing row included and nothing more
@@ -64,6 +71,9 @@ async function expand(p, index, what) {
       const p = await ctx.newPage();
       await p.goto('file://' + file); await p.waitForTimeout(600);
       await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme);
+      // Closed log folds keep the page short; room below lets the scroller
+      // hold the anchor as rows load above it.
+      await p.evaluate(() => { const pad = document.createElement('div'); pad.style.height = '1600px'; document.body.appendChild(pad); });
       const all = await parts(p);
       const last = all.map(r => !!r.gap).lastIndexOf(true);
       assert(last >= 0, scheme + ': the history folds');

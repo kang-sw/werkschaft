@@ -57,20 +57,22 @@ var errStaleCursor = errors.New("stale_cursor")
 
 // auditSummary is one event of an events page or a call lookup.
 type auditSummary struct {
-	ID        string       `json:"id"`
-	Seq       uint64       `json:"seq"`
-	At        string       `json:"at"`
-	Kind      wsaudit.Kind `json:"kind"`
-	Subkind   string       `json:"subkind"`
-	CallID    string       `json:"call_id"`
-	ParentID  string       `json:"parent_id"`
-	AgentID   string       `json:"agent_id"`
-	ModelSeen bool         `json:"model_seen"`
-	Estimated bool         `json:"estimated,omitempty"`
-	Title     string       `json:"title"`
-	InBytes   int          `json:"in_bytes"`
-	OutBytes  int          `json:"out_bytes"`
-	Attached  []string     `json:"attached"`
+	Archived   bool         `json:"archived,omitempty"`
+	Generation string       `json:"generation,omitempty"`
+	ID         string       `json:"id"`
+	Seq        uint64       `json:"seq"`
+	At         string       `json:"at"`
+	Kind       wsaudit.Kind `json:"kind"`
+	Subkind    string       `json:"subkind"`
+	CallID     string       `json:"call_id"`
+	ParentID   string       `json:"parent_id"`
+	AgentID    string       `json:"agent_id"`
+	ModelSeen  bool         `json:"model_seen"`
+	Estimated  bool         `json:"estimated,omitempty"`
+	Title      string       `json:"title"`
+	InBytes    int          `json:"in_bytes"`
+	OutBytes   int          `json:"out_bytes"`
+	Attached   []string     `json:"attached"`
 	// The tool_call fields: present (null when unknown) on a tool_call
 	// summary only, absent on every other kind.
 	*auditCallFields
@@ -87,11 +89,12 @@ type auditCallFields struct {
 
 // auditPage is the events route's answer.
 type auditPage struct {
-	Events []auditSummary `json:"events"`
-	Before string         `json:"before"`
-	After  string         `json:"after"`
-	End    bool           `json:"end"`
-	Cut    bool           `json:"cut"`
+	HistoryUnknown bool           `json:"history_unknown"`
+	Events         []auditSummary `json:"events"`
+	Before         string         `json:"before"`
+	After          string         `json:"after"`
+	End            bool           `json:"end"`
+	Cut            bool           `json:"cut"`
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null
@@ -498,27 +501,35 @@ func envelopeAnswer(ev wsaudit.Envelope, matches map[string]auditBodyMatches) ([
 
 // auditHit is one search hit.
 type auditHit struct {
-	EventID  string       `json:"event_id"`
-	Kind     wsaudit.Kind `json:"kind"`
-	Field    string       `json:"field"`
-	LineNo   int          `json:"line_no"`
-	Line     string       `json:"line"`
-	Clipped  bool         `json:"clipped,omitempty"`
-	CallID   string       `json:"call_id"`
-	ParentID string       `json:"parent_id"`
+	Archived   bool         `json:"archived,omitempty"`
+	Generation string       `json:"generation,omitempty"`
+	EventID    string       `json:"event_id"`
+	Kind       wsaudit.Kind `json:"kind"`
+	Field      string       `json:"field"`
+	LineNo     int          `json:"line_no"`
+	Line       string       `json:"line"`
+	Clipped    bool         `json:"clipped,omitempty"`
+	CallID     string       `json:"call_id"`
+	ParentID   string       `json:"parent_id"`
 }
 
 // auditSearchAnswer is the search route's answer.
 type auditSearchAnswer struct {
-	Hits []auditHit `json:"hits"`
-	Next *string    `json:"next"`
+	HistoryUnknown    bool       `json:"history_unknown"`
+	Hits              []auditHit `json:"hits"`
+	Next              *string    `json:"next"`
+	ArchivedOmitted   int        `json:"archived_omitted"`
+	InventoryRevision uint64     `json:"inventory_revision"`
+	IncludeArchived   bool       `json:"include_archived"`
 }
 
 // auditSearch is one search request: its matcher, kinds, page size, and the
 // fingerprint a cursor carries, so a cursor is only followed with the query
 // it was issued for.
 type auditSearch struct {
-	match func(line string) (start, end int, ok bool)
+	revision        uint64
+	includeArchived bool
+	match           func(line string) (start, end int, ok bool)
 	// seamed matches a line holding a stored_trunc seam with a pattern that
 	// holds a zero-width assertion (^ $ \A \z \b \B), whose answer depends
 	// on the text around a position; nil for a pattern without one.
@@ -610,11 +621,14 @@ func boolDigit(b bool) string {
 // searchPos is where a search resumes: the event (by seq, checked against
 // its ID), the field (0 in, 1 out), and the 1-based line number.
 type searchPos struct {
-	Seq   uint64 `json:"s"`
-	ID    string `json:"i"`
-	Field int    `json:"f"`
-	Line  int    `json:"l"`
-	Query string `json:"q"`
+	Seq      uint64 `json:"s"`
+	ID       string `json:"i"`
+	Field    int    `json:"f"`
+	Line     int    `json:"l"`
+	Query    string `json:"q"`
+	Revision uint64 `json:"r,omitempty"`
+	Archived bool   `json:"a,omitempty"`
+	Position string `json:"p,omitempty"`
 }
 
 func encodeSearchCursor(p searchPos) string {
@@ -645,7 +659,6 @@ func decodeSearchCursor(s, query string) (searchPos, error) {
 func (s auditSearch) run(evs []wsaudit.Envelope, cursor *searchPos, done func() bool) (auditSearchAnswer, error) {
 	ans := auditSearchAnswer{Hits: []auditHit{}}
 	i := len(evs) - 1
-	field, fromLine := 0, 1
 	if cursor != nil {
 		k := sort.Search(len(evs), func(k int) bool { return evs[k].Seq >= cursor.Seq })
 		if k == len(evs) || evs[k].Seq != cursor.Seq || evs[k].ID != cursor.ID {
@@ -654,73 +667,16 @@ func (s auditSearch) run(evs []wsaudit.Envelope, cursor *searchPos, done func() 
 			}
 			return ans, errStaleCursor
 		}
-		i, field, fromLine = k, cursor.Field, cursor.Line
+		i = k
 	}
-	// pending is the cursor after the n-th hit, issued once the lookahead
-	// finds another hit.
-	var pending *string
-	// stopAt ends the scan early (budget, cancellation) at the first
-	// unexamined position: the lookahead found no hit between the n-th hit
-	// and here, so resuming here repeats no work.
-	stopAt := func(ev *wsaudit.Envelope, field, line int) (auditSearchAnswer, error) {
-		next := encodeSearchCursor(searchPos{Seq: ev.Seq, ID: ev.ID, Field: field, Line: line, Query: s.query})
-		ans.Next = &next
-		return ans, nil
-	}
-	scanned := 0
-	for ; i >= 0; i, field, fromLine = i-1, 0, 1 {
-		ev := &evs[i]
-		if done() {
-			if pending != nil || len(ans.Hits) > 0 {
-				return stopAt(ev, field, fromLine)
-			}
-			return ans, nil
+	return s.runStream(func() (auditSearchEvent, bool, error) {
+		if i < 0 {
+			return auditSearchEvent{}, false, nil
 		}
-		if len(s.kinds) > 0 && !s.kinds[ev.Kind] {
-			continue
-		}
-		for ; field <= 1; field, fromLine = field+1, 1 {
-			name, body, trunc := wsaudit.FieldIn, ev.In, storedTrunc(ev, wsaudit.FieldIn)
-			if field == 1 {
-				name, body, trunc = wsaudit.FieldOut, ev.Out, storedTrunc(ev, wsaudit.FieldOut)
-			}
-			if body == "" {
-				continue // nothing left to search here, whatever the budget
-			}
-			if scanned >= auditSearchBudget {
-				return stopAt(ev, field, fromLine)
-			}
-			scanned += len(body)
-			stop := false
-			eachLine(body, trunc, func(no int, line string, seam int) bool {
-				if no < fromLine {
-					return true
-				}
-				start, end, ok := s.matchLine(line, seam)
-				if !ok {
-					return true
-				}
-				if pending != nil {
-					ans.Next, stop = pending, true
-					return false
-				}
-				text, clipped := excerpt(line, start, end)
-				ans.Hits = append(ans.Hits, auditHit{
-					EventID: ev.ID, Kind: ev.Kind, Field: name, LineNo: no, Line: text, Clipped: clipped,
-					CallID: ev.CallID, ParentID: ev.ParentID,
-				})
-				if len(ans.Hits) == s.n {
-					next := encodeSearchCursor(searchPos{Seq: ev.Seq, ID: ev.ID, Field: field, Line: no + 1, Query: s.query})
-					pending = &next
-				}
-				return true
-			})
-			if stop {
-				return ans, nil
-			}
-		}
-	}
-	return ans, nil
+		ev := evs[i]
+		i--
+		return auditSearchEvent{Envelope: ev}, true, nil
+	}, cursor, done)
 }
 
 // matchLine matches one stored line. In a line holding a stored_trunc seam

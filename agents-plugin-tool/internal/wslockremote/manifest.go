@@ -24,10 +24,17 @@ type entry struct {
 	Link  string `json:"link,omitempty"`
 }
 type syncMessage struct {
-	Entry    *entry   `json:"entry,omitempty"`
-	Excludes []string `json:"excludes,omitempty"`
-	SHA256   string   `json:"sha256,omitempty"`
-	Done     bool     `json:"done,omitempty"`
+	Entry        *entry   `json:"entry,omitempty"`
+	Excludes     []string `json:"excludes,omitempty"`
+	SHA256       string   `json:"sha256,omitempty"`
+	Size         int64    `json:"size,omitempty"`
+	ContentCheck bool     `json:"content_check,omitempty"`
+	Done         bool     `json:"done,omitempty"`
+	Abort        bool     `json:"abort,omitempty"`
+	Fallback     bool     `json:"fallback,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	Stage        string   `json:"stage,omitempty"` // sftp_push: worker-owned absolute staging directory
+	Archive      bool     `json:"archive,omitempty"`
 }
 
 // Length-delimited JSON avoids a decoder reading ahead into the following tar.
@@ -97,9 +104,44 @@ func readLink(p string) (string, error) {
 	return filepath.ToSlash(target), err
 }
 
-func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool) ([]entry, error) {
+// Probe a link target only when a directory-only rule could exclude it.
+// Stat classifies the target; the walker never descends through the link.
+func excludedSyncEntry(fullPath, name string, dir, link bool, excludes []string) bool {
+	if excluded(name, dir, excludes) {
+		return true
+	}
+	if !link || !excluded(name, true, excludes) {
+		return false
+	}
+	info, err := os.Stat(fullPath)
+	return err == nil && info.IsDir()
+}
+
+// Wire manifests cannot be probed on the controller's filesystem.
+func excludedWireEntry(e entry, excludes []string) bool {
+	return excluded(e.Path, e.Type == "dir" || e.Type == "link", excludes)
+}
+
+// Incoming archive links do not exist yet; classify their declared target.
+func excludedArchiveEntry(root string, e entry, excludes []string) bool {
+	target := filepath.Join(root, filepath.FromSlash(e.Path))
+	if e.Type == "link" {
+		if filepath.IsAbs(e.Link) {
+			target = e.Link
+		} else {
+			target = filepath.Join(filepath.Dir(target), filepath.FromSlash(e.Link))
+		}
+	}
+	return excludedSyncEntry(target, e.Path, e.Type == "dir", e.Type == "link", excludes)
+}
+
+func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool, policies ...string) ([]entry, error) {
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		return nil, err
+	}
 	var entries []entry
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -114,7 +156,7 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if excluded(rel, d.IsDir(), excludes) {
+		if excludedSyncEntry(p, rel, d.IsDir(), d.Type()&os.ModeSymlink != 0, excludes) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -126,6 +168,14 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 		i, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if i.Mode()&os.ModeSymlink != 0 {
+			if policy == SymlinkSkip {
+				return nil
+			}
+			if policy == SymlinkError {
+				return fmt.Errorf("symlink %q forbidden by symlink_policy error", rel)
+			}
 		}
 		var e entry
 		if !checkLinks && i.Mode()&os.ModeSymlink != 0 {

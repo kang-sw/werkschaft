@@ -15,7 +15,28 @@ import (
 
 const metadataKey = "WSLOCK.metadata"
 
-func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, metadata map[string]bool) error {
+// Empty policy preserves Wave 1 behavior. Skip leaves receiver links untouched,
+// including links under otherwise deleted directories; replacing those protected
+// directories fails. Old workers ignore start.symlink_policy: controller-side
+// filtering still applies, but receiver-only link protection requires sync_v2.
+func symlinkPolicy(policies []string) (string, error) {
+	policy := SymlinkPreserve
+	if len(policies) > 0 && policies[0] != "" {
+		policy = policies[0]
+	}
+	switch policy {
+	case SymlinkPreserve, SymlinkSkip, SymlinkError:
+		return policy, nil
+	default:
+		return "", fmt.Errorf("unsupported symlink_policy %q", policy)
+	}
+}
+
+func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, metadata map[string]bool, policies ...string) error {
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(dst)
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
@@ -24,6 +45,14 @@ func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, 
 		p, i, err := safeInfo(root, e.Path)
 		if err != nil {
 			return err
+		}
+		if i.Mode()&os.ModeSymlink != 0 {
+			if policy == SymlinkSkip {
+				continue
+			}
+			if policy == SymlinkError {
+				return fmt.Errorf("symlink %q forbidden by symlink_policy error", e.Path)
+			}
 		}
 		actual, err := describe(root, e.Path, i)
 		if err != nil {
@@ -68,16 +97,35 @@ func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, 
 }
 
 func setMetadata(p string, mode uint32, mtime int64) error {
-	if err := os.Chmod(p, os.FileMode(mode)&0777); err != nil {
+	info, err := os.Lstat(p)
+	if err != nil {
 		return err
 	}
-	t := time.Unix(mtime, 0)
-	return os.Chtimes(p, t, t)
+	return updateMetadata(p, mode, mtime, info, os.Chmod, os.Chtimes)
+}
+
+// Compare the wire precision before issuing either metadata write.
+func updateMetadata(p string, mode uint32, mtime int64, info os.FileInfo,
+	chmod func(string, os.FileMode) error, chtimes func(string, time.Time, time.Time) error) error {
+	if info.Mode().Perm() != os.FileMode(mode)&0777 {
+		if err := chmod(p, os.FileMode(mode)&0777); err != nil {
+			return err
+		}
+	}
+	if info.ModTime().Unix() != mtime {
+		t := time.Unix(mtime, 0)
+		return chtimes(p, t, t)
+	}
+	return nil
 }
 
 // removeEntry only removes unexcluded entries. A directory containing protected
 // children remains; replacing such a directory fails instead of deleting them.
-func removeEntry(root, name string, excludes []string) error {
+func removeEntry(root, name string, excludes []string, policies ...string) error {
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		return err
+	}
 	p, i, err := safeInfo(root, name)
 	if os.IsNotExist(err) {
 		return nil
@@ -85,8 +133,16 @@ func removeEntry(root, name string, excludes []string) error {
 	if err != nil {
 		return err
 	}
-	if excluded(name, i.IsDir(), excludes) {
+	if excludedSyncEntry(p, name, i.IsDir(), i.Mode()&os.ModeSymlink != 0, excludes) {
 		return nil
+	}
+	if i.Mode()&os.ModeSymlink != 0 {
+		if policy == SymlinkSkip {
+			return nil
+		}
+		if policy == SymlinkError {
+			return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
+		}
 	}
 	if i.IsDir() {
 		children, err := os.ReadDir(p)
@@ -94,7 +150,7 @@ func removeEntry(root, name string, excludes []string) error {
 			return err
 		}
 		for _, child := range children {
-			if err := removeEntry(root, path.Join(name, child.Name()), excludes); err != nil {
+			if err := removeEntry(root, path.Join(name, child.Name()), excludes, policy); err != nil {
 				return err
 			}
 		}
@@ -109,14 +165,14 @@ func removeEntry(root, name string, excludes []string) error {
 	return os.Remove(p)
 }
 
-func replaceTarget(root, name string, wantDir bool, excludes []string) (string, error) {
+func replaceTarget(root, name string, wantDir bool, excludes []string, policies ...string) (string, error) {
 	p, err := checkedPath(root, name, true)
 	if err != nil {
 		return "", err
 	}
 	i, err := os.Lstat(p)
 	if err == nil && !(wantDir && i.IsDir()) {
-		if err := removeEntry(root, name, excludes); err != nil {
+		if err := removeEntry(root, name, excludes, policies...); err != nil {
 			return "", err
 		}
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -128,15 +184,31 @@ func replaceTarget(root, name string, wantDir bool, excludes []string) (string, 
 	return p, nil
 }
 
-// applyTar is also the fetch receiver. Every archive name is checked before any
-// mutation. Existing symlink parents are never traversed; links and special
-// entries cannot redirect a later write outside the destination. Hardlinks are
-// rejected entirely (the sender never emits them). On Windows an unavailable
-// symlink privilege is a clear failure, never a fallback that follows the link.
-func applyTar(ctx context.Context, root string, src io.Reader, prefix string, expected map[string]entry, excludes []string) error {
+// applyTar is also the fetch receiver. Every archive entry is checked before
+// applying it; staged SFTP transfers also run verifyTar before any mutation.
+// Existing symlink parents are never traversed; links and special entries
+// cannot redirect a later write outside the destination. Hardlinks are rejected
+// entirely (the sender never emits them). On Windows an unavailable symlink
+// privilege is a clear failure, never a fallback that follows the link.
+func applyTar(ctx context.Context, root string, src io.Reader, prefix string, expected map[string]entry, excludes []string, policies ...string) error {
+	return processTar(ctx, root, src, prefix, expected, excludes, false, policies...)
+}
+
+// verifyTar validates an archive stream and its manifest/policy constraints
+// without mutating root.
+func verifyTar(ctx context.Context, root string, src io.Reader, prefix string, expected map[string]entry, excludes []string, policies ...string) error {
+	return processTar(ctx, root, src, prefix, expected, excludes, true, policies...)
+}
+
+func processTar(ctx context.Context, root string, src io.Reader, prefix string, expected map[string]entry, excludes []string, dryRun bool, policies ...string) error {
+	policy, err := symlinkPolicy(policies)
+	if err != nil {
+		return err
+	}
 	tr := tar.NewReader(contextReader{ctx, src})
 	var dirs []entry
 	seen := make(map[string]bool)
+	plannedDirs := make(map[string]bool)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -170,8 +242,16 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 		default:
 			return fmt.Errorf("unsupported archive entry %q (type %d), hardlinks and special files are forbidden", name, h.Typeflag)
 		}
-		if excluded(name, e.Type == "dir", excludes) {
-			return fmt.Errorf("archive contains excluded path %q", name)
+		if excludedArchiveEntry(root, e, excludes) {
+			continue
+		}
+		if e.Type == "link" {
+			if policy == SymlinkSkip {
+				continue
+			}
+			if policy == SymlinkError {
+				return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
+			}
 		}
 		meta := h.PAXRecords[metadataKey] == "1"
 		if expected != nil {
@@ -188,13 +268,36 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 		if err := validateEntry(e); err != nil {
 			return err
 		}
-		p, err := checkedPath(root, name, true)
-		if err != nil {
-			return err
+		var p string
+		var targetInfo os.FileInfo
+		if !dryRun {
+			p, err = checkedPath(root, name, true)
+			if err != nil {
+				return err
+			}
+		} else {
+			p, targetInfo, err = checkArchiveParentsDryRun(root, name, plannedDirs)
+			if err != nil {
+				return err
+			}
 		}
 		switch e.Type {
 		case "dir":
-			p, err = replaceTarget(root, name, true, excludes)
+			if dryRun {
+				if targetInfo != nil && !targetInfo.IsDir() {
+					if targetInfo.Mode()&os.ModeSymlink != 0 {
+						if policy == SymlinkSkip {
+							return fmt.Errorf("cannot replace protected path %q", name)
+						}
+						if policy == SymlinkError {
+							return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
+						}
+					}
+				}
+				plannedDirs[name] = true
+				continue
+			}
+			p, err = replaceTarget(root, name, true, excludes, policy)
 			if err != nil {
 				return err
 			}
@@ -212,10 +315,16 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 			if err := checkLink(boundary, linkName, e.Link); err != nil {
 				return err
 			}
+			if dryRun {
+				if targetInfo != nil && targetInfo.IsDir() && expected == nil {
+					return fmt.Errorf("fetch cannot replace directory %q with a symlink without deleting local files", name)
+				}
+				continue
+			}
 			if i, err := os.Lstat(p); expected == nil && err == nil && i.IsDir() {
 				return fmt.Errorf("fetch cannot replace directory %q with a symlink without deleting local files", name)
 			}
-			p, err = replaceTarget(root, name, false, excludes)
+			p, err = replaceTarget(root, name, false, excludes, policy)
 			if err != nil {
 				return err
 			}
@@ -224,14 +333,36 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 			}
 		case "file":
 			if meta {
-				_, i, err := safeInfo(root, name)
+				targetPath, i, err := safeInfo(root, name)
 				if err != nil {
 					return err
 				}
 				if !i.Mode().IsRegular() || i.Size() != e.Size {
 					return fmt.Errorf("metadata target changed: %q", name)
 				}
-				if err := setMetadata(p, e.Mode, e.Mtime); err != nil {
+				if dryRun {
+					continue
+				}
+				if err := setMetadata(targetPath, e.Mode, e.Mtime); err != nil {
+					return err
+				}
+				continue
+			}
+			if dryRun {
+				if targetInfo != nil {
+					if targetInfo.IsDir() && expected == nil {
+						return fmt.Errorf("fetch cannot replace directory %q with a file without deleting local files", name)
+					}
+					if targetInfo.Mode()&os.ModeSymlink != 0 {
+						if policy == SymlinkSkip {
+							return fmt.Errorf("cannot replace protected link %q", name)
+						}
+						if policy == SymlinkError {
+							return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
+						}
+					}
+				}
+				if _, err := io.CopyN(io.Discard, tr, h.Size); err != nil {
 					return err
 				}
 				continue
@@ -259,8 +390,15 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 					if expected == nil {
 						return fmt.Errorf("fetch cannot replace directory %q with a file without deleting local files", name)
 					}
-					if _, err := replaceTarget(root, name, false, excludes); err != nil {
+					if _, err := replaceTarget(root, name, false, excludes, policy); err != nil {
 						return err
+					}
+				} else if err == nil && i.Mode()&os.ModeSymlink != 0 {
+					if policy == SymlinkSkip {
+						return fmt.Errorf("cannot replace protected link %q", name)
+					}
+					if policy == SymlinkError {
+						return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
 					}
 				} else if err != nil && !os.IsNotExist(err) {
 					return err
@@ -275,6 +413,9 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 	if expected != nil && len(seen) != len(expected) {
 		return fmt.Errorf("archive is missing requested entries")
 	}
+	if dryRun {
+		return nil
+	}
 	// Children and deletes change directory mtimes; callers restore them again
 	// after deletes. Deepest directories are finalized first.
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].Path) > len(dirs[j].Path) })
@@ -288,4 +429,49 @@ func applyTar(ctx context.Context, root string, src io.Reader, prefix string, ex
 		}
 	}
 	return nil
+}
+
+func checkArchiveParentsDryRun(root, name string, plannedDirs map[string]bool) (string, os.FileInfo, error) {
+	parts := strings.Split(name, "/")
+	cur := root
+	relCur := ""
+	missingParent := false
+	for _, part := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, part)
+		if relCur == "" {
+			relCur = part
+		} else {
+			relCur += "/" + part
+		}
+		if missingParent {
+			continue
+		}
+		i, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			missingParent = true
+			continue
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if !i.IsDir() || i.Mode()&os.ModeSymlink != 0 {
+			if plannedDirs[relCur] && i.Mode()&os.ModeSymlink == 0 {
+				missingParent = true
+				continue
+			}
+			return "", nil, fmt.Errorf("symlink or non-directory parent %q", cur)
+		}
+	}
+	target := filepath.Join(cur, parts[len(parts)-1])
+	if missingParent {
+		return target, nil, nil
+	}
+	info, err := os.Lstat(target)
+	if os.IsNotExist(err) {
+		return target, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return target, info, nil
 }

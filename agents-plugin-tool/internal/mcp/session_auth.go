@@ -223,8 +223,8 @@ type sessionStore struct {
 
 	// touchMu guards lastTouched independently of s.mu because touch() is
 	// called both with and without s.mu held.
-	touchMu     sync.Mutex
-	lastTouched map[string]time.Time
+	sessionTouchGuard
+	records *SessionRecordCaches
 }
 
 // knownCompanionReplyIDs caches reply-ids known to belong to companion-body or
@@ -352,7 +352,7 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 	if err != nil {
 		return sessionEntry{}, false, true
 	}
-	record, _, err := loadRecordWith(d, key, partKey, nil, s.readOnlyReader())
+	record, _, err := loadRecordWith(d, key, partKey, nil, s.readOnlyReader(d))
 	if errors.Is(err, errSessionUnreadable) {
 		return sessionEntry{}, false, true
 	}

@@ -83,6 +83,7 @@ func TestHarnessBinaryExternalOverrideExpiryRefreshesChoicesGeneration(t *testin
 	if err := os.WriteFile(configPath, []byte("{\"schema_version\":1,\"overrides\":{}}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(configPath)
 	// Expire the memory entry without a wall-clock wait or another config write.
 	cacheKey := configPath + "\x00" + key
 	binaryOverrides.Lock()

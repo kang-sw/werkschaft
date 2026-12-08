@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en" data-anim="cursor-blink" data-surface="tonal-match" data-play="run">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent tree · background exec badges v5 (mockup)</title>
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./badges.css">
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <b>Werkschaft</b><span class="tb-tag">exec badges v5</span>
+    <span class="sp"></span>
+    <div class="tb-c">
+      <label>Motion</label>
+      <div class="seg" data-seg="anim" role="group" aria-label="Exec micro-motion preset">
+        <button type="button" data-v="cursor-blink" aria-pressed="true" title="Binary Cursor Blink (바이너리 커서 깜빡임)">Cursor Blink</button>
+        <button type="button" data-v="pixel-march" aria-pressed="false" title="Micro Scan Bar (하단 2px 스캔 픽셀)">Scan Bar</button>
+        <button type="button" data-v="chevron-tick" aria-pressed="false" title="Prompt-Tick (프롬프트 틱)">Prompt Tick</button>
+        <button type="button" data-v="steady-pip" aria-pressed="false" title="Static + Binary Corner Pip (정적 심볼 + 이진 상태 픽셀)">Corner Pip</button>
+      </div>
+      <button class="tb-icon" type="button" id="play-toggle" aria-pressed="false" title="Pause / Resume motion">⏸</button>
+    </div>
+    <div class="tb-c">
+      <label>Surface</label>
+      <div class="seg" data-seg="surface" role="group" aria-label="Flat surface treatment">
+        <button type="button" data-v="tonal-match" aria-pressed="true" title="Flat Tonal Match">Tonal</button>
+        <button type="button" data-v="recessed-cell" aria-pressed="false" title="Recessed Flat Cell">Recessed</button>
+        <button type="button" data-v="ghost-grid" aria-pressed="false" title="Borderless Ghost on Grid">Ghost</button>
+      </div>
+    </div>
+    <div class="tb-c">
+      <label>Theme</label>
+      <div class="seg" data-seg="theme" role="group" aria-label="Color theme">
+        <button type="button" data-v="dark" aria-pressed="true">Dark</button>
+        <button type="button" data-v="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="main">
+    <aside class="rail" aria-label="Sessions and mock controls">
+      <div class="splbl">Sessions</div>
+      <div class="rs cur"><i></i>lead · exec-badges</div>
+      <div class="rs"><i></i>hot-swap review</div>
+      <div class="rs"><i></i>release notes</div>
+      <div class="rs"><i></i>dashboard rail polish</div>
+      <div class="grow"></div>
+      <section class="mc" id="mc" aria-label="Mock controls">
+        <button class="mc-head" id="mc-toggle" type="button" aria-expanded="true"><span>Mock controls</span><b id="mc-caret">–</b></button>
+        <div class="mc-body">
+          <div class="mc-row">
+            <label>Start a &lt;1m job (crosses 1:00 live)</label>
+            <div class="two">
+              <select id="sc-owner" aria-label="Owner"></select>
+              <select id="sc-kind" aria-label="Kind">
+                <option value="shell">exec.shell</option>
+                <option value="locked">locked · local</option>
+                <option value="ssh">locked · ssh</option>
+              </select>
+            </div>
+            <div class="btns">
+              <button class="xbtn pri" type="button" id="sc-start">Start at 0:40</button>
+              <button class="xbtn" type="button" id="sc-skip">Skip to 0:59</button>
+            </div>
+            <div class="mc-note" id="sc-note"></div>
+          </div>
+          <div class="btns">
+            <button class="xbtn" type="button" id="sc-adv">+1 min</button>
+            <button class="xbtn" type="button" id="sc-reset">Reset</button>
+          </div>
+          <label class="mc-chk"><input type="checkbox" id="sc-fail"> Simulate API error</label>
+          <div class="legend" aria-label="Legend">
+            <div><span class="xl-emb" data-k="shell"></span>exec.shell · local terminal</div>
+            <div><span class="xl-emb" data-k="locked"></span>exec.locked · local lane</div>
+            <div><span class="xl-emb" data-k="ssh"></span>exec.locked · SSH remote</div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div class="convo-shell">
+        <div class="agisland" id="agisland" aria-label="Subagent tree">
+          <div class="hud-tree-scroll">
+            <div class="hud-canvas" id="hud-canvas">
+              <svg class="hud-lines" id="hud-lines" aria-hidden="true"></svg>
+              <div class="hud-roots" id="hud-roots"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="convo">
+          <div class="cmp-stack" aria-label="v5 flat exec badge comparison">
+            <section class="cmp" aria-label="Micro-motion comparison">
+              <div class="cmp-h">
+                <span>Micro-motion presets · 1:1 grid</span>
+                <small>Uniform 24×24px cell with Agent badge · smaller inner glyph · click any row to apply</small>
+              </div>
+              <div class="cmp-g" id="cmp-anim"></div>
+            </section>
+            <section class="cmp" aria-label="Flat surface treatment comparison">
+              <div class="cmp-h">
+                <span>Flat tonal surface treatments · 1:1 grid</span>
+                <small>Zero drop-shadow, zero 3D bevel, borderless when running · click any row to apply</small>
+              </div>
+              <div class="cmp-g" id="cmp-surf"></div>
+            </section>
+          </div>
+
+          <div class="msg"><span class="mh">lead</span>Planner is fanning out the hot-swap review. Long-running builds are tracked as flat, grid-aligned background exec children under their owning agent.</div>
+          <div class="msg me">Show me what each agent is still running in the background.</div>
+          <div class="msg"><span class="mh">lead</span>Exec jobs ≥1m appear on the exact <code>24×24</code> Agent grid with a quieter flat surface and smaller inner symbol: <code>&gt;_</code> shell, padlock for locked lanes, <code>»•</code> for SSH. Click any badge to open the Exec list.</div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="cbadges">
+            <span class="pill">Subagents 8</span>
+            <div class="xslot" id="xslot">
+              <button class="xchip" id="xchip" type="button" aria-expanded="false" aria-haspopup="dialog" title="Background exec jobs"></button>
+              <div class="xl-pop" id="xl-pop" role="dialog" aria-label="Background exec jobs" hidden></div>
+            </div>
+          </div>
+          <div class="composer"><span class="ph">Message the lead…</span><span class="send">↑</span></div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="hud-tooltip" id="hud-tooltip" hidden></div>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

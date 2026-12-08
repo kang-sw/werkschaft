@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type fakeTokenCall struct {
@@ -50,6 +51,7 @@ func setWorkerForwardEndpoint(t *testing.T, s *Server, endpoint string) {
 	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
 }
 
 func TestWorkerForwardRediscoversEndpointOnEachCall(t *testing.T) {

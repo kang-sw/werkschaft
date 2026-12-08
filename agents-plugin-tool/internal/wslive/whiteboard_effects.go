@@ -17,9 +17,22 @@ const (
 	whiteboardTextMax     = 64 * 1024
 	whiteboardEffectsMax  = 128
 	whiteboardValueMax    = 4096
+	whiteboardAboutMax    = 1024
 	whiteboardTopicMax    = 512
 	whiteboardIdentityMax = 32
 )
+
+// WhiteboardReplyCutMarker marks a reply preview cut in the ring carrier.
+// Stored replies reject this reserved noncharacter.
+const WhiteboardReplyCutMarker = "﷐"
+
+// WhiteboardReplyCut separates a reply preview from its per-entry cut signal.
+func WhiteboardReplyCut(e wswhiteboard.Effect) (text string, cut bool) {
+	if e.Role == wswhiteboard.EntryRoleReply && strings.HasSuffix(e.After, WhiteboardReplyCutMarker) {
+		return strings.TrimSuffix(e.After, WhiteboardReplyCutMarker), true
+	}
+	return e.After, false
+}
 
 type whiteboardEnvelope struct {
 	Version int                   `json:"v"`
@@ -44,12 +57,18 @@ func NewWhiteboardEffects(effects []wswhiteboard.Effect) (RingEntry, bool) {
 		}
 		effect.Kind = crop(effect.Kind, 32)
 		effect.Field = crop(effect.Field, 32)
+		effect.Role = crop(effect.Role, 32)
+		effect.About = crop(effect.About, whiteboardAboutMax)
 		effect.Topic = crop(effect.Topic, whiteboardTopicMax)
 		effect.EntryID = crop(effect.EntryID, whiteboardIdentityMax)
 		effect.PanelID = crop(effect.PanelID, whiteboardIdentityMax)
 		effect.Label = crop(effect.Label, whiteboardValueMax)
 		effect.Before = crop(effect.Before, whiteboardValueMax)
-		effect.After = crop(effect.After, whiteboardValueMax)
+		if effect.Role == wswhiteboard.EntryRoleReply && len(effect.After) > whiteboardValueMax {
+			effect.After = crop(effect.After, whiteboardValueMax-len(WhiteboardReplyCutMarker)) + WhiteboardReplyCutMarker
+		} else {
+			effect.After = crop(effect.After, whiteboardValueMax)
+		}
 		// These per-string caps put even the first effect's worst-case JSON
 		// escaping below 64 KiB, so a nonempty input always retains one.
 		env.Effects = append(env.Effects, effect)
@@ -128,7 +147,7 @@ func whiteboardJSON(raw []byte, out any) bool {
 				}
 				allowed := []string{"v", "effects"}
 				if depth == 3 {
-					allowed = []string{"kind", "topic", "id", "entryId", "panelId", "field", "before", "after", "label"}
+					allowed = []string{"kind", "topic", "id", "entryId", "panelId", "field", "before", "after", "label", "role", "about"}
 				}
 				if !slices.Contains(allowed, k) {
 					return false
@@ -163,6 +182,9 @@ func whiteboardJSON(raw []byte, out any) bool {
 }
 
 func validWhiteboardEffect(e wswhiteboard.Effect) bool {
+	if !slices.Contains([]string{"", wswhiteboard.EntryRoleReply}, e.Role) || len(e.About) > whiteboardAboutMax || e.Role != "" && (e.Kind != "log" || e.Field != "text") || e.About != "" && e.Role != wswhiteboard.EntryRoleReply {
+		return false
+	}
 	if !slices.Contains(wswhiteboard.EffectFields(e.Kind), e.Field) || len(e.Topic) > whiteboardTopicMax || len(e.Label) > whiteboardValueMax || len(e.Before) > whiteboardValueMax || len(e.After) > whiteboardValueMax {
 		return false
 	}

@@ -27,6 +27,10 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, source, dir str
 	if opts.Rsync == "" || opts.BridgeExe == "" {
 		return fmt.Errorf("rsync transport needs Rsync and BridgeExe")
 	}
+	excludes, err := rsyncExcludes(opts.Excludes)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l, err := ListenBridge()
@@ -36,12 +40,16 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, source, dir str
 	defer l.Close()
 	shell := fmt.Sprintf("%q lock-bridge --socket %q --token %q", opts.BridgeExe, l.Socket(), l.Token())
 	args := []string{"-a", "--delete", "-e", shell}
-	for _, p := range opts.Excludes {
+	for _, p := range append(reservedSyncExcludes(), excludes...) {
 		args = append(args, "--exclude="+p)
 	}
 	// GNU rsync treats even C:/... as a remote host operand. Relative slash
 	// paths work with native Unix and Windows controllers alike.
-	args = append(args, "./"+dir+"/", "wslock:"+dir+"/")
+	sourceArg, targetArg := "./"+dir+"/", dir+"/"
+	if dir == "." {
+		sourceArg, targetArg = "./", "./"
+	}
+	args = append(args, sourceArg, "wslock:"+targetArg)
 	cmd := exec.CommandContext(ctx, opts.Rsync, args...)
 	cmd.Dir = opts.LocalRoot
 	var stderr diagnosticBuffer

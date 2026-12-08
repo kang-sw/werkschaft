@@ -22,8 +22,8 @@ const (
 )
 
 // CompanionHandoffCheckpoint builds a carry-forward checkpoint for companion
-// conversation id from its own ring dialog, with residual (the Messenger
-// digest) as the residual-details prose. It reads only id's ring and leaves
+// conversation id from its ring dialog and current audit window, with residual
+// (the Messenger digest) as the residual-details prose. It leaves
 // the conversation untouched: a cross-harness handoff passes the result to
 // the replacement session's launch prompt and then closes id.
 func (r *Runner) CompanionHandoffCheckpoint(id, residual string) (string, error) {
@@ -39,10 +39,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 	if !ok || rec.CompanionRole == "" {
 		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
-	var records []wslive.RingRecord
-	if page, err := wslive.ReadRingPage(wslive.RingDir(wsdashboard.SessionDir(r.opts.Dir, id)), "", wslive.RingHistoryCap); err == nil {
-		records = page.Records
-	}
+	records, tools := r.companionHandoffEvidence(id)
 	dialog := wscompact.BuildRingDialog(records, "ring")
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
@@ -61,6 +58,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		OmitChildren: true,
 		Prose:        prose,
 		Dialog:       dialog.Dialog,
+		Transcript:   recoveryEvidenceTranscript(dialog, tools, rec.WSKey),
 	}), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
 }
 

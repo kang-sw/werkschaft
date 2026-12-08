@@ -44,6 +44,7 @@ func (s *Store) run() {
 					i++
 				}
 			}
+			s.runRetention()
 			// A steady stream of work must not starve retention or idle
 			// handle eviction: ticks that came due run between batches.
 			select {
@@ -61,6 +62,7 @@ func (s *Store) run() {
 			s.logf("dropped %d audit events: write queue full", n)
 		}
 		s.flushPending()
+		s.runRetention()
 		if s.opts.MaxLoadedRings > 0 && s.loadedCount() > s.opts.MaxLoadedRings {
 			s.evictIdleRings(false, nil)
 		}
@@ -141,20 +143,27 @@ func (s *Store) handle(j job) {
 		s.applyScanResult(j.scan)
 	case jobScanComplete:
 		s.inventoryReady = true
-		s.enforceCaps()
 		if s.sweepDeferred {
 			s.sweepDeferred = false
 			s.sweep()
+		} else if s.retentionStarted {
+			s.enforceCaps()
 		}
 	case jobSweep:
+		s.retentionStarted = true
 		s.sweep()
 	case jobUnloadIdle:
 		if j.reply == nil {
 			s.idleQueued.Store(false)
 		}
 		s.evictIdleRings(true, nil)
+	case jobReadHistory:
+		if j.fn != nil {
+			j.fn()
+		}
 	case jobBarrier:
 		s.flushPending()
+		s.runRetention()
 		if j.fn != nil {
 			j.fn()
 		}
@@ -188,17 +197,27 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	end := info.changing() // recovery may truncate a torn tail
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
+	s.attachSegmentInventory(info, r)
 	if err := r.recover(); err != nil {
 		end()
 		return nil, err
 	}
+	s.restoreHistory(info, r, r.segs)
 	if r.readOnly != nil {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
 	info.markScanned()
+	s.segments.syncRaw(info.dir, session, r.segs)
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
+	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
+	info.history.Store(r.historySnapshot())
+	info.historyKnown.Store(true)
+	if seq, known := info.window(); !known || seq != r.windowSeq {
+		s.rearmRetention()
+	}
+	info.setWindow(r.windowSeq)
 	info.view.Store(r)
 	info.session = session
 	info.mu.Unlock()
@@ -222,6 +241,8 @@ func (s *Store) account(info *sessionInfo) {
 	if info.ring == nil {
 		return
 	}
+	info.history.Store(info.ring.historySnapshot())
+	s.segments.syncRaw(info.dir, info.session, info.ring.segs)
 	s.mu.Lock()
 	s.total += info.ring.bytes - info.bytes
 	info.bytes = info.ring.bytes
@@ -281,8 +302,7 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 		}
 		return err
 	}
-	payload := append(r.pendingLines(), evLine...)
-	if werr := s.writeLocked(info, payload, nil); werr != nil {
+	if werr := s.writeEventLocked(info, evLine, ev.Kind == wsaudit.KindCompaction); werr != nil {
 		s.dropped.Add(1)
 		s.logf("drop %s event of session %s: write: %v", ev.Kind, ev.Session, werr)
 		if id != nil && !checkpoint {
@@ -295,27 +315,37 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 	r.segs[len(r.segs)-1].events++
 	r.index(ev, id, eventIndex{segment: r.writeSeq, offset: r.segs[len(r.segs)-1].size - int64(len(evLine)), size: len(evLine)})
 	info.lastSeen = maxTime(info.lastSeen, s.opts.Now())
+	if ev.Kind == wsaudit.KindCompaction {
+		s.recordWindow(info)
+	}
 	return nil
 }
 
-// writeLocked writes payload to info's ring, first making room under the
-// store total (preserving protect when non-nil), and syncs the byte accounting.
+// writeLocked applies the hard session cap and schedules store retention.
+// Store retention runs after the batch, with no session lock held.
 // info.mu is held.
 func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionInfo) error {
 	defer info.changing()()
 	info.markScanned()
 	r := info.ring
-	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), func(n int64) {
-		s.account(info) // the ring's own trim first
-		s.makeRoom(info, n, protect)
-	})
+	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), nil)
+	if err == nil && len(payload) > 0 {
+		info.tailWritten = s.opts.Now()
+	}
 	s.noteEvictErr(info)
+	s.segments.syncRaw(info.dir, info.session, r.segs)
 	s.mu.Lock()
 	s.total += r.bytes - info.bytes
 	info.bytes = r.bytes
 	info.tombstone = false
-	info.evictFailed = false // loaded now: a cold read failure no longer applies
 	s.mu.Unlock()
+	// A closed session can receive late capture data in its header-only tail.
+	// Those new bytes need another seal even without an inventory rotation.
+	if cached := info.retentionMetadata; cached != nil && !cached.key.alive && cached.key.bytes != info.bytes {
+		s.rearmRetention()
+	} else {
+		s.scheduleRetention()
+	}
 	return err
 }
 

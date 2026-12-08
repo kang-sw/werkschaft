@@ -371,6 +371,9 @@ func (p *pageData) panelHTML(topic string, e EntryView, a *pageAssets) template.
 // sizes the frame to its content.
 const frameCSS = "html, body { background: transparent; overflow: hidden; }"
 
+// Code controls and token colors also accompany standalone view stylesheets.
+func viewStyles(view, code string) string { return view + "\n" + code }
+
 // frameFile is one shared topic-body frame asset: its name, which carries a
 // hash of its bytes, so a new build never changes the bytes under a name a
 // cached frame still loads, and its bytes.

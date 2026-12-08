@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 var fixedNow = time.Date(2026, 5, 3, 12, 34, 56, 0, time.UTC)
@@ -26,6 +28,7 @@ func TestEnsureCreatesStableProjectAndWorktreeLayout(t *testing.T) {
 		t.Fatalf("Ensure returned error: %v", err)
 	}
 
+	cache = canonicalForTest(t, cache)
 	canonRepo := canonicalForTest(t, repo)
 	wantProjectKey := wantKey(canonRepo)
 	if project.ProjectKey != wantProjectKey {
@@ -241,6 +244,7 @@ func TestEnsureSkipsALastSeenOnlyRewriteWithinTheWindow(t *testing.T) {
 // gitEnvWithoutGit is the process's GIT_* environment (the identity cache
 // key) with a PATH that holds no git, so any git spawn fails.
 func gitEnvWithoutGit(t *testing.T) []string {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	t.Helper()
 	env := []string{"PATH=" + t.TempDir()}
 	for _, kv := range os.Environ() {
@@ -280,7 +284,7 @@ func TestGitIdentityIsRememberedPerTopLevelAndRevalidatedByItsDotGit(t *testing.
 		t.Fatalf("remembered identity = %+v %+v, want %+v %+v", project, worktree, wantProject, wantWorktree)
 	}
 
-	// Rewriting the worktree's .git file is seen after lease expiry: Git must run again.
+	// Without the daemon opt-in, a .git rewrite is seen on the next call.
 	raw, err := os.ReadFile(dotGit)
 	if err != nil {
 		t.Fatal(err)
@@ -300,14 +304,6 @@ func TestGitIdentityIsRememberedPerTopLevelAndRevalidatedByItsDotGit(t *testing.
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	key := gitIdentityKey(noGit.opts.Env, filepath.Clean(worktreePath))
-	cached, ok := gitIdentities.Load(key)
-	if !ok {
-		t.Fatal("missing warm identity")
-	}
-	entry := cached.(gitIdentityEntry)
-	entry.checkedAt = time.Now().Add(-parallelWorktreePathTTL)
-	gitIdentities.Store(key, entry)
 	if _, _, _, err := noGit.Resolve(worktreePath); err == nil {
 		t.Fatal("Resolve after a .git change answered without running git")
 	}

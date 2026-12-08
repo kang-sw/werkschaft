@@ -138,6 +138,7 @@ const (
 	auditItemDetached
 	auditItemCheckpoint
 	auditItemSynthetic
+	auditItemBarrier
 )
 
 type auditSynthetic struct {
@@ -154,6 +155,7 @@ type auditItem struct {
 	ev         wsholder.Event
 	checkpoint *auditCheckpoint
 	synthetic  *auditSynthetic
+	barrier    *auditBarrier
 }
 
 // auditInterval is the tee lines skipped after the kept line anchor, with
@@ -194,6 +196,7 @@ type auditCapture struct {
 	done     chan struct{}
 
 	// The fields below are the capture goroutine's.
+	barriers []*auditBarrier
 	nextSeq  uint64
 	recovery wsaudit.Recovery
 	// A retained manual cut resets the replay's usage baseline just after
@@ -557,6 +560,7 @@ func (c *auditCapture) recoverCompactionBaseline() {
 // idle runs when the queue may be empty: it records refused items and
 // reports the finalized boundary once per burst.
 func (c *auditCapture) idle() {
+	defer c.settleBarriers()
 	c.noteRefused()
 	c.applyDetachAfter()
 	if len(c.in) == 0 {
@@ -597,6 +601,8 @@ func (c *auditCapture) handle(it auditItem) {
 		c.noteLate()
 	}
 	switch it.kind {
+	case auditItemBarrier:
+		c.barriers = append(c.barriers, it.barrier)
 	case auditItemCheckpoint:
 		it.checkpoint.done <- c.writeCheckpoint(it.checkpoint)
 	case auditItemSynthetic:

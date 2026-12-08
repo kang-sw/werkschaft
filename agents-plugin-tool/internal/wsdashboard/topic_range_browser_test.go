@@ -129,6 +129,18 @@ func rangeRegressionBoard(finding string, reloaded bool) *wswhiteboard.State {
 		}
 		doc.Entries, st.EntrySeq = entries, 406
 	}
+	if finding == "FOLD" {
+		// The latest batch (all display-tail anchors) is fifty long logs;
+		// all but the latest three fold over the three lazy pages above.
+		start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		long := strings.Repeat("A folded log line long enough to wrap at the board width. ", 6)
+		entries := append([]wswhiteboard.Entry(nil), doc.Entries[:140]...)
+		for n := 141; n <= 190; n++ {
+			entries = append(entries, wswhiteboard.Entry{ID: fmt.Sprint("e", n), Seq: 900, Kind: wswhiteboard.EntryAgent,
+				Text: fmt.Sprintf("Log %d. %s", n, long), At: start.Add(time.Duration(n) * time.Minute).Format(time.RFC3339)})
+		}
+		doc.Entries, st.EntrySeq = entries, 190
+	}
 	if finding == "F3" {
 		st.PanelCounter = 1
 		for _, i := range []int{184, 185} {
@@ -197,7 +209,7 @@ func TestTopicRangeGapBrowser(t *testing.T) {
 			})
 		}
 	}
-	for _, finding := range []string{"F1", "F2", "F3", "F5", "F9"} {
+	for _, finding := range []string{"F1", "F2", "F3", "F5", "F9", "FOLD"} {
 		t.Run("regression-"+finding, func(t *testing.T) {
 			f := startPageFixture(t)
 			install := func(st *wswhiteboard.State) {

@@ -33,6 +33,10 @@ type EntryView struct {
 	// Item is the current settled item projected at its recorded transition.
 	// It is display-only; Entry and durable item/event records stay unchanged.
 	Item *ItemView
+	// Folds marks an actual log older than its topic's latest keptLogs logs,
+	// counted over the whole history (streamFacts.LatestLogs), never only the
+	// loaded page. Fold Bar B folds it with adjacent eligible rows.
+	Folds bool
 }
 
 // VersionRef names one panel version for a link: its entry ID, 1-based
@@ -76,7 +80,8 @@ func (e EntryView) OwnerAnswer() bool {
 	return e.Kind == EntrySystem && e.ItemID > 0 && (strings.HasPrefix(e.Text, prefix+"answered [") || strings.HasPrefix(e.Text, prefix+"user commented ["))
 }
 
-// EntryRun folds only adjacent system entries, never a panel or agent line.
+// EntryRun folds only adjacent eligible entries (Fold Bar B), never a panel,
+// reply, owner answer or one of the latest logs.
 type EntryRun struct {
 	Entry   EntryView
 	Systems []EntryView
@@ -88,11 +93,38 @@ type EntryPage struct {
 	Count int
 }
 
-// StreamRow is one row of a log run: an agent line (Entry), or adjacent
-// system events folded behind one chip (Systems).
+// StreamRow is one row of a log run: a shown line (Entry), or a contiguous
+// Fold Bar B range (Systems) of older logs and non-owner system events.
 type StreamRow struct {
 	Entry   EntryView
 	Systems []EntryView
+}
+
+// Logs counts the fold's actual logs; Sys counts its other events.
+func (r StreamRow) Logs() int {
+	n := 0
+	for _, e := range r.Systems {
+		if e.IsLog() {
+			n++
+		}
+	}
+	return n
+}
+
+func (r StreamRow) Sys() int { return len(r.Systems) - r.Logs() }
+
+// foldEligible is Fold Bar B's (2956) rule for one timeline row's entry: an
+// older log, or a system event that is neither an owner answer, an ask nor a
+// settled card the owner decided (answered/commented). Assumed and withdrawn
+// settlements are the lead's, so they fold.
+func foldEligible(e EntryView) bool {
+	if e.Folds {
+		return true
+	}
+	if e.Kind != EntrySystem || e.OwnerAnswer() {
+		return false
+	}
+	return e.Item == nil || e.Item.Status == StatusAssumed || e.Item.Status == StatusWithdrawn
 }
 
 func (r StreamRow) entries() []EntryView {
@@ -300,9 +332,14 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 		expanded[latest[i].ID] = !closed
 	}
 	current, hasCurrent := facts.LatestAgent, facts.LatestAgent != nil
+	kept := map[string]bool{}
+	for _, id := range facts.LatestLogs {
+		kept[id] = true
+	}
 	for i := range all {
 		all[i].Open = expanded[all[i].ID]
 		all[i].Current = hasCurrent && all[i].Kind == EntryAgent && all[i].ID == current.ID
+		all[i].Folds = all[i].IsLog() && !kept[all[i].ID] && !all[i].Current
 	}
 	all = projectHistoryItemsFacts(all, items, facts.Transitions)
 	page := func(entries []EntryView) EntryPage {

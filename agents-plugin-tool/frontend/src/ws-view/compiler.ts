@@ -1,5 +1,6 @@
 import { assignSourceLocators, evalExpr, expandSelfClosing, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
-import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
+import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeClasses, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
+import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
@@ -106,6 +107,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
       outEl.addEventListener("click", function (ev) { if (isChipEvent(ev)) return; ev.stopPropagation(); applyAction(outEl); });
     }
     if (activeWhen || wsSet || wsToggle) {
+      preserveCodeBinding(outEl);
       watchers.push(function () {
         let isAct = false;
         if (activeWhen) isAct = evalExpr(activeWhen, state);
@@ -165,7 +167,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     let prevOut: CompiledNode | null = null;
     Array.from(srcParent.childNodes).forEach(function (child) {
       if (child.nodeType === 3) {
-        if (child.textContent && child.textContent.trim()) destParent.appendChild(doc.createTextNode(child.textContent));
+        if (child.textContent && (child.textContent.trim() || (srcParent as Element).closest?.("pre"))) destParent.appendChild(doc.createTextNode(child.textContent));
         else if (child.textContent && destParent.childNodes.length) destParent.appendChild(doc.createTextNode(" "));
         return;
       }
@@ -818,13 +820,8 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
         return;
       }
       if (key === "class") {
-        let classes = value.split(/\s+/).filter(function (c) {
-          if (/^(?:wbref(?:-ico|-lbl)?|is-paired|is-inline)$/.test(c)) return !!inChip;
-          if (/^wsact(?:-(?:default|blue|green|amber|red|muted|ico|lbl))?$/.test(c)) return !!inAct;
-          if (/^ws-math(?:-(?:inline|block))?$/.test(c)) return !!isMathEl;
-          return /^(?:wsv-mono|wsv-muted)$/.test(c);
-        });
-        if (classes.length) clone.setAttribute("class", classes.join(" "));
+        let classes = safeClasses(el, value, !!inChip, inAct, !!isMathEl);
+        if (classes) clone.setAttribute("class", classes);
         return;
       }
       if (svgTag && svgAllowed) {
@@ -853,6 +850,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   if (hasTerms) termController.attachTermInteractions();
   mountTarget.innerHTML = "";
   mountTarget.appendChild(viewEl);
+  cleanups.push(enhanceCodeBlocks(viewEl));
   hydrateViewMath(viewEl);
   sync();
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // worktree.remove retires a checkout in O(1) on the request path: it renames
@@ -465,6 +466,8 @@ func removeOrphanPoolDir(ctx context.Context, runner wsgit.Runner, callerRoot st
 // working directory open there on Windows, or a cross-volume move) changes
 // nothing; there is no copy-and-delete fallback.
 func moveIntoPoolTrash(dir, poolRoot string) (string, error) {
+	// Also evict when rollback fails after a partial retirement.
+	defer wsstate.NewManager(wsstate.Options{}).InvalidateParallelWorktreeMode(dir)
 	trash := filepath.Join(poolRoot, poolTrashDirName)
 	if err := os.MkdirAll(trash, 0o755); err != nil {
 		return "", fmt.Errorf("worktree.remove: create %s: %v", trash, err)

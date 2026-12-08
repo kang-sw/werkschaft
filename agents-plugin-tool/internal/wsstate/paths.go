@@ -260,9 +260,11 @@ type gitIdentityEntry struct {
 
 // gitIdentities remembers gitIdentity per top level, so Ensure (called by
 // note, mailbox, path and playbook tools) does not spawn two git processes per
-// call. A five-second lease serves warm hits. After expiry the .git entry must stat as the
-// same entry: for a linked worktree's or submodule's .git file, the same file
-// (mode, size, mtime, identity), so removing and re-adding a worktree at the
+// call. Standalone callers stat .git every time. The daemon opts into a
+// three-second window (clamped to 2-5 seconds) for stable answers, after
+// which .git must stat as the same entry. A linked worktree or submodule
+// gitfile must match in mode, size, mtime, and identity, so removing and
+// re-adding a worktree at the
 // path invalidates it; for a main checkout's .git directory, the same
 // directory identity (a main checkout is its own common root, so only a
 // symlinked path retargeted elsewhere could change the answer). Only a top
@@ -303,6 +305,7 @@ func hasGitEnvPrefix(kv string) bool {
 }
 
 func forgetGitIdentityRoot(root string) {
+	forgetParallelWorktreeRoot(root)
 	gitIdentities.Range(func(key, value any) bool {
 		if value.(gitIdentityEntry).worktreeRoot == root || strings.SplitN(key.(string), "\x00", 2)[0] == root {
 			gitIdentities.Delete(key)
@@ -325,22 +328,27 @@ func sameDotGit(a, b os.FileInfo) bool {
 func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot string, plain bool, err error) {
 	var key string
 	var dotGit os.FileInfo
+	window := gitIdentityWindow.Load()
+	now := time.Now()
+	if window != nil {
+		now = window.now()
+	}
 	if abs, absErr := filepath.Abs(repoPath); absErr == nil && repoPath != "" {
 		abs = filepath.Clean(abs)
 		key = gitIdentityKey(env, abs)
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
-			if time.Since(entry.checkedAt) < parallelWorktreePathTTL {
+			if window != nil && entry.stable && now.Sub(entry.checkedAt) >= 0 && now.Sub(entry.checkedAt) < window.duration {
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 		}
-		// Revalidate expired leases before running Git.
+		// Revalidate every standalone call, or an expired daemon window, before Git.
 		var dotGitErr error
 		dotGit, dotGitErr = Stat(filepath.Join(abs, ".git"))
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
 			if dotGit != nil && entry.stable && sameDotGit(entry.dotGit, dotGit) {
-				entry.checkedAt = time.Now()
+				entry.checkedAt = now
 				gitIdentities.Store(key, entry)
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
@@ -365,7 +373,7 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 		return "", "", false, err
 	}
 	if dotGit != nil && abs == worktreeRoot {
-		gitIdentities.Store(key, gitIdentityEntry{dotGit: dotGit, worktreeRoot: worktreeRoot, commonRoot: commonRoot, checkedAt: time.Now(), stable: dotGit.IsDir() || time.Since(dotGit.ModTime()) >= readCacheRacyWindow})
+		gitIdentities.Store(key, gitIdentityEntry{dotGit: dotGit, worktreeRoot: worktreeRoot, commonRoot: commonRoot, checkedAt: now, stable: dotGit.IsDir() || time.Since(dotGit.ModTime()) >= readCacheRacyWindow})
 	}
 	return worktreeRoot, commonRoot, false, nil
 }
@@ -440,7 +448,7 @@ func canonicalPath(path string) (string, error) {
 }
 
 // canonicalPathResolved is canonicalPath also reporting whether symlink
-// evaluation succeeded (false when the path does not exist yet).
+// evaluation succeeded for the entire path (false when its leaf is missing).
 func canonicalPathResolved(path string) (string, bool, error) {
 	if path == "" {
 		return "", false, errors.New("empty path")
@@ -450,10 +458,26 @@ func canonicalPathResolved(path string) (string, bool, error) {
 		return "", false, err
 	}
 	evaluated, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return filepath.Clean(abs), false, nil
+	if err == nil {
+		return filepath.Clean(evaluated), true, nil
 	}
-	return filepath.Clean(evaluated), true, nil
+	// Resolve the existing prefix even before the cache home is created.
+	// Otherwise a symlinked ancestor (for example macOS /var) changes the
+	// registry cache key between the first resolve and subsequent writes.
+	missing := ""
+	for prefix := abs; errors.Is(err, os.ErrNotExist); {
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			break
+		}
+		missing = filepath.Join(filepath.Base(prefix), missing)
+		prefix = parent
+		evaluated, err = filepath.EvalSymlinks(prefix)
+		if err == nil {
+			return filepath.Join(evaluated, missing), false, nil
+		}
+	}
+	return filepath.Clean(abs), false, nil
 }
 
 // cacheHomeCanonical memoizes the cache home's symlink resolution for the

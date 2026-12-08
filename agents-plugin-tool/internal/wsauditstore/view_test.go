@@ -32,7 +32,7 @@ func view(t *testing.T, s *Store, session string) View {
 // the session starts afterwards is uncut; an unknown session is empty.
 func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
+	root := tempRoot(t)
 	clock := &fakeClock{now: time.Now()}
 	lim := smallLimits(64 * mib)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -60,7 +60,7 @@ func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 		t.Fatalf("recovered evicted ring: %d events, cut %v", len(v.Events), v.Cut)
 	}
 	clock.Advance(10 * 24 * time.Hour)
-	if err := s2.Sweep(ctx); err != nil {
+	if err := s2.DeleteSession(ctx, "sess"); err != nil {
 		t.Fatal(err)
 	}
 	if v := view(t, s2, "sess"); len(v.Events) != 0 || v.Cut {
@@ -78,7 +78,7 @@ func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 // eviction land while the snapshot is still being read, and the snapshot
 // keeps the events it was taken with.
 func TestViewSnapshotNeverHoldsUpTheWriter(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), func(o *Options) { o.Limits = smallLimits(64 * mib) })
+	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.Limits = smallLimits(64 * mib) })
 	fill(t, s, "sess", 1, 10)
 	snap := view(t, s, "sess")
 	first := snap.Events[0].ID
@@ -107,7 +107,7 @@ func TestViewSnapshotNeverHoldsUpTheWriter(t *testing.T) {
 // cold read answers what the loaded ring holds, and a repeat answers from
 // its cache without rereading the segments.
 func TestColdViewNeverOccupiesTheWriter(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	for seq := uint64(1); seq <= 5; seq++ {
 		mustAppend(t, s, sourced("cold", seq, wsaudit.KindToolCall))
@@ -187,7 +187,7 @@ func TestColdViewNeverOccupiesTheWriter(t *testing.T) {
 // (held inside its first segment read) list the ring once, stat each
 // segment once, read each segment once, and all answer the same events.
 func TestColdViewFirstReadsShareOneReplay(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	fill(t, s, "cold", 1, 24) // two segments
@@ -266,7 +266,7 @@ func TestColdViewFirstReadsShareOneReplay(t *testing.T) {
 // holds — not the older segment's events alone, which were never retained
 // on their own and would read as uncut.
 func TestColdViewNeverSpansAnEviction(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	fill(t, s, "old", 1, 24) // two segments
@@ -370,7 +370,7 @@ func holdGap(t *testing.T, gap *func()) (entered <-chan struct{}, release func()
 // that segment and growing its newest), the read answers the loaded ring's
 // view — not the evicted prefix glued to the later records as uncut.
 func TestColdViewNeverSpansAWarmTransition(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	fill(t, s, "sess", 1, 60) // most of the 4 MiB cap, in four segments
@@ -455,7 +455,7 @@ func TestColdViewNeverSpansAWarmTransition(t *testing.T) {
 // uncut.
 func TestColdViewNeverReadsAReplacementRingAsTheRetiredOne(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	clock := &fakeClock{now: time.Now()}
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
@@ -493,7 +493,7 @@ func TestColdViewNeverReadsAReplacementRingAsTheRetiredOne(t *testing.T) {
 	retired := s2.sessions[sessionDirName("sess")]
 	s2.mu.Unlock()
 	clock.Advance(10 * 24 * time.Hour)
-	if err := s2.Sweep(ctx); err != nil {
+	if err := s2.DeleteSession(ctx, "sess"); err != nil {
 		t.Fatal(err)
 	}
 	fill(t, s2, "sess", 1, 60) // the replacement, most of the cap in four segments
@@ -547,7 +547,7 @@ func TestColdViewNeverReadsAReplacementRingAsTheRetiredOne(t *testing.T) {
 // reader of the new generation is replaying, joins that replay instead of
 // replacing it — the ring is listed once and each segment read once.
 func TestColdViewOldGenerationNeverDisplacesANewerRead(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	lim := smallLimits(64 * mib)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	fill(t, s, "cold", 1, 24) // two segments

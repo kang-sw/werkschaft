@@ -84,3 +84,28 @@ func TestValidateStartWave2aPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateStartSyncRootAndPolicy(t *testing.T) {
+	base := Control{Type: ControlStart, Lane: "build", Domain: uuid.NewString(), Project: "sample", WorktreeKey: "wt-1", RemoteRoot: t.TempDir(), Argv: []string{"echo"}, Sync: []string{"."}, Excludes: []string{"a/**/b"}}
+	for _, policy := range []string{"", SymlinkPreserve, SymlinkSkip, SymlinkError} {
+		s := base
+		s.SymlinkPolicy = policy
+		if err := ValidateStart(&s); err != nil {
+			t.Fatal(policy, err)
+		}
+	}
+	for _, field := range []string{"cwd", "fetch", "symlink_policy"} {
+		s := base
+		switch field {
+		case "cwd":
+			s.Cwd = "."
+		case "fetch":
+			s.Fetch = []string{"."}
+		case "symlink_policy":
+			s.SymlinkPolicy = "follow"
+		}
+		if err := ValidateStart(&s); err == nil {
+			t.Fatal("accepted", field)
+		}
+	}
+}

@@ -35,6 +35,9 @@
   }
   function openTarget(node) {
     for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+    // A folded system event hides behind its fold's system toggle.
+    var fold = node.closest('.wb-lfold');
+    if (fold && window.wbFold && !node.closest('.wb-entry.agent')) window.wbFold.sys(fold, true);
     if (node.matches('.wb-entry.panel')) {
       var panel = node.querySelector('.entry-panel');
       if (panel) panel.open = true;
@@ -131,7 +134,7 @@
         panels: panelState ? panelState.capture(h) : [],
         rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
-        systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { return [n.id, n.closest('.system-run').open]; }),
+        systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { var f = n.closest('.system-run'); return [n.id, (f.open ? 1 : 0) | (f.classList && f.classList.contains('wb-show-sys') ? 2 : 0)]; }),
         loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
         pending: (h._wbHistoryPending || []).map(function (p) {
           var list = p.gap && payload(p.gap).children, next = list && (p.direction === 'up' ? list[list.length - 1] : list[0]);
@@ -212,7 +215,10 @@
       var systems = new Map(saved.systems || []);
       h.querySelectorAll('.system-run').forEach(function (fold) {
         var entry = Array.from(fold.querySelectorAll('.wb-entry')).find(function (n) { return systems.has(n.id); });
-        if (entry) fold.open = systems.get(entry.id);
+        if (!entry) return;
+        var v = systems.get(entry.id);
+        fold.open = !!(v & 1);
+        if (window.wbFold && fold.matches('.wb-lfold')) window.wbFold.sys(fold, !!(v & 2));
       });
       if (changed) admitted(h);
       // Owner-loaded rows stay foldable across a swap; rows the initial
@@ -247,7 +253,10 @@
       fillLater(h);
       return;
     }
-    var acc = 0, kids = Array.from(live.children);
+    var acc = 0, kids = Array.from(live.children), tail = [];
+    for (var j = kids.length - 1; j >= 0 && !kids[j].matches('.history-gap'); j--) if (kids[j].matches('.timeline-row')) tail.push(kids[j]);
+    var measured = foldOpen(tail), heights = new Map();
+    try { tail.forEach(function (n) { heights.set(n, fullHeight(n)); }); } finally { foldShut(measured); }
     for (var i = kids.length - 1; i >= 0; i--) {
       var n = kids[i];
       if (n.matches('.history-gap')) {
@@ -261,7 +270,7 @@
         return;
       }
       if (n.matches('.timeline-row')) {
-        var height = readyHeight(n);
+        var height = heights.get(n);
         if (height === null) {
           // Frame sizing still resumes on resize, but fetched content is readable.
           // Keep the reservation until that sizing pass can preserve the anchor.
@@ -471,8 +480,11 @@
         load(h, gap, direction, null, true);
       });
       if (typeof ResizeObserver !== 'undefined') {
-        var observer = new ResizeObserver(function () {
+        var observer = new ResizeObserver(function (entries) {
           if (h.isConnected === false) { observer.disconnect(); return; }
+          var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
+          if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
+          h._wbLiveW = w;
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
           resume(h);
         });

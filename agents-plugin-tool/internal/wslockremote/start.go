@@ -36,7 +36,26 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("remote_root contains traversal")
 		}
 	}
-	if (len(s.Argv) > 0) == (s.Shell != "") {
+	switch s.Mode {
+	case "", ModeRun:
+	case ModeProbe:
+		if len(s.Sync) > 0 || len(s.Fetch) > 0 || s.SyncMode != "" || s.JobBreakaway || s.Exclusive || s.Priority == wslock.PriorityUser {
+			return fmt.Errorf("probe rejects sync, fetch, sync_mode, job_breakaway, exclusive, and priority=user")
+		}
+		if err := ValidateProbeTimeoutSec(int64(s.TimeoutSec)); err != nil {
+			return err
+		}
+		if s.ProbeCPUPercent < 0 || s.ProbeCPUWindowSec < 0 {
+			return fmt.Errorf("invalid probe CPU budget")
+		}
+	case ModeHold:
+		if len(s.Sync) > 0 || len(s.Fetch) > 0 || s.SyncMode != "" || s.JobBreakaway {
+			return fmt.Errorf("hold rejects sync, fetch, sync_mode, and job_breakaway")
+		}
+	default:
+		return fmt.Errorf("unsupported start mode %q", s.Mode)
+	}
+	if s.Mode != ModeHold && (len(s.Argv) > 0) == (s.Shell != "") {
 		return fmt.Errorf("exactly one of argv or shell is required")
 	}
 	for _, arg := range s.Argv {
@@ -65,6 +84,9 @@ func ValidateStart(s *Control) error {
 	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
 		return err
 	}
+	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {
+		return fmt.Errorf("invalid prune limits")
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}
@@ -74,9 +96,16 @@ func ValidateStart(s *Control) error {
 			return err
 		}
 	}
-	for _, paths := range [][]string{s.Sync, s.Fetch} {
+	if _, err := symlinkPolicy([]string{s.SymlinkPolicy}); err != nil {
+		return err
+	}
+	for group, paths := range [][]string{s.Sync, s.Fetch} {
 		for i, p := range paths {
-			paths[i], err = ValidateRelPath(p)
+			validate := ValidateRelPath
+			if group == 0 {
+				validate = ValidateSyncRoot
+			}
+			paths[i], err = validate(p)
 			if err != nil {
 				return err
 			}
@@ -90,7 +119,7 @@ func ValidateStart(s *Control) error {
 	return validateExcludes(s.Excludes)
 }
 
-// RemoteHasRsync keeps Windows on tar even when an MSYS2 rsync is on PATH:
+// RemoteHasRsync keeps Windows off rsync even when an MSYS2 rsync is on PATH:
 // that receiver cannot create a link before its target exists.
 func RemoteHasRsync(goos string, look func() string) bool {
 	return goos != "windows" && look() != ""

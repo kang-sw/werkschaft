@@ -21,6 +21,23 @@ func notifySignal(ch chan struct{}) {
 	}
 }
 
+func namespaceAncestorCount(dir string) int {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for current := filepath.Dir(filepath.Clean(absDir)); current != absDir; {
+		count++
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return count
+}
+
 func TestStartRejectsInvalidDirs(t *testing.T) {
 	if _, err := Start("", func(string) {}, func() {}); err == nil {
 		t.Fatal("Start with empty dir succeeded")
@@ -83,8 +100,11 @@ func TestWatchDetectsImmediateConfigChangesAndZeroSteadyStat(t *testing.T) {
 	if runtime.GOOS != "windows" && afterStart["file_io_stat"] != beforeStart["file_io_stat"] {
 		t.Fatalf("unexpected setup stat calls: before=%d after=%d", beforeStart["file_io_stat"], afterStart["file_io_stat"])
 	}
-	if runtime.GOOS == "windows" && afterStart["file_io_stat"] != beforeStart["file_io_stat"]+1 {
-		t.Fatalf("expected 1 setup GetFileInformationByHandle stat on Windows: before=%d after=%d", beforeStart["file_io_stat"], afterStart["file_io_stat"])
+	if runtime.GOOS == "windows" {
+		expected := beforeStart["file_io_stat"] + int64(namespaceAncestorCount(dir)) + 1
+		if afterStart["file_io_stat"] != expected {
+			t.Fatalf("expected %d setup GetFileInformationByHandle stats on Windows: before=%d after=%d", expected-beforeStart["file_io_stat"], beforeStart["file_io_stat"], afterStart["file_io_stat"])
+		}
 	}
 
 	steadyBase := afterStart

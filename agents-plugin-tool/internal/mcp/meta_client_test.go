@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -336,4 +339,31 @@ func TestServerMetaHTTPClientReusesTransportAndClosesIdle(t *testing.T) {
 		}
 	}
 	s.Close()
+}
+
+// An external starter cannot invalidate this process's cached missing endpoint.
+// Ensure's retry must observe the newly published endpoint on every platform.
+func TestMetaEnsureRetryRefreshesCachedEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	ensures, reads := 0, 0
+	s := &Server{directStdio: true, ensureDaemon: func() {
+		ensures++
+		if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), []byte(`{"port":12345}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	err := s.withDaemonMeta(dir, func() error {
+		reads++
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err != nil {
+			return fmt.Errorf("%w: %v", wsdashboard.ErrDaemonUnavailable, err)
+		}
+		if ep.Port != 12345 {
+			t.Fatalf("endpoint port = %d", ep.Port)
+		}
+		return nil
+	})
+	if err != nil || ensures != 1 || reads != 2 {
+		t.Fatalf("retry = %v, ensures=%d reads=%d; want success after one ensure and two reads", err, ensures, reads)
+	}
 }

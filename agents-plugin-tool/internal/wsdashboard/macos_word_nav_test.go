@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"errors"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,7 +52,7 @@ func TestFrontendSettingsSectionNodeSuite(t *testing.T) {
 // The classic build rides the mention bundle through the generated-module
 // reader; a dev source root serves it from its generated directory.
 func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
-	src := t.TempDir()
+	src := wstestutil.CanonicalTempDir(t)
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
 			t.Fatal(err)
@@ -68,7 +69,7 @@ func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
 	_, missingErr := generatedAssetFrom(root, macWordNavModule)
 	assertMissingGeneratedModule(t, macWordNavModule, missingErr)
 	const body = "window.WsMacWordNav = {};"
-	if err := os.WriteFile(filepath.Join(gen, macWordNavModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, macWordNavModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, macWordNavModule); err != nil || string(got) != body {
@@ -79,7 +80,7 @@ func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
 // readWithWordNav treats a missing build as an empty script and passes every
 // other asset name through to the wrapped reader untouched.
 func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
-	src := t.TempDir()
+	src := wstestutil.CanonicalTempDir(t)
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
 			t.Fatal(err)
@@ -98,10 +99,13 @@ func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
 
 	wrapped := errors.New("wrapped reader failure")
 	var seen []string
-	read := readWithWordNav(func(name string) ([]byte, error) {
-		seen = append(seen, name)
-		return []byte("other:" + name), wrapped
-	})
+	read := func(name string) ([]byte, error) {
+		// Each request captures the revision published by the preceding edit.
+		return readWithWordNav(func(name string) ([]byte, error) {
+			seen = append(seen, name)
+			return []byte("other:" + name), wrapped
+		})(name)
+	}
 	got, err := read(macWordNavModule)
 	assertMissingOptionalModuleRead(t, macWordNavModule, got, err)
 	if len(seen) != 0 {
@@ -111,7 +115,7 @@ func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
 		t.Fatalf("other asset = %q, %v; want the wrapped reader's result", got, err)
 	}
 	const body = "window.WsMacWordNav = {};"
-	if err := os.WriteFile(filepath.Join(gen, macWordNavModule), []byte(body), 0644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, macWordNavModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := read(macWordNavModule); err != nil || string(got) != body {

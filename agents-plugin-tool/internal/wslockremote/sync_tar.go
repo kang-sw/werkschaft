@@ -18,9 +18,8 @@
 // Failures reset the channel. tar_pull sends the requested file or directory
 // with its workspace-relative prefix, then EOF; fetch adds/overwrites only.
 //
-// Excludes share rsync semantics for basename * and ? globs and literal
-// anchored /paths, optionally ending in / for directories only. Other pattern
-// forms are refused. Relative in-tree symlinks are preserved; absolute targets
+// Excludes use portable segment globs, including whole ** segments, optionally
+// ending in / for directories only. Relative in-tree symlinks are preserved; absolute targets
 // are refused with relative-link guidance, since rsync would preserve their
 // controller-specific absolute path. A Windows receiver fails explicitly if it
 // cannot create a symlink; it never dereferences it as a fallback.
@@ -35,19 +34,17 @@ import (
 	"sort"
 )
 
-// Opener belongs to the controller control router. Open waits for opened or
-// FrameReset; it must not consume another operation's replies.
-type Opener interface {
-	Open(ctx context.Context, kind string, argv []string, path string) (*Channel, error)
-}
-
+// SyncOptions is the legacy mux push adapter. New controllers use SyncPlan and
+// SelectSyncDriver; existing channel-only callers retain this narrow API.
 type SyncOptions struct {
-	LocalRoot string
-	Dirs      []string
-	Excludes  []string
-	Transport string // "rsync" or "tar"
-	BridgeExe string
-	Rsync     string
+	LocalRoot     string
+	Dirs          []string
+	Excludes      []string
+	Transport     string // "rsync" or "tar"
+	BridgeExe     string
+	Rsync         string
+	SymlinkPolicy string
+	ContentCheck  bool
 }
 
 func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
@@ -57,30 +54,34 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 	if opts.Transport != "tar" && opts.Transport != "rsync" {
 		return fmt.Errorf("unknown sync transport %q", opts.Transport)
 	}
+	policy, err := symlinkPolicy([]string{opts.SymlinkPolicy})
+	if err != nil {
+		return err
+	}
 	root, err := canonicalRoot(opts.LocalRoot)
 	if err != nil {
 		return err
 	}
 	for _, dir := range opts.Dirs {
-		dir, err := ValidateRelPath(dir)
+		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
 			return err
 		}
-		p, i, err := safeInfo(root, dir)
+		p, i, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
 		if !i.IsDir() {
 			return fmt.Errorf("sync path %q must be a directory", dir)
 		}
-		entries, err := scanTree(ctx, p, opts.Excludes, true)
+		entries, err := scanTree(ctx, p, opts.Excludes, true, policy)
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
 		}
-		if opts.Transport == "rsync" {
+		if opts.Transport == "rsync" && policy == SymlinkPreserve {
 			err = pushRsync(ctx, op, opts, p, dir)
 		} else {
-			err = pushTar(ctx, op, p, dir, entries, opts.Excludes)
+			err = pushTar(ctx, op, p, dir, entries, opts.Excludes, policy, opts.ContentCheck)
 		}
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
@@ -94,7 +95,7 @@ func abortOnCancel(ctx context.Context, ch *Channel) func() {
 	return func() { stop() }
 }
 
-func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string) (err error) {
+func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string, policy string, contentCheck bool) (err error) {
 	ch, err := op.Open(ctx, "tar_push", nil, dir)
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		return err
 	}
 	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(i.Mode().Perm()), Mtime: i.ModTime().Unix()}
-	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry}); err != nil {
+	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
 		return err
 	}
 	local := make(map[string]entry, len(entries))
@@ -139,6 +140,9 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 			return fmt.Errorf("missing delta entry")
 		}
 		item := *m.Entry
+		if excludedWireEntry(item, excludes) {
+			continue
+		}
 		want, ok := local[item.Path]
 		if !ok || want != item || seen[item.Path] {
 			return fmt.Errorf("invalid requested delta %q", item.Path)
@@ -157,7 +161,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		}
 		needed = append(needed, item)
 	}
-	if err = writeTar(ctx, ch, root, needed, metadata); err != nil {
+	if err = writeTar(ctx, ch, root, needed, metadata, policy); err != nil {
 		return err
 	}
 	if err = ch.CloseWrite(); err != nil {
@@ -174,7 +178,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 	return err
 }
 
-func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes []string, dir string) error {
+func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes []string, dir, policy string) error {
 	header, err := readMessage(ch)
 	if err != nil {
 		return err
@@ -182,7 +186,11 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if header.Entry == nil || header.Entry.Path != dir || header.Entry.Type != "dir" {
 		return fmt.Errorf("missing sync-directory metadata")
 	}
-	if err := validateEntry(*header.Entry); err != nil {
+	rootEntry := *header.Entry
+	if dir == "." {
+		rootEntry.Path = "sync-root"
+	}
+	if err := validateEntry(rootEntry); err != nil {
 		return err
 	}
 	if err := validateExcludes(header.Excludes); err != nil {
@@ -202,6 +210,18 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			return fmt.Errorf("missing manifest entry")
 		}
 		e := *m.Entry
+		if _, err := ValidateRelPath(e.Path); err != nil {
+			return err
+		}
+		if excludedArchiveEntry(root, e, excludes) {
+			continue
+		}
+		if e.Type == "link" && policy == SymlinkSkip {
+			continue
+		}
+		if e.Type == "link" && policy == SymlinkError {
+			return fmt.Errorf("symlink %q forbidden by symlink_policy error", e.Path)
+		}
 		if err := validateEntry(e); err != nil {
 			return err
 		}
@@ -213,7 +233,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		}
 		local[e.Path] = e
 	}
-	remote, err := scanTree(ctx, root, excludes, false)
+	remote, err := scanTree(ctx, root, excludes, false, policy)
 	if err != nil {
 		return err
 	}
@@ -234,7 +254,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		if ok && e.Type == old.Type {
 			switch e.Type {
 			case "file":
-				if e.Size == old.Size && e.Mtime == old.Mtime {
+				if e.Size == old.Size && e.Mtime == old.Mtime && !header.ContentCheck {
 					if e.Mode == old.Mode {
 						continue
 					}
@@ -259,7 +279,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
 		return err
 	}
-	if err := applyTar(ctx, root, ch, "", needed, excludes); err != nil {
+	if err := applyTar(ctx, root, ch, "", needed, excludes, policy); err != nil {
 		return err
 	}
 	if _, err := io.Copy(io.Discard, ch); err != nil {
@@ -281,7 +301,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			if replaced {
 				continue
 			}
-			if err := removeEntry(root, e.Path, excludes); err != nil {
+			if err := removeEntry(root, e.Path, excludes, policy); err != nil {
 				return err
 			}
 		}

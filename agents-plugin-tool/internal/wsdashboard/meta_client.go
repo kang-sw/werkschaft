@@ -42,10 +42,14 @@ func newMetaHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// verifiedMetaEndpoint reads dir's endpoint file and verifies /health (service
+// verifiedMetaEndpoint resolves the daemon endpoint and verifies /health (service
 // name and PID) before any Bearer token is sent to it.
-func verifiedMetaEndpoint(ctx context.Context, client *http.Client, dir string) (Endpoint, error) {
-	ep, err := ReadEndpoint(dir)
+func verifiedMetaEndpoint(ctx context.Context, client *http.Client, dir string, providers ...EndpointProvider) (Endpoint, error) {
+	var provider EndpointProvider
+	if len(providers) > 0 {
+		provider = providers[0]
+	}
+	ep, err := ReadEndpointFrom(dir, provider)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("%w: read endpoint: %v", ErrDaemonUnavailable, err)
 	}
@@ -58,7 +62,7 @@ func verifiedMetaEndpoint(ctx context.Context, client *http.Client, dir string) 
 	return ep, nil
 }
 
-func postMetaJSON(ctx context.Context, client *http.Client, dir, path string, reqBody, respBody any) error {
+func postMetaJSON(ctx context.Context, client *http.Client, dir, path string, reqBody, respBody any, providers ...EndpointProvider) error {
 	if client == nil {
 		client = newMetaHTTPClient(defaultMetaTimeout)
 	}
@@ -67,7 +71,7 @@ func postMetaJSON(ctx context.Context, client *http.Client, dir, path string, re
 		ctx, cancel = context.WithTimeout(ctx, defaultMetaTimeout)
 		defer cancel()
 	}
-	ep, err := verifiedMetaEndpoint(ctx, client, dir)
+	ep, err := verifiedMetaEndpoint(ctx, client, dir, providers...)
 	if err != nil {
 		return err
 	}
@@ -106,12 +110,12 @@ func postMetaJSON(ctx context.Context, client *http.Client, dir, path string, re
 
 // FetchAgentRecord asks the verified daemon for dir for replyID's record when
 // wsKey matches its stored WSKey.
-func FetchAgentRecord(ctx context.Context, client *http.Client, dir, replyID, wsKey string) (AgentRecordSnapshot, bool, error) {
+func FetchAgentRecord(ctx context.Context, client *http.Client, dir, replyID, wsKey string, providers ...EndpointProvider) (AgentRecordSnapshot, bool, error) {
 	var resp metaAgentRecordResponse
 	if err := postMetaJSON(ctx, client, dir, MetaAgentRecordPath, metaAgentRecordRequest{
 		ReplyID: replyID,
 		WSKey:   wsKey,
-	}, &resp); err != nil {
+	}, &resp, providers...); err != nil {
 		return AgentRecordSnapshot{}, false, err
 	}
 	if !resp.Found || resp.Record == nil {
@@ -122,14 +126,14 @@ func FetchAgentRecord(ctx context.Context, client *http.Client, dir, replyID, ws
 
 // CheckHostedDescendant asks the verified daemon for dir whether replyID (whose
 // stored WSKey must match wsKey) is a descendant of hostedReplyID.
-func CheckHostedDescendant(ctx context.Context, client *http.Client, dir, hostedReplyID, replyID, wsKey string, maxDepth int) (bool, error) {
+func CheckHostedDescendant(ctx context.Context, client *http.Client, dir, hostedReplyID, replyID, wsKey string, maxDepth int, providers ...EndpointProvider) (bool, error) {
 	var resp metaHostedDescendantResponse
 	if err := postMetaJSON(ctx, client, dir, MetaHostedDescendantPath, metaHostedDescendantRequest{
 		HostedReplyID: hostedReplyID,
 		ReplyID:       replyID,
 		WSKey:         wsKey,
 		MaxDepth:      maxDepth,
-	}, &resp); err != nil {
+	}, &resp, providers...); err != nil {
 		return false, err
 	}
 	return resp.Descendant, nil
@@ -137,11 +141,11 @@ func CheckHostedDescendant(ctx context.Context, client *http.Client, dir, hosted
 
 // HasAgentRecord asks the verified daemon for dir whether replyID has a
 // daemon-owned agent record.
-func HasAgentRecord(ctx context.Context, client *http.Client, dir, replyID string) (bool, error) {
+func HasAgentRecord(ctx context.Context, client *http.Client, dir, replyID string, providers ...EndpointProvider) (bool, error) {
 	var resp metaUnregisterCheckResponse
 	if err := postMetaJSON(ctx, client, dir, MetaUnregisterCheckPath, metaUnregisterCheckRequest{
 		ReplyID: replyID,
-	}, &resp); err != nil {
+	}, &resp, providers...); err != nil {
 		return false, err
 	}
 	return resp.HasAgentRecord, nil
@@ -149,11 +153,11 @@ func HasAgentRecord(ctx context.Context, client *http.Client, dir, replyID strin
 
 // RequestPruneRegistrations asks the verified daemon for dir to prune expired
 // session registrations using its in-memory agent metadata.
-func RequestPruneRegistrations(ctx context.Context, client *http.Client, dir string, retention time.Duration) (int, error) {
+func RequestPruneRegistrations(ctx context.Context, client *http.Client, dir string, retention time.Duration, providers ...EndpointProvider) (int, error) {
 	var resp metaPruneResponse
 	if err := postMetaJSON(ctx, client, dir, MetaPrunePath, metaPruneRequest{
 		RetentionNS: int64(retention),
-	}, &resp); err != nil {
+	}, &resp, providers...); err != nil {
 		return 0, err
 	}
 	return resp.Pruned, nil

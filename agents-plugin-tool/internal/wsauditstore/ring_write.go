@@ -115,11 +115,20 @@ func (r *ring) headerLine() ([]byte, error) {
 		}
 	}
 	l.mu.Unlock()
+	st.Baselines = r.baselineSnapshot()
+	r.view.RLock()
+	st.WindowLost = r.windowLost
+	r.view.RUnlock()
+	var err error
+	st.History, err = r.headerHistory()
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(st.Lost, func(i, j int) bool { return st.Lost[i].String() < st.Lost[j].String() })
 	if !r.lastSeen.IsZero() {
 		st.LastSeen = r.lastSeen.UTC().Format(time.RFC3339Nano)
 	}
-	return encodeLine(line{T: lineHeader, V: RingSchemaVersion, Session: r.session, State: &st})
+	return encodeRecoveryHeader(line{T: lineHeader, V: RingSchemaVersion, Session: r.session, State: &st})
 }
 
 func encodeLine(ln line) ([]byte, error) {
@@ -217,6 +226,9 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 		if r.file != nil {
 			_ = closeFile(r.file)
 		}
+		if cur >= 0 && r.seal != nil {
+			r.seal(&r.segs[cur])
+		}
 		r.file = f
 		r.segs = append(r.segs, segment{seq: seq})
 		written, werr := writeFile(f, header)
@@ -230,6 +242,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			return 0, werr
 		}
 		r.forceRotate = false
+		r.historyAnchored = true
 	}
 	// Open once per segment, never once per query. Read handles are independent
 	// of the append handle, so a slow query cannot serialize an append.
@@ -262,6 +275,9 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 	r.writeN = written
 	r.segs[len(r.segs)-1].size += int64(written)
 	r.bytes += int64(written)
+	if written > 0 {
+		r.segs[len(r.segs)-1].content = true
+	}
 	if werr != nil {
 		// A torn write must not glue the next record to its tail.
 		r.forceRotate = true
@@ -285,26 +301,7 @@ func (r *ring) dropOldest() (int64, error) {
 		}
 		return 0, err
 	}
-	r.segs = r.segs[1:]
-	r.bytes -= seg.size
-	r.led.mu.Lock()
-	for _, id := range r.ids[:seg.events] {
-		if id != nil {
-			delete(r.led.retained, *id)
-		}
-	}
-	r.led.mu.Unlock()
-	r.view.Lock()
-	r.invalidateView()
-	r.events = append([]eventIndex(nil), r.events[seg.events:]...)
-	r.ids = append([]*wsaudit.SourceID(nil), r.ids[seg.events:]...)
-	r.cut = true
-	rd := r.readers[seg.seq]
-	delete(r.readers, seg.seq)
-	r.view.Unlock()
-	if rd != nil {
-		rd.release()
-	}
+	r.detachSegment(seg.seq, false)
 	return seg.size, nil
 }
 

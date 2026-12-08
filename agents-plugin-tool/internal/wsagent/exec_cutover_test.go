@@ -15,7 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
- "github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -443,6 +443,7 @@ func TestClaudeExecCutoverDefaultsOn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.opts.Config.ConfigHome, "config.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(filepath.Join(h.opts.Config.ConfigHome, "config.json"))
 	if on, why := c.execRolloutOn(c.record()); on || !strings.Contains(why, "could not be read") {
 		t.Fatalf("config read error: on=%v, reason=%q", on, why)
 	}
@@ -655,13 +656,13 @@ func TestExecRolloutReadsTheConfigOnce(t *testing.T) {
 	c := h.runner.conv(st.ID)
 	rec := c.record()
 	resolver := c.rolloutResolver(rec)
-	// The counters are process-wide: only the cached-read site config
-	// loading goes through counts, and the least of a few runs stands, so
-	// another goroutine's reads do not.
+	// The counters are process-wide: config snapshots use ReadFileOnce at the
+	// current wsconfig site, and the least of a few runs stands, so another
+	// goroutine's reads do not.
 	configOps := func() int64 {
 		var n int64
 		for site, v := range wsstate.FileIOCounters() {
-			if strings.HasPrefix(site, "file_io_site:wsstate/read_cache.go:") {
+			if strings.HasPrefix(site, "file_io_site:wsconfig/ram_snapshot.go:") {
 				n += v
 			}
 		}
@@ -670,6 +671,9 @@ func TestExecRolloutReadsTheConfigOnce(t *testing.T) {
 	ops := func(f func()) int64 {
 		least := int64(-1)
 		for range 5 {
+			// Lead creation and earlier samples may have warmed the immutable
+			// snapshots. Start every sample with a fresh, uncached fixture.
+			wsconfig.CloseWatchers()
 			before := configOps()
 			f()
 			if d := configOps() - before; least < 0 || d < least {
@@ -703,6 +707,7 @@ func writeOverrides(t *testing.T, path string, values map[string]string) {
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 // A default (bare) harness command fingerprints the file the launch finds
@@ -710,18 +715,21 @@ func writeOverrides(t *testing.T, path string, values map[string]string) {
 // accepted by the gate, even when a stored report carries the same
 // unresolved fingerprint.
 func TestHarnessBinaryResolvesABareCommandOnPath(t *testing.T) {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	originalPath := os.Getenv("PATH")
 	dir := t.TempDir()
 	// This fixture verifies PATH identity and missing identity. Keep real
 	// machine installations outside the resolver's filesystem view.
 	oldResolver := harnessBinaryResolver
 	harnessBinaryResolver = wsexec.NewHarnessResolver(wsexec.HarnessResolverConfig{
-		Stat:func(path string)(os.FileInfo,error){
-			if strings.HasPrefix(path,dir+string(filepath.Separator)){return os.Stat(path)}
-			return nil,os.ErrNotExist
+		Stat: func(path string) (os.FileInfo, error) {
+			if strings.HasPrefix(path, dir+string(filepath.Separator)) {
+				return os.Stat(path)
+			}
+			return nil, os.ErrNotExist
 		},
 	})
-	t.Cleanup(func(){harnessBinaryResolver=oldResolver})
+	t.Cleanup(func() { harnessBinaryResolver = oldResolver })
 	bin := filepath.Join(dir, "codex")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"

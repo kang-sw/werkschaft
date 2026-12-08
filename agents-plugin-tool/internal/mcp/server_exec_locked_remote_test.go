@@ -33,6 +33,7 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 		{"fetch local", map[string]any{"exe": "remote", "fetch_paths": []string{"out"}}, "requires a remote profile"},
 		{"traversal", map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []string{"../src"}}, "relative"},
 		{"absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"/out"}}, "relative"},
+		{"fetch root", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"."}}, "relative"},
 		{"windows absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"C:/out"}}, "relative"},
 		{"bad array", map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []any{7}}, "string array"},
 	} {
@@ -46,6 +47,10 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_paths": []string{"out/bin"}})
 	if err != nil || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 {
 		t.Fatalf("%+v %v", spec, err)
+	}
+	rootSpec, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []any{"."}})
+	if err != nil || len(rootSpec.Sync) != 1 || rootSpec.Sync[0] != "." {
+		t.Fatalf("root sync=%+v err=%v", rootSpec, err)
 	}
 	root := t.TempDir()
 	s := NewServer(root, "test")
@@ -71,5 +76,101 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 				t.Fatal("stale reserved fields")
 			}
 		}
+	}
+}
+
+func TestExecLockedHoldMode(t *testing.T) {
+	for _, mode := range []any{"bad", 3, nil} {
+		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "mode": mode}); err == nil {
+			t.Fatalf("accepted %v", mode)
+		}
+	}
+	if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "mode": "hold"}); err == nil {
+		t.Fatal("hold without profile")
+	}
+	for _, field := range []string{"sync_dirs", "fetch_paths", "sync_mode", "job_breakaway"} {
+		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "profile": "builder", "mode": "hold", field: nil}); err == nil || !strings.Contains(err.Error(), field) {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "echo"})
+	if err != nil || spec.Mode != "run" {
+		t.Fatalf("%+v %v", spec, err)
+	}
+}
+
+func TestExecLockedHoldNestingOverlay(t *testing.T) {
+	setupRemoteLockProfiles(t, `{"builder":{"host":"build-host","remote_root":"/build"},"alias":{"host":"build-host","remote_root":"/build"},"other":{"host":"build-host","remote_root":"/other"}}`)
+	root := t.TempDir()
+	sentinel := `[{"profile":"builder","host":"build-host","remote_root":"/build","lane":"build","lease_id":"lease"}]`
+	for _, mode := range []string{"run", "hold"} {
+		for _, tc := range []struct {
+			profile, lane, raw string
+			reject             bool
+		}{
+			{"builder", "BUILD", sentinel, true}, {"alias", "build", sentinel, true},
+			{"builder", "test", sentinel, false}, {"other", "build", sentinel, false},
+			{"builder", "build", "broken", true},
+		} {
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: execjob.OverlayEnv(os.Environ(), map[string]string{"WS_LOCK_HOLD_CONTEXT": "broken"})})
+			args := map[string]any{"exe": "echo", "profile": tc.profile, "lane": tc.lane, "mode": mode}
+			spec, err := lockedLaunchSpec(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.remoteLockedLaunch("lead", "exec.locked", root, "", args, map[string]string{"WS_LOCK_HOLD_CONTEXT": tc.raw}, spec, false, execjob.Reach{})
+			if tc.reject {
+				if err == nil || !strings.Contains(err.Error(), "hold_nesting") {
+					t.Fatalf("%+v: %v", tc, err)
+				}
+			} else if err != nil {
+				t.Fatalf("%+v: %v", tc, err)
+			}
+		}
+	}
+	// Local parsing never interprets a remote hold sentinel.
+	t.Setenv("WS_LOCK_HOLD_CONTEXT", "broken")
+	if _, err := lockedLaunchSpec(map[string]any{"exe": "echo"}); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "profile": "builder", "mode": "hold"})
+	if err != nil || spec.Mode != "hold" {
+		t.Fatalf("%+v %v", spec, err)
+	}
+}
+
+func TestExecLockedHoldFormat(t *testing.T) {
+	var b strings.Builder
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{LockDomain: "domain", LockMode: "hold", LockLane: "build"}}
+	formatHostedLock(&b, v)
+	if !strings.Contains(b.String(), "mode: hold") {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	v.LockMode = "run"
+	formatHostedLock(&b, v)
+	if strings.Contains(b.String(), "mode:") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestExecLockedHoldLocalShell(t *testing.T) {
+	setupRemoteLockProfiles(t, `{"builder":{"host":"build-host","remote_root":"/build"}}`)
+	root := t.TempDir()
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: os.Environ()})
+	spec, err := lockedLaunchSpec(map[string]any{"cmd": "echo held", "profile": "builder", "mode": "hold"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.remoteLockedLaunch("lead", "exec.locked", root, "", map[string]any{"cmd": "echo held"}, nil, spec, false, execjob.Reach{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := execjob.ShellArgv("echo held", os.Environ())
+	if err != nil || strings.Join(req.Argv, "|") != strings.Join(want, "|") || spec.Shell {
+		t.Fatalf("argv=%q want=%q shell=%v err=%v", req.Argv, want, spec.Shell, err)
+	}
+	if _, err := s.remoteLockedLaunch("lead", "exec.locked", root, "", map[string]any{"cmd": "echo held"}, nil, spec, true, execjob.Reach{}); err == nil {
+		t.Fatal("read-only hold allowed")
 	}
 }

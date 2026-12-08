@@ -33,7 +33,24 @@ var (
 	ErrBusy           = errors.New("wslock: controller already has an attempt")
 )
 
+// Workspace identifies an isolated remote workspace. Nil metadata means a legacy
+// or local attempt whose workspace cannot safely be inferred by a pruner.
+type Workspace struct {
+	Project     string `json:"project"`
+	WorktreeKey string `json:"worktree_key"`
+	Lane        string `json:"lane"`
+}
+
+func copyWorkspace(w *Workspace) *Workspace {
+	if w == nil {
+		return nil
+	}
+	v := *w
+	return &v
+}
+
 type Options struct {
+	Workspace *Workspace
 	// QueuedCancel publishes an optional atomic queued-cancellation gate.
 	QueuedCancel bool
 	Heartbeat    time.Duration
@@ -80,6 +97,7 @@ type peer struct {
 	phase       string
 	metaMu      sync.RWMutex
 	slotMeta    slotMeta
+	workspace   *Workspace
 }
 
 func (p *peer) metadata() slotMeta {
@@ -88,14 +106,21 @@ func (p *peer) metadata() slotMeta {
 	return p.slotMeta
 }
 
+func (p *peer) workspaceIdentity() *Workspace {
+	p.metaMu.RLock()
+	defer p.metaMu.RUnlock()
+	return copyWorkspace(p.workspace)
+}
+
 type record struct {
-	Version   int      `json:"version"`
-	Identity  Identity `json:"identity"`
-	Capacity  int      `json:"capacity"`
-	Priority  string   `json:"priority"`
-	Exclusive bool     `json:"exclusive"`
-	Slot      int      `json:"slot,omitempty"`
-	Slots     []int    `json:"slots,omitempty"`
+	Workspace *Workspace `json:"workspace,omitempty"`
+	Version   int        `json:"version"`
+	Identity  Identity   `json:"identity"`
+	Capacity  int        `json:"capacity"`
+	Priority  string     `json:"priority"`
+	Exclusive bool       `json:"exclusive"`
+	Slot      int        `json:"slot,omitempty"`
+	Slots     []int      `json:"slots,omitempty"`
 }
 type entry struct {
 	boot, id, phase, name string
@@ -154,6 +179,7 @@ func New(dir string, options Options) (*Lock, error) {
 	if options.Now == nil {
 		options.Now = monotonicNow
 	}
+	options.Workspace = copyWorkspace(options.Workspace)
 	l := &Lock{dir: dir, options: options, peers: make(map[string]*peer)}
 	l.io.mkdirs.Add(1)
 	if err = os.MkdirAll(dir, 0700); err != nil {
@@ -311,6 +337,7 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 		l.peers[e.id] = p
 	}
 	p.metaMu.Lock()
+	p.workspace = copyWorkspace(r.Workspace)
 	p.slotMeta = slotMeta{Legacy: r.Capacity <= 0, Slot: r.Slot, Slots: r.Slots,
 		Exclusive: r.Exclusive, Priority: r.Priority, Capacity: r.Capacity}
 	p.metaMu.Unlock()
@@ -456,7 +483,7 @@ func (a *Lease) publish(phase string) error {
 		a.Slots = nil
 		a.Slot = 0
 	}
-	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(),
+	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(), Workspace: a.lock.options.Workspace,
 		Capacity: a.Capacity, Priority: a.Priority, Exclusive: a.Exclusive, Slot: a.Slot, Slots: a.Slots})
 	if err != nil {
 		return err

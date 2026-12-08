@@ -40,10 +40,13 @@ func missingCodexSession(err error) bool {
 			(strings.Contains(msg, "no rollout found") || strings.Contains(msg, "thread not found")))
 }
 
-// queueNativeRecoveryRestore reads only the bounded transcript ring. The
-// deterministic summary needs no subprocess and no worktree file rereads.
+// queueNativeRecoveryRestore combines rolling ring dialog with current-window
+// audit evidence, without a subprocess or worktree file rereads.
 func (c *conv) queueNativeRecoveryRestore() {
 	rec := c.record()
+	// Sync startup has no process; an async rejection can still have accepted
+	// capture work. The shared barrier skips absent pipelines and bounds live ones.
+	tools := c.captureCompactionEvidence(rec.ReplyID)
 	var history []wslive.RingRecord
 	if page, err := wslive.ReadRingPage(filepath.Join(c.dir, "ring"), "", wslive.RingHistoryCap); err == nil {
 		// A fresh native thread has no context from prior native compactions.
@@ -57,7 +60,8 @@ func (c *conv) queueNativeRecoveryRestore() {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: native history fallback ring: %v\n", rec.ReplyID, err)
 	}
 	dialog := wscompact.BuildRingDialog(history, "ring")
-	summary := wscompact.BuildWorkerFallbackSummary(history, rec.Root)
+	transcript := recoveryEvidenceTranscript(dialog, tools, rec.WSKey)
+	summary := wscompact.BuildEvidenceFallbackSummary(history, rec.Root, transcript, rec.WSKey)
 	initial, latest := rec.InitialPrompt, rec.LatestInstruction
 	if !rec.Lead && initial == "" {
 		initial, latest = workerTaskFromRing(history)
@@ -67,7 +71,7 @@ func (c *conv) queueNativeRecoveryRestore() {
 	}
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead: rec.Lead, Ticket: dialog.Ticket, InitialPrompt: initial, LatestInstruction: latest,
-		Prose: summary.Prose, Dialog: dialog.Dialog,
+		Prose: summary.Prose, Dialog: dialog.Dialog, Transcript: transcript,
 	})
 	note := restartRestoreMarker
 	if c.r.opts.RestoreBundle == nil {

@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-clip-solvers", "vrm-actuators", "vrm-avatar", "vrm"];
+const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-clip-solvers", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm"];
 const loadThree = async () => (await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href)).THREE;
 
 function load(modules, globals = {}) {
@@ -193,12 +193,12 @@ function bustVrm(THREE, fullBody) {
   const vals = new Map();
   return {
     meta: { metaVersion: "1" }, scene: root, bones,
-    humanoid: { getNormalizedBoneNode: name => bones.get(name) || null },
+    humanoid: { getNormalizedBoneNode: name => bones.get(name) || null, update() { root.updateMatrixWorld(true); } },
     expressionManager: {
       presetExpressionMap: presets, customExpressionMap: {}, expressions: Object.keys(presets).map(expressionName => ({ expressionName })),
-      setValue: (k, v) => vals.set(k, v), getValue: k => vals.get(k) ?? 0
+      setValue: (k, v) => vals.set(k, v), getValue: k => vals.get(k) ?? 0, update() {}
     },
-    lookAt: { target: null },
+    lookAt: { target: null, update() {} },
     update() { root.updateMatrixWorld(true); }
   };
 }

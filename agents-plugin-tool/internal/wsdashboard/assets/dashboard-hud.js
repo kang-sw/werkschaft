@@ -11,6 +11,14 @@
   };
   var HUD_ANIMATION_STATE_KEY = { thinking: "ws-ring-chase", tool: "ws-ring-chase" };
   var hudRegistry = {}, hudEdges = [], hudHoveredId = "", hudFoldedHovered = false, hudFoldedBtn = null, hudFoldedCount = 0, hudLead = "", hudBound = false, hudRO = null, hudRaf = 0, hudDrawn = "", hudRedraw = true;
+  // Background exec badges: hudXk holds the >= 1m exec groups fed by the bg exec
+  // monitor's list reads (bgXkPull) and re-projects the tree when they change;
+  // hudXkRoots gates those reads on the HUD showing agents.
+  var XB = window.WsHudExecBadges || null, hudXkRoots = 0, hudXkOwners = new Map();
+  var hudXk = XB ? XB.createController({
+    onChange: function () { if (typeof agProject === "function") agProject(); },
+    hidden: function () { return typeof pageHidden === "function" ? pageHidden() : !!doc.hidden; }
+  }) : null;
 
   function hudCanControl() {
     return typeof root !== "undefined" && root.hasAttribute("data-can-control");
@@ -165,22 +173,39 @@
     entry.el = btn;
     hudRegistry[node.id] = entry;
   }
-  function hudReconcile(parent, nodes, existing, ownMeta, parentId, seen) {
+  // hudXkPut places exec badge groups at parent.children[at...] and returns the
+  // index after them; an agent's groups trail its child agents.
+  function hudXkPut(parent, groups, at, existing, parentId, seen, owner) {
+    (groups || []).forEach(function (g, k) {
+      var wrap = XB.renderBadge(doc, existing[g.id] || null, g, owner, wsT);
+      if (parent.children[at + k] !== wrap) parent.insertBefore(wrap, parent.children[at + k] || null);
+      seen[g.id] = true;
+      hudRegistry[g.id] = { data: {}, xk: g, owner: owner, el: wrap.firstElementChild.firstElementChild };
+      if (parentId) hudEdges.push([parentId, g.id]);
+    });
+    return at + (groups ? groups.length : 0);
+  }
+  function hudReconcile(parent, nodes, existing, ownMeta, parentId, seen, lead, tail, owner) {
+    // Lead-owned groups lead .hud-roots; offsetting the agents by their count
+    // keeps unchanged agents unmoved, so ring phases survive a badge appearing.
+    var off = hudXkPut(parent, lead, 0, existing, "", seen, hudLead);
     nodes.forEach(function (node, i) {
       var wrap = existing[node.id] || hudBuildNode();
-      var moved = parent.children[i] !== wrap;
-      if (moved) parent.insertBefore(wrap, parent.children[i] || null);
+      var moved = parent.children[off + i] !== wrap;
+      if (moved) parent.insertBefore(wrap, parent.children[off + i] || null);
       hudUpdateNode(wrap, node, ownMeta, moved);
       seen[node.id] = true;
       if (parentId) hudEdges.push([parentId, node.id]);
       var children = Array.isArray(node.children) ? node.children : [];
+      var xg = node.replyId ? hudXkOwners.get(node.replyId) : null;
       var kidsEl = wrap.querySelector(":scope > .tree-kids");
-      if (children.length) {
+      if (children.length || (xg && xg.length)) {
         if (!kidsEl) { kidsEl = doc.createElement("div"); kidsEl.className = "tree-kids"; wrap.appendChild(kidsEl); }
-        hudReconcile(kidsEl, children, existing, ownMeta, node.id, seen);
+        hudReconcile(kidsEl, children, existing, ownMeta, node.id, seen, null, xg, node.label || node.id || "");
       } else if (kidsEl) kidsEl.remove();
     });
-    for (var r = parent.children.length - 1; r >= nodes.length; r--) {
+    var end = hudXkPut(parent, tail, off + nodes.length, existing, parentId, seen, owner);
+    for (var r = parent.children.length - 1; r >= end; r--) {
       var extra = parent.children[r];
       if (!extra.classList || !extra.classList.contains("hud-folded")) extra.remove();
     }
@@ -350,6 +375,12 @@
     if (hudFoldedBtn && hudFoldedBtn.classList) hudFoldedBtn.classList.remove("is-hovered");
     var d = entry.data;
     tt.textContent = "";
+    if (entry.xk) {
+      XB.fillTooltip(doc, tt, entry.xk, entry.owner, Date.now(), wsT);
+      tt.hidden = false;
+      hudPositionTooltip(tt, entry.el, false);
+      return;
+    }
     var head = doc.createElement("div"); head.className = "tt-head";
     var hb = doc.createElement("span"); hb.className = "hb sm";
     if (d.harness) hb.setAttribute("data-h", d.harness);
@@ -577,6 +608,11 @@
         var btn = e.target && e.target.closest && e.target.closest(".hud-node");
         if (!btn) return;
         var id = btn.getAttribute("data-id"), entry = hudRegistry[id];
+        if (entry && entry.xk) {
+          hudHideTooltip();
+          if (typeof window.wsBgExecJump === "function") window.wsBgExecJump(entry.xk.ids[0], btn, entry.xk.ids);
+          return;
+        }
         if (entry && entry.data.linked && entry.data.replyId) {
           hudHideTooltip();
           var href = "/s/" + encodeURIComponent(entry.data.replyId);
@@ -636,7 +672,9 @@
         existing[btn.getAttribute("data-id")] = btn.parentElement.parentElement;
       });
       var seen = Object.create(null);
-      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen);
+      hudXkRoots = hud.roots.length;
+      hudXkOwners = hudXk && hudXkRoots ? XB.byOwner(hudXk.groups()) : new Map();
+      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen, hudXkOwners.get(rid), null, "");
       Object.keys(hudRegistry).forEach(function (id) { if (!seen[id]) delete hudRegistry[id]; });
       hudUpdateFolded(rootsEl, hud.roots.length > 0 ? hud.folded : 0);
     }
@@ -651,6 +689,7 @@
       else hudHideTooltip();
     }
     hudScheduleConnectors();
+    if (hudXkRoots && typeof bgXkPull === "function") bgXkPull();
     return { visibleCount: hud.roots.length, folded: hud.folded, completed: hud.completed, observationEnded: hud.observationEnded, peers: hud.peers };
   }
   function hudReset() {
@@ -670,5 +709,7 @@
     hudConfirm = Object.create(null);
     hudRegistry = {}; hudEdges = []; hudHoveredId = ""; hudFoldedHovered = false;
     hudFoldedBtn = null; hudFoldedCount = 0; hudLead = ""; hudDrawn = ""; hudRedraw = true;
+    if (hudXk) hudXk.reset();
+    hudXkRoots = 0; hudXkOwners = new Map();
   }
   window.wsHud = { project: hudProject, drawConnectors: hudScheduleConnectors, hideTooltip: hudHideTooltip, reset: hudReset };

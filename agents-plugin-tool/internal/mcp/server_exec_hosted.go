@@ -18,7 +18,7 @@ import (
 // execToolNames are every exec tool callExec dispatches.
 var execToolNames = []string{
 	"exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-	"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
+	"exec.run", "exec.probe", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
 }
 
 // errNoHostedExec refuses a hosted exec tool on a connection without the
@@ -47,7 +47,7 @@ func (s *Server) execJobs() *execjob.Hosted {
 // elsewhere; the legacy readers find a hosted job by its key first.
 func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
 	switch name {
-	case "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
+	case "exec.run", "exec.probe", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callHostedExec(ctx, id, name, args, meta)
 	case "exec.shell":
 		if family, _ := execShellFamily(args); !family.legacy {
@@ -111,6 +111,14 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		return toolTextResponse(id, fmt.Sprintf("exec_id: %s\nstatus: %s\n%s\n", v.ID, hostedStatus(v), written), nil)
 	}
 
+	var probe *execjob.ProbeSpec
+	if name == "exec.probe" {
+		var err error
+		probe, err = probeLaunchSpec(args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
 	var lock *execjob.LockSpec
 	if name == "exec.locked" {
 		var err error
@@ -130,7 +138,12 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
-	if lock != nil && lock.Profile != "" {
+	if probe != nil {
+		req, err = s.remoteProbeLaunch(owner, name, root, cwdArg, args, overlay, probe, readOnly, reach)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	} else if lock != nil && lock.Profile != "" {
 		req, err = s.remoteLockedLaunch(owner, name, root, cwdArg, args, overlay, lock, readOnly, reach)
 		if err != nil {
 			return toolTextResponse(id, "", err)
@@ -447,6 +460,7 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	}
 	fmt.Fprintf(&b, "exec_id: %s\n", v.ID)
 	fmt.Fprintf(&b, "status: %s\n", hostedStatus(v))
+	formatHostedProbe(&b, v)
 	formatHostedLock(&b, v)
 	if v.Error != "" {
 		fmt.Fprintf(&b, "error: %s\n", v.Error)
@@ -515,6 +529,7 @@ func formatHostedList(views []execjob.HostedView, more int) string {
 			cmd = string([]rune(cmd)[:79]) + "…"
 		}
 		fmt.Fprintf(&b, "%s  %s  %d bytes  %s\n", v.ID, hostedStatus(v), v.Written[execjob.StreamCombined], cmd)
+		formatHostedProbe(&b, v)
 		formatHostedLock(&b, v)
 	}
 	if more > 0 {

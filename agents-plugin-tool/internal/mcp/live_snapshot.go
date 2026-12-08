@@ -286,10 +286,18 @@ func (ls *liveSession) isStopped() bool {
 func (ls *liveSession) stop() {
 	ls.halt()
 	_ = ls.outputRates.Close()
-	_ = ls.observedLog.Close()
+	ls.closeObservedLog()
 	if ls.slot != nil {
 		ls.slot.Close()
 	}
+}
+
+// closeObservedLog drains appends admitted before halt. Intake takes ringMu
+// under mu, so halt must release mu before this lock is acquired.
+func (ls *liveSession) closeObservedLog() {
+	ls.ringMu.Lock()
+	defer ls.ringMu.Unlock()
+	_ = ls.observedLog.Close()
 }
 
 // halt marks the session stopped and cancels its timer; it reports whether
@@ -332,7 +340,7 @@ func (h *liveHub) close() {
 func (ls *liveSession) finish() {
 	defer func() {
 		_ = ls.outputRates.Close()
-		_ = ls.observedLog.Close()
+		ls.closeObservedLog()
 	}()
 	if !ls.halt() || ls.slot == nil {
 		return

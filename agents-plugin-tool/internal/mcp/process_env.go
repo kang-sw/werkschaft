@@ -53,6 +53,13 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
+	// WebResearchMemo enables a one-second admission window for daemon servers.
+	WebResearchMemo bool
+	SessionRecords  *SessionRecordCaches
+	// Endpoint supplies the hosting daemon endpoint; nil keeps file discovery.
+	Endpoint wsdashboard.EndpointProvider
+	// RegistrationLookup serves daemon-indexed raw rows; misses read the file.
+	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
@@ -292,6 +299,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.inflightDone = make(chan struct{})
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
+	s.sessions.records = opts.SessionRecords
+	s.webResearchMemoEnabled = opts.WebResearchMemo
+	s.registrationLookup = opts.RegistrationLookup
+	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.sessions.doStates = s.existingDoStateStores
 	s.whiteboardSeen = opts.WhiteboardSeen

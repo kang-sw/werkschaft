@@ -185,7 +185,7 @@ func sourceSeqs(t *testing.T, s *Store, session string) []uint64 {
 // it is handed against the recovered boundary. Covered, the event is lost,
 // never appended late; past the boundary, or anchored on it, it is appended.
 func TestStoreAdmitsKeyedEventsByTheirSourceRecord(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	for seq := uint64(1); seq <= 4; seq++ {
 		mustAppend(t, s, sourced("sess", seq, wsaudit.KindToolCall))
@@ -228,7 +228,7 @@ func TestStoreAdmitsKeyedEventsByTheirSourceRecord(t *testing.T) {
 // restart, replay the holder's records, and append again — sequences stay
 // continuous and no retained source identity repeats.
 func TestStoreRestartReplayDedupsAndContinuesSequence(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	for seq := uint64(1); seq <= 5; seq++ {
 		mustAppend(t, s, sourced("sess", seq, wsaudit.KindToolCall))
@@ -271,7 +271,7 @@ func TestStoreRestartReplayDedupsAndContinuesSequence(t *testing.T) {
 // of source 10, append 11, restart and replay — 10 is not appended after 11,
 // the loss count is 1, and the compaction cut is unchanged.
 func TestStoreFailedWriteIsLossNeverLateAppend(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
 	writeFile = func(f *os.File, b []byte) (int, error) {
@@ -319,7 +319,7 @@ func TestStoreFailedWriteIsLossNeverLateAppend(t *testing.T) {
 }
 
 func TestCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	opts := func(o *Options) { o.Limits = smallLimits(64 * mib) }
 	ctx := context.Background()
 	id := wsaudit.SourceID{Source: "checkpoint-worker", Seq: 1}
@@ -378,7 +378,7 @@ func TestCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T) {
 // finalized boundary: a record at or below it without a retained identity
 // is loss, even across a restart.
 func TestStoreFinalizedBoundaryRefusesLateRecords(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
@@ -406,7 +406,7 @@ func TestStoreFinalizedBoundaryRefusesLateRecords(t *testing.T) {
 // past an anchor, a tee anchored below the boundary is loss, and one anchored
 // on it is still admitted.
 func TestStoreTeeAfterItsAnchorIsAdmitted(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
@@ -445,7 +445,7 @@ func TestStoreTeeAfterItsAnchorIsAdmitted(t *testing.T) {
 // RecordLoss and Finalize reach disk once the writer idles, with no further
 // record to carry them, and survive a restart.
 func TestStoreRecordLossAndBoundaryPersistWithoutALaterRecord(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
@@ -482,7 +482,7 @@ func TestStoreRecordLossAndBoundaryPersistWithoutALaterRecord(t *testing.T) {
 // TestStoreSingleFlushPersistsPendingControlLines pins that a single Flush
 // writes queued RecordLoss and Finalize control lines to disk before returning.
 func TestStoreSingleFlushPersistsPendingControlLines(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
@@ -510,7 +510,7 @@ func TestStoreSingleFlushPersistsPendingControlLines(t *testing.T) {
 func TestStoreRecoveryAnswersNeverWaitOnAWrite(t *testing.T) {
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	s.Close()
@@ -551,7 +551,7 @@ func TestStoreRecoveryAnswersNeverWaitOnAWrite(t *testing.T) {
 // TestStoreRefusesNewerRingFormat pins Decision 4: a ring holding a newer
 // schema version is not written.
 func TestStoreRefusesNewerRingFormat(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	dir := filepath.Join(root, "sess")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -581,7 +581,7 @@ func TestStoreRefusesNewerRingFormat(t *testing.T) {
 // append handle plus held segment readers: steady appends open nothing and
 // write no more than once each.
 func TestStoreRecoversIndependentRingsModesAndHeldHandle(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "audit")
+	root := filepath.Join(tempRoot(t), "audit")
 	s, _ := openTest(t, root, nil)
 	mustAppend(t, s, sourced("alpha", 1, wsaudit.KindToolCall))
 	mustAppend(t, s, sourced("beta", 1, wsaudit.KindToolCall))
@@ -625,7 +625,7 @@ func TestStoreRecoversIndependentRingsModesAndHeldHandle(t *testing.T) {
 
 // TestStoreTornTailIsTrimmed pins recovery from a torn last line.
 func TestStoreTornTailIsTrimmed(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
@@ -655,7 +655,7 @@ func TestStoreSlowOrFailingWriterNeverDelaysProducer(t *testing.T) {
 		<-release
 		return orig(f, b)
 	}
-	s, log := openTest(t, t.TempDir(), func(o *Options) { o.QueueDepth = 4 })
+	s, log := openTest(t, tempRoot(t), func(o *Options) { o.QueueDepth = 4 })
 	start := time.Now()
 	var full int
 	for seq := uint64(1); seq <= 200; seq++ {
@@ -674,7 +674,7 @@ func TestStoreSlowOrFailingWriterNeverDelaysProducer(t *testing.T) {
 	}
 
 	writeFile = func(*os.File, []byte) (int, error) { return 0, errors.New("disk gone") }
-	s2, log2 := openTest(t, t.TempDir(), nil)
+	s2, log2 := openTest(t, tempRoot(t), nil)
 	start = time.Now()
 	for seq := uint64(1); seq <= 20; seq++ {
 		if err := s2.Append(context.Background(), sourced("sess", seq, wsaudit.KindToolCall).Envelope); err != nil {
@@ -695,7 +695,7 @@ func TestStoreSlowOrFailingWriterNeverDelaysProducer(t *testing.T) {
 // bounded handful at rotation and eviction.
 func TestStoreFileOpsPerAppendedEvent(t *testing.T) {
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 64 * kib, Retention: MinRetention}
-	s, _ := openTest(t, t.TempDir(), func(o *Options) { o.Limits = lim })
+	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.Limits = lim })
 	body := strings.Repeat("x", 60*1024)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
@@ -743,7 +743,7 @@ func TestStoreFileOpsPerAppendedEvent(t *testing.T) {
 // retained on a clean run; once capture finalizes past that position, a
 // replayed sibling is a duplicate and one never appended is loss.
 func TestStoreSiblingsOfOneSourceRecordAreAllRetained(t *testing.T) {
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	ctx := context.Background()
 	for ord := 0; ord < 3; ord++ {
 		it := sourced("sess", 5, wsaudit.KindToolCall)
@@ -781,7 +781,7 @@ func TestStoreSiblingsOfOneSourceRecordAreAllRetained(t *testing.T) {
 // restart; a key normalized twice does not, and a short literal ID still
 // resolves to itself.
 func TestStoreDisplayKeyLookupNormalizesRawIDsExactlyOnce(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	session := strings.Repeat("s", 300) // a raw session ID past the identifier bound
 	rawID, rawCall, rawParent := strings.Repeat("i", 300), strings.Repeat("c", 300), strings.Repeat("p", 300)
@@ -834,7 +834,7 @@ func TestStoreJobsRunInCallOrder(t *testing.T) {
 		<-tokens
 		return orig(f, b)
 	}
-	s, _ := openTest(t, t.TempDir(), func(o *Options) { o.QueueDepth = 2 })
+	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.QueueDepth = 2 })
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	<-entered // the writer is inside the write of 1
@@ -871,7 +871,7 @@ func TestStoreJobsRunInCallOrder(t *testing.T) {
 // producers: every control job accepted before Close reaches disk.
 func TestStoreCloseDrainsEveryAcceptedJob(t *testing.T) {
 	for round := 0; round < 20; round++ {
-		root := t.TempDir()
+		root := tempRoot(t)
 		s, _ := openTest(t, root, nil)
 		mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 		flush(t, s)
@@ -919,7 +919,7 @@ func bigRecord(session string, seq uint64, lim Limits) item {
 // replayed RecordLoss of that identity is not counted again.
 func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
-	root := t.TempDir()
+	root := tempRoot(t)
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
 	hold := make(chan struct{})
@@ -974,7 +974,7 @@ func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
 // counted again across a restart.
 func TestStoreLostSetFoldsIntoABoundedHeader(t *testing.T) {
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
@@ -1025,7 +1025,7 @@ func TestStoreLostSetFoldsIntoABoundedHeader(t *testing.T) {
 // and still appended when not — before and after a restart.
 func TestStoreSparseLossesNeverSettleUnseenIdentities(t *testing.T) {
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, log := openTest(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
 	const top = 3000
@@ -1069,7 +1069,7 @@ func TestStoreSparseLossesNeverSettleUnseenIdentities(t *testing.T) {
 // next write opens a new segment with a valid header instead of appending
 // headerless lines, and every event survives another restart.
 func TestStoreTornHeaderNeverLeavesAHeaderlessLiveSegment(t *testing.T) {
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, nil)
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
@@ -1124,7 +1124,7 @@ func TestStoreBurstOfControlLinesNeverOverflowsASegment(t *testing.T) {
 		mu.Unlock()
 		return orig(f, b)
 	}
-	root := t.TempDir()
+	root := tempRoot(t)
 	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
 	mustAppend(t, s, bigRecord("sess", 1, lim))
@@ -1179,7 +1179,7 @@ func TestStoreQueueFullNeverWaitsOnTheLog(t *testing.T) {
 		return orig(f, b)
 	}
 	logw := &blockingLog{release: make(chan struct{})}
-	s, err := Open(Options{Root: t.TempDir(), Log: logw, SweepInterval: -1, QueueDepth: 2})
+	s, err := Open(Options{Root: tempRoot(t), Log: logw, SweepInterval: -1, QueueDepth: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1212,7 +1212,7 @@ func TestStoreQueueFullNeverWaitsOnTheLog(t *testing.T) {
 func TestStoreReadsNeverWaitOnAWrite(t *testing.T) {
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
-	s, _ := openTest(t, t.TempDir(), nil)
+	s, _ := openTest(t, tempRoot(t), nil)
 	first := sourced("sess", 1, wsaudit.KindToolCall)
 	first.CallID = "call-1"
 	mustAppend(t, s, first)
