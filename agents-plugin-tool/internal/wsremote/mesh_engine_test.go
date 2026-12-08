@@ -197,6 +197,9 @@ func TestMeshEngineDeliveryConsumedAndDirectory(t *testing.T) {
 	}
 	b.directory.label("session", "renamed")
 	b.bridge.NotifyDirectoryChanged()
+	b.syncDirectory()
+	b.advance(defaultDirectoryDebounceDelay)
+	b.syncDirectory()
 	wstestutil.Wait(t, "mesh directory delta", func() (bool, string) {
 		for _, p := range a.mailbox.MeshPeers("session") {
 			if p.Address == h && p.SessionLabel == "renamed" {

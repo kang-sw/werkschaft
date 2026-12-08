@@ -79,6 +79,8 @@ type MeshEngine struct {
 	view         atomic.Pointer[MeshStatus]
 	loop         *MeshLoopDetector
 	wake         chan struct{}
+	dirTimerWake chan struct{}
+	dirImmediate atomic.Bool
 	calls        chan meshEngineCall
 	reads        chan meshRead
 	done         chan struct{}
@@ -89,28 +91,31 @@ type MeshEngine struct {
 	peerFeatures atomic.Pointer[map[string]map[string]bool]
 
 	// Actor-owned state.
-	binding         meshBinding
-	bound           bool
-	ready           bool
-	roster          *account.Roster
-	head            account.Head
-	peers           map[string]meshEnginePeer
-	capSeen         map[string]bool
-	sessions        map[string]SessionDirectoryEntry
-	directory       []SessionDirectoryEntry
-	enabled, paused bool
-	pauseSeq        uint64
-	pausedBy        string
-	warnings        map[string]MeshRosterWarning
-	ws              *websocket.Conn
-	socketCancel    context.CancelFunc
-	flushed         bool
-	flights         map[string]MeshOutboxRow
-	nextRetry       time.Time
-	nextPing        time.Time
-	nextNoticeRetry time.Time
-	backoff         time.Duration
-	state           ConnectionState
+	binding          meshBinding
+	bound            bool
+	ready            bool
+	roster           *account.Roster
+	head             account.Head
+	peers            map[string]meshEnginePeer
+	capSeen          map[string]bool
+	sessions         map[string]SessionDirectoryEntry
+	directory        []SessionDirectoryEntry
+	dirDebounce      directoryDebouncer
+	dirPending       []SessionDirectoryEntry
+	enabled, paused  bool
+	pauseSeq         uint64
+	pausedBy         string
+	warnings         map[string]MeshRosterWarning
+	ws               *websocket.Conn
+	socketCancel     context.CancelFunc
+	flushed          bool
+	flights          map[string]MeshOutboxRow
+	nextRetry        time.Time
+	nextPing         time.Time
+	nextNoticeRetry  time.Time
+	backoff          time.Duration
+	shutdownDeadline time.Time
+	state            ConnectionState
 }
 
 func (b *Bridge) initMesh() {
@@ -118,8 +123,10 @@ func (b *Bridge) initMesh() {
 	if !ok || m.MeshStore() == nil {
 		return
 	}
+	dirTimerWake := make(chan struct{}, 1)
 	e := &MeshEngine{bridge: b, store: m.MeshStore(), notice: b.opts.MeshNotice,
-		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), calls: make(chan meshEngineCall),
+		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), dirTimerWake: dirTimerWake,
+		dirDebounce: newDirectoryDebouncer(b.opts, dirTimerWake), calls: make(chan meshEngineCall),
 		reads: make(chan meshRead, 128), done: make(chan struct{}),
 		peers: map[string]meshEnginePeer{}, capSeen: map[string]bool{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
 		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
@@ -258,6 +265,7 @@ func (e *MeshEngine) publishStatus() {
 	sort.Slice(v.RosterWarnings, func(i, j int) bool { return v.RosterWarnings[i].HostID < v.RosterWarnings[j].HostID })
 	e.view.Store(&v)
 	if prev != nil && (prev.Available != v.Available || prev.MeshEnabled != v.MeshEnabled) {
+		e.bridge.markDirectoryImmediate()
 		signalBridge(e.bridge.directoryWake)
 	}
 }
@@ -282,6 +290,33 @@ func (e *MeshEngine) call(ctx context.Context, fn func(context.Context) error) e
 	case <-e.done:
 		return ErrClosed
 	}
+}
+func (e *MeshEngine) flushPendingDirectoryOnShutdown(ctx context.Context) {
+	if !e.started.Load() {
+		return
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	_ = e.call(ctx, func(context.Context) error {
+		if hasDeadline {
+			e.shutdownDeadline = deadline
+			defer func() { e.shutdownDeadline = time.Time{} }()
+		}
+		drainWake := false
+		select {
+		case <-e.wake:
+			e.refreshAttachmentCapabilities()
+			drainWake = true
+		default:
+		}
+		if e.dirDebounce.active || drainWake {
+			e.dirImmediate.Store(true)
+			if err := e.refresh(); err != nil {
+				e.resetDirDebounce()
+				return err
+			}
+		}
+		return nil
+	})
 }
 func (e *MeshEngine) SetEnabled(enabled bool) (MeshStatus, error) {
 	err := e.call(context.Background(), func(context.Context) error {
@@ -309,6 +344,7 @@ func (e *MeshEngine) ResetBreakers(pairID string) MeshStatus {
 func (e *MeshEngine) run(ctx context.Context) {
 	e.started.Store(true)
 	defer func() {
+		e.resetDirDebounce()
 		e.disconnect()
 		e.readers.Wait()
 		e.bound = false
@@ -346,6 +382,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 			c.done <- err
 		case <-e.wake:
 			e.refreshAttachmentCapabilities()
+		case <-e.dirTimerWake:
 		case <-outbox:
 		case r := <-e.reads:
 			if r.connection != e.ws {
@@ -499,12 +536,39 @@ func (e *MeshEngine) refresh() error {
 		e.ready = true
 	}
 	e.publishGate()
+	remoteNext := FilterRemoteSessions(nextDir)
 	if e.flushed && e.ws != nil {
-		for id := range peers {
-			if _, ok := oldPeers[id]; !ok {
-				if err = e.sendSnapshot(id); err != nil {
-					return err
+		var newPeers []string
+		existingPeers := map[string]meshEnginePeer{}
+		for id, peer := range peers {
+			if _, ok := oldPeers[id]; ok {
+				existingPeers[id] = peer
+			} else {
+				newPeers = append(newPeers, id)
+			}
+		}
+		sort.Strings(newPeers)
+		// Flush current deltas to surviving peers before a new peer snapshot
+		// baseline so an A->B->A revert cannot leave newcomers stuck on B, and
+		// skip removed peers that are no longer in e.peers.
+		if len(newPeers) > 0 && e.enabled {
+			if len(existingPeers) > 0 {
+				if up, rm := DiffSessionDirectories(e.directory, remoteNext); len(up)+len(rm) > 0 {
+					if err = e.sendDirectoryDeltaTo(existingPeers, up, rm); err != nil {
+						return err
+					}
 				}
+			}
+			e.resetDirDebounce()
+			e.directory = remoteNext
+		}
+		snapshotEntries := []SessionDirectoryEntry{}
+		if e.enabled {
+			snapshotEntries = remoteNext
+		}
+		for _, id := range newPeers {
+			if err = e.sendSnapshotWithEntries(id, snapshotEntries); err != nil {
+				return err
 			}
 		}
 		if e.head != r.Head() {
@@ -512,19 +576,71 @@ func (e *MeshEngine) refresh() error {
 				return err
 			}
 		}
-		if e.enabled {
-			up, remove := DiffSessionDirectories(e.directory, FilterRemoteSessions(nextDir))
-			if len(up)+len(remove) > 0 {
-				for id := range peers {
-					if err = e.sendPayload(id, MeshPayload{Kind: "directory_delta", Upsert: up, Remove: remove}); err != nil {
-						return err
-					}
-				}
-			}
+		if err = e.syncDirectoryDelta(remoteNext); err != nil {
+			return err
+		}
+	} else {
+		e.resetDirDebounce()
+		e.directory = remoteNext
+	}
+	e.head = r.Head()
+	return nil
+}
+
+func (e *MeshEngine) resetDirDebounce() {
+	e.dirDebounce.reset()
+	e.dirPending = nil
+	e.dirImmediate.Store(false)
+}
+
+func (e *MeshEngine) sendDirectoryDeltaTo(peers map[string]meshEnginePeer, upsert []SessionDirectoryEntry, remove []string) error {
+	for id := range peers {
+		if err := e.sendPayload(id, MeshPayload{Kind: "directory_delta", Upsert: upsert, Remove: remove}); err != nil {
+			return err
 		}
 	}
-	e.directory = FilterRemoteSessions(nextDir)
-	e.head = r.Head()
+	return nil
+}
+
+func (e *MeshEngine) sendDirectoryDelta(upsert []SessionDirectoryEntry, remove []string) error {
+	return e.sendDirectoryDeltaTo(e.peers, upsert, remove)
+}
+
+func (e *MeshEngine) syncDirectoryDelta(remoteNext []SessionDirectoryEntry) error {
+	if !e.enabled {
+		e.resetDirDebounce()
+		e.directory = remoteNext
+		return nil
+	}
+	immediate := e.dirImmediate.Swap(false)
+	up, remove := DiffSessionDirectories(e.directory, remoteNext)
+	if len(up) == 0 && len(remove) == 0 {
+		e.resetDirDebounce()
+		e.directory = remoteNext
+		return nil
+	}
+	if immediate || hasDirectoryLifecycleChange(e.directory, remoteNext) || e.dirDebounce.due() {
+		if err := e.sendDirectoryDelta(up, remove); err != nil {
+			return err
+		}
+		e.resetDirDebounce()
+		e.directory = remoteNext
+		return nil
+	}
+	if e.dirDebounce.active {
+		upPending, rmPending := DiffSessionDirectories(e.dirPending, remoteNext)
+		if len(upPending) == 0 && len(rmPending) == 0 {
+			return nil
+		}
+	}
+	e.dirPending = remoteNext
+	if e.dirDebounce.schedule(e.bridge.opts.Now()) {
+		if err := e.sendDirectoryDelta(up, remove); err != nil {
+			return err
+		}
+		e.resetDirDebounce()
+		e.directory = remoteNext
+	}
 	return nil
 }
 
@@ -537,6 +653,7 @@ func (e *MeshEngine) failed() {
 	e.backoff = nextRelayBackoff(e.backoff, e.bridge.opts.RetryMax)
 }
 func (e *MeshEngine) disconnect() {
+	e.resetDirDebounce()
 	if e.socketCancel != nil {
 		e.socketCancel()
 		e.socketCancel = nil

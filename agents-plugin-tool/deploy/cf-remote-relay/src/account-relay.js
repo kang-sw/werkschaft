@@ -1,5 +1,6 @@
 import { directory, internalRequest } from "./account.js";
 import { equal } from "./account-records.js";
+import { invalidateMeshState } from "./mesh.js";
 
 export async function hostAuth(relay, host, token) {
   const env = relay.env;
@@ -26,10 +27,12 @@ async function closeEffect(relay, effect) {
   await relay.store.commit([["account-effect", "applied", { ...effect, pending: false }]]);
 }
 export async function recoverEffect(relay) {
+  invalidateMeshState(relay);
   const effect = relay.store.get("account-effect", "applied");
   if (effect?.pending) await closeEffect(relay, effect);
 }
 export async function applyEffect(relay, effect) {
+  invalidateMeshState(relay);
   const old = relay.store.get("account-effect", "applied");
   if (old && old.seq >= effect.seq) {
     if (old.pending) await closeEffect(relay, old);

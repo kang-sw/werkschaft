@@ -1,6 +1,6 @@
 import { storageCode, storageError } from "./storage-error.js";
 import { RelayStore } from "./store.js";
-import { meshSnapshot, postMeshPause, meshEffectChanges, deliverMeshEffects } from "./mesh-directory.js";
+import { meshSnapshot, postMeshPause, meshEffectChanges, deliverMeshEffects, withMeshMutation } from "./mesh-directory.js";
 import {
   Roster, canonicalEnrollment, enrollmentID, recordID, validateSigned,
   activeDiff, hash, decode64, equal, fail, status, parseJSON, verifyRequest,
@@ -63,6 +63,7 @@ export class AccountDirectoryDO {
     // the platform's held SQLite connection; commits contain only row deltas.
     this.store = new RelayStore(ctx.storage);
     this.roster = null;
+    this.meshFence = 0;
     this.tail = Promise.resolve();
     this.ready = this.load();
   }
@@ -129,7 +130,10 @@ export class AccountDirectoryDO {
           }
         }
       }
-      if (legacy) await this.store.commit([["host", host, true]]);
+      if (legacy && !this.store.get("host", host)) {
+        if (this.roster) await withMeshMutation(this, [host], () => this.store.commit([["host", host, true]]));
+        else await this.store.commit([["host", host, true]]);
+      }
       return json(204);
     }
     const methods = { bootstrap: "POST", enroll: "POST", certs: "POST", revocations: "POST",
@@ -191,8 +195,11 @@ export class AccountDirectoryDO {
     decode64(value.root_pub, 32);
     const next = await Roster.create(value.root_pub);
     const { entry } = await next.append(signed);
-    await this.store.commit([["root", "account", value.root_pub], ["entry", this.entryKey(entry.seq), entry]]);
-    this.roster = next;
+    const hosts = [entry.record.subject_id, ...this.store.list("host").map(row => row.id)];
+    await withMeshMutation(this, hosts, async () => {
+      await this.store.commit([["root", "account", value.root_pub], ["entry", this.entryKey(entry.seq), entry]]);
+      this.roster = next;
+    });
     return json(201, { account_id: next.accountID, record_id: await recordID(entry.record),
       seq: entry.seq, head: next.head() });
   }
@@ -223,9 +230,11 @@ export class AccountDirectoryDO {
     void ignored;
     const changes = pending.filter(row => row.id !== id && Date.parse(row.value.expires_at) <= Date.now())
       .map(row => ["enrollment", row.id, undefined]);
-    // Schedule before the data commit so a crash cannot strand a new expiry.
-    await this.armAt(Date.now() + 600000);
-    await this.store.commit([...changes, ["enrollment", id, { enrollment_id: id, expires_at, ...fieldsOnly }]]);
+    await withMeshMutation(this, [value.host_id], async () => {
+      // Schedule before the data commit so a crash cannot strand a new expiry.
+      await this.armAt(Date.now() + 600000);
+      await this.store.commit([...changes, ["enrollment", id, { enrollment_id: id, expires_at, ...fieldsOnly }]]);
+    });
     return json(202, { enrollment_id: id, expires_at });
   }
   entryKey(seq) { return String(seq).padStart(16, "0"); }
@@ -265,14 +274,26 @@ export class AccountDirectoryDO {
           }
         }
       }
-      if (hasEffects || removedHosts.length) await this.armAt(Date.now() + 60000);
-      await this.store.commit(changes);
-      // Authorization always uses the committed log, independently of fanout.
-      this.roster = next;
+      const activeBefore = before.subjects().filter(sub => sub.kind === "host" && sub.active).map(sub => sub.subject_id);
+      const activeNext = next.subjects().filter(sub => sub.kind === "host" && sub.active).map(sub => sub.subject_id);
+      const affected = new Set([...activeBefore, ...activeNext]);
+      if (entry.record.kind === "host" && entry.record.subject_id) affected.add(entry.record.subject_id);
+      if (removed.some(sub => sub.kind === "device")) {
+        for (const row of this.store.list("host")) affected.add(row.id);
+      }
+      await withMeshMutation(this, [...affected], async () => {
+        if (hasEffects || removedHosts.length) await this.armAt(Date.now() + 60000);
+        await this.store.commit(changes);
+        // Authorization always uses the committed log, independently of fanout.
+        this.roster = next;
+        await this.deliverEffects();
+        if (!await deliverMeshEffects(this)) fail("store_error");
+      });
+    } else {
+      // Idempotent reposts also retry an interrupted delivery before responding.
+      await this.deliverEffects();
+      if (!await deliverMeshEffects(this)) fail("store_error");
     }
-    // Idempotent reposts also retry an interrupted delivery before responding.
-    await this.deliverEffects();
-    if (!await deliverMeshEffects(this)) fail("store_error");
     return json(existed ? 200 : 201, { record_id: await recordID(entry.record),
       seq: entry.seq, head: this.roster.head() });
   }
@@ -327,7 +348,8 @@ export class AccountDirectoryDO {
     if (!this.roster.subjects().some(sub => sub.kind === "device" && sub.subject_id === value.device_id && sub.active)) {
       return error(404, "unknown_device");
     }
-    await this.store.commit([["grant", JSON.stringify([host, value.device_id]), value]]);
+    await withMeshMutation(this, [host], () =>
+      this.store.commit([["grant", JSON.stringify([host, value.device_id]), value]]));
     return json(201, { status: "stored" });
   }
   async armAt(at) {

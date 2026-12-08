@@ -44,6 +44,7 @@ func (b *Bridge) AttachOwnerSlots() []RoomOwnerSlot {
 func (b *Bridge) attachmentCapable() bool { return b.attachment.capable.Load() }
 func (b *Bridge) setAttachmentCapable(capable bool) {
 	if b.attachment.capable.Swap(capable) != capable {
+		b.markDirectoryImmediate()
 		signalBridge(b.directoryWake)
 		b.wakeTransfers()
 		b.attachment.meshDirty.Store(true)

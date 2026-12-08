@@ -4,7 +4,7 @@ import { blobHTTP, authorizeBlob, MAX_BLOB_BYTES } from "./blobs.js";
 import { directory, internalRequest } from "./account.js";
 import { hostAuth, applyEffect, recoverEffect } from "./account-relay.js";
 import { forwardMesh } from "./mesh-directory.js";
-import { meshHTTP, meshMessage, meshReceipt, recoverMesh } from "./mesh.js";
+import { meshHTTP, meshMessage, meshReceipt, recoverMesh, invalidateMeshState } from "./mesh.js";
 export { AccountDirectoryDO } from "./account.js";
 
 const PROTOCOL = "ws-remote-relay.v1";
@@ -151,6 +151,8 @@ export class RemoteRelayDO {
     this.tail = Promise.resolve();
     this.host = null;
     this.mesh = null;
+    this.meshState = null;
+    this.meshCacheEpoch = 0;
     this.devices = new Map();
     // Attachments survive eviction. Never attach credentials or ciphertext.
     for (const ws of ctx.getWebSockets()) {
@@ -174,6 +176,10 @@ export class RemoteRelayDO {
     if (new URL(request.url).pathname === "/__internal/mesh-receipt" && request.method === "POST") {
       return meshReceipt(this, request).catch(storageError);
     }
+    if (new URL(request.url).pathname === "/__internal/mesh-invalidate" && request.method === "POST") {
+      invalidateMeshState(this);
+      return Promise.resolve(json(204));
+    }
     const cors = corsRoute(request);
     if (cors && request.method === "OPTIONS") return Promise.resolve(withCORS(new Response(null, { status: 204 })));
     return this.serial(async () => {
@@ -196,6 +202,7 @@ export class RemoteRelayDO {
     if (!meta || meta.closed) return;
     ws.serializeAttachment({ ...meta, closed: true });
     if (meta.role === "mesh") {
+      if (code === 4001) invalidateMeshState(this);
       if (this.mesh === ws) this.mesh = null;
     } else if (meta.role === "host") {
       if (this.host === ws) this.host = null;
@@ -267,6 +274,7 @@ export class RemoteRelayDO {
       try { body = await this.body(request); } catch { return error(400, "invalid_body"); }
       if (!ID.test(body.slot_id ?? "") || !/^[a-fA-F0-9]{64}$/.test(body.slot_token_hash ?? "")) return error(400, "invalid_body");
       if (this.store.get("slot", body.slot_id)) return error(409, "slot_exists");
+      invalidateMeshState(this);
       await this.store.commit([["slot", body.slot_id, { hash: body.slot_token_hash.toLowerCase() }]]);
       return json(201, { status: "imported" });
     }
@@ -282,6 +290,7 @@ export class RemoteRelayDO {
       if (!pair.redeem_hash || !equal(await hash(bearer(request)), pair.redeem_hash)) return error(401, "unauthorized");
       if (pair.expires <= now) return error(410, "expired");
       if (!["approved", "rejected"].includes(pair.status)) return json(200, { status: "pending" });
+      invalidateMeshState(this);
       await this.store.commit([["pair", pair.pairing_code, undefined]]);
       return json(200, pair.status === "approved"
         ? { status: pair.status, slot_id: pair.slot_id, host_reply_blob: pair.host_reply_blob }
@@ -306,6 +315,7 @@ export class RemoteRelayDO {
       for (const row of this.store.list("envelope")) {
         if (row.value.slot_id === slot) changes.push(["envelope", row.id, undefined]);
       }
+      invalidateMeshState(this);
       await this.store.commit(changes);
       const ws = this.devices.get(slot);
       if (ws) this.detach(ws, 4001);
@@ -321,6 +331,7 @@ export class RemoteRelayDO {
       await this.store.prunePairs(now);
       const code = randomToken();
       const pair = { pairing_code: code, expires: now + 300000, status: "created" };
+      invalidateMeshState(this);
       await this.store.commit([["pair", code, pair]]);
       return json(201, { pairing_code: code, expires_at: iso(pair.expires) });
     }
@@ -339,12 +350,14 @@ export class RemoteRelayDO {
       if (!body.client_blob) return error(400, "invalid_body");
       const ticket = randomToken();
       const next = { ...pair, status: "redeemed", client_blob: body.client_blob, redeem_hash: await hash(ticket) };
+      invalidateMeshState(this);
       await this.store.commit([["pair", pair.pairing_code, next]]);
       this.emit(this.host, { type: "pair_redeemed", pairing_code: pair.pairing_code, client_blob: body.client_blob });
       return json(202, { status: "pending", redeem_ticket: ticket });
     }
     if (pair.status !== "redeemed") return error(409, "not_pending");
     if (path === "pair/reject") {
+      invalidateMeshState(this);
       await this.store.commit([["pair", pair.pairing_code, { ...pair, status: "rejected" }]]);
       return json(200, { status: "rejected" });
     }
@@ -352,6 +365,7 @@ export class RemoteRelayDO {
       return error(400, "invalid_body");
     }
     if (this.store.get("slot", body.slot_id)) return error(409, "slot_exists");
+    invalidateMeshState(this);
     await this.store.commit([
       ["pair", pair.pairing_code, { ...pair, status: "approved", slot_id: body.slot_id, host_reply_blob: body.host_reply_blob }],
       ["slot", body.slot_id, { hash: body.slot_token_hash.toLowerCase() }],
@@ -384,6 +398,7 @@ export class RemoteRelayDO {
       if (!supported || !token || !row || !equal(await hash(token), row.hash)) return error(401, "unauthorized");
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return error(426, "upgrade_required");
+    invalidateMeshState(this);
     const queue = this.store.queue(toHost, slot, Date.now());
     await this.store.commit(queue.changes);
     const [client, ws] = Object.values(new WebSocketPair());
