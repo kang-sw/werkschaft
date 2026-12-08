@@ -125,8 +125,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn("ticket-worker:design:<size>", lead)
         self.assertNotIn("tier_override", lead)
         rubric = (RSRC_DIR / "risk-rubric.md").read_text(encoding="utf-8")
-        for anchor in ("Blast radius", "Ambiguity", "Security and contract", "Coupling",
-                       "Verification", "multiple Highs or one costly, irreversible",
+        for anchor in ("Correctness", "Fit", "Test", "Security or contract", "multiple Highs or one costly, irreversible",
                        "2+ phases without Result", "independent verification seams", "`bounded` fits one worker context"):
             self.assertIn(anchor, " ".join(rubric.split()))
 

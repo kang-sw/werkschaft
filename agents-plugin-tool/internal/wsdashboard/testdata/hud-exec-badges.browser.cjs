@@ -248,13 +248,25 @@ async function main() {
     assert.equal((await counts()).bgList || 0, 1, 'a hidden page reads the stale list once on show');
 
     // 10b. A failed closed-popup read keeps the badges stale without a retry
-    //     loop; the next visibility change reads again and drops the finished job.
+    //     loop after a second wake; a fresh wake retries and visibility resumes reads.
     let listRequests = 0;
     const countList = (req) => { if (req.url().endsWith('/exec/bg/jobs')) listRequests++; };
     page.on('request', countList);
-    await context.route('**/exec/bg/jobs', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
+    let releaseFailure, markPending;
+    const pendingRead = new Promise((resolve) => { markPending = resolve; });
+    const failureGate = new Promise((resolve) => { releaseFailure = resolve; });
+    await context.route('**/exec/bg/jobs', async (route) => {
+      markPending();
+      await failureGate;
+      await route.fulfill({ status: 503, body: 'unavailable' });
+    });
     const failedRead = page.waitForResponse((r) => r.url().endsWith('/exec/bg/jobs') && r.status() === 503, { timeout: 5000 });
     await ctlPost('/finish', { ID: 'exec_a1_cross' });
+    await pendingRead;
+    await ctlPost('/bump');
+    await sleep(400); // Deliver the second revision while the list is pending.
+    assert.equal(listRequests, 1, 'pending list coalesces the second wake');
+    releaseFailure();
     await (await failedRead).finished();
     const afterFail = listRequests;
     await ctlPost('/snap');
@@ -263,7 +275,12 @@ async function main() {
     assert.equal(listRequests, afterFail, 'HUD projections must not retry a failed list read');
     assert.equal(await view.locator(badge('x:childa1|shell')).count(), 1, 'the badge stays until a read succeeds');
     await context.unroute('**/exec/bg/jobs');
+    const wakeRead = listResponse(page);
+    await ctlPost('/bump');
+    await (await wakeRead).finished();
+    assert.equal(listRequests, afterFail + 1, 'a fresh wake retries the failed read once');
     await shellShown(page, false);
+    await ctlPost('/bump');
     await sleep(200);
     const recoverRead = listResponse(page);
     await shellShown(page, true);
