@@ -1047,10 +1047,8 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			if ev.TurnEnd {
 				terminal, events = true, nil
 				switch {
-				case ev.TurnError != "":
-					terminalErr = errors.New(ev.TurnError)
-				case ev.ModelFailure != "":
-					terminalErr = errors.New(ev.ModelFailure)
+				case ev.TurnErrorVal != nil || ev.TurnError != "" || ev.ModelFailure != "":
+					terminalErr = ephemeralTurnError(ev)
 				case len(finalParts) > 0:
 					terminalReply = strings.Join(finalParts, "\n")
 				default:

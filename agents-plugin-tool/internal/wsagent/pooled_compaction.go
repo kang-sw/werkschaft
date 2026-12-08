@@ -348,7 +348,6 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		summaryTier = summaryStageSize(w.Stage)
 	}
 	c.captureSummaryState(&in)
-	prompt := c.summaryPrompt(in, 100)
 	reqCopy := *req
 	if req.target != nil {
 		targetCopy := *req.target
@@ -381,51 +380,32 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		log := func(step, class string) {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: compaction summary %s: %s\n", in.rec.ReplyID, step, class)
 		}
-		attempt := func(target AcquireSpec, role string) (*wscompact.LeadSummary, bool, string) {
-			raw, err := w.Pool.Execute(ctx, EphemeralRequest{
-				Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
-				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
-				Attribution: EphemeralAttribution{Role: role, Tier: summaryTier, Session: in.rec.ReplyID},
-			})
-			// Pooled rotations run only on hasDelta, where reread paths are single-shot (nil allowlist).
-			summary, accepted, class := classifyPooledSummary(ctx, raw, err, nil, in.priorSummary)
-			return summary, accepted, pooledSummaryFailureDetail(class, err)
-		}
-		var summary *wscompact.LeadSummary
-		var accepted bool
-		class, outcome := "unavailable", "mechanical"
+		var primary, fallback *AcquireSpec
 		if primaryAvailable {
-			summary, accepted, class = attempt(spec, "compaction")
+			primary = &spec
 		}
-		log("primary", class)
-		if accepted {
-			outcome = "pooled"
-		} else {
-			reason := ""
-			switch {
-			case ctx.Err() != nil:
-				reason = "canceled"
-				if errors.Is(context.Cause(ctx), errSummarySuperseded) {
-					reason = "superseded"
-				}
-			case self.Harness == "":
-				reason = "no_self_tuple"
-			case !selfSupported:
-				reason = "unsupported_harness"
-			case primaryAvailable && summaryTupleKey(spec) == summaryTupleKey(self):
-				reason = "same_tuple"
-			}
-			if reason != "" {
-				log("fallback", "skipped:"+reason)
-			} else {
-				log("fallback", "attempted")
-				summary, accepted, class = attempt(self, "compaction-self-fallback")
-				log("fallback result", class)
-				if accepted {
-					outcome = "self_fallback"
-				}
-			}
+		skip := ""
+		switch {
+		case self.Harness == "":
+			skip = "no_self_tuple"
+		case !selfSupported:
+			skip = "unsupported_harness"
+		default:
+			fallback = &self
 		}
+		result := runSummaryLadder(ctx, summaryLadder{
+			Primary: primary, Self: fallback, SkipSelfReason: skip, RetrySelfOnFailure: true,
+			Prior: in.priorSummary, Log: log,
+			Render: func(percent int) string { return c.summaryPrompt(in, percent) },
+			Attempt: func(ctx context.Context, target AcquireSpec, prompt, role string) (string, error) {
+				return w.Pool.Execute(ctx, EphemeralRequest{
+					Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
+					ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
+					Attribution: EphemeralAttribution{Role: role, Tier: summaryTier, Session: in.rec.ReplyID},
+				})
+			},
+		})
+		summary, accepted, outcome := result.Summary, result.Accepted, result.Outcome
 		if !c.do(func() {
 			if c.summaryPending != p {
 				log("outcome", "aborted")
@@ -520,6 +500,8 @@ func classifyPooledSummary(ctx context.Context, raw string, err error, paths []s
 		return nil, false, "invalid_json"
 	case errors.Is(err, ErrSchemaViolation):
 		return nil, false, "schema_violation"
+	case isCompactionOverflow(err):
+		return nil, false, "context overflow"
 	case err != nil:
 		return nil, false, "turn_failed"
 	}

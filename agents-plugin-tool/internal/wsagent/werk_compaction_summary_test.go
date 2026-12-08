@@ -108,7 +108,8 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
-			if mode == "self" || mode == "unwired" {
+			// An already-expired whole-ladder deadline stops before pool invocation.
+			if mode == "self" || mode == "unwired" || mode == "slow" {
 				expected = 0
 			}
 			if calls.Load() != expected {

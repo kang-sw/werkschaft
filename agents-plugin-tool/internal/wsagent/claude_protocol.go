@@ -79,6 +79,7 @@ type claudeMapper struct {
 	// ends nothing.
 	states     bool
 	turnErr    string
+	turnErrVal error
 	turnReason string
 	background int
 	ended      bool
