@@ -195,6 +195,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		Priority: opts.Priority, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
+		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
 		Excludes: p.SyncExcludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {

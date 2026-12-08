@@ -82,7 +82,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		case <-ctx.Done():
 		}
 	}()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
 		return 1
 	}
 	var start wslockremote.Control
@@ -134,9 +134,13 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	if start.KeepaliveSec > 0 {
 		_ = c.SetKeepalive(time.Duration(start.KeepaliveSec) * time.Second)
 	}
-	if start.Mode == wslockremote.ModeHold {
-		return runRemoteHold(ctx, cancel, c, start, root, profile, stderr, clock)
+	admission, err := remoteWorkspaceAdmission(start)
+	if err != nil {
+		remoteError(c, "layout", err)
+		return 1
 	}
+	defer admission.Close()
+	defer startRemotePrune(start, root, stderr)
 	common, work, err := remoteLayout(start)
 	if err != nil {
 		remoteError(c, "layout", err)
@@ -149,6 +153,23 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 			}
 		}()
 	}
+	if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
+		fmt.Fprintf(stderr, "workspace last-use notice: %v\n", err)
+	}
+	if start.Mode == wslockremote.ModeHold {
+		return runRemoteHold(ctx, cancel, c, start, root, profile, stderr, clock, admission)
+	}
+	endTouched := false
+	touchEnd := func() {
+		if endTouched {
+			return
+		}
+		endTouched = true
+		if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
+			fmt.Fprintf(stderr, "workspace last-use notice: %v\n", err)
+		}
+	}
+	defer touchEnd()
 	env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
 	payload := start.Argv
 	if start.Shell != "" {
@@ -218,11 +239,28 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		return remotePayloadExecutable(payload[0], cwd, env)
 	}
 	defer session.close()
-	opts := lockControllerOptions{Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive, JobBreakaway: start.JobBreakaway, LockRoot: root, ProfileFile: profile, Executable: self,
+	opts := lockControllerOptions{Workspace: remoteWorkspaceIdentity(start), Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive, JobBreakaway: start.JobBreakaway, LockRoot: root, ProfileFile: profile, Executable: self,
 		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
 	hooks.Diagnostic = stderr
+	event := hooks.Event
+	hooks.Event = func(e wslock.Event) {
+		if e.Kind == "Published:waiting" {
+			_ = admission.Close()
+		}
+		if event != nil {
+			event(e)
+		}
+	}
+	afterFence := hooks.AfterFence
+	hooks.AfterFence = func(ctx context.Context, code int, outcome string) error {
+		defer touchEnd()
+		if afterFence != nil {
+			return afterFence(ctx, code, outcome)
+		}
+		return nil
+	}
 	waiting := hooks.Waiting
 	hooks.Waiting = func(ctx context.Context, l *wslock.Lock) func() {
 		_ = outWriter.Close()

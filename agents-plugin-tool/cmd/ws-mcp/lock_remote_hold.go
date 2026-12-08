@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -19,17 +20,31 @@ import (
 
 // The remote supervisor remains behind its gate for the entire lease. Keeping
 // the normal domain makes peer fencing and crash recovery identical to run.
-func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock) int {
+func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock, admission *flock.Flock) int {
 	r := newRemoteRun(ctx, c, start, "", cancel)
 	defer r.close()
 	hooks := r.hooks()
 	hooks.Diagnostic = diagnostic
+	event := hooks.Event
+	hooks.Event = func(e wslock.Event) {
+		if e.Kind == "Published:waiting" {
+			_ = admission.Close()
+		}
+		if event != nil {
+			event(e)
+		}
+	}
 	failed := false
 	hooks.Fail = func(_ int, err error) { failed = true; remoteError(c, remoteLockCode(err), err) }
 	hooks.Notice = func(text string) {
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
 	}
 	hooks.Hold = func(ctx context.Context) (int, string) {
+		defer func() {
+			if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
+				fmt.Fprintf(diagnostic, "workspace last-use notice: %v\n", err)
+			}
+		}()
 		var deadline <-chan time.Time
 		if start.TimeoutSec > 0 {
 			timer := wslockremote.NewTimer(clock, time.Duration(start.TimeoutSec)*time.Second)
@@ -52,7 +67,8 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		}
 	}
 	code := runLockControllerCore(ctx, lockControllerOptions{
-		Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
+		Workspace: remoteWorkspaceIdentity(start),
+		Lane:      start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
 		LockRoot: root, ProfileFile: profile, Stdout: io.Discard, Stderr: diagnostic,
 	}, nil, hooks)
 	if failed || r.hasProtocolFailure() {

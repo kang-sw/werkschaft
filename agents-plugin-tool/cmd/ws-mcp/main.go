@@ -23,6 +23,8 @@ func main() {
 	// one-shot product commands share the same core as daemon-hosted CLI.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "lock-remote-prune":
+			os.Exit(lockRemotePruneMain(os.Args[2:]))
 		case "lock-remote-worker":
 			os.Exit(lockRemoteWorkerMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case "lock-remote-payload":

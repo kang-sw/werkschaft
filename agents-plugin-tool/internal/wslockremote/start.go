@@ -84,6 +84,9 @@ func ValidateStart(s *Control) error {
 	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
 		return err
 	}
+	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {
+		return fmt.Errorf("invalid prune limits")
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}

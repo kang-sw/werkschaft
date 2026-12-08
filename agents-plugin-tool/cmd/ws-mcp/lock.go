@@ -23,6 +23,7 @@ const lockDrainTimeout = 3 * time.Second
 // lockControllerOptions makes controller inputs explicit. Hosted holders invoke
 // the same native entry point with their domain UUID, cwd, environment and stdio.
 type lockControllerOptions struct {
+	Workspace                                *wslock.Workspace
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
 	Priority                                 string
@@ -401,7 +402,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		drainNotices()
 		return fail(3, errors.Join(err, fenceErr, waitErr))
 	}
-	l, err := wslock.New(laneDir, wslock.Options{QueuedCancel: true, Event: func(e wslock.Event) {
+	l, err := wslock.New(laneDir, wslock.Options{Workspace: opts.Workspace, QueuedCancel: true, Event: func(e wslock.Event) {
 		drainNotices()
 		wakes.event(e)
 		if hooks.Event != nil {
