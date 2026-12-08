@@ -70,10 +70,11 @@ test("reset click posts adapter, prevents duplicates, clears bridge/draft/error/
   assert.equal(resetBtn.disabled, false, "enabled when mini_reply_id exists");
   assert.equal(env.bridgeEvents.created[0], "mini-1");
   env.typeText("unsent follow up");
-  assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), "unsent follow up");
+  assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), undefined, "typing defers persistence");
 
   // Trigger two clicks; second must be prevented while pending.
   resetBtn.click();
+  assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), "unsent follow up", "reset flushes pending draft");
   assert.equal(resetBtn.disabled, true, "disabled while reset pending");
   assert.equal(resetBtn.getAttribute("aria-busy"), "true");
   resetBtn.click();

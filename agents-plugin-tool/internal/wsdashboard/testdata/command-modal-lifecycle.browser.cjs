@@ -258,6 +258,7 @@ module.exports = async function lifecycle(ctx) {
   releaseLateReject();
   await page.locator('.cq-banner-err[role="alert"] .cq-banner-msg').filter({ hasText: 'late send rejection' }).waitFor();
   assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Newer user typing', 'failed send does not overwrite newer typing');
+  await page.waitForFunction(lead => localStorage.getItem('ws.command_modal.draft.' + lead) === 'Newer user typing', cfg.leadA);
   assert.equal(await readDraft(), 'Newer user typing', 'failed send preserves newer typing draft');
   await page.locator('.cq-banner-err .cq-confirm-x').click();
   await page.locator('.cq-banner-slot').waitFor({ state: 'hidden' });

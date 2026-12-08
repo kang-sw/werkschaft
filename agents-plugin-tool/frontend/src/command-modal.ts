@@ -113,6 +113,55 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let quickMatches: RankedQuickMatch[] = [];
   let prefixItems: CommandResultItem[] = [];
   let asyncTimer: number | null = null;
+  let localTimer: number | null = null;
+  let localSeq = 0;
+  let pendingLocal: (() => void) | null = null;
+  let composing = false;
+  let draftTimer: number | null = null;
+  let pendingDraft: { lead: string; value: string } | null = null;
+  let settingsCache: SettingsActionSpec[] | null = null;
+  let coreCache: CoreActionItem[] | null = null;
+  let candidateCache: ReturnType<typeof buildQuickMatchCandidates> | null = null;
+  const emptyBoardRows: readonly BoardIndexRow[] = [];
+  let candidateRows: readonly BoardIndexRow[] | null = null;
+  let candidateCommands: UcmdItem[] | null = null;
+  let quickSignature = "";
+  let loadingPrefix: PrefixKey | null = null;
+
+  function discardDraft(): void {
+    if (draftTimer !== null) win.clearTimeout(draftTimer);
+    draftTimer = null;
+    pendingDraft = null;
+  }
+
+  function flushDraft(): void {
+    if (draftTimer !== null) win.clearTimeout(draftTimer);
+    draftTimer = null;
+    if (pendingDraft) draftStore.saveDraft(pendingDraft.lead, pendingDraft.value);
+    pendingDraft = null;
+  }
+
+  function scheduleDraft(value: string): void {
+    if (!activeLeadRid) return;
+    pendingDraft = { lead: activeLeadRid, value };
+    if (draftTimer !== null) win.clearTimeout(draftTimer);
+    draftTimer = win.setTimeout(flushDraft, 250);
+  }
+
+  function cancelLocal(): void {
+    localSeq++;
+    if (localTimer !== null) win.clearTimeout(localTimer);
+    localTimer = null;
+    pendingLocal = null;
+  }
+
+  function flushLocal(): void {
+    const work = pendingLocal;
+    cancelLocal();
+    work?.();
+  }
+
+  win.addEventListener("pagehide", flushDraft);
 
   function safeLocalStorage(w: Window): Storage | null {
     try {
@@ -137,7 +186,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       composer.ta.value = val;
       composer.grow();
     }
-    if (persist && activeLeadRid) draftStore.saveDraft(activeLeadRid, val);
+    if (persist) scheduleDraft(val);
   }
 
   function announce(msg: string): void {
@@ -230,7 +279,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
   }
 
-  function syncComposerFromState(): void {
+  function syncComposerFromState(parsed = parseCommandInput(inputValue())): void {
     if (els) {
       els.digestBtn.hidden = !activeLeadRid || !miniState?.mini_reply_id || Boolean(miniState?.unsupported);
       els.digestBtn.disabled = resetPending;
@@ -242,7 +291,6 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const running = Boolean(miniState?.active);
     composer.setRunning(running);
     const hasLead = Boolean(activeLeadRid);
-    const parsed = parseCommandInput(inputValue());
     composer.setSendDisabled(resetPending || (parsed.mode === "hybrid" && (!hasLead || Boolean(miniState?.unsupported))));
     const sel = miniState?.resolved;
     composer.setSelection({
@@ -486,6 +534,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   async function submitChatPrompt(prompt: string): Promise<void> {
+    cancelLocal();
+    flushDraft();
     if (!activeLeadRid || !prompt.trim() || miniState?.unsupported || resetPending) return;
     const lead = activeLeadRid;
     const epoch = miniResetEpoch;
@@ -566,6 +616,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   async function resetMiniChat(): Promise<void> {
+    cancelLocal();
+    flushDraft();
     if (!els || !isResettable()) return;
     const lead = activeLeadRid;
     const epoch = miniResetEpoch;
@@ -606,6 +658,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       closePicker();
       closeDigestPreview();
       clearDigestConfirmed();
+      discardDraft();
       draftStore.clearDraft(lead);
       setInputValue("", false);
       applyMiniState(res.state ?? fallbackMiniState(lead));
@@ -783,6 +836,18 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     else bridge.edit(item);
   }
 
+  function renderQuickMatches(): void {
+    if (!els) return;
+    const ids = quickMatches.map(m => m.id);
+    renderQuickStrip(els, quickMatches, selectedIndex, (index) => {
+      if (!openState || composing || parseCommandInput(inputValue()).mode !== "hybrid") return;
+      const id = ids[index];
+      flushLocal();
+      const current = quickMatches.findIndex(m => m.id === id);
+      if (current >= 0) executeQuickMatch(current);
+    }, win.WsUcmdCard);
+  }
+
   function executeQuickMatch(index: number): void {
     const m = quickMatches[index];
     if (!m) return;
@@ -798,6 +863,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function executePrefixResult(index: number): void {
+    flushLocal();
     const item = prefixItems[index];
     if (!item) return;
     if (item.insertPrefix) {
@@ -855,6 +921,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   function renderCurrentPrefix(prefix: PrefixKey, loading: boolean, errorText: string, emptyText: string): void {
     if (!els) return;
+    if (!loading) loadingPrefix = null;
+    const ids = prefixItems.map(item => item.id);
+    const activateCommand = (action: "run" | "ask" | "edit", command: UcmdItem) => {
+      if (!openState || composing) return;
+      flushLocal();
+      const current = prefixItems.find(item => item.ucmd?.id === command.id)?.ucmd;
+      if (current) executeUcmd(action, current);
+    };
     renderPrefixResults(els, {
       prefix,
       items: prefixItems,
@@ -864,28 +938,56 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       emptyText,
       tr,
       ucmdCard: win.WsUcmdCard ?? null,
-      onPick: (i) => executePrefixResult(i),
-      onUcmdRun: (u) => executeUcmd("run", u),
-      onUcmdAsk: (u) => executeUcmd("ask", u),
-      onUcmdEdit: (u) => executeUcmd("edit", u),
+      onPick: (i) => {
+        if (!openState || composing) return;
+        const id = ids[i];
+        flushLocal();
+        const current = prefixItems.findIndex(item => item.id === id);
+        if (current >= 0) executePrefixResult(current);
+      },
+      onUcmdRun: (u) => activateCommand("run", u),
+      onUcmdAsk: (u) => activateCommand("ask", u),
+      onUcmdEdit: (u) => activateCommand("edit", u),
     });
   }
 
   function handleInputChange(skipDraftSave = false): void {
-    if (!els) return;
+    if (!els || !openState) return;
     const raw = inputValue();
-    if (!skipDraftSave && activeLeadRid) draftStore.saveDraft(activeLeadRid, raw);
-
-    if (asyncTimer !== null) {
-      win.clearTimeout(asyncTimer);
-      asyncTimer = null;
-    }
+    if (!skipDraftSave) scheduleDraft(raw);
+    cancelLocal();
+    if (asyncTimer !== null) win.clearTimeout(asyncTimer);
+    asyncTimer = null;
     queryTracker.cancel();
-
     const parsed = parseCommandInput(raw);
     selectedIndex = -1;
-    syncComposerFromState();
+    // Rows remain visible during debounce, but cannot activate an older query.
+    prefixItems = [];
+    els.quickStrip.querySelectorAll(".is-sel").forEach((node) => node.classList.remove("is-sel"));
+    syncComposerFromState(parsed);
+    if (composing) return;
+    if (parsed.mode === "hybrid" && !parsed.query) {
+      runSearch(parsed);
+      return;
+    }
+    const local = parsed.mode === "hybrid" || ["?", ">", "@", ":"].includes(parsed.prefix || "");
+    const seq = localSeq;
+    const work = () => {
+      if (openState && !composing) runSearch(parsed);
+    };
+    if (local) pendingLocal = work;
+    localTimer = win.setTimeout(() => {
+      localTimer = win.setTimeout(() => {
+        localTimer = null;
+        if (seq !== localSeq || !openState || composing) return;
+        pendingLocal = null;
+        work();
+      }, 0);
+    }, parsed.mode === "hybrid" ? 180 : local ? 70 : 0);
+  }
 
+  function runSearch(parsed: ReturnType<typeof parseCommandInput>): void {
+    if (!els) return;
     // Non-destructive mode switching: hide chat stage when prefix is active,
     // keeping the mini-session iframe mounted and live.
     if (parsed.mode === "hybrid") {
@@ -893,12 +995,34 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       els.prefixStage.hidden = true;
       prefixItems = [];
 
-      const boardRows = boardCache.get(activeLeadRid);
-      const settings = defaultSettingsSpecs(tr, win);
-      const coreActions = buildCoreActions(tr);
-      const candidates = buildQuickMatchCandidates(boardRows, cachedUcmds, settings, coreActions);
-      quickMatches = rankQuickMatches(parsed.query, candidates, 4);
-      renderQuickStrip(els, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
+      if (!parsed.query) {
+        quickMatches = [];
+        quickSignature = "";
+        els.quickList.replaceChildren();
+        els.quickStrip.hidden = true;
+        loadingPrefix = null;
+        return;
+      }
+      const rows = boardCache.get(activeLeadRid);
+      const boardRows = rows.length ? rows : emptyBoardRows;
+      settingsCache ??= defaultSettingsSpecs(tr, win);
+      coreCache ??= buildCoreActions(tr);
+      if (!candidateCache || candidateRows !== boardRows || candidateCommands !== cachedUcmds) {
+        candidateCache = buildQuickMatchCandidates(boardRows, cachedUcmds, settingsCache, coreCache).map(c => ({
+          ...c,
+          preparedSearch: { title: c.title.toLocaleLowerCase(), extra: (c.searchText || c.subtitle || "").toLocaleLowerCase() },
+        }));
+        candidateRows = boardRows;
+        candidateCommands = cachedUcmds;
+      }
+      quickMatches = parsed.query ? rankQuickMatches(parsed.query, candidateCache, 4) : [];
+      const signature = JSON.stringify(quickMatches.map((m) => [m.id, m.title, m.subtitle]));
+      if (signature !== quickSignature) {
+        quickSignature = signature;
+        renderQuickMatches();
+      }
+      els.quickStrip.hidden = quickMatches.length === 0;
+      loadingPrefix = null;
       return;
     }
 
@@ -917,7 +1041,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       return;
     }
     if (prefix === ">") {
-      prefixItems = queryCommandsPrefix(q, cachedUcmds, defaultSettingsSpecs(tr, win), buildCoreActions(tr));
+      prefixItems = queryCommandsPrefix(q, cachedUcmds, settingsCache ??= defaultSettingsSpecs(tr, win), coreCache ??= buildCoreActions(tr));
       renderCurrentPrefix(prefix, false, "", tr("js.cq.empty.results"));
       return;
     }
@@ -948,7 +1072,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
     const token = queryTracker.begin();
     prefixItems = [];
-    renderCurrentPrefix(prefix, true, "", "");
+    if (loadingPrefix !== prefix) renderCurrentPrefix(prefix, true, "", "");
+    loadingPrefix = prefix;
 
     asyncTimer = win.setTimeout(() => {
       asyncTimer = null;
@@ -1062,7 +1187,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         onSend: () => {
           const parsed = parseCommandInput(inputValue());
           if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-          else if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+          else {
+            flushLocal();
+            if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+          }
         },
         onStop: () => void stopMiniRun(),
         onPick: () => {
@@ -1081,6 +1209,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           return true;
         }
         if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp" ||
+            (ev.key === "Enter" && parseCommandInput(inputValue()).mode === "prefix")) flushLocal();
           const parsed = parseCommandInput(inputValue());
           const count = parsed.mode === "hybrid" ? quickMatches.length : prefixItems.length;
           const out = stepKeyNavigation({
@@ -1095,7 +1225,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           ev.stopPropagation();
           selectedIndex = out.selectedIndex;
           if (out.action === "move") {
-            if (parsed.mode === "hybrid") renderQuickStrip(els!, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
+            if (parsed.mode === "hybrid") renderQuickMatches();
             else renderCurrentPrefix(parsed.prefix as PrefixKey, false, "", tr("js.cq.empty.results"));
           } else if (out.action === "submit-chat") {
             void submitChatPrompt(out.text);
@@ -1108,6 +1238,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         }
       };
 
+      composer.ta.addEventListener("compositionstart", () => { composing = true; cancelLocal(); queryTracker.cancel(); });
+      composer.ta.addEventListener("compositionend", () => { composing = false; handleInputChange(); });
+
       if (win.WsInput && typeof win.WsInput.attach === "function") {
         wsInput = win.WsInput.attach(composer.ta, {
           keymap: "enter-send",
@@ -1117,7 +1250,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           onSubmit: () => {
             const parsed = parseCommandInput(inputValue());
             if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-            else if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+            else {
+              flushLocal();
+              if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
+            }
           },
         });
       } else {
@@ -1130,6 +1266,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function syncLeadContext(): void {
     const resolved = resolveLeadFromDOM(win);
     const changed = resolved.rid !== activeLeadRid;
+    if (changed) flushDraft();
     activeLeadRid = resolved.rid;
     activeLeadLabel = resolved.label || resolved.rid;
     activeSessionWin = resolved.win;
@@ -1167,6 +1304,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!openState) {
       priorFocus = doc.activeElement as HTMLElement | null;
     }
+    settingsCache = null;
+    coreCache = null;
+    candidateCache = null;
+    quickSignature = "";
     syncLeadContext();
     miniStateGen++;
     openState = true;
@@ -1201,6 +1342,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   function close(): void {
     if (!openState || !els) return;
+    cancelLocal();
+    flushDraft();
+    composing = false;
     miniStateGen++;
     openState = false;
     bridgeHold.clear();

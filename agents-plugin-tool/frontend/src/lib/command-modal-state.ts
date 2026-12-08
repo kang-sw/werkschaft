@@ -69,11 +69,11 @@ export interface FuzzyMatch {
 
 // Unicode-safe fuzzy scorer supporting exact, word-boundary, prefix, and compact
 // subsequence matching.
-export function fuzzyScore(text: string, needle: string, compact = false): FuzzyMatch | null {
-  const q = String(needle ?? "").trim().toLocaleLowerCase();
+export function fuzzyScore(text: string, needle: string, compact = false, prepared = false): FuzzyMatch | null {
+  const q = prepared ? needle : String(needle ?? "").trim().toLocaleLowerCase();
   if (!q) return { score: 0, indices: [] };
   const raw = String(text ?? "");
-  const lower = raw.toLocaleLowerCase();
+  const lower = prepared ? raw : raw.toLocaleLowerCase();
   if (!lower) return null;
 
   const exactIdx = lower.indexOf(q);
@@ -126,6 +126,7 @@ export interface QuickMatchCandidate {
   readonly title: string;
   readonly subtitle?: string;
   readonly searchText?: string;
+  readonly preparedSearch?: { title: string; extra: string };
   readonly updatedAt?: number;
   readonly payload?: unknown;
 }
@@ -154,16 +155,18 @@ export function rankQuickMatches(
   candidates: readonly QuickMatchCandidate[],
   limit = 4,
 ): RankedQuickMatch[] {
-  const q = String(query ?? "").trim();
+  const q = String(query ?? "").trim().toLocaleLowerCase();
   if (!q || limit <= 0) return [];
 
   const scored: RankedQuickMatch[] = [];
   const seen = new Set<string>();
   for (const cand of candidates) {
     if (!cand || !cand.id || seen.has(cand.id)) continue;
-    const titleHit = fuzzyScore(cand.title, q, false);
+    const titleHit = fuzzyScore(cand.preparedSearch?.title ?? cand.title, q, false, Boolean(cand.preparedSearch));
     const extraHit =
-      !titleHit && cand.searchText
+      !titleHit && cand.preparedSearch
+        ? fuzzyScore(cand.preparedSearch.extra, q, true, true)
+        : !titleHit && cand.searchText
         ? fuzzyScore(cand.searchText, q, true)
         : !titleHit && cand.subtitle
           ? fuzzyScore(cand.subtitle, q, true)

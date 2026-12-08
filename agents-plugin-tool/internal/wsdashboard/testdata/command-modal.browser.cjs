@@ -53,6 +53,13 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     async function query(text, needle) {
       await input.fill(text);
       assert.equal(await page.locator('.cq .cc-input').inputValue(), text, 'canonical shared input mirrors visible editing');
+      if (text === '?') {
+        await page.waitForFunction(() => {
+          const stage = document.querySelector('.cq-prefix-stage');
+          const badges = [...document.querySelectorAll('.cq-res-list .ucmd-src')].map(n => n.textContent);
+          return stage && !stage.hidden && JSON.stringify(badges) === JSON.stringify(['?', '>', '@', ':', '#', '/', '"', '!']);
+        });
+      }
       if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
     }
     async function miniFrame() {
@@ -161,16 +168,53 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     console.log('PASS real cross-session FTS/privacy, workspace path/content, tracker and audit adapters');
 
     const beforeTyping = await (await control('file-ops')).json();
+    const completedSearches = [];
     for (const text of ['Alpha', '@ Alpha', ': 2541', '?', '>']) {
-      await input.fill(text);
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const hybrid = text === 'Alpha';
+      // Observe the actual result-list commit, rather than elapsed animation
+      // frames: every measured query must finish its debounced search.
+      await page.evaluate(hybrid => {
+        window.__budgetResultObserved = false;
+        const list = document.querySelector(hybrid ? '.cq-qstrip-list' : '.cq-res-list');
+        window.__budgetResultObserver = new MutationObserver(() => {
+          window.__budgetResultObserved = true;
+        });
+        window.__budgetResultObserver.observe(list, { childList: true });
+      }, hybrid);
+      try {
+        await input.fill(text);
+        await page.waitForFunction(({ text, hybrid }) => {
+          const selector = hybrid
+            ? '.cq-qstrip:not([hidden]) .cq-qitem'
+            : '.cq-prefix-stage:not([hidden]) .cq-res-list [role="option"]';
+          return window.__budgetResultObserved &&
+            document.querySelector('.cq .cc-input').value === text &&
+            document.querySelectorAll(selector).length > 0;
+        }, { text, hybrid });
+        completedSearches.push(text);
+      } finally {
+        await page.evaluate(() => {
+          window.__budgetResultObserver.disconnect();
+          delete window.__budgetResultObserver;
+          delete window.__budgetResultObserved;
+        });
+      }
     }
+    assert.deepEqual(completedSearches, ['Alpha', '@ Alpha', ': 2541', '?', '>'],
+      'hybrid and all four local prefix searches committed non-empty current results inside the I/O interval');
     const afterTyping = await (await control('file-ops')).json();
     const typingOps = (afterTyping.file_io_total || 0) - (beforeTyping.file_io_total || 0);
     assert.equal(typingOps, 0, 'interactive plain/@/:/?/> keystrokes use zero counted file operations');
-    console.log(`BUDGET interactive-keystrokes file_io_total=${typingOps} (wsstate wrapper coverage; HTTP state measured separately)`);
+    console.log(`BUDGET completed-searches=${completedSearches.length} interactive-keystrokes file_io_total=${typingOps} (wsstate wrapper coverage; HTTP state measured separately)`);
 
-    await input.fill('Alpha');
+    await input.fill('');
+    await input.evaluate(node => {
+      for (const value of ['A', 'Al', 'Alp', 'Alph', 'Alpha']) {
+        node.textContent = value;
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (document.querySelectorAll('.cq-qitem').length) throw new Error('synchronous quick rendering');
+    });
     await quick.locator('.cq-qitem').nth(2).waitFor();
     assert(await quick.locator('.cq-qitem').count() <= 4);
     assert.equal(await quick.locator('.ucmd-src').first().textContent(), 'topic');
@@ -188,7 +232,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await control('settle', { rid: cfg.miniA, text: 'lookup answer no automail' });
     await (await miniFrame()).locator('.conv .bub').filter({ hasText: 'lookup answer no automail' }).first().waitFor();
     await input.fill('zzzznomatchesqzx');
-    assert.equal(await quick.locator('.cq-qitem').count(), 0);
+    await page.waitForFunction(() => document.querySelectorAll('.cq-qitem').length === 0);
     await input.press('Enter');
     await control('barrier');
     const mails = await (await control('mail-count')).json();
