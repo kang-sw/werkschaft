@@ -353,6 +353,9 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		if m.Entry == nil {
 			return fmt.Errorf("missing remote manifest entry")
 		}
+		if excludedWireEntry(*m.Entry, p.Excludes) {
+			continue
+		}
 		if err := validateEntry(*m.Entry); err != nil {
 			return err
 		}
@@ -512,7 +515,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	return err
 }
 
-func readSftpEntries(ch *Channel, excludes []string, policy string) ([]syncMessage, syncMessage, error) {
+func readSftpEntries(ch io.Reader, root string, excludes []string, policy string) ([]syncMessage, syncMessage, error) {
 	var out []syncMessage
 	seen := make(map[string]bool)
 	for {
@@ -527,11 +530,17 @@ func readSftpEntries(ch *Channel, excludes []string, policy string) ([]syncMessa
 			return nil, m, fmt.Errorf("missing sftp manifest entry")
 		}
 		e := *m.Entry
+		if _, err := ValidateRelPath(e.Path); err != nil {
+			return nil, m, err
+		}
+		if excludedArchiveEntry(root, e, excludes) {
+			continue
+		}
 		if err := validateEntry(e); err != nil {
 			return nil, m, err
 		}
-		if seen[e.Path] || len(out) >= maxManifestEntries || excluded(e.Path, e.Type == "dir", excludes) {
-			return nil, m, fmt.Errorf("duplicate, excluded or oversized manifest at %q", e.Path)
+		if seen[e.Path] || len(out) >= maxManifestEntries {
+			return nil, m, fmt.Errorf("duplicate or oversized manifest at %q", e.Path)
 		}
 		if e.Type == "link" && policy != SymlinkPreserve {
 			return nil, m, fmt.Errorf("sftp manifest violates symlink_policy %s", policy)
@@ -593,11 +602,11 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
 		return err
 	}
-	desired, _, err := readSftpEntries(ch, excludes, policy)
+	desired, _, err := readSftpEntries(ch, root, excludes, policy)
 	if err != nil {
 		return err
 	}
-	needed, end, err := readSftpEntries(ch, excludes, policy)
+	needed, end, err := readSftpEntries(ch, root, excludes, policy)
 	if err != nil {
 		return err
 	}

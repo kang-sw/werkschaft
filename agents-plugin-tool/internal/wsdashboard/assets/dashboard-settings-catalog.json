@@ -1,4 +1,5 @@
 [
+  {"key":"exec.lock_sync_excludes","section":"execution","control":"textarea","label":"js.settings.key.exec.lock_sync_excludes.label","description":"js.settings.key.exec.lock_sync_excludes.description","selectors":[]},
   {
     "key": "exec.lock_profiles",
     "section": "execution",

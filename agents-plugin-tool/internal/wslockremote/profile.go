@@ -15,6 +15,8 @@ import (
 
 const ProfilesConfigKey = "exec.lock_profiles"
 
+const SyncExcludesConfigKey = "exec.lock_sync_excludes"
+
 type Profile struct {
 	Host              string   `json:"host"`
 	User              string   `json:"user,omitempty"`

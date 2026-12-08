@@ -818,3 +818,80 @@ func TestSyncDriverAutoFallbackTarDotRootAndCustomSftp(t *testing.T) {
 		}
 	})
 }
+
+func TestExcludedAbsoluteDirectoryLinksSurviveIncrementalSync(t *testing.T) {
+	for _, driver := range []string{"tar", "sftp"} {
+		t.Run(driver, func(t *testing.T) {
+			fakeSyncClients(t)
+			local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			putSync(t, local, "file", "first")
+			putSync(t, outside, "keep", "outside")
+			for _, root := range []string{local, remote} {
+				mustSync(t, os.Symlink(outside, filepath.Join(root, "cache")))
+			}
+			f := newSyncFixture(t, remote)
+			push := func() error {
+				if driver == "tar" {
+					return PushSync(f.ctx, f, SyncOptions{LocalRoot: local, Dirs: []string{"."}, Excludes: []string{"cache/"}, Transport: "tar"})
+				}
+				return (sftpSyncDriver{}).Push(f.ctx, SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}, Excludes: []string{"cache/"}})
+			}
+			mustSync(t, push())
+			putSync(t, local, "file", "second")
+			mustSync(t, push())
+			target, err := os.Readlink(filepath.Join(remote, "cache"))
+			mustSync(t, err)
+			if target != outside {
+				t.Fatalf("link target=%q", target)
+			}
+			body, err := os.ReadFile(filepath.Join(outside, "keep"))
+			mustSync(t, err)
+			if string(body) != "outside" {
+				t.Fatal("outside target changed")
+			}
+			// Removing the exclusion must expose strict absolute-target rejection.
+			_, err = scanTree(f.ctx, local, nil, true)
+			if err == nil {
+				t.Fatal("accepted nonexcluded absolute link")
+			}
+		})
+	}
+}
+
+func TestSftpFileToDirectoryReplacementPreflight(t *testing.T) {
+	for _, packed := range []bool{false, true} {
+		t.Run(fmt.Sprint(packed), func(t *testing.T) {
+			_, log := fakeSyncClients(t)
+			uploads := filepath.Join(t.TempDir(), "uploads.jsonl")
+			t.Setenv("WS_UPLOAD_LOG", uploads)
+			local, remote := t.TempDir(), t.TempDir()
+			putSync(t, local, "replace", "old")
+			f := newSyncFixture(t, remote)
+			p := SyncPlan{LocalRoot: local, Dirs: []string{"."}, Transport: f, Profile: Profile{Host: "host"}}
+			mustSync(t, (sftpSyncDriver{}).Push(f.ctx, p))
+			takeClientCalls(t, log)
+			takeClientCalls(t, uploads)
+			mustSync(t, os.Remove(filepath.Join(local, "replace")))
+			putSync(t, local, "replace/nested/file", "new")
+			if packed {
+				for i := 0; i < sftpSmallFiles; i++ {
+					putSync(t, local, fmt.Sprintf("extra-%d", i), "new")
+				}
+			}
+			mustSync(t, (sftpSyncDriver{}).Push(f.ctx, p))
+			body, err := os.ReadFile(filepath.Join(remote, "replace/nested/file"))
+			mustSync(t, err)
+			if string(body) != "new" {
+				t.Fatalf("body=%q", body)
+			}
+			calls := takeClientCalls(t, log)
+			if len(calls) != 1 {
+				t.Fatalf("calls=%v", calls)
+			}
+			puts := takeClientCalls(t, uploads)
+			if len(puts) != 1 || strings.HasSuffix(puts[0][2], "/changes.tar") != packed {
+				t.Fatalf("packed=%v uploads=%v", packed, puts)
+			}
+		})
+	}
+}

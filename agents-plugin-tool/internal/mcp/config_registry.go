@@ -617,6 +617,11 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentGitSearchRoots),
 		ResolverBacked:        true,
 	},
+	{Key: wslockremote.SyncExcludesConfigKey, WriterTool: "config.tune", ResetTool: "config.tune",
+		ValueFields:    []tuningField{{Name: "value", Description: "JSON array of portable remote sync exclude patterns. Global, repo, and project scopes are unioned with profile excludes."}},
+		NoAgentVisible: true, ResolverBacked: true,
+		Normalize: func(value string) (string, error) { _, err := wsconfig.ParseLockSyncExcludes(value); return value, err },
+	},
 	{
 		Key:                   wslockremote.ProfilesConfigKey,
 		WriterTool:            "config.tune",

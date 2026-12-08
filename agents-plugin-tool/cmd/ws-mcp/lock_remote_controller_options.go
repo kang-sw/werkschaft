@@ -187,6 +187,24 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 			return p, s, fmt.Errorf("sync path %q must be a directory", path)
 		}
 	}
+
+	excludes := p.SyncExcludes
+	if !opts.Remote.Probe && !opts.Remote.Hold {
+		root := opts.Remote.Worktree
+		for dir := root; ; dir = filepath.Dir(dir) {
+			if _, e := os.Stat(filepath.Join(dir, ".git")); e == nil {
+				root = dir
+				break
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+		excludes, err = wsconfig.LockSyncExcludes(wsconfig.Options{RepoRoot: root, ProjectRoot: root}, p.SyncExcludes)
+		if err != nil {
+			return p, s, err
+		}
+	}
 	env, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
 	if err != nil {
 		return p, s, err
@@ -196,7 +214,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
-		Excludes: p.SyncExcludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
+		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {
 		s.Mode = wslockremote.ModeProbe

@@ -14,6 +14,7 @@ import (
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
 	expected := map[string]string{
+		"exec.lock_sync_excludes":         "/excluded",
 		"exec.lock_profiles":              "/excluded",
 		"dashboard.harness_binary_claude": "/excluded",
 		"dashboard.harness_binary_codex":  "/excluded",

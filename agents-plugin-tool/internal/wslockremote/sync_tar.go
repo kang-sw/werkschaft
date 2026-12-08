@@ -140,6 +140,9 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 			return fmt.Errorf("missing delta entry")
 		}
 		item := *m.Entry
+		if excludedWireEntry(item, excludes) {
+			continue
+		}
 		want, ok := local[item.Path]
 		if !ok || want != item || seen[item.Path] {
 			return fmt.Errorf("invalid requested delta %q", item.Path)
@@ -207,6 +210,12 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			return fmt.Errorf("missing manifest entry")
 		}
 		e := *m.Entry
+		if _, err := ValidateRelPath(e.Path); err != nil {
+			return err
+		}
+		if excludedArchiveEntry(root, e, excludes) {
+			continue
+		}
 		if e.Type == "link" && policy == SymlinkSkip {
 			continue
 		}

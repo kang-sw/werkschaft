@@ -182,6 +182,14 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:     currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemBootstrapAlarm),
 	})
 
+	excludesEntry := registryEntryByKey(wslockremote.SyncExcludesConfigKey)
+	appendKnob(excludesEntry, tuningKnob{
+		ID: excludesEntry.Key, Kind: "workflow_preference",
+		Description: "Portable remote sync excludes as a JSON string array. Unions global, repo, project, and profile patterns; empty arrays retain inherited excludes.",
+		Writer:      tuningWriter{Tool: excludesEntry.WriterTool, FixedArguments: map[string]string{"key": excludesEntry.Key}},
+		Reset:       &tuningWriter{Tool: excludesEntry.ResetTool, FixedArguments: map[string]string{"key": excludesEntry.Key, "reset": "true"}},
+		ValueFields: excludesEntry.ValueFields, Current: currentWorkflowPreference(resolver, sessionKey, excludesEntry.Key),
+	})
 	remoteEntry := registryEntryByKey(wslockremote.ProfilesConfigKey)
 	appendKnob(remoteEntry, tuningKnob{
 		ID: remoteEntry.Key, Kind: "workflow_preference",

@@ -163,7 +163,7 @@ func transferExcludedKey(key string) bool {
 	case "computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url":
 		// Executable selection and corporate mirrors belong to this machine.
 		return true
-	case "exec.lock_profiles":
+	case "exec.lock_profiles", "exec.lock_sync_excludes":
 		// SSH destinations and workspace paths belong to this machine.
 		return true
 	case "agent.werk_endpoints":

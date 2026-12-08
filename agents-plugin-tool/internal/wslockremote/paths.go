@@ -74,6 +74,9 @@ func validateRelPath(p string, allowRoot bool) (string, error) {
 // segment matches zero or more segments. A final / matches directories only.
 // Matches protect the entire subtree from sending and deletion. Classes,
 // escapes, traversal and non-portable names are rejected.
+// ValidateExcludes checks configured sync patterns using the transfer rules.
+func ValidateExcludes(patterns []string) error { return validateExcludes(patterns) }
+
 func validateExcludes(patterns []string) error {
 	if len(patterns) > 128 {
 		return fmt.Errorf("too many sync excludes")

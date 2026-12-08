@@ -318,6 +318,7 @@ const (
 
 func init() {
 	RegisterGlobalOnly(wslockremote.ProfilesConfigKey)
+	RegisterDefaultScope(wslockremote.SyncExcludesConfigKey, ScopeProject)
 	RegisterGlobalOnly(HostedPluginPackageKey)
 	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)
 	RegisterGlobalOnly(ItemWorkflowPreferSubagent)

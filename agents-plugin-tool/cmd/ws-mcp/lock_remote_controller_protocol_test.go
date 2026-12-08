@@ -106,7 +106,7 @@ func TestLockRemoteCLIFlagsAndShellArity(t *testing.T) {
 	}
 }
 
-func TestLockRemoteControllerWorkerBadStart(t *testing.T) {
+func TestLockRemoteControllerRejectsInvalidExcludeBeforeSSH(t *testing.T) {
 	f := newControllerFixture(t)
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"[ab]"}}})
 	a := f.start(t, f.opts, lockRemoteControllerDeps{})
@@ -114,7 +114,9 @@ func TestLockRemoteControllerWorkerBadStart(t *testing.T) {
 	if !strings.Contains(a.stderr.String(), "unsupported exclude") {
 		t.Fatal(a.stderr.String())
 	}
-	f.connections(t, 1)
+	if _, err := os.Stat(f.counter); !os.IsNotExist(err) {
+		t.Fatalf("unexpected SSH counter: %v", err)
+	}
 }
 
 func TestLockRemoteControllerNoStdinStartsClosed(t *testing.T) {
