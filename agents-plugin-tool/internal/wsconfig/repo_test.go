@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // writeRepoConfig writes a committed repo-scope config file
 // (<root>/.ws-workflow/config.json) carrying the given overrides, mirroring the
-// hand-edited/checked-in file the tools read at resolution time.
+// committed file a local writer publishes and invalidates.
 func writeRepoConfig(t *testing.T, root string, overrides map[string]string) {
 	t.Helper()
 	dir := filepath.Join(root, ".ws-workflow")
@@ -24,6 +26,7 @@ func writeRepoConfig(t *testing.T, root string, overrides map[string]string) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), append(raw, '\n'), 0o644); err != nil {
 		t.Fatalf("write repo config: %v", err)
 	}
+	wsstate.InvalidateReadCache(filepath.Join(dir, "config.json"))
 }
 
 // newRepoTestResolver builds a Resolver whose project/global scopes are isolated

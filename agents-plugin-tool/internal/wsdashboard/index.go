@@ -469,7 +469,7 @@ func (x *Index) Nudge(replyID, project string) bool {
 	if !ValidReplyID(replyID) || project == "" {
 		return false
 	}
-	reg, err := ReadRegistration(x.opts.Dir, replyID)
+	reg, err := readRegistration(x.opts.Dir, replyID, 0)
 	if err != nil {
 		if (errors.Is(err, os.ErrNotExist) || errors.Is(err, errRegistrationMismatch)) && x.holds(replyID) {
 			x.schedule(replyID, true, AllLiveStores)
@@ -763,7 +763,7 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 		defer func() { <-x.readSem }()
 	}
 	stamp := x.readIndexStamp(replyID)
-	reg, err := ReadRegistration(x.opts.Dir, replyID)
+	reg, err := readRegistration(x.opts.Dir, replyID, 0)
 	switch {
 	case err == nil:
 		if !x.loaded.Load() && x.opts.ReconcileRegistration != nil {
@@ -930,7 +930,7 @@ func (x *Index) readError(replyID string) error {
 	if pending {
 		return errors.New("session read pending retry")
 	}
-	_, err := ReadRegistration(x.opts.Dir, replyID)
+	_, err := readRegistration(x.opts.Dir, replyID, 0)
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {
 		return err
 	}

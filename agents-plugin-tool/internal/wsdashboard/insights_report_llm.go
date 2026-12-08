@@ -23,6 +23,7 @@ import (
 var insightsReportWriter string
 
 const insightsEvidenceCacheItems = 4096 // RAM-only, redacted excerpts; reloaded by ring backfill.
+const insightsEvidenceCacheSlack = 512  // Amortize sorting and rebuilding across batches.
 const (
 	insightsInputBytesPerToken    = 3
 	insightsInputTokensPerSecond  = 1000
@@ -127,17 +128,11 @@ func rememberInsightsEvidence(h *insightsHost, session wsinsights.Session, recor
 		if kind == "" || text == "" {
 			continue
 		}
-		// Redact BEFORE capping; truncation must not turn a secret into an
-		// unrecognizable credential fragment.
-		text = wsredact.Secrets(text)
-		runes := []rune(text)
-		if len(runes) > insightsEvidenceQuoteRunes {
-			text = string(runes[:insightsEvidenceQuoteRunes])
-		}
+		text = insightsEvidenceQuote(text)
 		ref := wsredact.Secrets(session.ID + "/" + r.Name)
 		h.evidence[ref] = insightsEvidenceCandidate{evidence: insightsEvidence{Kind: kind, SourceRef: ref, Date: r.At.UTC().Format("2006-01-02"), Time: r.At.UTC().Format("15:04"), Quote: text}, workspace: session.Workspace, at: r.At.UnixMilli(), score: score, sessionID: session.ID}
 	}
-	if len(h.evidence) > insightsEvidenceCacheItems {
+	if len(h.evidence) > insightsEvidenceCacheItems+insightsEvidenceCacheSlack {
 		entries := make([]insightsEvidenceCandidate, 0, len(h.evidence))
 		for _, v := range h.evidence {
 			entries = append(entries, v)
@@ -148,7 +143,7 @@ func rememberInsightsEvidence(h *insightsHost, session wsinsights.Session, recor
 			}
 			return entries[i].evidence.SourceRef < entries[j].evidence.SourceRef
 		})
-		keep := map[string]insightsEvidenceCandidate{}
+		keep := make(map[string]insightsEvidenceCandidate, insightsEvidenceCacheItems)
 		for _, v := range entries[:insightsEvidenceCacheItems] {
 			keep[v.evidence.SourceRef] = v
 		}

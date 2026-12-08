@@ -14,7 +14,7 @@ import (
 // which moves the directory's mtime; only a foreign in-place edit would not,
 // and this bound surfaces active edits within an hour and ended edits within
 // 24 hours. Atomic replacements still invalidate immediately. Point reads
-// (ReadRegistration: nudges, resume, delivery) always stat and are unaffected.
+// use a short lease; changed listing stamps bypass it.
 const registrationListedRevalidate = time.Hour
 const registrationListedEndedRevalidate = 24 * time.Hour
 
@@ -62,7 +62,7 @@ func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, 
 	if ok && matches && !revalidated {
 		return cached.reg.clone(), stamp, false, false, nil
 	}
-	reg, err := ReadRegistration(dir, id)
+	reg, err := readRegistration(dir, id, 0)
 	if err != nil {
 		return reg, stamp, changed, revalidated, err
 	}

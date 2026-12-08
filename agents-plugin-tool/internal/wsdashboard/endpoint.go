@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -74,14 +75,18 @@ func Dir(cacheHome string) (string, error) {
 
 // ReadEndpoint reads dir's endpoint file. Unknown fields are ignored.
 func ReadEndpoint(dir string) (Endpoint, error) {
-	// Stat-revalidated: forwarded pi.* calls read it per call and per pi.wait
-	// retry, and a daemon replacement rewrites it by temp and rename.
-	raw, err := wsstate.ReadFileCached(filepath.Join(dir, endpointFileName))
+	return readEndpoint(dir, 2*time.Second)
+}
+
+func readEndpoint(dir string, lease time.Duration) (Endpoint, error) {
+	path := filepath.Join(dir, endpointFileName)
+	raw, err := wsstate.ReadFileCachedWithLease(path, lease)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	var ep Endpoint
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &ep); err != nil {
+		wsstate.InvalidateReadCache(path)
 		return Endpoint{}, fmt.Errorf("parse endpoint file: %w", err)
 	}
 	return ep, nil
@@ -90,6 +95,7 @@ func ReadEndpoint(dir string) (Endpoint, error) {
 // writeEndpoint replaces dir's endpoint file atomically, readable by the
 // owner only because it carries the shutdown token.
 func writeEndpoint(dir string, ep Endpoint) error {
+	defer wsstate.InvalidateReadCache(filepath.Join(dir, endpointFileName))
 	raw, err := json.MarshalIndent(ep, "", "  ")
 	if err != nil {
 		return err
@@ -147,7 +153,9 @@ func writeLastPort(dir string, port int) error {
 // removeEndpointIfOwned deletes dir's endpoint file when it still carries
 // token, so a daemon never deletes a successor's file.
 func removeEndpointIfOwned(dir, token string) {
-	if ep, err := ReadEndpoint(dir); err == nil && ep.Token == token {
+	// Ownership checks must observe a successor immediately.
+	defer wsstate.InvalidateReadCache(filepath.Join(dir, endpointFileName))
+	if ep, err := readEndpoint(dir, 0); err == nil && ep.Token == token {
 		_ = os.Remove(filepath.Join(dir, endpointFileName))
 	}
 }

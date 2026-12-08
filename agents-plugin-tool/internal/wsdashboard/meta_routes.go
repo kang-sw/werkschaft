@@ -371,7 +371,7 @@ func pruneRegistrationsWith(dir string, now time.Time, retention time.Duration, 
 		}
 		// Only expired candidates pay for an authoritative point read. A resumed
 		// row must not be removed using the listing's older age or ownership.
-		fresh, readErr := ReadRegistration(dir, entry.Name())
+		fresh, readErr := readRegistration(dir, entry.Name(), 0)
 		if readErr == nil {
 			if fresh.Agent && !hosted {
 				continue

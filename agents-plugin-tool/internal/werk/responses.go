@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsbufio"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"io"
 	"net/http"
@@ -600,7 +601,8 @@ type streamState struct {
 func readStream(r io.Reader, h StreamHandler, touch func(), eventLimit, responseLimit int) (*Response, error) {
 	st := &streamState{maxOutput: responseLimit, items: map[int]json.RawMessage{}, args: map[string]*strings.Builder{}}
 	remaining := responseLimit
-	br := bufio.NewReaderSize(r, 64<<10)
+	br := wsbufio.GetReader(r)
+	defer wsbufio.PutReader(br)
 	var event string
 	var data bytes.Buffer
 	flush := func() (*Response, bool, error) {

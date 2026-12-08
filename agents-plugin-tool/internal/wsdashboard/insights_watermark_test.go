@@ -125,7 +125,8 @@ func TestInsightsWatermarkEligibilityAndPreReadRace(t *testing.T) {
 		reg  *Registration
 		want bool
 	}{
-		{"active", &Registration{}, false}, {"ended", &Registration{EndedAt: now}, true}, {"retired", nil, true},
+		{"active", &Registration{HeartbeatAt: now}, false}, {"idle", &Registration{}, true},
+		{"ended", &Registration{EndedAt: now}, true}, {"retired", nil, true},
 	} {
 		if tc.reg != nil {
 			h.registrations[tc.id] = *tc.reg
@@ -196,6 +197,111 @@ func TestInsightsWatermarkEligibilityAndPreReadRace(t *testing.T) {
 	d.insightsBackfill(h, bad)
 	if _, ok := h.watermarks[bad]; ok {
 		t.Fatal("failed listing stamped")
+	}
+}
+
+type insightsWaitingAgentHost struct {
+	fakeConvAgentHost
+	meta AgentSessionMeta
+}
+
+func (*insightsWaitingAgentHost) OwnsLive(string) bool { return true }
+func (h *insightsWaitingAgentHost) SessionMeta(string) (AgentSessionMeta, bool) {
+	return h.meta, true
+}
+
+func TestInsightsWatermarkWaitingChildRestartAndWake(t *testing.T) {
+	dir := t.TempDir()
+	id := "waiting000001"
+	ring := wslive.RingDir(SessionDir(dir, id))
+	if err := wslive.AppendRing(ring, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "before waiting"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Parked children are still owned; their SessionMeta.Closed reflects a
+	// cached record even though registration.EndedAt is deliberately absent.
+	host := &insightsWaitingAgentHost{meta: AgentSessionMeta{IsChild: true, Closed: true}}
+	d := &Daemon{dir: dir, agents: host}
+	h := watermarkHost()
+	h.registrations[id] = Registration{ReplyID: id, HeartbeatAt: time.Now().Format(time.RFC3339Nano)}
+	d.insightsBackfill(h, id)
+	if _, ok := h.watermarks[id]; !ok {
+		t.Fatal("parked owned child did not stamp watermark")
+	}
+	// A fresh host models a daemon restart: aggregate state/watermarks recover,
+	// but neither evidence nor backfilled flags are retained.
+	restarted := watermarkHost()
+	restarted.aggregate = h.aggregate
+	restarted.watermarks[id] = h.watermarks[id]
+	restarted.registrations[id] = h.registrations[id]
+	d.insightsBackfill(restarted, id)
+	if restarted.ringReads != 0 || len(restarted.evidence) != 0 {
+		t.Fatal("unchanged waiting child reread ring history at restart")
+	}
+	host.meta = AgentSessionMeta{IsChild: true} // Resident idle child, no process.
+	delete(restarted.backfilled, id)
+	d.insightsBackfill(restarted, id)
+	if restarted.ringReads != 0 {
+		t.Fatal("unchanged idle waiting child reread ring")
+	}
+	// A changed fingerprint still reconciles a waiting child before skipping.
+	if err := wslive.AppendRing(ring, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "offline change"}}); err != nil {
+		t.Fatal(err)
+	}
+	delete(restarted.backfilled, id)
+	d.insightsBackfill(restarted, id)
+	if c, _ := restarted.aggregate.Cursor(id); restarted.ringReads != 1 || c.Entries != 2 {
+		t.Fatalf("changed waiting ring: reads=%d cursor=%+v", restarted.ringReads, c)
+	}
+	for _, meta := range []AgentSessionMeta{
+		{IsChild: true, Active: true}, {IsChild: true, HasProcess: true}, {Active: true}, {},
+	} {
+		host.meta = meta
+		if d.isInsightsWatermarkEligible(restarted, id) {
+			t.Fatalf("active or unknown owned session eligible: %+v", meta)
+		}
+	}
+	host.meta = AgentSessionMeta{IsChild: true}
+	unpin := wslive.PinRing(ring)
+	t.Cleanup(func() { _ = unpin() })
+	if d.isInsightsWatermarkEligible(restarted, id) {
+		t.Fatal("pinned waiting child eligible")
+	}
+	if err := unpin(); err != nil {
+		t.Fatal(err)
+	}
+	// On wake, the same fingerprint must not skip an active/process-backed
+	// child, and its old completion watermark must be invalidated.
+	host.meta = AgentSessionMeta{IsChild: true, Active: true, HasProcess: true}
+	delete(restarted.backfilled, id)
+	d.insightsBackfill(restarted, id)
+	if restarted.ringReads != 2 {
+		t.Fatal("waking child trusted waiting watermark")
+	}
+	if _, ok := restarted.watermarks[id]; ok {
+		t.Fatal("wake retained waiting watermark")
+	}
+}
+
+func TestInsightsWatermarkIdleWithoutEndedAt(t *testing.T) {
+	d := &Daemon{dir: t.TempDir()}
+	h := watermarkHost()
+	id := "idle000000001"
+	h.registrations[id] = Registration{ReplyID: id, HeartbeatAt: time.Now().Add(-2 * LiveWindow).Format(time.RFC3339Nano)}
+	d.insightsBackfill(h, id)
+	if _, ok := h.watermarks[id]; !ok {
+		t.Fatal("idle unended session did not stamp watermark")
+	}
+	delete(h.backfilled, id)
+	d.insightsBackfill(h, id)
+	if h.ringReads != 1 {
+		t.Fatalf("idle empty ring reread: %d", h.ringReads)
+	}
+	// Exercise the index branch as well as registration-only recovery.
+	writeTestReg(t, d.dir, h.registrations[id])
+	d.index = NewIndex(IndexOptions{Dir: d.dir, Source: fakeConvSessionSource{}})
+	d.index.Refresh()
+	if !d.isInsightsWatermarkEligible(h, id) {
+		t.Fatal("indexed idle unended session ineligible")
 	}
 }
 
@@ -282,7 +388,7 @@ func TestInsightsHydrationNewestBudgetPartialAndEviction(t *testing.T) {
 		t.Fatal("partial delta marked hydrated")
 	}
 	rememberFullInsightsEvidence(h, session, []wslive.RingRecord{record})
-	many := make([]wslive.RingRecord, insightsEvidenceCacheItems)
+	many := make([]wslive.RingRecord, insightsEvidenceCacheItems+insightsEvidenceCacheSlack)
 	for i := range many {
 		many[i] = wslive.RingRecord{Name: fmt.Sprint(i), At: now.Add(time.Hour), RingEntry: record.RingEntry}
 	}

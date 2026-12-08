@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsbufio"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -354,7 +355,8 @@ func fsReadJSON(path string, offset, byteOffset, limit, maxBytes int) (string, e
 	hash := sha256.New()
 	// The extra byte detects growth beyond the cap after the opened-file stat.
 	bounded := &io.LimitedReader{R: f, N: fsReadScanBytes + 1}
-	reader := bufio.NewReaderSize(io.TeeReader(bounded, hash), 64<<10)
+	reader := wsbufio.GetReader(io.TeeReader(bounded, hash))
+	defer wsbufio.PutReader(reader)
 	head, _ := reader.Peek(fsBinarySniff)
 	if fsIsBinary(head) {
 		return "", errFSBinary
@@ -481,7 +483,8 @@ func fsRead(path string, offset, limit int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	reader := bufio.NewReaderSize(io.LimitReader(f, fsReadScanBytes), 64<<10)
+	reader := wsbufio.GetReader(io.LimitReader(f, fsReadScanBytes))
+	defer wsbufio.PutReader(reader)
 	head, _ := reader.Peek(fsBinarySniff)
 	if fsIsBinary(head) {
 		return "", errFSBinary
@@ -602,7 +605,8 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		budget := fsGrepScanBytes - scanned
 		limited := &io.LimitedReader{R: f, N: budget}
 		defer func() { scanned += budget - limited.N }()
-		reader := bufio.NewReaderSize(limited, 64<<10)
+		reader := wsbufio.GetReader(limited)
+		defer wsbufio.PutReader(reader)
 		head, _ := reader.Peek(fsBinarySniff)
 		if fsIsBinary(head) {
 			skippedBinary++
@@ -1176,7 +1180,8 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		budget := fsGrepScanBytes - walk.bytes
 		limited := &io.LimitedReader{R: f, N: budget}
 		defer func() { walk.bytes += budget - limited.N }()
-		reader := bufio.NewReaderSize(limited, 64<<10)
+		reader := wsbufio.GetReader(limited)
+		defer wsbufio.PutReader(reader)
 		head, _ := reader.Peek(fsBinarySniff)
 		if fsIsBinary(head) {
 			skippedBinary++

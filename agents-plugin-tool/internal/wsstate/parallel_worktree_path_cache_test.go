@@ -26,6 +26,15 @@ func TestParallelWorktreeModeWarmPathTTLAndInvalidation(t *testing.T) {
 		t.Fatalf("warm stats=%d", delta)
 	}
 	now = now.Add(parallelWorktreePathTTL)
+	// The path clock is injected; expire the independent Git lease too.
+	key := gitIdentityKey(mgr.opts.Env, repo)
+	cached, ok := gitIdentities.Load(key)
+	if !ok {
+		t.Fatal("missing Git identity")
+	}
+	identity := cached.(gitIdentityEntry)
+	identity.checkedAt = time.Now().Add(-parallelWorktreePathTTL)
+	gitIdentities.Store(key, identity)
 	mgr.ParallelWorktreeMode(repo)
 	if FileIOCounters()["file_io_stat"] <= before {
 		t.Fatal("expired identity was not revalidated")
