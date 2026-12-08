@@ -545,7 +545,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-08T03:37:07Z"
+        "touched_at": "2026-12-08T03:37:28Z",
+        "impl": {
+          "branch": "impl/develop/unlit-rule-squad"
+        }
       }
     },
     "261208-feat-ws-exec-locked-wave2a-nslots-qos-priority-and-job-compat": {
