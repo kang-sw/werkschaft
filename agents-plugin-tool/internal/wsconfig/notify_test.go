@@ -670,3 +670,141 @@ func TestNotifyChangedMissingThenNewEndpointWithinLeaseWindow(t *testing.T) {
 		t.Fatalf("calls after daemon start within lease = %d, want 1", calls)
 	}
 }
+
+func TestNotifyUnregisterPreservesOtherCustomCacheHomeRouting(t *testing.T) {
+	clearNotifyScopeCache()
+	t.Cleanup(clearNotifyScopeCache)
+
+	defaultCache := t.TempDir()
+	t.Setenv(wsstate.EnvCacheHome, defaultCache)
+	cacheA := t.TempDir()
+	cacheB := t.TempDir()
+	configHomeA := t.TempDir()
+	configHomeB := t.TempDir()
+
+	var (
+		mu           sync.Mutex
+		defaultCalls int
+		bHTTPCalls   int
+		aPaths       []string
+		bPaths       []string
+		b2Paths      []string
+	)
+	defaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defaultCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer defaultSrv.Close()
+	writeTestNotifyEndpoint(t, filepath.Join(defaultCache, "dashboard"), "default-secret", defaultSrv.URL)
+
+	bSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		bHTTPCalls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer bSrv.Close()
+	writeTestNotifyEndpoint(t, filepath.Join(cacheB, "dashboard"), "b-secret", bSrv.URL)
+
+	optsA := Options{CacheHome: cacheA, ConfigHome: configHomeA}
+	globalPathA, err := GlobalPath(optsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	optsB := Options{CacheHome: cacheB, ConfigHome: configHomeB}
+	globalPathB, err := GlobalPath(optsB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unregA := RegisterInProcessNotify(filepath.Join(cacheA, "dashboard"), func(path string) {
+		mu.Lock()
+		aPaths = append(aPaths, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregA)
+	unregB := RegisterInProcessNotify(filepath.Join(cacheB, "dashboard"), func(path string) {
+		mu.Lock()
+		bPaths = append(bPaths, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregB)
+
+	unregA()
+
+	canonA := canonicalNotifyKey(globalPathA)
+	canonB := canonicalNotifyKey(globalPathB)
+	notifyScopeCache.mu.Lock()
+	_, hasA := notifyScopeCache.entries[canonA]
+	_, hasB := notifyScopeCache.entries[canonB]
+	rawLen := len(notifyScopeCache.raw)
+	notifyScopeCache.mu.Unlock()
+	if hasA {
+		t.Fatalf("retiring destination A retained canonical entry for %q", canonA)
+	}
+	if !hasB {
+		t.Fatalf("retiring destination A cleared canonical entry for %q", canonB)
+	}
+	if rawLen != 0 {
+		t.Fatalf("unregistering A left %d raw shortcuts", rawLen)
+	}
+	if !notifyScopeActive.Load() {
+		t.Fatal("notifyScopeActive = false with live destination B entry")
+	}
+
+	NotifyChanged(globalPathB)
+
+	mu.Lock()
+	if len(bPaths) != 1 || bPaths[0] != globalPathB || len(aPaths) != 0 || defaultCalls != 0 || bHTTPCalls != 0 {
+		mu.Unlock()
+		t.Fatalf("notify after unregister A: bPaths=%v aPaths=%v defaultCalls=%d bHTTPCalls=%d", bPaths, aPaths, defaultCalls, bHTTPCalls)
+	}
+	mu.Unlock()
+
+	// Multiple handlers on destination B preserve B's routing while any handler remains.
+	unregB2 := RegisterInProcessNotify(filepath.Join(cacheB, "dashboard"), func(path string) {
+		mu.Lock()
+		b2Paths = append(b2Paths, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregB2)
+	unregB()
+
+	NotifyChanged(globalPathB)
+
+	mu.Lock()
+	if len(b2Paths) != 1 || b2Paths[0] != globalPathB || len(bPaths) != 1 || defaultCalls != 0 || bHTTPCalls != 0 {
+		mu.Unlock()
+		t.Fatalf("notify with remaining B handler: b2Paths=%v bPaths=%v defaultCalls=%d bHTTPCalls=%d", b2Paths, bPaths, defaultCalls, bHTTPCalls)
+	}
+	mu.Unlock()
+
+	// Re-warming optsB populates raw shortcut so repeated resolutions probe zero times.
+	if _, err := GlobalPath(optsB); err != nil {
+		t.Fatal(err)
+	}
+	beforeWarm := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	for range 20 {
+		if _, err := GlobalPath(optsB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - beforeWarm; delta != 0 {
+		t.Fatalf("warmed GlobalPath(optsB) performed %d EvalSymlinks probes", delta)
+	}
+
+	unregB2()
+	if notifyScopeActive.Load() {
+		t.Fatal("notifyScopeActive = true after all destination handlers unregistered")
+	}
+	if inProcessNotify.active.Load() {
+		t.Fatal("inProcessNotify.active = true after all handlers unregistered")
+	}
+	beforeInactive := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	NotifyChanged(filepath.Join(t.TempDir(), "unmapped-config.json"))
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - beforeInactive; delta != 0 {
+		t.Fatalf("inactive unmapped NotifyChanged after unregistrations performed %d EvalSymlinks probes", delta)
+	}
+}

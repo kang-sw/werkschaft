@@ -91,24 +91,30 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 	}
 	bucket[id] = fn
 	inProcessNotify.active.Store(true)
-	inProcessNotify.mu.Unlock()
 	invalidateNotifyRawCache()
+	inProcessNotify.mu.Unlock()
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			inProcessNotify.mu.Lock()
+			dirRetired := false
 			if b := inProcessNotify.handlers[dir]; b != nil {
 				delete(b, id)
 				if len(b) == 0 {
 					delete(inProcessNotify.handlers, dir)
+					dirRetired = true
 				}
 			}
 			if len(inProcessNotify.handlers) == 0 {
 				inProcessNotify.active.Store(false)
 			}
+			if dirRetired {
+				clearNotifyScopeDestination(dir)
+			} else {
+				invalidateNotifyRawCache()
+			}
 			inProcessNotify.mu.Unlock()
-			clearNotifyScopeCache()
 		})
 	}
 }
@@ -235,6 +241,18 @@ func invalidateNotifyRawCache() {
 	notifyScopeCache.mu.Unlock()
 }
 
+func clearNotifyScopeDestination(dashboardDir string) {
+	notifyScopeCache.mu.Lock()
+	notifyScopeCache.raw = nil
+	for path, entry := range notifyScopeCache.entries {
+		if entry.dashboardDir == dashboardDir {
+			delete(notifyScopeCache.entries, path)
+		}
+	}
+	notifyScopeActive.Store(len(notifyScopeCache.entries) > 0)
+	notifyScopeCache.mu.Unlock()
+}
+
 func deleteNotifyRawAliasesLocked(canonicalPath string) {
 	for rawPath, raw := range notifyScopeCache.raw {
 		if raw.canonicalPath == canonicalPath {
@@ -246,9 +264,7 @@ func deleteNotifyRawAliasesLocked(canonicalPath string) {
 func deleteNotifyCanonicalLocked(canonicalPath string) {
 	delete(notifyScopeCache.entries, canonicalPath)
 	deleteNotifyRawAliasesLocked(canonicalPath)
-	if len(notifyScopeCache.entries) == 0 {
-		notifyScopeActive.Store(false)
-	}
+	notifyScopeActive.Store(len(notifyScopeCache.entries) > 0)
 }
 
 // recordNotifyCacheRoot associates a config file path resolved from opts with
