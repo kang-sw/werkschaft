@@ -141,7 +141,7 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
 
 export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate, actions: {
   back(): void; add(id: string): void; run(task: () => Promise<unknown>): void;
-  pair?(): void; addressbook?(): void; serve?(): void; options?(id: string): void;
+  pair?(): void; addressbook?(): void; serve?(): void; options?(id: string, roomInfo?: () => void): void;
   dismissGap?(): void; syncGap?(): void;
   capabilities?: Pick<RemoteHostCapabilities, "serve" | "railDragDrop">;
   attachments?: ChatAttachmentHooks;
@@ -166,7 +166,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const auto = iconButton(doc, "hold", "Auto-Flush: OFF", () => { if (current) actions.run(() => broker.setAutoFlush(current!.conv_id, !current!.auto_flush)); });
   const add = iconButton(doc, "member", t("+ 멤버 추가"), () => { if (current) actions.add(current.conv_id); });
   const back = iconButton(doc, "back", t("← 목록"), actions.back, "rc-ibtn rc-mobile-back");
-  const more = iconButton(doc, "more", t("대화 옵션"), () => { if (current) actions.options?.(current.conv_id); }, "rc-ibtn rc-chat-more");
+  const more = iconButton(doc, "more", t("대화 옵션"), () => { if (current) actions.options?.(current.conv_id, current.conv_kind === "group" ? () => setPanel(true) : undefined); }, "rc-ibtn rc-chat-more");
   const headerRow = el(doc, "div", "rc-chat-hd-row");
   const avatar = el(doc, "span", "rc-avatar sm");
   const headerActivity = createActivityBadges(doc, t);
@@ -177,7 +177,37 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const stopForwarding = button(doc, t("전달 중지"), () => { if (current) actions.run(() => broker.setForwardingStopped(current!.conv_id, !current!.forwarding_stopped)); }, "rc-forward-stop");
   forwarding.append(unlimited, stopForwarding);
   const roomMode = createRoomModeControl(doc, broker, t, actions.run);
-  header.append(headerRow, pills, roomMode.element, forwarding);
+  const panel = el(doc, "div", "rc-room-panel-backdrop"); panel.hidden = true;
+  const sheet = el(doc, "section", "rc-room-panel");
+  sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", t("대화 정보")); sheet.tabIndex = -1;
+  const trigger = button(doc, "", () => setPanel(!!panel.hidden), "rc-room-trigger");
+  trigger.append(title); titleBox.insertBefore(trigger, subtitle);
+  const chevron = el(doc, "span", "rc-room-chevron", "▾"); trigger.append(chevron);
+  const status = button(doc, "", () => setPanel(!!panel.hidden), "rc-room-status");
+  const busy = el(doc, "span", "rc-member-spinner rc-room-busy"); busy.hidden = true; busy.setAttribute("aria-label", t("작업 중"));
+  trigger.append(busy); headerRow.insertBefore(status, connection);
+  const panelAdd = button(doc, t("+ 멤버 추가"), () => { if (current) { setPanel(false); actions.add(current.conv_id); } }, "rc-chip-btn");
+  function section(label: string, ...nodes: HTMLElement[]) {
+    const part = el(doc, "section", "rc-room-section");
+    part.append(el(doc, "h4", "", label), ...nodes); sheet.append(part);
+  }
+  sheet.append(button(doc, t("닫기"), () => setPanel(false), "rc-room-close"));
+  section(t("멤버"), pills, panelAdd);
+  section(t("응답 전달"), roomMode.element);
+  section("HOP", forwarding);
+  panel.append(sheet); header.append(headerRow, panel);
+  let previousFocus: HTMLElement | null = null;
+  function setPanel(open: boolean) {
+    if (open && current?.conv_kind !== "group") return;
+    if (open && panel.hidden) previousFocus = doc.activeElement as HTMLElement | null;
+    panel.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open)); status.setAttribute("aria-expanded", String(open));
+    if (open) sheet.focus(); else if (previousFocus?.isConnected) previousFocus.focus();
+  }
+  panel.addEventListener("click", (event) => { if (event.target === panel) setPanel(false); });
+  header.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !panel.hidden) { event.preventDefault(); setPanel(false); }
+  });
   const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
   const gapText = el(doc, "div", "rc-gap-text");
   gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
@@ -245,13 +275,13 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     setLayout(layout: RemoteLayoutMode) { element.dataset.layout = layout; grow(); },
     setGap(value: boolean) { gap.hidden = !value || !current; },
     update(room: ConversationView | undefined, messages: ChatMessage[], data: ChatData) {
-    if (current?.conv_id !== room?.conv_id) { if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; grow(); }
+    if (current?.conv_id !== room?.conv_id) { setPanel(false); if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; grow(); }
     const stick = timeline.nearBottom();
     current = room; files?.update(room, !!room?.read_only);
     working.hidden = !room || !room.members.some((m) => memberContact(m, data.contacts)?.turn_state === "busy");
     if (!working.hidden && stick) timeline.scrollToBottom();
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;
-    flush.hidden = !room?.pending_flush_event_ids.length || !!room.auto_flush || (!!room && isDaemonRoom(room)); loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
+    flush.hidden = !room?.pending_flush_event_ids.length || (!!room && isDaemonRoom(room)); loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
     if (!room) { headerActivity.update({ subagents: 0, bgTasks: 0 }); gap.hidden = true; delete element.dataset.dropConv; return; }
     if (actions.capabilities?.railDragDrop && !room.read_only) element.dataset.dropConv = room.conv_id; else delete element.dataset.dropConv;
     const adapters = [...new Set(room.members.map((m) => m.host_id))]
@@ -270,6 +300,20 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));
     mute.title = t(room.muted ? "음소거 해제" : "음소거"); mute.setAttribute("aria-label", mute.title); mute.setAttribute("aria-pressed", String(room.muted));
     pushMute.title = t(room.push_muted ? "알림 음소거 해제" : "알림 음소거"); pushMute.setAttribute("aria-label", pushMute.title); pushMute.setAttribute("aria-pressed", String(!!room.push_muted));
+    const group = room.conv_kind === "group";
+    header.dataset.group = String(group);
+    if (group) headerActivity.element.hidden = true;
+    trigger.hidden = !group; chevron.hidden = !group; status.hidden = !group;
+    if (group) trigger.insertBefore(title, chevron); else titleBox.insertBefore(title, trigger);
+    if (!group) setPanel(false);
+    busy.hidden = !group || working.hidden;
+    panelAdd.disabled = room.read_only;
+    const relayState = room.forwarding_stopped ? "stopped" : room.hop_unlimited ? "unlimited" : isDaemonRoom(room) ? "daemon" : "pwa";
+    status.dataset.state = relayState;
+    setText(status, relayState === "stopped" ? t("전달 일시정지됨") : relayState === "unlimited" ? t("무제한 HOP") : "●");
+    status.title = t(isDaemonRoom(room) ? "호스트가 응답을 전달합니다" : "이 기기가 응답을 전달합니다");
+    status.setAttribute("aria-label", status.textContent === "●" ? status.title : status.textContent!);
+    if (group) status.dataset.warning = String(!isDaemonRoom(room) && !broker.getRoomFanoutEligibility(room.conv_id).eligible);
     roomMode.update(room, data.hosts);
     auto.hidden = room.conv_kind !== "group" || isDaemonRoom(room); auto.title = `Auto-Flush: ${room.auto_flush ? "ON" : "OFF"}`; auto.setAttribute("aria-label", auto.title); auto.setAttribute("aria-pressed", String(room.auto_flush));
     forwarding.hidden = room.conv_kind !== "group";
