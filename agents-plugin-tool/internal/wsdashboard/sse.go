@@ -377,6 +377,10 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, 
 // A request supplies its captured snapshot. Streams pass nil so every later
 // render captures the current generation instead of pinning it for their life.
 func (d *Daemon) sessionPageSourceWithFor(captured *wsdevassets.Snapshot, replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
+	return d.sessionPageSourceWithAssetsFor(captured, nil, replyID, lang, theme, fresh, timings...)
+}
+
+func (d *Daemon) sessionPageSourceWithAssetsFor(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
 	pages := d.pagesIn(lang)
 	pages.freshSnapshots = fresh
 	var timing *ServerTiming
@@ -430,7 +434,15 @@ func (d *Daemon) sessionPageSourceWithFor(captured *wsdevassets.Snapshot, replyI
 			if view.Band.Repo != nil {
 				d.git.follow(view.Project, replyID, *view.Band.Repo)
 			}
-			regions, board, err := renderSessionRegionsWithBoardFor(snap, view, d.entries, timing)
+			a := assets
+			if a == nil {
+				a, err = loadDashboardAssetsFor(snap)
+			}
+			var regions regionSet
+			var board *boardTopics
+			if err == nil {
+				regions, board, err = renderSessionRegionsWithAssets(a, view, d.entries, timing)
+			}
 			if err != nil {
 				recordLiveBuildError(snap, err)
 				pr.assetErr = err

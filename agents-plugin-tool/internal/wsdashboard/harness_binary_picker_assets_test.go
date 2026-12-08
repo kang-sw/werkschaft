@@ -37,10 +37,13 @@ func TestReadWithWordNavServesHarnessBinaryPicker(t *testing.T) {
 	t.Cleanup(func() { wsdevassets.Revert() })
 
 	var seen []string
-	read := readWithWordNav(func(name string) ([]byte, error) {
-		seen = append(seen, name)
-		return nil, fs.ErrNotExist
-	})
+	read := func(name string) ([]byte, error) {
+		// A new call captures the source revision published by the save.
+		return readWithWordNav(func(name string) ([]byte, error) {
+			seen = append(seen, name)
+			return nil, fs.ErrNotExist
+		})(name)
+	}
 	got, readErr := read(harnessBinaryPickerModule)
 	assertMissingOptionalModuleRead(t, harnessBinaryPickerModule, got, readErr)
 	if len(seen) != 0 {
@@ -48,7 +51,7 @@ func TestReadWithWordNavServesHarnessBinaryPicker(t *testing.T) {
 	}
 
 	const body = "window.WsHarnessBinaryPicker = (() => ({}))();\n"
-	if err := os.WriteFile(filepath.Join(gen, harnessBinaryPickerModule), []byte(body), 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(gen, harnessBinaryPickerModule), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := generatedAssetFrom(root, harnessBinaryPickerModule); err != nil || string(got) != body {

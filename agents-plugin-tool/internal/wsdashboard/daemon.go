@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
@@ -329,6 +330,9 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	liveAssetWatcher wsdevassets.WatchOwner
+	liveAssetsMu     sync.Mutex
+
 	miniPrivate sync.Map // private reply IDs retained through close/prune within this run
 	mini        MiniAssistant
 	miniDigest  func(context.Context, string, string) (string, error)

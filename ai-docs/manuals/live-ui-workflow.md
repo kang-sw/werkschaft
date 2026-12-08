@@ -59,12 +59,12 @@ Live dev source swap and emergency recovery (`(2832)=a`, `(2833)=a`, `(2834)=a`,
 
 5. **Reload rules.**
    - `scripts/dev.py rerun daemon` automatically restores an active live-source mount after the replacement passes health checks, using normal swap admission. Pass `--embedded` to reset to embedded assets. Missing or rejected paths warn and fall back safely to embedded assets. Carry-over lives only in CLI memory, with zero daemon persistence or startup file I/O.
-   - The daemon has **no file watcher**.
-   - Plain asset edits (`.css`, `.js`, `generated/*.mjs`) take effect on the next browser reload.
-   - Template or conversation-entry edits require re-POSTing `POST /api/dev/live-source/swap` with the same `path`: every swap bumps `Gen`, which invalidates `entryCache.renderFor(generation, ...)` and pushes an `assets` SSE event to wake open tabs.
+   - The active mount watches asset directories with native notifications on Windows/Linux. A one-second background metadata check covers confined symlink targets, platforms without a native adapter, and native watcher setup failures. Ordinary native mounts without symlinks do no periodic file scans. Save bursts are debounced before publishing a new content revision and generation.
+   - Published edits invalidate compiled templates and conversation-entry HTML, and push an `assets` SSE event to open tabs. Warm page, stream, fragment and subresource requests share the compiled output from RAM.
+   - Re-POSTing `POST /api/dev/live-source/swap` with the same `path` remains an explicit forced refresh. Closing the owning daemon unmounts the source and joins its watcher; an older daemon cannot unmount a successor's source.
 
 6. **Emergency recovery (`/dev/ems`).**
-   - Broken live assets **never auto-revert**. A failing full-page render returns `500` with a Go-literal error page (`writeDevLiteralPage` in `dev_recovery.go`) containing the error text and a link to `/dev/ems` (fragments/JSON return `500` error text; LAN viewers get `"render failed"`).
+   - Broken live assets keep the last-good compiled output for the same source root. `/api/dev/live-source` and `/dev/ems` report the build error. Before the first successful build, failures still return `500` with a Go-literal error page linking to `/dev/ems` (fragments/JSON return error text; LAN viewers get `"render failed"`). Template execution failures also retain this error response. Recovery keeps the mount active until the owner reverts it.
    - To restore embedded assets, click the `Live source · <basename>` chip in the dashboard header to open `GET /dev/ems` and click the red **Revert to embedded assets** button, or send `POST /dev/ems/revert` (same-origin local viewer; redirects `303` to `/dev/ems?reverted=1`).
 
 ## 3. Contract-Lock Handoff -> Backend Worktree Delegation
@@ -80,7 +80,7 @@ When UI work requires accompanying Go backend changes, freeze shared contracts *
 ## 4. Non-Live Surfaces & Operational Traps
 
 1. **Trap 1: `entryCache` generation isolation.**
-   In-place edits to entry templates do not bump `Gen` (`entry_cache.go` partitions cached HTML by `renderFor(generation, ...)`). Re-POST `POST /api/dev/live-source/swap` with the active path to bump `Gen` and force fresh entry rendering.
+   A published in-place edit bumps `Gen`; `entry_cache.go` partitions cached HTML by `renderFor(generation, ...)`. Wait for publication before checking an edit. A same-path swap forces fresh entry rendering immediately.
 
 2. **Trap 2: Missing `generated/*.mjs` on a fresh worktree.**
    With live source active, `generatedAsset()` reads only from the live root and never falls back to embedded copies. Swapping before running `node build.mjs --install` causes `500` errors on pages/routes that load generated modules.

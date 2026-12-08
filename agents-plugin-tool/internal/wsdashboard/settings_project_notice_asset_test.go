@@ -33,7 +33,7 @@ func TestSettingsProjectNoticeGeneratedAssetDevRoot(t *testing.T) {
 	t.Cleanup(func() { wsdevassets.Revert() })
 	var lastName string
 	for _, body := range []string{"export const renderLegacyCopyNotice = 1;", "export const renderLegacyCopyNotice = 2;"} {
-		if err := os.WriteFile(filepath.Join(gen, settingsProjectNoticeModule), []byte(body), 0644); err != nil {
+		if err := writeLiveAsset(t, filepath.Join(gen, settingsProjectNoticeModule), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := generatedAssetFrom(root, settingsProjectNoticeModule)

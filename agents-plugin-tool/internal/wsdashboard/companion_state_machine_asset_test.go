@@ -88,7 +88,7 @@ func TestCompanionStateMachineSandboxDevBridge(t *testing.T) {
 		t.Fatalf("missing dev bridge without the stand-in:\n%s", body)
 	}
 	const marker = `/* dev bridge */ parent.postMessage({type:"ready",generationId:0,ok:true,durationMs:0},"*");`
-	if err := os.WriteFile(filepath.Join(src, devAssetDir, generatedAssetDir, companionStateMachineBridge), []byte(marker), 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(src, devAssetDir, generatedAssetDir, companionStateMachineBridge), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if body := fetch(); !strings.Contains(body, `<script type="module" nonce=`) || !strings.Contains(body, marker) {

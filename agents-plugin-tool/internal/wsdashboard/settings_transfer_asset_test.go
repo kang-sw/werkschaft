@@ -34,7 +34,7 @@ func TestSettingsTransferGeneratedAssetDevRoot(t *testing.T) {
 	t.Cleanup(func() { wsdevassets.Revert() })
 	var lastName string
 	for _, body := range []string{"export const openSettingsTransfer = 1;", "export const openSettingsTransfer = 2;"} {
-		if err := os.WriteFile(filepath.Join(gen, settingsTransferModule), []byte(body), 0644); err != nil {
+		if err := writeLiveAsset(t, filepath.Join(gen, settingsTransferModule), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := generatedAssetFrom(root, settingsTransferModule)

@@ -9,7 +9,7 @@ import (
 
 // DevSourceEnv names the environment variable that turns dev assets on for a
 // daemon: the agents-plugin-tool source root whose dashboard and whiteboard
-// assets the daemon serves from disk, re-read on every request, instead of its
+// assets the daemon compiles per source revision instead of its
 // embedded copies. It is read by `ws-mcp dashboard` only, so the MCP server's
 // own whiteboard pages keep the embedded assets. Unset is off.
 const DevSourceEnv = "WS_MCP_DASHBOARD_DEV_SOURCE"
@@ -30,9 +30,28 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	return root, nil
 }
 
+// Serialize source changes with teardown even if HTTP Shutdown exhausts its
+// drain budget while a swap request is still validating a source path.
+func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (*wsdevassets.Snapshot, bool) {
+	d.liveAssetsMu.Lock()
+	defer d.liveAssetsMu.Unlock()
+	select {
+	case <-d.stop:
+		return wsdevassets.Current(), false
+	default:
+		return wsdevassets.Swap(root), true
+	}
+}
+
+func (d *Daemon) closeDevAssets() {
+	d.liveAssetsMu.Lock()
+	defer d.liveAssetsMu.Unlock()
+	d.liveAssetWatcher.Close()
+}
+
 // LogDevAssets writes the one-line notice that the daemon serves dev assets.
 func LogDevAssets(w io.Writer, root *wsdevassets.Root) {
 	if root != nil && w != nil {
-		fmt.Fprintf(w, "dashboard: dev assets on: serving dashboard and whiteboard assets from %s (re-read per request; mermaid stays embedded)\n", root.Dir())
+		fmt.Fprintf(w, "dashboard: dev assets on: serving dashboard and whiteboard assets from %s (compiled per source revision; mermaid stays embedded)\n", root.Dir())
 	}
 }

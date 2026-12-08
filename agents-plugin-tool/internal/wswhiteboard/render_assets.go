@@ -70,6 +70,7 @@ func readPageSource(read func(string) ([]byte, error), name string) ([]byte, err
 }
 
 type pageAssets struct {
+	generation uint64
 	// tmpl is the English template set; tmpls holds one per language, each
 	// parsed with the translation funcs bound to it (templateFor picks).
 	tmpl  *template.Template
@@ -125,6 +126,7 @@ type pageAssets struct {
 }
 
 var (
+	liveAssets   wsdevassets.Cache[*pageAssets]
 	assetsOnce   sync.Once
 	loadedAssets *pageAssets
 	assetsErr    error
@@ -135,20 +137,22 @@ var (
 // fallbackIcon is the sprite symbol a panel gets when it names an unknown one.
 const fallbackIcon = "list"
 
-// loadAssets returns the page assets. The embedded copy is built once; with
-// live assets on every call rebuilds from the working tree, so
-// an edit shows on the next request and a failed build is never kept.
+// loadAssets returns the page assets. The embedded copy is built once;
+// live assets share one build per content revision, retaining the last good
+// output if an edit temporarily fails to compile.
 func loadAssets() (*pageAssets, error) {
 	return loadAssetsFor(wsdevassets.Current())
 }
 func loadAssetsFor(snap *wsdevassets.Snapshot) (*pageAssets, error) {
 	if root := snap.Root; root != nil {
-		return buildAssets(snap,
-			func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) },
-			func() ([]byte, error) {
-				return readLiveGenerated(snap, devGeneratedViewScript, generatedViewScript.Load())
-			},
-		)
+		return liveAssets.Load(snap, func() (*pageAssets, error) {
+			return buildAssets(snap,
+				func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) },
+				func() ([]byte, error) {
+					return readLiveGenerated(snap, devGeneratedViewScript, generatedViewScript.Load())
+				},
+			)
+		}, snap.RecordError)
 	}
 	assetsOnce.Do(func() {
 		loadedAssets, assetsErr = buildAssets(wsdevassets.Embedded(), embeddedAsset, loadGeneratedViewScript)
@@ -226,6 +230,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		streamBuf.WriteString(part)
 	}
 	a := &pageAssets{
+		generation:         snap.Gen,
 		css:                template.CSS(get("page.css")),
 		answers:            get("answers.js"),
 		boardPopupComposer: get("board-popup-composer.js"),
@@ -370,4 +375,14 @@ func ImageViewerAssets() (SharedAssets, error) {
 		return SharedAssets{}, brokerErr
 	}
 	return SharedAssets{CSS: template.CSS(css), ViewerScript: template.JS(broker + "\n;\n" + string(svg) + "\n" + string(viewer)), Sprite: template.HTML(strings.Replace(string(sprite), `style="position:absolute"`, `class="wbv-sprite"`, 1))}, err
+}
+
+// AssetRevisionFor identifies the compiled output used by board/topic memos.
+// Failed edits retain the last good revision instead of invalidating its HTML.
+func AssetRevisionFor(snap *wsdevassets.Snapshot) (uint64, error) {
+	a, err := loadAssetsFor(snap)
+	if err != nil {
+		return 0, err
+	}
+	return a.generation, nil
 }

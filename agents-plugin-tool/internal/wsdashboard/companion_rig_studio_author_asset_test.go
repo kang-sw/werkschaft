@@ -37,7 +37,7 @@ func rigStudioAuthorDevRoot(t *testing.T) string {
 
 func writeRigStudioAuthorModule(t *testing.T, src, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(src, devAssetDir, generatedAssetDir, companionRigStudioAuthorModule), []byte(body), 0o644); err != nil {
+	if err := writeLiveAsset(t, filepath.Join(src, devAssetDir, generatedAssetDir, companionRigStudioAuthorModule), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,7 +114,7 @@ func TestCompanionRigStudioAuthorModuleRoutes(t *testing.T) {
 	if got := authServe(d, request(http.MethodGet, companionRigStudioAuthorModule, true)); got.Header().Get("Location") != "/s/"+rebuilt {
 		t.Fatalf("alias did not follow rebuild: %v", got.Header())
 	}
-	if err := os.Remove(filepath.Join(src, devAssetDir, generatedAssetDir, companionRigStudioAuthorModule)); err != nil {
+	if err := removeLiveAsset(t, filepath.Join(src, devAssetDir, generatedAssetDir, companionRigStudioAuthorModule)); err != nil {
 		t.Fatal(err)
 	}
 	for _, rest := range []string{rebuilt, companionRigStudioAuthorModule} {

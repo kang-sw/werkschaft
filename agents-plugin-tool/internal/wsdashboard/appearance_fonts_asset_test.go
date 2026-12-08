@@ -34,7 +34,7 @@ func TestAppearanceFontsGeneratedAssetDevRoot(t *testing.T) {
 	t.Cleanup(func() { wsdevassets.Revert() })
 	var lastName string
 	for _, body := range []string{"export const sanitizeFontFamily = 1;", "export const sanitizeFontFamily = 2;"} {
-		if err := os.WriteFile(filepath.Join(gen, appearanceFontsModule), []byte(body), 0644); err != nil {
+		if err := writeLiveAsset(t, filepath.Join(gen, appearanceFontsModule), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := generatedAssetFrom(root, appearanceFontsModule)

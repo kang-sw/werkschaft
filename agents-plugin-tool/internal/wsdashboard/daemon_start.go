@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -550,6 +551,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			d.gcDone = make(chan struct{})
 		}
 	}
+	d.liveAssetWatcher = wsdevassets.OwnWatcher()
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)

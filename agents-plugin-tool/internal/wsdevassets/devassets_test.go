@@ -91,3 +91,39 @@ func TestReadFileRefusesEscape(t *testing.T) {
 		t.Errorf("inside symlink = %q, %v", got, err)
 	}
 }
+
+func TestReadFileRefusesParentDirectorySymlinkSwap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	root := writeTree(t)
+	dir := filepath.Join(root, AssetDirs[0], "nested")
+	outside := t.TempDir()
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{filepath.Join(dir, "page.css"): "inside", filepath.Join(outside, "page.css"): "secret"} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setReadHook(t, func(stage, rel string) {
+		if stage != "resolved" {
+			return
+		}
+		if err := os.Rename(dir, dir+"-saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, dir); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got, err := r.ReadFile(filepath.Join(AssetDirs[0], "nested", "page.css"))
+	if err == nil || string(got) == "secret" {
+		t.Fatalf("parent substitution escaped: %q %v", got, err)
+	}
+}

@@ -519,7 +519,12 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		}
 		page.Title += " - Werkschaft (alpha)"
 	}
-	rail, err := renderRailRegionFor(snap, d.railView(d.pagesIn(lang)), lang)
+	a, err := loadDashboardAssetsFor(snap)
+	var rail renderedRegion
+	if err == nil {
+		page.resolvedAssets = a
+		rail, err = renderRailRegionWithAssets(a, d.railView(d.pagesIn(lang)), lang)
+	}
 	if err == nil {
 		page.regions = regionSet{regionRail: rail}
 		var html string

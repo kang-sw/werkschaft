@@ -597,6 +597,7 @@ type pageAssetsData struct {
 }
 
 var (
+	liveDashboard       wsdevassets.Cache[*dashboardAssets]
 	dashboardAssetsOnce sync.Once
 	loadedDashboard     *dashboardAssets
 	dashboardAssetsErr  error
@@ -605,9 +606,8 @@ var (
 )
 
 // loadDashboardAssets returns the dashboard assets. The embedded copy is
-// built once; with live assets on every call rebuilds from the
-// working tree, so an edit shows on the next request and a failed build is
-// never kept.
+// built once; live builds are shared per content revision, including failures.
+// A failed edit retains the same root's last-good compiled output.
 func loadDashboardAssets() (*dashboardAssets, error) {
 	return loadDashboardAssetsFor(wsdevassets.Current())
 }
@@ -617,12 +617,15 @@ var dashboardBuildHook func(*wsdevassets.Snapshot)
 
 func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error) {
 	if root := snap.Root; root != nil {
-		if dashboardBuildHook != nil {
-			dashboardBuildHook(snap)
-		}
-		assets, err := buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
-		recordLiveBuildError(snap, err)
-		return assets, err
+		return liveDashboard.Load(snap, func() (*dashboardAssets, error) {
+			if dashboardBuildHook != nil {
+				dashboardBuildHook(snap)
+			}
+			return buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+		}, func(err error) {
+			snap.RecordError(err)
+			recordLiveBuildError(snap, snap.BuildError())
+		})
 	}
 	dashboardAssetsOnce.Do(func() {
 		loadedDashboard, dashboardAssetsErr = buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
@@ -675,6 +678,20 @@ func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, e
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
 func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error)) (*dashboardAssets, error) {
+	sourceRead := read
+	type sourceResult struct {
+		raw []byte
+		err error
+	}
+	sources := map[string]sourceResult{}
+	read = func(name string) ([]byte, error) {
+		if result, ok := sources[name]; ok {
+			return result.raw, result.err
+		}
+		raw, err := sourceRead(name)
+		sources[name] = sourceResult{raw, err}
+		return raw, err
+	}
 	var err error
 	get := func(name string) string {
 		if err != nil {
@@ -694,13 +711,9 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		}
 		return string(raw)
 	}
-	wb, werr := wswhiteboard.PageAssetsFor(snap)
+	wb, wbFormFrags, wbViewerFrags, werr := wswhiteboard.PageAssetsAndFragmentsFor(snap)
 	if werr != nil {
 		return nil, werr
-	}
-	wbFormFrags, wbViewerFrags, wferr := wswhiteboard.PageScriptFragmentsFor(snap)
-	if wferr != nil {
-		return nil, wferr
 	}
 	mermaidName, _ := wswhiteboard.MermaidAsset()
 	katexName, _ := wswhiteboard.KaTeXAsset()

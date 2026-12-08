@@ -382,6 +382,7 @@ func (d *Daemon) Close() {
 		// scheduled would leave the port bound past Close, so a restart could
 		// not rebind it. Closing it here makes Close release the port.
 		_ = d.listener.Close()
+		d.closeDevAssets()
 		// The web card listeners, foreign schedule, and agent/holder teardown
 		// are independent; keep holders.Close after agents.Close so a
 		// conversation's finishLine can still read remaining holder output.
