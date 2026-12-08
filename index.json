@@ -506,19 +506,6 @@
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
     },
-    "261208-feat-call-user-oneshot-command-action": {
-      "registered_at": "2026-12-08T00:33:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T01:45:39Z",
-        "impl": {
-          "branch": "impl/develop/trend-sugar-argue"
-        }
-      }
-    },
     "261208-feat-daemon-startup-insights-watermark-and-audit-async-scan": {
       "registered_at": "2026-12-08T01:37:49Z",
       "lease": {
