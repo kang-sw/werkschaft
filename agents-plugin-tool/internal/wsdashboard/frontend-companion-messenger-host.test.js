@@ -459,8 +459,8 @@ test("messenger host: a Brain user-send never reaches the reflex layer, while th
   assert.match(host, /reflex: false,/, "the Messenger-only host opts out");
   assert.doesNotMatch(assets("dashboard-companion-stage-layout.js"), /reflex: false/, "the stage keeps the reflex");
   const lifecycle = assets("dashboard-lifecycle.js");
-  assert.match(lifecycle, /if \(shCompanion\) window\.WsCompanion\?\.reflex\?\.onBrainState\?\.\(detail\);/,
-    "Brain-state reflex moves run only with the avatar stage mounted");
+  assert.match(lifecycle, /if \(shCompanionKind === "avatar"\) window\.WsCompanion\?\.reflex\?\.onBrainState\?\.\(detail\);/,
+    "Brain-state reflex moves run only with the avatar stage mounted (a scenery-only stage has no body)");
   assert.match(lifecycle, /if \(detail\.kind === "handoff"\) window\.WsCompanionMessenger\?\.onBrainChanged\?\.\(detail\);/,
     "the handoff reaches the messenger at every level");
 });
@@ -527,6 +527,31 @@ test("messenger host entry places: rail footer when the rail is docked, top when
   assert.equal(rail.dataset.companionDock, undefined);
   assert.equal(slot.children.length, 0, "and leaves no entry DOM behind");
   assert.equal(h.media.listenerCount(), 0);
+});
+
+test("messenger host entry stays in the rail slot a scenery-only stage holds, and the popup anchors to a footer-sized strip", async () => {
+  const media = mediaFixture({ wide: true });
+  const h = loadHost({ width: 1680, height: 960, media });
+  const { rail, slot } = railFixture(h.doc);
+  h.C.sceneryDockOwned = true;
+  h.C.mountMessengerHost({ level: "messenger", enabled: true }, () => {}, () => {});
+  const box = h.doc.body.all().concat(rail.all()).find(el => el.className === "ws-companion-entry");
+  assert.equal(box.dataset.place, "rail", "a held slot keeps the entry in the rail, not top-right");
+  assert.equal(box.parentNode, slot, "the entry rides the slot");
+  assert.equal(slot.dataset.companionEntry, undefined, "the scenery stage owns the slot's attributes");
+  assert.equal(rail.style.getPropertyValue("--companion-slot"), "", "the entry does not resize the slot");
+  slot.rect = { left: 0, top: 700, right: 280, bottom: 934, width: 280, height: 234 };
+  h.M.open();
+  await tick();
+  const popup = h.doc.body.children.find(el => el.id === "companion-messenger");
+  assert.equal(popup.style.left, "292px", "beside the rail");
+  assert.equal(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10), 934 - 10, "foot 10px above the slot's bottom, as for the 58px footer");
+  // The popup is bottom-aligned to its anchor, so a tall slot only skews the caret: it must
+  // point at the entry in the footer strip (clamped to 28px), not the tall slot's midpoint.
+  const caret = popup.all().find(el => el.dataset && el.dataset.side);
+  assert.ok(caret, "the popup has a caret");
+  assert.equal(caret.style.bottom, "28px", "the caret points at the entry, not the tall slot's midpoint");
+  h.M.close();
 });
 
 test("bundle: the Messenger host and its stylesheet ship in the companion bundle", () => {

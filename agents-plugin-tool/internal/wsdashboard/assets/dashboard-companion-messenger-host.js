@@ -250,6 +250,13 @@
         const r = host.getBoundingClientRect();
         if (!r || !(r.width > 0) || !(r.height > 0)) return null;
         if (place !== "rail") return r;
+        // A scenery stage sizes the slot for its bay (taller than the footer):
+        // the entry sits at its foot, so anchor the popup to a footer-sized
+        // strip there, as it would sit in the 58px slot.
+        if (C.sceneryDockOwned) {
+          const strip = Math.min(r.height, RAIL_SLOT_PX);
+          return { left: r.left, top: r.bottom - strip, right: r.right, bottom: r.bottom - RAIL_POPUP_LIFT, width: r.width, height: Math.max(1, strip - RAIL_POPUP_LIFT) };
+        }
         const height = Math.max(1, r.height - RAIL_POPUP_LIFT);
         return { left: r.left, top: r.top, right: r.right, bottom: r.top + height, width: r.width, height };
       },
