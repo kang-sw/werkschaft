@@ -87,9 +87,11 @@
   function stepRow(s, i, st) {
     var k = st ? st.k : 'pending';
     var idx = k === 'ok' ? ic('check', 12) : k === 'fail' ? ic('x', 12) : k === 'skipped' ? ic('skip', 12) : k === 'running' ? ic('spin', 13, 'spin') : String(i + 1);
-    return '<div class="ls-step' + (s.locked ? ' lk' : '') + ' st-' + k + '"><div class="ls-rail"><span class="ls-idx">' + idx + '</span></div>' +
-      '<div class="ls-step-main"><div class="ls-step-hd"><span class="ls-step-lbl">' + esc(s.label || ('단계 ' + (i + 1))) + '</span>' + lockChip(s) +
+    /* v2: header band (idx + label + chips) wrapping a recessed body (status + code well) */
+    return '<div class="ls-step' + (s.locked ? ' lk' : '') + ' st-' + k + '">' +
+      '<div class="ls-step-hd"><span class="ls-idx">' + idx + '</span><span class="ls-step-lbl">' + esc(s.label || ('단계 ' + (i + 1))) + '</span>' + lockChip(s) +
       (s.cwd ? '<span class="ls-chip cwd" title="cwd: ' + esc(s.cwd) + '">' + esc(s.cwd) + '</span>' : '') + optChips(s) + '</div>' +
+      '<div class="ls-step-main">' +
       (st && st.sub ? '<div class="ls-step-sub ' + (st.cls || '') + '">' + st.sub + '</div>' : '') +
       '<div class="ls-code">' + hl(s.line) + '</div></div></div>';
   }
@@ -253,6 +255,10 @@
   function gf(name, hint, ph, val, type) {
     return '<label class="ls-gf"><span class="ls-fl">' + name + (hint ? ' <i>' + hint + '</i>' : '') + '</span><input class="ls-in mono" data-t="' + name + '" type="' + (type || 'text') + '" placeholder="' + esc(ph) + '" value="' + esc(val == null ? '' : val) + '"></label>';
   }
+  function sel(name, opts, val) {
+    return '<label class="ls-gf"><span class="ls-fl">' + name + ' <i>기본값 사용 가능</i></span><select class="ls-in mono" data-t="' + name + '"><option value="">(기본)</option>' +
+      opts.map(function (o) { return '<option value="' + o + '"' + (o === val ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select></label>';
+  }
   function tags(name, arr, ph) {
     return '<div class="ls-gf"><span class="ls-fl">' + name + '</span><div class="ls-tags" data-tags="' + name + '">' +
       (arr || []).map(function (t) { return '<span class="ls-tag">' + esc(t) + '<button type="button" aria-label="제거">' + ic('x', 9) + '</button></span>'; }).join('') +
@@ -277,7 +283,7 @@
     return '<details class="ls-adv"' + (open ? ' open' : '') + '><summary>' + ic('chev', 11, 'chev') + '<span>exec.locked 옵션</span><span class="sum" data-sum>' + esc(trayStr(L)) + '</span></summary><div class="ls-adv-body">' +
       '<div class="ls-g3">' + gf('lane', '', 'default', L.lane) + gf('profile', '비우면 로컬', '(로컬)', L.profile) + gf('timeout_sec', '', '(없음)', L.timeout_sec, 'number') + '</div>' +
       '<div class="ls-g2">' + tags('sync_dirs', L.sync_dirs, '경로 추가 ⏎') + tags('fetch_paths', L.fetch_paths, '경로 추가 ⏎') + '</div>' +
-      '<div class="ls-g2">' + gf('mode', '', '(기본)', L.mode) + gf('sync_mode', '', '(기본)', L.sync_mode) + '</div>' +
+      '<div class="ls-g2">' + sel('mode', ['run', 'hold'], L.mode) + sel('sync_mode', ['incremental', 'ephemeral'], L.sync_mode) + '</div>' +
       '<div class="ls-sws">' + sw('exclusive', L.exclusive, '레인 전체 슬롯 점유') + sw('job_breakaway', L.job_breakaway, '') + '</div>' +
       '<div class="ls-hint"><code>priority</code>는 <code>user</code>로 고정 · 모든 값을 비우면 <code>locked: true</code> 단축형으로 저장됩니다.</div></div></details>';
   }
@@ -288,9 +294,10 @@
       '<input class="ls-in" data-t="label" placeholder="단계 이름 (선택)" value="' + esc(s.label || '') + '" aria-label="단계 이름">' +
       '<button type="button" class="ls-lock" data-a="lock" aria-pressed="' + locked + '" title="잠금 실행(exec.locked) 켜기/끄기">' + lockInner(locked) + '</button>' +
       '<span class="ls-mv"><button type="button" class="ls-ib" data-a="up" title="위로" aria-label="위로">' + ic('up', 14) + '</button><button type="button" class="ls-ib" data-a="down" title="아래로" aria-label="아래로">' + ic('down', 14) + '</button><button type="button" class="ls-ib del" data-a="del" title="단계 삭제" aria-label="단계 삭제">' + ic('trash', 14) + '</button></span></div>' +
+      '<div class="ls-card-body">' +
       '<div class="ls-f"><label>cwd</label><input class="ls-in mono" data-t="cwd" placeholder="worktree 루트 기준 (선택)" value="' + esc(s.cwd || '') + '"></div>' +
       '<div class="ls-f top"><label>line</label>' + editor(s.line || '') + '</div>' +
-      trayHtml(typeof s.locked === 'object' ? s.locked : {}, locked && typeof s.locked === 'object' && Object.keys(s.locked).length > 0) + '</div>';
+      trayHtml(typeof s.locked === 'object' ? s.locked : {}, locked && typeof s.locked === 'object' && Object.keys(s.locked).length > 0) + '</div></div>';
   }
   function lockInner(on) { return on ? ic('lock', 12) + 'locked' : ic('unlock', 12) + 'local'; }
   function footHtml() {
@@ -491,25 +498,29 @@
   var Q = { w: 'lane default 슬롯 대기 3s', r: 'w5090 실행 중 00:12' };
   var STATES = {
     idle: {
-      steps: [{ k: 'pending' }, { k: 'pending' }], pill: ['', '대기 · 실행 가능'], btn: 'run',
+      label: '대기', steps: [{ k: 'pending' }, { k: 'pending' }], pill: ['', '대기 · 실행 가능'], btn: 'run',
       chip: null
     },
     a1: {
+      label: '진행 중 1/2',
       steps: [{ k: 'running', cls: 'run', sub: '<span class="ls-seq">' + Q.w + ' <span class="ar">▸</span> <b>' + Q.r + '</b></span>' }, { k: 'pending' }],
       pill: ['running', ic('lock', 12) + ' Step 1/2 · locked 대기/실행 중 <code>' + ALERT.execId + '</code>'], btn: null,
       chip: { st: 'running', icon: ic('spin', 13, 'spin'), n: '1/2', lbl: '원격 테스트', lk: ic('lock', 11) + '대기/실행', tm: '00:15', dots: ['run', ''] }
     },
     a2: {
+      label: '진행 중 2/2',
       steps: [{ k: 'ok', cls: 'ok', sub: 'exit 0 · 00:41' }, { k: 'running', cls: 'run', sub: ic('unlock', 11) + ' local 실행 중 · 00:03' }],
       pill: ['running', ic('unlock', 12) + ' Step 2/2 · local 실행 중 <code>' + ALERT.execId + '</code>'], btn: null,
       chip: { st: 'running', icon: ic('spin', 13, 'spin'), n: '2/2', lbl: '결과 수집', lc: ic('unlock', 11) + 'local', tm: '00:44', dots: ['ok', 'run'] }
     },
     ok: {
+      label: '완료',
       steps: [{ k: 'ok', cls: 'ok', sub: 'exit 0 · 00:41' }, { k: 'ok', cls: 'ok', sub: 'exit 0 · 00:06' }],
       pill: ['succeeded', ic('check', 12) + ' 2/2 단계 완료 <code>' + ALERT.execId + '</code>'], btn: 'retry',
       chip: { st: 'ok', icon: '<span style="color:var(--wb-ok)">' + ic('check', 13) + '</span>', n: '2/2', lbl: '완료', tm: '00:47', dots: ['ok', 'ok'] }
     },
     fail: {
+      label: '실패 · 단락',
       steps: [{ k: 'fail', cls: 'fail', sub: 'exit 124 · timeout_sec 1800 초과 · 30:00' }, { k: 'skipped', sub: '건너뜀 — 이전 단계 실패' }],
       pill: ['failed', ic('x', 12) + ' Step 1 실패 exit 124 — Step 2 건너뜀 <code>' + ALERT.execId + '</code>'], btn: 'retry',
       err: '원격 테스트가 timeout_sec 1800s를 넘겨 파이프라인이 중단되었습니다. 로그는 실행 HUD에서 확인하세요.',
@@ -529,7 +540,7 @@
     if (S.btn === 'retry') btn = holdBtn('data-act="a-retry" data-card="' + id + '"', ic('undo', 12) + ' 다시 실행', 'd-ualert-play retry');
     return '<section class="d-ualert" role="alert" data-state="' + state + '">' +
       '<div class="d-ualert-header"><div class="d-ualert-head"><span class="d-ualert-badge">알림</span><strong class="d-ualert-title">' + esc(ALERT.title) + '</strong><span class="d-ualert-topic">주제: ' + ALERT.topic + '</span></div>' +
-      '<div class="d-ualert-meta"><time class="d-ualert-time">방금 전</time><button type="button" class="d-ualert-dismiss" aria-label="닫기">✕</button></div></div>' +
+      '<div class="d-ualert-meta"><span class="ls-state">' + S.label + '</span><time class="d-ualert-time">방금 전</time><button type="button" class="d-ualert-dismiss" aria-label="닫기">✕</button></div></div>' +
       '<p class="d-ualert-body">' + esc(ALERT.message) + '</p>' +
       '<div class="d-ualert-command"><strong>' + esc(ALERT.label) + '</strong>' +
       '<div class="ls-steps">' + ALERT.steps.map(function (s, i) { return stepRow(s, i, S.steps[i]); }).join('') + '</div>' +

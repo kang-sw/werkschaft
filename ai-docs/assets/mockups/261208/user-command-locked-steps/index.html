@@ -70,7 +70,8 @@
       <ul>
         <li>행 요약은 칩 2개로 제한: <code>⛓ N단계</code>(보라, agent 톤) + <code>🔒→🔓</code> 잠금 흐름(🔒는 amber, local은 회색). 원격 profile이 있는 단계가 있으면 <code>w5090</code> 칩이 추가됩니다.</li>
         <li>단일 라인 행(<code>로컬 린트 실행</code>)은 칩이 없어 기존과 픽셀 동일 — T0 호환 시각 확인용.</li>
-        <li>단계 미리보기는 읽기 전용 레일(번호 원 + 세로 연결선). 번호 원 색이 잠금 여부를 말합니다(amber=locked).</li>
+        <li><b>v2 활성 그룹 래퍼</b>: 펼친 행 = 헤더 밴드(primary 틴트, 굵은 제목) + 단계 카드 본문 + 실행 푸터가 하나의 높은 카드(#272a31, 왼쪽 primary 바)로 묶입니다. 계층: 팝오버 &gt; 래퍼 &gt; 헤더 밴드 &gt; 본문 &gt; 함몰 단계 카드 &gt; 코드 웰. 비활성 행은 38px로 조용히.</li>
+        <li>단계 카드는 헤더 밴드(번호·라벨·잠금 칩)가 함몰 본문(상태 줄 + 코드 웰)을 감쌉니다. locked 단계는 amber 밴드 + 왼쪽 바.</li>
         <li>실행 버튼은 두 겹: 행의 <b>26px 방사형 ▶</b>(기존), 펼친 드로어의 <b>라벨 있는 바 채움 버튼</b>(<code>.d-hold-btn</code> 패턴). 둘 다 1초, 놓으면 실행.</li>
       </ul>
     </details>
@@ -100,7 +101,8 @@
         <li><b>전환 진입점은 하나</b>: 단일 라인 드로어에는 <code>＋ 단계 추가 · 잠금/다단계</code> 링크만 추가(버튼·토글 없음). 전환 시 데이터 손실 없이 <code>line → steps[0]</code>.</li>
         <li>다단계 모드에서는 최상위 <code>cwd</code>/<code>line</code> 필드가 사라지고 단계 카드 안으로 이동. <code>id</code>는 읽기 전용 모노 필드로 노출.</li>
         <li><code>🔒 locked</code> 칩은 토글 버튼 겸 상태 표시. 켜면 카드 왼쪽에 amber 액센트 바 + 접이식 <code>exec.locked</code> 옵션 트레이가 열립니다. 접힌 요약줄에 기본값이 아닌 값만 한 줄로 보입니다.</li>
-        <li><code>locked: true</code> 단축형 = 트레이를 비워 둔 상태(<code>default</code> 레인, <code>priority: user</code>). <code>mode</code>/<code>sync_mode</code> 허용값은 아직 몰라 자유 입력으로 두었습니다.</li>
+        <li><code>locked: true</code> 단축형 = 트레이를 비워 둔 상태(<code>default</code> 레인, <code>priority: user</code>). <code>mode</code>는 <code>run | hold</code>, <code>sync_mode</code>는 <code>incremental | ephemeral</code> 셀렉트(빈 값 = 기본).</li>
+        <li><b>v2 계층</b>: 단계 카드 = <b>헤더 밴드</b>(Step N 알약 · 라벨 · 🔒 토글 · ↑↓×) + <b>함몰 본문</b>(cwd · line · 트레이). locked 카드는 헤더 밴드가 amber로 물들고 왼쪽 amber 바가 붙습니다.</li>
         <li>↑/↓/삭제는 카드 헤더 우측 24px 아이콘. 단계가 1개면 삭제 비활성, 1개이고 잠금 없음이면 <code>단일 라인으로</code> 링크가 나타납니다(되돌리기 경로).</li>
       </ul>
     </details>
@@ -115,7 +117,8 @@
     <details class="mk-notes" open>
       <summary><svg class="ic" width="13" height="13"><use href="#i-info"/></svg>디자인 메모</summary>
       <ul>
-        <li>단계 레일은 목록 미리보기와 동일 컴포넌트에 <b>상태 색</b>만 얹음: 대기(회색) · 실행(파랑+스피너) · 성공(초록 ✓) · 실패(빨강 ✕) · 건너뜀(흐림 ⊘).</li>
+        <li><b>v2</b>: 카드 헤더 밴드가 상태색(진행 중=파랑, 완료=초록, 실패 단락=빨강)으로 물들고 상태 알약(<code>진행 중 1/2</code>, <code>실패 · 단락</code>)이 붙습니다. 실패 단계는 빨강 밴드 + 굵은 왼쪽 바, 건너뜀 단계는 흐리게.</li>
+        <li>단계 카드는 목록 미리보기와 동일 컴포넌트에 <b>상태 색</b>만 얹음: 대기(회색) · 실행(파랑+스피너) · 성공(초록 ✓) · 실패(빨강 ✕) · 건너뜀(흐림 ⊘).</li>
         <li>실패는 <b>단계 줄 + 상태 알약 + 오류 줄</b> 3곳에 같은 사실을 반복하지 않고: 단계 줄은 <code>exit 124</code>, 알약은 <code>Step 1 실패 … Step 2 건너뜀</code>, 오류 줄은 원인(timeout)만 말합니다.</li>
         <li>잠금 단계의 <code>대기 ▸ 실행</code> 2단계 표시: 큐 대기 시간과 실제 실행 시간을 한 줄에 분리해 “멈춘 게 아니라 줄 서 있다”를 구분.</li>
         <li>영수증 <code>.xchip</code>: <code>1/2</code> 단계 + 🔒/🔓 + 경과시간, 우측 점 3개로 전체 진행. 실패 시 chip ring이 fail 색.</li>

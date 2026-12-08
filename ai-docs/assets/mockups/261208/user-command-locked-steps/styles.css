@@ -371,6 +371,97 @@ button { font-family: inherit; }
 .ls-upg .uc-link:hover { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
 .ls-upg-hint { font-size: 11px; color: var(--ucmd-dim); }
 
+/* =====================================================================
+   v2 — "active header row wrapper" hierarchy. Tonal ladder (dark):
+   stage #16181d < popover #1e2024 < active wrapper #272a31
+   < header band (tinted) < body #1c1e23 < step card #15171b < code well #0d0f12
+   ===================================================================== */
+:root {
+  --v2-wrap: #272a31; --v2-band: #2f333b; --v2-body: #1c1e23; --v2-well: #15171b; --v2-code: #0d0f12;
+  --v2-amber-band: color-mix(in srgb, var(--wb-warn) 15%, #2f333b);
+  --acc: var(--wb-primary);
+}
+/* active wrapper: one elevated card = header band + body + footer cap */
+.ucmd-pop-body { padding: 8px 8px 10px; gap: 2px; }
+.uc-item.is-open { position: relative; background: var(--v2-wrap); border-radius: 12px; overflow: clip; margin: 12px 0; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.uc-item.is-open::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--wb-primary); z-index: 3; }
+.uc-item.is-open > .uc-row { height: 46px; padding-left: 14px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--v2-band)); border-radius: 0; }
+.uc-item.is-open .uc-body, .uc-item.is-open .uc-body:hover { background: transparent; }
+.uc-item.is-open .uc-title { font-size: 13.5px; font-weight: 800; letter-spacing: .005em; }
+.uc-item.is-open .uc-chev { opacity: 1; }
+.uc-item.is-open .ucmd-src { background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
+.uc-item.is-open .ls-flow, .uc-item.is-open .ucmd-cwd { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.uc-item.is-open .uc-drawer { background: var(--v2-body); border-radius: 0; padding: 12px 12px 12px 15px; gap: 10px; box-shadow: inset 0 1px 0 rgb(0 0 0 / .35); animation: none; }
+.uc-item.is-open .uc-drawer > .uc-foot { margin: 2px -12px -12px -15px; padding: 10px 12px 10px 15px; background: var(--v2-wrap); box-shadow: inset 0 1px 0 rgb(255 255 255 / .04); }
+/* inactive rows stay quiet and compact */
+.uc-item:not(.is-open) .uc-row { height: 38px; }
+.uc-item:not(.is-open) .uc-title { font-weight: 600; color: color-mix(in srgb, var(--wb-fg) 88%, var(--wb-muted-fg)); }
+.uc-item:not(.is-open) .ls-n, .uc-item:not(.is-open) .ls-flow { opacity: .8; }
+
+/* read-only step cards: header band wrapping a recessed body */
+.ls-steps { gap: 8px; }
+.ls-step { position: relative; display: block; overflow: clip; border-radius: 10px; background: var(--v2-well); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 5%, transparent); }
+.ls-step::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; z-index: 2; }
+.ls-step.lk::before { background: var(--ls-lock); }
+.ls-step-hd { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-height: 34px; padding: 6px 10px 6px 13px; background: color-mix(in srgb, var(--wb-fg) 7%, #1f2227); }
+.ls-step.lk .ls-step-hd { background: color-mix(in srgb, var(--wb-warn) 13%, #1f2227); }
+.ls-steps .ls-step .ls-step-main { padding: 9px 11px 10px 13px; gap: 7px; }
+.ls-step .ls-code { background: var(--v2-code); box-shadow: inset 0 1px 2px rgb(0 0 0 / .5); }
+.ls-step-lbl { font-size: 13px; font-weight: 800; margin-right: 3px; }
+.ls-step .ls-idx { width: 20px; height: 20px; font-size: 10.5px; }
+.ls-step.st-running::before { background: var(--wb-primary); }
+.ls-step.st-running .ls-step-hd { background: color-mix(in srgb, var(--wb-primary) 20%, #1f2227); }
+.ls-step.st-ok::before { background: var(--wb-ok); }
+.ls-step.st-ok .ls-step-hd { background: color-mix(in srgb, var(--wb-ok) 11%, #1f2227); }
+.ls-step.st-fail { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 30%, transparent); }
+.ls-step.st-fail::before { background: var(--wb-fail); width: 4px; }
+.ls-step.st-fail .ls-step-hd { background: color-mix(in srgb, var(--wb-fail) 22%, #1f2227); }
+.ls-step.st-fail .ls-step-lbl { color: color-mix(in srgb, var(--wb-fail) 35%, var(--wb-fg)); }
+.ls-step.st-skipped { opacity: .62; }
+.ls-step.st-skipped::before { background: transparent; }
+.ls-step-sub { font-size: 12px; }
+.ls-pipe { background: var(--v2-well); }
+
+/* editor step cards: header band + recessed body */
+.ls-cards { gap: 10px; }
+.ls-card { position: relative; padding: 0; gap: 0; overflow: clip; background: var(--v2-well); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 6%, transparent), var(--wb-shadow); }
+.ls-card.is-locked { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 22%, transparent), var(--wb-shadow); }
+.ls-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; z-index: 2; }
+.ls-card.is-locked::before { background: var(--ls-lock); }
+.ls-card-hd { padding: 7px 8px 7px 12px; background: var(--v2-band); }
+.ls-card.is-locked .ls-card-hd { background: var(--v2-amber-band); }
+.ls-card-hd .ls-idx { width: auto; min-width: 22px; height: 22px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 12%, transparent); }
+.ls-card-hd .ls-idx::before { content: "Step "; font-weight: 600; opacity: .7; margin-right: 3px; }
+.ls-card.is-locked .ls-card-hd .ls-idx { background: color-mix(in srgb, var(--wb-warn) 26%, transparent); color: var(--wb-warn); }
+.ls-card-hd .ls-in { background: color-mix(in srgb, #000 24%, transparent); }
+.ls-card-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 11px 11px 14px; background: var(--v2-well); }
+.ls-card .ls-in, .ls-card .ls-tags { background: var(--v2-code); }
+.ls-card .ucmd-code { background: var(--v2-code); }
+.ls-card .ls-adv { background: #1d1f25; }
+.ls-card .ls-adv summary { background: color-mix(in srgb, var(--wb-warn) 7%, transparent); }
+.ls-card .ls-adv summary:hover { background: color-mix(in srgb, var(--wb-warn) 13%, transparent); }
+select.ls-in { color-scheme: dark; height: 29px; padding: 0 6px; cursor: pointer; }
+.ls-add { background: var(--v2-well); box-shadow: none; }
+
+/* alert card: header band wrapping the pipeline body */
+.d-ualert { position: relative; background: var(--v2-wrap); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); }
+.d-ualert::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--acc); z-index: 3; }
+.d-ualert[data-state="ok"] { --acc: var(--wb-ok); }
+.d-ualert[data-state="fail"] { --acc: var(--wb-fail); }
+.d-ualert-header { padding: 9px 8px 9px 18px; align-items: center; background: color-mix(in srgb, var(--acc) 17%, var(--v2-band)); }
+.d-ualert-title { font-size: 13.5px; font-weight: 800; }
+.d-ualert-badge { background: color-mix(in srgb, var(--acc) 26%, transparent); color: color-mix(in srgb, var(--acc) 70%, var(--wb-fg)); }
+.d-ualert-body { padding: 10px 18px 10px 18px; }
+.d-ualert-command { margin: 0 12px 12px 16px; padding: 10px; background: var(--v2-body); box-shadow: inset 0 1px 3px rgb(0 0 0 / .35); }
+.d-ualert-command > strong { font-size: 12px; letter-spacing: .02em; color: var(--wb-muted-fg); }
+.d-ualert-command .ls-code { max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--v2-code); }
+.d-ualert-actions { background: color-mix(in srgb, var(--wb-fg) 4%, var(--v2-body)); padding-left: 18px; }
+.ls-state { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-radius: 999px; font-size: 11px; font-weight: 800; background: color-mix(in srgb, var(--acc) 26%, transparent); color: color-mix(in srgb, var(--acc) 70%, var(--wb-fg)); white-space: nowrap; }
+.d-ualert[data-state="idle"] .ls-state { background: var(--wb-wash); color: var(--wb-muted-fg); }
+.d-ualert-meta { gap: 8px; }
+.d-ualert-command-status[data-status="failed"] { background: color-mix(in srgb, var(--wb-fail) 20%, transparent); }
+.d-ualert-command-error { background: color-mix(in srgb, var(--wb-fail) 14%, var(--v2-well)); }
+
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
   .uc-drawer, .mk-toast, .ls-hold, .ucmd-ibtn, .ucmd-ibtn::before, .ls-sw, .ls-sw::after { animation: none !important; transition: none !important; }
