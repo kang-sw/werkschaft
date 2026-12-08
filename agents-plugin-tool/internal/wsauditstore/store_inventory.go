@@ -86,8 +86,13 @@ func (s *Store) applyScanResult(result scanResult) {
 	info := result.info
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A failed recovery advances gen but leaves the files untouched: recover
+	// can only truncate the newest segment, after its last fallible read.
+	// Every completed writer mutation instead marks scanned (or removes the
+	// entry). Accept this size result after failed recovery without retrying
+	// persistent read errors or doing directory I/O on the writer.
 	if s.sessions[result.dir] != info || info.scanned || info.ring != nil ||
-		info.busy.Load() != 0 || info.gen.Load() != result.gen {
+		info.busy.Load() != 0 {
 		return
 	}
 	info.bytes = result.bytes
