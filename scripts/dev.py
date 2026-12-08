@@ -45,6 +45,7 @@ import sys
 import tempfile
 import time
 import uuid
+import http.client
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -861,6 +862,58 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
         starter.close()
 
 
+def live_source(action: str, path: Path | None = None) -> int:
+    launcher = load_launcher()
+    endpoint = launcher.read_daemon_endpoint(launcher.proxy_daemon_dir(dict(os.environ)))
+    if endpoint is None:
+        raise RuntimeError("no running daemon endpoint")
+    port = int(endpoint["port"])
+    origin = f"http://127.0.0.1:{port}"
+
+    def request(method, route, headers, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            conn.request(method, route, body=body, headers=headers)
+            response = conn.getresponse()
+            data = response.read().decode("utf-8", errors="replace")
+            cookies = response.getheaders()
+            if response.status >= 400:
+                raise RuntimeError(f"HTTP {response.status}: {data.strip()}")
+            return response.status, data, cookies
+        finally:
+            conn.close()
+
+    if action == "status":
+        _, data, _ = request("GET", "/api/dev/live-source", {})
+        status = json.loads(data)
+        for key in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
+            print(f"{key}: {status.get(key)}")
+        return 0
+    body = None
+    if action == "swap":
+        path = path.resolve()
+        tool = path / "agents-plugin-tool" if (path / "agents-plugin-tool").is_dir() else path
+        generated = tool / "internal" / "wsdashboard" / "assets" / "generated"
+        if not any(generated.glob("*.mjs")):
+            print(f"warning: no .mjs bundles in {generated}; build frontend bundles before loading pages", file=sys.stderr)
+        body = json.dumps({"path": str(path)}).encode("utf-8")
+    _, data, _ = request("POST", "/auth/cookie", {"Authorization": f"Bearer {endpoint['token']}"})
+    cookie = json.loads(data)
+    if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
+        raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
+    headers = {"Origin": origin, "Cookie": f"ws_dashboard_localhost={cookie['value']}",
+               "Content-Type": "application/json"}
+    route = "/api/dev/live-source/swap" if action == "swap" else "/dev/ems/revert"
+    status, data, _ = request("POST", route, headers, body)
+    if action == "revert":
+        if status != 303:
+            raise RuntimeError(f"unexpected revert response: HTTP {status}")
+        print("Reverted to embedded assets")
+    else:
+        print(json.dumps(json.loads(data), indent=2))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="dev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -873,13 +926,21 @@ def main(argv: list[str]) -> int:
     daemon.add_argument("--no-seed", action="store_true", help="do not seed the build into the local-devenv plugin runtime dirs")
     daemon.add_argument("--health-window", type=float, default=HEALTH_WINDOW_SECONDS, metavar="SECONDS",
                         help="monitor the replacement before accepting it (default: 300, 0 disables)")
+    live = sub.add_parser("live-source", help="inspect, swap, or revert live assets")
+    live_sub = live.add_subparsers(dest="action", required=True)
+    live_sub.add_parser("status", help="show live asset status")
+    swap = live_sub.add_parser("swap", help="serve assets from a worktree")
+    swap.add_argument("path", type=Path)
+    live_sub.add_parser("revert", help="restore embedded assets")
     args = parser.parse_args(argv)
     try:
+        if args.command == "live-source":
+            return live_source(args.action, getattr(args, "path", None))
         if args.command == "rerun" and args.target == "daemon":
             if not math.isfinite(args.health_window) or args.health_window < 0:
                 daemon.error("--health-window must be finite and non-negative")
             return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged)
-    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+    except (RuntimeError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 2
