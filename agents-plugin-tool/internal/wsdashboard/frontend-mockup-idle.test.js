@@ -37,6 +37,9 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   nodes = [frame];
   parent.hidden = true;
   mutation([{ type: "attributes" }]);
+  mutation([{ type: "attributes" }]);
+  assert.equal(pending.length, 1, "burst mutations queue one synchronization");
+  assert.equal(removed.length, 1, "mutation callback performs no synchronous sync");
   pending.splice(0).forEach(fn => fn());
   assert.equal(removed.length, 2);
   parent.hidden = false;

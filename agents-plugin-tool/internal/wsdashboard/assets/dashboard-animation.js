@@ -44,12 +44,22 @@
       svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
       svg.appendChild(rect("ws-ring-trk")); host.appendChild(svg);
     }
+    function sweep(cls) {
+      var mask = doc.createElement("span"), arc = doc.createElement("span");
+      mask.className = "ws-ring-mask" + (cls === "ws-ring-permission" ? " ws-ring-permission-mask" : "");
+      arc.className = cls;
+      mask.setAttribute("aria-hidden", "true");
+      mask.appendChild(arc); host.appendChild(mask);
+      return arc;
+    }
+    if (!host.querySelector(".ws-ring-permission")) sweep("ws-ring-permission");
     ["ws-ring-tail", "ws-ring-head"].forEach(function (cls) {
-      var el = svg.querySelector("." + cls);
-      if (active && !el) svg.appendChild(rect(cls));
-      else if (!active && el) el.remove();
+      var el = host.querySelector("." + cls);
+      if (active && !el) sweep(cls);
+      else if (!active && el) el.parentNode.remove();
     });
   }
+
   function animationSeed(el, selector) {
     var owner = el.closest(selector);
     if (!owner) return "";
