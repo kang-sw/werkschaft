@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -111,4 +112,88 @@ func TestConfigListStructuredDiscoveryHidden(t *testing.T) {
 			t.Fatalf("hidden key leaked: %s", toolText(t, resp))
 		}
 	}
+}
+
+func TestConfigListHiddenDiscoveryPreservesRAMSnapshotUnderConcurrency(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.sessionConfigOptions(f.leadKey)
+	r := wsconfig.NewResolver(opts, builtinConfigDefaults(), nil, nil)
+	const (
+		hiddenScalar     = wsconfig.ItemAgentTierRoutingDynamic
+		hiddenStructured = wsconfig.ItemAgentTierRoutingDynamicClassifier
+	)
+	if err := r.Set(hiddenScalar, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetStructured(hiddenStructured, json.RawMessage(`{"tier":"small"}`), wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+
+	classifierOK := func(raw []byte) bool {
+		var value struct{ Tier string }
+		return json.Unmarshal(raw, &value) == nil && value.Tier == "small"
+	}
+	// config.list must omit both hidden keys from the returned View and catalog,
+	// without mutating the underlying wsconfig RAM snapshot.
+	for _, format := range []string{"json", "text"} {
+		resp := keyedCall(t, f.s, 150, f.leadKey, "config.list", map[string]any{"format": format})
+		if toolIsError(t, resp) {
+			t.Fatal(toolText(t, resp))
+		}
+		text := toolText(t, resp)
+		if strings.Contains(text, hiddenScalar) || strings.Contains(text, hiddenStructured) {
+			t.Fatalf("hidden key leaked in %s output: %s", format, text)
+		}
+	}
+
+	gotScalar, err := r.Get(f.leadKey, hiddenScalar)
+	if err != nil || gotScalar.Value != "true" || gotScalar.Scope != wsconfig.ScopeProject {
+		t.Fatalf("after config.list scalar Get = %+v, %v; want true at project", gotScalar, err)
+	}
+	loaded, err := wsconfig.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Overrides[hiddenScalar] != "true" {
+		t.Fatalf("Load().Overrides[%s] = %q, want true", hiddenScalar, loaded.Overrides[hiddenScalar])
+	}
+	if !classifierOK(loaded.StructuredOverrides[hiddenStructured]) {
+		t.Fatalf("Load().StructuredOverrides[%s] = %q", hiddenStructured, string(loaded.StructuredOverrides[hiddenStructured]))
+	}
+
+	// Concurrent config.list calls and direct RAM snapshot/resolver reads must be race-free.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				resp := f.s.handleConfigList(json.RawMessage("1"), map[string]any{
+					"session_key": f.leadKey,
+					"format":      "json",
+				})
+				if resp.Error != nil {
+					t.Errorf("concurrent handleConfigList error: %+v", resp.Error)
+					return
+				}
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				rv, gerr := r.Get(f.leadKey, hiddenScalar)
+				if gerr != nil || rv.Value != "true" {
+					t.Errorf("concurrent r.Get = %+v, %v", rv, gerr)
+					return
+				}
+				cfg, lerr := wsconfig.Load(opts)
+				if lerr != nil || cfg.Overrides[hiddenScalar] != "true" || !classifierOK(cfg.StructuredOverrides[hiddenStructured]) {
+					t.Errorf("concurrent wsconfig.Load = %+v, %v", cfg, lerr)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

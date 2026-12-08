@@ -111,16 +111,26 @@ type AgentTier struct {
 	Effort   string `json:"effort,omitempty"`
 }
 
+// Load returns a shared immutable project snapshot. Callers must not edit its maps.
 func Load(opts Options) (Config, error) {
-	stored, err := loadProjectConfig(opts)
+	path, err := projectConfigFile(opts)
+	if errors.Is(err, ErrNoProjectAnchor) {
+		return builtinSnapshot(), nil
+	}
 	if err != nil {
 		return Config{}, err
 	}
-	cfg := effectiveAgentConfig(stored)
-	cfg.LegacyCopy = stored.LegacyCopy
-	cfg.Overrides = stored.Overrides
-	cfg.StructuredOverrides = stored.StructuredOverrides
-	return cfg, nil
+	snap, err := configSnapshot(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read project ws config %s: %w", path, err)
+	}
+	snap.effectiveOnce.Do(func() {
+		snap.effective = effectiveAgentConfig(snap.cfg)
+		snap.effective.Overrides = snap.cfg.Overrides
+		snap.effective.StructuredOverrides = snap.cfg.StructuredOverrides
+		snap.effective.LegacyCopy = snap.cfg.LegacyCopy
+	})
+	return snap.effective, nil
 }
 
 // loadProjectConfig reads only the persisted project layer. Unlike Load, it
@@ -134,24 +144,21 @@ func loadProjectConfig(opts Options) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return loadConfigFile(path, "project")
+	return loadConfigView(path, "project")
 }
 
-// loadConfigFile leases non-security config for two seconds. Local writers
-// invalidate after publication; hand edits converge when the lease expires.
+// loadConfigFile provides a private mutable copy for editing/inspection callers.
 func loadConfigFile(path, scope string) (Config, error) {
-	raw, err := wsstate.ReadFileCachedWithLease(path, 2*time.Second)
-	if os.IsNotExist(err) {
-		return Config{}, nil
-	}
+	cfg, err := loadConfigView(path, scope)
+	return cloneConfig(cfg), err
+}
+
+func loadConfigView(path, scope string) (Config, error) {
+	snap, err := configSnapshot(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("read %s ws config: %w", scope, err)
+		return Config{}, fmt.Errorf("read %s ws config %s: %w", scope, path, err)
 	}
-	cfg, err := parseConfigCached(path, raw)
-	if err != nil {
-		return Config{}, fmt.Errorf("parse %s ws config: %w", scope, err)
-	}
-	return cfg, nil
+	return snap.cfg, nil
 }
 
 // effectiveAgentConfig overlays sparse config layers onto builtin tier aliases.
@@ -165,6 +172,7 @@ func effectiveAgentConfig(layers ...Config) Config {
 		},
 	}
 	for _, layer := range layers {
+		layer = cloneConfig(layer) // normalization belongs to the new revision only
 		normalizeLegacyTierKeys(layer.Agents.Tiers, layer.Agents.ModelAliases)
 		mergeAgentConfig(&cfg, layer)
 	}
@@ -221,16 +229,9 @@ func mergeAgentConfig(dst *Config, src Config) {
 // LoadAgentTierConfig returns effective AgentTier values after applying the
 // builtin < global < project leaf overlay. It intentionally leaves Overrides
 // alone: scalar overrides remain the Resolver's responsibility.
+// The returned maps belong to an immutable revision and must not be edited.
 func LoadAgentTierConfig(opts Options) (Config, error) {
-	globalCfg, err := loadGlobalConfig(opts)
-	if err != nil {
-		return Config{}, err
-	}
-	projectCfg, err := loadProjectConfig(opts)
-	if err != nil {
-		return Config{}, err
-	}
-	return effectiveAgentConfig(globalCfg, projectCfg), nil
+	return mergedAgentSnapshot(opts)
 }
 
 // normalizeLegacyTierKeys migrates persisted light/core/deep map keys to their
@@ -269,6 +270,7 @@ func normalizeLegacyTierKeys(tiers map[string]AgentTier, aliases map[string]map[
 // presentationAgentConfig keeps the legacy Tiers view aligned with an explicit
 // default alias without making that compatibility view part of read precedence.
 func presentationAgentConfig(cfg Config) Config {
+	cfg = cloneConfig(cfg)
 	for tier, aliases := range cfg.Agents.ModelAliases {
 		if mapping, ok := aliases["default"]; ok {
 			cfg.Agents.Tiers[tier] = mapping
@@ -364,6 +366,7 @@ func HasProjectAgentsTierLeaf(opts Options, tier, harness string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	stored = cloneConfig(stored)
 	normalizeLegacyTierKeys(stored.Agents.Tiers, stored.Agents.ModelAliases)
 	_, exists := stored.Agents.ModelAliases[tier][key]
 	return exists, nil
@@ -900,7 +903,6 @@ func acquireConfigLock(lockPath string) (func(), error) {
 // exists=false. A transform error (errConfigUnchanged included) skips the write
 // and is returned unchanged. beforeReplace runs after staging and before publication.
 func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool) ([]byte, error), beforeReplace func() error) error {
-	defer wsstate.InvalidateReadCache(path)
 	wsstate.CountFileIO("mkdir_all")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
@@ -917,6 +919,7 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 	}
 	payload, err := transform(raw, err == nil)
 	if err != nil {
+		InvalidatePath(path) // A no-op still observed authoritative bytes under the lock.
 		return err
 	}
 	tmp, err := wsstate.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
@@ -954,11 +957,14 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 			return err
 		}
 	}
+	publication := captureConfigPublication(path)
 	wsstate.CountFileIO("atomic_replace")
 	if err := replaceConfigFile(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("atomic rename config: %w", err)
 	}
+	publishConfigPath(path, payload, publication)
+	NotifyChanged(path)
 	return nil
 }
 

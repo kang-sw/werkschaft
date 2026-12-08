@@ -1,0 +1,327 @@
+package wsconfig
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+const (
+	configChangedEndpointPath = "/config/changed"
+	notifyEndpointLease       = 2 * time.Second
+	notifyRespDrainLimit      = 4 << 10
+	maxNotifyScopeEntries     = 256
+)
+
+var (
+	notifyTimeout    = 500 * time.Millisecond
+	notifyHTTPClient = &http.Client{
+		Transport: &http.Transport{
+			Proxy:               nil,
+			MaxIdleConns:        8,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
+)
+
+var inProcessNotify struct {
+	mu       sync.RWMutex
+	handlers map[string]map[uint64]func(string)
+	nextID   uint64
+}
+
+type notifyScopeEntry struct {
+	dashboardDir string
+	used         uint64
+}
+
+var notifyScopeCache struct {
+	mu      sync.Mutex
+	entries map[string]notifyScopeEntry
+	clock   uint64
+}
+
+var notifyScopeActive atomic.Bool
+
+type notifyEndpoint struct {
+	Port  int    `json:"port"`
+	Token string `json:"token"`
+}
+
+// RegisterInProcessNotify suppresses cross-process HTTP /config/changed calls
+// targeting dashboardDir from this process (avoiding self-deadlock on local
+// daemon config writes) and optionally invokes fn with the cleaned path.
+// Callers must invoke the returned unregister function on teardown.
+func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
+	dashboardDir = strings.TrimSpace(dashboardDir)
+	if dashboardDir == "" {
+		return func() {}
+	}
+	dir := filepath.Clean(dashboardDir)
+
+	inProcessNotify.mu.Lock()
+	inProcessNotify.nextID++
+	id := inProcessNotify.nextID
+	if inProcessNotify.handlers == nil {
+		inProcessNotify.handlers = make(map[string]map[uint64]func(string))
+	}
+	bucket := inProcessNotify.handlers[dir]
+	if bucket == nil {
+		bucket = make(map[uint64]func(string))
+		inProcessNotify.handlers[dir] = bucket
+	}
+	bucket[id] = fn
+	inProcessNotify.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			inProcessNotify.mu.Lock()
+			if b := inProcessNotify.handlers[dir]; b != nil {
+				delete(b, id)
+				if len(b) == 0 {
+					delete(inProcessNotify.handlers, dir)
+				}
+			}
+			inProcessNotify.mu.Unlock()
+		})
+	}
+}
+
+// NotifyChanged sends a best-effort authenticated /config/changed notification
+// to the running dashboard daemon after an atomic config write publishes path.
+// When the target dashboard state directory is registered in-process, HTTP
+// delivery is suppressed to avoid local daemon self-deadlock.
+func NotifyChanged(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	cleanPath := filepath.Clean(path)
+	dashboardDir := notifyDashboardDir(cleanPath)
+	if dashboardDir == "" {
+		return
+	}
+	if handled := dispatchInProcessNotify(dashboardDir, cleanPath); handled {
+		return
+	}
+	notifyEndpointHTTP(dashboardDir, cleanPath)
+}
+
+// SetWatchProbeForTest wraps wsconfig's directory watcher factory so
+// cross-package tests can deterministically observe watcher startup and
+// CloseWatchers teardown. Returns an idempotent restore function.
+func SetWatchProbeForTest(onStart, onStop func(dir string)) func() {
+	snapshots.Lock()
+	prev := startConfigWatch
+	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+		stop, err := prev(dir, changed, failed)
+		if err != nil || stop == nil {
+			return stop, err
+		}
+		if onStart != nil {
+			onStart(dir)
+		}
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				stop()
+				if onStop != nil {
+					onStop(dir)
+				}
+			})
+		}, nil
+	}
+	snapshots.Unlock()
+
+	var restoreOnce sync.Once
+	return func() {
+		restoreOnce.Do(func() {
+			snapshots.Lock()
+			startConfigWatch = prev
+			snapshots.Unlock()
+		})
+	}
+}
+
+func envLookup(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if val, ok := strings.CutPrefix(entry, prefix); ok {
+			return val
+		}
+	}
+	return ""
+}
+
+// recordNotifyCacheRoot associates a config file path resolved from opts with
+// opts's custom CacheHome/Env dashboard directory when non-default, and removes
+// any stale custom mapping when default opts are used for the same path. Kept
+// bounded via LRU eviction at maxNotifyScopeEntries.
+func recordNotifyCacheRoot(configPath string, opts Options) {
+	if strings.TrimSpace(configPath) == "" {
+		return
+	}
+	cleanPath := filepath.Clean(configPath)
+	cacheHome := opts.CacheHome
+	if cacheHome == "" && len(opts.Env) > 0 {
+		cacheHome = envLookup(opts.Env, wsstate.EnvCacheHome)
+	}
+	if cacheHome == "" {
+		if !notifyScopeActive.Load() {
+			return
+		}
+		notifyScopeCache.mu.Lock()
+		if len(notifyScopeCache.entries) > 0 {
+			delete(notifyScopeCache.entries, cleanPath)
+			if len(notifyScopeCache.entries) == 0 {
+				notifyScopeActive.Store(false)
+			}
+		}
+		notifyScopeCache.mu.Unlock()
+		return
+	}
+	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cacheHome})
+	if err != nil || root == "" {
+		return
+	}
+	dashDir := filepath.Join(root, "dashboard")
+
+	notifyScopeCache.mu.Lock()
+	defer notifyScopeCache.mu.Unlock()
+	if notifyScopeCache.entries == nil {
+		notifyScopeCache.entries = make(map[string]notifyScopeEntry)
+	}
+	if _, exists := notifyScopeCache.entries[cleanPath]; !exists && len(notifyScopeCache.entries) >= maxNotifyScopeEntries {
+		var victim string
+		var oldest uint64 = ^uint64(0)
+		for k, entry := range notifyScopeCache.entries {
+			if entry.used < oldest {
+				oldest = entry.used
+				victim = k
+			}
+		}
+		delete(notifyScopeCache.entries, victim)
+	}
+	notifyScopeCache.clock++
+	notifyScopeCache.entries[cleanPath] = notifyScopeEntry{
+		dashboardDir: dashDir,
+		used:         notifyScopeCache.clock,
+	}
+	notifyScopeActive.Store(true)
+}
+
+func notifyScopeLookup(cleanPath string) (string, bool) {
+	notifyScopeCache.mu.Lock()
+	defer notifyScopeCache.mu.Unlock()
+	entry, ok := notifyScopeCache.entries[cleanPath]
+	if !ok {
+		return "", false
+	}
+	notifyScopeCache.clock++
+	entry.used = notifyScopeCache.clock
+	notifyScopeCache.entries[cleanPath] = entry
+	return entry.dashboardDir, true
+}
+
+func notifyDashboardDir(cleanPath string) string {
+	if dashDir, ok := notifyScopeLookup(cleanPath); ok {
+		return dashDir
+	}
+	// Project-scope config files live at <CacheRoot>/proj/<rootID>/config.json.
+	// Deriving <CacheRoot> directly handles callers with an explicit Options.CacheHome
+	// that differs from the process default or WS_CACHE_HOME.
+	if filepath.Base(cleanPath) == "config.json" {
+		projEntry := filepath.Dir(cleanPath)
+		projDir := filepath.Dir(projEntry)
+		cacheRoot := filepath.Dir(projDir)
+		entryBase := filepath.Base(projEntry)
+		if filepath.Base(projDir) == "proj" &&
+			cacheRoot != projDir &&
+			entryBase != "" && entryBase != "." && entryBase != ".." {
+			return filepath.Join(cacheRoot, "dashboard")
+		}
+	}
+	root, err := wsstate.CacheRoot(wsstate.Options{})
+	if err != nil || root == "" {
+		return ""
+	}
+	return filepath.Join(root, "dashboard")
+}
+
+func dispatchInProcessNotify(dashboardDir, cleanPath string) bool {
+	inProcessNotify.mu.RLock()
+	bucket := inProcessNotify.handlers[dashboardDir]
+	if len(bucket) == 0 {
+		inProcessNotify.mu.RUnlock()
+		return false
+	}
+	callbacks := make([]func(string), 0, len(bucket))
+	for _, fn := range bucket {
+		if fn != nil {
+			callbacks = append(callbacks, fn)
+		}
+	}
+	inProcessNotify.mu.RUnlock()
+	for _, fn := range callbacks {
+		fn(cleanPath)
+	}
+	return true
+}
+
+func notifyEndpointHTTP(dashboardDir, cleanPath string) {
+	epPath := filepath.Join(dashboardDir, "endpoint.json")
+	raw, err := wsstate.ReadFileCachedWithLease(epPath, notifyEndpointLease)
+	if err != nil {
+		// Do not hold a 2s missing-file lease when a daemon starts shortly after.
+		wsstate.InvalidateReadCache(epPath)
+		return
+	}
+	var ep notifyEndpoint
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &ep); err != nil {
+		wsstate.InvalidateReadCache(epPath)
+		return
+	}
+	if ep.Port <= 0 || ep.Port > 65535 || ep.Token == "" {
+		return
+	}
+	body, err := json.Marshal(struct {
+		Path string `json:"path"`
+	}{Path: cleanPath})
+	if err != nil {
+		return
+	}
+	timeout := notifyTimeout
+	if timeout <= 0 {
+		timeout = 500 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	url := fmt.Sprintf("http://127.0.0.1:%d%s", ep.Port, configChangedEndpointPath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	resp, err := notifyHTTPClient.Do(req)
+	if err != nil {
+		wsstate.InvalidateReadCache(epPath)
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, notifyRespDrainLimit))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		wsstate.InvalidateReadCache(epPath)
+	}
+}

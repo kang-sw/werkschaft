@@ -507,6 +507,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.closeCompanionMemory()
 		d.companionPresence.cancel()
 		d.closeCompanionMessengerRing()
+		d.closeConfigWatchers()
 		_ = listener.Close()
 	}
 	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
@@ -514,6 +515,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		cleanupBeforePublish()
 		return nil, fmt.Errorf("write minor floor: %w", err)
 	}
+	d.registerConfigNotify()
 	endpointPhase := wsstate.BeginStartupPhase()
 	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
 	endpointPhase.Log(logw, "dashboard", "writeEndpoint")

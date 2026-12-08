@@ -7,6 +7,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -274,20 +275,44 @@ type tuningAgentTierCurrent struct {
 
 // hideConfigDiscovery applies the same visibility to the resolved view and
 // its tuning catalog. lead-tune draws its entries from the latter.
+// Clones Config.Overrides / Config.StructuredOverrides lazily on mutation so
+// shared wsconfig RAM snapshots are never altered.
 func hideConfigDiscovery(view *wsconfig.View, catalog *tuningCatalog) {
+	var hidden map[string]bool
 	for _, entry := range configRegistry {
-		if !entry.HiddenFromDiscovery() {
-			continue
+		if entry.HiddenFromDiscovery() {
+			if hidden == nil {
+				hidden = make(map[string]bool)
+			}
+			hidden[entry.Key] = true
 		}
-		delete(view.Config.Overrides, entry.Key)
-		delete(view.Config.StructuredOverrides, entry.Key)
-		view.ResolvedOverrides = slices.DeleteFunc(view.ResolvedOverrides, func(item wsconfig.ScopedItem) bool {
-			return item.Key == entry.Key
-		})
-		catalog.Knobs = slices.DeleteFunc(catalog.Knobs, func(knob tuningKnob) bool {
-			return knob.ID == entry.Key
-		})
 	}
+	if len(hidden) == 0 {
+		return
+	}
+	var clonedOverrides, clonedStructured bool
+	for key := range hidden {
+		if _, ok := view.Config.Overrides[key]; ok {
+			if !clonedOverrides {
+				view.Config.Overrides = maps.Clone(view.Config.Overrides)
+				clonedOverrides = true
+			}
+			delete(view.Config.Overrides, key)
+		}
+		if _, ok := view.Config.StructuredOverrides[key]; ok {
+			if !clonedStructured {
+				view.Config.StructuredOverrides = maps.Clone(view.Config.StructuredOverrides)
+				clonedStructured = true
+			}
+			delete(view.Config.StructuredOverrides, key)
+		}
+	}
+	view.ResolvedOverrides = slices.DeleteFunc(view.ResolvedOverrides, func(item wsconfig.ScopedItem) bool {
+		return hidden[item.Key]
+	})
+	catalog.Knobs = slices.DeleteFunc(catalog.Knobs, func(knob tuningKnob) bool {
+		return hidden[knob.ID]
+	})
 }
 
 // harness selects the bucket a harness-bucketed knob's current value is

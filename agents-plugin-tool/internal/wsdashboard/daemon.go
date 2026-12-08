@@ -782,6 +782,16 @@ type Daemon struct {
 	metaClosed bool
 	metaWG     sync.WaitGroup
 
+	// configChangedMu/configChangedClosed/configChangedWG gate /config/changed
+	// requests so Close refuses new callers (503) and drains in-flight
+	// invalidations before closing wsconfig watchers.
+	configChangedMu        sync.RWMutex
+	configChangedClosed    bool
+	configChangedWG        sync.WaitGroup
+	unregisterConfigNotify func()
+	// onConfigChanged is a nil-in-production test seam invoked in
+	// handleConfigChanged right before wsconfig.InvalidatePath.
+	onConfigChanged func(path string)
 	// claudeUsagePushed tracks closed/stale Claude sessions whose snapshot usage
 	// was already folded into planUsage at their current (Rev, usageSeq), so
 	// repeated /rail/usage walks do not re-read snapshots evicted past the cap.

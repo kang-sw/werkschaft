@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestPiRPCTierWritesPreserveBackendAndAvoidCodexSeed(t *testing.T) {
@@ -74,7 +72,7 @@ func TestPiRPCTierWritesPreserveBackendAndAvoidCodexSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wsstate.InvalidateReadCache(globalPath) // emulate publication by a local config writer
+	InvalidatePath(globalPath) // emulate publication by a local config writer
 	backend, model, effort, err := ResolveAgentForHarnessConfig(opts, "xlarge", "", "", "pi-rpc")
 	if err != nil {
 		t.Fatalf("ResolveAgentForHarnessConfig(xlarge, pi-rpc): %v", err)

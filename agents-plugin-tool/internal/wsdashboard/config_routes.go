@@ -305,7 +305,11 @@ func (d *Daemon) configLayers(resolved configResolved) (wsconfigservice.Layers, 
 	if err != nil {
 		return wsconfigservice.Layers{}, nil, "", configUnavailable
 	}
-	layers := wsconfigservice.Layers{Files: files, Structured: d.config.Structured}
+	agents, err := wsconfig.LoadAgentTierConfig(resolved.opts)
+	if err != nil {
+		return wsconfigservice.Layers{}, nil, "", configUnavailable
+	}
+	layers := wsconfigservice.Layers{Files: files, Structured: d.config.Structured, Agents: &agents}
 	var writer wsconfig.SessionWriter
 	var key string
 	if resolved.session.ReplyID != "" {
