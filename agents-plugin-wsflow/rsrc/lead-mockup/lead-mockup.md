@@ -62,7 +62,8 @@ Classify the request before delegating:
    - Wait for the host's completion signal; do not poll. Never pass mockup
      HTML bodies between agents.
 3. **Mount and review on the whiteboard.**
-   - When `mockup-writer` returns its entry path and design decisions, mount
+   - When `mockup-writer` reports `done`, read its entry path, design decisions,
+     and verification from `result:`, then mount
      the mockup in the topic with
      `<wb:panel name="..." recap="..." src="ai-docs/assets/mockups/YYMMDD/<topic>/index.html"/>`.
    - Surface each open design decision as its own `wb:add` item, never

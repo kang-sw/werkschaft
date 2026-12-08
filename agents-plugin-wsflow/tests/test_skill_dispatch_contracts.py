@@ -95,13 +95,13 @@ class SkillDispatchContractsTest(unittest.TestCase):
 
     def test_elevated_worker_delegates_implementation_with_routed_render(self):
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
-        for anchor in ("Direct code edits\n   are strictly limited", "small interface/contract/type",
-                       "tiny single-file / integration-glue fixes", "one at a time",
-                       "delegate-implementer:<size>", "delegate-implementer:design:<size>", "the tier and bindings the render returns",
-                       "`recommended-tier:` passed as returned",
-                       "Multi-file implementation, tests, and mechanical",
-                       "hard or non-decomposable part goes to a\n   `large` leaf"):
-            self.assertIn(anchor, elevated)
+        normalized = " ".join(elevated.split())
+        for anchor in ("Direct edits are limited", "interface/type", "integration fixes",
+                       "one at a time", "never in parallel", "shared branch",
+                       "delegate-implementer:<size>", "delegate-implementer:design:<size>",
+                       "returned path, tier, and bindings", "large` leaf"):
+            self.assertIn(anchor, normalized)
+        self.assertNotIn("Multi-file implementation", elevated)
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
             self.assertNotIn(banned, elevated)
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
@@ -109,6 +109,15 @@ class SkillDispatchContractsTest(unittest.TestCase):
         for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>", "`recommended-tier:` passed as returned",
                        "`recommended-model:` / `recommended-reasoning-effort:`"):
             self.assertIn(anchor, mutation)
+
+    def test_mockup_reports_without_ticket_lifecycle_or_commit(self):
+        body = (RSRC_DIR / "mockup-writer" / "mockup-writer.md").read_text(encoding="utf-8")
+        head, text = body.split("---", 2)[1:]
+        self.assertIn("  - delegate-report", head)
+        self.assertNotIn("worker-stop-protocol", head)
+        for contract in ("uncommitted", "lead commits", "`result:`", "entry path",
+                         "verification commands/results", "`ask-user`"):
+            self.assertIn(contract, text)
 
     def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
         def body(name):

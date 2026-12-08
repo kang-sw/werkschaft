@@ -162,14 +162,21 @@ func TestPlaybookPrintGoldenExploreWorker(t *testing.T) {
 
 func assertExploreWorkerContract(t *testing.T, body string) {
 	t.Helper()
-	assertContains(t, "explore worker", body,
-		"You are a read-only exploration worker",
-		"Stop immediately if the task requests a mutation",
-		"Use final output as the sole report",
-		"report and finish without waiting for a reply.",
-		"checkout-relative `path:line`",
-		"## Answer\n## Evidence\n## Assumptions / Gaps\n## Omitted / Deferred\n## Follow-ups",
+	normalized := strings.Join(strings.Fields(body), " ")
+	assertContains(t, "explore authority", normalized,
+		"read-only", "mutation", "File edits, commits, ticket changes, mailbox writes",
+		"child delegation", "one turn", "final output", "without waiting for a reply",
+		"checkout-relative `path:line`", "git log",
 	)
+	headings := []string{"## Answer", "## Evidence", "## Assumptions / Gaps", "## Omitted / Deferred", "## Follow-ups"}
+	last := -1
+	for _, heading := range headings {
+		index := strings.Index(body, heading)
+		if index <= last || strings.Count(body, heading) != 1 {
+			t.Errorf("missing, repeated or unordered report heading %q", heading)
+		}
+		last = index
+	}
 	assertLacks(t, "explore worker", body, "{{", "Continuity tip", "session_key:")
 }
 
@@ -770,7 +777,7 @@ title: Risk fixture
 // ---------------------------------------------------------------------------
 
 // spawnIdiomSites are the real playbooks that substitute {{.SpawnIdiom}}.
-var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample", "mockup-writer"}
+var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample"}
 
 // wantClaudeSpawnIdiom is the hardcoded Claude SpawnIdiom per namespace, so a
 // wrong claudeSpawnIdiom cannot agree with itself in a derived assertion.

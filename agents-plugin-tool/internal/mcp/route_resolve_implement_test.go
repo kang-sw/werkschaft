@@ -353,7 +353,7 @@ func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *
 	}
 	review := readTodoInstruction(t, server, 3, key, "review")
 	for _, want := range []string{
-		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "rendered path", "ticket path", "own findings artifact under its own session",
+		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "rendered path", "ticket path", "owns its findings artifact", "under its own session",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("full-review todo instruction missing %q: %q", want, review)

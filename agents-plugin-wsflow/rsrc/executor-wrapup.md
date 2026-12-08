@@ -7,22 +7,19 @@ completed implementation phase has a reviewable result commit.
 
 - Wait for the Doc Pipeline step and any ticket updates to complete before running the doc-commit gate.
 - Doc-commit gate always runs; prior steps may have dirtied `ai-docs/`.
-- Commit message for doc updates follows AGENTS.md commit rules; type is `docs`.
+- Follow AGENTS.md commit rules for doc updates.
 
 ## Doc Pipeline
 
-1. If `ai-docs/_index.md` exists, refresh it to reflect current inventory, descriptions, and focus state (pre-dissolution coexistence only - inventory and focus are otherwise generated/derivable and need no refresh). Otherwise, update `AGENTS.md`'s `## Project Orientation` section only when repo identity, topology, or canonical flows actually changed, and record session-scoped updates via `{{.McpNamespace}}/note.write(layer: "repo", ...)`.
+If `ai-docs/_index.md` exists, refresh its inventory, descriptions, and focus.
+Otherwise update `AGENTS.md` `## Project Orientation` only for identity,
+topology, or canonical-flow changes; record session updates through
+`{{.McpNamespace}}/note.write(layer: "repo", ...)`.
 
 ## Doc Commit Gate
 
-Run after Doc Pipeline and any ticket update complete:
-
-```bash
-git status --porcelain ai-docs/
-```
-
-- If output is non-empty: create a commit covering all `ai-docs/` changes.
-- If output is empty: no-op and proceed.
+After Doc Pipeline and ticket updates, commit any `ai-docs/` changes using
+AGENTS.md commit rules; a clean directory needs no commit.
 
 ## Ticket Update
 
@@ -40,10 +37,3 @@ restate unchanged plan content.
    `#### Edition (<short-hash>) - YYYY-MM-DD` under that phase's Result area.
    Use the result commit supplied by the caller.
 3. Move completed tickets to the next status directory when all phases complete.
-
-## Doctrine
-
-This playbook optimizes for complete doc-state capture: every executor skill
-exits with a clean git working tree for `ai-docs/`. When a rule is ambiguous,
-apply whichever interpretation ensures no doc-pipeline output is left
-uncommitted.

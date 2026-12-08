@@ -474,7 +474,7 @@ func implementRouteInstruction(verdict implementTodoVerdict) string {
 // executing caller cannot derive from the target itself: any project-declared
 // binding anchor (read through the generic AGENTS.md hook, empty when the
 // project declares none) and the implementation playbook, whose verification,
-// test-strategy and mechanical-edit rules the later gates cite by name. The
+// evidence and escalation rules the later gates cite by name. The
 // preamble schedules no planning pass: the target is the plan.
 func implementPrepGuardrails(anchorClause string) string {
 	const playbookClause = `read infra.read("impl-playbook"). `
@@ -500,51 +500,33 @@ func implementEditInstruction(verdict implementTodoVerdict) string {
 	return "Apply the source edits, verify them against the project's build and test commands, commit each logical checkpoint with ## AI Context, and capture the resulting commit range for review."
 }
 
-// implementReviewFixClause states that the worker dispositions review findings
-// itself — there is no relay delegate — and fixes them by severity, matching the
-// shipped ticket-worker protocol. It is shared by every allocation shape that
-// dispatches a review, so the fix-ownership rule never diverges between single,
-// partitioned, and bare-partitioned generation.
-const implementReviewFixClause = "Fix the findings yourself by severity; there is no relay delegate. Record Minor findings in the review summary only."
+// Generated review todos own allocation, artifact, fix, and round instructions.
+const implementReviewFixClause = "Fix findings yourself by severity; no relay delegate. Record Minor findings in the review summary only."
 
-// implementReviewRoundsClause states the two-round budget and the stop on an
-// unresolved Critical finding after round two, mirroring the shipped
-// ticket-worker review protocol and worker-stop-protocol exactly: review is two
-// rounds, never more; round two uses a fresh reviewer render that verifies round
-// one's fixes only, raises nothing new, and reports any new observation as
-// unresolved rather than opening a third round; and a Critical finding still
-// open after round two is a stop reported to the lead, never a silent elevation
-// or a re-review.
-const implementReviewRoundsClause = "Review is two rounds, never more: round two uses a fresh reviewer render that checks only whether round one's findings were fixed, raises nothing new, and reports any new observation as unresolved rather than opening a third round. A Critical finding still open after round two is a stop — report it to the lead rather than elevating or re-reviewing it."
+// Round two admits repair regressions, not a new sweep of pre-existing code.
+const implementReviewRoundsClause = "At most two rounds. Round two uses fresh reviewers to verify round one's fixes and may block on regressions or Critical defects introduced by the repair. No unrelated new findings on pre-existing code; report those under unresolved. An open Critical after round two stops the run: report to the lead, with no third round or elevation."
 
-// implementReviewLiteClause states the lite allocation's one-pass protocol,
-// mirroring the shipped ticket-worker and worker-stop-protocol text: the worker
-// fixes Critical and Important findings in one pass and dispatches no
-// re-review; a Critical it cannot fix is the review stop, so the lead's
-// elevation ladder stays reachable; an Important it leaves unfixed is reported
-// as unresolved with a reason. Judging "I could not fix it" is not grading its
-// own fix, so this reintroduces no self-review.
-const implementReviewLiteClause = "Lite review is one pass with no re-review: fix the Critical and Important findings in that pass and dispatch no second reviewer. A Critical finding you cannot fix is a stop — report it to the lead; an Important finding you leave unfixed goes under unresolved with the reason."
+const implementReviewLiteClause = "Lite review: one pass, no re-review or second reviewer. Fix Critical and Important findings; an unfixable Critical stops the run and goes to the lead. Report any unfixed Important under unresolved with its reason."
 
-// implementReviewOwnArtifactClause tells the worker not to pre-generate a
-// findings path: each reviewer produces its own findings artifact under its own
-// session and returns its path, which the worker reads before acting.
-const implementReviewOwnArtifactClause = "Do not pre-generate a findings path for a reviewer: each reviewer produces its own findings artifact under its own session and returns its path; read the artifact path each reviewer returns before acting on findings."
+const implementReviewOwnArtifactClause = "Each reviewer owns its findings artifact under its own session; do not pre-generate its path. Read each returned artifact before acting."
+
+// Launch policy lives with the generated allocation, not in the static worker body.
+const implementReviewLaunchClause = "Use fresh read-only reviewers. When advertised, use agent.spawn_playbook; on a capability miss follow the bundled launch fallback in playbook.read(lead-workflow-manual), or use native delegation with the rendered path and returned tier/bindings."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers in parallel at large: render each named structured wrapper and supply its rendered path, the ticket path, and the branch. %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large: render each named structured wrapper and supply its rendered path, the ticket path, and the branch. %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause+" "+implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity with the rendered path, the ticket path, and the branch. In parallel dispatch `code-review-performance:medium` for runtime code/assets; skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Render `code-review-lite` for one fresh correctness/test-integrity reviewer. In parallel dispatch `code-review-performance:medium` for runtime code/assets; skip performance for docs, tickets, localization tables, or static notes only. Supply rendered paths, ticket path, and branch. %s %s %s", implementReviewLaunchClause+" "+implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
-		return fmt.Sprintf("Render `reviewer` and dispatch one full-scope review with the rendered path, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Render `reviewer` and dispatch one full-scope review with the rendered path, the ticket path, and the branch. %s %s %s", implementReviewLaunchClause+" "+implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
-	return fmt.Sprintf("Dispatch the selected reviewers with the rendered reviewer playbook, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+	return fmt.Sprintf("Dispatch the selected reviewers with the rendered reviewer playbook, the ticket path, and the branch. %s %s %s", implementReviewLaunchClause+" "+implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 }
 
 // Workers terminate with a retained-branch report; merge confirmation belongs

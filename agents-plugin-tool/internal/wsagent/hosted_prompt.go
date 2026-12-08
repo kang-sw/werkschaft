@@ -89,6 +89,15 @@ const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`."
 
 const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path." + hostedMailboxSteer
 
+// trimHostedWorkerCoaching only removes the shared builtin routing sentence
+// when the hosted steer supplies it. Native-tool and exec-cutover rules stay.
+func trimHostedWorkerCoaching(text, steer string) string {
+	if !strings.HasSuffix(steer, hostedSpawnSteer) {
+		return text
+	}
+	return strings.Replace(text, builtinWorkerRoutingSentence, "", 1)
+}
+
 // nativeFirstSteer is the delegation line of a PreferNativeSubagent lead
 // (agy): its native subagent tool (named only when the catalog names it)
 // explores without ws tools at the harness's default model; anything that

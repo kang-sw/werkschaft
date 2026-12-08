@@ -323,7 +323,7 @@ func delegationTip(terminology map[string]string, spawnedWith string) string {
 	continueIdiom := terminology["ContinueIdiom"]
 	var sb strings.Builder
 	sb.WriteString("\n\n---\n")
-	sb.WriteString("**Continuity tip:** This playbook delegates to a subagent. ")
+	sb.WriteString("**Continuity tip:** ")
 	if spawnedWith != "" {
 		sb.WriteString("When a subagent started with `")
 		sb.WriteString(spawnedWith)
@@ -332,9 +332,8 @@ func delegationTip(terminology map[string]string, spawnedWith string) string {
 		sb.WriteString("When the subagent returns an agent id, use `")
 	}
 	sb.WriteString(continueIdiom)
-	sb.WriteString("` to send follow-up messages to the same agent rather than spawning a new one. ")
-	sb.WriteString("The playbook surface keeps no agent registry; ")
-	sb.WriteString("record the agent id in your workflow state if you need it across turns.")
+	sb.WriteString("` for follow-ups to that same agent. ")
+	sb.WriteString("Record its id in workflow state for continuity across turns.")
 	return sb.String()
 }
 

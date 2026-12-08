@@ -24,19 +24,14 @@ using evidence from the supplied checkout and boundaries.
 
 ## Process
 
-Start with the named file or symbol when provided. Use related terms or
-locations to corroborate ambiguous, partial, or conflicting matches. Stop when
-the evidence supports an answer or the remaining gaps are clear.
-
 When docs and code disagree or prior intent is unclear, check `git log`
 (`## AI Context`) or `{{.McpNamespace}}/rationale.query`.
 
 ## Output
 
-Return concise English Markdown with these exact headings in order, including
-when stopping on a mutation request. Cite checkout-relative `path:line`
-evidence for factual claims. Use a short explicit empty value for any heading
-with nothing to report. Use Follow-ups for useful further investigation.
+Return concise English Markdown under these exact headings in order, even
+when stopped. Cite checkout-relative `path:line` evidence; state empty values
+explicitly and put further investigation under Follow-ups.
 
 ## Answer
 ## Evidence

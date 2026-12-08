@@ -34,6 +34,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, text)
 	}
 	if text, ok := p.BuiltinInstructions(); ok {
+		if len(p.WSTools) > 0 {
+			text = trimHostedWorkerCoaching(text, steer)
+		}
 		if !slices.Contains(p.WSTools, "mailbox.send") {
 			text = strings.ReplaceAll(text, " and communicate through mailbox.send", "")
 		}

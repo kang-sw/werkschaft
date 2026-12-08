@@ -1255,7 +1255,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			}
 			// Every non-lite allocation, an override under knob lite included,
 			// installs the two-round protocol.
-			if review.Title == "Review (lite)" || !strings.Contains(instruction, "Review is two rounds, never more") || strings.Contains(instruction, "code-review-lite") {
+			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || strings.Contains(instruction, "code-review-lite") {
 				t.Fatalf("two-round review todo = %q: %q", review.Title, instruction)
 			}
 		})

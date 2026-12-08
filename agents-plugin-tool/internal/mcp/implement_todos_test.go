@@ -141,9 +141,11 @@ func TestImplementReviewInstructionReviewerOwnsArtifact(t *testing.T) {
 		t.Run(alloc, func(t *testing.T) {
 			review := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
 			for _, want := range []string{
-				"Do not pre-generate a findings path",
-				"own findings artifact under its own session",
-				"read the artifact path each reviewer returns",
+				"fresh read-only reviewers",
+				"agent.spawn_playbook", "capability miss", "returned tier/bindings",
+				"do not pre-generate its path",
+				"owns its findings artifact under its own session",
+				"Read each returned artifact before acting",
 			} {
 				if !strings.Contains(review, want) {
 					t.Fatalf("review instruction for %q missing %q: %q", alloc, want, review)
@@ -169,7 +171,7 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 	if !strings.Contains(review, "Dispatch correctness (`code-review-correctness`) and test (`code-review-test`) reviewers in parallel at large") {
 		t.Fatalf("review instruction missing selected partitions: %q", review)
 	}
-	if !strings.Contains(review, "render each named structured wrapper") || !strings.Contains(review, "fresh reviewer render") {
+	if !strings.Contains(review, "render each named structured wrapper") || !strings.Contains(review, "Round two uses fresh reviewers") {
 		t.Fatalf("review instruction missing named template guidance: %q", review)
 	}
 	if strings.Contains(review, "fit") {
@@ -187,26 +189,16 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 	}
 }
 
-// implementReviewRoundWants pins the two-round clause set every review-dispatching
-// allocation shape (single, partitioned, bare partitioned) shares, matching the
-// shipped ticket-worker review protocol. Each entry is load-bearing:
-//   - the worker fixes findings itself, by severity, with no relay delegate;
-//   - Minor findings are recorded in the review summary only;
-//   - review is two rounds, never more, and round two uses a fresh reviewer
-//     render that verifies round one's fixes only and raises nothing new;
-//   - a new observation from round two is reported as unresolved, not a third
-//     round;
-//   - a Critical finding still open after round two is a stop reported to the
-//     lead, never a silent elevation or re-review.
+// These clauses cover authority, repair scope, and termination across allocations.
 func implementReviewRoundWants() []string {
 	return []string{
-		"Fix the findings yourself by severity; there is no relay delegate",
-		"Record Minor findings in the review summary only",
-		"Review is two rounds, never more",
-		"round two uses a fresh reviewer render that checks only whether round one's findings were fixed",
-		"raises nothing new, and reports any new observation as unresolved rather than opening a third round",
-		"A Critical finding still open after round two is a stop",
-		"report it to the lead rather than elevating or re-reviewing it",
+		"Fix findings yourself by severity", "no relay delegate",
+		"Minor findings", "review summary only", "At most two rounds",
+		"Round two uses fresh reviewers", "verify round one's fixes",
+		"may block on regressions or Critical defects introduced by the repair",
+		"No unrelated new findings on pre-existing code", "under unresolved",
+		"open Critical after round two stops", "report to the lead",
+		"no third round or elevation",
 	}
 }
 
@@ -405,12 +397,7 @@ func TestDeriveImplementTodoInstructionsCriticalStop(t *testing.T) {
 		NeedReview:  true,
 	})
 	review := requireInstruction(t, todoByKey(t, got, "review"))
-	for _, want := range []string{
-		"Review is two rounds, never more",
-		"round two uses a fresh reviewer render that checks only whether round one's findings were fixed",
-		"A Critical finding still open after round two is a stop",
-		"report it to the lead rather than elevating or re-reviewing it",
-	} {
+	for _, want := range implementReviewRoundWants() {
 		if !strings.Contains(review, want) {
 			t.Fatalf("Critical-stop review instruction missing %q: %q", want, review)
 		}
@@ -443,14 +430,13 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 	}
 	review := requireInstruction(t, item)
 	for _, want := range []string{
-		"Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity",
-		"In parallel dispatch `code-review-performance:medium`",
-		"skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets",
-		"Fix the findings yourself by severity; there is no relay delegate",
-		"Lite review is one pass with no re-review",
-		"fix the Critical and Important findings in that pass and dispatch no second reviewer",
-		"A Critical finding you cannot fix is a stop — report it to the lead",
-		"an Important finding you leave unfixed goes under unresolved with the reason",
+		"`code-review-lite`", "fresh correctness/test-integrity reviewer",
+		"In parallel dispatch `code-review-performance:medium`", "runtime code/assets",
+		"skip performance for docs, tickets, localization tables, or static notes only",
+		"Fix findings yourself by severity", "no relay delegate",
+		"one pass", "no re-review or second reviewer", "Fix Critical and Important",
+		"unfixable Critical stops", "goes to the lead", "unfixed Important",
+		"under unresolved with its reason",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)

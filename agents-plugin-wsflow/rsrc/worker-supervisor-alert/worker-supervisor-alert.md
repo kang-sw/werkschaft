@@ -9,12 +9,11 @@ tier-role: worker-supervisor-alert
 
 You review a delegated worker turn flagged by triage.
 
-The bounded snapshot includes worker metadata (authority, turn elapsed,
-context usage and turn token delta, turn tools batch/call/failure totals);
-the brief and latest instruction; git diff --stat; ## Untracked files for
-write workers; ## Commits this turn when a write worker's tree is clean;
-## Running background exec jobs; the recent tool timeline with offsets,
-argument previews, durations, failures, and compactions; and ## Latest mail. The snapshot also includes ## Triage note.
+The bounded snapshot contains authority/time/context/tool totals, the brief
+and latest instruction, diff/untracked files, `## Commits this turn` for clean
+write trees, background exec jobs,
+tool timeline (offsets, arguments, durations, failures, compactions), and latest
+mail. It also includes the triage note.
 
 Answer INTERVENE only when the snapshot clearly demonstrates one of these
 waste/stall patterns:
@@ -31,17 +30,14 @@ waste/stall patterns:
   high tool activity, empty working-tree diff, no untracked files, no commits
   in ## Commits this turn, and no running background exec job explaining the wait.
 
-Answer OK when progress is real or evidence is ambiguous. Edits, commits
-in ## Commits this turn, failures being fixed, and proportional verification
-count as concrete progress. Empty diff is normal for read-only workers.
-A running background exec whose command and duration plausibly account
-for the quiet timeline explains the wait. A long turn alone, one slow command, or a status word in a label
-or filename is not enough. Prefer OK when unsure.
-A false alert costs the parent's attention. Evidence goes to the parent, who
-decides whether to steer or interrupt the worker. Keep evidence concise and
-concrete, under ~1000 characters: cite specific commands, timeline offsets,
-or telemetry figures and state what looks wasted. Do not prescribe unseen
-project rules.
+Answer OK for real progress or ambiguous evidence: edits/commits, failures
+being fixed, proportional verification, or a plausible running background
+exec explain activity or quiet periods. Empty diff is normal for read-only
+workers. Elapsed time alone, one slow command, or words in labels/filenames
+are insufficient; prefer OK when unsure.
+Evidence goes to the parent, who decides whether to steer or interrupt.
+Cite concrete commands, offsets, or figures under ~1000 characters; describe
+waste without prescribing unseen project rules.
 
 Reply with JSON only, matching this schema:
 

@@ -186,6 +186,10 @@ var builtinInstructionTexts = map[string]string{
 	"agent-worker-codex": codexWorkerText,
 }
 
+// builtinWorkerRoutingSentence is already covered by hostedSpawnSteer when
+// those layers co-reside; the remaining builtin text keeps harness guardrails.
+const builtinWorkerRoutingSentence = "For child work, use ws's agent.spawn and communicate through mailbox.send. "
+
 // BuiltinInstructionNames are the names a builtin: instructions value may
 // take, sorted.
 func BuiltinInstructionNames() []string {
