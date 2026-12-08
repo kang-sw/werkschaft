@@ -43,6 +43,13 @@ type whiteboardSlot struct {
 	// any I/O.
 	rev atomic.Uint64
 
+	// Guarded by mu. Exact JSON is retained for the persisted index fingerprint;
+	// unchanged reads only compare the resident board generation.
+	rawBoard         []byte
+	rawBoardRevision uint64
+	rawBoardMode     boardReadMode
+	indexKey         string
+
 	// Guarded by WhiteboardStores.mu, including while a caller waits on mu.
 	users int
 	due   time.Time
@@ -210,7 +217,8 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 	if closed {
 		return errWhiteboardDraining
 	}
-	if slot.board == nil {
+	loaded := slot.board == nil
+	if loaded {
 		if err := s.ensureMigratedFromLegacy(dir, root); err != nil {
 			return err
 		}
@@ -241,8 +249,11 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		after = slot.board.Revision()
 	}
 	slot.rev.Store(after)
-	if slot.board != nil {
+	if slot.board != nil && (loaded || after != revision || slot.indexKey == "" && key != "") {
 		s.indexRelatedAgents(dir, root, key, slot.board)
+		if key != "" {
+			slot.indexKey = key
+		}
 	}
 	changed = changed || slot.board != nil && after != revision
 	return err
@@ -333,6 +344,8 @@ func (s *whiteboardSlot) close() error {
 	}
 	err := s.board.Close()
 	s.board = nil
+	s.rawBoard = nil
+	s.indexKey = ""
 	s.rev.Store(0)
 	return err
 }

@@ -86,13 +86,14 @@ func siteDelta(before, after map[string]int64, substr string) int64 {
 	return total
 }
 
-func TestWhiteboardProcessBoardLazyDeliveryGateZeroIO(t *testing.T) {
+func TestWhiteboardProcessBoardLazyDeliveryGate(t *testing.T) {
 	f := newNudgeFixture(t)
 	_, fake := f.hosted(t)
 	agents := &countingPiAgents{fakePiAgents: fake}
 	f.n.agents = agents
 
-	// 1. Absent board: zero identity(), ReadRegistration, or agents.Get calls.
+	// 1. Absent board: registration/identity preflight precedes admission,
+	// while the runner delivery gate remains lazy.
 	absent := nudgeTarget{key: "absent-board-lazy-gate", root: f.target.root}
 	nudgeWriteJSON(t, f.n.dirs().partPath(absent.key, partKey), f.record)
 	absentRow := f.row
@@ -109,15 +110,12 @@ func TestWhiteboardProcessBoardLazyDeliveryGateZeroIO(t *testing.T) {
 	if got := agents.gets.Load(); got != 0 {
 		t.Fatalf("absent board called agents.Get %d times, want 0", got)
 	}
-	if got := siteDelta(before, after, "wsdashboard/registry.go:"); got != 0 {
-		t.Fatalf("absent board triggered %d registry.go file ops, want 0", got)
-	}
-	if got := siteDelta(before, after, "mcp/whiteboard_nudges.go:"); got != 0 {
-		t.Fatalf("absent board triggered %d whiteboard_nudges.go file ops, want 0", got)
+	if got := siteDelta(before, after, "wsdashboard/registry.go:"); got == 0 {
+		t.Fatal("absent board bypassed registration preflight")
 	}
 
 	// 2. Present but not-due board: PeekNotify returns exact next deadline with
-	// zero identity(), ReadRegistration, or agents.Get I/O.
+	// no runner Get; only the bounded registration/identity preflight does I/O.
 	before = wsstate.FileIOCounters()
 	next, presence = f.n.processBoard(f.target, nudgeNow.Add(30*time.Second))
 	after = wsstate.FileIOCounters()
@@ -128,11 +126,8 @@ func TestWhiteboardProcessBoardLazyDeliveryGateZeroIO(t *testing.T) {
 	if got := agents.gets.Load(); got != 0 {
 		t.Fatalf("not-due board called agents.Get %d times, want 0", got)
 	}
-	if got := after["file_io_stat"] - before["file_io_stat"]; got != 0 {
-		t.Fatalf("not-due board used %d stats, want 0", got)
-	}
-	if got := after["file_io_read_file"] - before["file_io_read_file"]; got != 0 {
-		t.Fatalf("not-due board used %d file reads, want 0", got)
+	if got := after["file_io_read_dir"] - before["file_io_read_dir"]; got != 0 {
+		t.Fatalf("not-due board enumerated %d directories, want 0", got)
 	}
 
 	// 3. Due board: constructs deliveryGate outside the board lock and enqueues

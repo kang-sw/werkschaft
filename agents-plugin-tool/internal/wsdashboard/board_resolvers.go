@@ -43,7 +43,7 @@ func (f systemEntryFunc) Lookup(id string) (wswhiteboard.Entry, bool) { return f
 // IDs resolve through the projection's generation-bound point cache.
 func ProjectedBoardNavigation(p *wswhiteboard.BoardDisplayProjection) BoardTargetResolver {
 	targets := BoardNavigationTargets(p.Metadata())
-	for _, ref := range p.ReferenceLookup(wswhiteboard.ViewInput{}) {
+	for _, ref := range p.ReferencesFor("") {
 		if ref.Kind == "p" {
 			targets[ref.ID] = ref.Topic
 		}
@@ -77,18 +77,19 @@ func pageReplyMarkdown(root, replyID string, page PageContent) replyRender {
 	if page.ResolveReferences == nil {
 		return replyMarkdown(root, replyID, page.References)
 	}
+	entry := ConvEntry{References: page.References, ResolveReferences: page.ResolveReferences}
 	return replyRender{
 		finished: func(s, salt, viewKey, lang string) template.HTML {
-			return replyMarkdown(root, replyID, page.ResolveReferences(s)).finished(s, salt, viewKey, lang)
+			return replyMarkdown(root, replyID, entry.referenceLookup(s)).finished(s, salt, viewKey, lang)
 		},
 		streaming: func(s, salt string) template.HTML {
-			return replyMarkdown(root, replyID, page.ResolveReferences(s)).streaming(s, salt)
+			return replyMarkdown(root, replyID, entry.referenceLookup(s)).streaming(s, salt)
 		},
 	}
 }
 
 func (e ConvEntry) referenceLookup(source string) wswhiteboard.ReferenceLookup {
-	if e.ResolveReferences != nil {
+	if e.ResolveReferences != nil && strings.Contains(source, "<ws:wref") {
 		return e.ResolveReferences(source)
 	}
 	return e.References

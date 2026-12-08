@@ -55,6 +55,14 @@ type WhiteboardNudges struct {
 	stores      *WhiteboardStores
 	ownStores   bool
 	storesClose sync.Once
+	// Scheduler-owned evidence from the last successful board check. Recovery
+	// retains exact deadlines unless content changed or tickets need refreshing.
+	checks map[nudgeTarget]nudgeBoardCheck
+}
+
+type nudgeBoardCheck struct {
+	revision uint64
+	tickets  bool
 }
 
 type nudgeIdentity struct {
@@ -473,46 +481,89 @@ type memoTicketStatus struct {
 	ok     bool
 }
 
-// memoTicketResolver shares per-stem ticket lookups across PeekNotify and
-// Notify within a single processBoard pass so a due board resolves each
-// referenced ticket at most once.
+// memoTicketResolver is populated outside both board locks, then read-only
+// throughout PeekNotify and Notify. A new, unprefetched dependency fails closed.
 type memoTicketResolver struct {
-	inner wswhiteboard.TicketResolver
-	seen  map[string]memoTicketStatus
+	seen map[string]memoTicketStatus
 }
 
 func (m *memoTicketResolver) TicketStatus(stem string) (string, bool) {
-	if cached, hit := m.seen[stem]; hit {
-		return cached.status, cached.ok
+	cached := m.seen[stem]
+	return cached.status, cached.ok
+}
+
+// registrationEligible is only a necessary-condition preflight. It never
+// queries the runner or grants delivery authority; deliveryGate still checks
+// identity, owning runner and fresh process evidence immediately before send.
+func (n *WhiteboardNudges) registrationEligible(t nudgeTarget) bool {
+	r, err := wsdashboard.ReadRegistration(n.dir, wsmailbox.ReplyID(t.key))
+	if err != nil || r.SchemaVersion != 1 || r.Project != t.root || r.Agent || r.HostStopped {
+		return false
 	}
-	status, ok := m.inner.TicketStatus(stem)
-	if m.seen == nil {
-		m.seen = map[string]memoTicketStatus{}
+	if r.Hosted {
+		if r.EndedAt != "" || r.HostPID <= 0 || r.HarnessPID != 0 || !n.alive(r.HostPID) {
+			return false
+		}
+	} else if r.HostPID != 0 || r.HarnessPID <= 0 || !n.alive(r.HarnessPID) {
+		return false
 	}
-	m.seen[stem] = memoTicketStatus{status: status, ok: ok}
-	return status, ok
+	_, ok := n.identity(t)
+	return ok
 }
 
 func (n *WhiteboardNudges) processBoard(t nudgeTarget, now time.Time) (time.Time, nudgePresence) {
 	replyID := wsmailbox.ReplyID(t.key)
-	var tickets wswhiteboard.TicketResolver
+	var inner wswhiteboard.TicketResolver
 	if n.tickets != nil {
-		if inner := n.tickets(t.root); inner != nil {
-			tickets = &memoTicketResolver{inner: inner}
-		}
+		inner = n.tickets(t.root)
 	}
+	if n.stores.isClosed() {
+		return now.Add(n.interval), nudgeUnknown
+	}
+	if !n.registrationEligible(t) {
+		// A dead, expired or unregistered lead cannot deliver. Do not open its
+		// board or keep reacquiring two board locks on the 30-second retry.
+		return now.Add(whiteboardNudgeRecoveryInterval), nudgeUnknown
+	}
+	tickets := &memoTicketResolver{seen: map[string]memoTicketStatus{}}
 	var next time.Time
 	var due bool
+	var stems []string
+	var instance, revision uint64
 	presence := nudgeAbsent
 	err := n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
 		if slot.board == nil {
 			return nil
 		}
 		presence = nudgePresent
-		var peekErr error
-		next, due, peekErr = slot.board.PeekNotify(replyID, now, tickets)
-		return peekErr
+		instance, revision = slot.board.Instance(), slot.board.Revision()
+		var err error
+		stems, err = slot.board.NotifyTicketStems()
+		if err == nil && (inner == nil || len(stems) == 0) {
+			next, due, err = slot.board.PeekNotify(replyID, now, tickets)
+		}
+		return err
 	})
+	if err == nil && presence == nudgePresent && inner != nil && len(stems) > 0 {
+		for _, stem := range stems {
+			status, ok := inner.TicketStatus(stem)
+			tickets.seen[stem] = memoTicketStatus{status, ok}
+		}
+		err = n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
+			if slot.board == nil || slot.board.Instance() != instance || slot.board.Revision() != revision {
+				return errNudgeBoardChanged
+			}
+			var err error
+			next, due, err = slot.board.PeekNotify(replyID, now, tickets)
+			return err
+		})
+	}
+	if err == nil && presence == nudgePresent {
+		if n.checks == nil {
+			n.checks = map[nudgeTarget]nudgeBoardCheck{}
+		}
+		n.checks[t] = nudgeBoardCheck{revision, len(stems) > 0}
+	}
 	if err == nil && (presence == nudgeAbsent || !due) {
 		if !next.IsZero() && !next.After(now) {
 			return now.Add(n.interval), presence
@@ -524,6 +575,9 @@ func (n *WhiteboardNudges) processBoard(t nudgeTarget, now time.Time) (time.Time
 		// before acquiring board locks; eligible() re-validates under the board
 		// lock immediately before enqueue.
 		gate := n.deliveryGate(t)
+		if !gate() {
+			return now.Add(whiteboardNudgeRecoveryInterval), presence
+		}
 		store := (wsmailbox.Paths{State: wsstate.Options{CacheHome: n.cache}}).Store()
 		presence = nudgeAbsent
 		err = n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
@@ -531,18 +585,24 @@ func (n *WhiteboardNudges) processBoard(t nudgeTarget, now time.Time) (time.Time
 				return nil
 			}
 			presence = nudgePresent
+			if slot.board.Instance() != instance || slot.board.Revision() != revision {
+				return errNudgeBoardChanged
+			}
 			var notifyErr error
 			next, notifyErr = slot.board.Notify(replyID, now, gate, func(message string) error {
 				return store.PostSystem(replyID, wsmailbox.SystemLabel, message, now)
 			}, wswake.Mailbox.Wake, tickets)
+			if notifyErr == nil {
+				n.checks[t] = nudgeBoardCheck{slot.board.Revision(), len(stems) > 0}
+			}
 			return notifyErr
 		})
 	}
 	if err != nil {
 		fmt.Fprintf(n.log, "whiteboard nudges: %s: %v\n", replyID, err)
 	}
-	// Due-but-ineligible and failed delivery retry at recovery cadence, never
-	// spin a zero timer or advance a receipt. Precise future deadlines stay exact.
+	// Delivery failures and concurrent changes use a bounded retry, never a
+	// zero timer or an advanced receipt. Precise future deadlines stay exact.
 	if err != nil || !next.IsZero() && !next.After(now) {
 		if err != nil {
 			presence = nudgeUnknown
@@ -550,6 +610,35 @@ func (n *WhiteboardNudges) processBoard(t nudgeTarget, now time.Time) (time.Time
 		return now.Add(n.interval), presence
 	}
 	return next, presence
+}
+
+var errNudgeBoardChanged = errors.New("whiteboard changed during nudge preflight; retry")
+
+// recoverSchedule merges discovery's identities with existing deadlines. An
+// unchanged no-ticket board needs no admission at all; ticket dependencies get
+// a separate recovery check even when their next clock deadline is later.
+func (n *WhiteboardNudges) recoverSchedule(found, boards map[nudgeTarget]time.Time, presence map[nudgeTarget]nudgePresence, pending map[nudgeTarget]bool) map[nudgeTarget]bool {
+	refresh := map[nudgeTarget]bool{}
+	for t := range presence {
+		if _, ok := found[t]; !ok {
+			delete(presence, t)
+			delete(n.checks, t)
+		}
+	}
+	for t := range found {
+		if presence[t] == nudgeAbsent && !pending[t] {
+			delete(found, t)
+			continue
+		}
+		if deadline, ok := boards[t]; ok {
+			found[t] = deadline
+			checked, known := n.checks[t]
+			if !known || checked.revision != n.stores.Revision(t.root, t.key) || checked.tickets {
+				refresh[t] = true
+			}
+		}
+	}
+	return refresh
 }
 
 func (n *WhiteboardNudges) run() {
@@ -579,19 +668,11 @@ func (n *WhiteboardNudges) run() {
 		n.pending = map[nudgeTarget]bool{}
 		n.mu.Unlock()
 		recovery := !now.Before(scan)
+		var refresh map[nudgeTarget]bool
 		if recovery {
 			found := n.discover()
-			for t := range presence {
-				if _, ok := found[t]; !ok {
-					delete(presence, t)
-				}
-			}
+			refresh = n.recoverSchedule(found, boards, presence, pending)
 			boards = found
-			for t := range boards {
-				if presence[t] == nudgeAbsent && !pending[t] {
-					delete(boards, t)
-				}
-			}
 			scan = now.Add(whiteboardNudgeRecoveryInterval)
 		}
 		for t := range pending {
@@ -606,6 +687,7 @@ func (n *WhiteboardNudges) run() {
 			} else {
 				delete(boards, t)
 				delete(presence, t)
+				delete(n.checks, t)
 			}
 		}
 		// Hash each known identity once, not once for every scheduled board.
@@ -617,9 +699,10 @@ func (n *WhiteboardNudges) run() {
 			if associations[wsmailbox.ReplyID(t.key)] > 1 {
 				delete(boards, t)
 				delete(presence, t)
+				delete(n.checks, t)
 				continue
 			}
-			if due.IsZero() || !now.Before(due) {
+			if refresh[t] || due.IsZero() || !now.Before(due) {
 				targets = append(targets, t)
 			}
 		}
@@ -639,6 +722,7 @@ func (n *WhiteboardNudges) run() {
 			presence[t] = state
 			if state == nudgeAbsent {
 				delete(boards, t)
+				delete(n.checks, t)
 				continue
 			}
 			if due.IsZero() {
