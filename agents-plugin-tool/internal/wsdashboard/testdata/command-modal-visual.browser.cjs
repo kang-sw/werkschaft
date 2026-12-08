@@ -118,6 +118,9 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await reference.evaluate(() => { window.__visualRelease(); delete window.__visualRelease; });
       await reference.locator('#cc-send:not(.is-stop)').waitFor();
     }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const desktop = await page.locator('.cq-modal').boundingBox();
+    assert(Math.abs(desktop.y - 80) <= 2 && Math.abs(desktop.y + desktop.height - 820) <= 2, JSON.stringify(desktop));
     await page.setViewportSize({ width: 540, height: 760 });
     await reference.setViewportSize({ width: 540, height: 760 });
     await open();
@@ -133,6 +136,8 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
         assert(rect.scrollWidth <= rect.clientWidth, `no horizontal overflow ${JSON.stringify(rect)}`);
       }
     };
+    const mobile = await page.locator('.cq-modal').boundingBox();
+    assert(Math.abs(mobile.y - 10) <= 2 && Math.abs(mobile.y + mobile.height - 750) <= 2, JSON.stringify(mobile));
     await check();
     await save(page, 'impl-narrow.png');
     await save(reference, 'ref-narrow.png');

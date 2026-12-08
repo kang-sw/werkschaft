@@ -10,7 +10,8 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: max(52px, 9vh) 12px 24px;
+  padding: 80px 12px;
+  box-sizing: border-box;
   background: rgb(20 22 26 / 42%);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
@@ -21,8 +22,8 @@
 .cq-modal {
   position: relative;
   width: min(640px, 100%);
-  height: min(600px, calc(100dvh - 80px));
-  max-height: calc(100dvh - 24px);
+  height: 100%;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   border-radius: var(--wb-radius, 12px);
@@ -547,12 +548,17 @@
   border: 0;
 }
 
+@media (max-height: 540px) {
+  .cq-back { padding: 16px 12px; }
+}
+
 @media (max-width: 680px) {
   .cq-back {
     padding: 10px 8px;
   }
   .cq-modal {
-    max-height: calc(100dvh - 20px);
+    height: 100%;
+    max-height: 100%;
     border-radius: 12px;
   }
   .cq-lead-pill {

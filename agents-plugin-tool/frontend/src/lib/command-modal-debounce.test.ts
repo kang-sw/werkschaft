@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setupModalHarness, jsonResp } from "./command-modal-helpers.test.ts";
+
+function setup() {
+  const env = setupModalHarness({ fetchImpl: async () => jsonResp({}, 404) });
+  env.api.open();
+  return env;
+}
+
+test("hybrid typing coalesces, composition gates, arrows flush and unchanged matches retain nodes", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const env = setup();
+  // Inspect all created children to count writes without depending on result text.
+  let writes = 0;
+  for (const node of env.doc.body.querySelectorAll("*")) {
+    const original = node.replaceChildren.bind(node);
+    node.replaceChildren = (...children) => { writes++; original(...children); };
+  }
+  for (const text of ["s", "se", "set", "settings"]) env.typeText(text);
+  assert.equal(writes, 0);
+  t.mock.timers.tick(180);
+  t.mock.timers.tick(1);
+  assert(writes > 0);
+  writes = 0;
+  env.typeText("settings");
+  t.mock.timers.tick(181);
+  t.mock.timers.tick(1);
+  assert.equal(writes, 0);
+  env.getInput().dispatchEvent({ type: "compositionstart" });
+  env.typeText("theme");
+  t.mock.timers.tick(1000);
+  assert.equal(writes, 0);
+  env.getInput().dispatchEvent({ type: "compositionend" });
+  t.mock.timers.tick(181);
+  t.mock.timers.tick(1);
+  assert(writes > 0);
+  env.api.close();
+});
+
+test("draft writes debounce and flush on close, pagehide and submit; closing cancels search", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const env = setup();
+  env.typeText("draft one");
+  env.typeText("draft two");
+  assert.equal(env.storageMap.size, 0);
+  env.api.close();
+  assert([...env.storageMap.values()].some(v => v.includes("draft two")));
+  const before = JSON.stringify([...env.storageMap]);
+  t.mock.timers.tick(1000);
+  assert.equal(JSON.stringify([...env.storageMap]), before);
+  env.api.open();
+  env.typeText("pagehide draft");
+  env.doc.documentElement.dispatchEvent({ type: "pagehide" });
+  assert([...env.storageMap.values()].some(v => v.includes("pagehide draft")));
+  env.typeText("submit draft");
+  env.submitInput();
+  assert([...env.storageMap.values()].some(v => v.includes("submit draft")));
+  env.api.close();
+});

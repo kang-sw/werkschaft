@@ -301,6 +301,7 @@ export function setupModalHarness(opts: {
   let onStopCb: (() => void) | undefined;
 
   const win: Record<string, unknown> = {
+    addEventListener: (type: string, fn: (ev: unknown) => void) => doc.documentElement.addEventListener(type, fn),
     document: doc,
     localStorage: {
       getItem: (k: string) => storageMap.get(k) ?? null,

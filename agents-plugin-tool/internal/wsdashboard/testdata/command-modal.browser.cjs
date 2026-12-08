@@ -170,7 +170,14 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     assert.equal(typingOps, 0, 'interactive plain/@/:/?/> keystrokes use zero counted file operations');
     console.log(`BUDGET interactive-keystrokes file_io_total=${typingOps} (wsstate wrapper coverage; HTTP state measured separately)`);
 
-    await input.fill('Alpha');
+    await input.fill('');
+    await input.evaluate(node => {
+      for (const value of ['A', 'Al', 'Alp', 'Alph', 'Alpha']) {
+        node.value = value;
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (document.querySelectorAll('.cq-qitem').length) throw new Error('synchronous quick rendering');
+    });
     await quick.locator('.cq-qitem').nth(2).waitFor();
     assert(await quick.locator('.cq-qitem').count() <= 4);
     assert.equal(await quick.locator('.ucmd-src').first().textContent(), 'topic');
@@ -188,7 +195,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await control('settle', { rid: cfg.miniA, text: 'lookup answer no automail' });
     await (await miniFrame()).locator('.conv .bub').filter({ hasText: 'lookup answer no automail' }).first().waitFor();
     await input.fill('zzzznomatchesqzx');
-    assert.equal(await quick.locator('.cq-qitem').count(), 0);
+    await page.waitForFunction(() => document.querySelectorAll('.cq-qitem').length === 0);
     await input.press('Enter');
     await control('barrier');
     const mails = await (await control('mail-count')).json();
