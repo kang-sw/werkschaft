@@ -511,6 +511,9 @@
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
+    },
+    "261208-feat-call-user-oneshot-command-action": {
+      "registered_at": "2026-12-08T00:33:28Z"
     }
   }
 }
