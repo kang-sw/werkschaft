@@ -35,6 +35,17 @@ func streamSnapshotEvent(ev wslive.Event) bool {
 		(ev.Kind == wslive.KindAgent && (ev.AgentID == "" || len(ev.Batches) > 0))
 }
 
+func (w *liveWriter) isDiskDirty() bool {
+	return w.stateRev != w.diskRev || w.pendingOutputRate != nil
+}
+
+func (w *liveWriter) marshalDiskSnapshot(disk wslive.Snapshot) ([]byte, error) {
+	if w.marshalSnapshot != nil {
+		return w.marshalSnapshot(disk)
+	}
+	return json.Marshal(disk)
+}
+
 func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 	if w.batch {
 		// The batch's closing write goes instead (endBatch).
@@ -45,19 +56,23 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 		w.beforeSnapshot()
 	}
 	now := w.now()
-	snap := w.st.Snapshot(now.UnixMilli())
-	w.publishSnapshot(snap)
+	slot := w.currentSlot()
+	hosted := slot != nil
+	var snap wslive.Snapshot
+	hasSnap := false
+	if hosted {
+		snap = w.st.Snapshot(now.UnixMilli())
+		hasSnap = true
+		w.publishSnapshotToSlot(slot, snap)
+	}
 	if w.diskHold {
 		// Pending output-rate evidence waits too: it goes with the first
 		// write after the hold.
 		return false
 	}
-	disk := snap.ForDisk()
-	disk.UpdatedAt = 0
-	content, err := json.Marshal(disk)
-	if err == nil && w.shouldSkipDiskSnapshot(mode, now, content) {
-		if w.currentSlot() == nil {
-			if bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil {
+	if w.shouldSkipDiskSnapshot(mode, now, hosted) {
+		if !hosted {
+			if !w.isDiskDirty() {
 				w.streamPending = false
 				w.stopStreamTimer()
 			} else if mode == snapshotFlushStream {
@@ -67,25 +82,26 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 		}
 		return false
 	}
-	var raw []byte
-	if err == nil {
-		disk.UpdatedAt = snap.UpdatedAt
-		// The covered holder record is not part of content: a write the
-		// content skips keeps an older, smaller coverage, which only keeps
-		// more rebuilt rows on a rejoin.
-		if w.coverage != nil {
-			// A current writer always names its coverage: a known holder
-			// with its seq, 0 included (no record applied yet), and no
-			// holder as seq 0 with no holder ID, which covers no record of
-			// any holder. Only absent coverage is a writer that predates it.
-			id, seq := w.coverage()
-			if id == "" {
-				seq = 0
-			}
-			disk.HolderID, disk.HolderSeq = id, &seq
-		}
-		raw, err = json.Marshal(disk)
+	if !hasSnap {
+		snap = w.st.Snapshot(now.UnixMilli())
 	}
+	disk := snap.ForDisk()
+	// The covered holder record is not part of dirty tracking: a write that
+	// state dirty/throttle skips keeps an older, smaller coverage, which only
+	// keeps more rebuilt rows on a rejoin.
+	if w.coverage != nil {
+		// A current writer always names its coverage: a known holder
+		// with its seq, 0 included (no record applied yet), and no
+		// holder as seq 0 with no holder ID, which covers no record of
+		// any holder. Only absent coverage is a writer that predates it.
+		id, seq := w.coverage()
+		if id == "" {
+			seq = 0
+		}
+		disk.HolderID, disk.HolderSeq = id, &seq
+	}
+	targetRev := w.stateRev
+	raw, err := w.marshalDiskSnapshot(disk)
 	wrote := false
 	if err == nil {
 		err = w.withOwner(func() error {
@@ -98,7 +114,7 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 				return err
 			}
 			wrote = true
-			w.lastSnapshot, w.lastDiskAt, w.streamPending = content, now, false
+			w.diskRev, w.lastDiskHost, w.lastDiskAt, w.streamPending = targetRev, disk.Host, now, false
 			w.stopStreamTimer()
 			if w.pendingOutputRate != nil {
 				if err := w.outputRates.Append(w.pendingOutputRate); err != nil {
@@ -115,12 +131,12 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 	return wrote
 }
 
-func (w *liveWriter) shouldSkipDiskSnapshot(mode snapshotFlushMode, now time.Time, content []byte) bool {
+func (w *liveWriter) shouldSkipDiskSnapshot(mode snapshotFlushMode, now time.Time, hosted bool) bool {
 	if mode == snapshotFlushClose {
 		return false
 	}
-	unchanged := bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil
-	if w.currentSlot() != nil {
+	unchanged := !w.isDiskDirty()
+	if hosted {
 		if mode == snapshotFlushForce {
 			return !w.lastDiskAt.IsZero() && unchanged
 		}
@@ -220,13 +236,16 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 	if !res.Changed && len(res.Ring) == 0 {
 		return false
 	}
+	w.stateRev++
 	if w.batch {
 		w.batchChanged = true
 		w.batchWake = w.batchWake || ringAppended
 		return true
 	}
 	if coalesceTurnEnd {
-		w.publishSnapshot(w.st.Snapshot(w.now().UnixMilli()))
+		if slot := w.currentSlot(); slot != nil {
+			w.publishSnapshotToSlot(slot, w.st.Snapshot(w.now().UnixMilli()))
+		}
 		return true
 	}
 	wrote := false
@@ -245,10 +264,18 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 	return true
 }
 
+// setAdapterQuiet changes the snapshot's adapter name in memory without writing
+// immediately; the change reaches disk on the next snapshot flush.
+func (w *liveWriter) setAdapterQuiet(name string) {
+	if w.st.SetAdapter(name) {
+		w.stateRev++
+	}
+}
+
 // setAdapter changes the snapshot's adapter name ("" for a closed
 // conversation, so the page's composer refuses input) and writes it.
 func (w *liveWriter) setAdapter(name string) {
-	w.st.SetAdapter(name)
+	w.setAdapterQuiet(name)
 	w.writeSnapshot()
 }
 
@@ -328,6 +355,10 @@ func (w *liveWriter) publishSnapshot(snap wslive.Snapshot) {
 	if slot == nil {
 		return
 	}
+	w.publishSnapshotToSlot(slot, snap)
+}
+
+func (w *liveWriter) publishSnapshotToSlot(slot wsdashboard.HostedSlot, snap wslive.Snapshot) {
 	if w.owner != nil {
 		release, ok := w.owner()
 		if !ok {

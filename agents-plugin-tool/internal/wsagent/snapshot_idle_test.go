@@ -73,7 +73,7 @@ func TestSnapshotDedupRequiresSuccessfulWrite(t *testing.T) {
 	w := newLiveWriter(dir, "idle", "pi", func() time.Time { return now }, io.Discard)
 	w.slot = &idleSnapshotSlot{}
 	w.writeSnapshot() // a file blocks the parent directory
-	if len(w.lastSnapshot) != 0 {
+	if w.diskRev != 0 || !w.isDiskDirty() {
 		t.Fatal("failed write was remembered")
 	}
 	if err := os.Remove(blocker); err != nil {

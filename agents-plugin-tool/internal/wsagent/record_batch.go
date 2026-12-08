@@ -15,6 +15,9 @@ func (w *liveWriter) applyQuietBatch(events []wslive.Event) {
 		if err != nil {
 			continue
 		}
+		if res.Changed {
+			w.stateRev++
+		}
 		agents = agents || ev.Kind == wslive.KindAgent
 		w.writeObserved(res.Observed)
 		w.holdOutputRate(res.OutputRate)

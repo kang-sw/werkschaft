@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -120,5 +121,71 @@ func TestAgentPrivateIDsUsesCurrentRAMRecords(t *testing.T) {
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		t.Fatalf("private identity snapshot performed %d file operations", delta)
+	}
+}
+
+func TestMiniOpenTopLevelLeadsSkipsClosedHistoryAndZeroFileIO(t *testing.T) {
+	const closedCount = 520
+	r := &Runner{
+		opts: Options{
+			closedSnapshotRead: func(id string) {
+				t.Fatalf("unexpected closed snapshot read for %s", id)
+			},
+		},
+		closed:      make(map[string]Record, closedCount),
+		closedIndex: make(map[string]closedSummary, closedCount),
+		parked:      map[string]bool{"parked-worker": true},
+		convs:       map[string]*conv{},
+	}
+	for i := range closedCount {
+		id := fmt.Sprintf("closed-%04d", i)
+		rec := Record{
+			ReplyID:  id,
+			Lead:     i%2 == 0,
+			Backend:  BackendClaude,
+			WSKey:    "ws-" + id,
+			ClosedAt: "2026-12-01T00:00:00Z",
+		}
+		if i%5 == 0 {
+			rec.ClosedAt = ""
+			rec.HandedOffAt = "2026-12-01T00:00:00Z"
+		}
+		if i%3 == 0 {
+			rec.Parent = &ParentRef{Kind: ParentLead, ReplyID: "lead-open-a"}
+		}
+		r.closed[id] = rec
+		r.indexClosedLocked(rec, State{ID: id, Lead: rec.Lead, Parent: rec.Parent, Backend: rec.Backend, ClosedAt: rec.ClosedAt, HandedOffAt: rec.HandedOffAt})
+	}
+	r.convs["lead-open-b"] = &conv{r: r, rec: Record{ReplyID: "lead-open-b", Lead: true, WSKey: "ws-b", Backend: BackendCodex}}
+	r.convs["lead-open-a"] = &conv{r: r, rec: Record{ReplyID: "lead-open-a", Lead: true, WSKey: "ws-a", Backend: BackendClaude}}
+	r.convs["lead-closing"] = &conv{r: r, closed: true, rec: Record{ReplyID: "lead-closing", Lead: true, WSKey: "ws-closing", Backend: BackendClaude}}
+	r.convs["lead-companion"] = &conv{r: r, rec: Record{ReplyID: "lead-companion", Lead: true, CompanionRole: CompanionRoleMiniAssistant, WSKey: "ws-comp", Backend: BackendClaude}}
+	r.convs["worker-open"] = &conv{r: r, rec: Record{ReplyID: "worker-open", Parent: &ParentRef{Kind: ParentLead, ReplyID: "lead-open-a"}, WSKey: "ws-w", Backend: BackendClaude}}
+
+	before := wsstate.FileIOCounters()["file_io_total"]
+	got := r.OpenTopLevelLeads()
+	slices.SortFunc(got, func(a, b OpenLeadCatalogTarget) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	want := []OpenLeadCatalogTarget{
+		{ID: "lead-open-a", WSKey: "ws-a", Backend: BackendClaude},
+		{ID: "lead-open-b", WSKey: "ws-b", Backend: BackendCodex},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("OpenTopLevelLeads = %+v, want %+v", got, want)
+	}
+	for _, target := range want {
+		single, ok := r.OpenTopLevelLead(target.ID)
+		if !ok || single != target {
+			t.Fatalf("OpenTopLevelLead(%q) = %+v, %v; want %+v, true", target.ID, single, ok, target)
+		}
+	}
+	for _, excluded := range []string{"", "missing", "closed-0000", "closed-0001", "parked-worker", "lead-closing", "lead-companion", "worker-open"} {
+		if single, ok := r.OpenTopLevelLead(excluded); ok {
+			t.Fatalf("OpenTopLevelLead(%q) = %+v, true; want false", excluded, single)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("OpenTopLevelLeads performed %d file operations", delta)
 	}
 }

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,11 @@ func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
 				writes++
 				return writeFileAtomic(path, raw, mode)
 			}
+			marshals := 0
+			w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+				marshals++
+				return json.Marshal(disk)
+			}
 			w.writeSnapshot()
 			wakes := 0
 			w.wake = func() { wakes++ }
@@ -42,6 +48,9 @@ func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
 			}
 			if writes != want || (!hosted && writes > 4) {
 				t.Fatalf("stream atomic writes=%d, want %d (<= 4 for file-only)", writes, want)
+			}
+			if marshals != writes {
+				t.Fatalf("stream marshals=%d != writes=%d (throttled deltas must not marshal)", marshals, writes)
 			}
 			if !hosted {
 				if wakes != 1 {
@@ -88,6 +97,9 @@ func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
 			w.closeSlot()
 			if writes != beforeClose+1 {
 				t.Fatalf("close writes=%d, want 1", writes-beforeClose)
+			}
+			if marshals != writes {
+				t.Fatalf("total marshals=%d != writes=%d (want one serialization per disk write)", marshals, writes)
 			}
 			if !hosted && (wakes != 4 || w.streamPending) {
 				t.Fatalf("closeSlot file-only wake=%d (want 4) pending=%v", wakes, w.streamPending)
@@ -234,6 +246,11 @@ func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
 			w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
 				writes++
 				return writeFileAtomic(path, raw, mode)
+			}
+			marshals := 0
+			w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+				marshals++
+				return json.Marshal(disk)
 			}
 			w.writeSnapshot()
 			if writes != 1 {
@@ -498,5 +515,302 @@ func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
 		if snap.Lead.TurnStartedAt == 0 || snap.Lead.Reply == nil || snap.Lead.Reply.Text != "closing before timer" {
 			t.Fatalf("close did not persist pending trailing state: %+v", snap)
 		}
+	}
+}
+
+func TestSnapshotThrottleSkipsProjectionAndSerializesOncePerWrite(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			dir := t.TempDir()
+			now := time.Unix(2000, 0)
+			w := newLiveWriter(dir, "throttle-once", "pi", func() time.Time { return now }, io.Discard)
+			var slot *idleSnapshotSlot
+			if hosted {
+				slot = &idleSnapshotSlot{}
+				w.slot = slot
+			}
+			var seq uint64 = 7
+			w.coverage = func() (string, uint64) { return "holder-1", seq }
+
+			writes := 0
+			w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+				if path == wslive.SnapshotPath(dir) {
+					writes++
+				}
+				return writeFileAtomic(path, raw, mode)
+			}
+			marshals := 0
+			w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+				marshals++
+				if disk.Lead.ReasoningSummary != nil {
+					t.Fatal("disk snapshot retained live-only ReasoningSummary")
+				}
+				if disk.HolderID != "holder-1" || disk.HolderSeq == nil || *disk.HolderSeq != seq {
+					t.Fatalf("coverage missing on single marshal: id=%q seq=%v", disk.HolderID, disk.HolderSeq)
+				}
+				return json.Marshal(disk)
+			}
+
+			// Initial flush writes once and serializes once.
+			w.writeSnapshot()
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("initial writes=%d marshals=%d, want 1/1", writes, marshals)
+			}
+
+			// Redundant immediate/hosted-force/hosted-heartbeat flushes skip without marshaling.
+			w.writeSnapshot()
+			if hosted {
+				w.forceSnapshot()
+				now = now.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+			}
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("clean flushes wrote=%d marshaled=%d, want 1/1", writes, marshals)
+			}
+
+			// applyRAM dirties state and updates RAM without touching disk; inside
+			// the hosted throttle window (relative to lastDiskAt) a subsequent
+			// writeSnapshot still skips disk and skips marshaling, then past
+			// HeartbeatInterval heartbeatSnapshot flushes once.
+			seq = 12
+			if hosted {
+				now = w.lastDiskAt.Add(5 * time.Second)
+			}
+			w.applyRAM(wslive.Event{Kind: wslive.KindTurnStart})
+			if hosted {
+				if slot.snapshot.Lead.TurnStartedAt == 0 {
+					t.Fatal("applyRAM did not publish to RAM")
+				}
+				w.writeSnapshot()
+				if writes != 1 || marshals != 1 {
+					t.Fatalf("in-interval applyRAM flush wrote=%d marshaled=%d, want 1/1", writes, marshals)
+				}
+				now = w.lastDiskAt.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+				if writes != 2 || marshals != 2 {
+					t.Fatalf("post-interval heartbeat after applyRAM wrote=%d marshaled=%d, want 2/2", writes, marshals)
+				}
+			} else {
+				w.writeSnapshot()
+				if writes != 2 || marshals != 2 {
+					t.Fatalf("file-only flush after applyRAM wrote=%d marshaled=%d, want 2/2", writes, marshals)
+				}
+			}
+
+			// Forced flush with dirty state inside the interval still writes and
+			// stamps updated coverage with one serialization.
+			seq = 19
+			now = now.Add(50 * time.Millisecond)
+			w.applyRAM(wslive.Event{Kind: wslive.KindReply, Text: "forced payload"})
+			if !w.forceSnapshot() {
+				t.Fatal("forceSnapshot with dirty state returned false")
+			}
+			if writes != 3 || marshals != 3 {
+				t.Fatalf("forceSnapshot writes=%d marshals=%d, want 3/3", writes, marshals)
+			}
+			snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.Lead.Reply == nil || snap.Lead.Reply.Text != "forced payload" || snap.HolderSeq == nil || *snap.HolderSeq != 19 {
+				t.Fatalf("forced snapshot = %+v, want forced payload with seq 19", snap)
+			}
+
+			// Close always persists fresh UpdatedAt with one serialization when
+			// hosted (or when file-only has a pending stream delta).
+			if !hosted {
+				now = now.Add(10 * time.Millisecond)
+				w.apply(wslive.Event{Kind: wslive.KindReply, Text: "closing delta"})
+			}
+			now = now.Add(5 * time.Second)
+			w.closeSlot()
+			if writes != 4 || marshals != 4 {
+				t.Fatalf("closeSlot writes=%d marshals=%d, want 4/4", writes, marshals)
+			}
+			closedSnap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir))
+			if err != nil || closedSnap.UpdatedAt != now.UnixMilli() {
+				t.Fatalf("closed snapshot UpdatedAt=%d, want %d (err=%v)", closedSnap.UpdatedAt, now.UnixMilli(), err)
+			}
+		})
+	}
+}
+
+func TestSnapshotSetHostBgExecOnlyDoesNotDirtyDisk(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			dir := t.TempDir()
+			now := time.Unix(3000, 0)
+			w := newLiveWriter(dir, "host-bgexec", "pi", func() time.Time { return now }, io.Discard)
+			var slot *idleSnapshotSlot
+			if hosted {
+				slot = &idleSnapshotSlot{}
+				w.slot = slot
+			}
+			writes := 0
+			w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+				if path == wslive.SnapshotPath(dir) {
+					writes++
+				}
+				return writeFileAtomic(path, raw, mode)
+			}
+			marshals := 0
+			w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+				marshals++
+				return json.Marshal(disk)
+			}
+
+			w.writeSnapshot()
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("initial writes=%d marshals=%d, want 1/1", writes, marshals)
+			}
+
+			// Memory-only BgExec counts must update RAM without dirtying disk.
+			w.setHost(&wslive.Host{BgExecCount: 3, BgExecSelf: 1, BgExecDesc: 2}, false)
+			if hosted && (slot.snapshot.Host == nil || slot.snapshot.Host.BgExecCount != 3) {
+				t.Fatalf("RAM snapshot missed BgExecCount: %+v", slot.snapshot.Host)
+			}
+			if hosted {
+				now = now.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+			}
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("BgExec-only setHost dirtied disk: writes=%d marshals=%d", writes, marshals)
+			}
+
+			// Clearing BgExec counts keeps disk clean as well.
+			w.setHost(nil, false)
+			if hosted {
+				now = now.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+			}
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("clearing BgExec-only host dirtied disk: writes=%d marshals=%d", writes, marshals)
+			}
+
+			// Changing a persisted host field marks dirty and writes once.
+			w.setHost(&wslive.Host{BackgroundTasks: 2, BgExecCount: 1}, false)
+			if hosted {
+				now = now.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+			}
+			if writes != 2 || marshals != 2 {
+				t.Fatalf("persisted host update writes=%d marshals=%d, want 2/2", writes, marshals)
+			}
+		})
+	}
+}
+
+func TestSnapshotSetAdapterQuietDirtiesWithoutImmediateWrite(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			dir := t.TempDir()
+			now := time.Unix(4000, 0)
+			w := newLiveWriter(dir, "adapter-quiet", "claude", func() time.Time { return now }, io.Discard)
+			if hosted {
+				w.slot = &idleSnapshotSlot{}
+			}
+			writes := 0
+			w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+				if path == wslive.SnapshotPath(dir) {
+					writes++
+				}
+				return writeFileAtomic(path, raw, mode)
+			}
+			marshals := 0
+			w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+				marshals++
+				return json.Marshal(disk)
+			}
+
+			w.writeSnapshot()
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("initial writes=%d marshals=%d, want 1/1", writes, marshals)
+			}
+
+			// No-op adapter update must not dirty disk.
+			w.setAdapterQuiet("claude")
+			if w.isDiskDirty() {
+				t.Fatal("unchanged setAdapterQuiet marked disk dirty")
+			}
+
+			// Real adapter change defers disk write until the next flush.
+			w.setAdapterQuiet("codex")
+			if !w.isDiskDirty() {
+				t.Fatal("changed setAdapterQuiet did not mark disk dirty")
+			}
+			if writes != 1 || marshals != 1 {
+				t.Fatalf("setAdapterQuiet wrote immediately: writes=%d marshals=%d", writes, marshals)
+			}
+
+			if hosted {
+				now = w.lastDiskAt.Add(wslive.HeartbeatInterval)
+				w.heartbeatSnapshot()
+			} else {
+				w.writeSnapshot()
+			}
+			if writes != 2 || marshals != 2 {
+				t.Fatalf("post-switch flush writes=%d marshals=%d, want 2/2", writes, marshals)
+			}
+			snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir))
+			if err != nil || snap.Adapter != "codex" {
+				t.Fatalf("persisted adapter = %q (err=%v), want codex", snap.Adapter, err)
+			}
+		})
+	}
+}
+
+func TestSnapshotBeforeSnapshotQuietBatchDirtiesOnce(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Unix(5000, 0)
+	w := newLiveWriter(dir, "before-snap-batch", "pi", func() time.Time { return now }, io.Discard)
+	writes := 0
+	w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+		if path == wslive.SnapshotPath(dir) {
+			writes++
+		}
+		return writeFileAtomic(path, raw, mode)
+	}
+	marshals := 0
+	w.marshalSnapshot = func(disk wslive.Snapshot) ([]byte, error) {
+		marshals++
+		return json.Marshal(disk)
+	}
+
+	w.writeSnapshot()
+	if writes != 1 || marshals != 1 {
+		t.Fatalf("initial writes=%d marshals=%d, want 1/1", writes, marshals)
+	}
+
+	cmdEv := wslive.Event{
+		Kind:     wslive.KindCommands,
+		Commands: []wslive.SlashCommand{{Name: "/help", Description: "show help"}},
+	}
+	batchEv := wslive.Event{
+		Kind:      wslive.KindAgent,
+		AgentID:   "pi:child-1",
+		AgentKind: wslive.AgentKindPi,
+		Label:     "worker",
+		Status:    wslive.StatusRunning,
+	}
+	w.beforeSnapshot = func() {
+		w.applyQuietBatch([]wslive.Event{cmdEv, batchEv})
+	}
+
+	// First flush runs beforeSnapshot -> applyQuietBatch changes state -> writes once.
+	w.writeSnapshot()
+	if writes != 2 || marshals != 2 {
+		t.Fatalf("changed beforeSnapshot flush writes=%d marshals=%d, want 2/2", writes, marshals)
+	}
+
+	// Unchanged KindCommands in applyQuietBatch reports res.Changed=false, so a
+	// beforeSnapshot emitting only identical commands must neither dirty nor marshal.
+	// (wslive.State.Apply marks KindAgent res.Changed=true by design; seedSpawnRows
+	// rate-limits repeated child batches via spawnDirty/spawnNext.)
+	w.beforeSnapshot = func() {
+		w.applyQuietBatch([]wslive.Event{cmdEv})
+	}
+	w.writeSnapshot()
+	if writes != 2 || marshals != 2 {
+		t.Fatalf("unchanged KindCommands beforeSnapshot flush wrote=%d marshaled=%d, want 2/2", writes, marshals)
 	}
 }
