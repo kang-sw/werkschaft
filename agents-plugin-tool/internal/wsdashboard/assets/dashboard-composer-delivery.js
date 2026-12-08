@@ -61,7 +61,7 @@
       if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
       return;
     }
-    composerFlush = { rid: rid, draft: draft, sending: false, steerSent: false, steerFallback: false };
+    composerFlush = { rid: rid, draft: draft, sending: false, steerSent: false, steerFallback: false, heldBefore: outbox.some(function (m) { return !m.acked && !(m.body && m.body.steer); }), preSteered: null };
     pumpComposerFlush();
   }
   function pumpComposerFlush() {
@@ -71,6 +71,19 @@
       cancelComposerFlush(); return;
     }
     if (pending.sending || outboxUnsent()) return;
+    if (pending.draft && !pending.preSteered && (pending.heldBefore || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
+      // Promotion rewrites inbox timestamps, so older held sends must settle first.
+      pending.preSteered = Array.prototype.slice.call(doc.querySelectorAll("#r-convlive [data-steer]"));
+      pending.sending = true;
+      steerAllHeld(steerAllBtn, function (ok) {
+        if (composerFlush !== pending) return;
+        pending.sending = false;
+        if (!ok) { cancelComposerFlush(); return; }
+        pending.steerFallback = false;
+        pumpComposerFlush();
+      });
+      return;
+    }
     if (pending.draft) {
       pending.sending = true;
       sendMessage(function (accepted) {
@@ -84,7 +97,7 @@
     }
     cancelComposerFlush();
     if (pending.steerSent && !pending.steerFallback) {
-      if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
+      if (Array.prototype.some.call(doc.querySelectorAll("#r-convlive [data-steer]"), function (btn) { return !pending.preSteered || pending.preSteered.indexOf(btn) < 0; })) steerAllHeld(steerAllBtn);
       return;
     }
     // The message acknowledgement can precede its SSE-held bubble.
