@@ -150,6 +150,27 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 	}
 }
 
+func TestReadRegistrationFreshBypassesExternalRemovalWithinLease(t *testing.T) {
+	dir := t.TempDir()
+	row := Registration{ReplyID: "freshrow", Project: "/p1", Hosted: true, HostPID: 4242}
+	if err := WriteRegistration(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadRegistration(dir, row.ReplyID); err != nil || got.Project != row.Project {
+		t.Fatalf("initial read: %+v %v", got, err)
+	}
+
+	if err := os.Remove(RegistrationPath(dir, row.ReplyID)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadRegistration(dir, row.ReplyID); err != nil || got.Project != row.Project {
+		t.Fatalf("leased read after external removal: %+v %v, want cached row", got, err)
+	}
+	if _, err := ReadRegistrationFresh(dir, row.ReplyID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh read after external removal: %v, want os.ErrNotExist", err)
+	}
+}
+
 func mustStat(t *testing.T, path string) os.FileInfo {
 	t.Helper()
 	info, err := os.Stat(path)

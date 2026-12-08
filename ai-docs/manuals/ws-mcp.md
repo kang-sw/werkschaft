@@ -1857,15 +1857,23 @@ a fresh daemon through its launcher's normal recovery.
 
 Dev assets: the daemon can serve the dashboard and whiteboard page assets
 (`internal/wsdashboard/assets`, `internal/wswhiteboard/assets`: templates, CSS,
-JS, sprites) from a source tree instead of its embedded copies, re-reading and
-re-parsing them on every request, so an edit shows on a browser reload and only
-Go changes need a rebuild. There is no file watcher. The source is switched at
+JS, sprites) from a source tree instead of its embedded copies. Active mounts
+watch both asset directories with native notifications on Windows/Linux; a
+one-second metadata check covers confined symlink targets, platforms without a
+native adapter, and watcher setup failures. Ordinary native mounts without
+symlinks do no periodic scans. Save bursts are debounced for 40 ms before a
+content revision and generation are published. The source is switched at
 runtime, with no daemon restart, through one process-wide snapshot
-(`internal/wsdevassets`: `Current`, `Swap`, `Revert`). Each publish bumps its
-generation, and a request or render loads the snapshot once, so a response
-never mixes two generations. Inactive (the embedded assets) costs one atomic
-load and no file I/O. A file that resolves outside the root (a symlink) is
-refused, and a root without the two asset directories is refused.
+(`internal/wsdevassets`: `Current`, `Swap`, `Revert`). Published revisions
+invalidate compiled templates and conversation-entry HTML, while warm page,
+stream, fragment, and subresource requests reuse compiled output from RAM and
+open tabs receive an `assets` SSE event. A failed build retains the last-good
+compiled output for that source root and reports the error through status and
+`/dev/ems`; before the first successful build it still returns `500`. A request
+or render loads the snapshot once, so a response never mixes two generations.
+Inactive (the embedded assets) costs one atomic load and no file I/O. A file
+that resolves outside the root (a symlink) is refused, and a root without the
+two asset directories is refused.
 
 Routes. All four answer 404 to anything but a local viewer (loopback peer and
 Host; a LAN-token viewer never reaches them) and sit behind the localhost cookie

@@ -13,8 +13,9 @@ import (
 func TestDevAssetsShowEditsWithoutARestart(t *testing.T) {
 	dash, wb := devSource(t)
 	f := startPageFixture(t)
-	// Every request rebuilds dev assets. These edit/content checks have no
-	// health-probe latency contract; keep real HTTP and bound it by the test.
+	// Published watcher revisions invalidate compiled dev assets. These
+	// edit/content checks have no health-probe latency contract; keep real HTTP
+	// and bound it by the test.
 	client := testClient()
 	client.Timeout = 0
 	t.Cleanup(client.CloseIdleConnections)

@@ -446,7 +446,7 @@ func (n *WhiteboardNudges) deliveryGate(t nudgeTarget) func() bool {
 		if !ok || r.Harness != initial.Harness || r.HarnessSession != initial.HarnessSession || r.HarnessCwd != initial.HarnessCwd {
 			return false
 		}
-		current, err := wsdashboard.ReadRegistration(n.dir, id)
+		current, err := wsdashboard.ReadRegistrationFresh(n.dir, id)
 		if err != nil || current.SchemaVersion != 1 || current.Project != t.root || current.Agent || current.Hosted != reg.Hosted || current.Harness != reg.Harness {
 			return false
 		}
