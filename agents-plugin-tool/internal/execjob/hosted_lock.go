@@ -17,6 +17,7 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
+	Mode                         string `json:"mode,omitempty"`
 	Lane, Profile, ETA, Notice   string
 	Sync, Fetch                  []string
 	Env                          map[string]string
@@ -64,6 +65,18 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", errors.New("exec.locked: a legacy launch cannot request a lock")
 	}
 	spec := *req.Lock
+	switch spec.Mode {
+	case "", wslockremote.ModeRun:
+	case wslockremote.ModeHold:
+		if spec.Profile == "" {
+			return "", errors.New("exec.locked: hold requires a remote profile")
+		}
+		if len(spec.Sync) > 0 || len(spec.Fetch) > 0 || spec.JobBreakaway {
+			return "", errors.New("exec.locked: hold does not permit sync, fetch or job_breakaway")
+		}
+	default:
+		return "", errors.New("exec.locked: mode must be run or hold")
+	}
 	if req.ReadOnly {
 		if len(spec.Sync) > 0 {
 			return "", refuse("remote sync_dirs is not permitted in read-only mode")
@@ -158,6 +171,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		argv = append(argv, "--job-breakaway")
 	}
 	if row.LockProfile != "" && spec != nil {
+		if spec.Mode == wslockremote.ModeHold {
+			argv = append(argv, "--hold")
+		}
 		argv = append(argv, "--profile", row.LockProfile, "--project", spec.Project, "--worktree", spec.Worktree, "--cwd", spec.RemoteCwd)
 		if spec.TimeoutSet {
 			argv = append(argv, "--timeout-sec", strconv.Itoa(row.LockTimeoutSec))

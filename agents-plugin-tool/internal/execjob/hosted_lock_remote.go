@@ -53,6 +53,9 @@ func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
 	}
 	spec.RemoteCwd = rel
 	spec.Worktree = req.Root
+	if spec.Mode == wslockremote.ModeHold {
+		return nil
+	}
 	for _, target := range []*[]string{&spec.Sync, &spec.Fetch} {
 		paths := append([]string(nil), (*target)...)
 		for i, path := range paths {

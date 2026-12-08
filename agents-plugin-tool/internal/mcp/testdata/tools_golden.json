@@ -829,6 +829,14 @@
         "max_bytes": {
           "type": "number"
         },
+        "mode": {
+          "description": "Run payload (default), or hold a remote slot while running locally.",
+          "enum": [
+            "run",
+            "hold"
+          ],
+          "type": "string"
+        },
         "priority": {
           "description": "user precedes normal waiters; holders continue.",
           "enum": [

@@ -32,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -164,7 +164,7 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 	for _, harness := range []string{"codex", "claude"} {
 		t.Run(harness, func(t *testing.T) {
 			fx := newLockedMCPFixture(t, binary)
-			env := execjob.OverlayEnv(os.Environ(), map[string]string{wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly)})
+			env := execjob.OverlayEnv(os.Environ(), map[string]string{wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly), "WS_LOCK_HOLD_CONTEXT": "broken"})
 			worker := NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", Env: env, Harness: harness, Conversation: "worker", ExecCutover: harness, Exec: func() *execjob.Hosted { return fx.hosted }})
 			key, _ := parseLoginResponse(t, callLogin(t, worker, 900011, fx.root, nil))
 			call := func(name string, args map[string]any) (string, bool) { return callExecTool(t, worker, key, name, args) }

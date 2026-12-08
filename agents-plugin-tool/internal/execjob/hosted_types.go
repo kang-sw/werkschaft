@@ -68,6 +68,7 @@ type HostedJobRow struct {
 	// Lock fields are additive start metadata. Argv and Command always name
 	// the payload, never the lock controller used to launch it.
 	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
+	LockMode                                               string
 	LockTimeoutSec                                         int
 	LockOutcome                                            string
 	LockExclusive                                          bool

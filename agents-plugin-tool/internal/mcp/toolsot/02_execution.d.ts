@@ -148,6 +148,8 @@ declare namespace ws {
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
+      /** Run payload (default), or hold a remote slot while running locally. */
+      mode?: "run" | "hold";
       session_key: string;
       /** Shell line. */
       cmd?: string;

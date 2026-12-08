@@ -138,3 +138,34 @@ func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
 	}
 	fx.holders.exit(v.HolderID, 0)
 }
+
+func TestHostedRemoteLockHold(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	fx.h.opts.LockProfileFile = filepath.Join(t.TempDir(), "missing")
+	root := t.TempDir()
+	v, err := fx.h.Launch(context.Background(), make(chan struct{}), HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Environ: os.Environ(), Argv: []string{"echo", "held"}, Async: true, Lock: &LockSpec{Profile: "builder", Mode: "hold", Lane: "build"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := fx.holders.spawnOf(v.HolderID)
+	if !strings.Contains(strings.Join(spawn.Argv, " "), "--hold") || v.LockMode != "hold" {
+		t.Fatalf("%+v %q", v, spawn.Argv)
+	}
+	if stored, ok := fx.store.row(v.ID); !ok || stored.LockMode != "hold" {
+		t.Fatalf("stored=%+v", stored)
+	}
+	fx.holders.exit(v.HolderID, 0)
+}
+
+func TestHostedRemoteLockInvalidHold(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	for _, spec := range []*LockSpec{{Mode: "invalid"}, {Mode: "hold"}, {Mode: "hold", Profile: "builder", Sync: []string{"src"}}, {Mode: "hold", Profile: "builder", Fetch: []string{"out"}}, {Mode: "hold", Profile: "builder", JobBreakaway: true}} {
+		if _, err := fx.h.prepareLock(&HostedLaunch{Lock: spec}); err == nil {
+			t.Fatalf("accepted %+v", spec)
+		}
+	}
+}

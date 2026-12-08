@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wskey"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // Launch approves req for its owner, starts it under a new holder, and
@@ -71,9 +72,10 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// binary that starts.
 	argv := append([]string(nil), req.Argv...)
 	remote := req.Lock != nil && req.Lock.Profile != ""
+	remotePayload := remote && req.Lock.Mode != wslockremote.ModeHold
 	bin := argv[0]
 	var lookErr error
-	if !remote {
+	if !remotePayload {
 		bin, lookErr = lookProgram(argv[0], req.Environ)
 	}
 	if lookErr != nil && !req.Legacy {
@@ -156,6 +158,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
+			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
 			j.row.LockSync = append([]string(nil), req.Lock.Sync...)
 			j.row.LockFetch = append([]string(nil), req.Lock.Fetch...)
@@ -336,7 +339,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
-	if !remote && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+	if !remotePayload && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
 		// Serialize script creation with terminal cleanup. Stops already wait for
 		// the spawn hand-over; a holder exit must not remove a half-written script.
 		h.mu.Lock()
@@ -701,7 +704,7 @@ func lookProgram(name string, environ []string) (string, error) {
 // approvalCall is req as its approval shows it, starting program.
 func approvalCall(req HostedLaunch, program string) HostedCall {
 	call := HostedCall{Tool: req.Tool, Command: req.Display, Cwd: req.Cwd, Program: program, StdinBytes: len(req.Stdin)}
-	if req.Lock != nil && req.Lock.Profile != "" {
+	if req.Lock != nil && req.Lock.Profile != "" && req.Lock.Mode != wslockremote.ModeHold {
 		call.Command = "[remote profile: " + req.Lock.Profile + "] " + call.Command
 	}
 	for name, value := range req.Env {
