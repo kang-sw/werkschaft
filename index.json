@@ -506,6 +506,9 @@
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
     },
+    "261208-feat-audit-compaction-window-retention-and-compaction-tool-outputs": {
+      "registered_at": "2026-12-08T11:48:19Z"
+    },
     "261208-feat-daemon-shared-session-store-and-hot-stat-elimination": {
       "registered_at": "2026-12-08T06:49:19Z",
       "lease": {
