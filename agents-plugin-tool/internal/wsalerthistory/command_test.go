@@ -96,7 +96,7 @@ func TestAlertCommandCompletionAndNoopReads(t *testing.T) {
 		before := s.Ops()
 		zero := 0
 		e, err := s.CompleteCommand(status, Command{Status: status, ExecID: "job", ExitCode: &zero})
-		if err != nil || e.Command.Status != status || s.Ops() != before+1 {
+		if err != nil || e.Command.Status != status || e.Command.Revision < 4 || s.Ops() != before+1 {
 			t.Fatal(e, err)
 		}
 		for i := 0; i < 10; i++ {
@@ -112,5 +112,50 @@ func TestAlertCommandCompletionAndNoopReads(t *testing.T) {
 		if status != "pending" && !errors.Is(err, ErrCommandConflict) {
 			t.Fatal(status, err)
 		}
+	}
+}
+
+func TestAlertCommandRevisionRollbackConversionAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StoreName)
+	s := openTest(t, path)
+	recordTest(t, s, Entry{AlertID: "revision", Kind: KindCallUser, ReplyID: "lead", Command: &Command{Label: "Run", Line: "true", Status: "pending"}})
+	claim, err := s.ClaimCommand("revision")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback, err := s.CompleteCommand("revision", Command{Status: "pending"})
+	if err != nil || rollback.Command.Revision <= claim.Command.Revision {
+		t.Fatal(rollback, err)
+	}
+	retry, err := s.ClaimCommand("revision")
+	if err != nil || retry.Command.Revision <= rollback.Command.Revision {
+		t.Fatal(retry, err)
+	}
+	before := s.Ops()
+	conversion, err := s.UpdateCommandExec("revision", "job")
+	if err != nil || conversion.Command.Revision <= retry.Command.Revision || s.Ops() != before {
+		t.Fatal(conversion, err)
+	}
+	duplicate, err := s.UpdateCommandExec("revision", "job")
+	if err != nil || duplicate.Command.Revision != conversion.Command.Revision {
+		t.Fatal(duplicate, err)
+	}
+	if _, err = s.UpdateCommandExec("revision", "different-job"); !errors.Is(err, ErrCommandConflict) {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered := openTest(t, path)
+	lost := recovered.Snapshot().Entries[0].Command
+	if lost.Status != "lost" || lost.Revision <= conversion.Command.Revision {
+		t.Fatalf("recovery regressed revision: %+v after %+v", lost, conversion.Command)
+	}
+	if err = recovered.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTest(t, path)
+	if got := reopened.Snapshot().Entries[0].Command; got.Revision != lost.Revision {
+		t.Fatalf("recovery revision was not durable: %+v", got)
 	}
 }

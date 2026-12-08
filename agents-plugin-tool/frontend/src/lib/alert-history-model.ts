@@ -339,7 +339,7 @@ export function buildRows(p: HistoryPayload | null, f: Filter, t: TranslateFn): 
 export function rowSignature(row: Row, timeText: string): string {
   return [
     row.tone, row.title, row.preview, row.condition, row.label, row.session, row.place,
-    row.command ? commandStatus(row.command) : "", row.command?.exec_id ?? "",
+    row.command ? commandStatus(row.command) : "", row.command?.exec_id ?? "", row.command?.revision ?? 0,
     row.topic, row.createdAt, timeText, row.unread ? "1" : "0", row.sessionAvailable ? "1" : "0",
   ].join("\u0001");
 }

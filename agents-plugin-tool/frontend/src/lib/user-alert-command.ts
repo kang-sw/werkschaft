@@ -1,4 +1,5 @@
 export interface AlertCommand {
+  revision: number;
   label: string;
   line: string;
   cwd: string;
@@ -14,7 +15,8 @@ export function normalizeAlertCommand(raw: unknown): AlertCommand | undefined {
   const o = raw as Record<string, unknown>;
   if (typeof o.line !== "string" || typeof o.label !== "string") return undefined;
   const str = (key: string): string => typeof o[key] === "string" ? o[key] : "";
-  return { label: o.label, line: o.line, cwd: str("cwd"), description: str("description"),
+  return { revision: typeof o.revision === "number" && Number.isSafeInteger(o.revision) && o.revision >= 0 ? o.revision : 0,
+    label: o.label, line: o.line, cwd: str("cwd"), description: str("description"),
     status: str("status") || "pending", exec_id: str("exec_id"), error: str("error"), available: o.available === true,
     ...(typeof o.exit_code === "number" ? { exit_code: o.exit_code } : {}) };
 }

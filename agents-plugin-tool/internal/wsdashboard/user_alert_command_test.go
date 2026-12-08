@@ -115,13 +115,29 @@ func TestAlertCommandConcurrentRunCompletionAndSSE(t *testing.T) {
 	if after <= seq || len(events) < 2 {
 		t.Fatal("missing update events", events)
 	}
+	var lastRevision uint64
 	for _, ev := range events {
 		if ev.event != "user-alert-update" {
 			t.Fatal(ev.event)
 		}
+		var update struct {
+			Command wsalerthistory.Command `json:"command"`
+		}
+		if err := json.Unmarshal(ev.payload, &update); err != nil {
+			t.Fatal(err)
+		}
+		if update.Command.Revision <= lastRevision {
+			t.Fatalf("unordered command revisions: %+v", update.Command)
+		}
+		lastRevision = update.Command.Revision
 	}
 	if r, _ := f.d.alertHistoryHub.current(); r < rev+2 {
 		t.Fatal("missing history revision", r, rev)
+	}
+	// A delayed publisher must not regress the live-ring replay either.
+	f.d.publishAlertCommand(e)
+	if got := f.d.LocalAlertSink().Pending()[0].Command; got.Status != "succeeded" || got.Revision != lastRevision {
+		t.Fatalf("replay regressed: %+v", got)
 	}
 	before := h.Ops()
 	for i := 0; i < 5; i++ {

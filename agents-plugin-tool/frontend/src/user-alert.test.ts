@@ -1432,3 +1432,47 @@ describe("silent history card isolation", () => {
   c.dismiss("old");assert.equal(c.getActiveAlerts().length,0);c.dispose();
  });
 });
+
+describe("command revision ordering across tabs", () => {
+  it("rejects delayed running echoes after terminal SSE and accepts a newer refusal rollback", async () => {
+    const hub = new DeferredChannelHub();
+    const make = (tabId: string) => createUserAlertController({
+      tabId, storage: null, locks: null, createChannel: hub.create,
+      synthesizer: { playNormal: () => true, playAlarm: () => true, stop: () => {}, stopAll: () => {}, isAlarmPlaying: () => false, dispose: () => {} },
+    });
+    const a = make("a"), b = make("b");
+    const alert = { alert_id: "revision", reply_id: "lead", title: "Check", message: "Inspect",
+      urgency: "normal", created_at: "2000-01-01T00:00:00Z",
+      command: { label: "Run", line: "true", cwd: "/repo", available: true, status: "pending", revision: 0 } };
+    a.reopenSilent(alert); b.reopenSilent(alert);
+    const update = (c: ReturnType<typeof make>, revision: number, status: string, extra = {}) =>
+      c.handleCommandUpdate({ alert_id: alert.alert_id, command: { ...alert.command, revision, status, ...extra } });
+    // Both SSE streams finish while the other stream's old broadcasts remain
+    // queued. Flushing delivers stale running to already-terminal cards.
+    update(a, 2, "running");
+    update(a, 3, "running", { exec_id: "job" });
+    update(a, 4, "succeeded", { exec_id: "job", exit_code: 0 });
+    update(b, 2, "running");
+    update(b, 4, "succeeded", { exec_id: "job", exit_code: 0 });
+    hub.flush();
+    for (const c of [a, b]) {
+      assert.equal(c.getActiveAlerts()[0]?.command?.status, "succeeded");
+      assert.equal(c.getActiveAlerts()[0]?.command?.exit_code, 0);
+      c.reopenSilent(alert); // A stale history response cannot replace SSE.
+      await c.receiveAlert(alert); // Nor can a delayed live replay.
+      assert.equal(c.getActiveAlerts()[0]?.command?.revision, 4);
+    }
+    const retryAlert = { ...alert, alert_id: "retry" };
+    a.reopenSilent(retryAlert); b.reopenSilent(retryAlert);
+    const retry = (revision: number, status: string) => a.handleCommandUpdate({
+      alert_id: "retry", command: { ...alert.command, revision, status },
+    });
+    retry(2, "running"); retry(4, "pending");
+    hub.flush();
+    for (const c of [a, b]) {
+      const command = c.getActiveAlerts().find(item => item.alert_id === "retry")?.command;
+      assert.equal(command?.status, "pending"); assert.equal(command?.revision, 4);
+    }
+    a.dispose(); b.dispose();
+  });
+});

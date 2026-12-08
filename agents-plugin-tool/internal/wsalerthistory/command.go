@@ -16,6 +16,7 @@ import (
 // Command is the inspectable one-shot definition and its durable execution state.
 // Authority belongs to Entry, never to this client-visible payload.
 type Command struct {
+	Revision    uint64 `json:"revision"`
 	Label       string `json:"label"`
 	Line        string `json:"line"`
 	Cwd         string `json:"cwd"`
@@ -96,17 +97,54 @@ func ensureExtensions(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE alert_history SET cmd_status='lost',cmd_error='daemon restarted during execution' WHERE cmd_status='running'")
-	return err
+	// Reconcile in this same startup transaction so reconnecting tabs see a
+	// newer revision even if conversion was published only in RAM.
+	rows, err = tx.QueryContext(ctx, "SELECT alert_id,cmd_json FROM alert_history WHERE cmd_status='running'")
+	if err != nil {
+		return err
+	}
+	type recovery struct {
+		id      string
+		command Command
+	}
+	var recoveries []recovery
+	for rows.Next() {
+		var r recovery
+		var raw string
+		if err = rows.Scan(&r.id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if err = json.Unmarshal([]byte(raw), &r.command); err != nil {
+			rows.Close()
+			return err
+		}
+		r.command.Revision = nextCommandRevision(r.command.Revision)
+		recoveries = append(recoveries, r)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, r := range recoveries {
+		if _, err = tx.ExecContext(ctx, "UPDATE alert_history SET cmd_json=?,cmd_status='lost',cmd_error='daemon restarted during execution' WHERE alert_id=?", commandJSON(&r.command), r.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func commandJSON(c *Command) string {
 	if c == nil {
 		return ""
 	}
-	raw, _ := json.Marshal(Command{Label: c.Label, Line: c.Line, Cwd: c.Cwd, Description: c.Description})
+	raw, _ := json.Marshal(Command{Label: c.Label, Line: c.Line, Cwd: c.Cwd, Description: c.Description, Revision: c.Revision})
 	return string(raw)
 }
+
+// Durable transitions use even revisions, reserving the next odd revision
+// for the one async exec-id publication. Restart recovery advances beyond both
+// without an extra WAL write for conversion.
+func nextCommandRevision(revision uint64) uint64 { return (revision/2 + 1) * 2 }
 
 var ErrCommandConflict = errors.New("command is no longer pending")
 var ErrCommandUnknown = errors.New("unknown alert command")
@@ -151,8 +189,12 @@ func (s *Store) UpdateCommandExec(id, execID string) (Entry, error) {
 		if old.Command.ExecID == execID {
 			return cloneEntry(old), nil
 		}
+		if old.Command.ExecID != "" {
+			return cloneEntry(old), ErrCommandConflict
+		}
 		e := cloneEntry(old)
 		e.Command.ExecID = execID
+		e.Command.Revision++
 		s.entries[i] = e
 		s.publish()
 		changed = true
@@ -183,6 +225,7 @@ func (s *Store) transitionCommand(id, from string, result Command) (Entry, error
 		if result.Status == "running" && result.ExecID != "" && c.ExecID == result.ExecID {
 			return e, nil
 		}
+		c.Revision = nextCommandRevision(c.Revision)
 		c.Status = result.Status
 		c.Error = result.Error
 		if result.ExecID != "" {
@@ -201,7 +244,7 @@ func (s *Store) transitionCommand(id, from string, result Command) (Entry, error
 			c.ExecutedAt = ""
 		}
 		if err := s.transaction(func(tx *sql.Tx) error {
-			_, err := tx.Exec("UPDATE alert_history SET cmd_status=?,cmd_exec_id=?,cmd_exit_code=?,cmd_error=?,cmd_executed_at=? WHERE alert_id=?", c.Status, c.ExecID, c.ExitCode, c.Error, c.ExecutedAt, id)
+			_, err := tx.Exec("UPDATE alert_history SET cmd_json=?,cmd_status=?,cmd_exec_id=?,cmd_exit_code=?,cmd_error=?,cmd_executed_at=? WHERE alert_id=?", commandJSON(c), c.Status, c.ExecID, c.ExitCode, c.Error, c.ExecutedAt, id)
 			return err
 		}); err != nil {
 			return Entry{}, err

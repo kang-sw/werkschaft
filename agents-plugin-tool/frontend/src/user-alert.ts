@@ -349,6 +349,22 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
 
   const activeAlerts = new Map<string, NormalizedUserAlert>();
   const reopenedAlerts = new Map<string, NormalizedUserAlert>();
+  const commandStates = new Map<string, AlertCommand>();
+
+  function rememberCommand(id: string, incoming?: AlertCommand): AlertCommand | undefined {
+    let prior = commandStates.get(id);
+    for (const map of [activeAlerts, reopenedAlerts]) {
+      const command = map.get(id)?.command;
+      if (command && (!prior || command.revision > prior.revision)) prior = command;
+    }
+    if (!incoming || (prior && incoming.revision < prior.revision)) return prior;
+    commandStates.delete(id);
+    commandStates.set(id, incoming);
+    // Match durable history's bounded inventory, including updates received
+    // before a card opens and history responses racing a terminal SSE event.
+    if (commandStates.size > 200) commandStates.delete(commandStates.keys().next().value!);
+    return incoming;
+  }
   const remoteClaims = new Map<string, { tabId: string; expiresAt: number; committed: boolean }>();
   const localPlayed = new Map<string, number>();
   const wonAlerts = new Set<string>();
@@ -841,6 +857,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     const alert = normalizeUserAlert(raw);
     if (!alert) return Promise.resolve(false);
 
+    alert.command = rememberCommand(alert.alert_id, alert.command);
     const prevAlert = activeAlerts.get(alert.alert_id);
     const alreadyActive = prevAlert !== undefined;
     activeAlerts.set(alert.alert_id, alert);
@@ -862,6 +879,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     if (disposed || isSecondaryWindow()) return false;
     const alert = normalizeUserAlert(raw);
     if (!alert) return false;
+    alert.command = rememberCommand(alert.alert_id, alert.command);
     cancelPendingElection(alert.alert_id);
     wonAlerts.delete(alert.alert_id);
     synth.stop(alert.alert_id);
@@ -876,6 +894,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     if (typeof o.alert_id !== "string") return;
     const command = normalizeAlertCommand(o.command);
     if (!command) return;
+    if (rememberCommand(o.alert_id, command) !== command) return;
     for (const map of [activeAlerts, reopenedAlerts]) {
       const alert = map.get(o.alert_id);
       if (alert) map.set(o.alert_id, { ...alert, command });
@@ -975,6 +994,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     }
     activeAlerts.clear();
     reopenedAlerts.clear();
+    commandStates.clear();
   }
 
   return {

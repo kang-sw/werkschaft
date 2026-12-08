@@ -168,7 +168,9 @@ func (d *Daemon) publishAlertCommand(e wsalerthistory.Entry) {
 	defer s.mu.Unlock()
 	for i := range s.pending {
 		if s.pending[i].alert.AlertID == e.AlertID {
-			s.pending[i].alert.Command = c
+			if prior := s.pending[i].alert.Command; prior == nil || prior.Revision <= c.Revision {
+				s.pending[i].alert.Command = c
+			}
 		}
 	}
 	raw, _ := json.Marshal(map[string]any{"alert_id": e.AlertID, "command": c})
