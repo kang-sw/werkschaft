@@ -549,7 +549,8 @@ func PruneRegistrations(dir string, now time.Time, retention time.Duration) int 
 			continue
 		}
 		last := time.Time{}
-		if reg, err := ReadRegistration(dir, entry.Name()); err == nil {
+		// Retention is deletion authority: bypass ordinary point-read leases.
+		if reg, err := readRegistration(dir, entry.Name(), 0); err == nil {
 			if reg.Agent && !hosted {
 				continue
 			}
