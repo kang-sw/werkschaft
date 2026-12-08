@@ -289,7 +289,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     working.hidden = !room || !room.members.some((m) => memberContact(m, data.contacts)?.turn_state === "busy");
     if (!working.hidden && stick) timeline.scrollToBottom();
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;
-    flush.hidden = !room?.pending_flush_event_ids.length || (!!room && isDaemonRoom(room)); loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
+    flush.hidden = !room?.pending_flush_event_ids.length || !!room?.auto_flush || !!room?.hop_unlimited || (!!room && isDaemonRoom(room)); loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
     if (!room) { headerActivity.update({ subagents: 0, bgTasks: 0 }); gap.hidden = true; delete element.dataset.dropConv; return; }
     if (actions.capabilities?.railDragDrop && !room.read_only) element.dataset.dropConv = room.conv_id; else delete element.dataset.dropConv;
     const adapters = [...new Set(room.members.map((m) => m.host_id))]

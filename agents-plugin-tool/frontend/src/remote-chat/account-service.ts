@@ -176,12 +176,13 @@ export class AccountService {
         grant.slot_id !== await accountSlotID(decodeBase64URL(identity.ed25519_public_key, 32))) fail("invalid_record");
     const existing = await this.options.hosts.getHost(grant.host_id);
     if (existing?.is_local) return;
-    if (existing?.status === "paired" && (existing.account_id !== account.account_id || existing.grant_id === undefined || existing.grant_id === grant.grant_id)) return;
+    if (existing?.status === "paired" && ((!!existing.account_id && existing.account_id !== account.account_id) ||
+        (existing.account_id === account.account_id && existing.grant_id === grant.grant_id))) return;
     const reply = await openSlotGrant(decodeBase64URL(identity.x25519_private_key, 32), decodeBase64URL(cert.record.x25519_pub, 32),
       grant.host_id, grant.grant_id, grant.nonce, grant.sealed);
     if (reply.slotID !== grant.slot_id) fail("invalid_record");
     const now = new Date(this.now()).toISOString();
-    const host: HostRecord = { ...existing, host_id: grant.host_id, host_name: reply.hostName, relay_url: account.relay_url,
+    const host: HostRecord = { ...existing, host_id: grant.host_id, host_name: existing?.host_name ?? reply.hostName, relay_url: account.relay_url,
       host_public_key: cert.record.x25519_pub, device_private_key: identity.x25519_private_key, device_public_key: identity.x25519_public_key,
       slot_id: reply.slotID, slot_token: reply.slotToken, last_seq: 0, status: "paired", is_local: false,
       account_id: account.account_id, grant_id: grant.grant_id, updated_at: now, paired_at: now };
