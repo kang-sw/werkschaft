@@ -5038,6 +5038,7 @@
           "enum": [
             "workflow",
             "appearance",
+            "scenery",
             "prompts",
             "agents",
             "tiers",

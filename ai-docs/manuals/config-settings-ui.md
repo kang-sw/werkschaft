@@ -80,3 +80,5 @@ go -C agents-plugin-tool test ./internal/mcp ./internal/wsi18n ./internal/wspack
 ```
 
 The named companion-section exception is `dashboard.companion_messenger_theme`: its choice row belongs to `appearance`, where the dedicated gallery renders it. Both companion-section catalog checks exempt this key; the companion panel row inventory excludes it.
+
+The `scenery` sidebar section (listed under Appearance) is a page-level view, not a catalog section. Its rows are the `dashboard.companion_stage_scene*` and `dashboard.companion_window_mode` keys, which stay in catalog section `companion` so the drift rule that pins `dashboard.companion*` keys there holds; `WsSettingsCompanion.sceneryKeys` routes them to the Scenery panel, and its Weather and ShaderPack cards come from their own modules. A new section id must be added to the page's section list and nav group, `allowedUISettingsSection` (`daemon_dom_ui.go`), the `open_settings` enum in `17_daemon.d.ts` with `tools_generated.go` and the tool golden regenerated, and the `js.settings.section*`/`search.panel` keys in every locale table.

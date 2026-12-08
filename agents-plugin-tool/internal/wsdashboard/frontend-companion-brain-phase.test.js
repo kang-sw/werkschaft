@@ -803,6 +803,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
   FakeWebSocket.OPEN = 1;
 
   let shCompanion = null;
+  let shCompanionKind = "";
   const stageSignals = [];
   const win = {
     location: { protocol: "http:", host: "127.0.0.1:41234", origin: "http://127.0.0.1:41234", pathname: "/", search: "", hash: "" },
@@ -872,7 +873,8 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
     shShellInit() {},
     shFrameInit() {},
     shCompanionConfigure(cfg) {
-      if (cfg?.level !== "avatar") { shCompanion = null; return; }
+      if (cfg?.level !== "avatar") { shCompanion = null; shCompanionKind = ""; return; }
+      shCompanionKind = "avatar";
       if (!shCompanion) {
         shCompanion = {
           phoneState() {},
@@ -889,7 +891,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
         };
       }
     },
-    shCompanionStop() { shCompanion = null; },
+    shCompanionStop() { shCompanion = null; shCompanionKind = ""; },
     shCompanionHostStop() {},
     persistForWindowClose: () => true,
     frontendDumpMenuMount() {},
@@ -916,6 +918,9 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
   Object.defineProperty(sandbox, "shCompanion", {
     get() { return shCompanion; },
     set(v) { shCompanion = v; }
+  });
+  Object.defineProperty(sandbox, "shCompanionKind", {
+    get() { return shCompanionKind; }
   });
   Object.defineProperty(win, "shCompanion", {
     get() { return shCompanion; },
