@@ -384,6 +384,22 @@ func (f *execTreeFake) Subtree(replyID string) []ExecTreeNode {
 	return append([]ExecTreeNode(nil), f.trees[replyID]...)
 }
 
+func (f *execTreeFake) DescendantIDs(replyID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	seen := map[string]bool{"": true, replyID: true}
+	for _, node := range f.trees[replyID] {
+		if !seen[node.ID] {
+			seen[node.ID] = true
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
+}
+
+func (f *execTreeFake) DescendantRevision() uint64 { return 0 }
+
 func (f *execTreeFake) AgentJobsForOwners(owners map[string]bool) []execjob.HostedSummary {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -733,12 +733,19 @@ func (r *Runner) dropClosed(id string) (Record, bool) {
 }
 
 func (r *Runner) unindexChildLocked(rec Record) {
-	if rec.Parent != nil {
-		delete(r.childrenIndex[*rec.Parent], rec.ReplyID)
-		if len(r.childrenIndex[*rec.Parent]) == 0 {
-			delete(r.childrenIndex, *rec.Parent)
-		}
+	if rec.Parent == nil {
+		return
 	}
+	ids := r.childrenIndex[*rec.Parent]
+	if !ids[rec.ReplyID] {
+		return
+	}
+	delete(ids, rec.ReplyID)
+	if len(ids) == 0 {
+		delete(r.childrenIndex, *rec.Parent)
+	}
+	r.descendantRev.Add(1)
+	r.descendantCache = nil
 }
 
 // hasLiveDescendantsLocked follows retained closed ancestry under r.mu.

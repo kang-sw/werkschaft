@@ -44,6 +44,10 @@ func remotePutSession(d *Daemon, s Session) {
 	d.index.mu.Lock()
 	d.index.sessions[s.ReplyID] = &indexEntry{session: s}
 	d.index.mu.Unlock()
+	// Match the production Index OnChange callback after fixture mutations.
+	if b := d.remoteBridge.Load(); b != nil {
+		b.NotifyDirectoryChanged()
+	}
 }
 
 func remoteTestSession(id, project string) Session {
@@ -477,7 +481,7 @@ func (d *remoteDrawer) send(t *testing.T, value any) {
 
 func TestRemoteChatLocalMultiDrawerAndACK(t *testing.T) {
 	f := remoteFixture(t, nil, nil)
-	if err := f.mail.SetBinding("session", wsremote.LocalOnly); err != nil {
+	if _, err := f.bridge.SetSessionBinding("session", wsremote.LocalOnly); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(f.d.Handler())
@@ -961,6 +965,7 @@ func TestRemoteSessionDirectoryEligibility(t *testing.T) {
 		if err := f.mail.SetBinding(tc.id, wsremote.RemoteBound); err != nil {
 			t.Fatal(err)
 		}
+		f.bridge.NotifyDirectoryChanged()
 	}
 	server := httptest.NewServer(d.Handler())
 	defer server.Close()

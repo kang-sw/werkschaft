@@ -498,6 +498,9 @@ type Runner struct {
 	closedLRU            map[string]*list.Element
 	closedBasePrune      map[string]bool
 	childrenIndex        map[ParentRef]map[string]bool // mu; parent identity is immutable
+	childrenIndexed      bool                          // mu; lazy index initialized for direct-constructed runners
+	descendantRev        atomic.Uint64                 // bumped only under mu on childrenIndex edge add/remove
+	descendantCache      map[string][]string           // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
 	pendingSpawns        map[ParentRef]int             // mu; in-flight width-checked spawns until registered
 
 	collectionMu      sync.Mutex

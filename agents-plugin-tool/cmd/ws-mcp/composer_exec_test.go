@@ -53,6 +53,10 @@ func (r *composerRunnerFake) PassiveHand(id string, gen uint64, execID, text str
 	return nil
 }
 
+func (r *composerRunnerFake) DescendantIDs(string) []string { return nil }
+
+func (r *composerRunnerFake) DescendantRevision() uint64 { return 0 }
+
 // denySessions runs the lead's own calls but fails any approval: a composer
 // launch must be its own approval and never ask the agent's policy.
 type denySessions struct {

@@ -100,6 +100,8 @@ type MeshEngine struct {
 	capSeen          map[string]bool
 	sessions         map[string]SessionDirectoryEntry
 	directory        []SessionDirectoryEntry
+	dirRev           uint64
+	dirValid         bool
 	dirDebounce      directoryDebouncer
 	dirPending       []SessionDirectoryEntry
 	enabled, paused  bool
@@ -428,6 +430,8 @@ func (e *MeshEngine) refresh() error {
 		e.disconnect()
 		e.bound = false
 		e.ready = false
+		e.dirValid = false
+		e.directory = nil
 		e.paused = false
 		e.pauseSeq = 0
 		e.pausedBy = ""
@@ -474,6 +478,8 @@ func (e *MeshEngine) refresh() error {
 	if !ownOK || !own.Active || own.Ed25519Pub != accountPublic(a.ApproverPrivate) {
 		e.bound = false
 		e.ready = false
+		e.dirValid = false
+		e.directory = nil
 		e.disconnect()
 		e.peers = map[string]meshEnginePeer{}
 		e.capSeen = map[string]bool{}
@@ -520,12 +526,17 @@ func (e *MeshEngine) refresh() error {
 	e.publishPeerFeatures()
 	e.feedDirectory()
 	e.enabled = e.bridge.opts.Store.MeshEnabled()
-	nextDir := e.bridge.ListSessions()
-	sessions := map[string]SessionDirectoryEntry{}
-	for _, s := range nextDir {
-		sessions[s.SessionReplyID] = s
+	curRev := e.bridge.directoryRevision()
+	dirChanged := !e.dirValid || e.dirRev != curRev
+	var snap bridgeDirectorySnapshot
+	if dirChanged {
+		snap = e.bridge.directorySnapshot()
+		sessions := make(map[string]SessionDirectoryEntry, len(snap.entries))
+		for _, s := range snap.entries {
+			sessions[s.SessionReplyID] = s
+		}
+		e.sessions = sessions
 	}
-	e.sessions = sessions
 	if !e.ready {
 		e.paused, e.pauseSeq, e.pausedBy = false, 0, ""
 		if p, ok := e.bridge.opts.Store.HeldMeshPause(a.AccountID); ok {
@@ -536,7 +547,12 @@ func (e *MeshEngine) refresh() error {
 		e.ready = true
 	}
 	e.publishGate()
-	remoteNext := FilterRemoteSessions(nextDir)
+	remoteNext := e.directory
+	if dirChanged {
+		remoteNext = snap.remote
+	} else if e.dirDebounce.active {
+		remoteNext = e.dirPending
+	}
 	if e.flushed && e.ws != nil {
 		var newPeers []string
 		existingPeers := map[string]meshEnginePeer{}
@@ -552,7 +568,7 @@ func (e *MeshEngine) refresh() error {
 		// baseline so an A->B->A revert cannot leave newcomers stuck on B, and
 		// skip removed peers that are no longer in e.peers.
 		if len(newPeers) > 0 && e.enabled {
-			if len(existingPeers) > 0 {
+			if (dirChanged || e.dirDebounce.active) && len(existingPeers) > 0 {
 				if up, rm := DiffSessionDirectories(e.directory, remoteNext); len(up)+len(rm) > 0 {
 					if err = e.sendDirectoryDeltaTo(existingPeers, up, rm); err != nil {
 						return err
@@ -576,12 +592,22 @@ func (e *MeshEngine) refresh() error {
 				return err
 			}
 		}
-		if err = e.syncDirectoryDelta(remoteNext); err != nil {
-			return err
+		if dirChanged || (e.dirDebounce.active && (!e.enabled || e.dirImmediate.Load() || e.dirDebounce.due())) {
+			if err = e.syncDirectoryDelta(remoteNext); err != nil {
+				return err
+			}
+		} else {
+			e.dirImmediate.Store(false)
 		}
 	} else {
 		e.resetDirDebounce()
-		e.directory = remoteNext
+		if dirChanged {
+			e.directory = snap.remote
+		}
+	}
+	if dirChanged {
+		e.dirRev = snap.rev
+		e.dirValid = true
 	}
 	e.head = r.Head()
 	return nil

@@ -73,6 +73,9 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	now := r.clock()
 	var inputs []railInput
 	wanted := map[string][]Registration{}
+	// Read the revision before its owner snapshot: a concurrent job change
+	// must leave this pass stamped old so the next render repairs it.
+	execRev := d.execRev.Load()
 	var jobs, owned map[string]int
 	if d.execJobs != nil {
 		jobs = d.execJobs() // once per render, from memory
@@ -84,6 +87,18 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	defer d.railInputs.mu.Unlock()
 	if d.railInputs.sessions == nil {
 		d.railInputs.sessions = map[string]cachedRailInput{}
+	}
+	if d.railInputs.exec == nil {
+		d.railInputs.exec = map[string]cachedRailExec{}
+	}
+	svc := d.execHUD.Load()
+	var tree ExecDescendantService
+	var treeRev uint64
+	if svc != nil {
+		tree, _ = (*svc).(ExecDescendantService)
+		if tree != nil {
+			treeRev = tree.DescendantRevision()
+		}
 	}
 	seen := map[string]bool{}
 	agentMeta, _ := d.agents.(AgentSessionMetaHost)
@@ -156,18 +171,15 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.Harnesses = d.harnesses
 		in.ExecJobs = railExecJobs(jobs, reg.Project)
 		in.OwnExecJobs = owned[reg.ReplyID]
-		if svc := d.execHUD.Load(); svc != nil {
-			if tree, ok := (*svc).(interface{ Subtree(string) []ExecTreeNode }); ok {
-				nodes := tree.Subtree(reg.ReplyID)
-				in.DescendantExecJobs = railDescendantExecJobs(reg.ReplyID, nodes, owned)
-				ids := []string{}
-				for _, node := range nodes {
-					if node.ID != "" && node.ID != reg.ReplyID {
-						ids = append(ids, node.ID)
-					}
-				}
-				in.ExecDescendantIDs = strings.Join(ids, " ")
+		if tree != nil {
+			rollup, have := d.railInputs.exec[reg.ReplyID]
+			if !have || rollup.service != svc || rollup.execRev != execRev || rollup.treeRev != treeRev {
+				ids := tree.DescendantIDs(reg.ReplyID)
+				rollup = cachedRailExec{service: svc, execRev: execRev, treeRev: treeRev,
+					count: railDescendantExecJobs(reg.ReplyID, ids, owned), ids: strings.Join(ids, " ")}
+				d.railInputs.exec[reg.ReplyID] = rollup
 			}
+			in.DescendantExecJobs, in.ExecDescendantIDs = rollup.count, rollup.ids
 		}
 		if in.Repo != "" {
 			wanted[in.Repo] = append(wanted[in.Repo], reg)
@@ -177,6 +189,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	for id := range d.railInputs.sessions {
 		if !seen[id] {
 			delete(d.railInputs.sessions, id)
+			delete(d.railInputs.exec, id)
 		}
 	}
 	// A stored repository's worktrees are listed whether or not a session
@@ -213,7 +226,16 @@ func (d *Daemon) stateOptions() wsstate.Options {
 type railInputCache struct {
 	mu       sync.Mutex
 	sessions map[string]cachedRailInput
+	exec     map[string]cachedRailExec
 	onRead   func(string) // test-only counting hook, under mu
+}
+
+type cachedRailExec struct {
+	service *ExecJobsService
+	execRev int64
+	treeRev uint64
+	count   int
+	ids     string
 }
 
 type cachedRailInput struct {
@@ -350,14 +372,14 @@ func (d *Daemon) handleRailRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 // railDescendantExecJobs sums the hosted owner snapshot, regardless of origin.
-// Subtree is memory-only; deduplication also excludes self on malformed cycles.
-func railDescendantExecJobs(self string, nodes []ExecTreeNode, owned map[string]int) int {
+// Identity-only traversal is memory-only; deduplication also excludes self.
+func railDescendantExecJobs(self string, ids []string, owned map[string]int) int {
 	seen := map[string]bool{self: true, "": true}
 	total := 0
-	for _, node := range nodes {
-		if !seen[node.ID] {
-			seen[node.ID] = true
-			total += owned[node.ID]
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			total += owned[id]
 		}
 	}
 	return total

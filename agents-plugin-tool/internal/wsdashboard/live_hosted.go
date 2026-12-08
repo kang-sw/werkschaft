@@ -245,6 +245,7 @@ func (s *daemonLiveSlot) Publish(snap wslive.Snapshot) {
 		d.live.mu.Unlock()
 		return
 	}
+	previous := d.snapshots.lastKnown(d.dir, s.replyID)
 	changed := d.snapshots.setLive(d.dir, s.replyID, snap, s.folded.Load())
 	if h, ok := d.source.(LiveSnapshotHolder); ok {
 		h.SetLiveSnapshot(d.dir, s.replyID, snap)
@@ -256,7 +257,7 @@ func (s *daemonLiveSlot) Publish(snap wslive.Snapshot) {
 	}
 	if changed {
 		if b := d.remoteBridge.Load(); b != nil {
-			b.NotifyTurnState(s.replyID, remoteTurnState(&snap))
+			b.NotifySessionState(s.replyID, remoteTurnState(&snap), remoteSnapshotTasksChanged(previous, &snap))
 		}
 		d.stats.WakeLive.Add(1)
 		d.broker.wake(liveDep(s.replyID))

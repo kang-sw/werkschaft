@@ -463,6 +463,7 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 	// Burst coalescing: rapid updates coalesce until trailing 3s.
 	got := captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.directory.label("session", "mesh-burst-1")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
@@ -471,6 +472,7 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 			return err
 		}
 		b.directory.label("session", "mesh-burst-2")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
@@ -492,6 +494,7 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		for i := 0; i < 5; i++ {
 			b.directory.label("session", fmt.Sprintf("mesh-max-%d", i))
+			b.bridge.NotifyDirectoryChanged()
 			if err := e.refresh(); err != nil {
 				return err
 			}
@@ -516,11 +519,13 @@ func TestMeshEngineDirectoryDebounceBurstMaxNoOpBypass(t *testing.T) {
 	// No-op (UpdatedAt) and transient revert within window emit 0 frames.
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.directory.label("session", "mesh-revert-temp")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
 		b.advance(time.Second)
 		b.directory.label("session", "mesh-max-4")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
@@ -680,6 +685,7 @@ func testMeshNewPeerSnapshotABARevert(t *testing.T, pending bool) {
 			return fmt.Errorf("unexpected pending debounce before first change")
 		}
 		b.directory.label("session", "mesh-snap-B")
+		b.bridge.NotifyDirectoryChanged()
 		if pending {
 			if err := e.refresh(); err != nil {
 				return err
@@ -695,6 +701,7 @@ func testMeshNewPeerSnapshotABARevert(t *testing.T, pending bool) {
 	// Reverting B->A must emit a delta now that newcomer snapshot anchored at B.
 	got = captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.directory.label("session", "private session")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
@@ -800,6 +807,7 @@ func TestMeshEngineSimultaneousPeerRemoveAndAddWithPendingDebounce(t *testing.T)
 
 	got := captureMeshRefreshFrames(t, b, func(e *MeshEngine) error {
 		b.directory.label("session", "mesh-remove-and-add")
+		b.bridge.NotifyDirectoryChanged()
 		if err := e.refresh(); err != nil {
 			return err
 		}
