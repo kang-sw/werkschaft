@@ -240,6 +240,9 @@ abstract class SocketHostAdapter implements HostAdapter {
   disconnect(): void {
     this.generation++;
     this.stopped = true;
+    this.teardownSocket();
+  }
+  private teardownSocket(): void {
     this.clearTimers();
     const socket = this.socket;
     this.socket = undefined;
@@ -247,9 +250,10 @@ abstract class SocketHostAdapter implements HostAdapter {
     this.notify({ type: "state", state: "disconnected" });
   }
   reconnectNow(): void {
-    if (this.revoked) return;
-    this.disconnect();
-    this.connect();
+    if (this.revoked || this.stopped) return;
+    this.teardownSocket();
+    this.retryDelay = this.retryInitial;
+    this.open(false);
   }
   probeOrReconnect(): void {
     if (this.revoked || this.probeTimer !== undefined) return;

@@ -13,8 +13,8 @@ function gate() {
   return { promise, resolve };
 }
 
-for (const move of [false, true]) {
-  test(`committed ${move ? "relay move" : "cursor"} survives socket loss before persistence fulfillment`, { timeout: 5000 }, async t => {
+for (const manual of [false, true]) for (const move of [false, true]) {
+  test(`committed ${move ? "relay move" : "cursor"} survives ${manual ? "reconnectNow" : "automatic reconnect"} before persistence fulfillment`, { timeout: 5000 }, async t => {
     const store = new IndexedDBStore("commit-reconnect", indexedDBFixture().factory);
     const hostKeys = generateX25519KeyPair(new Uint8Array(32).fill(7));
     const device = generateX25519KeyPair(new Uint8Array(32).fill(8));
@@ -39,7 +39,8 @@ for (const move of [false, true]) {
     old.message(frame(move ? { v: 1, type: "directory_delta", upsert: [], remove: [], ts: new Date().toISOString(), relay_moved: { relay_url: "https://new.example" } } : reply(1), 1));
     await committed.promise;
     assert.equal((await store.getHost("h"))!.last_seq, move ? 0 : 1);
-    old.serverClose(1006); timers.advance(1000);
+    if (manual) adapter.reconnectNow();
+    else { old.serverClose(1006); timers.advance(1000); }
     const fresh = ws.all[1]!; fresh.open();
     // Replay and fresh progress wait on the paused persistence chain.
     if (!move) { fresh.message(frame(reply(1), 1)); fresh.message(frame(reply(2), 2)); }
@@ -64,3 +65,15 @@ for (const move of [false, true]) {
     assert.equal((await store.getHost("h"))!.slot_id, "replacement");
   });
 }
+
+
+test("reconnect helpers cannot resurrect a permanently disconnected adapter", () => {
+  const ws = sockets(), timers = new FakeTimers();
+  const host: HostRecord = { host_id: "h", host_name: "PC", is_local: false, status: "paired",
+    relay_url: "https://old.example", slot_id: "slot", slot_token: "token", last_seq: 0, updated_at: "old",
+    device_private_key: "key", host_public_key: "key" };
+  const adapter = new RemoteRelayHostAdapter(host, { socketFactory: ws.factory, timers });
+  adapter.connect(); adapter.disconnect();
+  adapter.reconnectNow(); adapter.probeOrReconnect(); timers.advance(30000);
+  assert.equal(ws.all.length, 1); assert.equal(timers.pending.size, 0);
+});
