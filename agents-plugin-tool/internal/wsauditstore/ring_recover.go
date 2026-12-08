@@ -163,7 +163,8 @@ func listSegments(dir string) ([]segment, time.Time, error) {
 // recover reads every retained segment once into the in-memory index, trims
 // a torn last line of the newest segment, and opens it for appends.
 func (r *ring) recover() error {
-	segs, _, err := listSegments(r.dir)
+	segs, newest, err := listSegments(r.dir)
+	r.inventoryNewest = newest
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

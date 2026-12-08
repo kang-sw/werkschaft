@@ -65,6 +65,9 @@ func openTest(t *testing.T, root string, mutate func(*Options)) (*Store, *syncBu
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
+	if err := s.WaitInventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	return s, log
 }
 

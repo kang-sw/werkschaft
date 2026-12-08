@@ -22,6 +22,9 @@ import (
 // later calls until the next sweep (sessionInfo.evictFailed).
 // active.mu is held.
 func (s *Store) makeRoom(active *sessionInfo, need int64, protect *sessionInfo) {
+	if !s.inventoryReady {
+		return
+	}
 	trimmed := false
 	for {
 		s.mu.Lock()
@@ -92,6 +95,8 @@ func (s *Store) makeRoom(active *sessionInfo, need int64, protect *sessionInfo) 
 // such segment can be read. A loaded ring whose newest segment lacks a header
 // writes one first. info.mu is held.
 func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
+	defer info.changing()()
+	info.markScanned()
 	if r := info.ring; r != nil {
 		if r.forceRotate && r.readOnly == nil && r.bytes > capBytes && len(r.segs) > 1 && r.hasState() {
 			if _, err := r.write(nil, s.limits.SegmentBytes(), math.MaxInt64, nil); err != nil {
@@ -107,7 +112,6 @@ func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
 		s.account(info)
 		return
 	}
-	defer info.changing()()
 	dir := filepath.Join(s.opts.Root, info.dir)
 	segs, _, err := listSegments(dir)
 	if err != nil {
@@ -168,6 +172,9 @@ func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
 // recently seen last (trimmed, keeping its newest segment). Rings of a newer
 // format are left alone. Writer goroutine, or Open before it starts.
 func (s *Store) enforceCaps() {
+	if !s.inventoryReady {
+		return
+	}
 	capBytes := s.limits.EffectiveSessionBytes()
 	s.mu.Lock()
 	var over []*sessionInfo
@@ -213,6 +220,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 	}
 	info.mu.Lock()
 	defer info.changing()()
+	info.markScanned()
 	r := info.ring
 	cold := r == nil
 	dir := filepath.Join(s.opts.Root, info.dir)
@@ -325,6 +333,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 func (s *Store) forgetRing(info *sessionInfo) error {
 	info.mu.Lock()
 	defer info.changing()()
+	info.markScanned()
 	if r := info.ring; r != nil {
 		r.close()
 	}
@@ -419,13 +428,16 @@ func (s *Store) snapshot() []indexEntry {
 // into the store index (refreshLastSeen), then removes every ring last seen
 // longer than the retention period ago, then enforces the byte caps.
 func (s *Store) sweep() {
+	if !s.inventoryReady {
+		s.sweepDeferred = true
+	}
 	s.refreshLastSeen()
 	now := s.opts.Now()
 	s.mu.Lock()
 	var expired []*sessionInfo
 	for _, info := range s.sessions {
 		info.evictFailed = false // eviction is retried once per sweep
-		if now.Sub(info.lastSeen) > s.limits.Retention {
+		if info.scanned && now.Sub(info.lastSeen) > s.limits.Retention {
 			expired = append(expired, info)
 		}
 	}

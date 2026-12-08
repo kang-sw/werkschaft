@@ -133,10 +133,11 @@ type ring struct {
 	led *ledger
 	// Control lines written ahead of the next record, or when the writer
 	// idles: loss lines in order, and the latest boundary per source.
-	pendingLoss [][]byte
-	pendingFin  map[string]uint64
-	lastSeen    time.Time
-	bytes       int64
+	pendingLoss     [][]byte
+	pendingFin      map[string]uint64
+	inventoryNewest time.Time // mtime evidence from on-demand recovery
+	lastSeen        time.Time
+	bytes           int64
 	// evictErr is the first segment deletion that failed since the store
 	// last looked; the segment and its bytes stay accounted.
 	evictErr error
