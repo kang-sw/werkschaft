@@ -197,6 +197,9 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 func (f *werkDaemonFixture) cleanupHolders() {
 	t := f.t
 	t.Helper()
+	// Even a partial census or failed StopAll must reach authenticated Core
+	// shutdown before the fixture directory is removed.
+	defer cleanupHolderGeneration(t, f.state, f.coreExecutable, nil)
 	// Teardown never binds a hosted exec store; mark it unavailable so
 	// StopAllFenced can acknowledge any still-running or unacknowledged exited
 	// Core exec child (e.g. if Daemon.Close detached before holderhub's async

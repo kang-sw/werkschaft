@@ -18,6 +18,7 @@ func TestLaunchdPlistEscapesAndWraps(t *testing.T) {
 		"<key>K</key><string>v&amp;1</string>",
 		"<string>Interactive</string>",
 		"bootout",
+		"<key>AbandonProcessGroup</key><false/>",
 		"<key>StandardOutPath</key><string>/dev/null</string>",
 		"<key>StandardErrorPath</key><string>" + filepath.Join("/w", "dashboard.stderr.log") + "</string>",
 	} {

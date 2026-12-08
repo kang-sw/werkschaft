@@ -40,6 +40,7 @@ type Service struct {
 	retired         bool
 	closeHolds      int
 	cleanupErr      error
+	forcedShutdown  bool
 	idleRetirement  bool
 	cleanupRetry    time.Duration
 	closeAttempt    chan struct{}
@@ -83,6 +84,8 @@ func (s *Service) Endpoint() Endpoint    { s.mu.Lock(); defer s.mu.Unlock(); ret
 // publishes before clients are accepted; bootstrap channel loss after Ready
 // must not cancel ctx. Context cancellation requests graceful shutdown once;
 // a partial shutdown keeps Serve alive until the last owned child is reaped.
+// Once empty, a failed forced retirement closes transports and returns the
+// cleanup error while preserving the discovery record.
 func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	if ln == nil {
 		return bad("listener is required")
@@ -153,6 +156,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	}()
 	select {
 	case <-ctx.Done():
+		s.mu.Lock()
+		s.forcedShutdown = true
+		s.mu.Unlock()
 		s.Shutdown(context.Background(), ShutdownOptions{})
 	case <-s.done:
 	}
@@ -169,7 +175,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 		c.close()
 		<-c.done
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cleanupErr
 }
 
 func (s *Service) resetIdleLocked() {
@@ -266,6 +274,14 @@ func (s *Service) maybeCloseLocked() {
 		if err != nil {
 			s.closing = false
 			s.cleanupErr = err
+			if s.forcedShutdown {
+				// Owned children are already reaped (maybeCloseLocked fence).
+				// Preserve the record on retirement failure, but let a forced
+				// process shutdown join transports and report the failure.
+				s.closeTransportLocked()
+				s.mu.Unlock()
+				return
+			}
 			if s.idleRetirement {
 				// Transient record/lock failures must not strand an empty owner.
 				// Keep retries off the interactive path and on the injected clock.
@@ -300,6 +316,13 @@ func (s *Service) maybeCloseLocked() {
 }
 func (s *Service) closeRetiredLocked() {
 	if !s.retired || s.closeHolds != 0 || s.state == "closed" {
+		return
+	}
+	s.closeTransportLocked()
+}
+
+func (s *Service) closeTransportLocked() {
+	if s.state == "closed" {
 		return
 	}
 	s.state = "closed"
