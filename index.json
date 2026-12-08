@@ -535,6 +535,9 @@
     "261208-feat-rail-open-count-include-announced-technical": {
       "registered_at": "2026-12-08T02:49:39Z"
     },
+    "261208-feat-worktree-list-parallel-cancel-and-ended-gitwatcher": {
+      "registered_at": "2026-12-08T02:58:52Z"
+    },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
