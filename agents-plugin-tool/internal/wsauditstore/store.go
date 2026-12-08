@@ -143,6 +143,7 @@ type sessionInfo struct {
 	bytes         int64
 	lastSeen      time.Time
 	recorded      time.Time
+	windowStart   atomic.Pointer[windowState] // nil means unknown; survives unload
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,
 	// Retained, RecoverCompactionBaseline, pin, unpin) under Store.mu for
 	// idle unload, separate from persisted lastSeen (7-day disk retention).
@@ -306,6 +307,9 @@ func Open(opts Options) (*Store, error) {
 			info.session = e.Name()
 		}
 		if rec, ok := recorded[e.Name()]; ok {
+			if rec.Window != nil {
+				info.setWindow(*rec.Window)
+			}
 			if rec.Session != "" {
 				info.session = rec.Session
 			}

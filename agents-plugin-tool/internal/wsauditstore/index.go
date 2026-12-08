@@ -27,9 +27,10 @@ const indexRotateBytes = 1 << 20
 func indexName(seq uint64) string { return fmt.Sprintf("index-%016d.jsonl", seq) }
 
 type indexEntry struct {
-	Dir     string `json:"dir"`
-	Session string `json:"session,omitempty"`
-	Seen    string `json:"seen"`
+	Dir     string  `json:"dir"`
+	Session string  `json:"session,omitempty"`
+	Seen    string  `json:"seen"`
+	Window  *uint64 `json:"window,omitempty"`
 }
 
 type indexLine struct {

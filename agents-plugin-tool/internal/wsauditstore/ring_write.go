@@ -262,6 +262,9 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 	r.writeN = written
 	r.segs[len(r.segs)-1].size += int64(written)
 	r.bytes += int64(written)
+	if written > 0 {
+		r.segs[len(r.segs)-1].content = true
+	}
 	if werr != nil {
 		// A torn write must not glue the next record to its tail.
 		r.forceRotate = true

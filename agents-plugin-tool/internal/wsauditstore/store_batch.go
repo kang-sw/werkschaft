@@ -12,7 +12,7 @@ import (
 func (s *Store) appendReady(jobs []job) int {
 	fallback := func() int { s.handle(jobs[0]); return 1 }
 	first, err := prepare(jobs[0].ev, s.limits)
-	if err != nil {
+	if err != nil || first.Kind == wsaudit.KindCompaction {
 		return fallback()
 	}
 	info, err := s.info(first.Session, true)
@@ -47,7 +47,7 @@ func (s *Store) appendReady(jobs []job) int {
 		if i > 0 {
 			ev, err = prepare(j.ev, s.limits)
 		}
-		if err != nil || r.admit(j.id, j.rec) != admitAppend || (j.id != nil && seen[*j.id]) {
+		if err != nil || ev.Kind == wsaudit.KindCompaction || r.admit(j.id, j.rec) != admitAppend || (j.id != nil && seen[*j.id]) {
 			break
 		}
 		if ev.Seq <= seq {

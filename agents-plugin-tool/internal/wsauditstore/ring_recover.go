@@ -344,6 +344,7 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 			}
 		}
 		r.apply(ln, seg, int64(pos), next-pos)
+		seg.content = true
 		pos = next
 	}
 	return pos, false, header
@@ -401,6 +402,9 @@ func (r *ring) apply(ln line, seg *segment, offset int64, size int) {
 func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID, entry eventIndex) {
 	r.view.Lock()
 	r.invalidateView()
+	if ev.Kind == wsaudit.KindCompaction {
+		r.windowSeq = entry.segment
+	}
 	entry.ID, entry.CallID, entry.Kind = ev.ID, ev.CallID, ev.Kind
 	entry.manualCut = ev.Kind == wsaudit.KindCompaction && ev.Meta["inferred_by"] == "command_end"
 	r.events = append(r.events, entry)

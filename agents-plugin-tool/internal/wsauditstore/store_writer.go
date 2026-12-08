@@ -199,6 +199,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
+	info.setWindow(r.windowSeq)
 	info.view.Store(r)
 	info.session = session
 	info.mu.Unlock()
@@ -281,8 +282,7 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 		}
 		return err
 	}
-	payload := append(r.pendingLines(), evLine...)
-	if werr := s.writeLocked(info, payload, nil); werr != nil {
+	if werr := s.writeEventLocked(info, evLine, ev.Kind == wsaudit.KindCompaction); werr != nil {
 		s.dropped.Add(1)
 		s.logf("drop %s event of session %s: write: %v", ev.Kind, ev.Session, werr)
 		if id != nil && !checkpoint {
@@ -295,6 +295,9 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 	r.segs[len(r.segs)-1].events++
 	r.index(ev, id, eventIndex{segment: r.writeSeq, offset: r.segs[len(r.segs)-1].size - int64(len(evLine)), size: len(evLine)})
 	info.lastSeen = maxTime(info.lastSeen, s.opts.Now())
+	if ev.Kind == wsaudit.KindCompaction {
+		s.recordWindow(info)
+	}
 	return nil
 }
 

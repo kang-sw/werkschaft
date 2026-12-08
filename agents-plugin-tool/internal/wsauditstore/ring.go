@@ -106,6 +106,9 @@ type segment struct {
 	seq    uint64
 	size   int64
 	events int // retained events that live in this segment
+	// content distinguishes a header-only segment from one holding control
+	// lines or events, without inspecting the file before a compaction cut.
+	content bool
 }
 
 // ring is one session's audit segment ring with its in-memory index. The
@@ -119,6 +122,11 @@ type ring struct {
 	file        *os.File // newest segment, held open for appends
 	forceRotate bool
 	readOnly    error
+	// windowSeq is the segment of the latest indexed compaction, or zero
+	// before the first retained cut. Keep it when trimming that segment:
+	// every remaining seq >= windowSeq still belongs to the current window.
+	// Partial recoverTail can only identify cuts in the tail it reads.
+	windowSeq uint64
 
 	// view guards events and ids, the in-memory index readers copy from. The
 	// writer takes it only around in-memory changes, never across disk I/O.

@@ -407,7 +407,7 @@ func (s *Store) touchNormalized(session string, at time.Time) {
 	}
 	info.recorded = at
 	info.session = session
-	if err := s.idx.record(indexEntry{Dir: dir, Session: session, Seen: formatTime(at)}, s.snapshot); err != nil {
+	if err := s.idx.record(info.indexEntry(), s.snapshot); err != nil {
 		s.logf("record last seen of session %s: %v", session, err)
 	}
 }
@@ -417,8 +417,8 @@ func (s *Store) snapshot() []indexEntry {
 	defer s.mu.Unlock()
 	out := make([]indexEntry, 0, len(s.sessions))
 	for _, info := range s.sessions {
-		if !info.recorded.IsZero() {
-			out = append(out, indexEntry{Dir: info.dir, Session: info.session, Seen: formatTime(info.recorded)})
+		if _, known := info.window(); !info.recorded.IsZero() || known {
+			out = append(out, info.indexEntry())
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Dir < out[j].Dir })
