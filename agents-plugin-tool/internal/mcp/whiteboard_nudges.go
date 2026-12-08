@@ -35,6 +35,7 @@ type nudgeTarget struct{ key, root string }
 // pages or MCP connections. It never ensures/touches keys or converts absent
 // boards. Direct key/row reads are also the bounded under-folder-lock gate.
 type WhiteboardNudges struct {
+	records      *SessionRecordCaches
 	cache, dir   string
 	agents       WhiteboardNudgeAgents
 	log          io.Writer

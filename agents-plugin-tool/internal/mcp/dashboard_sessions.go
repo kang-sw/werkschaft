@@ -978,19 +978,26 @@ func (src *DashboardSessionSource) Counters() map[string]int64 {
 		"session_reads_unchanged": src.readsUnchanged.Load(),
 	}
 	out["record_cache_hits"], out["record_cache_misses"] = src.records.Counts()
+	if src.store.records != nil {
+		if d, err := src.store.dirs(); err == nil {
+			c := src.store.recordCache(d)
+			out["record_cache_hits"], out["record_cache_misses"] = c.hits.Load(), c.misses.Load()
+		}
+	}
 	out["source_snapshot_cache_hits"], out["source_snapshot_cache_misses"] = src.snapshots.Counts()
 	return out
 }
 
 // invalidateSession expires presentation validation before an authoritative
 // ReadSession. The index session lane coalesces signals and serializes its
-// reads. Keep parsed records/history so unchanged files remain cheap; normal
-// page reads never invalidate these caches.
+// reads. Expire shared record bytes at the wake boundary; normal page
+// reads never invalidate these caches.
 func (src *DashboardSessionSource) invalidateSession(reg wsdashboard.Registration) {
 	src.mu.Lock()
 	keys := append([]string(nil), src.byReply[reg.ReplyID]...)
 	src.mu.Unlock()
 	if d, err := src.store.dirs(); err == nil {
+		src.forgetSharedRecords(d, reg.ReplyID, keys)
 		for _, key := range keys {
 			src.records.InvalidateUnder(d.keyDir(key))
 			src.records.InvalidateUnder(d.legacyPath(key))
@@ -1017,6 +1024,7 @@ func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.boards.forget(replyID)
 	src.history.forget(replyID)
 	if d, err := src.store.dirs(); err == nil {
+		src.forgetSharedRecords(d, replyID, keys)
 		for _, key := range keys {
 			src.records.ForgetUnder(d.keyDir(key))
 			src.records.ForgetUnder(d.legacyPath(key))
@@ -1056,6 +1064,13 @@ const dashboardRescanAfter = 5 * time.Second
 // readRecordFile is the source's recordFileReader: readRecordFile through
 // the record cache, so an unchanged part file costs a stat.
 func (src *DashboardSessionSource) readRecordFile(path string, newValue func() any) ([]byte, any, error) {
+	if src.store.records != nil {
+		d, err := src.store.dirs()
+		if err != nil {
+			return nil, nil, err
+		}
+		return src.store.recordCache(d).readShared(path, newValue)
+	}
 	f, err := src.records.Load(path, func(path string) (recordFile, error) {
 		data, value, err := readRecordFile(path, newValue)
 		return recordFile{data: data, value: value}, err

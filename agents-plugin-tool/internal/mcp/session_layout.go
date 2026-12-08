@@ -255,10 +255,13 @@ func readRecordFileCached(path string, newValue func() any) ([]byte, any, error)
 }
 
 // readOnlyReader is the reader of read-only loads: the store's readFile seam
-// when a test set one, otherwise readRecordFileCached.
-func (s *sessionStore) readOnlyReader() recordFileReader {
+// when a test set one, then shared RAM, otherwise readRecordFileCached.
+func (s *sessionStore) readOnlyReader(d sessionDirs) recordFileReader {
 	if s.readFile != nil {
 		return s.readFile
+	}
+	if c := s.recordCache(d); c != nil {
+		return c.read
 	}
 	return readRecordFileCached
 }
@@ -352,7 +355,7 @@ func writeRawPart(raw io.Writer, part recordPart, data []byte) {
 // readRecord is loadRecord for a read-only caller: ok is false for any
 // unreadable record.
 func (s *sessionStore) readRecord(d sessionDirs, key string, parts recordPart) (sessionRecord, bool) {
-	record, _, err := loadRecordWith(d, key, parts, nil, s.readOnlyReader())
+	record, _, err := loadRecordWith(d, key, parts, nil, s.readOnlyReader(d))
 	return record, err == nil
 }
 
@@ -361,6 +364,7 @@ func (s *sessionStore) readRecord(d sessionDirs, key string, parts recordPart) (
 // order, and removes the file of an empty part. The caller holds s.mu and the
 // key's record lock.
 func (s *sessionStore) writeParts(d sessionDirs, key string, record *sessionRecord, parts recordPart) error {
+	c := s.recordCache(d)
 	for _, part := range recordParts {
 		if parts&part == 0 {
 			continue
@@ -370,6 +374,9 @@ func (s *sessionStore) writeParts(d sessionDirs, key string, record *sessionReco
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+			if c != nil {
+				c.putMissing(path)
+			}
 			continue
 		}
 		payload, err := json.Marshal(record.partValue(part))
@@ -378,6 +385,9 @@ func (s *sessionStore) writeParts(d sessionDirs, key string, record *sessionReco
 		}
 		if err := s.writeFileAtomic(path, payload); err != nil {
 			return err
+		}
+		if c != nil {
+			c.put(path, payload)
 		}
 	}
 	return nil
@@ -405,18 +415,21 @@ func (s *sessionStore) migrateRecord(d sessionDirs, key string, record *sessionR
 		if err := s.writeFileAtomic(d.partPath(key, partWhiteboard), board); err != nil {
 			return err
 		}
+		if c := s.recordCache(d); c != nil {
+			c.put(d.partPath(key, partWhiteboard), board)
+		}
 	}
 	record.SchemaVersion = sessionRecordSchemaVersion
 	if err := s.writeParts(d, key, record, partAll&^partWhiteboard); err != nil {
 		return err
 	}
-	removeLegacyRecord(d, key)
+	s.removeLegacyRecord(d, key)
 	return nil
 }
 
 // removeLegacyRecord deletes a boardless legacy record once the split record
 // is in place; board-bearing representations are preserved for rollback.
-func removeLegacyRecord(d sessionDirs, key string) {
+func (s *sessionStore) removeLegacyRecord(d sessionDirs, key string) {
 	data, err := wsstate.ReadFileOnce(d.legacyPath(key))
 	if err != nil {
 		return
@@ -428,7 +441,11 @@ func removeLegacyRecord(d sessionDirs, key string) {
 	if board := original["whiteboard"]; len(board) > 0 && string(board) != "null" {
 		return // board-bearing legacy files are immutable rollback snapshots
 	}
-	_ = os.Remove(d.legacyPath(key))
+	if err := os.Remove(d.legacyPath(key)); err == nil || errors.Is(err, fs.ErrNotExist) {
+		if c := s.recordCache(d); c != nil {
+			c.putMissing(d.legacyPath(key))
+		}
+	}
 }
 
 // claimKey creates key's record in the split layout from the key.json payload,
@@ -465,10 +482,20 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 		if err == nil {
 			err = writeClaimFile(d.partPath(key, partKey), payload)
 		}
+		if c := s.recordCache(d); c != nil {
+			if err == nil {
+				c.put(d.partPath(key, partKey), payload)
+			} else {
+				c.forgetKey(key)
+			}
+		}
 		unlock() // before RemoveAll: Windows cannot delete an open lock file
 	}
 	if err != nil {
 		s.policyParent.Delete(key)
+		if c := s.recordCache(d); c != nil {
+			c.forgetKey(key)
+		}
 		os.RemoveAll(dir) // do not leave a half-written claim behind
 		return false, err
 	}
@@ -603,19 +630,20 @@ func activityMark(d sessionDirs, key string) (string, os.FileInfo, bool) {
 // the stat or Chtimes failed so a later call retries as before.
 func (s *sessionStore) touch(d sessionDirs, key string) {
 	now := s.clock()
-	s.touchMu.Lock()
-	prev, hadPrev := s.lastTouched[key]
+	g := s.touchGuard(d)
+	g.touchMu.Lock()
+	prev, hadPrev := g.lastTouched[key]
 	if hadPrev {
 		if elapsed := now.Sub(prev); elapsed >= 0 && elapsed < touchGuardWindow {
-			s.touchMu.Unlock()
+			g.touchMu.Unlock()
 			return
 		}
 	}
-	if s.lastTouched == nil {
-		s.lastTouched = map[string]time.Time{}
+	if g.lastTouched == nil {
+		g.lastTouched = map[string]time.Time{}
 	}
-	s.lastTouched[key] = now
-	s.touchMu.Unlock()
+	g.lastTouched[key] = now
+	g.touchMu.Unlock()
 
 	path, info, ok := activityMark(d, key)
 	if !ok {
@@ -641,41 +669,45 @@ func (s *sessionStore) touch(d sessionDirs, key string) {
 // Chtimes, restoring the entry it replaced. It leaves the entry alone when
 // another party (claimKey, a sweep, a concurrent touch) changed it since.
 func (s *sessionStore) releaseTouchClaim(key string, claim, prev time.Time, hadPrev bool) {
-	s.touchMu.Lock()
-	defer s.touchMu.Unlock()
-	if cur, ok := s.lastTouched[key]; !ok || !cur.Equal(claim) {
+	g := s.touchState()
+	g.touchMu.Lock()
+	defer g.touchMu.Unlock()
+	if cur, ok := g.lastTouched[key]; !ok || !cur.Equal(claim) {
 		return
 	}
 	if hadPrev {
-		s.lastTouched[key] = prev
+		g.lastTouched[key] = prev
 	} else {
-		delete(s.lastTouched, key)
+		delete(g.lastTouched, key)
 	}
 }
 
 func (s *sessionStore) recordLastTouched(key string, at time.Time) {
-	s.touchMu.Lock()
-	if s.lastTouched == nil {
-		s.lastTouched = map[string]time.Time{}
+	g := s.touchState()
+	g.touchMu.Lock()
+	if g.lastTouched == nil {
+		g.lastTouched = map[string]time.Time{}
 	}
-	s.lastTouched[key] = at
-	s.touchMu.Unlock()
+	g.lastTouched[key] = at
+	g.touchMu.Unlock()
 }
 
 func (s *sessionStore) clearLastTouched(key string) {
-	s.touchMu.Lock()
-	delete(s.lastTouched, key)
-	s.touchMu.Unlock()
+	g := s.touchState()
+	g.touchMu.Lock()
+	delete(g.lastTouched, key)
+	g.touchMu.Unlock()
 }
 
 func (s *sessionStore) sweepLastTouched(now time.Time) {
-	s.touchMu.Lock()
-	for k, at := range s.lastTouched {
+	g := s.touchState()
+	g.touchMu.Lock()
+	for k, at := range g.lastTouched {
 		if elapsed := now.Sub(at); elapsed < 0 || elapsed >= touchGuardWindow {
-			delete(s.lastTouched, k)
+			delete(g.lastTouched, k)
 		}
 	}
-	s.touchMu.Unlock()
+	g.touchMu.Unlock()
 }
 
 // writeFileAtomic replaces path via a temp file in its directory and the

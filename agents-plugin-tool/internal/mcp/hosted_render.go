@@ -23,7 +23,8 @@ import (
 // PreferNativeSubagent selects the native-first wording of the text the lead
 // executes itself (nativeFirstTerminology).
 type HostedRender struct {
-	Version string
+	SessionRecords *SessionRecordCaches
+	Version        string
 	// InstalledCatalogHash is the catalog in the permanent launch prompt.
 	InstalledCatalogHash string
 	Harness              string
@@ -69,7 +70,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	if records == nil {
 		records = emptyRecordReader{}
 	}
-	s := NewServerWithOptions(ServerOptions{Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records})
+	s := NewServerWithOptions(ServerOptions{SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records})
 	// The harness is declared here, not detected: a name the detection list
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.
