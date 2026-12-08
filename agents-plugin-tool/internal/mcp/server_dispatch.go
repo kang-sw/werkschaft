@@ -485,7 +485,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "worktree.remove":
 		return s.handleWorktreeRemove(req.ID, params.Arguments)
 	case "worktree.list":
-		return s.handleWorktreeList(req.ID, params.Arguments)
+		return s.handleWorktreeList(ctx, req.ID, params.Arguments)
 	case "git.commit":
 		return s.handleGitCommit(ctx, req.ID, params.Arguments, params.Meta)
 	case "project_tree":

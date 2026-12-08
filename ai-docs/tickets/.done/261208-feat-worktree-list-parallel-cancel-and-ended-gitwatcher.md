@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: af2c34d5b8774beb
 sage-review-completeness-reviewed: af2c34d5b8774beb
+completed: 2026-12-08
 ---
 
 # Worktree List Cancellation/Parallelization and Ended-Session gitWatcher Exclusion
@@ -53,6 +54,10 @@ Live performance diagnosis on 2026-12-08 (Windows with AhnLab V3) identified two
    - Gate `gitWatch` on `s.EndedAt == ""`: ended historical sessions do not call `d.git.watch` or `d.git.watchFresh`, so they start no `gitWatcher` goroutine and trigger no 3–5 minute `git status` polling.
    - `gitWatch` is evaluated once when the SSE/WebSocket stream opens (`sse.go#L298-L313`): if an ended session is later resumed (`EndedAt` clears) while an already-open tab stays connected, periodic `gitWatcher` polling resumes on stream reconnect.
    - When `s.EndedAt != ""` and no live session watches `s.Project`, `d.git.badge(view.Project)` (`gitbadge.go#L440-L451`) returns `&GitBadge{State: gitPending, Root: root}` (0 `git` spawns). `dashboard-gitpage.js#L70-L95` already handles `data-state="pending"` cleanly without marking `data-norepo`, opening the Git page explicitly still serves on-demand `GET /s/<reply-id>/git/status` (`gitdrawer.go#L161-L175`) without starting background polling (`POST /s/<reply-id>/git` at `gitbadge.go#L554-L575` is a 204 no-op when unwatched; `d.git.follow` at `gitbadge.go#L404-L426` is already a no-op when `r == nil || r.viewers == 0`).
+
+6. **Mandatory owner scope override (2026-12-08 12:06 KST):**
+   - owner dropped ended-session gitWatcher edit. Omit the `wsdashboard/sse.go` guard and every related gitWatcher/SSE test. Phase 1 implements only the worktree-list admin-dir optimization, request cancellation/30s timeout, and bounded four-worker listing. This overrides the earlier ended-session scope and verification entries.
+   - Preserve hosted callers' Git environment semantics as well as the daemon `GIT_DIR` guard: `Server.gitRunner` uses the caller environment (`internal/mcp/process_env.go:411-416,460-462`), and `ExecRunner` applies its `Env` overlay (`internal/wsgit/git.go:33-52`). Admin discovery must fall back to Git for a caller/runner `GIT_DIR` override too.
 
 ## Constraints
 
@@ -111,3 +116,34 @@ Live performance diagnosis on 2026-12-08 (Windows with AhnLab V3) identified two
    - Extend `agents-plugin-tool/internal/wsdashboard/gitbadge_test.go`: verify an ended session (`Registration{EndedAt: "..."}`) opening `/s/<reply-id>/events` creates 0 `gitWatcher` roots (`watched(f.d.git) == 0`) and triggers 0 `gitRead` calls while still serving the stream cleanly, while a live session continues watching normally.
    - Run full `w5090` verification across touched packages + `wstestutil` ratchet:
      `D:/sys_lock.sh remote w5090 parallel-run ticket-a 15 --sync '<wt>' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsgit ./internal/mcp ./internal/wsdashboard ./internal/wstestutil'`
+
+### Result (9c130d3c6) - 2026-12-08
+
+Implemented Phase 1's worktree-list scope in `9c130d3c6ad3239b69f608f2de58bea076e384cf`.
+
+- **Owner override:** owner dropped ended-session gitWatcher edit. No `internal/wsdashboard/sse.go` changes or SSE/gitWatcher tests were made; the earlier ended-session plan and acceptance entries are superseded by Decision 6.
+- Exported `wsgit.WorktreeAdminDirNoSpawn`, preserving resolution when the referenced admin directory is missing. MCP alone checks that the resolved target is a directory before using the fast path. Marker and lease reads share one admin-dir resolution.
+- Preserved caller Git environment semantics by falling back for effective `ExecRunner.Environ`/`Env` `GIT_DIR` overrides, in addition to the daemon environment guard.
+- Propagated request context with a 30-second handler timeout. Listing uses at most four workers, joins them before returning cancellation, returns no partial entries on cancellation, and sorts completed entries by `Path`. Existing background trash-sweep lifecycle is unchanged.
+- New event-gated tests verify cancellation during discovery/status/log, expired handler context, bounded concurrency, identical serial facts and deterministic ordering, fallback behavior, and real marker/lease reads. Counting-runner evidence: normal description **4 -> 2 Git commands per worktree** (zero rev-parse); fallback uses three commands with one shared rev-parse; dashboard fixture uses **4 total commands for three entries vs baseline 10**. Four concurrent workers produced nine sorted entries matching serial facts. Tests are in a new sibling `worktree_list_parallel_test.go` rather than enlarging the existing list test file.
+
+**Verification:** All Go checks ran on `w5090` through `D:/sys_lock.sh remote w5090 parallel-run`, with `--sync` inside the slot and the local checkout clean and frozen at the source commit. No local Go tests or heavy builds ran. Full fetched outputs were read; logs are retained locally under ignored `.tests/worktree-list/`.
+
+| Remote command (from agents-plugin-tool; WS_MCP_NAMESPACE unset) | Evidence |
+|---|---|
+| `go test -v -count=1 -run "Worktree\|Pool\|PorcelainPaths\|ReturnShape" ./internal/wsgit/... ./internal/mcp/...` | `targeted.log`: 397 PASS records including subtests, **0 FAIL / 0 SKIP**, three package summaries OK |
+| Same command with `-race` | `race.log`: 397 PASS records including subtests, **0 FAIL / 0 SKIP**, three package summaries OK; no race reports |
+| `go test -v -race -count=1 -run "^TestTestwaitRatchet$" ./internal/wstestutil/...` | `ratchet.log`: 1 PASS, **0 FAIL / 0 SKIP**; parsed 2884 test files |
+| `go test -v -race -count=1 -run "CheckoutRegistrationGone\|ContainingCheckouts\|BoundBeforeRelease" ./internal/wsgit/...` | `registration-regression.log`: 4 PASS, **0 FAIL / 0 SKIP**; existing missing-admin regression unchanged |
+| `go vet ./...` | `vet-linux.log`: exit 0, no diagnostics |
+| `GOOS=windows go vet ./...` | `vet-windows.log`: exit 0, no diagnostics |
+
+The primary remote job `e9534e0601a7432a82767fc23c3b58b8` and supplemental job `9188b5827a7e4223af1a82b6684b9a77` both exited 0. Remote frontend/package asset preparation also exited 0; generated assets were not committed. Local gofmt and `git diff --check` passed.
+
+**Independent review:** `code-review-lite` independently inspected `develop...HEAD` at the source commit. Verdict **clean**, no Critical/Important findings; full artifact read: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@439570fb/review-paths/d43b6c49-01-findings.md`.
+
+**Compatibility:** T0; tool schemas, JSON shapes, marker/lease formats, and registration-removal semantics remain unchanged. The final ticket-only closure does not change verified source inputs.
+
+**Unresolved:** none.
+
+**Omitted:** ended-session gitWatcher edit and all related tests per owner override; live-daemon worktree.list and Windows latency measurements per owner prohibition; merge/push reserved for the lead.

@@ -350,7 +350,11 @@ func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) r
 	return toolTextResponse(id, result.text(), nil)
 }
 
-func (s *Server) handleWorktreeList(id json.RawMessage, args map[string]any) response {
+const worktreeListTimeout = 30 * time.Second
+
+func (s *Server) handleWorktreeList(ctx context.Context, id json.RawMessage, args map[string]any) response {
+	ctx, cancel := context.WithTimeout(ctx, worktreeListTimeout)
+	defer cancel()
 	key, err := s.requireLeadSessionKey("worktree.list", args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -362,7 +366,7 @@ func (s *Server) handleWorktreeList(id json.RawMessage, args map[string]any) res
 		return toolTextResponse(id, "", fmt.Errorf("worktree.list: %w", err))
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), entry.root, poolRV.Value)
-	result, err := listPoolWorktrees(context.Background(), s.gitRunner(), entry.root, poolRV.Value, s.sessions.recordMtime)
+	result, err := listPoolWorktrees(ctx, s.gitRunner(), entry.root, poolRV.Value, s.sessions.recordMtime)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
