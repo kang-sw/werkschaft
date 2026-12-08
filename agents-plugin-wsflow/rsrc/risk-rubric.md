@@ -1,4 +1,4 @@
-# Risk Rubric
+### Risk Rubric
 
 Grade the unit of work holistically across four axes before picking a worker
 tier (use the tier anchors below as holistic guidance, not a mechanical count):

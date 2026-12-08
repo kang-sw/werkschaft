@@ -2,6 +2,11 @@
 kind: print
 includes:
   - native-spawn-binding
+  - ticket-section
+  - delegate-section
+  - run-section
+  - risk-rubric
+  - review-section
 variables:
   - WorkflowLang
   - ExploreAgent
@@ -14,6 +19,13 @@ variables:
 > `{{.SkillNamespace}}:lead-revive` once with that key.
 
 ## On: invoke
+
+Core flows (`{{.SkillNamespace}}:lead-ticket`,
+`{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`,
+`{{.SkillNamespace}}:lead-review`) are embedded below; their commands trigger
+the matching section directly without calling `{{.McpNamespace}}/playbook.read`.
+Delegation preferences route work through these flows and their designated
+handlers or workers—never around them.
 
 Load this manual as the workflow reference, then continue the invoking skill
 without a standalone acknowledgement.
@@ -132,12 +144,16 @@ short confirmations or single-line answers):
 
 ### Spawning helpers
 
-- Running and reading project commands → `ops-runner[:<size>]` through
-  the bundled launch below. Hosted launches pass `authority: "workdir-write"`
+When a flow below specifies **Bundled launch** `<stem>[:<group>][:<size>]`
+(with its `authority`, and optional `worktree`), dispatch it via the hosted
+bundled launch or native explicit render path below:
+
+- Running and reading project commands → **Bundled launch** `ops-runner[:<size>]`.
+  Hosted launches pass `authority: "workdir-write"`
   explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
   native subagents use the host's write-capable permissions for the checkout.
 - Reader-facing prose (release notes, guides, announcements, tutorials) →
-  `prose-writer[:<size>]` via the same bundled launch and write authority.
+  **Bundled launch** `prose-writer[:<size>]` with write authority.
   Keep code, tests, and mechanical edits on implementation playbooks.
 
 - Direct search for a known target. For scoped questions that benefit from an
@@ -152,10 +168,10 @@ short confirmations or single-line answers):
   Render against the worker's checkout when it differs from yours. Apply
   `### Choosing a tier` to either spawn form.
 - For hosted bundled launches, use
-  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<size>]",
+  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]",
   session_key: <your key>, prompt: <task>)` when current discovery advertises
-  it (`tools/list` or `{{.McpNamespace}}/call` on your surface). Use `worktree`
-  for an acquired checkout and request write authority when the task needs it.
+  it (`tools/list` or `{{.McpNamespace}}/call` on your surface).
+  Pass authority explicitly when write access is required, and pass worktree for an acquired checkout.
   Choose a size explicitly for tier-less playbooks. Use the configured role
   route to select a destination harness.
 - For a hosted launch, fall back to explicit render and plain spawn only
@@ -187,7 +203,9 @@ short confirmations or single-line answers):
   fallback → `{{.McpNamespace}}/playbook.render` with the lead
   `session_key`; give the subagent the returned path and spawn it with the
   tier and bindings the render returns. Delegate works in another worktree →
-  select that worktree at render time.
+  select that worktree at render time. Native prompts start with
+  `Read <rendered-path> as your system prompt.` (and use the host's
+  write-capable permissions when the flow specifies `workdir-write`).
 
 ### Choosing a tier
 

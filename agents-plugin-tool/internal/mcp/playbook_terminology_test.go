@@ -143,7 +143,7 @@ func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
 
 	cases := map[string][]string{
 		"lead-workflow-manual": {"ExploreAgent"},
-		"lead-run":             {"SpawnIdiom"},
+		"lead-run":             {}, // Bundled launch uses the manual's shared binding.
 		"ticket-worker":        {"ExploreAgent", "SpawnIdiom", "ContinueIdiom"},
 	}
 	for name, variableNames := range cases {
@@ -156,6 +156,9 @@ func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
 				if !strings.Contains(body, piTerm[variableName]) {
 					t.Errorf("body missing Pi %s %q:\n%s", variableName, piTerm[variableName], body)
 				}
+			}
+			if name == "lead-run" && !strings.Contains(body, "**Bundled launch**") {
+				t.Fatal("Run must use the manual's shared launch binding")
 			}
 		})
 	}

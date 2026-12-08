@@ -49,7 +49,41 @@ RETIRED_SKILL_NAMES = (
 )
 
 
+def playbook_source(name):
+    if name in {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}:
+        return (RSRC_DIR / f"{name[5:]}-section.md").read_text(encoding="utf-8")
+    return (RSRC_DIR / name / f"{name}.md").read_text(encoding="utf-8")
+
+
 class SkillDispatchContractsTest(unittest.TestCase):
+    def test_core_flows_share_flat_manual_sections(self):
+        manual = playbook_source("lead-workflow-manual")
+        includes = manual.split("includes:\n", 1)[1].split("variables:", 1)[0]
+        self.assertEqual(includes.splitlines(), [
+            "  - native-spawn-binding", "  - ticket-section", "  - delegate-section",
+            "  - run-section", "  - risk-rubric", "  - review-section",
+        ])
+        for name in ("ticket", "delegate", "run", "review"):
+            source = (RSRC_DIR / f"lead-{name}" / f"lead-{name}.md").read_text(encoding="utf-8")
+            expected = f"---\nkind: print\nincludes:\n  - {name}-section\n"
+            if name == "run":
+                expected += "  - risk-rubric\n"
+            self.assertEqual(source, expected + "---\n")
+            self.assertTrue(playbook_source(f"lead-{name}").startswith(
+                f"## {name.title()} ({{{{.SkillNamespace}}}}:lead-{name})\n"))
+        for anchor in (
+            "{{.ExploreAgent}} at the tier the question needs (`### Choosing a tier`).",
+            "give the subagent the returned path and spawn it with the\n  tier and bindings the render returns.",
+            "- A rendered playbook → the tier its render recommends, passed as returned;\n  a role tier such as `ticket-worker:large` is valid there.\n",
+            "- Discussion keeps no counter. After compaction, continue from the highest ID\n  the summary shows; a collision with an ID the summary dropped is accepted.",
+            "<!-- ws:override:UserPreferenceSection desc=\"user standing preferences for communication, terminology, and workflow behavior\" -->\nUse the project's terminology and communication style.\n<!-- ws:/override:UserPreferenceSection -->",
+            "### Discussion\n",
+        ):
+            self.assertIn(anchor, manual)
+        self.assertIn("<!-- ws:override:TicketQueueWhiteboard -->\n<!-- ws:/override:TicketQueueWhiteboard -->",
+                      playbook_source("lead-ticket"))
+        self.assertTrue((RSRC_DIR / "risk-rubric.md").read_text(encoding="utf-8").startswith("### Risk Rubric\n"))
+
     def test_document_audit_preserves_dispatch_boundary(self):
         shim = (SKILLS_DIR / "lead-audit-doc" / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("allow_implicit_invocation: false", shim)
@@ -69,7 +103,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
     def test_worker_selection_and_retry_use_tier_and_scale(self):
         classifier = (RSRC_DIR / "ticket-classifier" / "ticket-classifier.md").read_text(encoding="utf-8")
         self.assertIn("tier: medium | large | xlarge\nscale: bounded | large", classifier)
-        lead = (RSRC_DIR / "lead-run" / "lead-run.md").read_text(encoding="utf-8")
+        lead = playbook_source("lead-run")
         rows = [line.strip().split("|")[1:-1] for line in lead.splitlines()
                 if line.strip().startswith("|")]
         rows = [[cell.strip() for cell in row] for row in rows]
@@ -104,7 +138,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertIn(anchor, elevated)
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
             self.assertNotIn(banned, elevated)
-        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        lead = playbook_source("lead-delegate")
         mutation = lead.split("- Hand edits of source, tests, mechanical docs, or configuration", 1)[1].split("- Anything else", 1)[0]
         for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>", "`recommended-tier:` passed as returned",
                        "`recommended-model:` / `recommended-reasoning-effort:`"):
@@ -112,16 +146,16 @@ class SkillDispatchContractsTest(unittest.TestCase):
 
     def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
         def body(name):
-            return (RSRC_DIR / name / f"{name}.md").read_text(encoding="utf-8")
+            return playbook_source(name)
 
         contracts = {
             "lead-workflow-manual": (
-                "`prose-writer[:<size>]` via the same bundled launch and write authority",
+                '**Bundled launch** `prose-writer[:<size>]` with write authority.',
                 "Keep code, tests, and mechanical edits on implementation playbooks.",
             ),
             "lead-delegate": (
-                "`prose-writer[:<size>]` via the manual's",
-                "bundled launch with write authority. Split mixed code-and-prose tasks:",
+                '**Bundled launch** `prose-writer[:<size>]`, authority: "workdir-write"',
+                "Split mixed code-and-prose tasks:",
                 "code first (`delegate-implementer`), then prose against the landed change.",
             ),
             "ticket-worker": (
@@ -150,12 +184,13 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn("delegates: false", body("ship-handler").split("---", 2)[1])
 
     def test_command_delegation_routes_before_hand_edits_with_write_authority(self):
-        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        lead = playbook_source("lead-delegate")
         commands, edits = lead.split("- Command execution", 1)[1].split("- Hand edits", 1)
-        self.assertIn('playbook: "ops-runner[:<size>]"', commands)
-        self.assertIn('name: "ops-runner[:<size>]"', commands)
-        self.assertEqual(commands.count('authority: "workdir-write"'), 2)
-        self.assertIn("host's write-capable permissions", commands)
+        self.assertIn('**Bundled launch** `ops-runner[:<size>]`', commands)
+        self.assertEqual(commands.count('authority: "workdir-write"'), 1)
+        manual = playbook_source("lead-workflow-manual")
+        self.assertIn("host's write-capable permissions", manual)
+        self.assertIn('explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback', manual)
         self.assertIn("non-force pushing command-produced output", commands)
         self.assertNotIn("delegate-implementer", commands)
         self.assertIn("delegate-implementer:<size>", edits)
@@ -169,12 +204,18 @@ class SkillDispatchContractsTest(unittest.TestCase):
         paths.append(RSRC_DIR / "worker-stop-protocol.md")
         for path in paths:
             with self.subTest(path=path.name):
-                body = path.read_text(encoding="utf-8")
+                body = playbook_source(path.stem) if path.stem.startswith("lead-") else path.read_text(encoding="utf-8")
+                if path.stem in {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}:
+                    self.assertIn("**Bundled launch**", body)
+                    body = playbook_source("lead-workflow-manual")
                 hosted = body.split("<!-- ws:hosted-only:start -->", 1)[1]
                 hosted, explicit = hosted.split("<!-- ws:hosted-only:end -->", 1)
                 self.assertIn("current discovery advertises", hosted)
                 self.assertIn("{{.McpNamespace}}/agent.spawn_playbook(", hosted)
-                self.assertRegex(hosted, r"capability\s+miss")
+                if path.stem in {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}:
+                    self.assertIn("current discovery omits the tool", hosted)
+                else:
+                    self.assertRegex(hosted, r"capability\s+miss")
                 self.assertIn("{{.McpNamespace}}/playbook.render", explicit)
                 self.assertNotIn('playbook: "delegate-implementer', hosted)
 
@@ -198,25 +239,21 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertNotRegex(stripped, r"\n\s*[;,.]")
 
     def test_hosted_lead_run_delegates_queue_preparation_inline(self):
-        lead = (RSRC_DIR / "lead-run" / "lead-run.md").read_text(encoding="utf-8")
-        blocks = re.findall(r"<!-- ws:hosted-only:start -->(.*?)<!-- ws:hosted-only:end -->", lead, re.S)
+        lead = playbook_source("lead-run")
         for stem, authority in {
             "ticket-selector": "read-only",
             "ticket-fact-populator": "workdir-write",
             "ticket-classifier": "read-only",
         }.items():
             with self.subTest(stem=stem):
-                block, = [block for block in blocks if f'agent.spawn_playbook(playbook: "{stem}"' in block]
-                self.assertIn("current discovery advertises", block)
-                self.assertIn(f'authority: "{authority}"', block)
-                self.assertIn("capability miss", block)
+                self.assertIn(f'**Bundled launch** `{stem}`, authority: "{authority}"', lead)
+        self.assertIn("both hosted bundled launches and native explicit render names", lead)
 
     def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
-        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        lead = playbook_source("lead-delegate")
         self.assertIn("context: {plan_stem:", lead)
         self.assertIn("write the brief into that file\n  before spawning", lead)
-        self.assertIn('playbook: "delegate-report:<size>"', lead)
-        self.assertIn('playbook.render(name: "delegate-report:<size>"', lead)
+        self.assertIn('**Bundled launch** `delegate-report:<size>`, authority: <assignment authority>', lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
         self.assertIn('playbook.render(name: "delegate-implementer:<size>"', elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)

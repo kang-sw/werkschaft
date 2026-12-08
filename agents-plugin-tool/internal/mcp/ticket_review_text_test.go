@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
@@ -92,12 +93,12 @@ func TestTicketKnobOverridePoints(t *testing.T) {
 	}
 	for point, name := range points {
 		t.Run(point, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", name, name+".md"))
+			pb, err := wsrsrc.LoadFS(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")), name, "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Count(string(data), "<!-- ws:override:"+point+" -->") != 1 ||
-				strings.Count(string(data), "<!-- ws:/override:"+point+" -->") != 1 {
+			if strings.Count(pb.Body, "<!-- ws:override:"+point+" -->") != 1 ||
+				strings.Count(pb.Body, "<!-- ws:/override:"+point+" -->") != 1 {
 				t.Fatal("expected one marker pair")
 			}
 			knob, value := wsconfig.ItemTicketReviewAutoAck, "off"

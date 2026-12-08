@@ -12,8 +12,8 @@ import (
 func TestPlaybookProseDispatchRendersHostedAndNative(t *testing.T) {
 	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
 	contracts := map[string][]string{
-		"lead-workflow-manual":   {"`prose-writer[:<size>]` via the same bundled launch and write authority.", "Keep code, tests, and mechanical edits on implementation playbooks."},
-		"lead-delegate":          {"bundled launch with write authority. Split mixed code-and-prose tasks:", "code first (`delegate-implementer`), then prose against the landed change."},
+		"lead-workflow-manual":   {"**Bundled launch** `prose-writer[:<size>]` with write authority.", "Keep code, tests, and mechanical edits on implementation playbooks."},
+		"lead-delegate":          {"**Bundled launch** `prose-writer[:<size>]`, authority: \"workdir-write\", prompt: <assignment>. Split mixed code-and-prose tasks:", "code first (`delegate-implementer`), then prose against the landed change."},
 		"ticket-worker":          {"and spawn `prose-writer:<size>` by ", " with write access; keep", "code, tests, integration, verification, commit, and `### Result` with you.", "Never send mixed code-and-prose work to `prose-writer`."},
 		"ticket-worker-elevated": {"`prose-writer:<size>` (split mixed code-and-prose work into separate code", "and prose leaves; never assign a code phase to `prose-writer`). Spawn by"},
 		"lead-ship":              {"Resolves: <follow-up ids> | none. Lead steps: <step names> | none.", "there, run `prose-writer` in the release checkout (`authority: \"workdir-write\"`)", "and return the result to resume the handler."},

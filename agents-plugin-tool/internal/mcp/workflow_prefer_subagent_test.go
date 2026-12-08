@@ -143,9 +143,9 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 			t.Fatalf("prefer-subagent manual render missing %q:\n%s", want, onText)
 		}
 	}
-	for _, retired := range []string{"lead-prefer-subagent", "Maximum-delegation posture", "\n# Delegate\n", "## Assignment"} {
+	for _, retired := range []string{"lead-prefer-subagent", "Maximum-delegation posture", "\n# Delegate\n"} {
 		if strings.Contains(onText, retired) {
-			t.Fatalf("manual must contain only an invocation hint, found %q", retired)
+			t.Fatalf("manual must omit the retired delegation posture, found %q", retired)
 		}
 	}
 	if strings.Contains(onText, "ws:override:") || strings.Contains(onText, "ws:/override:") {
@@ -165,6 +165,16 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 	}))
 	if strings.Contains(offAgainText, "Use `ws:lead-delegate` for bounded investigation") {
 		t.Fatalf("global off workflow.prefer_subagent must remove appended lead-prefer-subagent:\n%s", offAgainText)
+	}
+	// The knob adds only its invocation hint; the embedded flows stay intact.
+	const hint = "Use `ws:lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean."
+	if strings.Count(onText, hint) != 1 || strings.Replace(onText, "\n\n"+hint, "", 1) != offAgainText {
+		t.Fatal("prefer-subagent must change only the invocation hint")
+	}
+	helper := strings.Index(onText, "### Spawning helpers")
+	flow := strings.Index(onText, "## Ticket (ws:lead-ticket)")
+	if at := strings.Index(onText, hint); helper < 0 || flow < 0 || at < helper || at > flow {
+		t.Fatal("invocation hint must stay in the shared manual before embedded flows")
 	}
 }
 

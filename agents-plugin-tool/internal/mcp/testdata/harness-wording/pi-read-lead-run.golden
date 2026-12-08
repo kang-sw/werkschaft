@@ -1,28 +1,22 @@
-# Run
+## Run (ws:lead-run)
 
 One ticket per cycle: pick it, spawn one worker, act on its report, end on a
 verdict line. The worker implements and verifies; you edit no source.
 
-- A trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open
-  decision or new structure, and zero design or compatibility risk may take
-  the delegate-and-close shortcut without `ready/` promotion overhead; on
-  the user's yes, propose `ws:lead-delegate`, delegate it,
-  and close the ticket citing the commit.
+- Apply `## Delegate`'s trivial-ticket exception for the 1–2-file delegate-and-close shortcut.
 
-## Select
+### Select
 
 - A ticket named in the invocation wins. Otherwise delegate selection and
   use its `selection:` result. Pass `not-assigned` through when given.
 
+  **Bundled launch** `ticket-selector`, authority: "read-only", prompt: <selection task>.
 
-  For native delegation or the hosted fallback, call
-  `ws/playbook.render(name: "ticket-selector", session_key:
-  <your key>)` and spawn with the returned prompt path and recommended tier.
 - `selection: ready/ empty` → relay `backlog:` and `backlog_omitted:`,
   propose `ws:lead-ticket`, end the turn.
 - `selection: stop: <reason>` → relay the reason, end the turn.
 
-## Spawn
+### Spawn
 
 1. `ws/tickets.query(ticket_stem: "<stem>", format: "json")`:
    - `dispatch_blocked` → report the blocking stem, end the turn.
@@ -36,9 +30,7 @@ verdict line. The worker implements and verifies; you edit no source.
      once, commit its edit, and re-query. Still absent or incomplete →
      report the ticket and end the turn.
 
-
-     For native delegation or the hosted fallback, render
-     `ticket-fact-populator` and spawn with its returned path and tier.
+     **Bundled launch** `ticket-fact-populator`, authority: "workdir-write", prompt: <ticket task>.
 2. Assign the worker tier:
    - You already hold this ticket's context in this session → grade its risk
      directly with the Risk Rubric below (`risk.*` rows are hints, not a
@@ -47,9 +39,7 @@ verdict line. The worker implements and verifies; you edit no source.
      batch) → delegate classification with
      `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
 
-
-     For native delegation or the hosted fallback, render
-     `ticket-classifier` and spawn with its returned path and tier.
+     **Bundled launch** `ticket-classifier`, authority: "read-only", prompt: <ticket task>.
 
      Use its `tier:` and `scale:` to pick the worker row and its `brief:` for user-facing
      context without reading the ticket body yourself; if `flags:` names a
@@ -69,12 +59,13 @@ verdict line. The worker implements and verifies; you edit no source.
    only on explicit user takeover instruction.
 4. Spawn one worker that can spawn children.
 
-
-   For native delegation or the hosted fallback, call
-   `ws/playbook.render(name: <row's playbook key>, session_key:
-   <your key>)`. Pass
-   the path and returned tier through spawning a subagent. A native prompt
-   starts with `Read <rendered-path> as your system prompt.`
+   **Bundled launch** `<row's playbook key>`, authority: "workdir-write", prompt: <task block>.
+   The row's playbook key already carries any size. When the ticket's primary
+   deliverable is UI, visual, or interactive behavior (a mixed ticket counts
+   when that behavior dominates), insert the `design` group:
+   `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>`.
+   Pure logic, backend, and data tickets keep each playbook's default group.
+   Apply the `:design:` group in both hosted bundled launches and native explicit render names.
 
 5. The task block includes any line **Handle the report** adds:
 
@@ -87,7 +78,7 @@ verdict line. The worker implements and verifies; you edit no source.
    housekeeping uses the manual's `housekeeping` worktree, released before
    merge).
 
-## Handle the report
+### Handle the report
 
 - Missing or malformed report block → show the raw report, end the turn.
 - Digest for the user in their language: status, what landed, key decisions,
@@ -105,13 +96,7 @@ verdict line. The worker implements and verifies; you edit no source.
   → `ws:lead-delegate`. If `tickets.query` showed a `parent:`
   epic and this was its last open child → surface the epic for a close
   decision.
-  A `review_watermark` refusal → run `ws:lead-review` over
-  the reported range, or propose a user-approved debt reset using the
-  workflow manual's branch-integration routes; commit the ledger stamp on
-  the track before retrying. Use `watermark_override` only with the user's
-  explicit approval for this one merge, their reason, and the refusal's
-  `source_oid` / `target_oid` as `expected_source_oid` /
-  `expected_target_oid`.
+  A `review_watermark` refusal → apply `### Git`'s `review_watermark` recovery routes.
 - `done` + `next: keep-branch` → do not merge (later phases stack on
   `branch`); leave `HEAD` on `branch` (merge mid-ticket only if a dependent
   ticket needs it, through the same gate).
@@ -137,20 +122,19 @@ Resume through the host's continuation mechanism; if none or the agent is
 gone, re-spawn with the same task block plus:
 `Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect the branch log and ticket for prior state.`
 
-## Parallel route (opt-in)
+### Parallel route (opt-in)
 
 - Runs the workflow manual's `#### Parallel mode` over ready tickets and
   needs one user approval per run (a worktree/parallel instruction counts as
   that approval; the batch is the concurrency cap).
-- Render `ticket-batch-selector` and spawn it at its recommended tier;
-  present its `batch:` for approval, or report and proceed when already
+- **Bundled launch** `ticket-batch-selector`, authority: "read-only"; present its `batch:` for approval, or report and proceed when already
   approved.
 - Per ticket: provision per the manual's `### Worktree-based work mode`,
   render the worker with `root_override: <worktree path>`, put the acquired
   branch on `Branch:`. Follow any route verdict other than `continue` as
   reported. Handle each report as it arrives.
 
-## End the turn
+### End the turn
 
 - Unanswered stop that reached the user → add a dated `## Blocked
   (YYYY-MM-DD)` note on the ticket so the next selection skips it.
@@ -160,7 +144,7 @@ gone, re-spawn with the same task block plus:
   - `Ready queue still has advanceable tickets — next cycle: ws:lead-run.`
   - `Ready queue is empty — prepare a todo or idea ticket with ws:lead-ticket before re-invoking ws:lead-run.`
 
-# Risk Rubric
+### Risk Rubric
 
 Grade the unit of work holistically across four axes before picking a worker
 tier (use the tier anchors below as holistic guidance, not a mechanical count):

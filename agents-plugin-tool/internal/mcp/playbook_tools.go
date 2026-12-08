@@ -49,7 +49,7 @@ func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS
 			return "", "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
 		}
 		if enabled {
-			body += "\n\nUse `" + s.skillRef("lead-delegate") + "` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean."
+			body = injectAtSectionEnd(body, "### Spawning helpers", "Use `"+s.skillRef("lead-delegate")+"` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.")
 		}
 	}
 	return body, recommendedTier, nil
@@ -273,6 +273,18 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err
+		}
+	}
+	// Only an authenticated hosted top-level lead with a positively matched
+	// installed section gets a pointer. RenderLeadPlaybook still returns the
+	// body: the runner owns command framing and checks its installed snapshot.
+	if pointer := wsrsrc.LeadSectionPointer(name, s.skillRef(name)); pointer != "" && keyStr != "" && s.hostedSessionKey() == keyStr {
+		if entry, found := s.lookupSession(keyStr); found && entry.isTopLevelLead() {
+			if installed, ok := s.agentRecordReader().(interface {
+				InstalledLeadSection(string, string, string) bool
+			}); ok && installed.InstalledLeadSection(keyStr, name, body) {
+				return pointer + "\n\nIf the workflow manual is not in your context, load it with workflow_manual first.", nil
+			}
 		}
 	}
 	return withRecommendedTier(body, recommendedTier), nil

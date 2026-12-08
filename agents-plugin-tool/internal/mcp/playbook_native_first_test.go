@@ -416,7 +416,10 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	assertContains(t, "manual (false,true)", manualFT, "never use `invoke_subagent`", "ws/agent.spawn", "Antigravity terms risk", "never put a harness prefix before a role tier")
 	assertLacks(t, "manual (false,true)", manualFT, "your native subagent", "When a subagent started with")
 	runFT := connectionRead(t, s, f.hosted, "lead-run")
-	assertContains(t, "lead-run (false,true)", runFT, "never use `invoke_subagent`", "ws/agent.spawn", "Antigravity terms risk")
+	assertContains(t, "lead-run (false,true)", runFT, "**Bundled launch**", "authority: \"workdir-write\"")
+	if runFT != baselineRun {
+		t.Fatal("lead-run changed instead of its shared manual launch policy")
+	}
 	assertLacks(t, "lead-run (false,true)", runFT, "your native subagent", "When a subagent started with")
 	discussFT := connectionRead(t, s, f.hosted, "lead-workflow-manual")
 	assertContains(t, "lead-workflow-manual (false,true)", discussFT, "never use `invoke_subagent`", piMCPOnlyExplore, "### Discussion")
@@ -442,7 +445,9 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	assertContains(t, "manual (false,false)", manualFF, "never use `invoke_subagent`", "ws/agent.spawn", "never put a harness prefix before a role tier")
 	assertLacks(t, "manual (false,false)", manualFF, nativeFirstMarkers...)
 	runFF := connectionRead(t, s, f.hosted, "lead-run")
-	assertContains(t, "lead-run (false,false)", runFF, "never use `invoke_subagent`", "ws/agent.spawn", "never put a harness prefix before a role tier")
+	if runFF != baselineRun {
+		t.Fatal("lead-run changed instead of its shared manual launch policy")
+	}
 	assertLacks(t, "lead-run (false,false)", runFF, nativeFirstMarkers...)
 
 	// playbook.render stays untouched under every combination.
