@@ -82,6 +82,53 @@ func (f *miniFixture) ensure(t *testing.T, lead string) MiniState {
 	}
 	return st
 }
+
+func TestMiniSystemPromptWsViewPreference(t *testing.T) {
+	prompt := miniSystemPrompt("lead-reply")
+	for _, want := range []string{
+		"<ws:view>",
+		"<v:article>",
+		"<v:beat>",
+		"<v:card>",
+		"<v:kv>",
+		"<v:callout>",
+		"<v:compare>",
+		"<v:mermaid>",
+		"<v:deep>",
+		"Ctrl+Space",
+		"brief 1–2 line answers plain text",
+		"column 0 outside code fences",
+		"<script>",
+		"<iframe>",
+		`ws/convention.read(name: "ws-view")`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("mini prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestMiniEnsureRefreshesPersistedPrompt(t *testing.T) {
+	f := newMiniFixture(t)
+	owner := f.lead(t, BackendClaude)
+	state := f.ensure(t, owner)
+	mini := f.r.resident(state.MiniReplyID)
+	if mini == nil {
+		t.Fatalf("mini conversation is not resident")
+	}
+	if err := mini.update(func(rec *Record) { rec.CompanionSystemPrompt = "stale mini prompt" }); err != nil {
+		t.Fatalf("seed stale prompt: %v", err)
+	}
+	if _, err := f.manager.Ensure(context.Background(), owner); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	rec := miniRecord(t, f.r, state.MiniReplyID)
+	want := miniSystemPrompt(owner)
+	if rec.CompanionSystemPrompt != want {
+		t.Fatalf("Ensure did not refresh mini prompt:\nwant %q\ngot  %q", want, rec.CompanionSystemPrompt)
+	}
+}
+
 func miniRecord(t *testing.T, r *Runner, id string) Record {
 	t.Helper()
 	rec, ok := r.memoryRecordOf(id)

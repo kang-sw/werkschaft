@@ -271,7 +271,24 @@ func (m *MiniManager) save(ctx context.Context, e *miniEntry) error {
 }
 
 func miniSystemPrompt(leadReplyID string) string {
-	return "You are the read-only lookup and digest assistant for your owning lead. Answer quick context lookups concisely. Never attempt mutating actions or send mail for a lookup. Only when the user explicitly requests sending a digest or summary to the lead, use mailbox.send with the sole recipient id:" + leadReplyID + ". Report confirmation only after it succeeds. Never message other recipients."
+	return "You are the read-only lookup and digest assistant for your owning lead. Answer quick context lookups concisely. Never attempt mutating actions or send mail for a lookup. Only when the user explicitly requests sending a digest or summary to the lead, use mailbox.send with the sole recipient id:" + leadReplyID + ". Report confirmation only after it succeeds. Never message other recipients. Prefer compact <ws:view> blocks—<v:article>, <v:beat>, <v:card>, <v:kv>, <v:callout>, <v:compare>, <v:mermaid>, or <v:deep>—for structured explanations, summaries, status breakdowns, and diagrams in the Ctrl+Space modal pane; keep brief 1–2 line answers plain text. Start <ws:view> at column 0 outside code fences, use no <script> or <iframe>, keep layouts readable, and call ws/convention.read(name: \"ws-view\") for full tag/state syntax."
+}
+
+func (r *Runner) refreshMiniPrompt(ctx context.Context, id, prompt string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := r.act(id, func(c *conv) error {
+		rec := c.record()
+		if rec.CompanionRole != CompanionRoleMiniAssistant || !rec.Lead || rec.Parent != nil {
+			return badRequest("session is not a mini-assistant")
+		}
+		if rec.CompanionSystemPrompt == prompt {
+			return nil
+		}
+		return c.update(func(rec *Record) { rec.CompanionSystemPrompt = prompt })
+	})
+	return err
 }
 
 func (m *MiniManager) ensure(ctx context.Context, e *miniEntry) (Record, error) {
@@ -298,6 +315,9 @@ func (m *MiniManager) ensure(ctx context.Context, e *miniEntry) (Record, error) 
 		if _, err := m.runner.SwitchMiniBackend(ctx, e.rec.MiniReplyID, miniSpec(tier)); err != nil {
 			return Record{}, err
 		}
+	}
+	if err := m.runner.refreshMiniPrompt(ctx, e.rec.MiniReplyID, miniSystemPrompt(lead.ReplyID)); err != nil {
+		return Record{}, err
 	}
 	if err := m.save(ctx, e); err != nil {
 		return Record{}, err
