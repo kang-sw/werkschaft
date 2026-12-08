@@ -1,6 +1,63 @@
 package wslockremote
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
+
+// Feature tokens advertised in ControlHello.Features. Every token is additive
+// (T0): a controller checks the token before sending start and fails with an
+// actionable remote_bin_path upgrade error, except sync drivers, which
+// downgrade to the Wave 1 transport choice, and prune, which simply does not run.
+const (
+	FeatureDeadline      = "deadline"
+	FeatureFetchAlways   = "fetch_always"
+	FeatureWave2aOptions = "wave2a_options"
+	FeatureHold          = "hold"
+	FeatureSyncV2        = "sync_v2"
+	FeatureSyncSftp      = "sync_sftp"
+	FeatureProbe         = "probe"
+	FeaturePrune         = "prune"
+)
+
+// HasFeature reports whether a hello advertised token.
+func HasFeature(features []string, token string) bool { return slices.Contains(features, token) }
+
+// Start modes carried in Control.Mode on start. Empty is ModeRun so Wave 2a
+// controllers keep their behavior.
+const (
+	ModeRun   = "run"
+	ModeHold  = "hold"
+	ModeProbe = "probe"
+)
+
+// Sync modes carried in Control.SyncMode on start. Empty is incremental.
+const (
+	SyncModeIncremental = "incremental"
+	SyncModeEphemeral   = "ephemeral"
+)
+
+// Sync drivers selectable through Profile.SyncDriver. Empty is SyncDriverAuto.
+const (
+	SyncDriverAuto     = "auto"
+	SyncDriverRsync    = "rsync"
+	SyncDriverSftp     = "sftp"
+	SyncDriverTar      = "tar"
+	SyncDriverNone     = "none"
+	SyncDriverExternal = "external"
+)
+
+// Symlink policies selectable through Profile.SymlinkPolicy. Empty is
+// SymlinkPreserve, which is the Wave 1 behavior: relative in-root links are
+// recreated and escaping links fail the sync.
+const (
+	SymlinkPreserve = "preserve"
+	SymlinkSkip     = "skip"
+	SymlinkError    = "error"
+)
+
+// CircuitBreakerCPUBudget is the probe telemetry value for a CPU-budget trip.
+const CircuitBreakerCPUBudget = "cpu_budget_exceeded"
 
 const (
 	ControlHello    = "hello"
@@ -66,4 +123,18 @@ type Control struct {
 	Signal       string            `json:"signal,omitempty"`
 	Error        string            `json:"error,omitempty"`
 	Attempt      string            `json:"attempt,omitempty"`
+
+	// Wave 2b additive fields (T0; older peers ignore them).
+	Mode              string  `json:"mode,omitempty"`                 // start: run|hold|probe
+	HoldLeaseID       string  `json:"hold_lease_id,omitempty"`        // state "held"
+	SyncMode          string  `json:"sync_mode,omitempty"`            // start: incremental|ephemeral
+	SymlinkPolicy     string  `json:"symlink_policy,omitempty"`       // start: preserve|skip|error
+	ProbeCPUPercent   int     `json:"probe_cpu_percent,omitempty"`    // start (probe)
+	ProbeCPUWindowSec int     `json:"probe_cpu_window_sec,omitempty"` // start (probe)
+	CircuitBreaker    string  `json:"circuit_breaker,omitempty"`      // exit (probe)
+	CPUPercent        float64 `json:"cpu_percent,omitempty"`          // exit (probe trip)
+	WindowSec         int     `json:"window_sec,omitempty"`           // exit (probe trip)
+	ElapsedMs         int64   `json:"elapsed_ms,omitempty"`           // exit (probe trip)
+	PruneTTLHours     int     `json:"prune_ttl_hours,omitempty"`      // start
+	PruneMaxBytes     int64   `json:"prune_max_bytes,omitempty"`      // start
 }
