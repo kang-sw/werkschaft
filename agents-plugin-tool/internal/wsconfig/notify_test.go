@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -807,4 +808,270 @@ func TestNotifyUnregisterPreservesOtherCustomCacheHomeRouting(t *testing.T) {
 	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - beforeInactive; delta != 0 {
 		t.Fatalf("inactive unmapped NotifyChanged after unregistrations performed %d EvalSymlinks probes", delta)
 	}
+}
+
+func withNotifyCanonicalClock(t *testing.T) func(time.Duration) {
+	t.Helper()
+	now := time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)
+	notifyCanonicalCache.mu.Lock()
+	prev := notifyCanonicalCache.nowFn
+	notifyCanonicalCache.nowFn = func() time.Time { return now }
+	notifyCanonicalCache.mu.Unlock()
+	t.Cleanup(func() {
+		notifyCanonicalCache.mu.Lock()
+		notifyCanonicalCache.nowFn = prev
+		notifyCanonicalCache.mu.Unlock()
+	})
+	return func(d time.Duration) {
+		notifyCanonicalCache.mu.Lock()
+		now = now.Add(d)
+		notifyCanonicalCache.mu.Unlock()
+	}
+}
+
+func TestNotifyChangedSteadyStateZeroEvalSymlinksOps(t *testing.T) {
+	clearNotifyScopeCache()
+	t.Cleanup(clearNotifyScopeCache)
+	advanceClock := withNotifyCanonicalClock(t)
+
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real-cache")
+	if err := os.MkdirAll(realCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheLink := filepath.Join(root, "cache-link")
+	if err := os.Symlink(realCache, cacheLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv(wsstate.EnvCacheHome, cacheLink)
+
+	customCache := filepath.Join(root, "custom-cache")
+	customConfigHome := t.TempDir()
+	customPath, err := GlobalPath(Options{CacheHome: customCache, ConfigHome: customConfigHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu          sync.Mutex
+		defaultHits int
+		customHits  int
+	)
+	unregDefault := RegisterInProcessNotify(filepath.Join(cacheLink, "dashboard"), func(string) {
+		mu.Lock()
+		defaultHits++
+		mu.Unlock()
+	})
+	t.Cleanup(unregDefault)
+	unregCustom := RegisterInProcessNotify(filepath.Join(customCache, "dashboard"), func(string) {
+		mu.Lock()
+		customHits++
+		mu.Unlock()
+	})
+	t.Cleanup(unregCustom)
+
+	projConfig := filepath.Join(cacheLink, "proj", "abcd1234", "config.json")
+	otherDefaultHome := t.TempDir()
+	defaultGlobalConfig, err := GlobalPath(Options{ConfigHome: otherDefaultHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := t.TempDir()
+	if _, ok := RepoPath(Options{RepoRoot: repoRoot}); !ok {
+		t.Fatal("RepoPath returned ok=false")
+	}
+
+	// Warm hot notification and default path-resolution sites while both
+	// inProcessNotify and notifyScopeActive are active.
+	NotifyChanged(projConfig)
+	NotifyChanged(defaultGlobalConfig)
+	NotifyChanged(customPath)
+	advanceClock(30 * time.Second)
+
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	const iterations = 50
+	for range iterations {
+		NotifyChanged(projConfig)
+		NotifyChanged(defaultGlobalConfig)
+		NotifyChanged(customPath)
+		if _, err := GlobalPath(Options{ConfigHome: otherDefaultHome}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := RepoPath(Options{RepoRoot: repoRoot}); !ok {
+			t.Fatal("RepoPath returned ok=false")
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("steady-state NotifyChanged/GlobalPath/RepoPath performed %d additional EvalSymlinks ops, want 0", delta)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	wantDefault := (1 + iterations) * 2
+	wantCustom := 1 + iterations
+	if defaultHits != wantDefault || customHits != wantCustom {
+		t.Fatalf("hits = (default=%d, custom=%d), want (%d, %d)", defaultHits, customHits, wantDefault, wantCustom)
+	}
+}
+
+func TestNotifyCanonicalCacheBoundedEviction(t *testing.T) {
+	clearNotifyScopeCache()
+	t.Cleanup(clearNotifyScopeCache)
+	_ = withNotifyCanonicalClock(t)
+
+	base := t.TempDir()
+	paths := make([]string, maxNotifyScopeEntries+32)
+	for i := range paths {
+		paths[i] = filepath.Join(base, strconv.Itoa(i), "dashboard")
+		if got := canonicalNotifyKey(paths[i]); got == "" {
+			t.Fatalf("canonicalNotifyKey(%q) returned empty", paths[i])
+		}
+	}
+
+	notifyCanonicalCache.mu.Lock()
+	n := len(notifyCanonicalCache.entries)
+	_, evictedPresent := notifyCanonicalCache.entries[notifyRawPath(paths[0])]
+	oldestRetained := notifyRawPath(paths[32])
+	secondRetained := notifyRawPath(paths[33])
+	_, oldestRetainedPresent := notifyCanonicalCache.entries[oldestRetained]
+	notifyCanonicalCache.mu.Unlock()
+	if n != maxNotifyScopeEntries {
+		t.Fatalf("notifyCanonicalCache size = %d, want %d", n, maxNotifyScopeEntries)
+	}
+	if evictedPresent {
+		t.Fatalf("oldest entry %q was not evicted", paths[0])
+	}
+	if !oldestRetainedPresent {
+		t.Fatalf("retained boundary entry %q was evicted", oldestRetained)
+	}
+
+	// Touching oldestRetained promotes it ahead of secondRetained in LRU order.
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	_ = canonicalNotifyKey(oldestRetained)
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("cached canonicalNotifyKey hit performed %d EvalSymlinks ops", delta)
+	}
+	_ = canonicalNotifyKey(filepath.Join(base, "extra", "dashboard"))
+
+	notifyCanonicalCache.mu.Lock()
+	_, promotedStillPresent := notifyCanonicalCache.entries[oldestRetained]
+	_, lruEvicted := notifyCanonicalCache.entries[secondRetained]
+	notifyCanonicalCache.mu.Unlock()
+	if !promotedStillPresent {
+		t.Fatalf("recently used entry %q was evicted", oldestRetained)
+	}
+	if lruEvicted {
+		t.Fatalf("least recently used entry %q was not evicted", secondRetained)
+	}
+}
+
+func TestNotifyCanonicalCacheSafePathChangesAndSymlinks(t *testing.T) {
+	clearNotifyScopeCache()
+	t.Cleanup(clearNotifyScopeCache)
+	advanceClock := withNotifyCanonicalClock(t)
+
+	root := t.TempDir()
+	cacheA := filepath.Join(root, "cache-a")
+	cacheB := filepath.Join(root, "cache-b")
+	if err := os.MkdirAll(cacheA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cacheB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheLink := filepath.Join(root, "cache-link")
+	if err := os.Symlink(cacheA, cacheLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	var (
+		mu    sync.Mutex
+		bHits []string
+	)
+	unregB := RegisterInProcessNotify(filepath.Join(cacheB, "dashboard"), func(path string) {
+		mu.Lock()
+		bHits = append(bHits, path)
+		mu.Unlock()
+	})
+	t.Cleanup(unregB)
+
+	// Warm link pointing to cacheA (must not trigger cacheB handler).
+	linkProjCfg := filepath.Join(cacheLink, "proj", "root1", "config.json")
+	NotifyChanged(linkProjCfg)
+	mu.Lock()
+	if len(bHits) != 0 {
+		mu.Unlock()
+		t.Fatalf("unexpected hit while link pointed to cacheA: %v", bHits)
+	}
+	mu.Unlock()
+
+	// Retarget symlink on disk without re-registering; after the 1m lease expires,
+	// NotifyChanged observes cacheB and subsequent steady-state calls probe 0 times.
+	if err := os.Remove(cacheLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cacheB, cacheLink); err != nil {
+		t.Fatal(err)
+	}
+	advanceClock(notifyCanonicalLease)
+
+	NotifyChanged(linkProjCfg)
+	beforeSteady := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	for range 20 {
+		NotifyChanged(linkProjCfg)
+	}
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - beforeSteady; delta != 0 {
+		t.Fatalf("steady-state NotifyChanged after retarget performed %d EvalSymlinks ops", delta)
+	}
+	mu.Lock()
+	if len(bHits) != 21 {
+		mu.Unlock()
+		t.Fatalf("bHits after retarget = %d, want 21", len(bHits))
+	}
+	mu.Unlock()
+
+	// Previously missing component later created as a symlink resolves to the new
+	// target once its lease expires.
+	lateLink := filepath.Join(root, "late-link")
+	lateProjCfg := filepath.Join(lateLink, "proj", "root2", "config.json")
+	NotifyChanged(lateProjCfg)
+	beforeLateSteady := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	NotifyChanged(lateProjCfg)
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - beforeLateSteady; delta != 0 {
+		t.Fatalf("steady-state unresolved NotifyChanged performed %d EvalSymlinks ops", delta)
+	}
+	if err := os.Symlink(cacheB, lateLink); err != nil {
+		t.Fatal(err)
+	}
+	advanceClock(notifyCanonicalLease)
+	NotifyChanged(lateProjCfg)
+	mu.Lock()
+	if len(bHits) != 22 {
+		mu.Unlock()
+		t.Fatalf("bHits after late symlink creation = %d, want 22", len(bHits))
+	}
+	mu.Unlock()
+
+	// Relative paths resolve against current working directory, so changing cwd
+	// never hits another directory's cached entry.
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	if err := os.Chdir(cacheB); err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(filepath.Join("proj", "rel", "config.json"))
+	if err := os.Chdir(cacheA); err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(filepath.Join("proj", "rel", "config.json"))
+	mu.Lock()
+	if len(bHits) != 23 {
+		mu.Unlock()
+		t.Fatalf("bHits after relative cwd change = %d, want 23", len(bHits))
+	}
+	mu.Unlock()
 }

@@ -20,6 +20,7 @@ import (
 const (
 	configChangedEndpointPath = "/config/changed"
 	notifyEndpointLease       = 2 * time.Second
+	notifyCanonicalLease      = time.Minute
 	notifyRespDrainLimit      = 4 << 10
 	maxNotifyScopeEntries     = 256
 )
@@ -63,6 +64,20 @@ var notifyScopeCache struct {
 
 var notifyScopeActive atomic.Bool
 
+type notifyCanonicalEntry struct {
+	canonical string
+	checkedAt time.Time
+	used      uint64
+}
+
+var notifyCanonicalCache struct {
+	mu      sync.Mutex
+	entries map[string]notifyCanonicalEntry
+	clock   uint64
+	epoch   uint64
+	nowFn   func() time.Time
+}
+
 type notifyEndpoint struct {
 	Port  int    `json:"port"`
 	Token string `json:"token"`
@@ -73,7 +88,11 @@ type notifyEndpoint struct {
 // daemon config writes) and optionally invokes fn with the cleaned path.
 // Callers must invoke the returned unregister function on teardown.
 func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
-	dir := canonicalNotifyKey(dashboardDir)
+	rawDir := notifyRawPath(dashboardDir)
+	if rawDir == "" {
+		return func() {}
+	}
+	dir := resolveCanonicalNotifyKey(rawDir)
 	if dir == "" {
 		return func() {}
 	}
@@ -92,6 +111,7 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 	bucket[id] = fn
 	inProcessNotify.active.Store(true)
 	invalidateNotifyRawCache()
+	invalidateNotifyCanonicalCache()
 	inProcessNotify.mu.Unlock()
 
 	var once sync.Once
@@ -114,6 +134,7 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 			} else {
 				invalidateNotifyRawCache()
 			}
+			invalidateNotifyCanonicalCache()
 			inProcessNotify.mu.Unlock()
 		})
 	}
@@ -186,12 +207,46 @@ func envLookup(env []string, key string) string {
 
 // canonicalNotifyKey makes equivalent paths share notification state. Resolve
 // the deepest existing ancestor so a dashboard directory that will be created
-// later still gets the same key as its already-created cache root.
+// later still gets the same key as its already-created cache root. Results are
+// kept in a bounded LRU cache with a 1-minute lease and lifecycle invalidation
+// so steady-state notifications avoid repeated EvalSymlinks probes while
+// symlink retargets remain boundedly observable.
 func canonicalNotifyKey(path string) string {
-	path = notifyRawPath(path)
-	if path == "" {
+	rawPath := notifyRawPath(path)
+	if rawPath == "" {
 		return ""
 	}
+	notifyCanonicalCache.mu.Lock()
+	now := notifyCanonicalCurrentTimeLocked()
+	if entry, ok := notifyCanonicalCache.entries[rawPath]; ok && now.Sub(entry.checkedAt) < notifyCanonicalLease {
+		notifyCanonicalCache.clock++
+		entry.used = notifyCanonicalCache.clock
+		notifyCanonicalCache.entries[rawPath] = entry
+		notifyCanonicalCache.mu.Unlock()
+		return entry.canonical
+	}
+	epoch := notifyCanonicalCache.epoch
+	notifyCanonicalCache.mu.Unlock()
+
+	canonical := resolveCanonicalNotifyKey(rawPath)
+
+	notifyCanonicalCache.mu.Lock()
+	if notifyCanonicalCache.epoch == epoch {
+		storeNotifyCanonicalLocked(rawPath, canonical, now)
+	}
+	notifyCanonicalCache.mu.Unlock()
+	return canonical
+}
+
+func notifyCanonicalCurrentTimeLocked() time.Time {
+	if notifyCanonicalCache.nowFn != nil {
+		return notifyCanonicalCache.nowFn()
+	}
+	return time.Now()
+}
+
+func resolveCanonicalNotifyKey(rawPath string) string {
+	path := rawPath
 	var missing []string
 	for current := path; ; {
 		wsstate.CountFileIO("eval_symlinks")
@@ -215,6 +270,37 @@ func canonicalNotifyKey(path string) string {
 	return path
 }
 
+func storeNotifyCanonicalLocked(rawPath, canonical string, checkedAt time.Time) {
+	if notifyCanonicalCache.entries == nil {
+		notifyCanonicalCache.entries = make(map[string]notifyCanonicalEntry)
+	}
+	if _, exists := notifyCanonicalCache.entries[rawPath]; !exists && len(notifyCanonicalCache.entries) >= maxNotifyScopeEntries {
+		var victim string
+		var oldest uint64 = ^uint64(0)
+		for k, entry := range notifyCanonicalCache.entries {
+			if entry.used < oldest {
+				oldest = entry.used
+				victim = k
+			}
+		}
+		delete(notifyCanonicalCache.entries, victim)
+	}
+	notifyCanonicalCache.clock++
+	notifyCanonicalCache.entries[rawPath] = notifyCanonicalEntry{
+		canonical: canonical,
+		checkedAt: checkedAt,
+		used:      notifyCanonicalCache.clock,
+	}
+}
+
+func invalidateNotifyCanonicalCache() {
+	notifyCanonicalCache.mu.Lock()
+	notifyCanonicalCache.entries = nil
+	notifyCanonicalCache.clock = 0
+	notifyCanonicalCache.epoch++
+	notifyCanonicalCache.mu.Unlock()
+}
+
 func notifyRawPath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -233,6 +319,7 @@ func clearNotifyScopeCache() {
 	notifyScopeCache.clock = 0
 	notifyScopeActive.Store(false)
 	notifyScopeCache.mu.Unlock()
+	invalidateNotifyCanonicalCache()
 }
 
 func invalidateNotifyRawCache() {

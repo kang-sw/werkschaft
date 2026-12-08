@@ -473,3 +473,60 @@ test('#5 kit.idle reads the board owner\'s navigation state; kit.pin on the boar
   w.native(top + 300); w.fire('scrollend'); w.drain();
   assert.equal(c.kit.idle(w.bcol), true);
 });
+
+test('S88-I2: center anchor rebases named parent and card offsets with picked entry before fallback', () => {
+  for (const o of ORIGINS) {
+    // 1. Named parent moves inside card (+60) and grows inside itself above picked (+90),
+    //    then picked is lost: fallback holds named parent with zero drift, and a shrink clamps to its bottom.
+    const w = reading(24, 3, o), b = w.c.BoardScroll;
+    const wrap = w.el('div', { attrs: { id: 'wrap-t3', 'data-entry': 'wrap-t3' } });
+    const innerBefore = w.el('div', { offsetHeight: 80 });
+    const inner = w.el('p', { offsetHeight: 40 });
+    const innerAfter = w.el('div', { offsetHeight: 200 });
+    wrap.appendChild(innerBefore); wrap.appendChild(inner); wrap.appendChild(innerAfter);
+    w.ref.replaceWith(wrap); w.resize(w.card); w.drain();
+    centered(w, inner);
+    const wrapAtCapture = w.offset(wrap);
+    // Frame 1: growth above wrap (+60) and inside wrap above picked (+90) keeps picked live -> rebase.
+    const t1 = b.beginUpdate('rebase-parents');
+    beforeNode(w).h += 60;
+    innerBefore.h += 90;
+    dirty(w, 'rebase-parents', true); b.commitUpdate(t1); w.drain();
+    stable(w, inner, w.before);
+    // Frame 2a: picked replaced by unnamed content while wrap keeps height -> fallback must not double-compensate +60.
+    const t2 = b.beginUpdate('fallback-parent-steady');
+    inner.replaceWith(w.el('div', { offsetHeight: 40 }));
+    dirty(w, 'fallback-parent-steady', true); b.commitUpdate(t2); w.drain();
+    stable(w, wrap, wrapAtCapture - 90);
+
+    // 2. Growth inside named parent (+90), then picked removed and parent shrinks to 150
+    //    (old captured offset 100 < 150 < rebased offset 190) -> must clamp to parent bottom at the reading line.
+    const w2 = reading(24, 3, o), b2 = w2.c.BoardScroll;
+    const wrap2 = w2.el('div', { attrs: { id: 'wrap2-t3', 'data-entry': 'wrap2-t3' } });
+    const ib2 = w2.el('div', { offsetHeight: 80 }), in2 = w2.el('p', { offsetHeight: 40 }), ia2 = w2.el('div', { offsetHeight: 200 });
+    wrap2.appendChild(ib2); wrap2.appendChild(in2); wrap2.appendChild(ia2);
+    w2.ref.replaceWith(wrap2); w2.resize(w2.card); w2.drain();
+    centered(w2, in2);
+    const r1 = b2.beginUpdate('rebase-offset');
+    beforeNode(w2).h += 60;
+    ib2.h += 90;
+    dirty(w2, 'rebase-offset', true); b2.commitUpdate(r1); w2.drain();
+    stable(w2, in2, w2.before);
+    const r2 = b2.beginUpdate('fallback-parent-clamp');
+    in2.remove(); ib2.h = 50; ia2.h = 100; // wrap2 height is now 150 < rebased offset 190
+    dirty(w2, 'fallback-parent-clamp', true); b2.commitUpdate(r2); w2.drain();
+    near(w2.offset(wrap2) + 150, w2.before + 20, 'named parent clamps to bottom using rebased offset' + at(o));
+
+    // 3. Card fallback after growth above picked inside the card: rebased card offset clamps to card bottom.
+    const w3 = reading(24, 3, o), b3 = w3.c.BoardScroll;
+    centered(w3); // card height = 60 + 80 + 40 + 160 = 340; card.offset = 160
+    const u1 = b3.beginUpdate('rebase-card-offset');
+    beforeNode(w3).h += 120; // picked shifts +120; card.offset rebases 160 -> 280
+    dirty(w3, 'rebase-card-offset', true); b3.commitUpdate(u1); w3.drain();
+    stable(w3, w3.ref, w3.before);
+    const u2 = b3.beginUpdate('fallback-card-clamp');
+    w3.ref.remove(); beforeNode(w3).h = 40; w3.card.querySelector('[data-after]').h = 120; // card height 60+40+120=220 (160 < 220 < 280)
+    dirty(w3, 'fallback-card-clamp', true); b3.commitUpdate(u2); w3.drain();
+    near(w3.offset(w3.card) + 220, w3.before + 20, 'card fallback clamps to bottom using rebased offset' + at(o));
+  }
+});

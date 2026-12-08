@@ -267,8 +267,14 @@ function pickHeld(at) {
 function measureHeld() {
   var index = keyIndex(held.key), found = index >= 0 ? boardReadingResolve(held, col) : null;
   if (index < 0) return null;
-  return { index, found, shift: found ? vpTop(found.node) - vpTop(found.card) - found.entry.rel +
-    (found.entry !== held.chain[0] ? Math.max(0, Math.min(found.node.getBoundingClientRect().height, found.entry.offset)) - found.entry.offset : 0) : 0 };
+  var cardTop = found ? vpTop(found.card) : 0;
+  var shift = found ? vpTop(found.node) - cardTop - found.entry.rel +
+    (found.entry !== held.chain[0] ? Math.max(0, Math.min(found.node.getBoundingClientRect().height, found.entry.offset)) - found.entry.offset : 0) : 0;
+  var parents = found && !found.fallback ? held.chain.slice(1).map(e => {
+    var top = e.card ? cardTop : e.node && found.card.contains(e.node) && (!e.node.getClientRects || e.node.getClientRects().length > 0) ? vpTop(e.node) : null;
+    return isNum(top) ? { entry: e, rel: e.card ? 0 : top - cardTop } : null;
+  }) : null;
+  return { index, found, shift, parents };
 }
 function flush() {
   cancelFrame(); dragPending = false;
@@ -390,7 +396,11 @@ function frame() {
   // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
   if (jump || !(nextFree && isFree) || hidden || !(top > EPS)) held = null;
   else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld(top);
-  else { held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift; }
+  else {
+    var lineShift = (top - held.scrollTop) - (m.cardY(hold.index) - held.cardY);
+    held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift;
+    if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
+  }
   if (list[frame.topVisible]) {
     var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
     reading = { key: keys[at], cardOffset: m.cardY(at) - top };

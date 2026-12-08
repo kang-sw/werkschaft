@@ -6,12 +6,25 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestWorktreeMutationInvalidatesIdentityAndParallelAliases(t *testing.T) {
+	// Run EnableGitIdentityWindow in a dedicated subprocess so process-global
+	// identity window state never leaks into subsequent mcp tests under -shuffle.
+	if os.Getenv("GO_WANT_WORKTREE_IDENTITY_CHILD") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorktreeMutationInvalidatesIdentityAndParallelAliases$")
+		cmd.Env = append(os.Environ(), "GO_WANT_WORKTREE_IDENTITY_CHILD=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
 	wsstate.EnableGitIdentityWindow()
 	wsstate.ClearParallelWorktreeModeCache()
 	t.Cleanup(wsstate.ClearParallelWorktreeModeCache)

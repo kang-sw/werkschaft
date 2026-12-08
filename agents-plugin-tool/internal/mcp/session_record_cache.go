@@ -87,13 +87,37 @@ type sessionRecordCache struct {
 	ttl     time.Duration
 	mu      sync.Mutex
 	entries map[string]*sessionRecordEntry
-	seq     map[string]uint64
-	loading map[string]chan struct{}
-	byReply map[string]map[string]struct{}
+	// Per-path generation fences concurrent loads and discovery; forgotten paths
+	// are deleted and compare against seqFloor to bound memory without ABA.
+	seq      map[string]uint64
+	seqGen   uint64
+	seqFloor uint64
+	loading  map[string]chan struct{}
+	byReply  map[string]map[string]struct{}
 	sessionTouchGuard
 	hits, misses atomic.Int64
 	// readFile is a test seam for deterministic load/write ordering.
 	readFile func(string) ([]byte, error)
+}
+
+func (c *sessionRecordCache) seqLocked(path string) uint64 {
+	if seq, ok := c.seq[path]; ok {
+		return seq
+	}
+	return c.seqFloor
+}
+
+func (c *sessionRecordCache) advanceFloorLocked() {
+	c.seqGen++
+	c.seqFloor = c.seqGen
+}
+
+func (c *sessionRecordCache) dropPathLocked(path string) {
+	delete(c.entries, path)
+	if _, hadSeq := c.seq[path]; hadSeq {
+		delete(c.seq, path)
+		c.advanceFloorLocked()
+	}
 }
 
 func (c *sessionRecordCache) keyForPath(path string) string {
@@ -145,7 +169,7 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 				v := newValue()
 				if e.shared == nil || reflect.TypeOf(e.shared) != reflect.TypeOf(v) {
 					if err := json.Unmarshal(e.data, v); err != nil {
-						delete(c.entries, path)
+						c.dropPathLocked(path)
 						c.mu.Unlock()
 						return nil, nil, err
 					}
@@ -167,7 +191,7 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		// A wake must fence this load before the source has discovered its key.
 		// Missing and failed loads may leave an eviction hint; it grants no reads.
 		c.indexPath(path)
-		seq := c.seq[path]
+		seq := c.seqLocked(path)
 		c.misses.Add(1)
 		c.mu.Unlock()
 
@@ -183,13 +207,14 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 			err = json.Unmarshal(data, value)
 		}
 		c.mu.Lock()
-		changed := c.seq[path] != seq
+		changed := c.seqLocked(path) != seq
 		if !changed {
 			if err == nil || missing {
 				c.entries[path] = &sessionRecordEntry{data: data, missing: missing, loadedAt: c.now(), seq: seq, shared: value}
+				c.seq[path] = seq
 			} else {
 				// An expired value cannot hide a transient read or decode failure.
-				delete(c.entries, path)
+				c.dropPathLocked(path)
 			}
 		}
 		delete(c.loading, path)
@@ -211,8 +236,10 @@ func (c *sessionRecordCache) putMissing(path string) { c.install(path, nil, true
 func (c *sessionRecordCache) install(path string, data []byte, missing bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.seq[path]++
-	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: c.seq[path]}
+	c.seqGen++
+	seq := c.seqGen
+	c.seq[path] = seq
+	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: seq}
 	c.indexPath(path)
 }
 
@@ -220,7 +247,7 @@ func (c *sessionRecordCache) install(path string, data []byte, missing bool) {
 func (c *sessionRecordCache) seqOf(path string) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.seq[path]
+	return c.seqLocked(path)
 }
 
 // installIfUnchanged cannot replace a newer write-through or undo a forget.
@@ -228,18 +255,20 @@ func (c *sessionRecordCache) seqOf(path string) uint64 {
 func (c *sessionRecordCache) installIfUnchanged(path string, data []byte, missing bool, seq uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.seq[path] != seq {
+	if c.seqLocked(path) != seq {
 		return
 	}
-	c.seq[path]++
-	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: c.seq[path]}
+	c.seqGen++
+	next := c.seqGen
+	c.seq[path] = next
+	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: next}
 	c.indexPath(path)
 }
 
 func (c *sessionRecordCache) renewIfUnchanged(path string, seq uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e := c.entries[path]; e != nil && c.seq[path] == seq {
+	if e := c.entries[path]; e != nil && c.seqLocked(path) == seq {
 		e.loadedAt = c.now()
 	}
 }
@@ -247,21 +276,24 @@ func (c *sessionRecordCache) renewIfUnchanged(path string, seq uint64) {
 func (c *sessionRecordCache) forgetIfUnchanged(path string, seq uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.seq[path] == seq {
-		c.seq[path]++
-		delete(c.entries, path)
+	if c.seqLocked(path) != seq {
+		return
 	}
+	delete(c.entries, path)
+	delete(c.seq, path)
+	c.advanceFloorLocked()
 }
 
 func (c *sessionRecordCache) forgetKeyLocked(key string) {
 	for _, part := range recordParts {
 		path := c.dirs.partPath(key, part)
-		c.seq[path]++
 		delete(c.entries, path)
+		delete(c.seq, path)
 	}
-	path := c.dirs.legacyPath(key)
-	c.seq[path]++
-	delete(c.entries, path)
+	legacy := c.dirs.legacyPath(key)
+	delete(c.entries, legacy)
+	delete(c.seq, legacy)
+	c.advanceFloorLocked()
 	reply := wsmailbox.ReplyID(key)
 	delete(c.byReply[reply], key)
 	if len(c.byReply[reply]) == 0 {
