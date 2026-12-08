@@ -104,8 +104,15 @@ func sooner(a, b time.Time) time.Time {
 	return a
 }
 
-func (s *State) planNotice(reply string, dirs map[string]string, now time.Time) noticePlan {
-	p := noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: s.boardRevision(), Covered: []noticeCoverage{}}}
+func (s *State) planNotice(reply string, dirs map[string]string, now time.Time, revisions ...string) noticePlan {
+	var revision string
+	if len(revisions) > 0 {
+		revision = revisions[0]
+	}
+	if revision == "" {
+		revision = s.boardRevision()
+	}
+	p := noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: revision, Covered: []noticeCoverage{}}}
 	if _, ok := stateTimestamp(now); !ok {
 		return p
 	}
@@ -321,10 +328,13 @@ func (b *BoardDB) PeekNotify(reply string, now time.Time, tickets ...TicketResol
 	if b.closed {
 		return time.Time{}, false, fmt.Errorf("whiteboard board DB is closed")
 	}
+	if !b.notifyCandidateLocked() {
+		return time.Time{}, false, nil
+	}
 	if err := b.ensureFullLocked(); err != nil {
 		return time.Time{}, false, err
 	}
-	p := b.state.planNotice(reply, b.topicDirs, now)
+	p := b.state.planNotice(reply, b.topicDirs, now, b.noticeRevisionLocked())
 	next = p.next
 	if p.message != "" {
 		return next, true, nil
@@ -345,9 +355,16 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 	if b.closed {
 		return next, fmt.Errorf("whiteboard board DB is closed")
 	}
+	if !b.notifyCandidateLocked() {
+		return next, nil
+	}
+	if err := b.ensureFullLocked(); err != nil {
+		return next, err
+	}
+	revision := b.noticeRevisionLocked()
 	err = b.updateLocked(func(work *State) error {
 		var changed bool
-		next, changed, err = mutateBoardNotice(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, tickets...)
+		next, changed, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
 		if err == nil && changed {
 			next = work.planNotice(reply, b.topicDirs, now).next
 		}
@@ -357,7 +374,11 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 }
 
 func mutateBoardNotice(work *State, dirs map[string]string, reply string, now time.Time, eligible func() bool, enqueue func(string) error, wake func(), hit func(string) error, tickets ...TicketResolver) (next time.Time, changed bool, err error) {
-	p := work.planNotice(reply, dirs, now)
+	return mutateBoardNoticeRevision(work, dirs, reply, now, eligible, enqueue, wake, hit, "", tickets...)
+}
+
+func mutateBoardNoticeRevision(work *State, dirs map[string]string, reply string, now time.Time, eligible func() bool, enqueue func(string) error, wake func(), hit func(string) error, revision string, tickets ...TicketResolver) (next time.Time, changed bool, err error) {
+	p := work.planNotice(reply, dirs, now, revision)
 	next = p.next
 	var resolver TicketResolver
 	if len(tickets) > 0 {

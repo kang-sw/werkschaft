@@ -89,6 +89,9 @@ type BoardDB struct {
 	checkpointTimer    *time.Timer
 	checkpointDue      time.Time
 	closed             bool
+
+	noticeRevisionState *State
+	noticeRevision      string
 }
 
 type boardDBTopic struct {

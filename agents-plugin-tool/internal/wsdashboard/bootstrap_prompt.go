@@ -65,10 +65,11 @@ const (
 // bootstrapPrompt is the daemon's prompt state; its zero value works.
 type bootstrapPrompt struct {
 	mu             sync.Mutex
-	dismissed      map[string]int64          // canonical repo key, or "plain:"+project key -> dismissed at (ms)
-	staleDismissed map[string]map[int]int64  // repo key -> shippedVersion -> dismissed at (ms)
-	checked        map[string]bootstrapCheck // gitKey(session root) -> last disk check
-	gen            map[string]uint64         // gitKey(session root) -> invalidations so far
+	dismissed      map[string]int64                 // canonical repo key, or "plain:"+project key -> dismissed at (ms)
+	staleDismissed map[string]map[int]int64         // repo key -> shippedVersion -> dismissed at (ms)
+	checked        map[string]bootstrapCheck        // gitKey(session root) -> last disk check
+	repoKeys       map[string]bootstrapRepoIdentity // gitKey(session root) -> canonical dismissal key
+	gen            map[string]uint64                // gitKey(session root) -> invalidations so far
 	alarmOff       atomic.Bool
 	// Cached shipped template version so WS_RSRC_DEV_CHECKOUT performs 0 extra
 	// per-request disk I/O across cached checks.
@@ -77,7 +78,8 @@ type bootstrapPrompt struct {
 	shippedVer   int
 	shippedOK    bool
 	shippedAt    time.Time
-	// exists, readHead, shippedVersion, and now are test seams (nil in production).
+	// exists, readHead, repoKeyFor, shippedVersion, and now are test seams (nil in production).
+	repoKeyFor     func(Registration, string) string
 	exists         func(path string) bool
 	readHead       func(path string) ([]byte, error)
 	shippedVersion func() (int, bool)
@@ -92,6 +94,13 @@ type bootstrapCheck struct {
 	parsedVersion    bool
 	at               time.Time
 	badgeAt          int64 // the git badge's At when the check ran
+}
+
+// bootstrapRepoIdentity shares detection's invalidation and TTL boundaries.
+type bootstrapRepoIdentity struct {
+	top, commonDir, key string
+	badgeAt             int64
+	at                  time.Time
 }
 
 // bootstrapAnswer is the GET route's JSON.
@@ -177,6 +186,7 @@ func (b *bootstrapPrompt) invalidate(root string) {
 	key := gitKey(root)
 	b.mu.Lock()
 	delete(b.checked, key)
+	delete(b.repoKeys, key)
 	b.shippedValid = false
 	if b.gen == nil {
 		b.gen = map[string]uint64{}
@@ -314,6 +324,35 @@ func (b *bootstrapPrompt) checkState(root, top string, badgeAt int64, fresh bool
 	return c
 }
 
+// repoKey resolves a dismissal identity only when the cached project check would
+// also be distrusted. In particular, repeated prompt reads must not walk every
+// component of GitCommonDir with EvalSymlinks. A fresh click still resolves
+// aliases again, and a resolution racing invalidate is never published.
+func (b *bootstrapPrompt) repoKey(reg Registration, top string, badgeAt int64, fresh bool) string {
+	key, now := gitKey(reg.Project), b.clock()
+	b.mu.Lock()
+	c, ok := b.repoKeys[key]
+	gen := b.gen[key]
+	b.mu.Unlock()
+	if ok && !fresh && c.top == top && c.commonDir == reg.GitCommonDir && c.badgeAt == badgeAt && now.Sub(c.at) < bootstrapCacheTTL {
+		return c.key
+	}
+	resolve := b.repoKeyFor
+	if resolve == nil {
+		resolve = bootstrapRepoKey
+	}
+	value := resolve(reg, top)
+	b.mu.Lock()
+	if b.gen[key] == gen {
+		if b.repoKeys == nil {
+			b.repoKeys = map[string]bootstrapRepoIdentity{}
+		}
+		b.repoKeys[key] = bootstrapRepoIdentity{top: top, commonDir: reg.GitCommonDir, key: value, badgeAt: badgeAt, at: now}
+	}
+	b.mu.Unlock()
+	return value
+}
+
 // canonRepoKey is the dismissal key of a repository path: cleaned,
 // symlinks resolved when possible, and lower-cased on Windows, whose paths
 // compare case-insensitively.
@@ -446,7 +485,7 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 	}
 	key := plainKey
 	if key == "" {
-		key = bootstrapRepoKey(s.Registration, top)
+		key = d.bootstrap.repoKey(s.Registration, top, at, fresh)
 	}
 	state := d.bootstrap.checkState(s.Project, top, at, fresh)
 	var ans bootstrapAnswer
@@ -545,9 +584,9 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	top, _, key := d.bootstrapTopLevel(s.Project)
+	top, badgeAt, key := d.bootstrapTopLevel(s.Project)
 	if key == "" {
-		key = bootstrapRepoKey(s.Registration, top)
+		key = d.bootstrap.repoKey(s.Registration, top, badgeAt, true)
 	}
 	if key == "" {
 		http.Error(w, "this session is in no project folder", http.StatusConflict)

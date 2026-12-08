@@ -23,7 +23,10 @@ func (p *BoardDisplayProjection) ReferenceLookup(in ViewInput) ReferenceLookup {
 }
 
 // ReferencesFor resolves references in arbitrary conversation sources without
-// walking retained history. Results remain independent, immutable snapshots.
+// walking retained history. The returned lookup is immutable and may share the
+// projection-owned base map; callers must never modify it.
 func (p *BoardDisplayProjection) ReferencesFor(source string) ReferenceLookup {
-	return p.projectedReferences(p.board, ViewInput{}, source)
+	scan := projectionReferenceScan{projection: p}
+	scan.scan(source)
+	return scan.resolve()
 }

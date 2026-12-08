@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"testing"
 	"time"
@@ -16,6 +18,9 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 	defer n.Close()
 	target := nudgeTarget{"absent-memory-lead", t.TempDir()}
 	nudgeWriteJSON(t, n.dirs().partPath(target.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
+	if err := wsdashboard.WriteRegistration(n.dir, wsdashboard.Registration{SchemaVersion: 1, ReplyID: wsmailbox.ReplyID(target.key), Project: target.root, HarnessPID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
 	var clock, calls atomic.Int64
 	clock.Store(start.UnixNano())

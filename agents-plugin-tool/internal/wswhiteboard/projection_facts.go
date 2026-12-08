@@ -1,10 +1,5 @@
 package wswhiteboard
 
-import (
-	"slices"
-	"strings"
-)
-
 // Only selected per-entry metadata crosses the bounded constructor seam.
 // Panel versions for a DB tail can be numbered backwards from Panels.Count;
 // the persisted topic summary therefore needs no row per historical entry.
@@ -38,92 +33,52 @@ func selectTopicFacts(f topicFacts, entries []Entry) topicFacts {
 // projectedReferences resolves eN tokens from the bounded render inputs. The
 // base lookup already holds all item/topic/panel identities; arbitrary older
 // entry targets use the independent generation-bound point lookup.
-func (p *BoardDisplayProjection) projectedReferences(board State, in ViewInput, sources ...string) ReferenceLookup {
-	refs := make(ReferenceLookup, len(p.references))
-	for k, v := range p.references {
-		refs[k] = v
-	}
-	ids := map[string]bool{}
-	scan := func(source string) {
-		for {
-			at := strings.Index(source, "<ws:wref")
-			if at < 0 {
-				return
-			}
-			source = source[at:]
-			token, used := ParseReference(source)
-			if used == 0 {
-				source = source[len("<ws:wref"):]
-				continue
-			}
-			if token.Valid && token.Kind == "e" {
-				ids[token.ID] = true
-			}
-			source = source[used:]
-		}
-	}
-	for _, source := range sources {
-		scan(source)
-	}
+func (p *BoardDisplayProjection) projectedReferences(board State, in ViewInput) ReferenceLookup {
+	scan := projectionReferenceScan{projection: p}
 	// Includes selected extra rows and all non-entry text (items, auxiliary
 	// panels, close results), so a later explicit reveal also keeps references.
 	for _, t := range p.topics {
-		scan(t.Metadata.Body)
-		scan(t.Metadata.Recap)
+		scan.scan(t.Metadata.Body)
+		scan.scan(t.Metadata.Recap)
 		if t.Facts.Head != nil {
-			scan(t.Facts.Head.Text)
-			scan(t.Facts.Head.Recap)
+			scan.scan(t.Facts.Head.Text)
+			scan.scan(t.Facts.Head.Recap)
 		}
 		for _, e := range t.Entries {
-			scan(e.Text)
-			scan(e.Recap)
+			scan.scan(e.Text)
+			scan.scan(e.Recap)
 		}
 	}
 	for _, item := range board.Items {
-		scan(item.Title)
-		scan(item.Rationale)
-		scan(item.Recommendation)
-		scan(item.Answer)
-		scan(item.AnswerQuote)
+		scan.scan(item.Title)
+		scan.scan(item.Rationale)
+		scan.scan(item.Recommendation)
+		scan.scan(item.Answer)
+		scan.scan(item.AnswerQuote)
 		for _, v := range item.Options {
-			scan(v)
+			scan.scan(v)
 		}
 		for _, v := range item.Links {
-			scan(v)
+			scan.scan(v)
 		}
 	}
 	for _, v := range board.CloseResults {
-		scan(v)
+		scan.scan(v)
 	}
 	for _, panel := range in.Panels {
-		scan(panel.Title)
+		scan.scan(panel.Title)
 		for _, rows := range [][]PanelRow{panel.Rows, panel.Folded} {
 			for _, row := range rows {
-				scan(row.Text)
-				scan(row.Sub)
+				scan.scan(row.Text)
+				scan.scan(row.Sub)
 			}
 		}
 		for _, lane := range panel.Lanes {
 			for _, row := range lane.Rows {
-				scan(row.Text)
-				scan(row.Sub)
+				scan.scan(row.Text)
+				scan.scan(row.Sub)
 			}
 		}
 	}
-	if len(ids) == 0 || p.lookup == nil {
-		return refs
-	}
-	keys := make([]string, 0, len(ids))
-	for id := range ids {
-		keys = append(keys, id)
-	}
-	slices.Sort(keys)
-	for id, target := range p.lookup(keys) {
-		status := "open"
-		if board.topicClosed(target.Topic) {
-			status = "closed"
-		}
-		refs[referenceKey("e", id)] = Reference{Kind: "e", ID: id, Label: id, Anchor: id, Topic: referenceTopic(target.Topic), Resolved: true, Summary: referenceSummary(target.Entry.Recap + " " + target.Entry.Text), Status: status}
-	}
-	return refs
+	return scan.resolve()
 }
