@@ -268,7 +268,7 @@ test("durable host cursor failure leaves data replayable and unacknowledged", { 
   adapter.disconnect();
 });
 
-test("reconnect joins pending persistence and replays from the durable cursor with fresh flush tags", { timeout: 5000 }, async () => {
+test("reconnect fences an interrupted frame and replays it with fresh flush tags", { timeout: 5000 }, async () => {
   const ws = sockets(), timers = new FakeTimers(), entered = deferred(), release = deferred();
   const events: AdapterEvent[] = [], cursors: number[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
@@ -295,7 +295,7 @@ test("reconnect joins pending persistence and replays from the durable cursor wi
   await fresh.waitForSend(ackAt(3));
   assert.deepEqual(await dataFrames(old, host()), []);
   assert.deepEqual(cursors, [1, 2, 3]);
-  assert.deepEqual(events.filter((event) => event.type === "reply").map((event) => [event.relaySeq, event.fromFlush]), [[1, true], [2, true], [3, false]]);
+  assert.deepEqual(events.filter((event) => event.type === "reply").map((event) => [event.relaySeq, event.fromFlush]), [[1, true], [1, true], [2, true], [3, false]]);
   adapter.disconnect();
 });
 

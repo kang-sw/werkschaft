@@ -52,7 +52,7 @@ test("discovery replaces grants by host ID, keeps contacts, and pins signed rost
   assert.equal(new Set(f.calls.map(c => new Headers(c.init.headers).get("X-WS-Nonce"))).size, f.calls.length);
 });
 
-test("healthy directly paired or different-account credentials win; revoked and unpaired records can recover", async () => {
+test("legacy and same-account hosts upgrade; other accounts stay isolated and inactive records recover", async () => {
   for (const scenario of ["direct", "account-direct", "other", "revoked", "unpaired"] as const) {
     const f = await accountFixture(); await f.service.acceptPairing(f.candidate);
     const existing: HostRecord = { host_id: "host-one", host_name: "Direct", relay_url: "https://direct.example", is_local: false, last_seq: 99,
@@ -61,8 +61,10 @@ test("healthy directly paired or different-account credentials win; revoked and 
     await f.hosts.putHost(existing); f.setGrants([await f.grant()]);
     await f.service.sync(f.account_id);
     const result = (await f.hosts.getHost("host-one"))!;
-    if (scenario === "revoked" || scenario === "unpaired") {
+    if (scenario !== "other") {
       assert.equal(result.status, "paired"); assert.equal(result.account_id, f.account_id); assert.equal(result.last_seq, 0);
+      assert.equal(result.host_name, existing.host_name); assert.equal(f.changed.length, 1);
+      await f.service.sync(f.account_id); assert.equal(f.changed.length, 1);
     } else assert.deepEqual(result, existing, scenario);
   }
 });
@@ -165,4 +167,16 @@ test("compromised revocation defaults to the subject's last append; unchanged ro
   const record = f.posts[0]!.record;
   assert.equal(record.type, "revoke");
   if (record.type === "revoke") assert.equal(record.since_log_seq, last);
+});
+
+test("unopenable account grant leaves every legacy field untouched", async () => {
+  const f = await accountFixture(); await f.service.acceptPairing(f.candidate);
+  const existing: HostRecord = { host_id: "host-one", host_name: "Custom", relay_url: "https://old.example",
+    is_local: false, status: "paired", last_seq: 42, slot_id: "legacy", slot_token: "secret", updated_at: "old" };
+  await f.hosts.putHost(existing);
+  const grant = await f.grant(); grant.sealed = b64(new Uint8Array(64)); f.setGrants([grant]);
+  await assert.rejects(f.service.sync(f.account_id));
+  assert.deepEqual(await f.hosts.getHost(existing.host_id), existing);
+  assert.equal(f.changed.length, 0);
+  assert.ok(!await f.accounts.getGrant(f.account_id, existing.host_id));
 });

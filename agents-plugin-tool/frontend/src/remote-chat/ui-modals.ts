@@ -80,7 +80,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       const connect = view.action(t("페어링 연결"), async () => {
         const host = await redeemPairingURI(uri.value.trim(), { accountService: broker.accounts, deviceLabel: label.value.trim(), deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
-        const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record) => broker.store.putHost(record) });
+        const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record, expected, current) => broker.store.putHostProgress(record, expected, current) });
         await broker.registerPairedHost(host, adapter);
         options.onPairSuccess?.(host); close();
       }, "rc-primary");
@@ -107,7 +107,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       actions.append(view.action(t("승인"), async () => {
         const record = await redeemPairingURI(payload, { accountService: broker.accounts, deviceLabel: "", deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
-        const adapter = new RemoteRelayHostAdapter(record, { persistHost: (value) => broker.store.putHost(value) });
+        const adapter = new RemoteRelayHostAdapter(record, { persistHost: (value, expected, current) => broker.store.putHostProgress(value, expected, current) });
         await broker.registerPairedHost(record, adapter);
         options.onPairSuccess?.(record); close();
       }, "rc-primary"), button(doc, t("취소"), close));

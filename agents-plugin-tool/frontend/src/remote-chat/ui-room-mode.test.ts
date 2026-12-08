@@ -198,7 +198,7 @@ test("slim group panel starts collapsed, prioritizes status, dismisses and isola
   assert.ok(!visible(panel));
   status.click(); panel.click(); assert.ok(!visible(panel));
   m.chat.update(group({ pending_flush_event_ids: ["one"], auto_flush: true }), [], data);
-  assert.ok(visible(find(m.root, ".rc-flush-bar")));
+  assert.ok(!visible(find(m.root, ".rc-flush-bar")));
   m.chat.update(group({ fanout_mode: "daemon", pending_flush_event_ids: ["one"] }), [], data);
   assert.ok(!visible(find(m.root, ".rc-flush-bar")));
   status.click();
@@ -296,4 +296,14 @@ test("Room Info close restores More focus once and DM refreshes preserve compose
   }
   chat.destroy();
   assert.equal(f.doc.activeElement, chat.input);
+});
+
+test("automatic and unlimited rooms hide stale manual flush confirmations", () => {
+  const m = mount("en", { eligible: true });
+  for (const flags of [{ auto_flush: true }, { hop_unlimited: true }, { auto_flush: true, hop_unlimited: true }]) {
+    m.chat.update(group({ fanout_mode: "pwa", pending_flush_event_ids: ["stale"], ...flags }), [], data);
+    assert.ok(!visible(find(m.root, ".rc-flush-bar")));
+  }
+  m.chat.update(group({ fanout_mode: "pwa", auto_flush: false, hop_unlimited: false, pending_flush_event_ids: ["stale"] }), [], data);
+  assert.ok(visible(find(m.root, ".rc-flush-bar")));
 });
