@@ -34,6 +34,17 @@ func (p *Projector) CachedStatus(lane, domain string) (string, int) {
 	return p.cachedStatus(lane, domain)
 }
 
+// CachedEnqueuedAt is the queue-entry clock details() would report, read from
+// memory alone: the wake payload's, else the hosted launch's. Zero if unseen.
+func (p *Projector) CachedEnqueuedAt(domain string) int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if at := p.wakes[domain].Details.EnqueuedAt; at != 0 {
+		return at
+	}
+	return p.own[domain].StartedAt
+}
+
 // ErrUnknownAttempt means that the selected local lane/domain is not observed.
 var ErrUnknownAttempt = errors.New("unknown lock attempt")
 

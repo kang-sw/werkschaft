@@ -22,6 +22,9 @@ func (h *Hosted) summaryLockView(s HostedSummary) HostedSummary {
 				s.LockState, s.QueuePosition = state, position
 			}
 		}
+		if p, ok := h.opts.Locks.(interface{ CachedEnqueuedAt(string) int64 }); ok {
+			s.LockEnqueuedAt = p.CachedEnqueuedAt(s.lockDomain)
+		}
 		if p, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && s.LockProfile != "" {
 			s.LockNotice = p.Notice(s.lockDomain)
 		}
