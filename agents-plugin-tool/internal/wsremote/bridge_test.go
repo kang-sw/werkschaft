@@ -1951,10 +1951,12 @@ func TestRemoteSessionWakeableSnapshotAndBindingFilter(t *testing.T) {
 	f.directory.entries[0].SessionLabel = "Companion Brain"
 	f.directory.entries[0].RemoteWakeable = true
 	f.directory.mu.Unlock()
+	f.bridge.NotifyDirectoryChanged()
 	for _, mode := range []BindingMode{Unbound, RemoteBound, LocalOnly, Unbound} {
 		if err := f.mailbox.SetBinding("session", mode); err != nil {
 			t.Fatal(err)
 		}
+		f.bridge.NotifyDirectoryChanged()
 		raw, err := f.bridge.InitialLocalSnapshot()
 		if err != nil {
 			t.Fatal(err)

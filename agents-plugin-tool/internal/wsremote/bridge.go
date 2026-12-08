@@ -143,9 +143,28 @@ type Bridge struct {
 	pushAlerts      map[pushCooldownKey]time.Time
 	inbound         []TransportEvent
 	lastDirectory   []SessionDirectoryEntry
+	lastRemote      []SessionDirectoryEntry
+	lastDirRev      uint64
+	lastDirValid    bool
+	dirCache        bridgeDirectoryCache
 	recoverPairs    bool
 	pairRecoveryAt  time.Time
 	inboundRetry    time.Time
+}
+
+type bridgeDirectorySnapshot struct {
+	rev     uint64
+	entries []SessionDirectoryEntry
+	remote  []SessionDirectoryEntry
+}
+
+type bridgeDirectoryCache struct {
+	buildMu  sync.Mutex
+	mu       sync.RWMutex
+	rev      uint64
+	builtRev uint64
+	valid    bool
+	snap     bridgeDirectorySnapshot
 }
 
 func NewBridge(opts BridgeOptions) (*Bridge, error) {
@@ -239,7 +258,11 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.mu.Lock()
 	b.started = true
 	b.mu.Unlock()
-	b.lastDirectory = b.ListSessions()
+	snap := b.directorySnapshot()
+	b.lastDirectory = snap.entries
+	b.lastRemote = snap.remote
+	b.lastDirRev = snap.rev
+	b.lastDirValid = true
 	b.workers.Add(1)
 	go b.pushWorker()
 	b.startAttachmentJobs()
@@ -462,26 +485,110 @@ func signalBridge(ch chan struct{}) {
 
 func (b *Bridge) LocalTransport() *LocalDirectTransport { return b.local }
 func (b *Bridge) NotifyLocalAttached()                  { signalBridge(b.localWake) }
+func (b *Bridge) invalidateDirectory() {
+	b.dirCache.mu.Lock()
+	b.dirCache.rev++
+	b.dirCache.mu.Unlock()
+}
+
 func (b *Bridge) NotifyDirectoryChanged() {
+	b.invalidateDirectory()
+	b.signalDirectory()
+}
+
+func (b *Bridge) signalDirectory() {
 	signalBridge(b.directoryWake)
 	if b.mesh != nil {
 		signalBridge(b.mesh.wake)
 	}
 }
 func (b *Bridge) NotifyTurnState(replyID, turnState string) {
-	if turnState != "busy" && turnState != "idle" && turnState != "stopped" {
-		return
-	}
+	b.NotifySessionState(replyID, turnState, false)
+}
+func (b *Bridge) NotifySessionState(replyID, turnState string, directoryChanged bool) {
 	b.mu.Lock()
-	if b.turns[replyID] != turnState {
-		b.turns[replyID] = turnState
-		b.pendingTurns[replyID] = turnState
+	changed := directoryChanged
+	if turnState == "busy" || turnState == "idle" || turnState == "stopped" {
+		if b.turns[replyID] != turnState {
+			b.turns[replyID] = turnState
+			b.pendingTurns[replyID] = turnState
+			changed = true
+		}
+	}
+	if changed {
+		// Publish cannot drain a pending turn before its cache invalidation.
+		// Cache builders never hold dirCache.mu while acquiring b.mu.
+		b.invalidateDirectory()
 	}
 	b.mu.Unlock()
-	b.NotifyDirectoryChanged()
+	if changed {
+		b.signalDirectory()
+	}
+}
+
+func cloneDirectoryEntries(entries []SessionDirectoryEntry) []SessionDirectoryEntry {
+	out := make([]SessionDirectoryEntry, len(entries))
+	copy(out, entries)
+	return out
+}
+
+func (b *Bridge) directoryRevision() uint64 {
+	b.dirCache.mu.RLock()
+	defer b.dirCache.mu.RUnlock()
+	return b.dirCache.rev
+}
+
+func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
+	b.dirCache.mu.RLock()
+	if b.dirCache.valid && b.dirCache.builtRev == b.dirCache.rev {
+		snap := b.dirCache.snap
+		b.dirCache.mu.RUnlock()
+		return snap
+	}
+	b.dirCache.mu.RUnlock()
+
+	b.dirCache.buildMu.Lock()
+	defer b.dirCache.buildMu.Unlock()
+
+	const maxBuildAttempts = 8
+	for attempt := 0; attempt < maxBuildAttempts; attempt++ {
+		b.dirCache.mu.RLock()
+		if b.dirCache.valid && b.dirCache.builtRev == b.dirCache.rev {
+			snap := b.dirCache.snap
+			b.dirCache.mu.RUnlock()
+			return snap
+		}
+		targetRev := b.dirCache.rev
+		b.dirCache.mu.RUnlock()
+
+		entries := b.buildDirectory()
+		snap := bridgeDirectorySnapshot{
+			rev:     targetRev,
+			entries: entries,
+			remote:  FilterRemoteSessions(entries),
+		}
+
+		b.dirCache.mu.Lock()
+		if b.dirCache.rev == targetRev {
+			b.dirCache.builtRev = targetRev
+			b.dirCache.valid = true
+			b.dirCache.snap = snap
+			b.dirCache.mu.Unlock()
+			return snap
+		}
+		b.dirCache.mu.Unlock()
+		if attempt == maxBuildAttempts-1 {
+			return snap
+		}
+	}
+	return bridgeDirectorySnapshot{entries: []SessionDirectoryEntry{}, remote: []SessionDirectoryEntry{}}
 }
 
 func (b *Bridge) ListSessions() []SessionDirectoryEntry {
+	return cloneDirectoryEntries(b.directorySnapshot().entries)
+}
+
+func (b *Bridge) buildDirectory() []SessionDirectoryEntry {
 	entries := []SessionDirectoryEntry{}
 	if b.opts.Directory != nil {
 		entries = append(entries, b.opts.Directory.ListSessions()...)
@@ -536,7 +643,7 @@ func (b *Bridge) SetSessionBinding(replyID string, mode BindingMode) (SessionDir
 		return SessionDirectoryEntry{}, err
 	}
 	b.NotifyDirectoryChanged()
-	for _, entry := range b.ListSessions() {
+	for _, entry := range b.directorySnapshot().entries {
 		if entry.SessionReplyID == replyID {
 			return entry, nil
 		}
@@ -550,20 +657,34 @@ func (b *Bridge) SetSessionBinding(replyID string, mode BindingMode) (SessionDir
 }
 
 func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
-	return b.attachmentSnapshot(b.ListSessions(), true)
+	return b.attachmentSnapshot(b.directorySnapshot().entries, true)
 }
 
 func (b *Bridge) publishDirectory() {
 	b.publishRoomCapability()
 	b.publishAttachmentCapability()
-	entries := b.ListSessions()
-	b.publishDelta(b.lastDirectory, entries, false)
-	b.publishDelta(FilterRemoteSessions(b.lastDirectory), FilterRemoteSessions(entries), true)
+	// Drain pendingTurns before taking directorySnapshot so any turn transition
+	// drained here is guaranteed to appear in snap (its NotifyDirectoryChanged
+	// is atomic with b.turns/pendingTurns under b.mu).
 	b.mu.Lock()
 	turns := b.pendingTurns
-	b.pendingTurns = map[string]string{}
+	if len(turns) > 0 {
+		b.pendingTurns = map[string]string{}
+	}
 	b.mu.Unlock()
-	for _, entry := range entries {
+	snap := b.directorySnapshot()
+	if !b.lastDirValid || b.lastDirRev != snap.rev {
+		b.publishDelta(b.lastDirectory, snap.entries, false)
+		b.publishDelta(b.lastRemote, snap.remote, true)
+		b.lastDirectory = snap.entries
+		b.lastRemote = snap.remote
+		b.lastDirRev = snap.rev
+		b.lastDirValid = true
+	}
+	if len(turns) == 0 {
+		return
+	}
+	for _, entry := range snap.entries {
 		state, ok := turns[entry.SessionReplyID]
 		if !ok || (state != "busy" && state != "idle") {
 			continue
@@ -579,7 +700,6 @@ func (b *Bridge) publishDirectory() {
 			b.sendOnline(raw)
 		}
 	}
-	b.lastDirectory = entries
 }
 
 func (b *Bridge) publishDelta(before, after []SessionDirectoryEntry, remote bool) {
@@ -666,8 +786,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 			b.mu.Lock()
 			b.online[ev.SlotID] = true
 			b.mu.Unlock()
-			entries := FilterRemoteSessions(b.ListSessions())
-			raw, _ := b.attachmentSnapshot(entries, false)
+			raw, _ := b.attachmentSnapshot(b.directorySnapshot().remote, false)
 			_ = b.sendEphemeral(d, raw)
 		}
 	case TransportEventDeviceOffline:

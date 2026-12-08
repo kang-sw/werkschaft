@@ -43,7 +43,7 @@ func TestRailExecBadge(t *testing.T) {
 }
 
 func TestRailExecDescendantOwners(t *testing.T) {
-	nodes := []ExecTreeNode{{ID: "lead"}, {ID: "child", Depth: 1}, {ID: "deep", Depth: 2}, {ID: "child", Depth: 3}, {ID: "lead", Depth: 4}, {}}
+	nodes := []string{"lead", "child", "deep", "child", "lead", ""}
 	// RunningOwners includes agent-origin and user-origin jobs in each owner
 	// count; unrelated leads must never contribute, even in the same worktree.
 	owned := map[string]int{"lead": 2, "child": 3, "deep": 4, "sibling": 100}

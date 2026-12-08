@@ -279,11 +279,151 @@ type SubtreeNode struct {
 	Path []string
 }
 
+var parentKinds = [2]string{ParentLead, ParentConversation}
+
+const maxDescendantCacheEntries = 1024
+
+type childEdge struct {
+	parent ParentRef
+	id     string
+}
+
+// ensureChildrenIndexLocked lazily populates childrenIndex for
+// direct-constructed runners without acquiring c.mu under r.mu or cloning
+// Records. Caller holds r.mu.
+func (r *Runner) ensureChildrenIndexLocked() {
+	if r.childrenIndex != nil || r.childrenIndexed {
+		return
+	}
+	var convs []*conv
+	if len(r.convs) > 0 {
+		convs = make([]*conv, 0, len(r.convs))
+		for _, c := range r.convs {
+			if c != nil {
+				convs = append(convs, c)
+			}
+		}
+	}
+	var edges []childEdge
+	if len(convs) > 0 {
+		r.mu.Unlock()
+		edges = make([]childEdge, 0, len(convs))
+		for _, c := range convs {
+			c.mu.Lock()
+			id := c.rec.ReplyID
+			var parent ParentRef
+			hasParent := c.rec.Parent != nil
+			if hasParent {
+				parent = *c.rec.Parent
+			}
+			c.mu.Unlock()
+			if hasParent && id != "" {
+				edges = append(edges, childEdge{parent: parent, id: id})
+			}
+		}
+		r.mu.Lock()
+	}
+	if r.childrenIndexed {
+		return
+	}
+	if r.childrenIndex == nil {
+		r.childrenIndex = map[ParentRef]map[string]bool{}
+	}
+	for i := range edges {
+		r.indexChildEdgeLocked(&edges[i].parent, edges[i].id)
+	}
+	for _, summary := range r.closedIndex {
+		r.indexChildEdgeLocked(summary.state.Parent, summary.state.ID)
+	}
+	for _, rec := range r.closed {
+		r.indexChildEdgeLocked(rec.Parent, rec.ReplyID)
+	}
+	r.childrenIndexed = true
+}
+
+// DescendantRevision returns a monotonic revision keyed only on spawn-tree
+// edge additions and removals (indexChildLocked / unindexChildLocked).
+// Cold closed-record eviction keeps childrenIndex edges and does not bump it.
+// Memory only.
+func (r *Runner) DescendantRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.descendantRev.Load()
+}
+
+// DescendantIDs returns all recursive in-memory descendant conversation IDs
+// under rootID (excluding rootID itself), cycle-safe and in deterministic BFS
+// order. Retained historical closed and cold-evicted IDs remain included so
+// background task snapshots and late hosted exec jobs keep exact ownership.
+// Memory only: never reads disk, clones Records/labels/paths, or acquires
+// conversation locks under r.mu.
+func (r *Runner) DescendantIDs(rootID string) []string {
+	if r == nil || rootID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	r.ensureChildrenIndexLocked()
+	if cached, ok := r.descendantCache[rootID]; ok {
+		if len(cached) == 0 {
+			r.mu.Unlock()
+			return nil
+		}
+		out := slices.Clone(cached)
+		r.mu.Unlock()
+		return out
+	}
+	if len(r.childrenIndex[ParentRef{Kind: ParentLead, ReplyID: rootID}]) == 0 &&
+		len(r.childrenIndex[ParentRef{Kind: ParentConversation, ReplyID: rootID}]) == 0 {
+		r.mu.Unlock()
+		return nil
+	}
+	seen := map[string]bool{rootID: true}
+	var out []string
+	var level []string
+	for i := -1; i < len(out); i++ {
+		parentID := rootID
+		if i >= 0 {
+			parentID = out[i]
+		}
+		level = level[:0]
+		for _, kind := range parentKinds {
+			for cid := range r.childrenIndex[ParentRef{Kind: kind, ReplyID: parentID}] {
+				if cid == "" || seen[cid] {
+					continue
+				}
+				seen[cid] = true
+				level = append(level, cid)
+			}
+		}
+		if len(level) > 1 {
+			slices.Sort(level)
+		}
+		out = append(out, level...)
+	}
+	if r.descendantCache == nil {
+		r.descendantCache = make(map[string][]string)
+	} else if len(r.descendantCache) >= maxDescendantCacheEntries {
+		for k := range r.descendantCache {
+			delete(r.descendantCache, k)
+			break
+		}
+	}
+	r.descendantCache[rootID] = out
+	if len(out) == 0 {
+		r.mu.Unlock()
+		return nil
+	}
+	res := slices.Clone(out)
+	r.mu.Unlock()
+	return res
+}
+
 // Subtree returns rootID (depth 0) and all of its recursive in-memory
 // descendants (open or closed), cycle-safe and in deterministic BFS order.
 // Memory only: never reads disk. On the lazy childrenIndex == nil fallback it
-// reads c.record() under r.mu (safe because no wsagent path acquires r.mu while
-// holding c.mu).
+// snapshots live conversations outside r.mu (so no wsagent path acquires c.mu
+// while holding r.mu).
 func (r *Runner) Subtree(rootID string) []SubtreeNode {
 	if r == nil || rootID == "" {
 		return nil
@@ -297,31 +437,7 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 		depth     int
 	}
 	r.mu.Lock()
-	if r.childrenIndex == nil {
-		// Snapshot live conversations and read their records outside r.mu so
-		// lazy index initialization (used by direct-constructed test runners)
-		// never nests c.mu under r.mu.
-		convs := make([]*conv, 0, len(r.convs))
-		for _, c := range r.convs {
-			convs = append(convs, c)
-		}
-		r.mu.Unlock()
-		recs := make([]Record, 0, len(convs))
-		for _, c := range convs {
-			recs = append(recs, c.record())
-		}
-		r.mu.Lock()
-		if r.childrenIndex == nil {
-			r.childrenIndex = map[ParentRef]map[string]bool{}
-			for _, rec := range recs {
-				r.indexChildLocked(rec)
-			}
-			for _, summary := range r.closedIndex {
-				rec := summary.record()
-				r.indexChildLocked(rec)
-			}
-		}
-	}
+	r.ensureChildrenIndexLocked()
 	seen := map[string]bool{rootID: true}
 	rootNode := rawEdge{id: rootID}
 	if c := r.convs[rootID]; c != nil {
@@ -402,10 +518,8 @@ func (r *Runner) BgExecCounts(rootID string) (self, desc int) {
 	if len(counts) == 1 && self > 0 {
 		return self, 0
 	}
-	for _, node := range r.Subtree(rootID) {
-		if node.Depth > 0 {
-			desc += counts[node.ID]
-		}
+	for _, id := range r.DescendantIDs(rootID) {
+		desc += counts[id]
 	}
 	return self, desc
 }

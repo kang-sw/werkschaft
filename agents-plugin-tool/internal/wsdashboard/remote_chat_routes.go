@@ -39,10 +39,11 @@ func (d *Daemon) RemoteSessionDirectory(classify func(string) wsremote.SessionCl
 
 func (p remoteSessionDirectory) ListSessions() []wsremote.SessionDirectoryEntry {
 	entries := []wsremote.SessionDirectoryEntry{}
+	owned := p.d.remoteHostedOwners()
 	if p.d.index != nil {
 		for _, s := range p.d.index.Sessions() {
 			if p.eligible(s) {
-				entries = append(entries, p.entry(s))
+				entries = append(entries, p.entryWithOwners(s, owned))
 			}
 		}
 	}
@@ -90,6 +91,10 @@ func (p remoteSessionDirectory) admissible(s Session) bool {
 }
 
 func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry {
+	return p.entryWithOwners(s, p.d.remoteHostedOwners())
+}
+
+func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int) wsremote.SessionDirectoryEntry {
 	mode := wsremote.ManualPoll
 	stopped := s.EndedAt != "" || s.Lifecycle == SessionStopped || !s.Live
 	if p.classify != nil {
@@ -130,7 +135,7 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 	if p.d.remoteCompanionRole(s.ReplyID) == "companion-work" {
 		label = "Companion Brain"
 	}
-	subagents, background := p.d.remoteTaskCounts(s.ReplyID)
+	subagents, background := p.d.remoteTaskCountsWithOwners(s.ReplyID, owned)
 	return wsremote.SessionDirectoryEntry{
 		SubagentCount: subagents, BackgroundTaskCount: background,
 		RemoteWakeable: wakeable,

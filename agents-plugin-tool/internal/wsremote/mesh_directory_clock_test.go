@@ -51,12 +51,14 @@ func TestMeshDirectoryClockRefreshDoesNotSendEnvelopes(t *testing.T) {
 				a.directory.entries[j].UpdatedAt = a.now()
 			}
 			a.directory.mu.Unlock()
+			a.bridge.NotifyDirectoryChanged()
 			// This is also the refresh performed before processing incoming frames.
 			if err := e.refresh(); err != nil {
 				return err
 			}
 		}
 		a.directory.label("session", "real semantic change")
+		a.bridge.NotifyDirectoryChanged()
 		return e.refresh()
 	})
 	_ = socket.Close()
