@@ -356,6 +356,101 @@ func TestNotifyChangedCustomCacheHomeForGlobalAndRepoPaths(t *testing.T) {
 	}
 }
 
+func TestNotifyScopeRefreshesAfterCacheHomeSymlinkRetarget(t *testing.T) {
+	root := t.TempDir()
+	cacheA := filepath.Join(root, "cache-a")
+	cacheB := filepath.Join(root, "cache-b")
+	if err := os.MkdirAll(cacheA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cacheB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheLink := filepath.Join(root, "cache-link")
+	if err := os.Symlink(cacheA, cacheLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	configHome := t.TempDir()
+	opts := Options{CacheHome: cacheLink, ConfigHome: configHome}
+	if _, err := GlobalPath(opts); err != nil {
+		t.Fatal(err)
+	}
+
+	firstUnregister := RegisterInProcessNotify(filepath.Join(cacheLink, "dashboard"), nil)
+	firstUnregister()
+	if err := os.Remove(cacheLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cacheB, cacheLink); err != nil {
+		t.Fatal(err)
+	}
+
+	var got string
+	secondUnregister := RegisterInProcessNotify(filepath.Join(cacheLink, "dashboard"), func(path string) {
+		got = path
+	})
+	defer secondUnregister()
+	path, err := GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(path)
+	if got != path {
+		t.Fatalf("retargeted CacheHome notification path = %q, want %q", got, path)
+	}
+}
+
+func TestNotifyScopeAliasClearRestoresCustomRouting(t *testing.T) {
+	root := t.TempDir()
+	realConfigHome := filepath.Join(root, "config")
+	if err := os.MkdirAll(realConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliasConfigHome := filepath.Join(root, "config-link")
+	if err := os.Symlink(realConfigHome, aliasConfigHome); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	customCache := t.TempDir()
+
+	customOpts := Options{CacheHome: customCache, ConfigHome: realConfigHome}
+	if _, err := GlobalPath(customOpts); err != nil {
+		t.Fatal(err)
+	}
+	aliasOpts := Options{CacheHome: customCache, ConfigHome: aliasConfigHome}
+	if _, err := GlobalPath(aliasOpts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GlobalPath(Options{ConfigHome: realConfigHome}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got string
+	unregister := RegisterInProcessNotify(filepath.Join(customCache, "dashboard"), func(path string) {
+		got = path
+	})
+	defer unregister()
+	path, err := GlobalPath(aliasOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NotifyChanged(path)
+	if got != path {
+		t.Fatalf("custom alias notification path = %q, want %q", got, path)
+	}
+}
+
+func TestNotifyChangedInactiveUnmappedPathDoesNotProbeFilesystem(t *testing.T) {
+	clearNotifyScopeCache()
+	if inProcessNotify.active.Load() {
+		t.Fatal("an in-process notification handler is active")
+	}
+	before := wsstate.FileIOCounters()["file_io_eval_symlinks"]
+	NotifyChanged(filepath.Join(t.TempDir(), "unmapped-config.json"))
+	if delta := wsstate.FileIOCounters()["file_io_eval_symlinks"] - before; delta != 0 {
+		t.Fatalf("inactive unmapped NotifyChanged performed %d EvalSymlinks probes", delta)
+	}
+}
+
 func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	cacheHome := t.TempDir()
 	base := t.TempDir()
@@ -370,9 +465,13 @@ func TestNotifyScopeCacheBoundedEviction(t *testing.T) {
 	}
 	notifyScopeCache.mu.Lock()
 	n := len(notifyScopeCache.entries)
+	rawN := len(notifyScopeCache.raw)
 	notifyScopeCache.mu.Unlock()
 	if n > maxNotifyScopeEntries {
 		t.Fatalf("notifyScopeCache size = %d, exceeds bound %d", n, maxNotifyScopeEntries)
+	}
+	if rawN > maxNotifyScopeEntries {
+		t.Fatalf("notifyScopeCache raw size = %d, exceeds bound %d", rawN, maxNotifyScopeEntries)
 	}
 }
 

@@ -40,6 +40,7 @@ var inProcessNotify struct {
 	mu       sync.RWMutex
 	handlers map[string]map[uint64]func(string)
 	nextID   uint64
+	active   atomic.Bool
 }
 
 type notifyScopeEntry struct {
@@ -49,8 +50,8 @@ type notifyScopeEntry struct {
 
 type notifyScopeRawEntry struct {
 	canonicalPath string
-	dashboardDir  string
 	cacheHome     string
+	used          uint64
 }
 
 var notifyScopeCache struct {
@@ -89,7 +90,9 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 		inProcessNotify.handlers[dir] = bucket
 	}
 	bucket[id] = fn
+	inProcessNotify.active.Store(true)
 	inProcessNotify.mu.Unlock()
+	invalidateNotifyRawCache()
 
 	var once sync.Once
 	return func() {
@@ -101,7 +104,11 @@ func RegisterInProcessNotify(dashboardDir string, fn func(path string)) func() {
 					delete(inProcessNotify.handlers, dir)
 				}
 			}
+			if len(inProcessNotify.handlers) == 0 {
+				inProcessNotify.active.Store(false)
+			}
 			inProcessNotify.mu.Unlock()
+			clearNotifyScopeCache()
 		})
 	}
 }
@@ -213,6 +220,37 @@ func notifyRawPath(path string) string {
 	return filepath.Clean(path)
 }
 
+func clearNotifyScopeCache() {
+	notifyScopeCache.mu.Lock()
+	notifyScopeCache.entries = nil
+	notifyScopeCache.raw = nil
+	notifyScopeCache.clock = 0
+	notifyScopeCache.mu.Unlock()
+	notifyScopeActive.Store(false)
+}
+
+func invalidateNotifyRawCache() {
+	notifyScopeCache.mu.Lock()
+	notifyScopeCache.raw = nil
+	notifyScopeCache.mu.Unlock()
+}
+
+func deleteNotifyRawAliasesLocked(canonicalPath string) {
+	for rawPath, raw := range notifyScopeCache.raw {
+		if raw.canonicalPath == canonicalPath {
+			delete(notifyScopeCache.raw, rawPath)
+		}
+	}
+}
+
+func deleteNotifyCanonicalLocked(canonicalPath string) {
+	delete(notifyScopeCache.entries, canonicalPath)
+	deleteNotifyRawAliasesLocked(canonicalPath)
+	if len(notifyScopeCache.entries) == 0 {
+		notifyScopeActive.Store(false)
+	}
+}
+
 // recordNotifyCacheRoot associates a config file path resolved from opts with
 // opts's custom CacheHome/Env dashboard directory when non-default, and removes
 // any stale custom mapping when default opts are used for the same path. Kept
@@ -232,11 +270,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 		}
 		notifyScopeCache.mu.Lock()
 		if raw, ok := notifyScopeCache.raw[rawPath]; ok {
-			delete(notifyScopeCache.entries, raw.canonicalPath)
-			delete(notifyScopeCache.raw, rawPath)
-			if len(notifyScopeCache.entries) == 0 {
-				notifyScopeActive.Store(false)
-			}
+			deleteNotifyCanonicalLocked(raw.canonicalPath)
 		}
 		notifyScopeCache.mu.Unlock()
 		return
@@ -249,8 +283,10 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	}
 	notifyScopeCache.mu.Unlock()
 	cleanPath := canonicalNotifyKey(configPath)
-	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cacheHome})
-	if err != nil || root == "" {
+	// Resolve the current CacheHome symlink target instead of wsstate's cached
+	// root: unregister/re-register can retarget the same spelling.
+	root := canonicalNotifyKey(cacheHome)
+	if root == "" {
 		return
 	}
 	dashDir := canonicalNotifyKey(filepath.Join(root, "dashboard"))
@@ -264,7 +300,7 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 		notifyScopeCache.raw = make(map[string]notifyScopeRawEntry)
 	}
 	if previous, exists := notifyScopeCache.raw[rawPath]; exists && previous.canonicalPath != cleanPath {
-		delete(notifyScopeCache.entries, previous.canonicalPath)
+		deleteNotifyCanonicalLocked(previous.canonicalPath)
 	}
 	if _, exists := notifyScopeCache.entries[cleanPath]; !exists && len(notifyScopeCache.entries) >= maxNotifyScopeEntries {
 		var victim string
@@ -275,12 +311,17 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 				victim = k
 			}
 		}
-		delete(notifyScopeCache.entries, victim)
-		for rawPath, raw := range notifyScopeCache.raw {
-			if raw.canonicalPath == victim {
-				delete(notifyScopeCache.raw, rawPath)
+		deleteNotifyCanonicalLocked(victim)
+	}
+	if _, exists := notifyScopeCache.raw[rawPath]; !exists && len(notifyScopeCache.raw) >= maxNotifyScopeEntries {
+		var rawVictim string
+		var rawOldest uint64 = ^uint64(0)
+		for key, raw := range notifyScopeCache.raw {
+			if raw.used < rawOldest {
+				rawOldest, rawVictim = raw.used, key
 			}
 		}
+		delete(notifyScopeCache.raw, rawVictim)
 	}
 	notifyScopeCache.clock++
 	notifyScopeCache.entries[cleanPath] = notifyScopeEntry{
@@ -289,13 +330,16 @@ func recordNotifyCacheRoot(configPath string, opts Options) {
 	}
 	notifyScopeCache.raw[rawPath] = notifyScopeRawEntry{
 		canonicalPath: cleanPath,
-		dashboardDir:  dashDir,
 		cacheHome:     cacheHome,
+		used:          notifyScopeCache.clock,
 	}
 	notifyScopeActive.Store(true)
 }
 
 func notifyScopeLookup(cleanPath string) (string, bool) {
+	if !notifyScopeActive.Load() {
+		return "", false
+	}
 	rawPath := notifyRawPath(cleanPath)
 	if rawPath == "" {
 		return "", false
@@ -307,10 +351,12 @@ func notifyScopeLookup(cleanPath string) (string, bool) {
 			notifyScopeCache.clock++
 			entry.used = notifyScopeCache.clock
 			notifyScopeCache.entries[raw.canonicalPath] = entry
+			raw.used = notifyScopeCache.clock
+			notifyScopeCache.raw[rawPath] = raw
 			notifyScopeCache.mu.Unlock()
 			return entry.dashboardDir, true
 		}
-		delete(notifyScopeCache.raw, rawPath)
+		deleteNotifyCanonicalLocked(raw.canonicalPath)
 	}
 	notifyScopeCache.mu.Unlock()
 	cleanPath = canonicalNotifyKey(cleanPath)
@@ -344,14 +390,22 @@ func notifyDashboardDir(cleanPath string) string {
 		if filepath.Base(projDir) == "proj" &&
 			cacheRoot != projDir &&
 			entryBase != "" && entryBase != "." && entryBase != ".." {
-			return canonicalNotifyKey(filepath.Join(cacheRoot, "dashboard"))
+			dashboardDir := filepath.Join(cacheRoot, "dashboard")
+			if inProcessNotify.active.Load() {
+				return canonicalNotifyKey(dashboardDir)
+			}
+			return dashboardDir
 		}
 	}
 	root, err := wsstate.CacheRoot(wsstate.Options{})
 	if err != nil || root == "" {
 		return ""
 	}
-	return canonicalNotifyKey(filepath.Join(root, "dashboard"))
+	dashboardDir := filepath.Join(root, "dashboard")
+	if inProcessNotify.active.Load() {
+		return canonicalNotifyKey(dashboardDir)
+	}
+	return dashboardDir
 }
 
 func dispatchInProcessNotify(dashboardDir, cleanPath string) bool {
