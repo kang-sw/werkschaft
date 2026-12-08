@@ -174,7 +174,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   vm.runInContext(
     scopeSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' +
     'var compactAgentStateKey = "";\n' + extractFn(leadsSrc, 'compactRelayAgentState') + '\n' +
-    statusSrc + '\n' + resetSrc + '\n' +
+    'var boardSwapGen = 0;\n' + statusSrc + '\n' + resetSrc + '\n' +
     fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8') + '\n' +
     extractFn(swapSrc, 'prepareCancelLeave') + '\n' +
     extractFn(swapSrc, 'swapCapable') + '\n' +

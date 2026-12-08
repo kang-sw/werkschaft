@@ -31,7 +31,7 @@ func TestBoardClosingTopicFolds(t *testing.T) {
 		src += f
 	}
 	runNode(t, "board closing topic fold", `
-var bad = [];
+var boardSwapGen = 0, bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function El(tag, cls, attrs, kids, html) {
   this.nodeType = 1; this.tagName = tag; this.cls = cls || []; this.attrs = attrs || {}; this.kids = kids || []; this.outerHTML = html || "";
