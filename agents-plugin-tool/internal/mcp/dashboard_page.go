@@ -93,7 +93,7 @@ func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registrati
 	page.Reasked = meta.ReaskTimes()
 	page.BoardItemStates = wsdashboard.BoardItemStates(meta)
 	page.BoardTargets = wsdashboard.ProjectedBoardNavigation(record.boardDisplay)
-	page.References = record.boardDisplay.ReferenceLookup(wswhiteboard.ViewInput{})
+	page.References = record.boardDisplay.ReferencesFor("")
 	page.ResolveReferences = record.boardDisplay.ReferencesFor
 	page.SystemEntries = wsdashboard.ProjectedSystemEntries(record.boardDisplay)
 	timing.End("board", started, "")

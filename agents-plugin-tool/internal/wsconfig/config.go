@@ -137,19 +137,18 @@ func loadProjectConfig(opts Options) (Config, error) {
 	return loadConfigFile(path, "project")
 }
 
-// loadConfigFile reads through the stat-revalidated read cache: a config file
-// is read on every resolution (several per tool call), and a hand edit or
-// another process's replace changes its stat, so the next read sees it.
+// loadConfigFile leases non-security config for two seconds. Local writers
+// invalidate after publication; hand edits converge when the lease expires.
 func loadConfigFile(path, scope string) (Config, error) {
-	raw, err := wsstate.ReadFileCached(path)
+	raw, err := wsstate.ReadFileCachedWithLease(path, 2*time.Second)
 	if os.IsNotExist(err) {
 		return Config{}, nil
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s ws config: %w", scope, err)
 	}
-	var cfg Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	cfg, err := parseConfigCached(path, raw)
+	if err != nil {
 		return Config{}, fmt.Errorf("parse %s ws config: %w", scope, err)
 	}
 	return cfg, nil
@@ -901,6 +900,7 @@ func acquireConfigLock(lockPath string) (func(), error) {
 // exists=false. A transform error (errConfigUnchanged included) skips the write
 // and is returned unchanged. beforeReplace runs after staging and before publication.
 func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool) ([]byte, error), beforeReplace func() error) error {
+	defer wsstate.InvalidateReadCache(path)
 	wsstate.CountFileIO("mkdir_all")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)

@@ -43,16 +43,32 @@ func (d *Daemon) ownsLiveSession(id string) bool {
 }
 
 func (d *Daemon) isInsightsWatermarkEligible(h *insightsHost, id string) bool {
-	if wslive.RingPinned(filepath.Join(SessionDir(d.dir, id), "ring")) || d.ownsLiveSession(id) {
+	if wslive.RingPinned(filepath.Join(SessionDir(d.dir, id), "ring")) {
+		return false
+	}
+	if host, ok := d.agents.(AgentSessionMetaHost); ok {
+		if meta, found := host.SessionMeta(id); found {
+			if meta.Active || meta.HasProcess {
+				return false
+			}
+			// Ownership includes parked children and keeps their indexed
+			// heartbeat fresh. A child with no process or active work can use
+			// the fingerprint gate without publishing a conversation close.
+			if meta.IsChild {
+				return true
+			}
+		}
+	}
+	if d.ownsLiveSession(id) {
 		return false
 	}
 	if d.index != nil {
 		if s, ok := d.index.Session(id); ok {
-			return s.EndedAt != "" && !s.Live
+			return !s.Live
 		}
 	}
 	if reg, ok := h.registrations[id]; ok {
-		return reg.EndedAt != "" && !reg.Live(time.Now())
+		return !reg.Live(time.Now())
 	}
 	// A directory absent from the registry is retired. A running owner and a
 	// pinned ring were excluded above, including during registry retirement.

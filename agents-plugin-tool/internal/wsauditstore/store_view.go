@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,8 +41,8 @@ const coldViews = 4
 // query API.
 type View struct {
 	// Events are the retained events, oldest first, in strictly increasing
-	// Seq. The slice is shared with the store: callers must not modify it or
-	// its elements (Meta maps included).
+	// Seq. Callers must not modify the slice or its elements (Meta maps
+	// included); a small cold snapshot may be shared by later readers.
 	Events []wsaudit.Envelope
 	// Cut reports that the session's current ring dropped older segments to
 	// capacity eviction, so events older than Events[0] existed and are gone.
@@ -51,15 +52,10 @@ type View struct {
 	Cut bool
 }
 
-// View returns a snapshot of the session's retained events and eviction
-// state. A loaded ring answers from memory, and the read lock is held only to
-// copy the slice header: a caller scanning the snapshot for as long as it
-// likes never holds up the writer, which only appends past the snapshot's
-// length or replaces the slice. An unloaded ring is read from disk on the
-// caller's goroutine (coldRead), never through the writer, so a query never
-// delays capture; while the writer is changing its files the read waits for
-// the change to end and answers what follows it. An unknown session yields an
-// empty View.
+// View returns fully materialized retained events and eviction state. Loaded
+// rings snapshot offsets and borrow held segment handles under a short lock,
+// then decode on the caller's goroutine. Queries never hold a writer lock
+// across I/O. Unloaded rings use coldRead with a generation fence.
 func (s *Store) View(ctx context.Context, session string) (View, error) {
 	dir := sessionDirName(wsaudit.NormalizeID(session))
 	wait := time.Millisecond
@@ -81,23 +77,19 @@ func (s *Store) View(ctx context.Context, session string) (View, error) {
 		}
 		viewLookupGap()
 		if r := info.view.Load(); r != nil {
-			r.view.RLock()
-			v := View{Events: r.events[:len(r.events):len(r.events)], Cut: r.cut}
-			r.view.RUnlock()
-			return v, nil
+			v, err := r.readEvents(ctx, nil)
+			if !errors.Is(err, errRingUnloaded) {
+				return v, err
+			}
+		} else {
+			viewColdGap()
+			v, ok, err := s.coldRead(ctx, info, session, gen)
+			if ok || err != nil {
+				return v, err
+			}
 		}
-		viewColdGap()
-		v, ok, err := s.coldRead(ctx, info, session, gen)
-		if ok || err != nil {
-			return v, err
-		}
-		if try == coldTries {
-			return View{}, fmt.Errorf("audit ring of session %s: changed under %d reads; retry later", dir, coldTries)
-		}
-		select {
-		case <-ctx.Done():
-			return View{}, ctx.Err()
-		case <-time.After(wait):
+		if err := s.waitViewRetry(ctx, dir, try, wait); err != nil {
+			return View{}, err
 		}
 		wait = min(2*wait, 64*time.Millisecond)
 	}
@@ -160,13 +152,15 @@ func (s *Store) coldRead(ctx context.Context, info *sessionInfo, session string,
 	s.coldMu.Unlock()
 
 	f.view, f.ok, f.err = s.replayCold(ctx, info, session, gen)
+	// Encoding the footprint is flight-local work, outside the global lock.
+	cacheable := f.ok && cacheableView(f.view)
 
 	s.coldMu.Lock()
 	if s.flights[info.dir] == f {
 		delete(s.flights, info.dir)
 	}
 	f.ok = f.ok && coldCurrent(info, gen)
-	if f.ok {
+	if f.ok && cacheable {
 		if s.cold == nil {
 			s.cold = map[string]coldView{}
 		}
@@ -203,6 +197,8 @@ func (s *Store) replayCold(ctx context.Context, info *sessionInfo, session strin
 		return View{}, false, err
 	}
 	r := newRing(session, dir)
+	var evs []wsaudit.Envelope
+	r.replayEvents = &evs
 	for i := range segs {
 		if err := ctx.Err(); err != nil {
 			return View{}, false, err
@@ -218,31 +214,53 @@ func (s *Store) replayCold(ctx context.Context, info *sessionInfo, session strin
 			break // later segments of a newer ring are not ours to parse
 		}
 	}
-	v := View{Events: r.events[:len(r.events):len(r.events)], Cut: len(segs) > 0 && segs[0].seq > 1}
+	v := View{Events: evs, Cut: len(segs) > 0 && segs[0].seq > 1}
 	return v, stable(), nil
 }
 
-// Events returns the session's retained events, oldest first, from memory.
-// It never waits on the writer's disk I/O.
+// Events returns fully materialized retained events, oldest first. Payload
+// reads run on the caller without waiting for the writer's I/O.
 func (s *Store) Events(ctx context.Context, session string) ([]wsaudit.Envelope, error) {
-	var out []wsaudit.Envelope
-	err := s.scan(ctx, session, func(evs []wsaudit.Envelope) {
-		out = append([]wsaudit.Envelope(nil), evs...)
-	})
-	return out, err
+	v, err := s.selectEvents(ctx, session, nil)
+	return v.Events, err
 }
 
-// scan calls fn with the session's retained events under the ring's read
-// lock (fn must not keep the slice).
-func (s *Store) scan(ctx context.Context, session string, fn func([]wsaudit.Envelope)) error {
-	r, err := s.loadedRing(ctx, session)
-	if err != nil || r == nil {
-		return err
+func (s *Store) selectEvents(ctx context.Context, session string, match func(eventIndex, *wsaudit.SourceID) bool) (View, error) {
+	wait := time.Millisecond
+	for try := 0; ; try++ {
+		if err := ctx.Err(); err != nil {
+			return View{}, err
+		}
+		r, err := s.loadedRing(ctx, session)
+		if err != nil || r == nil {
+			return View{}, err
+		}
+		v, err := r.readEvents(ctx, match)
+		if !errors.Is(err, errRingUnloaded) {
+			return v, err
+		}
+		if err := s.waitViewRetry(ctx, session, try, wait); err != nil {
+			return View{}, err
+		}
+		wait = min(2*wait, 64*time.Millisecond)
 	}
-	r.view.RLock()
-	defer r.view.RUnlock()
-	fn(r.events)
-	return nil
+}
+
+// waitViewRetry bounds both loaded/unloaded churn and cold generation retries.
+func (s *Store) waitViewRetry(ctx context.Context, session string, try int, wait time.Duration) error {
+	if try >= coldTries {
+		return fmt.Errorf("audit ring of session %s: changed under %d reads; retry later", session, coldTries)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		return ErrClosed
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Event returns the retained event whose ID key is key. The store owns
@@ -253,32 +271,23 @@ func (s *Store) scan(ctx context.Context, session string, fn func([]wsaudit.Enve
 // would name a different record). session is the raw session ID, like every
 // other session argument.
 func (s *Store) Event(ctx context.Context, session, key string) (wsaudit.Envelope, bool, error) {
-	var out wsaudit.Envelope
-	var found bool
-	err := s.scan(ctx, session, func(evs []wsaudit.Envelope) {
-		for i := len(evs) - 1; i >= 0; i-- {
-			if evs[i].ID == key {
-				out, found = evs[i], true
-				return
-			}
-		}
+	// The newest matching key wins. The offset scan reads only matching keys.
+	found := false
+	v, err := s.selectEvents(ctx, session, func(e eventIndex, _ *wsaudit.SourceID) bool {
+		return e.ID == key
 	})
-	return out, found, err
+	if err != nil || len(v.Events) == 0 {
+		return wsaudit.Envelope{}, found, err
+	}
+	return v.Events[len(v.Events)-1], true, nil
 }
 
 // EventsByCallID returns the retained events whose call key is key, oldest
 // first. As for Event, key is wsaudit.NormalizeID(raw call ID) — the display
 // key — and is compared verbatim.
 func (s *Store) EventsByCallID(ctx context.Context, session, key string) ([]wsaudit.Envelope, error) {
-	var out []wsaudit.Envelope
-	err := s.scan(ctx, session, func(evs []wsaudit.Envelope) {
-		for _, ev := range evs {
-			if ev.CallID == key {
-				out = append(out, ev)
-			}
-		}
-	})
-	return out, err
+	v, err := s.selectEvents(ctx, session, func(e eventIndex, _ *wsaudit.SourceID) bool { return e.CallID == key })
+	return v.Events, err
 }
 
 // RecoverCompactionBaseline finds the latest retained manual cut for the source.
@@ -294,7 +303,7 @@ func (s *Store) RecoverCompactionBaseline(ctx context.Context, session, source s
 	defer r.view.RUnlock()
 	for i := len(r.events) - 1; i >= 0; i-- {
 		ev, id := r.events[i], r.ids[i]
-		if id == nil || id.Source != source || ev.Kind != wsaudit.KindCompaction || ev.Meta["inferred_by"] != "command_end" {
+		if id == nil || id.Source != source || ev.Kind != wsaudit.KindCompaction || !ev.manualCut {
 			continue
 		}
 		// The synthetic identity already carries the cut's position even
@@ -365,4 +374,28 @@ func (s *Store) loaded(ctx context.Context, session string) (*sessionInfo, error
 		s.mu.Unlock()
 	}
 	return info, nil
+}
+
+// Four cold slots alone could retain a GiB of decoded bodies. Limit each
+// cached snapshot to a small encoded footprint; larger views are caller-owned
+// and shared only with readers joining the same flight, never kept by Store.
+const coldViewBytes = 1 << 20
+
+func cacheableView(v View) bool {
+	n := 0
+	for _, ev := range v.Events {
+		// Marshaling includes arbitrary Meta and escaped body bytes.
+		if len(ev.In)+len(ev.Out)+len(ev.Raw) > coldViewBytes-n {
+			return false
+		}
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return false
+		}
+		n += len(raw)
+		if n > coldViewBytes {
+			return false
+		}
+	}
+	return true
 }

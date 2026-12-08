@@ -183,6 +183,7 @@ func (r *ring) recover() error {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
+			r.retire()
 			return err
 		}
 		good, newer, header := r.replaySegment(&segs[i], raw)
@@ -201,6 +202,14 @@ func (r *ring) recover() error {
 			// segment no reader can version or seed from, so the next write
 			// opens a new segment with a valid header.
 			r.forceRotate = true
+		}
+		if segs[i].events > 0 {
+			f, err := openSegmentReader(filepath.Join(r.dir, segmentName(segs[i].seq)))
+			if err != nil {
+				r.retire()
+				return err
+			}
+			r.readers[segs[i].seq] = &segmentReader{file: f, refs: 1}
 		}
 		r.segs = append(r.segs, segs[i])
 		r.bytes += segs[i].size
@@ -333,7 +342,7 @@ func (r *ring) replaySegment(seg *segment, raw []byte) (good int, newer, header 
 				continue
 			}
 		}
-		r.apply(ln, seg)
+		r.apply(ln, seg, int64(pos), next-pos)
 		pos = next
 	}
 	return pos, false, header
@@ -361,13 +370,16 @@ func (r *ring) seed(st *headerState) {
 	}
 }
 
-func (r *ring) apply(ln line, seg *segment) {
+func (r *ring) apply(ln line, seg *segment, offset int64, size int) {
 	switch ln.T {
 	case lineEvent:
 		if ln.Event == nil {
 			return
 		}
-		r.index(*ln.Event, ln.ID)
+		r.index(*ln.Event, ln.ID, eventIndex{segment: seg.seq, offset: offset, size: size})
+		if r.replayEvents != nil {
+			*r.replayEvents = append(*r.replayEvents, *ln.Event)
+		}
 		if seg != nil {
 			seg.events++
 		}
@@ -385,9 +397,11 @@ func (r *ring) apply(ln line, seg *segment) {
 
 // index adds a retained event, under its source identity when it has one,
 // to the in-memory index.
-func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID) {
+func (r *ring) index(ev wsaudit.Envelope, id *wsaudit.SourceID, entry eventIndex) {
 	r.view.Lock()
-	r.events = append(r.events, ev)
+	entry.ID, entry.CallID, entry.Kind = ev.ID, ev.CallID, ev.Kind
+	entry.manualCut = ev.Kind == wsaudit.KindCompaction && ev.Meta["inferred_by"] == "command_end"
+	r.events = append(r.events, entry)
 	r.ids = append(r.ids, id)
 	r.view.Unlock()
 	if ev.At.After(r.lastSeen) {

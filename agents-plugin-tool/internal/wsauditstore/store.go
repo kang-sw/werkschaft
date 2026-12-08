@@ -468,7 +468,8 @@ func (s *Store) ledgerOf(session string) *ledger {
 
 // PinCapture marks session as having an active capture attached, protecting
 // its ring from idle TTL and LRU ceiling eviction until a matching
-// UnpinCapture runs. Calls are refcounted per session so multiple sources
+// UnpinCapture runs. Pins retain only bounded metadata/offset indexes and
+// segment handles, never event bodies. Calls are refcounted so multiple sources
 // capturing into the same session stay protected until the last detaches.
 func (s *Store) PinCapture(session string) {
 	dir := sessionDirName(wsaudit.NormalizeID(session))
@@ -528,7 +529,7 @@ func (s *Store) loadedCount() int {
 
 // Finalize advances a source's finalized boundary (wsaudit.Recovery.Boundary).
 // It runs in call order with every other job and is never dropped. The
-// boundary is persisted ahead of the ring's next record,
+// boundary is persisted with a ready append batch, ahead of the next record,
 // or when the writer next idles.
 func (s *Store) Finalize(_ context.Context, session, source string, boundary uint64) error {
 	return s.control(job{kind: jobFinalize, session: session, source: source, seq: boundary})

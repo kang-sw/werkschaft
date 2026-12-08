@@ -55,6 +55,17 @@ func (s *State) boardRevision() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// noticeRevisionLocked reuses the exact legacy authority hash for an immutable
+// resident state. Updates and archive loads publish a new State pointer;
+// detached callback/snapshot copies never inherit this memo.
+func (b *BoardDB) noticeRevisionLocked() string {
+	if b.noticeRevisionState != b.state || b.noticeRevision == "" {
+		b.noticeRevisionState = b.state
+		b.noticeRevision = b.state.boardRevision()
+	}
+	return b.noticeRevision
+}
+
 const revisionMarkerText = "Board revision recorded"
 
 func boardRevisionMarker(e Entry) bool {

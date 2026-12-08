@@ -61,6 +61,7 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		if err := wsstate.AtomicReplaceFile(tmp, configPath); err != nil {
 			t.Fatal(err)
 		}
+		wsstate.InvalidateReadCache(configPath) // same contract as wsconfig writers
 	}
 	id := 961000
 	get := func() (any, int64) {
@@ -87,12 +88,13 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		t.Fatalf("warm keyed call = %v with %d file reads, want 7 and none", value, reads)
 	}
 
-	// Another process replaces the config: the next call sees it.
+	// An in-process config writer invalidates after replacement.
 	writeConfig("9")
 	if value, _ := get(); value != float64(9) {
 		t.Fatalf("call after a config change = %v, want 9", value)
 	}
 	settle(configPath)
+	wsstate.InvalidateReadCache(configPath)
 	if value, reads := get(); value != float64(9) || reads != 1 {
 		t.Fatalf("call after a settled config change = %v with %d file reads, want 9 and one", value, reads)
 	}

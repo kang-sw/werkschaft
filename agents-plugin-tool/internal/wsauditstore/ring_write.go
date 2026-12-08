@@ -231,6 +231,18 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 		}
 		r.forceRotate = false
 	}
+	// Open once per segment, never once per query. Read handles are independent
+	// of the append handle, so a slow query cannot serialize an append.
+	seq := r.segs[len(r.segs)-1].seq
+	if r.readers[seq] == nil {
+		f, err := openSegmentReader(filepath.Join(r.dir, segmentName(seq)))
+		if err != nil {
+			return 0, err
+		}
+		r.view.Lock()
+		r.readers[seq] = &segmentReader{file: f, refs: 1}
+		r.view.Unlock()
+	}
 	for r.bytes+n > capBytes && len(r.segs) > 1 {
 		dropped, err := r.dropOldest()
 		if err != nil {
@@ -244,7 +256,9 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 	if n == 0 {
 		return evicted, nil // a header-only rotation
 	}
+	r.writeSeq, r.writeOffset = seq, r.segs[len(r.segs)-1].size
 	written, werr := writeFile(r.file, payload)
+	r.writeN = written
 	r.segs[len(r.segs)-1].size += int64(written)
 	r.bytes += int64(written)
 	if werr != nil {
@@ -280,10 +294,15 @@ func (r *ring) dropOldest() (int64, error) {
 	}
 	r.led.mu.Unlock()
 	r.view.Lock()
-	r.events = append([]wsaudit.Envelope(nil), r.events[seg.events:]...)
+	r.events = append([]eventIndex(nil), r.events[seg.events:]...)
 	r.ids = append([]*wsaudit.SourceID(nil), r.ids[seg.events:]...)
 	r.cut = true
+	rd := r.readers[seg.seq]
+	delete(r.readers, seg.seq)
 	r.view.Unlock()
+	if rd != nil {
+		rd.release()
+	}
 	return seg.size, nil
 }
 
@@ -301,6 +320,22 @@ func (r *ring) trimTo(capBytes int64) int64 {
 	return evicted
 }
 
+// retire releases a ring that will no longer be mutated or served directly.
+// A borrowed snapshot keeps its reader refs until its I/O finishes.
+func (r *ring) retire() {
+	r.view.Lock()
+	r.unloaded = true
+	readers := r.readers
+	r.readers = nil
+	r.view.Unlock()
+	for _, rd := range readers {
+		rd.release()
+	}
+	r.close()
+}
+
+// close releases only the append handle. A still-published ring remains
+// readable and write() may reopen its newest segment without rotating.
 func (r *ring) close() {
 	if r.file != nil {
 		_ = closeFile(r.file)

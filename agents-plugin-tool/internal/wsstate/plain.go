@@ -162,6 +162,7 @@ func ForgetPlainRoot(path string) {
 	if err != nil {
 		return
 	}
+	forgetGitIdentityRoot(root)
 	plainIdentities.Range(func(key, value any) bool {
 		if value.(plainIdentityEntry).root == root {
 			plainIdentities.Delete(key)

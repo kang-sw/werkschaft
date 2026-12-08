@@ -260,3 +260,40 @@ test("panel document Escape listener is scoped to open lifetime and cleaned on s
   m.chat.destroy(); removed();
   assert.equal(add.mock.calls.filter(c => c.arguments[0] === "keydown").length, 3);
 });
+
+
+test("Room Info close restores More focus once and DM refreshes preserve composer focus", () => {
+  const f = documentFixture();
+  const broker = { getRoomFanoutEligibility: () => ({ eligible: true }), getAdapter: () => undefined } as unknown as RemoteChatBroker;
+  let openRoomInfo: (() => void) | undefined;
+  const chat = createChat(f.doc, broker, translator({ locale: "en" }), {
+    back() {}, add() {}, run(task) { void task(); },
+    options(_id, roomInfo) { openRoomInfo = roomInfo; },
+  });
+  f.doc.body.append(chat.element);
+  const root = chat.element as unknown as FixtureNode;
+  chat.update(group(), [], data);
+  const more = find(root, ".rc-chat-more");
+  more.focus(); more.click();
+  assert.ok(openRoomInfo);
+  // The options modal restores focus to More before invoking Room Info.
+  openRoomInfo();
+  assert.equal(f.raw.activeElement, find(root, ".rc-room-panel"));
+  const close = find(root, ".rc-room-close");
+  close.click();
+  assert.equal(f.raw.activeElement, more);
+  chat.input.focus();
+  close.click();
+  assert.equal(f.doc.activeElement, chat.input);
+  const dm = { ...room, read_only: false, section: "active" as const };
+  chat.update(dm, [], data);
+  assert.equal(f.doc.activeElement, chat.input);
+  chat.input.value = "draft in progress";
+  for (let i = 0; i < 3; i++) {
+    chat.update(dm, [], data);
+    assert.equal(f.doc.activeElement, chat.input);
+    assert.equal(chat.input.value, "draft in progress");
+  }
+  chat.destroy();
+  assert.equal(f.doc.activeElement, chat.input);
+});

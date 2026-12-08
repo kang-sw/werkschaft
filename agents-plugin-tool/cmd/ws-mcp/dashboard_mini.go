@@ -67,15 +67,35 @@ func (w *miniChatWiring) bind(_ *wsdashboard.Daemon, store *wsmeta.Store, snap *
 }
 
 func (w *miniChatWiring) enqueueChanged(st wsagent.State) bool {
-	if st.ID == "" || !st.Lead || st.Parent != nil || st.ClosedAt != "" || st.HandedOffAt != "" ||
-		st.Status == wsagent.StatusClosed || st.Status == wsagent.StatusHandedOff {
+	// Watch emits child transitions, including closure. Resolve their owning
+	// top-level lead from resident records; Root is a filesystem path.
+	id := st.ID
+	parent := st.Parent
+	seen := map[string]bool{id: true}
+	for parent != nil {
+		id = parent.ReplyID
+		if id == "" || seen[id] || w.runner == nil {
+			return false
+		}
+		seen[id] = true
+		rec, ok := w.runner.AgentRecord(id)
+		if !ok {
+			return false
+		}
+		parent = nil
+		if rec.Parent != nil {
+			parent = &wsagent.ParentRef{Kind: rec.Parent.Kind, ReplyID: rec.Parent.ReplyID}
+		}
+	}
+	if id == "" {
 		return false
 	}
+	// refreshIDs checks current lead eligibility outside the watcher callback.
 	w.watchMu.Lock()
 	if w.watchPending == nil {
 		w.watchPending = map[string]struct{}{}
 	}
-	w.watchPending[st.ID] = struct{}{}
+	w.watchPending[id] = struct{}{}
 	notify := w.watchNotify
 	w.watchMu.Unlock()
 	if notify != nil {

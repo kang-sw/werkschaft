@@ -88,6 +88,7 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 		record.boardUnavailable = true
 		return nil
 	}
+	var boardJSON []byte
 	err := s.boards.useLegacy(record.Root, key, legacy, activity, func(slot *whiteboardSlot) error {
 		record.Whiteboard = nil
 		record.boardHeld = nil
@@ -107,6 +108,18 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 			}
 			record.boardInstance = slot.board.Instance()
 			record.boardMockups = slot.board.MockupIndex()
+			if raw != nil && record.Whiteboard != nil {
+				if slot.rawBoard == nil || slot.rawBoardRevision != record.boardRevision || slot.rawBoardMode != mode {
+					var err error
+					slot.rawBoard, err = json.Marshal(record.Whiteboard)
+					if err != nil {
+						return err
+					}
+					slot.rawBoardRevision = record.boardRevision
+					slot.rawBoardMode = mode
+				}
+				boardJSON = slot.rawBoard
+			}
 		}
 		return nil
 	})
@@ -115,12 +128,8 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 	}
 	s.retireWhiteboardPages(record.Root)
 	if raw != nil && record.Whiteboard != nil {
-		data, err := json.Marshal(record.Whiteboard)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(raw, "\x00board\x00%d\x00", len(data))
-		_, err = raw.Write(data)
+		fmt.Fprintf(raw, "\x00board\x00%d\x00", len(boardJSON))
+		_, err = raw.Write(boardJSON)
 		return err
 	}
 	return nil

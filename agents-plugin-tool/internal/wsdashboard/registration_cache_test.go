@@ -27,7 +27,7 @@ func registryIO(op string) int64 {
 func readCounted(t *testing.T, dir, replyID string) (reg Registration, stats, reads int64, err error) {
 	t.Helper()
 	stats0, reads0 := registryIO("stat"), registryIO("read_file")
-	reg, err = ReadRegistration(dir, replyID)
+	reg, err = readRegistration(dir, replyID, 0)
 	return reg, registryIO("stat") - stats0, registryIO("read_file") - reads0, err
 }
 
@@ -64,7 +64,7 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 		// A caller's write through a pointer field never reaches the cache.
 		*reg.HostExitCode = 99
 	}
-	if reg, _ := ReadRegistration(dir, row.ReplyID); reg.HostExitCode == nil || *reg.HostExitCode != 3 {
+	if reg, _ := readRegistration(dir, row.ReplyID, 0); reg.HostExitCode == nil || *reg.HostExitCode != 3 {
 		t.Fatalf("cached row aliased a caller's copy: %+v", reg)
 	}
 
@@ -105,7 +105,7 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 
 	// A delete by another process surfaces os.ErrNotExist, cached or not.
 	backdateRegistration(t, path, old)
-	if _, err := ReadRegistration(dir, row.ReplyID); err != nil {
+	if _, err := readRegistration(dir, row.ReplyID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -120,13 +120,13 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 		t.Fatal(err)
 	}
 	backdateRegistration(t, path, old)
-	if _, err := ReadRegistration(dir, row.ReplyID); err != nil {
+	if _, err := readRegistration(dir, row.ReplyID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemoveRegistration(dir, row.ReplyID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadRegistration(dir, row.ReplyID); !errors.Is(err, os.ErrNotExist) {
+	if _, err := readRegistration(dir, row.ReplyID, 0); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("local remove: err=%v, want os.ErrNotExist", err)
 	}
 
@@ -135,7 +135,7 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 		t.Fatal(err)
 	}
 	backdateRegistration(t, path, old)
-	if _, err := ReadRegistration(dir, row.ReplyID); err != nil {
+	if _, err := readRegistration(dir, row.ReplyID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "corrupt.tmp"), []byte("{"), 0o644); err != nil {
@@ -145,7 +145,7 @@ func TestReadRegistrationCacheServesUnchangedRowsByStat(t *testing.T) {
 		t.Fatal(err)
 	}
 	backdateRegistration(t, path, old)
-	if _, err := ReadRegistration(dir, row.ReplyID); err == nil {
+	if _, err := readRegistration(dir, row.ReplyID, 0); err == nil {
 		t.Fatal("corrupt replacement served the cached row")
 	}
 }

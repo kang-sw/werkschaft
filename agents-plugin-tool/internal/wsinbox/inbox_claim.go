@@ -177,6 +177,9 @@ func RecordCronClaim(dir string, rec Record) error {
 	if err := wsstate.AtomicReplaceFile(tmp.Name(), path); err != nil {
 		return err
 	}
+	// The name stays the same, but revision-fenced derived readers must see
+	// the newly published disposition even within their listing lease.
+	InvalidateNames(claims)
 	published = true
 	return syncInboxDir(claims)
 }

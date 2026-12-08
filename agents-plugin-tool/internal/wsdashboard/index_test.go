@@ -100,7 +100,7 @@ func TestRegistrationRoundTripIgnoresUnknownFields(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sessionDir, registrationFileName), []byte(`{"reply_id": "other", "project": "/p"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadRegistration(dir, "charlie"); err == nil {
+	if _, err := readRegistration(dir, "charlie", 0); err == nil {
 		t.Fatal("mismatched reply-id was accepted")
 	}
 	if err := WriteRegistration(dir, Registration{ReplyID: "../escape", Project: "/p"}); err == nil {

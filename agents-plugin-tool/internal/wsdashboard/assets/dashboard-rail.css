@@ -186,7 +186,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    refused the cursor says no and a hint beside the pointer says why */
 .rail .drgrip { position: absolute; left: 0; top: 0; bottom: 0; width: 14px; display: flex; justify-content: center; padding-top: 6px; box-sizing: border-box; color: var(--wb-muted-fg); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; opacity: 0; transition: opacity .12s; }
 .rail .drgrip .i { width: 10px; height: 14px; stroke-width: 2.4; }
-.rail .rs:hover .drgrip, .rail .rs:focus-within .drgrip { opacity: .7; }
+.rail .rs:hover .drgrip, :root:not([data-rail-ptr]) .rail .rs:focus-within .drgrip { opacity: .7; }
 .rail .drgrip:hover { opacity: 1; color: var(--wb-fg); }
 @media (pointer: coarse) { .rail .drgrip { opacity: .55; } }
 .rail .drgrip:not([data-drag="1"]),

@@ -159,8 +159,12 @@ func TestWhiteboardNudgeRecoveryIsIndependentOfPokes(t *testing.T) {
 	waitCalls(5)
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())
 	f.n.changed <- struct{}{}
-	waitProcessed()
 	waitCalls(7)
+	select {
+	case <-processed:
+		t.Fatal("recovery discarded an unchanged board's future deadline")
+	default:
+	}
 	if got := scans.Load(); got < 3 {
 		t.Fatalf("startup + targeted poke + full recovery = %d identity probes, want at least 3", got)
 	}

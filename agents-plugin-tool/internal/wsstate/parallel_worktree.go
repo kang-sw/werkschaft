@@ -49,13 +49,22 @@ func deleteParallelWorktreeCache(metaPath string) {
 	key := filepath.Clean(metaPath)
 	parallelWorktreeCache.mu.Lock()
 	delete(parallelWorktreeCache.entries, key)
-	parallelWorktreeCache.paths = nil
+	for path, entry := range parallelWorktreeCache.paths {
+		if entry.meta == key {
+			delete(parallelWorktreeCache.paths, path)
+		}
+	}
 	parallelWorktreeCache.mu.Unlock()
 }
 
-func clearParallelWorktreePaths() {
+func clearParallelWorktreePaths(metaPath string) {
+	key := filepath.Clean(metaPath)
 	parallelWorktreeCache.mu.Lock()
-	parallelWorktreeCache.paths = nil
+	for path, entry := range parallelWorktreeCache.paths {
+		if entry.meta == key {
+			delete(parallelWorktreeCache.paths, path)
+		}
+	}
 	parallelWorktreeCache.mu.Unlock()
 }
 
@@ -73,6 +82,9 @@ func ClearParallelWorktreeModeCache() {
 func (m Manager) InvalidateParallelWorktreeMode(repoPath string) {
 	if repoPath == "" {
 		return
+	}
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		forgetGitIdentityRoot(filepath.Clean(abs))
 	}
 	layout, _, _, err := m.Resolve(repoPath)
 	if err != nil || layout.Plain {
@@ -145,7 +157,7 @@ func (m Manager) ParallelWorktreeModeFresh(repoPath string) bool {
 	if err != nil || layout.Plain {
 		return false
 	}
-	clearParallelWorktreePaths()
+	clearParallelWorktreePaths(layout.WorktreeMeta)
 	return m.readAndCacheParallelWorktreeMode(filepath.Clean(layout.WorktreeMeta), true)
 }
 
@@ -187,7 +199,7 @@ func (m Manager) SetParallelWorktreeMode(repoPath string, enabled bool) error {
 		return ErrNotGitWorktree
 	}
 
-	clearParallelWorktreePaths()
+	clearParallelWorktreePaths(layout.WorktreeMeta)
 	metaPath := filepath.Clean(layout.WorktreeMeta)
 	metadataWriteMu.Lock()
 	defer metadataWriteMu.Unlock()
