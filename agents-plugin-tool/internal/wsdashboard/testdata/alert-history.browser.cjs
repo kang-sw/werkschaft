@@ -92,6 +92,37 @@ const untilBadge = (page, text, state) => page.waitForFunction(([text, state]) =
   return b && (b.hidden ? '' : b.textContent) === text && btn.getAttribute('data-state') === state;
 }, [text, state]);
 
+// Exercise real footer geometry, including constrained widths and empty metadata.
+async function checkFooter(page, key) {
+  const results = await keyRow(page, key).evaluate(row => {
+    const pop = row.closest('.ah-pop');
+    const originalWidth = pop.style.width;
+    const checks = [];
+    for (const width of [408, 380, 320]) {
+      pop.style.width = width + 'px';
+      const clone = row.cloneNode(true);
+      row.after(clone);
+      const chips = clone.querySelector('.ah-l3');
+      const topic = chips.querySelector('.ah-chip-t') || document.createElement('span');
+      topic.className = 'ah-chip ah-chip-t';
+      topic.textContent = 'rust-parity-and-embed-ui-very-long-topic-name'.repeat(3);
+      chips.append(topic);
+      const open = clone.querySelector('.ah-open');
+      const a = open.getBoundingClientRect(), b = topic.getBoundingClientRect();
+      checks.push({ width, overlap: Math.min(a.bottom,b.bottom) > Math.max(a.top,b.top), separate: b.right <= a.left, visible: a.right <= clone.getBoundingClientRect().right });
+      chips.replaceChildren();
+      const empty = open.getBoundingClientRect();
+      checks.push({ width, empty: true, aligned: Math.abs(empty.right-a.right)<1, compact: Math.abs(empty.top-a.top)<1 });
+      clone.remove();
+    }
+    pop.style.width = originalWidth;
+    return checks;
+  });
+  for (const result of results) {
+    assert.ok(result.empty ? result.aligned && result.compact : result.overlap && result.separate && result.visible, JSON.stringify(result));
+  }
+}
+
 // --- colours ---------------------------------------------------------------
 function parseColor(s) {
   let m = s.match(/^rgba?\(([^)]+)\)$/);
@@ -225,6 +256,7 @@ function popClip(pop, bell) {
 
     // Filters.
     await openPopover(a);
+    await checkFooter(a, 'e:e-urgent');
     const labels = await a.locator('#ah-pop .ah-f').evaluateAll(els => els.map(e => e.firstChild.textContent.trim()));
     assert.deepEqual(labels, ['전체', '미확인', '긴급', '예약 알람'], 'the four filter pills');
     const sort = k => [...k].sort();
@@ -285,6 +317,7 @@ function popClip(pop, bell) {
       if (Audio) window.AudioContext=class extends Audio { constructor(...args){super(...args);window.__reopenSounds++} };
       window.werkschaftNotify={notify(){window.__reopenNotices++;return true}};
     });
+    await checkFooter(a, 'e:e-live');
     assert.equal(await keyRow(a,'e:e-live').locator('.ah-command').count(),1);
     assert.equal(await keyRow(a,'e:e-live').locator('pre,.d-ualert-play').count(),0,'compact row only');
     assert.equal(await a.locator('#ah-pop button button').count(),0,'no nested buttons');
