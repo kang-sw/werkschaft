@@ -333,7 +333,9 @@ func publishConfigPath(path string, raw []byte, publication configPublication) {
 }
 
 func configWatchNameEqual(a, b string) bool {
-	if runtime.GOOS == "windows" {
+	// Darwin commonly runs on case-insensitive APFS, whose events retain the
+	// entry's spelling even when the caller used a different case.
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
