@@ -60,3 +60,37 @@ test("interrupted constant IK interpolates without snapping", async () => {
     assert.ok(Math.abs(x - expected!) < 1e-9, `${time}: ${x} vs ${expected}`);
   }
 });
+
+for (const mismatched of [false, true]) for (const fixedPole of [false, true])
+  test(`moving palm overlap (mismatched=${mismatched}, fixedPole=${fixedPole})`, async () => {
+  const options = (suffix: string, dur = 0) => ({ dur, ease: "linear",
+    palm_index: ["pos_of", "mug#index" + suffix], palm_little: ["pos_of", "mug#little" + suffix],
+    pole: ["pos_of", "elbow"],
+  });
+  const raw = JSON.stringify({ schema: "ws-companion-clip/v2", key: "palm", dur: 3,
+    fade: [0, "hold"], steps: [
+      ["ik", "hand_r", ["pos_of", "mug#wrist"], options("")],
+      ["at", .1], ["ik", "hand_r", ["pos_of", "mug#wrist"], options("", 1)],
+      ["at", .6], ["ik", "hand_r", ["pos_of", "mug#wrist"], options(mismatched ? "2" : "", 2)],
+      ["at", .9], ["ik", "hand_r", ["pos_of", "mug#wrist"], options(mismatched ? "3" : "", 1.5)],
+    ] });
+  const playback = createPlayback(compileClosure(await loadClipClosure("palm", () => raw)));
+  let time = 0;
+  let sampled: IKTarget | undefined;
+  const anchor = (name: string): AnchorFrame => name === "elbow" && fixedPole
+    ? { position: [0, 0, .3], rotation: IDENTITY } : ({ position: [
+    time * .2 + (name.includes("index") ? .04 : name.includes("little") ? -.04 : 0),
+    time * .3, time * .1 + (name === "elbow" ? .3 : name.includes("wrist") ? 0 : .05)], rotation: IDENTITY });
+  const mixer = createMixer({ anchor, base: () => ({ bones: new Map() }), pose() {}, arm(target) { sampled = target; } });
+  for (let tick = 0; tick <= 260; ++tick) {
+    time = tick / 100;
+    mixer.frame(playback.eval(time, { anchor }).sources, { total: time, dt: .01 });
+    assert.ok(sampled?.palmIndex && sampled.palmLittle && sampled.pole);
+    if (fixedPole) assert.deepEqual(sampled.pole, [0, 0, .3], "stationary pole must not inherit wrist displacement");
+    for (const [field, expected] of [["palmIndex", [.04, 0, .05]], ["palmLittle", [-.04, 0, .05]],
+      ...(!fixedPole ? [["pole", [0, 0, .3]] as const] : [])] as const) {
+      const vector = sampled[field]!.map((v, i) => v - sampled!.point[i]!);
+      assert.ok(vector.every((v, i) => Math.abs(v - expected[i]!) < 1e-10), `${time} ${field}: ${vector} vs ${expected}`);
+    }
+  }
+});
