@@ -16,6 +16,13 @@
   // in over the page, and Esc, the scrim, or picking a session closes it.
   // The arrow stays a link to the sessions index for a modified click.
   var railEl = $("rail"), railBtn = $("railbtn"), rscrim = $("rscrim"), WsRail = window.WsRail;
+  // Clear pointer focus before a rail refresh can restore it as keyboard focus.
+  // This also covers standalone navigation; keyboard activation keeps focus.
+  if (railEl) railEl.addEventListener("click", function (e) {
+    if (e.detail <= 0 || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (a && railEl.contains(a)) a.blur();
+  }, true);
   var railDropAfterSwap = null;
   if (framed) window.WsRailDropHost = {
     framed: true,

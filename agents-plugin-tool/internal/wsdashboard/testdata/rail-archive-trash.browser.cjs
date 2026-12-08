@@ -248,6 +248,7 @@ async function resolvedTokenColor(page, token) {
 
     const kbdRow = page.locator(popRow('archkbd'));
     const kbdTrash = kbdRow.locator('.dracts .d-rarchive-trash');
+    await page.keyboard.press('Tab'); // Establish keyboard modality before programmatic focus.
     await kbdRow.locator('.rl').focus();
     for (let i = 0; i < 6; i++) {
       if (await kbdTrash.evaluate((e) => e === document.activeElement)) break;

@@ -94,6 +94,9 @@ async function openRail(page) {
         await selected.click();
         await selected.click();
         await selected.dblclick();
+        await page.mouse.move(1270, 990);
+        assert.equal(await selected.evaluate(a => a === document.activeElement || a.matches(':focus-visible')), false, 'pointer reselect clears rail focus');
+        assert.equal(await page.locator('.rs[data-rid="livesession"] .d-rhover').isVisible(), false, 'pointer reselect does not pin hover actions');
         await selected.focus();
         await page.keyboard.press('Enter');
         await show(page, '/s/livesession');

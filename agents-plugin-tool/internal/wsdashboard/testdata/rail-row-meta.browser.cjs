@@ -23,8 +23,28 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       }
       const page = await ctx.newPage();
       page.on('pageerror', e => errors.push(scheme + ': ' + e.message));
+      await page.route('**/dashboard.js*', async route => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace('function railFocus() {',
+          'window.testRailRefresh = function () { var f = railFocus(), r = region("rail"); r.replaceChildren(...Array.from(r.childNodes, n => n.cloneNode(true))); railRefocus(f); }; function railFocus() {');
+        await route.fulfill({ response, body });
+      });
       await page.goto(base + '/');
       await page.locator(row('dotrow')).waitFor();
+      // Keep this fixture on the board while exercising the real pointer handler.
+      await page.evaluate(() => {
+      document.addEventListener('click', e => {
+        if (e.target.closest('.rs[data-rid="actreply"] .rl')) e.preventDefault();
+      }, { once: true });
+      });
+      await page.locator(row('actreply') + ' .rl').click();
+      await page.mouse.move(1660, 990);
+      await page.evaluate(() => window.testRailRefresh());
+      assert.equal(await page.locator(row('actreply') + ' .rl').evaluate(a => a === document.activeElement || a.matches(':focus-visible')), false, 'pointer focus stays cleared after rail restoration');
+      assert.equal(await page.locator(row('actreply') + ' .d-rhover').isVisible(), false, 'pointer actions hide after rail restoration');
+      assert.notEqual(await page.locator(row('actreply') + ' .ract').evaluate(e => getComputedStyle(e).display), 'none', 'pointer metadata remains visible');
+      await page.keyboard.press('Tab');
+      console.log(scheme + ': pointer click and rail restoration regression passed');
       // Wait for applyRailRemoteMarks() to stamp .remote-dot from /api/remote/sessions.
       await page.locator(row('metaparent') + ' .remote-dot').waitFor({ state: 'attached' });
       const left = (sel) => page.locator(sel).first().evaluate(e => e.getBoundingClientRect().left);
@@ -362,7 +382,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           assert.equal(restMetrics.actreply.ractWeight, '550', `${scheme}@${railW}px: reply font-weight 550`);
           assert.equal(restMetrics.actwork.ractWeight, '500', `${scheme}@${railW}px: working font-weight 500`);
         }
-        // Hover and :focus-within on actreply hide .ract cleanly while keeping 28px row height.
+        // Hover and :has(:focus-visible) on actreply hide .ract cleanly while keeping 28px row height.
         await page.locator(row('actreply')).hover();
         const hoverReply = await page.locator(row('actreply')).evaluate(rs => ({
           s1H: rs.querySelector('.s1').getBoundingClientRect().height,
@@ -373,15 +393,16 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(hoverReply.rhoverDisp === 'inline-flex' || hoverReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :hover shows .d-rhover`);
         assert.ok(Math.abs(hoverReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :hover keeps 28px height (${restMetrics.actreply.s1H} -> ${hoverReply.s1H})`);
         await page.mouse.move(1660, 990);
+        await page.keyboard.press('Tab');
         await page.locator(row('actreply') + ' .rl').focus();
         const focusReply = await page.locator(row('actreply')).evaluate(rs => ({
           s1H: rs.querySelector('.s1').getBoundingClientRect().height,
           ractDisp: getComputedStyle(rs.querySelector('.ract')).display,
           rhoverDisp: getComputedStyle(rs.querySelector('.d-rhover')).display,
         }));
-        assert.equal(focusReply.ractDisp, 'none', `${scheme}@${railW}px actreply: :focus-within hides .ract`);
-        assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :focus-within shows .d-rhover`);
-        assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :focus-within keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
+        assert.equal(focusReply.ractDisp, 'none', `${scheme}@${railW}px actreply: :has(:focus-visible) hides .ract`);
+        assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :has(:focus-visible) shows .d-rhover`);
+        assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :has(:focus-visible) keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
         // Unclipped .qbn in the right tail, plus .hstar and .remote-dot in metaparent.
         const mp = restMetrics.metaparent;
@@ -469,8 +490,8 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           await page.mouse.move(1660, 990);
           await page.locator(row('agentsrow') + ' .rl').focus();
           const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
-          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: :focus-within hides .qbn with .drtail contents`);
-          assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :focus-within hides .sbn`);
+          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: :has(:focus-visible) hides .qbn with .drtail contents`);
+          assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :has(:focus-visible) hides .sbn`);
         } else if (railW >= 260) {
           assert.ok(hoverAgents.s1W > 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) > 186px`);
           assert.ok(hoverAgents.sbnDisplay === 'inline-flex' || hoverAgents.sbnDisplay === 'flex', `${scheme}@${railW}px: wide hover keeps .sbn visible (got ${hoverAgents.sbnDisplay})`);
