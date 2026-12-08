@@ -507,17 +507,7 @@
       "registered_at": "2026-12-06T16:05:09Z"
     },
     "261208-feat-audit-compaction-window-retention-and-compaction-tool-outputs": {
-      "registered_at": "2026-12-08T11:48:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-08T13:19:59Z",
-        "impl": {
-          "branch": "impl/develop/map-large-spiny"
-        }
-      }
+      "registered_at": "2026-12-08T11:48:19Z"
     },
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
       "registered_at": "2026-12-08T05:43:58Z"
