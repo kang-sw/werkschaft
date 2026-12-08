@@ -3,27 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wb:log 자동 접힘 + wb:reply — Phase 1 목업</title>
+<title>wb:log 자동 접힘 + wb:reply — v2 (Reply 블록 시안 비교)</title>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <div class="mk-bar" role="toolbar" aria-label="목업 컨트롤">
   <div class="mk-grp"><span class="lbl">보기</span>
     <div class="seg" data-group="view">
-      <button type="button" data-v="after" aria-pressed="true">After · 접힘 + wb:reply (제안)</button>
-      <button type="button" data-v="before" aria-pressed="false">Before · 현재 타임라인</button>
+      <button type="button" data-v="compare" aria-pressed="true">Reply 블록 시안 비교 (R1 변형 4안)</button>
+      <button type="button" data-v="stream" aria-pressed="false">전체 스트림 미리보기</button>
+      <button type="button" data-v="before" aria-pressed="false">Before · 현재</button>
     </div>
   </div>
-  <div class="mk-grp" id="grpFold"><span class="lbl">접힘 바</span>
-    <div class="seg" data-group="fold">
-      <button type="button" data-v="a" aria-pressed="true">A · 컴팩트 1줄 바</button>
-      <button type="button" data-v="b" aria-pressed="false">B · 2줄 요약 바</button>
-    </div>
-  </div>
-  <div class="mk-grp" id="grpReply"><span class="lbl">wb:reply</span>
+  <div class="mk-grp" id="grpReply"><span class="lbl">Reply</span>
     <div class="seg" data-group="reply">
-      <button type="button" data-v="r1" aria-pressed="true">R1 · 소프트 토널 카드</button>
-      <button type="button" data-v="r2" aria-pressed="false">R2 · 좌측 악센트 스트립</button>
+      <button type="button" data-v="a" aria-pressed="true">R1-a</button>
+      <button type="button" data-v="b" aria-pressed="false">R1-b</button>
+      <button type="button" data-v="c" aria-pressed="false">R1-c</button>
+      <button type="button" data-v="d" aria-pressed="false">R1-d</button>
+    </div>
+  </div>
+  <div class="mk-grp" id="grpPhase"><span class="lbl">접힘 바 B 슬롯</span>
+    <div class="seg" data-group="phase">
+      <button type="button" data-v="1" aria-pressed="true">Phase 1 · 마지막 로그 미리보기</button>
+      <button type="button" data-v="2" aria-pressed="false">Phase 2 · AI 요약 예시</button>
     </div>
   </div>
   <div class="mk-grp"><span class="lbl">테마</span>
@@ -38,7 +41,13 @@
 <div class="mk-note" id="note"></div>
 
 <main class="page">
-  <section class="topic" id="topic" data-fold="a" data-reply="r1">
+  <!-- View 1: four reply-block candidates, side by side -->
+  <section id="viewCompare" class="cmp">
+    <div class="cmp-grid" id="cmpGrid"></div>
+  </section>
+
+  <!-- View 2/3: full topic stream (fold bar B locked) / current timeline -->
+  <section id="viewStream" class="topic" data-reply="a" data-phase="1" hidden>
     <div class="tbar">
       <span class="tname">아바타 설정과 풍경 설정 분리</span>
       <span class="chip tech">진행 중</span>

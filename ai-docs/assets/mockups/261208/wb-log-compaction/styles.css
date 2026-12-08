@@ -128,24 +128,57 @@ code { font: 12px var(--wb-mono); padding: 0 4px; border-radius: 4px; background
 .reply > .evi { margin-top: 8px; }
 .rcard { min-width: 0; font-size: 12.5px; line-height: 1.55; }
 .rabout { display: flex; gap: 6px; font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); }
-.rabout .arrow { flex: none; opacity: .8; }
-.rabout b { font-weight: 600; color: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-muted-fg)); }
-.rbody { margin-top: 4px; color: var(--wb-fg); }
+.rbody { color: var(--wb-fg); }
+.rbody p + p { margin-top: 3px; }
 .rbody p, .rbody ul { margin: 0; }
 .rbody ul { padding-left: 17px; }
 .rbody li { padding-left: 1px; }
 .rbody li + li { margin-top: 1px; }
 .rbody .refs { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
-/* R1: soft tonal card — one step above the topic surface, no outline */
-[data-reply="r1"] .rcard { padding: 8px 12px 9px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); }
-[data-reply="r1"] .rabout { padding-bottom: 2px; }
-/* R2: inline conversation block with a soft left accent strip */
-[data-reply="r2"] .rcard { position: relative; padding: 1px 0 2px 13px; }
-[data-reply="r2"] .rcard::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--wb-primary) 48%, transparent); }
-[data-reply="r2"] .rabout { font-style: italic; }
-[data-reply="r2"] .rabout .arrow { display: none; }
-[data-reply="r2"] .rabout b::before { content: "“"; }
-[data-reply="r2"] .rabout b::after { content: "”"; }
+/* R1 base (settled): soft tonal card — one step above the topic surface, no outline.
+   The optional `about` quote is italic, anchored by a ? glyph; variants a–d only
+   differ in how that quote is set into the card. */
+.rcard { padding: 8px 12px 9px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); }
+.rabout .aq { min-width: 0; font-style: italic; color: color-mix(in srgb, var(--wb-fg) 68%, var(--wb-muted-fg)); overflow-wrap: anywhere; }
+.rabout .qi { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--wb-muted-fg); }
+.rabout .rt { display: none; flex: none; margin-left: auto; padding-left: 8px; font: 10px/16px var(--wb-mono); color: var(--wb-muted-fg); opacity: .85; }
+.rrow { display: flex; gap: 6px; }
+.rrow > .rbody { flex: 1; min-width: 0; margin-top: 0; }
+.rrow > .elbow { display: none; flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--wb-muted-fg); opacity: .8; }
+.rcard .rabout + .rrow { margin-top: 5px; }
+/* a — tonal inset quote block: recessed well inside the card */
+[data-reply="a"] .rabout { align-items: flex-start; padding: 6px 10px 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 62%, transparent); }
+[data-reply="a"] .rabout .qi { color: var(--wb-primary); opacity: .8; }
+/* b — soft left accent bar, italic quote, no inner fill; icon bare at the start */
+[data-reply="b"] .rabout { position: relative; align-items: flex-start; padding: 1px 0 1px 11px; }
+[data-reply="b"] .rabout::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2.5px; border-radius: 2px; background: color-mix(in srgb, var(--wb-primary) 50%, transparent); }
+[data-reply="b"] .rabout .qi circle:first-child { opacity: 0; }
+[data-reply="b"] .rabout .qi { color: color-mix(in srgb, var(--wb-primary) 80%, var(--wb-muted-fg)); }
+[data-reply="b"] .rcard .rabout + .rrow { margin-top: 6px; }
+/* c — whisper header: typography only, timestamp right-aligned, body indented to the quote text */
+[data-reply="c"] .rabout { align-items: baseline; }
+[data-reply="c"] .rabout .qi { align-self: flex-start; margin-top: 2px; }
+[data-reply="c"] .rabout .rt { display: block; align-self: flex-start; }
+[data-reply="c"] .reply:not(.noabout) > .at { visibility: hidden; }
+[data-reply="c"] .rcard .rabout + .rrow { margin-top: 6px; padding-left: 20px; }
+/* d — tonal chip + elbow connector leading into the reply */
+[data-reply="d"] .rabout { align-items: flex-start; width: fit-content; max-width: 100%; padding: 3px 11px 3px 7px; border-radius: 10px; background: color-mix(in srgb, var(--wb-fg) 8%, transparent); }
+[data-reply="d"] .rabout .qi { margin-top: 2px; }
+[data-reply="d"] .rrow > .elbow { display: block; margin-left: 5px; }
+[data-reply="d"] .rcard .rabout + .rrow { margin-top: 3px; }
+.reply.noabout .rrow > .elbow { display: none !important; }
+.reply.noabout .rcard { padding-top: 7px; }
+
+/* ---- Reply-compare view ---- */
+.cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr)); gap: 14px; }
+.vcard { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; }
+.vhead { display: flex; flex-direction: column; gap: 1px; padding: 7px 12px 8px; background: var(--wb-topic); color: var(--wb-on-topic); }
+.vhead .vt { font-size: 14px; font-weight: 700; }
+.vhead .vt code { background: rgb(127 127 127 / .28); margin-right: 6px; font-weight: 700; }
+.vhead .vd { font-size: 11.5px; opacity: .72; line-height: 1.4; }
+.vcard .history-live { --h-time: 40px; margin: 8px 12px 10px; }
+.vcase { margin: 8px 0 -3px 0; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; color: var(--wb-muted-fg); }
+.vcase:first-child { margin-top: 0; }
 
 /* ---------- log-run fold (NEW) ---------- */
 .log-run { margin: 3px 0; }
@@ -170,7 +203,10 @@ code { font: 12px var(--wb-mono); padding: 0 4px; border-radius: 4px; background
 .sp { display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 9%, transparent); font-size: 11px; line-height: 17px; color: var(--wb-fg); }
 .sp i { font-style: normal; font-weight: 700; color: var(--wb-muted-fg); }
 .slot { flex: none; padding: 0 7px; border-radius: 5px; background: var(--wb-wash); font-size: 10.5px; line-height: 17px; color: var(--wb-muted-fg); font-style: italic; opacity: .85; }
-[data-fold="a"] .fb, [data-fold="b"] .fa { display: none; }
+/* Fold bar B is settled; line 2 is the summary slot. Phase 1 = last-log preview, Phase 2 = AI summary. */
+[data-phase="1"] .l2 > .p2, [data-phase="2"] .l2 > .p1, [data-phase="2"] .l2 > .slot { display: none; }
+.l2 > .p2 { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-fg); }
+.l2 .aitag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); font-size: 10px; font-weight: 700; line-height: 15px; font-style: normal; }
 .run-body { position: relative; margin: 2px 0 2px 0; padding: 2px 0 3px 0; }
 .run-body::before { content: ""; position: absolute; left: calc(var(--h-av) / 2 - 1px); top: 2px; bottom: 3px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
 .run-body .row .tx, .run-body .row { color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
