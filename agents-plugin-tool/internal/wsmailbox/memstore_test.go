@@ -231,9 +231,10 @@ func TestMemStoreCutsATornRecord(t *testing.T) {
 func TestMemStoreRotationCarriesLiveStateAndReapsIdleState(t *testing.T) {
 	f := newMemFixture(t)
 	warnings := captureRingWarnings(t)
-	prev := segmentBytes
+	prev, prevMax := segmentBytes, maxSegmentBytes
 	segmentBytes = 4096
-	t.Cleanup(func() { segmentBytes = prev })
+	maxSegmentBytes = segmentBytes
+	t.Cleanup(func() { segmentBytes, maxSegmentBytes = prev, prevMax })
 
 	f.open()
 	// A quiet session: one mail nobody drains, written before every
