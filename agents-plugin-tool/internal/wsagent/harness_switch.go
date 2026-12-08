@@ -426,7 +426,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.mu.Unlock()
 	c.wmu.Unlock()
 
-	c.live.st.SetAdapter(target.backend)
+	c.live.setAdapterQuiet(target.backend)
 	return s
 }
 
@@ -478,7 +478,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	}
 	c.wmu.Unlock()
 
-	c.live.st.SetAdapter(s.prevRec.Backend)
+	c.live.setAdapterQuiet(s.prevRec.Backend)
 
 	c.compactModeMu.Lock()
 	c.compactLeadMode = ""

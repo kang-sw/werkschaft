@@ -9,26 +9,27 @@ import (
 // remoteTaskCounts reads only RAM projections. A nil cache must not use the
 // standalone snapshot reader, which can fall back to disk.
 func (d *Daemon) remoteTaskCounts(self string) (int, int) {
+	return d.remoteTaskCountsWithOwners(self, d.remoteHostedOwners())
+}
+
+func (d *Daemon) remoteHostedOwners() map[string]int {
+	if d.hostedExecJobs != nil {
+		return d.hostedExecJobs()
+	}
+	return nil
+}
+
+func (d *Daemon) remoteTaskCountsWithOwners(self string, owned map[string]int) (int, int) {
 	snapshot := func(id string) *wslive.Snapshot {
 		if d.snapshots == nil {
 			return nil
 		}
 		return d.snapshots.lastKnown(d.dir, id)
 	}
-	var nodes []ExecTreeNode
-	if svc := d.execHUD.Load(); svc != nil {
-		if tree, ok := (*svc).(interface{ Subtree(string) []ExecTreeNode }); ok {
-			nodes = tree.Subtree(self)
-		}
-	}
-	var owned map[string]int
-	if d.hostedExecJobs != nil {
-		owned = d.hostedExecJobs()
-	}
-	return remoteProjectedTaskCounts(self, snapshot, nodes, owned)
+	return remoteProjectedTaskCounts(self, snapshot, d.execDescendantIDs(self), owned)
 }
 
-func remoteProjectedTaskCounts(self string, snapshot func(string) *wslive.Snapshot, nodes []ExecTreeNode, owned map[string]int) (direct, background int) {
+func remoteProjectedTaskCounts(self string, snapshot func(string) *wslive.Snapshot, ids []string, owned map[string]int) (direct, background int) {
 	if snap := snapshot(self); snap != nil {
 		direct = subagentCounts(self, snap.Agents, sessionLookup{}, time.Time{}).Direct
 	}
@@ -39,8 +40,13 @@ func remoteProjectedTaskCounts(self string, snapshot func(string) *wslive.Snapsh
 	nativeTasks := map[struct{ parent, id string }]int{}
 	seen := map[string]bool{"": true}
 	pending := []string{self}
-	for _, node := range nodes {
-		pending = append(pending, node.ID)
+	for _, id := range ids {
+		// Closed leaves without a snapshot or a running hosted job cannot
+		// contribute. Keep retained snapshots: closed ancestry can still
+		// reference tasks or own a late-finishing hosted job.
+		if owned[id] > 0 || snapshot(id) != nil {
+			pending = append(pending, id)
+		}
 	}
 	for len(pending) > 0 {
 		id := pending[len(pending)-1]

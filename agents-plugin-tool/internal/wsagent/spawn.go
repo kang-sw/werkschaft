@@ -579,21 +579,29 @@ func (r *Runner) Children(parent ParentRef) []State {
 	return out
 }
 
-// indexChildLocked maintains immutable parent edges; closed children stay in
-// the index so an already displayed running row can settle after close.
-func (r *Runner) indexChildLocked(rec Record) {
-	if rec.Parent == nil {
+func (r *Runner) indexChildEdgeLocked(parent *ParentRef, childID string) {
+	if parent == nil || childID == "" {
 		return
 	}
 	if r.childrenIndex == nil {
 		r.childrenIndex = map[ParentRef]map[string]bool{}
 	}
-	ids := r.childrenIndex[*rec.Parent]
+	ids := r.childrenIndex[*parent]
 	if ids == nil {
 		ids = map[string]bool{}
-		r.childrenIndex[*rec.Parent] = ids
+		r.childrenIndex[*parent] = ids
 	}
-	ids[rec.ReplyID] = true
+	if !ids[childID] {
+		ids[childID] = true
+		r.descendantRev.Add(1)
+		r.descendantCache = nil
+	}
+}
+
+// indexChildLocked maintains immutable parent edges; closed children stay in
+// the index so an already displayed running row can settle after close.
+func (r *Runner) indexChildLocked(rec Record) {
+	r.indexChildEdgeLocked(rec.Parent, rec.ReplyID)
 }
 
 // Wait blocks until a turn of conversation id that took every message

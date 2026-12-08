@@ -2,10 +2,29 @@ import { directory, internalRequest } from "./account.js";
 import { equal, hash, fail, decode64 } from "./account-records.js";
 import { verifyPause, pauseID } from "./mesh-pause.js";
 
-const json = (status, value) => new Response(value === undefined ? null : JSON.stringify(value), {
-  status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+const json = (status, value, headers = {}) => new Response(value === undefined ? null : JSON.stringify(value), {
+  status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers },
 });
 const bearer = request => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1] ?? "";
+
+export async function invalidateMeshHosts(dir, hosts) {
+  const unique = [...new Set(hosts)].filter(Boolean);
+  const results = await Promise.allSettled(unique.map(async host => {
+    const target = dir.env.RELAY_DO.get(dir.env.RELAY_DO.idFromName(host));
+    const response = await target.fetch(internalRequest("mesh-invalidate", {}));
+    if (!response.ok && response.status !== 404) throw new Error("invalidate_failed");
+  }));
+  if (results.some(result => result.status === "rejected")) fail("store_error");
+}
+export async function withMeshMutation(dir, hosts, fn) {
+  dir.meshFence = (dir.meshFence ?? 0) + 1;
+  try {
+    await invalidateMeshHosts(dir, hosts);
+    return await fn();
+  } finally {
+    dir.meshFence--;
+  }
+}
 
 // Committed-snapshot reads bypass the directory's mutation queue, as host-auth
 // does: mutations may be waiting for a relay that is checking this snapshot.
@@ -22,11 +41,15 @@ export async function meshSnapshot(dir, request) {
     if (sub) { authenticated = sub.subject_id; break; }
   }
   const host = input.host ?? authenticated;
+  const clean = !dir.store.failed && !(dir.meshFence > 0) &&
+    dir.store.list("mesh-effect").length === 0 &&
+    !dir.store.list("effect").some(row => row.value.host === host);
   return json(200, { claimed: Boolean(dir.roster), host: authenticated,
     members: current.filter(sub => sub.active).map(sub => sub.subject_id),
     inactive: current.filter(sub => !sub.active).map(sub => sub.subject_id),
     pause: dir.store.get("mesh-pause", "current") ?? null,
-    effects: dir.store.list("mesh-effect").map(row => row.value).filter(effect => effect.host === host) });
+    effects: dir.store.list("mesh-effect").map(row => row.value).filter(effect => effect.host === host) },
+    { "X-WS-Mesh-Clean": clean ? "1" : "0" });
 }
 
 // The event and its per-host outbox entries join the roster/pause WAL commit.
@@ -72,10 +95,13 @@ export async function postMeshPause(dir, body) {
   const existed = old && id === await pauseID(old.record);
   if (!existed && old && signed.record.pause_seq <= old.record.pause_seq) fail("stale_pause");
   if (!existed) {
-    await dir.armAt(Date.now() + 60000);
-    await dir.store.commit([["mesh-pause", "current", signed], ...meshEffectChanges(dir, dir.roster, { pause: signed })]);
-  }
-  if (!await deliverMeshEffects(dir)) fail("store_error");
+    const activeHosts = dir.roster.subjects().filter(sub => sub.kind === "host" && sub.active).map(sub => sub.subject_id);
+    await withMeshMutation(dir, activeHosts, async () => {
+      await dir.armAt(Date.now() + 60000);
+      await dir.store.commit([["mesh-pause", "current", signed], ...meshEffectChanges(dir, dir.roster, { pause: signed })]);
+      if (!await deliverMeshEffects(dir)) fail("store_error");
+    });
+  } else if (!await deliverMeshEffects(dir)) fail("store_error");
   return json(existed ? 200 : 201, { record_id: id, pause_seq: signed.record.pause_seq, paused: signed.record.paused });
 }
 export async function forwardMesh(request, env) {

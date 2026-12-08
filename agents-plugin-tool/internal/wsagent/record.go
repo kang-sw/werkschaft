@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -546,13 +547,22 @@ type liveWriter struct {
 	wake     func()
 	slotMu   sync.Mutex
 	slot     wsdashboard.HostedSlot
-	// The last successfully written disk projection, without its timestamp.
-	lastSnapshot []byte
+	// stateRev increments whenever disk-visible snapshot state changes through
+	// liveWriter mutators; diskRev records the stateRev of the latest
+	// successful disk snapshot write (or matching startup seed).
+	stateRev uint64
+	diskRev  uint64
+	// lastDiskHost tracks the ForDisk-projected Host at diskRev so
+	// memory-only BgExec* host updates do not dirty disk snapshots.
+	lastDiskHost *wslive.Host
 	lastDiskAt   time.Time
 	// ringDirty is loop-owned: only a real ring append advances the replay fence.
 	ringDirty bool
 	// writeSnapshotFile is the atomic writer, replaceable for deterministic IO counts.
 	writeSnapshotFile func(string, []byte, os.FileMode) error
+	// marshalSnapshot serializes the disk snapshot (json.Marshal when nil),
+	// replaceable for deterministic serialization counts in tests.
+	marshalSnapshot func(wslive.Snapshot) ([]byte, error)
 	// appendRing is the ring appender (wslive.AppendRing), replaceable so a
 	// test can stall one session's ring I/O under its owner locks.
 	appendRing func(string, []wslive.RingEntry) error
@@ -732,10 +742,13 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 	if extraFound {
 		extraDisk, _ = json.Marshal(extra)
 	}
-	var lastSnapshot []byte
+	var stateRev uint64 = 1
+	var lastDiskHost *wslive.Host
 	if prev, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir)); err == nil {
+		var diskPrevBytes []byte
+		var diskPrevHost *wslive.Host
 		if prev.HolderSeq != nil {
-			// Seed lastSnapshot from the raw disk snapshot before overlaying
+			// Seed disk state from the raw disk snapshot before overlaying
 			// extra scales so unchanged startup projections publish to RAM
 			// without rewriting snapshot.json on boot; legacy pre-coverage
 			// files (HolderSeq == nil) still rewrite on first flush to upgrade.
@@ -743,9 +756,8 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 			diskPrev.UpdatedAt = 0
 			diskPrev.HolderID = ""
 			diskPrev.HolderSeq = nil
-			if b, err := json.Marshal(diskPrev); err == nil {
-				lastSnapshot = b
-			}
+			diskPrevHost = diskPrev.Host
+			diskPrevBytes, _ = json.Marshal(diskPrev)
 		}
 		restored = restoredAgyNativeOf(prev, st.ReplyID())
 		restored.erased = restored.readable && !restored.covered && extra.Coverage
@@ -765,6 +777,13 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 		if len(prev.Commands) > 0 {
 			_, _ = st.Apply(wslive.Event{Kind: wslive.KindCommands, Commands: prev.Commands}, now().UnixMilli())
 		}
+		if len(diskPrevBytes) > 0 {
+			seededDisk := st.Snapshot(0).ForDisk()
+			if seededBytes, err := json.Marshal(seededDisk); err == nil && bytes.Equal(seededBytes, diskPrevBytes) {
+				stateRev = 0
+				lastDiskHost = diskPrevHost
+			}
+		}
 	}
 	return &liveWriter{
 		dir: dir, st: st, now: now, log: log,
@@ -775,7 +794,8 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 		restored:          restored,
 		extra:             extra,
 		extraDisk:         extraDisk,
-		lastSnapshot:      lastSnapshot,
+		stateRev:          stateRev,
+		lastDiskHost:      lastDiskHost,
 	}
 }
 
@@ -810,6 +830,7 @@ func (w *liveWriter) applyRAM(ev wslive.Event) bool {
 	if !res.Changed {
 		return false
 	}
+	w.stateRev++
 	if w.batch {
 		w.batchChanged = true
 		return true
@@ -868,6 +889,9 @@ func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
 func (w *liveWriter) applyQuiet(ev wslive.Event) {
 	res, err := w.st.Apply(ev, w.now().UnixMilli())
 	if err == nil {
+		if res.Changed {
+			w.stateRev++
+		}
 		if ev.Kind == wslive.KindAgent {
 			w.syncRunningNativeAgents()
 		}
@@ -900,10 +924,25 @@ func (w *liveWriter) setHost(h *wslive.Host, quiet bool) bool {
 	if !w.st.SetHost(h) {
 		return false
 	}
+	if w.stateRev != w.diskRev || !reflect.DeepEqual(diskHostCopy(h), w.lastDiskHost) {
+		w.stateRev++
+	}
 	if !quiet {
 		w.writeSnapshot()
 	}
 	return true
+}
+
+func diskHostCopy(h *wslive.Host) *wslive.Host {
+	if h == nil {
+		return nil
+	}
+	c := *h
+	c.BgExecCount, c.BgExecSelf, c.BgExecDesc = 0, 0, 0
+	if reflect.DeepEqual(c, wslive.Host{}) {
+		return nil
+	}
+	return &c
 }
 
 // endAgents marks every running subagent failed: the process that ran them

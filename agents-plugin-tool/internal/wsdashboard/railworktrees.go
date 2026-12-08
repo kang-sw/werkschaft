@@ -77,6 +77,9 @@ type railLister struct {
 	probeFresh func(string) (string, error)
 	// changed is called after a read that changed a list.
 	changed func()
+	// directoryChanged observes only fields used by the remote directory.
+	// Like changed, it runs after releasing mu.
+	directoryChanged func()
 	// sweep runs before each full read, on the lister's goroutine and never
 	// under mu: the stored workspaces' own re-read (workspaceStore.sweep).
 	// It reports a change the rail shows. Nil sweeps nothing.
@@ -196,10 +199,17 @@ func (l *railLister) reread(repo string) {
 	if l == nil {
 		return
 	}
+	directoryChanged := false
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer func() {
+		l.mu.Unlock()
+		if directoryChanged && l.directoryChanged != nil {
+			l.directoryChanged()
+		}
+	}()
 	if l.viewers == 0 {
 		for _, key := range railRepoKeys(l.repos, repo) {
+			directoryChanged = true
 			delete(l.repos, key)
 			delete(l.gates, key)
 		}
@@ -250,8 +260,14 @@ func (l *railLister) dropWorktree(repo, path, realPath string) {
 	if l == nil {
 		return
 	}
+	directoryChanged := false
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer func() {
+		l.mu.Unlock()
+		if directoryChanged && l.directoryChanged != nil {
+			l.directoryChanged()
+		}
+	}()
 	for _, key := range railRepoKeys(l.repos, repo) {
 		r := l.repos[key]
 		if len(r.Entries) == 0 {
@@ -265,6 +281,7 @@ func (l *railLister) dropWorktree(repo, path, realPath string) {
 			kept = append(kept, e)
 		}
 		if len(kept) != len(r.Entries) {
+			directoryChanged = true
 			r.Entries = kept
 			l.repos[key] = r
 		}
@@ -279,8 +296,14 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 	if l == nil {
 		return nil
 	}
+	directoryChanged := false
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer func() {
+		l.mu.Unlock()
+		if directoryChanged && l.directoryChanged != nil {
+			l.directoryChanged()
+		}
+	}()
 	out := make(map[string]railRepo, len(wanted))
 	next := make(map[string][]Registration, len(wanted))
 	missing := false
@@ -296,6 +319,7 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 	}
 	for key := range l.repos {
 		if _, ok := next[key]; !ok {
+			directoryChanged = true
 			delete(l.repos, key)
 			delete(l.gates, key)
 		}
@@ -382,6 +406,7 @@ func (l *railLister) run() {
 		l.pending = map[string]bool{}
 		l.mu.Unlock()
 		changed := false
+		directoryChanged := false
 		if full && l.sweep != nil && l.sweep() {
 			changed = true
 		}
@@ -410,7 +435,11 @@ func (l *railLister) run() {
 			l.lastRead = l.now()
 			delete(l.reading, repo)
 			if _, ok := l.wanted[repo]; ok {
-				if old, had := l.repos[repo]; !had || !reflect.DeepEqual(old, r) {
+				old, had := l.repos[repo]
+				if !had || !sameRemoteRailRepo(old, r) {
+					directoryChanged = true
+				}
+				if !had || !reflect.DeepEqual(old, r) {
 					changed = true
 				}
 				l.repos[repo] = r
@@ -430,10 +459,28 @@ func (l *railLister) run() {
 			l.mu.Unlock()
 			tick, armed = l.after(delay), true
 		}
+		if directoryChanged && l.directoryChanged != nil {
+			l.directoryChanged()
+		}
 		if changed && l.changed != nil {
 			l.changed()
 		}
 	}
+}
+
+// sameRemoteRailRepo compares only workspace and branch projection inputs.
+// Pools, admission metadata and pruning flags belong only to the rail.
+func sameRemoteRailRepo(a, b railRepo) bool {
+	if a.Read != b.Read || len(a.Entries) != len(b.Entries) {
+		return false
+	}
+	for i, entry := range a.Entries {
+		other := b.Entries[i]
+		if entry.Path != other.Path || entry.Branch != other.Branch || entry.Detached != other.Detached {
+			return false
+		}
+	}
+	return true
 }
 
 // readRepo reads one repository. A failed read keeps no list: the rail then

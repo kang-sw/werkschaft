@@ -24,7 +24,7 @@ func TestRemoteProjectedTaskCounts(t *testing.T) {
 		"deep":      {Usage: &wslive.Usage{Monitors: &n}},
 		"tree-only": {Usage: &wslive.Usage{Background: &n}},
 	}
-	direct, bg := remoteProjectedTaskCounts("lead", func(id string) *wslive.Snapshot { return snaps[id] }, []ExecTreeNode{{ID: "lead"}, {ID: "child"}, {ID: "tree-only"}, {ID: "child"}}, map[string]int{"lead": 1, "child": 3, "deep": 2, "tree-only": 1})
+	direct, bg := remoteProjectedTaskCounts("lead", func(id string) *wslive.Snapshot { return snaps[id] }, []string{"lead", "child", "tree-only", "child"}, map[string]int{"lead": 1, "child": 3, "deep": 2, "tree-only": 1})
 	if direct != 2 || bg != 17 {
 		t.Fatalf("direct=%d background=%d", direct, bg)
 	}
@@ -62,7 +62,7 @@ func TestRemoteWorkerBackgroundProjection(t *testing.T) {
 			}
 			// Repeated tree IDs and the duplicated linked row must not add a second
 			// copy, even if the subtree snapshot is visited before its parent.
-			nodes := []ExecTreeNode{{ID: "worker"}, {ID: "worker"}}
+			nodes := []string{"worker", "worker"}
 			direct, bg := remoteProjectedTaskCounts("lead", func(id string) *wslive.Snapshot { return snaps[id] }, nodes, nil)
 			if direct != 0 || bg != tc.want {
 				t.Fatalf("direct=%d background=%d want=%d", direct, bg, tc.want)
@@ -90,7 +90,23 @@ func TestRemoteWorkerBackgroundClears(t *testing.T) {
 
 func TestRemoteExecJobsChangedWakesDirectory(t *testing.T) {
 	var count atomic.Int32
+	var elapsed atomic.Int64
+	start := time.Now()
+	timers := make(chan func(), 16)
 	f := remoteFixture(t, nil, func(opts *wsremote.BridgeOptions) {
+		// Advance the injected debounce clock when the actor arms its timer.
+		// This checks delivery ordering without waiting through real windows.
+		opts.Now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+		opts.AfterFunc = func(delay time.Duration, fn func()) func() {
+			var cancelled atomic.Bool
+			timers <- func() {
+				if !cancelled.Load() {
+					elapsed.Add(int64(delay))
+					fn()
+				}
+			}
+			return func() { cancelled.Store(true) }
+		}
 		d := opts.Directory.(remoteSessionDirectory).d
 		s, _ := d.index.Session("session")
 		s.Hosted, s.Live = true, true
@@ -108,6 +124,8 @@ func TestRemoteExecJobsChangedWakesDirectory(t *testing.T) {
 		found := false
 		for !found {
 			select {
+			case fire := <-timers:
+				fire()
 			case raw := <-out:
 				var delta wsremote.DirectoryDeltaEnvelope
 				if json.Unmarshal(raw, &delta) != nil || delta.Type != "directory_delta" {

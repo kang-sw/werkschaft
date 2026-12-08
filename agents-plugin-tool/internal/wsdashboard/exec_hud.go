@@ -49,6 +49,23 @@ type ExecTreeNode struct {
 	Path  []string
 }
 
+// ExecDescendantService supplies identity-only ancestry for task rollups.
+// DescendantIDs excludes self; DescendantRevision changes when an edge changes.
+// Presentation consumers retain ExecTreeService's labeled tree.
+type ExecDescendantService interface {
+	DescendantIDs(string) []string
+	DescendantRevision() uint64
+}
+
+func (d *Daemon) execDescendantIDs(id string) []string {
+	if svc := d.execHUD.Load(); svc != nil {
+		if tree, ok := (*svc).(ExecDescendantService); ok {
+			return tree.DescendantIDs(id)
+		}
+	}
+	return nil
+}
+
 // ExecTreeService is an optional extension of ExecJobsService for recursive
 // self+descendant agent-origin hosted ws/exec monitoring (/s/<id>/exec/bg/...).
 type ExecTreeService interface {

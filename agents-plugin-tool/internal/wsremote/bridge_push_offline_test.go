@@ -56,6 +56,9 @@ func TestBridgeOfflinePushAndReconnectSnapshot(t *testing.T) {
 	}
 	f.directory.label("session", "newest label")
 	f.bridge.NotifyTurnState("session", "busy")
+	f.syncDirectory()
+	f.advance(defaultDirectoryDebounceDelay)
+	f.syncDirectory()
 	wstestutil.Wait(t, "live online turn status", func() (bool, string) {
 		rows, _, _, err := f.relayStore.Queue(f.store.HostIdentity().HostID, two.record.SlotID, wsremoterelay.ToDevice, 0, time.Now())
 		found := false

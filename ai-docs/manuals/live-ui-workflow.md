@@ -58,6 +58,7 @@ Live dev source swap and emergency recovery (`(2832)=a`, `(2833)=a`, `(2834)=a`,
      - **Without explicit owner approval:** the agent prepares and builds the worktree, then provides the exact swap command or lets the owner trigger the swap. (Once one-shot `call_user` command actions land, this becomes a zero-friction human-in-the-loop trigger.)
 
 5. **Reload rules.**
+   - `scripts/dev.py rerun daemon` automatically restores an active live-source mount after the replacement passes health checks, using normal swap admission. Pass `--embedded` to reset to embedded assets. Missing or rejected paths warn and fall back safely to embedded assets. Carry-over lives only in CLI memory, with zero daemon persistence or startup file I/O.
    - The daemon has **no file watcher**.
    - Plain asset edits (`.css`, `.js`, `generated/*.mjs`) take effect on the next browser reload.
    - Template or conversation-entry edits require re-POSTing `POST /api/dev/live-source/swap` with the same `path`: every swap bumps `Gen`, which invalidates `entryCache.renderFor(generation, ...)` and pushes an `assets` SSE event to wake open tabs.

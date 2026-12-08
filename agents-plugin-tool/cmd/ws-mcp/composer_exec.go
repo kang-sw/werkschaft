@@ -134,6 +134,11 @@ type execTreeRunner interface {
 	Subtree(rootID string) []wsagent.SubtreeNode
 }
 
+type execDescendantRunner interface {
+	DescendantIDs(rootID string) []string
+	DescendantRevision() uint64
+}
+
 // OpenTree reports whether replyID is an open hosted conversation (lead or
 // spawned worker), for recursive agent background exec monitoring.
 func (c composerExec) OpenTree(replyID string) error {
@@ -143,6 +148,18 @@ func (c composerExec) OpenTree(replyID string) error {
 	}
 	_, err := c.runner.ComposerOpen(replyID)
 	return err
+}
+
+// DescendantIDs returns all recursive in-memory descendant conversation IDs
+// under replyID (excluding replyID itself), cycle-safe and deterministic.
+func (c composerExec) DescendantIDs(replyID string) []string {
+	return c.runner.(execDescendantRunner).DescendantIDs(replyID)
+}
+
+// DescendantRevision returns a monotonic revision keyed only on spawn-tree
+// edge additions and removals.
+func (c composerExec) DescendantRevision() uint64 {
+	return c.runner.(execDescendantRunner).DescendantRevision()
 }
 
 // Subtree returns replyID (depth 0) and all of its recursive in-memory
@@ -207,4 +224,5 @@ var (
 	_ wsdashboard.ComposerExecService = composerExec{}
 	_ wsdashboard.ExecJobsService     = composerExec{}
 	_ wsdashboard.ExecTreeService     = composerExec{}
+	_ execDescendantRunner            = (*wsagent.Runner)(nil)
 )

@@ -249,7 +249,11 @@ func (d *Daemon) closeConvIndex() {
 	// Wait below never races with Add. The mutex is NOT held across Wait.
 	d.convBackfillMu.Lock()
 	d.convBackfillClosed = true
+	readQueue := d.convReadQueue
 	d.convBackfillMu.Unlock()
+	if readQueue != nil {
+		readQueue.close()
+	}
 	d.convBackfillWG.Wait()
 	if err := d.convIdx.Close(); err != nil && d.log != nil {
 		fmt.Fprintf(d.log, "dashboard: conversation index close: %v\n", err)
@@ -489,7 +493,7 @@ func (d *Daemon) triggerAsyncBackfill(targets []convSessionSnapshot) {
 }
 
 // reconcileNonHostedOnRead reconciles an unpinned non-hosted session's ring
-// against its high-water mark when ReadSession refreshes it (decision 1645).
+// against its retained generation when ReadSession refreshes it.
 // Archived and closed sessions have no writers and are skipped once indexed.
 func (d *Daemon) reconcileNonHostedOnRead(replyID string) {
 	if d == nil || d.convIdx == nil || !ValidReplyID(replyID) {
@@ -504,27 +508,18 @@ func (d *Daemon) reconcileNonHostedOnRead(replyID string) {
 		}
 	}
 	d.convBackfillMu.Lock()
-	if _, busy := d.convBackfillInFlight[replyID]; busy || d.convBackfillClosed {
-		d.convBackfillMu.Unlock()
+	defer d.convBackfillMu.Unlock()
+	if d.convBackfillClosed {
 		return
 	}
-	d.convBackfillInFlight[replyID] = struct{}{}
-	d.convBackfillWG.Add(1)
-	d.convBackfillMu.Unlock()
-	go func() {
-		defer d.convBackfillWG.Done()
-		defer func() {
-			d.convBackfillMu.Lock()
-			delete(d.convBackfillInFlight, replyID)
-			d.convBackfillMu.Unlock()
-		}()
-		select {
-		case <-d.stop:
-			return
-		default:
-		}
-		d.reconcileConvSession(context.Background(), replyID, d.sessionWorkspace(replyID))
-	}()
+	if d.convReadQueue == nil {
+		d.convReadQueue = newConvReconcileQueue(d.stop, func(ctx context.Context, id string) error {
+			return d.reconcileConvSession(ctx, id, d.sessionWorkspace(id))
+		}, func(id string) (string, error) {
+			return wslive.RingWatermarkFingerprint(wslive.RingDir(SessionDir(d.dir, id)))
+		})
+	}
+	d.convReadQueue.enqueue(replyID)
 }
 
 func (d *Daemon) reconcileConvSession(ctx context.Context, sessionID, workspace string) error {
@@ -535,7 +530,7 @@ func (d *Daemon) reconcileConvSession(ctx context.Context, sessionID, workspace 
 		workspace = d.sessionWorkspace(sessionID)
 	}
 	ringDir := wslive.RingDir(SessionDir(d.dir, sessionID))
-	recs, err := wslive.ReadRingRecords(ringDir)
+	recs, err := wslive.ReadRingRecordsForReconcile(ringDir)
 	if err != nil {
 		return err
 	}

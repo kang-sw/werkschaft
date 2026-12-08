@@ -16,16 +16,34 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+const miniCatalogRefreshInterval = 30 * time.Second
+
+type miniLeadCatalogReader interface {
+	OpenTopLevelLeads() []wsagent.OpenLeadCatalogTarget
+	OpenTopLevelLead(id string) (wsagent.OpenLeadCatalogTarget, bool)
+}
+
+type miniCatalogPair struct {
+	wsKey   string
+	backend string
+}
+
 // miniChatWiring is populated under the singleton lock, then recovered after
 // the runner starts. No HTTP or MCP request sees a half-recovered mapping.
 type miniChatWiring struct {
-	runner        *wsagent.Runner
-	host          *proxyHost
-	log           io.Writer
-	adapter       *miniChatAdapter
-	snap          *wsmeta.Snapshot
-	stop          func()
-	catalogServer *mcp.Server
+	runner            *wsagent.Runner
+	host              *proxyHost
+	log               io.Writer
+	adapter           *miniChatAdapter
+	snap              *wsmeta.Snapshot
+	stop              func()
+	catalogServer     *mcp.Server
+	probeAvailability func(string) string
+	newTicker         func(time.Duration) (<-chan time.Time, func())
+	wrapLeadReader    func(miniLeadCatalogReader) miniLeadCatalogReader
+	watchMu           sync.Mutex
+	watchPending      map[string]struct{}
+	watchNotify       chan struct{}
 }
 
 func (w *miniChatWiring) bind(_ *wsdashboard.Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot) {
@@ -34,10 +52,53 @@ func (w *miniChatWiring) bind(_ *wsdashboard.Daemon, store *wsmeta.Store, snap *
 	// without a board owner, and retains it through the observer indefinitely.
 	server := mcp.NewServerWithOptions(mcp.ServerOptions{AgentBackends: w.runner, RecordReader: w.runner})
 	w.catalogServer = server
-	catalog := server.NewMiniTierCatalog(w.runner.MiniHarnessAvailability)
+	available := w.probeAvailability
+	if available == nil {
+		available = w.runner.MiniHarnessAvailability
+	}
+	catalog := server.NewMiniTierCatalog(available)
 	manager := wsagent.NewMiniManager(w.runner, store, catalog.Resolve)
-	w.adapter = &miniChatAdapter{runner: w.runner, manager: manager, catalog: catalog}
+	var leads miniLeadCatalogReader = w.runner
+	if w.wrapLeadReader != nil {
+		leads = w.wrapLeadReader(leads)
+	}
+	w.adapter = &miniChatAdapter{leads: leads, manager: manager, catalog: catalog}
 	w.snap = snap
+}
+
+func (w *miniChatWiring) enqueueChanged(st wsagent.State) bool {
+	if st.ID == "" || !st.Lead || st.Parent != nil || st.ClosedAt != "" || st.HandedOffAt != "" ||
+		st.Status == wsagent.StatusClosed || st.Status == wsagent.StatusHandedOff {
+		return false
+	}
+	w.watchMu.Lock()
+	if w.watchPending == nil {
+		w.watchPending = map[string]struct{}{}
+	}
+	w.watchPending[st.ID] = struct{}{}
+	notify := w.watchNotify
+	w.watchMu.Unlock()
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+func (w *miniChatWiring) drainChanged() []string {
+	w.watchMu.Lock()
+	defer w.watchMu.Unlock()
+	if len(w.watchPending) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(w.watchPending))
+	for id := range w.watchPending {
+		ids = append(ids, id)
+	}
+	clear(w.watchPending)
+	return ids
 }
 
 func (w *miniChatWiring) start(d *wsdashboard.Daemon) {
@@ -56,29 +117,53 @@ func (w *miniChatWiring) start(d *wsdashboard.Daemon) {
 	d.SetMiniAssistant(a, deliverMiniDigest)
 	ctx, cancel := context.WithCancel(context.Background())
 	changed := make(chan struct{}, 1)
-	unwatch := w.runner.Watch(func(wsagent.State) {
-		select {
-		case changed <- struct{}{}:
-		default:
-		}
+	w.watchMu.Lock()
+	w.watchPending = map[string]struct{}{}
+	w.watchNotify = changed
+	w.watchMu.Unlock()
+	unwatch := w.runner.Watch(func(st wsagent.State) {
+		w.enqueueChanged(st)
 	})
+	newTicker := w.newTicker
+	if newTicker == nil {
+		newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
+	tickC, stopTicker := newTicker(miniCatalogRefreshInterval)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
+		defer stopTicker()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-changed:
-				a.refreshNew()
-			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
+				if ids := w.drainChanged(); len(ids) > 0 {
+					a.refreshIDs(ids)
+				}
+			case <-tickC:
+				if ctx.Err() != nil {
+					return
+				}
 				a.refreshAll()
 			}
 		}
 	}()
-	w.stop = func() { unwatch(); cancel(); <-done }
+	w.stop = func() {
+		unwatch()
+		cancel()
+		<-done
+		w.watchMu.Lock()
+		w.watchNotify = nil
+		clear(w.watchPending)
+		w.watchMu.Unlock()
+	}
 }
 
 // The adapter accepts no address. PostSystem uses the daemon's held mailbox
@@ -105,7 +190,7 @@ func (w *miniChatWiring) close() {
 }
 
 type miniChatAdapter struct {
-	runner    *wsagent.Runner
+	leads     miniLeadCatalogReader
 	manager   *wsagent.MiniManager
 	catalog   *mcp.MiniTierCatalog
 	refreshMu sync.Mutex
@@ -115,37 +200,55 @@ type miniChatAdapter struct {
 func (a *miniChatAdapter) refresh(id string) {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
-	a.refreshLocked(id, true)
-}
-
-func (a *miniChatAdapter) refreshLocked(id string, force bool) {
-	rec, ok := a.runner.AgentRecord(id)
-	if !ok || !rec.Lead || rec.Parent != nil || rec.CompanionRole != "" || rec.ClosedAt != "" {
+	target, ok := a.leads.OpenTopLevelLead(id)
+	if !ok {
 		return
 	}
+	a.refreshTargetLocked(target, true)
+}
+
+func (a *miniChatAdapter) refreshTargetLocked(target wsagent.OpenLeadCatalogTarget, force bool) {
 	if a.warmed == nil {
 		a.warmed = map[string]string{}
 	}
-	if !force && a.warmed[rec.WSKey] == rec.Backend {
+	if !force && a.warmed[target.WSKey] == target.Backend {
 		return
 	}
-	a.catalog.Refresh(rec.WSKey, rec.Backend)
-	a.warmed[rec.WSKey] = rec.Backend
+	a.catalog.Refresh(target.WSKey, target.Backend)
+	a.warmed[target.WSKey] = target.Backend
 }
 
-func (a *miniChatAdapter) refreshNew() {
+func (a *miniChatAdapter) refreshIDs(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
-	for _, st := range a.runner.List() {
-		a.refreshLocked(st.ID, false)
+	for _, id := range ids {
+		target, ok := a.leads.OpenTopLevelLead(id)
+		if !ok {
+			continue
+		}
+		a.refreshTargetLocked(target, false)
 	}
 }
+
 func (a *miniChatAdapter) refreshAll() {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
-	for _, st := range a.runner.List() {
-		a.refreshLocked(st.ID, true)
+	targets := a.leads.OpenTopLevelLeads()
+	nextWarmed := make(map[string]string, len(targets))
+	seen := make(map[miniCatalogPair]struct{}, len(targets))
+	for _, target := range targets {
+		pair := miniCatalogPair{wsKey: target.WSKey, backend: target.Backend}
+		if _, dup := seen[pair]; dup {
+			continue
+		}
+		seen[pair] = struct{}{}
+		a.catalog.Refresh(target.WSKey, target.Backend)
+		nextWarmed[target.WSKey] = target.Backend
 	}
+	a.warmed = nextWarmed
 }
 
 func miniChatErr(err error) error {

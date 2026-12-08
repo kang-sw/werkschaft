@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func inventorySeed(t *testing.T, root string, count int) {
@@ -186,5 +187,73 @@ func TestInventoryCloseReleasesScannerAndWaiters(t *testing.T) {
 	cancel()
 	if err := s.WaitInventory(ctx); err == nil {
 		t.Fatal("cancelled waiter succeeded")
+	}
+}
+
+func TestInventoryReconcilesFailedRecoveryGeneration(t *testing.T) {
+	root := t.TempDir()
+	inventorySeed(t, root, 1)
+	want := diskBytes(t, root)
+	originalRead := readFile
+	readFile = func(path string) ([]byte, error) {
+		if filepath.Dir(path) == filepath.Join(root, "sess000") {
+			return nil, fs.ErrPermission
+		}
+		return originalRead(path)
+	}
+	defer func() { readFile = originalRead }()
+	entered, gate := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	s, err := Open(Options{Root: root, SweepInterval: -1, DeferFirstSweep: true,
+		scanBefore: func(ctx context.Context, _ string) error {
+			close(entered)
+			select {
+			case <-gate:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	defer release()
+	wstestutil.WaitSignal(t, "inventory scan entered", entered)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
+	// Repeated persistent recovery failures advance gen without loading a ring.
+	for i := 0; i < 2; i++ {
+		if _, err := s.call(ctx, job{kind: jobLoad, session: "sess000"}); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("recovery error=%v", err)
+		}
+	}
+	if _, err := s.call(ctx, job{kind: jobBarrier, fn: func() {
+		info := s.sessions["sess000"]
+		if info.gen.Load() != 4 || info.scanned || info.ring != nil || info.bytes != 0 || s.inventoryReady {
+			t.Errorf("failed recovery state: gen=%d scanned=%v ring=%v bytes=%d ready=%v", info.gen.Load(), info.scanned, info.ring, info.bytes, s.inventoryReady)
+		}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := s.WaitInventory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.call(ctx, job{kind: jobBarrier, fn: func() {
+		info := s.sessions["sess000"]
+		if !s.inventoryReady || !info.scanned || !info.scannedAtomic.Load() || info.bytes != want || s.total != want {
+			t.Errorf("completed inventory: ready=%v scanned=%v bytes=%d total=%d want=%d", s.inventoryReady, info.scanned, info.bytes, s.total, want)
+		}
+		if info.ring != nil {
+			t.Error("size inventory loaded the ring")
+		}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if s.ScanErrors() != 0 {
+		t.Fatalf("scan errors=%d", s.ScanErrors())
 	}
 }

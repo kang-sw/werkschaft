@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // ErrNotGitWorktree is returned when attempting to configure a Git-worktree-only
@@ -16,7 +17,17 @@ var ErrNotGitWorktree = errors.New("parallel worktree mode requires a Git worktr
 var parallelWorktreeCache struct {
 	mu      sync.RWMutex
 	entries map[string]bool
+	paths   map[string]parallelWorktreePath
 }
+
+// Identity resolution stats .git; keep its result off warm interactive reads.
+// Bound negative/plain answers so a folder promoted to Git is discovered.
+type parallelWorktreePath struct {
+	meta  string
+	until time.Time
+}
+
+const parallelWorktreePathTTL = 5 * time.Second
 
 func setParallelWorktreeCache(metaPath string, enabled bool) {
 	if metaPath == "" {
@@ -38,6 +49,13 @@ func deleteParallelWorktreeCache(metaPath string) {
 	key := filepath.Clean(metaPath)
 	parallelWorktreeCache.mu.Lock()
 	delete(parallelWorktreeCache.entries, key)
+	parallelWorktreeCache.paths = nil
+	parallelWorktreeCache.mu.Unlock()
+}
+
+func clearParallelWorktreePaths() {
+	parallelWorktreeCache.mu.Lock()
+	parallelWorktreeCache.paths = nil
 	parallelWorktreeCache.mu.Unlock()
 }
 
@@ -46,6 +64,7 @@ func deleteParallelWorktreeCache(metaPath string) {
 func ClearParallelWorktreeModeCache() {
 	parallelWorktreeCache.mu.Lock()
 	parallelWorktreeCache.entries = nil
+	parallelWorktreeCache.paths = nil
 	parallelWorktreeCache.mu.Unlock()
 }
 
@@ -70,18 +89,49 @@ func (m Manager) ParallelWorktreeMode(repoPath string) bool {
 	if repoPath == "" {
 		return false
 	}
-	layout, _, _, err := m.Resolve(repoPath)
-	if err != nil || layout.Plain {
+	abs, err := filepath.Abs(repoPath)
+	if err != nil {
 		return false
 	}
-	key := filepath.Clean(layout.WorktreeMeta)
+	cacheRoot, err := CacheRoot(m.opts)
+	if err != nil {
+		return false
+	}
+	pathKey := gitIdentityKey(m.opts.Env, filepath.Clean(abs)) + "\x00" + cacheRoot
+	now := time.Now()
+	if m.opts.Now != nil {
+		now = m.opts.Now()
+	}
 	parallelWorktreeCache.mu.RLock()
-	enabled, ok := parallelWorktreeCache.entries[key]
+	path, havePath := parallelWorktreeCache.paths[pathKey]
+	enabled, haveValue := parallelWorktreeCache.entries[path.meta]
 	parallelWorktreeCache.mu.RUnlock()
-	if ok {
+	if havePath && now.Before(path.until) && (path.meta == "" || haveValue) {
 		return enabled
 	}
-	return m.readAndCacheParallelWorktreeMode(key, false)
+	layout, _, _, err := m.Resolve(repoPath)
+	if err != nil {
+		return false
+	}
+	meta := ""
+	if !layout.Plain {
+		meta = filepath.Clean(layout.WorktreeMeta)
+		parallelWorktreeCache.mu.RLock()
+		enabled, haveValue = parallelWorktreeCache.entries[meta]
+		parallelWorktreeCache.mu.RUnlock()
+		if !haveValue {
+			enabled = m.readAndCacheParallelWorktreeMode(meta, false)
+		}
+	} else {
+		enabled = false
+	}
+	parallelWorktreeCache.mu.Lock()
+	if parallelWorktreeCache.paths == nil {
+		parallelWorktreeCache.paths = map[string]parallelWorktreePath{}
+	}
+	parallelWorktreeCache.paths[pathKey] = parallelWorktreePath{meta: meta, until: now.Add(parallelWorktreePathTTL)}
+	parallelWorktreeCache.mu.Unlock()
+	return enabled
 }
 
 // ParallelWorktreeModeFresh revalidates worktree.json (via ReadFileCached) and
@@ -95,6 +145,7 @@ func (m Manager) ParallelWorktreeModeFresh(repoPath string) bool {
 	if err != nil || layout.Plain {
 		return false
 	}
+	clearParallelWorktreePaths()
 	return m.readAndCacheParallelWorktreeMode(filepath.Clean(layout.WorktreeMeta), true)
 }
 
@@ -136,6 +187,7 @@ func (m Manager) SetParallelWorktreeMode(repoPath string, enabled bool) error {
 		return ErrNotGitWorktree
 	}
 
+	clearParallelWorktreePaths()
 	metaPath := filepath.Clean(layout.WorktreeMeta)
 	metadataWriteMu.Lock()
 	defer metadataWriteMu.Unlock()
