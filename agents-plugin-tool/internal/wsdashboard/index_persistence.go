@@ -87,7 +87,11 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		x.lanesMu.Unlock()
 		lane.mu.Lock()
 		x.mu.Lock()
-		existing := x.sessions[id] != nil || x.registrations[id].sequence != 0
+		_, touched := x.registrations[id]
+		// Once a listener row was reclaimed, the snapshot cannot distinguish it
+		// from an untouched ID. Discover remaining absent rows from the registry
+		// rather than resurrecting one from historical startup state.
+		existing := x.sessions[id] != nil || touched || x.registrationFloor != 0
 		if !existing {
 			x.sessions[id] = entry
 		}
@@ -131,7 +135,7 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 		return
 	}
 	x.mu.Lock()
-	if x.registrations[id].sequence != seq {
+	if x.registrationSequenceLocked(id) != seq {
 		x.mu.Unlock()
 		return
 	}
@@ -180,7 +184,7 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 	x.mu.Unlock()
 	err := x.opts.SessionIndex.PutSessionIndex(context.Background(), row)
 	x.mu.Lock()
-	if err == nil && x.registrations[id].sequence == seq && x.sessions[id] == entry {
+	if err == nil && x.registrationSequenceLocked(id) == seq && x.sessions[id] == entry {
 		entry.persistPending = false
 		entry.dirStampPersisted = row.DirIdentity != ""
 	}

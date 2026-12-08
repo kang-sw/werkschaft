@@ -13,9 +13,9 @@ var registrationListeners = struct {
 }{byDir: map[string]map[*Index]struct{}{}}
 
 type indexRegistration struct {
-	// Retain sequences after removal: a concurrent Refresh can hold a sequence
-	// from its listing before acquiring any lane. An idle lane alone cannot
-	// prove that resetting this sequence is safe from an ABA on re-registration.
+	// Sequences come from the index generation, never a reusable per-row counter.
+	// Reclaimed rows compare against the floor so unlaned sweep errors cannot
+	// survive removal and re-registration (ABA).
 	sequence uint64
 	removed  *indexEntry
 	changed  bool
@@ -55,7 +55,8 @@ func (x *Index) registrationChanged(id string, reg *Registration) {
 		x.registrations = map[string]indexRegistration{}
 	}
 	state := x.registrations[id]
-	state.sequence++
+	x.registrationGen++
+	state.sequence = x.registrationGen
 	entry := x.sessions[id]
 	if reg == nil {
 		if entry != nil {
@@ -99,13 +100,64 @@ func (x *Index) scheduleRegistrationRead(id string) {
 func (x *Index) registrationSequence(id string) uint64 {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.registrations[id].sequence
+	return x.registrationSequenceLocked(id)
+}
+
+// registrationSequenceLocked is the common fence for reads, errors and persistence.
+// The caller holds x.mu.
+func (x *Index) registrationSequenceLocked(id string) uint64 {
+	if state, ok := x.registrations[id]; ok {
+		return state.sequence
+	}
+	return x.registrationFloor
+}
+
+type registrationSnapshot struct {
+	sequences map[string]uint64
+	floor     uint64
+}
+
+func (s registrationSnapshot) sequence(id string) uint64 {
+	if seq, ok := s.sequences[id]; ok {
+		return seq
+	}
+	return s.floor
+}
+
+func (x *Index) snapshotRegistrations() registrationSnapshot {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	snapshot := registrationSnapshot{sequences: make(map[string]uint64, len(x.registrations)), floor: x.registrationFloor}
+	for id := range x.registrations {
+		snapshot.sequences[id] = x.registrationSequenceLocked(id)
+	}
+	return snapshot
+}
+
+// reclaimRegistration runs under the session lane, after persistence and both
+// removal hooks. Keep pending listener work visible so Refresh can join its lane.
+func (x *Index) reclaimRegistration(id string, seq uint64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	state, ok := x.registrations[id]
+	if !ok || x.registrationSequenceLocked(id) != seq || state.removed != nil || state.changed ||
+		x.sessions[id] != nil || x.readErrors[id] || x.indexDeletes[id] {
+		return
+	}
+	x.lanesMu.Lock()
+	defer x.lanesMu.Unlock()
+	if x.lanes[id] == nil {
+		return
+	}
+	delete(x.registrations, id)
+	x.registrationGen++
+	x.registrationFloor = x.registrationGen
 }
 
 func (x *Index) retryRegistration(id string, seq uint64) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.registrations[id].sequence != seq {
+	if x.registrationSequenceLocked(id) != seq {
 		return
 	}
 	x.readErrors[id] = true
