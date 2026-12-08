@@ -7,18 +7,26 @@ kind: print
 The whiteboard is the context a top-level lead shares with its user, served
 live by the daemon.
 
-- Topic: one subject of work. Holds panels, a log, items, and a state label.
-- Panel: a card (`pN`). Opinions, drafts, mockups, diagrams. A `state` panel
-  holds the topic's durable current state.
-- Log: one line per state change. The newest log line or panel recap is the
+- Topic: one subject of work. Holds panels, replies, a log, items, and a state
+  label.
+- Panel: a card (`pN`). Durable structured documents, state, analyses, mockups,
+  diagrams, or `<ws:view>`. A `state` panel holds the topic's durable current
+  state.
+- Reply: a direct answer (`wb:reply`) to an owner question or comment without
+  opening a durable artifact. Stays expanded on the board and never becomes the
   topic's headline.
+- Log: one line of status transition telemetry (`wb:log`). Older logs and
+  non-owner system events auto-fold while keeping the latest three logs visible;
+  the newest log line or panel recap is the topic's headline.
 - Item: something you ask the user, with an ID `(nn)`, a status, and the
   user's verbatim answer.
 - State: `discussing`, `researching`, `waiting`, `implementing`,
   `awaiting-confirmation`.
 
 Use `<ws:view>` by default for structured explanations, comparisons,
-architecture walkthroughs, and diagram panels. Keep brief status notes plain.
+architecture walkthroughs, and diagram panels. Keep brief status notes plain
+(`wb:log`) and use `wb:reply` for direct owner answers that do not need a
+panel.
 Compose articles with `<v:article>`, `<v:beat num="01" title="...">`,
 `<v:lead>`, `<v:compare>`, and `<v:deep>`; use `<v:mermaid>` for diagrams
 and `<v:em>`, `<v:term>`, or `<v:steps>` where useful.
@@ -81,8 +89,8 @@ Mermaid targets, state expressions, and responsive examples.
 ## Commands
 
 Tags carry the `wb:` prefix. `wb:topic` is the group: its `name` applies to
-the `wb:panel`, `wb:log`, `wb:add`, `wb:state`, `wb:eta`, and `wb:close` inside
-it.
+the `wb:panel`, `wb:log`, `wb:reply`, `wb:add`, `wb:state`, `wb:eta`,
+`wb:relate`, `wb:unrelate`, and `wb:close` inside it.
 
 | command | attributes | content |
 |---|---|---|
@@ -92,6 +100,7 @@ it.
 | `wb:panel` | `recap?`, `id?`, `name?`, `src?` | payload, `wb:change` bundles, or none with `src` |
 | `wb:change` | none | one `wb:old` and one `wb:new` |
 | `wb:log` | none | one line of inline Markdown |
+| `wb:reply` | `about?` | compact block Markdown (`<ws:wref>` allowed; no HTML, images, or active `wb:`/`ws:view`) |
 | `wb:add` | `id?`, `class` | `wb:title`, `wb:option`..., `wb:recommend?`, `wb:why?`, `wb:link`... |
 | `wb:state` | `value`, `owner?`, `eta_minutes?`, `on?` | none |
 | `wb:eta` | `minutes`, `reason` | none |
@@ -108,6 +117,7 @@ it.
     <wb:change><wb:old>escaped</wb:old><wb:new>decoded</wb:new></wb:change>
   </wb:panel>
   <wb:log>In review: parser branch, waiting on CI</wb:log>
+  <wb:reply about="Why parser first?">Smaller diff to review, and the renderer builds on <ws:wref p="1"/>.</wb:reply>
   <wb:add class="policy">
     <wb:title>Ship the `parser` before the renderer?</wb:title>
     <wb:option>Parser first</wb:option>
@@ -172,7 +182,17 @@ it.
   Changing an item to `policy` → `status="open"`, `class="policy"`, and the
   options in one patch.
 
-**Panels and log**
+**Panels, replies, and log**
+- Choose the entry by role:
+  - `wb:log`: one-line status transition telemetry (inline Markdown only, one
+    line). Older logs and non-owner system events auto-fold on the board while
+    the latest three logs stay visible.
+  - `wb:reply`: direct answer to an owner question or comment without opening a
+    durable artifact. Stays expanded on the board and renders as a clamped reply
+    block with a board jump in conversation updates (previews over 4096 bytes
+    truncate with a board link).
+  - `wb:panel`: durable structured document, state, analysis, mockup, or
+    `<ws:view>` (carries `pN` identity, `recap`, and version history).
 - A new post needs a `recap`. Same `name` (or `id="pN"`) in the topic → a new
   full version. `wb:change` bundles patch the latest version: `wb:old` must
   match exactly once; empty `wb:new` deletes.
@@ -219,6 +239,21 @@ it.
   `reference` when no target is supplied.
 - References inside code spans, fenced or indented code, escaped examples,
   and literal HTML `code`/`pre` elements stay literal.
+- `wb:reply`: topic-scoped (`wb:topic`); reopens a closed topic.
+  - `about` is optional: one trimmed line of valid UTF-8, at most 1024 bytes.
+    Any other attribute (`name`, `recap`, `src`, `id`) or duplicate `about` is
+    rejected before mutating state.
+  - Body: non-empty valid UTF-8, at most 65,536 bytes (before and after literal
+    `<` escaping; no `U+FDD0`). Compact block Markdown only: paragraphs,
+    lists, blockquotes, code blocks, emphasis, links, and `<ws:wref>`
+    references.
+  - Rejected in the body: headings, tables, raw or block HTML, images, nested
+    `<wb:...>` tags (`<wb:change>`, `<wb:chat>`, `<wb:panel>`), and active
+    `<ws:view>` (or any `<ws:...>` tag other than `<ws:wref>`). Tag examples
+    inside Markdown code spans, fenced/indented code, or escaped/`<wb:raw>`/CDATA
+    literals stay inert.
+  - Has no `pN` identity or version lifecycle (`wb:change` cannot target it)
+    and never becomes the topic's latest-status line.
 - `wb:log`: inline Markdown only, one line, written when the work's state
   changes.
 
@@ -244,7 +279,7 @@ whiteboard.query payload: {topic?, text?, closed?, entries?, since?, last?, kind
   `answered_at`, `answer_quote`, `links`). Do not mix with `entries`,
   `since`, `last`, or `kind`.
 - `panel: "pN"` → that panel's latest payload verbatim; `panel: "eN"` → one
-  exact version. `entry: "eN"` → one log entry.
+  exact version. `entry: "eN"` → one log or reply entry.
 
 ## Each turn
 
@@ -274,7 +309,7 @@ user's typed text.
   body the whole line: `64=a^<note>` → value `a, <note>`; `19=^<note>` on a
   policy item → empty value; `44..46,51=ok` → one `ids="44 45 46 51"`.
 - `[<topic>]^<note>` → the user's comment on that topic; answer it in the
-  topic.
+  topic with `wb:reply` (or `wb:panel` when opening a durable artifact).
 - A reply naming no ID → record your reading with `assumed="true"`.
 - `wb:mention` (also inside a `wb:selection`), `wb:pick` (a page element),
   and `wb:console` (page errors) are context for the typed message:
