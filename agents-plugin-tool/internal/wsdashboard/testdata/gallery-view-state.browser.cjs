@@ -31,9 +31,6 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
       if(!localStorage.getItem(prefix+'livesession')) localStorage.setItem(prefix+'livesession',JSON.stringify(record));
       if(!localStorage.getItem(prefix+'livepeer')) localStorage.setItem(prefix+'livepeer',JSON.stringify({cards:[],topics:[]}));
       if(!localStorage.getItem('ws.dashboard.bgal.cursor')) localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-      document.addEventListener('DOMContentLoaded',() => {
-        const css=document.createElement('style'); css.textContent='.pv-sand {min-height:1800px}'; document.head.append(css);
-      });
     },{prefix,record});
     await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
     await ctx.route('**/fs/preview?*',r=>r.fulfill({json:new URL(r.request().url()).searchParams.get('path').endsWith('.html') ?
@@ -42,7 +39,10 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     tab.on('pageerror',e=>errors.push(e.message));
     await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
     const f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await settled(f,'livesession'); await ready(f);
+    await settled(f,'livesession');
+    // Bind the range fixture to the ready session document, before any scroll.
+    await f.addStyleTag({content:'.pv-sand {min-height:1800px}'});
+    await ready(f);
     await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
     await show(f,'preview');
     await f.evaluate(()=>{
