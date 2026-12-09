@@ -3,11 +3,14 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const cfg = JSON.parse(process.argv[2]);
 (async () => {
   const browser = await chromium.launch({ headless: true });
+  let page;
+  const diagnostics = [];
   try {
-    const page = await browser.newPage({ viewport: { width: 1800, height: 1000 }, locale: 'en-US' });
+    page = await browser.newPage({ viewport: { width: 1800, height: 1000 }, locale: 'en-US' });
     const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    await page.goto(cfg.base + '/s/ackfirst');
+    page.on('pageerror', e => { errors.push(e.message); diagnostics.push(e.message); });
+    page.on('console', msg => { if (msg.type() === 'error') diagnostics.push(msg.text()); });
+    await page.goto(cfg.base + '/s/ackhost');
     await page.waitForFunction(() => !!window.WsRail);
     const first = page.locator('#r-rail .rs[data-rid="ackfirst"]');
     const second = page.locator('#r-rail .rs[data-rid="acksecond"]');
@@ -33,5 +36,14 @@ const cfg = JSON.parse(process.argv[2]);
     });
     assert.deepEqual(errors, []);
     console.log('PASS policy + technical + announced rollup 횞3; held acknowledgement update 횞2');
+  } catch (err) {
+    if (page) {
+      console.error(JSON.stringify({url:page.url(), console:diagnostics, rail:await page.evaluate(() => ({
+        html:document.querySelector('#r-rail')?.innerHTML,
+        rows:[...document.querySelectorAll('#r-rail .rs')].map(row => ({id:row.dataset.rid, asks:row.dataset.asks, count:row.querySelector('.d-qbn-sub')?.textContent})),
+        folds:[...document.querySelectorAll('#r-rail .wthd-tog')].map(el => ({expanded:el.getAttribute('aria-expanded'), classes:el.closest('.rwt').className}))
+      }))}));
+    }
+    throw err;
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });
