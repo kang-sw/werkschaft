@@ -28,6 +28,7 @@ const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs
     });
     const script = readAssetSource('wswhiteboard', 'stream.js')
       .replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
+      .replace('window.wbHistory = {', 'window.rangeLabelTest = rangeLabel; window.wbHistory = {')
       .replace('h._wbHistoryFilling = true;\n      if (topicVisible(h, snap)) resume(h); else fillLater(h);', '');
     await page.addScriptTag({ content: script });
     await page.evaluate(() => window.wbHistory.init(document));
@@ -37,7 +38,20 @@ const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs
     await page.focus('#start');
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => window.moves), 1, 'keyboard focus still navigates');
-    console.log('PASS 2 Chromium sticky-overlay focus assertions');
+    // Exercise the same label rebuild used after fold cuts and merges.
+    const range = await page.evaluate(() => {
+      const fold = document.createElement('details');
+      fold.innerHTML = '<summary><span class="lbl"></span></summary>' +
+        '<article class="wb-entry"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time></article>' +
+        '<article class="wb-entry"><time class="entry-at" data-at="2000" data-stamp="2026-12-08 13:00">13:00</time></article>';
+      window.wsT = (key, n, range) => n + ' events · ' + range;
+      window.wbAgoText = () => '1d ago';
+      window.rangeLabelTest(fold, '12:00', '13:00');
+      const label = fold.querySelector('.wb-range-at');
+      return [label.textContent, label.title, label.dataset.fromAt, label.dataset.toAt];
+    });
+    assert.deepEqual(range, ['1d ago', '2026-12-08 12:00 – 13:00', '1000', '2000']);
+    console.log('PASS Chromium focus and dynamic fold range assertions');
   } finally {
     await browser.close();
   }

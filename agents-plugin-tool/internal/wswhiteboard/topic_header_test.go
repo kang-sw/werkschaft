@@ -35,7 +35,7 @@ func TestTopicBarShowsItsLatestChange(t *testing.T) {
 
 	tz := time.FixedZone("test", 9*3600)
 	full := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r", Location: tz}))
-	wantAll(t, full, fmt.Sprintf(`<time class="tago" datetime="2026-11-04T10:35:00Z" title="last change" data-at="%d">19:35</time>`, later.UnixMilli()))
+	wantAll(t, full, fmt.Sprintf(`<time class="tago" datetime="2026-11-04T10:35:00Z" title="last change · 2026-11-04 19:35" data-at="%d">19:35</time>`, later.UnixMilli()))
 	wantNone(t, full, `class="tdoc"`) // Body is now an immutable panel, not a duplicate Doc.
 	wantNone(t, full, `class="body-age"`, `변경 시각 모름`)
 	for name, out := range map[string]string{"full": full} {

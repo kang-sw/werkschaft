@@ -358,7 +358,26 @@
   function rangeLabel(fold, from, to) {
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
     var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, all = rangeEntries(fold), n = all.length;
-    if (label) label.textContent = T ? T('js.wb.fold.count', n, range) : n + ' · ' + range;
+    if (label) {
+      var first = all[0] && all[0].querySelector('.entry-at[data-at]');
+      var lastTime = n && all[n - 1].querySelector('.entry-at[data-at]');
+      var stampFrom = first && first.getAttribute('data-stamp') || '';
+      var stampTo = lastTime && lastTime.getAttribute('data-stamp') || '';
+      var rangeNode = fold.ownerDocument.createElement('span');
+      rangeNode.className = 'wb-range-at';
+      if (first && lastTime) {
+        rangeNode.setAttribute('data-from-at', first.getAttribute('data-at'));
+        rangeNode.setAttribute('data-to-at', lastTime.getAttribute('data-at'));
+        if (stampFrom && stampTo) rangeNode.title = stampFrom + ' – ' + (stampFrom.slice(0, 10) === stampTo.slice(0, 10) ? stampTo.slice(11) : stampTo);
+        if (T && window.wbAgoText) {
+          var now = Date.now(), a = window.wbAgoText(+first.getAttribute('data-at'), now), b = window.wbAgoText(+lastTime.getAttribute('data-at'), now);
+          range = a === b ? a : a + '–' + b;
+        }
+      }
+      rangeNode.textContent = range;
+      label.textContent = T ? T('js.wb.fold.count', n, '') : n + ' · ';
+      label.appendChild(rangeNode);
+    }
     if (!fold.matches('.wb-lfold')) return;
     var logs = all.filter(function (e) { return e.matches('.agent'); }), last = logs.length && logs[logs.length - 1].querySelector('.entry-text');
     var pv = head && head.querySelector('.wb-fpv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.wb-ftools'); });
@@ -576,7 +595,11 @@
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
       var from = gap.getAttribute('data-from') || '', to = gap.getAttribute('data-to') || '';
       gap.querySelector('.gap-label').textContent = window.wsT ? window.wsT('js.wb.timeline.gap', count) : '⋯ ' + count;
-      gap.querySelector('.gap-range').textContent = !from || !to ? '' : from === to ? from : from + '–' + to;
+      var rangeNode = gap.querySelector('.gap-range');
+      rangeNode.textContent = !from || !to ? '' : from === to ? from : from + '–' + to;
+      if (!from || !to) {
+        rangeNode.removeAttribute('data-from-at'); rangeNode.removeAttribute('data-to-at'); rangeNode.removeAttribute('title');
+      }
       syncGapAttrs(gap);
     }
     if (rows.length) admitted(h);

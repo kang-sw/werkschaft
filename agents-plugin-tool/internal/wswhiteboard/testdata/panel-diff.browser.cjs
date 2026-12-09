@@ -68,6 +68,14 @@ async function loadTarget(page, id) {
       await mountFrames(page);
       await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       await waitMarks(page);
+      // SSR version references keep exact local hover data on the clock itself.
+      const versionClocks = page.locator('.pfprev time.entry-at, .pfnewer time.entry-at, .pfoldnote time.entry-at');
+      assert.ok(await versionClocks.count() > 0);
+      for (const clock of await versionClocks.all()) {
+        assert.match(await clock.getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+        assert.equal(await clock.getAttribute('title'), await clock.getAttribute('data-stamp'));
+        assert.ok(Number(await clock.getAttribute('data-at')) > 0);
+      }
       const body = frame(page);
       assert.equal(await body.locator('.pdg-hit').count(), 3);
       assert.equal(await frame(page, '.historical').locator('.pdg-hit, .pdg-chip').count(), 0);
