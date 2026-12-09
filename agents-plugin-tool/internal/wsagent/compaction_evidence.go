@@ -108,7 +108,7 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 
 func captureRotationTranscripts(in *externalRotationInput, tools wscompact.ToolEvidenceSet) {
 	secrets := []string{in.rec.WSKey}
-	in.checkpointTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: in.dialog.Items, Pointer: "ring", Tools: tools, Secrets: secrets})
+	in.failedTools = tools.Records
 	dialog := in.postCutDialog.Items
 	if len(dialog) == 0 {
 		dialog = in.dialog.Items
@@ -154,4 +154,12 @@ func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Tra
 		fb.Paths = nil
 	}
 	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), wscompact.FallbackRereadBytes, len(fb.Paths) > 0
+}
+
+// rotationFailedTools excludes all tool bodies from explicit lead checkpoints.
+func rotationFailedTools(req *compactRequest, in externalRotationInput) []wscompact.ToolEvidence {
+	if req.lead != nil {
+		return nil
+	}
+	return in.failedTools
 }

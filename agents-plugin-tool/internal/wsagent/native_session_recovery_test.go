@@ -315,7 +315,7 @@ func TestMissingNativeSessionLargeMailHistory(t *testing.T) {
 			t.Error("checkpoint not delivered")
 		}
 	})
-	if !utf8.ValidString(note) || strings.Count(note, "</ws-restore>") != 1 {
+	if !utf8.ValidString(note) || strings.Count(note, "</ws-restore>") != 1 || strings.Contains(note, "<transcript") || strings.Contains(note, "<failed-tools>") {
 		t.Fatal("unsafe checkpoint")
 	}
 	dialog := checkpointDialogText(t, note)

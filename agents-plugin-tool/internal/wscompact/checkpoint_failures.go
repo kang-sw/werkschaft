@@ -1,0 +1,69 @@
+package wscompact
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
+// Select by original event/call identity before display bounding. Replayed
+// duplicates keep their newest occurrence, just as transcript selection does.
+func writeFailedTools(out *strings.Builder, input []ToolEvidence, secrets []string) {
+	calls := make(map[[sha256.Size]byte]string)
+	seen := make(map[[sha256.Size]byte]bool)
+	failures := make([]int, 0)
+	for i := len(input) - 1; i >= 0; i-- {
+		ev := input[i]
+		if ev.Kind != ToolEvidenceCall && ev.Kind != ToolEvidenceResult || ev.ID != "" && seen[ev.eventKey()] {
+			continue
+		}
+		if ev.ID != "" {
+			seen[ev.eventKey()] = true
+		}
+		if ev.Kind == ToolEvidenceCall && ev.CallID != "" {
+			if _, ok := calls[ev.callKey()]; !ok {
+				calls[ev.callKey()] = ev.Tool
+			}
+		}
+		if ev.Kind == ToolEvidenceResult && ev.Failed {
+			failures = append(failures, i)
+		}
+	}
+	if len(failures) == 0 {
+		return
+	}
+	entries := make([]string, 0, FailedToolEntries)
+	left := FailedToolsBytes
+	for _, index := range failures {
+		if len(entries) == FailedToolEntries || left == 0 {
+			break
+		}
+		ev := input[index]
+		body := ev.Body
+		if ev.Binary || transcriptBinary(body) {
+			body = "[binary/media omitted]"
+		}
+		body = EscapeFramingCloseTags(Scrub(body, secrets...))
+		if len(body) > left && left < len("…") {
+			break // Omit rather than emit a partial UTF-8 truncation marker.
+		}
+		body = BoundedText(body, min(FailedToolOutputBytes, left))
+		left -= len(body)
+		tool := ev.Tool
+		if tool == "" && ev.CallID != "" {
+			tool = calls[ev.callKey()]
+		}
+		attr := func(value string) string {
+			return EscapeXMLAttr(BoundedText(Scrub(value, secrets...), 128))
+		}
+		entries = append(entries, fmt.Sprintf("<failed-tool tool=\"%s\" call-id=\"%s\" status=\"failed\">\n%s\n</failed-tool>\n", attr(tool), attr(ev.CallID), body))
+	}
+	out.WriteString("\n<failed-tools>\n## Failed tools\n")
+	for i := len(entries) - 1; i >= 0; i-- {
+		out.WriteString(entries[i])
+	}
+	if omitted := len(failures) - len(entries); omitted > 0 {
+		fmt.Fprintf(out, "+%d older failed tools omitted\n", omitted)
+	}
+	out.WriteString("</failed-tools>\n")
+}

@@ -21,6 +21,12 @@ const (
 	// WorkerTaskBytes bounds each preserved worker task prompt (original prompt
 	// and latest parent instruction) carried across ws-managed compactions.
 	WorkerTaskBytes = 16 << 10
+	// FailedToolsBytes bounds the total emitted body bytes of <failed-tools>.
+	FailedToolsBytes = ToolFailureReserveBytes
+	// FailedToolOutputBytes bounds one emitted failed-tool body.
+	FailedToolOutputBytes = 4 << 10
+	// FailedToolEntries bounds how many failed results <failed-tools> lists.
+	FailedToolEntries = 8
 )
 
 // CompactionState describes current scheduler state supplied by the owner at
@@ -44,8 +50,10 @@ type CheckpointInput struct {
 	Prose             []string
 	Rereads           string
 	Dialog            string
-	Transcript        *Transcript
-	Secrets           []string
+	// FailedTools is current-window evidence for non-self-authored checkpoints.
+	// Explicit lead compactions and Werk pass nil; only failed results render.
+	FailedTools []ToolEvidence
+	Secrets     []string
 }
 
 // TicketRefRE extracts a ticket path or stem reference from text or tool args.
@@ -263,11 +271,8 @@ func BuildCheckpoint(in CheckpointInput) string {
 		out.WriteString(rereads)
 		out.WriteString("\n")
 	}
-	dialog := in.Dialog
-	if in.Transcript != nil {
-		dialog = in.Transcript.Section(100)
-	}
-	if dialog := strings.TrimSpace(dialog); dialog != "" {
+	writeFailedTools(&out, in.FailedTools, in.Secrets)
+	if dialog := strings.TrimSpace(in.Dialog); dialog != "" {
 		out.WriteString("\n")
 		out.WriteString(dialog)
 		out.WriteString("\n")

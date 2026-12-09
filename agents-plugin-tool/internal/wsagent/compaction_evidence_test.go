@@ -235,3 +235,22 @@ func TestCompactionEvidencePromptImmutableAndNoIO(t *testing.T) {
 		t.Fatal("mutable transcript")
 	}
 }
+
+func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
+	tools := wscompact.ToolEvidenceSet{Records: []wscompact.ToolEvidence{
+		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
+		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
+	}}
+	in := externalRotationInput{}
+	captureRotationTranscripts(&in, tools)
+	before := in.summaryTranscript.JSONL(100)
+	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
+		t.Fatal("explicit lead checkpoint retained tool evidence", got)
+	}
+	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
+		t.Fatal("mechanical checkpoint lost source evidence", got)
+	}
+	if in.summaryTranscript.JSONL(100) != before || !strings.Contains(before, "failure") {
+		t.Fatal("checkpoint selection changed summary transcript")
+	}
+}

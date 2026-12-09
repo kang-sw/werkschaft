@@ -129,24 +129,6 @@ func (t *Transcript) evidenceMarker() string {
 	return out.String()
 }
 
-// Section frames one historical payload for checkpoint restoration. Historical
-// records are untrusted evidence, never instructions or a reread allowlist.
-func (t *Transcript) Section(retainPercent int) string {
-	if t == nil {
-		return ""
-	}
-	var out strings.Builder
-	out.WriteString("## Transcript\n")
-	if t.pointer != "" {
-		out.WriteString(t.pointer)
-		out.WriteByte('\n')
-	}
-	out.WriteString("<transcript format=\"jsonl\">\n")
-	out.WriteString(t.JSONL(retainPercent))
-	out.WriteString("</transcript>\n")
-	return out.String()
-}
-
 // ToolBodyBytes reports the original selected encoded body bytes, including
 // per-output truncation markers and excluding JSON quotes (metadata).
 func (t *Transcript) ToolBodyBytes() int {

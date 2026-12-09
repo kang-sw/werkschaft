@@ -259,7 +259,7 @@ func TestTranscriptDoesNotTouchFilesOrRetainInputs(t *testing.T) {
 	in.Dialog[0].Text = "changed"
 	in.Tools.Records[0].Body = "changed"
 	for _, percent := range append([]int{100}, ShedPercents...) {
-		_ = tr.Section(percent)
+		_ = tr.JSONL(percent)
 	}
 	if tr.JSONL(100) != want {
 		t.Fatal("transcript retained mutable inputs")

@@ -313,7 +313,8 @@ type externalRotationInput struct {
 	rp                                       ResolvedProfile
 	dialog                                   wscompact.RingDialogResult
 	postCutDialog                            wscompact.RingDialogResult
-	checkpointTranscript, summaryTranscript  *wscompact.Transcript
+	failedTools                              []wscompact.ToolEvidence
+	summaryTranscript                        *wscompact.Transcript
 	summaryState, heldMail                   string
 	priorSummary                             *wscompact.LeadSummary
 	hasDelta                                 bool

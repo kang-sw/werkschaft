@@ -383,11 +383,11 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 				"</lead-summary>",
 				"<exec-jobs>\n## Exec jobs",
 				"<rereads>\n## Required re-reads (inlined)\n<file path=\"notes.txt\">\ncarry me forward\n</file>\n</rereads>",
-				`<transcript format="jsonl">`,
-				`<message role=\"user\" timestamp=`,
+				"<dialog>",
+				`<message role="user" timestamp=`,
 				"hello world",
-				`<message role=\"assistant\" timestamp=`,
-				`initial reply\n</message>"}` + "\n</transcript>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
+				`<message role="assistant" timestamp=`,
+				"initial reply\n</message>\n</dialog>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("continuation prompt missing %q:\n%s", want, prompt)
