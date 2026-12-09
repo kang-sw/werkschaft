@@ -5,7 +5,7 @@
   },
   "ko": {
     "js.settings.key.exec.lock_profiles.label": "원격 SSH 프로필",
-    "js.settings.key.exec.lock_profiles.description": "JSON 객체 형식의 기기별 SSH 오프로드 프로필입니다. 전역 범위만 지원합니다. 선택적 default_timeout_sec: 0..604800초(0은 제한 없음). 호출별 제한 시간이 우선합니다. 선택적 필드: sync_driver: auto(기본값: 직접 SSH를 통한 rsync, sftp로 대체) | rsync | sftp | tar | none | external; sync_external_cmd: 로컬 명령(external일 때만); symlink_policy: preserve(기본값) | skip | error; 유휴 원격 작업공간 정리용 prune_ttl_hours: 0(기본값 168) 또는 1..87600, prune_max_bytes: 0(TTL만); 공유 Go 빌드 캐시 정리용 prune_gocache_max_bytes: 0(기본값 20 GiB, 양수 바이트 상한, 음수는 Go 캐시 정리 비활성화), prune_gocache_protect_hours: 활성 빌드 보호용 최소 경과 시간(시간 단위, 0은 기본값 6, 유효 범위 1..87600); exec.shell / exec.run (profile) CPU 회로 차단기용 probe_cpu_percent: 0(기본값 150) 또는 10..12800, probe_cpu_window_sec: 0(기본값 10) 또는 2..600."
+    "js.settings.key.exec.lock_profiles.description": "JSON 객체 형식의 기기별 SSH 오프로드 프로필입니다. 전역 범위만 지원합니다. 선택적 default_timeout_sec: 0..604800초(0은 제한 없음). 호출별 제한 시간이 우선합니다. 선택적 필드: sync_driver: auto(기본값: 직접 SSH를 통한 rsync, sftp로 대체) | rsync | sftp | tar | none | external; sync_external_cmd: 로컬 명령(external일 때만); symlink_policy: preserve(기본값) | skip | error; 유휴 원격 작업공간 정리용 prune_ttl_hours: 0(기본값 168) 또는 1..87600, prune_max_bytes: 0(TTL만); 공유 Go 빌드 캐시 정리용 prune_gocache_max_bytes: 0(기본값 20 GiB), 양수는 바이트 상한, 음수는 Go 캐시 정리 비활성화, prune_gocache_protect_hours: 활성 빌드 보호용 최소 경과 시간(시간 단위, 0은 기본값 6, 유효 범위 1..87600); exec.shell / exec.run (profile) CPU 회로 차단기용 probe_cpu_percent: 0(기본값 150) 또는 10..12800, probe_cpu_window_sec: 0(기본값 10) 또는 2..600."
   },
   "ja": {
     "js.settings.key.exec.lock_profiles.label": "リモート SSH プロファイル",
@@ -17,7 +17,7 @@
   },
   "zh-Hant": {
     "js.settings.key.exec.lock_profiles.label": "遠端 SSH 設定",
-    "js.settings.key.exec.lock_profiles.description": "以 JSON 物件儲存的本機 SSH 遠端執行設定。僅限全域範圍。 選填 default_timeout_sec：0..604800 秒（0 表示不限時）；呼叫指定的逾時優先。選填欄位：sync_driver：auto（預設：透過直接 SSH 使用 rsync，失敗時改用 sftp） | rsync | sftp | tar | none | external；sync_external_cmd：本機命令（僅與 external 搭配）；symlink_policy：preserve（預設） | skip | error；用於清理閒置遠端工作區的 prune_ttl_hours：0（預設 168）或 1..87600，以及 prune_max_bytes：0（僅 TTL）；用於清理共用 Go 組建快取的 prune_gocache_max_bytes：0（預設 20 GiB），正值設定位元組上限，負值停用 Go 快取清理，以及 prune_gocache_protect_hours：保護作用中建組的最小保護時長（小時，0 預設 6，有效範圍 1..87600）；用於 exec.shell / exec.run (profile) CPU 斷路器的 probe_cpu_percent：0（預設 150）或 10..12800，以及 probe_cpu_window_sec：0（預設 10）或 2..600。"
+    "js.settings.key.exec.lock_profiles.description": "以 JSON 物件儲存的本機 SSH 遠端執行設定。僅限全域範圍。 選填 default_timeout_sec：0..604800 秒（0 表示不限時）；呼叫指定的逾時優先。選填欄位：sync_driver：auto（預設：透過直接 SSH 使用 rsync，失敗時改用 sftp） | rsync | sftp | tar | none | external；sync_external_cmd：本機命令（僅與 external 搭配）；symlink_policy：preserve（預設） | skip | error；用於清理閒置遠端工作區的 prune_ttl_hours：0（預設 168）或 1..87600，以及 prune_max_bytes：0（僅 TTL）；用於清理共用 Go 組建快取的 prune_gocache_max_bytes：0（預設 20 GiB），正值設定位元組上限，負值停用 Go 快取清理，以及 prune_gocache_protect_hours：保護作用中組建的最小保護時長（小時，0 預設 6，有效範圍 1..87600）；用於 exec.shell / exec.run (profile) CPU 斷路器的 probe_cpu_percent：0（預設 150）或 10..12800，以及 probe_cpu_window_sec：0（預設 10）或 2..600。"
   },
   "de": {
     "js.settings.key.exec.lock_profiles.label": "Remote-SSH-Profile",
