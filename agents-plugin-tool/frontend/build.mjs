@@ -86,6 +86,7 @@ function pruneStale(entries) {
   keep.add("mini-frame-bridge-classic.mjs");
   keep.add("command-modal-classic.mjs");
   keep.add("harness-binary-picker-classic.mjs");
+  keep.add("files-sort-group-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
@@ -144,7 +145,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs"];
+const inlined = ["files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -227,6 +228,14 @@ const overlayBrokerOptions = {
   format: "iife",
 };
 
+// Files consumes the pure sort/group engine ahead of its classic fragments.
+const filesSortGroupOptions = {
+  ...options,
+  entryPoints: { "files-sort-group-classic": path.join(srcDir, "files-sort-group.ts") },
+  format: "iife",
+  globalName: "window.WsFilesSortGroup",
+};
+
 // Settings -> Account consumes the typed CLI binary picker model helpers ahead
 // of its classic account binary fragment.
 const harnessBinaryPickerOptions = {
@@ -273,6 +282,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(miniFrameBridgeOptions)).watch();
     await (await esbuild.context(commandModalOptions)).watch();
     await harnessBinaryPicker.watch();
+    await (await esbuild.context(filesSortGroupOptions)).watch();
     await (await esbuild.context(hudExecBadgesOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
@@ -293,11 +303,12 @@ if (args.has("--watch")) {
     await esbuild.build(miniFrameBridgeOptions);
     await esbuild.build(commandModalOptions);
     await esbuild.build(harnessBinaryPickerOptions);
+    await esbuild.build(filesSortGroupOptions);
     await esbuild.build(hudExecBadgesOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 11)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 12)} bundle(s) in ${ms}ms`);
 }

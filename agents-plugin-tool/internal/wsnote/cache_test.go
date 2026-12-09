@@ -71,9 +71,9 @@ func TestCachePublishesMutationsWithoutRereads(t *testing.T) {
 				}
 				var err error
 				if repo {
-					err = RepoWrite(path, records, cache)
+					_, err = RepoWrite(path, records, cache)
 				} else {
-					err = Write(path, records, cache)
+					_, err = Write(path, records, cache)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -138,7 +138,7 @@ func TestCachePublishesMutationsWithoutRereads(t *testing.T) {
 
 func TestCacheRepoFingerprintSeesInPlaceEdits(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "repo-notes")
-	if err := RepoWrite(dir, []Record{{Key: "a", Value: "original"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "a", Value: "original"}}); err != nil {
 		t.Fatal(err)
 	}
 	c := NewCache()
@@ -192,7 +192,7 @@ func TestExposeToWorkersRoundTripsAllLayersAndSetVisiblePreserves(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			rec := Record{Key: "rule", Value: "v1", Priority: 1, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true}
 			if tc.repo {
-				if err := RepoWrite(tc.path, []Record{rec}, c); err != nil {
+				if _, err := RepoWrite(tc.path, []Record{rec}, c); err != nil {
 					t.Fatalf("RepoWrite: %v", err)
 				}
 				if err := RepoSetVisible(tc.path, []string{"rule"}, false, c); err != nil {
@@ -202,7 +202,7 @@ func TestExposeToWorkersRoundTripsAllLayersAndSetVisiblePreserves(t *testing.T) 
 					t.Fatalf("RepoSetVisible(true): %v", err)
 				}
 			} else {
-				if err := Write(tc.path, []Record{rec}, c); err != nil {
+				if _, err := Write(tc.path, []Record{rec}, c); err != nil {
 					t.Fatalf("Write: %v", err)
 				}
 				if err := SetVisible(tc.path, []string{"rule"}, false, c); err != nil {
@@ -230,11 +230,11 @@ func TestExposeToWorkersRoundTripsAllLayersAndSetVisiblePreserves(t *testing.T) 
 			// Overwriting with ExposeToWorkers: false clears it.
 			clearRec := Record{Key: "rule", Value: "v2", Priority: 1, WrittenAt: "2026-12-01T01:00:00Z", ExposeToWorkers: false}
 			if tc.repo {
-				if err := RepoWrite(tc.path, []Record{clearRec}, c); err != nil {
+				if _, err := RepoWrite(tc.path, []Record{clearRec}, c); err != nil {
 					t.Fatalf("RepoWrite clear: %v", err)
 				}
 			} else {
-				if err := Write(tc.path, []Record{clearRec}, c); err != nil {
+				if _, err := Write(tc.path, []Record{clearRec}, c); err != nil {
 					t.Fatalf("Write clear: %v", err)
 				}
 			}
@@ -264,7 +264,7 @@ func TestWorkerNotesBlockOrderingFilteringWarmCacheAndDegradation(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ReadPaths: %v", err)
 	}
-	if err := Write(paths[LayerMachine], []Record{
+	if _, err := Write(paths[LayerMachine], []Record{
 		{Key: "m.low", Value: "m-low-val", Priority: -5, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 		{Key: "m.high", Value: "m-high-val", Priority: 0, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 		{Key: "m.private", Value: "lead-only", Priority: 99, WrittenAt: "2026-12-01T00:00:00Z"},
@@ -275,18 +275,18 @@ func TestWorkerNotesBlockOrderingFilteringWarmCacheAndDegradation(t *testing.T) 
 	if err := SetVisible(paths[LayerMachine], []string{"m.muted"}, false, c); err != nil {
 		t.Fatalf("SetVisible machine: %v", err)
 	}
-	if err := Write(paths[LayerClone], []Record{
+	if _, err := Write(paths[LayerClone], []Record{
 		{Key: "c.rule", Value: "clone-val", Priority: 10, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 		{Key: "c.private", Value: "clone-lead", Priority: 20, WrittenAt: "2026-12-01T00:00:00Z"},
 	}, c); err != nil {
 		t.Fatalf("Write clone: %v", err)
 	}
-	if err := Write(paths[LayerWorktree], []Record{
+	if _, err := Write(paths[LayerWorktree], []Record{
 		{Key: "w.rule", Value: "wt-val", Priority: 5, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 	}, c); err != nil {
 		t.Fatalf("Write worktree: %v", err)
 	}
-	if err := RepoWrite(paths[LayerRepo], []Record{
+	if _, err := RepoWrite(paths[LayerRepo], []Record{
 		{Key: "r.rule", Value: "repo-val", Priority: 7, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 	}, c); err != nil {
 		t.Fatalf("RepoWrite: %v", err)

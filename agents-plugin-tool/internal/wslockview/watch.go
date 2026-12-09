@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 )
@@ -25,6 +26,18 @@ func (p *Projector) Watch() (Summary, <-chan struct{}) {
 		s.Remote += len(g.Attempts)
 	}
 	return s, p.changed
+}
+
+// CachedState returns a deep copy of the last projection without refreshing.
+// A closed projector retains its last state and refresh error, or ErrClosed.
+func (p *Projector) CachedState() (State, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	err := p.lastErr
+	if p.closed && err == nil {
+		err = os.ErrClosed
+	}
+	return clone(p.state), err
 }
 
 // CachedStatus answers from the last successful snapshot without touching files.

@@ -1030,7 +1030,7 @@ func TestResolveImplementExactStaleTargetStopsForReacquire(t *testing.T) {
 	if stale.Verdict.BranchPlan.Action != "stop" {
 		t.Fatalf("stale exact-target action = %q, want stop; plan=%+v", stale.Verdict.BranchPlan.Action, stale.Verdict.BranchPlan)
 	}
-	for _, want := range []string{"pooled caller must re-acquire", "in-root caller must switch", "develop", "1800"} {
+	for _, want := range []string{"identity vouch cannot fix", "worktree.release", "worktree.acquire on the current base", "route.resolve_implement", "in-root caller must switch", "develop", "1800"} {
 		if !strings.Contains(stale.Verdict.BranchPlan.Reason, want) {
 			t.Fatalf("stale exact-target reason missing %q: %q", want, stale.Verdict.BranchPlan.Reason)
 		}

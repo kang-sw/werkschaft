@@ -305,7 +305,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** File-name glob (for example *.go); filters basenames only. */
+      /** Basename glob; supports single-level {a,b} alternation. */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";
@@ -372,7 +372,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional name pattern (for example *.md) an entry's name must match.
+       * Optional basename glob; supports single-level {a,b} alternation.
        */
       glob?: string;
       /**

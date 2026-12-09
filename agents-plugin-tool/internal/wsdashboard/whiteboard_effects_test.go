@@ -36,7 +36,6 @@ func TestWhiteboardEffectsPanelRecapOnlyAndStable(t *testing.T) {
 	html := string(set[regionEntries].HTML)
 	for _, want := range []string{
 		`<article class="wbeffects wbupdate" data-entry="` + ring[0].Name + `" data-at="` + ring[0].At.UTC().Format("2006-01-02T15:04:05.999999999Z") + `">`,
-		"Committed whiteboard update",
 		"Saved panel summary",
 		"Some changes or values were omitted",
 		`data-wb-jump="p1"`,
@@ -51,9 +50,9 @@ func TestWhiteboardEffectsPanelRecapOnlyAndStable(t *testing.T) {
 			t.Errorf("missing %q: %s", want, html)
 		}
 	}
-	for _, bad := range []string{"<script", "<img", "<iframe", "<canvas", "alert(1)", "attack()", "old &lt;b&gt;value&lt;/b&gt;", "**not markdown**", `class="wbeffects" open`} {
+	for _, bad := range []string{"<script", "<img", "<iframe", "<canvas", "alert(1)", "attack()", "old &lt;b&gt;value&lt;/b&gt;", "**not markdown**", `class="wbeffects" open`, "Committed whiteboard update"} {
 		if strings.Contains(html, bad) {
-			t.Errorf("executable/unsafe/before content %q: %s", bad, html)
+			t.Errorf("executable/unsafe/before/retired content %q: %s", bad, html)
 		}
 	}
 	bodyIdx := strings.Index(html, `<div class="wbupdate-panel-body md">`)

@@ -38,7 +38,7 @@ func AgentTurnReporter(log io.Writer) func(wsagent.TurnReport) {
 			}
 			return
 		}
-		if !hold.Captured() {
+		if !hold.Captured() || !hold.Held() {
 			wswake.Mailbox.Wake()
 		}
 	}

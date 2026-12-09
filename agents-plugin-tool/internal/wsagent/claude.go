@@ -251,6 +251,18 @@ var claudeNativeProcessTools = []string{"Bash", "PowerShell", "Monitor", "TaskSt
 // a hosted lead's launch removes (claudeRemovedTools).
 var claudeNativeWorktreeTools = []string{"EnterWorktree", "ExitWorktree"}
 
+// claudeNativeCoordinationTools are Claude Code's built-in cross-agent
+// coordination tools: the session agent roster (ListAgents), direct
+// agent-to-agent messaging (SendMessage), and team creation and teardown
+// (TeamCreate, TeamDelete - the team trio the CHANGELOG records the
+// ws:implement rewrite retired). A hosted Claude session that can list the
+// roster finds other leads' pooled-worktree workers and messages them
+// directly, bypassing ws mailbox routing, recording, and authority, so
+// every launch that removes the native subagent tool (claudeRemovedTools)
+// removes these with it. The probed CLI tolerates disallowed names it does
+// not have (claudeNativeProcessTools).
+var claudeNativeCoordinationTools = []string{"ListAgents", "SendMessage", "TeamCreate", "TeamDelete"}
+
 // claudeNativeFSTools are removed together, including the search tools Claude
 // lists once Bash is removed. Unknown MultiEdit is accepted by the probed CLI.
 var claudeNativeFSTools = []string{"Read", "Write", "Edit", "Grep", "Glob", "MultiEdit"}
@@ -262,6 +274,10 @@ func claudeRemovedTools(spec StartSpec) []string {
 	var removed []string
 	if spec.RemoveSubagents {
 		removed = append(removed, claudeSubagentTool, claudeInitToolNames[claudeSubagentTool])
+		// The native coordination tools go with the subagent tool: a hosted
+		// session delegates through agent.spawn and the ws mailbox, never
+		// through Claude's own roster, messaging, or teams.
+		removed = append(removed, claudeNativeCoordinationTools...)
 	}
 	if spec.ExecCutover {
 		removed = append(removed, claudeNativeProcessTools...)
@@ -570,10 +586,13 @@ func claudeInitShape(init claudeInit, spec StartSpec) []CapabilityItem {
 			}
 		}
 		for _, name := range removed {
-			// The worktree tools are a lead guard, not a graded removal: a
-			// lead launched before the guard and rejoined after still lists
-			// them, which must not demote tool or subagent removal.
-			if listed[name] && !slices.Contains(claudeNativeWorktreeTools, name) {
+			// The worktree and coordination tools are launch guards, not
+			// graded removals: a lead launched before either guard and
+			// rejoined after still lists them (the recorded 2.1.326 lead
+			// init lists ListAgents and SendMessage), which must not demote
+			// tool or subagent removal.
+			if listed[name] && !slices.Contains(claudeNativeWorktreeTools, name) &&
+				!slices.Contains(claudeNativeCoordinationTools, name) {
 				tools = false
 			}
 		}
