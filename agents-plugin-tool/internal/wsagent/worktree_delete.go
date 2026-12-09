@@ -20,7 +20,7 @@ func (r *Runner) SessionExecution(id string) (owned, running bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.closed && !c.rec.handedOff(), c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != ""
+	return !c.closed && !c.rec.handedOff(), c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0
 }
 
 // DeleteIdleWorktree reserves against new bindings and holds each resident
@@ -42,7 +42,40 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		return true, nil
 	}
 	defer unlockReservation()
+	// Serialize temporary owner fences with explicit close/revive, which use
+	// the same non-counted fences. No conversation lock is held while taking
+	// the hosted store lock: job admission consults conversation state first.
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
 	convs := r.boundConvs(target)
+	var ids []string
+	for _, c := range convs {
+		rec := c.record()
+		if !c.closedOrParked.Load() && !rec.handedOff() {
+			ids = append(ids, rec.ReplyID)
+		}
+	}
+	r.fenceExec(ids)
+	removed := false
+	defer func() {
+		if !removed {
+			for _, id := range ids {
+				r.unfenceExec(id)
+			}
+		}
+	}()
+	// Read the source after fencing, rather than trusting the asynchronous
+	// count notification. A job admitted before its fence must be visible.
+	counts := map[string]int{}
+	if jobs := r.execJobs(); jobs != nil {
+		counts = jobs.RunningOwners()
+	}
+	for _, id := range ids {
+		if counts[id] > 0 || r.execLive(id) > 0 {
+			return true, nil
+		}
+	}
+
 	locked := 0
 	unlock := func() {
 		for locked > 0 {
@@ -66,6 +99,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	if err := remove(); err != nil {
 		return false, err
 	}
+	removed = true
 	at := r.opts.Now()
 	r.noteCheckoutRelease(target, at)
 	for _, c := range convs {

@@ -89,3 +89,76 @@ func TestDeleteIdleWorktreeParkedChild(t *testing.T) {
 		t.Fatal("closed child accepted wake")
 	}
 }
+
+// tryDeleteTestLaunch models hosted admission's fence and row publication
+// under one store lock (Hosted.admit). It does not publish a count signal.
+func tryDeleteTestLaunch(jobs *fakeExecJobs, id string) bool {
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if jobs.fenced[id] {
+		return false
+	}
+	jobs.counts[id]++
+	return true
+}
+
+func TestDeleteIdleWorktreeExecJobs(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t).start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	jobs.set(st.ID, 1)
+	h.runner.ExecJobsChanged()
+	if owned, running := h.runner.SessionExecution(st.ID); !owned || !running {
+		t.Fatalf("hosted exec preview: owned=%v running=%v", owned, running)
+	}
+	busy, err := h.runner.DeleteIdleWorktree(wt, func() error { t.Fatal("removed checkout with live exec"); return nil })
+	if !busy || err != nil {
+		t.Fatalf("live exec: busy=%v err=%v", busy, err)
+	}
+	jobs.set(st.ID, 0)
+	h.runner.ExecJobsChanged()
+	failed := errors.New("Git removal failed")
+	busy, err = h.runner.DeleteIdleWorktree(wt, func() error {
+		if tryDeleteTestLaunch(jobs, st.ID) {
+			t.Fatal("exec admitted during deletion")
+		}
+		return failed
+	})
+	if busy || !errors.Is(err, failed) {
+		t.Fatalf("failed removal: busy=%v err=%v", busy, err)
+	}
+	if !tryDeleteTestLaunch(jobs, st.ID) {
+		t.Fatal("failed removal left exec fenced")
+	}
+	// The count signal has not arrived: the final guard must read fresh counts
+	// after fencing to observe an admission that won the race.
+	busy, err = h.runner.DeleteIdleWorktree(wt, func() error { t.Fatal("unpublished exec raced removal"); return nil })
+	if !busy || err != nil {
+		t.Fatalf("unpublished exec: busy=%v err=%v", busy, err)
+	}
+	jobs.set(st.ID, 0)
+	h.runner.ExecJobsChanged()
+	launch := make(chan struct{})
+	launched := make(chan bool, 1)
+	go func() { <-launch; launched <- tryDeleteTestLaunch(jobs, st.ID) }()
+	busy, err = h.runner.DeleteIdleWorktree(wt, func() error {
+		// Release the competing launch only once removal entered, so this
+		// observes admission against a known live deletion fence without sleeps.
+		close(launch)
+		if <-launched {
+			t.Error("exec admitted during successful deletion")
+		}
+		return nil
+	})
+	if busy || err != nil {
+		t.Fatalf("idle removal: busy=%v err=%v", busy, err)
+	}
+	if tryDeleteTestLaunch(jobs, st.ID) {
+		t.Fatal("successful removal lifted exec fence")
+	}
+}
