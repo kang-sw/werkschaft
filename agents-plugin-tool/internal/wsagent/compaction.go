@@ -1530,7 +1530,7 @@ func stage1CompactionPrompt() string {
 	}
 	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
 		strings.Join(fields, ", ") +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
+		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
