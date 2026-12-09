@@ -30,7 +30,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		if profile, _ := args["profile"].(string); profile == "" {
 			return nil, errors.New("exec.locked: hold requires a remote profile")
 		}
-		for _, field := range []string{"sync_dirs", "fetch_paths", "sync_mode", "job_breakaway"} {
+		for _, field := range []string{"sync_dirs", "sync_excludes", "fetch_paths", "sync_mode", "job_breakaway"} {
 			if _, present := args[field]; present {
 				return nil, fmt.Errorf("exec.locked: %s is not permitted in hold mode", field)
 			}
@@ -86,7 +86,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		}
 	}
 	paths := map[string][]string{}
-	for _, field := range []string{"sync_dirs", "fetch_paths"} {
+	for _, field := range []string{"sync_dirs", "sync_excludes", "fetch_paths"} {
 		if value, present := args[field]; present {
 			if profile == "" {
 				return nil, fmt.Errorf("exec.locked: %s requires a remote profile", field)
@@ -105,6 +105,13 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 				}
 			default:
 				return nil, fmt.Errorf("%s must be a string array", field)
+			}
+			if field == "sync_excludes" {
+				if err := wslockremote.ValidateExcludes(entries); err != nil {
+					return nil, fmt.Errorf("sync_excludes: %w", err)
+				}
+				paths[field] = entries
+				continue
 			}
 			for i, path := range entries {
 				var err error
@@ -167,6 +174,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		TimeoutSet:   timeoutSet,
 		Profile:      profile,
 		Sync:         paths["sync_dirs"],
+		SyncExcludes: paths["sync_excludes"],
 		Fetch:        paths["fetch_paths"],
 		Exclusive:    exclusive,
 		Priority:     priority,

@@ -145,6 +145,8 @@ declare namespace ws {
       eta?: string;
       /** Profile only: root-relative sync directories. */
       sync_dirs?: string[];
+      /** Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune). */
+      sync_excludes?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
       /** Claim all lane slots. */

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type lockRemoteOptions struct {
 	Probe                                  bool
 	SyncMode                               string
 	Sync, Fetch                            []string
+	SyncExcludes                           []string
 	EnvJSON                                string
 	Env                                    map[string]string
 	TimeoutSet                             bool
@@ -65,10 +67,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if !ok {
 		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
-	if opts.Remote.Hold && (len(opts.Remote.Sync) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway) {
+	if opts.Remote.Hold && (len(opts.Remote.Sync) > 0 || len(opts.Remote.SyncExcludes) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway) {
 		return p, s, errors.New("hold rejects sync, fetch, sync_mode, and job_breakaway")
 	}
-	if opts.Remote.Probe && (opts.Remote.Hold || len(opts.Remote.Sync) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway || opts.Exclusive || opts.Priority == wslock.PriorityUser) {
+	if opts.Remote.Probe && (opts.Remote.Hold || len(opts.Remote.Sync) > 0 || len(opts.Remote.SyncExcludes) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway || opts.Exclusive || opts.Priority == wslock.PriorityUser) {
 		return p, s, errors.New("probe rejects hold, sync, fetch, sync_mode, job_breakaway, exclusive, and priority=user")
 	}
 	// Probe claims no slot, so a held remote domain cannot deadlock it.
@@ -188,6 +190,9 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		}
 	}
 
+	if err := wslockremote.ValidateExcludes(opts.Remote.SyncExcludes); err != nil {
+		return p, s, fmt.Errorf("sync_excludes: %w", err)
+	}
 	excludes := p.SyncExcludes
 	if !opts.Remote.Probe && !opts.Remote.Hold {
 		root := opts.Remote.Worktree
@@ -204,6 +209,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if err != nil {
 			return p, s, err
 		}
+	}
+	excludes = append(append([]string(nil), excludes...), opts.Remote.SyncExcludes...)
+	slices.Sort(excludes)
+	excludes = slices.Compact(excludes)
+	if err := wslockremote.ValidateExcludes(excludes); err != nil {
+		return p, s, fmt.Errorf("sync_excludes: %w", err)
 	}
 	env, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
 	if err != nil {

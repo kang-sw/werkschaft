@@ -13,6 +13,13 @@ import (
 // Only launch-time fields live here; the durable row already has LockProfile.
 // A reattached controller refreshes its remote details with its next wake.
 func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
+	if err := wslockremote.ValidateExcludes(spec.SyncExcludes); err != nil {
+		return fmt.Errorf("sync_excludes: %w", err)
+	}
+	if len(spec.SyncExcludes) > 0 && (spec.Mode == wslockremote.ModeHold || spec.Mode == wslockremote.ModeProbe) {
+		return fmt.Errorf("sync_excludes is not permitted in %s mode", spec.Mode)
+	}
+	spec.SyncExcludes = append([]string(nil), spec.SyncExcludes...)
 	rel, err := filepath.Rel(req.Root, req.Cwd)
 	if err != nil {
 		return err
