@@ -1302,12 +1302,12 @@ func TestLoadedTrimPersistsStateWhenTheNewestSegmentHasNoHeader(t *testing.T) {
 	}
 }
 
-// Control-only segments may expire; the latest recovery point always stays.
+// Disable idle unload so Recover observes the retained boundary.
 func TestControlOnlyRingsAreEvictableAndTombstonesGoLast(t *testing.T) {
 	root := tempRoot(t)
 	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
 	clock := &fakeClock{now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
-	s, log := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now; o.IsAlive = closedSession })
+	s, log := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now; o.IsAlive = closedSession; o.IdleTTL = -1 })
 	ctx := context.Background()
 	reason := strings.Repeat("q", 250)
 	for seq := uint64(1); seq <= 5000; seq++ {
@@ -1323,7 +1323,7 @@ func TestControlOnlyRingsAreEvictableAndTombstonesGoLast(t *testing.T) {
 	// Control lines land when the writer idles.
 	for deadline := time.Now().Add(10 * time.Second); diskBytes(t, ctl) < mib; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("setup: control-only ring holds only %d bytes", diskBytes(t, ctl))
+			t.Fatalf("setup: control ring holds %d bytes", diskBytes(t, ctl))
 		}
 	}
 	clock.Advance(time.Hour)

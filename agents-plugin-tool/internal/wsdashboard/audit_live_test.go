@@ -40,6 +40,7 @@ func liveAudit(t *testing.T, clock *liveClock) (*wsauditstore.Store, *Daemon) {
 		Root:          filepath.Join(t.TempDir(), "audit"),
 		Limits:        wsauditstore.Limits{SessionBytes: 4 << 20, TotalBytes: 64 << 20, BodyBytes: 64 << 10, Retention: 7 * 24 * time.Hour},
 		SweepInterval: -1,
+		IsAlive:       func(string) bool { return false },
 	}
 	if clock != nil {
 		opts.Now = clock.Now
@@ -88,7 +89,7 @@ func assertStale(t *testing.T, d *Daemon, target string) {
 // TestAuditLiveRingCutAndStaleCursors pins cut and the 410 stale answers
 // against a live ring: after the ring evicts a segment, the oldest page
 // reports cut and cursors into the evicted segment are stale; after
-// whole-ring expiry and a new append, the new ring reports no cut and the old
+// explicit session deletion and a new append, the new ring reports no cut and the old
 // event and search cursors are stale.
 func TestAuditLiveRingCutAndStaleCursors(t *testing.T) {
 	if testing.Short() {
@@ -125,18 +126,34 @@ func TestAuditLiveRingCutAndStaleCursors(t *testing.T) {
 	assertStale(t, d, "/s/sess/audit/search?q=match&n=1&cursor="+url.QueryEscape(*early.Next))
 	late := auditJSON[liveSearch](t, d, "/s/sess/audit/search?q=match&n=1", 200)
 
-	// Whole-ring expiry, then a new append.
+	// Expiry removes older segments but keeps the newest recovery segment.
 	clock.advance(10 * 24 * time.Hour)
 	if err := store.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if p := auditJSON[pageOut](t, d, "/s/sess/audit/events?before=e150", 200); len(p.Events) != 0 || !p.End || p.Cut {
-		t.Fatalf("expired ring: %+v", p)
+	p = auditJSON[pageOut](t, d, "/s/sess/audit/events?n=500", 200)
+	if len(p.Events) != 0 || !p.End || !p.Cut {
+		t.Fatalf("retained recovery segment: %+v", p)
+	}
+	// With no retained events, either cursor direction returns the empty cut page.
+	for _, direction := range []string{"before", "after"} {
+		p = auditJSON[pageOut](t, d, "/s/sess/audit/events?"+direction+"="+oldest.Before, 200)
+		if len(p.Events) != 0 || !p.End || !p.Cut {
+			t.Fatalf("empty recovery page with %s cursor: %+v", direction, p)
+		}
+	}
+	// Once an event is retained, an absent cursor is stale in either direction.
+	liveAppend(t, store, 999, 1, "match retained")
+	assertStale(t, d, "/s/sess/audit/events?before="+oldest.Before)
+	assertStale(t, d, "/s/sess/audit/events?after="+oldest.Before)
+	// Whole-session replacement requires explicit deletion.
+	if err := store.DeleteSession(context.Background(), "sess"); err != nil {
+		t.Fatal(err)
 	}
 	liveAppend(t, store, 1000, 1, "match again")
 	p = auditJSON[pageOut](t, d, "/s/sess/audit/events", 200)
 	if len(p.Events) != 1 || p.Before != "e1000" || !p.End || p.Cut {
-		t.Fatalf("ring after expiry: %+v", p)
+		t.Fatalf("ring after deletion: %+v", p)
 	}
 	assertStale(t, d, "/s/sess/audit/events?before=e150")
 	assertStale(t, d, "/s/sess/audit/search?q=match&n=1&cursor="+url.QueryEscape(*late.Next))
