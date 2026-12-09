@@ -518,19 +518,6 @@
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
       "registered_at": "2026-12-08T05:49:19Z"
     },
-    "261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds": {
-      "registered_at": "2026-12-09T09:42:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T10:40:52Z",
-        "impl": {
-          "branch": "impl/develop/fall-swept-relic"
-        }
-      }
-    },
     "261209-feat-context-bar-compaction-segment": {
       "registered_at": "2026-12-09T11:08:00Z"
     },
@@ -568,7 +555,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-09T11:28:26Z",
         "impl": {
           "branch": "impl/develop/crepe-stony-dove"
