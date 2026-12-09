@@ -121,17 +121,54 @@ func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 		return QueryResult{}, p.List
 	}
 	if state != nil {
-		for _, doc := range state.Topics {
-			replies, _ := collectReplyPairFacts(doc)
-			for id, fact := range replies {
-				if result.replyPairs == nil {
-					result.replyPairs = map[string]replyPairFact{}
-				}
-				result.replyPairs[id] = fact
-			}
-		}
+		result.replyPairs = queryReplyPairs(state, result)
 	}
 	return result, nil
+}
+
+// queryReplyPairs annotates only the replies a result prints. A canonical
+// stored pin is its own fact; only a dangling selector folds history, and
+// only its own topic's, once per read.
+func queryReplyPairs(state *State, r QueryResult) map[string]replyPairFact {
+	var out map[string]replyPairFact
+	var folded map[string]map[string]replyPairFact
+	add := func(topic string, e Entry) {
+		if !e.IsReply() || e.ForPanel == "" {
+			return
+		}
+		fact := replyPairFact{Panel: e.ForPanel, Entry: e.ForEntry}
+		if fact.Entry == "" {
+			facts, done := folded[topic]
+			if !done {
+				for _, doc := range state.Topics {
+					if doc.Name == topic {
+						facts, _ = collectReplyPairFacts(doc)
+						break
+					}
+				}
+				if folded == nil {
+					folded = map[string]map[string]replyPairFact{}
+				}
+				folded[topic] = facts
+			}
+			if bound, ok := facts[e.ID]; ok {
+				fact = bound
+			}
+		}
+		if out == nil {
+			out = map[string]replyPairFact{}
+		}
+		out[e.ID] = fact
+	}
+	if r.Direct != nil {
+		add(r.Direct.Topic, r.Direct.Entry)
+	}
+	for _, topic := range r.Topics {
+		for _, e := range topic.Entries {
+			add(topic.Name, e)
+		}
+	}
+	return out
 }
 
 func queryLocator(id, prefix string) int {

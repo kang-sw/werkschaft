@@ -225,6 +225,16 @@ func TestQueryReplyPairingProjection(t *testing.T) {
 			}
 		})
 	}
+	// A read annotates only the replies it prints: reads showing no reply
+	// carry no pairing facts, and a canonical pin never folds history.
+	for _, payload := range []any{map[string]any{"panel": "e99"}, map[string]any{"topic": "other", "entries": "all", "last": float64(100)}} {
+		if r, problems := Query(&s, payload); len(problems) > 0 || r.replyPairs != nil {
+			t.Fatalf("read without replies folded pairing facts: %v %v", problems, r.replyPairs)
+		}
+	}
+	if r, _ := Query(&s, map[string]any{"entry": "e2"}); len(r.replyPairs) != 1 || r.replyPairs["e2"] != (replyPairFact{Panel: "p1", Entry: "e1"}) {
+		t.Fatalf("direct reply annotation = %v", r.replyPairs)
+	}
 	after, _ := json.Marshal(s)
 	if string(before) != string(after) {
 		t.Fatal("query mutated history")
