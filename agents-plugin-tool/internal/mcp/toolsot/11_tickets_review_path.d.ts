@@ -430,9 +430,9 @@ declare namespace ws {
 declare namespace ws {
   namespace path {
     /**
-     * Generate worktree-scoped writable paths for workflow artifacts. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) are writable through path.write only by the generating session; each agent generates its own and returns the path.
+     * Allocate cache artifacts (path.write), local plans, or clone docs. Plans live under ai-docs/.plans/; clone docs under SharedDir/docs. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) require the path.write token, not fs.write, and are writable only by the generating session; each agent generates its own and returns the path.
      * @tier 2
-     * @brief Generate worktree-scoped writable paths for workflow artifacts.
+     * @brief Allocate cache artifacts (path.write), local plans, or clone docs.
      */
     function generate(args: {
       /**

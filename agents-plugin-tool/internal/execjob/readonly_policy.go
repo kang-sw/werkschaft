@@ -444,7 +444,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 		case '\n', '\r':
 			return nil, refuse("newline or command list")
 		case ';':
-			return nil, refuse("command list operator ;")
+			return nil, refuse("command list operator ; (only &&, ||, and | chains of read-only commands are allowed)")
 		case '(', ')':
 			return nil, refuse("subshell or substitution %c", r)
 		case '`':
@@ -465,7 +465,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 				op += string(r)
 				i++
 			} else if r == '&' || (i+1 < len(rs) && rs[i+1] == '&') {
-				return nil, refuse("control operator %c", r)
+				return nil, refuse("control operator %c (only &&, ||, and | chains of read-only commands are allowed; background & and |& are unsupported)", r)
 			}
 			if len(cur.words) == 0 {
 				return nil, refuse("empty pipeline segment")

@@ -68,6 +68,26 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		Aliases: s.connectionDescriptor().aliases.catalogAliases(),
 	}
 	visible := s.codeModeDiscoveryTools(key, caller, found)
+	// Direct tools may be callable outside ws/do's ChildSafeWSTools boundary.
+	// Extend documentation only; execution keeps its existing gates.
+	direct := map[string]bool{}
+	for _, tool := range s.callDiscoveryTools(key, caller, found) {
+		name := catalogCanonicalName(tool["name"].(string), opts)
+		if !s.cutoverListedForRole(name, caller) {
+			continue
+		}
+		direct[name] = true
+		present := false
+		for _, existing := range visible {
+			if existing["name"] == tool["name"] {
+				present = true
+				break
+			}
+		}
+		if !present {
+			visible = append(visible, tool)
+		}
+	}
 	requested := strings.TrimSpace(textArg("tool"))
 	if requested != "" {
 		name := normalizeDocToolName(requested, s.runtimeNamespace())
@@ -88,6 +108,9 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 			}
 			detail, ok := ToolCatalogDetailForTool(tool, opts)
 			if ok {
+				if direct[canonical] {
+					detail.Tier = ToolTierDirect
+				}
 				if wantsJSON(args) {
 					return toolJSONResponse(id, docDetailPayload(detail), nil)
 				}
@@ -102,6 +125,9 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		name, _ := tool["name"].(string)
 		canonical := catalogCanonicalName(name, opts)
 		meta, ok := ToolCatalogMetadata(canonical)
+		if direct[canonical] {
+			meta.Tier = ToolTierDirect
+		}
 		if !ok || filters.Tier != nil && meta.Tier != *filters.Tier {
 			continue
 		}

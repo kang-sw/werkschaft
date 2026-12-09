@@ -802,3 +802,85 @@ func TestDocChildConnectionIdentity(t *testing.T) {
 	t.Setenv(wsagent.EnvAgentSessionKey, "")
 	assertDocVisibility(t, s, "", "git.commit", false)
 }
+
+func TestDocToolDirectReadOnlyExec(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "lead", "codex"
+	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
+	s.fileWrites = &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityReadOnly}
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"exec.shell", "exec.run", "exec.tail", "exec.list", "exec.stop"} {
+		assertDocVisibility(t, s, key, name, true)
+	}
+	for _, name := range []string{"ws.exec.shell", "ws/exec.shell"} {
+		var detail map[string]any
+		docJSON(t, s, key, map[string]any{"tool": name}, &detail)
+	}
+	resp := runDo(t, s, key, "return ws.exec.shell({cmd:'git log'});")
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "ChildSafeWSTools") {
+		t.Fatal(doResponseText(resp))
+	}
+	s.exec = nil
+	assertDocVisibility(t, s, key, "exec.shell", false)
+	assertDocVisibility(t, s, key, "fs.write", false)
+	assertDocVisibility(t, s, key, "git.commit", false)
+	refusal := s.permissionRefusal("exec.shell", map[string]any{"command": "git log"})
+	if !strings.Contains(refusal, "requires the cmd parameter") {
+		t.Fatal(refusal)
+	}
+}
+
+func TestDocToolEffectiveFSTiers(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "lead", "codex"
+	s.fileWrites = &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
+	key, err := s.sessions.mint(s.root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "fs.write", "fs.edit"} {
+		var detail map[string]any
+		docJSON(t, s, key, map[string]any{"tool": name}, &detail)
+		if detail["tier"] != float64(ToolTierDirect) {
+			t.Fatalf("%s: %v", name, detail)
+		}
+		overview := docList(t, s, key, map[string]any{"tier": 0})
+		if !slices.ContainsFunc(overview.Tools, func(e docEntry) bool { return e.CanonicalName == name && e.Tier == ToolTierDirect }) {
+			t.Fatalf("missing direct %s", name)
+		}
+	}
+}
+
+func TestDocToolReadOnlyFSTiers(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "child", "codex"
+	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly}
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range fsReadToolNames {
+		var d map[string]any
+		docJSON(t, s, key, map[string]any{"tool": name}, &d)
+		if d["tier"] != float64(ToolTierDirect) {
+			t.Fatal(d)
+		}
+	}
+	for _, name := range []string{"fs.write", "fs.edit"} {
+		assertDocVisibility(t, s, key, name, false)
+	}
+}

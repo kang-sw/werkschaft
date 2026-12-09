@@ -4070,7 +4070,7 @@
     "name": "tickets.verify"
   },
   {
-    "description": "Generate worktree-scoped writable paths for workflow artifacts. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) are writable through path.write only by the generating session; each agent generates its own and returns the path.",
+    "description": "Allocate cache artifacts (path.write), local plans, or clone docs. Plans live under ai-docs/.plans/; clone docs under SharedDir/docs. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) require the path.write token, not fs.write, and are writable only by the generating session; each agent generates its own and returns the path.",
     "inputSchema": {
       "properties": {
         "kind": {

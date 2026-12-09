@@ -531,3 +531,12 @@ func TestReadOnlyShellBooleanReserialization(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOnlyControlOperatorHints(t *testing.T) {
+	for _, cmd := range []string{"git log &", "git log; git status", "git log |& cat"} {
+		_, err := parseReadOnlyLine(cmd)
+		if err == nil || !strings.Contains(err.Error(), "only &&, ||, and | chains of read-only commands are allowed") {
+			t.Fatalf("%q: %v", cmd, err)
+		}
+	}
+}
