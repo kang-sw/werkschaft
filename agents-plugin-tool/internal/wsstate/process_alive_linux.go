@@ -9,19 +9,17 @@ import (
 )
 
 func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	if err != nil && err != syscall.EPERM {
+	return processAliveWith(pid, syscall.Kill, os.ReadFile)
+}
+
+func processAliveWith(pid int, kill func(int, syscall.Signal) error, readFile func(string) ([]byte, error)) bool {
+	err := kill(pid, 0)
+	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	stat, err := readFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// A missing PID means exit only when procfs itself is available.
-			if _, procErr := os.Stat("/proc/self/stat"); procErr == nil {
-				return false
-			}
-		}
-		// Restricted or unavailable procfs must not mark a live owner dead.
+		// hidepid may return ENOENT even though kill confirmed a live owner.
 		return true
 	}
 	return !processStatExited(stat)
