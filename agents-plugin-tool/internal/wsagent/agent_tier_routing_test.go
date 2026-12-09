@@ -180,6 +180,28 @@ func TestAgentSpawnRoutedTierCeilings(t *testing.T) {
 	}
 }
 
+func TestAgentSpawnReviewHandlerReviewerTierAdmission(t *testing.T) {
+	h := routingHarnessWithRoles(t, []wsconfig.TierRole{
+		{Name: "review-handler", Parent: "orchestrate:*", Size: "large"},
+		{Name: "code-review-correctness", Parent: "review:*", Size: "large"},
+	})
+	lead := h.leadCaller()
+	medium, _ := h.agentRunning(lead, AgentSpawnRequest{
+		Prompt: "review handler", Tier: "review-handler:medium", Authority: "read-only",
+	})
+	_, err := h.runner.AgentSpawn(h.holderOf(medium), AgentSpawnRequest{
+		Prompt: "review correctness", Tier: "code-review-correctness:large", Authority: "read-only",
+	})
+	agentRefused(t, err, http.StatusForbidden, `tier "large" is above this conversation's own tier "medium"`)
+
+	large, _ := h.agentRunning(lead, AgentSpawnRequest{
+		Prompt: "review handler", Tier: "review-handler:large", Authority: "read-only",
+	})
+	if got := h.spawnBinding(h.holderOf(large), "code-review-correctness:large"); got.Tier != "large" || got.Model != "claude-large" {
+		t.Fatalf("reviewer at handler ceiling = %+v", got)
+	}
+}
+
 func TestAgentSpawnRoutingKeepsLegacyAliasPrecedenceAndRefusesAnInvalidGraph(t *testing.T) {
 	h := routingHarness(t)
 	setTierAliases(t, h.config.Config, "ticket-worker:large=werk.large implement:small=werk.small")

@@ -494,3 +494,62 @@ func TestAgentPlaybookProseWriterRenderAndRouting(t *testing.T) {
 		t.Fatalf("native recommendation: %v", lines)
 	}
 }
+
+func TestAgentPlaybookFreshReaderAuditDefaultsAndExplicitContext(t *testing.T) {
+	var f *dynamicRouterSpawnFixture
+	f = newDynamicRouterSpawnFixture(t, func(opts *wsagent.Options) {
+		opts.Keys = NewAgentKeyStore()
+		opts.RenderAgentPlaybook = func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: c.Harness, Records: f.runner}, c, ref, resolve)
+		}
+	})
+	raw := callToolWithKey(t, f.server, 1, f.key, spawnPlaybookTool, map[string]any{
+		"playbook": "fresh-reader-audit", "prompt": "Audit target.md", "format": "json",
+	})
+	var result wsagent.AgentSpawnResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Address == "" {
+		t.Fatalf("fresh-reader-audit spawn: %s (%v)", raw, err)
+	}
+	spec, _ := f.claudeWork.waitStart(t, 0)
+	body, err := os.ReadFile(spec.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Target files or excerpts: the target paths or excerpts in the task prompt",
+		"Audit scope (caller hint): none specified",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("fresh-reader-audit instructions missing %q: %s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"{{.", "Use ws `agent.spawn_playbook` for bundled playbooks"} {
+		if strings.Contains(string(body), unwanted) {
+			t.Errorf("fresh-reader-audit instructions contain %q: %s", unwanted, body)
+		}
+	}
+	for _, tool := range spec.Profile.WSTools {
+		if tool == "agent.spawn" || tool == "agent.spawn_playbook" || tool == "agent.spawn_batch" {
+			t.Errorf("non-delegating auditor exposes %s", tool)
+		}
+	}
+
+	rendered := callToolWithKey(t, f.server, 2, f.key, "playbook.render", map[string]any{
+		"name": "fresh-reader-audit", "context": map[string]any{
+			"TargetFiles": "explicit-target.md", "AuditScope": "clarity of the repair instructions",
+		},
+	})
+	path, _, _ := strings.Cut(rendered, "\n")
+	explicit, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("explicit render: %s (%v)", rendered, err)
+	}
+	for _, want := range []string{
+		"Target files or excerpts: explicit-target.md",
+		"Audit scope (caller hint): clarity of the repair instructions",
+	} {
+		if !strings.Contains(string(explicit), want) {
+			t.Errorf("explicit context missing %q: %s", want, explicit)
+		}
+	}
+}
