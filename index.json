@@ -528,7 +528,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T02:46:42Z"
+        "touched_at": "2026-12-09T02:47:58Z",
+        "impl": {
+          "branch": "impl/develop/mossy-clip-fling"
+        }
       }
     },
     "261209-feat-wb-reply-panel-pairing": {
