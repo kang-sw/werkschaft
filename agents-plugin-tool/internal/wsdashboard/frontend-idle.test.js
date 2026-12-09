@@ -19,9 +19,9 @@ function readConversationCss() {
 
 test('whiteboard clock skips hidden pages and catches up once shown', () => {
   const code = read(whiteboard, 'ago.js');
-  let now = 60000, paused = false, queries = 0, timer, starts = 0, stops = 0;
+  let now = 61000, paused = false, queries = 0, timer, starts = 0, stops = 0;
   const handlers = {};
-  const clock = { textContent: '', getAttribute() { return '0'; } };
+  const clock = { textContent: '', getAttribute() { return '1000'; } };
   const document = {
     hidden: false,
     documentElement: { hasAttribute(name) { return name === 'data-animation-paused' && paused; } },
@@ -34,7 +34,7 @@ test('whiteboard clock skips hidden pages and catches up once shown', () => {
   vm.runInContext(code, context);
   assert.equal(clock.textContent, 'js.wb.ago.min:1');
   document.hidden = true;
-  now = 180000;
+  now = 181000;
   const before = queries;
   handlers.visibilitychange[0]();
   assert.equal(timer, null);
