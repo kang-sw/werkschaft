@@ -329,7 +329,7 @@
   // The local readout of the pill, or null (collector 404/503, unavailable
   // host): the pill then shows no telemetry at all.
   function lkPillMetrics() {
-    var L = lk.metrics && lk.metrics.local;
+    var m = lk.metrics, L = m && (m.local || m.hosts && m.hosts.local);
     return L && (L.status || "ok") === "ok" && lkNum(L.cpu_pct) != null ? L : null;
   }
   // Built once, hidden until the first good sample: `CPU 42% | MEM 53%`.
@@ -388,7 +388,9 @@
       }))) return false;
       return true;
     }
-    return lkPlainObject(m) && host(m.local) && (m.hosts === undefined || lkPlainObject(m.hosts) && Object.keys(m.hosts).every(function (id) { return host(m.hosts[id]); }));
+    return lkPlainObject(m) && (m.local !== undefined || m.hosts !== undefined) &&
+      (m.local === undefined || host(m.local)) &&
+      (m.hosts === undefined || lkPlainObject(m.hosts) && Object.keys(m.hosts).every(function (id) { return host(m.hosts[id]); }));
   }
   function lkMetricsWindow(span) {
     return span <= 900000 ? "15m" : span <= 3600000 ? "1h" : span <= 21600000 ? "6h" : "24h";
@@ -413,7 +415,9 @@
       lk.mHold = 0;
     }).catch(function (e) {
       lk.metrics = null;
-      lk.mHold = Date.now() + (e && e.status === 404 ? 300000 : 15000);
+      // An obsolete response must not delay the newer preset queued behind it.
+      var superseded = lk.mAgain && lk.open && !document.hidden && lkMetricsWindow(lk.span) !== win;
+      lk.mHold = superseded ? 0 : Date.now() + (e && e.status === 404 ? 300000 : 15000);
       // Clearing telemetry must also survive a failed DOM application.
       try { lkMetricsApply(); } catch (x) {}
     }).then(function () {

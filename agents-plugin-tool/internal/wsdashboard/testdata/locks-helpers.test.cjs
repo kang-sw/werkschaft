@@ -1224,3 +1224,72 @@ test('valid nested telemetry reaches the real collector and preserves its finite
   assert.equal(env.lk.mHold, 0);
   assert.equal(env.lk.mBusy, false);
 });
+
+test('telemetry accepts hosts-only and pill-only shapes and renders local pill values from either', async () => {
+  const payloads = [
+    { hosts: { local: { cpu_pct: 20, mem_pct: 53.1 }, w5090: { status: 'unavailable' } } },
+    { local: { cpu_pct: 20, mem_pct: 53.1 } },
+  ];
+  for (const payload of payloads) {
+    const { env, load, Element } = telemetryEnv();
+    env.lkMetricsLoad = load;
+    env.fetch = async () => ({ ok: true, json: async () => payload });
+    await env.lkMetricsLoad('pill');
+    assert.equal(env.lk.metrics, payload);
+    assert.equal(env.lk.mHold, 0);
+    const items = { cpu: new Element(), mem: new Element() };
+    for (const item of Object.values(items)) item.lastChild = { textContent: '' };
+    const pill = { hidden: true, querySelector: s => items[s.includes('cpu') ? 'cpu' : 'mem'] };
+    env.lkTrig = { querySelector: () => pill };
+    env.lkTelePill(env.lkPillMetrics());
+    assert.equal(pill.hidden, false);
+    assert.equal(items.cpu.lastChild.textContent, '20%');
+    assert.equal(items.mem.lastChild.textContent, '53%');
+    assert.equal(env.lkHostM('local').cpu_pct, 20, 'modal local lookup accepts either alias');
+  }
+  const { env, load } = telemetryEnv();
+  env.lkMetricsLoad = load;
+  env.fetch = async () => ({ ok: true, json: async () => ({ hosts: { local: null } }) });
+  await env.lkMetricsLoad('modal');
+  assert.equal(env.lk.metrics, null);
+  assert.equal(env.lk.mHold, NOW + 15000, 'hosts-only still rejects nested nulls');
+  assert.equal(env.lkPillMetrics(), null);
+});
+
+test('an obsolete in-flight failure cannot block a queued different preset, but current-window failures back off', async () => {
+  for (const failure of ['500', '404', 'malformed', 'json-rejection']) {
+    for (const superseded of [true, false]) {
+      const { env, load } = telemetryEnv();
+      env.lkMetricsLoad = load;
+      env.lk.open = true;
+      env.lk.span = .25 * H;
+      env.lkRenderTimeline = () => {};
+      env.lkMetricsApply = () => {};
+      const urls = [];
+      let release;
+      env.fetch = url => { urls.push(url); return new Promise(resolve => { release = resolve; }); };
+      const pending = env.lkMetricsLoad('modal');
+      await Promise.resolve();
+      env.lkSetSpan((superseded ? 24 : .25) * H);
+      env.fetch = async url => { urls.push(url); return { ok: true, json: async () => ({ hosts: { local: { cpu_pct: 20 } } }) }; };
+      release({ ok: failure === 'malformed' || failure === 'json-rejection', status: Number(failure), json: async () => {
+        if (failure === 'json-rejection') throw new SyntaxError('bad JSON');
+        return {};
+      } });
+      await pending;
+      assert.equal(urls[0], '/api/locks/metrics?scope=modal&window=15m');
+      if (superseded) {
+        assert.equal(urls.length, 2, failure + ' must not drop the transition');
+        assert.equal(urls[1], '/api/locks/metrics?scope=modal&window=24h');
+        assert.equal(env.lk.mHold, 0);
+        assert.equal(env.lk.metrics.hosts.local.cpu_pct, 20);
+      } else {
+        assert.equal(urls.length, 1, 'same window keeps normal backoff');
+        assert.equal(env.lk.mHold, NOW + (failure === '404' ? 300000 : 15000));
+        assert.equal(env.lk.metrics, null);
+      }
+      assert.equal(env.lk.mBusy, false);
+      assert.equal(env.lk.mAgain, false);
+    }
+  }
+});
