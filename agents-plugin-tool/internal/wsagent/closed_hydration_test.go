@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -19,10 +20,16 @@ func TestClosedHydrationStartupLeavesUnrequestedRowsCold(t *testing.T) {
 					var reads atomic.Int64
 					r := NewRunner(Options{Dir: t.TempDir(), closedSnapshotRead: func(string) { reads.Add(1) }})
 					for i := 0; i < n; i++ {
-						rec := Record{ReplyID: fmt.Sprintf("closed-%d", i), Backend: BackendClaude, ClosedAt: time.Now().UTC().Format(time.RFC3339)}
+						rec := Record{ReplyID: fmt.Sprintf("closed%04d", i), WSKey: "fixture", Root: r.opts.Dir, Backend: BackendClaude, ClosedAt: time.Now().UTC().Format(time.RFC3339)}
+						if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, time.Now())); err != nil {
+							t.Fatal(err)
+						}
 						if err := writeRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
 							t.Fatal(err)
 						}
+					}
+					if len(r.List()) != 0 {
+						t.Fatal("fixture unexpectedly loaded before Start")
 					}
 					if publication {
 						serving := make(chan struct{})
@@ -30,6 +37,9 @@ func TestClosedHydrationStartupLeavesUnrequestedRowsCold(t *testing.T) {
 						close(serving)
 					} else {
 						r.Start(nil)
+					}
+					if len(r.List()) != n {
+						t.Fatalf("loaded %d records, want %d", len(r.List()), n)
 					}
 					// Close joins all startup work, proving the negative after serving.
 					r.Close()
@@ -47,8 +57,11 @@ func TestClosedHydrationRestartPanelAndExplicitAccess(t *testing.T) {
 	h := newLeadHarness(t)
 	h.start()
 	lead := h.lead(BackendClaude, LeadOptions{})
-	child := Record{ReplyID: "closed-child", WSKey: "child-key", Backend: BackendClaude, Root: h.root,
+	child := Record{ReplyID: "closedchild", WSKey: "child-key", Backend: BackendClaude, Root: h.root,
 		ClosedAt: time.Now().UTC().Format(time.RFC3339), Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}}
+	if err := wsdashboard.WriteRegistration(h.dir, registration(child, h.opts.Now())); err != nil {
+		t.Fatal(err)
+	}
 	if err := writeRecord(wsdashboard.SessionDir(h.dir, child.ReplyID), child); err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +71,16 @@ func TestClosedHydrationRestartPanelAndExplicitAccess(t *testing.T) {
 		c.live.writeSnapshot()
 	})
 	h.runner.Close()
+	snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(wsdashboard.SessionDir(h.dir, lead.ID)))
+	if err != nil || len(snap.Agents) != 1 {
+		t.Fatalf("persisted panel: %+v err=%v", snap.Agents, err)
+	}
 	writeRetentionSnapshotEvidence(t, h.dir, child.ReplyID, "claude-panel", 3456, 200000, "panel-cmd")
 	other := child
-	other.ReplyID = "unshown-child"
+	other.ReplyID = "unshownchild"
+	if err := wsdashboard.WriteRegistration(h.dir, registration(other, h.opts.Now())); err != nil {
+		t.Fatal(err)
+	}
 	if err := writeRecord(wsdashboard.SessionDir(h.dir, other.ReplyID), other); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +123,7 @@ func TestClosedHydrationRestartPanelAndExplicitAccess(t *testing.T) {
 		parent.do(func() {
 			for _, a := range parent.live.st.Snapshot(r.opts.Now().UnixMilli()).Agents {
 				if a.ID == "pi:"+child.ReplyID {
-					found = a.ContextTokens == 3456 && a.ContextWindow == 200000 && a.Observed != nil && a.Observed.Model == "claude-panel"
+					found = a.ContextTokens == 3456 && a.ContextWindow == 200000 && a.Observed != nil && a.Observed.Current.Model == "claude-panel"
 				}
 			}
 		})
