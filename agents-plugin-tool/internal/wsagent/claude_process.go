@@ -28,8 +28,11 @@ type claudeProcess struct {
 	// lead marks a lead conversation's process.
 	lead bool
 	// ephemeral marks an EphemeralPool slot that can reset via in-stream /clear.
-	ephemeral bool
+	ephemeral   bool
+	promptBytes int
 }
+
+func (p claudeProcess) injectedPromptBytes() int { return p.promptBytes }
 
 func (p claudeProcess) processControls() processControls {
 	c := processControls{Process: p, steer: p}

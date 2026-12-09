@@ -334,8 +334,16 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		p.audit = newAuditCapture(spec.audit, harness, werk.NewSessionID(), adapter, false)
 	}
 	p.agent = a
+	reportInjectedPrompt(spec, p.injectedPromptBytes())
 	go p.run(a)
 	return p, nil
+}
+
+func (p *werkLoop) injectedPromptBytes() int {
+	if p == nil || p.agent == nil {
+		return 0
+	}
+	return p.agent.InjectedPromptBytes()
 }
 
 func resolveWerkWebSearchPolicy(sessionConfig func() (wsconfig.Options, wsconfig.SessionReader, string)) func() werk.WebSearchPolicy {
