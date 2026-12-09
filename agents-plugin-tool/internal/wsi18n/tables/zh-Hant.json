@@ -4414,7 +4414,7 @@
   "js.settings.key.dashboard.weather_provider.label": "天氣提供者",
   "js.settings.key.exec.native_tool_removal.description": "以不含原生 Shell 與背景程序工具的方式啟動此 harness 的儀表板託管工作階段，指令改由 ws exec 工具執行。每次啟動新程序時生效；關閉則保留原生工具。",
   "js.settings.key.exec.native_tool_removal.label": "取代原生 Shell 工具",
-  "js.settings.key.fs.native_tool_removal.description": "開啟後，儀表板託管的 Claude 或 Pi 工作階段將在下次程序啟動時以 ws fs.* 取代原生檔案工具，僅適用於已驗證的 harness 版本。Codex、AGY 和 Werk 不受影響。關閉（預設）保留原生工具。",
+  "js.settings.key.fs.native_tool_removal.description": "開啟（預設）後，儀表板託管的 Claude 或 Pi 工作階段將在下次程序啟動時以 ws fs.* 取代原生檔案工具，僅適用於已驗證的 harness 版本。Codex、AGY 和 Werk 不受影響。關閉保留原生工具。",
   "js.settings.key.fs.native_tool_removal.label": "取代原生檔案工具",
   "js.settings.key.git.merge_size_extensions.description": "以空格分隔的副檔名，供合併大小檢查使用。",
   "js.settings.key.git.merge_size_extensions.label": "合併大小檢查副檔名",

@@ -4414,7 +4414,7 @@
   "js.settings.key.dashboard.weather_provider.label": "Поставщик погоды",
   "js.settings.key.exec.native_tool_removal.description": "Запускает сессии этого harness, размещённые в панели, без встроенных инструментов оболочки и фоновых процессов; команды выполняются через инструменты ws exec. Действует при каждом новом запуске процесса; выключите, чтобы сохранить встроенные инструменты.",
   "js.settings.key.exec.native_tool_removal.label": "Заменить встроенные инструменты оболочки",
-  "js.settings.key.fs.native_tool_removal.description": "Включение заменяет встроенные файловые инструменты на ws fs.* при следующем запуске сессий Claude или Pi в панели, только для проверенной версии harness. Codex, AGY и Werk не затрагиваются. Выключено (по умолчанию) сохраняет встроенные инструменты.",
+  "js.settings.key.fs.native_tool_removal.description": "Включение (по умолчанию) заменяет встроенные файловые инструменты на ws fs.* при следующем запуске сессий Claude или Pi в панели, только для проверенной версии harness. Codex, AGY и Werk не затрагиваются. Выключено сохраняет встроенные инструменты.",
   "js.settings.key.fs.native_tool_removal.label": "Заменить встроенные файловые инструменты",
   "js.settings.key.git.merge_size_extensions.description": "Расширения файлов, проверяемых при слиянии, через пробел.",
   "js.settings.key.git.merge_size_extensions.label": "Расширения проверки размера при слиянии",
