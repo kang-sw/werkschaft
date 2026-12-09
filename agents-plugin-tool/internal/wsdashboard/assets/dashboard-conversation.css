@@ -194,7 +194,7 @@
 .d-summary[open] > summary .i { transform: rotate(0); }
 .d-summary .d-label { font-weight: 700; }
 .d-summary .d-meta { font-size: 10.5px; overflow-wrap: anywhere; }
-.d-summary .d-body { margin-top: 4px; padding: 8px 11px; border-left: 2px solid color-mix(in srgb,var(--wb-ph-think) 55%,transparent); border-radius: 0 8px 8px 0; background: var(--wb-card); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.d-summary .d-body { margin-top: 4px; padding: 8px 11px; border-left: 2px solid var(--ring-think); border-radius: 0 8px 8px 0; background: var(--wb-card); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
 .d-summary .d-body p { margin: 0; white-space: pre-wrap; }
 .d-summary .d-attempt + .d-attempt, .d-summary .d-part + .d-part { margin-top: 7px; }
 .d-summary.live > summary .d-label { color: var(--wb-think-ink); }
