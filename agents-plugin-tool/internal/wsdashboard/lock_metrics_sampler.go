@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -46,6 +47,7 @@ type lockMetricsEntry struct {
 	status    string
 	err       string
 	slots     map[string]lockMetricsSlot
+	lanes     json.RawMessage
 }
 type lockMetricsCacheKey struct {
 	scope  string

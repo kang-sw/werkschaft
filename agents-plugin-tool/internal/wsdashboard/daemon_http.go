@@ -67,6 +67,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(voicePrefix, d.handleVoice)
 	mux.HandleFunc("/nudge", d.handleNudge)
 	mux.HandleFunc(LockWakePath, d.handleLockWake)
+	mux.HandleFunc(LockTelemetryPath, d.handleLockTelemetry)
 	mux.HandleFunc(companionChangedPath, d.handleCompanionConfigChange)
 	mux.HandleFunc(ConfigChangedPath, d.handleConfigChanged)
 	mux.HandleFunc("/events", d.handleIndexEvents)

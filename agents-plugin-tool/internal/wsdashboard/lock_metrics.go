@@ -92,6 +92,11 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 			DiskReadBps: answer.Local.DiskReadBps, DiskWriteBps: answer.Local.DiskWriteBps, DiskUnavailableReason: s.DiskUnavailableReason,
 			Slots: h.slots, Series: series,
 		}}
+		if profiles := d.lockProfiles.Load(); profiles != nil {
+			for _, profile := range *profiles {
+				answer.Hosts[profile] = m.remoteHostLocked(profile, now, window)
+			}
+		}
 	}
 	m.cache[key] = lockMetricsCached{at: now, answer: answer}
 	return answer
