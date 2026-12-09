@@ -42,11 +42,7 @@ type tierBadgeCache struct {
 }
 
 func loadTierBadges(opts wsconfig.Options) wsconfig.TierRoutingBadges {
-	cfg, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
-	if err != nil {
-		return nil
-	}
-	return wsconfig.ReadTierRoutingBadges(cfg.StructuredOverrides[wsconfig.ItemAgentTierRoutingBadges])
+	return wsconfig.GlobalTierRoutingBadges(opts)
 }
 
 func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) wsconfig.TierRoutingBadges {
