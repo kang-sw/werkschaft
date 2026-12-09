@@ -540,9 +540,6 @@
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
       "registered_at": "2026-12-09T08:08:26Z"
     },
-    "261209-feat-file-explorer-details-sort-and-date-grouping": {
-      "registered_at": "2026-12-09T05:57:38Z"
-    },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
     },
