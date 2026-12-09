@@ -525,7 +525,14 @@
       "registered_at": "2026-12-09T02:09:26Z"
     },
     "261209-feat-ws-exec-locked-wave2c-sftp-hash-skip-single-file-sync-and-ux": {
-      "registered_at": "2026-12-09T00:53:48Z"
+      "registered_at": "2026-12-09T00:53:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T02:43:05Z"
+      }
     },
     "261209-refactor-lead-playbook-t0-retirement-and-compression": {
       "registered_at": "2026-12-09T00:29:36Z",
