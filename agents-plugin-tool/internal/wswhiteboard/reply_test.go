@@ -32,7 +32,7 @@ func TestReplyMarkdownAndLiteralBoundaries(t *testing.T) {
 		{"wref", `See <ws:wref q="1"/> and <ws:wref topic="a">the topic</ws:wref>.`, ""},
 		{"span", "Use `<ws:view>` or `<wb:change>`.", ""},
 		{"fence", "```xml\n<wb:change><wb:old>x</wb:old></wb:change>\n<ws:view/>\n```", ""},
-		{"indented prose", "\n    Plain answer\n", "\nPlain answer\n"},
+		{"indented prose", "\n    Plain answer\n", "Plain answer"},
 		{"entity", `Use &lt;ws:view&gt; and &#60;wb:chat&gt;.`, `Use &lt;ws:view> and &lt;wb:chat>.`},
 		{"raw", `<wb:raw><ws:view> &lt;literal&gt;</wb:raw>`, `&lt;ws:view> &lt;literal&gt;`},
 		{"CDATA", `<![CDATA[<wb:change> <ws:wref q="1"/>]]>`, `&lt;wb:change> &lt;ws:wref q="1"/>`},

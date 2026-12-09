@@ -896,7 +896,7 @@ func TestApplyTopicEmptyBodyClears(t *testing.T) {
 func TestApplyTopicRefusesAFullDocument(t *testing.T) {
 	st := &State{}
 	for _, doc := range []string{`<!DOCTYPE html><p>x</p>`, `<html><body>x</body></html>`, `<HTML lang=en>`,
-		"# Title\n\n<!DOCTYPE html>\n<p>x</p>", "<!doctype html>\n<html><body>x</body></html>", "Some text <html lang=en> inline."} {
+		"Indented:\n\n    <html>\n", "# Title\n\n<!DOCTYPE html>\n<p>x</p>", "<!doctype html>\n<html><body>x</body></html>", "Some text <html lang=en> inline."} {
 		problems := refused(t, st, topicXML("t", "\n"+doc+"\n"))
 		wantProblems(t, problems, "command 1 <wb:body> (line 1): a topic body takes markdown with inline HTML, not a full document")
 	}
@@ -905,7 +905,7 @@ func TestApplyTopicRefusesAFullDocument(t *testing.T) {
 	// document.
 	for _, doc := range []string{"Wrap it in `<html>` and start with `<!DOCTYPE html>`.",
 		"Example:\n\n```html\n<!DOCTYPE html>\n<html lang=en><body></body></html>\n```\n",
-		"Indented:\n\n    <html>\n", "Text <!doctype html> escaped."} {
+		"Text <!doctype html> escaped."} {
 		other := &State{}
 		mustApply(t, other, topicXML("t", "\n"+doc+"\n"))
 		if other.TopicBody("t") != doc {
