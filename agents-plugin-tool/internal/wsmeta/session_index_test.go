@@ -9,7 +9,7 @@ import (
 func TestSessionIndexRoundTripAndDelete(t *testing.T) {
 	s, _ := importedStore(t)
 	ctx := context.Background()
-	e := SessionIndexEntry{ReplyID: "index001", RegistrationJSON: []byte(`{"reply_id":"index001","future":{"v":2}}`), Hidden: true, EndedAt: "end", UpdatedAt: 123, HasBoard: true, CountPolicy: 3, OpenAskIDs: "a b", Resumable: true, Fingerprint: "fp", NonLiveFingerprint: "non", LiveStoresJSON: []byte(`{"known":15,"parts":["a","b","c","d"]}`), SnapshotUpdatedAt: 456, SnapshotStaleAt: 789, CachedLive: true, CachedSnapshotStale: true, DirMode: 42, DirSize: 99, DirMtimeNS: 222, DirIdentity: "1:2"}
+	e := SessionIndexEntry{ReplyID: "index001", RegistrationJSON: []byte(`{"reply_id":"index001","future":{"v":2}}`), Hidden: true, EndedAt: "end", UpdatedAt: 123, HasBoard: true, CountPolicy: 3, CountUnheldAcks: 2, OpenAckIDs: "8 9", OpenAskIDs: "a b", Resumable: true, Fingerprint: "fp", NonLiveFingerprint: "non", LiveStoresJSON: []byte(`{"known":15,"parts":["a","b","c","d"]}`), SnapshotUpdatedAt: 456, SnapshotStaleAt: 789, CachedLive: true, CachedSnapshotStale: true, DirMode: 42, DirSize: 99, DirMtimeNS: 222, DirIdentity: "1:2"}
 	if err := s.PutSessionIndex(ctx, e); err != nil {
 		t.Fatal(err)
 	}

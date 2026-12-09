@@ -422,6 +422,17 @@ func (t TopicView) UnheldAskCount() int {
 	return n
 }
 
+// UnheldAckCount counts acknowledgement items outside the held group.
+func (t TopicView) UnheldAckCount() int {
+	n := 0
+	for _, it := range t.Acks {
+		if !it.Held {
+			n++
+		}
+	}
+	return n
+}
+
 // HeldAskCount is the topic's daemon-held open policy and open check items.
 func (t TopicView) HeldAskCount() int { return t.AskCount() - t.UnheldAskCount() }
 

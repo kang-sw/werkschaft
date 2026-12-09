@@ -77,11 +77,11 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		if x.opts.LabelLookup != nil {
 			label = x.opts.LabelLookup(id)
 		}
-		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
+		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, CountUnheldAcks: row.CountUnheldAcks, OpenAckIDs: row.OpenAckIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
 		cold := !eff.Live(now) && !row.CachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
-		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
+		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
 		lane := x.hold(id)
 		x.lanesMu.Unlock()
@@ -126,7 +126,7 @@ func (x *Index) rowLocked(id string, entry *indexEntry) wsmeta.SessionIndexEntry
 	live, _ := json.Marshal(entry.data.LiveStores)
 	s, d := entry.session, entry.data
 	stamp := entry.dirStamp
-	return wsmeta.SessionIndexEntry{ReplyID: id, RegistrationJSON: raw, Hidden: s.Hidden, EndedAt: s.EndedAt, UpdatedAt: x.opts.Now().UnixNano(), HasBoard: d.HasBoard, CountPolicy: d.CountPolicy, OpenAskIDs: d.OpenAskIDs, Resumable: d.Resumable, Fingerprint: entry.fingerprint, NonLiveFingerprint: d.NonLiveFingerprint, LiveStoresJSON: live, SnapshotUpdatedAt: indexMillis(d.SnapshotUpdatedAt), SnapshotStaleAt: indexMillis(d.SnapshotStaleAt), CachedLive: s.Live, CachedSnapshotStale: entry.snapshotStale, DirMode: stamp.Mode, DirSize: stamp.Size, DirMtimeNS: stamp.MtimeNS, DirIdentity: stamp.Identity}
+	return wsmeta.SessionIndexEntry{ReplyID: id, RegistrationJSON: raw, Hidden: s.Hidden, EndedAt: s.EndedAt, UpdatedAt: x.opts.Now().UnixNano(), HasBoard: d.HasBoard, CountPolicy: d.CountPolicy, OpenAskIDs: d.OpenAskIDs, CountUnheldAcks: d.CountUnheldAcks, OpenAckIDs: d.OpenAckIDs, Resumable: d.Resumable, Fingerprint: entry.fingerprint, NonLiveFingerprint: d.NonLiveFingerprint, LiveStoresJSON: live, SnapshotUpdatedAt: indexMillis(d.SnapshotUpdatedAt), SnapshotStaleAt: indexMillis(d.SnapshotStaleAt), CachedLive: s.Live, CachedSnapshotStale: entry.snapshotStale, DirMode: stamp.Mode, DirSize: stamp.Size, DirMtimeNS: stamp.MtimeNS, DirIdentity: stamp.Identity}
 }
 
 // persistIndex runs under the session lane, after releasing the index mutex.

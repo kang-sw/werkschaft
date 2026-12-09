@@ -343,3 +343,26 @@ func TestRailOpenAsksPeriodicPartialRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestRailAckOpenCount(t *testing.T) {
+	dir := wsinbox.Dir(t.TempDir())
+	s := Session{Registration: Registration{ReplyID: "rail"}, CountPolicy: 1, OpenAskIDs: "1", CountUnheldAcks: 3, OpenAckIDs: "2 3 4"}
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "2", Answer: "ok"}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got := newEntryFiles().railOpenAsks(s, dir, railAskContext{held: map[int]bool{3: true}})
+	if got.CountPolicy != 1 || got.OpenAskIDs != "1" || got.CountUnheldAcks != 1 || got.OpenAckIDs != "4" {
+		t.Fatalf("filtered: %+v", got)
+	}
+	row := railRow(railInput{Session: got}, true, time.Now())
+	if row.CountRailOpen() != 2 || row.Hover.OpenAsks != 2 || row.OpenAskIDs != "1 4" {
+		t.Fatalf("row: %+v", row)
+	}
+	view := RailView{Workspaces: []RailWorkspace{{Name: "w", Path: "/w", Worktrees: []RailWorktree{{Path: "/w", Sessions: []RailRow{row}}}}}}
+	region, err := renderRailRegion(view, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, "rail acknowledgement badge", string(region.HTML), `data-asks="1 4"`, `class="qbn"`, `>×2</span>`)
+
+}

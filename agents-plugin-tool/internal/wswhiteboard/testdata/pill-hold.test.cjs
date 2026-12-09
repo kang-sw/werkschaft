@@ -874,44 +874,44 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
   assert.deepEqual(readBar(topic.sec), { open: 2, ans: 0, held: 1, ack: 1 });
   assert.deepEqual(readBar(ph), { open: 2, ans: 0, held: 1, ack: 1 });
 
-  // 2. Hold ack #4 -> ack does NOT affect policy+check open/ans/held split or .chip.ok.
+  // 2. Hold ack #4 -> ack does NOT affect policy+check open/ans/held split and hides .chip.ok.
   a4.holdBtn.dispatch('click');
   flush();
   await drainMicrotasks();
   flush();
   assert.equal(a4.row.classList.contains('wb-held'), true);
-  assert.deepEqual(readBar(topic.sec), { open: 2, ans: 0, held: 1, ack: 1 });
-  assert.deepEqual(readBar(ph), { open: 2, ans: 0, held: 1, ack: 1 });
+  assert.deepEqual(readBar(topic.sec), { open: 2, ans: 0, held: 1, ack: 0 });
+  assert.deepEqual(readBar(ph), { open: 2, ans: 0, held: 1, ack: 0 });
 
   // Stage policy #2 explicitly; header navigation never stages answers.
   p2.optB.dispatch('click');
   flush();
   assert.equal(p2.optB.getAttribute('aria-pressed'), 'true', 'explicit option stages the policy');
   assert.equal(p1.optB.getAttribute('aria-pressed'), 'false', 'held policy remains untouched');
-  assert.deepEqual(readBar(topic.sec), { open: 1, ans: 1, held: 1, ack: 1 });
-  assert.deepEqual(readBar(ph), { open: 1, ans: 1, held: 1, ack: 1 });
+  assert.deepEqual(readBar(topic.sec), { open: 1, ans: 1, held: 1, ack: 0 });
+  assert.deepEqual(readBar(ph), { open: 1, ans: 1, held: 1, ack: 0 });
 
   // 4. Stage check #3 -> open 0 (hidden), ans 2, held 1.
   c3.input.checked = true;
   c3.input.dispatch('change');
   flush();
-  assert.deepEqual(readBar(topic.sec), { open: 0, ans: 2, held: 1, ack: 1 });
-  assert.deepEqual(readBar(ph), { open: 0, ans: 2, held: 1, ack: 1 });
+  assert.deepEqual(readBar(topic.sec), { open: 0, ans: 2, held: 1, ack: 0 });
+  assert.deepEqual(readBar(ph), { open: 0, ans: 2, held: 1, ack: 0 });
 
   // 5. Unhold policy #1 -> open 1, ans 2, held 0.
   p1.holdBtn.dispatch('click');
   flush();
   await drainMicrotasks();
   flush();
-  assert.deepEqual(readBar(topic.sec), { open: 1, ans: 2, held: 0, ack: 1 });
-  assert.deepEqual(readBar(ph), { open: 1, ans: 2, held: 0, ack: 1 });
+  assert.deepEqual(readBar(topic.sec), { open: 1, ans: 2, held: 0, ack: 0 });
+  assert.deepEqual(readBar(ph), { open: 1, ans: 2, held: 0, ack: 0 });
 
   // 6. Mark policy #1 sent-sent -> open 0, ans 3, held 0.
   p1.card.classList.add('sent-sent');
   win.wbPill.update();
   flush();
-  assert.deepEqual(readBar(topic.sec), { open: 0, ans: 3, held: 0, ack: 1 });
-  assert.deepEqual(readBar(ph), { open: 0, ans: 3, held: 0, ack: 1 });
+  assert.deepEqual(readBar(topic.sec), { open: 0, ans: 3, held: 0, ack: 0 });
+  assert.deepEqual(readBar(ph), { open: 0, ans: 3, held: 0, ack: 0 });
 
   // 7. Server settles all asks and SSE replaces the preview node -> placeholder clears ask chips cleanly.
   const settledTopic = new NodeEl('section', {

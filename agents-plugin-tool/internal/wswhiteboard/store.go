@@ -212,6 +212,50 @@ func (s *State) OpenAskIDs() string {
 	return strings.Join(out, " ")
 }
 
+func (s *State) OpenAckCountExcluding(held []int) int {
+	if s == nil {
+		return 0
+	}
+	var heldSet map[int]bool
+	if len(held) > 0 {
+		heldSet = make(map[int]bool, len(held))
+		for _, id := range held {
+			heldSet[id] = true
+		}
+	}
+	n := 0
+	for _, item := range s.Items {
+		if item.Status == StatusOpen && (item.Class == ClassTechnical || item.Class == ClassAnnounced) && !heldSet[item.ID] {
+			n++
+		}
+	}
+	return n
+}
+
+// OpenAckIDs is the space-separated set of open policy/check item IDs for
+// the dashboard rail. It uses the already-read state, never board files.
+// A nil state has none.
+func (s *State) OpenAckIDs() string { return s.OpenAckIDsExcluding(nil) }
+
+// OpenAckIDsExcluding uses already-read state and daemon holds.
+func (s *State) OpenAckIDsExcluding(held []int) string {
+	if s == nil {
+		return ""
+	}
+	var ids []int
+	for _, item := range s.Items {
+		if !slices.Contains(held, item.ID) && item.Status == StatusOpen && (item.Class == ClassTechnical || item.Class == ClassAnnounced) {
+			ids = append(ids, item.ID)
+		}
+	}
+	sort.Ints(ids)
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.Itoa(id)
+	}
+	return strings.Join(out, " ")
+}
+
 // ReaskTimes maps each re-asked item's ID to its latest re-ask time in epoch
 // milliseconds, floored by the board's load time (LoadedAt) for every item of
 // a loaded board; an item never re-asked on a board never loaded, or with an
