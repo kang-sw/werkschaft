@@ -64,6 +64,8 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return []Event{{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: l.CompactError}}}
 		}
 		switch l.Subtype {
+		case "permission_denied":
+			return m.permissionDenied(claudePermissionDenial{ToolName: l.ToolName, ToolUseID: l.ToolUseID, ToolInput: l.ToolInput, DecisionReasonType: l.DecisionReasonType, DecisionReason: l.DecisionReason, Message: rawString(l.Message)})
 		case "api_retry":
 			if !m.lead() {
 				return nil
@@ -230,6 +232,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		out := m.assistant(l.Message, now, alert != nil)
 		var msg claudeMessage
 		if json.Unmarshal(l.Message, &msg) == nil {
+			m.cacheToolInputs(msg)
 			if observed := m.observation(l, msg); observed != nil {
 				status := m.status()
 				status.Live.Observed = observed
@@ -280,7 +283,11 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			clear(m.turnMsgUsage)
 			m.turnMsgOrder = nil
 		}
-		out := m.closeTurn(now)
+		var out []Event
+		for _, d := range l.PermissionDenials {
+			out = append(out, m.permissionDenied(d)...)
+		}
+		out = append(out, m.closeTurn(now)...)
 		if m.retrying {
 			m.retrying = false
 			out = append(out, Event{RetryEnd: true})
@@ -342,6 +349,9 @@ func claudeResultError(l claudeLine) string {
 // open will never be answered, the open tool batch is done, and a
 // compaction's re-emitted message has passed.
 func (m *claudeMapper) closeTurn(now int64) []Event {
+	m.toolInputs = nil
+	m.deniedToolUses = nil
+	m.deniedTuples = nil
 	var out []Event
 	m.compacted = false
 	for toolUse, id := range m.approvals {

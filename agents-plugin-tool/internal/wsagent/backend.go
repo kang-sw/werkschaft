@@ -414,6 +414,8 @@ var ErrUnsupported = errors.New("not supported in-stream")
 // (claude's can_use_tool control request). Field names are the record's
 // on-disk format and the route's answer.
 type ApprovalRequest struct {
+	DecisionReasonType string `json:"decision_reason_type,omitempty"`
+	DecisionReason     string `json:"decision_reason,omitempty"`
 	// ID is the harness's request id: what an answer names.
 	ID   string `json:"id"`
 	Tool string `json:"tool"`
@@ -444,6 +446,7 @@ const (
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
+	PermissionDenial *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool

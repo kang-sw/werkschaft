@@ -17,9 +17,12 @@ import (
 // A line a subagent wrote (parent_tool_use_id set) is not the lead's: its
 // text and tool calls stay out of the lead's reply and batches.
 type claudeMapper struct {
-	spec    StartSpec
-	now     func() time.Time
-	batches batchTracker
+	toolInputs     map[string]json.RawMessage
+	deniedToolUses map[string]struct{}
+	deniedTuples   map[string]struct{}
+	spec           StartSpec
+	now            func() time.Time
+	batches        batchTracker
 	// tasks are the subagent task ids started and not yet ended.
 	tasks map[string]bool
 	// wakeTasks retains task identity past task_updated's terminal state:
@@ -161,12 +164,17 @@ func (m *claudeMapper) lead() bool { return m.spec.Lead != nil }
 func (m *claudeMapper) sessionState() bool { return m.lead() || m.spec.SessionState }
 
 type claudeLine struct {
-	LocalCommand       string          `json:"local_command"`
-	LocalCommandSource json.RawMessage `json:"local_command_source"`
-	IsSynthetic        bool            `json:"isSynthetic"`
-	Type               string          `json:"type"`
-	Subtype            string          `json:"subtype"`
-	Message            json.RawMessage `json:"message"`
+	ToolName           string                   `json:"tool_name"`
+	ToolInput          json.RawMessage          `json:"tool_input"`
+	DecisionReasonType string                   `json:"decision_reason_type"`
+	DecisionReason     string                   `json:"decision_reason"`
+	PermissionDenials  []claudePermissionDenial `json:"permission_denials"`
+	LocalCommand       string                   `json:"local_command"`
+	LocalCommandSource json.RawMessage          `json:"local_command_source"`
+	IsSynthetic        bool                     `json:"isSynthetic"`
+	Type               string                   `json:"type"`
+	Subtype            string                   `json:"subtype"`
+	Message            json.RawMessage          `json:"message"`
 	// UUID is the line's own id; a re-emitted line keeps it.
 	UUID      string `json:"uuid"`
 	Timestamp string `json:"timestamp"`

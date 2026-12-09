@@ -133,6 +133,10 @@ func (c *conv) handle(ev Event) {
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}
+	case ev.PermissionDenial != nil:
+		if !quiet {
+			c.emitPermissionDenial(ev.PermissionDenial)
+		}
 	case ev.Card != nil:
 		if !quiet {
 			c.live.card(*ev.Card)
@@ -1016,4 +1020,9 @@ func (c *conv) setExtChatAccess(plugins []string) error {
 	}
 	c.r.notify(rec.ReplyID, rec.Root)
 	return nil
+}
+
+// emitPermissionDenial projects a completed refusal without opening an approval.
+func (c *conv) emitPermissionDenial(d *wslive.PermissionDenial) {
+	c.apply(wslive.Event{Kind: wslive.KindPermissionDenied, PermissionDenial: d})
 }
