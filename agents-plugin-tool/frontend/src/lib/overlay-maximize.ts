@@ -7,13 +7,13 @@ export function installMaximizeAdapter(win: Window, request: Request) {
   let closing = false;
   const doc = win.document;
   const sync = () => {
-    const sheet = doc.querySelector<HTMLElement>(".bcard[data-max]:not([data-float]), section.topic[data-max], details.entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])");
+    const sheet = doc.querySelector<HTMLElement>(".bcard[data-max]:not([data-float]), section.topic[data-max], .entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])");
     if (sheet && !handle && !closing) {
       handle = request({ kind: "frame-expand" }, {
         opened() { win.dispatchEvent(new Event("wsoverlayopened")); },
         closed() {
           handle = null;
-          if (!doc.querySelector(".bcard[data-max]:not([data-float]), section.topic[data-max], details.entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])")) return;
+          if (!doc.querySelector(".bcard[data-max]:not([data-float]), section.topic[data-max], .entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])")) return;
           closing = true;
           doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
           closing = false;

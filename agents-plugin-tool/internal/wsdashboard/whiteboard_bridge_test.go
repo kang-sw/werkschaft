@@ -40,6 +40,8 @@ func TestBoardEntryFrameBridgeStaysNarrow(t *testing.T) {
 		t.Fatal("no source-gated frame listener")
 	}
 	runNode(t, "entry frame bridge", boardFrameClientDependencies+`
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
+function loadClosed() { return null; }
 var bad = [];
 var doc = { body: { classList: { contains: function () { return false; } } } }, grid = null, tkApi = null;
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }

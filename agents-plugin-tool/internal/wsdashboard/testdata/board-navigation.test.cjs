@@ -30,7 +30,9 @@ function environment(pending) {
   }
   populate();
   if (pending) { Object.assign(oldNodes, nodes); delete nodes.p33; delete nodes['item-44']; }
-  context = vm.createContext({ assert, events, window: { wbPill: {}, WsCards: null },
+  context = vm.createContext({ assert, events,
+    BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
+    boardNoteMeta: topic => ({ kind: "topic", topic, key: "topic:" + topic }), window: { wbPill: {}, WsCards: null },
     doc: { body: { classList: { contains: () => false } } }, root: { getAttribute: () => null },
     $: id => nodes[id], boardBoxes: () => [{}], boardQ: () => Object.values(nodes).filter(n => n.tagName === 'SECTION'),
     inBoard: n => !!n && Object.values(nodes).includes(n), q: () => [],
@@ -253,7 +255,7 @@ test('direct Overview target selection applies before landing on its fresh ident
   let holding = true;
   context.window.WsOverview = { holding: () => holding, after: fn => { holding = false; fn(); } };
   Object.assign(context, {
-    o: { place() {}, toolbar: null }, on: true, preview: null,
+    o: { place() {}, toolbar: null }, on: true, preview: null, agentsCtrl: null,
     root: { removeAttribute() {} },
     ITEM: 'section.topic',
     keyOf: n => ({ topic: n.id }),

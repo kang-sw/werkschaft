@@ -174,6 +174,7 @@ func TestBoardFramesMountLazily(t *testing.T) {
 
 	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
 var openState = {}, PEER_KEY = "p.";
 doc.body = { classList: { contains: function () { return false; } } };
 var grid = null, tkApi = null;
@@ -223,6 +224,7 @@ window.wbHistory = null;
 function $(id) { return id === "e2" ? versions.childNodes[0] : null; }
 function inBoard(n) { for (; n; n = n.parentNode) if (n === board) return true; return false; }
 function boardBoxes() { return [board]; }
+function boardQ() { return []; }
 var hit = boardJump("p1");
 check("boardJump refuses an id it cannot find", hit === undefined && placeholder(C));
 $ = function (id) { return id === "p2" ? Object.assign(versions.childNodes[0], { id: "p2" }) : null; };
