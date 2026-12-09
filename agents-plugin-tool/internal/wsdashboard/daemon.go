@@ -601,6 +601,7 @@ type Daemon struct {
 	lockHistory    atomic.Pointer[wslockhistory.Store]
 	lockHistoryMu  sync.Mutex
 	lockProfiles   atomic.Pointer[[]string]
+	localLockLanes localLockLaneCache
 	trackerData    atomic.Int64
 	trackerAnswers trackerAnswers
 	// entries caches rendered conversation entries per session.

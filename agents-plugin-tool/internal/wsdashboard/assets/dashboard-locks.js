@@ -485,7 +485,24 @@
   }
   function lkFence(it) { lkPost("/api/locks/fence", lkAction(it)).then(function (r) { lkDone(r, "js.lk.fence.done"); }); }
   function lkDequeue(it) { lkPost("/api/locks/cancel", lkAction(it)).then(function (r) { lkDone(r, "js.lk.dequeue.done"); }); }
-  function lkClearHistory() { lkPost("/api/locks/history/clear", {}).then(function (r) { lkDone(r, "js.lk.clear.done"); }); }
+  var lkClearing = false, lkClearHold = null;
+  function lkBindClear(el) {
+    if (!window.WsHoldConfirm) { el.disabled = true; return; }
+    lkClearHold = window.WsHoldConfirm.attach(el, {
+      duration: 1500,
+      canStart: function () { return lk.open && !lkClearing && !el.disabled; },
+      onReady: function () { lkClearHold.cancel(); lkClearHistory(); }
+    });
+  }
+  function lkClearHistory() {
+    if (lkClearing || !lk.open || !lk.E || lk.E.clear.disabled) return;
+    lkClearing = true;
+    lk.E.clear.disabled = true;
+    lkPost("/api/locks/history/clear", {}).then(function (r) {
+      lkClearing = false;
+      lkDone(r, "js.lk.clear.done");
+    });
+  }
   function lkBanner(text, tone) {
     var b = lk.E && lk.E.banner;
     if (!b) return;
@@ -511,6 +528,7 @@
   function lkClose(refocus) {
     if (!lk.open) return;
     lk.open = false;
+    if (lkClearHold) lkClearHold.cancel();
     lkQClose();
     lkTipHide();
     lkGestureEnd(true);

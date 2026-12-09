@@ -28,6 +28,9 @@ func lockHistoryFixture(t *testing.T) (*Daemon, *wslockview.Projector, *wslockhi
 		t.Fatal(err)
 	}
 	d := &Daemon{endpoint: Endpoint{Token: "secret"}}
+	d.localLockLanes.profilePath = func() (string, error) {
+		return filepath.Join(root, "sys_lock_profile.json"), nil
+	}
 	d.SetLockService(wakeLockService{p})
 	h, err := wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName), wslockhistory.WithOnChange(d.LockHistoryChanged))
 	if err != nil {
@@ -106,7 +109,7 @@ func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
 	if v.Hosts[0].ID != "local" || v.Hosts[1].ID != "builder" || v.Hosts[1].Status != "connected" || v.Hosts[2].Status != "idle" {
 		t.Fatal(v.Hosts)
 	}
-	if len(v.Hosts[0].Slots) != 2 || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
+	if len(v.Hosts[0].Slots) != 2 || v.Hosts[0].Slots[0].Key != "default" || v.Hosts[0].Slots[1].Key != "heavy" || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
 		t.Fatal(v.Hosts)
 	}
 	_, _ = p.State()

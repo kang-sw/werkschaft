@@ -75,9 +75,11 @@
     E.prev.addEventListener("click", function () { lkStep(-1); });
     E.next.addEventListener("click", function () { lkStep(1); });
     E.now.addEventListener("click", function () { lkStopInertia(); lk.follow = true; lkRenderTimeline(); });
-    E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
+    E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn lk-hold-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
-    E.clear.addEventListener("click", lkClearHistory);
+    E.clear.title += " — " + lkT("js.hold.hint");
+    E.clear.setAttribute("aria-label", E.clear.title);
+    lkBindClear(E.clear);
     var rf = act.appendChild(lkBtn("lk-ibtn", lkT("js.lk.refresh"), "refresh"));
     rf.id = "lk-refresh";
     rf.addEventListener("click", lkLoad);
@@ -350,7 +352,8 @@
     lkAttr(E.now, "data-paused", String(!b.follow));
     var sl = lkSpanLabel(b.span);
     if (E.span.textContent !== sl) E.span.textContent = sl;
-    E.clear.disabled = !v || !v.history.length;
+    E.clear.disabled = lkClearing || !window.WsHoldConfirm || !v || !v.history.length;
+    if (E.clear.disabled && lkClearHold) lkClearHold.cancel();
     var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
