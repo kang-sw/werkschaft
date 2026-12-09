@@ -64,6 +64,7 @@ func ReadOnlyProgramAlias(name string) bool {
 }
 
 var readOnlyGitSubcommands = map[string]bool{
+	"show-ref": true, "branch": true, "worktree": true,
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
 	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
 	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true,
@@ -78,7 +79,7 @@ var gitPrettySignature = regexp.MustCompile(`%[+ -]?G`)
 var gitRefSignature = regexp.MustCompile(`%\(\*?signature[:)]`)
 var gitSortSignature = regexp.MustCompile(`^-?(v:|version:)?\*?signature(:|$)`)
 
-var readOnlySedScript = regexp.MustCompile(`^(\d+|\$)(,(\d+|\$))?p$`)
+var readOnlySedScript = regexp.MustCompile(`^(\d+|\$)(,(\d+|\$))?p([ \t]*;[ \t]*(\d+|\$)(,(\d+|\$))?p)*$`)
 
 // checkReadOnlyArgv refuses argv (argv[0] a bare program name) unless it is
 // an allowlisted read command with no option that writes or runs a program.
@@ -262,6 +263,59 @@ func longMatches(a string, names ...string) bool {
 	return false
 }
 
+// checkGitBranch admits exact listing options only. Unknown short clusters
+// are refused, and patterns require an explicit list flag.
+func checkGitBranch(args []string) error {
+	list, operands := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			operands = operands || i+1 < len(args)
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			operands = true
+			continue
+		}
+		switch a {
+		case "-l", "--list":
+			list = true
+			continue
+		case "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose",
+			"--show-current", "--no-abbrev", "--no-color", "--no-column",
+			"--ignore-case", "-i", "--omit-empty":
+			continue
+		}
+		name, value, inline := strings.Cut(a, "=")
+		switch name {
+		case "--merged", "--no-merged", "--contains", "--no-contains":
+			if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case "--points-at", "--sort", "--format":
+			if !inline {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return refuse("git branch %s requires a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			if (name == "--format" && gitRefSignature.MatchString(value)) ||
+				(name == "--sort" && gitSortSignature.MatchString(value)) {
+				return refuse("git branch signature fields run a verifier")
+			}
+		case "--abbrev", "--color", "--column":
+			// Optional values are accepted only after '='.
+		default:
+			return refuse("git branch option %q is not allowed", a)
+		}
+	}
+	if operands && !list {
+		return refuse("git branch operands require --list or -l")
+	}
+	return nil
+}
+
 func checkGit(args []string) error {
 	// Exact two-token `git --version` (without placing --version in the flag-skip
 	// loop, so `git --version log` or extra arguments stay rejected).
@@ -283,6 +337,23 @@ func checkGit(args []string) error {
 		return refuse("git %q is not an allowed read subcommand", sub)
 	}
 	rest := args[i+1:]
+	if sub == "worktree" {
+		if len(rest) == 0 || rest[0] != "list" {
+			return refuse("git worktree only permits list")
+		}
+		for _, a := range rest[1:] {
+			switch a {
+			case "--porcelain", "-v", "--verbose", "-z":
+			default:
+				return refuse("git worktree list option %q is not allowed", a)
+			}
+		}
+	}
+	if sub == "branch" {
+		if err := checkGitBranch(rest); err != nil {
+			return err
+		}
+	}
 	for j, a := range rest {
 		// O (git grep's pager, git diff's order file) anywhere in a short
 		// cluster is refused: a cluster's later letters may be its value.
@@ -313,7 +384,7 @@ func checkGit(args []string) error {
 			if (strings.HasPrefix("format", n) || strings.HasPrefix("pretty", n) || (sub == "shortlog" && strings.HasPrefix("group", n))) && gitPrettySignature.MatchString(value) {
 				return refuse("git %s signature formats run a verifier", sub)
 			}
-		case "for-each-ref":
+		case "for-each-ref", "branch":
 			if (strings.HasPrefix("format", n) && gitRefSignature.MatchString(value)) || (strings.HasPrefix("sort", n) && gitSortSignature.MatchString(value)) {
 				return refuse("git %s signature fields run a verifier", sub)
 			}
@@ -582,7 +653,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 	if strings.TrimSpace(line) == "" {
 		return HostedLaunch{}, fmt.Errorf("%s: cmd is required", tool)
 	}
-	segs, err := parseReadOnlyLine(line)
+	segs, err := parseReadOnlyLine(strings.TrimSpace(line))
 	if err != nil {
 		return HostedLaunch{}, err
 	}
