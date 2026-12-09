@@ -105,7 +105,11 @@ func TestRAMSnapshotSteadyReads(t *testing.T) {
 		snap.checked = time.Time{}
 	}
 	snapshots.Unlock()
-	before := wsstate.FileIOCounters()["file_io_total"]
+	beforeSites := wsstate.FileIOCounters()
+	// Ancestor watches also observe unrelated directory activity on Windows.
+	// Count every disk operation except asynchronous native watch re-arms.
+	// Watcher health and external-edit delivery are checked independently.
+	before := beforeSites["file_io_total"] - beforeSites["file_io_watch"]
 	for range 1000 {
 		for key, want := range map[string]string{"project.key": "project", "repo.key": "repo"} {
 			if rv, err := r.Get("", key); err != nil || rv.Value != want {
@@ -123,9 +127,23 @@ func TestRAMSnapshotSteadyReads(t *testing.T) {
 			t.Fatalf("get=%+v %v", rv, err)
 		}
 	}
-	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+	afterSites := wsstate.FileIOCounters()
+	if delta := afterSites["file_io_total"] - afterSites["file_io_watch"] - before; delta != 0 {
+		for site, count := range afterSites {
+			if diff := count - beforeSites[site]; diff != 0 {
+				t.Logf("steady delta %s=%d", site, diff)
+			}
+		}
 		t.Fatalf("steady reads: %d file operations", delta)
 	}
+	snapshots.Lock()
+	defer snapshots.Unlock()
+	for dir, watcher := range snapshots.dirs {
+		if !watcher.healthy.Load() {
+			t.Errorf("steady reads lost native watcher for %s", dir)
+		}
+	}
+	t.Logf("steady reads: 0 disk operations; background watch re-arms: %d", afterSites["file_io_watch"]-beforeSites["file_io_watch"])
 }
 
 func TestRAMSnapshotExternalEditAndWriteThrough(t *testing.T) {
@@ -383,6 +401,10 @@ func TestRAMSnapshotPublicationCannotSwallowExternalEvent(t *testing.T) {
 }
 
 func TestRAMSnapshotAncestorReplacementRearms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// NTFS forbids renaming ancestors while a descendant watch handle is open.
+		t.Skip("Windows cannot rename an ancestor of an open watched directory")
+	}
 	for _, depth := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
 			CloseWatchers()

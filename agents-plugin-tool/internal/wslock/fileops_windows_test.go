@@ -293,3 +293,45 @@ func TestWindowsPOSIXRemoveUnlinksWithOpenReaderAndFallback(t *testing.T) {
 		})
 	})
 }
+
+// Two reapers can open the same done generation before either unlinks it.
+func TestWindowsConcurrentDoneUnlink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v1_boot_00000000000000000001_00000000-0000-0000-0000-000000000001_00000000000000000003_done")
+	if err := os.WriteFile(path, []byte("done"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent, base, _, err := openParentDirHandle(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(parent)
+	var handles []windows.Handle
+	defer func() {
+		for _, h := range handles {
+			if h != 0 {
+				_ = windows.CloseHandle(h)
+			}
+		}
+	}()
+	for range 2 {
+		h, err := ntOpenFileRelative(parent, base, windows.DELETE, windows.FILE_OPEN_REPARSE_POINT|windows.FILE_NON_DIRECTORY_FILE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handles = append(handles, h)
+	}
+	first := deleteHandleWith(handles[0], path, windows.NtSetInformationFile)
+	if first != nil {
+		t.Fatal(first)
+	}
+	// Match removeFile: close the first delete handle before the second unlink.
+	if err := windows.CloseHandle(handles[0]); err != nil {
+		t.Fatal(err)
+	}
+	handles[0] = 0
+	second := deleteHandleWith(handles[1], path, windows.NtSetInformationFile)
+	t.Logf("first unlink=%v; second unlink=%v", first, second)
+	if second != nil && !os.IsNotExist(second) {
+		t.Fatal(second)
+	}
+}

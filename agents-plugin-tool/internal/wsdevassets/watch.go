@@ -74,7 +74,7 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 	// confined symlink targets. No request performs this metadata scan.
 	fullScan := stopNative == nil
 	roots := assetPaths(root)
-	_, links := sourceState(root, roots)
+	published, links := sourceState(root, roots)
 	polled := links
 	if fullScan {
 		polled = roots
@@ -104,11 +104,6 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 			case <-stop:
 				return
 			case <-events:
-				// Discover newly saved links before the next background tick.
-				if !fullScan {
-					_, polled = sourceState(root, roots)
-					previous, _ = sourceState(root, polled)
-				}
 				reset()
 			case <-poll.C:
 				if len(polled) != 0 {
@@ -119,7 +114,20 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 				}
 			case <-tick:
 				tick = nil
-				go changed()
+				// Native events can arrive after setup without a source edit.
+				// Compare the debounced tree off the request path before
+				// advancing the generation or invalidating compiled assets.
+				next, links := sourceState(root, roots)
+				polled = links
+				if fullScan {
+					polled = roots
+				}
+				// Keep the polling baseline until the next poll. Re-reading
+				// it here could absorb a target edit after the tree scan.
+				if next != published {
+					published = next
+					go changed()
+				}
 			}
 		}
 	}()
