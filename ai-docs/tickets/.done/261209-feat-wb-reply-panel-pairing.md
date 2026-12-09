@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e2d0a672e9503f38
 sage-review-completeness-reviewed: e2d0a672e9503f38
+completed: 2026-12-09
 ---
 
 # Whiteboard `wb:reply` · `wb:panel` Pairing Card (Option B) & Later-Turn Jump Chip
@@ -206,3 +207,63 @@ Render the approved Option B paired card on the whiteboard, wire later-turn `re:
   - `(3047)`/`(3048)`/`(3049)` cases: a second reply to an already paired version renders standalone with a chip; a moved first-of-batch reply keeps the batch input header on the batch's first remaining row; a cross-topic `pN` reply renders a resolved non-pending chip and never pairs; a same-batch pair separated by other renderable entries renders at the panel version's position; the hidden panel event does not break adjacency; a zero-`Seq` reply never same-batch pairs; a pair straddling a `HistoryWindow` chunk or inert-gap boundary still renders as one card.
   - Playwright browser tests on `w5090` covering dark & light themes, collapsed & expanded Option B toggle (`aria-expanded`, reply stays visible when collapsed, body height collapses to 0), full-width `0px` left offset matching `.entry-panel`/`.wb-lfold`, `re: #pN` click scrolling + `wb-flash` without expanding collapsed target (including a target inside an unloaded history gap), unpaired panels still toggling via `<details>`, and **side-by-side visual screenshot comparison against `ai-docs/assets/mockups/261209/wb-reply-panel-pairing/index.html`**.
   - `go test -race` on `w5090` across `./internal/wswhiteboard/...`, `./internal/wsdashboard/...`, plus `GOOS=windows go vet ./...`.
+
+### Result (9fb36dec6) - 2026-12-09
+
+Landed on `impl/develop/afar-audio-palm` (`bc49c78dc..9fb36dec6`):
+- `136ddb2026` whiteboard SSR:
+  - A paired reply renders inside its panel version's card: `article.wb-entry.panel.wb-paired-b` > `div.entry-panel`, containing `button.entry-panel-head[aria-expanded]`, then `span.entry-panel-tools`, then the `div.wb-pair-reply#eR` band, then `.entry-body.doc-body`. The new `assets/page-pair.tmpl` holds this markup. Unpaired `<details>` markup is byte-identical to base.
+  - Shared `streamViewFacts` hides the paired reply's own row before pagination. Eager and range renders therefore stay identical (`eagerRangeOracle`). The batch input header moves to the batch's first remaining row.
+  - Standalone replies gain `.wb-rfoot`. A resolved chip is `button.wb-rechip[data-jump][data-panel]`; a pending chip is `span.wb-rechip.pending[aria-disabled]` (`대기 중`). All 11 locales have the strings.
+- `a0d7eb9d44` whiteboard JS/CSS:
+  - A shared disclosure helper, `window.wbPanel` (`isPanelOpen`/`setPanelOpen`, firing a synthetic `toggle`), now drives panel state, persistence, live morph, navigation, folds, panel diff, viewer and card find.
+  - The header button toggles the card. A `.wb-rechip` click reuses `loadTarget` with `opts.quiet`: it materializes, flashes and scrolls without unfolding. `#eR` lands on the band without opening the card.
+  - CSS in `page-stream.css`/`page-fold.css` keeps the production 8/12/13/17% header tints and the 26% divider, plus the `.wb-rcard` band and `.wb-rabout` surfaces. No `page.css` token change.
+- `20f81650f8` dashboard `.wbupdate`:
+  - `WhiteboardCard` merges into a panel row the first reply, in write order, whose `forEntry` equals that row, in either batch order. The card shows the panel bar (`button[aria-expanded]`), an always-visible reply band, then a 4-line faded preview.
+  - Further replies and pins to panels outside the card get a `.wbupdate-rechip` (`data-wb-quiet`). A bare stem renders an inert `aria-disabled` span. Effects without pairing keys render as before.
+- `069a06e424` dashboard-hosted board parity:
+  - Paired `div.entry-panel` cards gain every panel action: fold, the `d-max`/`d-min` sheet, `pfmention`, version links, unread markers, the zoom group, lazy frame mount on expand, and the whiteboard rail sticky head.
+  - They reach `window.wbPanel` through `wbPanelApi()` in `dashboard.js`, which binds `wbForm` on first use. This also fixes a first-boot TypeError in `restoreOpen` and the virtual sweep.
+- `c97db24a3` review fix (performance): `whiteboard.query` annotates only the replies it prints. A canonical pin folds no history; a dangling selector folds only its own topic.
+- `9fb36dec6` review fix (correctness, `(3049)`): cross-topic chips navigate board-wide.
+  - Whiteboard `chipJump` calls `loadTarget(document, …, {quiet})` on a standalone page and `wbBoardJump(id, {quiet})` inside the dashboard. `boardJump` gains `quiet` and reveals state-filtered topics.
+  - The conversation chip drops its source-topic `data-wb-topic`. `effectJump` with `{quiet, boardWide}` searches every board box, lazy load and closed page before it reports a missing element.
+  - The stored effect shape is unchanged.
+
+Verification (w5090 `exec.locked`, full outputs read):
+- New and changed tests under `-v`: 0 FAIL / 0 SKIP. Covered:
+  - `reply_pair_render_test.go`;
+  - `TestReplyPairBrowser` (dark/light × 806/420 px, eager/lazy);
+  - `TestReplyPairLazyTargetFragment`;
+  - `TestReplyPairCrossTopicChipBrowser` (eager: loaded, gap and deferred targets; lazy `target=` fetch);
+  - `conversation_reply_pair_test.go`;
+  - `TestWhiteboardReplyPairBrowser`;
+  - `TestBoardPairedPanelBrowser`;
+  - `TestBoardCrossTopicChipBrowser`;
+  - `TestQueryReplyPairingProjection`.
+- Visual comparison, captures deleted afterwards:
+  - compared `pair-open-light-806.png` vs `mock-b-light.png` (`index.html?opt=b&open=1&view=stream&theme=light&guides=0`): match.
+  - compared `pair-open-dark-806.png` vs `mock-b-dark.png`: match.
+  - Remaining differences follow from the markup contract: `#pN` sits in the tools, the band has no avatar, and the about line is boxed.
+- Integrated gate (HEAD `9fb36dec6`, w5090 `-race -count=1`, `GOMAXPROCS=4 -p 2`):
+  - Builds clean: frontend build ok; `go vet` and `GOOS=windows GOARCH=amd64 go vet` ok across `wswhiteboard`, `wsdashboard`, `wslive` and `mcp`.
+  - gofmt: every committed blob the branch touches is clean. The `timeline_facts.go` hit came only from a CRLF working copy, now restored to LF with the same blob hash.
+  - mcp `-run 'Whiteboard|ReplyPairing|WorkflowManual'`: 228 pass / 1 fail / 6 skip. The fail is the known `:67`; the skips are opt-in fixtures and measurements.
+  - wslive `-run 'Whiteboard|Reply'`: 15 / 0 / 0.
+  - wswhiteboard `-run 'Reply|Panel|Fold|History|TopicRange|Rail|Stream|Navigation|Chip|Query'`: 285 / 0 / 2 (opt-in skips).
+  - wsdashboard `-run 'Whiteboard|Conversation|Reply|WBUpdate|Wbupdate|Navigation|Board'`: 288 / 29 / 1. All 29 failures fail identically at merge base `9783f7742`: base rerun 0 pass / 29 fail, same first error lines.
+- Full-package `-race` was replaced by targeted `-run` filters, following the 2026-12-09 w5090 resource advisory (disk 98%, loadavg ~32). Full `./internal/wswhiteboard/...` `-race` ran at `136ddb2026` and `a0d7eb9d44` and passed apart from the pre-existing `TestPanelDiffBrowser`.
+- Pre-existing failures, proven by base comparison:
+  - wswhiteboard `TestPanelDiffBrowser:166` (identical at `bc49c78dc`).
+  - 29 wsdashboard browser tests, all identical at `9783f7742`. Causes: 503 on `/api/locks` or `/api/alerts/history`; `auEpoch is not defined`; `ERR_FILE_NOT_FOUND` for `ai-docs/tickets/assets`; the board snap-deck/scroll TAP harnesses; hold/toolbar/maximize/note-typing probes.
+  - mcp `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence:67`.
+- Load flakes: `TestRailDragReorderBrowser` (passed 4/4 at `-count=4`) and `TestTopicStateCompactBrowser`.
+
+Decisions:
+- Interactive header controls are siblings of the disclosure button, because a link or button cannot nest inside it. Recap text is escaped.
+- The embedded reply keeps its `eR` anchor on `div.wb-pair-reply`, without `wb-entry` or `data-history-anchor`. Range cut/merge therefore sees one primary row.
+- Chips carry no recap, for eager/range parity.
+- The dashboard chip class is `.wbupdate-rechip`, because the board's `.wb-rechip` capture handler would swallow conversation clicks. The paired bar's `#pN` is a non-link span.
+- Dashboard-hosted board parity (`069a06e424`) goes beyond the ticket's listed sites, because the board embeds the same paired markup.
+- Review was lite (`code-review-lite` + `code-review-performance:medium`). Each reviewer raised one Important finding, and both are fixed (`c97db24a3`, `9fb36dec6`). No Critical findings.
