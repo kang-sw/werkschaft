@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -197,7 +198,9 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	defer unlock()
+	var releaseOnce sync.Once
+	releaseRepoTx := func() { releaseOnce.Do(unlock) }
+	defer releaseRepoTx()
 	base, _ := args["base"].(string)
 	if strings.TrimSpace(base) == "" {
 		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: base is required"))
@@ -227,17 +230,17 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	// The worktree key never exceeds the caller's scope: a delegate's acquire
 	// mints a delegate key, so leasing a worktree cannot escalate to lead.
 	mintScope := entry.scope
-	result, err := acquireWorktreeWith(ctx, worktreeIdentityRunner(s.gitRunner(), wsstate.NewManager(s.stateOptions())), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
+	result, err := acquireWorktreeWithOptions(ctx, worktreeIdentityRunner(s.gitRunner(), wsstate.NewManager(s.stateOptions())), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
 		wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(mintPath)
 		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
 		return resolved.key, err
-	}, s.worktreeBusy, s.worktreeAcquireExecFence)
+	}, worktreeAcquireOptions{ReleaseRepoTx: releaseRepoTx, PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	// Track the published lease in memory for the turn-done nudge; a failed
 	// admin-dir read only loses the nudge, never the acquire.
-	if adminDir, aerr := worktreeAdminDir(ctx, s.gitRunner(), result.Path); aerr == nil {
+	if adminDir, aerr := resolveWorktreeProvisionAdmin(ctx, s.gitRunner(), result.Path); aerr == nil {
 		childWorktreeLeases.track(trackedWorktreeLease{Path: result.Path, AdminDir: adminDir, WorkerKey: result.WorkerKey, ParentKey: key, Conversation: s.conversation})
 	}
 	staleAfter, preservedLimit := worktreeNudgeThresholds(&resolver, key)

@@ -26,25 +26,30 @@ func reserveWorktreeRelease(ctx context.Context, runner wsgit.Runner, path, pool
 	if path == "" {
 		return "", worktreeEntry{}, nil, fmt.Errorf("worktree.release requires a path")
 	}
-	lock, err := worktreeReleaseLock(ctx, runner, path)
-	if err != nil {
-		return "", worktreeEntry{}, nil, fmt.Errorf("worktree.release: %w", err)
-	}
+	// Global lock order is acyclic: ws-repo-git-tx.lock ->
+	// ws-worktree-acquire.lock -> exclusive release flock -> worktreeExecFence.
+	// Hooks and daemon checks run after the pool lock is released; never re-enter
+	// a global lock while holding only a per-worktree reservation.
 	waitCtx, cancel := context.WithTimeout(ctx, worktreeAcquireLockTimeout)
 	defer cancel()
+	unlockPool, err := lockWorktreePoolWithMeta(waitCtx, runner, path, "worktree.release", wsgit.LockHolderMeta{Operation: "worktree.release", Worktree: path})
+	if err != nil {
+		return "", worktreeEntry{}, nil, fmt.Errorf("%w; nothing was changed, release again", err)
+	}
+	lock, err := worktreeReleaseLock(waitCtx, runner, path)
+	if err != nil {
+		unlockPool()
+		return "", worktreeEntry{}, nil, fmt.Errorf("worktree.release: %w", err)
+	}
 	locked, err := lock.TryLockContext(waitCtx, 50*time.Millisecond)
 	if !locked || err != nil {
+		unlockPool()
 		if err == nil {
 			err = context.DeadlineExceeded
 		}
 		return "", worktreeEntry{}, nil, fmt.Errorf("worktree.release: contention waiting for target release lock: %w; nothing was changed, release again", err)
 	}
 	unlock := func() { _ = lock.Unlock() }
-	unlockPool, err := lockWorktreePool(ctx, runner, path, "worktree.release")
-	if err != nil {
-		unlock()
-		return "", worktreeEntry{}, nil, fmt.Errorf("%w; nothing was changed, release again", err)
-	}
 	// Validate ownership and read checkout facts only after admission and
 	// after any preceding acquire has published its holder and branch.
 	target, entry, _, err := ownedPoolWorktree(ctx, runner, path, pool, "worktree.release")

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // No Git discovery may precede an already-held target guard. In particular,
@@ -39,19 +40,25 @@ func TestWorktreeReleaseContentionBeforeGitDiscovery(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(target, ".git"), []byte("gitdir: "+filepath.ToSlash(pointer)+"\r\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			lock := flock.New(filepath.Join(admin, "ws-worktree-release.lock"))
-			if err := lock.Lock(); err != nil {
+			if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte("..\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			defer lock.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-			defer cancel()
-			_, _, unlock, err := reserveWorktreeRelease(ctx, releaseDiscoveryForbiddenRunner{t}, "  "+target+string(os.PathSeparator)+".  ", "", nil)
-			if unlock != nil {
-				unlock()
-			}
-			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "worktree.release: contention") {
-				t.Fatalf("expected target contention before any Git discovery, got %v", err)
+			for _, lockPath := range []string{filepath.Join(root, "ws-worktree-acquire.lock"), filepath.Join(admin, "ws-worktree-release.lock")} {
+				lock := flock.New(lockPath)
+				if err := lock.Lock(); err != nil {
+					t.Fatal(err)
+				}
+				defer lock.Unlock()
+				ctx, cancel := context.WithTimeout(context.Background(), wstestutil.Deadline(t, time.Second).Sub(time.Now()))
+				defer cancel()
+				_, _, unlock, err := reserveWorktreeRelease(ctx, releaseDiscoveryForbiddenRunner{t}, "  "+target+string(os.PathSeparator)+".  ", "", nil)
+				if unlock != nil {
+					unlock()
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "worktree.release: contention") {
+					t.Fatalf("expected target contention before any Git discovery, got %v", err)
+				}
+				lock.Unlock()
 			}
 		})
 	}

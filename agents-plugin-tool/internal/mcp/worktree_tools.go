@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -19,7 +22,7 @@ import (
 )
 
 // worktreeAcquireResult is the return shape of worktree.acquire. WorkerKey is
-// filled by acquireWorktree after provisioning, while the acquisition lock is
+// filled by acquireWorktree after provisioning, while the per-worktree flock is
 // still held. Minting is injected so the lifecycle code does not carry Server.
 type worktreeAcquireResult struct {
 	Path      string `json:"path"`
@@ -42,8 +45,9 @@ type worktreeAcquireResult struct {
 	// Nudge lists pooled worktrees worth removing (stale branch holders,
 	// detached ones with large preserved artifacts); the once-a-day check
 	// fills it on at most one acquire per pool per day.
-	Nudge    []string `json:"nudge,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
+	Nudge             []string                   `json:"nudge,omitempty"`
+	Warnings          []string                   `json:"warnings,omitempty"`
+	SkippedCandidates []worktreeSkippedCandidate `json:"skipped_candidates,omitempty"`
 }
 
 func (r worktreeAcquireResult) text() string {
@@ -65,6 +69,9 @@ func (r worktreeAcquireResult) text() string {
 	}
 	for _, n := range r.Nudge {
 		text += "nudge: " + n + "\n"
+	}
+	for _, candidate := range r.SkippedCandidates {
+		text += fmt.Sprintf("skipped_candidate: %s (%s)\n", candidate.Path, candidate.Reason)
 	}
 	for _, w := range r.Warnings {
 		text += "warning: " + w + "\n"
@@ -299,14 +306,29 @@ func underAnyPool(poolRoots []string, path string) bool {
 
 // pathUnder reports whether child is at or below parent, comparing cleaned
 // paths at directory boundaries so /a/bc is not treated as under /a/b.
-func pathUnder(parent, child string) bool {
-	p := filepath.Clean(parent)
-	c := filepath.Clean(child)
-	if p == c {
-		return true
+func normalizedWorktreePath(goos, value string) string {
+	if goos == "windows" {
+		// Slash cleaning lets tests on any OS exercise Windows spellings.
+		return strings.ToLower(path.Clean(strings.ReplaceAll(value, `\`, "/")))
 	}
-	return strings.HasPrefix(c, p+string(os.PathSeparator))
+	return filepath.Clean(value)
 }
+
+func pathsEqualForOS(goos, a, b string) bool {
+	return normalizedWorktreePath(goos, a) == normalizedWorktreePath(goos, b)
+}
+
+func pathUnderForOS(goos, parent, child string) bool {
+	p, c := normalizedWorktreePath(goos, parent), normalizedWorktreePath(goos, child)
+	separator := string(os.PathSeparator)
+	if goos == "windows" {
+		separator = "/"
+	}
+	return p == c || strings.HasPrefix(c, strings.TrimRight(p, separator)+separator)
+}
+
+func pathUnder(parent, child string) bool { return pathUnderForOS(runtime.GOOS, parent, child) }
+func pathsEqual(a, b string) bool         { return pathsEqualForOS(runtime.GOOS, a, b) }
 
 // registerPoolExclude adds the in-repo pool path to the repository's local
 // .git/info/exclude (never a committed .gitignore) so the pool never shows up
@@ -368,8 +390,12 @@ func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, to
 	if !hasGitDirOverride(runner) {
 		commonDir = wsgit.WorktreeCommonDirNoSpawn(strings.TrimSpace(root))
 	}
-	info, statErr := os.Stat(commonDir)
-	if commonDir == "" || statErr != nil || !info.IsDir() {
+	validCommonDir := false
+	if commonDir != "" {
+		info, statErr := os.Stat(commonDir)
+		validCommonDir = statErr == nil && info.IsDir()
+	}
+	if !validCommonDir {
 		commonDir, err = wtRun(ctx, runner, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	}
 	if err != nil {
@@ -407,52 +433,50 @@ func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, to
 	return func() { once.Do(func() { wsgit.ClearLockHolderMeta(lockPath, token); _ = fl.Unlock() }) }, nil
 }
 
-// acquireWorktree keeps the common-directory lock from before the eligibility
-// snapshot through key/lease publication and all failure-path checkout mutations.
-// mint binds a worker key to the canonical worktree root; injecting it keeps the
-// Git lifecycle independent of Server and makes failed-mint cleanup testable.
+// acquireWorktree reserves the branch under the pool lock, then materializes
+// and publishes under the continuous per-worktree flock only.
 func acquireWorktree(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue, parentKey string, mint func(string) (string, error)) (worktreeAcquireResult, error) {
 	return acquireWorktreeWith(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, parentKey, mint, nil, nil)
 }
 
-// worktreeBusyFunc reports whether a reuse candidate is still occupied by
-// daemon-side bindings (Server.worktreeBusy); nil checks
-// none. It runs under the acquisition lock and the candidate's per-worktree
-// release lock.
 type worktreeBusyFunc func(ctx context.Context, target string) bool
-
-// worktreeExecFenceFunc reserves a worktree against exec jobs
-// (Server.worktreeExecFence): it refuses while a job runs, or is being
-// launched, with its root or working directory in target, and otherwise
-// refuses new launches there until the returned unfence runs. nil fences
-// nothing.
 type worktreeExecFenceFunc func(target string) (func(), error)
 
-// afterWorktreeClaim, when set (tests only), runs once a reuse candidate is
-// claimed: its release lock and exec fence are held, and its checkout has
-// not started.
+// afterWorktreeClaim runs with the reuse candidate's flock and exec fence held,
+// before any lock-file or ref mutation. Tests use it as an admission barrier.
 var afterWorktreeClaim func(path string)
 
-// acquireWorktreeWith is acquireWorktree with a daemon-side occupancy check
-// applied to every reuse candidate, and an exec fence taken on the claimed
-// one and held until its lease is published (or the acquire rolled back).
-func acquireWorktreeWith(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue, parentKey string, mint func(string) (string, error), busy worktreeBusyFunc, fenceExec worktreeExecFenceFunc) (worktreeAcquireResult, error) {
-	unlock, err := lockWorktreeAcquire(waitCtx, runner, root)
-	if err != nil {
-		return worktreeAcquireResult{}, err
-	}
-	defer unlock()
+type worktreeAcquireOptions struct {
+	ReleaseRepoTx    func()
+	PoolLockMeta     wsgit.LockHolderMeta
+	Busy             worktreeBusyFunc
+	InspectOccupancy func(context.Context, string) ([]string, error)
+	FenceExec        worktreeExecFenceFunc
+	ActiveExecJobs   func(string) int
+}
 
-	// Once admitted, finish the lifecycle even if the request is cancelled,
-	// matching the handler's existing behavior. A waiter's deadline never
-	// cancels the holder's hooks or releases its protection early.
-	ctx := context.Background()
-	result, unclaim, err := provisionWorktreeClaim(ctx, runner, env, root, base, targetBranch, profile, poolConfigValue, busy, fenceExec)
-	// The reused checkout stays reserved against spawns, releases and exec
-	// launches until its new lease is published (or the acquire rolled back).
-	defer unclaim()
+func acquireWorktreeWith(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue, parentKey string, mint func(string) (string, error), busy worktreeBusyFunc, fenceExec worktreeExecFenceFunc) (worktreeAcquireResult, error) {
+	return acquireWorktreeWithOptions(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, parentKey, mint, worktreeAcquireOptions{Busy: busy, FenceExec: fenceExec})
+}
+
+func acquireWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue, parentKey string, mint func(string) (string, error), opts worktreeAcquireOptions) (result worktreeAcquireResult, err error) {
+	result, unclaim, err := provisionWorktreeWithOptions(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, opts)
+	defer func() { result.Warnings = append(result.Warnings, unclaim()...) }()
 	if err != nil {
 		return result, err
+	}
+	// Phase C never re-enters either global lock. The flock and native Git lock
+	// still protect this worktree while mint and lease publication complete.
+	detach := func(cause error) error {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+		defer cancel()
+		if _, detachErr := wtRun(cleanupCtx, worktreePhaseRunner(runner), result.Path, noSubmoduleRecurse("checkout", "--detach")...); detachErr != nil {
+			return fmt.Errorf("%w; returning the worktree to a detached state failed: %v", cause, detachErr)
+		}
+		return cause
+	}
+	if err := waitCtx.Err(); err != nil {
+		return result, detach(err)
 	}
 	mintPath := result.Path
 	if canon, cerr := canonicalGitRoot(runner, result.Path); cerr == nil {
@@ -460,338 +484,36 @@ func acquireWorktreeWith(waitCtx context.Context, runner wsgit.Runner, env []str
 	}
 	workerKey, err := mint(mintPath)
 	if err != nil {
-		_, _ = runner.RunGit(ctx, result.Path, noSubmoduleRecurse("checkout", "--detach")...)
-		return result, fmt.Errorf("worktree.acquire: mint worker key: %w", err)
+		return result, detach(fmt.Errorf("worktree.acquire: mint worker key: %w", err))
 	}
-	// Publish only after mint. On failure the unused key ages out normally;
-	// detach under the same lock so rollback cannot detach a later acquirer's
-	// checkout. No lease schema or existing failure cleanup semantics change.
+	if err := waitCtx.Err(); err != nil {
+		return result, detach(err)
+	}
 	lease := worktreeLease{WorkerKey: workerKey, ParentKey: parentKey, AcquiredAt: time.Now().UTC().Format(time.RFC3339)}
-	if err := writeWorktreeLease(ctx, runner, result.Path, lease); err != nil {
-		_, _ = runner.RunGit(ctx, result.Path, noSubmoduleRecurse("checkout", "--detach")...)
-		return result, fmt.Errorf("worktree.acquire: record worktree lease: %w", err)
+	if err := writeWorktreeLease(waitCtx, runner, result.Path, lease); err != nil {
+		return result, detach(fmt.Errorf("worktree.acquire: record worktree lease: %w", err))
 	}
-	result.Path = mintPath
-	result.WorkerKey = workerKey
+	result.Path, result.WorkerKey = mintPath, workerKey
+	result.Warnings = append(result.Warnings, unclaim()...)
 	return result, nil
 }
 
-// provisionWorktree requires its caller to hold the acquisition lock until key
-// and lease publication (or rollback) finishes. It owns the worktree lifecycle
-// except the session-key mint (which the dispatch handler performs): resolve the
-// pool root against the primary worktree root, reuse an eligible idle pooled
-// worktree of the requested profile or create a new one, provision it into the
-// profile when it is fresh or its provisioning inputs changed, create/check out
-// target_branch on base, hygiene-reset the tree (keeping the profile's
-// preserve patterns), sync submodules, run the profile's post_provision (on
-// entry) and post_acquire hooks, and check that the ticket board is visible.
-// A failing post_provision or post_acquire hook quarantines the worktree.
-//
-// root is the caller's repository root; it may be the main worktree or any
-// linked worktree. The pool always resolves against the primary root, so a call
-// from a linked worktree never nests a per-worktree pool.
 func provisionWorktree(ctx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string) (worktreeAcquireResult, error) {
 	res, unclaim, err := provisionWorktreeClaim(ctx, runner, env, root, base, targetBranch, profile, poolConfigValue, nil, nil)
 	unclaim()
 	return res, err
 }
 
-// provisionWorktreeClaim is provisionWorktree that also returns the release
-// of its claim on a reused checkout: the checkout's per-worktree release lock,
-// held exclusively from the eligibility check on, so no spawn binds a child
-// and no release starts between that check and the caller's lease
-// publication, and its exec fence (fenceExec), taken after the other checks
-// pass, so no exec job launches into it in that span either. The release
-// func is never nil.
+// provisionWorktreeClaim preserves the direct provisioning API, returning a
+// continuous claim that the caller releases after publication or rollback.
 func provisionWorktreeClaim(ctx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, busy worktreeBusyFunc, fenceExec worktreeExecFenceFunc) (worktreeAcquireResult, func(), error) {
-	unclaim := func() {}
-	res, err := provisionWorktreeLocked(ctx, runner, env, root, base, targetBranch, profile, poolConfigValue, busy, fenceExec, &unclaim)
-	return res, unclaim, err
+	res, unclaim, err := provisionWorktreeWithOptions(ctx, runner, env, root, base, targetBranch, profile, poolConfigValue, worktreeAcquireOptions{Busy: busy, FenceExec: fenceExec})
+	return res, func() { unclaim() }, err
 }
 
-func provisionWorktreeLocked(ctx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, busy worktreeBusyFunc, fenceExec worktreeExecFenceFunc, unclaim *func()) (worktreeAcquireResult, error) {
-	var res worktreeAcquireResult
-	base = strings.TrimSpace(base)
-	targetBranch = strings.TrimSpace(targetBranch)
-	if base == "" {
-		return res, fmt.Errorf("worktree provisioning requires base")
-	}
-	if profile.Name == "" {
-		return res, fmt.Errorf("worktree provisioning requires a profile")
-	}
-	res.Profile = profile.Name
-	def := profile.Definition
-	hash := def.provisionHash()
-
-	entries, err := listWorktrees(ctx, runner, root)
-	if err != nil {
-		return res, err
-	}
-	if len(entries) == 0 {
-		return res, fmt.Errorf("could not resolve the primary worktree for %q", root)
-	}
-	mainRoot := entries[0].Path
-
-	commonDir, err := wtRun(ctx, runner, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return res, err
-	}
-
-	poolRoot := resolvePoolRoot(poolConfigValue, mainRoot)
-	res.Pool = poolRoot
-	if err := os.MkdirAll(poolRoot, 0o755); err != nil {
-		// The out-of-tree default's sibling parent can be uncreatable (mount
-		// root, read-only parent, container /workspace). Fall back to the
-		// legacy in-tree pool rather than leaving the repo un-provisionable.
-		// isDefaultPoolConfig is a value comparison, not override provenance:
-		// it cannot distinguish "unset" from an explicit override that
-		// happens to equal the literal default template, but the resolved
-		// path is identical either way, so that one coincidental value is the
-		// only override the fallback ever applies to.
-		if isDefaultPoolConfig(poolConfigValue) && !pathUnder(mainRoot, poolRoot) {
-			fallback := resolvePoolRoot(legacyInTreePoolTemplate, mainRoot)
-			if fbErr := os.MkdirAll(fallback, 0o755); fbErr != nil {
-				return res, fmt.Errorf("create worktree pool %q (in-tree fallback %q also failed): %w", poolRoot, fallback, fbErr)
-			}
-			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"out-of-tree worktree pool %q not creatable (%v); falling back to in-tree pool %q",
-				poolRoot, err, fallback))
-			poolRoot = fallback
-			res.Pool = poolRoot
-		} else {
-			return res, fmt.Errorf("create worktree pool %q: %w", poolRoot, err)
-		}
-	}
-	if pathUnder(mainRoot, poolRoot) {
-		if err := registerPoolExclude(commonDir, mainRoot, poolRoot); err != nil {
-			return res, fmt.Errorf("register pool in git exclude: %w", err)
-		}
-	}
-
-	// Reuse eligibility (conservative golden rule): under the owned pool prefix,
-	// at detached HEAD, and clean — a branch-checked-out or dirty worktree is
-	// skipped so no in-progress work is stomped — and in the requested profile:
-	// its marker names the profile, so a worktree provisioned for one profile
-	// never serves another. An unmarked worktree predates profiles: it is
-	// adopted only into the builtin its sparse state matches (sparse-active =>
-	// housekeeping, otherwise full); a custom profile never adopts one. A
-	// quarantined worktree is never reused. A worktree with any lease is
-	// held, whoever holds it; only a release (or the user) clears a lease. The
-	// daemon-side check (busy) then skips a worktree still bound to a child
-	// since its last completed release, or bound before it with a live
-	// process. Last, the exec fence skips one where an exec job runs or is
-	// being launched (its root or working directory in it); once taken, the
-	// fence refuses launches there until the lease is published.
-	var claim string
-	var claimMarker *worktreeMarker
-	for _, e := range entries {
-		if e.Path == mainRoot || !pathUnder(poolRoot, e.Path) || inPoolTrash([]string{poolRoot}, e.Path) || !e.Detached {
-			continue
-		}
-		// Reserve the candidate exclusively while it is checked. A release
-		// holding it, or a spawn registering a child in it, makes it busy.
-		lock, err := worktreeReleaseLock(ctx, runner, e.Path)
-		if err != nil {
-			continue
-		}
-		if locked, err := lock.TryLock(); err != nil || !locked {
-			continue // a release reserves even an unleased, detached candidate
-		}
-		// The candidate's marker is published to claimMarker only once the
-		// claim stands: a candidate the fence refuses must not leave its
-		// marker behind, or a fresh fallback checkout would inherit its
-		// provision hash and skip sparse setup and post_provision.
-		var marker *worktreeMarker
-		if !reusableCandidate(ctx, runner, env, e.Path, profile.Name, busy, &marker) {
-			_ = lock.Unlock()
-			continue
-		}
-		// Lock order matches release: the candidate's flock, then the exec
-		// admission locks inside the fence (exec admission never takes the
-		// flock). A refusal means a job occupies the candidate: skip it.
-		unfence := func() {}
-		if fenceExec != nil {
-			u, err := fenceExec(e.Path)
-			if err != nil {
-				_ = lock.Unlock()
-				continue
-			}
-			unfence = u
-		}
-		claim, claimMarker = e.Path, marker
-		*unclaim = func() {
-			unfence()
-			_ = lock.Unlock()
-		}
-		if afterWorktreeClaim != nil {
-			afterWorktreeClaim(claim)
-		}
-		break
-	}
-
-	wtPath := claim
-	res.Reused = claim != ""
-	if !res.Reused {
-		stem, err := wskey.Generate()
-		if err != nil {
-			return res, err
-		}
-		wtPath = filepath.Join(poolRoot, stem)
-		// A sparse profile's worktree is created without a checkout so its
-		// declared patterns decide what materializes; the hygiene reset below
-		// then populates only what the patterns select.
-		addArgs := noSubmoduleRecurse("worktree", "add", "--detach")
-		if def.Sparse != nil {
-			addArgs = append(addArgs, "--no-checkout")
-		}
-		addArgs = append(addArgs, wtPath, base)
-		if _, err := wtRun(ctx, runner, root, addArgs...); err != nil {
-			return res, err
-		}
-	}
-
-	// A worktree enters the profile when it is fresh, unmarked (legacy), or
-	// marked under different provisioning inputs (a definition change). Stamp
-	// the profile with an empty hash first: a failure from here on leaves the
-	// worktree in this profile's partition, re-provisioned on its next claim,
-	// never an unmarked entry a builtin could adopt.
-	provision := claimMarker == nil || claimMarker.ProvisionHash != hash
-	if provision {
-		if err := writeWorktreeMarker(ctx, runner, wtPath, worktreeMarker{Profile: profile.Name}); err != nil {
-			return res, fmt.Errorf("worktree.acquire: record profile marker: %w", err)
-		}
-		// Declared sparse is applied only here, on entry, so sparse changes a
-		// hook makes afterwards persist across reuse.
-		if err := applyDeclaredSparse(ctx, runner, env, wtPath, def.Sparse); err != nil {
-			return res, err
-		}
-		res.Provisioned = true
-	}
-
-	// Branch step. With target_branch omitted, check base out directly so the
-	// lead's commits land on base with no extra branch and no merge step; Git's
-	// one-checkout-per-branch rule is the safety net (base is free exactly while
-	// a worker holds impl/* in the root). Otherwise create the branch on base if
-	// absent, else check the existing branch out — never reset an existing
-	// branch to base, which would drop its commits. `switch` (not `checkout`) is
-	// the branch-only verb, so a branch name that collides with a path is never
-	// misread as a pathspec.
-	switch {
-	case targetBranch == "":
-		if _, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse("switch", "--no-guess", "--", base)...); err != nil {
-			return res, fmt.Errorf("worktree.acquire: check out base %q: %v; the actual checkout is held elsewhere — release the worktree holding it first, or pass target_branch", base, err)
-		}
-	default:
-		branchExists := false
-		if _, err := wtRun(ctx, runner, wtPath, "show-ref", "--verify", "--quiet", "refs/heads/"+targetBranch); err == nil {
-			branchExists = true
-		}
-		if branchExists {
-			recreated := false
-			if mergeRoot, _, nameRooted := parseImplBranchRoot(targetBranch); nameRooted {
-				mergeRootRef := "refs/heads/" + mergeRoot
-				if _, err := wtRun(ctx, runner, root, "show-ref", "--verify", "--quiet", mergeRootRef); err == nil {
-					ahead, behind, compareErr := branchDivergenceFromMergeRoot(wsgit.Client{Runner: runner}, root, mergeRoot, targetBranch)
-					switch {
-					case compareErr != nil:
-						res.Warnings = append(res.Warnings, fmt.Sprintf("could not classify target branch %q against encoded merge root %q; it was preserved: %v", targetBranch, mergeRoot, compareErr))
-					case ahead == 0 && behind > 0:
-						ref := "refs/heads/" + targetBranch
-						for _, entry := range entries {
-							if filepath.Clean(entry.Path) != filepath.Clean(wtPath) && entry.Branch == ref {
-								return res, fmt.Errorf("worktree.acquire: stale target branch %q is checked out at %s; release that checkout and re-acquire (the branch and both worktrees were left intact)", targetBranch, entry.Path)
-							}
-						}
-						if _, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse("switch", "--detach", mergeRootRef)...); err != nil {
-							return res, fmt.Errorf("worktree.acquire: detach stale target %q at encoded merge root %q: %w", targetBranch, mergeRoot, err)
-						}
-						if err := deleteStaleTargetBranch(ctx, runner, wtPath, targetBranch); err != nil {
-							return res, fmt.Errorf("worktree.acquire: delete stale target branch %q without force: %v; release any checkout holding it and re-acquire", targetBranch, err)
-						}
-						if _, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse("switch", "-c", targetBranch, mergeRootRef)...); err != nil {
-							return res, fmt.Errorf("worktree.acquire: recreate stale target branch %q from encoded merge root %q: %w", targetBranch, mergeRoot, err)
-						}
-						recreated = true
-					}
-				}
-			}
-			if !recreated {
-				if _, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse("switch", "--no-guess", "--", targetBranch)...); err != nil {
-					return res, err
-				}
-			}
-		} else {
-			if _, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse("switch", "-c", targetBranch, base)...); err != nil {
-				return res, err
-			}
-		}
-		res.TargetBranchExisted = &branchExists
-	}
-
-	// Hygiene: clear any uncommitted change and untracked/ignored cruft so no
-	// prior run's working-tree state leaks forward, keeping the profile's
-	// preserve patterns. This never moves a branch pointer, so committed work
-	// on target_branch is preserved.
-	if err := worktreeHygiene(ctx, runner, wtPath, def.Preserve); err != nil {
-		return res, err
-	}
-	res.readCheckoutFacts(ctx, runner, root, wtPath, base, targetBranch)
-
-	// Sync submodules only when the worktree actually declares them, keeping a
-	// no-submodule repo free of an unnecessary (and network-touching) call.
-	if _, statErr := os.Stat(filepath.Join(wtPath, ".gitmodules")); statErr == nil {
-		if _, err := wtRun(ctx, runner, wtPath, "submodule", "update", "--init", "--recursive"); err != nil {
-			res.Warnings = append(res.Warnings, "submodule sync failed: "+err.Error())
-		}
-	}
-
-	hookEnv := worktreeHookEnv{WorktreeDir: wtPath, Base: base, TargetBranch: targetBranch, Environ: env}
-	if hookEnv.TargetBranch == "" {
-		hookEnv.TargetBranch = base
-	}
-	var hooks worktreeProfileHooks
-	if def.Hooks != nil {
-		hooks = *def.Hooks
-	}
-	if provision {
-		runs, failure := runWorktreeHooks(ctx, worktreeHookPostProvision, hooks.PostProvision, profile.Scope, hookEnv)
-		res.Hooks = append(res.Hooks, runs...)
-		if failure != nil {
-			return res, quarantineWorktree(ctx, runner, root, poolRoot, wtPath, profile, failure)
-		}
-		if len(runs) > 0 {
-			// Hygiene ran just before the hooks, so every unpreserved ignored
-			// path now present is one a post_provision hook created; the next
-			// acquire's hygiene would delete it.
-			if paths, err := unpreservedIgnoredPaths(ctx, runner, wtPath, def.Preserve); err != nil {
-				res.Warnings = append(res.Warnings, "could not check post_provision outputs against preserve: "+err.Error())
-			} else if len(paths) > 0 {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("post_provision created ignored paths that preserve does not cover, so the next acquire's hygiene deletes them: %s; add them to profile %q's preserve if they must persist", strings.Join(paths, ", "), profile.Name))
-			}
-		}
-		if err := writeWorktreeMarker(ctx, runner, wtPath, worktreeMarker{Profile: profile.Name, ProvisionHash: hash}); err != nil {
-			return res, fmt.Errorf("worktree.acquire: record profile marker: %w", err)
-		}
-	}
-	runs, failure := runWorktreeHooks(ctx, worktreeHookPostAcquire, hooks.PostAcquire, profile.Scope, hookEnv)
-	res.Hooks = append(res.Hooks, runs...)
-	if failure != nil {
-		return res, quarantineWorktree(ctx, runner, root, poolRoot, wtPath, profile, failure)
-	}
-
-	// Workers record results into their ticket, so an acquired worktree must
-	// expose the ticket board whenever the checked-out commit tracks one.
-	if err := checkTicketBoardVisible(ctx, runner, wtPath); err != nil {
-		detachErr := releaseHygiene(ctx, runner, wtPath, def.Preserve)
-		msg := fmt.Sprintf("worktree.acquire: profile %q leaves %s hidden in %s (%v); a worker could not record its ticket result there. Fix the profile's sparse (or the hook that narrows it) so %s stays checked out", profile.Name, wsdoc.TicketsDir, wtPath, err, wsdoc.TicketsDir)
-		if detachErr != nil {
-			msg += fmt.Sprintf("; returning the worktree to the pool also failed: %v", detachErr)
-		}
-		return res, fmt.Errorf("%s", msg)
-	}
-
-	res.Path = wtPath
-	return res, nil
+// worktreeActiveExecJobs is a diagnostic snapshot of both admission domains.
+func (s *Server) worktreeActiveExecJobs(target string) int {
+	return s.execJobs().LiveIn(target) + execjob.LegacyLiveIn(target)
 }
 
 // reusableCandidate applies the reuse rule to one detached pooled worktree
@@ -973,7 +695,7 @@ func ownedPoolWorktree(ctx context.Context, runner wsgit.Runner, wtPath, poolCon
 		return "", worktreeEntry{}, "", fmt.Errorf("%s refuses %q: it is in the pool's %s directory, which holds removed worktrees awaiting deletion", tool, target, poolTrashDirName)
 	}
 	for _, e := range entries {
-		if filepath.Clean(e.Path) == target {
+		if pathsEqual(e.Path, target) {
 			return target, e, mainRoot, nil
 		}
 	}
@@ -1481,6 +1203,13 @@ func releaseWorktreeAs(ctx context.Context, runner wsgit.Runner, env []string, w
 		}
 	}
 	defer unlock()
+	adminDir, err := resolveWorktreeProvisionAdmin(ctx, runner, target)
+	if err != nil {
+		return res, fmt.Errorf("worktree.release: resolve provisioning state: %w", err)
+	}
+	if _, err := reclaimStaleWorktreeProvisioning(adminDir); err != nil {
+		return res, fmt.Errorf("worktree.release: recover stale provisioning: %w", err)
+	}
 	var branch string
 	if !entry.Detached {
 		branch = strings.TrimPrefix(entry.Branch, "refs/heads/")
@@ -1566,4 +1295,16 @@ func releaseWorktreeAs(ctx context.Context, runner wsgit.Runner, env []string, w
 	}
 	unlock()
 	return res, nil
+}
+
+func (s *Server) inspectWorktreeAcquireOccupancy(ctx context.Context, target string) ([]string, error) {
+	occ, err := s.worktreeOccupancy(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	var occupants []string
+	for _, child := range occupyingChildren(occ.Children) {
+		occupants = append(occupants, child.Address)
+	}
+	return occupants, nil
 }
