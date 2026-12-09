@@ -8,6 +8,15 @@
   --lk-sf2: var(--wb-card);
   --lk-sf3: var(--wb-muted);
   --lk-well: var(--wb-well, color-mix(in srgb, var(--wb-bg) 75%, var(--wb-card)));
+  /* Violet think washes under --wb-think-ink text. The light strengths keep the
+     ink at 4.5:1 or better on the card; the dark strengths keep the original look. */
+  --lk-think-a: 12%;
+  --lk-think-b: 6%;
+}
+:root:not([data-theme="light"]) .lk-backdrop,
+:root[data-theme="dark"] .lk-backdrop {
+  --lk-think-a: 22%;
+  --lk-think-b: 10%;
 }
 .shell-bottom .lk-trigger {
   position: relative;
@@ -315,8 +324,8 @@
   color: var(--wb-fail);
 }
 .lk-fchip.is-fenced[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--wb-ph-think) 20%, var(--lk-sf2));
-  color: var(--wb-ph-think);
+  background: color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2));
+  color: var(--wb-think-ink);
 }
 
 .lk-search-wrap {
@@ -364,10 +373,10 @@
 .lk-leg-sw.fenced {
   background: repeating-linear-gradient(
     -45deg,
-    var(--wb-ph-think),
-    var(--wb-ph-think) 2.5px,
-    color-mix(in srgb, var(--wb-ph-think) 35%, transparent) 2.5px,
-    color-mix(in srgb, var(--wb-ph-think) 35%, transparent) 5px
+    var(--ring-think),
+    var(--ring-think) 2.5px,
+    color-mix(in srgb, var(--ring-think) 35%, transparent) 2.5px,
+    color-mix(in srgb, var(--ring-think) 35%, transparent) 5px
   );
 }
 
@@ -800,13 +809,13 @@
 .lk-bar.is-hist.out-fenced {
   background: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--wb-ph-think) 24%, var(--lk-sf2)),
-    color-mix(in srgb, var(--wb-ph-think) 24%, var(--lk-sf2)) 5px,
-    color-mix(in srgb, var(--wb-ph-think) 12%, var(--lk-sf2)) 5px,
-    color-mix(in srgb, var(--wb-ph-think) 12%, var(--lk-sf2)) 10px
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2)),
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-b), var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-b), var(--lk-sf2)) 10px
   );
-  color: var(--wb-ph-think);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ph-think) 38%, transparent);
+  color: var(--wb-think-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring-think) 38%, transparent);
 }
 
 .lk-bar-124 {
@@ -1298,7 +1307,7 @@
 .lk-insp-st.pass { background: color-mix(in srgb, var(--wb-ok) 18%, transparent); color: var(--wb-ok); }
 .lk-insp-st.fail { background: color-mix(in srgb, var(--wb-fail) 18%, transparent); color: var(--wb-fail); }
 .lk-insp-st.timeout { background: color-mix(in srgb, var(--wb-warn) 24%, transparent); color: var(--wb-warn-ink); }
-.lk-insp-st.fenced { background: color-mix(in srgb, var(--wb-ph-think) 22%, transparent); color: var(--wb-ph-think); }
+.lk-insp-st.fenced { background: color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2)); color: var(--wb-think-ink); }
 
 .lk-insp-loc {
   font: 800 11.5px/1 var(--wb-mono);
@@ -1592,7 +1601,7 @@
   background: color-mix(in srgb, var(--wb-ph-think) 5%, transparent);
 }
 .lk-slot-dot.excl {
-  background: var(--wb-ph-think);
+  background: var(--ring-think);
   opacity: .88;
 }
 .lk-slot-cap {
@@ -1618,8 +1627,8 @@
   color: var(--wb-primary);
 }
 .lk-badge.is-excl {
-  background: color-mix(in srgb, var(--wb-ph-think) 22%, transparent);
-  color: var(--wb-ph-think);
+  background: color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2));
+  color: var(--wb-think-ink);
 }
 .lk-badge.is-breakaway {
   background: color-mix(in srgb, var(--wb-warn) 22%, transparent);
@@ -1641,12 +1650,12 @@
   overflow: hidden;
   background: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--wb-ph-think) 18%, var(--lk-sf2)),
-    color-mix(in srgb, var(--wb-ph-think) 18%, var(--lk-sf2)) 5px,
-    color-mix(in srgb, var(--wb-ph-think) 8%, var(--lk-sf2)) 5px,
-    color-mix(in srgb, var(--wb-ph-think) 8%, var(--lk-sf2)) 10px
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2)),
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-a), var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-b), var(--lk-sf2)) 5px,
+    color-mix(in srgb, var(--wb-ph-think) var(--lk-think-b), var(--lk-sf2)) 10px
   );
-  color: var(--wb-ph-think);
+  color: var(--wb-think-ink);
   transition: filter .12s, opacity .14s;
 }
 .lk-excl-span:hover { filter: brightness(1.08); z-index: 6; }
@@ -1887,7 +1896,7 @@
 .lk-host-graph-row .lk-m::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--lk-cpu); flex: none; }
 .lk-host-graph-row .lk-m-mem::before { background: var(--lk-mem); }
 .lk-host-graph-row .lk-m-io::before { background: var(--lk-io); }
-.lk-host-group { --lk-cpu: var(--wb-primary); --lk-mem: var(--wb-ph-think); --lk-io: var(--wb-warn); }
+.lk-host-group { --lk-cpu: var(--wb-primary); --lk-mem: var(--ring-think); --lk-io: var(--wb-warn); }
 .lk-host-graph-track { position: relative; min-width: 0; overflow: hidden; background: color-mix(in srgb, var(--wb-fg) 2%, transparent); }
 .lk-host-graph-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .lk-host-graph-track path { fill: none; stroke-width: 1.4; vector-effect: non-scaling-stroke; }

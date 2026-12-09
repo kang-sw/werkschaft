@@ -594,6 +594,55 @@ async function liveRun(browser) {
   } finally { await context.close(); }
 }
 
+// WCAG 2.x contrast of the think-ink text on the exclusive badge (a running bar
+// and a finished pass bar) and on the striped exclusive span. Colours come from
+// computed styles resolved through a canvas; every wash must be opaque, so the
+// ratio is against the painted colour, and the minimum over stripes is checked.
+const contrastOf = (page, sel) => page.evaluate(s => {
+  const el = document.querySelector(s);
+  if (!el) return null;
+  const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = css => {
+    cx.fillStyle = '#010203';
+    cx.fillStyle = css;
+    if (cx.fillStyle === '#010203') return null; // canvas ignored a colour it cannot parse
+    cx.clearRect(0, 0, 1, 1);
+    cx.fillRect(0, 0, 1, 1);
+    return [...cx.getImageData(0, 0, 1, 1).data];
+  };
+  const lum = c => {
+    const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  };
+  const cs = getComputedStyle(el);
+  const fg = px(cs.color);
+  const washes = [cs.backgroundColor, ...(cs.backgroundImage.match(/(?:rgba?|color)\([^)]*\)/g) || [])].map(px).filter(c => c && c[3] > 0);
+  const ratios = fg && washes.length ? washes.map(bg => {
+    const a = lum(fg), b = lum(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }) : [];
+  return { ink: cs.color, washes: washes.length, opaque: washes.every(c => c[3] === 255), min: ratios.length ? Math.min(...ratios) : 0 };
+}, sel);
+
+async function contrastRun(browser, theme) {
+  const tag = `${theme}/desktop/contrast`, { context, page, errors } = await openPage(browser, { theme, vp: 'desktop' });
+  try {
+    const ids = await step('calls');
+    await openModal(page);
+    const targets = {
+      'running exclusive badge': `.lk-slot-row[data-slot="excl-lane#0"] .lk-bar.is-running.is-excl[data-lk-id="${ids.w2_excl}"] .lk-badge.is-excl[data-lk-badge="exclusive"]`,
+      'pass-bar exclusive badge': '.lk-bar.is-hist.out-pass .lk-badge.is-excl[data-lk-badge="exclusive"]',
+      'exclusive span': `.lk-slot-row.is-excl-held[data-slot="excl-lane#1"] .lk-excl-span[data-lk-excl-for="${ids.w2_excl}"]`,
+    };
+    for (const [name, sel] of Object.entries(targets)) {
+      await page.locator(sel).first().waitFor({ state: 'attached', timeout: 10000 });
+      const m = await contrastOf(page, sel);
+      assert.ok(m && m.washes > 0 && m.opaque && m.min >= 4.5, `${tag} ${name}: needs >= 4.5:1 ${JSON.stringify(m)}`);
+    }
+    assert.deepEqual(errors, [], `${tag}: no page errors`);
+  } finally { await context.close(); }
+}
+
 // Real production metrics -> modal/SVG/pill path, with route fixtures replacing
 // only the optional collector. Poll callbacks are captured above so transitions
 // wait for rendered state rather than sleeping for a cadence.
@@ -707,7 +756,9 @@ async function mockupShots(browser) {
     await staticRun(browser, 'light', 'mobile');
     await idleRun(browser);
     await liveRun(browser);
+    await contrastRun(browser, 'light');
+    await contrastRun(browser, 'dark');
     await mockupShots(browser);
-    console.log('PASS locks timeline: light/desktop, dark/mobile, light/mobile, dark/desktop/idle, dark/desktop/live');
+    console.log('PASS locks timeline: light/desktop, dark/mobile, light/mobile, dark/desktop/idle, dark/desktop/live, light+dark think-ink contrast');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => process.stdin.destroy());

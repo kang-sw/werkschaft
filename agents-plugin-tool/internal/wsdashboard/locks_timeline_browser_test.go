@@ -207,6 +207,8 @@ func TestLocksTimelineBrowser(t *testing.T) {
 			// the dashboard cannot safely stop an SSH controller from a snapshot.
 			p.Untrack(q1)
 		case "wave2a":
+			// A finished exclusive attempt: its pass bar carries the exclusive badge the contrast check reads.
+			record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "builder", Lane: "heavy", Owner: "lockowner", Outcome: wslock.OutcomePass, Exclusive: true, ExitCode: &code0, Command: "make dist-full", Cwd: "agents-plugin-tool", StartedAt: ago(35 * time.Minute), FinishedAt: ago(30 * time.Minute), TimeoutSec: 1200})
 			w2Slot0 = uuid.NewString()
 			p.Track(w2Slot0, execjob.LockMeta{ExecID: "exec_w2_s0", Owner: "lockowner", Lane: "multi", Profile: "builder", Command: "go test ./internal/alpha", Cwd: "agents-plugin-tool", StartedAt: ago(11 * time.Minute), TimeoutSec: 600, Priority: wslock.PriorityUser, JobBreakaway: true})
 			w2Slot1 = uuid.NewString()
