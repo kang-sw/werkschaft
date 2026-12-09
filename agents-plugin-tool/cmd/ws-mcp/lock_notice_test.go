@@ -43,7 +43,7 @@ func TestLockControllerAsyncDomainNoticePropagation(t *testing.T) {
 		close(waitedDone)
 	}()
 
-	payloadErr, joined, timedOut := waitPayloadWithNotices(context.Background(), waited, nil, notices, emit)
+	payloadErr, joined, timedOut, _ := waitPayloadWithNotices(context.Background(), waited, nil, notices, emit, nil)
 	<-waitedDone
 	// Final drain after Fence catches any notice buffered concurrently with waited.
 	drainDomainNotices(notices, emit)

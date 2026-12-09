@@ -47,6 +47,12 @@ func init() {
 		Version:  wslockremote.ProtocolVersion,
 		Features: []string{"deadline", "fetch_always"},
 	}
+	if goos := os.Getenv("LOCK_REMOTE_TEST_OS"); goos != "" {
+		hello.OS = goos
+	}
+	if features := os.Getenv("LOCK_REMOTE_TEST_FEATURES"); features != "" {
+		hello.Features = strings.Split(features, ",")
+	}
 	_ = c.SendControl(hello)
 	if mode == "close-stdin" {
 		// Close only stdin while keeping stdout open so the controller's next
@@ -59,6 +65,25 @@ func init() {
 	if !ok {
 		_ = c.Close()
 		os.Exit(1)
+	}
+	if mode == "guard-blocked" {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 75, Outcome: wslock.OutcomeFail, GuardReason: wslock.GuardReasonBlocked, GuardProcess: "app"})
+		_ = c.Close()
+		os.Exit(0)
+	}
+	if mode == "guard-terminated" {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+		<-c.Controls()
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: 76, Outcome: wslock.OutcomeFenced, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "app"})
+		for req := range c.Controls() {
+			if req.Type == wslockremote.ControlFinish {
+				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 76, Outcome: wslock.OutcomeFenced, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "app"})
+				break
+			}
+		}
+		_ = c.Close()
+		os.Exit(0)
 	}
 	if mode == "fetching-disconnect" {
 		code := remoteTestCodeEnv()

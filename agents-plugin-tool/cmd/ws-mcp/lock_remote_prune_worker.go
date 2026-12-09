@@ -50,10 +50,12 @@ func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io
 	self, err := os.Executable()
 	if err == nil {
 		raw, e := json.Marshal(struct {
-			Root, LockRoot string
-			TTLHours       int
-			MaxBytes       int64
-		}{s.RemoteRoot, lockRoot, s.PruneTTLHours, s.PruneMaxBytes})
+			Root, LockRoot    string
+			TTLHours          int
+			MaxBytes          int64
+			GuardProcesses    []string `json:"GuardProcesses,omitempty"`
+			GuardOverrideFile string   `json:"GuardOverrideFile,omitempty"`
+		}{s.RemoteRoot, lockRoot, s.PruneTTLHours, s.PruneMaxBytes, s.GuardProcesses, s.GuardOverrideFile})
 		if e != nil {
 			err = e
 		} else {
@@ -76,14 +78,16 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 		return 0
 	}
 	var values struct {
-		Root, LockRoot string
-		TTLHours       int
-		MaxBytes       int64
+		Root, LockRoot    string
+		TTLHours          int
+		MaxBytes          int64
+		GuardProcesses    []string `json:"GuardProcesses,omitempty"`
+		GuardOverrideFile string   `json:"GuardOverrideFile,omitempty"`
 	}
 	if json.Unmarshal([]byte(argv[0]), &values) != nil || !filepath.IsAbs(values.Root) || !filepath.IsAbs(values.LockRoot) {
 		return 0
 	}
-	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes}
+	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GuardProcesses: values.GuardProcesses, GuardOverrideFile: values.GuardOverrideFile}
 	// A single bounded-size diagnostic is replaced once per sweep, outside all
 	// payload/sync roots; no growing log, and no inherited controller pipe.
 	err := prune(o)
