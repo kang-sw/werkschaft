@@ -544,6 +544,9 @@
         }
       }
     },
+    "261209-feat-context-bar-compaction-segment": {
+      "registered_at": "2026-12-09T11:08:00Z"
+    },
     "261209-feat-daemon-bootup-lazy-restore-and-incremental-indexing": {
       "registered_at": "2026-12-09T02:56:29Z",
       "lease": {
