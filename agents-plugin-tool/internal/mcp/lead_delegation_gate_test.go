@@ -1,0 +1,581 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// Only the exact reply ID is resident: deriving it a second time must fail.
+type leadGateCounter struct {
+	key    string
+	count  atomic.Int64
+	absent atomic.Bool
+}
+
+func (c *leadGateCounter) CompactionCount(key string) (int, bool) {
+	return int(c.count.Load()), key == c.key && !c.absent.Load()
+}
+
+func newLeadGateFixture(t *testing.T) (*fsFixture, *leadGateCounter) {
+	t.Helper()
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	f := newFSFixture(t, "codex")
+	t.Cleanup(f.s.Close)
+	entry, ok := f.s.lookupSession(f.key)
+	if !ok {
+		t.Fatal("fixture key missing")
+	}
+	f.root = entry.root
+	f.s.conversation = wsmailbox.ReplyID(f.key)
+	f.s.hostedOnce.Do(func() {})
+	f.s.hostedKey = f.key
+	if hosted, ok := f.s.hostedSessionEntry(); !ok || !hosted.isTopLevelLead() {
+		t.Fatal("fixture hosted identity missing")
+	}
+	counter := &leadGateCounter{key: f.s.conversation}
+	f.s.leadDelegationGate = NewLeadDelegationGate(counter)
+	f.s.fileWrites = &FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityFull}
+	mustWrite(t, f.root, "src/foo.go", "old\n")
+	mustWrite(t, f.root, "ai-docs/tickets/x.md", "workflow\n")
+	mustWrite(t, f.root, "AGENTS.md", "instructions\n")
+	setLeadGatePreference(t, f.s, "on")
+	return f, counter
+}
+
+func setLeadGatePreference(t *testing.T, s *Server, value string) {
+	t.Helper()
+	resolver := wsconfig.NewResolver(s.configOptions(), builtinConfigDefaults(), nil, nil)
+	if err := resolver.Set(wsconfig.ItemWorkflowPreferSubagent, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gateArgs(key, path string) map[string]any {
+	return map[string]any{"session_key": key, "path": path}
+}
+
+func assertLeadNudge(t *testing.T, f *fsFixture) {
+	t.Helper()
+	text, failed := f.call("fs.read", map[string]any{"path": "src/foo.go"})
+	if want := fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()); !failed || text != want {
+		t.Fatalf("first eligible call = %v %q; want %q", failed, text, want)
+	}
+}
+
+func TestLeadDelegationToolsOncePerWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"fs.read", map[string]any{"path": "src/foo.go"}},
+		{"fs.grep", map[string]any{"path": "src/foo.go", "pattern": "old"}},
+		{"fs.edit", map[string]any{"path": "src/foo.go", "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}},
+		{"fs.write", map[string]any{"path": "src/new.go", "content": "new"}},
+		{"fs.glob", map[string]any{"pattern": "**/*.go"}},
+		{"fs.list", map[string]any{"path": "."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, count := newLeadGateFixture(t)
+			text, failed := f.call(tc.name, tc.args)
+			if want := fmt.Sprintf(leadDelegationNudge, tc.name, f.s.runtimeNamespace()); !failed || text != want {
+				t.Fatalf("first = %v %q; want %q", failed, text, want)
+			}
+			if text, failed = f.call(tc.name, tc.args); failed {
+				t.Fatalf("retry = %s", text)
+			}
+			// Reconnecting shares the daemon budget, never per-Server state.
+			next := NewServerWithOptions(ServerOptions{Root: f.root, Version: "test", Env: f.s.environ(),
+				Conversation: f.s.conversation, ExecCutover: "codex", LeadDelegationGate: f.s.leadDelegationGate})
+			t.Cleanup(next.Close)
+			next.hostedOnce.Do(func() {})
+			next.hostedKey = f.key
+			if text, failed = callExecTool(t, next, f.key, "fs.read", map[string]any{"path": "src/foo.go"}); failed {
+				t.Fatalf("second connection = %s", text)
+			}
+			count.count.Add(1)
+			assertLeadNudge(t, f)
+			if text, failed = f.call("fs.read", map[string]any{"path": "src/foo.go"}); failed {
+				t.Fatalf("new window retry = %s", text)
+			}
+		})
+	}
+}
+
+func TestLeadDelegationConcurrentDispatch(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	// Settle connection and descriptor discovery before concurrent dispatch.
+	if got := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "ai-docs/tickets/x.md"), nil); got != "" {
+		t.Fatal(got)
+	}
+	start := make(chan struct{})
+	results := make(chan response, 32)
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			results <- f.s.callTool(context.Background(), doRequest(json.RawMessage("1"), "fs.read", gateArgs(f.key, "src/foo.go"), nil))
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	nudges := 0
+	for resp := range results {
+		text := doResponseText(resp)
+		if text == fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()) {
+			nudges++
+			if !responseIsError(resp) {
+				t.Fatal("nudge not a tool error")
+			}
+		} else if responseIsError(resp) {
+			t.Fatal(text)
+		}
+	}
+	if nudges != 1 {
+		t.Fatalf("nudges=%d, want 1", nudges)
+	}
+}
+
+func TestLeadDelegationTraversalAndSymlinks(t *testing.T) {
+	for _, path := range []string{"ai-docs/../src/foo.go", "ai-docs/link", "ai-docs/escape/foo.go"} {
+		t.Run(path, func(t *testing.T) {
+			f, _ := newLeadGateFixture(t)
+			if path == "ai-docs/link" || path == "ai-docs/escape/foo.go" {
+				link, dest := "link", "../src/foo.go"
+				if path == "ai-docs/escape/foo.go" {
+					link, dest = "escape", "../src"
+				}
+				if err := os.Symlink(dest, filepath.Join(f.root, "ai-docs", link)); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("symlinks unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+			}
+			text, failed := f.call("fs.read", map[string]any{"path": path})
+			if !failed || text != fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()) {
+				t.Fatalf("%v %s", failed, text)
+			}
+		})
+	}
+}
+
+func TestLeadDelegationAllowlist(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	mustWrite(t, f.root, "ai-docs/.plans/p.md", "plan")
+	mustWrite(t, f.root, "CLAUDE.md", "instructions")
+	roots := f.s.leadGateRoots(f.root)
+	for _, path := range []string{
+		filepath.Join(roots.attachments, "img.png"),
+		filepath.Join(roots.cache, "proj", "key", "prompt-paths", "x.md"),
+		filepath.Join(roots.cache, "proj", "key", "review-paths", "x.md"),
+		filepath.Join(roots.cache, "proj", "key", "report-paths", "x.md"),
+	} {
+		mustWrite(t, filepath.Dir(path), filepath.Base(path), "artifact")
+	}
+	paths := []string{"ai-docs/tickets/x.md", "ai-docs/.plans/p.md", "ai-docs", "AGENTS.md", "CLAUDE.md",
+		filepath.Join(roots.attachments, "img.png"),
+		filepath.Join(roots.cache, "proj", "key", "prompt-paths", "x.md"),
+		filepath.Join(roots.cache, "proj", "key", "review-paths", "x.md"),
+		filepath.Join(roots.cache, "proj", "key", "report-paths", "x.md")}
+	for _, path := range paths {
+		if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, path), nil); text != "" {
+			t.Fatalf("%s: %s", path, text)
+		}
+	}
+	if text, failed := f.call("fs.list", map[string]any{"path": "ai-docs"}); failed {
+		t.Fatal(text)
+	}
+	assertLeadNudge(t, f)
+	t.Run("workflow shim symlink", func(t *testing.T) {
+		f, _ := newLeadGateFixture(t)
+		if err := os.Symlink("AGENTS.md", filepath.Join(f.root, "CLAUDE.md")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if text, failed := f.call("fs.read", map[string]any{"path": "CLAUDE.md"}); failed {
+			t.Fatal(text)
+		}
+		assertLeadNudge(t, f)
+	})
+}
+
+func TestLeadDelegationDescendantRoot(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/tickets/child.md", "child")
+	mustWrite(t, root, "src/foo.go", "source")
+	key, err := f.s.sessions.mint(root, roleLead, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, failed := callExecTool(t, f.s, key, "fs.read", map[string]any{"path": "ai-docs/tickets/child.md"}); failed {
+		t.Fatal(text)
+	}
+	if text, failed := callExecTool(t, f.s, key, "fs.read", map[string]any{"path": "src/foo.go"}); !failed || text != fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()) {
+		t.Fatalf("descendant root = %v %s", failed, text)
+	}
+	if text, failed := callExecTool(t, f.s, key, "fs.read", map[string]any{"path": "src/foo.go"}); failed {
+		t.Fatal(text)
+	}
+}
+
+func TestLeadDelegationDoesNotConsumeBeforeDispatch(t *testing.T) {
+	for _, test := range []string{"preflight", "do preflight", "schema", "read empty", "grep empty", "list empty", "edit empty", "write empty", "write authority", "invalid args", "unknown root"} {
+		t.Run(test, func(t *testing.T) {
+			f, _ := newLeadGateFixture(t)
+			switch test {
+			case "preflight":
+				resp := f.s.preDispatchCheck(context.Background(), doRequest(json.RawMessage("1"), "fs.read", gateArgs(f.key, "src/foo.go"), nil))
+				if responseIsError(resp) {
+					t.Fatal(doResponseText(resp))
+				}
+			case "do preflight":
+				resp := runDo(t, f.s, f.key, "ws.fs_read({path:'src/foo.go'}); ws.nonexistent({});")
+				if !responseIsError(resp) {
+					t.Fatal("invalid script ran")
+				}
+			case "schema":
+				f.s.descriptor = f.s.connectionDescriptor()
+				f.s.descriptor.callFallback = true
+				f.s.descriptorResolved = true
+				resp := f.s.callTool(context.Background(), doRequest(json.RawMessage("1"), "call", map[string]any{"session_key": f.key, "tool": "fs.read"}, nil))
+				if responseIsError(resp) {
+					t.Fatal(doResponseText(resp))
+				}
+			case "write authority":
+				f.s.fileWrites = nil
+				if text, failed := f.call("fs.write", map[string]any{"path": "src/new.go", "content": "new"}); !failed || strings.Contains(text, "lead delegation check") {
+					t.Fatalf("%v %s", failed, text)
+				}
+			case "invalid args":
+				if text, failed := f.call("fs.read", map[string]any{"path": "src/foo.go", "bad_property": true}); !failed || strings.Contains(text, "lead delegation check") {
+					t.Fatalf("%v %s", failed, text)
+				}
+			case "unknown root":
+				if text := f.s.leadDelegationRefusal("fs.read", gateArgs("unknown-key", "src/foo.go"), nil); text != "" {
+					t.Fatal(text)
+				}
+			default:
+				name := "fs." + strings.Fields(test)[0]
+				args := map[string]any{"path": "  ", "pattern": "old", "content": "new", "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}
+				// Only provide arguments declared by the selected tool.
+				switch name {
+				case "fs.read", "fs.list":
+					args = map[string]any{"path": "  "}
+				case "fs.grep":
+					args = map[string]any{"path": "  ", "pattern": "old"}
+				case "fs.edit":
+					delete(args, "pattern")
+					delete(args, "content")
+				case "fs.write":
+					delete(args, "pattern")
+					delete(args, "edits")
+				}
+				for _, path := range []string{"", "  "} {
+					args["path"] = path
+					if text, failed := f.call(name, args); !failed || strings.Contains(text, "lead delegation check") {
+						t.Fatalf("%v %s", failed, text)
+					}
+				}
+				delete(args, "path")
+				if text, failed := f.call(name, args); !failed || strings.Contains(text, "lead delegation check") {
+					t.Fatalf("%v %s", failed, text)
+				}
+			}
+			assertLeadNudge(t, f)
+		})
+	}
+}
+
+func TestLeadDelegationIneligibleConnections(t *testing.T) {
+	for _, kind := range []string{"worker", "child lead", "rig studio", "companion", "mini assistant", "nonresident", "no conversation", "standalone", "nil gate", "off"} {
+		t.Run(kind, func(t *testing.T) {
+			f, counter := newLeadGateFixture(t)
+			switch kind {
+			case "worker", "child lead", "rig studio", "companion", "mini assistant":
+				role, parent, companion := roleLead, "", ""
+				switch kind {
+				case "worker":
+					role, parent = roleLeaf, f.key
+				case "child lead":
+					parent = f.key
+				case "rig studio":
+					companion = CompanionRoleRigStudio
+				case "companion":
+					companion = CompanionRoleBody
+				case "mini assistant":
+					companion = "mini-assistant"
+				}
+				key, err := f.s.sessions.mintWithCompanionRole(f.root, role, parent, "", companion)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.s.hostedKey = key
+				f.s.conversation = wsmailbox.ReplyID(key)
+				counter.key = f.s.conversation
+			case "nonresident":
+				counter.absent.Store(true)
+			case "no conversation":
+				f.s.conversation = ""
+			case "standalone":
+				f.s.leadDelegationGate = NewLeadDelegationGate(nil)
+			case "nil gate":
+				f.s.leadDelegationGate = nil
+			case "off":
+				setLeadGatePreference(t, f.s, "off")
+			}
+			for range 3 {
+				if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "src/foo.go"), nil); text != "" {
+					t.Fatal(text)
+				}
+			}
+			if kind == "worker" || kind == "child lead" || kind == "rig studio" || kind == "companion" || kind == "mini assistant" {
+				if !f.s.leadGateIdentity.known || f.s.leadGateIdentity.eligible {
+					t.Fatal("identity snapshot not retained")
+				}
+				if len(f.s.leadDelegationGate.sessions) != 0 {
+					t.Fatal("non-lead polluted session LRU")
+				}
+			}
+			if kind == "off" {
+				setLeadGatePreference(t, f.s, "on")
+				assertLeadNudge(t, f)
+			}
+		})
+	}
+}
+
+func TestLeadDelegationIdentitySnapshotAndTransientMiss(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	read := f.s.sessions.readOnlyReader(mustLeadGateDirs(t, f.s))
+	var reads atomic.Int64
+	found := false
+	f.s.sessions.readFile = func(path string, newValue func() any) ([]byte, any, error) {
+		reads.Add(1)
+		if !found {
+			return nil, nil, os.ErrNotExist
+		}
+		return read(path, newValue)
+	}
+	if f.s.leadGateEligible() || f.s.leadGateIdentity.known {
+		t.Fatal("transient miss cached")
+	}
+	found = true
+	if !f.s.leadGateEligible() {
+		t.Fatal("identity did not recover")
+	}
+	before := reads.Load()
+	for range 10 {
+		if !f.s.leadGateEligible() {
+			t.Fatal("snapshot lost")
+		}
+	}
+	if reads.Load() != before {
+		t.Fatal("successful identity read repeated")
+	}
+}
+
+func mustLeadGateDirs(t *testing.T, s *Server) sessionDirs {
+	t.Helper()
+	dirs, err := s.sessions.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dirs
+}
+
+func TestLeadDelegationDoInnerCalls(t *testing.T) {
+	for _, method := range []string{"fs_read", "fs_grep"} {
+		t.Run(method, func(t *testing.T) {
+			f, _ := newLeadGateFixture(t)
+			args := "{path:'src/foo.go'}"
+			if method == "fs_grep" {
+				args = "{path:'src/foo.go',pattern:'old'}"
+			}
+			code := "return ws." + method + "(" + args + ");"
+			resp := runDo(t, f.s, f.key, code)
+			want := fmt.Sprintf(leadDelegationNudge, strings.ReplaceAll(method, "_", "."), f.s.runtimeNamespace())
+			if !responseIsError(resp) || !strings.Contains(doResponseText(resp), want) {
+				t.Fatalf("first: %s", doResponseText(resp))
+			}
+			resp = runDo(t, f.s, f.key, code)
+			if responseIsError(resp) {
+				t.Fatalf("retry: %s", doResponseText(resp))
+			}
+		})
+	}
+}
+
+func TestLeadDelegationEpochAtomicityBoundsAndZeroIO(t *testing.T) {
+	count := &leadGateCounter{key: "id:resident"}
+	gate := NewLeadDelegationGate(count)
+	epoch, ok := gate.armed(count.key)
+	if !ok || epoch != 0 {
+		t.Fatal(epoch, ok)
+	}
+	count.count.Store(1)
+	if gate.consume(count.key, epoch) {
+		t.Fatal("stale classification consumed new epoch")
+	}
+	epoch, ok = gate.armed(count.key)
+	if !ok || epoch != 1 || !gate.consume(count.key, epoch) {
+		t.Fatal("new epoch unavailable")
+	}
+	count.count.Store(0)
+	if _, ok = gate.armed(count.key); !ok {
+		t.Fatal("lower epoch did not re-arm")
+	}
+	count.absent.Store(true)
+	if gate.consume(count.key, 0) {
+		t.Fatal("nonresident consumed")
+	}
+	count.absent.Store(false)
+	if !gate.consume(count.key, 0) {
+		t.Fatal("resident retry unavailable")
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for range 1000 {
+		if _, ok := gate.armed(count.key); ok {
+			t.Fatal("consumed epoch rearmed")
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("tracker: %d file ops", delta)
+	}
+	// LRU retains a recently touched session while evicting the oldest.
+	all := &whiteboardCompactionCounter{}
+	bounded := NewLeadDelegationGate(all)
+	for i := range leadGateSessionCap {
+		bounded.armed(fmt.Sprint(i))
+	}
+	bounded.armed("0")
+	bounded.armed("new")
+	if len(bounded.sessions) != leadGateSessionCap || bounded.sessions["0"] == nil || bounded.sessions["1"] != nil {
+		t.Fatal("session LRU bounds")
+	}
+	root := t.TempDir()
+	for i := range leadGateAnchorCap + 1 {
+		dir := filepath.Join(root, fmt.Sprint(i))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bounded.canonicalAnchor(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(bounded.anchors) != leadGateAnchorCap {
+		t.Fatal("anchor cache unbounded")
+	}
+}
+
+func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	// Warm the same global-only resolver path used by the gate.
+	resolver := wsconfig.NewResolver(f.s.configOptions(), builtinConfigDefaults(), nil, nil)
+	if _, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent); err != nil {
+		t.Fatal(err)
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for range 1000 {
+		if enabled, err := workflowPreferSubagentEnabled(f.s.configOptions()); err != nil || !enabled {
+			t.Fatalf("%v %v", enabled, err)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("preference: %d file ops", delta)
+	}
+	assertLeadNudge(t, f)
+	// A consumed window must return before config/root/anchor resolution.
+	f.s.sessions.readFile = func(string, func() any) ([]byte, any, error) {
+		t.Fatal("hot path read session")
+		return nil, nil, os.ErrNotExist
+	}
+	before = wsstate.FileIOCounters()["file_io_total"]
+	for range 1000 {
+		if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "src/foo.go"), nil); text != "" {
+			t.Fatal(text)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("consumed path: %d file ops", delta)
+	}
+}
+
+func TestLeadDelegationLexicalAndCanonicalClassification(t *testing.T) {
+	base := t.TempDir()
+	roots := leadGateRoots{repo: filepath.Join(base, "repo"), attachments: filepath.Join(base, "attachments"), cache: filepath.Join(base, "cache")}
+	for _, path := range []string{
+		filepath.Join(roots.repo, "."), filepath.Join(roots.repo, "src", "x"),
+		filepath.Join(roots.repo, "ai-docs-other", "x"),
+		filepath.Join(roots.cache, "proj", "prompt-paths", "x"),
+		filepath.Join(roots.cache, "proj", "key", "other", "prompt-paths", "x"),
+		filepath.Join(roots.cache, "proj", "key", "prompt-paths", "..", "x"),
+		filepath.Join(roots.attachments, "..", "x"),
+	} {
+		if roots.allowlistAnchor(path) != "" {
+			t.Fatalf("lexical allow: %s", path)
+		}
+	}
+	gate := NewLeadDelegationGate(nil)
+	if err := os.MkdirAll(filepath.Join(roots.repo, "ai-docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Missing leaf is supported; unrelated nonexistent roots are irrelevant.
+	if !gate.allows(filepath.Join(roots.repo, "ai-docs", "new", "ticket.md"), roots) {
+		t.Fatal("missing leaf refused")
+	}
+	if gate.allows(filepath.Join(roots.attachments, "missing.png"), roots) {
+		t.Fatal("missing anchor accepted")
+	}
+}
+
+func TestLeadDelegationCallInnerCalls(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	f.s.descriptor = f.s.connectionDescriptor()
+	f.s.descriptor.callFallback = true
+	f.s.descriptorResolved = true
+	call := func() response {
+		return f.s.callTool(context.Background(), doRequest(json.RawMessage("1"), "call", map[string]any{
+			"session_key": f.key, "tool": "fs.read", "arguments": map[string]any{"path": "src/foo.go"},
+		}, nil))
+	}
+	first := call()
+	if !responseIsError(first) || doResponseText(first) != fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()) {
+		t.Fatal(doResponseText(first))
+	}
+	if retry := call(); responseIsError(retry) {
+		t.Fatal(doResponseText(retry))
+	}
+}
+
+func TestLeadDelegationConfigErrorDefaultsOn(t *testing.T) {
+	f, _ := newLeadGateFixture(t)
+	path, err := wsconfig.GlobalPath(f.s.configOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Dir(path), filepath.Base(path), "{malformed")
+	resolver := wsconfig.NewResolver(f.s.configOptions(), builtinConfigDefaults(), nil, nil)
+	if _, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent); err == nil {
+		t.Fatal("fixture config did not fail")
+	}
+	assertLeadNudge(t, f)
+}

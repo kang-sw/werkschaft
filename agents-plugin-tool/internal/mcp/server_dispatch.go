@@ -346,6 +346,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.preflight {
 		return toolTextResponse(req.ID, "", nil)
 	}
+	if refusal := s.leadDelegationRefusal(params.Name, params.Arguments, params.Meta); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 
 	// Successful board and panel writes wake the served page.
 	if dashboardNudgingTool(params.Name) {

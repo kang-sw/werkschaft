@@ -84,6 +84,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 		opts.RegistrationLookup = c.host.registration
 		opts.DoStates = c.host.doStates
 		opts.WhiteboardSeen = c.host.whiteboardSeen
+		opts.LeadDelegationGate = c.host.leadDelegationGate
 		opts.Notes = c.host.notes
 		opts.MailLabels = c.host.mailLabels
 		if c.host.remote != nil {
