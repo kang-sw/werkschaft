@@ -9,6 +9,8 @@ package wsrationale
 import (
 	"context"
 	"fmt"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -460,7 +462,43 @@ func recordExcluded(rec Record, exclude string) bool {
 	if rec.Kind == "ticket" {
 		return rec.Stem == exclude
 	}
-	return len(rec.Stems) == 1 && rec.Stems[0] == exclude
+	if len(rec.Stems) == 1 && rec.Stems[0] == exclude {
+		return true
+	}
+	// Self-referential ticket-path exclusion: a drafting or move commit whose
+	// body names no other stem and whose every path is the excluded ticket's
+	// own document belongs to that ticket even when the message never spells
+	// out the stem. A commit touching the ticket doc plus any other file, or
+	// naming any other stem, is kept.
+	if mentionsOtherStem(rec.Stems, exclude) {
+		return false
+	}
+	return len(rec.Paths) > 0 && allPathsOwnTicketDoc(rec.Paths, exclude)
+}
+
+// mentionsOtherStem reports whether stems names any stem other than exclude.
+func mentionsOtherStem(stems []string, exclude string) bool {
+	for _, s := range stems {
+		if s != exclude {
+			return true
+		}
+	}
+	return false
+}
+
+// allPathsOwnTicketDoc reports whether every path is a ticket document under
+// ai-docs/tickets/ whose basename is exactly <exclude>.md, so a move commit's
+// old and new status paths both match while a prefix-only collision
+// (<exclude>-extra.md) does not.
+func allPathsOwnTicketDoc(paths []string, exclude string) bool {
+	want := exclude + ".md"
+	for _, p := range paths {
+		p = filepath.ToSlash(p)
+		if !strings.HasPrefix(p, "ai-docs/tickets/") || path.Base(p) != want {
+			return false
+		}
+	}
+	return true
 }
 
 func kindSet(kinds []string) map[string]bool {

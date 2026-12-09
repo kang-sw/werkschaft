@@ -31,7 +31,7 @@ const { chromium } = require(process.env.CODE_BLOCK_PLAYWRIGHT_MODULE || process
       for (const child of page.frames()) {
         if (child !== page.mainFrame()) await child.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       }
-      assert.deepEqual(await code.locator(':scope > span').evaluateAll(nodes => nodes.map(n => n.className)),
+      assert.deepEqual(await code.locator('span[class^="wb-diff-"]').evaluateAll(nodes => nodes.map(n => n.className)),
         ['wb-diff-file', 'wb-diff-file', 'wb-diff-file', 'wb-diff-file', 'wb-diff-hunk',
           'wb-diff-context', 'wb-diff-remove', 'wb-diff-add', 'wb-diff-add']);
       const add = await code.locator('.wb-diff-add').first().evaluate(n => getComputedStyle(n).color);
@@ -39,12 +39,19 @@ const { chromium } = require(process.env.CODE_BLOCK_PLAYWRIGHT_MODULE || process
       assert.notEqual(add, remove);
       const source = await code.textContent();
       const wrap = frame.locator('.cb-wrapbtn');
+      assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
+      assert.equal(await code.locator('.cl').count(), 9);
       await wrap.click();
+      assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
+      assert.equal(await code.locator('.cl').count(), 0);
+      assert.equal(await code.locator('.wb-diff-add').first().evaluate(n => getComputedStyle(n).color), add);
+      assert.equal(await code.locator('.wb-diff-remove').first().evaluate(n => getComputedStyle(n).color), remove);
+      await wrap.click();
+      assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
       assert.equal(await code.locator('.cl').count(), 9);
       assert.equal(await code.locator('.cl > .wb-diff-add').count(), 2);
       assert.equal(await code.locator('.wb-diff-add').first().evaluate(n => getComputedStyle(n).color), add);
       assert.equal(await code.locator('.wb-diff-remove').first().evaluate(n => getComputedStyle(n).color), remove);
-      await wrap.click();
       assert.equal(await code.textContent(), source);
       assert.equal(await code.locator('.wb-diff-remove').count(), 1);
       if (process.argv[3]) {

@@ -27,7 +27,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
     <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
   </wb:panel>
   <wb:log>one-line inline-Markdown milestone</wb:log>
-  <wb:reply about?="short context" panel?="panel-name|pN">brief ~1-paragraph direct answer (compact Markdown and &lt;ws:wref/&gt;)</wb:reply>
+  <wb:reply about?="short context" panel?="panel-name|pN">brief ~1-paragraph direct answer (compact Markdown and raw <ws:wref .../> citations)</wb:reply>
   <wb:add id?="12" class="policy|technical|announced|check">
     <wb:title>inline Markdown</wb:title>
     <wb:option?>choice (policy only; auto-lettered a, b, c...)</wb:option>
@@ -56,7 +56,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 - **Items and patches:** classes are `policy`, `technical`, `announced`, and `check`; **only `policy`** takes options (`a`, `b`, `c`) and `wb:recommend` (`a: <why>`). Omit `id` to mint, or pass a ticket ID. Policy `value` is the letter (optionally `, <text>`) or empty for note-only replies (answer and re-ask); others use `ok`, `no`, or text. Mark vague readings `assumed="true"`. Patch statuses are `open`, `withdrawn`, or `superseded`; editing title, class, options, or reopening re-asks; policy conversion needs `status="open"`, `class="policy"`, and options together.
 - **Panels:** new panels need `recap`; reusing `name` or `id="pN"` versions them; `wb:change` patches the latest version (`wb:old` matches once; empty `wb:new` deletes). `src` snapshots once—re-post edits, never mix with body or `wb:change`, and post full HTML via `src` only. Panel payloads and `wb:option`/`wb:why`/`wb:recommend` take block Markdown (local `![alt](path)` images only; nothing external loads), titles take inline Markdown, HTML blocks stay HTML across blank lines until closed, and angle-bracket text like `` `Vec<T>` `` must be backtick-wrapped or it vanishes as an unknown HTML tag.
-- **Views and references:** use `<ws:view>` by default for structured explanations (`# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: "ws-view")`), inside `<wb:raw>` with `<ws:view>` at column 0. Cite entities via `<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, or `<ws:wref p="3">the rollout plan</ws:wref>` (one target or `topic` plus `panel`; invalid targets render as muted text without navigation, while code spans, fenced code, escaped examples, and `code`/`pre` stay literal).
+- **Views and references:** use `<ws:view>` by default for structured explanations (`# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: "ws-view")`), inside `<wb:raw>` with `<ws:view>` at column 0. Cite entities via `<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, or `<ws:wref p="3">the rollout plan</ws:wref>` (one target or `topic` plus `panel`; invalid targets render as muted text without navigation, while code spans, fenced code, escaped examples, and `code`/`pre` stay literal). Active citations must be raw (unescaped): XML-escaped `&lt;ws:wref .../&gt;` stays a literal example and never becomes a navigating pill.
 
 ## Query
 

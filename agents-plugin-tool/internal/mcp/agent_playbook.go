@@ -92,6 +92,7 @@ type inlinePlaybookRender struct {
 	resolve         func(string) (string, error)
 	role            string
 	webResearchOnly bool
+	topLevelLead    bool
 	group           string // explicit tier group from the spec; "" keeps the playbook's role
 }
 
@@ -142,11 +143,9 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 	switch ref.Stem {
 	case "fresh-read-doc-auditor":
 		context = map[string]string{"TargetFiles": "the target paths or excerpts in the task prompt"}
-	case mailboxWaitPlaybookName:
-		// This command is executed by the child, so it must use the child key.
-		context = map[string]string{"MailboxWaitCommand": mailboxWaitCommandGeneric}
 	}
-	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group}
+	entry, found := s.lookupSession(key)
+	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead()}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,
 		caller.Config, "", "", lang.Value, overrides, ref.Size, false, &inline)
 	if err != nil {
@@ -156,7 +155,7 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 		if inline.webResearchOnly {
 			return wsagent.PlaybookWebResearchOnlyMarker + "\n" + body
 		}
-		return playbookCredential(key, "Use this key in all ws tool calls.") + body
+		return body
 	}}, nil
 }
 
@@ -173,7 +172,7 @@ func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load
 			return pb, "", "", err
 		}
 		r.webResearchOnly = r.webResearchOnly || name == wsagent.WebResearchPlaybookStem || strings.EqualFold(pb.Meta.TierRole, wsagent.WebResearchTierRole)
-		_, plan := renderPlanStem(name, nil, true)
+		_, plan := renderPlanStem(name, nil, r.topLevelLead)
 		if plan != "" || strings.EqualFold(strings.TrimSpace(pb.Meta.Role), subleadPlaybookRole) {
 			return pb, "", "", fmt.Errorf("playbook %q reserves a plan or sublead marker; use playbook.render then agent.spawn", name)
 		}

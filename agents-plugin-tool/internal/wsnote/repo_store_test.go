@@ -28,7 +28,7 @@ func TestRepoKeyFilenameDeterministic(t *testing.T) {
 func TestRepoWriteLoadEraseRoundTrip(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
 
-	if err := RepoWrite(dir, []Record{
+	if _, err := RepoWrite(dir, []Record{
 		{Key: "roundtrip.key", Value: "hello", Priority: 2, WrittenAt: "2026-08-01T00:00:00Z"},
 	}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
@@ -78,7 +78,7 @@ func TestRepoWriteLoadEraseRoundTrip(t *testing.T) {
 func TestRepoWriteLeavesNoLockOrTempArtifactInTrackedDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
 
-	if err := RepoWrite(dir, []Record{
+	if _, err := RepoWrite(dir, []Record{
 		{Key: "clean.tracking", Value: "hello", Priority: 1, WrittenAt: "2026-08-01T00:00:00Z"},
 	}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
@@ -141,7 +141,7 @@ func TestRepoWriteSlashAndDottedKeysStayFlat(t *testing.T) {
 
 	slashKey := "a/b/c"
 	dottedKey := "../escape.attempt"
-	if err := RepoWrite(dir, []Record{
+	if _, err := RepoWrite(dir, []Record{
 		{Key: slashKey, Value: "slash", Priority: 0, WrittenAt: "t"},
 		{Key: dottedKey, Value: "dotted", Priority: 0, WrittenAt: "t"},
 	}); err != nil {
@@ -216,7 +216,7 @@ func TestRepoLoadDefaultsVisibleTrueForLegacyRecordMissingField(t *testing.T) {
 func TestRepoWriteSetsVisibleTrueOnNewKey(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
 
-	if err := RepoWrite(dir, []Record{{Key: "fresh", Value: "v", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "fresh", Value: "v", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
 	}
 	loaded, err := RepoLoad(dir)
@@ -233,13 +233,13 @@ func TestRepoWriteSetsVisibleTrueOnNewKey(t *testing.T) {
 func TestRepoWritePreservesVisibleOnExistingMutedKey(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
 
-	if err := RepoWrite(dir, []Record{{Key: "k", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "k", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("RepoWrite initial: %v", err)
 	}
 	if err := RepoSetVisible(dir, []string{"k"}, false); err != nil {
 		t.Fatalf("RepoSetVisible(mute): %v", err)
 	}
-	if err := RepoWrite(dir, []Record{{Key: "k", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "k", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
 		t.Fatalf("RepoWrite over muted key: %v", err)
 	}
 
@@ -261,7 +261,7 @@ func TestRepoWritePreservesVisibleOnExistingMutedKey(t *testing.T) {
 func TestRepoSetVisibleIdempotentAndLeavesWrittenAtUnchanged(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
 
-	if err := RepoWrite(dir, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "original-timestamp"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "original-timestamp"}}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
 	}
 	if err := RepoSetVisible(dir, []string{"k"}, false); err != nil {
@@ -288,7 +288,7 @@ func TestRepoSetVisibleIdempotentAndLeavesWrittenAtUnchanged(t *testing.T) {
 // missing-key no-op regression.
 func TestRepoSetVisibleMissingKeyIsNoop(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws-notes")
-	if err := RepoWrite(dir, []Record{{Key: "a", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := RepoWrite(dir, []Record{{Key: "a", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
 	}
 	if err := RepoSetVisible(dir, []string{"never-written"}, false); err != nil {

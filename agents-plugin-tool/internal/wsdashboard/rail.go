@@ -122,7 +122,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 				snap = cached.input.Snapshot // retain last-good presentation
 			}
 			in := railInput{Snapshot: snap, Repo: railRepoRoot(reg)}
-			if s.OpenAskIDs != "" {
+			if s.OpenAskIDs != "" || s.OpenAckIDs != "" {
 				if src, ok := r.source.(BoardItemsSource); ok {
 					if items, found := src.BoardItems(reg); found {
 						in.AskContext.reasked, in.AskContext.held = items.Reasked, items.Held

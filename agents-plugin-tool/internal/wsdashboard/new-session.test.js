@@ -60,13 +60,13 @@ test('new session saves only successful starts and restores available per-harnes
 // navigation, label writes and storage writes are recorded in order.
 function labelEnv() {
   const log = [], labelCalls = [], storage = [];
-  let reply, pending;
+  let reply, pending, posted;
   const hs = [{ harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] }];
   const env = makeEnv({
     wsT: s => s,
     localStorage: { getItem: () => null, setItem(k, v) { storage.push(v); } },
     tkFetch(path, opt, cb) { pending = cb; },
-    railPost(path, body, cb) { log.push(['post', path]); reply = cb; }
+    railPost(path, body, cb) { log.push(['post', path]); posted = body; reply = cb; }
   });
   const { c, p, btn } = env;
   c.go = href => log.push(['go', href]);
@@ -78,7 +78,7 @@ function labelEnv() {
   p.open('root', 'name', btn);
   pending(200, { harnesses: hs });
   const input = env.find(p.el, e => e.attrs['data-session-label']);
-  return { ...env, log, labelCalls, storage, input, reply: (...a) => reply(...a), open: () => { p.open('root', 'name', btn); pending(200, { harnesses: hs }); } };
+  return { ...env, log, labelCalls, storage, input, posted: () => posted, reply: (...a) => reply(...a), open: () => { p.open('root', 'name', btn); pending(200, { harnesses: hs }); } };
 }
 
 test('the session label field sits directly after Start inside the CTA wrapper and is not a combobox or knob', () => {
@@ -96,27 +96,17 @@ test('the session label field sits directly after Start inside the CTA wrapper a
   assert.equal(wrap.children[2].cls, 'ns-ctahint');
 });
 
-test('a typed label is posted to the new session before it opens, trimmed and never remembered', async () => {
-  const env = labelEnv();
-  env.input.value = '  my 라벨 \n';
-  env.start.events.click();
-  assert.equal(env.input.disabled, true, 'the field is locked with the start');
-  env.reply(201, { id: 'abc/1' });
-  assert.deepEqual(env.log, [['post', '/agents/leads'], ['label', '/s/abc%2F1/label', 'my 라벨']]);
-  assert.equal(env.start.disabled, true, 'start stays busy while the label is written');
-  const call = env.labelCalls[0];
-  assert.equal(call.opt.method, 'POST');
-  assert.equal(call.opt.headers['Content-Type'], 'application/json');
-  assert.equal(call.opt.body, JSON.stringify({ label: 'my 라벨' }));
-  call.resolve({ status: 200, ok: true });
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(env.log[2], ['go', '/s/abc%2F1']);
-  assert.equal(env.log.length, 3);
-  assert.equal(env.storage.length, 2);
-  assert.ok(env.storage.every(v => !v.includes('라벨')), 'the label is not stored with the picks');
-  env.open();
-  assert.equal(env.input.value, '', 'reopening starts with an empty label');
-  assert.equal(env.input.disabled, false);
+test('a typed label is included atomically in creation and never remembered', () => {
+ const env = labelEnv();
+ env.input.value = '  my 라벨  ';
+ env.start.events.click();
+ assert.equal(env.posted().label, 'my 라벨');
+ env.reply(201, {id: 'abc/1'});
+ assert.deepEqual(env.log, [['post', '/agents/leads'], ['go', '/s/abc%2F1']]);
+ assert.equal(env.labelCalls.length, 0);
+ assert.ok(env.storage.every(v => !v.includes('라벨')));
+ env.open();
+ assert.equal(env.input.value, '');
 });
 
 test('an empty or whitespace label sends no label request', () => {
@@ -128,26 +118,6 @@ test('an empty or whitespace label sends no label request', () => {
     assert.deepEqual(env.log, [['post', '/agents/leads'], ['go', '/s/x1']]);
     assert.equal(env.labelCalls.length, 0);
   }
-});
-
-test('a failed label write, 404 retries, and network errors still open the new session', async () => {
-  let env = labelEnv();
-  env.input.value = 'name';
-  env.start.events.click();
-  env.reply(201, { id: 'x2' });
-  env.labelCalls[0].resolve({ status: 500, ok: false });
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(env.log.at(-1), ['go', '/s/x2']);
-
-  env = labelEnv();
-  env.input.value = 'name';
-  env.start.events.click();
-  env.reply(201, { id: 'x3' });
-  env.c.fetch = () => Promise.reject(new Error('offline'));
-  env.labelCalls[0].resolve({ status: 404, ok: false });
-  await new Promise(r => setTimeout(r, 450));
-  assert.deepEqual(env.log.at(-1), ['go', '/s/x3'], 'a retry that fails still navigates');
-  assert.equal(env.log.filter(e => e[0] === 'go').length, 1);
 });
 
 test('Enter in the label field starts like the button, and is ignored while busy or composing', () => {
@@ -710,9 +680,8 @@ test('creating a session never triggers post-navigation auto-rename (with label 
   labeledEnv.input.value = '초기 라벨';
   labeledEnv.start.events.click({ target: labeledEnv.start });
   labeledEnv.reply(201, { id: 'labeled-sess' });
-  labeledEnv.labelCalls[0].resolve({ status: 200, ok: true });
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(labeledEnv.log, [['post', '/agents/leads'], ['label', '/s/labeled-sess/label', '초기 라벨'], ['go', '/s/labeled-sess']]);
+  assert.deepEqual(labeledEnv.log, [['post', '/agents/leads'], ['go', '/s/labeled-sess']]);
   assert.deepEqual(labeledEnv.sessionWrites, []);
 
   // 3. Rail and shell lifecycle scripts carry no post-create auto-rename hook while keeping manual rename.

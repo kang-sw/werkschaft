@@ -47,6 +47,8 @@ type EntryView struct {
 // version number and clock.
 type VersionRef struct {
 	ID, Clock string
+	At, Stamp string
+	Ms        int64
 	Version   int
 }
 

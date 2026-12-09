@@ -54,15 +54,28 @@ func assertAuditBodies(t *testing.T, namespace string, daemonAgents bool, render
 	}
 	for _, name := range auditImplementers {
 		body := render(name)
-		if !strings.Contains(body, auditCore) || !strings.Contains(body, explore) {
-			t.Errorf("%s lacks the pre-edit audit rule", name)
+		switch name {
+		case "delegate-implementer":
+			for _, want := range []string{auditCore, explore, "every repo-wide caller, alias", "Before editing, read every manual"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s lacks the pre-edit rule %q", name, want)
+				}
+			}
+			if n := strings.Count(body, auditCore); n != 1 {
+				t.Errorf("%s carries the audit rule %d times, want 1", name, n)
+			}
+		case "implementer":
+			if !strings.Contains(body, namespace+"/playbook.read(name: \"delegate-implementer\"") {
+				t.Errorf("deprecated implementer lacks its delegate-implementer redirect")
+			}
+		default:
+			for _, header := range []string{"# Implementation Playbook", "# Worker Protocol"} {
+				if n := strings.Count(body, header); n != 1 {
+					t.Errorf("%s carries %q %d times, want 1", name, header, n)
+				}
+			}
 		}
-		if n := strings.Count(body, auditCore); n != 1 {
-			t.Errorf("%s carries the audit rule %d times, want 1", name, n)
-		}
-		if name != "implementer" {
-			check(name, body)
-		} else if strings.Contains(body, "{{") || auditRgWord.MatchString(body) {
+		if strings.Contains(body, "{{") || auditRgWord.MatchString(body) {
 			t.Errorf("%s leaks template text or rg", name)
 		}
 	}

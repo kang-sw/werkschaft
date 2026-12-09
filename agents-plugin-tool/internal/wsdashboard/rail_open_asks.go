@@ -33,7 +33,7 @@ func (c *entryFiles) railOpenAsksComplete(s Session, dir string, contexts ...rai
 	if len(contexts) > 0 {
 		context = contexts[0]
 	}
-	if s.OpenAskIDs == "" || c == nil {
+	if (s.OpenAskIDs == "" && s.OpenAckIDs == "") || c == nil {
 		return s, true
 	}
 	c.railMu.Lock()
@@ -81,5 +81,15 @@ func (c *entryFiles) railOpenAsksComplete(s Session, dir string, contexts ...rai
 	} else {
 		s.CountPolicy = max(0, min(s.CountPolicy, len(kept)))
 	}
+	ackIDs := strings.Fields(s.OpenAckIDs)
+	ackKept := ackIDs[:0]
+	for _, id := range ackIDs {
+		n, _ := strconv.Atoi(id)
+		if !answered[id] && !context.held[n] {
+			ackKept = append(ackKept, id)
+		}
+	}
+	s.OpenAckIDs = strings.Join(ackKept, " ")
+	s.CountUnheldAcks = min(s.CountUnheldAcks, len(ackKept))
 	return s, complete
 }

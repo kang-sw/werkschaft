@@ -51,7 +51,10 @@ type acpProcess struct {
 	worker        bool
 	ephemeral     bool
 	ephemeralSpec StartSpec
+	promptBytes   int
 }
+
+func (p *acpProcess) injectedPromptBytes() int { return p.promptBytes }
 
 func (p *acpProcess) processControls() processControls {
 	// A steer is a new session/prompt that ends the running one (Steer) and
@@ -234,6 +237,7 @@ func (p *acpProcess) openSession(ctx context.Context, spec StartSpec) error {
 			return fmt.Errorf("permission mode: %w", err)
 		}
 	}
+	p.promptBytes = len(appendText)
 	return nil
 }
 

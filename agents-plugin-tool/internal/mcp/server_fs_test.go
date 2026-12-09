@@ -238,7 +238,7 @@ func TestFSGrepCapsMatchesAndBudget(t *testing.T) {
 	if len(text) > fsResultBudget || !strings.Contains(text, "-byte reply budget after") {
 		t.Fatalf("fs.grep budget: %d bytes, %q", len(text), text[max(0, len(text)-80):])
 	}
-	if fsGrepMaxFiles != 10000 || fsGrepScanBytes != 64<<20 || fsGrepFileBytes != 8<<20 {
+	if fsGrepMaxFiles != 10000 || fsGrepScanBytes != 256<<20 || fsGrepFileBytes != 8<<20 {
 		t.Fatalf("fs.grep scan caps changed")
 	}
 }
@@ -311,14 +311,16 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 	t.Run("files", func(t *testing.T) {
 		setCap(t, &fsGrepMaxFiles, 2)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g"})
-		if text != "g/a.txt:1:hit a\ng/b.txt:1:hit b\n[truncated: stopped after 2 files]\n" {
+		// The repository info/exclude read consumes one file of the budget.
+		if !strings.HasPrefix(text, "g/a.txt:1:hit a\n") || !strings.Contains(text, "partial search: stopped after 2 files; stopped at b.txt") {
 			t.Fatalf("fs.grep file cap = %q", text)
 		}
 	})
 	t.Run("bytes", func(t *testing.T) {
 		setCap(t, &fsGrepScanBytes, 10)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g"})
-		if text != "g/a.txt:1:hit a\n[truncated: stopped after reading 10 bytes]\n" {
+		// The tiny byte budget stops while reading repository ignore rules.
+		if !strings.HasPrefix(text, "no matches before the scan stopped.\n") || !strings.Contains(text, "partial search: stopped after reading 10 bytes; stopped at ../.git/info/exclude") {
 			t.Fatalf("fs.grep byte cap = %q", text)
 		}
 	})
@@ -328,7 +330,7 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 		mustWrite(t, fx.root, "big/m.txt", "hit a\nhit b\nhit c\n")
 		setCap(t, &fsGrepScanBytes, 10)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "big/m.txt"})
-		if text != "big/m.txt:1:hit a\n[truncated: stopped after reading 10 bytes]\n" {
+		if !strings.HasPrefix(text, "big/m.txt:1:hit a\n") || !strings.Contains(text, "partial search: stopped after reading 10 bytes; stopped at .") {
 			t.Fatalf("fs.grep bytes read = %q", text)
 		}
 	})
@@ -356,7 +358,7 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 		// A glob nothing passes still spends a visit on every entry.
 		setCap(t, &fsGrepScanEntries, 2)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g", "glob": "*.none"})
-		if text != "[truncated: stopped after visiting 2 directory entries; narrow the path or glob]\n" {
+		if !strings.Contains(text, "no matches before the scan stopped.") || !strings.Contains(text, "partial search: stopped after visiting 2 directory entries; stopped at c.txt") {
 			t.Fatalf("fs.grep entry cap = %q", text)
 		}
 	})
@@ -369,5 +371,134 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 	})
 	if fsGrepScanEntries != 100000 {
 		t.Fatal("fs.grep entry cap changed")
+	}
+}
+
+func TestFSBraceBasenameGlobs(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, name := range []string{"a.go", "b.go", "c.txt"} {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tool := range []string{"fs.grep", "fs.list"} {
+		for _, advanced := range []bool{false, true} {
+			args := map[string]any{"path": ".", "glob": "{a.go,b.go}"}
+			if tool == "fs.grep" {
+				args["pattern"] = "needle"
+				if advanced {
+					args["mode"] = "files"
+				}
+			} else if advanced {
+				args["format"] = "json"
+			}
+			text, failed := fx.call(tool, args)
+			if failed || !strings.Contains(text, "a.go") || !strings.Contains(text, "b.go") || strings.Contains(text, "c.txt") {
+				t.Fatalf("%s: %v %s", tool, failed, text)
+			}
+			for _, glob := range []string{"{one}", "{a,{b,c}}", "{a,b", "["} {
+				args["glob"] = glob
+				text, failed = fx.call(tool, args)
+				if !failed || !strings.Contains(text, "bad glob") {
+					t.Fatalf("%s %s: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
+	}
+}
+
+func TestFSReadCutRemedy(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, size := range []int{512, 513} {
+		mustWrite(t, fx.root, "line.txt", strings.Repeat("x", size)+"\n")
+		text, failed := fx.call("fs.read", map[string]any{"path": "line.txt"})
+		if failed || strings.Contains(text, `format: "json"`) != (size > 512) {
+			t.Fatalf("size %d: %v %s", size, failed, text)
+		}
+	}
+}
+
+func TestFSBasenameClassCompatibility(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, name := range []string{"a.go", "b.go", "!.go"} {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tool := range []string{"fs.grep", "fs.list"} {
+		for _, advanced := range []bool{false, true} {
+			for _, glob := range []string{"[!a].go", "[^a].go"} {
+				args := map[string]any{"path": ".", "glob": glob}
+				if tool == "fs.grep" {
+					args["pattern"] = "needle"
+					if advanced {
+						args["mode"] = "files"
+					}
+				} else if advanced {
+					args["format"] = "json"
+				}
+				text, failed := fx.call(tool, args)
+				if failed || !strings.Contains(text, "!.go") || strings.Contains(text, "a.go") != (glob == "[!a].go") || strings.Contains(text, "b.go") != (glob == "[^a].go") {
+					t.Fatalf("%s %s: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
+	}
+}
+
+func TestFSReadCutRemedyReplyBudget(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	// This reaches 4099 reply bytes without reserving the remedy alongside
+	// the truncation note: eight displayed lines alone occupy 3936 bytes.
+	var content strings.Builder
+	content.WriteString(strings.Repeat(string(rune(10)), 10000))
+	for _, size := range []int{513, 500, 500, 500, 500, 500, 500, 334, 512} {
+		content.WriteString(strings.Repeat("x", size))
+		content.WriteByte(10)
+	}
+	mustWrite(t, fx.root, "budget.txt", content.String())
+	text, failed := fx.call("fs.read", map[string]any{"path": "budget.txt", "offset": 10000})
+	if failed || len(text) > fsResultBudget || !strings.Contains(text, `format: "json"`) || !strings.Contains(text, "continue with offset=") {
+		t.Fatalf("reply bytes %d: %v %s", len(text), failed, text)
+	}
+}
+
+func TestFSBasenameEscapedClasses(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	names := []string{"server_fs.go", " space.go", "].go"}
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	globs := []string{"[\\s]*.go", "{[\\s]*.go,missing}"}
+	if filepath.Separator != '\\' {
+		globs = append(globs, "[\\]].go")
+	}
+	for _, glob := range globs {
+		matcher, err := fsBasenamePattern(glob)
+		if err != nil {
+			t.Fatalf("%q preflight: %v", glob, err)
+		}
+		want := "server_fs.go"
+		if glob == "[\\]].go" {
+			want = "].go"
+		}
+		for _, name := range names {
+			if got := matcher.MatchString(name); got != (name == want) {
+				t.Fatalf("%q matching %q: %v", glob, name, got)
+			}
+		}
+		for _, tool := range []string{"fs.list", "fs.grep"} {
+			for _, advanced := range []bool{false, true} {
+				args := map[string]any{"path": ".", "glob": glob}
+				if tool == "fs.grep" {
+					args["pattern"] = "needle"
+					if advanced {
+						args["mode"] = "files"
+					}
+				} else if advanced {
+					args["format"] = "json"
+				}
+				text, failed := fx.call(tool, args)
+				if failed || !strings.Contains(text, want) || strings.Contains(text, " space.go") {
+					t.Fatalf("%s %q: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
 	}
 }

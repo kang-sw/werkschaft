@@ -197,6 +197,38 @@ class LauncherProxyCliTest(LauncherProxyBase):
         self.assertEqual(go_ext(os.path.join("dir.d", "noext")), "")
         self.assertEqual(self.launcher.staged_daemon_name(Path("ws-mcp."), "b" * 64), "ws-mcp-dashboard-bbbbbbbbbbbbbbbb.")
 
+    def test_ensure_healthy_keeps_lifecycle_budget_after_coordination(self):
+        self.launcher.DAEMON_RETRY_SECONDS = 75.0
+        for fails in (False, True):
+            with self.subTest(starter_times_out=fails):
+                now = [0.0]
+                link = self.link(start_budget=90.0)
+                probes = []
+                def probe(timeout):
+                    probes.append(timeout)
+                    if len(probes) == 1:
+                        now[0] += 60.0  # Most of the coordination window is spent.
+                    if len(probes) <= 2:
+                        return {"port": 1}, {"version": "0.48.15"}
+                    self.assertGreater(timeout, 0.5, "confirmation needs its own fresh budget")
+                    return {"port": 2}, {"version": "0.48.16"}
+                def run(argv, **kwargs):
+                    self.assertEqual(kwargs["timeout"], 420.0)
+                    if fails:
+                        now[0] += kwargs["timeout"]
+                        raise self.launcher.subprocess.TimeoutExpired(argv, kwargs["timeout"])
+                    now[0] += 132.0  # Delayed drain plus startup exceeds retry window.
+                    return self.launcher.subprocess.CompletedProcess(argv, 0, "", "")
+                with mock.patch.object(self.launcher.time, "monotonic", side_effect=lambda: now[0]),                      mock.patch.object(link, "probe", side_effect=probe),                      mock.patch.object(self.launcher.subprocess, "run", side_effect=run):
+                    if fails:
+                        with self.assertRaises(self.launcher.DaemonUnavailable):
+                            link.ensure_healthy()
+                    else:
+                        endpoint, health = link.ensure_healthy()
+                        self.assertEqual(endpoint["port"], 2)
+                        self.assertEqual(health["version"], "0.48.16")
+                        self.assertEqual(now[0], 192.0)
+
     def test_the_default_start_wait_matches_the_go_constant(self):
         tool = Path(__file__).resolve().parents[2] / "agents-plugin-tool" / "internal" / "wsdashboard"
         daemon_src = (tool / "daemon.go").read_text(encoding="utf-8")
@@ -206,6 +238,7 @@ class LauncherProxyCliTest(LauncherProxyBase):
         extra = re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time\.Second", ensure_src)
         self.assertIsNotNone(lock, "SuccessorLockWait not found in daemon.go")
         self.assertIsNotNone(extra, "DefaultStartWait not found in ensure.go")
+        self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, float(lock.group(1)))
         self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, float(int(lock.group(1)) + int(extra.group(1))))
 
     def test_daemon_start_gets_the_launcher_interpreter_for_session_holders(self):

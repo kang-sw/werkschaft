@@ -12,21 +12,16 @@ Scope
 - Tune only through catalog writer tools, or, for a team-wide setting, through an ordinary commit of the repo-scope file `config.list` names; never edit shipped rsrc playbook text to change behavior.
 - Confirm the exact change — knob, writer, selector fields, storage scope, and new value/text — with the user before any write.
 - Write only a value the user chose explicitly. A request that names no value gets the knob explanation instead of an inferred change.
-- Tuning tools are lead-only and require the lead `session_key`; a delegate or leaf key cannot tune.
+- Tuning tools are lead-only and require the lead `session_key`; a delegate or leaf key cannot tune. For global-only workflow preferences, use the writer's lead `session_key` only as authority.
 
 Surface
-- Treat `config.list` as the source of supported knob ids, the `config.tune` write contract, field options, current values and scopes, what each knob's values do and cost (its description), whether the repo scope applies to it (`repo_scope`) and under which key (`repo_key`), and the repo-scope file's path and shape.
+- Treat `config.list` as the source of knob ids, the `config.tune` write contract, field options, current values and scopes, what each knob's values do and cost (its description), `repo_scope`, `repo_key`, and the repo-scope file's path and shape.
 - Name values exactly as `config.list` accepts them; gloss `off`/`ask`/`auto` as skip/recommend/require.
-- Treat prompt override-point ids as valid only when they appear as `prompt.<pointId>` knobs in `config.list`.
 - Tune an `adapter_setting` knob (a setting the harness adapter running this session declares) as a scalar knob. Such knobs are listed only in sessions of the adapter that declares them; a request for another harness's adapter setting is tuned from a lead on that harness, so say so instead of writing it.
-
-Storage
-- For prompt overrides, choose the catalog option that applies across all harnesses unless the user names one harness.
-- For global-only workflow preferences, use the writer's lead `session_key` only as authority.
 
 ## On: invoke
 
-1. Call `{{.McpNamespace}}/config.list(session_key: <lead key>)` to load supported knobs, the `config.tune` write contract, field options, current values, and repo-scope information.
+1. Call `{{.McpNamespace}}/config.list(session_key: <lead key>)`.
 2. If the user states a standing workflow preference but does not explicitly ask to tune, apply `judge: proactive-propose` before selecting a handler.
 3. Apply `judge: tune-target` to route the request.
 4. Follow the selected handler using only catalog-provided writer and field metadata.
@@ -45,11 +40,22 @@ Storage
 
 ## On: tune scalar knob
 
-1. Take the knob and the value the user chose from its catalog `value` field.
-2. Choose the scope the user named; otherwise suggest one by the scope guidance in `On: explain knobs` and confirm it. A repo-scope choice goes to `On: commit repo-scope setting`.
-3. Confirm the Tuning Proposal.
-4. Call `config.tune` with the knob's id as `key`, `session_key`, the selected scope when the catalog exposes a scope selector, the harness the user named when the catalog exposes a harness selector (omitted, the write applies to this session's harness only), and the value.
-5. Report the stored value and scope.
+The prompt override and model tier routes run this flow too; the table gives each kind's knob, value, selectors, and report.
+
+1. Map the request to the kind's knob and value.
+2. Choose its selectors, using `n/a` for any the catalog does not expose. For a scalar knob or prompt override, a repo-scope choice goes to `On: commit repo-scope setting` with that value.
+3. Confirm the Tuning Proposal with the selected fields.
+4. Call `config.tune` with the knob's id as `key`, `session_key`, each selector the catalog exposes as chosen, and the value.
+5. Report per the table.
+
+| Kind | Knob and value | Selectors | Report |
+|---|---|---|---|
+| scalar | The knob, and the value the user chose from its catalog `value` field. | The scope the user named, otherwise one suggested by `On: explain knobs` and confirmed; the harness the user named when the catalog exposes a harness selector (omitted, the write applies to this session's harness only). | The stored value and scope. |
+| prompt override | A `prompt.<pointId>` knob listed in `config.list`; no other point id is valid, so if none matches, show prompt knobs and ask. The value is override text drafted or restated for user approval, proposing concise text when the user's desired wording is clear. State the model: a stored override replaces that point's seed block for the matching `(pointId, harness)`; a point shipped with an empty seed contributes new text at that point rather than replacing shipped guidance. | Every exposed selector field, including `harness` or `scope` when present; for harness, the option that applies across all harnesses unless the user names one. | The stored knob, harness, and scope; it applies at the next playbook render, not retroactively. |
+| model tier | `agents.tier`, with a `value` object of the required `tier` plus optional `backend`, `model`, and `effort`. An empty or `none` effort clears only effort and does not reset the alias. | Optional `harness` and scope from the catalog metadata. | Any warnings the write or reset returns; the tier and, when returned by the writer/catalog, its resolved backend/model. |
+
+- Model-tier reset: when the user wants a selected project or global scope to inherit its mapping again, offer reset; it removes only that scope's selected `(tier, harness)` alias. After confirmation, call `{{.McpNamespace}}/config.tune` with `reset: true` and `value` containing only `tier`, retaining the selected `harness` and `scope`.
+- The writer refuses a `backend` that names another harness in a harness's own slot and points to `agent.tier_routing`; tune that cross-harness case there.
 
 ## On: commit repo-scope setting
 
@@ -59,26 +65,9 @@ Storage
 4. Confirm the Repo-Scope Proposal.
 5. Write the file and propose an ordinary commit of it.
 
-## On: tune prompt override
-
-1. Map the request to a `prompt.<pointId>` knob from the `config.list()` catalog; if no listed point matches, show prompt knobs and ask.
-2. Draft or restate the override text for user approval, proposing concise text when the user's desired wording is clear. State the model: a stored override replaces that point's seed block for the matching `(pointId, harness)`; a point shipped with an empty seed contributes new text at that point rather than replacing shipped guidance.
-3. Choose all exposed selector fields, including `harness` or `scope` when present; use `n/a` for selector fields the catalog does not expose. A repo-scope choice goes to `On: commit repo-scope setting` with the override text as the value.
-4. Confirm `(knob, writer, harness, scope, text)` per the Tuning Proposal template.
-5. Call `config.tune` with the knob's id as `key`, `session_key`, the selected selector fields, and the override text as `value`.
-6. Report the stored knob/harness/scope; note it applies at the next playbook render, not retroactively.
-
-## On: tune model tier
-
-1. Map the request to the `agents.tier` catalog knob.
-2. Choose the required tier field and any applicable optional `harness`, `backend`, `model`, and `effort` fields from the catalog metadata. When the user wants a selected project or global scope to inherit its mapping again, offer reset; reset removes only that scope's selected `(tier, harness)` alias. An empty or `none` effort clears only effort and does not reset the alias.
-3. Confirm the Tuning Proposal with the selected fields.
-4. For a write, call `{{.McpNamespace}}/config.tune` with `key` set to `agents.tier`, `session_key`, and the selected fields (`tier` plus optional `backend`/`model`/`effort`) as the `value` object. For reset, call `{{.McpNamespace}}/config.tune` with `reset: true` and `value` containing only `tier`, retaining the selected `harness` and `scope`.
-5. Relay any warnings returned by the write or reset. Report the tier and, when returned by the writer/catalog, its resolved backend/model.
-
 ## On: unsupported axis
 
-1. State that the request is not a supported tuning knob today.
+State that the request is not a supported tuning knob today.
 
 ## Judgments
 

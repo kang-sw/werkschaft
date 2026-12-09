@@ -22,16 +22,16 @@ EXPECTED_LEAD_SKILLS = {
     "lead-tune",
     "lead-revive",
     "lead-audit-doc",
-    "lead-use-mailbox",
     "lead-coauthor-paged-document",
     "lead-workflow-manual",
-    "lead-check-blockers",
     "lead-proceed",
 }
 
 # Retired names stay absent from canonical skills and playbooks. The retained
 # lead-proceed compatibility alias is checked by the wsflow bundle contract.
 RETIRED_SKILL_NAMES = (
+    "lead-use-mailbox",
+    "lead-check-blockers",
     "lead-discuss",
     "lead-add-rule",
     "lead-prefer-subagent",
@@ -131,13 +131,12 @@ class SkillDispatchContractsTest(unittest.TestCase):
 
     def test_elevated_worker_delegates_implementation_with_routed_render(self):
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
-        for anchor in ("Direct code edits\n   are strictly limited", "small interface/contract/type",
-                       "tiny single-file / integration-glue fixes", "one at a time",
-                       "delegate-implementer:<size>", "delegate-implementer:design:<size>", "the tier and bindings the render returns",
-                       "`recommended-tier:` passed as returned",
-                       "Multi-file implementation, tests, and mechanical",
-                       "hard or non-decomposable part goes to a\n   `large` leaf"):
-            self.assertIn(anchor, elevated)
+        for anchor in ("Limit direct edits to small spine definitions",
+                       "tiny integration-glue fixes", "one at a time",
+                       "delegate-implementer:<size>", "delegate-implementer:design:<size>",
+                       "using the returned path and tier", "Delegate implementation, tests, and",
+                       "use `large` for hard or non-decomposable slices"):
+            self.assertIn(anchor, " ".join(elevated.split()))
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
             self.assertNotIn(banned, elevated)
         lead = playbook_source("lead-delegate")
@@ -160,13 +159,14 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 'split mixed tasks so code lands first and prose follows.',
             ),
             "ticket-worker": (
-                "and spawn `prose-writer:<size>` by {{.SpawnIdiom}} with write access",
-                "code, tests, integration, verification, commit, and `### Result` with you.",
+                "and spawn `prose-writer:<size>` via {{.SpawnIdiom}} with write access",
+                "code, tests, verification, commit, and `### Result` with you.",
                 "Never send mixed code-and-prose work to `prose-writer`.",
             ),
             "ticket-worker-elevated": (
-                "`prose-writer:<size>` (split mixed code-and-prose work into separate code",
-                "and prose leaves; never assign a code phase to `prose-writer`). Spawn by",
+                "`prose-writer:<size>` (split mixed code-and-prose into separate leaves;",
+                "never send code to `prose-writer`).",
+                'Prefer `{{.McpNamespace}}/agent.spawn_playbook` when advertised, with `authority: "workdir-write"`',
             ),
             "lead-ship": (
                 "Resolves: <follow-up ids> | none. Lead steps: <step names> | none.",
@@ -201,7 +201,6 @@ class SkillDispatchContractsTest(unittest.TestCase):
             "lead-run", "lead-ship", "lead-ticket", "review-handler", "ticket-handler",
         )
         paths = [RSRC_DIR / stem / f"{stem}.md" for stem in stems]
-        paths.append(RSRC_DIR / "worker-stop-protocol.md")
         for path in paths:
             with self.subTest(path=path.name):
                 body = playbook_source(path.stem) if path.stem.startswith("lead-") else path.read_text(encoding="utf-8")
@@ -220,8 +219,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertNotIn('playbook: "delegate-implementer', hosted)
 
     def test_every_explore_hosted_block_is_discovery_guarded(self):
-        for rel in ("worker-stop-protocol.md", "code-reviewer.md",
-                    "delegate-implementer/delegate-implementer.md"):
+        for rel in ("code-reviewer.md",):
             with self.subTest(path=rel):
                 body = (RSRC_DIR / rel).read_text(encoding="utf-8")
                 blocks = re.findall(
@@ -255,7 +253,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn("**plan-path before spawn** and leave it immutable", lead)
         self.assertIn("**Bundled launch** `delegate-report:<size>` with explicit assignment authority", lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
-        self.assertIn('playbook.render(name: "delegate-implementer:<size>"', elevated)
+        self.assertIn('playbook.render(name: "<playbook>"', elevated)
+        self.assertIn("`delegate-implementer:<size>`", elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)
 
     def test_lead_skill_surface_is_collapsed(self):
@@ -267,9 +266,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         # playbook body only when the attribute names the skill being expanded,
         # so a block naming another playbook would silently stay a model read.
         # lead-revive is inline and lead-proceed aliases lead-run, so neither
-        # has an own-playbook block. lead-use-mailbox
-        # has one like every other shim: the mod replaces the key in its
-        # key-specific wait command with a placeholder before inlining it.
+        # has an own-playbook block. Other shims inline their matching body.
         no_block = {"lead-revive", "lead-proceed"}
         offenders = []
         for skill in sorted(EXPECTED_LEAD_SKILLS):

@@ -18,6 +18,13 @@ const (
 	FeatureSyncSftp      = "sync_sftp"
 	FeatureProbe         = "probe"
 	FeaturePrune         = "prune"
+	// FeatureSyncLazyHash: serveSftpPush honors syncMessage.LazyHash, omitting
+	// upfront remote SHA-256 and hashing only controller-named candidates.
+	FeatureSyncLazyHash = "sync_lazy_hash"
+	// FeatureSyncFile: tar_push, sftp_push and rsync_prepare accept a regular
+	// file sync path opened at its parent directory. Controllers require it
+	// before sending start for any regular-file sync entry.
+	FeatureSyncFile = "sync_file"
 )
 
 // HasFeature reports whether a hello advertised token.
@@ -142,4 +149,11 @@ type Control struct {
 	ElapsedMs         int64   `json:"elapsed_ms,omitempty"`           // exit (probe trip)
 	PruneTTLHours     int     `json:"prune_ttl_hours,omitempty"`      // start
 	PruneMaxBytes     int64   `json:"prune_max_bytes,omitempty"`      // start
+
+	// Additive telemetry frame (T0; see telemetry.go).
+	Telemetry *TelemetryFrame `json:"telemetry,omitempty"` // telemetry
+
+	// Shared remote Go build cache pruning (T0 additive; older peers ignore).
+	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`     // start
+	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"` // start
 }

@@ -53,15 +53,27 @@ type testwaitScan struct {
 
 func testwaitModuleRoot() (string, error) {
 	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("testwait: source location unavailable")
+	if ok && filepath.IsAbs(source) {
+		for dir := filepath.Dir(source); ; dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				return dir, nil
+			}
+			if filepath.Dir(dir) == dir {
+				return "", fmt.Errorf("testwait: no go.mod above source %s", source)
+			}
+		}
 	}
-	for dir := filepath.Dir(source); ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+	// -trimpath reports module-relative paths; fall back to the working tree.
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("testwait: working directory unavailable: %w", err)
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !info.IsDir() {
 			return dir, nil
 		}
 		if filepath.Dir(dir) == dir {
-			return "", fmt.Errorf("testwait: no go.mod above source %s", source)
+			return "", fmt.Errorf("testwait: no go.mod above working directory")
 		}
 	}
 }

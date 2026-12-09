@@ -28,6 +28,9 @@ func lockHistoryFixture(t *testing.T) (*Daemon, *wslockview.Projector, *wslockhi
 		t.Fatal(err)
 	}
 	d := &Daemon{endpoint: Endpoint{Token: "secret"}}
+	d.localLockLanes.profilePath = func() (string, error) {
+		return filepath.Join(root, "sys_lock_profile.json"), nil
+	}
 	d.SetLockService(wakeLockService{p})
 	h, err := wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName), wslockhistory.WithOnChange(d.LockHistoryChanged))
 	if err != nil {
@@ -106,7 +109,7 @@ func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
 	if v.Hosts[0].ID != "local" || v.Hosts[1].ID != "builder" || v.Hosts[1].Status != "connected" || v.Hosts[2].Status != "idle" {
 		t.Fatal(v.Hosts)
 	}
-	if len(v.Hosts[0].Slots) != 2 || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
+	if len(v.Hosts[0].Slots) != 2 || v.Hosts[0].Slots[0].Key != "default" || v.Hosts[0].Slots[1].Key != "heavy" || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
 		t.Fatal(v.Hosts)
 	}
 	_, _ = p.State()
@@ -416,5 +419,50 @@ func TestLockHistoryFinishPropagatesWave2aAndKeepsRAMBudget(t *testing.T) {
 	_, laneAfter := p.CountFileIO()
 	if h.Ops() != opsBefore || laneAfter.Opens != laneBefore.Opens || laneAfter.Reads != laneBefore.Reads {
 		t.Fatalf("read budget broken: ops %d->%d io %+v->%+v", opsBefore, h.Ops(), laneBefore, laneAfter)
+	}
+}
+
+func TestLockExternalReleasedHistory(t *testing.T) {
+	d, p, h, root := lockHistoryFixture(t)
+	holder := dashboardLockDomain(t)
+	l, err := wslock.New(filepath.Join(root, "heavy"), wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	lease, err := l.Acquire(context.Background(), holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer holder.Fence(context.Background())
+	id := holder.Identity().Domain
+	if _, err := p.State(); err != nil {
+		t.Fatal(err)
+	}
+	// Empty the helper domain before normal protocol release; the projector
+	// still holds its last live snapshot and observes only the disappearance.
+	if err := holder.Fence(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	w := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:12", "")
+	var v locksView
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	rows := h.Snapshot().Entries
+	if len(rows) != 1 || rows[0].AttemptID != id || rows[0].Outcome != wslock.OutcomeReleased || !rows[0].External || rows[0].PID != holder.Identity().PID || rows[0].Owner != "unknown external" {
+		t.Fatal(rows)
+	}
+	if len(v.History) != 1 || !v.History[0].External || v.History[0].PID != rows[0].PID {
+		t.Fatal(v.History)
+	}
+	d.RecordLockFinished(execjob.LockFinish{Domain: id, Lane: "heavy", Outcome: wslock.OutcomeFenced})
+	d.drainExternalGone(p)
+	if rows = h.Snapshot().Entries; len(rows) != 1 || rows[0].Outcome != wslock.OutcomeFenced {
+		t.Fatal(rows)
 	}
 }

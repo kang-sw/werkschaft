@@ -74,7 +74,7 @@ func TestNativeFirstSteerForPreferNativeSubagentLead(t *testing.T) {
 	want := "Use your native subagent tool for exploration and research that needs no ws tools; it runs at your harness's default model, so when a question needs a specific tier, use a read-only ws `agent.spawn` subagent at an external-harness tier instead. " +
 		wantHostedSpawnSteer + " " +
 		"Pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed. An agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier. " +
-		"A native subagent is one-shot: ask a follow-up of a new one; `mailbox.send` continues hosted children."
+		"A native subagent is one-shot: ask a follow-up of a new one."
 	if steer != want {
 		t.Fatalf("agy lead steer =\n%s\nwant\n%s", steer, want)
 	}
@@ -220,7 +220,7 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 		"The user runs one as that dashboard command, which sends you its playbook; you run one by reading it with the ws `playbook.read` tool and following it. " +
 		"The workflow manual below is binding and stays in this prompt across compaction. " +
 		"Use the session state delivered with your first turn or in a `## Hosted Session Restore` bundle: it already carries fresh `## Session State` after compaction or daemon restart, so do not call `workflow_state` right after receiving one. " +
-		"Call the ws `workflow_state` tool with this key only for mid-session refreshes, if a restore bundle reports a render error, or where the manual says to invoke `/lead-revive`.\n\n" +
+		"Call the ws `workflow_state` tool with this key only for mid-session refreshes or if a restore bundle reports a render error.\n\n" +
 		"# Workflow Manual\nrendered\n"
 	if prompt := appendedPrompt(t, h.holders.spawned(holder).Argv); prompt != withWhiteboardLeadSplit(wantPrompt) {
 		t.Fatalf("lead prompt =\n%s\nwant\n%s", prompt, withWhiteboardLeadSplit(wantPrompt))
@@ -300,10 +300,10 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 	})
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "go", Tier: "small", Authority: "read-only", SystemPrompt: "You are the cache probe."})
 	text := instructionsOf(t, h.backend.start(0))
-	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call. " +
+	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.record(a).Root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
-		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`. " +
-		"Never use the native `Agent` tool. " + wantHostedSpawnSteer + "\n"
+		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " +
+		"Never use the native `Agent` tool. " + wantHostedSpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
 	}
@@ -414,8 +414,8 @@ func TestAgySubagentConfigOverridesSteer(t *testing.T) {
 					t.Errorf("steer unexpectedly contains %q:\n%s", banned, got)
 				}
 			}
-			if workerGot := r.subagentSteer(Record{Backend: BackendAgy, Profile: AgentWorkerProfile(BackendAgy), Root: root}); workerGot != "" {
-				t.Fatalf("worker steer = %q, want empty", workerGot)
+			if workerGot := r.subagentSteer(Record{Backend: BackendAgy, Profile: AgentWorkerProfile(BackendAgy), Root: root}); workerGot != wantHostedSpawnSteer {
+				t.Fatalf("worker steer = %q, want hosted spawn guidance", workerGot)
 			}
 		})
 	}

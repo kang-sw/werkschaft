@@ -170,3 +170,52 @@ func TestRemoteWave2aMultiSlotExclusivePriorityAndCopy(t *testing.T) {
 		t.Fatalf("remote Slots aliased cache: %+v %v", s2, err)
 	}
 }
+
+func TestRemoteHeldSnapshotRestoresQueuedOnly(t *testing.T) {
+	for _, phase := range []string{"queued", "syncing", "running", "fetching"} {
+		t.Run(phase, func(t *testing.T) {
+			p, err := New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			own, peer := uuid.NewString(), uuid.NewString()
+			p.Track(own, execjob.LockMeta{Profile: "build", Lane: "heavy"})
+			if phase != "queued" {
+				raw, _ := json.Marshal(map[string]any{"state": phase})
+				if err := p.Wake(WakeMeta{Domain: own, Profile: "build", Lane: "heavy", Event: phase, Remote: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, _ := json.Marshal(map[string]any{"state": "running", "lanes": map[string]wslock.Snapshot{"heavy": {Attempts: []wslock.Attempt{{ID: own, Phase: "held", Slots: []int{0}, Liveness: wslock.Alive}}}}})
+			wake := WakeMeta{Domain: peer, Profile: "build", Lane: "heavy", Event: "running", Remote: raw}
+			if err := p.Wake(wake); err != nil {
+				t.Fatal(err)
+			}
+			s, err := p.State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := 0
+			for _, a := range s.Remote[0].Attempts {
+				if a.Domain == own {
+					found++
+					want := phase
+					if phase == "queued" {
+						want = "running"
+					}
+					if a.State != want || len(a.Slots) != 1 || a.Slots[0] != 0 || a.Slot != 0 || a.StartedAt != 0 {
+						t.Fatalf("attempt=%+v", a)
+					}
+				}
+			}
+			if found != 1 {
+				t.Fatalf("own attempt matches=%d, want 1", found)
+			}
+			rev := p.Revision()
+			if err := p.Wake(wake); err != nil || p.Revision() != rev {
+				t.Fatal("replay churn", err)
+			}
+		})
+	}
+}

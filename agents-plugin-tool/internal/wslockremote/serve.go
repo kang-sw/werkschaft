@@ -119,7 +119,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	case "sftp_push":
 		return serveSftpPush(ctx, ch, root, target, rel, w.Excludes, policy)
 	case "rsync_prepare":
-		return serveRsyncPrepare(ctx, ch, target, w.Excludes, policy)
+		return serveRsyncPrepare(ctx, ch, target, rel, w.Excludes, policy)
 	case "tar_pull":
 		return serveTarPull(ctx, ch, root, rel)
 	}

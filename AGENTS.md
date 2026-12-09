@@ -32,12 +32,16 @@ Read at every session start, before other action:
   push back.
 - **Dogfood surprises get fixed, not parked.** When a ws tool behaves contrary
   to reasonable caller expectations during dogfooding, fix it in the same
-  change if the fix is small and within the current task's scope. Otherwise do
-  not create an `idea/` ticket: a worker reports the surprise to its lead in
-  its result, and the lead either promotes it to a `ready/` ticket at the next
-  merge point so it is fixed in the next cycle, or raises it to the user as a
-  whiteboard topic. Interrupt the workflow only when the surprise blocks
-  progress or changes the user-visible outcome.
+  change only when the fix is small and within the current task's scope.
+  Whenever a worker or subagent encounters a ws tool bug, unexpected behavior,
+  or workflow friction outside its current task's scope, it must report a
+  `dogfood_surprises:` item in its result with the symptom, tool or path, and
+  workaround used, even when the workaround succeeds and the worker is not
+  blocked. A lead receiving `dogfood_surprises:` must not drop it or park it in
+  `idea/`; the lead immediately spins up a parallel small delegate in a
+  separate worktree, promotes a `ready/` ticket, or opens a whiteboard topic.
+  Interrupt the active workflow only when the surprise blocks progress or
+  changes the user-visible outcome.
 - **Actions over words.** Prefer "Fixed. [what changed]" or the diff. Skip
   filler.
 

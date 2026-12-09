@@ -29,7 +29,12 @@ func FetchPaths(ctx context.Context, op Opener, localRoot string, paths []string
 // FetchPathsStatus attempts every declared path and retains the payload's result
 // separately. Only explicit missing replies count as missing paths.
 func FetchPathsStatus(ctx context.Context, op Opener, localRoot string, paths []string) wslock.FetchStatus {
-	status := wslock.FetchStatus{State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
+	return FetchPathsStatusTo(ctx, op, localRoot, paths, "")
+}
+
+// FetchPathsStatusTo extracts under a confined local directory prefix.
+func FetchPathsStatusTo(ctx context.Context, op Opener, localRoot string, paths []string, dest string) wslock.FetchStatus {
+	status := wslock.FetchStatus{Dest: dest, State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
 	if len(paths) == 0 {
 		return status
 	}
@@ -38,6 +43,13 @@ func FetchPathsStatus(ctx context.Context, op Opener, localRoot string, paths []
 	if err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
 		return status
+	}
+	if dest != "" {
+		root, err = ensureDir(root, dest)
+		if err != nil {
+			status.State, status.Error = wslock.FetchFailed, err.Error()
+			return status
+		}
 	}
 	var failures []error
 	for _, name := range paths {
@@ -115,4 +127,18 @@ func serveTarPull(ctx context.Context, ch *Channel, root, name string) error {
 	}
 	_, err = io.Copy(io.Discard, ch)
 	return err
+}
+
+// ValidateFetchDest keeps destination prefixes local to remote fetch requests.
+func ValidateFetchDest(profile string, paths []string, dest string) error {
+	if dest == "" {
+		return nil
+	}
+	if profile == "" || len(paths) == 0 {
+		return fmt.Errorf("fetch_dest requires a remote profile and fetch_paths")
+	}
+	if _, err := ValidateRelPath(dest); err != nil {
+		return fmt.Errorf("fetch_dest: %w", err)
+	}
+	return nil
 }

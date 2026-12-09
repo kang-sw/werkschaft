@@ -35,7 +35,17 @@ type syncMessage struct {
 	Error        string   `json:"error,omitempty"`
 	Stage        string   `json:"stage,omitempty"` // sftp_push: worker-owned absolute staging directory
 	Archive      bool     `json:"archive,omitempty"`
+	// LazyHash (sftp_push, T0 FeatureSyncLazyHash): set on the controller
+	// header to request a manifest without upfront file hashes; echoed on the
+	// worker's Stage reply when honored. Only an acknowledged request adds the
+	// candidate hash round-trip; older peers omit or ignore the field.
+	LazyHash bool `json:"lazy_hash,omitempty"`
 }
+
+// fileHashObserver is a test seam observing every content hash; nil in
+// production. Observers must be goroutine-safe: controller and worker hash
+// concurrently in in-process fixtures.
+var fileHashObserver func(root, name string)
 
 // Length-delimited JSON avoids a decoder reading ahead into the following tar.
 func writeMessage(w io.Writer, m syncMessage) error {
@@ -219,6 +229,9 @@ func validateEntry(e entry) error {
 }
 
 func fileHash(ctx context.Context, root, name string) (string, error) {
+	if observe := fileHashObserver; observe != nil {
+		observe(root, name)
+	}
 	p, i, err := safeInfo(root, name)
 	if err != nil {
 		return "", err

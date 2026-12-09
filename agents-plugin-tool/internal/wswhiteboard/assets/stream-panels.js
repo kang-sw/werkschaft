@@ -232,11 +232,10 @@
     restorePanel: function (p) { return !!panelState && panelState.restore(p); },
     panelToggle: function (p) { return !!panelState && panelState.toggle(p); },
     watch: kit.watch, unwatch: kit.unwatch, sweep: sweepHistory, seen: kit.seen, keep: kit.keep, pin: kit.pin, pinning: kit.pinning, place: kit.place, keeping: kit.keeping, jump: kit.jump, bands: kit.bands, snapshot: kit.snapshot, rendered: kit.rendered, own: kit.own };
-  // An entry's clock shows its relative time on hover, computed when shown
-  // so it never goes stale (ago.js's wording), then the local date and time.
+  // Keep the exact local timestamp visible on hover after live updates.
   document.addEventListener('mouseover', function (e) {
     var t = e.target && e.target.closest && e.target.closest('time.entry-at[data-at]');
-    if (t && window.wbAgoText) t.title = window.wbAgoText(+t.getAttribute('data-at')) + ' · ' + (t.getAttribute('data-stamp') || '');
+    if (t && t.getAttribute('data-stamp')) t.title = t.getAttribute('data-stamp');
   });
   // A paired card's header is a real button: Enter and Space arrive as its
   // click, and the tools beside it never reach this handler.

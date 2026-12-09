@@ -343,6 +343,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 		_ = p.Close()
 		return nil, fmt.Errorf("agy backend: %w", err)
 	}
+	reportInjectedPrompt(spec, p.promptBytes)
 	return p, nil
 }
 

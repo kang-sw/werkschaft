@@ -448,6 +448,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.Tier = prev.Tier
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
+	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
 	c.rec.PendingCompaction = clonePendingCompaction(prev.PendingCompaction)
 }
 

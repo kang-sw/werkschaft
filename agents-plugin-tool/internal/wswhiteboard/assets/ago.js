@@ -5,12 +5,16 @@
   // snapshot, writes the HH:MM alone and does not run this. The dashboard
   // re-runs this after every board swap, so it keeps a single timer. Body
   // ages share this refresh; opaque frames load their own copy for tooltips.
-  // text is the relative time of at (Unix ms); a stream entry's clock shows
-  // it on hover (stream.js).
+  // text is the relative time of at (Unix ms); exact local stamps stay in title.
   function text(at, now) {
-    var m = Math.floor(((now === undefined ? Date.now() : now) - at) / 60000);
+    var m = Math.floor(Math.max(0, (now === undefined ? Date.now() : now) - at) / 60000);
+    var d = Math.floor(m / 1440);
     return m < 1 ? wsT("js.wb.ago.now") : m < 60 ? wsT("js.wb.ago.min", m) :
-      m < 1440 ? wsT("js.wb.ago.hour", Math.floor(m / 60)) : wsT("js.wb.ago.day", Math.floor(m / 1440));
+      m < 1440 ? wsT("js.wb.ago.hour", Math.floor(m / 60)) :
+      d < 7 ? wsT("js.wb.ago.day", d) :
+      d < 30 ? wsT("js.wb.ago.week", Math.floor(d / 7)) :
+      d < 365 ? wsT("js.wb.ago.month", Math.min(11, Math.max(1, Math.floor(d / 30)))) :
+      wsT("js.wb.ago.year", Math.floor(d / 365));
   }
   function put(n, value) { if (n.textContent !== value) n.textContent = value; }
   function span(cls, value) {
@@ -144,18 +148,17 @@
   // fallback: an absent body time stays unknown in the gutter.
   function bodyText(at, now) {
     var ms = at ? Date.parse(at) : NaN;
-    if (!isFinite(ms)) return wsT("js.wb.body.unknown");
+    if (!isFinite(ms) || ms <= 0) return wsT("js.wb.body.unknown");
     if (now === undefined) now = Date.now();
-    var days = Math.floor((now - ms) / 86400000);
-    var age = days >= 365 ? wsT("js.wb.body.year", Math.floor(days / 365)) :
-      days >= 30 ? wsT("js.wb.body.month", Math.floor(days / 30)) : text(ms, now);
-    return wsT("js.wb.body.updated", age);
+    return wsT("js.wb.body.updated", text(ms, now));
   }
   function ago(root) {
     if (document.hidden || document.documentElement.hasAttribute("data-animation-paused")) return;
     var now = Date.now();
     Array.prototype.forEach.call(root.querySelectorAll("time.tago[data-at]"), function (t) {
-      put(t, text(+t.getAttribute("data-at"), now));
+      var at = +t.getAttribute("data-at");
+      if (!isFinite(at) || at <= 0) return;
+      put(t, text(at, now));
     });
     Array.prototype.forEach.call(root.querySelectorAll("[data-body-age]"), function (t) {
       if (t.wbBodyAgePinned) return;
@@ -164,13 +167,17 @@
       var held = frame && frame.wbBodyAgeHold;
       put(t, held ? held.text : bodyText(t.getAttribute("data-body-at"), now));
     });
-    // History entry times: relative within the first hour, then the server
-    // clock cached on first sight. data-at/data-stamp stay the exact time.
+    // History clocks retain the exact server stamp while their labels age.
     Array.prototype.forEach.call(root.querySelectorAll("time.entry-at[data-at]"), function (t) {
       var raw = t.getAttribute("data-at"), at = +raw;
-      if (!raw || !isFinite(at)) return;
-      if (t._wbClock === undefined) t._wbClock = t.textContent;
-      put(t, now - at < 3600000 ? text(at, now) : t._wbClock);
+      if (!raw || !isFinite(at) || at <= 0) return;
+      put(t, text(at, now));
+    });
+    Array.prototype.forEach.call(root.querySelectorAll(".wb-range-at[data-from-at][data-to-at]"), function (t) {
+      var from = t.getAttribute("data-from-at"), to = t.getAttribute("data-to-at");
+      if (!from || !to || !isFinite(+from) || !isFinite(+to) || +from <= 0 || +to <= 0) return;
+      var a = text(+from, now), b = text(+to, now);
+      put(t, a === b ? a : a + "–" + b);
     });
     if (root.matches && root.matches("section.topic[data-topic]")) badge(root, now);
     Array.prototype.forEach.call(root.querySelectorAll("section.topic[data-topic]"), function (topic) { badge(topic, now); });

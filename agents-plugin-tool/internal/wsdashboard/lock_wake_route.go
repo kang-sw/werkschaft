@@ -158,6 +158,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	d.drainExternalGone(p)
 	if before != p.Revision() {
 		d.ExecJobsChanged()
 	}

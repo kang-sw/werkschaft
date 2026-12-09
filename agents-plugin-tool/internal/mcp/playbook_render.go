@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	workflowManualStandaloneInvariant = "> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, before any other workflow action, invoke `{{.SkillNamespace}}:lead-revive` once with that key."
+	workflowManualHostedInvariant     = "> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, resume from the `## Session State` the host delivers; no recovery command is needed."
+
 	fullOnlyStart   = "<!-- ws:full-only:start -->"
 	fullOnlyEnd     = "<!-- ws:full-only:end -->"
 	wsflowOnlyStart = "<!-- ws:wsflow-only:start -->"
@@ -147,7 +150,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	// Hosted leads with playbook commands and agent.spawn children delegate
 	// through the daemon, where their effective tool surface allows it.
 	daemonAgents := false
-	if s.agentListed() && s.toolAllowed("agent.spawn") && s.toolAllowed("mailbox.send") {
+	if s.agentListed() && s.toolAllowed("agent.spawn") {
 		if (s.connectionOf(harness).ClientDaemonAgents && s.clientPiDaemonAgents()) || descriptor.playbookCommands {
 			daemonAgents = true
 		} else if callerKey != "" {
@@ -195,6 +198,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		return "", "", wsrsrc.ErrPlaybookNotFound{Name: name}
 	}
 	if descriptor.playbookCommands {
+		if name == workflowManualPlaybookName {
+			pb.Body = strings.ReplaceAll(pb.Body, workflowManualStandaloneInvariant, workflowManualHostedInvariant)
+		}
 		// Its sessions have no ws skills: a skill reference names the
 		// dashboard command that runs the playbook (skillRef).
 		pb.Body = strings.ReplaceAll(pb.Body, "{{.SkillNamespace}}:", "/")
@@ -231,7 +237,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			body = spawnOnlyManual(body, s.runtimeNamespace(), policy.AvoidSameHarnessSpawn)
 		}
 	}
-	if pb.Meta.Delegates {
+	if pb.Meta.Delegates && pb.Meta.Mailbox {
 		spawnedWith := ""
 		if nativeFirst {
 			spawnedWith = s.runtimeNamespace() + "/agent.spawn` or `" + s.runtimeNamespace() + "/agent.spawn_playbook"
@@ -241,7 +247,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 
 	// Unit 1: render-minted child key — only when caller is lead (mintRoot != "").
 	if strings.TrimSpace(mintRoot) != "" {
-		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok {
+		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok && !(daemonAgents && childScope == roleDelegate) {
 			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey})
 			if err != nil {
 				return "", "", fmt.Errorf("mint child session key: %w", err)
@@ -258,13 +264,12 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			// A worker-role child of a daemon agent.spawn caller holds two keys:
 			// the delegate-scoped spawn key its system prompt names (which its
 			// todo, agenda and compaction restore are bound to) and this
-			// lead-scoped key. The lead-scoped key reaches only the lead-only
-			// tools the spawn key is refused. Every other role, and a
-			// native-subagent caller whose spliced key is the only key, keeps
-			// the single-key wording; a sublead must use its key for every call.
+			// lead-scoped key for tools needing that additional scope.
+			// Hosted delegates use only the runner key; native renders keep
+			// the rendered key as their single credential.
 			keyUse := "Use this key in all ws tool calls."
-			if daemonAgents && strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == "worker" {
-				keyUse = "Your system prompt's spawn key is your session key for every ws call; use this lead-scoped key only for a lead-only tool the spawn key is refused (for example `tickets.sage_stamp`)."
+			if daemonAgents && childScope == roleLead {
+				keyUse = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 			}
 			body = playbookCredential(childKey, keyUse) + body
 		}
@@ -282,6 +287,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		return "", "", err
 	}
 
+	if !selfExecuted && !pb.Meta.Delegates {
+		body = wsagent.PlaybookNoDelegatesMarker + "\n" + body
+	}
 	if !selfExecuted && !pb.Meta.Mailbox {
 		body = wsagent.PlaybookNoMailboxMarker + "\n" + body
 	}

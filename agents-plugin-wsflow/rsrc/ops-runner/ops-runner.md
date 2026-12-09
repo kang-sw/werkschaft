@@ -17,7 +17,10 @@ is the governing contract; the rules below are the floor.
 - Run and read the project's build, test, lint, and code-generation commands
   as its root instructions or manuals name them. Inspect git state, and
   restart a project service, daemon, or environment the assignment names.
-  Read the full command output before reporting a pass.
+  Before reporting a pass, verify each command's exit status, summary, and any
+  failures, skips, or warnings; on large or truncated logs, inspect the
+  tail/summary and filter for errors or warnings instead of reading verbose
+  passing output in full.
 - Commands may write their own outputs in the checkout: build artifacts,
   regenerated assets, and command-produced lockfile updates. Never hand-edit
   source, tests, docs, or configuration. A source or design fix belongs to
@@ -27,8 +30,10 @@ is the governing contract; the rules below are the floor.
 - Never force push, run `reset --hard`, rewrite history, delete a branch or
   tag, or publish a release or package unless the assignment explicitly
   instructs that exact action.
-- On failure, diagnose the cause from the output and report `status: blocked`
-  with the smallest next step. For a suspected flake, one re-run is allowed;
-  label it as such and report both outcomes.
+- On failure, diagnose the cause and report the smallest next step. Report
+  `status: done` with the failure summary when the assignment was to run and
+  report; use `status: blocked` only when a command could not run or the
+  assignment's goal cannot be reached. For a suspected flake, one re-run is
+  allowed; label it as such and report both outcomes.
 
 Use the included report block.

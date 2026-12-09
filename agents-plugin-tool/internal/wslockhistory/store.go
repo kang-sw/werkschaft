@@ -34,6 +34,8 @@ var ErrStoreClosed = errors.New("execution history store is closed")
 // controller's payload clock, which takes precedence over the holder's clock.
 // It is persisted separately so merge order is stable across daemon restarts.
 type Entry struct {
+	External      bool                `json:"external,omitempty"`
+	PID           int                 `json:"pid,omitempty"`
 	AttemptID     string              `json:"attempt_id"`
 	HostID        string              `json:"host_id"`
 	Lane          string              `json:"lane"`
@@ -266,6 +268,16 @@ func normalize(e Entry) (Entry, error) {
 }
 func merge(old, next Entry) Entry {
 	out := old
+	out.External = old.External || next.External
+	if out.PID == 0 {
+		out.PID = next.PID
+	}
+	if old.ExecID != "" || next.ExecID != "" {
+		out.External = false
+		if next.ExecID != "" && next.Owner != "" {
+			out.Owner = next.Owner
+		}
+	}
 	out.Outcome = wslock.MergeOutcome(old.Outcome, next.Outcome)
 	fill := func(dst *string, src string) {
 		if *dst == "" {

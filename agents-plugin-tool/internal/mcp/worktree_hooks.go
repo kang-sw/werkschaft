@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -96,6 +97,7 @@ func runWorktreeHooks(ctx context.Context, point string, hooks []worktreeProfile
 }
 
 func execWorktreeHook(ctx context.Context, dir string, argv []string, env worktreeHookEnv, run *worktreeHookRun) (string, error) {
+	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, worktreeHookTimeout)
 	defer cancel()
 	base, bin := os.Environ(), argv[0]
@@ -121,13 +123,16 @@ func execWorktreeHook(ctx context.Context, dir string, argv []string, env worktr
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.WaitDelay = 5 * time.Second
+	configureWorktreeCommand(cmd)
 	err := cmd.Run()
 	run.ExitCode = -1
 	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
 		run.ExitCode = cmd.ProcessState.ExitCode()
 	}
 	switch {
+	case parentCtx.Err() != nil:
+		run.ExitCode = -1
+		return out.String(), fmt.Errorf("worktree operation cancelled: %w", parentCtx.Err())
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		run.ExitCode = -1
 		return out.String(), fmt.Errorf("timed out after %s", worktreeHookTimeout)
@@ -251,4 +256,40 @@ func unpreservedIgnoredPaths(ctx context.Context, runner wsgit.Runner, wtPath st
 		}
 	}
 	return ignored, nil
+}
+
+// configureWorktreeCommand makes cancellation end descendants before reservations
+// are cleared. WaitDelay also bounds inherited output pipes after parent exit.
+func configureWorktreeCommand(cmd *exec.Cmd) {
+	configureWorktreeProcessGroup(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return execjob.KillTree(cmd.Process.Pid)
+	}
+	cmd.WaitDelay = 5 * time.Second
+}
+
+// wsgit cannot import execjob (execjob already imports wsgit). Keep its general
+// runner intact and configure Phase B's concrete subprocesses at this boundary,
+// preserving an injected Output callback such as worktree identity invalidation.
+func worktreePhaseRunner(runner wsgit.Runner) wsgit.Runner {
+	r, ok := runner.(wsgit.ExecRunner)
+	if !ok {
+		return runner
+	}
+	output := r.Output
+	r.Output = func(ctx context.Context, cmd *exec.Cmd, args []string) ([]byte, error) {
+		configureWorktreeCommand(cmd)
+		if output != nil {
+			return output(ctx, cmd, args)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return out, nil
+	}
+	return r
 }

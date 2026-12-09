@@ -283,3 +283,13 @@ func renderNamed(t *testing.T, name string, data any) string {
 	}
 	return buf.String()
 }
+
+// The index uses IndexRow and must retain its policy/check count contract.
+func TestIndexSessionRowPolicyCount(t *testing.T) {
+	for _, n := range []int{0, 2} {
+		html := renderNamed(t, "srow", IndexRow{ReplyID: "index", Live: true, HasBoard: true, CountPolicy: n})
+		if strings.Contains(html, `class="chip policy"`) != (n > 0) {
+			t.Fatalf("count=%d: %s", n, html)
+		}
+	}
+}

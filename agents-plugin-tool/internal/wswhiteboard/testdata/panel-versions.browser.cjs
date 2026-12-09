@@ -86,11 +86,23 @@ async function tab(b, width) {
       assert(v1.historical && !v1.open && !v2.historical && v2.open, 'the earlier version folds in place; the latest stays open');
       const meta = await p.evaluate(([a, b]) => {
         const q = (id, s) => document.getElementById(id).querySelector(s);
+        // Compare link prose independently of the ticking relative labels.
+        const prose = node => {
+          const copy = node.cloneNode(true);
+          copy.querySelectorAll('time.entry-at').forEach(clock => {
+            assertClock(clock);
+            clock.textContent = clock.getAttribute('data-stamp').slice(-5);
+          });
+          return copy.textContent;
+        };
+        function assertClock(clock) {
+          if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(clock.title) || clock.title !== clock.getAttribute('data-stamp') || !(+clock.getAttribute('data-at') > 0)) throw new Error('invalid version clock metadata');
+        }
         return {
           ver: [q(a, '.pfver').textContent, q(b, '.pfver').textContent],
-          newer: [q(a, '.pfnewer').textContent, q(a, '.pfnewer').getAttribute('href')],
+          newer: [prose(q(a, '.pfnewer')), q(a, '.pfnewer').getAttribute('href')],
           exact: q(a, '.pfexact').getAttribute('href'), latest: q(b, '.mref').getAttribute('href'),
-          prev: [q(b, '.pfprev a').textContent, q(b, '.pfprev a').getAttribute('href')],
+          prev: [prose(q(b, '.pfprev a')), q(b, '.pfprev a').getAttribute('href')],
           name: q(a, '.pfname').textContent, events: document.body.textContent.includes('re-posted'),
         };
       }, [v1.id, v2.id]);
@@ -125,7 +137,9 @@ async function tab(b, width) {
       await p.waitForTimeout(200);
       const old = await p.evaluate(id => {
         const a = document.getElementById(id), d = a.querySelector('.entry-panel');
-        return { open: d.open, note: a.querySelector('.pfoldnote').textContent.replace(/\s+/g, ' ').trim() };
+        const note = a.querySelector('.pfoldnote').cloneNode(true);
+        note.querySelectorAll('time.entry-at').forEach(clock => { clock.textContent = clock.getAttribute('data-stamp').slice(-5); });
+        return { open: d.open, note: note.textContent.replace(/\s+/g, ' ').trim() };
       }, v1.id);
       old.body = await p.frameLocator(`#${v1.id} iframe.doc-frame`).locator('.doc-body').innerText();
       assert(old.open && old.note === '이전 버전 v1 · 09:05의 내용입니다. 최신은 v2 · 09:55 ↓' && old.body.includes('생성 UI: 대기'), JSON.stringify(old));

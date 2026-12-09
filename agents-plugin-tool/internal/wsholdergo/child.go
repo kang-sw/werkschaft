@@ -667,7 +667,7 @@ func (s *Service) terminate(ctx context.Context, c *child, grace time.Duration) 
 	}
 	s.mu.Unlock()
 	if !s.waitFor(ctx, c.done, 2*time.Second) {
-		return refusal("cleanup_pending", "owned child has not completed cleanup")
+		return refusal("cleanup_pending", "owned child has not completed cleanup (cleanup in flight; retry exec.stop or exec.tail — the job ends stopped once the process tree drains)")
 	}
 	return nil
 }

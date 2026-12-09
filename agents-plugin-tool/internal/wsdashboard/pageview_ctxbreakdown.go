@@ -24,10 +24,9 @@ const (
 	donutCenter = 60
 )
 
-// ctxSliceKeys are the stacked-bar and legend order: gray "base" sits first
-// (leftmost) so colored slices form the visible right tip against the track;
-// "other" shows only when it has tokens.
-var ctxSliceKeys = []string{"base", "ws", "file", "exec", "agent", "mailbox", "other"}
+// ctxSliceKeys order the bar, donut and legend; the injected prompt precedes
+// gray base. Prompt and other slices appear only when they have tokens.
+var ctxSliceKeys = []string{"ws_prompt", "base", "ws", "file", "exec", "agent", "mailbox", "other"}
 
 // CtxBreakdownView is the popover's chart: Available is false without byte
 // telemetry, so only the numeric summary and a note show.
@@ -52,7 +51,7 @@ func ctxBreakdownView(b *wslive.ContextBreakdown) *CtxBreakdownView {
 		return nil
 	}
 	v := &CtxBreakdownView{}
-	vals := map[string]int64{"ws": b.WS, "file": b.File, "exec": b.Exec, "agent": b.Agent, "mailbox": b.Mailbox, "other": b.Other, "base": b.Base}
+	vals := map[string]int64{"ws_prompt": b.WSPrompt, "ws": b.WS, "file": b.File, "exec": b.Exec, "agent": b.Agent, "mailbox": b.Mailbox, "other": b.Other, "base": b.Base}
 	for _, k := range ctxSliceKeys {
 		v.Total += max(vals[k], 0)
 	}
@@ -61,7 +60,7 @@ func ctxBreakdownView(b *wslive.ContextBreakdown) *CtxBreakdownView {
 	}
 	v.Available = true
 	for _, k := range ctxSliceKeys {
-		if k == "other" && vals[k] <= 0 {
+		if (k == "other" || k == "ws_prompt") && vals[k] <= 0 {
 			continue
 		}
 		v.Rows = append(v.Rows, CtxRow{Key: k, Tokens: max(vals[k], 0)})
@@ -156,6 +155,8 @@ func approxTokens(n int64) string {
 
 func ctxCategoryLabel(lang, key string) string {
 	switch key {
+	case "ws_prompt":
+		return wsi18n.T(lang, "band.ctx.bd.ws_prompt")
 	case "ws":
 		return wsi18n.T(lang, "band.ctx.bd.ws")
 	case "file":
@@ -258,14 +259,23 @@ func pctText(tokens int64, pct int) string {
 // withCtxBreakdown is snap with the daemon's active-window breakdown attached
 // to its context usage. The snapshot may be shared and cached, so the change
 // is made on copies. A ring with no tracked window (an external adapter's)
-// attaches an empty breakdown: the popover then states it is unavailable.
-func withCtxBreakdown(snap *wslive.Snapshot, ringDir string) *wslive.Snapshot {
+// is unavailable unless resident launch metadata supplies a prompt estimate.
+func withCtxBreakdown(snap *wslive.Snapshot, ringDir string, injectedPromptBytes int) *wslive.Snapshot {
 	if snap == nil || snap.Usage == nil || snap.Usage.Context == nil {
 		return snap
 	}
 	b := wslive.ContextBreakdownFor(ringDir, snap.Usage.Context.Tokens)
 	if b == nil {
 		b = &wslive.ContextBreakdown{}
+	}
+	if snap.Usage.Context.Tokens != nil && *snap.Usage.Context.Tokens > 0 {
+		used := b.WS + b.File + b.Exec + b.Agent + b.Mailbox + b.Other
+		rem := max(*snap.Usage.Context.Tokens-used, 0)
+		if injectedPromptBytes > 0 {
+			b.WSPrompt = min((int64(injectedPromptBytes)+2)/4, rem)
+		}
+		b.Base = rem - b.WSPrompt
+		b.HasData = b.HasData || b.WSPrompt > 0
 	}
 	s, u, c := *snap, *snap.Usage, *snap.Usage.Context
 	c.Breakdown = b

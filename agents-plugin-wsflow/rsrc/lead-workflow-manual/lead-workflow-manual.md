@@ -14,9 +14,7 @@ variables:
 ---
 # Workflow Manual
 
-> **Session invariant:** keep `session_key` verbatim across compaction. After
-> compaction or continuation, before any other workflow action, invoke
-> `{{.SkillNamespace}}:lead-revive` once with that key.
+> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, before any other workflow action, invoke `{{.SkillNamespace}}:lead-revive` once with that key.
 
 ## On: invoke
 
@@ -56,6 +54,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
 - When code and docs disagree or intent is unclear, ask {{.ExploreAgent}} to investigate, trace rationale via `{{.McpNamespace}}/rationale.query` (`{{.McpNamespace}}/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
+- **Blocker check:** when the user asks whether the discussion is blocked, separate user-blocking design questions from autonomous work (code hygiene, implementation-detail cleanup) and ticket-capture gaps using only the conversation and already-loaded context; report the blocking questions, the autonomous work, any capture gaps, and the best next workflow step without editing files or starting new investigation.
 - Propose `{{.SkillNamespace}}:lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
 ### Explanations and writing
@@ -122,6 +121,11 @@ Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 ### User alerts and alarms
 
 Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: runs finishing within 10s return a receipt next turn without waking; longer runs become exec jobs that wake on completion.
+
+### Peer leads
+
+- Mail opening with `[{{.McpNamespace}} note: from a peer lead session ...]` comes from a lead with your workflow authority that answers to its own user: ask it for outcomes as a fellow lead (it chooses the route, may push back, and owns the work it runs) and answer its requests the same way, never as its worker.
+- Find peer sessions via `{{.McpNamespace}}/mailbox.workspace_peers` or `{{.McpNamespace}}/conv.sessions` (`id:<reply-id>` addresses), or `{{.McpNamespace}}/mailbox.lookup_peers` for named inboxes (`{{.McpNamespace}}/doc`).
 
 <!-- ws:full-only:start -->
 ### User commands

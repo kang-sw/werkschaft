@@ -5,7 +5,12 @@
   //
   // The initial page load and /rail/events "locks" events read GET /api/locks
   // once (coalesced while a read is in flight), which syncs the pill and,
-  // while open, the timeline modal. Nothing polls.
+  // while open, the timeline modal. The lock view itself is never polled.
+  //
+  // Resource telemetry (GET /api/locks/metrics) is the one poll: scope=pill every
+  // 2 s while the page is shown and the modal is closed, scope=modal every 1.5 s
+  // while the modal is open and the page is shown. A 404/503 hides all readouts
+  // silently and backs the poll off; hiding the tab stops it at once.
   //
   // The modal (dashboard-locks-view.js) is built on first open. One 1 s timer
   // patches only live texts ([data-lk-*]) and runs only while the modal is
@@ -164,8 +169,16 @@
     if (width < minPct) left = Math.min(left, 100 - minPct);
     return { left: left, width: width };
   }
+  // The footer capsule counts local and remote holders apart: remote_active is
+  // the subset of active running on a remote host, and each host's queued waiters
+  // belong to that host's chip (queued[].host_id local = the local chip).
+  function lkPillSplit(v) {
+    var s = v && v.summary || {}, active = s.active || 0, remote = Math.min(active, s.remote_active || 0), queued = s.queued || 0;
+    var ql = (v && v.queued || []).filter(function (q) { return q.host_id === "local"; }).length;
+    return { local: active - remote, remote: remote, ql: Math.min(ql, queued), qr: Math.max(0, queued - ql), queued: queued, suspect: !!s.has_suspect, fencing: !!s.has_fencing, state: lkPillState(v) };
+  }
   function lkPillLabel(s) {
-    return String((s && s.active) || 0);
+    return String(Math.max(0, ((s && s.active) || 0) - ((s && s.remote_active) || 0)));
   }
   function lkPillState(v) {
     if (!v) return "idle";
@@ -193,7 +206,7 @@
     var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
     if (kind !== "history") parts.push(it.session_address);
     var sp = it.session_path;
-    if (sp) parts.push(sp.root_dir, sp.branch, sp.lead_label, (sp.subagents || []).join("\n"));
+    if (sp) parts.push(sp.root_dir, sp.branch, sp.worktree, sp.lead_label, (sp.subagents || []).join("\n"));
     return parts.join("\n").toLowerCase().indexOf(q) >= 0;
   }
   function lkStatusCls(kind, it) {
@@ -213,8 +226,227 @@
   }
   // --- end lk pure helpers
 
+  // --- lk telemetry pure helpers (GET /api/locks/metrics)
+  var LK_GIB = 1073741824, LK_MIB = 1048576, LK_WARM = 75, LK_HOT = 90;
+  function lkNum(n) { return typeof n === "number" && isFinite(n) ? n : null; }
+  // Load tone: calm below 75%, warm from 75%, hot from 90%.
+  function lkTone(pct) { return pct >= LK_HOT ? "hot" : pct >= LK_WARM ? "warm" : ""; }
+  function lkPctTxt(p) { return Math.round(p) + "%"; }
+  function lkFix(v) { return v < 10 ? v.toFixed(1) : String(Math.round(v)); }
+  // Bytes per second scaled to B/KB/MB/GB (1024 steps): {v, i}.
+  function lkScale(bps) {
+    var v = Math.max(0, +bps || 0), i = 0;
+    while (v >= 1024 && i < 3) { v /= 1024; i++; }
+    return { v: v, i: i };
+  }
+  // "R 12.4 · W 4.2 MB/s": both numbers share the unit of the larger one.
+  function lkIoPair(r, w) {
+    var i = lkScale(Math.max(r || 0, w || 0)).i, d = Math.pow(1024, i), f = function (x) { var v = Math.max(0, x || 0) / d; return i === 0 || v >= 100 ? String(Math.round(v)) : v.toFixed(1); };
+    return lkT("js.lk.tele.io.pair", f(r), f(w), ["B", "KB", "MB", "GB"][i]);
+  }
+  // "10M/s": the compact combined rate on a slot row.
+  function lkRateShort(bps) {
+    var s = lkScale(bps);
+    return (s.i === 0 ? String(Math.round(s.v)) : lkFix(s.v)) + ["B", "K", "M", "G"][s.i] + "/s";
+  }
+  function lkGiB(bytes, total) {
+    var g = (bytes || 0) / LK_GIB;
+    return total && g >= 10 ? String(Math.round(g)) : g.toFixed(1);
+  }
+  // The capsule's compact memory: used GiB only ("18.2G"), no total, no percent.
+  function lkMemG(bytes) { return ((bytes || 0) / LK_GIB).toFixed(1) + "G"; }
+  // "17.0 / 32G"
+  function lkMemPair(used, total) { return lkGiB(used) + " / " + lkGiB(total, true) + "G"; }
+  function lkSlotMem(bytes) {
+    return (bytes || 0) >= LK_GIB ? ((bytes / LK_GIB).toFixed(1) + "G") : Math.round((bytes || 0) / LK_MIB) + "M";
+  }
+  function lkMemPct(m) {
+    if (!m) return null;
+    var p = lkNum(m.mem_pct);
+    if (p != null) return p;
+    return m.mem_total_bytes > 0 ? (m.mem_used_bytes || 0) / m.mem_total_bytes * 100 : null;
+  }
+  function lkMemTip(m) {
+    var c = lkNum(m && m.cpu_pct);
+    return lkT("js.lk.tele.host.tip", c == null ? "—" : c.toFixed(1) + "%",
+      ((m.mem_used_bytes || 0) / LK_GIB).toFixed(1), ((m.mem_total_bytes || 0) / LK_GIB).toFixed(1));
+  }
+  function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
+  // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
+  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
+  function lkSeriesCollect() {
+    if (!lk.open || document.hidden) return;
+    var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
+    Object.keys(hosts).forEach(function (id) {
+      var m = hosts[id], ring = lkSeries[id] || [];
+      if (Array.isArray(m.series)) {
+        var source = m.series, stamp = lkSeriesSources[id];
+        var first = source.length && source[0] && source[0].ts, last = source.length && source[source.length - 1] && source[source.length - 1].ts;
+        // Fresh JSON arrays contain immutable ascending samples. Compare the
+        // watermark rather than copying and indexing unchanged history.
+        var unchanged = stamp && stamp.first === first && stamp.length === source.length && stamp.tail === JSON.stringify(source[source.length - 1]);
+        var overlap = !unchanged && stamp && lkSeriesLower(source, stamp.last, false);
+        if (unchanged) { /* Preserve the ring and index on idle poll ticks. */ }
+        else if (stamp && source.length >= stamp.length && stamp.length && source[overlap] && JSON.stringify(source[overlap]) === stamp.tail && first >= stamp.first) {
+          for (var at = overlap + 1; at < source.length; at++) ring.push(source[at]);
+          var drop = lkSeriesLower(ring, first, false);
+          if (drop) lkSeriesTrim(ring, drop);
+        } else if (!stamp || stamp.length !== source.length || stamp.tail !== JSON.stringify(source[source.length - 1])) ring = source.slice();
+        lkSeriesSources[id] = { first: first, last: last, length: source.length, tail: JSON.stringify(source[source.length - 1]) };
+      }
+      else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { return j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
+        var ts = Date.parse(m.sampled_at) || now;
+        if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
+      }
+      var head = 0;
+      while (head < ring.length && ring[head] !== null && ring[head].ts < now - LK_SERIES_MS) head++;
+      head = Math.max(head, ring.length - 57601);
+      if (head) lkSeriesTrim(ring, head);
+      if (ring.length && ring[ring.length - 1] && ring[ring.length - 1].ts > now) {
+        ring = ring.filter(function (p) { return p === null || p.ts <= now; });
+        // The source watermark includes samples not yet admitted by the clock.
+        // Reconsider that source next poll so clock catch-up can recover them.
+        delete lkSeriesSources[id];
+      }
+      lkSeries[id] = ring;
+      lkSeriesIndexed(lkSeries[id]);
+    });
+  }
+  // Extend the bounded min/max pyramid as samples arrive, never during gestures.
+  // Buckets retain extrema; a separate ordered edge index retains every gap
+  // boundary, including flat segments that would otherwise lose all vertices.
+  var LK_GRAPH_KEYS = ["cpu_pct", "mem_pct", "io"];
+  function lkSeriesEnvelope(points) {
+    if (points.length <= 2) return points;
+    var keep = [points[0], points[points.length - 1]];
+    LK_GRAPH_KEYS.forEach(function (key) {
+      var lo = null, hi = null;
+      points.forEach(function (p) {
+        if (lkNum(p[key]) == null) return;
+        if (!lo || p[key] < lo[key]) lo = p;
+        if (!hi || p[key] > hi[key]) hi = p;
+      });
+      if (lo) keep.push(lo, hi);
+    });
+    return keep.sort(function (a, b) { return a._lkIndex - b._lkIndex; }).filter(function (p, i, a) { return !i || p !== a[i - 1]; });
+  }
+  // Retire old leaves and whole buckets without cloning surviving points.
+  function lkSeriesTrim(series, count) {
+    var cached = lkSeriesCache.get(series);
+    if (cached) {
+      var removed = 0;
+      for (var i = 0; i < Math.min(count, cached.length); i++) if (series[i]) removed++;
+      cached.length = Math.max(0, cached.length - count);
+      cached.points.splice(0, removed);
+      cached.offset += removed;
+      cached.levels.forEach(function (level, lev) {
+        var base = Math.floor(cached.offset / Math.pow(2, lev)), drop = base - cached.bases[lev];
+        if (drop > 0) level.splice(0, drop);
+        cached.bases[lev] = base;
+      });
+      while (cached.edges.length && cached.edges[0]._lkIndex < cached.offset) cached.edges.shift();
+    }
+    series.splice(0, count);
+  }
+  function lkSeriesIndexed(series) {
+    var cached = lkSeriesCache.get(series), building = !cached;
+    if (!cached) {
+      cached = { points: [], levels: [[]], bases: [0], offset: 0, edges: [], length: 0, prev: null, segments: { cpu_pct: 0, mem_pct: 0, io: 0 } };
+      lkSeriesCache.set(series, cached);
+    }
+    for (; cached.length < series.length; cached.length++) {
+      var p = series[cached.length];
+      if (!p) { cached.prev = null; continue; }
+      var points = cached.points, prev = cached.prev;
+      var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: cached.offset + points.length, _lkSegments: {} });
+      LK_GRAPH_KEYS.forEach(function (key) {
+        if (!prev || p.ts - prev.ts > LK_GAP_MS || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
+        q._lkSegments[key] = cached.segments[key];
+      });
+      var before = points[points.length - 1], edges = cached.edges;
+      if (before && LK_GRAPH_KEYS.some(function (key) { return before._lkSegments[key] !== q._lkSegments[key]; })) {
+        if (edges[edges.length - 1] !== before) edges.push(before);
+        edges.push(q);
+      }
+      points.push(q); cached.prev = q;
+      var pos = cached.offset + points.length - 1, lev = 0;
+      cached.levels[0][pos - cached.bases[0]] = [q];
+      if (building) continue;
+      while (Math.pow(2, lev) < points.length || lev + 1 < cached.levels.length) {
+        var level = cached.levels[lev], parent = pos >>> 1;
+        if (!cached.levels[lev + 1]) { cached.levels.push([]); cached.bases.push(Math.floor(cached.offset / Math.pow(2, lev + 1))); }
+        cached.levels[lev + 1][parent - cached.bases[lev + 1]] = lkSeriesEnvelope((level[parent * 2 - cached.bases[lev]] || []).concat(level[parent * 2 + 1 - cached.bases[lev]] || []));
+        pos = parent; lev++;
+      }
+    }
+    if (building) {
+      var level = cached.levels[0];
+      while (level.length > 1) {
+        var next = [];
+        for (var i = 0; i < level.length; i += 2) next.push(lkSeriesEnvelope(level[i].concat(level[i + 1] || [])));
+        cached.levels.push(next); cached.bases.push(0); level = next;
+      }
+    }
+    return cached;
+  }
+  function lkSeriesLower(points, ts, after) {
+    var lo = 0, hi = points.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >>> 1;
+      if (points[mid].ts < ts || after && points[mid].ts === ts) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  // O(log(samples) + pixels + visible segment boundaries), with one outside
+  // point at each viewport edge. Neither index scans history during gestures.
+  function lkSeriesWindow(series, b, pixels) {
+    var index = lkSeriesIndexed(series), points = index.points, n = points.length;
+    var lo = lkSeriesLower(points, b.viewStart, false), hi = lkSeriesLower(points, b.viewEnd, true);
+    var out = [], size = 1, level = 0, budget = Math.max(1, Math.ceil(pixels));
+    while (size * 2 <= (hi - lo) / budget) { size *= 2; level++; }
+    if (lo) out.push(points[lo - 1]);
+    for (var i = lo; i < hi;) {
+      var step = size, lev = level;
+      while ((i + index.offset) % step || i + step > hi) { step /= 2; lev--; }
+      Array.prototype.push.apply(out, index.levels[lev][(i + index.offset) / step - index.bases[lev]]);
+      i += step;
+    }
+    if (hi < n) out.push(points[hi]);
+    // Extrema alone can omit an entire constant-valued interval between gaps.
+    // Merge its exact endpoints from the edge index without sorting or scanning
+    // off-screen boundaries. Rendering every interval costs its own endpoints.
+    var edges = index.edges, from = lkSeriesLower(edges, b.viewStart, false), end = lkSeriesLower(edges, b.viewEnd, true);
+    if (from === end) return out;
+    var merged = [], at = 0;
+    while (at < out.length || from < end) {
+      var left = out[at], right = from < end ? edges[from] : null;
+      if (!right || left && left._lkIndex < right._lkIndex) merged.push(out[at++]);
+      else { merged.push(edges[from++]); if (left === right) at++; }
+    }
+    return merged;
+  }
+  function lkSeriesNearest(series, ts) {
+    var points = lkSeriesIndexed(series).points, i = lkSeriesLower(points, ts, false);
+    return i === 0 ? points[0] : i === points.length || ts - points[i - 1].ts <= points[i].ts - ts ? points[i - 1] : points[i];
+  }
+  function lkSeriesPath(series, key, b, ceiling, area, edges) {
+    var out = "", prev = null, open = false, lastX = 0;
+    function close() { if (open && area) out += " L" + lastX + ",100 Z"; open = false; }
+    series.forEach(function (p) {
+      if (!p || !edges && (p.ts < b.viewStart || p.ts > b.viewEnd) || lkNum(p[key]) == null) { close(); prev = null; return; }
+      if (prev && (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > LK_GAP_MS)) close();
+      var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
+      out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
+      open = true; lastX = x; prev = p;
+    });
+    close(); return out;
+  }
+  // --- end lk telemetry pure helpers
+
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
+  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -234,13 +466,167 @@
     s = s || {};
     return lkT("js.lk.sum", s.active || 0, s.remote_active || 0, s.queued || 0);
   }
+  // One tonal chip of the capsule: its holder count, its host's queued pill,
+  // and (remote chip) the attention flag shown when nothing is queued.
+  function lkChipSync(chip, n, queued, flag) {
+    if (!chip) return;
+    var num = chip.querySelector(".lk-n"), qp = chip.querySelector('[data-k="q"]'), fp = chip.querySelector('[data-k="flag"]');
+    lkAttr(chip, "data-busy", String(n > 0));
+    if (num) lkSetText(num, String(n));
+    if (qp) {
+      if (qp.hidden !== !(queued > 0)) qp.hidden = !(queued > 0);
+      var qn = qp.querySelector(".lk-qn");
+      if (qn) lkSetText(qn, String(queued));
+      if (queued > 0) qp.title = lkT("js.lk.pill.queued", queued);
+    }
+    if (fp && fp.hidden !== !flag) fp.hidden = !flag;
+  }
+  // The capsule's tooltip and accessible name: local / remote split first,
+  // then only the conditions that are true.
+  function lkPillTip(v, L) {
+    var tip = lkT("js.lk.title") + " (`) — ";
+    if (!v) return tip + lkT("js.lk.loading");
+    if (v.error) return tip + lkT("js.lk.fail", v.error);
+    var p = lkPillSplit(v), parts = [lkT("js.lk.pill.split", p.local, p.remote)];
+    if (p.queued) parts.push(lkT("js.lk.pill.queued", p.queued));
+    if (p.suspect) parts.push(lkT("js.lk.pill.suspect"));
+    if (p.fencing) parts.push(lkT("js.lk.pill.fencing"));
+    tip += parts.join(" · ");
+    if (L) tip += "\n" + lkMemTip(L);
+    return tip;
+  }
   function lkTrigSync() {
     if (!lkTrig) return;
-    var v = lk.view, label = lkPillLabel(v && v.summary), lbl = lkTrig.querySelector(".lk-label");
+    var v = lk.view, p = lkPillSplit(v && !v.error ? v : null), L = lkPillMetrics();
     lkAttr(lkTrig, "data-state", lkPillState(v));
-    if (lbl && lbl.textContent !== label) lbl.textContent = label;
-    var tip = lkT("js.lk.title") + " (`) — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading"));
+    lkChipSync(lkTrig.querySelector('[data-side="local"]'), p.local, p.ql, false);
+    lkChipSync(lkTrig.querySelector('[data-side="remote"]'), p.remote, p.qr, !p.queued && (p.suspect || p.fencing));
+    var tip = lkPillTip(v, L);
     if (lkTrig.title !== tip) { lkTrig.title = tip; lkTrig.setAttribute("aria-label", tip); }
+    lkTelePill(L);
+  }
+
+  // The local readout of the pill, or null (collector 404/503, unavailable
+  // host): the pill then shows no telemetry at all.
+  function lkPillMetrics() {
+    var m = lk.metrics, L = m && (m.local || m.hosts && m.hosts.local);
+    return L && (L.status || "ok") === "ok" && lkNum(L.cpu_pct) != null ? L : null;
+  }
+  // Built once inside the local chip, hidden until the first good sample:
+  // `[cpu icon] 42%  [memory icon] 18.2G`. The two items are separated by
+  // spacing alone, never a divider element.
+  function lkTeleInit() {
+    if (!lkTrig || lkTrig.querySelector(".lk-tele")) return;
+    var t = lkEl("span", "lk-tele"), host = lkTrig.querySelector('[data-side="local"]') || lkTrig;
+    t.hidden = true;
+    t.setAttribute("aria-hidden", "true");
+    ["cpu", "mem"].forEach(function (k) {
+      var it = t.appendChild(lkEl("span", "lk-tele-it"));
+      it.setAttribute("data-k", k);
+      it.appendChild(lkEl("span", "lk-tele-v"));
+    });
+    host.appendChild(t);
+  }
+  function lkTelePill(L) {
+    var t = lkTrig && lkTrig.querySelector(".lk-tele");
+    if (!t) return;
+    if (t.hidden !== !L) t.hidden = !L;
+    if (!L) {
+      ["cpu", "mem"].forEach(function (k) {
+        var it = t.querySelector('[data-k="' + k + '"]');
+        lkSetText(it.lastChild, ""); lkAttr(it, "data-tone", "");
+      });
+      return;
+    }
+    var vals = { cpu: lkNum(L.cpu_pct), mem: lkMemPct(L) }, txt = { cpu: lkPctTxt(L.cpu_pct), mem: lkNum(L.mem_used_bytes) == null ? "—" : lkMemG(L.mem_used_bytes) };
+    ["cpu", "mem"].forEach(function (k) {
+      var it = t.querySelector('[data-k="' + k + '"]'), p = vals[k];
+      // The icons come from the view module, which loads after this one, so the
+      // first sample (never the init pass) is the earliest they can be drawn.
+      if (!it.querySelector("[data-ico]")) {
+        var ico = lkSvg(LK_ICO[k]);
+        ico.setAttribute("data-ico", "1");
+        it.insertBefore(ico, it.firstChild);
+      }
+      lkSetText(it.lastChild, txt[k]);
+      lkAttr(it, "data-tone", p == null ? "" : lkTone(p));
+    });
+  }
+
+  // Applies a fresh (or cleared) lk.metrics to the pill and, while open, the modal.
+  function lkMetricsApply() {
+    lkTrigSync();
+    var E = lk.E;
+    if (!lk.open || !E) return;
+    lkMetricsPatch();
+  }
+  function lkPlainObject(v) {
+    if (!v || Object.prototype.toString.call(v) !== "[object Object]") return false;
+    var proto = Object.getPrototypeOf(v);
+    return proto === null || Object.getPrototypeOf(proto) === null;
+  }
+  function lkMetricsValid(m) {
+    function numbers(o, keys) { return keys.every(function (k) { return o[k] == null || lkNum(o[k]) != null; }); }
+    function host(h) {
+      if (!lkPlainObject(h) || !numbers(h, ["cpu_pct", "mem_pct", "mem_used_bytes", "mem_total_bytes", "disk_read_bps", "disk_write_bps"])) return false;
+      if (h.slots !== undefined && (!lkPlainObject(h.slots) || !Object.keys(h.slots).every(function (k) {
+        return lkPlainObject(h.slots[k]) && numbers(h.slots[k], ["cpu_pct", "mem_bytes", "io_read_bps", "io_write_bps", "procs"]);
+      }))) return false;
+      if (h.external_active !== undefined && (!Array.isArray(h.external_active) || !h.external_active.every(function (x) { return typeof x === "string" || lkPlainObject(x); }))) return false;
+      var prev = -Infinity;
+      if (h.series !== undefined && (!Array.isArray(h.series) || !h.series.every(function (p) {
+        if (!lkPlainObject(p) || !["ts", "cpu_pct", "mem_pct", "disk_read_bps", "disk_write_bps"].every(function (k) { return lkNum(p[k]) != null; }) || p.ts < prev) return false;
+        prev = p.ts; return true;
+      }))) return false;
+      return true;
+    }
+    return lkPlainObject(m) && (m.local !== undefined || m.hosts !== undefined) &&
+      (m.local === undefined || host(m.local)) &&
+      (m.hosts === undefined || lkPlainObject(m.hosts) && Object.keys(m.hosts).every(function (id) { return host(m.hosts[id]); }));
+  }
+  function lkMetricsWindow(span) {
+    return span <= 900000 ? "15m" : span <= 3600000 ? "1h" : span <= 21600000 ? "6h" : "24h";
+  }
+  // One request at a time; a changed preset queues the latest window behind it.
+  // 404 backs off for 5 min; other failures back off for 15 s, without logging.
+  function lkMetricsLoad(scope) {
+    var win = scope === "modal" ? lkMetricsWindow(lk.span) : "";
+    if (lk.mBusy) { if (scope === "modal" && win !== lk.mWindow) lk.mAgain = true; return; }
+    if (Date.now() < lk.mHold) return;
+    lk.mBusy = true; lk.mWindow = win; lk.mAgain = false;
+    var url = "/api/locks/metrics?scope=" + scope + (win ? "&window=" + win : "");
+    return Promise.resolve().then(function () {
+      return fetch(url, { credentials: "same-origin", cache: "no-store" });
+    }).then(function (r) {
+      if (!r.ok) { var e = new Error(String(r.status)); e.status = r.status; throw e; }
+      return r.json();
+    }).then(function (m) {
+      if (!lkMetricsValid(m)) throw new Error("bad metrics");
+      lk.metrics = m;
+      lkMetricsApply();
+      lk.mHold = 0;
+    }).catch(function (e) {
+      lk.metrics = null;
+      // An obsolete response must not delay the newer preset queued behind it.
+      var superseded = lk.mAgain && lk.open && !document.hidden && lkMetricsWindow(lk.span) !== win;
+      lk.mHold = superseded ? 0 : Date.now() + (e && e.status === 404 ? 300000 : 15000);
+      // Clearing telemetry must also survive a failed DOM application.
+      try { lkMetricsApply(); } catch (x) {}
+    }).then(function () {
+      lk.mBusy = false;
+      var again = lk.mAgain; lk.mAgain = false;
+      if (again && lk.open && !document.hidden) return lkMetricsLoad("modal");
+    });
+  }
+  // Polls only while the page is shown: the pill at 2 s with the modal closed,
+  // the modal scope at 1.5 s with it open. Either stops the moment it is hidden.
+  function lkMetricsSync() {
+    var vis = !document.hidden;
+    var wantP = vis && !!lkTrig && !lk.open, wantM = vis && !!lkTrig && lk.open;
+    if (wantP && !lk.mP) { lk.mP = setInterval(function () { lkMetricsLoad("pill"); }, 2000); lkMetricsLoad("pill"); }
+    else if (!wantP && lk.mP) { clearInterval(lk.mP); lk.mP = 0; }
+    if (wantM && !lk.mM) { lk.mM = setInterval(function () { lkMetricsLoad("modal"); }, 1500); lkMetricsLoad("modal"); }
+    else if (!wantM && lk.mM) { clearInterval(lk.mM); lk.mM = 0; }
   }
 
   function lkOnRailEvent(ev) {
@@ -291,13 +677,71 @@
   }
   function lkFence(it) { lkPost("/api/locks/fence", lkAction(it)).then(function (r) { lkDone(r, "js.lk.fence.done"); }); }
   function lkDequeue(it) { lkPost("/api/locks/cancel", lkAction(it)).then(function (r) { lkDone(r, "js.lk.dequeue.done"); }); }
-  function lkClearHistory() { lkPost("/api/locks/history/clear", {}).then(function (r) { lkDone(r, "js.lk.clear.done"); }); }
+  var lkClearing = false, lkClearHold = null;
+  function lkBindClear(el) {
+    if (!window.WsHoldConfirm) { el.disabled = true; return; }
+    lkClearHold = window.WsHoldConfirm.attach(el, {
+      duration: 1500,
+      canStart: function () { return lk.open && !lkClearing && !el.disabled; },
+      onReady: function () { lkClearHold.cancel(); lkClearHistory(); }
+    });
+  }
+  function lkClearHistory() {
+    if (lkClearing || !lk.open || !lk.E || lk.E.clear.disabled) return;
+    lkClearing = true;
+    lk.E.clear.disabled = true;
+    lkPost("/api/locks/history/clear", {}).then(function (r) {
+      lkClearing = false;
+      lkDone(r, "js.lk.clear.done");
+    });
+  }
   function lkBanner(text, tone) {
     var b = lk.E && lk.E.banner;
     if (!b) return;
     b.hidden = !text;
     b.textContent = text || "";
     lkAttr(b, "data-tone", tone || "warn");
+  }
+  // Open the holder's session page. The modal closes first: an in-page route
+  // change would otherwise leave it covering the new view.
+  function lkJump(it) {
+    if (!lkCanJump(it)) return;
+    var href = "/s/" + encodeURIComponent(it.owner);
+    lkClose(false);
+    if (typeof go === "function") go(href); else window.location.href = href;
+  }
+  function lkCopyFallback(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (x) { /* a sandboxed page may block copying */ }
+  }
+  // Copy text; a labelled button (.t child) reads "Copied" for the length of
+  // its .is-done CSS animation, whose end restores the label (no JS timer).
+  function lkCopy(text, btn) {
+    var t = btn && btn.querySelector && btn.querySelector(".t");
+    function done() {
+      if (!t) return;
+      if (!btn.classList.contains("is-done")) {
+        var old = t.textContent;
+        btn.classList.add("is-done");
+        btn.addEventListener("animationend", function back(e) {
+          if (e.target !== btn) return;
+          btn.removeEventListener("animationend", back);
+          btn.classList.remove("is-done");
+          t.textContent = old;
+        });
+      }
+      t.textContent = lkT("js.lk.d.copied");
+    }
+    try { navigator.clipboard.writeText(text).then(done, function () { lkCopyFallback(text); done(); }); }
+    catch (x) { lkCopyFallback(text); done(); }
   }
 
   function lkOpen() {
@@ -311,22 +755,26 @@
     lkRender();
     lkLoad();
     lkTimerSync();
+    lkMetricsSync();
     try { lk.E.modal.focus({ preventScroll: true }); } catch (x) {}
   }
   function lkClose(refocus) {
     if (!lk.open) return;
     lk.open = false;
+    if (lkClearHold) lkClearHold.cancel();
     lkQClose();
     lkTipHide();
     lkGestureEnd(true);
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
+    if (lk.det) { lk.det = false; lk.sel = ""; lk.origin = ""; lkDetailSync(); }
     lk.E.backdrop.hidden = true;
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();
+    lkMetricsSync();
     if (refocus) lkTrig.focus();
   }
 
-  // The only repeating work: a 1 s text patch while open and shown. Geometry
+  // The modal text timer patches at 1 s while open and shown. Geometry
   // (NOW, bars) is re-laid every 30 ticks unless a hold, a drag or a coast is in progress.
   // A paused view (lk.follow false) keeps its own lk.start through every tick
   // and re-read; only the NOW button or panning back to the live edge resumes.
@@ -357,15 +805,23 @@
       if (e.className !== c) e.className = c;
       return;
     }
+    if (kind === "meter") {
+      var mw = (cap ? Math.round(Math.min(1, el / cap) * 100) : 0) + "%";
+      if (e.style.width !== mw) e.style.width = mw;
+      return;
+    }
     if (kind === "el") s = lkMMSS(el);
-    else if (kind === "cap") s = lkT("js.lk.k.cap", lkMMSS(cap), lkMMSS(Math.max(0, cap - el)));
+    else if (kind === "left") s = lkT("js.lk.d.left", lkMMSS(Math.max(0, cap - el)));
     else s = lkMMSS(el) + (cap ? " / " + lkMMSS(cap) : "");
     if (e.textContent !== s) e.textContent = s;
   }
 
   if (lkTrig) {
+    lkTeleInit();
     lkTrigSync();
     lkLoad();
+    lkMetricsSync();
+    document.addEventListener("visibilitychange", lkMetricsSync);
     lkTrig.addEventListener("click", function (e) {
       e.preventDefault();
       if (lk.open) lkClose(false); else lkOpen();

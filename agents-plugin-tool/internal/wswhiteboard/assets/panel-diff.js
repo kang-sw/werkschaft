@@ -96,7 +96,19 @@
     var b = el('button', cls, text); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); return b;
   }
   function label(kind) { return t(kind === 'mod' ? "js.wb.diff.modified" : kind === 'del' ? "js.wb.diff.removed" : "js.wb.diff.added"); }
-  function version(v) { return 'v' + v.Version + (v.Clock ? ' ' + v.Clock : ''); }
+  function version(v) { return 'v' + v.Version + (v.Stamp ? ' · ' + v.Stamp : v.Clock ? ' ' + v.Clock : ''); }
+  function versionNode(v) {
+    var node = el('span', '', 'v' + v.Version);
+    if (v.Clock) {
+      node.append(d.createTextNode(' · '));
+      var clock = el('time', 'entry-at', v.Clock);
+      if (v.At) clock.setAttribute('datetime', v.At);
+      if (v.Ms) clock.setAttribute('data-at', v.Ms);
+      if (v.Stamp) { clock.title = v.Stamp; clock.setAttribute('data-stamp', v.Stamp); }
+      node.append(clock);
+    }
+    return node;
+  }
   function show(item, pinned) {
     clearTimeout(timer);
     if (framed) return; // An opaque frame cannot place an unclipped overlay.
@@ -105,7 +117,8 @@
     close(false);
     var change = item.change, data = item.state.data, pop;
     if (change.k === 'new') {
-      pop = el('div', 'pdg-tip', label('new') + ' · ' + version(data.current));
+      pop = el('div', 'pdg-tip', label('new') + ' · ');
+      pop.append(versionNode(data.current));
       pop.setAttribute('role', 'tooltip');
     } else {
       pop = el('div', 'pdg-pop ' + change.k); pop.setAttribute('role', 'dialog');
@@ -114,7 +127,9 @@
       var head = el('div', 'pdg-ph'), pb = button('pin', '', t("js.wb.diff.pin")), cb = button('close', '×', t("js.wb.diff.close"));
       pb.innerHTML = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.4l3.8 3.8-1.7.8-2.2 2.2.3 2.9-.9.9-5.4-5.4.9-.9 2.9.3 2.2-2.2zM5.9 10.1l-3.3 3.3"/></svg>';
       pb.setAttribute('aria-pressed', 'false');
-      head.append(el('span', 'k', label(change.k)), el('span', 'v', version(data.prior) + ' → ' + version(data.current)), el('span', 'sp'), pb, cb);
+      var versions = el('span', 'v');
+      versions.append(versionNode(data.prior), d.createTextNode(' → '), versionNode(data.current));
+      head.append(el('span', 'k', label(change.k)), versions, el('span', 'sp'), pb, cb);
       var content = el('div', 'pdg-pb md'); content.innerHTML = change.old || '';
       if (change.k === 'mod') words(content.firstElementChild || content, change.words || [], true);
       else content.classList.add('wb-pdg-removed');
@@ -147,6 +162,7 @@
       });
     }
     pop.id = 'pdg-pop-' + (++serial); d.body.appendChild(pop);
+    if (window.wbAgo) window.wbAgo(pop);
     item.hit.setAttribute('aria-controls', pop.id); item.hit.setAttribute('aria-expanded', 'true');
     active = { pop: pop, hit: item.hit, block: item.block, change: change, pinned: false };
     item.hit.classList.add('hot'); item.block.classList.add('pdg-hot');

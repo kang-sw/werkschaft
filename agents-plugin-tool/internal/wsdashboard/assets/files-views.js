@@ -80,16 +80,84 @@
     if (had && cur !== null && rowEls[cur]) rowEls[cur].focus({ preventScroll: true });
     paintHead(); renderDirectory();
   }
+  // The date groups' labels, by the bucket keys of the sort/group bundle.
+  var GROUP_LABELS = { today: "js.files.group.today", yesterday: "js.files.group.yesterday", earlier_this_week: "js.files.group.earlier_this_week",
+    last_week: "js.files.group.last_week", earlier_this_month: "js.files.group.earlier_this_month", last_month: "js.files.group.last_month",
+    earlier_this_year: "js.files.group.earlier_this_year", long_ago: "js.files.group.long_ago", unknown: "js.files.group.unknown" };
+  var SORT_COLUMNS = [["name", "js.files.column.name", "fh-name"], ["mtime", "js.files.column.modified", "fh-date"],
+    ["type", "js.files.column.type", "fh-type"], ["size", "js.files.column.size", "fh-size"]];
+  function columnLabel(col) {
+    return wsT(SORT_COLUMNS.filter(function (c) { return c[0] === col; })[0][1]);
+  }
+  // rearrange draws the pane again from the listing in hand after a sort,
+  // grouping or collapse change; nothing is fetched.
+  function rearrange(focusSelector) {
+    renderDirectory(); persistTabs(); notify("selection");
+    var n = focusSelector && ui.directory.querySelector(focusSelector);
+    if (n) n.focus({ preventScroll: true });
+  }
+  function setDetailsSort(spec) {
+    sortCol = spec ? spec.col : null; sortDir = spec ? spec.dir : null;
+  }
+  function detailHead() {
+    var SG = sortGroup(), hd = mk("div", "fdetail-head");
+    hd.setAttribute("role", "row");
+    SORT_COLUMNS.forEach(function (c) {
+      var col = c[0], label = wsT(c[1]), active = sortCol === col;
+      var b = mk("button", "fh " + c[2]);
+      b.type = "button"; b.setAttribute("role", "columnheader"); b.setAttribute("data-sort", col);
+      b.setAttribute("aria-sort", active ? (sortDir === "asc" ? "ascending" : "descending") : "none");
+      b.appendChild(mk("span", "fh-t", label));
+      var si = mk("span", "fsi", active && sortDir === "desc" ? "▼" : "▲"); si.setAttribute("aria-hidden", "true");
+      b.appendChild(si);
+      if (SG) {
+        var next = SG.nextDetailsSort(SG.normalizeSortSpec(sortCol, sortDir), col);
+        b.title = wsT("js.files.sort.by", label) + (active ? " — " + wsT(!next ? "js.files.sort.next.clear" : next.dir === "asc" ? "js.files.sort.next.asc" : "js.files.sort.next.desc") : "");
+        b.addEventListener("click", function () {
+          var S = sortGroup();
+          if (!S) return;
+          setDetailsSort(S.nextDetailsSort(S.normalizeSortSpec(sortCol, sortDir), col));
+          rearrange('.fh[data-sort="' + col + '"]');
+        });
+      } else b.disabled = true;
+      hd.appendChild(b);
+    });
+    return hd;
+  }
+  function toggleGroup(key) {
+    if (collapsed[key]) delete collapsed[key]; else collapsed[key] = true;
+    rearrange('.fgroup-hd[data-group="' + key + '"]');
+  }
+  function groupSection(g) {
+    var shut = !!collapsed[g.key], sec = mk("section", "fgroup"), hd = mk("button", "fgroup-hd");
+    sec.setAttribute("data-group", g.key); sec.setAttribute("data-collapsed", String(shut));
+    hd.type = "button"; hd.setAttribute("data-group", g.key); hd.setAttribute("aria-expanded", String(!shut));
+    var chev = mk("span", "fgc"); chev.innerHTML = licon("chevron-down"); hd.appendChild(chev);
+    hd.appendChild(mk("span", "fgl", wsT(GROUP_LABELS[g.key] || GROUP_LABELS.unknown)));
+    hd.appendChild(mk("span", "fgn", "(" + g.items.length + ")"));
+    hd.appendChild(mk("span", "fgrule"));
+    hd.addEventListener("click", function () { toggleGroup(g.key); });
+    sec.appendChild(hd);
+    var rowsBox = mk("div", "fgroup-rows"); rowsBox.setAttribute("role", "presentation");
+    // A collapsed group draws no rows, so the keys, the marquee and the
+    // selection all pass over them.
+    if (!shut) g.items.forEach(function (e) { rowsBox.appendChild(directoryEntry(e, dir)); });
+    sec.appendChild(rowsBox);
+    return sec;
+  }
   function renderDirectory() {
     var top = contentTop, listing = lists[dir], box = ui.directory;
     var focused = box.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-entry") : null;
+    var a = arranged(dir, true);
     endMarquee();
+    if (ui.cap) ui.cap.hidden = !(listing && listing.more);
+    paintViewPop();
     if (viewMode !== "column" && lists[dir]) {
       var visible = visiblePaths();
       sels = sels.filter(function (p) { return visible.indexOf(p) >= 0; });
       if (sel !== null && visible.indexOf(sel) < 0) sel = sels.length ? sels[sels.length - 1] : null;
     }
-    box.textContent = ""; box.setAttribute("data-view", viewMode);
+    box.textContent = ""; box.setAttribute("data-view", viewMode); box.removeAttribute("data-grouped");
     ui.modes.forEach(function (b, i) { b.setAttribute("aria-pressed", String(viewMode === viewModes[i])); });
     ui.workspace.setAttribute("data-view", viewMode);
     // Layout hides the sidebar independently of search's tree/hits visibility.
@@ -97,21 +165,19 @@
     box.setAttribute("role", viewMode === "column" ? "group" : "listbox");
     box.setAttribute("aria-multiselectable", String(viewMode !== "column" && !directoriesOnly));
     if (viewMode === "column") { renderColumns(focused); return; }
-    if (viewMode === "details") {
-      var hd = mk("div", "fdetail-head");
-      hd.appendChild(mk("span", "fn", wsT("js.files.column.name")));
-      hd.appendChild(mk("span", "ftype", wsT("js.files.column.type"))); box.appendChild(hd);
-    }
-    var entries = listing ? (listing.entries || []).filter(function (e) { return showsEntry(e, view); }) : [];
-    entries.forEach(function (e) { box.appendChild(directoryEntry(e, dir)); });
-    if (listing && !entries.length) box.appendChild(mk("div", "fnote", wsT("js.files.empty")));
+    if (viewMode === "details") box.appendChild(detailHead());
+    if (a.groups) {
+      box.setAttribute("data-grouped", "");
+      a.groups.forEach(function (g) { box.appendChild(groupSection(g)); });
+    } else a.shown.forEach(function (e) { box.appendChild(directoryEntry(e, dir)); });
+    if (listing && !a.all.length) box.appendChild(mk("div", "fnote", wsT("js.files.empty")));
     if (listing && listing.more) box.appendChild(mk("div", "fnote", wsT("js.files.more")));
-    if (listing) box.appendChild(mk("div", "fcount", wsTn("js.files.count", entries.length)));
+    if (listing) box.appendChild(mk("div", "fcount", wsTn("js.files.count", a.all.length)));
     box.scrollLeft = 0; box.scrollTop = top;
   }
   function directoryEntry(e, folder, column) {
     var p = joinRel(folder, e.name), selected = (column ? sel === p : sels.indexOf(p) >= 0) || !!(column && opens(e) && (dir === p || dir.indexOf(p + "/") === 0));
-    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
+    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.dir ? " fdir" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
     row.setAttribute("data-entry", p); row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(selected)); row.tabIndex = 0;
     var ic = mk("span", "fi");
     ic.innerHTML = licon(e.dir ? "folder" : e.link ? "file-symlink" : kindIcon(e.name));
@@ -123,7 +189,13 @@
     if (!e.dir && !e.link) name.appendChild(mk("span", "fstate"));
     row.appendChild(name);
     paintFileState(row);
-    if (viewMode === "details") row.appendChild(mk("span", "ftype", e.dir ? wsT("js.files.folder") : e.name.indexOf(".") >= 0 ? e.name.split(".").pop().toUpperCase() : wsT("js.files.file")));
+    if (viewMode === "details" && !column) {
+      // Without the sort/group bundle the date and size show a dash.
+      var SG = sortGroup();
+      row.appendChild(mk("span", "fdate", SG ? SG.formatDate(e.mtime, uiLocale()) : "—"));
+      row.appendChild(mk("span", "ftype", e.dir ? wsT("js.files.folder") : e.name.indexOf(".") >= 0 ? e.name.split(".").pop().toUpperCase() : wsT("js.files.file")));
+      row.appendChild(mk("span", "fsize", e.dir ? "" : SG ? SG.formatSize(e.size) : "—"));
+    }
     if (column && opens(e)) {
       var ch = mk("span", "fcolumn-chevron"); ch.innerHTML = licon("chevron-right"); row.appendChild(ch);
     }
@@ -244,7 +316,7 @@
       var col = mk("div", "fcolumn"), listing = lists[folder], pending = ancestorLoads[folder];
       col.setAttribute("data-column", folder); col.setAttribute("role", "listbox");
       col.setAttribute("aria-label", folder || (info && (info.name || info.root)) || wsT("js.files.root.session"));
-      var entries = listing ? (listing.entries || []).filter(function (e) { return showsEntry(e, view); }) : [];
+      var entries = arranged(folder, true).all;
       entries.forEach(function (e) { col.appendChild(directoryEntry(e, folder, true)); });
       if (!listing) {
         col.appendChild(mk("div", "fnote", wsT(pending && pending.gen === gen && pending.error ? "js.files.failed" : "js.files.loading")));
@@ -430,7 +502,7 @@
     marquee = null;
   }
   function startMarquee(ev) {
-    if (viewMode === "column" || directoriesOnly || ev.button !== 0 || ev.target.closest(".fentry, .fdetail-head")) return;
+    if (viewMode === "column" || directoriesOnly || ev.button !== 0 || ev.target.closest(".fentry, .fdetail-head, .fgroup-hd")) return;
     endMarquee(); closeMenu(false); closePop(false); skipEmptyClick = false;
     marquee = { x: ev.clientX, y: ev.clientY, pointer: ev.pointerId, base: ev.ctrlKey || ev.metaKey ? sels.slice() : [], primary: sel };
     if (!ev.ctrlKey && !ev.metaKey) clearSelection();

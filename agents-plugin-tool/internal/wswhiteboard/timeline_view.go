@@ -38,6 +38,7 @@ type timelineRow struct {
 func (r timelineRow) Count() int { return max(1, r.Page.Count) }
 
 type timelinePart struct {
+	RangeTime     rangeTimeView
 	Rows          []timelineRow
 	Gap, Above    bool
 	Count         int
@@ -147,7 +148,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		if item.Topic != t.Name || firstAsk[id] != "" {
 			continue
 		}
-		iv := itemView(item)
+		iv := timedItemView(item, loc)
 		if item.Status == StatusOpen && held[item.ID] {
 			iv.Held = true
 		}
@@ -198,7 +199,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		}
 		for _, id := range createdAt[e.ID] {
 			if firstAsk[id] == e.ID {
-				iv := itemView(byID[id])
+				iv := timedItemView(byID[id], loc)
 				if iv.Status == StatusOpen && held[id] {
 					iv.Held = true
 				}
@@ -214,7 +215,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		}
 		if firstAsk[e.ItemID] == e.ID || e.OwnerAnswer() {
 			if item, ok := byID[e.ItemID]; ok {
-				iv := itemView(item)
+				iv := timedItemView(item, loc)
 				if quote := e.CommentQuote(); quote != "" {
 					iv.Status, iv.Answer, iv.AnswerQuote = StatusCommented, "", quote
 					iv.AnswerLetter, iv.AnswerText = "", ""
@@ -258,7 +259,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		}
 		rows = append(rows, r)
 	}
-	out := assembleTimeline(rows, facts, clock)
+	out := assembleTimeline(rows, facts, clock, loc)
 	var groups []askGroup
 	for _, a := range asks {
 		kind := askKind(byID[a.Item.ID])

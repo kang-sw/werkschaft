@@ -47,11 +47,15 @@ to the Fit, Correctness, or Test partitions.
    re-parse/`innerHTML`/text sweeps on high-frequency updates.
 4. **Algorithmic scaling & memory bounds** — `O(N²)` loops, N+1 RPC/queries,
    unbounded caches, arrays, DOM lists, attribute payload duplication, or
-   unreleased listeners, timers, handles, and offscreen buffers.
+   unreleased listeners, timers, handles, and offscreen buffers; eager startup
+   hydration of cold/inactive/historical data, caches that scale with retained
+   history rather than the active working set, and missing idle eviction.
 5. **I/O, filesystem & concurrency hot paths** — synchronous disk/network I/O
    on interactive paths, per-event or periodic file touches and full-file
-   rewrites where delta appends or memory-first state belong, unbounded
-   directory scans, `fsync`/stat storms, and mutexes held across I/O.
+   rewrites where delta appends or bounded hot/active working-set caches belong,
+   unbounded directory scans, `fsync`/stat storms, and mutexes held across I/O. Distinguish
+   redundant hot-path reads from intentional bounded lazy reads on explicit
+   historical access or revive.
 
 ## Out of scope
 
@@ -59,4 +63,5 @@ Conventions, naming, reuse, patterns -> Fit partition.
 Functional/logic bugs, error handling, or security without performance impact -> Correctness partition.
 Assertion validity, test coverage, mock integrity -> Test partition.
 Speculative micro-optimizations on cold or one-shot paths without measurable
-runtime impact -> omit.
+runtime impact -> omit. Measurable startup hydration amplification or unbounded
+historical residency is in scope and must be reported.

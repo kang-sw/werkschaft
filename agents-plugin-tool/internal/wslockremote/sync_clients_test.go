@@ -91,6 +91,11 @@ func TestSyncDriverClientHelper(t *testing.T) {
 		}
 		source := args[len(args)-2]
 		_, target, _ := strings.Cut(args[len(args)-1], ":")
+		sourceInfo, statErr := os.Stat(source)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		fileSource := sourceInfo.Mode().IsRegular()
 		links := !strings.Contains(strings.Join(args, " "), "--no-links")
 		err = filepath.WalkDir(source, func(p string, d fs.DirEntry, e error) error {
 			if e != nil {
@@ -101,6 +106,9 @@ func TestSyncDriverClientHelper(t *testing.T) {
 				return e
 			}
 			dst := filepath.Join(target, rel)
+			if fileSource {
+				dst = filepath.Join(target, filepath.Base(source))
+			}
 			if d.IsDir() {
 				return os.MkdirAll(dst, 0755)
 			}
@@ -114,7 +122,17 @@ func TestSyncDriverClientHelper(t *testing.T) {
 				}
 				return os.Symlink(link, dst)
 			}
-			return copyClientFile(p, dst)
+			if err := copyClientFile(p, dst); err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chtimes(dst, info.ModTime(), info.ModTime())
 		})
 	} else {
 		if os.Getenv("WS_SFTP_NOISE") == "1" {
@@ -367,8 +385,14 @@ func TestSftpManifestDeltasAndStaging(t *testing.T) {
 		t.Fatalf("initial remote body=%q err=%v", got, err)
 	}
 	push(0, false)
-	// Same size and second-resolution mtime: hashes still detect the change.
+	// Non-racy same-(size, mtime) rewrites are the accepted rsync -a blind spot.
 	putSync(t, local, "src/sp ace[1]$file", "changed")
+	push(0, false)
+	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "initial" {
+		t.Fatalf("same-(size, mtime) rewrite was not skipped: %q err=%v", got, err)
+	}
+	stamp := time.Unix(1700000010, 0)
+	mustSync(t, os.Chtimes(filepath.Join(local, "src/sp ace[1]$file"), stamp, stamp))
 	push(1, false)
 	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "changed" {
 		t.Fatalf("updated remote body=%q err=%v", got, err)
@@ -624,6 +648,11 @@ func TestSftpUploadIntegrityBeforeMutationAndBoundedDiagnostics(t *testing.T) {
 			putSync(t, local, "b", "new-b-longer")
 			if tc.mode == "corrupt-second" {
 				putSync(t, local, "b", "new-b")
+			}
+			// Integrity cases need real deltas under the size/mtime fast path.
+			stamp := time.Unix(1700000010, 0)
+			for _, name := range []string{"a", "b"} {
+				mustSync(t, os.Chtimes(filepath.Join(local, name), stamp, stamp))
 			}
 			syncMode := SyncModeIncremental
 			if tc.packed {

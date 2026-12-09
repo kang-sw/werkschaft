@@ -34,6 +34,8 @@ waste/stall patterns; the alert reviewer will confirm it:
 Answer OK when progress is real or evidence is ambiguous. Edits, commits
 in ## Commits this turn, failures being fixed, and proportional verification
 count as concrete progress. Empty diff is normal for read-only workers.
+Empty diff is also normal for command-only (ops) or orchestrating workers
+delegating to child agents.
 A running background exec whose command and duration plausibly account
 for the quiet timeline explains the wait. A long turn alone, one slow command, or a status word in a label
 or filename is not enough. Prefer OK when unsure.

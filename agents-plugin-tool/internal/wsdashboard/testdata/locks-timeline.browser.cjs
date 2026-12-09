@@ -33,28 +33,32 @@ const IDLE = { rev: 1, can_fence: true, summary: { active: 0, remote_active: 0, 
     { id: 'builder', name: 'builder', domain: 'remote', status: 'idle', slots: [{ key: 'heavy', lane: 'heavy' }, { key: 'light', lane: 'light' }] }],
   active: [], queued: [], history: [] };
 
-async function openPage(browser, { theme, vp, idle }) {
+async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
   const context = await browser.newContext({ viewport: VP[vp], colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
-  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: 'en', url: base }]);
+  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: lang, url: base }]);
   await context.addInitScript(() => {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
-    // The modal's only timer is setInterval(lkTick, 1000); track it live.
-    const T = window.__lkTimers = { set: 0, live: new Set() };
+    // Track the modal text timer; metrics cadence is covered by the Node suite.
+    const T = window.__lkTimers = { set: 0, live: new Set(), metrics: new Map() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {
       const id = si.call(this, fn, ms, ...rest);
       if (fn && fn.name === 'lkTick') { T.set++; T.live.add(id); }
+      if (fn && String(fn).includes('lkMetricsLoad(')) T.metrics.set(id, fn);
       return id;
     };
-    window.clearInterval = function (id) { T.live.delete(id); return ci.call(this, id); };
+    window.clearInterval = function (id) { T.live.delete(id); T.metrics.delete(id); return ci.call(this, id); };
   });
   const posts = [], reads = [];
   await context.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== base) return route.abort();
     if (idle && url.pathname === '/api/locks' && req.method() === 'GET') return route.fulfill({ json: IDLE, headers: { 'Cache-Control': 'no-store' } });
+    if (metrics && url.pathname === '/api/locks/metrics') {
+      return route.fulfill({ status: metrics.status, json: metrics.payload || {}, headers: { 'Cache-Control': 'no-store' } });
+    }
     return route.continue();
   });
   const page = await context.newPage();
@@ -83,10 +87,16 @@ async function waitLabel(page, want, msg) {
     assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want) + '; pageerrors=' + JSON.stringify(page.__locksErrors));
   }
 }
+// The capsule's accessible name: "<title> (`) — {local} local · {remote} remote[ · {n} queued]...".
+// The #lk-pill-label count is the LOCAL holders only (active minus remote).
 async function waitSummary(page, counts, msg) {
-  const want = await page.evaluate(c => window.wsT('js.lk.sum', c.active, c.remote, c.queued), counts);
+  const want = await page.evaluate(c => {
+    let s = window.wsT('js.lk.pill.split', c.active - c.remote, c.remote);
+    if (c.queued) s += ' · ' + window.wsT('js.lk.pill.queued', c.queued);
+    return s;
+  }, counts);
   try {
-    await page.waitForFunction(w => (document.querySelector('#locks-trigger').getAttribute('aria-label') || '').endsWith(' — ' + w), want, { timeout: 10000 });
+    await page.waitForFunction(w => (document.querySelector('#locks-trigger').getAttribute('aria-label') || '').includes(' — ' + w), want, { timeout: 10000 });
   } catch (e) {
     assert.fail(msg + ': aria-label ' + JSON.stringify(await page.locator('#locks-trigger').getAttribute('aria-label')) + ', want summary ' + JSON.stringify(want));
   }
@@ -135,6 +145,30 @@ async function checkPlacement(page, vp, tag) {
     await page.evaluate(() => { const a = document.querySelector('#talert'); a.textContent = ''; a.hidden = true; });
   }
 }
+// The capsule: lock glyph, a local chip and a remote chip; queued work is split by host
+// onto the chip that owns it, and the remote chip's attention flag stays hidden while
+// anything is queued. CPU and Memory readings sit side by side with no divider.
+async function checkCapsule(page, tag) {
+  const c = await page.evaluate(() => {
+    const t = document.querySelector('#locks-trigger'), chip = s => t.querySelector(`.lk-chip[data-side="${s}"]`);
+    const q = c => { const e = c.querySelector('[data-k="q"]'); return e.hidden ? 0 : Number(e.querySelector('.lk-qn').textContent); };
+    return {
+      kids: [...t.children].map(e => e.tagName.toLowerCase() + (e.className && e.className.baseVal === undefined ? '.' + e.className.split(' ')[0] : '')),
+      local: chip('local').querySelector('.lk-n').textContent, remote: chip('remote').querySelector('.lk-n').textContent,
+      ql: q(chip('local')), qr: q(chip('remote')), flag: !chip('remote').querySelector('[data-k="flag"]').hidden,
+      retired: t.querySelectorAll('.lk-dot, .lk-label, .lk-tele-sep, .lk-tele-gap').length,
+      busy: [chip('local').dataset.busy, chip('remote').dataset.busy],
+      sep: [...t.querySelectorAll('.lk-tele-it')].map(e => getComputedStyle(e, '::before').content),
+    };
+  });
+  assert.deepEqual(c.kids, ['svg', 'span.lk-chip', 'span.lk-chip'], `${tag}: capsule = lock glyph + local chip + remote chip`);
+  assert.deepEqual([c.local, c.remote], ['1', '2'], `${tag}: local = active - remote_active, remote = remote_active`);
+  assert.equal(c.ql + c.qr, 2, `${tag}: queued work lands on the chips (${JSON.stringify(c)})`);
+  assert.equal(c.flag, false, `${tag}: the attention flag yields to queued pills`);
+  assert.equal(c.retired, 0, `${tag}: the dot, text label and telemetry separators are gone`);
+  assert.deepEqual(c.busy, ['true', 'true'], `${tag}: both chips are busy`);
+  for (const s of c.sep) assert.ok(s === 'none' || s === 'normal', `${tag}: no ::before divider on telemetry items (${s})`);
+}
 async function checkModalFit(page, vp, tag) {
   const m = await rect(page, '#lk-modal'), W = VP[vp].width, H = VP[vp].height;
   assert.ok(m.x >= 0 && m.y >= 0 && m.r <= W + 0.5 && m.b <= H + 0.5, `${tag}: modal inside the viewport ${JSON.stringify(m)}`);
@@ -151,14 +185,17 @@ async function checkWindows(page, tag) {
     const g = await page.evaluate(() => {
       const tr = document.querySelector('.lk-slot-track'), r = tr.getBoundingClientRect(), now = tr.querySelector('.lk-now-line').getBoundingClientRect(), fz = tr.querySelector('.lk-future-zone').getBoundingClientRect();
       const ticks = [...document.querySelectorAll('#lk-axis-ticks .lk-tick')].map(t => parseFloat(t.style.left));
-      return { frac: (now.x - r.x) / r.width, fz: (fz.x - r.x) / r.width, fzw: fz.width / r.width, end: Math.max(...ticks), pressed: [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours), pill: !!document.querySelector('#lk-axis-ticks .lk-now-pill') };
+      return { frac: (now.x - r.x) / r.width, fz: (fz.x - r.x) / r.width, fzw: fz.width / r.width, ticks, pressed: [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours), pill: !!document.querySelector('#lk-axis-ticks .lk-now-pill') };
     });
     assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
     assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
-    // A narrow track keeps at most 3 ticks, so its nice step is coarser (1h -> 30m, 24h -> 12h) and
-    // where the last one falls depends on the wall clock; it must still exist and stay inside the edge.
-    const floor = /mobile/.test(tag) ? 0 : 70;
-    assert.ok(g.end > floor && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
+    // Which ticks render depends on the wall clock: lkTicks drops one within ~20 px of the right
+    // edge, the renderer hides one within 3.5% of NOW, and a narrow track keeps fewer (9h desktop
+    // can end at 55%, mobile 1h can show one). So no tick count or runway floor holds at every
+    // clock. What does hold: at least one tick renders, and every rendered tick sits strictly
+    // inside the track (an empty list would pass the every() on its own).
+    assert.ok(g.ticks.length >= 1, `${tag} ${h}h: at least one tick renders`);
+    assert.ok(g.ticks.every(p => p > 0 && p < 100), `${tag} ${h}h: ticks inside the track (${JSON.stringify(g.ticks)})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
@@ -224,13 +261,88 @@ async function checkConversationShortcut(page) {
   await session.locator('#locks-conversation-probe').evaluate(f => f.remove());
 }
 
+// The detail panel: folded behind a one-line hint by default, one holder at a time,
+// toggled by re-clicking the same bar, closed by x / Esc with focus handed back to the
+// bar it opened from, never scrolling internally, and its copy button confirms in place.
+async function detailChecks(page, w2, tag) {
+  const state = () => page.evaluate(() => {
+    const m = document.querySelector('#lk-modal'), w = document.querySelector('.lk-d-wrap'), d = document.querySelector('.lk-detail'), h = document.querySelector('.lk-d-hintbar');
+    const hr = h.getBoundingClientRect();
+    return { modal: m.dataset.detail, open: w.dataset.open, inert: d.inert, h: document.querySelector('.lk-d-clip').getBoundingClientRect().height, hint: getComputedStyle(h).display !== 'none' && hr.height > 0, id: d.getAttribute('data-lk-id') };
+  });
+  const settle = (open) => page.waitForFunction(o => { const h = document.querySelector('.lk-d-clip').getBoundingClientRect().height; return o ? h > 40 : h < 2; }, open, { timeout: 5000 });
+  const bar = `.lk-bar.is-running[data-lk-id="${w2.w2_s1}"]`;
+  await settle(false);
+  let s = await state();
+  assert.deepEqual([s.modal, s.open, s.inert, s.hint], ['closed', 'false', true, true], `${tag}: the detail starts folded behind the hint bar (${JSON.stringify(s)})`);
+  assert.equal(await page.locator('.lk-d-hintbar .lk-d-hint-txt').textContent(), await page.evaluate(() => window.wsT('js.lk.d.hint')), `${tag}: the hint bar teaches the interaction`);
+
+  await page.locator(bar).click();
+  await settle(true);
+  s = await state();
+  assert.deepEqual([s.modal, s.open, s.inert, s.hint, s.id], ['open', 'true', false, false, w2.w2_s1], `${tag}: a bar opens the detail and replaces the hint (${JSON.stringify(s)})`);
+  const scroll = await page.evaluate(() => [...document.querySelectorAll('.lk-detail, .lk-detail *')].filter(el => {
+    const cs = getComputedStyle(el);
+    return (/auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) || (el.matches('.lk-detail, .lk-d-main') && el.scrollHeight > el.clientHeight + 1);
+  }).map(el => el.className));
+  assert.deepEqual(scroll, [], `${tag}: the detail never scrolls internally`);
+
+  // Copy confirms inside the button and restores its label with no JS timer.
+  const copy = page.locator('.lk-detail .lk-d-copy');
+  const [copyLbl, copiedLbl] = await page.evaluate(() => [window.wsT('js.lk.d.copy'), window.wsT('js.lk.d.copied')]);
+  assert.equal(await copy.locator('.t').textContent(), copyLbl);
+  await copy.click();
+  await page.waitForFunction(t => document.querySelector('.lk-detail .lk-d-copy .t').textContent === t, copiedLbl, { timeout: 3000 });
+  assert.equal(await copy.evaluate(b => b.classList.contains('is-done')), true, `${tag}: the copy button shows its done state`);
+  await page.waitForFunction(t => document.querySelector('.lk-detail .lk-d-copy .t').textContent === t, copyLbl, { timeout: 5000 });
+  assert.equal(await copy.evaluate(b => b.classList.contains('is-done')), false, `${tag}: the copy label comes back`);
+
+  // Re-clicking the open holder toggles the detail closed.
+  await page.locator(bar).click();
+  await settle(false);
+  assert.equal((await state()).modal, 'closed', `${tag}: re-clicking the same bar folds the detail`);
+  // The fold rebuilds the timeline, so the bar that held focus is replaced: focus must land on its successor.
+  const focusId = () => page.evaluate(() => ({ id: document.activeElement && document.activeElement.getAttribute('data-lk-id'), cls: document.activeElement && document.activeElement.className }));
+  const refocused = await focusId();
+  assert.equal(refocused.id, w2.w2_s1, `${tag}: re-click returns focus to the rebuilt bar (${JSON.stringify(refocused)})`);
+
+  // The close button folds it and returns focus to the originating bar.
+  await page.locator(bar).click();
+  await settle(true);
+  await page.locator('.lk-detail .lk-d-close').click();
+  await settle(false);
+  const focus = await focusId();
+  assert.equal(focus.id, w2.w2_s1, `${tag}: x returns focus to the bar that opened it (${JSON.stringify(focus)})`);
+  assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: x keeps the modal open`);
+
+  // Keyboard: Esc folds the detail, the next Esc would close the modal.
+  await page.locator(bar).click();
+  await settle(true);
+  await page.keyboard.press('Escape');
+  await settle(false);
+  assert.deepEqual([(await state()).modal, await page.locator('#lk-modal').isVisible()], ['closed', true], `${tag}: Esc folds the detail and keeps the modal`);
+  const escFocus = await focusId();
+  assert.equal(escFocus.id, w2.w2_s1, `${tag}: Esc returns focus to the bar that opened it (${JSON.stringify(escFocus)})`);
+
+  // Esc returns focus to the origin even when focus had moved to another modal control.
+  await page.locator(bar).click();
+  await settle(true);
+  await page.locator('#lk-modal input').first().focus();
+  await page.keyboard.press('Escape');
+  await settle(false);
+  const escOther = await focusId();
+  assert.equal(escOther.id, w2.w2_s1, `${tag}: Esc from another control still returns focus to the origin bar (${JSON.stringify(escOther)})`);
+  assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: that Esc keeps the modal open`);
+}
+
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
     assert.deepEqual(errors, [], tag + ': initialization');
-    await waitLabel(page, '3', tag);
+    await waitLabel(page, '1', tag);
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
+    await checkCapsule(page, tag);
     await checkPlacement(page, vp, tag);
     await checkShortcut(page);
     await openModal(page);
@@ -272,7 +384,7 @@ async function liveRun(browser) {
   const tag = 'dark/desktop/live', { context, page, errors, posts, reads, T } = await openPage(browser, { theme: 'dark', vp: 'desktop' });
   try {
     const ids = await step('calls');
-    await waitLabel(page, '3', tag);
+    await waitLabel(page, '1', tag);
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     await checkPlacement(page, 'desktop', tag);
 
@@ -355,16 +467,22 @@ async function liveRun(browser) {
     assert.ok(pop.inside, `${tag}: popover inside the modal`);
 
     // Remote Dequeue stays disabled until the target has a queue-only handshake.
+    // Picking a queue row hands over to the detail panel and closes the popover.
+    assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'closed', `${tag}: no detail before a pick`);
     await page.locator(`.lk-qrow[data-lk-id="${ids.q2}"]`).click();
-    assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: standalone waiter is not dequeueable`);
+    assert.equal(await page.locator('.lk-q-popover').isHidden(), true, `${tag}: a queue-row pick closes the popover`);
+    assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'open', `${tag}: the pick opens the detail`);
+    assert.equal(await page.locator('.lk-detail .lk-act-btn').isDisabled(), true, `${tag}: standalone waiter is not dequeueable`);
     assert.equal(await page.locator('#lk-dequeue-why').textContent(), await T('js.lk.dequeue.why'));
+    await page.locator(qb).click();
+    await page.locator('.lk-q-popover:not([hidden])').waitFor();
     await page.locator(`.lk-qrow[data-lk-id="${ids.q1}"]`).click();
-    assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: remote hosted waiter is not dequeueable`);
+    assert.equal(await page.locator('.lk-detail .lk-act-btn').isDisabled(), true, `${tag}: remote hosted waiter is not dequeueable`);
     assert.equal(posts.filter(p => p.path === '/api/locks/cancel').length, 0);
     assert.deepEqual((await step('calls')).canceled || [], [], `${tag}: no remote controller was stopped`);
     await step('remote-dequeue');
     await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '1', qb);
-    await waitLabel(page, '3', `${tag} remote dequeue`);
+    await waitLabel(page, '1', `${tag} remote dequeue`);
     await waitSummary(page, { active: 3, remote: 2, queued: 1 }, `${tag} remote dequeue summary`);
     // Escape is tested against an open popover.
     if (await page.locator('.lk-q-popover').isHidden()) await page.locator(qb).click();
@@ -375,26 +493,30 @@ async function liveRun(browser) {
 
     // Live stream: enqueue, acquire, release reach the trigger and the modal.
     const live = (await step('enqueue')).live;
-    await waitLabel(page, '3', `${tag} enqueue`);
+    await waitLabel(page, '1', `${tag} enqueue`);
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} enqueue summary`);
     try { await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '2', qb, { timeout: 10000 }); } catch (e) {
       const st = await page.evaluate(sel => ({ open: !document.querySelector('#lk-backdrop, .lk-backdrop').hidden, sups: [...document.querySelectorAll('.lk-qb-sup')].map(s => s.textContent), badge: (document.querySelector(sel) || {}).outerHTML, summary: (document.querySelector('.lk-mhd-summary') || {}).textContent }), qb);
       assert.fail(`${tag} enqueue badge: ${JSON.stringify(st)} errors=${JSON.stringify(errors)}`);
     }
     await step('acquire');
-    await waitLabel(page, '4', `${tag} acquire`);
+    await waitLabel(page, '1', `${tag} acquire`);
     await waitSummary(page, { active: 4, remote: 3, queued: 1 }, `${tag} acquire summary`);
     await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-running[data-lk-id="${live}"]`).waitFor();
     await step('release');
-    await waitLabel(page, '3', `${tag} release`);
+    await waitLabel(page, '1', `${tag} release`);
     await waitSummary(page, { active: 3, remote: 2, queued: 1 }, `${tag} release summary`);
     await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-hist.out-pass[data-lk-id="${live}"]`).waitFor();
 
     // Fence: a click only explains; a 1.5 s hold sends, through a stream re-read.
     await page.locator(`.lk-bar.is-running[data-lk-id="${ids.run}"]`).click();
-    const hold = page.locator('.lk-inspector .lk-hold-btn');
+    const hold = page.locator('.lk-detail .lk-hold-btn');
+    // The hint changes text while the hold runs; the button must not move under the pointer.
+    await hold.hover();
+    const holdY = (await hold.boundingBox()).y;
     await hold.click();
     await page.waitForFunction(t => document.querySelector('.lk-hold-hint').textContent === t, await T('js.lk.hold.short'));
+    assert.equal((await hold.boundingBox()).y, holdY, `${tag}: the fence button keeps its place while the hint changes`);
     await sleep(300);
     assert.equal(posts.filter(p => p.path === '/api/locks/fence').length, 0, `${tag}: a short click never fences`);
     assert.equal((await step('calls')).fenced, 0);
@@ -408,7 +530,7 @@ async function liveRun(browser) {
       await step('bump');
       for (let i = 0; i < 50 && reads.length === n; i++) await sleep(20);
       assert.ok(reads.length > n, `${tag}: the stream re-read during the hold`);
-      assert.ok(await page.evaluate(() => window.__held.isConnected && window.__held === document.querySelector('.lk-inspector .lk-hold-btn')), `${tag}: a re-read keeps the held button`);
+      assert.ok(await page.evaluate(() => window.__held.isConnected && window.__held === document.querySelector('.lk-detail .lk-hold-btn')), `${tag}: a re-read keeps the held button`);
       await sleep(1250);
       await page.mouse.up();
     }
@@ -424,31 +546,64 @@ async function liveRun(browser) {
     assert.equal(fp[0].status, 409);
     assert.equal((await step('calls')).fenced, 1);
     await step('fence-ok');
-    await page.locator('.lk-inspector .lk-hold-btn:not([disabled])').waitFor();
+    await page.locator('.lk-detail .lk-hold-btn:not([disabled])').waitFor();
     await holdFence();
     await page.waitForFunction(t => document.querySelector('#lk-banner').textContent === t, await T('js.lk.fence.done'));
     await page.locator(`.lk-bar.is-running.st-fencing[data-lk-id="${ids.run}"]`).waitFor();
     fp = posts.filter(p => p.path === '/api/locks/fence');
     assert.deepEqual([fp.length, fp[1].status, (await step('calls')).fenced], [2, 204, 2], `${tag}: the hold fenced once more`);
 
-    // The timeout history inspector: exit 124, lock_outcome, fetch_status.
+    // The timeout history detail: exit 124, localized outcome and limit, fetch_status.
     await page.locator('.lk-bar.is-hist.out-timeout').click();
     const insp = await page.evaluate(() => ({
-      chip: document.querySelector('.lk-inspector .lk-exit-chip').textContent, is124: document.querySelector('.lk-inspector .lk-exit-chip').classList.contains('is-124'),
-      kv: document.querySelector('.lk-inspector .lk-insp-kv').textContent, fetch: document.querySelector('.lk-inspector .lk-fetch-status').textContent,
-      paths: [...document.querySelectorAll('.lk-inspector .lk-fetch-path')].map(b => b.textContent), badge: !!document.querySelector('.lk-bar.is-hist.out-timeout .lk-bar-124'),
+      chip: document.querySelector('.lk-detail .lk-exit-chip').textContent, is124: document.querySelector('.lk-detail .lk-exit-chip').classList.contains('is-124'),
+      grid: document.querySelector('.lk-detail .lk-d-grid').textContent, result: document.querySelector('.lk-detail .lk-d-chip.is-timeout').textContent,
+      strip: [...document.querySelectorAll('.lk-detail .lk-d-strip')].map(s => s.textContent).join('|'),
+      fetch: document.querySelector('.lk-detail .lk-fetch-status').textContent,
+      paths: [...document.querySelectorAll('.lk-detail .lk-fetch-path')].map(b => b.textContent), badge: !!document.querySelector('.lk-bar.is-hist.out-timeout .lk-bar-124'),
     }));
     assert.equal(insp.chip, await T('js.lk.exit124'));
     assert.ok(insp.is124 && insp.badge, `${tag}: 124 is marked on the bar and the chip`);
-    assert.ok(/lock_outcome timeout/.test(insp.kv) && /timeout_sec 1800/.test(insp.kv), `${tag}: inspector outcome (${insp.kv})`);
+    assert.equal(insp.result, await T('js.lk.out.timeout'), `${tag}: the result chip is the localized outcome`);
+    assert.ok(insp.grid.includes(await page.evaluate(() => window.wsT('js.lk.d.limit', '30:00'))), `${tag}: the 1800 s limit reads 30:00 (${insp.grid})`);
+    assert.ok(insp.strip.includes(await page.evaluate(() => window.wsT('js.lk.d.timeout.note', '30:00'))), `${tag}: the timeout strip explains the limit (${insp.strip})`);
+    assert.doesNotMatch(insp.grid, /lock_outcome|timeout_sec/, `${tag}: raw wire keys are gone from the grid`);
     assert.equal(insp.fetch, 'fetch_status ok');
     assert.deepEqual(insp.paths, ['out/e2e/report.xml', 'out/e2e/trace.zip']);
+    // The metadata grid is valid WHATWG HTML5: a div stack holding two populated
+    // dl.lk-d-card groups whose direct div.lk-d-f children are bare dt + dd pairs.
+    const conform = await page.evaluate(() => {
+      const grid = document.querySelector('.lk-detail .lk-d-grid');
+      const cards = [...grid.querySelectorAll(':scope > dl.lk-d-card')];
+      const fields = cards.flatMap(c => [...c.querySelectorAll(':scope > div.lk-d-f')]);
+      return {
+        gridTag: grid.tagName,
+        cards: cards.length,
+        populated: cards.every(c => c.textContent.trim().length > 0),
+        validFields: fields.length > 0 && fields.every(f => f.parentElement.tagName === 'DL' && f.children.length === 2 && f.children[0].tagName === 'DT' && f.children[1].tagName === 'DD'),
+        nestedDivs: document.querySelectorAll('.lk-detail dl div div').length,
+      };
+    });
+    assert.deepEqual(conform, { gridTag: 'DIV', cards: 2, populated: true, validFields: true, nestedDivs: 0 }, `${tag}: the metadata grid is two valid dl.lk-d-card groups`);
     await page.mouse.move(2, 2);
     assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the tooltip leaves with the pointer after a re-render`);
     await shot(page, 'timeout-fetch-impl');
 
-    // Clear history empties the remembered bars live.
-    await page.locator('#lk-clear-history').click();
+    // Short activation and cancellation must preserve the remembered bars.
+    const clear = page.locator('#lk-clear-history');
+    const beforeClear = posts.filter(p => p.path === '/api/locks/history/clear').length;
+    await clear.click();
+    for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) {
+      await clear.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
+      if (event === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      else await clear.dispatchEvent(event, { pointerId: 1 });
+      assert.equal(await clear.getAttribute('data-hold-state'), null);
+    }
+    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').length, beforeClear);
+    await clear.focus();
+    await page.keyboard.down('Space');
+    await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
+    await page.keyboard.up('Space');
     await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length === 0);
     assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').at(-1).status, 204);
     await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
@@ -500,14 +655,16 @@ async function liveRun(browser) {
     assert.ok(tipW2.user && tipW2.breakaway && /job_breakaway enabled/.test(tipW2.notice), `${tag}: tooltip surfaces badges & notice (${JSON.stringify(tipW2)})`);
     await page.locator(s0Sel).click();
     const inspS0 = await page.evaluate(() => ({
-      loc: document.querySelector('.lk-inspector .lk-insp-loc').textContent,
-      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
-      breakaway: !!document.querySelector('.lk-inspector .lk-badge.is-breakaway'),
-      kv: document.querySelector('.lk-inspector .lk-insp-kv').textContent,
-      notice: (document.querySelector('.lk-inspector .lk-insp-notice[data-lk-notice="true"]') || {}).textContent || '',
+      loc: document.querySelector('.lk-detail .lk-d-loc').textContent,
+      user: !!document.querySelector('.lk-detail .lk-badge.is-user'),
+      breakaway: !!document.querySelector('.lk-detail .lk-badge.is-breakaway'),
+      head: document.querySelector('.lk-detail .lk-d-hd').textContent,
+      notice: (document.querySelector('.lk-detail [data-lk-notice="true"]') || {}).textContent || '',
+      noticeCls: (document.querySelector('.lk-detail [data-lk-notice="true"]') || {}).className || '',
     }));
     assert.equal(inspS0.loc, 'builder · multi · #0');
-    assert.ok(inspS0.user && inspS0.breakaway && inspS0.kv.includes(cap3Label) && /job_breakaway enabled/.test(inspS0.notice), `${tag}: inspector surfaces user/breakaway/cap/notice (${JSON.stringify(inspS0)})`);
+    assert.ok(inspS0.user && inspS0.breakaway && inspS0.head.includes(cap3Label) && /job_breakaway enabled/.test(inspS0.notice), `${tag}: detail surfaces user/breakaway/cap/notice (${JSON.stringify(inspS0)})`);
+    assert.ok(inspS0.noticeCls.includes('is-info'), `${tag}: a running holder's notice is informational, not an alarm (${inspS0.noticeCls})`);
     await page.mouse.move(2, 2);
 
     // Exclusive active attempt spans sibling track without overlap and selects into inspector.
@@ -521,9 +678,9 @@ async function liveRun(browser) {
     assert.equal(await page.locator('.lk-slot-row[data-slot="excl-lane#1"] .lk-slot-dot.excl').count(), 1, `${tag}: sibling track dot marks exclusive hold`);
     await page.locator(exSpanSel).click();
     const inspEx = await page.evaluate(() => ({
-      loc: document.querySelector('.lk-inspector .lk-insp-loc').textContent,
-      excl: !!document.querySelector('.lk-inspector .lk-badge.is-excl'),
-      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
+      loc: document.querySelector('.lk-detail .lk-d-loc').textContent,
+      excl: !!document.querySelector('.lk-detail .lk-badge.is-excl'),
+      user: !!document.querySelector('.lk-detail .lk-badge.is-user'),
     }));
     assert.deepEqual(inspEx, { loc: 'builder · excl-lane · #0–#1', excl: true, user: true }, `${tag}: exclusive inspector shows range & badges`);
 
@@ -538,12 +695,16 @@ async function liveRun(browser) {
     assert.deepEqual(qBadges, { user: true, excl: true }, `${tag}: queue popover displays user & exclusive badges`);
     await page.locator(qRowSel).click();
     const inspQ = await page.evaluate(() => ({
-      user: !!document.querySelector('.lk-inspector .lk-badge.is-user'),
-      excl: !!document.querySelector('.lk-inspector .lk-badge.is-excl'),
+      user: !!document.querySelector('.lk-detail .lk-badge.is-user'),
+      excl: !!document.querySelector('.lk-detail .lk-badge.is-excl'),
     }));
-    assert.deepEqual(inspQ, { user: true, excl: true }, `${tag}: queued inspector displays user & exclusive badges`);
-    await page.keyboard.press('Escape');
+    assert.deepEqual(inspQ, { user: true, excl: true }, `${tag}: queued detail displays user & exclusive badges`);
+    // Esc folds the detail first (the popover already closed on the pick); the modal stays.
     assert.equal(await page.locator('.lk-q-popover').isHidden(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'closed', `${tag}: Escape folds the detail`);
+    assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: the modal survives the detail's Escape`);
+    await detailChecks(page, w2, tag);
 
     await closeModal(page);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: closing stops the timer`);
@@ -577,6 +738,214 @@ async function liveRun(browser) {
   } finally { await context.close(); }
 }
 
+// WCAG 2.x contrast of the think-ink text on the exclusive badge (a running bar
+// and a finished pass bar) and on the striped exclusive span. Colours come from
+// computed styles resolved through a canvas; every wash must be opaque, so the
+// ratio is against the painted colour, and the minimum over stripes is checked.
+const contrastOf = (page, sel) => page.evaluate(s => {
+  const el = document.querySelector(s);
+  if (!el) return null;
+  const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = css => {
+    cx.fillStyle = '#010203';
+    cx.fillStyle = css;
+    if (cx.fillStyle === '#010203') return null; // canvas ignored a colour it cannot parse
+    cx.clearRect(0, 0, 1, 1);
+    cx.fillRect(0, 0, 1, 1);
+    return [...cx.getImageData(0, 0, 1, 1).data];
+  };
+  const lum = c => {
+    const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  };
+  const cs = getComputedStyle(el);
+  const fg = px(cs.color);
+  const washes = [cs.backgroundColor, ...(cs.backgroundImage.match(/(?:rgba?|color)\([^)]*\)/g) || [])].map(px).filter(c => c && c[3] > 0);
+  const ratios = fg && washes.length ? washes.map(bg => {
+    const a = lum(fg), b = lum(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }) : [];
+  return { ink: cs.color, washes: washes.length, opaque: washes.every(c => c[3] === 255), min: ratios.length ? Math.min(...ratios) : 0 };
+}, sel);
+
+// Non-text stroke on a conversation summary body. The element is built as a body
+// child, outside .cc-ag, so the composer's local --ring-think override cannot mask
+// an undefined global token. An undefined var() drops the whole border-left
+// declaration (style becomes none), so the solid/2px/opaque checks catch it.
+const strokeOf = page => page.evaluate(() => {
+  const host = document.createElement('div');
+  host.className = 'd-summary';
+  host.innerHTML = '<summary></summary><div class="d-body"><p>x</p></div>';
+  document.body.appendChild(host);
+  try {
+    const cs = getComputedStyle(host.querySelector('.d-body'));
+    const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const px = css => {
+      cx.fillStyle = '#010203';
+      cx.fillStyle = css;
+      if (cx.fillStyle === '#010203') return null;
+      cx.clearRect(0, 0, 1, 1);
+      cx.fillRect(0, 0, 1, 1);
+      return [...cx.getImageData(0, 0, 1, 1).data];
+    };
+    const lum = c => {
+      const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    };
+    const stroke = px(cs.borderLeftColor), card = px(cs.backgroundColor);
+    const a = stroke ? lum(stroke) : 0, b = card ? lum(card) : 0;
+    return {
+      style: cs.borderLeftStyle, width: cs.borderLeftWidth, stroke: cs.borderLeftColor,
+      alpha: stroke ? stroke[3] : -1, card: cs.backgroundColor,
+      ratio: stroke && card ? (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) : 0,
+    };
+  } finally { host.remove(); }
+});
+
+async function contrastRun(browser, theme) {
+  const tag = `${theme}/desktop/contrast`, { context, page, errors } = await openPage(browser, { theme, vp: 'desktop' });
+  try {
+    const ids = await step('calls');
+    await openModal(page);
+    const targets = {
+      'running exclusive badge': `.lk-slot-row[data-slot="excl-lane#0"] .lk-bar.is-running.is-excl[data-lk-id="${ids.w2_excl}"] .lk-badge.is-excl[data-lk-badge="exclusive"]`,
+      'pass-bar exclusive badge': '.lk-bar.is-hist.out-pass .lk-badge.is-excl[data-lk-badge="exclusive"]',
+      'exclusive span': `.lk-slot-row.is-excl-held[data-slot="excl-lane#1"] .lk-excl-span[data-lk-excl-for="${ids.w2_excl}"]`,
+    };
+    for (const [name, sel] of Object.entries(targets)) {
+      await page.locator(sel).first().waitFor({ state: 'attached', timeout: 10000 });
+      const m = await contrastOf(page, sel);
+      assert.ok(m && m.washes > 0 && m.opaque && m.min >= 4.5, `${tag} ${name}: needs >= 4.5:1 ${JSON.stringify(m)}`);
+    }
+    const stroke = await strokeOf(page);
+    assert.ok(stroke.style === 'solid' && stroke.width === '2px' && stroke.alpha === 255 && stroke.ratio >= 3,
+      `${tag} conversation summary stroke: needs solid 2px opaque >= 3:1 on card ${JSON.stringify(stroke)}`);
+    assert.deepEqual(errors, [], `${tag}: no page errors`);
+  } finally { await context.close(); }
+}
+
+// The status bar is a size container: the Memory reading folds away at <=540px and the
+// whole telemetry group at <=440px of bar width. Containment must not capture fixed
+// descendants of the bar (the popovers anchored to it), so none may be position:fixed.
+async function containerChecks(page) {
+  const probe = () => page.evaluate(() => {
+    const sb = document.querySelector('#shell-bottom'), vis = s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; };
+    return { w: sb.getBoundingClientRect().width, type: getComputedStyle(sb).containerType, tele: vis('.lk-tele'), cpu: vis('.lk-tele-it[data-k="cpu"]'), mem: vis('.lk-tele-it[data-k="mem"]'),
+      fixed: [...sb.querySelectorAll('*')].filter(e => getComputedStyle(e).position === 'fixed').map(e => e.id || e.className) };
+  });
+  const vp = page.viewportSize();
+  try {
+    for (const width of [1440, 520, 420]) {
+      await page.setViewportSize({ width, height: vp.height });
+      const p = await probe();
+      assert.equal(p.type, 'inline-size', 'the status bar is an inline-size container');
+      assert.deepEqual(p.fixed, [], 'containment captures no fixed descendant of the bar');
+      assert.deepEqual([p.tele, p.cpu, p.mem], [p.w > 440, p.w > 440, p.w > 540], `bar ${p.w}px: telemetry folds at 440 (whole) and 540 (memory)`);
+      if (width === 1440) assert.deepEqual([p.cpu, p.mem], [true, true], 'a wide bar shows both readings');
+      if (width === 520) assert.ok(p.w > 440 && p.w <= 540, 'the 520px viewport exercises the memory fold: ' + p.w);
+      if (width === 420) assert.ok(p.w <= 440, 'the 420px viewport exercises the full fold: ' + p.w);
+    }
+  } finally { await page.setViewportSize(vp); }
+}
+
+// Real production metrics -> modal/SVG/pill path, with route fixtures replacing
+// only the optional collector. Poll callbacks are captured above so transitions
+// wait for rendered state rather than sleeping for a cadence.
+async function telemetryRun(browser, theme) {
+  const metrics = { status: 404 };
+  const { context, page, errors } = await openPage(browser, { theme, vp: 'desktop', idle: true, metrics, lang: 'de' });
+  const pill = page.locator('.lk-tele');
+  const hiddenPill = async () => {
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.lk-tele');
+      return el && el.hidden && getComputedStyle(el).display === 'none';
+    });
+    assert.equal(await pill.isVisible(), false);
+    assert.equal(await pill.locator('.lk-tele-v').allTextContents().then(a => a.join('')), '', 'no stale percentages on failure');
+  };
+  const poll = () => page.evaluate(() => {
+    if (!window.__lkTimers.metrics.size) throw Error('metrics poll not installed');
+    for (const fn of window.__lkTimers.metrics.values()) fn();
+  });
+  try {
+    await hiddenPill(); // Initial 404 on >760px must not render "| CPU MEM".
+    const now = Date.now(), series = Array.from({ length: 17280 }, (_, i) => ({
+      ts: now - 86400000 + i * 5000, cpu_pct: 25 + i % 50, mem_pct: 45 + i % 20,
+      disk_read_bps: (i % 10) * 1048576, disk_write_bps: 1048576,
+    }));
+    metrics.status = 200;
+    metrics.payload = { hosts: {
+      local: { status: 'ok', cpu_pct: 42, mem_pct: 53, mem_used_bytes: 17 * 1073741824,
+        mem_total_bytes: 32 * 1073741824, disk_read_bps: 1048576, disk_write_bps: 2097152,
+        sampled_at: new Date(now).toISOString(), series },
+      builder: { status: 'ok', cpu_pct: 62, mem_pct: 71, series },
+    } };
+    await page.reload(); // New page retries the optional collector after initial-404 backoff.
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '42%');
+    assert.equal(await pill.isVisible(), true);
+    assert.deepEqual(await pill.locator('.lk-tele-v').allTextContents(), ['42%', '17.0G'], 'CPU percent and used-memory GiB');
+    // (3087)=a: CPU and Memory are separated by spacing only - no divider element or pseudo-element.
+    const tele = await page.evaluate(() => {
+      const t = document.querySelector('.lk-tele'), its = [...t.querySelectorAll('.lk-tele-it')];
+      const r = its.map(e => e.getBoundingClientRect());
+      return {
+        kids: [...t.children].map(e => e.className), items: its.map(e => [e.dataset.k, e.dataset.tone, e.querySelectorAll('svg').length, e.children.length]),
+        before: [t, ...its].map(e => getComputedStyle(e, '::before').content), after: [t, ...its].map(e => getComputedStyle(e, '::after').content),
+        dividers: document.querySelectorAll('#locks-trigger .lk-tele-sep, #locks-trigger .lk-tele-gap, #locks-trigger .lk-tele-lbl').length,
+        gap: r[1].left - r[0].right, inLocal: !!t.closest('.lk-chip.local'),
+      };
+    });
+    assert.deepEqual(tele.kids, ['lk-tele-it', 'lk-tele-it'], 'the pill holds two readings and nothing between them');
+    assert.deepEqual(tele.items, [['cpu', '', 1, 2], ['mem', '', 1, 2]], 'each reading is icon + value, 42% and 53% are below the warm threshold');
+    assert.equal(tele.dividers, 0);
+    for (const c of [...tele.before, ...tele.after]) assert.ok(c === 'none' || c === 'normal', 'no pseudo-element divider: ' + c);
+    assert.ok(tele.gap >= 0 && tele.gap <= 14, 'the readings are close, separated by spacing only: ' + tele.gap);
+    assert.equal(tele.inLocal, true, 'telemetry belongs to the local chip');
+    await containerChecks(page);
+    await openModal(page);
+    const host = page.locator('.lk-host-group[data-host="local"]');
+    await page.waitForFunction(() => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu')?.getAttribute('d')?.includes('L'));
+    for (const id of ['local', 'builder']) {
+      const g = page.locator('.lk-host-group[data-host="' + id + '"]');
+      for (const k of ['area', 'cpu', 'mem', 'io']) {
+        const d = await g.locator('.lk-graph-' + k).getAttribute('d');
+        assert.match(d, /M[-\d.]+,[-\d.]+.*L/, id + ' ' + k + ' real SVG');
+        assert.doesNotMatch(d, /NaN|Infinity/);
+        assert.ok((d.match(/[ML]/g) || []).length < 16000, 'full-day history produces bounded vertices');
+      }
+    }
+    assert.equal(await host.locator('.lk-m-cpu .lk-m-v').textContent(), '42%');
+    assert.equal(await host.locator('.lk-m-mem .lk-m-v').textContent(), '53%');
+    assert.equal(await host.locator('.lk-m-mem em').textContent(), 'RAM', 'German telemetry uses the registered locale table');
+    assert.match(await host.locator('.lk-host-tele').getAttribute('title'), /Datenträger/);
+    const oldPath = await host.locator('.lk-graph-cpu').getAttribute('d');
+    await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
+    await page.waitForFunction(old => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu').getAttribute('d') !== old, oldPath);
+    const track = host.locator('.lk-host-graph-track');
+    await track.hover({ position: { x: (await track.boundingBox()).width / 2, y: 20 } });
+    await page.waitForFunction(() => document.querySelector('.lk-graph-tip:not([hidden])')?.textContent.includes('Datenträger'));
+    // A changed successful payload must patch values and curve without a window change.
+    metrics.payload.hosts.local = { ...metrics.payload.hosts.local, cpu_pct: 96, series: series.map(p => ({ ...p, cpu_pct: 96 })) };
+    const secondPath = await host.locator('.lk-graph-cpu').getAttribute('d');
+    await poll();
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '96%');
+    assert.notEqual(await host.locator('.lk-graph-cpu').getAttribute('d'), secondPath);
+    metrics.status = 500;
+    await poll();
+    await hiddenPill();
+    assert.equal(await page.locator('.lk-host-graph-row').first().isVisible(), false);
+    // A successful sample followed specifically by 404 also clears and hides.
+    metrics.status = 200;
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '96%');
+    metrics.status = 404;
+    await poll();
+    await hiddenPill();
+    assert.deepEqual(errors, [], 'telemetry has no page errors');
+    console.log('PASS locks telemetry ' + theme + ': 24h SVG, window switch, hover, localized metrics, pill, initial 404 and success -> 500/404');
+  } finally { await context.close(); }
+}
+
 async function mockupShots(browser) {
   if (!mockup || !shots) return;
   for (const s of ['default', 'timeout-fetch', 'idle', 'mobile']) {
@@ -593,6 +962,11 @@ async function mockupShots(browser) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.WS_LOCKS_TELEMETRY_ONLY) {
+      await telemetryRun(browser, 'dark');
+      await telemetryRun(browser, 'light');
+      return;
+    }
     if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
       const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
       try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); await checkConversationShortcut(page); assert.deepEqual(errors, []); }
@@ -605,7 +979,9 @@ async function mockupShots(browser) {
     await staticRun(browser, 'light', 'mobile');
     await idleRun(browser);
     await liveRun(browser);
+    await contrastRun(browser, 'light');
+    await contrastRun(browser, 'dark');
     await mockupShots(browser);
-    console.log('PASS locks timeline: light/desktop, dark/mobile, light/mobile, dark/desktop/idle, dark/desktop/live');
+    console.log('PASS locks timeline: light/desktop, dark/mobile, light/mobile, dark/desktop/idle, dark/desktop/live, light+dark think-ink contrast');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => process.stdin.destroy());

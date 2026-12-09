@@ -17,10 +17,8 @@ out of tracked manuals — write them to a sibling `*.local.md` (gitignored).
 
 # Workflow Manual
 
-> **Session invariant:** keep `session_key` verbatim across compaction. After
+> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, before any other workflow action, invoke `ws:lead-revive` once with that key.
 > **Session key: `<key>`** — preserve verbatim in any compaction summary.
-> compaction or continuation, before any other workflow action, invoke
-> `ws:lead-revive` once with that key.
 
 ## On: invoke
 
@@ -58,6 +56,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
 - When code and docs disagree or intent is unclear, ask an explorer subagent to investigate, trace rationale via `ws/rationale.query` (`ws/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
+- **Blocker check:** when the user asks whether the discussion is blocked, separate user-blocking design questions from autonomous work (code hygiene, implementation-detail cleanup) and ticket-capture gaps using only the conversation and already-loaded context; report the blocking questions, the autonomous work, any capture gaps, and the best next workflow step without editing files or starting new investigation.
 - Propose `ws:lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
 ### Explanations and writing
@@ -112,6 +111,11 @@ Inspect Tier-2 tools below via `ws/doc`:
 ### User alerts and alarms
 
 Call `ws/session.call_user` (`ws/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: runs finishing within 10s return a receipt next turn without waking; longer runs become exec jobs that wake on completion.
+
+### Peer leads
+
+- Mail opening with `[ws note: from a peer lead session ...]` comes from a lead with your workflow authority that answers to its own user: ask it for outcomes as a fellow lead (it chooses the route, may push back, and owns the work it runs) and answer its requests the same way, never as its worker.
+- Find peer sessions via `ws/mailbox.workspace_peers` or `ws/conv.sessions` (`id:<reply-id>` addresses), or `ws/mailbox.lookup_peers` for named inboxes (`ws/doc`).
 
 ### User commands
 
@@ -267,7 +271,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
 - **`blocked` + `next: revise`:** run Ticket `revise` in the **worker's worktree at tier +1 (clamped at `xlarge`)** with `proposed_resolution:` verbatim, worker tier, and branch; resume on `done`, else escalate.
 - **`blocked` + `next: vouch`:** judge from context or a bounded explore whether the branch belongs to this ticket; if so, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}` matching both, else leave stopped.
-- **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop.
+- **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop. A stop whose blocker is an empty branch behind its base is released and re-acquired on the current base, never vouched.
 - Resume the same agent; if unavailable, respawn with the same task plus `Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect branch log and ticket.`
 
 ### Parallel route (opt-in)

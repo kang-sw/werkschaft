@@ -296,6 +296,8 @@ func TestLockRoutesShapeAndQueuedCancel(t *testing.T) {
 
 func TestLockViewEmptyArraysAndLiveness(t *testing.T) {
 	d := &Daemon{}
+	missing := filepath.Join(t.TempDir(), "missing-sys_lock_profile.json")
+	d.localLockLanes.profilePath = func() (string, error) { return missing, nil }
 	for _, live := range []wslock.Liveness{wslock.Alive, wslock.Unknown} {
 		v := d.locksView(wslockview.State{Lanes: []wslockview.Lane{{Name: "heavy", Holders: []wslockview.Attempt{{Attempt: wslock.Attempt{Phase: "held", Liveness: live}}}}}}, errors.New("retained view"))
 		if v.Queued == nil || v.History == nil || v.Active[0].Liveness != map[wslock.Liveness]string{wslock.Alive: "alive", wslock.Unknown: "unknown"}[live] || v.Error != "retained view" {
@@ -311,6 +313,8 @@ func TestLockViewEmptyArraysAndLiveness(t *testing.T) {
 
 func TestLockViewWave2aCapacityParityMultiSlotAndExclusive(t *testing.T) {
 	d := &Daemon{}
+	missing := filepath.Join(t.TempDir(), "missing-sys_lock_profile.json")
+	d.localLockLanes.profilePath = func() (string, error) { return missing, nil }
 	state := wslockview.State{
 		Lanes: []wslockview.Lane{
 			{
@@ -364,20 +368,23 @@ func TestLockViewWave2aCapacityParityMultiSlotAndExclusive(t *testing.T) {
 	if len(v.Hosts) != 1 {
 		t.Fatalf("hosts=%+v", v.Hosts)
 	}
-	// Lanes sort alphabetically: excl (#0,#1), multi (#0,#1,#2), single (compact key "single").
+	// Lanes sort alphabetically: default, excl (#0,#1), multi (#0,#1,#2), single (compact key "single").
 	slots := v.Hosts[0].Slots
-	if len(slots) != 6 {
-		t.Fatalf("expected 6 slot rows, got %+v", slots)
+	if len(slots) != 7 {
+		t.Fatalf("expected 7 slot rows, got %+v", slots)
 	}
-	if slots[0].Key != "excl#0" || slots[0].Lane != "excl" || slots[0].Capacity != 2 || slots[0].SlotIndex == nil || *slots[0].SlotIndex != 0 ||
-		slots[1].Key != "excl#1" || slots[1].SlotIndex == nil || *slots[1].SlotIndex != 1 {
-		t.Fatalf("excl slots = %+v", slots[:2])
+	if slots[0].Key != "default" || slots[0].Lane != "default" || slots[0].Capacity != 1 || slots[0].SlotIndex != nil {
+		t.Fatalf("default slot = %+v", slots[0])
 	}
-	if slots[2].Key != "multi#0" || slots[3].Key != "multi#1" || slots[4].Key != "multi#2" || slots[2].Capacity != 3 {
-		t.Fatalf("multi slots = %+v", slots[2:5])
+	if slots[1].Key != "excl#0" || slots[1].Lane != "excl" || slots[1].Capacity != 2 || slots[1].SlotIndex == nil || *slots[1].SlotIndex != 0 ||
+		slots[2].Key != "excl#1" || slots[2].SlotIndex == nil || *slots[2].SlotIndex != 1 {
+		t.Fatalf("excl slots = %+v", slots[1:3])
 	}
-	if slots[5].Key != "single" || slots[5].Lane != "single" || slots[5].Capacity != 1 || slots[5].SlotIndex != nil {
-		t.Fatalf("capacity-1 parity broken: %+v", slots[5])
+	if slots[3].Key != "multi#0" || slots[4].Key != "multi#1" || slots[5].Key != "multi#2" || slots[3].Capacity != 3 {
+		t.Fatalf("multi slots = %+v", slots[3:6])
+	}
+	if slots[6].Key != "single" || slots[6].Lane != "single" || slots[6].Capacity != 1 || slots[6].SlotIndex != nil {
+		t.Fatalf("capacity-1 parity broken: %+v", slots[6])
 	}
 	byID := map[string]lockTimelineItem{}
 	for _, it := range v.Active {

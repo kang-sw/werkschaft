@@ -593,16 +593,18 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD        atomic.Pointer[ExecJobsService]
-	execRev        atomic.Int64
-	lockService    atomic.Pointer[LockService]
-	lockServiceMu  sync.Mutex
-	lockServiceCh  chan struct{}
-	lockHistory    atomic.Pointer[wslockhistory.Store]
-	lockHistoryMu  sync.Mutex
-	lockProfiles   atomic.Pointer[[]string]
-	trackerData    atomic.Int64
-	trackerAnswers trackerAnswers
+	execHUD          atomic.Pointer[ExecJobsService]
+	execRev          atomic.Int64
+	lockService      atomic.Pointer[LockService]
+	lockServiceMu    sync.Mutex
+	lockServiceCh    chan struct{}
+	lockHistory      atomic.Pointer[wslockhistory.Store]
+	lockHistoryMu    sync.Mutex
+	lockProfiles     atomic.Pointer[[]string]
+	localLockLanes   localLockLaneCache
+	lockHistoryLanes lockHistoryLaneCache
+	trackerData      atomic.Int64
+	trackerAnswers   trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries
@@ -741,6 +743,8 @@ type Daemon struct {
 	// holderTrace is GET /holders/metrics's in-memory sample ring
 	// (holders_metrics.go).
 	holderTrace holderTrace
+	// lockMetrics owns local host handles, history, and the joined sampler loop.
+	lockMetrics *lockMetricsManager
 	// terminals are the shells on holder PTYs the session pages show, nil
 	// unless the holder manager can host them (terminals.go); shell picks a
 	// new one's shell.

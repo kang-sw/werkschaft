@@ -439,3 +439,40 @@ func TestSyncTarSameSizeChangedContentAndModeOnly(t *testing.T) {
 		t.Fatalf("mode-only content=%v", content)
 	}
 }
+
+func TestFetchDestination(t *testing.T) {
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, remote, "build/file", "new")
+	f := newSyncFixture(t, remote)
+	status := FetchPathsStatusTo(f.ctx, f, local, []string{"build/file"}, "copies/nested")
+	if status.Error != "" || status.Dest != "copies/nested" {
+		t.Fatalf("%+v", status)
+	}
+	got, err := os.ReadFile(filepath.Join(local, "copies/nested/build/file"))
+	mustSync(t, err)
+	if string(got) != "new" {
+		t.Fatalf("%q", got)
+	}
+	if _, err := os.Stat(filepath.Join(local, "build")); !os.IsNotExist(err) {
+		t.Fatalf("original path changed: %v", err)
+	}
+	for _, dest := range []string{"../escape", "/absolute", `C:ad`} {
+		if s := FetchPathsStatusTo(f.ctx, f, local, []string{"build/file"}, dest); s.Error == "" {
+			t.Fatalf("accepted %q", dest)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(local, "link")); err != nil {
+		t.Skip(err)
+	}
+	for _, dest := range []string{"link", "link/nested"} {
+		if s := FetchPathsStatusTo(f.ctx, f, local, []string{"build/file"}, dest); s.Error == "" {
+			t.Fatalf("accepted symlink %q", dest)
+		}
+	}
+	mustSync(t, os.Symlink(outside, filepath.Join(local, "copies/nested/build/link")))
+	putSync(t, remote, "build/link/file", "escape")
+	if s := FetchPathsStatusTo(f.ctx, f, local, []string{"build/link/file"}, "copies/nested"); s.Error == "" {
+		t.Fatal("accepted inner symlink")
+	}
+}

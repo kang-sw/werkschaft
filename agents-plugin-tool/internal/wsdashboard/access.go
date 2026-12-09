@@ -236,6 +236,13 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 			d.refuseLogin(w, r, false)
 			return
 		}
+		// Metrics are local-only even before a LAN viewer authenticates. This
+		// denial is not an access exemption; local viewers still authenticate above.
+		if r.URL.Path == LockMetricsPath {
+			w.Header().Set("Cache-Control", "no-store")
+			lockError(w, http.StatusForbidden, "forbidden", "")
+			return
+		}
 		if !d.lan {
 			if r.URL.Path == ProxyHTTPPath {
 				d.logProxyHTTPUnauthorized("dashboard login required")

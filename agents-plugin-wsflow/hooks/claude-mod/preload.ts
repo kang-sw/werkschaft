@@ -12,8 +12,8 @@
  * The expansion therefore inlines only what that skill's model could read
  * itself: the playbook body, read with the conversation's lead key so its
  * prompt overrides and language apply, never the key or the session state.
- * Every occurrence of the key in the body read (`lead-use-mailbox` renders a
- * key-specific wait command) is replaced with `KEY_PLACEHOLDER` before it is
+ * Every occurrence of the key in a rendered body is replaced with
+ * `KEY_PLACEHOLDER` before it is
  * inlined; the body may still carry the session's mailbox address, which is
  * how peers reach the lead and not an authority. A body that still carries
  * the key after the replacement (only a key the placeholder itself contains)

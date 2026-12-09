@@ -18,7 +18,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -603,6 +605,119 @@ func TestDoAliasesAndThreeSegmentTools(t *testing.T) {
 	}
 }
 
+func TestDoUnderscoreAliasParity(t *testing.T) {
+	base, key := doTestServer(t)
+	// A dashboard conversation with code mode on admits fs reads inside ws.do,
+	// exactly like the fs_projection fixture, on an identity-scheme connection.
+	conversation := wsmailbox.ReplyID(key)
+	t.Setenv(envHostedSession, "")
+	t.Setenv(envHostedSessionKey, "")
+	level := wsfs.AuthorityWorkdirWrite
+	binding := &FileWriteSession{Root: base.root, Cwd: base.root, Authority: level,
+		PerCallAuthority: func(bool) (wsfs.Authority, func()) { return level, func() {} }}
+	s := NewServerWithOptions(ServerOptions{
+		Root: base.root, Version: "test", Env: os.Environ(), Harness: wsagent.BackendClaude,
+		Conversation: conversation, FileWrites: binding,
+		CallerBinding: boundCallers{backends: map[string]string{conversation: wsagent.BackendClaude}},
+	})
+	t.Cleanup(s.Close)
+	if s.connectionDescriptor().aliases != nil {
+		t.Fatal("parity test requires an identity-scheme connection")
+	}
+	enableCatalogMode(t, s, key)
+	if err := os.WriteFile(filepath.Join(base.root, "seed.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Identity-scheme connections carry no alias table, yet ws.do must accept
+	// the underscore spellings ws.doc resolves and dispatch them to the
+	// canonical dotted tools with identical authority checks.
+	resp := runDo(t, s, key, `const found = ws.fs_glob({pattern:"seed.json",format:"json"});
+if (found.entries.length !== 1) throw new Error("unexpected glob: " + JSON.stringify(found));
+const st = ws.git_status();
+return [found.entries[0].path, typeof st];`)
+	if got := fmt.Sprint(doValue(t, resp)); !strings.Contains(got, "seed.json") || !strings.Contains(got, "object") {
+		t.Fatal(got)
+	}
+	// Strict argument validation still runs against the canonical schema.
+	resp = runDo(t, s, key, `ws.fs_glob({pattern: 42});`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "invalid arguments") {
+		t.Fatal(doResponseText(resp))
+	}
+	// A disallowed tool's underscore form stays rejected: no visibility bypass.
+	// The server snapshots its environment, so admit the profile before building.
+	t.Setenv(envAllowedTools, "do,doc")
+	restricted := NewServerWithOptions(ServerOptions{
+		Root: base.root, Version: "test", Env: os.Environ(), Harness: wsagent.BackendClaude,
+		Conversation: conversation, FileWrites: binding,
+		CallerBinding: boundCallers{backends: map[string]string{conversation: wsagent.BackendClaude}},
+	})
+	t.Cleanup(restricted.Close)
+	resp = runDo(t, restricted, key, `ws.fs_glob({pattern:"seed.json"});`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "not available") {
+		t.Fatal(doResponseText(resp))
+	}
+}
+
+func TestUnderscoreToolAliasGuards(t *testing.T) {
+	admitted := map[string]bool{"project_tree": true, "git_status": true, "a_b_c": true}
+	aliases := underscoreToolAliases([]string{
+		"fs.glob",      // unambiguous: admitted
+		"project_tree", // not dotted: skipped
+		"a.b_c",        // spelling owned by an admitted canonical name
+		"a.b.c",        // spelling owned by an admitted canonical name
+		"git.status",   // spelling owned by an admitted connection alias
+		"git.status.x", // unambiguous: admitted
+	}, admitted)
+	if len(aliases) != 2 || aliases["fs_glob"] != "fs.glob" || aliases["git_status_x"] != "git.status.x" {
+		t.Fatalf("aliases = %v", aliases)
+	}
+	// Two distinct dotted names sharing one spelling stay refused.
+	if aliases := underscoreToolAliases([]string{"a.b.c", "a_b.c"}, nil); len(aliases) != 0 {
+		t.Fatalf("ambiguous spellings admitted: %v", aliases)
+	}
+}
+
+func TestUnderscoreToolAliasParitySweep(t *testing.T) {
+	paths, underscore := doStaticPaths(connectionDescriptor{})
+	admitted := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		admitted[path] = true
+	}
+	// Every dotted canonical name is admitted, either under its dotted path or
+	// under an unambiguous underscore spelling ws.doc can already resolve.
+	for _, meta := range toolCatalog {
+		if !strings.Contains(meta.Name, ".") {
+			continue
+		}
+		spelling := strings.ReplaceAll(meta.Name, ".", "_")
+		if got, ok := underscore[spelling]; ok {
+			if got != meta.Name {
+				t.Errorf("%s: spelling %s resolves to %s", meta.Name, spelling, got)
+			}
+			continue
+		}
+		if !admitted[spelling] {
+			t.Errorf("%s: spelling %s neither admitted nor mapped", meta.Name, spelling)
+		}
+	}
+	if !admitted["whiteboard_update"] {
+		t.Error("whiteboard_update missing from admitted paths")
+	}
+	// A sanitize connection already carries every spelling as an alias key, so
+	// the extra table stays empty and dotted behavior is unchanged.
+	names := make([]string, 0, len(toolCatalog))
+	for _, meta := range toolCatalog {
+		names = append(names, meta.Name)
+	}
+	table, err := buildToolAliasTable(wsagent.ToolNameSchemeSanitize, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, underscore := doStaticPaths(connectionDescriptor{aliases: table}); len(underscore) != 0 {
+		t.Fatalf("sanitize connection should need no extra spellings: %v", underscore)
+	}
+}
+
 func TestDoAuditSinkServerOptions(t *testing.T) {
 	setupMailboxTestEnv(t)
 	var events atomic.Int32
@@ -640,4 +755,51 @@ throw {toString(){throw new Error("conversion failed");}};`,
 			t.Fatalf("unexpected formatted tool error:\n%s", text)
 		}
 	}
+}
+
+func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
+	t.Setenv(envAllowedTools, "")
+	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
+		t.Run("hosted/"+backend, func(t *testing.T) {
+			s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
+			t.Cleanup(s.Close)
+			for _, outerKey := range []string{"", f.hosted, f.child} {
+				name := "omitted-outer"
+				if outerKey == f.hosted {
+					name = "explicit-hosted-outer"
+				} else if outerKey == f.child {
+					name = "explicit-child-outer"
+				}
+				t.Run(name, func(t *testing.T) {
+					for _, callExpr := range []string{`ws.path_generate`, `ws.path.generate`} {
+						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]}).trim();
+ws.path_write({path:p, content:"written via do\n"});
+return p;`, callExpr))
+						got, ok := doValue(t, resp).(string)
+						if !ok || strings.TrimSpace(got) == "" {
+							t.Fatalf("%s outerKey=%q: %s", callExpr, outerKey, doResponseText(resp))
+						}
+						body, err := os.ReadFile(got)
+						if err != nil || string(body) != "written via do\n" {
+							t.Fatalf("written artifact = %q, %v", body, err)
+						}
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("explicit-outer-non-hosted", func(t *testing.T) {
+		s, key := doTestServer(t)
+		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]}).trim();
+ws.path.write({path:p, content:"worker ok\n"});
+return p;`)
+		got, ok := doValue(t, resp).(string)
+		if !ok || strings.TrimSpace(got) == "" {
+			t.Fatalf("non-hosted outer key: %s", doResponseText(resp))
+		}
+		if body, err := os.ReadFile(got); err != nil || string(body) != "worker ok\n" {
+			t.Fatalf("written artifact = %q, %v", body, err)
+		}
+	})
 }

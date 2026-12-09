@@ -15,14 +15,18 @@
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-8 3-12 7"/>',
     agent: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/>',
-    caret: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
+    caret: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+    cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
+    mem: '<rect x="2.5" y="6.5" width="19" height="10" rx="2"/><path d="M7 10v3M12 10v3M17 10v3M6.5 16.5V20M10.5 16.5V20M14.5 16.5V20M18.5 16.5V20"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    jump: '<path d="M7 17 17 7M8 7h9v9"/>'
   };
   // The icon each session-path kind (tree rows and bar context) draws.
   var LK_KIND_ICO = { root: "folder", branch: "branch", lead: "agent", sub: "caret" };
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
     all: "js.lk.f.all", queued: "js.lk.f.queued", running: "js.lk.st.running", syncing: "js.lk.st.syncing", fetching: "js.lk.st.fetching",
-    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
+    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", released: "js.lk.out.released", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
     fenced: "js.lk.out.fenced", stopped: "js.lk.out.stopped", cancelled: "js.lk.out.cancelled",
     connected: "js.lk.status.connected", online: "js.lk.status.online", idle: "js.lk.status.idle"
   };
@@ -56,7 +60,7 @@
     seg.setAttribute("aria-label", lkT("js.lk.window"));
     // Presets are quick jumps to a whole-track span; Ctrl+wheel / pinch zoom
     // continuously between them and none stays pressed at a custom span.
-    E.segs = LK_PRESETS.map(function (h) {
+    E.segs = LK_PRESETS.concat([6]).sort(function (a, b) { return a - b; }).map(function (h) {
       var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", h < 1 ? Math.round(h * 60) + "m" : h + "h"));
       b.setAttribute("data-window-hours", String(h));
       b.addEventListener("click", function () { lkSetSpan(h * 3600000); });
@@ -75,9 +79,11 @@
     E.prev.addEventListener("click", function () { lkStep(-1); });
     E.next.addEventListener("click", function () { lkStep(1); });
     E.now.addEventListener("click", function () { lkStopInertia(); lk.follow = true; lkRenderTimeline(); });
-    E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
+    E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn lk-hold-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
-    E.clear.addEventListener("click", lkClearHistory);
+    E.clear.title += " — " + lkT("js.hold.hint");
+    E.clear.setAttribute("aria-label", E.clear.title);
+    lkBindClear(E.clear);
     var rf = act.appendChild(lkBtn("lk-ibtn", lkT("js.lk.refresh"), "refresh"));
     rf.id = "lk-refresh";
     rf.addEventListener("click", lkLoad);
@@ -88,7 +94,7 @@
     E.chips = ["all", "running", "queued", "pass", "fail", "fenced"].map(function (f) {
       var b = chips.appendChild(lkBtn("lk-fchip" + (f === "all" ? "" : " is-" + f), "", "", lkT(LK_KEY[f])));
       b.setAttribute("data-status-filter", f);
-      b.addEventListener("click", function () { lk.filter = f; lkRenderTimeline(); lkRenderInspector(); });
+      b.addEventListener("click", function () { lk.filter = f; lkRenderTimeline(); lkRenderDetail(); });
       return b;
     });
     var sw = r2.appendChild(lkEl("label", "lk-search-wrap"));
@@ -122,18 +128,39 @@
     E.tip = m.appendChild(lkEl("div", "lk-tl-tip"));
     E.tip.setAttribute("role", "tooltip");
     E.tip.hidden = true;
-    E.insp = m.appendChild(lkEl("footer", "lk-inspector"));
+    // The detail panel stays folded until a bar or queue row is picked: a slim
+    // hint bar invites the click, and the wrapper animates its height.
+    m.setAttribute("data-detail", "closed");
+    E.hint = m.appendChild(lkEl("div", "lk-d-hintbar"));
+    E.hint.appendChild(lkEl("span", "lk-d-hint-txt", lkT("js.lk.d.hint")));
+    E.wrap = m.appendChild(lkEl("div", "lk-d-wrap"));
+    E.wrap.setAttribute("data-open", "false");
+    var clip = E.wrap.appendChild(lkEl("div", "lk-d-clip"));
+    E.insp = clip.appendChild(lkEl("footer", "lk-detail"));
+    E.insp.id = "lk-detail";
     E.insp.setAttribute("aria-live", "polite");
+    E.insp.inert = true;
+    E.insp.addEventListener("click", function (e) {
+      var t = e.target.closest && e.target.closest("[data-act]");
+      if (!t || t.disabled || !E.insp.contains(t)) return;
+      var act = t.getAttribute("data-act"), f = lk.sel ? lkFind(lk.sel) : null;
+      if (act === "close") lkDetailClose(true, true);
+      else if (act === "copycmd" && f) lkCopy(f.it.command || "", t);
+      else if (act === "copypath") { lkCopy(t.getAttribute("data-path") || "", t); lkBanner(lkT("js.lk.copied", t.getAttribute("data-path") || ""), "ok"); }
+      else if (act === "jump" && f) lkJump(f.it);
+    });
     bd.addEventListener("click", function (e) {
       if (e.target === bd) { lkClose(true); return; }
       if (!E.pop.hidden && !E.pop.contains(e.target) && !(e.target.closest && e.target.closest(".lk-host-qbadge"))) lkQClose();
     });
     // Capture on the document: a disabled or removed focus target leaves focus
-    // on body, and Escape must still close the popover, then the modal.
+    // on body, and Escape must still close the popover, then the detail, then
+    // the modal. An armed force-release hold cancels itself first (hold-confirm
+    // stops that Escape before it reaches this listener).
     document.addEventListener("keydown", function (e) {
       if (!lk.open || e.key !== "Escape") return;
       e.stopPropagation();
-      if (!E.pop.hidden) lkQClose(); else lkClose(true);
+      if (!E.pop.hidden) lkQClose(); else if (lk.det) lkDetailClose(true, true); else lkClose(true);
     }, true);
     sc.addEventListener("scroll", lkTipHide, { passive: true });
     // Ctrl+wheel (a trackpad pinch arrives the same way) zooms the timescale;
@@ -178,6 +205,7 @@
       lkCommit(z.span, z.start, now);
     }
     lkRenderTimeline();
+    if (lk.open && !document.hidden) lkMetricsLoad("modal");
   }
   function lkStep(dir) {
     lkStopInertia();
@@ -190,7 +218,7 @@
       var dx = e.shiftKey ? (e.deltaX || e.deltaY) : e.deltaX;
       if (!dx || (!e.shiftKey && Math.abs(dx) <= Math.abs(e.deltaY))) return;
       // Nested scroll wells retain their own native wheel behavior.
-      if (e.target && e.target.closest && e.target.closest(".lk-q-list, .lk-insp-tree, .lk-insp-cmd")) return;
+      if (e.target && e.target.closest && e.target.closest(".lk-q-list, .lk-d-cmd code")) return;
       var w = lk.E.ticks.getBoundingClientRect().width;
       if (!(w > 0)) return;
       var pixels = dx * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? w : 1);
@@ -306,7 +334,7 @@
     lkAttr(E.summary, "data-tone", lkPillState(v));
     if (v && v.error) lkBanner(lkT("js.lk.fail", v.error), "fail");
     lkRenderTimeline();
-    lkRenderInspector();
+    lkRenderDetail();
   }
 
   function lkFind(id) {
@@ -325,10 +353,47 @@
     if (kind === "queued") return it.queue_position ? lkT("js.lk.st.queued", it.queue_position) : lkT("js.lk.st.queued.np");
     return LK_KEY[c] ? lkT(LK_KEY[c]) : c;
   }
-  function lkSelect(id) {
+  // Picking the already-open item folds the panel; picking another swaps it in
+  // place. origin is the selector that regains focus when the panel folds.
+  function lkSelect(id, origin) {
+    if (lk.det && lk.sel === id) { lkDetailClose(true, true); return; }
+    var was = lk.det;
+    lkQClose();
     lk.sel = id;
+    lk.origin = origin || "";
+    lk.det = true;
     lkRenderTimeline();
-    lkRenderInspector();
+    lkRenderDetail(was);
+    lkDetailSync();
+  }
+  function lkDetailSync() {
+    var E = lk.E;
+    if (!E) return;
+    E.modal.setAttribute("data-detail", lk.det ? "open" : "closed");
+    E.wrap.setAttribute("data-open", String(lk.det));
+    E.insp.inert = !lk.det;
+  }
+  // explicit is a user fold (x, Esc, re-click): focus always returns to the
+  // origin, which the timeline rebuild below replaces, so it is looked up again
+  // afterwards. An automatic fold (the item left the view) only moves focus that
+  // was already in the panel, on body, or on the origin itself.
+  function lkDetailClose(restoreFocus, explicit) {
+    var E = lk.E;
+    if (!E || !lk.det) return false;
+    var ae = document.activeElement, origin = lk.origin;
+    var inside = !!explicit || !ae || ae === document.body || E.insp.contains(ae) || !!(origin && ae.matches && ae.matches(origin));
+    if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
+    lk.det = false;
+    lk.sel = "";
+    lk.origin = "";
+    lkDetailSync();
+    lkRenderTimeline();
+    if (restoreFocus !== false && inside && origin) {
+      var o = E.modal.querySelector(origin);
+      if (o && o.focus) { o.focus(); return true; }
+    }
+    if (restoreFocus !== false && inside) E.modal.focus();
+    return true;
   }
 
   function lkRenderTimeline() {
@@ -349,7 +414,8 @@
     lkAttr(E.now, "data-paused", String(!b.follow));
     var sl = lkSpanLabel(b.span);
     if (E.span.textContent !== sl) E.span.textContent = sl;
-    E.clear.disabled = !v || !v.history.length;
+    E.clear.disabled = lkClearing || !window.WsHoldConfirm || !v || !v.history.length;
+    if (E.clear.disabled && lkClearHold) lkClearHold.cancel();
     var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
@@ -373,7 +439,189 @@
     E.hosts.textContent = "";
     if (!v) return;
     v.hosts.forEach(function (h) { E.hosts.appendChild(lkHostGroup(v, h, b, ticks, nowPct)); });
+    lkMetricsPatch();
     if (lk.qHost) lkQRender();
+  }
+
+  // --- telemetry readouts: built with the host groups, then only patched in place
+  // (text and widths), so a hover, a drag or a tooltip survives every sample.
+  function lkHostM(id) {
+    var m = lk.metrics;
+    if (!m) return null;
+    return m.hosts && m.hosts[id] || (id === "local" && m.local) || null;
+  }
+  function lkMetricsPatch() {
+    var E = lk.E;
+    if (!E) return;
+    if (lkCollectedMetrics !== lk.metrics) { lkSeriesCollect(); lkCollectedMetrics = lk.metrics; }
+    E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
+      var hm = lkHostM(g.getAttribute("data-host"));
+      g.querySelector(".lk-host-graph-row").hidden = !hm;
+      lkTeleHost(g.querySelector(".lk-host-tele"), hm || { status: "unavailable" });
+      lkGraphPatch(g);
+      g.querySelectorAll(".lk-slot-m").forEach(function (el) { lkTeleSlot(el, hm); });
+    });
+  }
+  function lkMChip(parent, k, label) {
+    var c = parent.appendChild(lkEl("span", "lk-m lk-m-" + k));
+    c.setAttribute("data-m", k);
+    c.appendChild(lkEl("em", null, label));
+    c.appendChild(lkEl("b", "lk-m-v"));
+    return c;
+  }
+  function lkMBar(c) { c.appendChild(lkEl("i", "lk-m-bar")).appendChild(lkEl("u")); }
+  function lkMBarSet(c, pct) {
+    var w = Math.max(0, Math.min(100, pct)).toFixed(0) + "%", u = c.querySelector(".lk-m-bar > u");
+    if (u && u.style.width !== w) u.style.width = w;
+  }
+  function lkTeleHostBuild(el, kind) {
+    el.textContent = "";
+    el.setAttribute("data-kind", kind);
+    if (kind === "ok") {
+      var cpu = lkMChip(el, "cpu", lkT("js.lk.tele.cpu")), mem = lkMChip(el, "mem", lkT("js.lk.tele.mem"));
+      lkMBar(cpu);
+      mem.insertBefore(lkEl("span", "lk-m-sub"), mem.querySelector(".lk-m-bar") || null);
+      lkMBar(mem);
+      lkMChip(el, "io", lkT("js.lk.tele.io"));
+      var x = el.appendChild(lkEl("span", "lk-m-ext"));
+      x.hidden = true;
+    } else if (kind === "connecting") {
+      el.appendChild(lkEl("i", "lk-m-pulse"));
+      el.appendChild(lkEl("span", "lk-m-state", lkT("js.lk.tele.connecting")));
+    } else {
+      el.appendChild(lkEl("span", "lk-m-na", "—"));
+    }
+  }
+  // Host header strip: ok → CPU / RAM / Disk IO; connecting → pulsing dot;
+  // unavailable / error → a muted dash whose tooltip carries the reason.
+  function lkTeleHost(el, hm) {
+    if (!el) return;
+    if (!hm) { if (!el.hidden) el.hidden = true; return; }
+    if (el.hidden) el.hidden = false;
+    var st = hm.status || "ok", kind = st === "ok" ? "ok" : st === "connecting" ? "connecting" : "na", tip;
+    if (el.getAttribute("data-kind") !== kind) lkTeleHostBuild(el, kind);
+    if (kind === "connecting") tip = lkT("js.lk.tele.connecting.tip");
+    else if (kind === "na") {
+      tip = hm.error || hm.unavailable_reason || lkT(st === "error" ? "js.lk.tele.error" : "js.lk.tele.unavailable");
+      lkAttr(el, "data-state", st);
+    } else {
+      var cpuP = lkNum(hm.cpu_pct), memP = lkMemPct(hm), cc = el.querySelector(".lk-m-cpu"), mc = el.querySelector(".lk-m-mem"), ic = el.querySelector(".lk-m-io");
+      lkSetText(cc.querySelector(".lk-m-v"), cpuP == null ? "—" : lkPctTxt(cpuP));
+      lkAttr(cc, "data-tone", cpuP == null ? "" : lkTone(cpuP));
+      lkMBarSet(cc, cpuP || 0);
+      lkSetText(mc.querySelector(".lk-m-v"), memP == null ? "—" : lkPctTxt(memP));
+      lkSetText(mc.querySelector(".lk-m-sub"), lkMemPair(hm.mem_used_bytes, hm.mem_total_bytes));
+      lkAttr(mc, "data-tone", memP == null ? "" : lkTone(memP));
+      lkMBarSet(mc, memP || 0);
+      var dis = hm.disk_unavailable_reason;
+      lkSetText(ic.querySelector(".lk-m-v"), dis ? "—" : lkIoPair(hm.disk_read_bps, hm.disk_write_bps));
+      var ex = hm.external_active && hm.external_active.length || 0, xe = el.querySelector(".lk-m-ext");
+      if (xe.hidden !== !ex) xe.hidden = !ex;
+      if (ex) { lkSetText(xe, lkT("js.lk.tele.external.count", ex)); xe.title = lkT("js.lk.tele.external.count.tip", ex); }
+      tip = lkMemTip(hm) + " (" + (memP == null ? "—" : memP.toFixed(1) + "%") + ") · " + lkT("js.lk.tele.disk", dis || lkIoPair(hm.disk_read_bps, hm.disk_write_bps)) + (hm.sampled_at ? " · " + lkT("js.lk.tele.sampled", String(hm.sampled_at).replace(/^.*T/, "").replace(/Z$/, "")) : "");
+    }
+    if (el.title !== tip) el.title = tip;
+  }
+  var LK_REASON = { access_denied: "js.lk.tele.restricted", job_breakaway: "js.lk.tele.breakaway" };
+  function lkReasonTip(r) {
+    if (r === "access_denied") return lkT("js.lk.tele.restricted.tip");
+    if (r === "job_breakaway") return lkT("js.lk.tele.breakaway.tip");
+    return r;
+  }
+  function lkSlotMetric(hm, key, lane, idx) {
+    var s = hm && hm.slots;
+    return s && (s[key] || (lane && idx != null ? s[lane + "#" + idx] : null)) || null;
+  }
+  function lkIsExt(hm, sm, it, key) {
+    if (sm && sm.external || it && it.external) return true;
+    return !!(hm && hm.external_active || []).some(function (e) {
+      return typeof e === "string" ? e === key : !!e && (e.slot === key || e.key === key || (it && e.attempt_id === it.attempt_id));
+    });
+  }
+  function lkTeleSlotBuild(el) {
+    el.textContent = "";
+    el.appendChild(lkEl("span", "lk-sm-ext", lkT("js.lk.tele.external"))).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm lk-sm-cpu")).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm lk-sm-mem")).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm lk-sm-io")).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm lk-sm-p")).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm-na")).hidden = true;
+  }
+  // Per active slot: `28% · 2.0G · 10M/s` + `6p`; degraded → a dash badge;
+  // externally started remote lock → EXT. An idle slot has no element at all.
+  function lkTeleSlot(el, hm) {
+    var key = el.getAttribute("data-slot"), sm = lkSlotMetric(hm, key, el.getAttribute("data-lane"), el.getAttribute("data-slot-index")), it = lkFind(el.getAttribute("data-lk-item"));
+    if (!el.firstChild) lkTeleSlotBuild(el);
+    var q = function (c) { return el.querySelector("." + c); }, ext = lkIsExt(hm, sm, it && it.it, key), reason = sm && (sm.unavailable_reason || (sm.breakaway ? "job_breakaway" : ""));
+    var show = function (n, on) { if (n.hidden !== !on) n.hidden = !on; };
+    show(q("lk-sm-ext"), ext);
+    q("lk-sm-ext").title = lkT("js.lk.tele.external.tip");
+    var cpu = q("lk-sm-cpu"), mem = q("lk-sm-mem"), io = q("lk-sm-io"), pr = q("lk-sm-p"), na = q("lk-sm-na");
+    if (!sm) { [cpu, mem, io, pr, na].forEach(function (n) { show(n, false); }); show(el, ext); el.title = ""; return; }
+    show(el, true);
+    if (reason) {
+      [cpu, mem, io, pr].forEach(function (n) { show(n, false); });
+      show(na, true);
+      var rr = LK_REASON[reason];
+      lkSetText(na, "— " + (rr ? lkT(rr) : ""));
+      var tip = lkReasonTip(reason);
+      if (el.title !== tip) el.title = tip;
+      return;
+    }
+    show(na, false);
+    var c = lkNum(sm.cpu_pct);
+    lkSetText(cpu, c == null ? "—" : lkPctTxt(c));
+    lkAttr(cpu, "data-tone", c == null ? "" : lkTone(c));
+    lkSetText(mem, lkSlotMem(sm.mem_bytes));
+    lkSetText(io, lkRateShort((sm.io_read_bps || 0) + (sm.io_write_bps || 0)));
+    lkSetText(pr, lkT("js.lk.tele.procs", sm.procs || 0));
+    [cpu, mem, io].forEach(function (n) { show(n, true); });
+    show(pr, !!sm.procs);
+    var tip2 = lkT("js.lk.tele.slot.tip", c == null ? "—" : c.toFixed(1) + "%", ((sm.mem_bytes || 0) / LK_GIB).toFixed(2), lkIoPair(sm.io_read_bps, sm.io_write_bps), sm.procs || 0);
+    if (el.title !== tip2) el.title = tip2;
+  }
+  // --- end telemetry readouts
+
+  function lkGraphBuild(g, h, b, ticks, nowPct) {
+    var row = g.appendChild(lkEl("div", "lk-host-graph-row"));
+    row.appendChild(lkEl("div", "lk-host-tele"));
+    var track = row.appendChild(lkEl("div", "lk-host-graph-track"));
+    track._lkView = b;
+    ticks.forEach(function (t) { track.appendChild(lkEl("div", "lk-gridline")).style.left = t.pct + "%"; });
+    if (nowPct >= 0 && nowPct <= 100) track.appendChild(lkEl("div", "lk-now-line")).style.left = nowPct + "%";
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 1000 100"); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("aria-hidden", "true");
+    track.appendChild(svg);
+    var gradientId = "lk-cpu-fill-" + String(h.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+    var defs = document.createElementNS(svg.namespaceURI, "defs"), gradient = document.createElementNS(svg.namespaceURI, "linearGradient");
+    gradient.setAttribute("id", gradientId); gradient.setAttribute("x2", "0"); gradient.setAttribute("y2", "1");
+    ["0", "1"].forEach(function (offset) { var stop = document.createElementNS(svg.namespaceURI, "stop"); stop.setAttribute("offset", offset); stop.setAttribute("stop-color", "var(--lk-cpu)"); stop.setAttribute("stop-opacity", offset === "0" ? ".2" : ".02"); gradient.appendChild(stop); });
+    defs.appendChild(gradient); svg.appendChild(defs);
+    ["area", "cpu", "mem", "io"].forEach(function (k) {
+      var path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("class", "lk-graph-" + k); if (k === "area") path.style.fill = "url(#" + gradientId + ")"; svg.appendChild(path);
+    });
+    if (h.domain === "remote") track.appendChild(lkEl("span", "lk-graph-note", lkT("js.lk.tele.jobs.only")));
+    var cross = track.appendChild(lkEl("div", "lk-graph-cross")), tip = track.appendChild(lkEl("div", "lk-graph-tip"));
+    cross.hidden = tip.hidden = true;
+    track.addEventListener("pointermove", function (e) {
+      var rect = track.getBoundingClientRect(), frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      var ts = b.viewStart + frac * b.total, nearest = lkSeriesNearest(lkSeries[h.id] || [], ts);
+      cross.hidden = tip.hidden = false; cross.style.left = frac * 100 + "%";
+      lkSetText(tip, lkClock(ts, true) + " · " + (nearest && Math.abs(nearest.ts - ts) <= LK_GAP_MS / 2 ? lkT("js.lk.tele.hover", nearest.cpu_pct.toFixed(1), nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1), lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps)) : lkT("js.lk.tele.disconnected")));
+    });
+    track.addEventListener("pointerleave", function () { cross.hidden = tip.hidden = true; });
+  }
+  function lkGraphPatch(g) {
+    var track = g.querySelector(".lk-host-graph-track");
+    if (!track) return;
+    var b = track._lkView, series = lkSeriesWindow(lkSeries[g.getAttribute("data-host")] || [], b, lk.tw || 1000);
+    var maxIO = 50 * LK_MIB;
+    series.forEach(function (p) { if (p && p.ts >= b.viewStart && p.ts <= b.viewEnd) maxIO = Math.max(maxIO, p.io); });
+    maxIO = Math.ceil(maxIO / (50 * LK_MIB)) * 50 * LK_MIB;
+    ["area", "cpu", "mem", "io"].forEach(function (k) {
+      lkAttr(track.querySelector(".lk-graph-" + k), "d", lkSeriesPath(series, k === "mem" ? "mem_pct" : k === "io" ? "io" : "cpu_pct", b, k === "io" ? maxIO : 100, k === "area", true));
+    });
   }
 
   function lkHostGroup(v, h, b, ticks, nowPct) {
@@ -387,6 +635,7 @@
     hd.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
     hd.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
     hd.appendChild(lkEl("span", "lk-host-note", lkT(LK_KEY[h.status === "connected" || h.status === "online" ? h.status : "idle"])));
+    lkGraphBuild(g, h, b, ticks, nowPct);
     var qb = hd.appendChild(lkBtn("lk-host-qbadge", queued.length ? lkT("js.lk.qb", h.name, queued.length, wait) : lkT("js.lk.qb.empty", h.name)));
     qb.setAttribute("data-host-qbadge", h.id);
     qb.setAttribute("data-empty", String(!queued.length));
@@ -415,8 +664,16 @@
       var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
       top.appendChild(lkEl("span", dotCls));
       top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
-      var sub = y.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
+      var sub = top.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
       if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkT("js.lk.slot.cap", sl.capacity)));
+      if (lead) {
+        var sm = y.appendChild(lkEl("div", "lk-slot-m"));
+        sm.hidden = true;
+        sm.setAttribute("data-slot", sl.key);
+        sm.setAttribute("data-lk-item", lead.attempt_id);
+        if (sl.lane) sm.setAttribute("data-lane", sl.lane);
+        if (sl.slot_index != null) sm.setAttribute("data-slot-index", String(sl.slot_index));
+      }
       var tr = row.appendChild(lkEl("div", "lk-slot-track"));
       if (nowPct >= 0 && nowPct < 100) tr.appendChild(lkEl("div", "lk-future-zone")).style.left = nowPct.toFixed(2) + "%";
       ticks.forEach(function (t) {
@@ -439,8 +696,10 @@
     bar.addEventListener("mouseenter", function (e) { lkTipShow(e, kind, it, h); });
     bar.addEventListener("mousemove", lkTipMove);
     bar.addEventListener("mouseleave", lkTipHide);
-    bar.addEventListener("click", function () { lkSelect(it.attempt_id); });
+    bar.addEventListener("click", function () { lkSelect(it.attempt_id, lkOrigin(".lk-bar", "data-lk-id", it.attempt_id)); });
   }
+  // The selector that finds a control again after the timeline re-renders.
+  function lkOrigin(sel, attr, val) { return sel + "[" + attr + '="' + String(val).replace(/["\\]/g, "\\$&") + '"]'; }
   // --- lk view pure helpers
   function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
   function lkSlotLabel(sl) {
@@ -503,10 +762,14 @@
   }
   // Session Rail identity from the backend's session_path:
   // <root_dir> / <branch> / <lead_label> / <subagent>...; empty segments drop out.
+  function lkBranchLabel(it) {
+    var sp = it && it.session_path;
+    return sp ? String(sp.branch || (sp.detached ? lkCwdContext(it.cwd).stem || sp.worktree || "" : "")) : "";
+  }
   function lkSessionSegs(it) {
     var sp = it && it.session_path, out = [];
     if (!sp) return out;
-    [sp.root_dir, sp.branch, sp.lead_label].forEach(function (s) { if (s) out.push(String(s)); });
+    [sp.root_dir, lkBranchLabel(it), sp.lead_label].forEach(function (s) { if (s) out.push(String(s)); });
     return out;
   }
   function lkSubagents(it) {
@@ -531,7 +794,7 @@
   function lkSessionTree(it, t) {
     var sp = it && it.session_path, rows = [], root = sp && (sp.root_dir || sp.root_name);
     if (root) rows.push({ kind: "root", depth: 0, text: String(root) });
-    if (sp && sp.branch) rows.push({ kind: "branch", depth: 0, text: String(sp.branch) });
+    if (lkBranchLabel(it)) rows.push({ kind: "branch", depth: 0, text: lkBranchLabel(it) });
     if (sp && sp.lead_label) rows.push({ kind: "lead", depth: 0, text: String(sp.lead_label) });
     lkSubagents(it).forEach(function (s, i) { rows.push({ kind: "sub", depth: i + 1, text: s }); });
     if (!rows.length) {
@@ -547,7 +810,7 @@
     return {
       lead: (sp && sp.lead_label) || lkItemStem(it, t),
       subN: lkSubagents(it).length,
-      branch: (sp && sp.branch) ? String(sp.branch) : "",
+      branch: lkBranchLabel(it),
       root: root ? String(root) : ""
     };
   }
@@ -583,6 +846,13 @@
     if ((q === '"' || q === "'") && s.length > 1 && s.charAt(s.length - 1) === q && s.slice(1, -1).indexOf(q) < 0) s = s.slice(1, -1);
     return s || String(cmd);
   }
+  // The worktree cell shows the last two path segments; the title carries the whole path.
+  function lkShortPath(p) {
+    var s = String(p || ""), parts = s.replace(/\\/g, "/").replace(/\/+$/, "").split("/").filter(Boolean);
+    return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : s;
+  }
+  // Only a dashboard-launched holder owns a session page to open.
+  function lkCanJump(it) { return !!(it && it.owner && !it.external); }
   // --- end lk view pure helpers
 
   // The vertical session tree (tooltip and inspector): one icon-prefixed row
@@ -655,7 +925,7 @@
     span.addEventListener("mouseenter", function (e) { lkTipShow(e, kind, it, h); });
     span.addEventListener("mousemove", lkTipMove);
     span.addEventListener("mouseleave", lkTipHide);
-    span.addEventListener("click", function () { lkSelect(it.attempt_id); });
+    span.addEventListener("click", function () { lkSelect(it.attempt_id, lkOrigin(".lk-excl-span", "data-lk-excl-for", it.attempt_id)); });
   }
 
   function lkHistBar(tr, x, h, b) {
@@ -750,7 +1020,7 @@
         if (qsub) r.appendChild(lkEl("span", "lk-qrow-sub", qsub));
         lkAppendBadges(r, q, true);
         lkLiveWait(r.appendChild(lkEl("span", "lk-qrow-wait")), q.enqueued_at);
-        r.addEventListener("click", function (e) { e.stopPropagation(); lkSelect(q.attempt_id); });
+        r.addEventListener("click", function (e) { e.stopPropagation(); lkSelect(q.attempt_id, lkOrigin(".lk-host-qbadge", "data-host-qbadge", h.id)); });
       });
     }
     P.hidden = false;
@@ -766,7 +1036,7 @@
     T.textContent = "";
     var hd = T.appendChild(lkEl("div", "lk-tip-hd"));
     hd.appendChild(lkEl("span", null, lkItemPlace(it, h.name)));
-    hd.appendChild(lkEl("span", "lk-insp-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
+    hd.appendChild(lkEl("span", "lk-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
     if (it.priority === "user" || it.exclusive || it.job_breakaway) {
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
@@ -801,28 +1071,140 @@
   }
   function lkTipHide() { if (lk.E) lk.E.tip.hidden = true; }
 
-  // The inspector: status, place, live session (running only), actions, the
-  // command, timing, lock_outcome/exit (outcome === "timeout" is the timeout), and fetch state.
-  function lkRenderInspector() {
+  // The detail panel (content-sized, never scrolls itself): status, place and
+  // badges, a localized metadata grid, the command well, strips for the notice,
+  // timeout / fence note and fetch state, and the side actions.
+  // A metadata group card: the div.lk-d-grid stacks the identity and timing
+  // dl cards, and each card lays its cells out on the shared column grid
+  // inside a dim wash. The dl/dt/dd pairing stays a direct WHATWG child so
+  // the markup validates.
+  function lkDCard(parent) {
+    return parent.appendChild(lkEl("dl", "lk-d-card"));
+  }
+  function lkDCell(grid, label, wide) {
+    var f = grid.appendChild(lkEl("div", "lk-d-f" + (wide ? " is-wide" : "")));
+    f.appendChild(lkEl("dt", "lk-d-k", label));
+    return f.appendChild(lkEl("dd", "lk-d-v"));
+  }
+  // The session cell: the hierarchy on one row (icon + text per level, a
+  // chevron between), a subagent count chip, and the external-holder note.
+  function lkDSession(v, it) {
+    var box = v.appendChild(lkEl("span", "lk-d-sess")), subs = lkSubagents(it), first = true;
+    box.title = it.session_address || lkSessionFullChain(it);
+    lkSessionTree(it).forEach(function (r) {
+      if (r.kind === "sub") return;
+      if (!first) box.appendChild(lkEl("span", "lk-d-sep", "›"));
+      first = false;
+      var seg = box.appendChild(lkEl("span", "lk-d-seg is-" + r.kind));
+      seg.appendChild(lkSvg(LK_ICO[LK_KIND_ICO[r.kind]])).setAttribute("class", "lk-d-ico");
+      seg.appendChild(lkEl("span", "lk-d-t", r.text));
+    });
+    if (subs.length) box.appendChild(lkEl("span", "lk-d-subn", "↳" + subs.length)).title = subs.join(", ");
+    if (it.external) v.appendChild(lkEl("span", "lk-d-mute", "· " + lkT("js.lk.external")));
+  }
+  function lkDTimeout(v, st, cap, live) {
+    if (!cap) { v.appendChild(lkEl("span", "lk-d-mute", "-")); return; }
+    v.appendChild(lkEl("span", null, lkT("js.lk.d.limit", lkMMSS(cap))));
+    if (live) {
+      lkLive(v.appendChild(lkEl("span", "lk-d-mute")), st, cap, "left");
+      lkLive(v.appendChild(lkEl("span", "lk-d-meter")).appendChild(lkEl("u")), st, cap, "meter");
+    }
+  }
+  function lkDStrip(parent, cls, tag, text) {
+    var s = parent.appendChild(lkEl("div", "lk-d-strip " + cls));
+    if (tag) s.appendChild(lkEl("span", "lk-d-tag", tag));
+    if (text != null) s.appendChild(lkEl("span", "lk-d-note", text));
+    return s;
+  }
+  function lkCopyIcoBtn(label) {
+    var b = lkBtn("lk-d-copy", lkT("js.lk.d.copy"), "copy");
+    b.setAttribute("data-act", "copycmd");
+    b.appendChild(lkEl("span", "t", label));
+    return b;
+  }
+  function lkRenderDetail(animate) {
     var E = lk.E;
-    if (!E) return;
+    if (!E || !lk.det) return;
     var f = lkFind(lk.sel);
+    // The item left the view (finished and aged out, dequeued): fold the panel.
+    if (!f) { lkDetailClose(true); return; }
     // A stream re-read must not replace the button under an active hold.
-    if (lk.hold && f && lk.holdSel === lk.sel && window.WsHoldConfirm.isHolding()) return;
+    if (lk.hold && lk.holdSel === lk.sel && window.WsHoldConfirm.isHolding()) return;
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
-    var I = E.insp;
+    var I = E.insp, kind = f.kind, it = f.it, h = lkHostOf(it.host_id), tone = lkStatusCls(kind, it), cap = it.timeout_sec || 0;
     I.textContent = "";
-    if (!f) { I.appendChild(lkEl("div", "lk-insp-empty", lkT("js.lk.insp.empty"))); return; }
-    var kind = f.kind, it = f.it, h = lkHostOf(it.host_id), r1 = I.appendChild(lkEl("div", "lk-insp-r1"));
-    r1.setAttribute("data-lk-id", it.attempt_id);
-    r1.appendChild(lkEl("span", "lk-insp-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
-    r1.appendChild(lkEl("span", "lk-insp-loc", kind === "queued" && it.queue_position ? lkT("js.lk.insp.queue", h.name, it.queue_position) : lkItemPlace(it, h.name)));
-    lkAppendBadges(r1, it, false);
-    if (kind === "active" && it.session_address) r1.appendChild(lkEl("span", "lk-insp-addr", it.session_address));
-    var acts = r1.appendChild(lkEl("div", "lk-insp-actions"));
+    I.setAttribute("data-tone", tone);
+    I.setAttribute("data-lk-id", it.attempt_id);
+    var hd = I.appendChild(lkEl("div", "lk-d-hd"));
+    hd.appendChild(lkEl("span", "lk-st " + tone, lkStatusText(kind, it)));
+    hd.appendChild(lkEl("span", "lk-d-loc", kind === "queued" && it.queue_position ? lkT("js.lk.insp.queue", h.name, it.queue_position) : lkItemPlace(it, h.name)));
+    lkAppendBadges(hd, it, false);
+    if (it.external) hd.appendChild(lkEl("span", "lk-badge is-ext", lkT("js.lk.external")));
+    if (it.pid) hd.appendChild(lkEl("span", "lk-d-chip", "PID " + it.pid));
+    if ((it.capacity || 1) > 1) hd.appendChild(lkEl("span", "lk-d-chip", lkT("js.lk.slot.cap", it.capacity)));
+    hd.appendChild(lkEl("span", "lk-d-spacer"));
+    hd.appendChild(lkEl("kbd", "lk-d-kbd", "Esc"));
+    hd.appendChild(lkEl("span", "lk-d-fold", lkT("js.lk.d.fold")));
+    var cb = hd.appendChild(lkBtn("lk-d-close", lkT("js.lk.d.close"), "x"));
+    cb.setAttribute("data-act", "close");
+    var main = I.appendChild(lkEl("div", "lk-d-main")), g = main.appendChild(lkEl("div", "lk-d-grid")), v;
+    // Identity (session + worktree) and the timing fields each form one dim
+    // card, so the metadata reads as two grouped blocks instead of bare cells.
+    var gId = lkDCard(g), gTime = lkDCard(g);
+    lkDSession(lkDCell(gId, lkT(kind === "queued" ? "js.lk.d.f.requester" : "js.lk.d.f.session"), true), it);
+    v = lkDCell(gId, lkT("js.lk.d.f.worktree"));
+    v.appendChild(lkEl("span", "lk-d-mono", it.cwd ? lkShortPath(it.cwd) : "-")).title = it.cwd || "";
+    if (kind === "active") {
+      var st = it.started_at || it.seen_at;
+      lkDCell(gTime, lkT("js.lk.d.f.start")).appendChild(lkEl("span", "lk-d-mono", lkClock(st, true)));
+      lkLive(lkDCell(gTime, lkT("js.lk.d.f.elapsed")).appendChild(lkEl("b")), st, 0, "el");
+      lkDTimeout(lkDCell(gTime, lkT("js.lk.d.f.timeout")), st, cap, true);
+    } else if (kind === "queued") {
+      v = lkDCell(gTime, lkT("js.lk.d.f.pos"));
+      v.appendChild(lkEl("b", null, it.queue_position ? "#" + it.queue_position : lkT("js.lk.st.queued.np")));
+      if (it.eta) v.appendChild(lkEl("span", "lk-d-mute", "· ETA " + it.eta));
+      lkLiveWait(lkDCell(gTime, lkT("js.lk.d.f.wait")).appendChild(lkEl("b")), it.enqueued_at);
+      lkDTimeout(lkDCell(gTime, lkT("js.lk.d.f.timeout")), 0, cap, false);
+    } else {
+      lkDCell(gTime, lkT("js.lk.d.f.ran")).appendChild(lkEl("span", "lk-d-mono", lkClock(it.started_at || it.finished_at, true) + " → " + lkClock(it.finished_at, true)));
+      v = lkDCell(gTime, lkT("js.lk.d.f.dur"));
+      v.appendChild(lkEl("b", null, lkDur(it.duration_ms)));
+      if (cap) v.appendChild(lkEl("span", "lk-d-mute", "· " + lkT("js.lk.d.limit", lkMMSS(cap))));
+      v = lkDCell(gTime, lkT("js.lk.d.f.result"));
+      v.appendChild(lkEl("span", "lk-d-chip is-" + tone, lkStatusText(kind, it)));
+      var exitChip = lkInspExit(it);
+      v.appendChild(lkEl("span", exitChip.cls, exitChip.text));
+    }
+    var cmd = main.appendChild(lkEl("div", "lk-d-cmd"));
+    cmd.appendChild(lkEl("span", "lk-d-prompt", "$"));
+    var code = cmd.appendChild(lkEl("code", null, lkCmdDisplay(it.command)));
+    code.title = (it.cwd ? "[" + it.cwd + "] " : "") + it.command;
+    cmd.appendChild(lkCopyIcoBtn(lkT("js.lk.d.copy")));
+    var notice = it.notice || it.reason;
+    if (notice) lkDStrip(main, kind === "history" && it.outcome === "fail" ? "is-note" : "is-info", "", lkT("js.lk.tip.notice", notice)).setAttribute("data-lk-notice", "true");
+    if (lkIsTimeout(it)) lkDStrip(main, "is-note", lkT("js.lk.out.timeout"), lkT("js.lk.d.timeout.note", cap ? lkMMSS(cap) : "-"));
+    if (kind === "history" && it.outcome === "fenced") lkDStrip(main, "is-note", lkT("js.lk.out.fenced"), lkT("js.lk.d.fenced.note"));
+    var fp = it.fetch_paths || [], fs = it.fetch_status;
+    if (fp.length || fs) {
+      var bad = kind === "history" && it.exit_code != null && it.exit_code !== 0, row = lkDStrip(main, "is-keep" + (bad ? " is-guaranteed" : ""), kind !== "history" ? lkT("js.lk.fetch.planned") : bad ? lkT("js.lk.fetch.kept", it.exit_code) : lkT("js.lk.fetch.done"));
+      fp.forEach(function (p) {
+        var c = row.appendChild(lkBtn("lk-d-path lk-fetch-path", lkT("js.lk.copy"), "", p));
+        c.setAttribute("data-act", "copypath");
+        c.setAttribute("data-path", p);
+      });
+      if (fs) row.appendChild(lkEl("span", "lk-fetch-status", "fetch_status " + fs.state + (fs.missing && fs.missing.length ? " · " + lkT("js.lk.fetch.missing", fs.missing.length) : "") + (fs.error ? " · " + fs.error : "")));
+    }
+    var side = I.appendChild(lkEl("div", "lk-d-side")), canJump = lkCanJump(it);
+    var jb = side.appendChild(lkBtn("lk-d-btn is-jump", "", "jump"));
+    jb.title = canJump ? it.session_address || "" : lkT("js.lk.d.jump.none");
+    jb.setAttribute("data-act", "jump");
+    jb.appendChild(lkEl("span", "t", lkT("js.lk.d.jump")));
+    jb.disabled = !canJump;
     if (kind === "active" && it.can_fence && lk.view.can_fence !== false && window.WsHoldConfirm) {
-      var hint = acts.appendChild(lkEl("span", "lk-hold-hint", lkT("js.lk.hold.hint"))), hb = acts.appendChild(lkBtn("lk-hold-btn", "", "", lkT("js.lk.fence")));
-      var say = function (key, cls) { hint.textContent = lkT(key); hint.className = "lk-hold-hint" + (cls ? " " + cls : ""); };
+      var hb = side.appendChild(lkBtn("lk-d-btn is-danger lk-hold-btn", "", "", lkT("js.lk.fence"))), hint = side.appendChild(lkEl("div", "lk-d-hint lk-hold-hint", lkT("js.lk.hold.hint")));
+      hint.id = "lk-d-hint";
+      hb.setAttribute("aria-describedby", hint.id);
+      var say = function (key, cls) { hint.textContent = lkT(key); hint.className = "lk-d-hint lk-hold-hint" + (cls ? " " + cls : ""); };
       lk.holdSel = it.attempt_id;
       lk.hold = window.WsHoldConfirm.attach(hb, {
         duration: 1500,
@@ -838,61 +1220,18 @@
         }
       });
     } else if (kind === "queued") {
-      var dq = acts.appendChild(lkBtn("lk-act-btn", "", "", lkT("js.lk.dequeue")));
+      var dq = side.appendChild(lkBtn("lk-d-btn is-danger lk-act-btn", "", "", lkT("js.lk.dequeue")));
       dq.disabled = !it.cancelable;
       if (it.cancelable) dq.addEventListener("click", function () { dq.disabled = true; lkDequeue(it); });
       else {
-        var why = acts.appendChild(lkEl("span", "lk-insp-why", lkT("js.lk.dequeue.why")));
+        var why = side.appendChild(lkEl("div", "lk-d-why", lkT("js.lk.dequeue.why")));
         why.id = "lk-dequeue-why";
         dq.setAttribute("aria-describedby", why.id);
       }
     }
-    var who = I.appendChild(lkEl("div", "lk-insp-who")), isub = lkItemSub(it);
-    who.appendChild(lkTreeEl(it, "lk-insp-tree"));
-    if (isub) who.appendChild(lkEl("span", "lk-insp-sub", isub));
-    if (it.cwd) who.appendChild(lkEl("span", "lk-insp-cwd", it.cwd)).title = it.cwd;
-    var r2 = I.appendChild(lkEl("div", "lk-insp-r2")), cmd = r2.appendChild(lkEl("code", "lk-insp-cmd", "$ " + lkCmdDisplay(it.command)));
-    cmd.title = (it.cwd ? "[" + it.cwd + "] " : "") + it.command;
-    cmd.addEventListener("click", function () {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(it.command).catch(function () {});
-      lkBanner(lkT("js.lk.copied", it.command), "ok");
-    });
-    var kv = r2.appendChild(lkEl("div", "lk-insp-kv")), put = function (t, cls) { return kv.appendChild(lkEl("span", cls || null, t)); };
-    if (kind === "active") {
-      var st = it.started_at || it.seen_at;
-      put(lkT("js.lk.k.since", lkClock(st, true)));
-      lkLive(kv.appendChild(lkEl("b")), st, 0, "el");
-      if (it.timeout_sec) lkLive(put(""), st, it.timeout_sec, "cap");
-      if (it.pid) put("PID " + it.pid);
-    } else if (kind === "queued") {
-      put(lkT("js.lk.k.owner") + " ").appendChild(lkEl("b", null, it.external ? lkT("js.lk.external") : it.owner || "-"));
-      if (it.enqueued_at) put(lkT("js.lk.k.enq", lkClock(it.enqueued_at, true)));
-      lkLiveWait(put(lkT("js.lk.k.wait") + " ").appendChild(lkEl("b")), it.enqueued_at);
-      if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);
-      if (it.eta) put("ETA " + it.eta);
-    } else {
-      put(lkClock(it.started_at || it.finished_at, true) + " ~ " + lkClock(it.finished_at, true) + " (" + lkDur(it.duration_ms) + ")");
-      put("lock_outcome " + it.outcome);
-      var exitChip = lkInspExit(it);
-      put(exitChip.text, exitChip.cls);
-      if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);
+    if (animate) {
+      I.classList.remove("is-switching");
+      void I.offsetWidth;
+      I.classList.add("is-switching");
     }
-    if ((it.capacity || 1) > 1) put(lkT("js.lk.slot.cap", it.capacity));
-    var inspNotice = it.notice || it.reason;
-    if (inspNotice) {
-      var nc = I.appendChild(lkEl("div", "lk-insp-notice", lkT("js.lk.tip.notice", inspNotice)));
-      nc.setAttribute("data-lk-notice", "true");
-    }
-    var fp = it.fetch_paths || [], fs = it.fetch_status;
-    if (!fp.length && !fs) return;
-    var bad = kind === "history" && it.exit_code != null && it.exit_code !== 0, row = I.appendChild(lkEl("div", "lk-insp-fetch" + (bad ? " is-guaranteed" : "")));
-    row.appendChild(lkEl("span", "lk-fetch-tag", kind !== "history" ? lkT("js.lk.fetch.planned") : bad ? lkT("js.lk.fetch.kept", it.exit_code) : lkT("js.lk.fetch.done")));
-    fp.forEach(function (p) {
-      var c = row.appendChild(lkBtn("lk-fetch-path", lkT("js.lk.copy"), "", p));
-      c.addEventListener("click", function () {
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p).catch(function () {});
-        lkBanner(lkT("js.lk.copied", p), "ok");
-      });
-    });
-    if (fs) row.appendChild(lkEl("span", "lk-fetch-status", "fetch_status " + fs.state + (fs.missing && fs.missing.length ? " · " + lkT("js.lk.fetch.missing", fs.missing.length) : "") + (fs.error ? " · " + fs.error : "")));
   }

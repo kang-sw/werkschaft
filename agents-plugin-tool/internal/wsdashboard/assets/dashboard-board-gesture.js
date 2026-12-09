@@ -593,6 +593,11 @@ var viewport = {
   }
 };
 var scroll = Object.assign({}, viewport, {
+  restoreReading(n, offset) {
+    if (!n || !col || !isNum(offset)) return false;
+    var band = anchorBand(col, col.getBoundingClientRect()), mid = band.top + Math.max(0, band.bot - band.top) / 2;
+    return land(n, col.scrollTop + vpTop(n) - (mid - offset), false);
+  },
   jump: jumpTo, set: setTop, input: onInput, suspend, restoreNode, state: () => mode,
   ready: () => phase === READY && mode === READING,
   keeping: () => (depth > 0 ? scroll : null),

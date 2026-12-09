@@ -82,7 +82,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		case <-ctx.Done():
 		}
 	}()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
 		return 1
 	}
 	var start wslockremote.Control
@@ -243,6 +243,16 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
+	stopTelemetry := func() {}
+	defer func() { stopTelemetry() }()
+	beforeRun := hooks.BeforeRun
+	hooks.BeforeRun = func(ctx context.Context) error {
+		if err := beforeRun(ctx); err != nil {
+			return err
+		}
+		stopTelemetry = startRemoteWorkerTelemetry(ctx, c, start, root, clock)
+		return nil
+	}
 	hooks.Diagnostic = stderr
 	event := hooks.Event
 	hooks.Event = func(e wslock.Event) {
@@ -255,6 +265,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	}
 	afterFence := hooks.AfterFence
 	hooks.AfterFence = func(ctx context.Context, code int, outcome string) error {
+		stopTelemetry()
 		defer touchEnd()
 		if afterFence != nil {
 			return afterFence(ctx, code, outcome)
@@ -280,6 +291,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		remoteError(c, name, err)
 	}
 	code := runLockControllerCore(ctx, opts, nil, hooks)
+	stopTelemetry()
 	_ = outWriter.Close()
 	_ = errWriter.Close()
 	if failed || ctx.Err() != nil {

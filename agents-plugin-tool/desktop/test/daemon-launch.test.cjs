@@ -144,5 +144,5 @@ test('tailCollector keeps the last bytes only', () => {
 });
 
 test('starter timeout covers Go handoff and child start budgets', () => {
-  assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 275000);
+  assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 425000);
 });

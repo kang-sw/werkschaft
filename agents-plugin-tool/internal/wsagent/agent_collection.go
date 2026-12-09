@@ -39,6 +39,7 @@ type spawnCollection struct {
 	timer       *time.Timer
 	sealed      bool
 	ready       atomic.Bool
+	releasedAt  atomic.Pointer[time.Time]
 	wakeMailbox func()
 	members     []*collectionMember
 	mail        map[*CollectionMailHold]struct{}
@@ -191,21 +192,19 @@ func (r *Runner) stopCollections() {
 	defer r.collectionMu.Unlock()
 	for _, g := range r.collections {
 		r.removeCollectionLocked(g)
-		g.ready.Store(true)
+		g.markReady()
 		g.mail, g.members, g.reports = nil, nil, nil
 	}
 	clear(r.collectionReports)
 }
 
-// collectionTarget fences the first terminal turn, including a turn whose
-// report is deferred by its children. A persisted or later result carries
-// no first-turn marker.
+// collectionTarget holds every turn while this member remains enrolled.
 func (c *conv) collectionTarget() *collectionMember {
 	r := c.r
 	r.collectionMu.Lock()
 	defer r.collectionMu.Unlock()
 	member := r.collectionMembers[c.rec.ReplyID]
-	if member != nil && !member.terminal {
+	if member != nil {
 		return member
 	}
 	return nil
@@ -277,7 +276,7 @@ func (h *CollectionMailHold) PostFailed() {
 }
 
 func (h *CollectionMailHold) Held() bool {
-	return !h.discarded.Load() && !h.member.group.ready.Load()
+	return h != nil && !h.discarded.Load() && !h.member.group.ready.Load()
 }
 
 func (h *CollectionMailHold) HoldGroup() string {
@@ -290,7 +289,7 @@ func (h *CollectionMailHold) HoldGroup() string {
 func (h *CollectionMailHold) Enqueued() {
 	m, g, r := h.member, h.member.group, h.member.group.r
 	r.collectionMu.Lock()
-	if r.collectionMembers[m.id] != m || h.reportID == "" && m.terminal {
+	if r.collectionMembers[m.id] != m {
 		h.discarded.Store(true)
 		r.collectionMu.Unlock()
 		return
@@ -323,7 +322,7 @@ func (r *Runner) CollectionMail(senderKey, recipient string) *CollectionMailHold
 	r.collectionMu.Lock()
 	defer r.collectionMu.Unlock()
 	m := r.collectionMembers[wsmailbox.ReplyID(senderKey)]
-	if m == nil || m.key != senderKey || m.terminal || m.group.parent.ReplyID != recipient {
+	if m == nil || m.key != senderKey || m.group.parent.ReplyID != recipient {
 		return nil
 	}
 	return &CollectionMailHold{member: m}
@@ -396,9 +395,26 @@ func (r *Runner) wakeCollection(g *spawnCollection) {
 		r.deliverCollectionLater(g)
 		return
 	}
-	g.ready.Store(true)
+	g.markReady()
 	if len(g.mail) > 0 {
 		g.wakeMailbox()
 	}
 	g.mail, g.members = nil, nil
+}
+
+// Publish the release clock before readiness so sweep readers see both together.
+func (g *spawnCollection) markReady() bool {
+	now := g.r.opts.Now()
+	g.releasedAt.CompareAndSwap(nil, &now)
+	return g.ready.Swap(true)
+}
+
+func (h *CollectionMailHold) ReleasedAt() time.Time {
+	if h == nil {
+		return time.Time{}
+	}
+	if at := h.member.group.releasedAt.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
 }

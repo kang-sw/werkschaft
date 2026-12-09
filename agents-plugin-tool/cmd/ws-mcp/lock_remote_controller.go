@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ type lockRemoteControllerDeps struct {
 	Started         func(*exec.Cmd)
 	SendControl     func(*wslockremote.Conn, wslockremote.Control) error
 	Wakes           func(lockControllerOptions) *lockWakes
+	Telemetry       func(string) *lockRemoteTelemetryForwarder
 	CacheMiss       *bool
 	Outcome         *string
 	FetchStatus     *wslock.FetchStatus
@@ -76,7 +78,11 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			fmt.Fprint(opts.Stderr, wslockremote.FormatProbeResult(opts.Domain, probeResult))
 			return
 		}
-		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, &fetchStatus))
+		fetch := &fetchStatus
+		if opts.Remote.Hold {
+			fetch = nil
+		}
+		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, fetch))
 		if !remoteStarted && !cleanupReported {
 			// No ControlStart was handed to any SSH attempt, so this domain
 			// cannot exist remotely. Bootstrap/probe connections create no domain.
@@ -279,6 +285,15 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		wakes = newLockWakes(opts, "")
 	}
 	defer wakes.close()
+	var telemetry *lockRemoteTelemetryForwarder
+	if remoteTelemetryRun(start) {
+		telemetryFactory := deps.Telemetry
+		if telemetryFactory == nil {
+			telemetryFactory = newLockRemoteTelemetryForwarder
+		}
+		telemetry = telemetryFactory(opts.Remote.Profile)
+		defer telemetry.close()
+	}
 	router := wslockremote.NewOpenRouter(c)
 	// Continuously drain both output channels, even while sync/fetch is active.
 	// Read can return bytes with a connection error; retain all buffered bytes.
@@ -594,6 +609,17 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						return lockError(opts.Stderr, 3, err)
 					}
 				}
+				if profile.EffectiveSyncDriver() != wslockremote.SyncDriverNone && !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncFile) {
+					for _, rel := range start.Sync {
+						info, err := os.Stat(filepath.Join(opts.Remote.Worktree, filepath.FromSlash(rel)))
+						if err != nil {
+							return lockError(opts.Stderr, 3, err)
+						}
+						if info.Mode().IsRegular() {
+							return lockError(opts.Stderr, 3, fmt.Errorf("sync path %q requires sync_file support; upgrade remote_bin_path to a compatible ws-mcp", rel))
+						}
+					}
+				}
 				helloDeadline = nil
 				helloTimer.Stop()
 				if stopped {
@@ -617,6 +643,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
+				if remoteTelemetryRun(start) {
+					start.Features = append(start.Features, wslockremote.FeatureTelemetry)
+				}
 				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync &&
 					(!wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncV2) || !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncSftp)) {
 					// Legacy rsync bypasses worker policy checks. Tar enforces the
@@ -738,7 +767,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					active.Add(1)
 					go func() {
 						defer active.Done()
-						status := wslockremote.FetchPathsStatus(fetches, router, opts.Remote.Worktree, start.Fetch)
+						status := wslockremote.FetchPathsStatusTo(fetches, router, opts.Remote.Worktree, start.Fetch, opts.Remote.FetchDest)
 						completed <- transferResult{next: wslockremote.ControlFinish, fetch: &status}
 					}()
 				}
@@ -806,6 +835,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				wakes.result(remoteOutcome, int(native), "")
 				wakes.remote("released", m)
 				return portable
+			case wslockremote.ControlTelemetry:
+				if telemetry != nil {
+					telemetry.offer(m.Telemetry)
+				}
 			default:
 				return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote control %q", m.Type))
 			}

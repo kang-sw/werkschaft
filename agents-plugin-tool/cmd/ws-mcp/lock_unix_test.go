@@ -279,7 +279,6 @@ func TestNativeLockControllers(t *testing.T) {
 			{"--priority", "invalid", "--", "true"},
 			{"--domain", "bad", "--", "true"},
 			{"--unknown", "--", "true"},
-			{"true"},
 			{"--"},
 			{"--lock-root", bin, "--", "true"},
 		} {
@@ -289,6 +288,11 @@ func TestNativeLockControllers(t *testing.T) {
 			if !ok || exited.ExitCode() != 2 || (strings.Count(string(out), "\n") < 1 || strings.Count(string(out), "\n") > 2) {
 				t.Fatalf("args=%v err=%v out=%s", args, err, out)
 			}
+		}
+		// A missing separator prints the usage line plus the public flag list.
+		helpOut, helpErr := exec.Command(bin, "lock", "true").CombinedOutput()
+		if exited, ok := helpErr.(*exec.ExitError); !ok || exited.ExitCode() != 2 || !strings.Contains(string(helpOut), "usage: lock [options] -- PROGRAM [ARGS...]") || !strings.Contains(string(helpOut), "-profile-file") {
+			t.Fatalf("missing separator: err=%v out=%s", helpErr, helpOut)
 		}
 		// Signal exit inside the payload is passed through by the supervisor.
 		cmd = exec.Command(bin, "lock", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "kill -TERM $$")

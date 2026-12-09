@@ -313,19 +313,8 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			blobs[key] = text
 		}
 	}
-	paths := make([]string, 0, len(toolCatalog))
-	for _, entry := range toolCatalog {
-		paths = append(paths, entry.Name)
-	}
-	paths = append(paths, "whiteboard_update")
 	descriptor := s.connectionDescriptor()
-	if descriptor.aliases != nil {
-		for alias := range descriptor.aliases.toCanonical {
-			paths = append(paths, alias)
-		}
-	}
-	sort.Strings(paths)
-	paths = slices.Compact(paths)
+	paths, underscore := doStaticPaths(descriptor)
 	var stateBridge wsdo.StateBridge
 	if callerFound && strings.TrimSpace(callerKey) != "" {
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
@@ -339,7 +328,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}
 			}
-			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(site.Path))
+			canonical := doPathCanonical(descriptor.aliases, underscore, site.Path)
 			static := map[string]any{}
 			for _, key := range site.StaticKeys {
 				static[key] = doUnknown{}
@@ -356,7 +345,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			return nil
 		},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
-			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(req.Path))
+			canonical := doPathCanonical(descriptor.aliases, underscore, req.Path)
 			inner := doArguments(canonical, req.Args, callerKey)
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
@@ -376,6 +365,83 @@ func canonicalCodeModeToolName(name string) string {
 		return "whiteboard.update"
 	}
 	return name
+}
+
+// doStaticPaths is the static path set ws.do admits for one connection, plus
+// the flattened-underscore spelling map that resolves admitted paths back to
+// canonical names. Dotted canonical names keep their dotted paths; their
+// underscore spellings join the set only when unambiguous, so identity-scheme
+// connections (codex, claude) accept the ws.fs_glob names ws.doc already
+// resolves through normalizeDocToolName.
+func doStaticPaths(descriptor connectionDescriptor) ([]string, map[string]string) {
+	canonicals := make([]string, 0, len(toolCatalog))
+	paths := make([]string, 0, len(toolCatalog)+1)
+	for _, entry := range toolCatalog {
+		canonicals = append(canonicals, entry.Name)
+		paths = append(paths, entry.Name)
+	}
+	paths = append(paths, "whiteboard_update")
+	if descriptor.aliases != nil {
+		for alias := range descriptor.aliases.toCanonical {
+			paths = append(paths, alias)
+		}
+	}
+	admitted := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		admitted[path] = true
+	}
+	underscore := underscoreToolAliases(canonicals, admitted)
+	for spelling := range underscore {
+		paths = append(paths, spelling)
+	}
+	sort.Strings(paths)
+	paths = slices.Compact(paths)
+	return paths, underscore
+}
+
+// underscoreToolAliases maps the flattened-underscore spellings of dotted
+// canonical names (fs.glob -> fs_glob) back to their canonical name. A
+// spelling is refused when a path the set already admits owns it - a
+// literal-underscore canonical name such as project_tree, or a connection
+// alias - or when two distinct dotted names share it; the guards mirror
+// buildToolAliasTable's one-to-one contract.
+func underscoreToolAliases(canonicals []string, admitted map[string]bool) map[string]string {
+	spellings := make(map[string]string, len(canonicals))
+	ambiguous := make(map[string]bool)
+	for _, name := range canonicals {
+		if !strings.Contains(name, ".") {
+			continue
+		}
+		spelling := strings.ReplaceAll(name, ".", "_")
+		if admitted[spelling] {
+			continue
+		}
+		if other, taken := spellings[spelling]; taken {
+			if other != name {
+				ambiguous[spelling] = true
+			}
+			continue
+		}
+		spellings[spelling] = name
+	}
+	aliases := make(map[string]string, len(spellings))
+	for spelling, name := range spellings {
+		if !ambiguous[spelling] {
+			aliases[spelling] = name
+		}
+	}
+	return aliases
+}
+
+// doPathCanonical maps an admitted ws.do path to its canonical tool name.
+// The flattened-underscore table and the connection alias table are disjoint
+// by construction - underscoreToolAliases refuses spellings an admitted path
+// owns - so the lookup order cannot change the result.
+func doPathCanonical(aliases *toolAliasTable, underscore map[string]string, path string) string {
+	if canonical, ok := underscore[path]; ok {
+		return canonical
+	}
+	return canonicalCodeModeToolName(aliases.canonical(path))
 }
 
 func doPreview(text string, keys ...string) string {

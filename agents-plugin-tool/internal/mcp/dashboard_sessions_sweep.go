@@ -81,6 +81,8 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 		HasBoard:           record.Whiteboard != nil,
 		CountPolicy:        record.Whiteboard.OpenAskCountExcluding(record.boardHeld),
 		OpenAskIDs:         record.Whiteboard.OpenAskIDs(),
+		CountUnheldAcks:    record.Whiteboard.OpenAckCountExcluding(record.boardHeld),
+		OpenAckIDs:         record.Whiteboard.OpenAckIDsExcluding(record.boardHeld),
 		Resumable:          record.HarnessSession != "" && record.HarnessCwd != "",
 		NonLiveFingerprint: hex.EncodeToString(h.Sum(nil)[:16]),
 	}, wsdashboard.AllLiveStores, false)

@@ -19,6 +19,7 @@ import (
 )
 
 type lockRemoteOptions struct {
+	FetchDest                              string
 	SCPProgram                             string
 	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
@@ -55,6 +56,9 @@ func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
 	var s wslockremote.Control
+	if err := wslockremote.ValidateFetchDest(opts.Remote.Profile, opts.Remote.Fetch, opts.Remote.FetchDest); err != nil {
+		return wslockremote.Profile{}, s, err
+	}
 	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
@@ -185,9 +189,23 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if err != nil {
 			return p, s, err
 		}
-		if !info.IsDir() {
-			return p, s, fmt.Errorf("sync path %q must be a directory", path)
+		if info.IsDir() {
+			continue
 		}
+		if info.Mode().IsRegular() {
+			linkInfo, err := os.Lstat(filepath.Join(opts.Remote.Worktree, filepath.FromSlash(path)))
+			if err != nil {
+				return p, s, err
+			}
+			if linkInfo.Mode()&os.ModeSymlink != 0 {
+				return p, s, fmt.Errorf("sync path %q must be a directory or regular file", path)
+			}
+			if p.EffectiveSyncDriver() == wslockremote.SyncDriverExternal {
+				return p, s, fmt.Errorf("external sync driver accepts directories only; sync path %q is a regular file", path)
+			}
+			continue
+		}
+		return p, s, fmt.Errorf("sync path %q must be a directory or regular file", path)
 	}
 
 	if err := wslockremote.ValidateExcludes(opts.Remote.SyncExcludes); err != nil {
@@ -226,6 +244,8 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
 		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
+	s.PruneGocacheMaxBytes = p.EffectivePruneGocacheMaxBytes()
+	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {
 		s.Mode = wslockremote.ModeProbe

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"strings"
@@ -71,9 +72,6 @@ func sshOptions(p Profile) []string {
 }
 
 func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
-	if p.LocalRsync == "" {
-		return &rsyncFallbackError{fmt.Errorf("local rsync unavailable; install rsync or select sftp")}
-	}
 	if p.RemoteWorkdir == "" || !strings.HasPrefix(p.RemoteWorkdir, "/") {
 		return fmt.Errorf("direct rsync requires an absolute Unix worker work_dir")
 	}
@@ -90,21 +88,30 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	}
 	ctx, cancel := syncContext(ctx, p)
 	defer cancel()
+	planned := make([]scannedSyncDir, 0, len(p.Dirs))
 	// Check every source before starting any mutating process.
 	for _, dir := range p.Dirs {
-		if _, err := ValidateSyncRoot(dir); err != nil {
+		dir, err := ValidateSyncRoot(dir)
+		if err != nil {
 			return err
 		}
 		source, info, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			return fmt.Errorf("sync path %q must be a directory", dir)
-		}
-		if _, err := scanTree(ctx, source, p.Excludes, true, policy); err != nil {
+		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
 			return err
 		}
+		if err := requireSyncFile(p, dir, info); err != nil {
+			return err
+		}
+		if _, _, err := scanSyncSource(ctx, source, dir, info, p.Excludes, policy); err != nil {
+			return err
+		}
+		planned = append(planned, scannedSyncDir{dir: dir, info: info})
+	}
+	if p.LocalRsync == "" {
+		return &rsyncFallbackError{fmt.Errorf("local rsync unavailable; install rsync or select sftp")}
 	}
 	filters, err := rsyncExcludes(p.Excludes)
 	if err != nil {
@@ -114,14 +121,19 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if ssh == "" {
 		ssh = "ssh"
 	}
-	for _, dir := range p.Dirs {
+	for _, item := range planned {
+		dir := item.dir
 		// Ensures receiver parents and rejects stale escaping receiver links.
 		// Only metadata crosses this channel; file bytes use the direct SSH.
-		protect, err := prepareDirectRsync(ctx, p, dir, policy)
+		protect, err := prepareDirectRsync(ctx, p, dir, policy, item.info)
 		if err != nil {
 			return err
 		}
-		args := []string{"-a", "--delete", "--timeout=" + fmt.Sprint(max(1, int((transferBudget(p)+time.Second-1)/time.Second))), "-e", rsyncShell(ssh, append(sshOptions(p.Profile), "--"))}
+		args := []string{"-a"}
+		if item.info.IsDir() {
+			args = append(args, "--delete")
+		}
+		args = append(args, "--timeout="+fmt.Sprint(max(1, int((transferBudget(p)+time.Second-1)/time.Second))), "-e", rsyncShell(ssh, append(sshOptions(p.Profile), "--")))
 		if policy == SymlinkSkip {
 			args = append(args, "--no-links")
 		} else {
@@ -131,7 +143,11 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			args = append(args, "--exclude="+filter)
 		}
 		// -s protects the remote operand (spaces, quotes, shell metacharacters).
-		args = append(args, "-s", "--", "./"+dir+"/", p.Profile.Host+":"+path.Join(p.RemoteWorkdir, dir)+"/")
+		sourceArg, destDir := "./"+dir+"/", dir
+		if item.info.Mode().IsRegular() {
+			sourceArg, destDir = "./"+dir, path.Dir(dir)
+		}
+		args = append(args, "-s", "--", sourceArg, p.Profile.Host+":"+path.Join(p.RemoteWorkdir, destDir)+"/")
 		cmd := exec.CommandContext(ctx, p.LocalRsync, args...)
 		cmd.Env = p.Env
 		cmd.WaitDelay = time.Second
@@ -148,8 +164,8 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	return nil
 }
 
-func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string) (protect []string, err error) {
-	ch, err := p.Transport.Open(ctx, "rsync_prepare", nil, dir)
+func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string, info os.FileInfo) (protect []string, err error) {
+	ch, err := p.Transport.Open(ctx, "rsync_prepare", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +175,11 @@ func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string) (pr
 			ch.Reset(err.Error())
 		}
 	}()
-	if err = writeMessage(ch, syncMessage{Excludes: p.Excludes}); err != nil {
+	header := syncMessage{Excludes: p.Excludes}
+	if info.Mode().IsRegular() {
+		header.Entry = &entry{Path: dir, Type: "file"}
+	}
+	if err = writeMessage(ch, header); err != nil {
 		return nil, err
 	}
 	_ = ch.CloseWrite()
@@ -172,7 +192,7 @@ func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string) (pr
 		if m.Done {
 			break
 		}
-		if m.Entry == nil || m.Entry.Type != "link" {
+		if info.Mode().IsRegular() || m.Entry == nil || m.Entry.Type != "link" {
 			return nil, fmt.Errorf("invalid rsync preparation entry")
 		}
 		if _, e := ValidateRelPath(m.Entry.Path); e != nil {
@@ -191,7 +211,7 @@ func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string) (pr
 	return protect, err
 }
 
-func serveRsyncPrepare(ctx context.Context, ch *Channel, root string, excludes []string, policy string) error {
+func serveRsyncPrepare(ctx context.Context, ch *Channel, root, dir string, excludes []string, policy string) error {
 	m, err := readMessage(ch)
 	if err != nil {
 		return err
@@ -200,6 +220,31 @@ func serveRsyncPrepare(ctx context.Context, ch *Channel, root string, excludes [
 		return err
 	}
 	excludes = append(append([]string{}, excludes...), m.Excludes...)
+	if m.Entry != nil {
+		base, err := syncFileBase(m.Entry, dir)
+		if err != nil {
+			return err
+		}
+		if base == "" {
+			return fmt.Errorf("invalid rsync file preparation header")
+		}
+		if excluded(base, false, excludes) {
+			return fmt.Errorf("sync file %q is excluded", base)
+		}
+		_, info, err := safeInfo(root, base)
+		if os.IsNotExist(err) {
+			return writeMessage(ch, syncMessage{Done: true})
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			if _, err := replaceTarget(root, base, false, excludes, policy); err != nil {
+				return err
+			}
+		}
+		return writeMessage(ch, syncMessage{Done: true})
+	}
 	scanPolicy := policy
 	if policy == SymlinkSkip {
 		scanPolicy = SymlinkPreserve // report links as protected receiver operands

@@ -99,7 +99,11 @@ func versionRef(e entryIdentity, version int, loc *time.Location) VersionRef {
 	if e.ID == "" {
 		return VersionRef{}
 	}
-	return VersionRef{ID: e.ID, Clock: displayClock(e.At, loc), Version: version}
+	r := VersionRef{ID: e.ID, Clock: displayClock(e.At, loc), Version: version}
+	if c := timestampClock(e.At, loc); c != nil {
+		r.At, r.Ms, r.Stamp = c.At, c.Ms, c.Stamp
+	}
+	return r
 }
 
 func renderableEntry(e Entry) bool {

@@ -10,7 +10,7 @@ import { setConversationPushMuted } from "./push-prefs.ts";
 import { icon, iconButton } from "./ui-icons.ts";
 import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { createRoomModeControl, isDaemonRoom, messageStatus } from "./ui-room-mode.ts";
-import { harnessShort, memberContact, memberContext, memberKey, roomTitle } from "./ui-strings.ts";
+import { harnessShort, memberContact, memberContext, memberKey, memberSessionPath, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 
 export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; colors?: HostColors; }
@@ -54,22 +54,32 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
     else element.scrollTop = element.scrollHeight;
   }
   let roomId: string | undefined;
-  const badges = new WeakMap<HTMLElement, HTMLElement>();
+  interface RowView { path: HTMLElement; meta: HTMLElement; bubble: HTMLElement; receipt: HTMLElement; badge?: HTMLElement }
+  const views = new WeakMap<HTMLElement, RowView>();
   return { element, scrollToBottom, nearBottom,
     destroy() { if (frame !== undefined) doc.defaultView?.cancelAnimationFrame(frame); },
     update(messages: ChatMessage[], room: ConversationRecord, data: ChatData) {
       const stick = nearBottom() || roomId !== room.conv_id;
       roomId = room.conv_id;
-      const items = messages.filter((m) => m.role !== "divider" || room.conv_kind === "dm").map((message) => ({ message,
-        status: messageStatus(message, data.hosts, t),
-        sender: message.display_only && message.sender_label ? message.sender_label : message.role === "human" ? t("나") : message.host_id && message.session_reply_id
-          ? [memberContact({ host_id: message.host_id, session_reply_id: message.session_reply_id }, data.contacts)?.session_label,
-            memberContext({ host_id: message.host_id, session_reply_id: message.session_reply_id }, data.contacts, data.hosts)].filter(Boolean).join(" · ") : t("에이전트"),
-        receipt: receiptText(message, data.contacts, t), color: message.host_id ? data.colors?.[message.host_id] : undefined,
-      }));
+      const group = room.conv_kind === "group";
+      const items = messages.filter((m) => m.role !== "divider" || room.conv_kind === "dm").map((message) => {
+        const member = message.host_id && message.session_reply_id ? { host_id: message.host_id, session_reply_id: message.session_reply_id } : undefined;
+        const agent = message.role !== "human" && message.role !== "divider" && message.marker !== "gap";
+        let sender: string; let path = "";
+        if (message.role === "human") sender = t("나");
+        else if (group && agent) {
+          sender = memberContact(member, data.contacts)?.session_label || message.sender_label || t("에이전트");
+          path = member ? memberSessionPath(member, data.contacts, data.hosts)
+            : message.host_id ? data.hosts.find((h) => h.host_id === message.host_id)?.host_name?.trim() ?? "" : "";
+        } else if (message.display_only && message.sender_label) sender = message.sender_label;
+        else if (member) sender = [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts)].filter(Boolean).join(" · ");
+        else sender = t("에이전트");
+        return { message, status: messageStatus(message, data.hosts, t), sender, path,
+          receipt: receiptText(message, data.contacts, t), color: message.host_id ? data.colors?.[message.host_id] : undefined };
+      });
       reconcileKeyedChildren(element, items, ({ message }) => message.event_id, () => {
         return el(doc, "article", "rc-msg-row");
-      }, (row, { message, sender, receipt, status }) => {
+      }, (row, { message, sender, path, receipt, status }) => {
         applyHostColor(row, message.host_id, data.colors);
         const gapMarker = message.marker === "gap";
         row.className = `rc-msg-row rc-msg-${message.role}${gapMarker ? " rc-msg-gap" : ""}`; row.dataset.eventId = message.event_id;
@@ -77,17 +87,35 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
         const time = Number.isNaN(date.getTime()) ? message.ts : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
         row.dataset.meta = message.role === "divider" || gapMarker ? "" : `${sender} · ${time}`;
         row.title = message.ts;
-        badges.get(row)?.remove(); badges.delete(row);
-        if (message.role === "divider") setText(row, t("응답 없이 작업이 완료되었습니다"));
-        else if (gapMarker) { setText(row, t("이 기기에서 이전 메시지를 볼 수 없습니다")); delete row.dataset.markdown; }
-        else if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(row, message.text); delete row.dataset.markdown; }
-        else if (row.dataset.markdown !== message.text) {
-          row.textContent = ""; row.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
+        row.dataset.path = path;
+        // Dividers and gap notices are bare pills; every other row is head / bubble / receipt in normal flow.
+        let view = views.get(row);
+        if (message.role === "divider" || gapMarker) {
+          if (view) { row.textContent = ""; views.delete(row); }
+          setText(row, message.role === "divider" ? t("응답 없이 작업이 완료되었습니다") : t("이 기기에서 이전 메시지를 볼 수 없습니다")); delete row.dataset.markdown;
+          row.dataset.receipt = receipt;
+          row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
+          return;
         }
-        cards?.render(row, message);
-        if (status) { const badge = el(doc, "span", "rc-msg-badge", status); badges.set(row, badge); row.append(badge); }
+        if (!view) {
+          row.textContent = ""; delete row.dataset.markdown;
+          view = { path: el(doc, "span", "rc-msg-path"), meta: el(doc, "span", "rc-msg-meta"), bubble: el(doc, "div", "rc-msg-bubble"), receipt: el(doc, "div", "rc-msg-receipt") };
+          const head = el(doc, "div", "rc-msg-head"); head.setAttribute("aria-hidden", "true"); head.append(view.path, view.meta);
+          view.receipt.setAttribute("aria-hidden", "true");
+          row.append(head, view.bubble, view.receipt); views.set(row, view);
+        }
+        const bubble = view.bubble;
+        setText(view.path, path); view.path.hidden = !path; view.path.title = path;
+        setText(view.meta, row.dataset.meta); setText(view.receipt, receipt); view.receipt.hidden = !receipt;
+        view.badge?.remove(); view.badge = undefined;
+        if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(bubble, message.text); delete row.dataset.markdown; }
+        else if (row.dataset.markdown !== message.text) {
+          bubble.textContent = ""; bubble.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
+        }
+        cards?.render(row, message, bubble);
+        if (status) { view.badge = el(doc, "span", "rc-msg-badge", status); bubble.append(view.badge); }
         row.dataset.receipt = receipt;
-        row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
+        row.setAttribute("aria-label", `${path ? `${path}\n` : ""}${row.dataset.meta}\n${bubble.textContent}\n${receipt}`);
       });
       cards?.sweep(element);
       if (stick) scrollToBottom();

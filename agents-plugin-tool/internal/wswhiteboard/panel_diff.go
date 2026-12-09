@@ -222,7 +222,7 @@ func (p *pageData) renderPanel(e EntryView) template.HTML {
 	}
 	oldSrc := []byte(e.Diff.old)
 	oldUnits := bodyUnits(p.panelMarkdown().Parser().Parse(text.NewReader(oldSrc)), oldSrc)
-	data := panelDiffData{Prior: e.Prior, Current: VersionRef{ID: e.ID, Clock: e.Clock, Version: e.Version}}
+	data := panelDiffData{Prior: e.Prior, Current: e.VersionRef()}
 	out := p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, func(doc ast.Node, src []byte) {
 		units := bodyUnits(doc, src)
 		for _, edit := range e.Diff.edits {

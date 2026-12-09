@@ -8,70 +8,57 @@ Mode: user request
 
 ## Invariants
 
-- Template sources are `AGENTS.template.md` and `WORKFLOW.md` in this skill directory; read both before any action.
-- Canonical downstream workflow context is `AGENTS.md`.
-- `CLAUDE.md` is a compatibility shim whose body is `@AGENTS.md`.
+- Template sources are `AGENTS.template.md` and `WORKFLOW.md` in this skill directory.
+- Canonical downstream workflow context is `AGENTS.md`; `CLAUDE.md` is a compatibility shim whose body is `@AGENTS.md`.
 - Never overwrite project-specific sections: Architecture Rules, custom Project Knowledge entries, and any project-specific rules a project keeps under a legacy `## Code Standards` (v0052 removes only the generic defaults).
 - Merge surgically; flag unresolved conflicts inline with `<!-- CONFLICT: ... -->`.
-- Every migration item is idempotent; re-running on an already-migrated project produces no changes.
-- Index health checks are legacy/coexistence-only, apply only when a project still has `ai-docs/_index.md`, and are advisory; first pass reads `_index.md` only.
-- Index cleanup writes only `ai-docs/_index.md`, when present; semantic migration routes through owning workflow skills.
+- Every migration item is idempotent; re-running on an already-migrated project produces no changes. When ambiguous, preserve idempotency and downstream content.
 - Commit each logical unit separately following the repository commit rules.
 - `project_mode: plain` (the folder is not a Git repository) → skip every
   `.gitignore` and commit step and the ticket ownership index check; write the
   files only. Then tell the user that after a later `git init`, the fresh-mode
   `.gitignore` entries belong in place before the first commit.
-- A project tag above this skill's own `AGENTS.template.md` head, or one that does not parse, is a stop-and-report condition (see `## On: refuse`) enforced only by this instruction and the code-level staleness warning; there is no mechanical block on reconcile/restamp.
 
 ## On: invoke
 
-1. Read `AGENTS.template.md` and `WORKFLOW.md`.
-2. Read downstream `AGENTS.md` if it exists.
-3. Read downstream `CLAUDE.md` if it exists.
-4. Detect mode:
+1. Read both template sources before any action, then downstream `AGENTS.md` and `CLAUDE.md` if they exist.
+2. Detect mode:
    - **fresh** - neither root file exists.
    - **upgrade** - `AGENTS.md` has `<!-- Template Version: vNNNN -->` at or below this skill directory's own `AGENTS.template.md` head.
-   - **refuse** - `AGENTS.md` has a `Template Version` marker whose value is above this skill directory's own `AGENTS.template.md` head, or one that does not parse as `vNNNN` at all.
+   - **refuse** - `AGENTS.md` has a `Template Version` marker whose value is above that head, or one that does not parse as `vNNNN` at all.
    - **adopt** - `AGENTS.md` exists without a version tag.
    - **claude-migrate** - `CLAUDE.md` exists and `AGENTS.md` does not.
-5. Execute the matching handler.
-6. Run the index health check when `ai-docs/_index.md` exists.
-7. Unless the mode was refuse, run the ticket ownership index check.
+3. Execute the matching handler.
+4. Run the index health check when `ai-docs/_index.md` exists.
+5. Unless the mode was refuse, run the ticket ownership index check.
 
 ## On: fresh
 
-1. Copy template to `AGENTS.md`, stripping template-internal migration blocks.
-2. Leave placeholder markers in project-specific sections.
-3. Create `ai-docs/` structure per the template setup block.
-4. Copy `WORKFLOW.md` to `ai-docs/WORKFLOW.md`.
-5. Add `ai-docs/**/*.local.md` and `ai-docs/.deps/` to `.gitignore` if absent.
-6. Create `ai-docs/.old/` as a tracked project archive when project archive material exists.
-7. Set `<!-- Template Version: vNNNN -->` to the latest version from the template.
-8. Write `CLAUDE.md` with body `@AGENTS.md`.
-9. Commit scaffolding.
-10. Suggest declaring `### Implementation Conventions` when the project has path-scoped rules, and creating the first ticket through `{{.SkillNamespace}}:lead-ticket`.
+1. Copy template to `AGENTS.md`, stripping template-internal migration blocks and leaving placeholder markers in project-specific sections.
+2. Create `ai-docs/` structure per the template setup block.
+3. Copy `WORKFLOW.md` to `ai-docs/WORKFLOW.md`.
+4. Add `ai-docs/**/*.local.md` and `ai-docs/.deps/` to `.gitignore` if absent.
+5. Create `ai-docs/.old/` as a tracked project archive when project archive material exists.
+6. Set `<!-- Template Version: vNNNN -->` to the latest version from the template.
+7. Write `CLAUDE.md` with body `@AGENTS.md`.
+8. Commit scaffolding.
+9. Suggest declaring `### Implementation Conventions` when the project has path-scoped rules, and creating the first ticket through `{{.SkillNamespace}}:lead-ticket`.
 
 ## On: upgrade
 
-1. Parse current version from `AGENTS.md`.
-2. Walk migration checklist items where version > current, in order.
-3. Apply each item only when its condition is met.
-4. Update `AGENTS.md` template-managed sections from `AGENTS.template.md`.
-5. Ensure `ai-docs/WORKFLOW.md` exists from `WORKFLOW.md`; if a project-local guide already exists, preserve project additions and only merge missing bootstrap semantics.
-6. Preserve or merge project-specific sections.
-7. Ensure `CLAUDE.md` body is `@AGENTS.md`.
-8. Update the template version tag.
-9. Commit.
+1. Parse current version from `AGENTS.md`; walk migration checklist items where version > current, in order, applying each only when its condition is met.
+2. Update `AGENTS.md` template-managed sections from `AGENTS.template.md`.
+3. Ensure `ai-docs/WORKFLOW.md` exists from `WORKFLOW.md`; if a project-local guide already exists, preserve project additions and only merge missing bootstrap semantics.
+4. Preserve or merge project-specific sections.
+5. Ensure `CLAUDE.md` body is `@AGENTS.md`.
+6. Update the template version tag.
+7. Commit.
 
 ## On: refuse
 
-1. Stop before making any change.
-2. Do not update `AGENTS.md`, `WORKFLOW.md`, or `CLAUDE.md`.
-3. Do not update the version tag.
-4. Do not commit.
-5. Report the mismatch to the user: the on-disk `AGENTS.md` tag versus this package's own `AGENTS.template.md` head, and whether the tag was above-head or unparseable.
-6. Ask the user how to proceed.
-7. Restate that this refusal is an agent-followed instruction backed by the code-level staleness warning, not a mechanical hard-block on reconcile/restamp.
+1. Stop before making any change: do not update `AGENTS.md`, `WORKFLOW.md`, `CLAUDE.md`, or the version tag, and do not commit.
+2. Report the mismatch to the user: the on-disk `AGENTS.md` tag versus this package's own `AGENTS.template.md` head, and whether the tag was above-head or unparseable.
+3. Ask the user how to proceed, restating that this refusal is an agent-followed instruction backed by the code-level staleness warning, not a mechanical hard-block on reconcile/restamp.
 
 ## On: adopt
 
@@ -109,42 +96,23 @@ and handle its `state:`:
 
 ## On: index health check
 
-`ai-docs/_index.md` is a legacy all-in-one memory file; current projects
-route orientation to `AGENTS.md`, procedures to `ai-docs/manuals/`, session
-notes to the `repo` note layer, and inventories to generated output, and do
-not have one. This flow only runs when a project still has one (gated by
-`## On: invoke` step 6).
+`ai-docs/_index.md` is a legacy all-in-one memory file that current projects
+no longer keep; this advisory check runs only while one exists. The first pass
+reads `_index.md` only and moves no semantic content into manuals, tickets, or
+refs.
 
-1. Read `ai-docs/_index.md`.
-2. Apply **judge: index-scope-drift** as a cheap first pass.
-3. Do not read the full document corpus for this pass.
-4. Do not move semantic content into manuals, tickets, or refs.
-5. Emit a concise health note when drift candidates exist.
-6. When candidates exist, ask whether to clean up `_index.md` now, defer cleanup, or route semantic follow-up.
-7. Route user-approved second passes by the table below.
-
-| Finding | Route |
-|---------|-------|
-| Source-derived detail | Compact to source pointers; discuss unclear meaning using the workflow manual's `### Discussion` posture |
-| Behavior inventory | Compact to the tests and source that already state the behavior |
-| Modification knowledge | Prescriptive convention to `ai-docs/manuals/`; site-specific trap to a code comment at the site |
-| Static reference material | Compact to `ai-docs/ref/` or API-doc pointers |
-| Procedure or how-to content (has a one-line applicability description) | Move to `ai-docs/manuals/` with a `summary:` frontmatter line equal to that description |
-| Project reading map | `AGENTS.md`'s `## Project Orientation` section; discuss material mixed with status claims using the workflow manual's `### Discussion` posture |
-| Focus or ticket ordering | the lead-ticket procedure |
-| Work history | Compact to Git history, ticket archives, or roadmap pointers |
-| Duplicated doc map | Compact to start-here pointers |
-| Ambiguous project direction | The workflow manual's `### Discussion` posture |
+1. Apply **judge: index-scope-drift** to `ai-docs/_index.md`.
+2. When candidates exist, emit a concise health note and ask whether to clean up `_index.md` now, defer cleanup, or route semantic follow-up.
+3. Route user-approved second passes by the judge's Route column. Other findings: procedure or how-to content (has a one-line applicability description) → `ai-docs/manuals/` with a `summary:` frontmatter line equal to that description; focus or ticket ordering → the lead-ticket procedure; ambiguous project direction → the workflow manual's `### Discussion` posture.
 
 ## On: user approves index cleanup
 
+Cleanup writes only `ai-docs/_index.md`; semantic migration routes through owning workflow skills, so do not author or semantically update manuals, tickets, or refs.
+
 1. Re-read `ai-docs/_index.md`.
-2. Preserve the memory-policy comment.
-3. Keep summary, stack, workspace, build/test commands, read-before-edit pointers, active inventory, and compact notes.
-4. Compact deep sections into links only when a clear owning document already exists.
-5. Leave unique project direction, active priorities, and unresolved operational caveats in place.
-6. Do not author or semantically update manuals, tickets, or refs.
-7. Report each compacted section with its replacement path or retained-note reason.
+2. Keep the memory-policy comment, summary, stack, workspace, build/test commands, read-before-edit pointers, active inventory, compact notes, unique project direction, active priorities, and unresolved operational caveats.
+3. Compact deep sections into links only when a clear owning document already exists.
+4. Report each compacted section with its replacement path or retained-note reason.
 
 ## Judgments
 
@@ -168,27 +136,12 @@ not have one. This flow only runs when a project still has one (gated by
 
 Cheap `_index.md` scan only; report candidates, not confirmed defects.
 
-| Candidate | Signal |
-|-----------|--------|
-| Source-derived detail | Deep source tree, file-by-file roles, type listings, or implementation inventory |
-| Behavior inventory | Long "what works" lists, player-visible behavior descriptions, or feature semantics |
-| Modification knowledge | Data flows, lifecycle narratives, extension recipes, common mistakes, audit/logging rules |
-| Static reference material | Dependency API notes, archived design excerpts, or long external-reference summaries |
-| Project reading map | Stable task/topic -> docs routing maps mixed into `_index.md`; feature or status claims remain behavior inventory |
-| Work history | Done/dropped tickets, completed milestones, or stale session chronology |
-| Duplicated doc map | Long manual, module, or ticket indexes beyond start-here pointers |
-
-## Templates
-
-### CLAUDE.md compatibility shim
-
-```markdown
-@AGENTS.md
-```
-
-## Doctrine
-
-Bootstrap optimizes for **idempotent downstream migration**: preserve
-project-specific content, apply only missing versioned migrations, and keep
-Claude compatibility as a shim over host-neutral `AGENTS.md`. When ambiguous,
-preserve idempotency and downstream content.
+| Candidate | Signal | Route |
+|-----------|--------|-------|
+| Source-derived detail | Deep source tree, file-by-file roles, type listings, or implementation inventory | Compact to source pointers; discuss unclear meaning using the workflow manual's `### Discussion` posture |
+| Behavior inventory | Long "what works" lists, player-visible behavior descriptions, or feature semantics | Compact to the tests and source that already state the behavior |
+| Modification knowledge | Data flows, lifecycle narratives, extension recipes, common mistakes, audit/logging rules | Prescriptive convention to `ai-docs/manuals/`; site-specific trap to a code comment at the site |
+| Static reference material | Dependency API notes, archived design excerpts, or long external-reference summaries | Compact to `ai-docs/ref/` or API-doc pointers |
+| Project reading map | Stable task/topic -> docs routing maps mixed into `_index.md`; feature or status claims remain behavior inventory | `AGENTS.md`'s `## Project Orientation` section; discuss material mixed with status claims using the workflow manual's `### Discussion` posture |
+| Work history | Done/dropped tickets, completed milestones, or stale session chronology | Compact to Git history, ticket archives, or roadmap pointers |
+| Duplicated doc map | Long manual, module, or ticket indexes beyond start-here pointers | Compact to start-here pointers |

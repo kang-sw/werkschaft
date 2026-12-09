@@ -100,6 +100,10 @@ check("the diagram is not a code block", [pres.length, codes.length], [3, 2]);
 var wraps = document.querySelectorAll(".cb");
 check("one wrapper per code block", wraps.length, 2);
 var multi = wraps[0], single = wraps[1];
+check("wrap defaults on", [multi.classList.contains("cb-wrap"), multi.querySelector("button.cb-wrapbtn").getAttribute("aria-pressed")], [true, "true"]);
+click(multi.querySelector("button.cb-wrapbtn"));
+check("first click stores opt-out", store, { "ws.wb.codeWrap": "0" });
+click(single.querySelector("button.cb-wrapbtn"));
 check("a multi-line block has a gutter", [multi.hasAttribute("class"), multi.classList.contains("cb-ln"), multi.querySelectorAll("pre > span.ln").length], [true, true, 1]);
 check("one number per line", multi.querySelector("span.ln").textContent, "1\n2\n3");
 check("the gutter is hidden from readers", multi.querySelector("span.ln").getAttribute("aria-hidden"), "true");
@@ -113,13 +117,13 @@ check("a one-line block has its button", single.querySelectorAll("button.cb-copy
 wbCodeBlocks(document);
 check("wired once", [document.querySelectorAll(".cb").length, multi.querySelectorAll("button").length, multi.querySelectorAll("span.ln").length], [2, 2, 1]);
 
-// Wrap toggle: off by default; on drops the gutter for a numbered span per
+// Wrap toggle: after opting out; on drops the gutter for a numbered span per
 // logical line (data-n, the number CSS draws at the line's top), off restores
 // the plain text; a one-line block only flips the class; the choice is kept in
 // localStorage and read by a block wired later.
 var wb = multi.querySelector("button.cb-wrapbtn"), wb1 = single.querySelector("button.cb-wrapbtn");
 check("the wrap button is labelled in the page's language", [wb.getAttribute("title"), wb.getAttribute("aria-label")], ["줄 바꿈", "줄 바꿈"]);
-check("wrap is off by default", [multi.classList.contains("cb-wrap"), wb.getAttribute("aria-pressed"), multi.querySelectorAll("span.cl").length], [false, "false", 0]);
+check("wrap is off after opting out", [multi.classList.contains("cb-wrap"), wb.getAttribute("aria-pressed"), multi.querySelectorAll("span.cl").length], [false, "false", 0]);
 click(wb);
 check("wrap on flips the class and pressed state", [multi.classList.contains("cb-wrap"), multi.classList.contains("cb-ln"), wb.getAttribute("aria-pressed"), wb.className], [true, true, "true", "cb-wrapbtn on"]);
 var cls = multi.querySelectorAll("span.cl");
@@ -151,7 +155,7 @@ check("no scratch textarea is left behind", document.body.children.length, 0);
 // This run has no wsT (a page without the client table), so the button takes
 // the English fallback.
 delete window.wsT;
-store["ws.wb.codeWrap"] = "1";
+store["ws.wb.codeWrap"] = "0";
 var later = new E("div", { "class": "md" }), lp = new E("pre"), lc = new E("code");
 lc.textContent = "a\nb\n"; lp.appendChild(lc); later.appendChild(lp); root.appendChild(later);
 var bound = [];
@@ -161,7 +165,12 @@ window.wbBindBoard(later);
 check("the form binding still runs", [bound.length, bound[0] === later], [1, true]);
 check("the later board is wired", [later.querySelectorAll(".cb-ln").length, later.querySelector("span.ln").textContent], [1, "1\n2"]);
 check("without wsT the button reads the fallback", later.querySelector("button.cb-copy").getAttribute("title"), "Copy");
-check("a later block starts in the stored wrap state", [later.querySelectorAll(".cb-wrap").length, later.querySelectorAll("span.cl").length, later.querySelector("button.cb-wrapbtn").getAttribute("title")], [1, 2, "Wrap long lines"]);
+check("a later block starts in the stored wrap state", [later.querySelectorAll(".cb-wrap").length, later.querySelectorAll("span.cl").length, later.querySelector("button.cb-wrapbtn").getAttribute("title")], [0, 0, "Wrap long lines"]);
+delete store["ws.wb.codeWrap"];
+var defaultBoard = new E("div", { "class": "md" }), dp = new E("pre"), dc = new E("code");
+dc.textContent = "default"; dp.appendChild(dc); defaultBoard.appendChild(dp); root.appendChild(defaultBoard);
+window.wbBindBoard(root);
+check("later unset choice defaults on", defaultBoard.querySelectorAll(".cb-wrap").length, 1);
 })();
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
 console.log("ok");

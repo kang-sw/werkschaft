@@ -510,10 +510,12 @@ func TestRenderGoldenShippedDelegatesContainNoModelAliases(t *testing.T) {
 		return body
 	}
 
-	// Removing the RoleModel line makes the shared implementer body identical
-	// across harnesses.
+	// The deprecated redirect has no model aliases. Its continuity tip still
+	// follows the caller's native continuation idiom.
 	implClaude := render(t, "implementer", "claude")
 	implCodex := render(t, "implementer", "codex")
+	implClaude, _, _ = strings.Cut(implClaude, "\n\n---\n**Continuity tip:")
+	implCodex, _, _ = strings.Cut(implCodex, "\n\n---\n**Continuity tip:")
 	if implClaude != implCodex {
 		t.Error("implementer body must not vary by the removed model alias")
 	}
@@ -770,7 +772,7 @@ func TestRenderShippedExploreForAgentSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := string(body)
-	if !strings.HasPrefix(strings.TrimPrefix(rendered, wsagent.PlaybookNoMailboxMarker+"\n"), "# Explore Worker\n\nYou are ") {
+	if !strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(rendered, wsagent.PlaybookNoMailboxMarker+"\n"), wsagent.PlaybookNoDelegatesMarker+"\n"), "# Explore Worker\n\nYou are ") {
 		t.Fatalf("rendered explore is not addressed to the spawned worker:\n%s", rendered)
 	}
 	assertExploreWorkerContract(t, rendered)
@@ -874,10 +876,8 @@ func TestRenderPlaybookBodyTierOverride(t *testing.T) {
 // wording. A worker-role child of a daemon agent.spawn caller holds the spawn
 // key its system prompt names as well as the spliced lead-scoped key, so the
 // block says which key serves which calls. A native-subagent caller's spliced
-// key is its only key, a sublead must use its minted key for every call (the
-// whiteboard status path admits only the marker-carrying key), and a
-// delegate-scoped role has no lead-only tool to reach: all three keep the
-// single-key wording.
+// key is its only key. Hosted lead-scoped renders explain the extra scope;
+// hosted delegate-scoped renders omit redundant credentials entirely.
 func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
 	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
 		"role-pb/role-pb.md": rolePlaybookContent,
@@ -887,21 +887,25 @@ func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
 	f := daemonRenderFixture(t)
 
 	const single = "Use this key in all ws tool calls."
-	const split = "Your system prompt's spawn key is your session key for every ws call; use this lead-scoped key only for a lead-only tool the spawn key is refused (for example `tickets.sage_stamp`)."
+	const split = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 	for _, tc := range []struct {
 		name, playbook, initialize, want, notWant string
 		scope                                     toolRole
 	}{
 		{"daemon worker", "role-pb", codexInitDaemon, split, single, roleLead},
 		{"native worker", "role-pb", codexInitNative, single, "spawn key", roleLead},
-		{"daemon sublead", "sub-pb", codexInitDaemon, single, "spawn key", roleLead},
-		{"daemon implementer", "impl-pb", codexInitDaemon, single, "spawn key", roleDelegate},
+		{"daemon sublead", "sub-pb", codexInitDaemon, split, single, roleLead},
+		{"daemon implementer", "impl-pb", codexInitDaemon, "", "**Your ws session_key:", roleDelegate},
+		{"native implementer", "impl-pb", codexInitNative, single, "spawn key", roleDelegate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := renderedBody(t, f.s, f.leadKey, tc.playbook, tc.initialize)
 			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.notWant) {
 				t.Fatalf("key block wording wrong (want %q, not %q):\n%s", tc.want, tc.notWant, body)
 			}
+			if tc.want == "" {
+				return
+			} // Hosted delegates use only the runner-minted key.
 			entry, ok := f.s.sessions.lookup(extractSplicedKey(t, body))
 			if !ok || entry.scope != tc.scope {
 				t.Fatalf("spliced key scope = %q (found %v), want %q", entry.scope, ok, tc.scope)

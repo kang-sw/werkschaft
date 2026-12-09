@@ -55,6 +55,14 @@ async function mount(page,theme,compact){
  return posts;
 }
 async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&&b.y>=7&&b.x+b.width<=w-7&&b.y+b.height<=h-7,JSON.stringify(b));}
+async function emblemState(page,backend,label){
+ const s=await page.locator('#composer-harness .hud-emblem').evaluate(e=>({cls:e.className,text:e.textContent,h:e.getAttribute('data-h'),before:getComputedStyle(e,'::before').content}));
+ const cls=s.cls.split(/\s+/);
+ assert.ok(cls.includes('hud-emblem')&&cls.includes('hb'),'emblem pairs the geometry hook with the canonical badge: '+s.cls);
+ assert.equal(s.text,'','the label renders from .hb[data-h]::before, not text');
+ assert.equal(s.h,backend,'data-h tracks the session backend');
+ assert.equal(s.before,label,'the canonical table renders the label');
+}
 (async()=>{
  fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
  try{
@@ -70,6 +78,7 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     const errors=[];top.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.message);});
     const posts=await mount(page,theme,surface!=='main');
     const trigger=page.locator('#composer-harness'),portal=page.locator('#harness-popover');
+    await emblemState(page,'claude','"Cl"');
     await trigger.click();await page.locator('[data-hs-target="codex"]').waitFor();
     assert.equal(await page.locator('[data-hs-target]').count(),2);await within(portal,w,h);
     assert.equal(await portal.evaluate(e=>e.parentElement===document.body),true);
@@ -96,6 +105,8 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     await page.evaluate(()=>{busy=false;harnessPopoverDraw();});await page.locator('[data-hs-submit]').click();
     await page.waitForFunction(()=>lead.st.backend==='codex');
     assert.deepEqual(posts[2],{path:'/agents/sess1/harness',body:{harness:'codex'}});
+    await page.waitForFunction(()=>document.querySelector('#composer-harness .hud-emblem').getAttribute('data-h')==='codex');
+    await emblemState(page,'codex','"Co"');
     await page.locator('#outside').click();assert.equal(await portal.isVisible(),false);
     assert.equal(await trigger.evaluate(e=>document.activeElement===e),true);
     await trigger.click();await page.locator('.lmenu-q').focus();await top.keyboard.press('Shift+Tab');assert.equal(await portal.isVisible(),false);
@@ -103,6 +114,7 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     // The same composer adapter serves Main, Compact and Companion.
     for (const backend of ['werk', 'claude']) {
      await page.evaluate(backend=>{lead.st.backend=backend;lead.st.model=backend==='werk'?'werk-other':'model-0';leadDraw();},backend);
+     await emblemState(page,backend,backend==='werk'?'"Wk"':'"Cl"');
      await trigger.click();await page.locator('.lmenu-model-trig').click();
      assert.equal(await page.locator('[data-model-id=""]').count(),backend==='werk'?0:1,backend+' default model option');
      if(backend==='werk') {

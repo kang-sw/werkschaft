@@ -6,27 +6,18 @@ kind: print
 
 The tracker holds the user's tasks and topics in the stores registered on
 this machine: personal stores, and team stores shared through a git
-repository. Only a top-level lead and a store's support conversation call
-the tracker tools; workers report progress to their lead. A support
-conversation writes only to its own store, and only what the user asks in
-its chat; it never sends `<tk:sync/>` or a store command (`tk:register`,
-`tk:unregister`, `tk:relabel`, `tk:hide`, `tk:unhide`).
+repository. Workers report progress to their lead instead of calling the
+tracker tools. A support conversation
+writes only what the user asks in its chat; it never sends `<tk:sync/>` or a
+store command (`tk:register`, `tk:unregister`, `tk:relabel`, `tk:hide`,
+`tk:unhide`).
 
 ## Calls
 
-- `{{.McpNamespace}}/tracker.query(session_key, payload?, format?)` changes
-  nothing. No `store` → the registered stores with the user's open work, and
-  the saved profiles.
-- `{{.McpNamespace}}/tracker.update(session_key, commands)` applies one batch
-  and prints, per command position, the event ID it wrote; for
-  `tk:item.create` and `tk:comment.add` that is the new item's or comment's
-  ID.
-- `{{.McpNamespace}}/wiki.query` and `{{.McpNamespace}}/wiki.update` read and
-  edit a store's wiki pages. Read a page (`op: "read"`) before saving it
-  and pass the returned commit as the save's `base`.
-  `[text](wiki:<name>/<path>)` in an item, comment, or page names page
-  `<path>` (no `.md`) of wiki `<name>` in the same store: call the wiki
-  tools with that store, `wiki: "<name>"`, and `path: "<path>"`.
+- `[text](wiki:<name>/<path>)` in an item, comment, or page names page
+  `<path>` (no `.md`) of wiki `<name>` in the same store: call
+  `{{.McpNamespace}}/wiki.query` or `{{.McpNamespace}}/wiki.update` with that
+  store, `wiki: "<name>"`, and `path: "<path>"`.
 - Rarer work → read its playbook first with
   `{{.McpNamespace}}/playbook.read`:
   - `tracker-assign`: assigning, review, handoffs, opening for claims, take
@@ -50,6 +41,8 @@ its chat; it never sends `<tk:sync/>` or a store command (`tk:register`,
 tracker.query payload: {store?, scope?, item?, kind?, status?, project?, text?, q?}
 ```
 
+- No `store` → the registered stores with the user's open work, and the
+  saved profiles.
 - `scope`:
   - `mine` (default): the user's assignments, the items the user created and
     assigned to nobody, then pending take requests the user may answer or
@@ -68,8 +61,8 @@ tracker.query payload: {store?, scope?, item?, kind?, status?, project?, text?, 
   items show), or a row status: `idea`, `todo`, `doing`, `blocked`,
   `in-review`, `done`, `dropped`, `pending` (an assignment not yet
   accepted).
-- `kind`, `project`: narrow the rows.
-- `text`: part of the title, body, project, or ID.
+- `kind` and `project` narrow the rows; `text` matches part of the title,
+  body, project, or ID.
 - `q`: the dashboard Items search grammar, AND-ed with the fields above.
   Space-separated tokens, all must match, case ignored:
   - `status:<status>`, `kind:task|topic`, `project:` and `label:<name>`
@@ -80,8 +73,6 @@ tracker.query payload: {store?, scope?, item?, kind?, status?, project?, text?, 
   - A word or `"quoted phrase"` matches the title, body, project, ID, alias,
     or shown comments. An unknown key is plain text; a known key with a bad
     value is refused.
-- `format: "json"` with `store` alone → the store's full state (members,
-  keys, events, items); without `store` → the store list.
 
 ## Commands
 
@@ -155,9 +146,8 @@ whose `name` is the store.
   ride with the body: a new body replaces both, so repeat them to keep them.
 
 **Refusals**
-- The store checks each command against the user's role and the item's
-  state. A refusal writes nothing and names the reason: fix the batch and
-  resend, or tell the user when their role does not allow it.
+- A refusal writes nothing and names the reason: fix the batch and resend,
+  or tell the user when their role does not allow it.
 
 ## Sync
 
