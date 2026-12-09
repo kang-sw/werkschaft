@@ -2931,6 +2931,7 @@
   "js.rail.wt.del.force": "Force will be used:",
   "js.rail.wt.del.forcesubmit": "Delete with force",
   "js.rail.wt.del.holders": "Sessions and terminals in this worktree",
+  "js.rail.wt.del.idle_close": "Idle: closed on delete",
   "js.rail.wt.del.live": "running: blocks the delete",
   "js.rail.wt.del.loading": "Checking the worktree...",
   "js.rail.wt.del.locked": "Locked",

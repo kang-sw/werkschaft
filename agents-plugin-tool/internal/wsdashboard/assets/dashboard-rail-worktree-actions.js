@@ -162,7 +162,7 @@
             else if (h.harness) name += " (" + h.harness + ")";
             var nm = li.appendChild(mk("span", "nm", name));
             nm.title = nm.textContent;
-            var state = h.live ? "js.rail.wt.del.live" : h.kind === "terminal" ? "js.rail.wt.del.exited" : "js.rail.wt.del.ended";
+            var state = h.live ? "js.rail.wt.del.live" : h.idleOpen ? "js.rail.wt.del.idle_close" : h.kind === "terminal" ? "js.rail.wt.del.exited" : "js.rail.wt.del.ended";
             li.appendChild(mk("span", "rdst", wsT(state)));
           });
         }

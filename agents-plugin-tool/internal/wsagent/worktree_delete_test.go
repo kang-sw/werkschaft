@@ -1,0 +1,91 @@
+package wsagent
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestSessionExecution(t *testing.T) {
+	r := &Runner{}
+	c := &conv{r: r}
+	r.liveOwners.Store("idle", c)
+	r.liveOwners.Store("parked", parkedOwnerSentinel)
+	for _, id := range []string{"idle", "parked"} {
+		if owned, live := r.SessionExecution(id); !owned || live {
+			t.Fatalf("%s: %v %v", id, owned, live)
+		}
+	}
+	for _, set := range []func(){func() { c.starting = true }, func() { c.turn = true }, func() { c.bgTasks = 1 }, func() { c.rec.HolderID = "holder" }} {
+		set()
+		if owned, live := r.SessionExecution("idle"); !owned || !live {
+			t.Fatal("execution not live")
+		}
+		c.starting = false
+		c.turn = false
+		c.bgTasks = 0
+		c.rec.HolderID = ""
+	}
+}
+
+func TestDeleteIdleWorktreeFailureAndLeadClosure(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t).start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(st.ID)
+	if c == nil {
+		t.Fatal("missing conversation")
+	}
+	failed := errors.New("remove failed")
+	busy, err := h.runner.DeleteIdleWorktree(wt, func() error { return failed })
+	if busy || !errors.Is(err, failed) {
+		t.Fatalf("%v %v", busy, err)
+	}
+	if c.released() != "" {
+		t.Fatal("failed removal fenced session")
+	}
+	c.mu.Lock()
+	c.turn = true
+	c.mu.Unlock()
+	busy, err = h.runner.DeleteIdleWorktree(wt, func() error { t.Fatal("removed active session"); return nil })
+	if !busy || err != nil {
+		t.Fatalf("%v %v", busy, err)
+	}
+	c.mu.Lock()
+	c.turn = false
+	c.mu.Unlock()
+	busy, err = h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+	if busy || err != nil {
+		t.Fatalf("%v %v", busy, err)
+	}
+	if c.released() == "" || h.state(st.ID).Status != StatusClosed {
+		t.Fatal("idle session not closed and fenced")
+	}
+}
+
+func TestDeleteIdleWorktreeParkedChild(t *testing.T) {
+	h, _, wt, _ := releaseHarness(t)
+	h.config.ParkIdleChildren = true
+	h.runner.Close()
+	h.start()
+	id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only", Worktree: wt})
+	proc.reply("done")
+	eventually(t, "turn completed", func() bool { rec := h.record(id); return rec.LastTurn != nil && !rec.TurnOpen })
+	h.asleep(id)
+	eventually(t, "child parked", func() bool { return h.runner.isParked(id) })
+	if owned, live := h.runner.SessionExecution(id); !owned || live {
+		t.Fatalf("parked: %v %v", owned, live)
+	}
+	busy, err := h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+	if busy || err != nil {
+		t.Fatalf("delete: %v %v", busy, err)
+	}
+	if h.state(id).Status != StatusClosed || h.runner.OwnsLive(id) {
+		t.Fatal("parked child survived deletion")
+	}
+	if _, err := h.runner.Send(id, "wake"); err == nil {
+		t.Fatal("closed child accepted wake")
+	}
+}

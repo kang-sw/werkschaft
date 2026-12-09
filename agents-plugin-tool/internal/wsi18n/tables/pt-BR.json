@@ -2931,6 +2931,7 @@
   "js.rail.wt.del.force": "A exclusão será forçada:",
   "js.rail.wt.del.forcesubmit": "Excluir forçando",
   "js.rail.wt.del.holders": "Sessões e terminais neste worktree",
+  "js.rail.wt.del.idle_close": "Inativa: encerrada ao excluir",
   "js.rail.wt.del.live": "em execução: impede a exclusão",
   "js.rail.wt.del.loading": "Verificando o worktree...",
   "js.rail.wt.del.locked": "Bloqueado",

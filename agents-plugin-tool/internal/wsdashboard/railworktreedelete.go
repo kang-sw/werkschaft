@@ -134,7 +134,8 @@ type worktreeHolder struct {
 	// Live marks one that blocks the delete: a live session, a terminal
 	// that may still run. An ended session or an exited terminal is listed
 	// only.
-	Live bool `json:"live"`
+	Live     bool `json:"live"`
+	IdleOpen bool `json:"idleOpen,omitempty"`
 }
 
 // worktreeDeleteAnswer is the submit's answer once git removed the worktree.
@@ -142,6 +143,11 @@ type worktreeDeleteAnswer struct {
 	Path    string `json:"path"`
 	Branch  string `json:"branch,omitempty"`
 	Message string `json:"message"`
+}
+
+type worktreeSessionExecution interface {
+	SessionExecution(string) (bool, bool)
+	DeleteIdleWorktree(string, func() error) (bool, error)
 }
 
 // worktreePiOccupancy is the agent host's live retired Pi holder check.
@@ -384,7 +390,7 @@ func (d *Daemon) purgeWorktreeSessions(target, realTarget string, before map[str
 // worktreeHolders are the sessions and terminals in the worktree target
 // (see worktreeHolder), the live ones first. An ended session the index page
 // does not list is left out.
-func worktreeHolders(target string, sessions []Session, terms []TerminalInfo, now time.Time) []worktreeHolder {
+func worktreeHolders(target string, sessions []Session, terms []TerminalInfo, now time.Time, hosts ...worktreeSessionExecution) []worktreeHolder {
 	realTarget, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		realTarget = target
@@ -393,10 +399,16 @@ func worktreeHolders(target string, sessions []Session, terms []TerminalInfo, no
 	for _, s := range sessions {
 		reg := s.Registration
 		live := reg.Live(now)
-		if (!live && s.Unlisted) || !worktreeHolds(target, realTarget, reg.Project) {
+		idle := false
+		if len(hosts) > 0 && hosts[0] != nil && reg.EndedAt == "" {
+			if owned, running := hosts[0].SessionExecution(reg.ReplyID); owned {
+				live, idle = running, !running
+			}
+		}
+		if (!live && !idle && s.Unlisted) || !worktreeHolds(target, realTarget, reg.Project) {
 			continue
 		}
-		out = append(out, worktreeHolder{Kind: "session", ID: reg.ReplyID, Label: s.Label, Harness: reg.Harness, Live: live})
+		out = append(out, worktreeHolder{Kind: "session", ID: reg.ReplyID, Label: s.Label, Harness: reg.Harness, Live: live, IdleOpen: idle})
 	}
 	for _, t := range terms {
 		if !worktreeHolds(target, realTarget, t.Cwd) {
@@ -408,6 +420,9 @@ func worktreeHolders(target string, sessions []Session, terms []TerminalInfo, no
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Live != out[j].Live {
 			return out[i].Live
+		}
+		if out[i].IdleOpen != out[j].IdleOpen {
+			return out[i].IdleOpen
 		}
 		if out[i].Kind != out[j].Kind {
 			return out[i].Kind == "session"
@@ -555,7 +570,8 @@ func (d *Daemon) checkWorktreeDelete(ctx context.Context, root, path string, now
 		}
 		terms = d.terminals.list()
 	}
-	c.Holders = worktreeHolders(c.Path, sessions, terms, now)
+	host, _ := d.agents.(worktreeSessionExecution)
+	c.Holders = worktreeHolders(c.Path, sessions, terms, now, host)
 	switch {
 	case c.Locked:
 		c.Refusal = deleteLocked
@@ -708,7 +724,21 @@ func (d *Daemon) handleWorktreeDelete(w http.ResponseWriter, r *http.Request) {
 	if c.Force {
 		args = append(args, "--force")
 	}
-	if err := runGitAction(ctx, c.primary, append(args, "--", c.Path)...); err != nil {
+	remove := func() error { return runGitAction(ctx, c.primary, append(args, "--", c.Path)...) }
+	var removeErr error
+	if host, ok := d.agents.(worktreeSessionExecution); ok {
+		busy, err := host.DeleteIdleWorktree(realTarget, remove)
+		if busy {
+			c.Refusal = deleteBusy
+			c.Note = worktreeDeleteNote(lang, c)
+			writeJSON(w, http.StatusConflict, c)
+			return
+		}
+		removeErr = err
+	} else {
+		removeErr = remove()
+	}
+	if err := removeErr; err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

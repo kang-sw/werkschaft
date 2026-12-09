@@ -2931,6 +2931,7 @@
   "js.rail.wt.del.force": "将使用强制删除：",
   "js.rail.wt.del.forcesubmit": "强制删除",
   "js.rail.wt.del.holders": "此工作树中的会话和终端",
+  "js.rail.wt.del.idle_close": "空闲：删除时关闭",
   "js.rail.wt.del.live": "运行中：阻止删除",
   "js.rail.wt.del.loading": "正在检查工作树...",
   "js.rail.wt.del.locked": "已锁定",

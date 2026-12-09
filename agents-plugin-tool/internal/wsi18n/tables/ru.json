@@ -2931,6 +2931,7 @@
   "js.rail.wt.del.force": "Удаление будет принудительным:",
   "js.rail.wt.del.forcesubmit": "Удалить принудительно",
   "js.rail.wt.del.holders": "Сеансы и терминалы в этом worktree",
+  "js.rail.wt.del.idle_close": "Ожидание: закроется при удалении",
   "js.rail.wt.del.live": "работает: мешает удалению",
   "js.rail.wt.del.loading": "Проверка worktree...",
   "js.rail.wt.del.locked": "Заблокирован",
