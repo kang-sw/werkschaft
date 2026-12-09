@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 51c5af162ff56bfa
 sage-review-completeness-reviewed: 51c5af162ff56bfa
+completed: 2026-12-10
 ---
 
 # Universal `fs.native_tool_removal` Default ON, `ws/fs.read` Image Parity, and Compaction-Window Lead Delegation Gate
@@ -175,3 +176,35 @@ This ticket solves both gaps cleanly in one cohesive change: adding bounded loca
        - `workflow.prefer_subagent == off` disables the gate.
        - `ws/do` inner `ws.fs_read` / `ws.fs_grep` triggers the exact same once-per-window gate.
      - `internal/wsi18n` key parity tests + `internal/mcp` toolsot/golden tests + `GOOS=windows go vet` across changed packages.
+
+### Result (3238d11642) - 2026-12-10
+
+Landed on `impl/develop/crepe-stony-dove` (`e13df71d27..3238d11642`):
+
+- `bde4dc3ade` — `fs.native_tool_removal` defaults to `on` in `builtinConfigDefaults` (`internal/mcp/server_config.go`) and `conv.fsRolloutOn` (`internal/wsagent/fs_cutover.go`); registry wiring, `wsconfig` scope, and the 11 locale tables updated. Explicit `off` still overrides at every scope, and version/replacement guards are kept.
+- `47ba8c21d4` — `ws/fs.read` returns an MCP image block plus `path`/`mime_type`/`bytes`/`sha256` metadata for magic-verified PNG/JPEG/GIF/WebP. It uses the shared bounded reader (`internal/mcp/local_image.go`, `server_fs_image.go`), which `studio.view_attachment` also uses. Images stay under the 10 MiB outer cap. Non-image binaries still return `errFSBinary`, and ws/do forwards image blocks. toolsot, golden, and return-shape baselines were regenerated.
+- `f0ebb10d91` + `c6a8edb6e5` — RAM-only Lead Delegation Gate (`internal/mcp/lead_delegation_gate.go`), called in `callToolInternal` after preflight. The tracker is daemon-shared and wired through dashboard, proxy, and hosted CLI. It is bounded to 1024 sessions and 128 anchors. Arming and consuming happen under one epoch mutex, and cache misses for symlink resolution are resolved outside that mutex. Paths are checked lexically, then by symlink confinement. The one-time nudge fires once per `CompactionCount` window.
+- `b52b2bda67` + `3238d11642` — Werk image transport (`internal/werk/tool_images.go`, `tool_calls.go`, `mcpclient.go`, `agent.go`). The OpenAI/ChatGPT and OpenRouter routes receive `function_call_output` content arrays (`input_text` + `input_image` data URL). Local/unknown routes get a text-metadata fallback. History persists only placeholders, and image payloads live in a RAM request overlay that is released on completion, failure, cancellation, or abort. Images in one pending request share a budget of 4 images / 12 MiB decoded. A provider image rejection, including a generic HTTP 413, triggers one text-only retry. OpenRouter `anthropic/*` caps encoded images at 5,000,000 bytes.
+- `54d4eba9e7` — the provider image cap moved to `wsagent.ConnectionPolicy.ImageMaxBytes` (Claude and pi-rpc registrations: 3,932,160 raw bytes = 5 MiB base64). The retired `pi` bridge identity and the `CLAUDE.md` gate filename got exact `classExternal` harness-name allowlist entries.
+
+Decisions:
+- The gate key is `s.conversation` directly. It is already a reply ID, so `wsmailbox.ReplyID(s.conversation)` would derive it twice.
+- The resident check is `AgentCompactionReader.CompactionCount` `ok` (resident-only, so there is no `loadClosedRecord` fallback).
+- Gate eligibility (top-level, non-companion hosted lead) is a per-connection snapshot taken before `armed()`. A transient identity miss is not cached. Calls in a consumed window and calls from non-eligible sessions measured zero file operations.
+- The `ai-docs` directory itself is allowlisted. The repo root and repo-wide scans are not. Stage 2 canonicalizes only the matched anchor.
+- `ws/fs.read` image mode ignores pagination arguments. Claude, pi-rpc, and retired pi use the 3,932,160-byte cap; all other harnesses use 10 MiB.
+- `CallUser` moved byte-for-byte from `cmd/ws-mcp/dashboard.go` to `dashboard_user_alert.go`, because `dashboard.go` was already over the 40,960-byte cap at base.
+- All verification ran locally on the Home Mac, not `w5090`, per the lead's instruction.
+- Lite review (code-review-lite + code-review-performance:medium) raised 0 Critical and 3 Important findings, all fixed in `c6a8edb6e5` and `3238d11642`: (1) a generic HTTP 413 skipped the Werk image fallback; (2) symlink resolution ran while the epoch mutex was held; (3) the pending-image overlay had no total budget.
+
+Verification (WS_* stripped, local): `go build ./...` pass; `GOOS=windows GOARCH=amd64 go vet ./...` pass; `go vet` on the changed packages pass. Test suites:
+- pass: `go test ./internal/werk/...`, `./internal/wsagent/...` (with `-skip TestDeadBindingCheckoutDeleteWhileReleasePublishesEndedRow`, a known pre-existing deadlock), `./internal/wsi18n/... ./internal/wsconfig/... ./internal/wsconfigservice/...`, and `TestTestwaitRatchet`.
+- `go test ./internal/mcp/` fails only on the pre-existing TestListedToolSchemasFitByteCap, TestDevOnlyDiscovery, TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence, and TestRemoveOrphanPoolDirectory, each reproduced on the parent.
+- `TMPDIR=/private/tmp go test ./cmd/ws-mcp/` fails only on environment issues: four rsync `-s` groups and TestPruneFailureHelperKeepsZeroExit.
+- `go test ./internal/wsdashboard/...` has 9 frontend/asset failures. All 9 reproduce with the base locale tables restored (missing generated assets in this worktree, `.lk-m-pulse` CSS), so this branch did not cause them.
+- Leaf-level `-race` runs passed for the gate (`LeadDelegation`), images (`FSRead`/`Image`), and Werk (`ToolImage|MCP|Responses|Durable`).
+
+
+## Resolution (2026-12-10)
+
+Phase 1 landed on impl/develop/crepe-stony-dove (e13df71d27..3238d11642): fs.native_tool_removal default on, ws/fs.read image parity with provider caps via ConnectionPolicy, RAM-only once-per-compaction-window Lead Delegation Gate, Werk image transport with bounded transient overlay; lite review fixed.
