@@ -3,7 +3,7 @@
 // wrapped in div.cb, which carries the button, so the button stays put while a
 // wide block scrolls; the numbers are their own element (span.ln, not
 // selectable), so a drag selection and the copy take the code text alone.
-// A second button toggles line wrapping (off by default; the choice is kept in
+// A second button toggles line wrapping (on by default; the choice is kept in
 // localStorage under one key and read by blocks wired later). A wrapped
 // numbered block drops the gutter and splits its text into one span.cl per
 // line, each carrying its own number (data-n, drawn by CSS), so every number
@@ -14,7 +14,7 @@
 function wbCodeBlocks(root) {
   var d = document, copyIcon = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.2V3a.8.8 0 0 0-.8-.8H3a.8.8 0 0 0-.8.8v6.7c0 .4.4.8.8.8h.2"/></svg>';
   var wrapIcon = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 12.5h4M2 8h9.5a2 2 0 0 1 0 4H9.5"/><path d="M11 10.5 9.5 12 11 13.5"/></svg>', WRAP_KEY = "ws.wb.codeWrap";
-  function savedWrap() { try { return localStorage.getItem(WRAP_KEY) === "1"; } catch (e) { return false; } }
+  function savedWrap() { try { return localStorage.getItem(WRAP_KEY) !== "0"; } catch (e) { return true; } }
   function saveWrap(on) { try { localStorage.setItem(WRAP_KEY, on ? "1" : "0"); } catch (e) {} }
   // Copy through a scratch textarea: the async clipboard API is denied in a
   // sandboxed topic-body frame, and a textarea selection leaves the page's own

@@ -184,6 +184,15 @@ const DIFF_CLASSES = ["wb-diff-hunk", "wb-diff-remove", "wb-diff-add"];
   for (const theme of ["dark", "light"]) {
     for (const width of [300, 1100]) {
       const f = await open("/ws-view", width, theme);
+      const defaults = await f.evaluate(() => Array.from(document.querySelectorAll(".wsv-view .wsv-code")).map(box => [box.classList.contains("wsv-code-wrapped"), box.querySelector(".wsv-code-wrap").getAttribute("aria-pressed")]));
+      assert.ok(defaults.length > 0);
+      assert.ok(defaults.every(([wrapped, pressed]) => wrapped && pressed === "true"), "opaque frames default to wrapped");
+      for (const toggle of await f.locator(".wsv-view .wsv-code .wsv-code-wrap").all()) {
+        // Set up the unwrapped geometry checks through the control handler;
+        // hidden toolbar pointer hit testing is covered by the clicks below.
+        await toggle.evaluate(button => button.click());
+        assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      }
       const summary = await f.evaluate(() => {
         const art = document.querySelector(".wsv-art-root").getBoundingClientRect();
         return {
@@ -429,6 +438,15 @@ const DIFF_CLASSES = ["wb-diff-hunk", "wb-diff-remove", "wb-diff-add"];
   for (const theme of ["dark", "light"]) {
     for (const width of [300, 1100]) {
       const f = await open("/regular-md", width, theme);
+      const defaults = await f.evaluate(() => Array.from(document.querySelectorAll(".doc-body .cb")).map(box => [box.classList.contains("cb-wrap"), box.querySelector(".cb-wrapbtn").getAttribute("aria-pressed")]));
+      assert.ok(defaults.length > 0);
+      assert.ok(defaults.every(([wrapped, pressed]) => wrapped && pressed === "true"), "opaque frames default to wrapped");
+      for (const toggle of await f.locator(".doc-body .cb .cb-wrapbtn").all()) {
+        // Set up the unwrapped geometry checks through the control handler;
+        // hidden toolbar pointer hit testing is covered by the clicks below.
+        await toggle.evaluate(button => button.click());
+        assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      }
       const summary = await f.evaluate(() => {
         const body = document.querySelector(".doc-body").getBoundingClientRect();
         return {
@@ -655,7 +673,8 @@ const DIFF_CLASSES = ["wb-diff-hunk", "wb-diff-remove", "wb-diff-add"];
       assert.deepEqual(got, { shown: open, pressed: String(open), status: String(open), retained: true, rows: 0 });
     }
     await check(false);
-    for (const wrapped of [null, "true", "false"]) {
+    assert.equal(await wrap.getAttribute("aria-pressed"), "true");
+    for (const wrapped of [null, "false", "true"]) {
       if (wrapped !== null) {
         await wrap.click();
         assert.equal(await wrap.getAttribute("aria-pressed"), wrapped);
