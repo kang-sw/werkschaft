@@ -45,7 +45,8 @@ function probe() {
   try {
     const context = await browser.newContext({viewport:{width:1600,height:1000}});
     await context.addInitScript(probe);
-    const tab = await context.newPage(), errors = [];
+    const tab = await context.newPage(), errors = [], consoleErrors = [];
+    tab.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
     tab.on('pageerror', e => errors.push(e.stack || e.message));
     // The fixture exports closures without replacing any implementation.
     await tab.route(/\/s\/[^/]+\.js$/, async route => {
@@ -85,7 +86,18 @@ function probe() {
     cdp.on('Tracing.dataCollected', d => traceEvents.push(...d.value));
     await cdp.send('Tracing.start',{categories:'devtools.timeline,disabled-by-default-devtools.timeline',transferMode:'ReportEvents'});
     const f = await (await tab.locator('#f').elementHandle()).contentFrame();
-    await f.waitForFunction(() => window.__phase2 && window.WsJank && window.WsBoardViewport?.ready());
+    try {
+      await f.waitForFunction(() => window.__phase2 && window.WsJank && window.WsBoardViewport?.ready());
+    } catch (error) {
+      const readiness = await f.evaluate(() => ({
+        url: location.href, documentState: document.readyState,
+        phase2: !!window.__phase2, jank: !!window.WsJank,
+        viewport: !!window.WsBoardViewport, ready: window.WsBoardViewport?.ready(),
+        scripts: Array.from(document.scripts, s => s.src)
+      }));
+      console.error('Initial iframe bootstrap diagnostic '+JSON.stringify({readiness, errors, consoleErrors}));
+      throw error;
+    }
     await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({wsShell:'shown',shown:true},location.origin));
     await f.evaluate(() => {
       const p=__p, end=WsJank.end;
