@@ -132,12 +132,8 @@ func resolveNamespaceVars(namespace string) map[string]string {
 	}
 }
 
-// mailboxWaitCommandGeneric is the host-neutral fallback rendered into
-// {{.MailboxWaitCommand}} whenever a concrete, runnable command cannot be
-// produced — a keyless (fresh) render, or a session_key that resolves to no
-// live record. It reproduces the abstract command form the playbook body
-// shipped before render-time injection, so a session with no key still learns
-// the shape rather than being handed a broken command.
+// mailboxWaitCommandGeneric is the host-neutral fallback for the retirement
+// redirect when a keyless or unresolvable session has no runnable command.
 const mailboxWaitCommandGeneric = "python3 <plugin>/bin/ws-mcp-launcher.py mailbox wait --session-key <your key> [--slug <your address>] [--timeout <duration>]"
 
 // envCLIName is the declared CLI shim or shell-quoted Python launcher command.
@@ -161,7 +157,7 @@ func CLICommandNameFrom(getenv func(string) string) string {
 	return "python3 <plugin>/bin/ws-mcp-launcher.py"
 }
 
-// mailboxWaitCommandVar resolves {{.MailboxWaitCommand}} to a concrete,
+// mailboxWaitCommandVar supplies the retirement redirect with a concrete,
 // runnable `mailbox wait` invocation for the caller's own session, or the
 // generic fallback when one cannot be produced. The command starts with
 // the caller's CLICommandName, the same name the re-arm command the `mailbox wait` CLI
@@ -194,19 +190,6 @@ func mailboxWaitCommandVar(s *Server, sessionKey string) string {
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-// injectMailboxWaitCommand sets the tool-owned {{.MailboxWaitCommand}} render
-// variable on the caller context, overriding any caller-supplied value so the
-// concrete command cannot be spoofed through render context (mirroring the
-// namespace-var override precedent). It is called on the playbook.read path,
-// the only path that substitutes the mailbox playbook body.
-func (s *Server) injectMailboxWaitCommand(callerContext map[string]string, sessionKey string) map[string]string {
-	if callerContext == nil {
-		callerContext = map[string]string{}
-	}
-	callerContext["MailboxWaitCommand"] = mailboxWaitCommandVar(s, sessionKey)
-	return callerContext
 }
 
 func isReservedNamespaceVar(name string) bool {

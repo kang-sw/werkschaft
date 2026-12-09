@@ -1119,13 +1119,10 @@ func TestMailboxLookupPeersSelfAddressGatedByOwnership(t *testing.T) {
 	}
 }
 
-// TestMailboxWaitCommandRenderVariable verifies Phase 2's render-time
-// {{.MailboxWaitCommand}} injection across the four enumerated scenarios: a
-// key + explicit WS_MAILBOX, a key + WS_MAILBOX_AUTO (the emitted --slug must
-// be the SERVER-registered minted stem, not an env re-derivation), a key +
-// env-less session (reply-id-only: --session-key alone), and no key (generic
-// degrade). It asserts both the resolver output and that the playbook.read
-// dispatch actually substitutes the value into the shipped mailbox body.
+// TestMailboxWaitCommandRenderVariable verifies the T0 retirement redirect's
+// concrete wait command for explicit/auto addresses, env-less and non-owner
+// sessions, and its generic fallback without a key. Legacy CLI names and
+// caller-context spoofing are exercised through the same playbook.read route.
 func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 	t.Setenv(envCLIName, "python3 /plugin/bin/ws-mcp-launcher.py")
 	// Scenario 1: key + explicit WS_MAILBOX → concrete command with the exact
@@ -1149,7 +1146,7 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 			t.Fatalf("command missing the registered --slug: %s", cmd)
 		}
 
-		// The playbook.read dispatch substitutes it into the shipped body.
+		// The playbook.read redirect carries the resolved command.
 		body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{"name": "lead-use-mailbox"})
 		if !strings.Contains(body, "--slug alice@worktree") {
 			t.Fatalf("playbook.read body did not carry the concrete wait command: %s", body)
@@ -1184,7 +1181,7 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 		if !strings.Contains(cmd, wantSlug) {
 			t.Fatalf("AUTO command did not emit the registered self address %q: %s", wantSlug, cmd)
 		}
-		// End-to-end: the playbook.read substitution carries the registered slug.
+		// End-to-end: the playbook.read redirect carries the registered slug.
 		body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{"name": "lead-use-mailbox"})
 		if !strings.Contains(body, wantSlug) {
 			t.Fatalf("playbook.read body did not carry the AUTO registered slug: %s", body)
@@ -1212,7 +1209,7 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 		if strings.Contains(cmd, "--slug") {
 			t.Fatalf("env-less session emitted a --slug it cannot own: %s", cmd)
 		}
-		// End-to-end: the substituted body's command ends at --session-key <key>
+		// End-to-end: the redirect's command ends at --session-key <key>
 		// (backtick-terminated), proving no --slug was appended.
 		body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{"name": "lead-use-mailbox"})
 		if !strings.Contains(body, "mailbox wait --session-key "+key+"`") {
@@ -1249,6 +1246,10 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 		}
 		if strings.Contains(gotDelegate, "--slug") {
 			t.Fatalf("non-owner delegate was handed the owner's --slug: %s", gotDelegate)
+		}
+		body := callToolWithKey(t, s, 3, keyDelegate, "playbook.read", map[string]any{"name": "lead-use-mailbox"})
+		if !strings.Contains(body, "`"+gotDelegate+"`") || strings.Contains(body, "--slug") {
+			t.Fatalf("non-owner redirect did not retain the reply-id-only command: %s", body)
 		}
 	})
 
@@ -1295,6 +1296,10 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 			if got, want := mailboxWaitCommandVar(s, key), name+" mailbox wait --session-key "+key; got != want {
 				t.Fatalf("launcher %q: got %q, want %q", name, got, want)
 			}
+			body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{"name": "lead-use-mailbox"})
+			if !strings.Contains(body, "`"+name+" mailbox wait --session-key "+key+"`") {
+				t.Fatalf("redirect lost launcher %q: %s", name, body)
+			}
 		}
 		t.Setenv("WS_MCP_RUNTIME_BINARY", "/runtime/ws-mcp.exe")
 		for _, name := range []string{"", "   ", "/runtime/ws-mcp.exe", "/runtime/ws-mcp-python.exe /plugin/ws-mcp-launcher.py", "python3 /plugin/ws-mcp-launcher.py; /runtime/ws-mcp.exe", "python3 /evil.exe /plugin/ws-mcp-launcher.py"} {
@@ -1305,8 +1310,7 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 		}
 	})
 
-	// The injected value overrides any caller-supplied context value, so a
-	// concrete command cannot be spoofed through render context.
+	// The redirect resolves its own command, independent of caller context.
 	t.Run("caller_context_cannot_spoof", func(t *testing.T) {
 		setupMailboxTestEnv(t)
 		root := t.TempDir()
@@ -1314,47 +1318,18 @@ func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 		t.Setenv(envMailbox, "alice@worktree")
 		s := NewServer(root, "test")
 		key := mailboxLogin(t, s, 1, root)
-		got := s.injectMailboxWaitCommand(map[string]string{"MailboxWaitCommand": "evil --slug attacker@worktree"}, key)
-		if got["MailboxWaitCommand"] == "evil --slug attacker@worktree" {
-			t.Fatalf("caller-supplied MailboxWaitCommand survived injection: %s", got["MailboxWaitCommand"])
-		}
-		if !strings.Contains(got["MailboxWaitCommand"], "--slug alice@worktree") {
-			t.Fatalf("injection did not resolve the real registered slug: %s", got["MailboxWaitCommand"])
-		}
-	})
-
-	// Regression: {{.MailboxWaitCommand}} is a reserved implicit var, so any
-	// path that substitutes the body must supply it or substitution fails with
-	// ErrUnprovidedVar. The stem is kind:print and routes to playbook.read, but
-	// playbook.render is an exposed tool, so an off-contract render of this stem
-	// must still resolve the variable rather than fail closed.
-	t.Run("render_path_resolves_variable", func(t *testing.T) {
-		setupMailboxTestEnv(t)
-		root := t.TempDir()
-		initGit(t, root)
-		t.Setenv(envMailbox, "alice@worktree")
-		s := NewServer(root, "test")
-		key := mailboxLogin(t, s, 1, root)
-
-		resp := callToolOnce(t, s, 2, "playbook.render", map[string]any{
-			"session_key": key, "name": "lead-use-mailbox",
+		body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{
+			"name":    "lead-use-mailbox",
+			"context": map[string]any{"MailboxWaitCommand": "evil --slug attacker@worktree"},
 		})
-		if toolIsError(t, resp) {
-			t.Fatalf("playbook.render of lead-use-mailbox failed closed (ErrUnprovidedVar regression): %s", resp)
+		if strings.Contains(body, "evil") || strings.Contains(body, "attacker@worktree") {
+			t.Fatalf("caller-supplied wait command survived in redirect: %s", body)
 		}
-		renderedPath := strings.TrimSpace(toolText(t, resp))
-		bodyBytes, err := os.ReadFile(renderedPath)
-		if err != nil {
-			t.Fatalf("read rendered playbook %q: %v", renderedPath, err)
-		}
-		body := string(bodyBytes)
 		if !strings.Contains(body, "--slug alice@worktree") {
-			t.Fatalf("rendered body did not carry the concrete wait command: %s", body)
-		}
-		if strings.Contains(body, "{{.MailboxWaitCommand}}") {
-			t.Fatalf("rendered body left the render variable unsubstituted: %s", body)
+			t.Fatalf("redirect did not resolve the real registered slug: %s", body)
 		}
 	})
+
 }
 
 // TestMailboxReloginRebindsOwnerToExistingKey verifies the hidden ferrule
@@ -1540,10 +1515,10 @@ func TestStampPeerLeadNoteWithoutHarness(t *testing.T) {
 	}
 }
 
-// TestLeadUseMailboxNamesRuntimeProductInPeerLeadNote pins the playbook half of
+// TestWorkflowManualNamesRuntimeProductInPeerLeadNote pins the manual half of
 // the product-neutral stamp: the prose quoting the note line names the running
 // product, so a wsflow reader never sees the ws prefix.
-func TestLeadUseMailboxNamesRuntimeProductInPeerLeadNote(t *testing.T) {
+func TestWorkflowManualNamesRuntimeProductInPeerLeadNote(t *testing.T) {
 	for _, tc := range []struct{ namespace, want, reject string }{
 		{"", "[ws ", "[wsflow "},
 		{"wsflow", "[wsflow ", "[ws "},
@@ -1554,12 +1529,13 @@ func TestLeadUseMailboxNamesRuntimeProductInPeerLeadNote(t *testing.T) {
 			root := t.TempDir()
 			initGit(t, root)
 			s := NewServer(root, "test")
-			body := callToolWithKey(t, s, 1, "not-a-real-session-key", "playbook.read", map[string]any{"name": "lead-use-mailbox"})
+			key := mailboxLogin(t, s, 1, root)
+			body := callToolWithKey(t, s, 2, key, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
 			if !strings.Contains(body, tc.want) {
-				t.Fatalf("lead-use-mailbox body lacks %q: %s", tc.want, body)
+				t.Fatalf("workflow manual Peer leads section lacks %q: %s", tc.want, body)
 			}
 			if strings.Contains(body, tc.reject) {
-				t.Fatalf("lead-use-mailbox body carries %q: %s", tc.reject, body)
+				t.Fatalf("workflow manual Peer leads section carries %q: %s", tc.reject, body)
 			}
 		})
 	}

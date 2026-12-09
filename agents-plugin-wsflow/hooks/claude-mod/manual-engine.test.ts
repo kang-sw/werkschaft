@@ -425,19 +425,19 @@ test('no preload replacement text carries the key, the mailbox line, or the sess
   expect(w.rows).toEqual([ROW(w, 'minted-1', '- [ ] the secret todo', true)])
 })
 
-/** A lead-use-mailbox body as ws-mcp renders it with `key`: the key-specific wait command, the key twice. */
-const mailboxBody = (_name: string, key: unknown) => `# Use Mailbox\n## Steps\nRun \`ws-mcp mailbox wait --session-key ${String(key)} --slug quiet-otter\` (key ${String(key)}).\n`
+/** A synthetic live-playbook body with a keyed command and a repeated key. */
+const keyedBody = (_name: string, key: unknown) => `# Tune\n## Steps\nRun \`ws-mcp mailbox wait --session-key ${String(key)} --slug quiet-otter\` (key ${String(key)}).\n`
 
-test('lead-use-mailbox expands: every key occurrence in its body becomes the placeholder, never the key, and the row is appended', async ($, on) => {
+test('lead-tune expands: every key occurrence in its body becomes the placeholder, never the key, and the row is appended', async ($, on) => {
   const w = world(on, { knobs: ON })
   await start($, w)
-  w.playbookText = mailboxBody
-  const text = await expand($, w, 'lead-use-mailbox', shim('Use Mailbox', 'lead-use-mailbox'))
+  w.playbookText = keyedBody
+  const text = await expand($, w, 'lead-tune', shim('Tune', 'lead-tune'))
   expect(text).toBe(
-    `# Use Mailbox\n## Steps\nRun \`ws-mcp mailbox wait --session-key ${KEY_PLACEHOLDER} --slug quiet-otter\` (key ${KEY_PLACEHOLDER}).\n\nARGUMENTS: decide the thing\n`,
+    `# Tune\n## Steps\nRun \`ws-mcp mailbox wait --session-key ${KEY_PLACEHOLDER} --slug quiet-otter\` (key ${KEY_PLACEHOLDER}).\n\nARGUMENTS: decide the thing\n`,
   )
   expect(text).not.toContain('minted-1')
-  expect(playbookReads(w).map((c) => c.args)).toEqual([{ name: 'lead-use-mailbox', session_key: 'minted-1' }])
+  expect(playbookReads(w).map((c) => c.args)).toEqual([{ name: 'lead-tune', session_key: 'minted-1' }])
   // The real key reaches the lead in the row alone.
   expect(w.rows).toEqual([ROW(w, 'minted-1')])
 })
@@ -1073,29 +1073,29 @@ test('preload dedupe: another plugin passes through on a repeat too, and reads n
   expect(w.rows).toEqual([])
 })
 
-test('preload dedupe: a second lead-use-mailbox expansion gets the pointer and its fallback prose, keyless like the first', async ($, on) => {
+test('preload dedupe: a second lead-tune expansion gets the pointer and its fallback prose, keyless like the first', async ($, on) => {
   const w = world(on, { knobs: ON })
-  w.playbookText = mailboxBody
+  w.playbookText = keyedBody
   await start($, w)
-  const first = await expand($, w, 'lead-use-mailbox', shim('Use Mailbox', 'lead-use-mailbox'))
+  const first = await expand($, w, 'lead-tune', shim('Tune', 'lead-tune'))
   rememberRows(w)
-  rememberSkill(w, `${w.plugin}:lead-use-mailbox`, first)
-  const second = await expand($, w, 'lead-use-mailbox', shim('Use Mailbox', 'lead-use-mailbox'))
-  expect(second).toBe(pointed('Use Mailbox', 'lead-use-mailbox'))
+  rememberSkill(w, `${w.plugin}:lead-tune`, first)
+  const second = await expand($, w, 'lead-tune', shim('Tune', 'lead-tune'))
+  expect(second).toBe(pointed('Tune', 'lead-tune'))
   expect(second).not.toContain('minted-1')
   expect(w.rows.length).toBe(1)
 })
 
-test('preload dedupe: a keyed lead-use-mailbox read between two expansions leaves the second one full, a duplicate and never a wrong pointer', async ($, on) => {
+test('preload dedupe: a keyed lead-tune read between two expansions leaves the second one full, a duplicate and never a wrong pointer', async ($, on) => {
   const w = world(on, { knobs: ON })
-  w.playbookText = mailboxBody
+  w.playbookText = keyedBody
   await start($, w)
-  const first = await expand($, w, 'lead-use-mailbox', shim('Use Mailbox', 'lead-use-mailbox'))
-  rememberSkill(w, `${w.plugin}:lead-use-mailbox`, first)
+  const first = await expand($, w, 'lead-tune', shim('Tune', 'lead-tune'))
+  rememberSkill(w, `${w.plugin}:lead-tune`, first)
   // The direct read's result is never the placeholder body inlined above (ws-mcp answers it keyed), so it moves the unit's hint.
-  const args = { name: 'lead-use-mailbox', session_key: 'minted-1' }
+  const args = { name: 'lead-tune', session_key: 'minted-1' }
   remember(w, 'playbook_read', args, seen(await read($, w, 'playbook_read', args))!)
-  expect(await expand($, w, 'lead-use-mailbox', shim('Use Mailbox', 'lead-use-mailbox'))).toBe(first)
+  expect(await expand($, w, 'lead-tune', shim('Tune', 'lead-tune'))).toBe(first)
 })
 
 // Hosted-session mode (hosted.ts): the daemon minted the key and delivers

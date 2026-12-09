@@ -16,7 +16,6 @@ EXPECTED_SKILLS = {
     "lead-coauthor-paged-document",
     "lead-bootstrap",
     "lead-mockup",
-    "lead-check-blockers",
     "lead-proceed",
     "lead-review",
     "lead-run",
@@ -26,7 +25,6 @@ EXPECTED_SKILLS = {
     "lead-ticket",
     "lead-delegate",
     "lead-revive",
-    "lead-use-mailbox",
 }
 
 # Backward-compatible skill aliases mapped to their canonical playbooks.

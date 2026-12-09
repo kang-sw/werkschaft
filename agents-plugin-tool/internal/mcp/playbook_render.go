@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	workflowManualStandaloneInvariant = "> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, before any other workflow action, invoke `{{.SkillNamespace}}:lead-revive` once with that key."
+	workflowManualHostedInvariant     = "> **Session invariant:** keep `session_key` verbatim across compaction. After compaction or continuation, resume from the `## Session State` the host delivers; no recovery command is needed."
+
 	fullOnlyStart   = "<!-- ws:full-only:start -->"
 	fullOnlyEnd     = "<!-- ws:full-only:end -->"
 	wsflowOnlyStart = "<!-- ws:wsflow-only:start -->"
@@ -195,6 +198,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		return "", "", wsrsrc.ErrPlaybookNotFound{Name: name}
 	}
 	if descriptor.playbookCommands {
+		if name == workflowManualPlaybookName {
+			pb.Body = strings.ReplaceAll(pb.Body, workflowManualStandaloneInvariant, workflowManualHostedInvariant)
+		}
 		// Its sessions have no ws skills: a skill reference names the
 		// dashboard command that runs the playbook (skillRef).
 		pb.Body = strings.ReplaceAll(pb.Body, "{{.SkillNamespace}}:", "/")

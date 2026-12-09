@@ -211,18 +211,24 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			"`%s/workflow_manual` if absent); no separate playbook read is\n"+
 			"needed.", s.skillRef(name), s.runtimeNamespace()), nil
 	}
+	if name == "lead-check-blockers" {
+		return fmt.Sprintf("# Check Blockers (Retired)\n\n"+
+			"`%s` has been retired into the workflow manual's\n"+
+			"`### Discussion` section. Apply its **Blocker check** bullet from the manual\n"+
+			"already in your lead instructions (or load it via `%s/workflow_manual` if\n"+
+			"absent); no separate playbook read is needed.", s.skillRef(name), s.runtimeNamespace()), nil
+	}
+	if name == "lead-use-mailbox" {
+		return fmt.Sprintf("# Use Mailbox (Retired)\n\n"+
+			"`%s` has been retired into the workflow manual's\n"+
+			"`### Peer leads` section. Apply it from the manual already in your lead\n"+
+			"instructions (or load it via `%s/workflow_manual` if absent); mailbox tool\n"+
+			"parameters come from `%s/doc`. The blocking `mailbox wait` CLI command for\n"+
+			"this session is `%s`.", s.skillRef(name), s.runtimeNamespace(), s.runtimeNamespace(), mailboxWaitCommandVar(s, keyStr)), nil
+	}
 	rsrcRoot, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return "", err
-	}
-	// Provide the render-time {{.MailboxWaitCommand}} value (concrete when the
-	// key resolves an owned mailbox identity, generic otherwise) for the one
-	// stem whose body substitutes it. Because it is a reserved implicit var,
-	// any path that substitutes the body must supply it or substitution fails
-	// with ErrUnprovidedVar — so the render dispatch below gates on the same
-	// stem to keep playbook.render of this stem from failing closed.
-	if name == mailboxWaitPlaybookName {
-		callerContext = s.injectMailboxWaitCommand(callerContext, keyStr)
 	}
 	printOverrideLookup, err := buildOverrideLookup(s, keyStr)
 	if err != nil {

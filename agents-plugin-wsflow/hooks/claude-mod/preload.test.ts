@@ -107,11 +107,11 @@ describe('preload', () => {
     expect(e.delivered).toBe(1)
   })
 
-  test('lead-use-mailbox expands like any lead skill: its key-specific wait command inlined with the placeholder, delivered', async () => {
-    const shim = SHIM.replaceAll('lead-discuss', 'lead-use-mailbox')
-    const e = edges({ read: async (_name, key) => `# Use Mailbox\n\nRun \`ws-mcp mailbox wait --session-key ${key} --slug quiet-otter\`.\n` })
-    expect(await expandPreload({ skill: 'ws:lead-use-mailbox', text: shim, pluginName: 'ws' }, e)).toBe(
-      `# Use Mailbox\n\nRun \`ws-mcp mailbox wait --session-key ${KEY_PLACEHOLDER} --slug quiet-otter\`.\n`,
+  test('lead-tune expands like any lead skill: its key-specific wait command inlined with the placeholder, delivered', async () => {
+    const shim = SHIM.replaceAll('lead-discuss', 'lead-tune')
+    const e = edges({ read: async (_name, key) => `# Tune\n\nRun \`ws-mcp mailbox wait --session-key ${key} --slug quiet-otter\`.\n` })
+    expect(await expandPreload({ skill: 'ws:lead-tune', text: shim, pluginName: 'ws' }, e)).toBe(
+      `# Tune\n\nRun \`ws-mcp mailbox wait --session-key ${KEY_PLACEHOLDER} --slug quiet-otter\`.\n`,
     )
     expect(e.delivered).toBe(1)
   })
