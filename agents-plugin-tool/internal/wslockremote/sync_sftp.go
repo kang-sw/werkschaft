@@ -201,15 +201,18 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			return fmt.Errorf("sync path %q must be a directory", dir)
+		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+			return err
+		}
+		if err := requireSyncFile(p, dir, info); err != nil {
+			return err
 		}
 		now := p.now
 		if now == nil {
 			now = time.Now
 		}
 		scanStart := now()
-		entries, err := scanTree(ctx, source, p.Excludes, true, policy)
+		source, entries, err := scanSyncSource(ctx, source, dir, info, p.Excludes, policy)
 		if err != nil {
 			return err
 		}
@@ -305,7 +308,7 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 }
 
 func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, info os.FileInfo, policy string, scanStart time.Time) (err error) {
-	ch, err := p.Transport.Open(ctx, "sftp_push", nil, dir)
+	ch, err := p.Transport.Open(ctx, "sftp_push", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return err
 	}
@@ -336,7 +339,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		aborted = true
 		return true
 	}
-	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(info.Mode().Perm()), Mtime: info.ModTime().Unix()}
+	rootEntry := syncHeader(dir, info)
 	requested := HasFeature(p.Hello.Features, FeatureSyncLazyHash)
 	if err := writeMessage(ch, syncMessage{Entry: &rootEntry, Excludes: p.Excludes, LazyHash: requested}); err != nil {
 		return err
@@ -552,7 +555,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	return err
 }
 
-func readSftpEntries(ch io.Reader, root string, excludes []string, policy string) ([]syncMessage, syncMessage, error) {
+func readSftpEntries(ch io.Reader, root string, excludes []string, policy string, fileBase ...string) ([]syncMessage, syncMessage, error) {
 	var out []syncMessage
 	seen := make(map[string]bool)
 	for {
@@ -567,6 +570,11 @@ func readSftpEntries(ch io.Reader, root string, excludes []string, policy string
 			return nil, m, fmt.Errorf("missing sftp manifest entry")
 		}
 		e := *m.Entry
+		if len(fileBase) > 0 {
+			if err := validateSyncFileEntry(fileBase[0], e); err != nil {
+				return nil, m, err
+			}
+		}
 		if _, err := ValidateRelPath(e.Path); err != nil {
 			return nil, m, err
 		}
@@ -592,19 +600,16 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err != nil {
 		return err
 	}
-	if header.Entry == nil || header.Entry.Path != dir || header.Entry.Type != "dir" {
-		return fmt.Errorf("missing sync-directory metadata")
-	}
-	rootEntry := *header.Entry
-	rootEntry.Path = "sync-root"
-	if err := validateEntry(rootEntry); err != nil {
+	base, err := syncFileBase(header.Entry, dir)
+	if err != nil {
 		return err
 	}
+	rootEntry := *header.Entry
 	if err := validateExcludes(header.Excludes); err != nil {
 		return err
 	}
 	excludes = append(append([]string{}, excludes...), header.Excludes...)
-	remote, err := scanTree(ctx, root, excludes, false, policy)
+	remote, err := scanSyncTarget(ctx, root, base, excludes, policy)
 	if err != nil {
 		return err
 	}
@@ -644,11 +649,14 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			return err
 		}
 	}
-	desired, _, err := readSftpEntries(ch, root, excludes, policy)
+	desired, _, err := readSftpEntries(ch, root, excludes, policy, base)
 	if err != nil {
 		return err
 	}
-	needed, end, err := readSftpEntries(ch, root, excludes, policy)
+	if base != "" && len(desired) != 1 {
+		return fmt.Errorf("single-file manifest must contain exactly %q", base)
+	}
+	needed, end, err := readSftpEntries(ch, root, excludes, policy, base)
 	if err != nil {
 		return err
 	}
@@ -724,40 +732,42 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			return err
 		}
 	}
-	// Deepest first, skipping descendants replaced by non-directories. Protected
-	// children keep their parent directory alive through removeEntry.
-	sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
-	for _, e := range remote {
-		if _, ok := local[e.Path]; ok {
-			continue
-		}
-		replaced := false
-		for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
-			if item, ok := local[parent]; ok && item.Type != "dir" {
-				replaced = true
-				break
+	if base == "" {
+		// Deepest first, skipping descendants replaced by non-directories. Protected
+		// children keep their parent directory alive through removeEntry.
+		sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
+		for _, e := range remote {
+			if _, ok := local[e.Path]; ok {
+				continue
+			}
+			replaced := false
+			for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
+				if item, ok := local[parent]; ok && item.Type != "dir" {
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				if err := removeEntry(root, e.Path, excludes, policy); err != nil {
+					return err
+				}
 			}
 		}
-		if !replaced {
-			if err := removeEntry(root, e.Path, excludes, policy); err != nil {
-				return err
+		for i := len(desired) - 1; i >= 0; i-- {
+			e := *desired[i].Entry
+			if e.Type == "dir" {
+				target, err := checkedPath(root, e.Path, false)
+				if err != nil {
+					return err
+				}
+				if err := setMetadata(target, e.Mode, e.Mtime); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	for i := len(desired) - 1; i >= 0; i-- {
-		e := *desired[i].Entry
-		if e.Type == "dir" {
-			target, err := checkedPath(root, e.Path, false)
-			if err != nil {
-				return err
-			}
-			if err := setMetadata(target, e.Mode, e.Mtime); err != nil {
-				return err
-			}
+		if err := setMetadata(root, rootEntry.Mode, rootEntry.Mtime); err != nil {
+			return err
 		}
-	}
-	if err := setMetadata(root, rootEntry.Mode, rootEntry.Mtime); err != nil {
-		return err
 	}
 	// Cleanup precedes acknowledgement so a successful sync observes no nonce.
 	if err := os.RemoveAll(stage); err != nil {

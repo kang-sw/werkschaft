@@ -185,9 +185,23 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if err != nil {
 			return p, s, err
 		}
-		if !info.IsDir() {
-			return p, s, fmt.Errorf("sync path %q must be a directory", path)
+		if info.IsDir() {
+			continue
 		}
+		if info.Mode().IsRegular() {
+			linkInfo, err := os.Lstat(filepath.Join(opts.Remote.Worktree, filepath.FromSlash(path)))
+			if err != nil {
+				return p, s, err
+			}
+			if linkInfo.Mode()&os.ModeSymlink != 0 {
+				return p, s, fmt.Errorf("sync path %q must be a directory or regular file", path)
+			}
+			if p.EffectiveSyncDriver() == wslockremote.SyncDriverExternal {
+				return p, s, fmt.Errorf("external sync driver accepts directories only; sync path %q is a regular file", path)
+			}
+			continue
+		}
+		return p, s, fmt.Errorf("sync path %q must be a directory or regular file", path)
 	}
 
 	if err := wslockremote.ValidateExcludes(opts.Remote.SyncExcludes); err != nil {

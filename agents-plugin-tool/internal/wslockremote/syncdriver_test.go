@@ -161,6 +161,7 @@ func TestSyncDriverExternalEnvAndFailure(t *testing.T) {
 	t.Setenv("WS_SYNC_HELPER", "1")
 	t.Setenv("WS_SYNC_REMOTE_HOST", "stale inherited value")
 	root := t.TempDir()
+	mustSync(t, os.Mkdir(filepath.Join(root, "space dir"), 0755))
 	p := SyncPlan{LocalRoot: root, Dirs: []string{".", "space dir"}, Excludes: []string{"a/**/b"}, SymlinkPolicy: SymlinkSkip,
 		RemoteWorkdir: "/work/run", Profile: Profile{Host: "host", RemoteRoot: "/remote", SyncExternalCmd: fmt.Sprintf("\"%s\" -test.run=^TestSyncDriverExternalHelper$", os.Args[0])}}
 	d := externalSyncDriver{}

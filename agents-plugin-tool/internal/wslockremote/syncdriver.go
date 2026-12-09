@@ -41,6 +41,26 @@ type muxSyncDriver string
 
 func (d muxSyncDriver) Name() string { return string(d) }
 func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
+	root, err := canonicalRoot(p.LocalRoot)
+	if err != nil {
+		return err
+	}
+	for _, dir := range p.Dirs {
+		dir, err := ValidateSyncRoot(dir)
+		if err != nil {
+			return err
+		}
+		_, info, err := syncRootInfo(root, dir)
+		if err != nil {
+			return err
+		}
+		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+			return err
+		}
+		if err := requireSyncFile(p, dir, info); err != nil {
+			return err
+		}
+	}
 	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
 		Excludes: p.Excludes, Transport: d.Name(), BridgeExe: p.BridgeExe,
 		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy,
@@ -159,6 +179,22 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	root, err := canonicalRoot(p.LocalRoot)
 	if err != nil {
 		return err
+	}
+	for _, dir := range p.Dirs {
+		dir, err := ValidateSyncRoot(dir)
+		if err != nil {
+			return err
+		}
+		_, info, err := syncRootInfo(root, dir)
+		if err != nil {
+			return err
+		}
+		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			return fmt.Errorf("external sync driver accepts directories only; sync path %q is a regular file", dir)
+		}
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", p.Profile.SyncExternalCmd)
 	if runtime.GOOS == "windows" {

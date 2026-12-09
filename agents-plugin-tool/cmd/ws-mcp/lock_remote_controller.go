@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -592,6 +593,17 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if start.SyncMode == "ephemeral" || wslockremote.SyncNeedsV2(start.Sync, start.Excludes) {
 					if err := requireRemoteFeature(m.Features, wslockremote.FeatureSyncV2); err != nil {
 						return lockError(opts.Stderr, 3, err)
+					}
+				}
+				if profile.EffectiveSyncDriver() != wslockremote.SyncDriverNone && !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncFile) {
+					for _, rel := range start.Sync {
+						info, err := os.Stat(filepath.Join(opts.Remote.Worktree, filepath.FromSlash(rel)))
+						if err != nil {
+							return lockError(opts.Stderr, 3, err)
+						}
+						if info.Mode().IsRegular() {
+							return lockError(opts.Stderr, 3, fmt.Errorf("sync path %q requires sync_file support; upgrade remote_bin_path to a compatible ws-mcp", rel))
+						}
 					}
 				}
 				helloDeadline = nil

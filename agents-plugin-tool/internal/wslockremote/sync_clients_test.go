@@ -91,6 +91,11 @@ func TestSyncDriverClientHelper(t *testing.T) {
 		}
 		source := args[len(args)-2]
 		_, target, _ := strings.Cut(args[len(args)-1], ":")
+		sourceInfo, statErr := os.Stat(source)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		fileSource := sourceInfo.Mode().IsRegular()
 		links := !strings.Contains(strings.Join(args, " "), "--no-links")
 		err = filepath.WalkDir(source, func(p string, d fs.DirEntry, e error) error {
 			if e != nil {
@@ -101,6 +106,9 @@ func TestSyncDriverClientHelper(t *testing.T) {
 				return e
 			}
 			dst := filepath.Join(target, rel)
+			if fileSource {
+				dst = filepath.Join(target, filepath.Base(source))
+			}
 			if d.IsDir() {
 				return os.MkdirAll(dst, 0755)
 			}
@@ -114,7 +122,17 @@ func TestSyncDriverClientHelper(t *testing.T) {
 				}
 				return os.Symlink(link, dst)
 			}
-			return copyClientFile(p, dst)
+			if err := copyClientFile(p, dst); err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chtimes(dst, info.ModTime(), info.ModTime())
 		})
 	} else {
 		if os.Getenv("WS_SFTP_NOISE") == "1" {

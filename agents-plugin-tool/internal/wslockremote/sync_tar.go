@@ -62,6 +62,7 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 	if err != nil {
 		return err
 	}
+	planned := make([]scannedSyncDir, 0, len(opts.Dirs))
 	for _, dir := range opts.Dirs {
 		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
@@ -71,17 +72,24 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 		if err != nil {
 			return err
 		}
-		if !i.IsDir() {
-			return fmt.Errorf("sync path %q must be a directory", dir)
+		if err := validateSyncSource(i, dir, opts.Excludes); err != nil {
+			return err
 		}
-		entries, err := scanTree(ctx, p, opts.Excludes, true, policy)
+		if i.Mode().IsRegular() && opts.Transport == "rsync" {
+			return fmt.Errorf("legacy mux rsync does not support sync file %q", dir)
+		}
+		p, entries, err := scanSyncSource(ctx, p, dir, i, opts.Excludes, policy)
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
 		}
+		planned = append(planned, scannedSyncDir{source: p, dir: dir, entries: entries, info: i})
+	}
+	for _, item := range planned {
+		p, dir, entries := item.source, item.dir, item.entries
 		if opts.Transport == "rsync" && policy == SymlinkPreserve {
 			err = pushRsync(ctx, op, opts, p, dir)
 		} else {
-			err = pushTar(ctx, op, p, dir, entries, opts.Excludes, policy, opts.ContentCheck)
+			err = pushTar(ctx, op, p, dir, entries, item.info, opts.Excludes, policy, opts.ContentCheck)
 		}
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
@@ -95,8 +103,8 @@ func abortOnCancel(ctx context.Context, ch *Channel) func() {
 	return func() { stop() }
 }
 
-func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string, policy string, contentCheck bool) (err error) {
-	ch, err := op.Open(ctx, "tar_push", nil, dir)
+func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, info os.FileInfo, excludes []string, policy string, contentCheck bool) (err error) {
+	ch, err := op.Open(ctx, "tar_push", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return err
 	}
@@ -106,11 +114,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 			ch.Reset(err.Error())
 		}
 	}()
-	i, err := os.Stat(root)
-	if err != nil {
-		return err
-	}
-	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(i.Mode().Perm()), Mtime: i.ModTime().Unix()}
+	rootEntry := syncHeader(dir, info)
 	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
 		return err
 	}
@@ -183,14 +187,8 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if err != nil {
 		return err
 	}
-	if header.Entry == nil || header.Entry.Path != dir || header.Entry.Type != "dir" {
-		return fmt.Errorf("missing sync-directory metadata")
-	}
-	rootEntry := *header.Entry
-	if dir == "." {
-		rootEntry.Path = "sync-root"
-	}
-	if err := validateEntry(rootEntry); err != nil {
+	base, err := syncFileBase(header.Entry, dir)
+	if err != nil {
 		return err
 	}
 	if err := validateExcludes(header.Excludes); err != nil {
@@ -210,6 +208,9 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			return fmt.Errorf("missing manifest entry")
 		}
 		e := *m.Entry
+		if err := validateSyncFileEntry(base, e); err != nil {
+			return err
+		}
 		if _, err := ValidateRelPath(e.Path); err != nil {
 			return err
 		}
@@ -233,7 +234,10 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		}
 		local[e.Path] = e
 	}
-	remote, err := scanTree(ctx, root, excludes, false, policy)
+	if base != "" && len(local) != 1 {
+		return fmt.Errorf("single-file manifest must contain exactly %q", base)
+	}
+	remote, err := scanSyncTarget(ctx, root, base, excludes, policy)
 	if err != nil {
 		return err
 	}
@@ -285,42 +289,44 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if _, err := io.Copy(io.Discard, ch); err != nil {
 		return err
 	}
-	// Deep paths first; protected descendants keep their parent directory alive.
-	sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
-	for _, e := range remote {
-		if _, ok := local[e.Path]; !ok {
-			// A newly received non-directory already replaced this subtree.
-			// Do not try to traverse the old descendants through that file.
-			replaced := false
-			for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
-				if item, ok := local[parent]; ok && item.Type != "dir" {
-					replaced = true
-					break
+	if base == "" {
+		// Deep paths first; protected descendants keep their parent directory alive.
+		sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
+		for _, e := range remote {
+			if _, ok := local[e.Path]; !ok {
+				// A newly received non-directory already replaced this subtree.
+				// Do not try to traverse the old descendants through that file.
+				replaced := false
+				for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
+					if item, ok := local[parent]; ok && item.Type != "dir" {
+						replaced = true
+						break
+					}
+				}
+				if replaced {
+					continue
+				}
+				if err := removeEntry(root, e.Path, excludes, policy); err != nil {
+					return err
 				}
 			}
-			if replaced {
-				continue
-			}
-			if err := removeEntry(root, e.Path, excludes, policy); err != nil {
-				return err
+		}
+		sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+		for _, name := range keys {
+			e := local[name]
+			if e.Type == "dir" {
+				p, err := checkedPath(root, name, false)
+				if err != nil {
+					return err
+				}
+				if err := setMetadata(p, e.Mode, e.Mtime); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
-	for _, name := range keys {
-		e := local[name]
-		if e.Type == "dir" {
-			p, err := checkedPath(root, name, false)
-			if err != nil {
-				return err
-			}
-			if err := setMetadata(p, e.Mode, e.Mtime); err != nil {
-				return err
-			}
+		if err := setMetadata(root, header.Entry.Mode, header.Entry.Mtime); err != nil {
+			return err
 		}
-	}
-	if err := setMetadata(root, header.Entry.Mode, header.Entry.Mtime); err != nil {
-		return err
 	}
 	return writeMessage(ch, syncMessage{Done: true})
 }
