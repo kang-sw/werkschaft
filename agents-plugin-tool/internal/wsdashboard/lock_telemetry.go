@@ -156,6 +156,14 @@ func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 			}
 			key = fmt.Sprintf("%s#%d", slot.Lane, idx)
 		}
+		// A capacity change may change a frame-derived key. Retain one latest
+		// measurement per attempt even for piggyback upserts.
+		for oldKey, oldSlot := range slots {
+			if oldSlot.AttemptID == slot.Attempt {
+				delete(slots, oldKey)
+				delete(received, oldKey)
+			}
+		}
 		slots[key] = lockMetricsSlot{AttemptID: slot.Attempt, CPUPct: tenth(slot.CPUPct), MemBytes: slot.MemBytes,
 			IOReadBps: tenth(slot.IOReadBps), IOWriteBps: tenth(slot.IOWriteBps), Procs: slot.Procs,
 			Breakaway: slot.Breakaway, UnavailableReason: slot.UnavailableReason}
@@ -217,4 +225,28 @@ func (m *lockMetricsManager) remoteHostLocked(profile string, now time.Time, win
 		}
 	}
 	return host
+}
+
+// Projected own attempts use the same primary slot as GET /api/locks. Frame
+// capacity can be lower than the history-expanded lane capacity, so its key
+// is only a fallback for unprojected/external work.
+func normalizeRemoteMetricSlots(profile string, host *lockMetricsHost, active []lockTimelineItem) {
+	keys := map[string]string{}
+	for _, item := range active {
+		if item.HostID == profile {
+			keys[item.AttemptID] = item.Slot
+		}
+	}
+	slots := make(map[string]lockMetricsSlot, len(host.Slots))
+	for key, slot := range host.Slots {
+		if _, projected := keys[slot.AttemptID]; !projected {
+			slots[key] = slot
+		}
+	}
+	for _, slot := range host.Slots {
+		if key, projected := keys[slot.AttemptID]; projected {
+			slots[key] = slot
+		}
+	}
+	host.Slots = slots
 }

@@ -489,7 +489,7 @@ func moveIntoPoolTrash(dir, poolRoot string) (string, error) {
 // background deletion. If unregistering fails the checkout is moved back, so
 // a registered worktree never loses its directory; if that rollback fails too,
 // the error names both paths.
-func retireRegisteredWorktree(target, poolRoot, adminDir, commonDir string) (string, error) {
+func retireRegisteredWorktree(target, poolRoot, adminDir, commonDir string, beforeUnregister ...func() error) (string, error) {
 	adminTrash := filepath.Join(commonDir, adminTrashDirName)
 	if err := os.MkdirAll(adminTrash, 0o755); err != nil {
 		return "", fmt.Errorf("worktree.remove: create %s: %v. Nothing was removed", adminTrash, err)
@@ -499,7 +499,17 @@ func retireRegisteredWorktree(target, poolRoot, adminDir, commonDir string) (str
 		return "", fmt.Errorf("%w. Nothing was removed, and it is still a registered worktree", err)
 	}
 	adminAside := filepath.Join(adminTrash, filepath.Base(aside))
-	if err := unregisterWorktreeAdmin(adminDir, adminAside); err != nil {
+	// Close the exclusive release flock immediately before unregistering:
+	// Windows cannot rename its admin directory while that handle is open.
+	// Callback failure uses the same checkout rollback as unregister failure.
+	var unregisterErr error
+	if len(beforeUnregister) > 0 && beforeUnregister[0] != nil {
+		unregisterErr = beforeUnregister[0]()
+	}
+	if unregisterErr == nil {
+		unregisterErr = unregisterWorktreeAdmin(adminDir, adminAside)
+	}
+	if err := unregisterErr; err != nil {
 		if rbErr := renameWorktreeAside(aside, target); rbErr != nil {
 			return "", fmt.Errorf("worktree.remove: unregistering %s failed (%v) after its directory was moved aside, and moving it back failed too (%v). Its files are now at %s while git still registers it at %s (the trash sweep keeps them while it does). Move %s back to %s, then remove again", target, err, rbErr, aside, target, aside, target)
 		}

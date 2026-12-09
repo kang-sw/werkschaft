@@ -461,3 +461,24 @@ func TestImplementMissingFactsBlocksEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
+	for _, needReview := range []bool{false, true} {
+		todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
+			RouteFactsStatus: "ad-hoc",
+			BranchPlan:       implementBranchPlan{Action: "continue", MergeConfirm: "ask"},
+			NeedReview:       needReview,
+		})
+		gate := requireInstruction(t, todoByKey(t, todos, "final-action-gate"))
+		for _, forbidden := range []string{"### Result", "tickets.close", "commit the closure"} {
+			if strings.Contains(gate, forbidden) {
+				t.Errorf("ad-hoc final gate contains ticket instruction %q: %s", forbidden, gate)
+			}
+		}
+		for _, want := range []string{"unchanged-input verification", "Complete the merge todo", "terminal report", "merge_confirm: ask"} {
+			if !strings.Contains(gate, want) {
+				t.Errorf("ad-hoc final gate lacks %q: %s", want, gate)
+			}
+		}
+	}
+}

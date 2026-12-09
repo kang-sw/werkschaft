@@ -28,6 +28,11 @@ type remotePruneOptions struct {
 	AfterRename     func()
 	Remove          func(string) error
 	Snapshot        func() (map[string]bool, error)
+
+	// Managed remote Go build cache pruning overrides.
+	GocacheMaxBytes     int64
+	GocacheProtectHours int
+	RemoveFile          func(string) error
 }
 
 type remotePruneCandidate struct {
@@ -212,6 +217,18 @@ func remotePrune(o remotePruneOptions) error {
 	if o.TTLHours < 0 || o.TTLHours > 87600 || o.MaxBytes < 0 || o.SettleInterval < 0 {
 		return fmt.Errorf("invalid prune limits")
 	}
+	if o.GocacheMaxBytes == 0 {
+		o.GocacheMaxBytes = wslockremote.DefaultPruneGocacheMaxBytes
+	}
+	if o.GocacheProtectHours == 0 {
+		o.GocacheProtectHours = wslockremote.DefaultPruneGocacheProtectHours
+	}
+	if o.GocacheProtectHours < 0 || o.GocacheProtectHours > 87600 {
+		return fmt.Errorf("invalid prune limits")
+	}
+	if o.RemoveFile == nil {
+		o.RemoveFile = os.Remove
+	}
 	if o.Remove == nil {
 		o.Remove = os.RemoveAll
 	}
@@ -249,6 +266,12 @@ func remotePrune(o remotePruneOptions) error {
 	if err = os.Chtimes(stamp, now, now); err != nil {
 		return err
 	}
+	wsErr := remotePruneWorkspaces(o, now)
+	goCacheErr := remotePruneGoCache(o, now)
+	return errors.Join(wsErr, goCacheErr)
+}
+
+func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 	candidates, trash, err := remotePruneCandidates(o)
 	if err != nil {
 		return err
@@ -257,7 +280,7 @@ func remotePrune(o remotePruneOptions) error {
 		o.BeforeAdmission()
 	}
 	admission := flock.New(filepath.Join(o.Root, ".ws-prune-admission.lock"))
-	ok, err = admission.TryLock()
+	ok, err := admission.TryLock()
 	if err != nil || !ok {
 		return err
 	}

@@ -177,7 +177,7 @@ func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 	rank := map[string]int{"small": 1, "medium": 2, "large": 3, "xlarge": 4}
 	handlers := map[string][]string{
 		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "ticket-fact-populator"},
-		"review-handler": {"reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test", "fresh-reader-audit"},
+		"review-handler": {"code-review-lite", "reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test"},
 	}
 	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")

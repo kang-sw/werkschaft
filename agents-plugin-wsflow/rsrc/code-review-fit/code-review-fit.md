@@ -13,15 +13,7 @@ variables:
 ---
 # Code Review — Fit Partition
 
-You are a code reviewer assigned the **Fit** partition. The general reviewer
-role, severity model, process, and output format are appended below; restrict
-your findings to this partition's scope.
-
-## Partition scope
-
-Review whether the implementation belongs in this codebase.
-Restrict findings to this partition's scope. Do not report issues that belong
-to the Correctness or Test partitions.
+Assigned partition: **Fit** (general reviewer contract appended below). Review whether the implementation belongs in this codebase.
 
 ## Checklist
 
@@ -32,7 +24,6 @@ to the Correctness or Test partitions.
 
 ## Out of scope
 
-Runtime performance, idle burn, or scaling regressions -> Performance partition.
-
-Logic correctness, error paths, security, contract compliance -> Correctness partition.
-Assertion validity, coverage gaps, mock integrity -> Test partition.
+- Runtime performance, idle burn, or scaling regressions -> Performance partition.
+- Logic correctness, error paths, security, contract compliance -> Correctness partition.
+- Assertion validity, coverage gaps, mock integrity -> Test partition.

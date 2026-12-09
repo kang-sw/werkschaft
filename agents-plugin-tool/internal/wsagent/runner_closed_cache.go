@@ -18,6 +18,10 @@ const defaultClosedColdCap = 256
 // closedSummary retains routing and presentation, never a prompt, definition,
 // native session payload, or delivery queue. All access is under r.mu.
 type closedSummary struct {
+	// Retain already-resolved binding paths across parking for diagnostics.
+	// These are in-memory metadata, never part of the durable record.
+	worktreeRoot, worktreeCwd string
+	worktreeCreatedNano       int64
 	// The identifier alone supports privacy masking after the full record cools.
 	privacySessionID                      string
 	nativeDiscardedAt                     string
@@ -107,7 +111,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
+	s := closedSummary{worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,

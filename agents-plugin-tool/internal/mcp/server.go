@@ -39,6 +39,7 @@ type Server struct {
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool
+	renderWorkerForwards     bool
 	codeCatalog              codeModeCatalogCache
 	webResearchListed        atomic.Bool
 	webResearchMemoEnabled   bool

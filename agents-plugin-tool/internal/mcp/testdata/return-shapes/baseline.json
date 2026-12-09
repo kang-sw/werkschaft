@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "4a9c27bf0ca0c192f6726ea9bdbf0df1ab0d802a3a6244943c57c821bc207237",
+  "brief_sha256": "89b65ad8db8198712bb7c488f0723c28fc2990732571474fb956f70f689dfed7",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
@@ -9,9 +9,9 @@
     "agent.interrupt": "2081b8a3051d676d368cd6cf57bfea9f04f9d3962d2572598448dd9f691e8600",
     "agent.list": "68e4f272d209d66a50cc2054657406a4bbdb8afc9e6f3fc30585cd798f17d6df",
     "agent.revoke": "9f4a76bf29e02985ba056e5e84c8a44d63a0b22a8d57eb9619b2f2b2841fce17",
-    "agent.spawn": "61e89ac9845cc9a2070877cd68f4d1e052141f28d6f12ee523d0f06f3f2858a8",
+    "agent.spawn": "769cfddaf853425477eaa926d6685ad46368e13ab5caaf9151ba0539bf12c248",
     "agent.spawn_batch": "fcca6d6710c8ed3921cd9fce41b51570fc12c658636569c9b9ad5eec725b4182",
-    "agent.spawn_playbook": "55116abd9bef8ce47c61c147318a7168a179800224bba2026b6eb830aea88f86",
+    "agent.spawn_playbook": "bb5feba825f89052951f777fe607e0610777f5c6a11c4d0d2cfbbb6d167965c3",
     "agent.tiers": "80d4990d2d567fb2394567201a4992825d950d8eec4edb9c5585a161229a918a",
     "api.list": "2fc27e135c99435fde1c89176c03ded1b8e98977f94cf8a1437b077e4899d7a1",
     "call": "b4df1bbb93cd34e5fd1f574d7b4fccf1f1aa8431a889abf6a1c5ff7ce0cb9271",
@@ -167,10 +167,10 @@
     "wiki.update": "e90b57ba0f723b076edd585f023f60978576f76b0fb3b5391abc4cfadae1c621",
     "workflow_manual": "ff2eece223a73f19ed8923314992ddb64dd59a5661f16665bc5887439076d019",
     "workflow_state": "a6f28317679eebc40602d24f4d154082faafa9c991365016d872032645c7a769",
-    "worktree.acquire": "252068bc1a23f1a358e7354a744640df1a98db08b85c17e87f3f1725b5d60935",
-    "worktree.list": "7cd1b337b0f5a90adc77bf8c82d64c7f292584adc9ff9aba0a4b31caa857b6e2",
+    "worktree.acquire": "b13dd965ea2b4edcb5f9ba52129bc851024b96fbee175676697d8e0e80f5da04",
+    "worktree.list": "ab6a000a96a8734f4233797b095a408f5cddc54cf30459ab50f0cd844497e5dc",
     "worktree.release": "98df903ba7bb7e21a0a656b0bc6243038709dc7c56204423cd5dd3c298f6a4d6",
-    "worktree.remove": "1ffcb9459c24c7d06f8d494fb66a2e5c419d42495f0170e5fc73efafff603b16"
+    "worktree.remove": "7c33ac66d54aafd14e793bce9cc93cb9c6262b0cc41bfb8ee5e34f23628640f5"
   },
   "detail_text_sha256": {
     "agenda.clear": "641a10e2c9cb1520fec5b56c76e7e8edb3e1b117e2d4673e3e9a97227efe3c9e",
@@ -181,9 +181,9 @@
     "agent.interrupt": "75981d0a94246f69a69dc9f9d90aeb91dff6880c3669e42dd32ec4c0a3fb3ccb",
     "agent.list": "6f7111ed45c6d9566972ff5d715644bbc9f744d59f49730900abd68fa1bd4f11",
     "agent.revoke": "2a09040e421a4f5f87f241aadb1766186a527b6caa260deb664346db0231a1f6",
-    "agent.spawn": "5cbdeb36cc77c257737dfa7d48b18bef978822db3dbd9017c464651d6b77d3a8",
+    "agent.spawn": "e7a6a38d2e3c3ce1aa1063df859aa028e30d8d12b095acef62941aa4d2e81fde",
     "agent.spawn_batch": "40fe39323726be0edc4331d93090ee4f3e298b93024b9803e2b11588c47383a6",
-    "agent.spawn_playbook": "8426234bb4abc052d31adb038eb154f3471c6a7272b85e744abccc6ea639cc9b",
+    "agent.spawn_playbook": "ba590730d2339fcc4ea05509ed7c5ab0406d6ad4c5a45e826ea406b74f5ffc03",
     "agent.tiers": "1be70f2bd98cf283c45076e8c95b79a73ac5d86de7955282e17bda6d84c82cfd",
     "api.list": "3310853a5ba1a1fab27e6f338d825c61b84f814bb0978dfa4207a7b2a5024b90",
     "call": "d9e33b73c8c1bf208f8e7e98b52339e422d09bc46ef460800547b3c5edd8d685",
@@ -339,10 +339,10 @@
     "wiki.update": "b5f4e2f37dfe8d33e7f3344bb7910f7c3376a2073f0e847f90fc9b3a6cc0bd2a",
     "workflow_manual": "32cc8ecddbc097bd46e5e54d4076b0ad8d3c2c0b2120c82b85e64e8b87fd2937",
     "workflow_state": "8b7c7af009d728e15de450e4830e27abdf4180b4de2c7535dad719305c3ccc14",
-    "worktree.acquire": "1dade50091b74fb03217df660a026cc9f50a7ab64bce68bb510722082e9513f7",
-    "worktree.list": "72e8585de40b287855f36c060e657d0603c0527fb375ab0f3177b7d6368b8d6b",
+    "worktree.acquire": "40763a3269a19bfcd9367a6990ac712d2f8b62ac2a35f188c499c762bdff1a92",
+    "worktree.list": "71300216cf931257caaa9e52e48bb0198c47d92337bfdc41adbe4a7476bfa004",
     "worktree.release": "e3179f974d71be3e96253c7e8bd21957f5cd70d24c067fc8edcdb358c90ab8d4",
-    "worktree.remove": "50fdb4d033b943ecd3918eb95cbe644652ca39626eaa782e68c9b1ca3e5bfd0a"
+    "worktree.remove": "179c9cd58d1a6825857f43c3d9b114c4092a9d1c831e4c7ab60fe4daf0c01f0a"
   },
   "return_types": {
     "agenda.clear": "string",

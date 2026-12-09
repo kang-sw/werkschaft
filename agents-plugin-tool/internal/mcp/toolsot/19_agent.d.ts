@@ -5,7 +5,7 @@ declare namespace ws {
      * Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.
      * @returnsGo wsagent.AgentSpawnResult
      * @tier 1
-     * @brief Spawn within your authority; reports arrive when turns end. Follow up by mailbox.send to its address.
+     * @brief Spawn within your authority; turn-end reports; mailbox.send to follow up.
      */
     function spawn(args: {
       /**
@@ -21,9 +21,9 @@ declare namespace ws {
        */
       tier: string;
       /**
-       * read-only, workdir-write or full; capped at own level.
+       * Capped at your level.
        */
-      authority: string;
+      authority: "read-only" | "workdir-write" | "full";
       /**
        * Absolute, or relative to the session's root. Default: the session's root. Excludes worktree.
        */
@@ -58,7 +58,7 @@ declare namespace ws {
      * Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.
      * @returnsGo wsagent.AgentSpawnResult
      * @tier 1
-     * @brief Spawn from an in-memory playbook; use playbook.render for plan-reserving or sublead playbooks.
+     * @brief Spawn in-memory; plan-reserving/sublead: playbook.render.
      */
     function spawn_playbook(args: {
       /**
@@ -74,9 +74,9 @@ declare namespace ws {
        */
       prompt: string;
       /**
-       * read-only (default), workdir-write or full; capped at your own level.
+       * Default read-only; capped at your level.
        */
-      authority?: string;
+      authority?: "read-only" | "workdir-write" | "full";
       /**
        * Working directory, absolute or relative to the session's root. Excludes worktree.
        */

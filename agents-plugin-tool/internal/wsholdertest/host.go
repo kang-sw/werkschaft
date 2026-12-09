@@ -47,14 +47,43 @@ func startTimeout() time.Duration {
 	return 20 * time.Second
 }
 
+// moduleRoot resolves the module root. Under -trimpath, runtime.Caller reports
+// a module-relative path, so fall back to walking up from the working directory.
+func moduleRoot() (string, error) {
+	_, file, _, ok := runtime.Caller(0)
+	if ok && filepath.IsAbs(file) {
+		for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				return dir, nil
+			}
+			if filepath.Dir(dir) == dir {
+				return "", errors.New("no go.mod above " + file)
+			}
+		}
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !info.IsDir() {
+			return dir, nil
+		}
+		if filepath.Dir(dir) == dir {
+			return "", errors.New("no go.mod above working directory " + dir)
+		}
+	}
+}
+
 // StageScript stages source bytes from the frozen production script file.
 // The hash check prevents a copied or modified fixture from silently replacing it.
+// Resolved from the module root, not the caller's cwd: harness callers reside in other packages.
 func StageScript(dir string) (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", errors.New("historical script source location unavailable")
+	root, err := moduleRoot()
+	if err != nil {
+		return "", err
 	}
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../wsholder/holder.py"))
+	raw, err := os.ReadFile(filepath.Join(root, "internal", "wsholder", "holder.py"))
 	if err != nil {
 		return "", err
 	}
