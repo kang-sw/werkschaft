@@ -21,6 +21,7 @@ type LockSpec struct {
 	Mode                         string `json:"mode,omitempty"`
 	Lane, Profile, ETA, Notice   string
 	Sync, Fetch                  []string
+	SyncExcludes                 []string
 	Env                          map[string]string
 	Project, Worktree, RemoteCwd string
 	Shell, TimeoutSet            bool
@@ -71,13 +72,16 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 			return "", errors.New("sync_mode requires a profile and must be incremental or ephemeral")
 		}
 	}
+	if len(spec.SyncExcludes) > 0 && spec.Profile == "" {
+		return "", errors.New("exec.locked: sync_excludes requires a remote profile")
+	}
 	switch spec.Mode {
 	case "", wslockremote.ModeRun:
 	case wslockremote.ModeHold:
 		if spec.Profile == "" {
 			return "", errors.New("exec.locked: hold requires a remote profile")
 		}
-		if len(spec.Sync) > 0 || len(spec.Fetch) > 0 || spec.SyncMode != "" || spec.JobBreakaway {
+		if len(spec.Sync) > 0 || len(spec.SyncExcludes) > 0 || len(spec.Fetch) > 0 || spec.SyncMode != "" || spec.JobBreakaway {
 			return "", errors.New("exec.locked: hold does not permit sync, fetch or job_breakaway")
 		}
 	default:
@@ -194,6 +198,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		}
 		for _, path := range spec.Sync {
 			argv = append(argv, "--sync", path)
+		}
+		for _, pat := range spec.SyncExcludes {
+			argv = append(argv, "--sync-exclude", pat)
 		}
 		for _, path := range spec.Fetch {
 			argv = append(argv, "--fetch", path)

@@ -31,7 +31,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if shell {
 				payload = []string{"printf '%s' \"$VALUE\"; remote-only-tool"}
 			}
-			spec := &LockSpec{SyncMode: "ephemeral", Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
+			spec := &LockSpec{SyncMode: "ephemeral", Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, SyncExcludes: []string{"cache/", "*.o"}, Fetch: []string{"out/bin"}, Shell: shell}
 			req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: cwd, Argv: payload, Display: strings.Join(payload, " "), Async: true, Lock: spec}
 			if shell {
 				req.Command = payload[0]
@@ -51,7 +51,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if err != nil || session.CancelAddress == "" || session.CancelToken == "" || session.LockProfile != "builder" {
 				t.Fatalf("cancellation metadata: %+v %v", session, err)
 			}
-			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
+			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--sync-exclude", "cache/", "--sync-exclude", "*.o", "--fetch", "out/bin"}
 			if shell {
 				want = append(want, "--shell")
 			}
@@ -180,5 +180,22 @@ func TestHostedRemoteLockInvalidHold(t *testing.T) {
 		if _, err := fx.h.prepareLock(&HostedLaunch{Lock: spec}); err == nil {
 			t.Fatalf("accepted %+v", spec)
 		}
+	}
+}
+
+func TestHostedRemoteLockSyncExcludes(t *testing.T) {
+	root := t.TempDir()
+	for _, mode := range []string{"run", "hold", "probe"} {
+		req := HostedLaunch{Root: root, Cwd: root}
+		spec := LockSpec{Profile: "builder", Mode: mode, TimeoutSet: true, SyncExcludes: []string{"cache/"}}
+		err := prepareRemoteLock(&req, &spec)
+		if (err != nil) != (mode != "run") {
+			t.Fatalf("mode=%s err=%v", mode, err)
+		}
+	}
+	req := HostedLaunch{Root: root, Cwd: root}
+	spec := LockSpec{Profile: "builder", TimeoutSet: true, SyncExcludes: []string{"../bad"}}
+	if err := prepareRemoteLock(&req, &spec); err == nil {
+		t.Fatal("invalid excludes accepted")
 	}
 }

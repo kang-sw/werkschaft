@@ -904,6 +904,13 @@
         "timeout_sec": {
           "description": "Payload seconds, integer 0..604800; 0 disables.",
           "type": "number"
+        },
+        "sync_excludes": {
+          "description": "Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

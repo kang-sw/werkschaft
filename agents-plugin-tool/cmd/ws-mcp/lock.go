@@ -60,6 +60,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync, or . for the worktree (repeatable)")
+	fs.Var((*lockPathFlags)(&opts.Remote.SyncExcludes), "sync-exclude", "Profile only: extra sync exclude glob (repeatable; merged with exec.lock_sync_excludes)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
@@ -92,7 +93,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "sync", "fetch", "sync-mode", "job-breakaway", "exclusive", "priority", "hold", "timeout", "lock-root", "profile-file", "eta":
+			case "sync", "sync-exclude", "fetch", "sync-mode", "job-breakaway", "exclusive", "priority", "hold", "timeout", "lock-root", "profile-file", "eta":
 				bad = f.Name
 			}
 		})
@@ -130,7 +131,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "sync", "fetch", "sync-mode", "job-breakaway":
+			case "sync", "sync-exclude", "fetch", "sync-mode", "job-breakaway":
 				bad = f.Name
 			}
 		})
@@ -155,7 +156,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		remoteFlag := false
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch", "env-json", "cancel-address", "cancel-token", "hold", "sync-mode":
+			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "sync-exclude", "fetch", "env-json", "cancel-address", "cancel-token", "hold", "sync-mode":
 				remoteFlag = true
 			}
 		})

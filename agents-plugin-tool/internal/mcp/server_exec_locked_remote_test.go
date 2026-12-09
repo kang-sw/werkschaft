@@ -27,6 +27,9 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 		args map[string]any
 		want string
 	}{
+		{"exclude local", map[string]any{"exe": "remote", "sync_excludes": []string{"cache/"}}, "sync_excludes requires a remote profile"},
+		{"exclude type", map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []any{7}}, "sync_excludes must be a string array"},
+		{"exclude invalid", map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []string{"../bad"}}, "sync_excludes:"},
 		{"unknown", map[string]any{"exe": "remote", "profile": "missing"}, "unknown remote profile"},
 		{"invalid", map[string]any{"exe": "remote", "profile": "../bad"}, "invalid profile name"},
 		{"sync local", map[string]any{"exe": "remote", "sync_dirs": []string{"src"}}, "requires a remote profile"},
@@ -44,9 +47,13 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 			}
 		})
 	}
-	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_paths": []string{"out/bin"}})
-	if err != nil || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 {
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_paths": []string{"out/bin"}, "sync_excludes": []any{"cache/"}})
+	if err != nil || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 || len(spec.SyncExcludes) != 1 || spec.SyncExcludes[0] != "cache/" {
 		t.Fatalf("%+v %v", spec, err)
+	}
+	typed, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []string{"cache/"}})
+	if err != nil || len(typed.SyncExcludes) != 1 {
+		t.Fatalf("%+v %v", typed, err)
 	}
 	rootSpec, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_dirs": []any{"."}})
 	if err != nil || len(rootSpec.Sync) != 1 || rootSpec.Sync[0] != "." {
@@ -88,7 +95,7 @@ func TestExecLockedHoldMode(t *testing.T) {
 	if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "mode": "hold"}); err == nil {
 		t.Fatal("hold without profile")
 	}
-	for _, field := range []string{"sync_dirs", "fetch_paths", "sync_mode", "job_breakaway"} {
+	for _, field := range []string{"sync_dirs", "sync_excludes", "fetch_paths", "sync_mode", "job_breakaway"} {
 		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "profile": "builder", "mode": "hold", field: nil}); err == nil || !strings.Contains(err.Error(), field) {
 			t.Fatalf("%s: %v", field, err)
 		}

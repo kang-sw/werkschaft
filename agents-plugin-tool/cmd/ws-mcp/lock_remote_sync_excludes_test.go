@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -35,11 +38,43 @@ func TestPrepareLockRemoteLayeredSyncExcludes(t *testing.T) {
 				}
 			}
 			opts := f.opts
+			opts.Remote.SyncExcludes = []string{"call/", "shared/", "call/"}
 			_, start, err := prepareLockRemote(&opts)
-			want := []string{"global/", "profile/", "project/", "repo/", "shared/"}
+			want := []string{"call/", "global/", "profile/", "project/", "repo/", "shared/"}
 			if err != nil || !reflect.DeepEqual(start.Excludes, want) {
 				t.Fatalf("excludes=%v err=%v", start.Excludes, err)
 			}
 		})
+	}
+}
+
+func TestLockSyncExcludeCLIRejections(t *testing.T) {
+	for _, flags := range [][]string{{}, {"--profile", "build", "--hold"}, {"probe", "--profile", "build"}} {
+		var out, diagnostic bytes.Buffer
+		args := append(append([]string(nil), flags...), "--sync-exclude", "cache/", "--sync-exclude", "*.o", "--", "echo")
+		if code := lockMain(args, nil, &out, &diagnostic); code != 2 || !strings.Contains(diagnostic.String(), "reject") && !strings.Contains(diagnostic.String(), "require") {
+			t.Fatalf("%v: code=%d %s", args, code, diagnostic.String())
+		}
+	}
+}
+func TestPrepareLockRemoteSyncExcludeUnionCap(t *testing.T) {
+	f := newControllerFixture(t)
+	patterns := make([]string, 128)
+	for i := range patterns {
+		patterns[i] = fmt.Sprintf("cache%d/", i)
+	}
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: patterns}})
+	opts := f.opts
+	opts.Remote.SyncExcludes = []string{patterns[0]}
+	if _, _, err := prepareLockRemote(&opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Remote.SyncExcludes = []string{"extra/"}
+	if _, _, err := prepareLockRemote(&opts); err == nil {
+		t.Fatal("merged cap not enforced")
+	}
+	opts.Remote.SyncExcludes = []string{"../bad"}
+	if _, _, err := prepareLockRemote(&opts); err == nil {
+		t.Fatal("invalid excludes accepted")
 	}
 }
