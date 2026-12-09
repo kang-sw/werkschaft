@@ -1399,6 +1399,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 	if more && !result.ScanStopped {
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", o.offset+emitted)
 	}
+	if emitted < shown && result.ScanStopped {
+		fmt.Fprintf(&out.b, "[reply truncated: showing %d of %d collected records; use format: \"json\" for collected records; the scan remains partial]\n", emitted, shown)
+	}
 	if contextCut {
 		result.Notes = append(result.Notes, "context cut at the 4096-byte reply budget; use JSON for full context")
 	}

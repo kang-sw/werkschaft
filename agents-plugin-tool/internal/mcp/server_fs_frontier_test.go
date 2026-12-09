@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -104,5 +105,10 @@ func TestFSGrepStopNoticeSurvivesFullReply(t *testing.T) {
 	text, failed := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "x", "limit": 1000})
 	if failed || len(text) > fsResultBudget || !strings.Contains(text, "partial search:") || !strings.Contains(text, "stopped at .") || !strings.Contains(text, "narrow path or glob") || strings.Contains(text, "continue with offset=") {
 		t.Fatalf("notice lost: %d bytes %s", len(text), text)
+	}
+	emitted := strings.Count(text, "a.txt:")
+	want := fmt.Sprintf("reply truncated: showing %d of 80 collected records; use format: \"json\"", emitted)
+	if emitted == 0 || emitted >= 80 || !strings.Contains(text, want) {
+		t.Fatalf("missing reply truncation counts or remedy: %s", text)
 	}
 }
