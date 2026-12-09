@@ -144,7 +144,7 @@
       var t = e.target.closest && e.target.closest("[data-act]");
       if (!t || t.disabled || !E.insp.contains(t)) return;
       var act = t.getAttribute("data-act"), f = lk.sel ? lkFind(lk.sel) : null;
-      if (act === "close") lkDetailClose(true);
+      if (act === "close") lkDetailClose(true, true);
       else if (act === "copycmd" && f) lkCopy(f.it.command || "", t);
       else if (act === "copypath") { lkCopy(t.getAttribute("data-path") || "", t); lkBanner(lkT("js.lk.copied", t.getAttribute("data-path") || ""), "ok"); }
       else if (act === "jump" && f) lkJump(f.it);
@@ -160,7 +160,7 @@
     document.addEventListener("keydown", function (e) {
       if (!lk.open || e.key !== "Escape") return;
       e.stopPropagation();
-      if (!E.pop.hidden) lkQClose(); else if (lk.det) lkDetailClose(true); else lkClose(true);
+      if (!E.pop.hidden) lkQClose(); else if (lk.det) lkDetailClose(true, true); else lkClose(true);
     }, true);
     sc.addEventListener("scroll", lkTipHide, { passive: true });
     // Ctrl+wheel (a trackpad pinch arrives the same way) zooms the timescale;
@@ -356,7 +356,7 @@
   // Picking the already-open item folds the panel; picking another swaps it in
   // place. origin is the selector that regains focus when the panel folds.
   function lkSelect(id, origin) {
-    if (lk.det && lk.sel === id) { lkDetailClose(true); return; }
+    if (lk.det && lk.sel === id) { lkDetailClose(true, true); return; }
     var was = lk.det;
     lkQClose();
     lk.sel = id;
@@ -373,10 +373,15 @@
     E.wrap.setAttribute("data-open", String(lk.det));
     E.insp.inert = !lk.det;
   }
-  function lkDetailClose(restoreFocus) {
+  // explicit is a user fold (x, Esc, re-click): focus always returns to the
+  // origin, which the timeline rebuild below replaces, so it is looked up again
+  // afterwards. An automatic fold (the item left the view) only moves focus that
+  // was already in the panel, on body, or on the origin itself.
+  function lkDetailClose(restoreFocus, explicit) {
     var E = lk.E;
     if (!E || !lk.det) return false;
-    var ae = document.activeElement, inside = !ae || ae === document.body || E.insp.contains(ae), origin = lk.origin;
+    var ae = document.activeElement, origin = lk.origin;
+    var inside = !!explicit || !ae || ae === document.body || E.insp.contains(ae) || !!(origin && ae.matches && ae.matches(origin));
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
     lk.det = false;
     lk.sel = "";

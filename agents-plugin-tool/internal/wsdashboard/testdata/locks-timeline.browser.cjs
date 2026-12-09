@@ -301,13 +301,17 @@ async function detailChecks(page, w2, tag) {
   await page.locator(bar).click();
   await settle(false);
   assert.equal((await state()).modal, 'closed', `${tag}: re-clicking the same bar folds the detail`);
+  // The fold rebuilds the timeline, so the bar that held focus is replaced: focus must land on its successor.
+  const focusId = () => page.evaluate(() => ({ id: document.activeElement && document.activeElement.getAttribute('data-lk-id'), cls: document.activeElement && document.activeElement.className }));
+  const refocused = await focusId();
+  assert.equal(refocused.id, w2.w2_s1, `${tag}: re-click returns focus to the rebuilt bar (${JSON.stringify(refocused)})`);
 
   // The close button folds it and returns focus to the originating bar.
   await page.locator(bar).click();
   await settle(true);
   await page.locator('.lk-detail .lk-d-close').click();
   await settle(false);
-  const focus = await page.evaluate(() => ({ id: document.activeElement && document.activeElement.getAttribute('data-lk-id'), cls: document.activeElement && document.activeElement.className }));
+  const focus = await focusId();
   assert.equal(focus.id, w2.w2_s1, `${tag}: x returns focus to the bar that opened it (${JSON.stringify(focus)})`);
   assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: x keeps the modal open`);
 
@@ -317,6 +321,18 @@ async function detailChecks(page, w2, tag) {
   await page.keyboard.press('Escape');
   await settle(false);
   assert.deepEqual([(await state()).modal, await page.locator('#lk-modal').isVisible()], ['closed', true], `${tag}: Esc folds the detail and keeps the modal`);
+  const escFocus = await focusId();
+  assert.equal(escFocus.id, w2.w2_s1, `${tag}: Esc returns focus to the bar that opened it (${JSON.stringify(escFocus)})`);
+
+  // Esc returns focus to the origin even when focus had moved to another modal control.
+  await page.locator(bar).click();
+  await settle(true);
+  await page.locator('#lk-modal input').first().focus();
+  await page.keyboard.press('Escape');
+  await settle(false);
+  const escOther = await focusId();
+  assert.equal(escOther.id, w2.w2_s1, `${tag}: Esc from another control still returns focus to the origin bar (${JSON.stringify(escOther)})`);
+  assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: that Esc keeps the modal open`);
 }
 
 async function staticRun(browser, theme, vp) {
