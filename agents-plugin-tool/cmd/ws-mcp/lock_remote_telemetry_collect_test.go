@@ -163,3 +163,48 @@ func TestRemoteTelemetryCollectorLaneDegradation(t *testing.T) {
 		t.Fatalf("vanished lane=%v samples=%d", c.lanes["good"], host.samples)
 	}
 }
+
+func TestRemoteTelemetryCollectorOwnAttemptOnly(t *testing.T) {
+	f := newTelemetryWorkerFixture(t)
+	own := f.run(t, false, "")
+	other := newTelemetryWorkerFixture(t, f.root)
+	otherStart := other.run(t, false, "", "different")
+	if own.Domain == otherStart.Domain {
+		t.Fatal("fixture attempts coincide")
+	}
+	calls := 0
+	c := newRemoteTelemetryCollector(f.root, remoteTelemetryCollectorOptions{
+		OS: "linux", Sampler: &telemetryHostFixture{}, Lane: own.Lane, Attempt: own.Domain,
+		ReadUsage: func([]*wslock.Lock) []wslock.UsageReading {
+			t.Fatal("scoped collector used unfiltered accounting")
+			return nil
+		},
+		ReadUsageOf: func(locks []*wslock.Lock, attempt string) []wslock.UsageReading {
+			calls++
+			if attempt != own.Domain || len(locks) != 1 {
+				t.Fatalf("usage target=%q observers=%d", attempt, len(locks))
+			}
+			return []wslock.UsageReading{{Attempt: attempt, MemBytes: 42}}
+		},
+	})
+	defer c.Close()
+	// An unrelated lane must not be discovered, opened, or sampled.
+	extra, err := wslock.New(filepath.Join(f.root, "unrelated"), wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = extra.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		frame := c.Frame(context.Background(), time.Unix(1000+int64(i)*5, 0), i == 1)
+		if frame.Lanes != nil || len(frame.Slots) != 1 || frame.Slots[0].Attempt != own.Domain || frame.Slots[0].MemBytes != 42 || len(c.lanes) != 1 {
+			t.Fatalf("scoped frame=%+v observers=%d", frame, len(c.lanes))
+		}
+	}
+	if calls != 2 {
+		t.Fatal("filtered usage calls", calls)
+	}
+	other.finish(t)
+	f.finish(t)
+}

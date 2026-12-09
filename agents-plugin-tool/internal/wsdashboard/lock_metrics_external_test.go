@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -106,5 +107,59 @@ func TestLockMetricsExternalSingleExclusiveAndUnknownLiveness(t *testing.T) {
 		wide.Slot != "wide#0" || wide.SlotIndex == nil || *wide.SlotIndex != 0 || !wide.Exclusive ||
 		!reflect.DeepEqual(wide.Slots, []int{0, 1, 2}) {
 		t.Fatal(single, wide)
+	}
+}
+
+func TestLockTelemetryInterleavedScopes(t *testing.T) {
+	for _, clear := range []bool{false, true} {
+		t.Run(fmt.Sprint("clear=", clear), func(t *testing.T) {
+			d, c := telemetryFixture(t)
+			stream := LockTelemetryBody{Profile: "builder", Frame: wslockremote.TelemetryFrame{
+				Lanes: json.RawMessage(`{"parallel":{"attempts":[{"id":"external","phase":"held"}]}}`),
+				Slots: []wslockremote.TelemetrySlot{{Lane: "parallel", Attempt: "external", MemBytes: 123}},
+			}}
+			sendTelemetry(t, d, stream)
+			// Keep the actual cached response map to detect in-place updates.
+			before := d.lockMetrics.sample(d, lockMetricsScopeModal, time.Hour).Hosts["builder"]
+			cachedSlots := d.lockMetrics.hosts["builder"].slots
+			c.advance(5 * time.Second)
+			worker := LockTelemetryBody{Profile: "builder", Frame: wslockremote.TelemetryFrame{
+				Slots: []wslockremote.TelemetrySlot{{Lane: "own", Attempt: "own", MemBytes: 456}},
+			}}
+			sendTelemetry(t, d, worker)
+			host := metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+			if len(host.ExternalActive) != 1 || len(host.Slots) != 2 || !host.Slots["parallel"].External || host.Slots["own"].MemBytes != 456 {
+				t.Fatalf("piggyback clobbered stream: %+v", host)
+			}
+			if len(cachedSlots) != 1 || len(before.Slots) != 1 || before.Slots["parallel"].MemBytes != 123 {
+				t.Fatal("cached map mutated", before.Slots)
+			}
+			if clear {
+				stream.Frame.Lanes, stream.Frame.Slots = json.RawMessage(`{}`), nil
+				sendTelemetry(t, d, stream)
+				host = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+				if len(host.ExternalActive) != 0 || len(host.Slots) != 0 {
+					t.Fatal("empty full snapshot failed to clear", host)
+				}
+			} else {
+				c.advance(10 * time.Second)
+				oldSlots := d.lockMetrics.hosts["builder"].slots
+				worker.Frame.Slots[0].MemBytes = 789
+				sendTelemetry(t, d, worker)
+				if oldSlots["own"].MemBytes != 456 {
+					t.Fatal("upsert mutated prior slots", oldSlots)
+				}
+				host = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+				if len(host.ExternalActive) != 1 || len(host.Slots) != 2 {
+					t.Fatal("expired at freshness boundary", host)
+				}
+				c.advance(time.Second)
+				sendTelemetry(t, d, worker)
+				host = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+				if host.Status != lockHostOK || len(host.ExternalActive) != 0 || len(host.Slots) != 1 || len(d.lockMetrics.hosts["builder"].slots) != 1 || host.Slots["own"].AttemptID != "own" {
+					t.Fatal("piggyback retained stale lane or slot", host)
+				}
+			}
+		})
 	}
 }

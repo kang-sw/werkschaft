@@ -119,15 +119,34 @@ func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 		m.hosts[body.Profile] = h
 	}
 	s := body.Frame.Host
-	// The daemon's receive clock owns both freshness and ring buckets. Remote
-	// clock skew must not shift windows or fill the gaps between job spans.
-	h.latest = wsostelemetry.HostSample{At: now, Status: lockHostOK,
-		CPUPct: s.CPUPct, MemUsedBytes: s.MemUsedBytes, MemTotalBytes: s.MemTotalBytes, MemPct: s.MemPct,
-		Disk: true, DiskReadBps: s.DiskReadBps, DiskWriteBps: s.DiskWriteBps, DiskUnavailableReason: s.DiskUnavailableReason}
-	h.sampledAt, h.status, h.err = now, lockHostOK, ""
-	h.ring.Put(wsostelemetry.SeriesPoint{TS: now.UnixMilli(), CPUPct: tenth(s.CPUPct),
-		MemPct: tenth(s.MemPct), DiskReadBps: tenth(s.DiskReadBps), DiskWriteBps: tenth(s.DiskWriteBps)})
-	h.slots = make(map[string]lockMetricsSlot, len(body.Frame.Slots))
+	// An omitted status retains the original additive frame's success default.
+	if s.Status == "" {
+		s.Status = lockHostOK
+	}
+	// The daemon's receive clock owns freshness and ring buckets. A reachable
+	// transport does not imply the remote OS sampler produced usable counters.
+	h.latest = wsostelemetry.HostSample{At: now, Status: s.Status, Disk: true,
+		DiskUnavailableReason: s.DiskUnavailableReason}
+	if s.Status == lockHostOK {
+		h.latest.CPUPct, h.latest.MemPct = s.CPUPct, s.MemPct
+		h.latest.MemUsedBytes, h.latest.MemTotalBytes = s.MemUsedBytes, s.MemTotalBytes
+		h.latest.DiskReadBps, h.latest.DiskWriteBps = s.DiskReadBps, s.DiskWriteBps
+		h.ring.Put(wsostelemetry.SeriesPoint{TS: now.UnixMilli(), CPUPct: tenth(s.CPUPct),
+			MemPct: tenth(s.MemPct), DiskReadBps: tenth(s.DiskReadBps), DiskWriteBps: tenth(s.DiskWriteBps)})
+	}
+	h.sampledAt, h.status, h.err = now, s.Status, ""
+	// Every publication owns new maps: earlier modal answers may retain the old
+	// ones. Only a full-host frame replaces all slots; piggyback upserts fresh ones.
+	slots := make(map[string]lockMetricsSlot, len(h.slots)+len(body.Frame.Slots))
+	received := make(map[string]time.Time, len(h.slots)+len(body.Frame.Slots))
+	if body.Frame.Lanes == nil {
+		for key, slot := range h.slots {
+			at := h.slotReceivedAt[key]
+			if lockMetricsFresh(at, now) {
+				slots[key], received[key] = slot, at
+			}
+		}
+	}
 	for _, slot := range body.Frame.Slots {
 		key := slot.Lane
 		if slot.Capacity > 1 {
@@ -137,20 +156,31 @@ func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 			}
 			key = fmt.Sprintf("%s#%d", slot.Lane, idx)
 		}
-		h.slots[key] = lockMetricsSlot{AttemptID: slot.Attempt, CPUPct: tenth(slot.CPUPct), MemBytes: slot.MemBytes,
+		slots[key] = lockMetricsSlot{AttemptID: slot.Attempt, CPUPct: tenth(slot.CPUPct), MemBytes: slot.MemBytes,
 			IOReadBps: tenth(slot.IOReadBps), IOWriteBps: tenth(slot.IOWriteBps), Procs: slot.Procs,
 			Breakaway: slot.Breakaway, UnavailableReason: slot.UnavailableReason}
+		received[key] = now
 	}
-	h.lanes = bytes.Clone(body.Frame.Lanes)
-	h.parsedLanes = nil
-	var lanes map[string]wslock.Snapshot
-	if json.Unmarshal(h.lanes, &lanes) == nil {
-		h.parsedLanes = lanes
+	h.slots, h.slotReceivedAt = slots, received
+	// Lane snapshots belong to the modal stream and have their own clock. Worker
+	// frames neither clear them nor extend their lifetime after that stream drops.
+	if body.Frame.Lanes != nil {
+		h.lanes, h.lanesAt = bytes.Clone(body.Frame.Lanes), now
+		h.parsedLanes = nil
+		var lanes map[string]wslock.Snapshot
+		if json.Unmarshal(h.lanes, &lanes) == nil {
+			h.parsedLanes = lanes
+		}
 	}
 	m.invalidateModalLocked()
 }
 
 const lockMetricsRemoteFresh = 15 * time.Second
+
+func lockMetricsFresh(at, now time.Time) bool {
+	age := now.Sub(at)
+	return !at.IsZero() && age >= 0 && age <= lockMetricsRemoteFresh
+}
 
 // Fresh frames from either source take precedence over transport failures.
 // Otherwise only stream state is live; ring history survives every failure.
@@ -172,16 +202,19 @@ func (m *lockMetricsManager) remoteHostLocked(profile string, now time.Time, win
 		point.CPUPct, point.MemPct = tenth(point.CPUPct), tenth(point.MemPct)
 		point.DiskReadBps, point.DiskWriteBps = tenth(point.DiskReadBps), tenth(point.DiskWriteBps)
 	}
-	age := now.Sub(entry.sampledAt)
-	if entry.sampledAt.IsZero() || age < 0 || age > lockMetricsRemoteFresh {
+	if !lockMetricsFresh(entry.sampledAt, now) {
 		return host
 	}
 	s, at := entry.latest, entry.sampledAt
-	host.Status, host.SampledAt, host.Error = lockHostOK, &at, ""
+	host.Status, host.SampledAt, host.Error = s.Status, &at, ""
 	host.CPUPct, host.MemPct = tenth(s.CPUPct), tenth(s.MemPct)
 	host.MemUsedBytes, host.MemTotalBytes = s.MemUsedBytes, s.MemTotalBytes
 	host.DiskReadBps, host.DiskWriteBps = tenth(s.DiskReadBps), tenth(s.DiskWriteBps)
 	host.DiskUnavailableReason = s.DiskUnavailableReason
-	host.Slots = entry.slots
+	for key, slot := range entry.slots {
+		if lockMetricsFresh(entry.slotReceivedAt[key], now) {
+			host.Slots[key] = slot
+		}
+	}
 	return host
 }

@@ -10,7 +10,7 @@ import (
 )
 
 type lockMetricsProjector interface {
-	State() (wslockview.State, error)
+	CachedState() (wslockview.State, error)
 	Usage() []wslock.UsageReading
 }
 
@@ -97,7 +97,7 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		if profiles := d.lockProfiles.Load(); profiles != nil {
 			for _, profile := range *profiles {
 				host := m.remoteHostLocked(profile, now, window)
-				m.externalActiveLocked(profile, host, active)
+				m.externalActiveLocked(profile, host, active, now)
 				answer.Hosts[profile] = host
 			}
 		}
@@ -122,7 +122,9 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]l
 	if m.projection != nil {
 		projection = m.projection(p)
 	}
-	state, err := projection.State()
+	// The open modal also polls GET /api/locks, which refreshes the cached
+	// projection. Metrics must never refresh lock files while holding m.mu.
+	state, err := projection.CachedState()
 	view := d.locksView(state, err)
 	items := map[string]lockTimelineItem{}
 	for _, item := range view.Active {

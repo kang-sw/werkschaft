@@ -42,14 +42,16 @@ func realLockMetricsClock() lockMetricsClock {
 // Entries are host-neutral: a later remote source can allocate an entry and
 // ring lazily, and publish status/errors without changing local ownership.
 type lockMetricsEntry struct {
-	ring        *wsostelemetry.Ring
-	latest      wsostelemetry.HostSample
-	sampledAt   time.Time
-	status      string
-	err         string
-	slots       map[string]lockMetricsSlot
-	lanes       json.RawMessage
-	parsedLanes map[string]wslock.Snapshot
+	ring           *wsostelemetry.Ring
+	latest         wsostelemetry.HostSample
+	sampledAt      time.Time
+	status         string
+	err            string
+	slots          map[string]lockMetricsSlot
+	slotReceivedAt map[string]time.Time
+	lanesAt        time.Time
+	lanes          json.RawMessage
+	parsedLanes    map[string]wslock.Snapshot
 }
 type lockMetricsCacheKey struct {
 	scope  string

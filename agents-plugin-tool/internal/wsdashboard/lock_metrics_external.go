@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 )
@@ -11,11 +12,11 @@ import (
 // The remote wake's Domain becomes lockTimelineItem.AttemptID in locksView;
 // wslock.Snapshot uses that same UUID as Attempt.ID. Dedup is host-scoped,
 // never by exec_id (which an external snapshot cannot provide).
-func (m *lockMetricsManager) externalActiveLocked(profile string, host *lockMetricsHost, active []lockTimelineItem) {
-	if host.Status != lockHostOK {
+func (m *lockMetricsManager) externalActiveLocked(profile string, host *lockMetricsHost, active []lockTimelineItem, now time.Time) {
+	entry := m.hosts[profile]
+	if entry == nil || !lockMetricsFresh(entry.lanesAt, now) {
 		return
 	}
-	entry := m.hosts[profile]
 	known := make(map[string]bool)
 	for _, item := range active {
 		if item.HostID == profile {

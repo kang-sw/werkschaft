@@ -41,6 +41,17 @@ type usagePeer struct {
 // callers must request it only on demand, never on the idle host sampler.
 // A concurrently removed peer may be omitted or report UsageNoHandle.
 func ReadUsage(locks []*Lock) []UsageReading {
+	return readCachedUsage(locks, "", true)
+}
+
+// ReadUsageOf samples only the named attempt's cached domains. Filtering before
+// OS queries limits Linux per-process reads to that attempt's session. An empty
+// or absent attempt returns no readings; ReadUsage retains all-attempt sampling.
+func ReadUsageOf(locks []*Lock, attempt string) []UsageReading {
+	return readCachedUsage(locks, attempt, false)
+}
+
+func readCachedUsage(locks []*Lock, attempt string, all bool) []UsageReading {
 	var peers []usagePeer
 	for _, l := range locks {
 		if l == nil {
@@ -48,6 +59,9 @@ func ReadUsage(locks []*Lock) []UsageReading {
 		}
 		l.peersMu.Lock()
 		for id, p := range l.peers {
+			if !all && (attempt == "" || id != attempt) {
+				continue
+			}
 			peers = append(peers, usagePeer{attempt: id, domain: p.domain})
 		}
 		l.peersMu.Unlock()

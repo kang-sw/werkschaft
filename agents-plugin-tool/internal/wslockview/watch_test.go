@@ -3,10 +3,12 @@ package wslockview
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -286,5 +288,72 @@ func TestWatchAllSnapshotPathsAndRemoteCount(t *testing.T) {
 	wstestutil.WaitSignal(t, "remote tracked", watch)
 	if s, _ := p.Watch(); s.Remote != 1 || s.Queued != 1 {
 		t.Fatal(s)
+	}
+}
+
+func TestCachedStateNoFileIOAndDeepCopy(t *testing.T) {
+	root := t.TempDir()
+	l, err := wslock.New(filepath.Join(root, "build"), wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	if err = p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	listings, lanes := p.CountFileIO()
+	for i := 0; i < 10; i++ {
+		if _, err := p.CachedState(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	afterListings, afterLanes := p.CountFileIO()
+	if listings != afterListings || lanes != afterLanes {
+		t.Fatalf("cached state touched files: listings %d -> %d lanes %+v -> %+v", listings, afterListings, lanes, afterLanes)
+	}
+	a := Attempt{Attempt: wslock.Attempt{ID: "one", Slots: []int{1}}, Details: Details{SyncDirs: []string{"src"}, FetchPaths: []string{"out"}}, Remote: json.RawMessage(`{}`)}
+	p.state.Lanes = []Lane{{Name: "build", Holders: []Attempt{a}, Waiters: []Attempt{a}}}
+	p.state.Remote = []RemoteProfile{{Profile: "builder", Lanes: json.RawMessage(`{}`), Attempts: []RemoteAttempt{{Domain: "remote", Slots: []int{2}, Holder: json.RawMessage(`{}`), Details: a.Details}}}}
+	original := clone(p.state)
+	got, err := p.CachedState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, items := range [][]Attempt{got.Lanes[0].Holders, got.Lanes[0].Waiters} {
+		items[0].Slots[0] = 99
+		items[0].SyncDirs[0] = "changed"
+		items[0].FetchPaths[0] = "changed"
+		items[0].Remote[0] = '['
+	}
+	got.Remote[0].Lanes[0] = '['
+	got.Remote[0].Attempts[0].Slots[0] = 99
+	got.Remote[0].Attempts[0].Holder[0] = '['
+	got.Remote[0].Attempts[0].SyncDirs[0] = "changed"
+	got.Remote[0].Attempts[0].FetchPaths[0] = "changed"
+	if !reflect.DeepEqual(p.state, original) {
+		t.Fatal("cached state aliases projector memory")
+	}
+	sentinel := errors.New("last refresh failed")
+	p.lastErr = sentinel
+	if _, err := p.CachedState(); !errors.Is(err, sentinel) {
+		t.Fatal("lost last error", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.CachedState()
+	if !errors.Is(err, sentinel) || !reflect.DeepEqual(got, original) {
+		t.Fatal("closed state/error changed", got, err)
+	}
+	p.lastErr = nil
+	if _, err := p.CachedState(); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("closed projector has no error", err)
 	}
 }

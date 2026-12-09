@@ -187,3 +187,36 @@ func TestLockMetricsModalShapeWindowsAndReuse(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLockMetricsPublicHandlerLocalOnly(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	token := readLANToken(t, f.dir)
+	for _, tc := range []struct {
+		name string
+		v    viewer
+		want int
+	}{
+		{"remote anonymous", viewer{peer: "192.0.2.1:1234", host: "localhost"}, http.StatusForbidden},
+		{"remote token", viewer{peer: "192.0.2.1:1234", host: "localhost", query: token}, http.StatusForbidden},
+		{"remote cookie", viewer{peer: "192.0.2.1:1234", host: "localhost", cookie: token}, http.StatusForbidden},
+		{"local anonymous", viewer{peer: "127.0.0.1:1234", host: "localhost"}, http.StatusUnauthorized},
+		{"local authenticated", viewer{peer: "127.0.0.1:1234", host: "localhost", localCookie: true}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := serve(f.d, tc.v, http.MethodGet, LockMetricsPath, "")
+			if rec.Code != tc.want {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if tc.want == http.StatusForbidden {
+				var answer struct{ Code string }
+				if rec.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(rec.Body.Bytes(), &answer) != nil || answer.Code != "forbidden" {
+					t.Fatalf("denial=%v %s", rec.Header(), rec.Body.String())
+				}
+			}
+		})
+	}
+	req := httptest.NewRequest(http.MethodGet, LockMetricsPath, nil)
+	if accessExempt(req) {
+		t.Fatal("metrics became an authentication exemption")
+	}
+}

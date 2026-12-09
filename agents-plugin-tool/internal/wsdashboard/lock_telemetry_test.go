@@ -349,3 +349,24 @@ func TestSendLockTelemetry(t *testing.T) {
 		t.Fatal("missing port accepted")
 	}
 }
+
+func TestLockTelemetryUnavailableHostAndRecovery(t *testing.T) {
+	d, c := telemetryFixture(t)
+	body := telemetryBody()
+	body.Frame.Host.Status = lockHostUnavailable
+	sendTelemetry(t, d, body)
+	h := metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+	if h.Status != lockHostUnavailable || h.SampledAt == nil || h.CPUPct != 0 || h.MemPct != 0 || h.MemUsedBytes != 0 || h.MemTotalBytes != 0 || h.DiskReadBps != 0 || h.DiskWriteBps != 0 || len(h.Series) != 0 || len(h.Slots) != 3 {
+		t.Fatalf("unavailable host = %+v", h)
+	}
+	if entry := d.lockMetrics.hosts["builder"]; entry.status != lockHostUnavailable || entry.latest.Status != lockHostUnavailable {
+		t.Fatal("sampling status discarded", entry)
+	}
+	c.advance(5 * time.Second)
+	body.Frame.Host.Status = lockHostOK
+	sendTelemetry(t, d, body)
+	h = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+	if h.Status != lockHostOK || h.CPUPct != 42.3 || h.MemUsedBytes != 128 || len(h.Series) != 1 || h.Series[0].TS != c.now().UnixMilli() || len(h.Slots) != 3 {
+		t.Fatalf("recovery = %+v", h)
+	}
+}

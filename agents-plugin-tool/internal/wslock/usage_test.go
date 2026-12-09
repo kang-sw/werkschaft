@@ -110,3 +110,24 @@ func TestReadUsageParallelCalls(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestReadUsageOfFiltersCachedPeers(t *testing.T) {
+	l := &Lock{peers: map[string]*peer{"own": {domain: &fakeDomain{}}, "other": {domain: &fakeDomain{}}, "missing": {}}}
+	before := l.CountFileIO()
+	for _, id := range []string{"own", "missing", "absent", ""} {
+		got := ReadUsageOf([]*Lock{nil, l, {}}, id)
+		want := 1
+		if id == "absent" || id == "" {
+			want = 0
+		}
+		if len(got) != want || want > 0 && got[0].Attempt != id {
+			t.Fatalf("filter %q returned %+v", id, got)
+		}
+	}
+	if len(ReadUsage([]*Lock{l})) != 3 {
+		t.Fatal("all-attempt API was filtered")
+	}
+	if after := l.CountFileIO(); after != before {
+		t.Fatal("filter touched lock files", before, after)
+	}
+}

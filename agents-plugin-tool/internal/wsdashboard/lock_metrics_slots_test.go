@@ -16,8 +16,11 @@ type metricsFakeProjection struct {
 	states, uses int
 }
 
-func (p *metricsFakeProjection) State() (wslockview.State, error) { p.states++; return p.state, nil }
-func (p *metricsFakeProjection) Usage() []wslock.UsageReading     { p.uses++; return p.readings }
+func (p *metricsFakeProjection) CachedState() (wslockview.State, error) {
+	p.states++
+	return p.state, nil
+}
+func (p *metricsFakeProjection) Usage() []wslock.UsageReading { p.uses++; return p.readings }
 
 func metricsSlotFixture(t *testing.T) (*Daemon, *metricsFakeClock, *metricsFakeProjection) {
 	t.Helper()

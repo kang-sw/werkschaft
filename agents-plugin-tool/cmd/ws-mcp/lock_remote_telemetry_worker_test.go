@@ -67,7 +67,7 @@ type telemetryWorkerFixture struct {
 	controls   []wslockremote.Control
 }
 
-func newTelemetryWorkerFixture(t *testing.T) *telemetryWorkerFixture {
+func newTelemetryWorkerFixture(t *testing.T, lockRoots ...string) *telemetryWorkerFixture {
 	t.Helper()
 	root := t.TempDir()
 	nonce, err := wslockremote.NewNonce()
@@ -77,6 +77,9 @@ func newTelemetryWorkerFixture(t *testing.T) *telemetryWorkerFixture {
 	worker, controller := net.Pipe()
 	f := &telemetryWorkerFixture{clock: newTelemetryTestClock(), root: filepath.Join(root, "locks"),
 		done: make(chan struct{}), lines: make(chan string, 32), outputs: make(chan struct{}, 2)}
+	if len(lockRoots) > 0 {
+		f.root = lockRoots[0]
+	}
 	go func() {
 		f.code = lockRemoteWorkerWithClock([]string{"--nonce", nonce.String(), "--lock-root", f.root,
 			"--profile-file", filepath.Join(root, "absent")}, worker, worker, &f.diagnostic, f.clock, 0)
@@ -155,9 +158,12 @@ func (f *telemetryWorkerFixture) state(t *testing.T, state string) {
 	}
 }
 
-func (f *telemetryWorkerFixture) run(t *testing.T, token bool, mode string) wslockremote.Control {
+func (f *telemetryWorkerFixture) run(t *testing.T, token bool, mode string, lanes ...string) wslockremote.Control {
 	t.Helper()
 	s := remoteStart(t, filepath.Join(t.TempDir(), "remote"), "key", "parallel", "normal", 23)
+	if len(lanes) > 0 {
+		s.Lane = lanes[0]
+	}
 	s.Mode = mode
 	if token {
 		s.Features = []string{wslockremote.FeatureTelemetry}

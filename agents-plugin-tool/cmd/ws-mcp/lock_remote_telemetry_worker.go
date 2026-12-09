@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -30,11 +31,13 @@ func startRemoteWorkerTelemetry(ctx context.Context, c *wslockremote.Conn, start
 	} else {
 		ticker = clock.NewTicker(remoteWorkerTelemetryInterval)
 	}
+	// start was validated before the running hook; wslock uses Domain as its attempt ID.
+	lane, _ := wslock.NormalizeLane(start.Lane)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		defer ticker.Stop()
-		collector := newRemoteTelemetryCollector(root)
+		collector := newRemoteTelemetryCollector(root, remoteTelemetryCollectorOptions{Lane: lane, Attempt: start.Domain})
 		defer collector.Close()
 		for {
 			select {

@@ -18,8 +18,11 @@ const SlotUnsupportedRemoteOS = "unsupported_remote_os"
 
 // TelemetryFrame is one remote sample. Rates are computed on the remote host
 // between its own ticks. SampledAt is Unix epoch milliseconds on the remote
-// clock. Lanes, when present, is the JSON of map[lane]wslock.Snapshot, the
-// same shape a snapshot reply carries in Control.Lanes.
+// clock. Non-nil Lanes is a full-host view: slots and lane snapshots replace
+// the previous host view, including an explicit empty {}. Lanes contains the
+// JSON of map[lane]wslock.Snapshot, as in Control.Lanes. Absent Lanes denotes
+// attempt-scoped worker piggyback: slots upsert into the cached host view and
+// do not replace its independently expiring lane snapshot.
 type TelemetryFrame struct {
 	SampledAt int64           `json:"sampled_at"`
 	OS        string          `json:"os,omitempty"`

@@ -13,19 +13,25 @@ import (
 )
 
 type remoteTelemetryCollectorOptions struct {
-	OS        string
-	Sampler   wsostelemetry.Sampler
-	ReadUsage func([]*wslock.Lock) []wslock.UsageReading
+	// Attempt scopes collection to that ID in Lane (already normalized by the worker).
+	Lane, Attempt string
+	ReadUsageOf   func([]*wslock.Lock, string) []wslock.UsageReading
+	OS            string
+	Sampler       wsostelemetry.Sampler
+	ReadUsage     func([]*wslock.Lock) []wslock.UsageReading
 }
 
 // One owner samples a collector. Host handles and lane observers stay open
-// between ticks; the only discovery pass is ListLanes once per frame.
+// between ticks. Full-host frames discover lanes once per frame; scoped
+// worker frames observe only their own lane and account only their attempt.
 type remoteTelemetryCollector struct {
-	root, os  string
-	host      wsostelemetry.Sampler
-	lanes     map[string]*wslock.Lock
-	deltas    *wsostelemetry.SlotDeltas
-	readUsage func([]*wslock.Lock) []wslock.UsageReading
+	root, os      string
+	lane, attempt string
+	host          wsostelemetry.Sampler
+	lanes         map[string]*wslock.Lock
+	deltas        *wsostelemetry.SlotDeltas
+	readUsage     func([]*wslock.Lock) []wslock.UsageReading
+	readUsageOf   func([]*wslock.Lock, string) []wslock.UsageReading
 }
 
 func newRemoteTelemetryCollector(root string, options ...remoteTelemetryCollectorOptions) *remoteTelemetryCollector {
@@ -42,7 +48,10 @@ func newRemoteTelemetryCollector(root string, options ...remoteTelemetryCollecto
 	if opts.ReadUsage == nil {
 		opts.ReadUsage = wslock.ReadUsage
 	}
-	return &remoteTelemetryCollector{root: root, os: opts.OS, host: opts.Sampler,
+	if opts.ReadUsageOf == nil {
+		opts.ReadUsageOf = wslock.ReadUsageOf
+	}
+	return &remoteTelemetryCollector{lane: opts.Lane, attempt: opts.Attempt, readUsageOf: opts.ReadUsageOf, root: root, os: opts.OS, host: opts.Sampler,
 		lanes: make(map[string]*wslock.Lock), deltas: wsostelemetry.NewSlotDeltas(), readUsage: opts.ReadUsage}
 }
 
@@ -54,7 +63,11 @@ func (c *remoteTelemetryCollector) Frame(ctx context.Context, now time.Time, inc
 	snapshots := make(map[string]wslock.Snapshot)
 	current := make(map[string]struct{})
 	var observers []*wslock.Lock
-	names, err := wslock.ListLanes(c.root)
+	names := []string{c.lane}
+	var err error
+	if c.attempt == "" {
+		names, err = wslock.ListLanes(c.root)
+	}
 	if err == nil {
 		seen := make(map[string]bool, len(names))
 		for _, name := range names {
@@ -83,6 +96,9 @@ func (c *remoteTelemetryCollector) Frame(ctx context.Context, now time.Time, inc
 			observers = append(observers, l)
 			for _, a := range snap.Attempts {
 				// wslock publishes held, including the sync/fetch lease windows.
+				if c.attempt != "" && a.ID != c.attempt {
+					continue
+				}
 				if a.Phase != "held" && a.Phase != "running" {
 					continue
 				}
@@ -99,7 +115,13 @@ func (c *remoteTelemetryCollector) Frame(ctx context.Context, now time.Time, inc
 	}
 	usage := make(map[string]wslock.UsageReading)
 	if c.os == "linux" && len(f.Slots) > 0 {
-		for _, r := range c.readUsage(observers) {
+		var readings []wslock.UsageReading
+		if c.attempt == "" {
+			readings = c.readUsage(observers)
+		} else {
+			readings = c.readUsageOf(observers, c.attempt)
+		}
+		for _, r := range readings {
 			usage[r.Attempt] = r
 		}
 	}
@@ -121,7 +143,7 @@ func (c *remoteTelemetryCollector) Frame(ctx context.Context, now time.Time, inc
 		}
 	}
 	c.deltas.Retain(current)
-	if includeLanes {
+	if includeLanes && c.attempt == "" {
 		f.Lanes, _ = json.Marshal(snapshots)
 	}
 	return f
