@@ -559,6 +559,9 @@
           "branch": "impl/develop/afar-audio-palm"
         }
       }
+    },
+    "261209-feat-ws-exec-locked-wave2d-windows-remote-tunnel-links-and-guard": {
+      "registered_at": "2026-12-09T05:24:47Z"
     }
   }
 }
