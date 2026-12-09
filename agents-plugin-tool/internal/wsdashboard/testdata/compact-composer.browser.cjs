@@ -56,6 +56,15 @@ async function run(theme) {
       }, width);
       assert.ok(card);
       await page.waitForTimeout(120);
+      const emb = await page.evaluate(() => {
+        const e = window.__cc.emblem;
+        return { cls: e.className, text: e.textContent, h: e.dataset.h, before: getComputedStyle(e, '::before').content };
+      });
+      const embCls = emb.cls.split(/\s+/);
+      assert.ok(embCls.includes('hud-emblem') && embCls.includes('hb'), 'emblem pairs the geometry hook with the canonical badge: ' + emb.cls);
+      assert.equal(emb.h, 'claude');
+      assert.equal(emb.text, '', 'the label renders from .hb[data-h]::before, not text');
+      assert.equal(emb.before, '"Cl"', 'the canonical table renders the label');
       const m = await page.evaluate(() => {
         const cc = window.__cc, r = n => n.getBoundingClientRect();
         const el = cc.el;

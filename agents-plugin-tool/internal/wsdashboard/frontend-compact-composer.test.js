@@ -32,7 +32,7 @@ test("badge rail straddles the card top edge out of flow", () => {
   assert.match(css, /\.cbadges\[hidden\]\s*\{[^}]*display:\s*none/);
 });
 
-test("pure helpers: tier, progressive effort, harness code, ring", () => {
+test("pure helpers: tier, progressive effort, ring", () => {
   const cc = sandbox();
   assert.equal(cc.compactTier(420), "wide");
   assert.equal(cc.compactTier(360), "medium");
@@ -42,7 +42,7 @@ test("pure helpers: tier, progressive effort, harness code, ring", () => {
   assert.equal(cc.effortLabel("xhigh", "narrow"), "XH");
   assert.equal(cc.effortLabel("high", "narrow"), "H");
   assert.equal(cc.effortLabel("", "narrow"), "");
-  assert.equal(cc.harnessCode("claude"), "Cl");
+  assert.equal(cc.harnessCode, undefined, "the divergent code map is retired; labels come from the canonical .hb[data-h] CSS table");
   const r = cc.ringState(50);
   assert.equal(r.tone, "ok");
   assert.ok(Math.abs(r.offset - cc.RING_CIRCUMFERENCE / 2) < 1e-6);
@@ -140,11 +140,34 @@ test("hierarchy overlay shows [Ag] and +N only while subagents run", () => {
   inst.setSelection({ harness: "agy", model: "m", effort: "" });
   inst.setAgents({ harness: "agy", count: 5, rows: [{ name: "w1", state: "tool", depth: 0 }, { name: "w2", state: "idle", depth: 1 }] });
   assert.equal(inst.agBox.hidden, false);
-  assert.equal(inst.agEmblem.textContent, "Ag");
+  assert.ok(inst.agEmblem.classList.contains("hud-emblem") && inst.agEmblem.classList.contains("hb"), "the pill emblem pairs the geometry hook with the canonical badge");
+  assert.equal(inst.agEmblem.dataset.h, "agy");
+  assert.equal(inst.agEmblem.textContent, "", "the label renders from .hb[data-h]::before, not text");
   assert.equal(inst.agCount.textContent, "+5");
   assert.equal(inst.agPop.children.length, 2);
   inst.setAgents({ harness: "agy", count: 0 });
   assert.equal(inst.agBox.hidden, true);
+});
+
+test("emblems wire to the canonical .hb badge table, never text labels", () => {
+  const { inst } = build();
+  const harnesses = ["claude", "codex", "agy", "werk", "pi-rpc", "pi", "openrouter", "codex_openai", "werk_openai", "mystery-box"];
+  for (const h of harnesses) {
+    inst.setSelection({ harness: h, model: "m", effort: "" });
+    assert.ok(inst.emblem.classList.contains("hud-emblem") && inst.emblem.classList.contains("hb"), h + ": emblem pairs the geometry hook with the canonical badge");
+    assert.equal(inst.emblem.dataset.h, h, h + ": data-h carries the raw harness key for the CSS ::before table");
+    assert.equal(inst.emblem.textContent, "", h + ": no text label; .hb[data-h]::before renders it");
+  }
+  inst.setSelection({ harness: "claude", model: "m", effort: "" });
+  inst.setAgents({ harness: "claude", count: 2, rows: [{ name: "w1", state: "tool", depth: 0 }, { name: "w2", state: "idle", depth: 1, harness: "codex" }] });
+  const pill = inst.agEmblem;
+  assert.ok(pill.classList.contains("hud-emblem") && pill.classList.contains("hb"), "the subagent pill emblem uses the same wiring");
+  assert.equal(pill.dataset.h, "claude");
+  assert.equal(pill.textContent, "");
+  const rowEm = inst.agPop.children[1].children[0].children[1];
+  assert.ok(rowEm.classList.contains("hud-emblem") && rowEm.classList.contains("hb"), "subagent row emblems use the same wiring");
+  assert.equal(rowEm.dataset.h, "codex");
+  assert.equal(rowEm.textContent, "");
 });
 
 test("destroy detaches without throwing", () => {
