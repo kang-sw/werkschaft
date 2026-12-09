@@ -151,6 +151,14 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		}
 		system = string(raw)
 	}
+	// Display identity never participates in credential or permission admission.
+	// Inline playbooks use the prepared ref, even if their body claims another role.
+	var playbookStem, playbookRole string
+	if inline != nil {
+		playbookStem, playbookRole = playbook.ref.Stem, inline.Role
+	} else {
+		playbookStem, playbookRole, _ = ParsePlaybookMeta(system)
+	}
 	root, cwd := caller.Root, strings.TrimSpace(req.Cwd)
 	if wt := strings.TrimSpace(req.Worktree); wt != "" {
 		if !filepath.IsAbs(wt) {
@@ -202,6 +210,8 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		PermissionLevel:    level,
 		delegatedAuthority: true,
 		SystemPrompt:       system,
+		Playbook:           playbookStem,
+		Role:               playbookRole,
 		claimWidth:         claimWidth,
 		spawnerBackend:     caller.VerifiedBackend,
 		rootLeadHarness:    r.RootLeadHarness(caller),

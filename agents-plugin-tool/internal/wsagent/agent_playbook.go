@@ -108,18 +108,20 @@ func ParsePlaybookMeta(system string) (stem, role string, ok bool) {
 		if !found {
 			continue
 		}
-		stem, role = "", ""
-		for _, field := range strings.Fields(body) {
-			key, value, _ := strings.Cut(field, "=")
-			switch key {
-			case "stem":
-				stem = value
-			case "role":
-				role = value
-			}
+		fields := strings.Fields(body)
+		if len(fields) < 1 || len(fields) > 2 {
+			continue
 		}
-		if !playbookMetaToken(stem) || role != "" && !playbookMetaToken(role) {
-			return "", "", false
+		stem, found = strings.CutPrefix(fields[0], "stem=")
+		if !found || !playbookMetaToken(stem) {
+			continue
+		}
+		role = ""
+		if len(fields) == 2 {
+			role, found = strings.CutPrefix(fields[1], "role=")
+			if !found || !playbookMetaToken(role) {
+				continue
+			}
 		}
 		return stem, role, true
 	}
