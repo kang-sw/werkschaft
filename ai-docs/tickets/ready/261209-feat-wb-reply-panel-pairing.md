@@ -161,6 +161,32 @@ Add `panel` attribute support to `wb:reply`, store dedicated T1 pairing fields, 
   - T1 downgrade evidence in `internal/wslive`: an effect carrying the new pairing keys is rejected by the pre-change strict allowlist (`whiteboardJSON`) and renders through `WhiteboardEffectsFallback` without data change, while the new decoder restores the pairing from the same retained ring Text.
   - `go test -race` on `w5090` for `./internal/wswhiteboard/...`, `./internal/wslive/...`, `./internal/mcp/...`.
 
+### Result (e047b4366) - 2026-12-09
+
+Landed in four commits on `impl/develop/afar-audio-palm` (`9783f7742..e047b4366`):
+- `e90eff6f5` spine: `Entry.ForPanel`/`ForEntry` (`for_panel`/`for_entry`, registered in `entry_json.go`), `Effect.ForPanel`/`ForEntry` (`forPanel`/`forEntry`), and `streamFacts.Replies` (reply ID → `replyPairFact{Panel,Entry,Paired}`) / `streamFacts.Embeds` (panel version ID → embedded reply ID).
+- `97f29fe9b` grammar, store, and carrier: `reply` accepts optional `panel` (trimmed, non-empty, single-line valid UTF-8, ≤128 B), and `applyReply` stores the raw selector. `finishReplyPairings` (`reply_pairing.go`) runs after the command loop and pins the last version of the resolved `pN` written in the batch, or else the newest existing version. A `pN` resolves board-wide and a name topic-locally. Cross-topic pins get a topic-local warning; unresolved selectors keep the raw stem and get a non-blocking warning. It patches the emitted reply effects too. `PanelID` is never set on replies. The `wslive` allowlist and validation take `forPanel`/`forEntry` only with `role=reply` (`forEntry` must be an `eN` with a `pN` `forPanel`; a stem is ≤128 B) and crop on write. The MCP projection scrubs `ForPanel` with the existing session-key scrubber, and the quick-card lists `panel` (696 B, budget 700 B). T1 fixtures (`testdata/pre_pairing`) cover old Entry unknown-member re-emission and the old strict carrier falling back to `WhiteboardEffectsFallback` from unchanged ring Text, which the new decoder restores.
+- `d2f7544cd` display facts: `collectReplyPairFacts` (`reply_facts.go`) is shared by `collectStreamFacts` and `Query`. A dangling name binds to the first matching later version, and historical entries are never mutated. A reply pairs only if it pins a version in the same topic and either has the same non-zero `Seq` or sits next to it in renderable order; each version takes the earliest qualifying reply. `summaryFormat` = 7, and formats 1–6 each rebuild once. Range facts gain keys `r`/`b`. Pair partners ride anchors, `summary.IDs`, and sparse tail shells (render-order `Position`). `rangeView` point-reads an out-of-slice embedded reply into its local `doc.Entries` without adding it to `wanted`. Query annotates `panel pN entry eN`, a quoted pending stem, or the cross-topic canonical IDs.
+- `372517286` + `e047b4366` docs: `whiteboard.md` changes the syntax line and the reply-constraints line and adds a `wb:reply panel` bullet (additive edits only, host-neutral). `rsrc/manifest.json` hash refreshed.
+
+Verification (w5090 `exec.locked`, full outputs read):
+- Targeted `-v` reply-pairing, effects, facts, tail, range, and query tests: 0 FAIL / 0 SKIP.
+- `go test -race ./internal/wswhiteboard/... ./internal/wslive/...`: PASS.
+- `go vet` and `GOOS=windows GOARCH=amd64 go vet` for `./internal/wswhiteboard/... ./internal/wslive/... ./internal/mcp/...`: PASS.
+- Path tests assert zero `entries-full-load`, exact tail spans, byte-identical eager/range HTML (`eagerRangeOracle`), and a single rebuild per old summary format.
+- `WSRSRC_REGEN=1 TestGenerateRealManifest`: no drift. `go test ./internal/wsrsrc`: ok. `generate-package-assets.py` + `--check`: OK.
+- Targeted `go test ./internal/mcp` (manual, playbook, golden, reply-pairing): ok. `test_shipped_surfaces_downstream_neutral`: OK (run locally; the w5090 copy has no git).
+
+Pre-existing failures, unchanged at base `9783f7742`:
+- `internal/mcp TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence:67` ("retry lost raw fields/body").
+- wsflow `test_the_default_start_wait_matches_the_go_constant` (launcher 45 s vs `ensure.go` 90 s; neither file is touched).
+
+The full `-race` run of `./internal/mcp/...` runs in the integrated Phase 2 verification.
+
+Decisions:
+- Batch membership comes from the committed reply effect IDs, because `Entry.Seq` is stamped after `Apply`.
+- Phase 1 does not suppress rows: Phase 2 hides the standalone row of a paired reply in shared `streamViewFacts`, so eager and range rendering stay byte-identical.
+
 ### Phase 2: Whiteboard Option B Paired Card SSR, Jump Chip Interaction, and Dashboard `wbupdate` Mirroring
 
 Render the approved Option B paired card on the whiteboard, wire later-turn `re: #pN` scroll+flash jump chips, mirror Option B in dashboard `.wbupdate` chat cards, and verify side-by-side against the approved v2 mockup.
