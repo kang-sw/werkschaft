@@ -164,9 +164,11 @@ type Attr struct {
 
 // Field is one field tag inside a container command.
 type Field struct {
-	Tag  string
-	Line int
-	Body string
+	// Source retains XML layout before boundary newlines are removed from Body.
+	Source string
+	Tag    string
+	Line   int
+	Body   string
 	// Literal is Body as written, before entity decoding: CDATA and raw
 	// segments contribute their content, every other segment its source
 	// text. It equals Body when decoding changed nothing. An exact-match
@@ -1249,6 +1251,7 @@ func (t *tokenizer) readFields(cmd *Command, fields []string, refuseOpenings boo
 			}
 			f.Body, f.Literal = body, literal
 		}
+		f.Source = t.s[tag.at:t.i]
 		cmd.Fields = append(cmd.Fields, f)
 	}
 }

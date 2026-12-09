@@ -1038,23 +1038,30 @@ type itemFields struct {
 }
 
 func readItemFields(p *problems, cmd command) itemFields {
+	// Retain each field's own XML layout; the container may mix inline and
+	// block fields, and decoded bodies have already lost boundary newlines.
+	cmd.Fields = append(cmd.Fields[:0:0], cmd.Fields...)
+	for i := range cmd.Fields {
+		field := &cmd.Fields[i]
+		switch field.Tag {
+		case "wb:recommend", "wb:why", "wb:option":
+			if commandMarkdownBlockForm(command{Body: field.Body, Source: field.Source}) {
+				field.Body, _ = dedentXMLMarkdown(field.Body, nil)
+			}
+		}
+	}
 	var f itemFields
 	if s, ok := cmd.Single(p, "wb:title"); ok {
 		f.title = &s
 	}
 	if s, ok := cmd.Single(p, "wb:recommend"); ok {
-		s, _ = dedentXMLMarkdown(s, nil)
 		f.recommend = &s
 	}
 	if s, ok := cmd.Single(p, "wb:why"); ok {
-		s, _ = dedentXMLMarkdown(s, nil)
 		f.why = &s
 	}
 	if options := cmd.FieldsOf("wb:option"); len(options) > 0 {
 		f.hasOptions = true
-		for i := range options {
-			options[i], _ = dedentXMLMarkdown(options[i], nil)
-		}
 		f.options = checkOptions(p, cmd, options)
 	}
 	if links := cmd.FieldsOf("wb:link"); len(links) > 0 {
