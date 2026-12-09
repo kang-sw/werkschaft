@@ -257,6 +257,9 @@ func TestLockRemoteHoldEnvAndExit(t *testing.T) {
 	if _, err := os.Stat(opts.LockRoot); !os.IsNotExist(err) {
 		t.Fatal("hold touched local lock root", err)
 	}
+	if strings.Contains(a.stderr.String(), "ws-mcp lock["+opts.Domain+"]: fetch=") {
+		t.Fatal(a.stderr.String())
+	}
 	if outcome, _, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, 23); !ok || outcome != wslock.OutcomeFail {
 		t.Fatal(a.stderr.String())
 	}

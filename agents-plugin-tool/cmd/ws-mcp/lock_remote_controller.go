@@ -77,7 +77,11 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			fmt.Fprint(opts.Stderr, wslockremote.FormatProbeResult(opts.Domain, probeResult))
 			return
 		}
-		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, &fetchStatus))
+		fetch := &fetchStatus
+		if opts.Remote.Hold {
+			fetch = nil
+		}
+		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, fetch))
 		if !remoteStarted && !cleanupReported {
 			// No ControlStart was handed to any SSH attempt, so this domain
 			// cannot exist remotely. Bootstrap/probe connections create no domain.
