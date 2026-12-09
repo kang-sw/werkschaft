@@ -4,7 +4,7 @@ import { icon } from "./ui-icons.ts";
 import { reconcileKeyedChildren } from "./ui-dom.ts";
 import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
-import { memberContext, metadata, roomTitle, translator } from "./ui-strings.ts";
+import { memberContext, memberSessionPath, metadata, roomTitle, translator } from "./ui-strings.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord } from "./types.ts";
 
 class StubNode {
@@ -89,13 +89,14 @@ test("real timeline appending one message creates exactly one element, removes z
   timeline.update(records, room, data); const nodes = [...container.children]; const before = created;
   nodes.forEach((node) => { node.updates = 0; });
   records.push(message(50)); timeline.update(records, room, data);
-  assert.equal(created - before, 1); assert.equal(container.removals, 0); assert.equal(container.moves, 0);
+  // One message = article + head, path, meta, bubble and receipt nodes.
+  assert.equal(created - before, 6); assert.equal(container.removals, 0); assert.equal(container.moves, 0);
   nodes.forEach((node, index) => { assert.equal(container.children[index], node); assert.equal(node.updates, 0); });
-  assert.equal(nodes[0]?.textContent, records[0]?.text);
+  assert.equal(nodes[0]?.children[1]?.textContent, records[0]?.text);
   container.children.forEach((node) => { node.updates = 0; });
   const receipt = records[23]!.receipts[0]!; receipt.status = "consumed_by_cli"; receipt.updated_at = "2"; records[23]!.updated_at = "2";
   timeline.update(records, room, data);
-  assert.equal(created - before, 1); assert.equal(container.removals, 0);
+  assert.equal(created - before, 6); assert.equal(container.removals, 0);
   container.children.forEach((node, index) => assert.equal(node.updates, index === 23 ? 1 : 0));
   assert.equal(container.children[23]?.dataset.receipt, "CLI 수신 확인");
 });
@@ -109,6 +110,20 @@ test("explicit directory fields drive jargon-free local, remote, group and messa
   for (const value of outputs) for (const banned of ["1:1", "1:N", "로컬", "Host #0", "(Hosted)", "(수동 폴링)"]) assert.equal(value.includes(banned), false);
   assert.equal(translator({ locale: "en" })("응답 없이 작업이 완료되었습니다"), "The turn completed without a reply");
   assert.equal(translator({ strings: { "채팅": "Rooms" } })("채팅"), "Rooms");
+});
+
+test("memberSessionPath builds machine / root folder / branch with worktree dirs", () => {
+  const member = room.members[0]!; const remote = { ...host, is_local: false };
+  const root = { ...contact, workspace_name: "devenv", dir_name: "devenv", branch_name: "develop", is_root: true };
+  assert.equal(memberSessionPath(member, [root], [remote]), "Office / devenv / develop");
+  assert.equal(memberSessionPath(member, [root], [host]), "Office / devenv / develop");
+  const wt = { ...contact, workspace_name: "devenv", dir_name: "agent-zesty", branch_name: "impl/wave2c", is_root: false };
+  assert.equal(memberSessionPath(member, [wt], [host]), "Office / devenv / impl/wave2c (agent-zesty)");
+  assert.equal(memberSessionPath(member, [{ ...wt, branch_name: " " }], [host]), "Office / devenv / agent-zesty");
+  assert.equal(memberSessionPath(member, [{ ...contact, dir_name: "notes", branch_name: "" }], [host]), "Office / notes");
+  assert.equal(memberSessionPath(member, [], [host]), "Office");
+  assert.equal(memberSessionPath(member, [], []), "");
+  assert.equal(memberSessionPath(undefined, [root], [host]), "");
 });
 
 test("manual-poll receipts distinguish pending, CLI-consumed, and rejected delivery", () => {
@@ -387,7 +402,11 @@ test("rejected receipts preserve transport hints and safely display future reaso
       const row = (timeline.element as unknown as StubNode).children[0]!;
       assert.equal(row.dataset.receipt, `${base} (${reason})`);
       assert.ok(row.attributes["aria-label"]!.includes(`${base} (${reason})`));
-      assert.equal(row.children.length, 0);
+      const [head, bubble, receipt] = row.children;
+      assert.equal(row.children.length, 3);
+      assert.equal(receipt!.textContent, `${base} (${reason})`);
+      for (const node of [bubble!, receipt!]) assert.equal(node.children.length, 0, "reason text is never parsed as markup");
+      assert.equal(head!.children.length, 2);
     }
   }
 });
