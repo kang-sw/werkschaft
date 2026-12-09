@@ -12,6 +12,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
+// worktreeReleaseBeforePoolLockAttempt gates the release lock-order test at
+// the point where the pool lock is about to be attempted. It is nil in normal
+// operation and must not be used as a production synchronization mechanism.
+var worktreeReleaseBeforePoolLockAttempt func(string)
+
 // worktreeProfileLookup resolves a profile name at release time. It reports
 // found=false for a name no scope defines any longer, and an error when the
 // profiles could not be resolved at all.
