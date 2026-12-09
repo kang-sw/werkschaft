@@ -521,6 +521,9 @@
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
       "registered_at": "2026-12-08T05:49:19Z"
     },
+    "261209-feat-ws-exec-locked-wave2c-sftp-hash-skip-single-file-sync-and-ux": {
+      "registered_at": "2026-12-09T00:53:48Z"
+    },
     "261209-refactor-lead-playbook-t0-retirement-and-compression": {
       "registered_at": "2026-12-09T00:29:36Z"
     }
