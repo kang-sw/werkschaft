@@ -150,6 +150,9 @@ func TestLockMetricsLeavesLocksResponseUnchanged(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = p.Close() })
 	d, _, _ := metricsFixture(t)
+	// This fixture exercises the default single-slot profile, independent of
+	// the developer machine's configured heavy-lane capacity.
+	d.localLockLanes.profilePath = func() (string, error) { return "", nil }
 	d.SetLockService(wakeLockService{p})
 	before := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:123", "")
 	if before.Code != 200 {

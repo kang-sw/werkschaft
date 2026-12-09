@@ -55,8 +55,8 @@ func TestProjectorUsageCachedLanesOnly(t *testing.T) {
 		if len(got) != 1 || got[0].Attempt != d.Identity().Domain {
 			t.Fatalf("cached lane usage: %+v", got)
 		}
-		if runtime.GOOS == "linux" && (got[0].Unavailable != "" || got[0].MemBytes == 0) {
-			t.Fatalf("live Linux usage: %+v", got[0])
+		if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && (got[0].Unavailable != "" || got[0].MemBytes == 0) {
+			t.Fatalf("live %s usage: %+v", runtime.GOOS, got[0])
 		}
 	}
 	if after := lane.CountFileIO(); after != before || p.rootListings != listings || p.Revision() != rev || fake.snapshots != 0 {

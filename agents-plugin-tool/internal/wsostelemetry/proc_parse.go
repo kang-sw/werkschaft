@@ -59,10 +59,10 @@ func parseProcMemory(data string) (total, used uint64, err error) {
 	return total, total - available, nil
 }
 
-// Count whole disks once. Partitions are names consisting of another listed
-// device plus optional 'p' and digits (sda1, nvme0n1p2, mmcblk0p1). Exclude
-// loop/ram/zram, device-mapper, RAID, optical and floppy devices; their traffic
-// either duplicates backing disks or is not physical block disk traffic.
+// Count whole disks once. Partitions append bare digits to letter-ending disks
+// (sda1, sda12) and 'p' plus digits to digit-ending disks (nvme0n1p2, mmcblk0p1).
+// Exclude loop/ram/zram, device-mapper, RAID, optical and floppy devices; their
+// traffic either duplicates backing disks or is not physical block disk traffic.
 func physicalDisk(name string, devices map[string]struct{}) bool {
 	for _, prefix := range []string{"loop", "ram", "zram", "dm-", "md", "sr", "fd"} {
 		if strings.HasPrefix(name, prefix) {
@@ -76,16 +76,14 @@ func physicalDisk(name string, devices map[string]struct{}) bool {
 	if end == len(name) {
 		return true
 	}
-	// Check every split in a digit suffix: a listed device may itself end
-	// in digits. Parent presence, rather than a guessed device family, wins.
-	for i := end; i < len(name); i++ {
-		if _, ok := devices[name[:i]]; ok {
+	if end > 0 {
+		if _, ok := devices[name[:end]]; ok {
 			return false
 		}
-	}
-	if end > 0 && name[end-1] == 'p' {
-		if _, ok := devices[name[:end-1]]; ok {
-			return false
+		if name[end-1] == 'p' {
+			if _, ok := devices[name[:end-1]]; ok {
+				return false
+			}
 		}
 	}
 	return true
