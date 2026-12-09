@@ -81,6 +81,52 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     return null;
   }
 
+// Tab-local reading positions survive repeated swaps; DOM references never do.
+var BOARD_READING_STORE = "ws.dashboard.board-anchor.v1";
+function boardReadingRows() {
+  try {
+    var rows = JSON.parse(window.sessionStorage.getItem(BOARD_READING_STORE) || "[]");
+    return Array.isArray(rows) ? rows.filter(r => r && typeof r.page === "string" && r.anchor?.v === 1 && typeof r.anchor.key === "string" && Array.isArray(r.anchor.chain) && r.anchor.chain.length <= 3 && r.anchor.chain.every(e => e && Number.isFinite(e.offset) && Number.isFinite(e.rel))).slice(-50) : [];
+  } catch { return []; }
+}
+function boardReadingStore(a) {
+  var page = anchorStoreKey(), rows = boardReadingRows(), row = rows.find(r => r.page === page);
+  if (a) row = { page, anchor: { v: 1, key: a.key, chain: a.chain.map(e => ({ id: e.id || undefined, entry: e.entry || undefined, offset: e.offset, rel: e.rel })), savedAt: Date.now() } };
+  if (!row) return null;
+  rows = rows.filter(r => r.page !== page); rows.push(row);
+  try { window.sessionStorage.setItem(BOARD_READING_STORE, JSON.stringify(rows.slice(-50))); } catch {}
+  return row.anchor;
+}
+function boardReadingSave() {
+  var col = $("bcol");
+  if (!col || !col.isConnected || !col.clientHeight) return;
+  var a = boardReadingCapture(col);
+  if (!a || !a.key) return;
+  boardReadingStore(a); BoardViewport.storeKey(a.key);
+}
+function boardReadingRestore() {
+  if (location.hash) return false;
+  var a = boardReadingStore(null), col = $("bcol");
+  if (!a || !col) return false;
+  var card = anchorNode(a.key);
+  if (!card) return false;
+  // Select hydrates and mounts the saved card. A single later node jump
+  // supersedes that selection, after boot's layout pass has completed.
+  anchorSelect(card, { keep: true, force: true });
+  if (typeof boardOffsetTake === AF) boardOffsetTake(a.key);
+  var g = BoardViewport.generation(), user = anchorUserScroll;
+  requestAnimationFrame(() => {
+    if (g !== BoardViewport.generation() || user !== anchorUserScroll || location.hash || !col.clientHeight) return;
+    var found = boardReadingResolve(a, col);
+    if (found) BoardScroll.restoreReading(found.node, found.entry.offset);
+    else {
+      var e = a.chain[a.chain.length - 1];
+      if (e) BoardScroll.restoreReading(anchorNode(a.key), e.offset + e.rel);
+    }
+  });
+  return true;
+}
+
 const aCls = (e, k) => !!e?.classList?.contains(k);
 function anchorToolbarFace() { var b = window.WsCards?.toolbar?.(); return (b && (b.firstElementChild || b)) || null; }
 function anchorRailInset() { return anchorSized.bar ? anchorSized.bar + 6 : anchorSized.inset; }
@@ -224,6 +270,7 @@ function anchorSettle(before) {
     }
   }
   if (!sk && !BoardViewport.reading()) {
+    if (boardReadingRestore()) return;
     var st = null; try { st = window.sessionStorage.getItem(ANCHOR_STORE); } catch {}
     var sv = st ? anchorNode(st) : null, sn = sv && typeof boardOffsetTake === AF ? boardOffsetTake(st) : null;
     if (sv) { BoardViewport.select(sv, { keep: true, still: false, force: true, jumpOffset: typeof sn === AN ? sn : (typeof sn?.cardOffset === AN ? sn.cardOffset : undefined) }); return; }
@@ -267,6 +314,8 @@ function anchorInit() {
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
+  doc.addEventListener("ws-board-scroll-idle", boardReadingSave);
+  if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("ws-board-scroll-idle", boardReadingSave));
   anchorSettle();
   if (typeof boardDialInit === AF) boardDialInit();
   var bv = BoardViewport, fr = virtualReconcile;

@@ -60,7 +60,7 @@ function historySource(on) {
   if (!on) return `var gaps = function () { return []; }, arm = function () {};`;
   return `function gaps(root) { return Array.from(root.querySelectorAll('.history-gap')); }
     ${['payload', 'refresh', 'shell'].map(n => shipped(WSW, 'stream.js', n)).join('\n')}
-  var loadedRows = new WeakSet(), FOLD_RETRY_MS = 250, trackWatch = function (h) { return h; };
+  var foldEpoch = 0, loadedRows = new WeakSet(), FOLD_RETRY_MS = 250, trackWatch = function (h) { return h; };
     ${shipped(WSW, 'stream-hold.js', 'foldProtected')}
     ${['arm', 'collapse', 'refold'].map(n => shipped(WSW, 'stream-navigation.js', n)).join('\n')}`;
 }
@@ -204,6 +204,9 @@ function boundarySource(opts = {}) {
     anchorSettle=function(){var out=originalSettle.apply(null,arguments);observe();return out;};
     window.__fixture={
       kit:kit,
+      saveReading:function(){boardReadingSave();return boardReadingStore(null);},
+      readingSaved:function(){return boardReadingStore(null);},
+      restoreReading:function(){return boardReadingRestore();},
       // An owner load admitted n (history mode): the fold may return it.
       admitRow:function(n){loadedRows.add(n);},
       reset:function(){
@@ -254,6 +257,7 @@ async function open(viewport, count = 30, opts = {}) {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error' && /ResizeObserver/.test(m.text()))errors.push(m.text());});
+  if(opts.url){await page.route('http://anchor.test/**',route=>route.fulfill({body:'<!doctype html>'}));await page.goto(opts.url);}
   await page.setContent(fixtureHtml(count, opts),{waitUntil:'load'});
   // opts.stubs: /board/topics answers with each stub's full section once the
   // test calls window.__stubOpen().
@@ -286,7 +290,13 @@ async function open(viewport, count = 30, opts = {}) {
   await page.addScriptTag({content:bootstrap(opts)});
   await frames(page,8);
   if(errors.length){await browser.close();assert.deepEqual(errors,[],'shipping source bootstrap');}
-  return {browser,page,errors};
+  const reload=async()=>{
+    await page.reload();
+    await page.setContent(fixtureHtml(count,opts),{waitUntil:'load'});
+    await page.addScriptTag({content:bootstrap(opts)});
+    await frames(page,12);
+  };
+  return {browser,page,errors,reload};
 }
 
 async function landed(page,index=2,late=false) {
