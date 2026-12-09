@@ -805,3 +805,38 @@ return p;`)
 		}
 	})
 }
+
+func TestDoToolDocChildConnectionIdentity(t *testing.T) {
+	s, parent := doTestServer(t)
+	t.Setenv(envHostedSessionKey, "")
+	t.Setenv(envHostedSession, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "workdir-write")
+	child, err := s.sessions.mint(s.root, roleDelegate, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := s.sessions.mint(s.root, roleLeaf, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, child)
+	for _, code := range []string{
+		`return ws.doc({namespace:"git"});`,
+		`return ws.doc({tool:"git.commit"});`,
+		`return ws.doc({tool:"git_commit"});`,
+	} {
+		resp := runDo(t, s, "", code)
+		if responseIsError(resp) || !strings.Contains(doResponseText(resp), "git.commit") {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+	resp := runDo(t, s, leaf, `return ws.doc({tool:"git.commit"});`)
+	if !responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, "")
+	resp = runDo(t, s, "", `return ws.doc({tool:"git.commit"});`)
+	if !responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+}

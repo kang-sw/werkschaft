@@ -285,7 +285,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 
 	if schemaOnly {
-		for _, tool := range s.callDiscoveryTools(callerKey, caller, callerFound) {
+		// Resolve the connection identity only for discovery, never execution.
+		key, entry, found := callerKey, caller, callerFound
+		if strings.TrimSpace(key) == "" {
+			key = s.connectionSessionKey()
+			entry, found = s.lookupSession(key)
+		}
+		for _, tool := range s.callDiscoveryTools(key, entry, found) {
 			if s.connectionDescriptor().aliases.canonical(tool["name"].(string)) != params.Name {
 				continue
 			}
@@ -373,7 +379,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":
 		var names []string
-		for _, tool := range s.callDiscoveryTools(callerKey, caller, callerFound) {
+		// Resolve the connection identity only for discovery, never execution.
+		key, entry, found := callerKey, caller, callerFound
+		if strings.TrimSpace(key) == "" {
+			key = s.connectionSessionKey()
+			entry, found = s.lookupSession(key)
+		}
+		for _, tool := range s.callDiscoveryTools(key, entry, found) {
 			names = append(names, tool["name"].(string))
 		}
 		sort.Strings(names)
