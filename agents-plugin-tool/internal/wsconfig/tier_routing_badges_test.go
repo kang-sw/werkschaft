@@ -91,6 +91,38 @@ func TestSyncTierRoutingBadges(t *testing.T) {
 	if _, ok := cfg[ItemAgentTierRoutingBadges]; ok {
 		t.Fatal("created absent badges")
 	}
+	// Badges stored with no routing key (older binary reset or external edit)
+	// are orphans: recreating their slug must not inherit them.
+	cfg = map[string]json.RawMessage{ItemAgentTierRouting: json.RawMessage(next), ItemAgentTierRoutingBadges: json.RawMessage(`{"new":{"text":"OR","color":"#000000"}}`)}
+	SyncTierRoutingBadges(cfg, nil, nil)
+	if raw, ok := cfg[ItemAgentTierRoutingBadges]; ok {
+		t.Fatalf("absent prior kept orphan: %s", raw)
+	}
+}
+
+func TestSetGlobalTierRoutingIfPrunesBadgesWithoutPriorRouting(t *testing.T) {
+	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	r := NewResolver(opts, nil, nil, nil)
+	path, err := r.StructuredScopePath(ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateConfigFile(path, func(cfg *Config) error {
+		cfg.StructuredOverrides = map[string]json.RawMessage{ItemAgentTierRoutingBadges: json.RawMessage(`{"budget":{"text":"B2","color":"#123456"}}`)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetGlobalTierRoutingIf(json.RawMessage(`{"bundles":{"budget":{"harness":"codex","model":"m"}}}`), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, ok := cfg.StructuredOverrides[ItemAgentTierRoutingBadges]; ok {
+		t.Fatalf("recreated bundle inherited orphan badge: %s", raw)
+	}
 }
 
 func TestTierRoutingBadgesWriters(t *testing.T) {

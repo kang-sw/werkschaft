@@ -104,7 +104,8 @@ type TierBundleRename struct {
 // SyncTierRoutingBadges keeps structured[ItemAgentTierRoutingBadges] in step
 // with structured[ItemAgentTierRouting] inside the locked read-modify-write
 // of the Global config file that just set or removed the routing value. prior
-// is the routing value stored before this write (nil: unknown). In order:
+// is the routing value stored before this write (nil: the key was absent, an
+// empty graph). In order:
 // entries whose slug was not a bundle of prior are dropped as orphans (left by
 // an older binary's edit, so a recreated slug never inherits one); a rename
 // moves the From entry onto To; every entry whose slug is not a bundle of the
@@ -127,13 +128,13 @@ func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.Raw
 		return
 	}
 	changed := false
-	if prior != nil {
-		if before, perr := ParseTierRouting(prior); perr == nil {
-			for slug := range entries {
-				if _, existed := before.Bundles[slug]; !existed {
-					delete(entries, slug)
-					changed = true
-				}
+	// An absent prior (nil) is a known empty graph: every caller reads it from
+	// the loaded file, so badges stored without routing are all orphans.
+	if before, perr := ParseTierRouting(prior); perr == nil {
+		for slug := range entries {
+			if _, existed := before.Bundles[slug]; !existed {
+				delete(entries, slug)
+				changed = true
 			}
 		}
 	}
