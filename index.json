@@ -532,7 +532,14 @@
       }
     },
     "261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds": {
-      "registered_at": "2026-12-09T09:42:27Z"
+      "registered_at": "2026-12-09T09:42:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T10:40:36Z"
+      }
     },
     "261209-feat-daemon-bootup-lazy-restore-and-incremental-indexing": {
       "registered_at": "2026-12-09T02:56:29Z",
@@ -571,9 +578,6 @@
     },
     "261209-feat-universal-fs-cutover-and-lead-delegation-gate": {
       "registered_at": "2026-12-09T09:00:53Z"
-    },
-    "261209-feat-w5090-remote-gocache-trimpath-and-prune": {
-      "registered_at": "2026-12-09T07:33:15Z"
     },
     "261209-feat-wb-reply-panel-pairing": {
       "registered_at": "2026-12-09T02:45:37Z",
