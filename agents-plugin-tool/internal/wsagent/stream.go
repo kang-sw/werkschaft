@@ -294,8 +294,9 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 		replies = silentReplies{}
 	}
 	var evs []Event
-	if m, ok := p.mapper.(*claudeMapper); ok && (replay || p.holder != nil && p.holder.buffered(seq)) {
-		evs = m.mapClaudeLine(line, replies, false)
+	buffered := p.holder != nil && p.holder.buffered(seq)
+	if m, ok := p.mapper.(*claudeMapper); ok && (replay || buffered) {
+		evs = m.mapClaudeLine(line, replies, false, buffered)
 	} else if m, ok := p.mapper.(seqLineMapper); ok {
 		evs = m.mapLineSeq(line, replies, seq)
 	} else {
