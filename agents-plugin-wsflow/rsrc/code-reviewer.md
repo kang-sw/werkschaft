@@ -31,7 +31,8 @@ not you, that discovers it.
 5. Call `{{.McpNamespace}}/path.generate(kind: "review", stems: ["findings"])`
    under your own session key. Write the complete report below to that exact
    path with `{{.McpNamespace}}/path.write`; only the key that generated the
-   cache artifact may write it.
+   cache artifact may write it. The write is one-shot: finish the report before
+   writing; generate a fresh path for a revision.
 
 ## Heuristics
 

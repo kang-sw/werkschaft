@@ -252,3 +252,31 @@ func TestPrecheckExecShellArgumentFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestExecShellFormsValidateBeforeLaunch(t *testing.T) {
+	server, key := newPrecheckServer(t)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"cmd", map[string]any{"cmd": "echo current"}, ""},
+		{"command", map[string]any{"command": "echo legacy"}, ""},
+		{"both", map[string]any{"cmd": "echo current", "command": "echo legacy"}, "mixed argument forms"},
+		{"neither", map[string]any{}, "missing required: cmd"},
+		{"blank cmd", map[string]any{"cmd": "  "}, "cmd must not be empty"},
+		{"blank command", map[string]any{"command": "  "}, "command must not be empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.args["session_key"] = key
+			refusal, ok := server.precheckToolArguments("exec.shell", tc.args)
+			if tc.want == "" {
+				if !ok {
+					t.Fatalf("valid shell form refused: %s", refusal)
+				}
+			} else if ok || !strings.Contains(refusal, tc.want) {
+				t.Fatalf("refusal = %q, want %q", refusal, tc.want)
+			}
+		})
+	}
+}

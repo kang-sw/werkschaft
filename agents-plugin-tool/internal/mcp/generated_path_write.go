@@ -30,6 +30,7 @@ type generatedPathGrant struct {
 	// refuses any file that is not this one.
 	identity os.FileInfo
 	created  time.Time
+	consumed bool
 }
 
 // close releases the held descriptor, if any. The caller holds g.mu or owns
@@ -37,6 +38,7 @@ type generatedPathGrant struct {
 func (g *generatedPathGrant) close() {
 	if g.file != nil {
 		_ = g.file.Close()
+		g.file = nil
 	}
 }
 
@@ -174,12 +176,15 @@ func (g *generatedPathWrites) write(sessionKey, path, content string) error {
 		g.mu.Unlock()
 		return fmt.Errorf("path.write refused: path was not generated for this session key as a writable cache artifact; call path.generate with your own key and return that path to your caller")
 	}
-	delete(g.paths[sessionKey], path)
-	if len(g.paths[sessionKey]) == 0 {
-		delete(g.paths, sessionKey)
+	if grant.consumed {
+		g.mu.Unlock()
+		return fmt.Errorf("path.write refused: one-shot path was already consumed; call path.generate to mint a new path")
 	}
-	g.mu.Unlock()
+	// Retain a tombstone within the existing global 64-entry budget. It
+	// carries no open descriptor after the write and adds no file reads.
+	grant.consumed = true
 	grant.mu.Lock()
+	g.mu.Unlock()
 	defer func() {
 		grant.close()
 		grant.mu.Unlock()

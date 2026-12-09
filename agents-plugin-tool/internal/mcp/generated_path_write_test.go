@@ -149,7 +149,7 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 	}
 	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "second",
-	}); !toolIsError(t, resp) {
+	}); !toolIsError(t, resp) || !strings.Contains(resp, "one-shot path was already consumed; call path.generate") {
 		t.Fatalf("completed grant was not consumed: %s", resp)
 	}
 }
