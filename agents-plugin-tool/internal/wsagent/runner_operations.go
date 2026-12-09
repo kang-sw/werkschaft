@@ -35,23 +35,34 @@ func (r *Runner) Get(id string) (State, error) {
 	if resident && hydrated && st.Status != StatusHandedOff {
 		return r.permissionState(st, rec, wsdashboard.SessionDir(r.opts.Dir, id)), nil
 	}
+	return r.hydrateClosedRecord(id)
+}
+
+// hydrateClosedRecord reads retained evidence outside mu and preserves newer
+// policy mutations when publishing the presentation.
+func (r *Runner) hydrateClosedRecord(id string) (State, error) {
 	rec, loadRev, ok := r.loadClosedRecordWithRev(id)
 	if !ok {
 		return State{}, errUnknown
 	}
 	st, commands := r.closedStateWithCommands(rec)
 	r.mu.Lock()
-	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen &&
+	publish := false
+	if current, exists := r.closedIndex[id]; !r.closing && exists && current.openGen == rec.OpenGen &&
 		current.state.ClosedAt == rec.ClosedAt && current.state.HandedOffAt == rec.HandedOffAt {
 		if current.rev == loadRev {
 			r.storeHydratedClosedLocked(rec, st)
 		} else {
 			st = r.mergeHydratedClosedLocked(id, current, st)
 		}
+		publish = true
 		r.rememberClosedCommandsLocked(id, commands)
 	}
 	r.mu.Unlock()
 	r.pruneClosedBase()
+	if publish {
+		r.wakeSpawnParents(st)
+	}
 	return st, nil
 }
 

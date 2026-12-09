@@ -540,7 +540,9 @@ type Runner struct {
 	summaryLocks  map[string]*sync.Mutex
 	// closedRows caches immutable closed states under mu, until reopened.
 	// Handed-off snapshots still belong to a terminal and are not cached.
-	closedRows map[string]State
+	closedRows             map[string]State
+	closedHydrationPending map[string]bool
+	closedHydrationRunning bool
 	// parked marks the ids of closed that are open, waiting spawned
 	// children with no loop (runner_park.go): their record stays in closed
 	// so every read of a record sees them, and a wake path rehydrates the

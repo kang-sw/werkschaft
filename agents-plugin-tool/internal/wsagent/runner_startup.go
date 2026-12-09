@@ -112,12 +112,10 @@ func (r *Runner) SetAuditSink(sink wsaudit.Sink) { r.opts.AuditSink = sink }
 // daemon calls Start once it holds its lock.
 func (r *Runner) Start(notify func(replyID, project string)) {
 	r.startWithServing(notify, nil)
-	r.hydrateClosedRows()
 }
 
 // StartForPublication waits for held-session recovery before the daemon
-// publishes its endpoint. Deferred processless kicks and closed presentations
-// run once it accepts requests.
+// publishes its endpoint. Deferred processless kicks run once it accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
@@ -129,7 +127,6 @@ func (r *Runner) StartForPublication(notify func(replyID, project string), servi
 		select {
 		case <-serving:
 			r.kickAfterServing()
-			r.hydrateClosedRows()
 		case <-r.quit:
 		}
 	}()
@@ -469,51 +466,6 @@ func (r *Runner) loadClosed(rec Record) {
 	r.indexChildLocked(rec)
 	if dead {
 		r.rememberDeadRefusalLocked(rec.ReplyID, &admissionRefusal{reason: closure.Reason, checkout: closure.Checkout})
-	}
-}
-
-// Hydration reads retained evidence outside the runner lock. A concurrent
-// reopen, close, or forget owns any newer presentation for the same ID.
-func (r *Runner) hydrateClosedRows() {
-	type hydrateItem struct {
-		rec Record
-		rev uint64
-	}
-	r.mu.Lock()
-	items := make([]hydrateItem, 0, len(r.closed))
-	for id, rec := range r.closed {
-		if _, hydrated := r.closedRows[id]; !hydrated {
-			items = append(items, hydrateItem{rec: rec, rev: r.closedIndex[id].rev})
-		}
-	}
-	r.mu.Unlock()
-	for _, item := range items {
-		select {
-		case <-r.quit:
-			return
-		default:
-		}
-		rec := item.rec
-		st, commands := r.closedStateWithCommands(rec)
-		r.mu.Lock()
-		current, stillClosed := r.closed[rec.ReplyID]
-		summary, indexed := r.closedIndex[rec.ReplyID]
-		_, hydrated := r.closedRows[rec.ReplyID]
-		publish := stillClosed && indexed && !hydrated && current.OpenGen == rec.OpenGen &&
-			current.ClosedAt == rec.ClosedAt && current.HandedOffAt == rec.HandedOffAt
-		if publish {
-			if summary.rev == item.rev {
-				r.storeHydratedClosedLocked(rec, st)
-			} else {
-				st = r.mergeHydratedClosedLocked(rec.ReplyID, summary, st)
-			}
-			r.rememberClosedCommandsLocked(rec.ReplyID, commands)
-		}
-		r.mu.Unlock()
-		r.pruneClosedBase()
-		if publish {
-			r.wakeSpawnParents(st)
-		}
 	}
 }
 

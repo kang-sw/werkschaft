@@ -592,9 +592,15 @@ func TestClosedRetentionRestartSnapshotEvidenceAndCommands(t *testing.T) {
 
 	r.Start(nil)
 	t.Cleanup(r.Close)
-	// Startup hydrates only warm (<24h) rows, skipping the >24h cold lead.
-	if got := reads.Load(); got != 2 {
-		t.Fatalf("startup snapshot reads = %d, want 2 (warm rows only)", got)
+	// Startup leaves all closed presentations cold.
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("startup snapshot reads = %d, want 0", got)
+	}
+
+	for _, id := range []string{warmLead.ReplyID, warmChild.ReplyID} {
+		if _, err := r.Get(id); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// lastCommands still inherits commands from the >24h cold lead after restart,
