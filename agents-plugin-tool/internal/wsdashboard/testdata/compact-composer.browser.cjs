@@ -65,6 +65,19 @@ async function run(theme) {
       assert.equal(emb.h, 'claude');
       assert.equal(emb.text, '', 'the label renders from .hb[data-h]::before, not text');
       assert.equal(emb.before, '"Cl"', 'the canonical table renders the label');
+      // OpenRouter must render the canonical .hb colors, not a local brand override.
+      const orEmb = await page.evaluate(() => {
+        const cc = window.__cc;
+        cc.setSelection({ harness: 'openrouter', model: 'claude-sonnet-4-6-experimental-long-name', effort: 'xhigh' });
+        const e = cc.emblem;
+        const s = { h: e.dataset.h, before: getComputedStyle(e, '::before').content, bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color };
+        cc.setSelection({ harness: 'claude', model: 'claude-sonnet-4-6-experimental-long-name', effort: 'xhigh' });
+        return s;
+      });
+      assert.equal(orEmb.h, 'openrouter');
+      assert.equal(orEmb.before, '"OR"');
+      assert.equal(orEmb.bg, 'rgb(91, 91, 214)', 'the compact composer uses the canonical .hb[data-h=openrouter] background #5b5bd6');
+      assert.equal(orEmb.fg, 'rgb(255, 255, 255)', 'the compact composer uses the canonical .hb[data-h=openrouter] foreground');
       const m = await page.evaluate(() => {
         const cc = window.__cc, r = n => n.getBoundingClientRect();
         const el = cc.el;

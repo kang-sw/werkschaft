@@ -61,9 +61,10 @@ func TestHarnessBadgeCanonicalTable(t *testing.T) {
 		`.hb[data-h="werk_openai"]::before { content: "Wk"; }`,
 		`.hb[data-h="openrouter"]::before { content: "OR"; }`,
 	)
-	// Drift guard: no module may re-declare a harness table on .hud-emblem,
-	// and the shared geometry hook must not carry its own background again.
-	lacks(t, "drift", css, `hud-emblem[data-h`)
+	// Drift guard: no module may re-declare a harness table on .hud-emblem or
+	// .cc-emblem, and the shared geometry hook must not carry its own
+	// background again.
+	lacks(t, "drift", css, `hud-emblem[data-h`, `cc-emblem[data-h`)
 	composer := mustAsset(t, "dashboard-composer.css")
 	lacks(t, "drift", composer, `hud-emblem[data-h`)
 	base := ".hud-emblem { position: relative;"
