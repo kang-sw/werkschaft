@@ -498,7 +498,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
       lblSpan.className = "wsv-deep-label";
       let prefix = viewT("js.wb.view.deep.prefix");
       let rawSum = (el.getAttribute("summary") || "").trim();
-      lblSpan.textContent = !rawSum ? prefix : (rawSum.indexOf(prefix) === 0 ? rawSum : prefix + ": " + rawSum);
+      lblSpan.textContent = rawSum ? el.getAttribute("summary")! : prefix;
       trigLeft.appendChild(caret);
       trigLeft.appendChild(lblSpan);
       trigBtn.appendChild(trigLeft);

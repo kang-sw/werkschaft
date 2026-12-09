@@ -59,7 +59,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - When code and docs disagree or intent is unclear, ask {{.ExploreAgent}} to investigate, trace rationale via `{{.McpNamespace}}/rationale.query` (`{{.McpNamespace}}/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
 - **Blocker check:** when the user asks whether the discussion is blocked, separate user-blocking design questions from autonomous work (code hygiene, implementation-detail cleanup) and ticket-capture gaps using only the conversation and already-loaded context; report the blocking questions, the autonomous work, any capture gaps, and the best next workflow step without editing files or starting new investigation.
-- Propose `{{.SkillNamespace}}:lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
+- Propose `{{.SkillNamespace}}:lead-mockup` (`{{.McpNamespace}}/playbook.read(name: "lead-mockup")`) for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
 ### Explanations and writing
 
@@ -118,7 +118,7 @@ Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 - `{{.McpNamespace}}/path.generate`: reserve a writable worktree path for large artifacts and relay it with a summary.
 - `{{.McpNamespace}}/api.list`: look up cached API docs under `ai-docs/.deps`. For external API questions, check official documentation for the exact library and version and cite it.
 - `{{.McpNamespace}}/runtime.read`: check runtime or harness capabilities only when a step needs one.
-- Workflow knobs, delegation posture, or standing preferences → `{{.SkillNamespace}}:lead-tune`.
+- Workflow knobs, delegation posture, or standing preferences → `{{.SkillNamespace}}:lead-tune` (`{{.McpNamespace}}/playbook.read(name: "lead-tune")`).
 - Look up unknown tickets via `tickets.query` before searching files.
 
 ### Notes and agenda

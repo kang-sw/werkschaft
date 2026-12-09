@@ -737,3 +737,11 @@ test("classic bootstrap exposes exactly four keys, shares Mermaid queue and cons
   assert.deepEqual(f.observations[0]!.options, { attributes: true, attributeFilter: ["data-theme"] });
   await shared.lock;
 });
+
+test("deep summary preserves author text and uses a neutral fallback", t => {
+  const f = fixture(t);
+  for (const summary of ["Custom heading", "  Custom heading  ", "", "   "]) {
+    const { root } = f.mount('<ws:view><v:deep summary="' + summary + '">Body</v:deep></ws:view>');
+    assert.equal(requireNode(root, ".wsv-deep-label").textContent, summary.trim() ? summary : "Details");
+  }
+});

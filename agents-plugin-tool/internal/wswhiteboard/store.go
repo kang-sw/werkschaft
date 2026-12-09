@@ -706,6 +706,11 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		return out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
+	for _, item := range work.Items {
+		if item.Class == ClassPolicy && item.Status == StatusCommented && item.Changed == work.Seq {
+			out.Info = joinInfo(out.Info, fmt.Sprintf("Policy %s recorded as commented; answer the note, then use <wb:patch id=%q status=\"open\"/> or add a follow-up ask if still waiting on the owner.", FormatID(item.ID), strconv.Itoa(item.ID)))
+		}
+	}
 	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
 	// work is already a deep private copy, including when state is a shared
 	// cache read. Commit only to this caller's header, never the cache's.

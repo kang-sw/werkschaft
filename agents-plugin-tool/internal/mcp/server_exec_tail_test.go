@@ -176,3 +176,19 @@ func TestFormatHostedViewReadHints(t *testing.T) {
 		})
 	}
 }
+
+func TestExecEmptyOutputWording(t *testing.T) {
+	for _, state := range []string{execjob.HostedRunning, execjob.HostedExited, execjob.HostedStopped, execjob.HostedFailed, execjob.HostedLost} {
+		t.Run(state, func(t *testing.T) {
+			v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{State: state}}
+			got := formatHostedView(v, execjob.Slice{}, "")
+			want := "no output.\n"
+			if state == execjob.HostedRunning {
+				want = "no output yet.\n"
+			}
+			if !strings.HasSuffix(got, want) {
+				t.Fatalf("got %q, want suffix %q", got, want)
+			}
+		})
+	}
+}
