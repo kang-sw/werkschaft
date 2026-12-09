@@ -162,7 +162,9 @@ async function checkWindows(page, tag) {
     // Which ticks render depends on the wall clock: lkTicks drops one within ~20 px of the right
     // edge, the renderer hides one within 3.5% of NOW, and a narrow track keeps fewer (9h desktop
     // can end at 55%, mobile 1h can show one). So no tick count or runway floor holds at every
-    // clock. What does hold: every rendered tick sits strictly inside the track.
+    // clock. What does hold: at least one tick renders, and every rendered tick sits strictly
+    // inside the track (an empty list would pass the every() on its own).
+    assert.ok(g.ticks.length >= 1, `${tag} ${h}h: at least one tick renders`);
     assert.ok(g.ticks.every(p => p > 0 && p < 100), `${tag} ${h}h: ticks inside the track (${JSON.stringify(g.ticks)})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
