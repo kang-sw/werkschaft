@@ -195,6 +195,9 @@ func semanticEffects(before, after *State) []Effect {
 			case EntryAgent:
 				e.Kind, e.Field, e.After = "log", "text", entry.Text
 				e.Role, e.About = entry.Role, entry.About
+				if entry.IsReply() {
+					e.ForPanel, e.ForEntry = entry.ForPanel, entry.ForEntry
+				}
 				out = append(out, e)
 			}
 		}

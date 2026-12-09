@@ -24,6 +24,7 @@ func (s *Server) recordWhiteboardEffects(key string, effects []wswhiteboard.Effe
 	for i := range effects {
 		e := &effects[i]
 		e.Topic = wslive.ScrubSessionKeys(e.Topic, key)
+		e.ForPanel = wslive.ScrubSessionKeys(e.ForPanel, key)
 		e.Before = wslive.ScrubSessionKeys(e.Before, key)
 		e.After = wslive.ScrubSessionKeys(e.After, key)
 	}

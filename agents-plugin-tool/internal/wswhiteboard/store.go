@@ -660,7 +660,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		return out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
-	out.Warnings = changedViewWarnings(state, work)
+	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
 	// work is already a deep private copy, including when state is a shared
 	// cache read. Commit only to this caller's header, never the cache's.
 	*state = *work
@@ -870,6 +870,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	// Capture command/coalescing changes before archive maintenance: eviction
 	// still changes the authoritative board, but is not a user-command effect.
 	out.Effects = append(out.Effects, semanticEffects(previous, work)...)
+	// All command comparisons are complete before pairing edits entry values.
+	finishReplyPairings(work, &out)
 	stampEffectLabels(out.Effects, work)
 	work.evictArchive()
 	work.pruneLabels()
