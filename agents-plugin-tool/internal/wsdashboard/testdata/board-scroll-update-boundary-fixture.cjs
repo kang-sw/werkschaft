@@ -57,7 +57,7 @@ section.topic { background: var(--wb-card); border-radius: var(--wb-radius); mar
 // opts.history ships the real auto-fold (arm/collapse/refold and the gap
 // helpers it calls) instead of the inert adapters.
 function historySource(on) {
-  if (!on) return `var gaps = function () { return []; }, arm = function () {};`;
+  if (!on) return `var foldEpoch = 0, gaps = function () { return []; }, arm = function () {};`;
   return `function gaps(root) { return Array.from(root.querySelectorAll('.history-gap')); }
     ${['payload', 'refresh', 'shell'].map(n => shipped(WSW, 'stream.js', n)).join('\n')}
   var foldEpoch = 0, loadedRows = new WeakSet(), FOLD_RETRY_MS = 250, trackWatch = function (h) { return h; };
