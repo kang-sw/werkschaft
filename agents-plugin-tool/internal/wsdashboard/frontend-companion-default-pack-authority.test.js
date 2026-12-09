@@ -97,8 +97,9 @@ test("batch-final laptop landings use latest lead facts after phone/swap accepta
       f.ctx.lead.phase = "tool";
       const events = [phone ? event("brain:phase", { next: "idle" }) : event("session:switch", { changed: true }),
         event("lead:state_change", { phase: "tool" })];
-      assert.equal(f.tick(0, reverse ? events.reverse() : events).base.clip, phone ? "phone_putdown" : "laptop_swap");
-      assert.equal(f.tick(phone ? 1380 : 1120).base.clip, "laptop_work");
+      const clip = f.tick(0, reverse ? events.reverse() : events).base.clip;
+      assert.ok(phone ? clip === "phone_putdown" : f.run(`isLaptopSwapClip(${JSON.stringify(clip)})`));
+      assert.equal(f.tick(phone ? 1380 : f.inspect(`DUR.${clip}`)).base.clip, "laptop_work");
       assert.equal(f.inspect("state.holdingPhone"), false);
     }
   }
@@ -487,3 +488,60 @@ test("pending cue survives missing base and batches respect the spawn cap", () =
   const second = JSON.parse(JSON.stringify(f.run('buildMixerState()')));
   assert.equal(second.spawns.length, 5);
 });
+
+const swapVariants = [["laptop_swap", 2000, 800], ["laptop_swap_1", 1800, 640], ["laptop_swap_2", 2140, 880]];
+
+test("session swaps choose all variants without immediate repeats", () => {
+  const f = fixture();
+  const seen = new Set();
+  let previous;
+  // Both ends of the random pool remain deterministic and exercise exclusion.
+  for (const random of [0, 0, 0.999, 0, 0.999, 0]) {
+    f.run(`Math.random = () => ${random}`);
+    const out = f.send("session:switch", { changed: true });
+    assert.notEqual(out.base.clip, previous);
+    assert.ok(swapVariants.some(([clip]) => clip === out.base.clip));
+    seen.add(out.base.clip);
+    previous = out.base.clip;
+    f.tick(5000);
+  }
+  assert.deepEqual([...seen].sort(), swapVariants.map(([clip]) => clip).sort());
+  for (const clip of [null, undefined, "laptop_swap_3", "idle"]) {
+    assert.equal(f.run(`isLaptopSwapClip(${JSON.stringify(clip) ?? 'undefined'})`), false);
+  }
+});
+
+for (const [index, [clip, duration, markMs]] of swapVariants.entries()) {
+  for (const mode of ["mark", "fallback", "preempt"]) test(`${clip} commits once on ${mode}`, () => {
+    const f = fixture();
+    let commits = 0;
+    f.ctx.swapLaptop = () => { commits++; };
+    f.run(`Math.random = () => ${(index + 0.1) / 3}`);
+    const out = f.send("session:switch", { changed: true });
+    assert.equal(out.base.clip, clip);
+    assert.equal(out.base.crossfadeMs, 80);
+    assert.equal(f.inspect('state.queue[0].ms'), duration);
+    const raw = JSON.parse(fs.readFileSync(path.join(PACK, `clips-v2/${clip}.clip2.json`), "utf8"));
+    let at = 0, mark;
+    for (const step of raw.steps) {
+      if (step[0] === "at") at = step[1];
+      if (step[0] === "mark" && step[1] === "swap_laptop") mark = at;
+    }
+    assert.equal(mark * 1000, markMs);
+    f.tick(markMs - 1);
+    assert.equal(commits, 0);
+    if (mode === "mark") {
+      f.tick(1, [event("clip:mark", { clip, mark: "swap_laptop" })]);
+    } else if (mode === "fallback") {
+      f.tick(360);
+      assert.equal(commits, 0);
+      f.tick(1);
+    } else {
+      f.send("lead:permission_wait");
+    }
+    assert.equal(commits, 1);
+    f.send("clip:mark", { clip, mark: "swap_laptop" });
+    f.tick(duration);
+    assert.equal(commits, 1);
+  });
+}
