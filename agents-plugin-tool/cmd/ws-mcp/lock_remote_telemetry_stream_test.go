@@ -217,6 +217,9 @@ func TestTelemetryWindowsCachedBinary(t *testing.T) {
 	for _, mode := range []string{"cached", "empty", "stale"} {
 		t.Run(mode, func(t *testing.T) {
 			f := telemetryStreamFixture(t)
+			// UserCacheDir uses HOME on macOS, XDG_CACHE_HOME on Linux, and
+			// LOCALAPPDATA on Windows. Isolate all three between cache modes.
+			t.Setenv("HOME", t.TempDir())
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
 			t.Setenv("LOCALAPPDATA", t.TempDir())
 			t.Setenv("LOCK_BOOTSTRAP_WINDOWS", "1")
