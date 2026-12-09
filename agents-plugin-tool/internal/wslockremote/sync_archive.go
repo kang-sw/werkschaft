@@ -67,7 +67,21 @@ func writeTarBumped(ctx context.Context, dst io.Writer, root string, entries []e
 		if bumped[e.Path] {
 			actual.Mtime++
 		}
-		if actual != e {
+		if e.Type == "dir" {
+			// Tolerate directory mtime and mode drift: on NTFS a directory's
+			// mtime moves on transient child churn (temp files, antivirus, editor
+			// metadata) between the initial walk and this re-stat, builds never
+			// depend on directory mtimes, the remote worker applies directory
+			// metadata from the manifest (serveSftpPush), and the unpacked
+			// per-file path already skips directories entirely (pushSftp).
+			// Only a type replacement (a directory swapped for a file or
+			// symlink) is a real structural conflict.
+			if actual.Type != e.Type {
+				return fmt.Errorf("source changed during sync: %q", e.Path)
+			}
+		} else if actual != e {
+			// Regular files and symlinks keep strict full-struct enforcement,
+			// preserving racy bump mirroring and file-modification detection.
 			return fmt.Errorf("source changed during sync: %q", e.Path)
 		}
 		h := &tar.Header{Name: e.Path, Mode: int64(e.Mode), ModTime: time.Unix(e.Mtime, 0), Size: e.Size, Format: tar.FormatPAX}
