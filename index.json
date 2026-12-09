@@ -531,7 +531,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T02:43:05Z"
+        "touched_at": "2026-12-09T02:43:23Z",
+        "impl": {
+          "branch": "impl/develop/alone-smell-avoid"
+        }
       }
     },
     "261209-refactor-lead-playbook-t0-retirement-and-compression": {
