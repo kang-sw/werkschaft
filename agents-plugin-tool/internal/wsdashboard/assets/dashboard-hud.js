@@ -674,7 +674,10 @@
       var seen = Object.create(null);
       hudXkRoots = hud.roots.length;
       hudXkOwners = hudXk && hudXkRoots ? XB.byOwner(hudXk.groups()) : new Map();
-      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen, hudXkOwners.get(rid), null, "");
+      // Lead-owned groups key on the session reply-id the page script holds as
+      // its rid global (data-rid); read it defensively so the fragment also
+      // evaluates where that global is absent instead of throwing.
+      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen, typeof rid !== "undefined" ? hudXkOwners.get(rid) : null, null, "");
       Object.keys(hudRegistry).forEach(function (id) { if (!seen[id]) delete hudRegistry[id]; });
       hudUpdateFolded(rootsEl, hud.roots.length > 0 ? hud.folded : 0);
     }
