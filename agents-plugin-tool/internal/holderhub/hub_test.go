@@ -498,3 +498,21 @@ func TestDeadDiscoveryDoesNotPoisonCensus(t *testing.T) {
 		})
 	}
 }
+
+// Fixture RPCs are independent of the hub lifecycle.
+func callContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+
+func TestCloseCancelsCallContext(t *testing.T) {
+	h := New(Options{Legacy: wsholder.New(wsholder.Options{Dir: t.TempDir()})})
+	ctx, cancel := h.callContext()
+	defer cancel()
+	scan, stop := h.scanContext(time.Hour)
+	defer stop()
+	h.Close()
+	// Close synchronously cancels the parent; no scheduler or wall-clock wait.
+	if ctx.Err() != context.Canceled || scan.Err() != context.Canceled {
+		t.Fatalf("call=%v scan=%v", ctx.Err(), scan.Err())
+	}
+}

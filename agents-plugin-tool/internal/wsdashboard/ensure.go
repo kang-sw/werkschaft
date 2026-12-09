@@ -305,7 +305,7 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 	if rechecked, err := readEndpoint(opts.Dir, 0); err != nil || rechecked != current {
 		return errors.New("dashboard: predecessor endpoint changed before drain")
 	}
-	fmt.Fprintf(logw, "dashboard: successor %s ready; requesting shutdown of daemon %s\n", opts.Version, health.Version)
+	fmt.Fprintf(logw, "dashboard: successor %s preflight admitted; requesting shutdown of daemon %s\n", opts.Version, health.Version)
 	if err := RequestShutdown(ctx, client, current); err != nil {
 		return fmt.Errorf("dashboard: authenticated drain uncertain: %w", err)
 	}

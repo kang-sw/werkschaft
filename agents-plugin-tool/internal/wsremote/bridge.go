@@ -40,6 +40,7 @@ type BridgeOptions struct {
 	MeshDirectoryDebounceDelay time.Duration
 	MeshDirectoryDebounceMax   time.Duration
 	Logf                       func(string, ...any)
+	CloseTimeout               time.Duration
 	RetryInitial               time.Duration
 	RetryMax                   time.Duration
 	AckTimeout                 time.Duration
@@ -303,13 +304,35 @@ func (b *Bridge) Close() error {
 		b.cancel()
 	}
 	b.mu.Unlock()
-	err := b.deploy.Close()
-	if started {
-		<-b.done
-		b.workers.Wait()
-	} else {
-		err = errors.Join(err, b.local.Close())
+	budget := b.opts.CloseTimeout
+	if budget <= 0 {
+		budget = 5 * time.Second
 	}
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	joined := make(chan error, 1)
+	go func() {
+		var err error
+		if b.deploy != nil {
+			err = b.deploy.Close()
+		}
+		if started {
+			<-b.done
+			b.workers.Wait()
+		} else if b.local != nil {
+			err = errors.Join(err, b.local.Close())
+		}
+		joined <- err
+	}()
+	var err error
+	select {
+	case err = <-joined:
+	case <-timer.C:
+		if b.opts.Logf != nil {
+			b.opts.Logf("wsremote: shutdown join deadline expired after %s", budget)
+		}
+	}
+
 	b.clearAttachmentRelay()
 	return err
 }

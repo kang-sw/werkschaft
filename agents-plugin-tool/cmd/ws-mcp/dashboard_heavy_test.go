@@ -189,7 +189,7 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 	if err := waitExit(t, serve, 10*time.Second); err != nil {
 		t.Fatalf("serve exit: %v", err)
 	}
-	if !strings.Contains(diagnostics.String(), "ready; requesting shutdown of daemon 0.0.1") {
+	if !strings.Contains(diagnostics.String(), "preflight admitted; requesting shutdown of daemon 0.0.1") {
 		t.Fatal("direct serve did not report successor readiness before requesting drain")
 	}
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.Version != version {

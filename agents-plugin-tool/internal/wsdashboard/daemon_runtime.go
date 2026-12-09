@@ -344,6 +344,8 @@ func (d *Daemon) Done() <-chan struct{} { return d.done }
 // for it.
 func (d *Daemon) Close() {
 	d.closeOnce.Do(func() {
+		closeStart := time.Now()
+		phaseStart := closeStart
 		close(d.stop)
 		d.closeMeetings()
 		d.cancelCompanionStudioStops()
@@ -375,6 +377,8 @@ func (d *Daemon) Close() {
 			d.leadNudges.Close()
 		}
 		d.acks.close()
+		setupMS := time.Since(phaseStart).Milliseconds()
+		phaseStart = time.Now()
 		// Shutdown closes the listener at once, so no new session or page
 		// connects, and the hosted sessions drain meanwhile (proxy.go):
 		// the whole stop stays under the successor's lock wait.
@@ -398,6 +402,8 @@ func (d *Daemon) Close() {
 		// scheduled would leave the port bound past Close, so a restart could
 		// not rebind it. Closing it here makes Close release the port.
 		_ = d.listener.Close()
+		httpMS := time.Since(phaseStart).Milliseconds()
+		phaseStart = time.Now()
 		d.closeDevAssets()
 		// The web card listeners, foreign schedule, and agent/holder teardown
 		// are independent; keep holders.Close after agents.Close so a
@@ -423,6 +429,8 @@ func (d *Daemon) Close() {
 			}
 		}()
 		teardownWG.Wait()
+		teardownMS := time.Since(phaseStart).Milliseconds()
+		phaseStart = time.Now()
 		// Flush and join async index reread workers (bypassing per-session
 		// cooldowns) after HTTP, poller, web, foreign, and agent callbacks have
 		// stopped, and strictly before audit/SQLite teardown so pending
@@ -430,6 +438,8 @@ func (d *Daemon) Close() {
 		if d.index != nil {
 			d.index.Close()
 		}
+		indexMS := time.Since(phaseStart).Milliseconds()
+		phaseStart = time.Now()
 		// After the runner and holders let go, so no capture appends race
 		// the final flush. Each store teardown below is independent, so run
 		// them in parallel before removing the endpoint and releasing the lock.
@@ -462,6 +472,8 @@ func (d *Daemon) Close() {
 				fmt.Fprintf(d.log, "dashboard: flush werk usage: %v\n", err)
 			}
 		}
+		flushMS := time.Since(phaseStart).Milliseconds()
+		phaseStart = time.Now()
 		// Close SQLite only after every HTTP route, poller, ack checker,
 		// usage probe, runner, and BeforeUnlock hook (including tracker
 		// hooks) has drained, and strictly before releasing dashboard.lock
@@ -480,6 +492,7 @@ func (d *Daemon) Close() {
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
+		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
 		if d.endLog != nil {
 			d.endLog()

@@ -40,7 +40,7 @@ const DefaultLockWait = 5 * time.Second
 // the single-instance lock while a busy predecessor drains sessions and flushes
 // stores before unlocking. Kept separate from DefaultLockWait so proxy drain
 // and credential budgets derived from DefaultLockWait stay tight.
-const SuccessorLockWait = 30 * time.Second
+const SuccessorLockWait = 75 * time.Second
 
 const (
 	lockRetryDelay   = 50 * time.Millisecond

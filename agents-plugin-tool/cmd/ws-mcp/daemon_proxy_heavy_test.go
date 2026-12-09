@@ -265,7 +265,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		return true
 	})
 	diagnostics, err := os.ReadFile(filepath.Join(h.dir, "dashboard.log"))
-	if err != nil || !strings.Contains(string(diagnostics), "ready; requesting shutdown of daemon "+version) {
+	if err != nil || !strings.Contains(string(diagnostics), "preflight admitted; requesting shutdown of daemon "+version) {
 		t.Fatalf("LAN change did not report successor readiness before requesting drain: %v", err)
 	}
 	for name, c := range map[string]*hostedConn{"before": before, "trigger": trigger} {
