@@ -264,6 +264,33 @@
   function lkIsKo() { return String(document.documentElement.lang || "").toLowerCase().indexOf("ko") === 0; }
   function lkL(ko, en) { return lkIsKo() ? ko : en; }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
+  // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
+  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {};
+  function lkSeriesCollect() {
+    if (!lk.open || document.hidden) return;
+    var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
+    Object.keys(hosts).forEach(function (id) {
+      var m = hosts[id], ring = lkSeries[id] || [];
+      if (Array.isArray(m.series)) ring = m.series.slice();
+      else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { return j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
+        var ts = Date.parse(m.sampled_at) || now;
+        if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
+      }
+      lkSeries[id] = ring.filter(function (p) { return p === null || p.ts >= now - LK_SERIES_MS && p.ts <= now; }).slice(-57601);
+    });
+  }
+  function lkSeriesPath(series, key, b, ceiling, area) {
+    var out = "", prev = null, open = false, lastX = 0;
+    function close() { if (open && area) out += " L" + lastX + ",100 Z"; open = false; }
+    series.forEach(function (p) {
+      if (!p || p.ts < b.viewStart || p.ts > b.viewEnd || lkNum(p[key]) == null) { close(); prev = null; return; }
+      if (prev && p.ts - prev.ts > LK_GAP_MS) close();
+      var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
+      out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
+      open = true; lastX = x; prev = p;
+    });
+    close(); return out;
+  }
   // --- end lk telemetry pure helpers
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
@@ -336,16 +363,10 @@
 
   // Applies a fresh (or cleared) lk.metrics to the pill and, while open, the modal.
   function lkMetricsApply() {
+    lkSeriesCollect();
     lkTrigSync();
     var E = lk.E;
     if (!lk.open || !E) return;
-    var has = !!(lk.metrics && lk.metrics.hosts);
-    // The slot label column widens for the readout, which moves the track: re-lay once.
-    if (E.scroll.classList.contains("has-tele") !== has) {
-      E.scroll.classList.toggle("has-tele", has);
-      lkRenderTimeline();
-      return;
-    }
     lkMetricsPatch();
   }
   // One request at a time; 404 (no collector yet) backs off for 5 min, 503 and
@@ -452,6 +473,7 @@
     lkLoad();
     lkTimerSync();
     lkMetricsSync();
+    /* TEMP MOCK PREVIEW START */ lkMockSync(); /* TEMP MOCK PREVIEW END */
     try { lk.E.modal.focus({ preventScroll: true }); } catch (x) {}
   }
   function lkClose(refocus) {
@@ -465,6 +487,7 @@
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();
     lkMetricsSync();
+    /* TEMP MOCK PREVIEW START */ lkMockSync(); /* TEMP MOCK PREVIEW END */
     if (refocus) lkTrig.focus();
   }
 
@@ -558,6 +581,14 @@
             session_path: { root_dir: "devenv", branch: "impl/develop/prior-" + i, lead_label: "prior-" + i, subagents: [] } });
         }
       }
+      if (h.status === "connected") for (var hour = 2; hour < 24; hour += 2) {
+        var prior = Object.assign({}, history.filter(function (j) { return j.host_id === h.id; })[0]);
+        prior.attempt_id += "-" + hour;
+        prior.started_at = t0 - hour * 3600000;
+        prior.finished_at = prior.started_at + (8 + hour % 7) * 60000;
+        prior.duration_ms = prior.finished_at - prior.started_at;
+        history.push(prior);
+      }
       for (i = 0; i < h.queued; i++) {
         queued.push({ attempt_id: "mock-" + h.id + "-q" + i, host_id: h.id, queue_position: i + 1, enqueued_at: t0 - (40 + 35 * i) * 1000, command: "go test ./pkg" + i, cancelable: false, priority: i ? "" : "user",
           cwd: "D:\\Workspace\\Repos\\.ws-worktrees\\devenv\\queued-" + i, session_path: { root_dir: "devenv", branch: "impl/develop/queued-" + i, lead_label: "queued-" + i, subagents: [] } });
@@ -569,6 +600,21 @@
   // Smooth pseudo-noise in [-amp, amp]: two sines, so it drifts instead of flickering.
   function lkMockWave(t, seed, amp) { return (Math.sin(t / 2300 + seed) + Math.sin(t / 811 + seed * 2.3) * 0.4) / 1.4 * amp; }
   function lkMockClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  var lkMockSeriesCache = {};
+  function lkMockHistory(h, scn, now) {
+    var key = scn + ":" + h.id, cached = lkMockSeriesCache[key];
+    var view = lk.view || { active: [], history: [] }, jobs = view.active.concat(view.history).filter(function (j) { return j.host_id === h.id; });
+    if (!cached) cached = lkMockSeriesCache[key] = { series: [], end: now - LK_SERIES_MS - 15000 };
+    for (var ts = cached.end + 15000; ts <= now; ts += 15000) {
+      var busy = jobs.some(function (j) { return ts >= j.started_at && ts <= (j.finished_at || now); });
+      if (h.domain === "remote" && !busy) continue;
+      var wave = lkMockWave(ts / 10, h.cpu, 8), load = busy ? 1 : 0.22;
+      cached.series.push({ ts: ts, cpu_pct: lkMockClamp(h.cpu * load + wave, 2, 99), mem_pct: lkMockClamp(h.mem / h.total * 100 + wave * 0.25, 1, 99), disk_read_bps: h.r * LK_MIB * load * (1 + wave / 20), disk_write_bps: h.w * LK_MIB * load * (1 + wave / 20) });
+    }
+    cached.end += Math.floor((now - cached.end) / 15000) * 15000;
+    cached.series = cached.series.filter(function (p) { return p.ts >= now - LK_SERIES_MS; });
+    return cached.series;
+  }
   function lkMockMetrics(scn) {
     var t = Date.now(), iso = new Date(t).toISOString().replace(/\.\d+Z$/, "Z"), hosts = {}, local = null;
     LK_MOCK_SPEC[scn].forEach(function (h, hi) {
@@ -593,6 +639,8 @@
         o.slots[key] = m;
         if (sp.ext) o.external_active.push({ slot: key, attempt_id: m.attempt_id });
       });
+      o.series = lkMockHistory(h, scn, t).slice();
+      if (h.domain !== "remote" || h.slots.some(function (sp) { return sp.busy; })) o.series.push({ ts: t, cpu_pct: o.cpu_pct, mem_pct: o.mem_pct, disk_read_bps: o.disk_read_bps, disk_write_bps: o.disk_write_bps });
       hosts[h.id] = o;
       if (h.id === "local") local = o;
     });
@@ -606,13 +654,14 @@
     lkMetricsApply();
   }
   function lkMockSync() {
-    var want = lk.mock !== "off" && !document.hidden;
+    var want = lk.mock !== "off" && lk.open && !document.hidden;
     if (want && !lk.mM2) lk.mM2 = setInterval(lkMockTick, 1500);
     else if (!want && lk.mM2) { clearInterval(lk.mM2); lk.mM2 = 0; }
   }
   function lkMockSet(scn) {
     if (LK_MOCK_SCN.indexOf(scn) < 0) scn = "off";
     lk.mock = scn;
+    lkSeries = {}; lkMockSeriesCache = {};
     try { if (scn === "off") sessionStorage.removeItem(LK_MOCK_KEY); else sessionStorage.setItem(LK_MOCK_KEY, scn); } catch (x) {}
     lk.sel = "";
     lk.qHost = "";

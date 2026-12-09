@@ -1902,3 +1902,42 @@
   box-shadow: inset 3px 0 0 var(--wb-warn);
   word-break: break-word;
 }
+
+/* Shared coordinates for the axis, resource band and compact slot rows. */
+.lk-tl-scroll, .lk-tl-scroll.has-tele { --lk-label-w: 204px; --lk-slot-h: 46px; --ycol-w: calc(var(--lk-label-w) + 10px); }
+.lk-sticky-axis, .lk-slot-row, .lk-host-graph-row { grid-template-columns: var(--lk-label-w) minmax(0, 1fr); }
+.lk-slot-row, .lk-slot-row.has-active, .lk-slot-track { height: var(--lk-slot-h); min-height: var(--lk-slot-h); max-height: var(--lk-slot-h); }
+.lk-slot-label { min-width: 0; box-sizing: border-box; overflow: hidden; }
+.lk-slot-top, .lk-slot-m { flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.lk-slot-top { height: 16px; }
+.lk-slot-name, .lk-slot-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-slot-name { flex-shrink: 0; font-size: 10.5px; }
+.lk-slot-sub { padding-left: 0; font-size: 9px; }
+.lk-slot-cap { margin-left: 2px; padding: 0; font-size: 8px; }
+.lk-slot-label::after { content: ""; height: 14px; flex: none; }
+.lk-slot-label:has(.lk-slot-m:not([hidden]))::after { display: none; }
+.lk-slot-m { height: 14px; font-size: 10.5px; overflow: hidden; gap: 2px; }
+.lk-bar.is-running, .lk-bar.is-hist { height: 32px; }
+.lk-host-graph-row { display: grid; height: calc(var(--lk-slot-h) * 2); margin: 0; flex: none; }
+.lk-host-graph-row .lk-host-tele { margin: 0; padding: 6px 10px; box-sizing: border-box; flex-direction: column; align-items: flex-start; justify-content: center; flex-wrap: nowrap; gap: 7px; overflow: hidden; }
+.lk-host-graph-row .lk-m { gap: 4px; }
+.lk-host-graph-row .lk-m-v { font-size: 10px; }
+.lk-host-graph-row .lk-m-sub { font-size: 9px; }
+.lk-host-graph-row .lk-m-bar, .lk-host-graph-row .lk-m-ext { display: none; }
+.lk-host-graph-row .lk-m::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--lk-cpu); flex: none; }
+.lk-host-graph-row .lk-m-mem::before { background: var(--lk-mem); }
+.lk-host-graph-row .lk-m-io::before { background: var(--lk-io); }
+.lk-host-group { --lk-cpu: #5b9bf0; --lk-mem: #a57bf0; --lk-io: #e0a84a; }
+:root[data-theme="light"] .lk-host-group { --lk-cpu: #2563eb; --lk-mem: #7c3aed; --lk-io: #d97706; }
+.lk-host-graph-track { position: relative; min-width: 0; overflow: hidden; background: color-mix(in srgb, var(--wb-fg) 2%, transparent); }
+.lk-host-graph-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lk-host-graph-track path { fill: none; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.lk-host-graph-track .lk-graph-area { fill: color-mix(in srgb, var(--lk-cpu) 10%, transparent); stroke: none; }
+.lk-graph-cpu { stroke: var(--lk-cpu); }
+.lk-graph-mem { stroke: var(--lk-mem); }
+.lk-graph-io { stroke: var(--lk-io); stroke-dasharray: 4 3; opacity: .75; }
+.lk-graph-note { position: absolute; right: 8px; top: 4px; color: var(--wb-muted-fg); font-size: 9px; }
+.lk-graph-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--wb-muted-fg); pointer-events: none; }
+.lk-graph-tip { position: absolute; bottom: 4px; right: 4px; max-width: calc(100% - 8px); padding: 4px 6px; border-radius: 5px; background: var(--wb-card); color: var(--wb-fg); font-size: 10px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.lk-graph-cross[hidden], .lk-graph-tip[hidden] { display: none; }
+@media (max-width: 480px) { .lk-tl-scroll, .lk-tl-scroll.has-tele { --lk-label-w: 156px; } }

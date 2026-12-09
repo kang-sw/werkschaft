@@ -56,7 +56,7 @@
     seg.setAttribute("aria-label", lkT("js.lk.window"));
     // Presets are quick jumps to a whole-track span; Ctrl+wheel / pinch zoom
     // continuously between them and none stays pressed at a custom span.
-    E.segs = LK_PRESETS.map(function (h) {
+    E.segs = LK_PRESETS.concat([6]).sort(function (a, b) { return a - b; }).map(function (h) {
       var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", h < 1 ? Math.round(h * 60) + "m" : h + "h"));
       b.setAttribute("data-window-hours", String(h));
       b.addEventListener("click", function () { lkSetSpan(h * 3600000); });
@@ -338,7 +338,7 @@
     var b = lkCurView();
     lk.span = b.span;
     if (!b.follow) lk.start = b.viewStart;
-    // The slot label column widens only while telemetry exists; set before measuring.
+    // Telemetry visibility does not change the shared label width.
     E.scroll.classList.toggle("has-tele", !!(lk.metrics && lk.metrics.hosts));
     lk.tw = E.ticks.clientWidth;
     E.segs.forEach(function (s) {
@@ -390,9 +390,11 @@
   function lkMetricsPatch() {
     var E = lk.E;
     if (!E) return;
+    lkSeriesCollect();
     E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
       var hm = lkHostM(g.getAttribute("data-host"));
-      lkTeleHost(g.querySelector(".lk-host-tele"), hm);
+      lkTeleHost(g.querySelector(".lk-host-tele"), hm || { status: "unavailable" });
+      lkGraphPatch(g);
       g.querySelectorAll(".lk-slot-m").forEach(function (el) { lkTeleSlot(el, hm); });
     });
   }
@@ -412,7 +414,7 @@
     el.textContent = "";
     el.setAttribute("data-kind", kind);
     if (kind === "ok") {
-      var cpu = lkMChip(el, "cpu", "CPU"), mem = lkMChip(el, "mem", "RAM");
+      var cpu = lkMChip(el, "cpu", "CPU"), mem = lkMChip(el, "mem", "MEM");
       lkMBar(cpu);
       mem.insertBefore(lkEl("span", "lk-m-sub"), mem.querySelector(".lk-m-bar") || null);
       lkMBar(mem);
@@ -516,6 +518,49 @@
   }
   // --- end telemetry readouts
 
+  function lkGraphBuild(g, h, b, ticks, nowPct) {
+    var row = g.appendChild(lkEl("div", "lk-host-graph-row"));
+    row.appendChild(lkEl("div", "lk-host-tele"));
+    var track = row.appendChild(lkEl("div", "lk-host-graph-track"));
+    track._lkView = b;
+    ticks.forEach(function (t) { track.appendChild(lkEl("div", "lk-gridline")).style.left = t.pct + "%"; });
+    if (nowPct >= 0 && nowPct <= 100) track.appendChild(lkEl("div", "lk-now-line")).style.left = nowPct + "%";
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 1000 100"); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("aria-hidden", "true");
+    track.appendChild(svg);
+    var gradientId = "lk-cpu-fill-" + String(h.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+    var defs = document.createElementNS(svg.namespaceURI, "defs"), gradient = document.createElementNS(svg.namespaceURI, "linearGradient");
+    gradient.setAttribute("id", gradientId); gradient.setAttribute("x2", "0"); gradient.setAttribute("y2", "1");
+    ["0", "1"].forEach(function (offset) { var stop = document.createElementNS(svg.namespaceURI, "stop"); stop.setAttribute("offset", offset); stop.setAttribute("stop-color", "var(--lk-cpu)"); stop.setAttribute("stop-opacity", offset === "0" ? ".2" : ".02"); gradient.appendChild(stop); });
+    defs.appendChild(gradient); svg.appendChild(defs);
+    ["area", "cpu", "mem", "io"].forEach(function (k) {
+      var path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("class", "lk-graph-" + k); if (k === "area") path.style.fill = "url(#" + gradientId + ")"; svg.appendChild(path);
+    });
+    if (h.domain === "remote") track.appendChild(lkEl("span", "lk-graph-note", lkL("잡 실행 구간만 수집", "Collected during jobs only")));
+    var cross = track.appendChild(lkEl("div", "lk-graph-cross")), tip = track.appendChild(lkEl("div", "lk-graph-tip"));
+    cross.hidden = tip.hidden = true;
+    track.addEventListener("pointermove", function (e) {
+      var rect = track.getBoundingClientRect(), frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      var ts = b.viewStart + frac * b.total, series = lkSeries[h.id] || [], nearest = null;
+      series.forEach(function (p) { if (p && (!nearest || Math.abs(p.ts - ts) < Math.abs(nearest.ts - ts))) nearest = p; });
+      cross.hidden = tip.hidden = false; cross.style.left = frac * 100 + "%";
+      lkSetText(tip, lkClock(ts, true) + " · " + (nearest && Math.abs(nearest.ts - ts) <= LK_GAP_MS / 2 ? "CPU " + nearest.cpu_pct.toFixed(1) + "% · MEM " + (nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1)) + "% · Disk " + lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps) : lkL("미연결 (잡 없음)", "Disconnected (no job)")));
+    });
+    track.addEventListener("pointerleave", function () { cross.hidden = tip.hidden = true; });
+  }
+  function lkGraphPatch(g) {
+    var track = g.querySelector(".lk-host-graph-track");
+    if (!track) return;
+    var b = track._lkView, series = (lkSeries[g.getAttribute("data-host")] || []).map(function (p) { return p && Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0) }); });
+    var maxIO = 50 * LK_MIB;
+    series.forEach(function (p) { if (p && p.ts >= b.viewStart && p.ts <= b.viewEnd) maxIO = Math.max(maxIO, p.io); });
+    maxIO = Math.ceil(maxIO / (50 * LK_MIB)) * 50 * LK_MIB;
+    ["area", "cpu", "mem", "io"].forEach(function (k) {
+      lkAttr(track.querySelector(".lk-graph-" + k), "d", lkSeriesPath(series, k === "mem" ? "mem_pct" : k === "io" ? "io" : "cpu_pct", b, k === "io" ? maxIO : 100, k === "area"));
+    });
+  }
+
   function lkHostGroup(v, h, b, ticks, nowPct) {
     var act = v.active.filter(function (a) { return a.host_id === h.id; }), hist = v.history.filter(function (x) { return x.host_id === h.id; });
     var queued = lkHostQueued(v, h.id), oldest = lkOldest(queued), wait = lkHMS(oldest ? lkSec(b.now - oldest) : 0);
@@ -527,8 +572,7 @@
     hd.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
     hd.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
     hd.appendChild(lkEl("span", "lk-host-note", lkT(LK_KEY[h.status === "connected" || h.status === "online" ? h.status : "idle"])));
-    var tele = hd.appendChild(lkEl("span", "lk-host-tele"));
-    tele.hidden = true;
+    lkGraphBuild(g, h, b, ticks, nowPct);
     var qb = hd.appendChild(lkBtn("lk-host-qbadge", queued.length ? lkT("js.lk.qb", h.name, queued.length, wait) : lkT("js.lk.qb.empty", h.name)));
     qb.setAttribute("data-host-qbadge", h.id);
     qb.setAttribute("data-empty", String(!queued.length));
@@ -557,7 +601,7 @@
       var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
       top.appendChild(lkEl("span", dotCls));
       top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
-      var sub = y.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
+      var sub = top.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
       if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkT("js.lk.slot.cap", sl.capacity)));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
