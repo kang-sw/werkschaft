@@ -123,6 +123,8 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.deliverySenders = nil
 	c.mu.Unlock()
 	c.wmu.Unlock()
+	c.escalationProcessEnded()
+	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 
 	if turn {
 		c.live.apply(wslive.Event{Kind: wslive.KindTurnEnd})

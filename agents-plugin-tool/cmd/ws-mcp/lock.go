@@ -35,6 +35,7 @@ type lockControllerOptions struct {
 	Stdin                                    io.Reader
 	Stdout, Stderr                           io.Writer
 	Timeout                                  time.Duration
+	MaxCPUCount                              int
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -263,16 +264,18 @@ type lockControllerHooks struct {
 	// Hold retains the gated supervisor domain without ever spawning a payload.
 	Hold func(context.Context) (int, string)
 
-	Diagnostic  io.Writer
-	Notice      func(string)
-	Fail        func(int, error)
-	Event       func(wslock.Event)
-	Configured  func(capacity int, jobBreakaway bool)
-	Acquired    func(*wslock.Lease)
-	Waiting     func(context.Context, *wslock.Lock) func()
-	BeforeRun   func(context.Context) error
-	AfterFence  func(context.Context, int, string) error
-	PayloadStop <-chan struct{}
+	Diagnostic        io.Writer
+	Notice            func(string)
+	Fail              func(int, error)
+	Event             func(wslock.Event)
+	Configured        func(capacity int, jobBreakaway bool)
+	Acquired          func(*wslock.Lease)
+	Waiting           func(context.Context, *wslock.Lock) func()
+	BeforeRun         func(context.Context) error
+	AfterFence        func(context.Context, int, string) error
+	StartGuard        func(context.Context) (<-chan string, func())
+	OnGuardTerminated func(string)
+	PayloadStop       <-chan struct{}
 	// Result replaces the final diagnostic trailer for framed remote workers.
 	Result func(outcome string, code int)
 }
@@ -373,6 +376,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	defer gate.Abort()
 	d, domainNotice, err := wslock.StartDomainWithOptions(cmd, opts.Domain, wslock.StartDomainOptions{
 		CPUAffinity:  effective.CPUAffinity,
+		MaxCPUCount:  opts.MaxCPUCount,
 		JobBreakaway: effectiveBreakaway,
 	})
 	if err != nil {
@@ -496,6 +500,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	var hookErr error
 	timedOut := false
 	started := false
+	guardProcess := ""
 	if ctx.Err() == nil && hooks.BeforeRun != nil {
 		hookErr = hooks.BeforeRun(ctx)
 	}
@@ -504,13 +509,19 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			gateErr = err
 		} else {
 			started = true
+			var guardCh <-chan string
+			stopGuard := func() {}
+			if hooks.StartGuard != nil {
+				guardCh, stopGuard = hooks.StartGuard(ctx)
+			}
 			var timer *time.Timer
 			var deadline <-chan time.Time
 			if opts.Timeout > 0 {
 				timer = time.NewTimer(opts.Timeout)
 				deadline = timer.C
 			}
-			payloadErr, joined, timedOut = waitPayloadWithNotices(ctx, waited, deadline, domainNotices, emitNotice)
+			payloadErr, joined, timedOut, guardProcess = waitPayloadWithNotices(ctx, waited, deadline, domainNotices, emitNotice, guardCh)
+			stopGuard()
 			if timer != nil {
 				timer.Stop()
 			}
@@ -534,7 +545,10 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	// Determine the payload result after fencing and joining, before fetch.
 	// The session parent remains usable when only PayloadStop was cancelled.
 	code = lockPayloadCode(payloadErr)
+	var guardBlocked remoteGuardBlockedError
 	switch {
+	case guardProcess != "":
+		outcome, code = wslock.OutcomeFenced, wslock.GuardTerminatedExitCode
 	case timedOut:
 		outcome, code = wslock.OutcomeTimeout, wslock.TimeoutExitCode
 	case ctx.Err() != nil:
@@ -542,6 +556,8 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if !started && hooks.PayloadStop != nil {
 			outcome = wslock.OutcomeCancelled
 		}
+	case errors.As(hookErr, &guardBlocked):
+		outcome, code = wslock.OutcomeFail, wslock.GuardBlockedExitCode
 	case hookErr != nil:
 		code = fail(3, hookErr)
 	case gateErr != nil:
@@ -555,6 +571,9 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			// negative status used by the remote worker fetch/exit handshake.
 			outcome = wslock.OutcomeFromExit(code)
 		}
+	}
+	if guardProcess != "" && hooks.OnGuardTerminated != nil {
+		hooks.OnGuardTerminated(guardProcess)
 	}
 	if started && parent.Err() == nil && hooks.AfterFence != nil {
 		if err := hooks.AfterFence(parent, code, outcome); err != nil {
@@ -660,15 +679,21 @@ func drainDomainNotices(notices <-chan string, emit func(string)) {
 	}
 }
 
-func waitPayloadWithNotices(ctx context.Context, waited <-chan error, deadline <-chan time.Time, notices <-chan string, emit func(string)) (payloadErr error, joined, timedOut bool) {
+func waitPayloadWithNotices(ctx context.Context, waited <-chan error, deadline <-chan time.Time, notices <-chan string, emit func(string), guardCh <-chan string) (payloadErr error, joined, timedOut bool, guardProcess string) {
 	for {
 		select {
 		case payloadErr = <-waited:
-			return payloadErr, true, false
+			return payloadErr, true, false, ""
 		case <-ctx.Done():
-			return nil, false, false
+			return nil, false, false, ""
 		case <-deadline:
-			return nil, false, true
+			return nil, false, true, ""
+		case proc, ok := <-guardCh:
+			if !ok {
+				guardCh = nil
+			} else if proc != "" {
+				return nil, false, false, proc
+			}
 		case text := <-notices:
 			emit(text)
 		}

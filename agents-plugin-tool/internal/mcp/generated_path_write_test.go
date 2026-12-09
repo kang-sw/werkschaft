@@ -109,6 +109,58 @@ func TestPathWriteRequiresSameSessionGeneratedCachePath(t *testing.T) {
 	}
 }
 
+func TestPathGenerateOutputWritesDirectlyAndTrimsTrailingLineEndings(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	root := t.TempDir()
+	initGit(t, root)
+	s := NewServer(root, "test")
+	key, err := s.sessions.mint(root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	generate := func(id int, stem string) string {
+		t.Helper()
+		resp := callToolOnce(t, s, id, "path.generate", map[string]any{
+			"session_key": key, "kind": "review", "stems": []any{stem},
+		})
+		if toolIsError(t, resp) {
+			t.Fatalf("path.generate(%s): %s", stem, resp)
+		}
+		path := toolText(t, resp)
+		if strings.HasSuffix(path, "\n") || strings.HasSuffix(path, "\r") {
+			t.Fatalf("path.generate(%s) returned trailing line ending: %q", stem, path)
+		}
+		return path
+	}
+
+	direct := generate(1, "direct")
+	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
+		"session_key": key, "path": direct, "content": "direct\n",
+	}); toolIsError(t, resp) {
+		t.Fatalf("direct path.write: %s", resp)
+	}
+	if resp := callToolOnce(t, s, 3, "path.write", map[string]any{
+		"session_key": key, "path": direct, "content": "second\n",
+	}); !toolIsError(t, resp) || !strings.Contains(resp, "one-shot path was already consumed") {
+		t.Fatalf("direct path.write did not preserve one-shot refusal: %s", resp)
+	}
+
+	for id, lineEnding := range map[int]string{4: "\n", 6: "\r\n"} {
+		path := generate(id, fmt.Sprintf("pasted-%d", id))
+		resp := callToolOnce(t, s, id+1, "path.write", map[string]any{
+			"session_key": key, "path": path + lineEnding, "content": lineEnding,
+		})
+		if toolIsError(t, resp) {
+			t.Fatalf("path.write with %q suffix: %s", lineEnding, resp)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != lineEnding {
+			t.Fatalf("path.write with %q suffix wrote %q, %v", lineEnding, got, err)
+		}
+	}
+}
+
 func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
@@ -178,7 +230,11 @@ func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) 
 	if toolIsError(t, resp) {
 		t.Fatalf("oversized legacy path.generate batch refused: %s", resp)
 	}
-	paths := strings.Split(strings.TrimRight(toolText(t, resp), "\n"), "\n")
+	pathText := toolText(t, resp)
+	if strings.HasSuffix(pathText, "\n") || strings.HasSuffix(pathText, "\r") {
+		t.Fatalf("oversized path.generate returned a trailing line ending: %q", pathText)
+	}
+	paths := strings.Split(pathText, "\n")
 	if len(paths) != len(stems) {
 		t.Fatalf("path.generate returned %d paths, want %d", len(paths), len(stems))
 	}

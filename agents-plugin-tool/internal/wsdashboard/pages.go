@@ -25,7 +25,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -137,6 +137,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-lead-hero.js",
 	"dashboard-harness-popover.js",
 	"dashboard-lead-menu.js",
+	"dashboard-approval-fold.js",
 	"dashboard-leads.js",
 	"dashboard-bootstrap-prompt.js",
 	"dashboard-harness-switch.js",
@@ -276,6 +277,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-rail-popovers.css",
 	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",
+	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
 	"dashboard-harness-selector.css",
 	"dashboard-bootstrap-prompt.css",
@@ -894,7 +896,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			ViewerScript:        wb.ViewerScript,
 			SelectAllScript:     wb.SelectAllScript,
 		}}
-	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl")
+	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl") + get("dashboard-permission.tmpl")
 	if err != nil {
 		return nil, err
 	}

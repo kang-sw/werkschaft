@@ -110,6 +110,8 @@ type ProxyHello struct {
 	FileWrites *wsfs.FileWriteSession `json:"-"`
 	// RecordExecLaunch comes from the same trusted in-daemon binding.
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error) `json:"-"`
+	// ApprovalStrategy reads live trusted process state; wire input cannot set it.
+	ApprovalStrategy func() string `json:"-"`
 }
 
 // ProxyAccept is the daemon's one-line answer to the hello: accepted, and

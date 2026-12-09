@@ -327,7 +327,7 @@
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
       if (!box || !box.querySelectorAll) continue;
-      var btns = box.querySelectorAll("details.entry-panel > summary > .ppin");
+      var btns = box.querySelectorAll("details.entry-panel > summary > .ppin, div.entry-panel > .entry-panel-tools > .ppin");
       for (var j = 0; j < btns.length; j++) {
         var b = btns[j];
         var art = b.closest && b.closest(".wb-entry.panel[data-panel]");

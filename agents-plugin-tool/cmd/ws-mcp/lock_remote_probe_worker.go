@@ -20,10 +20,12 @@ import (
 )
 
 type remoteProbeDeps struct {
-	DeadlineClock wslockremote.Clock
-	CPUClock      cpubudget.Clock
-	Config        cpubudget.Config
-	Sampler       func(*remoteProbeTree) (cpubudget.Sampler, error)
+	DeadlineClock      wslockremote.Clock
+	Guard              remoteGuardDeps
+	SkipPreflightGuard bool
+	CPUClock           cpubudget.Clock
+	Config             cpubudget.Config
+	Sampler            func(*remoteProbeTree) (cpubudget.Sampler, error)
 }
 
 type remoteProbeTree struct {
@@ -75,7 +77,7 @@ func remoteProbeDirectory(root, work string) error {
 		if e != nil {
 			return e
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(cur, info) {
 			return fmt.Errorf("unsafe probe workspace directory %q", cur)
 		}
 	}
@@ -83,6 +85,23 @@ func remoteProbeDirectory(root, work string) error {
 }
 
 func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote.Control, deps remoteProbeDeps) int {
+	sendNotice := func(text string) {
+		if text != "" {
+			_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
+		}
+	}
+	if !deps.SkipPreflightGuard {
+		matched, notice, err := checkRemoteGuard(s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, deps.Guard)
+		sendNotice(notice)
+		if err != nil {
+			remoteError(c, "guard", err)
+			return 1
+		}
+		if matched != "" {
+			sendGuardBlocked(c, nil, matched)
+			return 0
+		}
+	}
 	if err := probeSamplerSupported(runtime.GOOS); err != nil {
 		remoteError(c, "probe_unsupported", err)
 		return 1
@@ -205,6 +224,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 	if err == nil {
 		err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running", WorkDir: work})
 	}
+	guardCh, stopGuard := startRemoteGuardWatcher(ctx, s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, deps.Guard, sendNotice)
 	var waitErr error
 	ended := false
 	if err == nil {
@@ -223,6 +243,13 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 				}
 				result.Outcome = wslock.OutcomeFromExit(result.Code.(int))
 				break running
+			case proc := <-guardCh:
+				if proc != "" {
+					result.Outcome, result.Code = wslock.OutcomeFenced, wslock.GuardTerminatedExitCode
+					result.GuardReason, result.GuardProcess = wslock.GuardReasonTerminated, proc
+					_ = c.SendControl(guardNoticeControl(result.GuardReason, proc))
+					break running
+				}
 			case trip := <-trips:
 				// Fenced is already accepted by older wslock outcome readers.
 				result.Outcome, result.Code = wslock.OutcomeFenced, 1
@@ -255,6 +282,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 		}
 	}
 	cancel()
+	stopGuard()
 	<-watched
 	stopErr := tree.stop()
 	if !ended {

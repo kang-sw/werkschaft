@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -109,16 +110,40 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	// The admin directory (and its durable marker) was removed by Git. Persist
 	// closure on each record, including leads, before registration purge.
 	for _, c := range convs {
-		var closeErr error
-		c.do(func() {
+		if c.closedOrParked.Load() {
+			continue
+		}
+		result := make(chan error, 1)
+		timer := time.NewTimer(5 * time.Second)
+		closeConv := func() {
+			defer c.syncLoopBusy()
+			var closeErr error
+
 			if !c.closed && !c.rec.handedOff() {
 				closeErr = c.closeDeadBinding(checkoutReleasedRefusal(target))
 			}
-		})
+			result <- closeErr
+		}
+		// The loop may be publishing a notification. Neither admission to it
+		// nor closure completion may hold the delete request indefinitely.
+		select {
+		case c.reqs <- closeConv:
+		case <-c.done:
+			timer.Stop()
+			continue
+		case <-timer.C:
+			return false, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+		}
+		var closeErr error
+		select {
+		case closeErr = <-result:
+			timer.Stop()
+		case <-timer.C:
+			return false, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+		}
 		if closeErr != nil {
 			fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
 		}
 	}
-	r.CheckoutReleased(target, at, false)
 	return false, nil
 }

@@ -25,6 +25,10 @@ type PlaybookMeta struct {
 	Delegates bool
 	// Mailbox allows mailbox tools; omitted frontmatter defaults to true.
 	Mailbox bool
+	// NoRepoContext suppresses ambient repository context (worker notes and
+	// checkout manuals index) in hosted child instructions; omitted frontmatter
+	// defaults to false.
+	NoRepoContext bool
 	// Role is the delegation role of this playbook.
 	// Values: lead | worker | delegate | leaf | implementer | reviewer.
 	// Empty when absent from frontmatter.

@@ -26,6 +26,10 @@ Continue the invoking flow without acknowledgement. Core flows (`/lead-ticket`, 
 
 MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
+**Language boundary.**
+- User-facing text uses `workflow.lang` when set, else English: user replies (chat and whiteboard), ticket frontmatter `title:`, and user-facing agent labels.
+- Everything else stays English regardless of the conversation's language: compaction summaries (`ws/compact`), agenda and note entries, agent/peer mail (`ws/mailbox.send`), subagent prompts, `toolSummary` values, code comments, commits, ticket bodies and H1, and review artifacts.
+
 ### User preferences
 
 Use the project's terminology and communication style.
@@ -76,7 +80,9 @@ For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view
 - Fall back from `agent.spawn_batch` only on discovery omission, `unknown tool: agent.spawn_batch`, or `agent.spawn_batch: unsupported operation on the current daemon`, via individual routes while keeping successful siblings and reconciling lost responses before retrying.
 - For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `ws/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
-  Select the checkout at render time; start native prompts with `Read <rendered-path> as your system prompt.`
+  Select the checkout at render time.
+  For hosted `ws/agent.spawn` launches, pass `system_prompt_path: <rendered-path>` (never only a prompt reference) so embedded playbook markers (`delegates=false`, `no-repo-context=true`) take effect.
+  For native launches only, start the prompt with `Read <rendered-path> as your system prompt.`
 
 Use `/lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.
 
@@ -309,7 +315,7 @@ Grade holistically and record tier, scale, and driving axes. **Low** is containe
 
 - When given both a range (`base..head`) and a branch, the range wins; ranges need no checkout and make config optional.
 - For a branch or no argument, read `ai-docs/_review.local.md` (else `ws/playbook.read(name: "review-config")` first). Record the branch, fetch and check out per Remote, offer to restore afterwards, and review `<merge-base>..<head>`.
-- Run `git.diff(mode: "stat")` over the target: stop on blocked paths and offer removal or abandonment; present checklist items together.
+- Run `ws/git.diff(mode: "stat", range: "<base>..<head>")` over the resolved target range: stop on blocked paths and offer removal or abandonment; present checklist items together.
 - Set `Release gate: yes` **only** when invoked by Ship's gate; else `no`.
 
 ### Review
@@ -317,7 +323,7 @@ Grade holistically and record tier, scale, and driving axes. **Low** is containe
 Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with child-spawn capability (or render and run it yourself if a higher tier is needed, routing asks to the user).
 
 ```text
-Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Scenario: branch | range. Mode: full | lite (default full; range always full). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
 Retry: <prior findings artifact and prior reviewed SHA> | none.

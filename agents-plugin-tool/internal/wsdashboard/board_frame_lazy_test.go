@@ -112,8 +112,13 @@ var SEL = {
   "iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]": function (n) { return n.tagName === "IFRAME" && n.classList.contains("doc-frame") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); },
   "section.topic[data-topic]": function (n) { return n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic"); },
   "details": function (n) { return n.tagName === "DETAILS"; },
-  "details[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key"); }
+  "details[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key"); },
+  ".entry-panel[data-max]": function (n) { return n.classList.contains("entry-panel") && n.hasAttribute("data-max"); },
+  "details, div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" || pairedFold(n); },
+  "details[data-key], div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key") || pairedFold(n); }
 };
+// A paired reply card is a keyed div.entry-panel (wswhiteboard page-pair.tmpl).
+function pairedFold(n) { return n.tagName === "DIV" && n.classList.contains("entry-panel") && n.hasAttribute("data-key"); }
 function q(sel, root) {
   var m = SEL[sel];
   if (!m) throw new Error("selector not modelled: " + sel);
@@ -167,7 +172,7 @@ func TestBoardFramesMountLazily(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
 var openState = {}, PEER_KEY = "p.";
 doc.body = { classList: { contains: function () { return false; } } };

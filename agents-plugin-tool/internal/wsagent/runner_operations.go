@@ -581,7 +581,22 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 // waiting (answered from another tab, withdrawn, or of an ended process) is
 // a conflict.
 func (r *Runner) AnswerApproval(id, requestID string, allow bool, message string) (State, error) {
+	return r.AnswerApprovalWithNonce(id, requestID, allow, message, "")
+}
+
+// AnswerApprovalWithNonce authorizes a root answer for exactly one child operation.
+func (r *Runner) AnswerApprovalWithNonce(id, requestID string, allow bool, message, nonce string) (State, error) {
 	return r.act(id, func(c *conv) error {
+		if r.escalations != nil && (nonce != "" || r.escalations.Has(requestID)) {
+			_, err := r.escalations.Resolve(id, requestID, nonce, allow, message)
+			if errors.Is(err, ErrEscalationUnauthorized) {
+				return &requestError{status: http.StatusForbidden, msg: err.Error()}
+			}
+			if err != nil {
+				return &requestError{status: http.StatusConflict, msg: err.Error()}
+			}
+			return nil
+		}
 		return c.answerApproval(requestID, allow, message)
 	})
 }

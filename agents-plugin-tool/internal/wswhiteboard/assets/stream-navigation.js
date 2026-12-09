@@ -1,5 +1,7 @@
 // History target navigation, snapshot restore, initialization, and folding.
-  function materialize(root, id, beforeGeometry) {
+  // opts.quiet (a re:#pN chip) materializes and flashes the target card
+  // without unfolding it; every other landing opens the target panel.
+  function materialize(root, id, beforeGeometry, opts) {
     var node = find(root, id);
     if (node) { if (beforeGeometry) beforeGeometry(node); return node; }
     var deferred = deferredTemplates(root, false).find(function (t) {
@@ -10,7 +12,7 @@
       deferred.parentElement.insertBefore(fragment, deferred);
       if (beforeGeometry) beforeGeometry(topic);
       deferred.remove(); init(topic); admitted(topic);
-      return materialize(root, id, beforeGeometry);
+      return materialize(root, id, beforeGeometry, opts);
     }
     var gap = gaps(root).find(function (g) { return !!find(payload(g), id); });
     if (!gap) return null;
@@ -18,7 +20,7 @@
     if (beforeGeometry) beforeGeometry(h);
     init(h);
     var target = find(payload(gap), id), row = target.closest('.timeline-row');
-    openTarget(target);
+    openTarget(target, opts);
     if (!row) return null;
     var kept = kit.keep(h);
     var prefix = split(gap, row);
@@ -33,19 +35,17 @@
     kept.apply();
     return find(h, id);
   }
-  function openTarget(node) {
-    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+  function openTarget(node, opts) {
+    var quiet = !!(opts && opts.quiet);
+    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS' && !(quiet && p.matches('.entry-panel'))) p.open = true;
     // A folded system event hides behind its fold's system toggle.
     var fold = node.closest('.wb-lfold');
     if (fold && window.wbFold && !node.closest('.wb-entry.agent')) window.wbFold.sys(fold, true);
-    if (node.matches('.wb-entry.panel')) {
-      var panel = node.querySelector('.entry-panel');
-      if (panel) panel.open = true;
-    }
+    if (!quiet && node.matches('.wb-entry.panel')) setPanelOpen(node.querySelector('.entry-panel'), true);
   }
-  function loadTarget(root, id, beforeGeometry, fetched) {
+  function loadTarget(root, id, beforeGeometry, fetched, opts) {
     if (!valid(id)) return null;
-    var node = materialize(root || document, id, beforeGeometry);
+    var node = materialize(root || document, id, beforeGeometry, opts);
     if (!node) {
       // A target in history the page has not fetched yet resolves once its
       // topic arrives; this call returns null, as for an unknown target.
@@ -62,16 +62,16 @@
             // A concurrent prefetch may already have filled every placeholder.
             // Resolve the actual target, not this response's fill count; a fill
             // of some other content likewise does not prove the target exists.
-            return t.claimed ? (materialize(scope, id, beforeGeometry) ? true : null) : loadTarget(scope, id, beforeGeometry, true);
+            return t.claimed ? (materialize(scope, id, beforeGeometry, opts) ? true : null) : loadTarget(scope, id, beforeGeometry, true, opts);
           });
         });
         targets.set(id, list.concat([t]));
       }
       return null;
     }
-    openTarget(node);
+    openTarget(node, opts);
     var panel = node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.matches('.entry-panel') ? node : null;
-    if (panel) { panel.open = true; if (panelState) panelState.opened(panel); }
+    if (panel && !(opts && opts.quiet)) { setPanelOpen(panel, true); if (panelState) panelState.opened(panel); }
     var mark = panel || node;
     mark.classList.toggle('flash', false); void mark.offsetWidth; mark.classList.toggle('flash', true);
     navigate(node);
@@ -119,7 +119,7 @@
       }
       return offset;
     }
-    kit.jump(node, { centerVisible: true, alignTop: !!(options && options.alignTop) || node.matches('article.wb-entry.panel, details.entry-panel, [data-panel]'), clearance: clearance, behavior: options && options.behavior || "instant" });
+    kit.jump(node, { centerVisible: true, alignTop: !!(options && options.alignTop) || node.matches('article.wb-entry.panel, .entry-panel, [data-panel]'), clearance: clearance, behavior: options && options.behavior || "instant" });
     return node;
   }
   function capture(root) {
@@ -141,7 +141,7 @@
           var before = p.fallback && payload(p.fallback).children, edge = before && before[before.length - 1];
           return { row: p.row && p.row.getAttribute('data-row'), next: next && next.getAttribute('data-row'), before: edge && edge.getAttribute('data-row'), direction: p.direction, height: p.height, loaded: !!p.loaded };
         }),
-        folds: Array.from(h.querySelectorAll('details[data-key]')).map(function (d) { return [d.getAttribute('data-key'), d.open]; }) }, h);
+        folds: Array.from(h.querySelectorAll('details[data-key], div.entry-panel[data-key]')).map(function (d) { return [d.getAttribute('data-key'), isPanelOpen(d)]; }) }, h);
     });
   }
   // Restore membership before a host's DOM morph, without binding, mounting
@@ -206,9 +206,9 @@
       var present = new Set(Array.from(h.querySelectorAll('.timeline-row')).map(function (n) { return n.getAttribute('data-row'); }));
       if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
-      h.querySelectorAll('details[data-key]').forEach(function (d) {
+      h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
         var key = d.getAttribute('data-key');
-        if (folds.has(key) && d.open !== folds.get(key)) d.open = folds.get(key);
+        if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
       });
       // Latest pN identity wins over obsolete latest-version entry keys.
       if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);

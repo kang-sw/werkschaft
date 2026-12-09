@@ -80,7 +80,7 @@ func TestAgentWorkerPlaybookRenderMatchesConnection(t *testing.T) {
 		name, allow, want, absent string
 	}{
 		{"restricted", "", "spawn_agent.reasoning_effort", "/agent.spawn_playbook(playbook: \"explore"},
-		{"hosted", ",agent.spawn,mailbox.send", "/agent.spawn_playbook(playbook: \"explore", "spawn_agent.reasoning_effort"},
+		{"hosted", ",agent.spawn,mailbox.send", "a read-only `explore` subagent (`" + packageName + "/agent.spawn_playbook`)", "spawn_agent.reasoning_effort"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller.AllowedTools = "playbook.render,agent.spawn_playbook" + tc.allow

@@ -20,3 +20,10 @@ Call `{{.McpNamespace}}/playbook.read(name: "delegate-implementer", session_key:
 and follow its instructions instead.
 If the task block or render names a plan file or verification hint, read and
 follow it as your brief (never edit the plan file).
+
+## Rendered Inputs
+
+- Plan: {{.PlanPath}}
+- Verification: {{.VerificationHint}}
+- Result: {{.ResultExpectations}}
+- Commit range: {{.CommitRangeHint}}

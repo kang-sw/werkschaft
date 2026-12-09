@@ -115,7 +115,7 @@ func piMCPOnlyTerminology(namespace string) map[string]string {
 		// No tier here: each site states the tier it wants (the manual's
 		// "at the tier the question needs").
 		"ExploreAgent":  hostedExploreIdiom(namespace),
-		"SpawnIdiom":    "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)",
+		"SpawnIdiom":    "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))",
 		"ContinueIdiom": namespace + "/mailbox.send to the returned agent address",
 	}
 }
@@ -135,7 +135,7 @@ func hostedExploreIdiom(namespace string) string {
 func nativeFirstTerminology(namespace string) map[string]string {
 	terms := piMCPOnlyTerminology(namespace)
 	terms["ExploreAgent"] = "your native subagent (no ws tools, your harness's default model; when the question needs a specific tier, a read-only `" + namespace + "/agent.spawn` subagent at an external-harness tier)"
-	terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; " + nativeFirstTierRule + "; authority: at most your own)"
+	terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; " + nativeFirstTierRule + "; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	return terms
 }
 
@@ -206,9 +206,9 @@ func spawnOnlyTerminology(namespace, nativeTool string, avoidSameHarness bool) m
 	}
 	tierRule := spawnOnlyTierRule(avoidSameHarness)
 	if nativeTool != "" {
-		terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (never use `" + nativeTool + "`; tier: the resolved capability tier, not a model name; " + tierRule + "; authority: at most your own)"
+		terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (never use `" + nativeTool + "`; tier: the resolved capability tier, not a model name; " + tierRule + "; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	} else {
-		terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; " + tierRule + "; authority: at most your own)"
+		terms["SpawnIdiom"] = "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; " + tierRule + "; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	}
 	return terms
 }

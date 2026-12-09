@@ -184,6 +184,29 @@ for (const pending of [false, true]) test('a host-rendered #p link click reaches
   assert.equal(context.window.wbPill.pending, 0);
 });
 
+test('boardJump quiet option preserves panel folds and forwards quiet to loadTarget', () => {
+  const { context, nodes, events } = environment(false);
+  const seenOpts = [];
+  const panel = { tagName: 'DETAILS', open: false, matches: s => s === '.entry-panel', parentNode: nodes['topic-aa'] };
+  const entry = { id: 'e42', tagName: 'ARTICLE', isConnected: true, parentNode: panel,
+    closest: s => (s === '.wb-history' ? {} : nodes['topic-aa']),
+    classList: { contains: () => false }, hasAttribute: () => false };
+  nodes.e42 = entry;
+  const origInBoard = context.inBoard;
+  context.inBoard = n => n === entry || n === panel || origInBoard(n);
+  context.window.wbHistory.loadTarget = (root, id, unfold, fetched, opts) => {
+    seenOpts.push(opts || null);
+    events.push('load:' + id);
+    return nodes[id] || null;
+  };
+  assert.equal(context.boardJump('e42', { quiet: true }), entry);
+  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true]);
+  assert.equal(panel.open, false, 'quiet boardJump keeps panel disclosure closed');
+  assert.equal(context.boardJump('e42'), entry);
+  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, null]);
+  assert.equal(panel.open, true, 'non-quiet boardJump opens panel disclosure');
+});
+
 test('explicit recap resolves its applied topic before materializing the target', () => {
   const { context, nodes, events } = environment(true);
   const old = nodes['topic-aa'];

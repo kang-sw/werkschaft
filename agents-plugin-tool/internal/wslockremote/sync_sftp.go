@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -77,6 +76,7 @@ type scannedSyncDir struct {
 	source    string
 	info      os.FileInfo
 	entries   []entry
+	excludes  []string
 	scanStart time.Time
 }
 
@@ -178,6 +178,10 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err := validateExcludes(p.Excludes); err != nil {
 		return err
 	}
+	linkRoots, err := p.linkRoots()
+	if err != nil {
+		return err
+	}
 	root, err := canonicalRoot(p.LocalRoot)
 	if err != nil {
 		return err
@@ -197,11 +201,16 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
+		linkExcludes, err := RemoteLinkExcludesForSync(linkRoots, dir)
+		if err != nil {
+			return err
+		}
+		effExcludes := combineExcludes(p.Excludes, linkExcludes)
 		source, info, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
-		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+		if err := validateSyncSource(info, dir, effExcludes); err != nil {
 			return err
 		}
 		if err := requireSyncFile(p, dir, info); err != nil {
@@ -212,11 +221,11 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			now = time.Now
 		}
 		scanStart := now()
-		source, entries, err := scanSyncSource(ctx, source, dir, info, p.Excludes, policy)
+		source, entries, err := scanSyncSource(ctx, source, dir, info, effExcludes, policy)
 		if err != nil {
 			return err
 		}
-		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries, scanStart: scanStart})
+		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries, excludes: effExcludes, scanStart: scanStart})
 	}
 	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
 	if err != nil {
@@ -224,7 +233,7 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	}
 	p.SSHProgram = sshProgram
 	for i, item := range planned {
-		if err := pushSftp(ctx, p, program, item.source, item.dir, item.entries, item.info, policy, item.scanStart); err != nil {
+		if err := pushSftp(ctx, p, program, item.source, item.dir, item.entries, item.excludes, item.info, policy, item.scanStart); err != nil {
 			if i > 0 {
 				var fb *sftpFallbackError
 				if errors.As(err, &fb) {
@@ -264,14 +273,27 @@ func sftpArgs(p SyncPlan) []string {
 	return append(args, "--", p.Profile.Host)
 }
 
-// Batch input has its own tokenizer and local glob expansion. Quote all paths
-// and escape glob metacharacters, backslashes and quotes; never embed a newline.
-func sftpQuote(p string) (string, error) {
-	if strings.ContainsAny(p, "\r\n\x00") {
-		return "", fmt.Errorf("sftp path contains a control character")
+// SFTPUploadFile uploads localPath to remotePath using OpenSSH sftp batch mode,
+// normalizing Windows drive-letter remote targets to /X:/... while leaving
+// POSIX targets untouched.
+func SFTPUploadFile(ctx context.Context, p SyncPlan, localPath, remotePath string) error {
+	if localPath == "" {
+		return fmt.Errorf("sftp upload local path must not be empty")
 	}
-	p = filepath.ToSlash(p)
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`).Replace(p) + `"`, nil
+	if remotePath == "" {
+		return fmt.Errorf("sftp upload remote path must not be empty")
+	}
+	program, sshProgram, err := (sftpSyncDriver{}).resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	if err != nil {
+		return err
+	}
+	p.SSHProgram = sshProgram
+	ctx, cancel := syncContext(ctx, p)
+	defer cancel()
+	if _, err := sftpPut(ctx, p, program, localPath, remotePath); err != nil {
+		return formatSftpDiagError(err.Error(), program, p.SSHProgram, "")
+	}
+	return nil
 }
 
 func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (string, error) {
@@ -279,7 +301,7 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	if err != nil {
 		return "", err
 	}
-	dst, err := sftpQuote(target)
+	dst, err := sftpQuoteRemote(target)
 	if err != nil {
 		return "", err
 	}
@@ -307,7 +329,7 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	return diag, nil
 }
 
-func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, info os.FileInfo, policy string, scanStart time.Time) (err error) {
+func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, excludes []string, info os.FileInfo, policy string, scanStart time.Time) (err error) {
 	ch, err := p.Transport.Open(ctx, "sftp_push", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return err
@@ -363,7 +385,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		if m.Entry == nil {
 			return fmt.Errorf("missing remote manifest entry")
 		}
-		if excludedWireEntry(*m.Entry, p.Excludes) {
+		if excludedWireEntry(*m.Entry, excludes) {
 			continue
 		}
 		if err := validateEntry(*m.Entry); err != nil {
@@ -485,7 +507,11 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		}
 		archiveHash = hex.EncodeToString(h.Sum(nil))
 		archiveSize = cw.n
-		diag, err := sftpPut(ctx, p, program, f.Name(), path.Join(header.Stage, "changes.tar"))
+		remoteTarget, err := sftpJoinRemote(header.Stage, "changes.tar")
+		if err != nil {
+			return err
+		}
+		diag, err := sftpPut(ctx, p, program, f.Name(), remoteTarget)
 		sftpDiag.appendLine(diag)
 		if err != nil {
 			detailed := formatSftpDiagError(err.Error(), program, p.SSHProgram, "")
@@ -513,7 +539,11 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 			if actual != e {
 				return fmt.Errorf("source changed during sync: %q", e.Path)
 			}
-			diag, err := sftpPut(ctx, p, program, file, path.Join(header.Stage, strconv.Itoa(i)))
+			remoteTarget, err := sftpJoinRemote(header.Stage, strconv.Itoa(i))
+			if err != nil {
+				return err
+			}
+			diag, err := sftpPut(ctx, p, program, file, remoteTarget)
 			sftpDiag.appendLine(diag)
 			if err != nil {
 				detailed := formatSftpDiagError(err.Error(), program, p.SSHProgram, "")
@@ -608,7 +638,7 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err := validateExcludes(header.Excludes); err != nil {
 		return err
 	}
-	excludes = append(append([]string{}, excludes...), header.Excludes...)
+	excludes = combineExcludes(excludes, header.Excludes)
 	remote, err := scanSyncTarget(ctx, root, base, excludes, policy)
 	if err != nil {
 		return err
@@ -626,7 +656,11 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			_ = os.RemoveAll(stage)
 		}
 	}() // worker-owned nonce; never follows an uploaded link
-	if err := writeMessage(ch, syncMessage{Stage: filepath.ToSlash(stage), LazyHash: header.LazyHash}); err != nil {
+	remoteStage, err := NormalizeSFTPRemotePath(stage)
+	if err != nil {
+		return err
+	}
+	if err := writeMessage(ch, syncMessage{Stage: remoteStage, LazyHash: header.LazyHash}); err != nil {
 		return err
 	}
 	for _, e := range remote {
@@ -895,9 +929,9 @@ func verifyStagedFiles(ctx context.Context, root, stage string, needed []syncMes
 				}
 				continue
 			}
-			if _, targetInfo, err := checkArchiveParentsDryRun(root, e.Path, plannedDirs); err != nil {
+			if targetPath, targetInfo, err := checkArchiveParentsDryRun(root, e.Path, plannedDirs); err != nil {
 				return err
-			} else if targetInfo != nil && targetInfo.Mode()&os.ModeSymlink != 0 {
+			} else if targetInfo != nil && IsReparsePoint(targetPath, targetInfo) {
 				if policy == SymlinkSkip {
 					return fmt.Errorf("cannot replace protected link %q", e.Path)
 				}

@@ -25,13 +25,145 @@
   function effectJump(topicID, id, done, opts) {
     if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
         typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
-    var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false;
+    var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false, stubWaited = false;
+    // opts.quiet (a re: chip) keeps the board panel closed, as the board's own chip does.
+    // opts.boardWide lets a re: chip land on a pinned panel version in another topic.
+    var quiet = !!(opts && opts.quiet), boardWide = !!(opts && opts.boardWide), lopts = quiet ? { quiet: true } : undefined;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
-    if (grid && !tabShown("board")) setTab("board");
+    var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
+    if (grid && !tabShown("board") && !(boardWide && typeof $ === "function" && held($(id)))) setTab("board");
     function result(topic, exact) { if (epoch === effectJumpEpoch && done) done(topic, exact); }
+    function land(target, topic, loaded, exact) {
+      var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
+      if (unfold) unfold(target);
+      // A target on a docked page not shown (or, in the narrow view, on
+      // the Main Board while a docked page shows) has its page shown first.
+      // A paired reply card opens as a panel does, but never for its own
+      // reply band (#eR), which shows while the card stays folded.
+      for (var p = target; p && inBoard(p); p = p.parentNode) {
+        if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+        else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+      }
+      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
+      else if (!loaded && cards && cards.activate) cards.activate(target);
+      // loadTarget owns lazy-history positioning, including version folds.
+      if (!target.closest(".wb-history")) {
+        if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
+          var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
+          if (card) anchor.select(card, { smooth: false });
+          if (target !== card) {
+            target.scrollIntoView({ block: "start", behavior: "instant" });
+            if (card && anchor.land) anchor.land(target);
+          }
+        }
+        // Entry/item flashes belong to loadTarget; topic-only navigation
+        // (including an absent element's fallback) uses the existing pulse.
+        if (target === topic || !window.wbHistory || !window.wbHistory.loadTarget) {
+          target.classList.remove("palette-flash");
+          void target.offsetWidth;
+          target.classList.add("palette-flash");
+          setTimeout(function () { target.classList.remove("palette-flash"); }, 1600);
+        }
+      }
+      if (!(opts && opts.preventFocus)) {
+        target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+      }
+      result(true, exact);
+    }
     function step() {
       if (epoch !== effectJumpEpoch) return;
       if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(step)) return;
+      var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
+      if (boardWide && id !== topicID) {
+        var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
+        if (typeof virtualHydrateForTarget === "function") {
+          virtualHydrateForTarget(id);
+          if (alternate !== id) virtualHydrateForTarget(alternate);
+        }
+        var target = null;
+        if (window.wbHistory && window.wbHistory.loadTarget) {
+          boardBoxes().some(function (b) {
+            target = window.wbHistory.loadTarget(b, id, unfold, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfold, false, lopts));
+            return !!target;
+          });
+          if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
+            boardBoxes().some(function (b) {
+              target = window.wbHistory.loadTarget(b, id, unfold, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfold, false, lopts));
+              return !!target;
+            });
+          }
+        }
+        var loaded = !!target && !!(window.wbHistory && window.wbHistory.loadTarget);
+        if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target) ||
+            (/^(?:item|check)-/.test(id) && !target.matches(".card.policy[data-id], .arow[data-id], .ckrow[data-id], .srow"))) {
+          target = null;
+          loaded = false;
+        }
+        if (target) {
+          var targetTopic = target.closest && target.closest("section.topic[data-topic]");
+          if (targetTopic && targetTopic.hasAttribute && targetTopic.hasAttribute("data-state-filtered") && cards && cards.revealTopic) {
+            cards.revealTopic(targetTopic, function () {
+              if (epoch !== effectJumpEpoch) return;
+              if (target.isConnected === false) { step(); return; }
+              land(target, targetTopic, false, true);
+            });
+          } else land(target, targetTopic || target, loaded, true);
+          return;
+        }
+        function fallbackTopic() {
+          if (epoch !== effectJumpEpoch) return;
+          var own = effectTopic(topicID);
+          if (!own) { result(false, false); return; }
+          var finishFallback = function () {
+            if (epoch !== effectJumpEpoch) return;
+            if (effectTopic(topicID) !== own) { fallbackTopic(); return; }
+            land(own, own, false, false);
+          };
+          if (cards && cards.revealTopic) cards.revealTopic(own, finishFallback); else finishFallback();
+        }
+        function nextClosedOrFallback() {
+          if (epoch !== effectJumpEpoch) return;
+          var more = boardQ("button.closed-more[data-closed-next]")[0];
+          var cursor = more && more.getAttribute("data-closed-next");
+          if (more && !more.disabled && !seen[cursor]) {
+            seen[cursor] = true;
+            var pending = loadClosed(more);
+            if (pending && pending.then) {
+              pending.then(function (loadedMore) {
+                if (epoch !== effectJumpEpoch) return;
+                if (loadedMore) { waited = false; step(); }
+                else fallbackTopic();
+              });
+              return;
+            }
+          }
+          fallbackTopic();
+        }
+        var waiting = !waited && window.wbHistory && window.wbHistory.loading &&
+          [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
+        if (waiting && waiting.length) {
+          waited = true;
+          Promise.all(waiting).then(function (results) {
+            if (epoch !== effectJumpEpoch) return;
+            if (results.some(Boolean)) step();
+            else nextClosedOrFallback();
+          });
+          return;
+        }
+        var stubs = !stubWaited && typeof boardStubWait === "function" && boardStubWait();
+        if (stubs) {
+          stubWaited = true;
+          stubs.then(function (n) {
+            if (epoch !== effectJumpEpoch) return;
+            if (n) step();
+            else nextClosedOrFallback();
+          });
+          return;
+        }
+        nextClosedOrFallback();
+        return;
+      }
       var topic = effectTopic(topicID);
       if (!topic) {
         // Closed topics already have a paginated route. Do not invent a new
@@ -45,7 +177,6 @@
         pending.then(function (loaded) { if (loaded) step(); else result(false, false); });
         return;
       }
-      var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       function reveal() {
         if (epoch !== effectJumpEpoch) return;
         // SSE may have replaced the topic while overview/filter restore ran.
@@ -58,7 +189,7 @@
         var target = topic, loaded = false;
         if (id !== topicID) {
           var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
-          if (window.wbHistory && window.wbHistory.loadTarget) target = window.wbHistory.loadTarget(topic, id, unfold) || (alternate !== id && window.wbHistory.loadTarget(topic, alternate, unfold));
+          if (window.wbHistory && window.wbHistory.loadTarget) target = window.wbHistory.loadTarget(topic, id, unfold, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(topic, alternate, unfold, false, lopts));
           else target = /^item-/.test(id) ? topic.querySelector('[id="' + id + '"]') : null;
           loaded = !!target && !!(window.wbHistory && window.wbHistory.loadTarget);
           if (!target && alternate !== id) target = topic.querySelector('[id="' + alternate + '"]');
@@ -73,46 +204,17 @@
         }
         var exact = !!target;
         if (!target) target = topic;
-        if (unfold) unfold(target);
-        // A target on a docked page not shown (or, in the narrow view, on
-        // the Main Board while a docked page shows) has its page shown first.
-        for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
-        if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
-        else if (!loaded && cards && cards.activate) cards.activate(target);
-        // loadTarget owns lazy-history positioning, including version folds.
-        if (!target.closest(".wb-history")) {
-          if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
-            var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
-            if (card) anchor.select(card, { smooth: false });
-            if (target !== card) {
-              target.scrollIntoView({ block: "start", behavior: "instant" });
-              if (card && anchor.land) anchor.land(target);
-            }
-          }
-          // Entry/item flashes belong to loadTarget; topic-only navigation
-          // (including an absent element's fallback) uses the existing pulse.
-          if (target === topic || !window.wbHistory || !window.wbHistory.loadTarget) {
-            target.classList.remove("palette-flash");
-            void target.offsetWidth;
-            target.classList.add("palette-flash");
-            setTimeout(function () { target.classList.remove("palette-flash"); }, 1600);
-          }
-        }
-        if (!(opts && opts.preventFocus)) {
-          target.setAttribute("tabindex", "-1");
-          target.focus({ preventScroll: true });
-        }
-        result(true, exact);
+        land(target, topic, loaded, exact);
       }
       if (cards && cards.revealTopic) cards.revealTopic(topic, reveal); else reveal();
     }
     step();
   }
-  function effectJumpTo(card, id) {
+  function effectJumpTo(card, id, opts) {
     effectJump(card.getAttribute("data-wb-topic"), id, function (found, exact) {
       var status = card.querySelector(".wbupdate-status");
       if (status) status.textContent = !found ? wsT("js.whiteboard.jump.missing") : !exact ? wsT("js.whiteboard.jump.elementmissing") : "";
-    });
+    }, opts);
   }
   function effectJumpClick(e) {
     var t = e.target, box = entriesBox();
@@ -128,8 +230,22 @@
     var row = t.closest("[data-wb-element]");
     if (row && card.contains && !card.contains(row)) row = null;
     var id = link ? link.getAttribute("data-wb-jump") : row ? row.getAttribute("data-wb-element") : card.getAttribute("data-wb-topic");
-    effectJumpTo(card, id);
+    effectJumpTo(card, id, link && link.hasAttribute("data-wb-quiet") ? { quiet: true, boardWide: true } : undefined);
   }
+  // The paired card's bar folds only the faded preview; the reply band stays.
+  function pairToggleClick(e) {
+    var t = e.target, box = entriesBox();
+    var bar = t && t.closest && t.closest("button.wbupdate-pair-bar");
+    var pair = bar && bar.closest(".wbupdate-pair");
+    if (!pair || !box || !box.contains(pair) || e.button !== 0) return;
+    e.preventDefault();
+    var open = bar.getAttribute("aria-expanded") !== "true";
+    var tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null;
+    bar.setAttribute("aria-expanded", open ? "true" : "false");
+    pair.toggleAttribute("data-open", open);
+    if (tok) ConvoScroll.restoreAnchor(tok, true);
+  }
+  doc.addEventListener("click", pairToggleClick);
   function effectJumpKey(e) {
     if ((e.key !== "Enter" && e.key !== " ") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, box = entriesBox();

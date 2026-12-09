@@ -19,6 +19,8 @@ const (
 // State is one conversation as the REST routes report it. It never carries
 // the ws session key.
 type State struct {
+	ApprovalStrategy          ApprovalStrategy `json:"approval_strategy,omitempty"`
+	ApprovalStrategyEffective ApprovalStrategy `json:"approval_strategy_effective,omitempty"`
 	// Transition is captured at an observed lifecycle edge, never reconstructed on replay.
 	Transition *LifecycleTransition `json:"-"`
 	// ID is the conversation's reply-id: its session directory's name and

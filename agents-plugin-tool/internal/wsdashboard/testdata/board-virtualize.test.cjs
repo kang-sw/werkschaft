@@ -112,6 +112,7 @@ function makeEl(tag, attrs = {}, children = []) {
         for (const c of node.children) {
           let hit = false;
           if (sel === 'details') hit = c.tagName === 'DETAILS';
+          else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));
           else if (sel === '[data-max]') hit = c.hasAttribute('data-max');
           else if (sel === '.xterm, .tm-host') hit = c.classList.contains('xterm') || c.classList.contains('tm-host');
           else if (sel === 'iframe.doc-frame') hit = c.tagName === 'IFRAME' && c.classList.contains('doc-frame');

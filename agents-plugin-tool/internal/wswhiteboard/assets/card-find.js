@@ -28,7 +28,7 @@
   function cardOf(node) {
     var el = elOf(node);
     if (!el || !el.closest || el.closest(TERMINALS)) return null;
-    var panel = el.closest("details.entry-panel[open]:not(.msg)");
+    var panel = el.closest("details.entry-panel[open]:not(.msg), div.entry-panel[data-open]:not(.msg)");
     if (panel) return panel;
     var bcard = el.closest(".bcard");
     if (bcard) return bcard.getAttribute("data-kind") === "terminal" ? null : bcard;
@@ -214,8 +214,9 @@
     return false;
   }
   function insertBar(card, bar) {
-    if (card.matches("details.entry-panel, details.panel")) {
-      var sum = card.querySelector(":scope > summary");
+    if (card.matches("details.entry-panel, details.panel, div.entry-panel")) {
+      // A paired card keeps its reply band above the bar, next to the body.
+      var sum = card.querySelector(":scope > .wb-pair-reply") || card.querySelector(":scope > .entry-panel-tools, :scope > summary");
       if (sum && sum.nextSibling) card.insertBefore(bar, sum.nextSibling);
       else card.appendChild(bar);
       return;

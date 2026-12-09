@@ -157,7 +157,7 @@ func (c *conv) execImmediate() bool {
 	c.mu.Lock()
 	rec, active, process := c.rec, c.activeMode, c.proc != nil
 	c.mu.Unlock()
-	if !rec.Lead || rec.agyBypass() {
+	if !rec.Lead || rec.agyBypass() || c.effectiveApprovalStrategy() == ApprovalStrategyNativeAuto {
 		return true
 	}
 	selected, explicit, readErr := c.r.cachedPermissionSelection(rec.ReplyID, c.dir)

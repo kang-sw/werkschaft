@@ -4,14 +4,10 @@ kind: print
 
 # Review Config
 
-Write `ai-docs/_review.local.md` before the first branch review of a
-project that has none.
+Write `ai-docs/_review.local.md` before the first branch review of a project that has none.
 
-1. Ask the user, in one response: remote, branch naming, review phases,
-   checklist, blocked paths, comment, merge-approval, and notification
-   methods, and contributor workflow.
-2. Write the file from the template below and confirm it with the user
-   before the review continues.
+1. Ask the user, in one response, for the required **Remote** setup and any optional sections they want to customize now (omit unneeded optional sections; built-in defaults apply when omitted).
+2. Write `ai-docs/_review.local.md` from the template below and confirm it before the review continues.
 
 ## Template
 
@@ -24,18 +20,16 @@ project that has none.
 ## Branch Naming                       ← optional
 <prefix or regex pattern, e.g. feature/, fix/, TICKET-[0-9]+>
 
-## Review Phases
+## Review Phases                       ← optional (defaults in review-handler: intent / alignment / risk)
 ### intent
-Commit messages and ## AI Context match the stated ticket or MR purpose.
+<custom intent rule>
 ### alignment
-Diff is consistent with the ticket's stated contract and the project's declared conventions.
+<custom alignment rule>
 ### risk
-No breaking changes, security issues, or missing tests without justification.
+<custom risk rule>
 
-## Landing Lens                        ← optional to customize; range scenario always runs it (built-in default below if omitted); branch scenario never runs it
-Diff follows the repo's own conventions (`AGENTS.md` and any authoring manual it
-names). A document the change contradicts is updated in the same range — the
-document whose own function the change invalidates, not just "any doc touched."
+## Landing Lens                        ← optional (range always runs it; uses the built-in default when omitted; branch never runs it)
+<custom range landing-lens rule>
 
 ## Checklist                           ← optional
 - [ ] <gate item>
@@ -55,16 +49,11 @@ document whose own function the change invalidates, not just "any doc touched."
 ## Contributor Workflow                ← optional; default: mixed
 mixed
 
-## Checkpoint Nudge                    ← optional
+## Checkpoint Nudge
+<!-- optional; keep the heading text exact with no trailing annotation -->
 merges: 10
 lines: 5000
 exclude: <repo-relative Git pathspec>
 ```
 
-For each threshold, a configured `review.watermark_merges` /
-`review.watermark_lines` value wins over the file line, then the built-in
-default applies; `exclude:` is file-only, and `review.watermark_mode` is
-config-only (`require` by default, `nudge` advisory, `off` silent).
-For legacy commit-count mode, use `staleness: <commit count>` instead of
-`merges:` and `lines:`; a staleness-only file retains legacy mode when neither
-threshold is configured. A configured threshold selects metric mode.
+Watermark precedence: `review.watermark_merges` / `review.watermark_lines` config wins over file lines, then built-in defaults (`10` / `5000`); `exclude:` is file-only; `review.watermark_mode` is config-only (`require` default, `nudge`, `off`). Legacy mode: `staleness: <commit count>` applies only when neither metric threshold is configured.

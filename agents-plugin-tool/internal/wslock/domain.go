@@ -9,10 +9,11 @@ import (
 
 // StartDomainOptions configures optional platform containment and QoS settings
 // for StartDomainWithOptions. Zero values select conservative defaults
-// (CPUAffinityAuto, strict no-breakaway).
+// (CPUAffinityAuto, strict no-breakaway, unset MaxCPUCount).
 type StartDomainOptions struct {
 	CPUAffinity  string
 	JobBreakaway bool
+	MaxCPUCount  int
 }
 
 // StartDomain starts cmd as a contained supervisor with default options. The

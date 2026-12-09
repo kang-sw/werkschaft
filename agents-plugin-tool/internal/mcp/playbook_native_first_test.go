@@ -26,10 +26,10 @@ import (
 const (
 	nativeFirstExplore      = "your native subagent (no ws tools, your harness's default model; when the question needs a specific tier, a read-only `ws/agent.spawn` subagent at an external-harness tier)"
 	wantNativeFirstTierRule = "pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed; an agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier (`claude.playbook-explore:small` is rejected)"
-	nativeFirstSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; " + wantNativeFirstTierRule + "; authority: at most your own)"
+	nativeFirstSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; " + wantNativeFirstTierRule + "; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	nativeFirstTip          = "When a subagent started with `ws/agent.spawn` or `ws/agent.spawn_playbook` returns an agent id, use `" + piMCPOnlyContinue + "`"
 	daemonAgentExplore      = piMCPOnlyExplore + " at the tier the question needs"
-	daemonAgentSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
+	daemonAgentSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	genericTip              = "When the subagent returns an agent id, use `" + piMCPOnlyContinue + "`"
 )
 

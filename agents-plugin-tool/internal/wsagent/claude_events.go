@@ -43,12 +43,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return m.initialized(l)
 		}
 	case "control_request":
-		if m.lead() {
+		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker {
 			return m.approval(l, now, replies)
 		}
 	case "control_cancel_request":
 		// The harness withdrew a prompt: it is settled with no answer.
-		if m.lead() && l.RequestID != "" {
+		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker) && l.RequestID != "" {
 			for toolUse, id := range m.approvals {
 				if id == l.RequestID {
 					delete(m.approvals, toolUse)
@@ -64,6 +64,8 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return []Event{{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: l.CompactError}}}
 		}
 		switch l.Subtype {
+		case "permission_denied":
+			return m.permissionDenied(claudePermissionDenial{ToolName: l.ToolName, ToolUseID: l.ToolUseID, ToolInput: l.ToolInput, DecisionReasonType: l.DecisionReasonType, DecisionReason: l.DecisionReason, Message: rawString(l.Message)})
 		case "api_retry":
 			if !m.lead() {
 				return nil
@@ -82,6 +84,15 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			if m.lead() {
 				return m.leadInit(init, replies)
 			}
+			if init.PermissionMode == "auto" {
+				m.observedAutoWorker = true
+			}
+			checkedSpec := m.spec
+			if replayInit && m.observedAutoWorker {
+				// Validate the original process's mode; the runner observes
+				// it separately while denying pre-restart pending approvals.
+				checkedSpec.ApprovalStrategy = ApprovalStrategyNativeAuto
+			}
 			checked := init
 			if replayInit && m.spec.WSMCP != nil {
 				// A re-adopted holder replays the init validated by the old
@@ -91,7 +102,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 					return strings.HasPrefix(tool, "mcp__ws__")
 				})
 			}
-			if err := checkClaudeInit(checked, m.spec); err != nil {
+			if err := checkClaudeInit(checked, checkedSpec); err != nil {
 				return []Event{{Fatal: err}}
 			}
 			// A worker runs the same control channel as a lead: its window
@@ -102,6 +113,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				m.askContextUsage(replies)
 			}
 			out := []Event{m.harnessReport(init)}
+			if init.PermissionMode != "" {
+				out = append(out, Event{PermissionMode: init.PermissionMode})
+			}
 			if init.SessionID != "" {
 				out = append(out, Event{SessionID: init.SessionID})
 			}
@@ -230,6 +244,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		out := m.assistant(l.Message, now, alert != nil)
 		var msg claudeMessage
 		if json.Unmarshal(l.Message, &msg) == nil {
+			m.cacheToolInputs(msg)
 			if observed := m.observation(l, msg); observed != nil {
 				status := m.status()
 				status.Live.Observed = observed
@@ -280,7 +295,11 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			clear(m.turnMsgUsage)
 			m.turnMsgOrder = nil
 		}
-		out := m.closeTurn(now)
+		var out []Event
+		for _, d := range l.PermissionDenials {
+			out = append(out, m.permissionDenied(d)...)
+		}
+		out = append(out, m.closeTurn(now)...)
 		if m.retrying {
 			m.retrying = false
 			out = append(out, Event{RetryEnd: true})
@@ -342,6 +361,9 @@ func claudeResultError(l claudeLine) string {
 // open will never be answered, the open tool batch is done, and a
 // compaction's re-emitted message has passed.
 func (m *claudeMapper) closeTurn(now int64) []Event {
+	m.toolInputs = nil
+	m.deniedToolUses = nil
+	m.deniedTuples = nil
 	var out []Event
 	m.compacted = false
 	for toolUse, id := range m.approvals {
