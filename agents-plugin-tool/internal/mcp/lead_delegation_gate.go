@@ -22,6 +22,8 @@ type LeadDelegationGate struct {
 	sessions map[string]*leadGateSession
 	anchors  map[string]leadGateAnchor
 	clock    uint64
+	// resolveAnchor is a test seam configured before the gate is shared.
+	resolveAnchor func(string) (string, error)
 }
 
 type leadGateSession struct {
@@ -112,16 +114,33 @@ func (g *LeadDelegationGate) consume(key string, epoch int) bool {
 // Disk work is confined to the armed, lexically allowlisted branch.
 func (g *LeadDelegationGate) canonicalAnchor(root string) (string, error) {
 	g.mu.Lock()
+	g.clock++
+	if anchor, ok := g.anchors[root]; ok {
+		anchor.used = g.clock
+		g.anchors[root] = anchor
+		g.mu.Unlock()
+		return anchor.path, nil
+	}
+	resolve := g.resolveAnchor
+	g.mu.Unlock()
+
+	// A slow worktree must not block other sessions' RAM-only epoch checks.
+	// Duplicate concurrent resolutions are harmless; the first publisher wins.
+	if resolve == nil {
+		resolve = filepath.EvalSymlinks
+	}
+	canonical, err := resolve(root)
+	if err != nil {
+		return "", err
+	}
+
+	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.clock++
 	if anchor, ok := g.anchors[root]; ok {
 		anchor.used = g.clock
 		g.anchors[root] = anchor
 		return anchor.path, nil
-	}
-	canonical, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
 	}
 	if g.anchors == nil {
 		g.anchors = map[string]leadGateAnchor{}

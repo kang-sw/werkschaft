@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Only the exact reply ID is resident: deriving it a second time must fail.
@@ -578,4 +579,96 @@ func TestLeadDelegationConfigErrorDefaultsOn(t *testing.T) {
 		t.Fatal("fixture config did not fail")
 	}
 	assertLeadNudge(t, f)
+}
+
+func TestLeadDelegationAnchorResolutionLeavesEpochLockFree(t *testing.T) {
+	gate := NewLeadDelegationGate(&whiteboardCompactionCounter{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	resolved, advanced := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	var workers sync.WaitGroup
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		workers.Wait()
+	})
+	gate.resolveAnchor = func(root string) (string, error) {
+		close(entered)
+		<-release
+		return root, nil
+	}
+	type anchorResult struct {
+		path string
+		err  error
+	}
+	anchor := make(chan anchorResult, 1)
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		defer close(resolved)
+		path, err := gate.canonicalAnchor("slow-worktree")
+		anchor <- anchorResult{path, err}
+	}()
+	wstestutil.WaitSignal(t, "anchor resolver entered", entered)
+
+	progressed := make(chan bool, 1)
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		defer close(advanced)
+		epoch, armed := gate.armed("unrelated-session")
+		consumed := gate.consume("unrelated-session", epoch)
+		_, rearmed := gate.armed("unrelated-session")
+		progressed <- armed && consumed && !rearmed
+	}()
+	// Resolution remains blocked on release while another session both consumes
+	// its epoch and takes the already-consumed RAM-only path.
+	wstestutil.WaitSignal(t, "unrelated session advances during anchor resolution", advanced)
+	if !<-progressed {
+		t.Fatal("unrelated session did not consume exactly once")
+	}
+	releaseOnce.Do(func() { close(release) })
+	wstestutil.WaitSignal(t, "anchor resolution completed", resolved)
+	if result := <-anchor; result.err != nil || result.path != "slow-worktree" {
+		t.Fatalf("anchor=%+v", result)
+	}
+}
+
+func TestLeadDelegationAnchorConcurrentMissesPublishOnce(t *testing.T) {
+	gate := NewLeadDelegationGate(nil)
+	entered := make(chan struct{}, 2)
+	release, done := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	var workers sync.WaitGroup
+	var calls atomic.Int64
+	gate.resolveAnchor = func(string) (string, error) {
+		call := calls.Add(1)
+		entered <- struct{}{}
+		<-release
+		return fmt.Sprintf("canonical-%d", call), nil
+	}
+	results := make(chan string, 2)
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			path, err := gate.canonicalAnchor("shared-worktree")
+			if err != nil {
+				t.Error(err)
+			}
+			results <- path
+		}()
+	}
+	go func() { workers.Wait(); close(done) }()
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); <-done })
+	wstestutil.WaitSignal(t, "first concurrent anchor miss entered", entered)
+	wstestutil.WaitSignal(t, "second concurrent anchor miss entered", entered)
+	releaseOnce.Do(func() { close(release) })
+	wstestutil.WaitSignal(t, "concurrent anchor misses completed", done)
+	first, second := <-results, <-results
+	if first != second || len(gate.anchors) != 1 {
+		t.Fatalf("published anchors: %q, %q; count=%d", first, second, len(gate.anchors))
+	}
+	if cached, err := gate.canonicalAnchor("shared-worktree"); err != nil || cached != first || calls.Load() != 2 {
+		t.Fatalf("cache=%q err=%v resolver calls=%d", cached, err, calls.Load())
+	}
 }
