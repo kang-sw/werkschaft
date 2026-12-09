@@ -192,6 +192,7 @@ type conv struct {
 	compactC                                  <-chan time.Time
 	compactStop                               func()
 	compactNote                               string
+	pendingNoteDelivered                      func() // loop-owned acknowledgement of the latest render
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.

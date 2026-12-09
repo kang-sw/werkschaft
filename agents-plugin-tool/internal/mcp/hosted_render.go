@@ -3,7 +3,6 @@ package mcp
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -167,16 +166,6 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 	s.prepareCodeModeAuthority(key, entry)
 	block, _, _ := s.codeModeCatalog(key, entry, found)
 	return block, nil
-}
-
-// RenderHostedSessionState reads the current state for a hosted lead's first
-// turn, using the daemon's agent key and whiteboard stores.
-func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
-	rec, err := a.store.readStateWithError(key, partAgenda|partTodos|partWhiteboard)
-	if err != nil {
-		return "", err
-	}
-	return withProjectMode(renderSessionState(rec), rec.Root != "" && wsstate.IsPlainFolder(os.Environ(), rec.Root)), nil
 }
 
 // RenderHostedRestoreBundle reads the current split session state and renders

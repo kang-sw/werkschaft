@@ -1369,7 +1369,7 @@ postCompact:
 			c.releaseHeld()
 			return false
 		}
-		c.compactNote = ""
+		c.clearPendingNote()
 		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
@@ -2433,8 +2433,7 @@ func (c *conv) appendRestoreInstructions() {
 		return
 	}
 	if c.rec.Lead {
-		// Rotation starts a fresh process via startLead, which already
-		// embeds composeLeadInstructions (including leadManual).
+		// startLead embeds static instructions; the restore bundle carries context.
 		if !c.compactRotated || !c.r.lifecycle(c.rec.Backend).ComposedLeadInstructions {
 			c.compactNote += c.leadManual(c.record())
 		}
