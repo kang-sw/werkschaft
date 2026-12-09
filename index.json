@@ -559,6 +559,9 @@
     "261209-feat-tier-routing-custom-bundle-badges": {
       "registered_at": "2026-12-09T07:40:50Z"
     },
+    "261209-feat-universal-fs-cutover-and-lead-delegation-gate": {
+      "registered_at": "2026-12-09T09:00:53Z"
+    },
     "261209-feat-w5090-remote-gocache-trimpath-and-prune": {
       "registered_at": "2026-12-09T07:33:15Z",
       "lease": {
