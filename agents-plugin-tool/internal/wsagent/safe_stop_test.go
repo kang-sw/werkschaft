@@ -576,7 +576,18 @@ func testReleasedWorkerDelete(t *testing.T, test releasedWorkerDeleteOptions) {
 			t.Fatalf("released worker must occupy the checkout before replacement: %+v", got)
 		}
 	} else {
-		if res := post("/rail/worktrees/delete", map[string]string{"workspace": h.root, "path": worktree}); res.status != http.StatusOK {
+		var res reply
+		if test.pauseRelease {
+			deleted := make(chan struct{})
+			go func() {
+				defer close(deleted)
+				res = post("/rail/worktrees/delete", map[string]string{"workspace": h.root, "path": worktree})
+			}()
+			wait(t, "delete while release publishes ended row", deleted)
+		} else {
+			res = post("/rail/worktrees/delete", map[string]string{"workspace": h.root, "path": worktree})
+		}
+		if res.status != http.StatusOK {
 			t.Fatalf("delete checkout: status %d, body %s", res.status, res.body)
 		}
 		if _, err := os.Stat(worktree); !os.IsNotExist(err) {
