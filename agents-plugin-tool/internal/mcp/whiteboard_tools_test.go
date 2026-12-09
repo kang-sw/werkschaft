@@ -1042,3 +1042,17 @@ func TestConfigListOverridesResolveBucketedKnobForSessionHarness(t *testing.T) {
 		t.Fatalf("codex bucket row = %v", got)
 	}
 }
+
+func TestWhiteboardPolicyCommentHint(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="pick"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>One</wb:option><wb:option>Two</wb:option></wb:add><wb:state value="waiting" on="owner"/></wb:topic>`)
+	hint := `Policy (01) recorded as commented; answer the note, then use <wb:patch id="1" status="open"/> or add a follow-up ask if still waiting on the owner.`
+	got := f.update(t, `<wb:answer id="1" value="">A note</wb:answer>`)
+	if !strings.Contains(got, "info: ") || !strings.Contains(got, hint) {
+		t.Fatal(got)
+	}
+	got = f.update(t, `<wb:answer id="1" value="">Another note</wb:answer><wb:patch id="1" status="open"/>`)
+	if strings.Contains(got, "recorded as commented") {
+		t.Fatal(got)
+	}
+}

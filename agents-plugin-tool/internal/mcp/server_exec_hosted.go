@@ -512,7 +512,11 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	}
 	if len(tail.Data) == 0 {
 		if written == 0 {
-			b.WriteString("no output yet.\n")
+			if v.Terminal() {
+				b.WriteString("no output.\n")
+			} else {
+				b.WriteString("no output yet.\n")
+			}
 		}
 		return b.String()
 	}

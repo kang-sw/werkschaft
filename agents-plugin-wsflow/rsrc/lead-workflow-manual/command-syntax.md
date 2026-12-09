@@ -17,5 +17,6 @@ declaration and no root element.
   self-close.
 - A tool may name one group element, whose attribute applies to the commands
   inside it. Groups do not nest.
-- Commands apply in order. Any problem refuses the whole batch, and the
-  refusal lists every problem with its position and line.
+- Commands apply in order. Unpartitioned or malformed syntax refuses the whole batch.
+  Per-command failures commit accepted commands and return failures in `<wb:failed>`
+  with positions and lines; fix and resend only those commands.

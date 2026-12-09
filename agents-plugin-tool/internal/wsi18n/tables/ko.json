@@ -7085,7 +7085,7 @@
   "js.wb.view.cam.reset_title": "초기 위치로 복귀",
   "js.wb.view.cam.zoomin": "확대",
   "js.wb.view.cam.zoomout": "축소",
-  "js.wb.view.deep.prefix": "수식·원리 깊게 보기",
+  "js.wb.view.deep.prefix": "자세히 보기",
   "js.wb.view.term.close": "닫기",
   "js.wb.view.term.dialog": "용어 지식 팝오버",
   "js.wb.view.term.hint.hover": "클릭하면 카드 고정 · 포인터를 올려 계속 보기",
