@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -293,4 +294,69 @@ func TestWaitForWorktreeCloseCompletionTimeout(t *testing.T) {
 	default:
 		t.Fatal("completion timeout did not stop its timer")
 	}
+}
+
+// Exercise the Runner caller as well as the bounded wait: a timeout must
+// escape to the caller while retaining the already committed release fences.
+func TestDeleteIdleWorktreeCloseCompletionTimeout(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour // no background clock reads during the close seam
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	var armed atomic.Bool
+	now := h.opts.Now
+	h.opts.Now = func() time.Time {
+		// Timer is created after removal, immediately before issuing the close.
+		// The accepted close reads Now while holding wmu in closeDeadBinding.
+		if armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		return now()
+	}
+	timerC := make(chan time.Time, 1)
+	h.opts.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		armed.Store(true)
+		return timerC, func() {}
+	}
+	h.start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(st.ID)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	done := make(chan struct{})
+	var busy bool
+	var deleteErr error
+	go func() {
+		defer close(done)
+		busy, deleteErr = h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+	}()
+	defer func() {
+		unblock()
+		wstestutil.WaitSignal(t, "delete caller joined", done)
+		// A subsequent loop request is acknowledged only after the late close
+		// callback has returned (including its buffered completion report).
+		joined := make(chan struct{})
+		go func() { c.do(func() {}); close(joined) }()
+		wstestutil.WaitSignal(t, "late close callback joined", joined)
+	}()
+	wstestutil.WaitSignal(t, "closeDeadBinding clock seam entered", entered)
+	timerC <- time.Time{}
+	wstestutil.WaitSignal(t, "Runner completion timeout returned", done)
+	if busy || !errors.Is(deleteErr, context.DeadlineExceeded) {
+		t.Errorf("delete: busy=%v err=%v", busy, deleteErr)
+	}
+	if c.released() == "" {
+		t.Error("timeout lost checkout release fence")
+	}
+	if tryDeleteTestLaunch(jobs, st.ID) {
+		t.Error("timeout lifted execution fence")
+	}
+	unblock()
 }

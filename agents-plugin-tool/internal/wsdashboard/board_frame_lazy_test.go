@@ -174,6 +174,7 @@ func TestBoardFramesMountLazily(t *testing.T) {
 
 	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
 var openState = {}, PEER_KEY = "p.";
 doc.body = { classList: { contains: function () { return false; } } };
 var grid = null, tkApi = null;
