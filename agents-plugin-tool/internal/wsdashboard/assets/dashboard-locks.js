@@ -295,7 +295,7 @@
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
   var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
-    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0 };
+    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -368,24 +368,58 @@
     if (!lk.open || !E) return;
     lkMetricsPatch();
   }
-  // One request at a time; 404 (no collector yet) backs off for 5 min, 503 and
-  // network errors for 15 s. Nothing is logged and the readouts simply vanish.
+  function lkPlainObject(v) {
+    if (!v || Object.prototype.toString.call(v) !== "[object Object]") return false;
+    var proto = Object.getPrototypeOf(v);
+    return proto === null || Object.getPrototypeOf(proto) === null;
+  }
+  function lkMetricsValid(m) {
+    function numbers(o, keys) { return keys.every(function (k) { return o[k] == null || lkNum(o[k]) != null; }); }
+    function host(h) {
+      if (!lkPlainObject(h) || !numbers(h, ["cpu_pct", "mem_pct", "mem_used_bytes", "mem_total_bytes", "disk_read_bps", "disk_write_bps"])) return false;
+      if (h.slots !== undefined && (!lkPlainObject(h.slots) || !Object.keys(h.slots).every(function (k) {
+        return lkPlainObject(h.slots[k]) && numbers(h.slots[k], ["cpu_pct", "mem_bytes", "io_read_bps", "io_write_bps", "procs"]);
+      }))) return false;
+      if (h.external_active !== undefined && (!Array.isArray(h.external_active) || !h.external_active.every(function (x) { return typeof x === "string" || lkPlainObject(x); }))) return false;
+      var prev = -Infinity;
+      if (h.series !== undefined && (!Array.isArray(h.series) || !h.series.every(function (p) {
+        if (!lkPlainObject(p) || !["ts", "cpu_pct", "mem_pct", "disk_read_bps", "disk_write_bps"].every(function (k) { return lkNum(p[k]) != null; }) || p.ts < prev) return false;
+        prev = p.ts; return true;
+      }))) return false;
+      return true;
+    }
+    return lkPlainObject(m) && host(m.local) && (m.hosts === undefined || lkPlainObject(m.hosts) && Object.keys(m.hosts).every(function (id) { return host(m.hosts[id]); }));
+  }
+  function lkMetricsWindow(span) {
+    return span <= 900000 ? "15m" : span <= 3600000 ? "1h" : span <= 21600000 ? "6h" : "24h";
+  }
+  // One request at a time; a changed preset queues the latest window behind it.
+  // 404 backs off for 5 min; other failures back off for 15 s, without logging.
   function lkMetricsLoad(scope) {
-    if (lk.mBusy || Date.now() < lk.mHold) return;
-    lk.mBusy = true;
-    fetch("/api/locks/metrics?scope=" + scope, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+    var win = scope === "modal" ? lkMetricsWindow(lk.span) : "";
+    if (lk.mBusy) { if (scope === "modal" && win !== lk.mWindow) lk.mAgain = true; return; }
+    if (Date.now() < lk.mHold) return;
+    lk.mBusy = true; lk.mWindow = win; lk.mAgain = false;
+    var url = "/api/locks/metrics?scope=" + scope + (win ? "&window=" + win : "");
+    return Promise.resolve().then(function () {
+      return fetch(url, { credentials: "same-origin", cache: "no-store" });
+    }).then(function (r) {
       if (!r.ok) { var e = new Error(String(r.status)); e.status = r.status; throw e; }
       return r.json();
     }).then(function (m) {
-      if (!m || typeof m !== "object" || !m.local) throw new Error("bad metrics");
-      lk.mHold = 0;
+      if (!lkMetricsValid(m)) throw new Error("bad metrics");
       lk.metrics = m;
+      lkMetricsApply();
+      lk.mHold = 0;
     }).catch(function (e) {
       lk.metrics = null;
       lk.mHold = Date.now() + (e && e.status === 404 ? 300000 : 15000);
+      // Clearing telemetry must also survive a failed DOM application.
+      try { lkMetricsApply(); } catch (x) {}
     }).then(function () {
       lk.mBusy = false;
-      lkMetricsApply();
+      var again = lk.mAgain; lk.mAgain = false;
+      if (again && lk.open && !document.hidden) return lkMetricsLoad("modal");
     });
   }
   // Polls only while the page is shown: the pill at 2 s with the modal closed,

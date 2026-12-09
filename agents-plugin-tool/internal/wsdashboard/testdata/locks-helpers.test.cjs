@@ -354,6 +354,7 @@ function gestureEnv() {
   const env = vm.createContext({
     Date: class extends Date { static now() { return clock.now; } },
     Math,
+    document: { hidden: false },
     window: {
       matchMedia: () => ({ matches: g.reduced }),
       // Window listeners the gesture arms for one press, by event name.
@@ -362,6 +363,7 @@ function gestureEnv() {
     },
     lkTipHide() { g.tips++; },
     lkRenderTimeline() { g.rendered++; },
+    lkMetricsLoad() {},
     requestAnimationFrame(fn) { g.frames.push(fn); return g.frames.length; },
     cancelAnimationFrame() { g.cancelled++; },
   });
@@ -976,8 +978,9 @@ function telemetryEnv() {
     clearInterval(id) { timers.delete(id); },
   });
   vm.runInContext(modelSrc + '\n' + viewSrc, env);
+  const load = env.lkMetricsLoad;
   env.lkMetricsLoad = scope => requests.push(scope);
-  return { env, timers, requests, Element, advance(ms) { now += ms; } };
+  return { env, load, timers, requests, Element, advance(ms) { now += ms; } };
 }
 
 test('telemetry cadence: visible closed pill at 2s, open modal at 1.5s, hidden page at zero', () => {
@@ -1107,4 +1110,117 @@ test('T0 telemetry: 404, network failure and malformed JSON degrade silently and
     env.lkMetricsLoad('modal');
     assert.equal(requests.length, 1, 'backoff suppresses repeat requests');
   }
+});
+
+test('T0 telemetry rejects nested malformed payloads and JSON rejection without unhandled promises', async () => {
+  const point = { ts: NOW, cpu_pct: 30, mem_pct: 50, disk_read_bps: 1024, disk_write_bps: 2048 };
+  const bodies = [
+    { local: null }, { local: [] }, { local: 'bad' },
+    { local: {}, hosts: null }, { local: {}, hosts: [] },
+    { local: {}, hosts: { local: null } }, { local: {}, hosts: { local: [] } },
+    { local: {}, hosts: { local: { slots: null } } },
+    { local: {}, hosts: { local: { slots: [] } } },
+    { local: {}, hosts: { local: { slots: { 'default#0': null } } } },
+    { local: {}, hosts: { local: { series: {} } } },
+    { local: {}, hosts: { local: { series: [null] } } },
+    { local: {}, hosts: { local: { series: [{ ...point, cpu_pct: NaN }] } } },
+    { local: {}, hosts: { local: { series: [{ ...point, ts: Infinity }] } } },
+    { local: {}, hosts: { local: { series: [{ ts: NOW }] } } },
+    { local: {}, hosts: { local: { series: [point, { ...point, ts: NOW - 1 }] } } },
+    { local: {}, hosts: { local: { external_active: {} } } },
+    { local: { slots: null } },
+  ];
+  for (const body of bodies.concat(['json-rejection'])) {
+    const { env, load } = telemetryEnv();
+    env.lkMetricsLoad = load;
+    env.lk.open = true;
+    // Exercise the real collector even without constructing a modal DOM.
+    env.lkMetricsApply = () => env.lkSeriesCollect();
+    env.fetch = async () => ({ ok: true, json: async () => {
+      if (body === 'json-rejection') throw new SyntaxError('invalid JSON');
+      return body;
+    } });
+    await assert.doesNotReject(env.lkMetricsLoad('modal'));
+    assert.equal(env.lk.metrics, null);
+    assert.equal(env.lk.mHold, NOW + 15000);
+    assert.equal(env.lk.mBusy, false);
+    await new Promise(resolve => setImmediate(resolve)); // Node test runner also flags any unhandled rejection.
+  }
+});
+
+test('telemetry application failures clear metrics, back off and release the in-flight gate', async () => {
+  const { env, load } = telemetryEnv();
+  env.lkMetricsLoad = load;
+  env.lk.open = true;
+  env.fetch = async () => ({ ok: true, json: async () => ({ local: {}, hosts: { local: { slots: {}, series: [] } } }) });
+  let applied = 0;
+  env.lkMetricsApply = () => { applied++; throw new Error('application failed'); };
+  await assert.doesNotReject(env.lkMetricsLoad('modal'));
+  assert.equal(applied, 2, 'success application and safe clearing both attempted');
+  assert.equal(env.lk.metrics, null);
+  assert.equal(env.lk.mHold, NOW + 15000);
+  assert.equal(env.lk.mBusy, false);
+});
+
+test('modal telemetry requests each supported window and maps continuous spans to covering windows', async () => {
+  const { env, load } = telemetryEnv();
+  env.lkMetricsLoad = load;
+  const urls = [];
+  env.fetch = async url => { urls.push(url); return { ok: true, json: async () => ({ local: {} }) }; };
+  for (const [hours, win] of [[.25, '15m'], [1, '1h'], [6, '6h'], [24, '24h'], [.1, '15m'], [.5, '1h'], [3, '6h'], [9, '24h']]) {
+    env.lk.span = hours * H;
+    await env.lkMetricsLoad('modal');
+    assert.equal(urls.at(-1), '/api/locks/metrics?scope=modal&window=' + win);
+  }
+  await env.lkMetricsLoad('pill');
+  assert.equal(urls.at(-1), '/api/locks/metrics?scope=pill');
+});
+
+test('preset switches fetch the new window immediately and coalesce behind an in-flight request', async () => {
+  const { env, load } = telemetryEnv();
+  env.lkMetricsLoad = load;
+  env.lk.open = true;
+  env.lkRenderTimeline = () => {};
+  env.lkMetricsApply = () => {};
+  const urls = [];
+  env.fetch = async url => { urls.push(url); return { ok: true, json: async () => ({ local: {} }) }; };
+  for (const [hours, win] of [[.25, '15m'], [1, '1h'], [6, '6h'], [24, '24h']]) {
+    env.lkSetSpan(hours * H);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(urls.at(-1), '/api/locks/metrics?scope=modal&window=' + win);
+  }
+  assert.equal(urls.length, 4);
+  let release;
+  env.lk.span = .25 * H;
+  env.fetch = url => { urls.push(url); return new Promise(resolve => { release = resolve; }); };
+  const pending = env.lkMetricsLoad('modal');
+  await Promise.resolve();
+  env.lkSetSpan(H); env.lkSetSpan(6 * H); env.lkSetSpan(24 * H);
+  assert.equal(urls.length, 5, 'one outstanding request');
+  env.fetch = async url => { urls.push(url); return { ok: true, json: async () => ({ local: {} }) }; };
+  release({ ok: true, json: async () => ({ local: {} }) });
+  await pending;
+  assert.equal(urls.length, 6);
+  assert.equal(urls.at(-1), '/api/locks/metrics?scope=modal&window=24h', 'latest requested preset wins');
+  env.document.hidden = true;
+  env.lkSetSpan(H);
+  assert.equal(urls.length, 6, 'hidden preset changes do not restart polling');
+  env.document.hidden = false; env.lk.open = false;
+  env.lkSetSpan(H);
+  assert.equal(urls.length, 6, 'closed preset changes do not restart modal polling');
+});
+
+test('valid nested telemetry reaches the real collector and preserves its finite history', async () => {
+  const { env, load } = telemetryEnv();
+  env.lkMetricsLoad = load;
+  env.lk.open = true;
+  const series = [{ ts: NOW, cpu_pct: 30, mem_pct: 50, disk_read_bps: 1024, disk_write_bps: 2048 }];
+  const payload = { local: { cpu_pct: 30 }, hosts: { local: { series, slots: { 'default#0': { cpu_pct: 20, mem_bytes: 1024 } } } } };
+  env.fetch = async () => ({ ok: true, json: async () => payload });
+  env.lkMetricsApply = () => env.lkSeriesCollect();
+  await env.lkMetricsLoad('modal');
+  assert.equal(env.lk.metrics, payload);
+  assert.equal(env.lkSeries.local[0].cpu_pct, 30);
+  assert.equal(env.lk.mHold, 0);
+  assert.equal(env.lk.mBusy, false);
 });

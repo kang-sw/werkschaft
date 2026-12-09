@@ -178,6 +178,7 @@
       lkCommit(z.span, z.start, now);
     }
     lkRenderTimeline();
+    if (lk.open && !document.hidden) lkMetricsLoad("modal");
   }
   function lkStep(dir) {
     lkStopInertia();
