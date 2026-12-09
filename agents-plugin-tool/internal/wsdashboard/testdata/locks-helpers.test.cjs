@@ -296,7 +296,7 @@ test('status, exit and queue helpers', () => {
   assert.equal(ctx.lkOldest([]), 0);
 });
 
-test('idle: the only timer is the 1s interval gated on open and visible; a frame exists only per gesture', () => {
+test('idle: modal text timer is gated on open and visible; a frame exists only per gesture', () => {
   for (const src of [modelSrc, viewSrc]) assert.doesNotMatch(src, /setTimeout/);
   assert.doesNotMatch(modelSrc, /requestAnimationFrame/);
   assert.doesNotMatch(viewSrc, /setInterval/);
@@ -323,7 +323,7 @@ test('idle: the only timer is the 1s interval gated on open and visible; a frame
   assert.equal(fenv.rendered, 1, 'a closed modal paints nothing');
   const callers = viewSrc.split('\n').filter(l => /lkSchedule\(\)/.test(l) && !/function lkSchedule/.test(l));
   assert.equal(callers.length, 2, 'only the wheel and drag handlers schedule a frame');
-  assert.equal(modelSrc.match(/setInterval\(/g).length, 1);
+  assert.equal(modelSrc.match(/setInterval\(/g).length, 3, 'modal text, visible pill metrics, and visible modal metrics');
   const sync = extractBlock(modelSrc, /  function lkTimerSync\(\)/, /\n  function lkTick\(/);
   assert.match(sync, /setInterval\(/);
   const calls = [];
@@ -948,4 +948,163 @@ test('T0: a pre-change stream client ignores the locks event', () => {
   assert.deepEqual(calls, []);
   run({ events: preEvents }, { event: 'execjobs', data: 1 }, () => {});
   assert.deepEqual(calls, [['execjobs', 1]]);
+});
+
+// Production telemetry runs on a pinned clock, with network and timers supplied
+// by the fixture. No real timer or collector is needed by these contract tests.
+function telemetryEnv() {
+  let now = NOW;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  class Element {
+    constructor() { this.children = []; this.attrs = {}; this.hidden = false; this.textContent = ''; }
+    appendChild(child) { this.children.push(child); return child; }
+    get firstChild() { return this.children[0]; }
+    getAttribute(key) { return this.attrs[key] ?? null; }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    querySelector(selector) { return this.children.find(e => e.className.split(' ').includes(selector.slice(1))); }
+  }
+  const timers = new Map(), requests = [];
+  let nextTimer = 1;
+  const env = vm.createContext({
+    Date: Clock, botBarEl: null, window: {},
+    document: { hidden: false, documentElement: { lang: 'en' }, createElement: () => new Element() },
+    console: { log() { assert.fail('unexpected telemetry log'); }, error() { assert.fail('unexpected telemetry error'); } },
+    setInterval(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
+    clearInterval(id) { timers.delete(id); },
+  });
+  vm.runInContext(modelSrc + '\n' + viewSrc, env);
+  env.lkMetricsLoad = scope => requests.push(scope);
+  return { env, timers, requests, Element, advance(ms) { now += ms; } };
+}
+
+test('telemetry cadence: visible closed pill at 2s, open modal at 1.5s, hidden page at zero', () => {
+  const { env, timers, requests } = telemetryEnv();
+  env.lkTrig = {};
+  const cadence = () => [...timers.values()].map(t => t.ms);
+  env.lkMetricsSync(); env.lkMetricsSync();
+  assert.deepEqual(cadence(), [2000]);
+  assert.deepEqual(requests, ['pill'], 'initial read coalesces with timer creation');
+  env.lk.open = true; env.lkMetricsSync();
+  assert.deepEqual(cadence(), [1500]);
+  assert.deepEqual(requests, ['pill', 'modal']);
+  env.document.hidden = true; env.lkMetricsSync();
+  assert.deepEqual(cadence(), []);
+  env.lk.open = false; env.lkMetricsSync();
+  assert.deepEqual(cadence(), [], 'closing a hidden modal cannot restart polling');
+  env.document.hidden = false; env.lkMetricsSync();
+  assert.deepEqual(cadence(), [2000], 'close resumes only the visible pill contract');
+  env.lkTrig = null; env.lkMetricsSync();
+  assert.deepEqual(cadence(), [], 'no trigger means no metrics polling');
+});
+
+test('slot telemetry: compact middot values, existing byte-rate units, EXT and degraded reasons', () => {
+  const { env, Element } = telemetryEnv();
+  const item = { attempt_id: 'a', host_id: 'local', slot: 'default#0' };
+  env.lk.view = { active: [item], history: [], queued: [] };
+  const el = new Element();
+  el.attrs = { 'data-slot': item.slot, 'data-lk-item': item.attempt_id };
+  const sm = { cpu_pct: 35, mem_bytes: 2.1 * 1073741824, io_read_bps: 15.2 * 1048576, procs: 6 };
+  const patch = () => env.lkTeleSlot(el, { slots: { [item.slot]: sm } });
+  const values = () => ['cpu', 'mem', 'io'].map(k => el.querySelector('.lk-sm-' + k).textContent).join(' · ');
+  patch();
+  assert.equal(values(), '35% · 2.1G · 15M/s');
+  assert.equal(el.querySelector('.lk-sm-p').textContent, '6p');
+  assert.doesNotMatch(values(), /CPU|IO/);
+  assert.match(el.title, /CPU · Memory · Disk IO/);
+  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  assert.match(css, /\.lk-sm-mem::before,\s*\.lk-sm-io::before\s*\{\s*content: "·"/);
+  assert.match(css, /\.lk-slot-top, \.lk-slot-m\s*\{[^}]*white-space: nowrap/);
+  sm.cpu_pct = 100; sm.mem_bytes = 12.4 * 1073741824; sm.io_read_bps = 128 * 1048576;
+  patch(); assert.equal(values(), '100% · 12.4G · 128M/s');
+  sm.external = true; patch(); assert.equal(el.querySelector('.lk-sm-ext').hidden, false);
+  for (const reason of ['access_denied', 'job_breakaway']) {
+    sm.unavailable_reason = reason; patch();
+    assert.equal(el.querySelector('.lk-sm-cpu').hidden, true);
+    assert.equal(el.querySelector('.lk-sm-na').hidden, false);
+    assert.match(el.querySelector('.lk-sm-na').textContent, /^— (Restricted|breakaway)$/);
+  }
+  env.lkTeleSlot(el, null); assert.equal(el.hidden, true, 'missing metrics leaves no stale readout');
+});
+
+test('telemetry series: 24h retention, shared preset slices, and modal-only remote job recording', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  const day = 24 * H, p = ts => ({ ts, cpu_pct: 30, mem_pct: 50, disk_read_bps: 1024, disk_write_bps: 2048 });
+  const local = { status: 'ok', cpu_pct: 35, mem_pct: 55, sampled_at: new Date(NOW).toISOString(), series: [] };
+  for (let ts = NOW - day - 15000; ts <= NOW; ts += 15000) local.series.push(p(ts));
+  const remote = { status: 'ok', cpu_pct: 45, mem_pct: 60, sampled_at: local.sampled_at };
+  env.lk.metrics = { hosts: { local, builder: remote } };
+  env.lk.view = { active: [] };
+  env.lkSeriesCollect();
+  assert.equal(env.lkSeries.local[0].ts, NOW - day);
+  assert.equal(env.lkSeries.local.length, 5761);
+  assert.equal(env.lkSeries.builder.length, 0, 'idle remote does not invent background measurements');
+  for (const hours of [.25, 1, 6, 24]) {
+    const b = { viewStart: NOW - hours * H, viewEnd: NOW, total: hours * H };
+    const d = env.lkSeriesPath(env.lkSeries.local, 'cpu_pct', b, 100, false);
+    assert.equal((d.match(/M/g) || []).length, 1, 'continuous local curve');
+    assert.match(d, /M0\.00,/); assert.match(d, /L1000\.00,/);
+  }
+  delete local.series;
+  env.lk.view.active.push({ host_id: 'builder' });
+  env.lkSeriesCollect();
+  assert.equal(env.lkSeries.builder.length, 1);
+  assert.equal(env.lkSeries.local.length, 5761, 'same sample is not appended twice');
+  advance(1500); local.sampled_at = new Date(NOW + 1500).toISOString();
+  env.lkSeriesCollect();
+  assert.equal(env.lkSeries.local[0].ts, NOW - day + 15000, 'old samples rotate away');
+  assert.equal(env.lkSeries.local.at(-1).ts, NOW + 1500);
+  const len = env.lkSeries.local.length;
+  advance(1500); local.sampled_at = new Date(NOW + 3000).toISOString();
+  env.document.hidden = true; env.lkSeriesCollect();
+  assert.equal(env.lkSeries.local.length, len);
+  env.document.hidden = false; env.lk.open = false; env.lkSeriesCollect();
+  assert.equal(env.lkSeries.local.length, len, 'closed modal collects no host history');
+});
+
+test('telemetry SVG: remote timestamp gaps and null sentinels create independent M subpaths', () => {
+  const { env } = telemetryEnv();
+  const b = { viewStart: 0, viewEnd: 100000, total: 100000 };
+  const p = ts => ({ ts, cpu_pct: 25 });
+  for (const series of [[p(0), p(15000), p(60000), p(75000)], [p(0), p(15000), null, p(16000), p(17000)]]) {
+    const line = env.lkSeriesPath(series, 'cpu_pct', b, 100, false);
+    const area = env.lkSeriesPath(series, 'cpu_pct', b, 100, true);
+    assert.equal((line.match(/M/g) || []).length, 2);
+    assert.equal((area.match(/M/g) || []).length, 2);
+    assert.equal((area.match(/Z/g) || []).length, 2, 'area closes each segment at baseline');
+    assert.doesNotMatch(line, /NaN|Infinity/);
+  }
+  assert.equal(env.lkSeriesPath([p(0)], 'mem_pct', b, 100, false), '', 'missing fields draw no fabricated curve');
+});
+
+test('T0 telemetry: 404, network failure and malformed JSON degrade silently and release the request gate', async () => {
+  for (const kind of ['404', 'network', 'malformed']) {
+    const { env, Element } = telemetryEnv();
+    vm.runInContext(extractBlock(modelSrc, /  function lkMetricsLoad\(scope\)/, /\n  \/\/ Polls only/), env);
+    const requests = [];
+    env.fetch = async url => {
+      requests.push(url);
+      if (kind === 'network') throw new Error('offline');
+      return { ok: kind !== '404', status: kind === '404' ? 404 : 200, json: async () => ({}) };
+    };
+    env.lk.metrics = { local: { status: 'ok', cpu_pct: 30 } };
+    const row = { hidden: false }, tele = new Element();
+    const group = {
+      getAttribute: () => 'local', querySelectorAll: () => [],
+      querySelector: s => s === '.lk-host-graph-row' ? row : s === '.lk-host-tele' ? tele : null,
+    };
+    env.lk.E = { hosts: { querySelectorAll: () => [group] } };
+    env.lk.open = true;
+    env.lkMetricsLoad('modal');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.lk.metrics, null);
+    assert.equal(env.lk.mBusy, false);
+    assert.equal(env.lk.mHold, NOW + (kind === '404' ? 300000 : 15000));
+    assert.equal(row.hidden, true, 'missing collector hides graph without breaking lock rows');
+    env.lkMetricsLoad('modal');
+    assert.equal(requests.length, 1, 'backoff suppresses repeat requests');
+  }
 });

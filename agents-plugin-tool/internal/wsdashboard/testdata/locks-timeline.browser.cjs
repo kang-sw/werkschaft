@@ -40,7 +40,7 @@ async function openPage(browser, { theme, vp, idle }) {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
-    // The modal's only timer is setInterval(lkTick, 1000); track it live.
+    // Track the modal text timer; metrics cadence is covered by the Node suite.
     const T = window.__lkTimers = { set: 0, live: new Set() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {

@@ -1808,8 +1808,7 @@
   color: var(--wb-fail);
 }
 
-/* Slot label column: with telemetry it widens so the readout fits under the name. */
-.lk-tl-scroll.has-tele { --ycol-w: 188px; }
+/* Compact slot telemetry under the lane/slot name. */
 .lk-slot-m {
   display: flex;
   flex-wrap: wrap;
@@ -1839,58 +1838,17 @@
   padding: 1px 6px;
 }
 @media (max-width: 720px) {
-  .lk-tl-scroll.has-tele { --ycol-w: 96px; }
   .lk-m-bar,
   .lk-m-sub,
   .lk-sm-mem,
   .lk-sm-io,
   .lk-sm-p { display: none; }
 }
-@media (max-width: 600px) {
-  .lk-tl-scroll.has-tele { --ycol-w: 84px; }
-}
 @media (prefers-reduced-motion: reduce) {
   .lk-m-pulse { animation: none; }
   .lk-m-bar > u { transition: none; }
 }
 
-/* TEMP MOCK PREVIEW START (remove before final merge) */
-.lk-mock-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-self: flex-start;
-  padding: 3px 6px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--wb-hot) 10%, transparent);
-}
-.lk-mock-tag {
-  padding: 0 5px 0 3px;
-  font: 800 9.5px/1 var(--wb-mono);
-  letter-spacing: .06em;
-  color: var(--wb-hot);
-}
-.lk-mock-btn {
-  height: 22px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
-  color: var(--wb-muted-fg);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background .12s, color .12s;
-}
-.lk-mock-btn:hover { background: color-mix(in srgb, var(--wb-fg) 12%, transparent); color: var(--wb-fg); }
-.lk-mock-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.lk-mock-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--wb-hot) 22%, var(--lk-sf2));
-  color: var(--wb-hot);
-}
-/* TEMP MOCK PREVIEW END */
 .lk-tip-notice,
 .lk-insp-notice {
   padding: 4px 8px;
@@ -1904,7 +1862,7 @@
 }
 
 /* Shared coordinates for the axis, resource band and compact slot rows. */
-.lk-tl-scroll, .lk-tl-scroll.has-tele { --lk-label-w: 184px; --lk-slot-h: 46px; --ycol-w: calc(var(--lk-label-w) + 10px); }
+.lk-tl-scroll { --lk-label-w: 184px; --lk-slot-h: 46px; --ycol-w: calc(var(--lk-label-w) + 10px); }
 .lk-sticky-axis, .lk-slot-row, .lk-host-graph-row { grid-template-columns: var(--lk-label-w) minmax(0, 1fr); }
 .lk-slot-row, .lk-slot-row.has-active, .lk-slot-track { height: var(--lk-slot-h); min-height: var(--lk-slot-h); max-height: var(--lk-slot-h); }
 .lk-slot-label { min-width: 0; box-sizing: border-box; overflow: hidden; }
@@ -1941,4 +1899,6 @@
 .lk-graph-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--wb-muted-fg); pointer-events: none; }
 .lk-graph-tip { position: absolute; bottom: 4px; right: 4px; max-width: calc(100% - 8px); padding: 4px 6px; border-radius: 5px; background: var(--wb-card); color: var(--wb-fg); font-size: 10px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .lk-graph-cross[hidden], .lk-graph-tip[hidden] { display: none; }
-@media (max-width: 480px) { .lk-tl-scroll, .lk-tl-scroll.has-tele { --lk-label-w: 156px; } }
+@media (max-width: 480px) { .lk-tl-scroll { --lk-label-w: 156px; } }
+
+.lk-host-graph-row[hidden] { display: none; }

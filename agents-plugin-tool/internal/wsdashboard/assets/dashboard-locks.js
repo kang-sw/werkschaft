@@ -295,7 +295,7 @@
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
   var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
-    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mock: "off" /* TEMP MOCK HOOK: only the preview ever sets this */ };
+    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0 };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -363,7 +363,6 @@
 
   // Applies a fresh (or cleared) lk.metrics to the pill and, while open, the modal.
   function lkMetricsApply() {
-    lkSeriesCollect();
     lkTrigSync();
     var E = lk.E;
     if (!lk.open || !E) return;
@@ -372,30 +371,28 @@
   // One request at a time; 404 (no collector yet) backs off for 5 min, 503 and
   // network errors for 15 s. Nothing is logged and the readouts simply vanish.
   function lkMetricsLoad(scope) {
-    if (lk.mock !== "off" /* TEMP MOCK HOOK */ || lk.mBusy || Date.now() < lk.mHold) return;
+    if (lk.mBusy || Date.now() < lk.mHold) return;
     lk.mBusy = true;
     fetch("/api/locks/metrics?scope=" + scope, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) { var e = new Error(String(r.status)); e.status = r.status; throw e; }
       return r.json();
     }).then(function (m) {
       if (!m || typeof m !== "object" || !m.local) throw new Error("bad metrics");
-      if (lk.mock !== "off" /* TEMP MOCK HOOK */) return;
       lk.mHold = 0;
       lk.metrics = m;
-    }, function (e) {
-      if (lk.mock !== "off" /* TEMP MOCK HOOK */) return;
+    }).catch(function (e) {
       lk.metrics = null;
       lk.mHold = Date.now() + (e && e.status === 404 ? 300000 : 15000);
     }).then(function () {
       lk.mBusy = false;
-      if (lk.mock === "off" /* TEMP MOCK HOOK */) lkMetricsApply();
+      lkMetricsApply();
     });
   }
   // Polls only while the page is shown: the pill at 2 s with the modal closed,
   // the modal scope at 1.5 s with it open. Either stops the moment it is hidden.
   function lkMetricsSync() {
-    var vis = !document.hidden, real = lk.mock === "off" /* TEMP MOCK HOOK */;
-    var wantP = real && vis && !!lkTrig && !lk.open, wantM = real && vis && !!lkTrig && lk.open;
+    var vis = !document.hidden;
+    var wantP = vis && !!lkTrig && !lk.open, wantM = vis && !!lkTrig && lk.open;
     if (wantP && !lk.mP) { lk.mP = setInterval(function () { lkMetricsLoad("pill"); }, 2000); lkMetricsLoad("pill"); }
     else if (!wantP && lk.mP) { clearInterval(lk.mP); lk.mP = 0; }
     if (wantM && !lk.mM) { lk.mM = setInterval(function () { lkMetricsLoad("modal"); }, 1500); lkMetricsLoad("modal"); }
@@ -409,7 +406,6 @@
     lkLoad();
   }
   function lkLoad() {
-    if (lk.mock !== "off") return; // TEMP MOCK HOOK
     if (lk.busy) { lk.again = true; return; }
     lk.busy = true;
     lk.again = false;
@@ -419,9 +415,8 @@
     }).then(function (v) {
       if (!v || !Array.isArray(v.hosts)) throw new Error("bad view");
       ["active", "queued", "history"].forEach(function (k) { if (!Array.isArray(v[k])) v[k] = []; });
-      if (lk.mock === "off") lk.view = v; // TEMP MOCK HOOK: a preview view is never overwritten
+      lk.view = v;
     }, function (e) {
-      if (lk.mock !== "off") return; // TEMP MOCK HOOK
       lk.view = { error: (e && e.message) || "error", summary: {}, hosts: [], active: [], queued: [], history: [] };
     }).then(function () {
       lk.busy = false;
@@ -473,7 +468,6 @@
     lkLoad();
     lkTimerSync();
     lkMetricsSync();
-    /* TEMP MOCK PREVIEW START */ lkMockSync(); /* TEMP MOCK PREVIEW END */
     try { lk.E.modal.focus({ preventScroll: true }); } catch (x) {}
   }
   function lkClose(refocus) {
@@ -487,11 +481,10 @@
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();
     lkMetricsSync();
-    /* TEMP MOCK PREVIEW START */ lkMockSync(); /* TEMP MOCK PREVIEW END */
     if (refocus) lkTrig.focus();
   }
 
-  // The only repeating work: a 1 s text patch while open and shown. Geometry
+  // The modal text timer patches at 1 s while open and shown. Geometry
   // (NOW, bars) is re-laid every 30 ticks unless a hold, a drag or a coast is in progress.
   // A paused view (lk.follow false) keeps its own lk.start through every tick
   // and re-read; only the NOW button or panning back to the live edge resumes.
@@ -528,174 +521,12 @@
     if (e.textContent !== s) e.textContent = s;
   }
 
-  /* TEMP MOCK PREVIEW START (remove before final merge) */
-  // Fake lock view + metrics so the telemetry UI can be inspected before
-  // GET /api/locks/metrics lands. ?mockLocks=1|normal|heavy|degraded (0 = off)
-  // or the chip bar in the modal header picks a scenario; sessionStorage keeps
-  // it across reloads. Metrics wave smoothly every 1.5 s; the view stays put.
-  var LK_MOCK_KEY = "wsLkMock", LK_MOCK_SCN = ["off", "normal", "heavy", "degraded"];
-  var LK_MOCK_BRANCH = "impl/develop/fe-exec-lock-telemetry-preview";
-  var LK_MOCK_SPEC = {
-    normal: [
-      { id: "local", name: "Local PC", domain: "local", status: "connected", cpu: 38, mem: 17.4, total: 32, r: 14, w: 6, lane: "default", cap: 2, queued: 0, slots: [
-        { busy: 1, cpu: 28, mem: 2.1, r: 8, w: 2, p: 6, cmd: "go build ./...", age: 3.2, lead: "fe-exec-lock-telemetry" }, {}] },
-      { id: "w5090", name: "w5090", domain: "remote", status: "connected", cpu: 46, mem: 38, total: 128, r: 42, w: 18, lane: "parallel", cap: 4, queued: 1, slots: [
-        { busy: 1, cpu: 34, mem: 6.2, r: 30, w: 10, p: 14, cmd: "go test ./internal/... -short", age: 6.5, lead: "backend-metrics" },
-        { busy: 1, ext: 1, cpu: 9, mem: 1.4, r: 4, w: 2, p: 3, cmd: "make -C build all", age: 11, lead: "" }, {}, {}] }
-    ],
-    heavy: [
-      { id: "local", name: "Local PC", domain: "local", status: "connected", cpu: 91, mem: 28.5, total: 32, r: 185, w: 92, lane: "default", cap: 2, queued: 0, slots: [
-        { busy: 1, cpu: 78, mem: 6.4, r: 110, w: 30, p: 22, cmd: "cargo build --release", age: 5.1, lead: "desktop-release" },
-        { busy: 1, cpu: 11, mem: 1.2, r: 20, w: 6, p: 4, cmd: "node build.mjs --install", age: 1.4, lead: "fe-exec-lock-telemetry" }] },
-      { id: "w5090", name: "w5090", domain: "remote", status: "connected", cpu: 96, mem: 104, total: 128, r: 620, w: 310, lane: "parallel", cap: 4, queued: 3, slots: [
-        { busy: 1, cpu: 88, mem: 18.5, r: 240, w: 90, p: 41, cmd: "go test ./... -race", age: 9, lead: "race-sweep" },
-        { busy: 1, cpu: 74, mem: 14.2, r: 160, w: 120, p: 33, cmd: "go test ./internal/wsdashboard/...", age: 4.4, lead: "dash-tests" },
-        { busy: 1, cpu: 62, mem: 11.8, r: 120, w: 60, p: 27, cmd: "npm run test:e2e", age: 2.8, lead: "e2e" },
-        { busy: 1, cpu: 55, mem: 9.9, r: 90, w: 30, p: 19, cmd: "go vet ./...", age: 1.1, lead: "vet" }] }
-    ],
-    degraded: [
-      { id: "local", name: "Local PC", domain: "local", status: "connected", cpu: 52, mem: 20, total: 32, r: 22, w: 8, lane: "default", cap: 2, queued: 0, slots: [
-        { busy: 1, reason: "access_denied", cmd: "msbuild installer.sln", age: 7.5, lead: "installer" },
-        { busy: 1, reason: "job_breakaway", breakaway: 1, cmd: "launcher.exe --detached", age: 2.2, lead: "dogfood" }] },
-      { id: "w5090", name: "w5090", domain: "remote", status: "connecting", lane: "parallel", cap: 2, queued: 0, slots: [{}, {}] },
-      { id: "build-arm", name: "build-arm", domain: "remote", status: "error", error: "SSH timeout", lane: "parallel", cap: 2, queued: 0, slots: [{}, {}] }
-    ]
-  };
-  function lkMockItem(h, i, key, sp, t0) {
-    return { attempt_id: "mock-" + h.id + "-" + key, host_id: h.id, slot: key, lane: h.lane, slot_index: i, capacity: h.cap, state: "running", started_at: t0 - sp.age * 60000, timeout_sec: 1800,
-      command: sp.cmd, cwd: "D:\\Workspace\\Repos\\.ws-worktrees\\devenv\\" + (sp.lead || "external-job"), external: !!sp.ext, owner: sp.ext ? "" : "mock", can_fence: false,
-      session_path: sp.lead ? { root_dir: "devenv", branch: LK_MOCK_BRANCH, lead_label: sp.lead, subagents: [] } : undefined };
-  }
-  function lkMockView(scn) {
-    var t0 = Date.now(), hosts = [], active = [], queued = [], history = [], remote = 0;
-    LK_MOCK_SPEC[scn].forEach(function (h) {
-      var slots = [], i;
-      for (i = 0; i < h.cap; i++) {
-        var key = h.lane + "#" + i, sp = h.slots[i] || {};
-        slots.push({ key: key, lane: h.lane, capacity: h.cap, slot_index: i });
-        if (sp.busy) { active.push(lkMockItem(h, i, key, sp, t0)); if (h.domain === "remote") remote++; }
-        if (h.status === "connected") {
-          var fin = t0 - (25 + i * 41) * 60000, dur = (4 + i * 3) * 60000;
-          history.push({ attempt_id: "mock-" + h.id + "-h" + i, host_id: h.id, slot: key, lane: h.lane, slot_index: i, capacity: h.cap, outcome: i % 3 === 2 ? "fail" : "pass", exit_code: i % 3 === 2 ? 1 : 0,
-            started_at: fin - dur, finished_at: fin, duration_ms: dur, command: "go test ./... -short", cwd: "D:\\Workspace\\Repos\\.ws-worktrees\\devenv\\prior-" + i,
-            session_path: { root_dir: "devenv", branch: "impl/develop/prior-" + i, lead_label: "prior-" + i, subagents: [] } });
-        }
-      }
-      if (h.status === "connected") for (var hour = 2; hour < 24; hour += 2) {
-        var prior = Object.assign({}, history.filter(function (j) { return j.host_id === h.id; })[0]);
-        prior.attempt_id += "-" + hour;
-        prior.started_at = t0 - hour * 3600000;
-        prior.finished_at = prior.started_at + (8 + hour % 7) * 60000;
-        prior.duration_ms = prior.finished_at - prior.started_at;
-        history.push(prior);
-      }
-      for (i = 0; i < h.queued; i++) {
-        queued.push({ attempt_id: "mock-" + h.id + "-q" + i, host_id: h.id, queue_position: i + 1, enqueued_at: t0 - (40 + 35 * i) * 1000, command: "go test ./pkg" + i, cancelable: false, priority: i ? "" : "user",
-          cwd: "D:\\Workspace\\Repos\\.ws-worktrees\\devenv\\queued-" + i, session_path: { root_dir: "devenv", branch: "impl/develop/queued-" + i, lead_label: "queued-" + i, subagents: [] } });
-      }
-      hosts.push({ id: h.id, name: h.name, domain: h.domain, status: h.status, slots: slots });
-    });
-    return { summary: { active: active.length, remote_active: remote, queued: queued.length, has_suspect: false, has_fencing: false }, can_fence: false, hosts: hosts, active: active, queued: queued, history: history };
-  }
-  // Smooth pseudo-noise in [-amp, amp]: two sines, so it drifts instead of flickering.
-  function lkMockWave(t, seed, amp) { return (Math.sin(t / 2300 + seed) + Math.sin(t / 811 + seed * 2.3) * 0.4) / 1.4 * amp; }
-  function lkMockClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-  var lkMockSeriesCache = {};
-  function lkMockHistory(h, scn, now) {
-    var key = scn + ":" + h.id, cached = lkMockSeriesCache[key];
-    var view = lk.view || { active: [], history: [] }, jobs = view.active.concat(view.history).filter(function (j) { return j.host_id === h.id; });
-    if (!cached) cached = lkMockSeriesCache[key] = { series: [], end: now - LK_SERIES_MS - 15000 };
-    for (var ts = cached.end + 15000; ts <= now; ts += 15000) {
-      var busy = jobs.some(function (j) { return ts >= j.started_at && ts <= (j.finished_at || now); });
-      if (h.domain === "remote" && !busy) continue;
-      var wave = lkMockWave(ts / 10, h.cpu, 8), load = busy ? 1 : 0.22;
-      cached.series.push({ ts: ts, cpu_pct: lkMockClamp(h.cpu * load + wave, 2, 99), mem_pct: lkMockClamp(h.mem / h.total * 100 + wave * 0.25, 1, 99), disk_read_bps: h.r * LK_MIB * load * (1 + wave / 20), disk_write_bps: h.w * LK_MIB * load * (1 + wave / 20) });
-    }
-    cached.end += Math.floor((now - cached.end) / 15000) * 15000;
-    cached.series = cached.series.filter(function (p) { return p.ts >= now - LK_SERIES_MS; });
-    return cached.series;
-  }
-  function lkMockMetrics(scn) {
-    var t = Date.now(), iso = new Date(t).toISOString().replace(/\.\d+Z$/, "Z"), hosts = {}, local = null;
-    LK_MOCK_SPEC[scn].forEach(function (h, hi) {
-      var s = hi * 7 + 1, o;
-      if (h.status === "connecting") { hosts[h.id] = { status: "connecting", sampled_at: iso, slots: {}, external_active: [] }; return; }
-      if (h.status === "error") { hosts[h.id] = { status: "error", sampled_at: iso, error: h.error || "error", slots: {}, external_active: [] }; return; }
-      var cpu = lkMockClamp(h.cpu + lkMockWave(t, s, h.cpu >= 85 ? 1.5 : 5), 1, 99.5), used = (h.mem + lkMockWave(t, s + 1, 0.12)) * LK_GIB, total = h.total * LK_GIB;
-      o = { status: "ok", sampled_at: iso, cpu_pct: +cpu.toFixed(1), mem_used_bytes: Math.round(used), mem_total_bytes: total, mem_pct: +(used / total * 100).toFixed(1),
-        disk_read_bps: Math.round(Math.max(0, h.r * LK_MIB * (1 + lkMockWave(t, s + 2, 0.22)))), disk_write_bps: Math.round(Math.max(0, h.w * LK_MIB * (1 + lkMockWave(t, s + 3, 0.22)))), slots: {}, external_active: [] };
-      if (h.domain === "remote") o.error = ""; else o.disk_unavailable_reason = "";
-      h.slots.forEach(function (sp, i) {
-        if (!sp.busy) return;
-        var key = h.lane + "#" + i, m = { attempt_id: "mock-" + h.id + "-" + key, procs: sp.p || 0, unavailable_reason: sp.reason || "" };
-        if (h.domain === "remote") m.external = !!sp.ext; else m.breakaway = !!sp.breakaway;
-        if (sp.reason) { m.cpu_pct = 0; m.mem_bytes = 0; m.io_read_bps = 0; m.io_write_bps = 0; }
-        else {
-          m.cpu_pct = +lkMockClamp(sp.cpu + lkMockWave(t, s + 4 + i, sp.cpu >= 70 ? 2 : 4), 0.5, 99).toFixed(1);
-          m.mem_bytes = Math.round((sp.mem + lkMockWave(t, s + 5 + i, 0.05)) * LK_GIB);
-          m.io_read_bps = Math.round(Math.max(0, sp.r * LK_MIB * (1 + lkMockWave(t, s + 6 + i, 0.2))));
-          m.io_write_bps = Math.round(Math.max(0, sp.w * LK_MIB * (1 + lkMockWave(t, s + 7 + i, 0.2))));
-        }
-        o.slots[key] = m;
-        if (sp.ext) o.external_active.push({ slot: key, attempt_id: m.attempt_id });
-      });
-      o.series = lkMockHistory(h, scn, t).slice();
-      if (h.domain !== "remote" || h.slots.some(function (sp) { return sp.busy; })) o.series.push({ ts: t, cpu_pct: o.cpu_pct, mem_pct: o.mem_pct, disk_read_bps: o.disk_read_bps, disk_write_bps: o.disk_write_bps });
-      hosts[h.id] = o;
-      if (h.id === "local") local = o;
-    });
-    var L = local || {};
-    return { collected_at: iso, scope: "modal", local: { status: L.status || "unavailable", cpu_pct: L.cpu_pct, mem_used_bytes: L.mem_used_bytes, mem_total_bytes: L.mem_total_bytes, mem_pct: L.mem_pct,
-      disk_read_bps: L.disk_read_bps, disk_write_bps: L.disk_write_bps, disk_unavailable_reason: "" }, hosts: hosts };
-  }
-  function lkMockTick() {
-    if (lk.mock === "off") return;
-    lk.metrics = lkMockMetrics(lk.mock);
-    lkMetricsApply();
-  }
-  function lkMockSync() {
-    var want = lk.mock !== "off" && lk.open && !document.hidden;
-    if (want && !lk.mM2) lk.mM2 = setInterval(lkMockTick, 1500);
-    else if (!want && lk.mM2) { clearInterval(lk.mM2); lk.mM2 = 0; }
-  }
-  function lkMockSet(scn) {
-    if (LK_MOCK_SCN.indexOf(scn) < 0) scn = "off";
-    lk.mock = scn;
-    lkSeries = {}; lkMockSeriesCache = {};
-    try { if (scn === "off") sessionStorage.removeItem(LK_MOCK_KEY); else sessionStorage.setItem(LK_MOCK_KEY, scn); } catch (x) {}
-    lk.sel = "";
-    lk.qHost = "";
-    if (scn === "off") { lk.view = null; lk.metrics = null; lk.mHold = 0; }
-    else { lk.view = lkMockView(scn); lk.metrics = lkMockMetrics(scn); }
-    lkMockSync();
-    lkMetricsSync();
-    lkTrigSync();
-    if (lk.open) lkRender();
-    if (scn === "off") lkLoad();
-    if (typeof lkMockBarSync === "function") lkMockBarSync();
-  }
-  function lkMockBoot() {
-    var scn = "off", q = "";
-    try { q = new URLSearchParams(location.search).get("mockLocks"); } catch (x) {}
-    if (q != null) scn = q === "1" || q === "" ? "normal" : LK_MOCK_SCN.indexOf(q) >= 0 ? q : "off";
-    else try { scn = sessionStorage.getItem(LK_MOCK_KEY) || "off"; } catch (x) {}
-    if (LK_MOCK_SCN.indexOf(scn) < 0) scn = "off";
-    if (q != null) try { if (scn === "off") sessionStorage.removeItem(LK_MOCK_KEY); else sessionStorage.setItem(LK_MOCK_KEY, scn); } catch (x) {}
-    if (scn === "off") return;
-    lk.mock = scn;
-    lk.view = lkMockView(scn);
-    lk.metrics = lkMockMetrics(scn);
-    lkMockSync();
-  }
-  /* TEMP MOCK PREVIEW END */
-
   if (lkTrig) {
     lkTeleInit();
-    lkMockBoot(); // TEMP MOCK HOOK
     lkTrigSync();
     lkLoad();
     lkMetricsSync();
-    document.addEventListener("visibilitychange", function () { lkMetricsSync(); lkMockSync(); /* TEMP MOCK HOOK: lkMockSync */ });
+    document.addEventListener("visibilitychange", lkMetricsSync);
     lkTrig.addEventListener("click", function (e) {
       e.preventDefault();
       if (lk.open) lkClose(false); else lkOpen();

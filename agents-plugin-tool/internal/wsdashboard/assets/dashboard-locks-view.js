@@ -105,7 +105,6 @@
       l.appendChild(lkEl("i", "lk-leg-sw " + p[0]));
       l.appendChild(document.createTextNode(lkT(p[1])));
     });
-    lkMockBarBuild(hd); // TEMP MOCK HOOK
     E.banner = m.appendChild(lkEl("div", "lk-banner"));
     E.banner.id = "lk-banner";
     E.banner.setAttribute("role", "status");
@@ -338,8 +337,6 @@
     var b = lkCurView();
     lk.span = b.span;
     if (!b.follow) lk.start = b.viewStart;
-    // Telemetry visibility does not change the shared label width.
-    E.scroll.classList.toggle("has-tele", !!(lk.metrics && lk.metrics.hosts));
     lk.tw = E.ticks.clientWidth;
     E.segs.forEach(function (s) {
       var want = +s.getAttribute("data-window-hours") * 3600000;
@@ -393,6 +390,7 @@
     lkSeriesCollect();
     E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
       var hm = lkHostM(g.getAttribute("data-host"));
+      g.querySelector(".lk-host-graph-row").hidden = !hm;
       lkTeleHost(g.querySelector(".lk-host-tele"), hm || { status: "unavailable" });
       lkGraphPatch(g);
       g.querySelectorAll(".lk-slot-m").forEach(function (el) { lkTeleSlot(el, hm); });
@@ -1090,27 +1088,3 @@
     });
     if (fs) row.appendChild(lkEl("span", "lk-fetch-status", "fetch_status " + fs.state + (fs.missing && fs.missing.length ? " · " + lkT("js.lk.fetch.missing", fs.missing.length) : "") + (fs.error ? " · " + fs.error : "")));
   }
-
-  /* TEMP MOCK PREVIEW START (remove before final merge) */
-  // The scenario chip bar under the modal header: flips the fake lock view and
-  // metrics (dashboard-locks.js, lkMockSet) without editing the URL.
-  var LK_MOCK_LABELS = { off: "Off (실데이터)", normal: "Normal", heavy: "Heavy", degraded: "Degraded" };
-  function lkMockBarBuild(hd) {
-    var bar = hd.appendChild(lkEl("div", "lk-mock-bar"));
-    bar.setAttribute("role", "group");
-    bar.setAttribute("aria-label", "TEMP mock preview");
-    bar.appendChild(lkEl("span", "lk-mock-tag", "TEMP MOCK"));
-    LK_MOCK_SCN.forEach(function (s) {
-      var b = bar.appendChild(lkBtn("lk-mock-btn", "", "", LK_MOCK_LABELS[s]));
-      b.setAttribute("data-mock", s);
-      b.addEventListener("click", function () { lkMockSet(s); });
-    });
-    lk.E.mockBar = bar;
-    lkMockBarSync();
-  }
-  function lkMockBarSync() {
-    var bar = lk.E && lk.E.mockBar;
-    if (!bar) return;
-    bar.querySelectorAll(".lk-mock-btn").forEach(function (b) { lkAttr(b, "aria-pressed", String(b.getAttribute("data-mock") === lk.mock)); });
-  }
-  /* TEMP MOCK PREVIEW END */
