@@ -538,7 +538,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T10:40:36Z"
+        "touched_at": "2026-12-09T10:40:52Z",
+        "impl": {
+          "branch": "impl/develop/fall-swept-relic"
+        }
       }
     },
     "261209-feat-daemon-bootup-lazy-restore-and-incremental-indexing": {
