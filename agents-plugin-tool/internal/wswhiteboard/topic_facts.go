@@ -151,6 +151,7 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 		}
 		prior[e.PanelID] = e
 	}
+	f.Replies, f.Embeds = collectReplyPairFacts(doc)
 	return f
 }
 

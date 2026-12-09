@@ -120,6 +120,17 @@ func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
+	if state != nil {
+		for _, doc := range state.Topics {
+			replies, _ := collectReplyPairFacts(doc)
+			for id, fact := range replies {
+				if result.replyPairs == nil {
+					result.replyPairs = map[string]replyPairFact{}
+				}
+				result.replyPairs[id] = fact
+			}
+		}
+	}
 	return result, nil
 }
 
@@ -467,7 +478,7 @@ func formatEntryQuery(r QueryResult) string {
 			header += " [imported]"
 		}
 		if e.IsReply() {
-			header += " [reply]"
+			header += " [reply]" + queryReplyPair(r.replyPairs[e.ID])
 			if e.About != "" {
 				header += fmt.Sprintf(" about %q", e.About)
 			}
@@ -488,7 +499,7 @@ func formatEntryQuery(r QueryResult) string {
 				kind, text = "panel "+e.PanelID, PrepareReferenceText(e.Recap, r.references).Plain()
 			}
 			if e.IsReply() {
-				kind = "reply"
+				kind = "reply" + queryReplyPair(r.replyPairs[e.ID])
 				if e.About != "" {
 					text = fmt.Sprintf("about %q\n", e.About) + text
 				}
@@ -517,4 +528,15 @@ func formatEntryQuery(r QueryResult) string {
 		sb.WriteString(line + "\n")
 	}
 	return sb.String()
+}
+
+// Pairing annotations are display metadata; direct entry payloads stay raw.
+func queryReplyPair(fact replyPairFact) string {
+	if fact.Panel == "" {
+		return ""
+	}
+	if fact.Entry == "" {
+		return fmt.Sprintf(" panel %q (pending)", fact.Panel)
+	}
+	return fmt.Sprintf(" panel %s entry %s", fact.Panel, fact.Entry)
 }

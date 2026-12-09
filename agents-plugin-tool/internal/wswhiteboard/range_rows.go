@@ -171,10 +171,13 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 	for _, e := range selected.Entries {
 		wanted[e.ID] = true
 	}
-	// A selected current panel may compare with a predecessor outside the
-	// slice. Read only that predecessor, never a preceding page or topic.
+	// A selected panel may embed a reply or compare with a predecessor outside
+	// the slice. Point-read those payloads without adding separately wanted rows.
 	var ids []string
 	for _, e := range selected.Entries {
+		if reply := f.Stream.Embeds[e.ID]; reply != "" && !wanted[reply] {
+			ids = append(ids, reply)
+		}
 		if e.Kind == EntryPanel && f.Stream.Panels[e.PanelID].Latest.ID == e.ID {
 			prior := f.Stream.Versions[e.ID].Prior.ID
 			if prior != "" && !wanted[prior] {

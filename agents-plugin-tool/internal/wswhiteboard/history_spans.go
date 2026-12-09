@@ -27,24 +27,47 @@ func (b *BoardDB) tailShellsLocked(name string, summary *topicDisplaySummary) ([
 	return shells, nil
 }
 
-// timelineShell is bounded Type 4 summary data. The extra predecessor shell
-// ensures every span boundary changed by a <=200 raw-row cap has an exact
-// count and clock, including arbitrarily long runs of hidden stored records.
+// timelineShell is Type 4 derived boundary data. Keep the last renderable
+// window and sparse pair partners with their immediate neighbors. Ordinals let
+// retargeting split a coarse old gap exactly without reading omitted entries.
+// Only partners of rows in the last window can change with a <=200 raw cap.
 type timelineShell struct {
-	ID, At string
-	Seq    int
+	ID, At   string
+	Seq      int
+	Position int
 }
 
 func timelineShells(entries []Entry) []timelineShell {
-	out := make([]timelineShell, 0, RangeLimitMax+1)
-	for i := len(entries) - 1; i >= 0 && len(out) < RangeLimitMax+1; i-- {
-		e := entries[i]
+	var all []timelineShell
+	index := map[string]int{}
+	for _, e := range entries {
 		if renderableEntry(e) {
-			out = append(out, timelineShell{e.ID, e.At, e.Seq})
+			index[e.ID] = len(all)
+			all = append(all, timelineShell{ID: e.ID, At: e.At, Seq: e.Seq, Position: len(all) + 1})
 		}
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
+	start := max(0, len(all)-RangeLimitMax-1)
+	keep := map[int]bool{}
+	for i := start; i < len(all); i++ {
+		keep[i] = true
+	}
+	_, embeds := collectReplyPairFacts(TopicDoc{Entries: entries})
+	for panel, reply := range embeds {
+		p, r := index[panel], index[reply]
+		if p < start && r < start {
+			continue
+		}
+		for _, at := range []int{p, r} {
+			for i := max(0, at-1); i <= min(len(all)-1, at+1); i++ {
+				keep[i] = true
+			}
+		}
+	}
+	var out []timelineShell
+	for i, shell := range all {
+		if keep[i] {
+			out = append(out, shell)
+		}
 	}
 	return out
 }
@@ -71,6 +94,7 @@ func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, 
 			}
 		}
 	}
+	extendPairSelection(anchors, stream)
 	var spans []timelineSpan
 	appendSpan := func(span timelineSpan) {
 		if span.Count == 0 {
@@ -89,30 +113,46 @@ func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, 
 			spans = append(spans, span)
 		}
 	}
+	// Spans can start with eventless settled items, which have no entry
+	// ordinal. Account for that undated prefix before splitting stored rows.
+	offset := 0
 	for _, span := range f.Spans {
-		var known []timelineShell
-		for _, s := range shells {
-			id := folderNumber(s.ID, "e")
-			if id >= span.First && id <= span.Last {
-				known = append(known, s)
-			}
+		offset -= span.Count
+	}
+	if len(shells) > 0 {
+		offset += shells[len(shells)-1].Position
+	}
+	shellAt := 0
+	for _, span := range f.Spans {
+		start, end := offset+1, offset+span.Count
+		offset = end
+		for shellAt < len(shells) && shells[shellAt].Position < start {
+			shellAt++
 		}
+		firstShell := shellAt
+		for shellAt < len(shells) && shells[shellAt].Position <= end {
+			shellAt++
+		}
+		known := shells[firstShell:shellAt]
 		if len(known) == 0 {
 			appendSpan(span)
 			continue
 		}
-		if missing := span.Count - len(known); missing > 0 {
-			// The oldest known shell precedes every changed anchor. The
-			// unchanged prefix coalesces with it, which supplies its endpoint.
-			prefix := span
-			prefix.Count = missing
-			prefix.ToAt = ""
-			prefix.Last = prefix.First
-			appendSpan(prefix)
+		at := start
+		first, from := span.First, span.FromAt
+		for _, shell := range known {
+			id := folderNumber(shell.ID, "e")
+			if shell.Position > at {
+				// Unknown intervals retain their old classification. A neighbor
+				// shell precedes every changed anchor and supplies exact endpoints
+				// when appendSpan coalesces this interval with that neighbor.
+				appendSpan(timelineSpan{Gap: span.Gap, Count: shell.Position - at, First: first, Last: first, FromAt: from, ToAt: from})
+			}
+			appendSpan(timelineSpan{Gap: !anchors[shell.ID], Count: 1, First: id, Last: id, FromAt: shell.At, ToAt: shell.At})
+			at, first, from = shell.Position+1, id, shell.At
 		}
-		for _, s := range known {
-			id := folderNumber(s.ID, "e")
-			appendSpan(timelineSpan{Gap: !anchors[s.ID], Count: 1, First: id, Last: id, FromAt: s.At, ToAt: s.At})
+		if at <= end {
+			appendSpan(timelineSpan{Gap: span.Gap, Count: end - at + 1, First: first, Last: span.Last, FromAt: from, ToAt: span.ToAt})
 		}
 	}
 	for i := range spans {
