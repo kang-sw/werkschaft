@@ -292,7 +292,12 @@
       while (head < ring.length && ring[head] !== null && ring[head].ts < now - LK_SERIES_MS) head++;
       head = Math.max(head, ring.length - 57601);
       if (head) lkSeriesTrim(ring, head);
-      if (ring.length && ring[ring.length - 1] && ring[ring.length - 1].ts > now) ring = ring.filter(function (p) { return p === null || p.ts <= now; });
+      if (ring.length && ring[ring.length - 1] && ring[ring.length - 1].ts > now) {
+        ring = ring.filter(function (p) { return p === null || p.ts <= now; });
+        // The source watermark includes samples not yet admitted by the clock.
+        // Reconsider that source next poll so clock catch-up can recover them.
+        delete lkSeriesSources[id];
+      }
       lkSeries[id] = ring;
       lkSeriesIndexed(lkSeries[id]);
     });

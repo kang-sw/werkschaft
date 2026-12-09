@@ -1597,7 +1597,8 @@ test('poll responses reuse the pyramid and append only new points; resets rebuil
 test('rolling full windows retire buckets while preserving surviving clones and chart output', () => {
   const { env, advance } = telemetryEnv();
   env.lk.open = true;
-  let samples = Array.from({ length: 257 }, (_, i) => ({ ts: NOW - (257 - i) * 1500, cpu_pct: i % 100 }));
+  let samples = Array.from({ length: 257 }, (_, i) => ({ ts: NOW - (257 - i) * 1500, cpu_pct: i % 100, mem_pct: i % 73 === 0 ? null : i % 80 }));
+  const history = samples.slice();
   const poll = () => {
     env.lk.metrics = { hosts: { local: { series: samples.map(p => ({ ...p })) } } };
     env.lkSeriesCollect();
@@ -1607,12 +1608,52 @@ test('rolling full windows retire buckets while preserving surviving clones and 
   for (let i = 0; i < 600; i++) {
     advance(1500);
     const survivor = index.points[1];
-    samples.shift(); samples.push({ ts: NOW + i * 1500, cpu_pct: i % 100 });
+    const sample = { ts: NOW + i * 1500, cpu_pct: i % 100, mem_pct: i % 73 === 0 ? null : i % 80 };
+    samples.shift(); samples.push(sample); history.push(sample);
     assert.equal(poll(), index);
     assert.equal(index.points[0], survivor);
     assert.equal(index.points.length, 257);
     assert.ok(index.levels.reduce((n, level) => n + level.length, 0) < 600, 'bucket count remains bounded');
-    const b = { viewStart: samples[0].ts, viewEnd: samples.at(-1).ts, total: samples.at(-1).ts - samples[0].ts };
-    assert.equal(env.lkSeriesPath(env.lkSeries.local, 'cpu_pct', b, 100, false), env.lkSeriesPath(samples.slice(), 'cpu_pct', b, 100, false));
+    // A fresh index of the complete history provides the same bucket alignment
+    // without any retirement. Boundaries cut through partially retired buckets.
+    const fresh = history.slice();
+    const b = { viewStart: samples[3].ts + 100, viewEnd: samples.at(-4).ts - 100 };
+    b.total = b.viewEnd - b.viewStart;
+    for (const pixels of [3, 11, 37]) {
+      const selected = env.lkSeriesWindow(env.lkSeries.local, b, pixels);
+      const expected = env.lkSeriesWindow(fresh, b, pixels);
+      assert.ok(selected.length > 0, 'indexed rendering selects visible points');
+      for (const key of ['cpu_pct', 'mem_pct']) {
+        assert.equal(env.lkSeriesPath(selected, key, b, 100, false, true),
+          env.lkSeriesPath(expected, key, b, 100, false, true), 'indexed path preserves extrema and gaps: ' + key);
+      }
+    }
   }
+});
+
+
+test('future-filtered samples recover after clock catch-up and before later appends', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  const series = [{ ts: NOW - 1000, cpu_pct: 10 }, { ts: NOW + 1000, cpu_pct: 90 }];
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: series.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeries.local;
+  };
+  assert.equal(poll().length, 1, 'future point is initially hidden');
+  advance(2000);
+  assert.equal(poll().length, 2, 'same source recovers when the clock catches up');
+  series.push({ ts: NOW + 3000, cpu_pct: 75 });
+  assert.equal(poll().length, 2);
+  series.push({ ts: NOW + 4000, cpu_pct: 25 });
+  advance(3000);
+  const ring = poll();
+  assert.deepEqual(Array.from(ring, p => p.ts), series.map(p => p.ts), 'append cannot skip pending future samples');
+  const index = env.lkSeriesIndexed(ring), envelope = env.lkSeriesEnvelope;
+  let work = 0;
+  env.lkSeriesEnvelope = points => { work++; return envelope(points); };
+  assert.equal(poll(), ring, 'ordinary unchanged polls retain the fast path');
+  assert.equal(env.lkSeriesIndexed(ring), index);
+  assert.equal(work, 0);
 });
