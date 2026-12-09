@@ -77,6 +77,10 @@ type fsEntry struct {
 	// directory whose changes are all deletions. It is listed for its mark
 	// and never opened.
 	Gone bool `json:"gone,omitempty"`
+	// Size is present only for regular files; a pointer preserves zero bytes.
+	Size *int64 `json:"size,omitempty"`
+	// Mtime is the modification time in Unix milliseconds, when available.
+	Mtime int64 `json:"mtime,omitempty"`
 }
 
 // fsListAnswer is the listing route's answer. Root is the browsing root as
@@ -394,6 +398,27 @@ func listDirEntries(full string, read []os.DirEntry, allowGit bool) (entries []f
 	if len(entries) > fsListMax {
 		entries, more = entries[:fsListMax], true
 	}
+	// Only retained entries need metadata. Info reuses directory data on
+	// Windows and bounds Unix lstat calls to fsListMax without following links.
+	kept := make(map[string]*fsEntry, len(entries))
+	for i := range entries {
+		if !entries[i].Gone {
+			kept[entries[i].Name] = &entries[i]
+		}
+	}
+	for _, dirEntry := range read {
+		e := kept[dirEntry.Name()]
+		if e == nil {
+			continue
+		}
+		if info, err := dirEntry.Info(); err == nil {
+			e.Mtime = info.ModTime().UnixMilli()
+			if !e.Link && info.Mode().IsRegular() {
+				size := info.Size()
+				e.Size = &size
+			}
+		}
+	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if e.Name != ".git" {
@@ -562,6 +587,12 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 			if _, real, ok := deny.localPath(full, e.Name); ok {
 				if info, err := os.Stat(real); err == nil && (info.IsDir() || info.Mode().IsRegular()) {
 					e.Link, e.Dir = false, info.IsDir()
+					e.Mtime = info.ModTime().UnixMilli()
+					e.Size = nil
+					if info.Mode().IsRegular() {
+						size := info.Size()
+						e.Size = &size
+					}
 				}
 			}
 		}

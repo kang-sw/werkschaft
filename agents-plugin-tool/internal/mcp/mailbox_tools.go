@@ -241,7 +241,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 			runner.DrainDeadBindingMail(addr.ReplyID)
 		}
 	}
-	return mailboxDelivery{transfer: transfer, from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || hold.Captured()}, nil
+	return mailboxDelivery{transfer: transfer, from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || (hold.Captured() && hold.Held())}, nil
 }
 
 func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) response {

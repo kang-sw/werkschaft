@@ -340,3 +340,39 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 		return len(steered) == 1 && strings.Contains(steered[0], "deferred result")
 	})
 }
+
+func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
+	for _, releaseFirst := range []bool{false, true} {
+		r := NewRunner(Options{})
+		g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
+		var wakes atomic.Int64
+		g.wakeMailbox = func() { wakes.Add(1) }
+		a, b := collectionKey(g, "a"), collectionKey(g, "b")
+		g.seal()
+		a.terminalTurn()
+		a.noReport()
+		h := r.CollectionMail(a.key, leadParent.ReplyID)
+		if h == nil {
+			t.Fatal("settled member bypassed hold")
+		}
+		if releaseFirst {
+			b.terminalTurn()
+			b.noReport()
+		}
+		h.Enqueued()
+		if !releaseFirst {
+			if !h.Held() || !h.Captured() || wakes.Load() != 0 {
+				t.Fatal("follow-up leaked")
+			}
+			b.terminalTurn()
+			b.noReport()
+		}
+		if h.Held() {
+			t.Fatal("release stranded follow-up")
+		}
+		if releaseFirst && h.Captured() {
+			t.Fatal("late enqueue must fail open")
+		}
+		r.Close()
+	}
+}

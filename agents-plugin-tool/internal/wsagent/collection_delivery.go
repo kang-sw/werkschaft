@@ -56,7 +56,7 @@ func (r *Runner) deliverCollectionLater(g *spawnCollection) {
 	r.mu.Lock()
 	if r.closing {
 		r.mu.Unlock()
-		g.ready.Store(true)
+		g.markReady()
 		g.mail, g.members, g.reports = nil, nil, nil
 		return
 	}
@@ -78,7 +78,7 @@ func (r *Runner) deliverCollection(g *spawnCollection) {
 			delete(r.collectionReports, key)
 		}
 		r.collectionMu.Unlock()
-		if !g.ready.Swap(true) && len(g.mail) > 0 {
+		if !g.markReady() && len(g.mail) > 0 {
 			g.wakeMailbox()
 		}
 		g.mail, g.members, g.reports = nil, nil, nil
@@ -198,7 +198,7 @@ func (c *conv) admitCollectionInputs(texts []string, g *spawnCollection) {
 	} else if len(texts) > 0 {
 		c.takeReport(strings.Join(texts, "\n\n"))
 	}
-	g.ready.Store(true)
+	g.markReady()
 	if len(g.mail) > 0 {
 		c.mailChanged()
 	}

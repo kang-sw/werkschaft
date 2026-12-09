@@ -842,6 +842,10 @@
           },
           "type": "array"
         },
+        "fetch_dest": {
+          "description": "Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted.",
+          "type": "string"
+        },
         "job_breakaway": {
           "description": "Windows: allow CREATE_BREAKAWAY_FROM_JOB children.",
           "type": "boolean"
@@ -911,10 +915,6 @@
             "type": "string"
           },
           "type": "array"
-        },
-        "fetch_dest": {
-          "type": "string",
-          "description": "Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted."
         }
       },
       "required": [
@@ -1090,7 +1090,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "File-name glob (for example *.go); filters basenames only.",
+          "description": "Basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "limit": {
@@ -1145,7 +1145,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
+          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
           "enum": [
             "text",
             "json"
@@ -1190,7 +1190,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.",
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.",
           "enum": [
             "text",
             "json"
@@ -1198,7 +1198,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional name pattern (for example *.md) an entry's name must match.",
+          "description": "Optional basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "path": {

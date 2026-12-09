@@ -419,6 +419,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			delay = ackCheckDelay
 		}
 		d.acks = &ackChecker{delay: delay, run: d.checkAnswers}
+		if h, ok := opts.Agents.(interface {
+			SetLeadLabelInitializer(func(string, string, map[string]struct{}) (string, error), func(string) error)
+		}); ok {
+			h.SetLeadLabelInitializer(d.InitializeLeadLabel, func(id string) error { return d.setSessionLabel(id, "") })
+		}
 		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
