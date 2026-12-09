@@ -510,7 +510,14 @@
       "registered_at": "2026-12-08T05:43:58Z"
     },
     "261208-feat-rail-open-count-include-announced-technical": {
-      "registered_at": "2026-12-08T02:49:39Z"
+      "registered_at": "2026-12-08T02:49:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-09T05:54:57Z"
+      }
     },
     "261208-feat-user-command-locked-steps-and-pipeline-runner": {
       "registered_at": "2026-12-08T08:19:35Z"
