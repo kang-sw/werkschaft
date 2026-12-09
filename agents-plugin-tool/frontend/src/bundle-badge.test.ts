@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { PRESETS, validText, validColor, foreground, contrastRatio, read, resolve, apply, clear, carried, sync, follow } from "./bundle-badge.ts";
+import { PRESETS, validText, validColor, foreground, contrastRatio, read, resolve, apply, clear, carried, sync } from "./bundle-badge.ts";
 
 interface Fixture {
   presets: { id: string; color: string }[];
@@ -97,25 +97,6 @@ test("carried reads a server-rendered or applied carrier; sync paints, clears, a
   span.writes = 0;
   assert.equal(sync(el, "", null), false);
   assert.equal(span.writes, 0, "default badge stays untouched");
-});
-
-test("follow clears on override and restores the carried badge on rollback", () => {
-  const span = fakeSpan();
-  const el = span as unknown as HTMLElement;
-  span.setAttribute("data-h", "claude");
-  apply(el, { slug: "opus-max", text: "OM", color: "#6a4fc4", title: "server title" });
-  assert.equal(follow(el, "opus-max", "opus-max bundle · runs on claude"), true);
-  assert.equal(span.attrs.get("title"), "opus-max bundle · runs on claude");
-  assert.equal(follow(el, "", "ignored"), false, "override in flight clears at once");
-  assert.equal(carried(el), null);
-  assert.equal(span.attrs.get("data-h"), "claude");
-  assert.equal(follow(el, "opus-max", "opus-max bundle · runs on claude"), true, "rollback restores");
-  assert.deepEqual(carried(el), { slug: "opus-max", text: "OM", color: "#6a4fc4" });
-  assert.equal(follow(el, "other-bundle", "x"), false, "another bundle has no payload here");
-  assert.equal(carried(el), null);
-  const bare = fakeSpan() as unknown as HTMLElement;
-  assert.equal(follow(bare, "opus-max", "x"), false, "nothing carried, nothing to restore");
-  assert.equal(carried(bare), null);
 });
 
 test("apply paints the canonical carrier and clear removes exactly that; data-h stays", () => {

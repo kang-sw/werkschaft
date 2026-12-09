@@ -161,20 +161,3 @@ export function sync(span: HTMLElement, slug: unknown, badge: unknown, title?: s
     (span.getAttribute("title") || "") === (title || "")) return true;
   return apply(span, { slug: s, text: badge.text, color: badge.color, title });
 }
-
-const followed = new WeakMap<HTMLElement, Carried>();
-
-/**
- * Keeps a server-rendered carrier in step with live session state that names
- * only the bundle slug (no badge payload): an empty or different slug shows
- * the default badge at once, and the same slug restores the badge the span
- * last carried, so a cancelled or failed override brings it back without a
- * fetch. The next server render of the span is authoritative.
- */
-export function follow(span: HTMLElement, slug: unknown, title?: string): boolean {
-  if (!span) return false;
-  const cur = carried(span);
-  if (cur && cur.slug) followed.set(span, cur);
-  const memo = followed.get(span);
-  return sync(span, slug, memo && memo.slug === slug ? memo : null, title);
-}

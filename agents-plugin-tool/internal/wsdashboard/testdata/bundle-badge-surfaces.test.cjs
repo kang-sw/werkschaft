@@ -1,6 +1,7 @@
 // Custom tier bundle badges on the client-built session surfaces: the HUD
 // node emblem and tooltip (from HUD JSON tier_bundle + badge) and the live
-// composer emblem (server carrier kept in step with lead.st.tier_bundle).
+// composer emblem (lead.st.tier_bundle names the slug, the head region's
+// #head-hb carrier supplies the current badge payload or its absence).
 'use strict';
 
 const test = require('node:test');
@@ -116,6 +117,10 @@ function composerContext() {
   const value = makeEl('span', 'harness-value');
   trigger.appendChild(emblem); trigger.appendChild(value);
   doc.body.appendChild(trigger); doc._register(trigger);
+  // The head region's hidden carrier, re-rendered when the badge map changes.
+  const head = makeEl('i'); head.id = 'head-hb'; head.hidden = true;
+  WsBundleBadge.apply(head, { slug: 'opus-max', text: 'OM', color: '#6a4fc4', title: 'opus-max bundle · runs on claude' });
+  doc.body.appendChild(head); doc._register(head);
   const posts = [], fetches = [];
   const ctx = {
     console, Object, Array, Map, Set, Number, String, JSON, Date, Math, encodeURIComponent,
@@ -133,8 +138,31 @@ function composerContext() {
   vm.createContext(ctx);
   vm.runInContext(popSrc + '\nfunction leadDraw() { composerSync(lead.st); }\n' + composerSrc +
     '\nvar composerTest = { adapter: composerAdapter, sync: composerSync };\n', ctx);
-  return { ctx, emblem, posts, fetches };
+  return { ctx, emblem, head, posts, fetches };
 }
+
+test('composer emblem follows the head carrier when the badge is edited or deleted', () => {
+  const { ctx, emblem, head } = composerContext();
+  const title = 'js.hb.bundle.title:opus-max,claude';
+  ctx.leadDraw();
+  assert.deepEqual(carrier(emblem), custom('claude', title));
+  // Recolor and retext in Settings: the head region re-renders its carrier.
+  WsBundleBadge.apply(head, { slug: 'opus-max', text: 'OX', color: '#d95d16' });
+  ctx.leadDraw();
+  assert.deepEqual(carrier(emblem), { h: 'claude', bundle: 'opus-max', text: 'OX', bg: '#d95d16', fg: '#000000', title });
+  // The badge entry is deleted: the carrier keeps only data-h.
+  WsBundleBadge.clear(head);
+  ctx.leadDraw();
+  assert.deepEqual(carrier(emblem), plain('claude'), 'deleted badge falls back without a reload');
+  // A cold cache warms later: the carrier gains the badge again.
+  WsBundleBadge.apply(head, { slug: 'opus-max', text: 'OM', color: '#6a4fc4' });
+  ctx.leadDraw();
+  assert.deepEqual(carrier(emblem), custom('claude', title));
+  // A carrier for another bundle never paints this session's slug.
+  WsBundleBadge.apply(head, { slug: 'other', text: 'OT', color: '#6a4fc4' });
+  ctx.leadDraw();
+  assert.deepEqual(carrier(emblem), plain('claude'));
+});
 
 test('composer emblem clears on a manual model/effort override and restores on failure', () => {
   const { ctx, emblem, posts } = composerContext();
@@ -176,7 +204,7 @@ test('composer emblem clears on a harness switch, follows data-h, and restores o
   assert.deepEqual(carrier(emblem), plain('codex'), 'switched session shows the default badge of the new harness');
   assert.deepEqual(done.map(d => d[0]), ['rolled back', '']);
 
-  // A same-slug state with no carried payload never invents a badge.
+  // A slug the head carrier does not name never invents a badge.
   ctx.lead.st = { ...ctx.lead.st, tier_bundle: 'other-bundle' };
   ctx.leadDraw();
   assert.deepEqual(carrier(emblem), plain('codex'));

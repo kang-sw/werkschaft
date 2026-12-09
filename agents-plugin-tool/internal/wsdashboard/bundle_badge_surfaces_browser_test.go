@@ -157,7 +157,7 @@ func TestBundleBadgeSurfacesBrowser(t *testing.T) {
 	})
 
 	base := endpointURL(d.Endpoint(), "")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/bundle-badge-surfaces.browser.cjs", base, shots, wsconfig.TierRoutingRevision(stored))
 	cmd.WaitDelay = 5 * time.Second

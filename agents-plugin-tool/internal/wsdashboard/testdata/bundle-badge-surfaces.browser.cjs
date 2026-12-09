@@ -1,9 +1,10 @@
 // Chromium acceptance for custom Global tier bundle badges on an active,
 // hydrated session: rail rows, the subagent card, the HUD node, the live
 // composer emblem and the compact composer all show the canonical span.hb with
-// data-h on the actual harness; a manual composer override clears the badge
-// (and a failed one restores it); deleting the badge entry through the config
-// API falls back to the default badge on the next render.
+// data-h on the actual harness; recoloring, deleting and re-adding the badge
+// entry through the config API reaches every surface, the open composer
+// included, by live refresh without navigation; a manual composer override
+// clears the badge (and a failed one restores it).
 // Run by TestBundleBadgeSurfacesBrowser: node <this> <base> <shots> <revision>.
 'use strict';
 const assert = require('node:assert/strict');
@@ -34,19 +35,46 @@ async function badge(page, sel) {
   });
 }
 
-async function custom(page, sel, harness, what) {
+const OM = { text: 'OM', color: '#6a4fc4', fg: '#ffffff', fill: 'rgb(106, 79, 196)', ink: 'rgb(255, 255, 255)' };
+const OX = { text: 'OX', color: '#d95d16', fg: '#000000', fill: 'rgb(217, 93, 22)', ink: 'rgb(0, 0, 0)' };
+
+async function custom(page, sel, harness, what, want = OM) {
   const b = await badge(page, sel);
   const ctx = what + ' ' + JSON.stringify(b);
   assert.ok(b.cls.split(/\s+/).includes('hb'), ctx);
   assert.equal(b.h, harness, 'data-h stays the actual harness: ' + ctx);
   assert.equal(b.bundle, 'opus-max', ctx);
-  assert.equal(b.text, 'OM', ctx);
-  assert.equal(b.bg.toLowerCase(), '#6a4fc4', ctx);
-  assert.equal(b.fg.toLowerCase(), '#ffffff', ctx);
-  assert.equal(b.before, '"OM"', 'CSS attr() label: ' + ctx);
-  assert.equal(b.fill, 'rgb(106, 79, 196)', ctx);
-  assert.equal(b.ink, 'rgb(255, 255, 255)', ctx);
+  assert.equal(b.text, want.text, ctx);
+  assert.equal(b.bg.toLowerCase(), want.color, ctx);
+  assert.equal(b.fg.toLowerCase(), want.fg, ctx);
+  assert.equal(b.before, `"${want.text}"`, 'CSS attr() label: ' + ctx);
+  assert.equal(b.fill, want.fill, ctx);
+  assert.equal(b.ink, want.ink, ctx);
   assert.equal(b.title, 'opus-max bundle · runs on ' + harness, ctx);
+}
+
+// Saves the Global badge map through the Settings config API.
+async function setBadges(page, value, revision) {
+  const status = await page.evaluate(async ([value, revision]) => {
+    const body = { scope: 'global', key: 'agent.tier_routing_badges', value };
+    if (revision) body.revision = revision;
+    const r = await fetch('/api/config/set', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return r.status + ' ' + (await r.text());
+  }, [value, revision || '']);
+  assert.match(status, /^200 /, 'config API badge save: ' + status);
+}
+
+// Waits for a surface's carried label (null: the default badge) through the
+// page's normal live refresh. A config save does not wake the page stream, so
+// the change lands on its idle re-stamp (~15s), and a re-add may need two (the
+// invalidated cache renders cold first, then warm): bound it above that.
+function labelled(scope, sel, text) {
+  return scope.waitForFunction(([s, t]) => {
+    const e = document.querySelector(s);
+    return !!e && e.getAttribute('data-hb-text') === t;
+  }, [sel, text], { timeout: 90000 });
 }
 
 async function plain(page, sel, harness, what) {
@@ -101,7 +129,7 @@ async function pickModel(fr, id) {
     page.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.message); });
     await page.route('**/support/choices*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(choices) }));
     let fr = await open(page);
-    assert.equal(await fr.evaluate(() => typeof window.WsBundleBadge === 'object' && typeof window.WsBundleBadge.follow), 'function',
+    assert.equal(await fr.evaluate(() => typeof window.WsBundleBadge === 'object' && typeof window.WsBundleBadge.sync), 'function',
       'the shared bundle badge module rides the dashboard page');
 
     await custom(page, SEL.rail('badgelead'), 'claude', 'rail lead');
@@ -126,6 +154,39 @@ async function pickModel(fr, id) {
     await fr.evaluate(() => window.__cc.setSelection({ harness: 'claude', model: 'sonnet', effort: 'high' }));
     await plain(fr, '#cc-fixture .cc-emblem', 'claude', 'compact composer override');
     await fr.evaluate(() => { window.__cc.el.remove(); });
+
+    // (i) Settings edits, deletes and re-adds the badge while the session stays
+    // open: every surface, the never-re-rendered composer footer included,
+    // follows through the normal live refresh without navigating.
+    await page.evaluate(() => { window.__stay = 1; });
+    await fr.evaluate(() => { window.__stay = 1; window.__footer = document.querySelector('#composer-harness .hud-emblem'); });
+    const stayed = async () => {
+      assert.equal(await page.evaluate(() => window.__stay), 1, 'shell page did not navigate');
+      assert.equal(await fr.evaluate(() => window.__stay === 1 && window.__footer === document.querySelector('#composer-harness .hud-emblem')), true,
+        'session frame did not navigate and kept its composer footer');
+    };
+    const surfaces = [[page, SEL.rail('badgelead'), 'claude', 'rail lead'], [page, SEL.rail('badgepeer'), 'claude', 'rail peer'],
+      [fr, SEL.card, 'codex', 'subagent card'], [fr, SEL.hud, 'codex', 'HUD node'], [fr, SEL.composer, 'claude', 'composer emblem']];
+    await setBadges(page, { 'opus-max': { text: 'OX', color: '#d95d16' } }, revision);
+    for (const [scope, sel, h, what] of surfaces) {
+      await labelled(scope, sel, 'OX');
+      await custom(scope, sel, h, what + ' after live recolor', OX);
+    }
+    await stayed();
+    await setBadges(page, {});
+    for (const [scope, sel, h, what] of surfaces) {
+      await labelled(scope, sel, null);
+      await plain(scope, sel, h, what + ' after live badge delete');
+    }
+    await stayed();
+    await page.locator('.rs[data-rid="badgepeer"]').screenshot({ path: path.join(shots, 'rail-after-delete.png') });
+    await fr.locator('#composer-harness').screenshot({ path: path.join(shots, 'composer-after-delete.png') });
+    await setBadges(page, { 'opus-max': { text: 'OM', color: '#6a4fc4' } });
+    for (const [scope, sel, h, what] of surfaces) {
+      await labelled(scope, sel, 'OM');
+      await custom(scope, sel, h, what + ' after live re-add');
+    }
+    await stayed();
 
     // (ii) A manual model override in the live composer clears the badge while
     // it is in flight; a failure restores it; success keeps it cleared and the
@@ -161,23 +222,6 @@ async function pickModel(fr, id) {
     await custom(page, SEL.rail('badgepeer'), 'claude', 'rail peer still on its bundle');
     await custom(fr, SEL.hud, 'codex', 'HUD still on its bundle');
     await fr.locator('#composer-harness').screenshot({ path: path.join(shots, 'composer-after-override.png') });
-
-    // (i) Deleting the bundle's badge entry falls back to the default badge on
-    // the next render, everywhere the bundle is still the provenance.
-    const status = await page.evaluate(async rev => {
-      const r = await fetch('/api/config/set', {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'global', key: 'agent.tier_routing_badges', value: {}, revision: rev }),
-      });
-      return r.status + ' ' + (await r.text());
-    }, revision);
-    assert.match(status, /^200 /, 'config API delete: ' + status);
-    fr = await open(page);
-    await plain(page, SEL.rail('badgepeer'), 'claude', 'rail peer after badge delete');
-    await plain(fr, SEL.card, 'codex', 'subagent card after badge delete');
-    await plain(fr, SEL.hud, 'codex', 'HUD node after badge delete');
-    await plain(fr, SEL.composer, 'claude', 'composer after badge delete');
-    await page.locator('.rs[data-rid="badgepeer"]').screenshot({ path: path.join(shots, 'rail-after-delete.png') });
 
     assert.deepEqual(errors, []);
     console.log('bundle badge surfaces passed; captures in ' + shots);
