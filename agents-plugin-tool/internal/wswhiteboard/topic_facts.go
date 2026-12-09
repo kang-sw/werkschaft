@@ -40,6 +40,24 @@ type streamFacts struct {
 	// durable order over its complete history, so every history page, range
 	// answer and projection folds the same older logs.
 	LatestLogs []string
+	// Replies maps every reply entry carrying a panel selector to its pairing,
+	// resolved over the topic's complete history (display-time binding of a
+	// dangling stem included), so tail, range and query reads agree.
+	Replies map[string]replyPairFact `json:",omitempty"`
+	// Embeds maps a panel version eN to the one reply eN its paired card
+	// embeds (the earliest same-batch or adjacent reply pinned to it).
+	Embeds map[string]string `json:",omitempty"`
+}
+
+// replyPairFact is one reply's pairing target. Panel is the canonical pN, or
+// the raw selector while it is still dangling (Entry empty). Entry is the
+// pinned panel version eN. Paired reports that the reply renders inside that
+// version's paired card (same topic, same non-zero Seq or adjacent renderable
+// rows, earliest such reply); otherwise it renders standalone with a chip.
+type replyPairFact struct {
+	Panel  string `json:"p,omitempty"`
+	Entry  string `json:"e,omitempty"`
+	Paired bool   `json:"b,omitempty"`
 }
 
 // keptLogs is how many of a topic's latest logs Fold Bar B leaves expanded.

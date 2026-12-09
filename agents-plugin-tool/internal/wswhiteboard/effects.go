@@ -21,6 +21,10 @@ type Effect struct {
 	After   string `json:"after,omitempty"`
 	Role    string `json:"role,omitempty"`
 	About   string `json:"about,omitempty"`
+	// ForPanel/ForEntry carry a reply's pairing (Entry.ForPanel/ForEntry) as
+	// resolved at batch end. Reply-only; PanelID stays empty on log effects.
+	ForPanel string `json:"forPanel,omitempty"`
+	ForEntry string `json:"forEntry,omitempty"`
 	// Label is the topic's display label when it differs from Topic (the
 	// stem), stamped on every topic-scoped effect so a renderer needs no
 	// board lookup. Additive: carriers without it render the stem.
