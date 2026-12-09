@@ -90,3 +90,56 @@ func TestGeneratedPathGrantAndWriteOnLongPath(t *testing.T) {
 		t.Fatalf("long path content = %q, %v", got, err)
 	}
 }
+
+func TestPathWriteWindowsSlashVariants(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	root := t.TempDir()
+	initGit(t, root)
+	s := NewServer(root, "test")
+	key, err := s.sessions.mint(root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	generate := func(id int, stem string) string {
+		t.Helper()
+		resp := callToolOnce(t, s, id, "path.generate", map[string]any{
+			"session_key": key, "kind": "report", "stems": []any{stem},
+		})
+		if toolIsError(t, resp) {
+			t.Fatalf("path.generate: %s", resp)
+		}
+		return strings.TrimSpace(toolText(t, resp))
+	}
+
+	slashPath := filepath.ToSlash(generate(1, "forward"))
+	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
+		"session_key": key, "path": slashPath, "content": "forward slash write\n",
+	}); toolIsError(t, resp) {
+		t.Fatalf("path.write with forward slashes: %s", resp)
+	}
+	if got, err := os.ReadFile(slashPath); err != nil || string(got) != "forward slash write\n" {
+		t.Fatalf("forward slash content = %q, %v", got, err)
+	}
+
+	mintedMixed := generate(3, "mixed")
+	mixedPath := strings.Replace(filepath.ToSlash(mintedMixed), "/", `\`, 2)
+	if resp := callToolOnce(t, s, 4, "path.write", map[string]any{
+		"session_key": key, "path": mixedPath, "content": "mixed slash write\n",
+	}); toolIsError(t, resp) {
+		t.Fatalf("path.write with mixed slashes: %s", resp)
+	}
+	if got, err := os.ReadFile(mintedMixed); err != nil || string(got) != "mixed slash write\n" {
+		t.Fatalf("mixed slash content = %q, %v", got, err)
+	}
+
+	// Traversal aliases using forward slashes must still be refused.
+	traversalSource := generate(5, "traversal")
+	traversalForward := filepath.ToSlash(filepath.Dir(traversalSource)) + "/../" + filepath.Base(filepath.Dir(traversalSource)) + "/" + filepath.Base(traversalSource)
+	if resp := callToolOnce(t, s, 6, "path.write", map[string]any{
+		"session_key": key, "path": traversalForward, "content": "must not land",
+	}); !toolIsError(t, resp) || !strings.Contains(resp, "not generated for this session key") {
+		t.Fatalf("forward-slash traversal refusal = %s", resp)
+	}
+}
