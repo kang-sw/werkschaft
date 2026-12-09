@@ -284,13 +284,23 @@ func TestShellRendersLocksTriggerBeforeSetLockService(t *testing.T) {
 	if !strings.Contains(shell, `<button type="button" class="lk-trigger" id="locks-trigger" data-state="idle"`) {
 		t.Fatalf("local shell before SetLockService omitted #locks-trigger")
 	}
-	if !strings.Contains(shell, `<span class="lk-label" id="lk-pill-label">0</span>`) {
-		t.Fatalf("lock trigger did not render the compact numeric count")
+	// The capsule splits into a local and a remote chip; each carries its own
+	// numeric count and the local one keeps the legacy #lk-pill-label hook.
+	for _, want := range []string{
+		`<span class="lk-chip local" data-side="local" data-busy="false">`,
+		`<span class="lk-chip remote" data-side="remote" data-busy="false">`,
+		`<span class="lk-n" id="lk-pill-label">0</span>`,
+	} {
+		if !strings.Contains(shell, want) {
+			t.Fatalf("lock trigger did not render %q", want)
+		}
 	}
-	if strings.Contains(shell, `<span class="lk-label" id="lk-pill-label">Lock 0</span>`) {
-		t.Fatalf("lock trigger rendered the visible Lock label")
+	for _, gone := range []string{`class="lk-label"`, `class="lk-dot"`, `>Lock 0<`} {
+		if strings.Contains(shell, gone) {
+			t.Fatalf("lock trigger still renders the retired %q", gone)
+		}
 	}
-	if !strings.Contains(shell, `title="Execution locks" aria-label="Execution locks"`) {
+	if !strings.Contains(shell, `title="Execution locks (`) || !strings.Contains(shell, `aria-label="Execution locks"`) {
 		t.Fatalf("lock trigger lost its accessible title and label")
 	}
 	lanToken, err := f.d.lanToken()
