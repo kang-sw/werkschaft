@@ -108,3 +108,41 @@ Implement end-to-end metadata capture, zero-I/O HUD projection, Option A hover c
    - Go unit tests covering `wsagent.Record` T0 serialization/omission and unknown-member preservation, `playbook.render` standalone metadata marker injection (confirming coexistence with exact whole-line `PlaybookNoMailboxMarker`) & `agent.spawn` extraction from `system_prompt`/`system_prompt_path` (including display-only trust test confirming marker never influences authority or credentials), `agent.spawn_playbook` bare-stem recording, live `agent.grant` effective-authority projection without loading unloaded slots, `(3140)` precedence for lead/non-playbook/legacy/native rows, `HUDNode` zero-I/O projection, and `internal/wsi18n` key tests (`TestEveryUsedKeyIsInTheEnglishTable`, `TestEveryEnglishKeyIsUsed`).
    - Chromium Playwright browser tests (`hud.browser.cjs` / new HUD hover tests) verifying dark and light themes, chip combinations (playbook worker, non-playbook agent, lead, native/exec tooltip preservation), 2-line title clamping, and lineage/worktree footer.
    - Side-by-side visual capture comparison against the approved Option A mockup (`ai-docs/assets/mockups/261209/agent-hud-hover-rework/index.html`) across both dark and light themes and all 5 scenarios.
+
+### Result (0c2ef33a0) - 2026-12-09
+
+Landed on `impl/develop/crave-polio-duly` (`1fadf6813..0c2ef33a0`):
+
+- **Spine (`81a47b5b7`)**: `wsagent.Record` gained `omitempty` `playbook`/`role` and no `authority` field. Unknown-member preservation is unchanged. `AgentRecordSnapshot`, `HUDNode`, and `wslive.Agent` each gained `Playbook`/`Role`/`Authority`. `PlaybookMetaMarker`/`ParsePlaybookMeta` live in `wsagent/agent_playbook.go`.
+- **Capture (`ccaa481b0`)**: `playbook.render` injects a standalone `<!-- ws:playbook-meta stem=<stem> role=<role> -->` line. It is separate from the whole-line `PlaybookNoMailboxMarker`, which keeps matching. `agent.spawn` parses the marker from the resolved `system_prompt`/`system_prompt_path`, never from filenames. `agent.spawn_playbook` records the bare `ref.Stem` and role through `SpawnSpec`. The marker is display-only, and a trust test pins that it never affects authority or credentials. Six harness-wording golden files were refreshed for the new line.
+- **Projection (`1a902f206`, `0c2ef33a0`)**: `Runner.AgentRecord` mirrors playbook/role and projects authority only from RAM. It reads an already-loaded permission slot (applied grants; BaseLevel makes `appliedLevel` authoritative after revocation), then falls back to resident `State.PermissionLevel`, `MCPEnv[EnvPermissionLevel]`, the existing `PermissionPolicy.legacyLevel(PermissionMode)`, and finally omits the chip. It never creates or loads a slot. `projectHUDIdentity` (`wsdashboard/pageview_hud_identity.go`, called from `page_reader.readSessionWith`) applies (3140): a bare-stem playbook, role = record role, else `lead`, else `worker`, and a native bypass. Tests assert zero file I/O. After performance review, the slot read uses `TryLock` with a `displayAuthority` atomic cache, so a HUD read never waits on a permission write that is persisting to disk or SQLite.
+- **UI (`406598e2b`)**: the new `frontend/src/hud-card.ts` builds into `hud-card-classic.mjs` (`window.WsHudCard`), styled by a dedicated `assets/dashboard-hud-card.css`. Agent rows in `dashboard-hud.js` render the Option A card:
+  - header: emblem, 2-line clamped title, and state pill;
+  - `.v-ident` chips for playbook, role, and authority;
+  - `.v-run` spec grid for model, effort, and tier source, plus stats;
+  - context bar with inline compaction;
+  - footer: lineage crumb, open hint, worktree/branch chip.
+
+  Exec-badge and folded tooltips are unchanged. Native rows use the card and keep their native badge and lifecycle line. Eight new `js.hud.{auth,card}.*` keys were added to all 11 locale tables.
+
+Verification (local Mac, `WS_*` stripped):
+
+- **Frontend:** `node build.mjs` built 51 bundles; `npm run verify` 2851 pass / 0 fail.
+- **Build and vet:** `go build ./...`, `go vet ./...`, and `GOOS=windows GOARCH=amd64 go vet` on wsagent/mcp/wsdashboard/wslive all OK. `TestTestwaitRatchet` OK.
+- **Race tests:** `-race` passes for wsi18n and wslive, and for the focused wsagent, mcp, and wsdashboard sets (identity, authority, permission store, grants, playbook meta/render, harness-wording goldens, HUD, assets).
+- **Leaf full-suite runs:** full wsagent `-race` (minus the pre-existing hang `TestDeadBindingCheckoutDeleteWhileReleasePublishesEndedRow`) PASS; full wslive `-race` PASS.
+- **Browser tests:** Chromium Playwright `TestHUDCardBrowser` plus the updated `hud.browser.cjs`, native-roster, and exec-badge suites pass.
+- **Visual comparison:** all 5 scenarios × dark/light compared against the mockup; all 10 match after a worktree-chip clipping fix. Captures are in the session report-paths cache (`hud-card-visual-shots/compare-*.png`).
+- **Failures present on the base branch before this change:**
+  - mcp: `TestExecAsyncTurnEndContract`, `TestLeadDelegateReadContract`, `TestDevOnlyDiscovery`, `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence` (reproduced at `1fadf6813`).
+  - wsdashboard: `TestCSSInfiniteAnimationBudget`, `TestFrontendHistoryBoundedContracts`, `TestFreshSessionLoadClient`, `TestFrontendSettingsNav`.
+  - Browser: `TestExecHUDReviewBrowser` fails on base. `TestExecHUDBrowser` depends on test order after `TestHUDOrgChartBrowser` (passes alone, same on base).
+
+Decisions:
+
+- The runner does not populate identity on `wslive.Agent` rows; HUD fields copied from them are fallback only.
+- Cold closed summaries may drop playbook/role.
+- The marker grammar is strict: malformed lines are skipped and the first valid marker wins.
+- The lead crumb always shows the lead.
+- The state pill uses the existing ring colors.
+- Review: lite review clean. The performance review raised one Important finding (HUD authority projection waited on persistence locks), fixed in `0c2ef33a0`.
