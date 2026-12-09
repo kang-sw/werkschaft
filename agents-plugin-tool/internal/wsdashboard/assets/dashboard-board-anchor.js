@@ -82,7 +82,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   }
 
 // Tab-local reading positions survive repeated swaps; DOM references never do.
-var BOARD_READING_STORE = "ws.dashboard.board-anchor.v1";
+var BOARD_READING_STORE = "ws.dashboard.board-anchor.v1", boardReadingCancel = null;
 function boardReadingRows() {
   try {
     var rows = JSON.parse(window.sessionStorage.getItem(BOARD_READING_STORE) || "[]");
@@ -98,6 +98,7 @@ function boardReadingStore(a) {
   return row.anchor;
 }
 function boardReadingSave() {
+  if (boardReadingCancel) return;
   var col = $("bcol");
   if (!col || !col.isConnected || !col.clientHeight) return;
   var a = boardReadingCapture(col);
@@ -114,16 +115,43 @@ function boardReadingRestore() {
   // supersedes that selection, after boot's layout pass has completed.
   anchorSelect(card, { keep: true, force: true });
   if (typeof boardOffsetTake === AF) boardOffsetTake(a.key);
-  var g = BoardViewport.generation(), user = anchorUserScroll;
-  requestAnimationFrame(() => {
-    if (g !== BoardViewport.generation() || user !== anchorUserScroll || location.hash || !col.clientHeight) return;
+  if (boardReadingCancel) boardReadingCancel();
+  var g = BoardViewport.generation(), user = anchorUserScroll, observer, queued = false, done = false;
+  var events = ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"];
+  function cancel() {
+    done = true; observer.disconnect();
+    events.forEach(t => window.removeEventListener(t, cancel, true));
+    if (boardReadingCancel === cancel) boardReadingCancel = null;
+  }
+  function attempt() {
+    queued = false;
+    if (done) return;
+    if (g !== BoardViewport.generation() || user !== anchorUserScroll || BoardViewport.selectedKey() !== a.key || location.hash || !col.clientHeight) { cancel(); return; }
+    var target = anchorNode(a.key);
+    if (!target) { cancel(); return; }
+    // Server stubs have no saved entry yet. Keep the chain until the paced
+    // fill installs its body; never finalize a placeholder's numeric offset.
+    if (vpHas(target, "data-wb-stub")) return;
+    if (vpHas(target, "data-wb-virtual")) virtualHydrate(target, { immediate: true });
     var found = boardReadingResolve(a, col);
+    cancel();
     if (found) BoardScroll.restoreReading(found.node, found.entry.offset);
     else {
       var e = a.chain[a.chain.length - 1];
-      if (e) BoardScroll.restoreReading(anchorNode(a.key), e.offset + e.rel);
+      if (e) BoardScroll.restoreReading(target, e.offset + e.rel);
     }
-  });
+  }
+  function schedule() {
+    if (done || queued) return;
+    queued = true; requestAnimationFrame(attempt);
+  }
+  // Event-driven while the response is pending: no idle polling or frame loop.
+  observer = new MutationObserver(schedule);
+  observer.observe(col, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-wb-stub", "data-wb-virtual"] });
+  boardReadingCancel = cancel;
+  events.forEach(t => window.addEventListener(t, cancel, { capture: true, passive: true }));
+  if (typeof sessionScoped === AF) sessionScoped(cancel);
+  schedule();
   return true;
 }
 

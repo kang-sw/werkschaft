@@ -6,11 +6,13 @@ const path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'../assets/dashboard-board-anchor.js'),'utf8');
 function setup(){
  const data=new Map(), raf=[];
- const col={isConnected:true,clientHeight:600}, card={};
- const c=vm.createContext({window:{sessionStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}},location:{hash:''},Date,Number,JSON,
- anchorStoreKey:()=>c.page, $:()=>col,BoardViewport:{storeKey(){},generation:()=>1},anchorNode:()=>card,anchorSelect(){},anchorUserScroll:0,AF:'function',requestAnimationFrame:f=>raf.push(f),boardReadingResolve:()=>null,BoardScroll:{restoreReading:(n,offset)=>c.landed=offset}});
+ const col={isConnected:true,clientHeight:600}, card={stub:false};
+ const listeners=new Map(), observers=[];
+ const eventTarget={addEventListener:(t,f)=>listeners.set(t,f),removeEventListener:t=>listeners.delete(t)};
+ const c=vm.createContext({window:{...eventTarget,sessionStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}},MutationObserver:class {constructor(f){this.f=f;observers.push(this);}observe(){}disconnect(){this.off=true;}},vpHas:(n,k)=>k==='data-wb-stub'&&n.stub,location:{hash:''},Date,Number,JSON,
+ anchorStoreKey:()=>c.page, $:()=>col,BoardViewport:{storeKey(){},selectedKey:()=>'t:a',generation:()=>1},anchorNode:()=>card,anchorSelect(){},anchorUserScroll:0,AF:'function',requestAnimationFrame:f=>raf.push(f),boardReadingResolve:()=>null,BoardScroll:{restoreReading:(n,offset)=>c.landed=offset}});
  vm.runInContext(src.slice(src.indexOf('var BOARD_READING_STORE'),src.indexOf('const aCls')),c);
- c.page='/a';return {c,data,raf,col};
+ c.page='/a';return {c,data,raf,col,card,listeners,observers};
 }
 const anchor={key:'t:a',chain:[{node:{},card:{},id:'e1',offset:22,rel:100},{card:true,offset:122,rel:0}]};
 test('serialization strips DOM, LRU touches reads and writes and caps 50',()=>{
@@ -49,4 +51,17 @@ test('resolver walks a missing or folded entry to its eligible ancestor',()=>{
  vm.runInContext(src.slice(a,b),c);
  const found=c.boardReadingResolve({key:'t:a',chain:[{id:'primary',offset:20},{id:'parent',offset:30}]},{contains:()=>true});
  assert.equal(found.node,parent);assert.equal(found.entry.offset,30);
+});
+test('delayed stub fill retains identity and suppresses placeholder saves until materialized',()=>{
+ const {c,raf,card,observers}=setup();c.boardReadingStore(anchor);card.stub=true;c.boardReadingRestore();raf.shift()();
+ assert.equal(c.landed,undefined);assert.ok(c.boardReadingCancel);assert.equal(raf.length,0,'no polling while waiting');
+ c.boardReadingSave();assert.equal(c.boardReadingStore(null).chain[0].id,'e1');
+ card.stub=false;c.boardReadingResolve=()=>({node:{},entry:{offset:22}});observers[0].f();raf.shift()();
+ assert.equal(c.landed,22);assert.equal(c.boardReadingCancel,null);assert.equal(observers[0].off,true);
+});
+for(const reason of ['wheel','hashchange','generation','selection']) test('pending hydration yields to '+reason,()=>{
+ const {c,raf,card,listeners,observers}=setup();c.boardReadingStore(anchor);card.stub=true;c.boardReadingRestore();raf.shift()();
+ if(reason==='generation') c.BoardViewport.generation=()=>2; else if(reason==='selection') c.BoardViewport.selectedKey=()=> 't:b'; else listeners.get(reason)();
+ card.stub=false;observers[0].f();if(raf.length)raf.shift()();
+ assert.equal(c.landed,undefined);assert.equal(c.boardReadingCancel,null);
 });
