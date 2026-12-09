@@ -7051,6 +7051,7 @@
   "js.wbmention.context": "選択したテキスト：",
   "js.wbmention.note": "メモ：",
   "js.wbmention.remove": "このメンションを削除",
+  "js.wbonly.off.title": "1.5秒長押しでホワイトボード専用をオフ",
   "js.wbsel.aria": "選択したテキストの操作",
   "js.wbsel.memo": "メモ",
   "js.wbsel.memo.title": "メモ",

@@ -7051,6 +7051,7 @@
   "js.wbmention.context": "Texte sélectionné :",
   "js.wbmention.note": "Note :",
   "js.wbmention.remove": "retirer cette mention",
+  "js.wbonly.off.title": "Maintenir 1,5 s pour désactiver Tableau seul",
   "js.wbsel.aria": "Actions de sélection",
   "js.wbsel.memo": "Mémo",
   "js.wbsel.memo.title": "Mémo",
