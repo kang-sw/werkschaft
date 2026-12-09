@@ -380,7 +380,10 @@
     };
     inst.setSelection = function (sel) {
       sel = sel || {};
-      var key = [sel.harness || "", sel.model || "", sel.effort || ""].join("\u0001");
+      // Optional tier_bundle + badge ({text,color}) show a custom bundle badge;
+      // a selection without them (a manual override) shows the default one.
+      var bundle = String(sel.tier_bundle || ""), bdg = bundle && sel.badge ? sel.badge : null;
+      var key = [sel.harness || "", sel.model || "", sel.effort || "", bundle, bdg ? bdg.text + bdg.color : ""].join("\u0001");
       if (key === st.lastKey) return;
       st.lastKey = key;
       st.harness = sel.harness || ""; st.model = sel.model || ""; st.effort = sel.effort || "";
@@ -390,6 +393,7 @@
         var hl = tr("js.cc.harness", "Harness: {0}", st.harness);
         hb.title = hl; hb.setAttribute("aria-label", hl);
       }
+      if (global.WsBundleBadge) global.WsBundleBadge.sync(emb, bundle, bdg, bdg ? tr("js.hb.bundle.title", "{0} bundle · runs on {1}", bundle, st.harness) : "");
       mb.hidden = !(st.model || st.effort);
       effEl.hidden = !st.effort || !tb.effort;
       sep.hidden = effEl.hidden || !st.model;

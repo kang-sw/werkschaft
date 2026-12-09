@@ -59,7 +59,8 @@ func endedError(rec Record) error {
 // LeadOptions are a lead conversation's spawn choices; an empty one takes
 // the profile's value (the harness default when it has none).
 type LeadOptions struct {
-	Label string
+	TierBundle string
+	Label      string
 	// HireRequestID and HireLabel are set only by CreateHireLead, never HTTP.
 	HireRequestID string
 	HireLabel     string
@@ -393,6 +394,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if lead != nil {
 		rec.Lead = true
+		rec.TierBundle = lead.TierBundle
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess

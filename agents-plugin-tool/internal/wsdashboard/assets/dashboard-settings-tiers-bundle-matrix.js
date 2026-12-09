@@ -9,7 +9,10 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
 
-  function harnessBadge(slot) {
+  // A Global badge stored for the bundle (flat lookup by name, so a legacy
+  // Project bundle sharing a Global slug inherits it) paints the same span;
+  // data-h keeps naming the actual harness.
+  function harnessBadge(slot, S, bundle) {
     if (M.isDynamicRoute && M.isDynamicRoute(slot)) {
       return el("span", "tag caller-pill", G.dynamicRouteText(slot));
     }
@@ -18,6 +21,7 @@
     hb.dataset.h = h;
     hb.title = h;
     hb.setAttribute("aria-label", h);
+    if (S && bundle && window.WsTierBadges) window.WsTierBadges.decorate(hb, S, bundle, h);
     return hb;
   }
 
@@ -194,7 +198,7 @@
         const spanBox = el("div", "bm-single-span");
         spanBox.append(
           el("span", "tag mine", tr("js.settings.tier_routing.matrix.all_tiers")),
-          harnessBadge(b),
+          harnessBadge(b, S, b.name),
           el("span", "bm-single-model", b.model || tr("js.settings.tier_routing.matrix.unset_model"))
         );
         if (b.provider) spanBox.append(el("span", "bm-single-meta", b.provider));
@@ -220,7 +224,7 @@
             cell.title = [slot.harness, slot.provider, slot.model, slot.effort].filter(Boolean).join(" · ");
             const line1 = el("div", "bm-tier-line1");
             line1.append(
-              harnessBadge(slot),
+              harnessBadge(slot, S, b.name),
               el("span", "bm-tier-model", slot.model || tr("js.settings.tier_routing.matrix.unset_model"))
             );
             cell.append(line1);

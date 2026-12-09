@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -14,6 +15,8 @@ import (
 
 // railInput is one listed session with what the rail shows of it.
 type railInput struct {
+	// Badges is the immutable Global map snapshotted once for this render.
+	Badges     wsconfig.TierRoutingBadges
 	AskContext railAskContext
 	Session    Session
 	Retention  time.Duration

@@ -20,7 +20,7 @@
 (function () {
   "use strict";
 
-  const M = window.WsTierModel, G = window.WsTierGraph, Ops = window.WsTierBundleOps;
+  const M = window.WsTierModel, G = window.WsTierGraph, Ops = window.WsTierBundleOps, TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
@@ -88,7 +88,8 @@
     let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
-    const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename);
+    const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
+    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: M.clone(s.badges) });
     function ensureCur() {
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
@@ -103,9 +104,10 @@
     function edit(label, fn, flash) {
       if (!editable || !S.view || S.saving) return;
       const s = sc();
-      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
+      s.undo.push(snap(s));
       const routing = ensureCur();
       fn(routing, s);
+      if (TB && S.scope === "global") TB.reconcile(s);
       M.normalize(S.view, routing);
       s.label = label;
       S.flash = flash || (S.selected && S.selected.type === "node" ? S.selected.name : "");
@@ -117,6 +119,7 @@
       const u = s.undo.pop();
       s.cur = u.cur;
       s.pendingRename = u.pendingRename || null;
+      s.badges = u.badges;
       s.label = u.label;
       refresh();
     }
@@ -132,9 +135,10 @@
         await refresh();
         return;
       }
-      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
+      s.undo.push(snap(s));
       s.cur = M.clone(s.saved);
       s.pendingRename = null;
+      s.badges = M.clone(s.savedBadges);
       s.label = "";
       refresh();
     }
@@ -143,9 +147,10 @@
     function resetScope() {
       const s = sc();
       if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
-      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
+      s.undo.push(snap(s));
       s.cur = null;
       s.pendingRename = null;
+      if (TB && S.scope === "global") TB.reconcile(s);
       s.label = tr("js.settings.tier_routing.edit.reset_scope");
       S.selected = null;
       refresh();
@@ -198,6 +203,7 @@
         s.undo = [];
         s.label = "";
         s.notice = "";
+        if (TB && scope === "global") TB.seed(s, result.json);
       }
       return result.json;
     }
@@ -273,6 +279,8 @@
         } else {
           request.value = value;
         }
+        const badges = scope === "global" && TB ? TB.saveBody(s) : undefined;
+        if (badges) request.badges = badges;
       }
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
       if (!result.ok) {

@@ -14,6 +14,8 @@ import (
 type RailRow struct {
 	// Hover is presentation-only reuse of this session's existing snapshot.
 	Hover            railHover
+	TierBundle       string
+	Badge            *TierBadge
 	ReplyID, Harness string
 	Live             bool
 	Lifecycle        SessionLifecycle
@@ -340,6 +342,10 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	var metaFound bool
 	if in.AgentMeta != nil {
 		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
+	}
+	if metaFound {
+		row.TierBundle = meta.TierBundle
+		row.Badge = resolveTierBadge(row.TierBundle, in.Badges)
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {

@@ -225,7 +225,8 @@ type Record struct {
 	// Tier is the capability tier its spawner chose (small, medium, large,
 	// or xlarge); a conversation it spawns may ask for no higher one.
 	// Empty for a conversation spawned without one, which spawns none.
-	Tier string `json:"tier,omitempty"`
+	Tier       string `json:"tier,omitempty"`
+	TierBundle string `json:"tier_bundle,omitempty"`
 	// Playbook is the bare stem of the playbook that spawned this
 	// conversation, and Role its frontmatter delegation role: display-only
 	// metadata for the dashboard HUD that never grants a credential or

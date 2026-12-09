@@ -133,6 +133,12 @@ type StructuredPrecondition func(current Config) error
 // value cannot be overtaken by another writer of the same file between the
 // compare and the write. The repo scope takes no check.
 func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope Scope, check StructuredPrecondition) error {
+	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
+		return fmt.Errorf("%s is stored in global scope only", itemKey)
+	}
+	if itemKey == ItemAgentTierRouting && scope == ScopeGlobal {
+		return r.SetGlobalTierRoutingIf(value, nil, nil, check)
+	}
 	var tierRouting TierRouting
 	if itemKey == ItemAgentTierRouting && scope != ScopeGlobal {
 		if !TierRoutingScope(scope) {
@@ -190,6 +196,14 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		if cfg.StructuredOverrides == nil {
 			cfg.StructuredOverrides = map[string]json.RawMessage{}
 		}
+		if itemKey == ItemAgentTierRoutingBadges {
+			badges, err := ValidateTierRoutingBadgesForRouting(value, cfg.StructuredOverrides[ItemAgentTierRouting])
+			if err != nil {
+				return err
+			}
+			storeTierRoutingBadges(cfg.StructuredOverrides, value, badges)
+			return nil
+		}
 		cfg.StructuredOverrides[itemKey] = value
 		return nil
 	})
@@ -210,6 +224,9 @@ func (r *Resolver) UnsetStructured(itemKey string, scope Scope) error {
 // check runs even when there is nothing to remove, so a refused reset is
 // reported the same way whatever is stored.
 func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check StructuredPrecondition) error {
+	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
+		return fmt.Errorf("%s is stored in global scope only", itemKey)
+	}
 	path, err := r.StructuredScopePath(scope)
 	if err != nil {
 		return err
@@ -238,10 +255,16 @@ func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check Structur
 					return err
 				}
 			}
-			if _, exists := cfg.StructuredOverrides[itemKey]; !exists {
+			syncBadges := itemKey == ItemAgentTierRouting && scope == ScopeGlobal
+			_, hasBadges := cfg.StructuredOverrides[ItemAgentTierRoutingBadges]
+			if _, exists := cfg.StructuredOverrides[itemKey]; !exists && !(syncBadges && hasBadges) {
 				return errConfigUnchanged
 			}
+			prior := cfg.StructuredOverrides[itemKey]
 			delete(cfg.StructuredOverrides, itemKey)
+			if syncBadges {
+				SyncTierRoutingBadges(cfg.StructuredOverrides, prior, nil)
+			}
 			return nil
 		})
 	}

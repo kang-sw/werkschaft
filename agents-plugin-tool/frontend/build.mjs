@@ -88,6 +88,7 @@ function pruneStale(entries) {
   keep.add("harness-binary-picker-classic.mjs");
   keep.add("files-sort-group-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
+  keep.add("bundle-badge-classic.mjs");
   keep.add("hud-card-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
@@ -146,7 +147,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs"];
+const inlined = ["files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -264,6 +265,15 @@ const hudCardOptions = {
   globalName: "window.WsHudCard",
 };
 
+// Custom tier bundle badges (validation, contrast, span.hb painting) for the
+// Settings tier router and the dashboard tier picker, as a classic global.
+const bundleBadgeOptions = {
+  ...options,
+  entryPoints: { "bundle-badge-classic": path.join(srcDir, "bundle-badge.ts") },
+  format: "iife",
+  globalName: "window.WsBundleBadge",
+};
+
 const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-classic": path.join(srcDir, "command-shortcut.ts") }, format: "iife" };
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
@@ -295,6 +305,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(filesSortGroupOptions)).watch();
     await (await esbuild.context(hudExecBadgesOptions)).watch();
     await (await esbuild.context(hudCardOptions)).watch();
+    await (await esbuild.context(bundleBadgeOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -317,6 +328,7 @@ if (args.has("--watch")) {
     await esbuild.build(filesSortGroupOptions);
     await esbuild.build(hudExecBadgesOptions);
     await esbuild.build(hudCardOptions);
+    await esbuild.build(bundleBadgeOptions);
   }
   if (inlineFailed) {
     process.exit(1);

@@ -1,0 +1,39 @@
+{
+  "comment": "Shared parity fixture: Go TierRoutingBadge.Foreground and frontend/src/bundle-badge.ts foreground() must both return foreground for color. presets must equal bundle-badge.ts PRESETS in order.",
+  "presets": [
+    { "id": "red", "color": "#c0262d" },
+    { "id": "orange", "color": "#d95d16" },
+    { "id": "amber", "color": "#c27a00" },
+    { "id": "green", "color": "#1d7348" },
+    { "id": "teal", "color": "#0e7a83" },
+    { "id": "blue", "color": "#2457c5" },
+    { "id": "violet", "color": "#6a4fc4" },
+    { "id": "plum", "color": "#9a3a73" }
+  ],
+  "cases": [
+    { "color": "#c0262d", "foreground": "#ffffff" },
+    { "color": "#d95d16", "foreground": "#000000" },
+    { "color": "#c27a00", "foreground": "#000000" },
+    { "color": "#1d7348", "foreground": "#ffffff" },
+    { "color": "#0e7a83", "foreground": "#ffffff" },
+    { "color": "#2457c5", "foreground": "#ffffff" },
+    { "color": "#6a4fc4", "foreground": "#ffffff" },
+    { "color": "#9a3a73", "foreground": "#ffffff" },
+    { "color": "#767676", "foreground": "#ffffff" },
+    { "color": "#777777", "foreground": "#000000" },
+    { "color": "#008a00", "foreground": "#ffffff" },
+    { "color": "#008b00", "foreground": "#000000" },
+    { "color": "#3b7be8", "foreground": "#000000" },
+    { "color": "#d97757", "foreground": "#000000" },
+    { "color": "#AbCdEf", "foreground": "#000000" },
+    { "color": "#000000", "foreground": "#ffffff" },
+    { "color": "#ffffff", "foreground": "#000000" },
+    { "color": "#FFFFFF", "foreground": "#000000" },
+    { "color": "#fff", "foreground": "#ffffff" },
+    { "color": "red", "foreground": "#ffffff" },
+    { "color": "", "foreground": "#ffffff" },
+    { "color": "#GGGGGG", "foreground": "#ffffff" },
+    { "color": "#1234567", "foreground": "#ffffff" },
+    { "color": "1d7348", "foreground": "#ffffff" }
+  ]
+}

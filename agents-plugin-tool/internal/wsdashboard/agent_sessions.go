@@ -185,6 +185,7 @@ type AgentSessionMeta struct {
 	Model             string
 	Effort            string
 	LastActiveAt      string
+	TierBundle        string
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
@@ -257,6 +258,7 @@ type AgentRecordSnapshot struct {
 	HolderID            string             `json:"holder_id,omitempty"`
 	HostPID             int                `json:"host_pid,omitempty"`
 	Tier                string             `json:"tier,omitempty"`
+	TierBundle          string             `json:"tier_bundle,omitempty"`
 	Parent              *AgentRecordParent `json:"parent,omitempty"`
 	// Playbook (bare stem) and Role mirror the record's display-only
 	// playbook metadata, empty for a legacy or non-playbook session.

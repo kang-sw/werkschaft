@@ -52,6 +52,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.tier_routing_guidance":                 "tier_routing/portable",
 		"agent.tier_routing_dynamic":                  "tier_routing/portable",
 		"agent.tier_routing_dynamic_classifier":       "tier_routing/portable",
+		"agent.tier_routing_badges":                   "tier_routing/portable",
 		"agent.tier_routing":                          "tier_routing/portable",
 		"agent.tier_aliases":                          "tier_routing/portable",
 		"agent.child_waiting_days":                    "agents/portable",

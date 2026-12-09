@@ -73,9 +73,10 @@ type configRequest struct {
 	Key       string            `json:"key"`
 	Selectors map[string]string `json:"selectors"`
 	Value     json.RawMessage   `json:"value"`
-	// Revision is the agent.tier_routing revision the edited graph was read
-	// at (the graph view's revision); required for that key, ignored for
-	// every other key.
+	// Badges is a complete replacement accompanying a Global graph save.
+	Badges json.RawMessage `json:"badges,omitempty"`
+	// Revision is required for graph edits; badge-only edits may also supply
+	// it. Both compare the graph view's revision inside the Global file lock.
 	Revision     *string `json:"revision,omitempty"`
 	BundleRename *struct {
 		From string `json:"from"`
@@ -433,6 +434,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, badConfigRequest)
 		return
 	}
+	action := strings.TrimPrefix(r.URL.Path, "/api/config/")
+	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal
+	if request.Badges != nil && (!globalEdit || action != "set") {
+		writeConfigError(w, badConfigRequest)
+		return
+	}
 	resolved, failure := d.resolveConfig(request.configSelection)
 	if failure.status != 0 {
 		writeConfigError(w, failure)
@@ -442,10 +449,8 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, configUnsupported)
 		return
 	}
-	action := strings.TrimPrefix(r.URL.Path, "/api/config/")
 	var projectReferencesLeft []wsconfig.TierBundleReference
 	var globalDraft wsconfig.TierRouting
-	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal
 	if request.BundleRename != nil && (!globalEdit || action != "set") {
 		writeConfigError(w, badConfigRequest)
 		return
@@ -468,6 +473,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 				writeConfigError(w, configUnavailable)
 				return
 			}
+		}
+	}
+	if request.Badges != nil {
+		if _, err := wsconfig.ValidateTierRoutingBadgesForRouting(request.Badges, request.Value); err != nil {
+			writeConfigError(w, configError{400, "invalid_request", err.Error()})
+			return
 		}
 	}
 	var value any
@@ -494,7 +505,11 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if mutation.Key == wsconfig.ItemAgentTierRouting {
+	mutation.TierRoutingBadges = request.Badges
+	if request.BundleRename != nil {
+		mutation.TierBundleRename = &wsconfig.TierBundleRename{From: request.BundleRename.From, To: request.BundleRename.To}
+	}
+	if mutation.Key == wsconfig.ItemAgentTierRouting || (mutation.Key == wsconfig.ItemAgentTierRoutingBadges && request.Revision != nil) {
 		if request.Revision == nil {
 			writeConfigError(w, tierRoutingNoRevision)
 			return

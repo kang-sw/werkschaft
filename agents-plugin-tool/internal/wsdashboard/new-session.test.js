@@ -294,7 +294,7 @@ test('a picked named tier keeps its off-catalog model and effort across a choice
     { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto', 'plan'], permission_levels: ['read-only'] },
     { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['low', 'high'], permission_modes: ['read-only'], permission_levels: ['read-only'] }
   ];
-  const offCatalog = { name: 'preview', trace: 'preview', harness: 'codex', model: 'gpt-x-preview', effort: 'xhigh' };
+  const offCatalog = { name: 'preview', bundle: 'preview-bundle', trace: 'preview', harness: 'codex', model: 'gpt-x-preview', effort: 'xhigh' };
   const tiers = [offCatalog];
   const env = makeEnv({
     tkFetch(path, opt, cb) { pending.push(cb); },
@@ -324,6 +324,7 @@ test('a picked named tier keeps its off-catalog model and effort across a choice
   assert.equal(body.harness, 'codex');
   assert.equal(body.model, 'gpt-x-preview', 'the launch carries the bundle model, not a blank');
   assert.equal(body.effort, 'xhigh');
+  assert.equal(body.tier_bundle, 'preview-bundle', 'the launch carries the selected bundle provenance');
 
   // Backstop: fields that disagree with the shown tier are never sent; the tier is put back first.
   p.open('root', 'name', btn);
@@ -334,6 +335,32 @@ test('a picked named tier keeps its off-catalog model and effort across a choice
   body = launch();
   assert.equal(body.model, 'gpt-x-preview');
   assert.equal(body.effort, 'xhigh');
+  assert.equal(body.tier_bundle, 'preview-bundle', 'reapplying the matching tier preserves provenance');
+
+  // Manual model, harness, and effort changes all drop the named-tier provenance.
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers });
+  env.pickTier('preview');
+  env.typeModel('gpt-y');
+  p.level = 'read-only';
+  body = launch();
+  assert.equal(body.tier_bundle, undefined, 'manual model changes drop provenance');
+
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers });
+  env.pickTier('preview');
+  env.pickHarness('claude');
+  p.level = 'read-only';
+  body = launch();
+  assert.equal(body.tier_bundle, undefined, 'manual harness changes drop provenance');
+
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers });
+  env.pickTier('preview');
+  env.pickEffort('low');
+  p.level = 'read-only';
+  body = launch();
+  assert.equal(body.tier_bundle, undefined, 'manual effort changes drop provenance');
 
   // The bundle vanished from the refreshed list: back to manual, fields stay.
   p.open('root', 'name', btn);

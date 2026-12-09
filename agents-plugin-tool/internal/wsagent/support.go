@@ -613,6 +613,7 @@ type ChoicesAnswer struct {
 // SupportTier is one named bundle: its trace and the binding it resolves
 // to, or why it does not resolve. Availability is the harness's own.
 type SupportTier struct {
+	Bundle   string `json:"bundle,omitempty"`
 	Name     string `json:"name"`
 	Trace    string `json:"trace,omitempty"`
 	Harness  string `json:"harness,omitempty"`
@@ -643,7 +644,7 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 			out = append(out, tier)
 			continue
 		}
-		tier.Trace, tier.Harness = res.Trace(), TierRuntimeHarness(res.Harness)
+		tier.Trace, tier.Harness, tier.Bundle = res.Trace(), TierRuntimeHarness(res.Harness), res.Bundle
 		if binding, err := resolver.Routed(res); err != nil {
 			tier.Error = err.Error()
 		} else if why := resolver.ProviderGap(tier.Harness, binding.Provider); why != "" {

@@ -233,6 +233,8 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .hb[data-h="werk_openai"]::before { content: "Wk"; }
 .hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
 .hb[data-h="openrouter"]::before { content: "OR"; }
+.hb[data-hb-text]{background:var(--hb-bg);color:var(--hb-fg);box-shadow:none;opacity:1}
+.hb[data-hb-text]::before{content:attr(data-hb-text)}
 
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
 .top .host { display: inline-flex; align-items: center; box-sizing: border-box; height: 20px; line-height: 1; }

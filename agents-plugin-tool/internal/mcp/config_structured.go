@@ -100,6 +100,8 @@ func registeredAgentProfileFamily(registries ...map[string]wsagent.BackendRegist
 // prefix, binding agent profiles to this server's backend registry.
 func (s *Server) structuredFamilyForKey(key, sessionKey string) (structuredFamily, bool) {
 	switch {
+	case key == wsconfig.ItemAgentTierRoutingBadges:
+		return tierRoutingBadgesFamily(), true
 	case key == wsconfig.ItemAgentTierRouting:
 		return s.tierRoutingFamily(sessionKey), true
 	case strings.HasPrefix(key, worktreeProfilePrefix):

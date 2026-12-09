@@ -19,8 +19,8 @@ func TestSupportChoicesListNamedTiers(t *testing.T) {
 	setTierRouting(t, h.config.Config, `{"bundles":{"discussion":{"harness":"codex","model":"codex-thinking","effort":"high"},"agy-deep":{"harness":"agy","model":"claude-opus-4-6-thinking"}}}`)
 	ans := s.Choices(context.Background())
 	want := []SupportTier{
-		{Name: "agy-deep", Trace: "agy-deep", Harness: "agy", Model: "claude-opus-4-6-thinking"},
-		{Name: "discussion", Trace: "discussion", Harness: "codex", Model: "codex-thinking", Effort: "high"},
+		{Name: "agy-deep", Bundle: "agy-deep", Trace: "agy-deep", Harness: "agy", Model: "claude-opus-4-6-thinking"},
+		{Name: "discussion", Bundle: "discussion", Trace: "discussion", Harness: "codex", Model: "codex-thinking", Effort: "high"},
 	}
 	if ans.TiersError != "" || !reflect.DeepEqual(ans.Tiers, want) {
 		t.Fatalf("tiers = %#v (error %q), want %#v", ans.Tiers, ans.TiersError, want)

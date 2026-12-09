@@ -2,8 +2,6 @@ package wsconfig
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -988,23 +986,6 @@ func LoadTierRoutingRevision(opts Options) (TierRouting, string, error) {
 		err = ValidateTierRoutingScope(routing, ScopeGlobal)
 	}
 	return routing, revision, err
-}
-
-// TierRoutingRevision identifies the agent.tier_routing value stored in cfg
-// (the global file's layer): a hash of its compacted bytes, or of nothing
-// when no value is stored. A whole-graph writer that edited a value read at
-// one revision compares it with the current one before it writes, so an
-// edit made from a stale copy cannot silently replace a newer graph.
-func TierRoutingRevision(cfg Config) string {
-	var compacted bytes.Buffer
-	if raw, ok := cfg.StructuredOverrides[ItemAgentTierRouting]; ok {
-		compacted.WriteByte('=')
-		if json.Compact(&compacted, raw) != nil {
-			compacted.Write(raw)
-		}
-	}
-	sum := sha256.Sum256(compacted.Bytes())
-	return hex.EncodeToString(sum[:16])
 }
 
 // ErrTierRoutingWrite means the requested graph edit is forbidden.

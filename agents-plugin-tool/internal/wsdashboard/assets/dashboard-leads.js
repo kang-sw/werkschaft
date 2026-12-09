@@ -552,6 +552,15 @@
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
         emblem.setAttribute("data-h", st.backend || "");
       }
+      // The footer is never re-rendered, so its badge comes from the head
+      // region's carrier, which re-renders when the Global badge map changes.
+      // A manual override leaves the bundle slot (the server clears
+      // tier_bundle): drop the badge while it is in flight; a failure or
+      // rollback keeps the slug and the carrier, so the badge comes back.
+      var bb = window.WsBundleBadge, src = $("head-hb");
+      var bundle = composerRequest || harnessSwitchingIds.has(st.id) ? "" : String(st.tier_bundle || "");
+      var cur = bb && bundle && src ? bb.carried(src) : null;
+      if (emblem && bb) bb.sync(emblem, bundle, cur && cur.slug === bundle ? cur : null, bundle ? wsT("js.hb.bundle.title", bundle, st.backend || "") : "");
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();

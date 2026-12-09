@@ -166,7 +166,12 @@ function makeFakeDoc() {
       attrs: {},
       children: [],
       listeners: {},
-      style: { setProperty() {} },
+      style: {
+        _props: {},
+        setProperty(k, v) { this._props[k] = String(v); },
+        removeProperty(k) { delete this._props[k]; },
+        getPropertyValue(k) { return this._props[k] || ''; }
+      },
       disabled: false,
       checked: false,
       offsetWidth: 100,
@@ -229,8 +234,14 @@ function makeFakeDoc() {
         if (k === 'class') return el._className || null;
         return Object.prototype.hasOwnProperty.call(el.attrs, k) ? el.attrs[k] : null;
       },
-      removeAttribute(k) { delete el.attrs[k]; },
-      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(el.attrs, k); },
+      removeAttribute(k) {
+        if (k.startsWith('data-')) delete el.dataset[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())];
+        else delete el.attrs[k];
+      },
+      hasAttribute(k) {
+        if (k.startsWith('data-')) return Object.prototype.hasOwnProperty.call(el.dataset, k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase()));
+        return Object.prototype.hasOwnProperty.call(el.attrs, k);
+      },
       append(...nodes) {
         nodes.forEach(child => add(child));
         if (el.tagName === 'SELECT' && !el._value) {
@@ -510,7 +521,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -537,6 +548,10 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   win.window = win;
   doc.parentNode = win;
   win.document = doc;
+  // Opt-in: the shared badge module plus a stored Global badge map the fake
+  // server keeps in sync (rename moves, value prunes, body.badges replaces).
+  let storedBadges = badges ? JSON.parse(JSON.stringify(badges)) : null;
+  if (badges) win.WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
   win.WsHoldConfirm = {
     attach(el, opts) {
       const handle = {
@@ -600,6 +615,14 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         }
         if (body.scope === 'project') storedProject = value;
         else storedGlobal = value;
+        if (storedBadges && body.scope !== 'project') {
+          if (body.badges) storedBadges = JSON.parse(JSON.stringify(body.badges));
+          else if (body.bundle_rename && storedBadges[body.bundle_rename.from]) {
+            storedBadges[body.bundle_rename.to] = storedBadges[body.bundle_rename.from];
+            delete storedBadges[body.bundle_rename.from];
+          }
+          for (const slug of Object.keys(storedBadges)) if (!value || !value.bundles || !value.bundles[slug]) delete storedBadges[slug];
+        }
         return {ok: true, status: 200, json: async () => ({revision: 'rev-next', project_references_left: []})};
       }
       if (url.startsWith('/api/config/tier-routing?')) {
@@ -620,6 +643,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         v.error = viewError;
         v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         if (sc === 'global') v.project_override = projectOverride !== undefined ? !!projectOverride : !!storedProject;
+        if (storedBadges) v.badges = JSON.parse(JSON.stringify(storedBadges));
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
@@ -643,6 +667,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     'dashboard-settings-tiers-model.js',
     'dashboard-settings-tiers-bundle-ops.js',
     'dashboard-settings-tiers-graph.js',
+    'dashboard-settings-tiers-badges.js',
     'dashboard-settings-tiers-bundle-matrix.js',
     'dashboard-settings-tiers-bundle-modal.js',
     'dashboard-settings-tiers-tip.js',
@@ -680,6 +705,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   await new Promise(r => setImmediate(r));
   return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
+    storedBadges: () => storedBadges,
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 

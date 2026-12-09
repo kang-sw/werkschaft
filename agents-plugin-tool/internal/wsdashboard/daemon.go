@@ -337,6 +337,7 @@ type Daemon struct {
 	mini        MiniAssistant
 	miniDigest  func(context.Context, string, string) (string, error)
 	hudTiers    hudTierCache
+	tierBadges  tierBadgeCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
 	bootID                         string
 	gitReads                       gitReadCache

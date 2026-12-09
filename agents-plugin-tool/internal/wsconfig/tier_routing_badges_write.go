@@ -1,0 +1,77 @@
+package wsconfig
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+// ValidateTierRoutingBadgesForRouting checks a replacement badge object against
+// the Global graph it will accompany. It never consults a merged Project graph.
+func ValidateTierRoutingBadgesForRouting(raw, routingRaw json.RawMessage) (TierRoutingBadges, error) {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, fmt.Errorf("%w: %s must be an object", ErrTierRoutingWrite, ItemAgentTierRoutingBadges)
+	}
+	badges, err := ParseTierRoutingBadges(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTierRoutingWrite, err)
+	}
+	if len(badges) == 0 {
+		return badges, nil
+	}
+	routing, err := ParseTierRouting(routingRaw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTierRoutingWrite, err)
+	}
+	for _, slug := range sortedKeys(badges) {
+		if _, ok := routing.Bundles[slug]; !ok {
+			return nil, fmt.Errorf("%w: %s: bundle %q is not stored in Global routing", ErrTierRoutingWrite, ItemAgentTierRoutingBadges, slug)
+		}
+	}
+	return badges, nil
+}
+
+func storeTierRoutingBadges(structured map[string]json.RawMessage, raw json.RawMessage, badges TierRoutingBadges) {
+	if len(badges) == 0 {
+		delete(structured, ItemAgentTierRoutingBadges)
+	} else {
+		structured[ItemAgentTierRoutingBadges] = raw
+	}
+}
+
+// SetGlobalTierRoutingIf commits a routing replacement, rename synchronization,
+// and optional complete badge replacement in one Global file transaction.
+// Nil badges retains the synchronized badges; an empty object removes the key.
+// check runs first under the same lock, and any error publishes neither value.
+func (r *Resolver) SetGlobalTierRoutingIf(value, badges json.RawMessage, rename *TierBundleRename, check StructuredPrecondition) error {
+	path, err := r.StructuredScopePath(ScopeGlobal)
+	if err != nil {
+		return err
+	}
+	_, err = updateConfigFile(path, func(cfg *Config) error {
+		if check != nil {
+			if err := check(*cfg); err != nil {
+				return err
+			}
+		}
+		var parsed TierRoutingBadges
+		if badges != nil {
+			var err error
+			parsed, err = ValidateTierRoutingBadgesForRouting(badges, value)
+			if err != nil {
+				return err
+			}
+		}
+		if cfg.StructuredOverrides == nil {
+			cfg.StructuredOverrides = map[string]json.RawMessage{}
+		}
+		prior := cfg.StructuredOverrides[ItemAgentTierRouting]
+		cfg.StructuredOverrides[ItemAgentTierRouting] = value
+		SyncTierRoutingBadges(cfg.StructuredOverrides, prior, rename)
+		if badges != nil {
+			storeTierRoutingBadges(cfg.StructuredOverrides, badges, parsed)
+		}
+		return nil
+	})
+	return err
+}

@@ -48,6 +48,8 @@ type SessionView struct {
 	Label string
 	// Project is the session root; ProjectName its base name.
 	Project, ProjectName string
+	TierBundle           string
+	Badge                *TierBadge
 	Harness              string
 	// Live is the served-session liveness rule (Registration.Live).
 	Live      bool
@@ -272,6 +274,7 @@ func (t TreeView) agentsWhere(running bool) []AgentNode {
 // AgentNode is one subagent with its children.
 type AgentNode struct {
 	wslive.Agent
+	Badge *TierBadge
 	// Linked reports that the delegate's reply-id is a session this daemon
 	// serves with a page (a board, or an agent runner's conversation), so
 	// its label links to that page.

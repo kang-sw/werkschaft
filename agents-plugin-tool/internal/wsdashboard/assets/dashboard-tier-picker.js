@@ -36,7 +36,7 @@
         return !q || (it.val + " " + it.label + " " + (it.sub || "")).toLowerCase().indexOf(q) >= 0;
       });
       var cur = o.current();
-      var sig = JSON.stringify([q, cur, hi, items.map(function (it) { return [it.val, it.label, it.sub || "", !!it.disabled, it.title || ""]; })]);
+      var sig = JSON.stringify([q, cur, hi, items.map(function (it) { return [it.val, it.label, it.sub || "", !!it.disabled, it.title || "", it.badge || null]; })]);
       if (!force && sig === listSig) return;
       listSig = sig;
       ul.textContent = "";
@@ -53,6 +53,12 @@
         li.setAttribute("aria-selected", String(it.val === cur));
         if (it.disabled) li.setAttribute("aria-disabled", "true");
         if (it.title) li.title = it.title;
+        // A custom Global bundle badge: canonical span.hb, data-h the actual harness.
+        if (it.badge && window.WsBundleBadge) {
+          var hb = li.appendChild(mk("span", "hb sm"));
+          hb.setAttribute("data-h", it.badge.harness);
+          window.WsBundleBadge.apply(hb, it.badge);
+        }
         li.appendChild(it.manual ? mk("i", null, it.label) : mk("span", null, it.label));
         if (it.sub) li.appendChild(mk("small", null, it.sub));
         li.addEventListener("mousedown", function (e) {
@@ -180,6 +186,27 @@
     function find(name) { return tiers().filter(function (t) { return t.name === name; })[0]; }
     function shown(t) { return [t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" · "); }
     function why(t) { return t.error || (usable(t) ? "" : wsT("js.lead.tier.off", t.harness || "")); }
+    // Custom Global bundle badges come from the existing tier-routing GET, read
+    // once per modal open (reset) and only while tiers are listed.
+    var BG = { gen: 0, at: -1, map: null };
+    function badgeOf(t) {
+      var slug = t.bundle || t.name, b = BG.map && window.WsBundleBadge ? window.WsBundleBadge.resolve(BG.map, slug) : null;
+      return b ? { slug: slug, text: b.text, color: b.color, harness: t.harness || "", title: wsT("js.hb.bundle.title", slug, t.harness || "") } : null;
+    }
+    function loadBadges() {
+      if (BG.at === BG.gen || !window.WsBundleBadge || typeof fetch !== "function") return;
+      var gen = BG.at = BG.gen;
+      try {
+        fetch("/api/config/tier-routing?scope=global", { credentials: "same-origin", cache: "no-store" })
+          .then(function (r) { return r && r.ok ? r.json() : null; })
+          .then(function (v) {
+            if (gen !== BG.gen || !v) return;
+            BG.map = window.WsBundleBadge.read(v.badges);
+            combo.sync(false);
+          })
+          .catch(function () { /* badges stay default */ });
+      } catch (_) { /* badges stay default */ }
+    }
     var combo = nsCombo(box, {
       prefix: wsT("js.lead.ns.tier.short"),
       ariaLabel: wsT("js.lead.tier"),
@@ -189,7 +216,7 @@
         var a = [{ val: "", label: wsT("js.lead.tier.manual"), manual: true }];
         tiers().forEach(function (t) {
           var reason = why(t);
-          a.push({ val: t.name, label: t.name, sub: reason || shown(t), disabled: !!reason, title: reason || t.trace || "" });
+          a.push({ val: t.name, label: t.name, sub: reason || shown(t), disabled: !!reason, title: reason || t.trace || "", badge: badgeOf(t) });
         });
         return a;
       },
@@ -213,6 +240,7 @@
       if (!cur || why(cur)) T.name = "";
       cur = T.name && find(T.name);
       box.hidden = !list.length;
+      if (list.length) loadBadges();
       combo.setDisabled(T.busy || !list.length);
       if (combo.input.classList) combo.input.classList.toggle("set", !!T.name);
       T.note = cur ? wsT("js.lead.tier.picked", cur.name, shown(cur)) : wsT("js.lead.tier.hint");
@@ -224,7 +252,7 @@
       T.name = "";
       T.draw();
     };
-    T.reset = function () { T.name = ""; T.draw(); };
+    T.reset = function () { T.name = ""; BG.gen++; BG.map = null; T.draw(); };
     T.current = function () {
       var t = T.name && find(T.name);
       return t && !why(t) ? t : null;
@@ -332,3 +360,29 @@
     };
     return K;
   }
+
+  // Keep rail.js's shared leadBody contract while adding named-tier provenance.
+  // The new-session form passes the selected resolution as an internal field;
+  // only an exact harness/provider/model/effort match earns tier_bundle.
+  (function installTierBundleLeadBody() {
+    if (typeof WsRail === "undefined" || typeof WsRail.leadBody !== "function") return;
+    var base = WsRail.leadBody;
+    if (base.__tierBundleProvenance) return;
+    function matches(f, tier) {
+      return !!tier && typeof tier === "object" &&
+        String(tier.harness || "") === String(f.harness || "") &&
+        String(tier.provider || "") === String(f.provider || "") &&
+        String(tier.model || "") === String(f.model || "") &&
+        String(tier.effort || "") === String(f.effort || "");
+    }
+    function leadBody(root, f) {
+      var body = base(root, f), tier = f && f.tier_resolution;
+      if (f && typeof f.tier_bundle === "string" && f.tier_bundle && matches(f, tier)) {
+        body.tier_bundle = f.tier_bundle;
+      }
+      return body;
+    }
+    leadBody.__tierBundleProvenance = true;
+    leadBody.base = base;
+    WsRail.leadBody = leadBody;
+  })();

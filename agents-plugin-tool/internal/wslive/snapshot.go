@@ -404,10 +404,11 @@ type Agent struct {
 	AgentKind string `json:"agentKind,omitempty"`
 	// Harness is the backend running a daemon-spawned subagent (e.g. "claude",
 	// "pi", "codex", "agy"); absent for native subagents or legacy records.
-	Harness   string `json:"harness,omitempty"`
-	Status    string `json:"status"`
-	StartedAt int64  `json:"startedAt,omitempty"`
-	EndedAt   int64  `json:"endedAt,omitempty"`
+	Harness    string `json:"harness,omitempty"`
+	TierBundle string `json:"tier_bundle,omitempty"`
+	Status     string `json:"status"`
+	StartedAt  int64  `json:"startedAt,omitempty"`
+	EndedAt    int64  `json:"endedAt,omitempty"`
 	// EndUnknown marks a finished row whose observation ended with the
 	// outcome unknown: EndedAt is when observation ended, not a known
 	// completion. An older reader ignores it and shows the row done; an

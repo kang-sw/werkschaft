@@ -313,7 +313,8 @@
     function tierAgrees() {
       var t = tierPick.name && tierPick.current();
       if (!tierPick.name) return true;
-      return !!t && P.harness === t.harness && P.model === (leadModelKey(t.model, t.provider) || "") && P.effort === (t.effort || "");
+      return !!t && P.harness === t.harness && P.model === (leadModelKey(t.model, t.provider) || "") &&
+        leadModelPick(P.model).provider === (t.provider || "") && P.effort === (t.effort || "");
     }
     function reapplyTier() {
       if (!tierPick.name) return false;
@@ -540,6 +541,11 @@
           dashboardControl: dashboardControlSupported(P.harness) === true && P.dashboardControl === true
         }
       };
+      var tier = tierPick.current();
+      if (tier) {
+        snap.form.tier_bundle = tier.bundle || tier.name;
+        snap.form.tier_resolution = tier;
+      }
       if (level === "auto") snap.form.strategy = "native_auto";
       return snap;
     }
