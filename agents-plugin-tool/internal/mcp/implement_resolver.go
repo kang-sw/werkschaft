@@ -881,6 +881,12 @@ func deriveImplementBranchPlan(n normalizedImplementFacts, obs implementBranchOb
 		// unique work is a genuine collision that stops, never a silent discard.
 		if obs.TargetExists {
 			if obs.TargetAheadOfMergeRoot > 0 {
+				if n.IdentityVouch != nil && n.TicketStem != "" &&
+					n.IdentityVouch.Branch == targetBranch && n.IdentityVouch.TicketStem == n.TicketStem {
+					plan.Action = "checkout"
+					plan.Reason = "lead vouched target branch identity; check out the existing branch without discarding unmerged work"
+					return plan
+				}
 				_, suspectedStem, _ := parseImplBranchRoot(targetBranch)
 				plan.Action = "stop"
 				plan.SuspectedOwnerStem = firstNonEmpty(suspectedStem, "unknown")
@@ -1012,7 +1018,7 @@ func implementNextInstruction(verdict implementVerdict, source implementRouteFac
 func implementRouteFactsPreamble(source implementRouteFactsSource) string {
 	switch {
 	case routeFactsMissing(source.Status):
-		return fmt.Sprintf("Stop and report missing route facts: %s. Report blocked with `proposed_resolution: run ticket-fact-populator on %s`; the facts are populated once at ticket authoring, so a run that reaches this point was handed over out of order, and you do not re-derive them here. If you continue anyway, note that every fact below resolved to unknown. ", source.Detail, firstNonEmpty(source.Ticket, "<ticket path>"))
+		return fmt.Sprintf("Stop and report missing route facts: %s. Report blocked with `proposed_resolution: run ticket-fact-populator on %s`; the facts are populated once at ticket authoring, so a run that reaches this point was handed over out of order, and you do not re-derive them here. ", source.Detail, firstNonEmpty(source.Ticket, "<ticket path>"))
 	case source.Status == "ad-hoc":
 		return "Ad-hoc target: the description in your task block is the contract, and no ticket is read. Proceed from it and stop only on your stop protocol's closed list. "
 	default:
@@ -1025,15 +1031,21 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 	switch verdict.BranchPlan.Action {
 	case "stop":
 		if verdict.BranchPlan.SuspectedOwnerStem != "" {
+			branch := verdict.BranchPlan.CurrentBranch
+			if !strings.HasPrefix(branch, "impl/") && !strings.HasPrefix(branch, "implement/") {
+				branch = verdict.BranchPlan.TargetBranch
+			}
 			return fmt.Sprintf(
 				"Stop before source edits and report the branch identity blocker to the lead. Only the lead may judge whether %s's unmerged work belongs to the target ticket and supply policy.branch.identity_vouch with branch and ticket_stem on re-invocation; the worker must not self-authorize. Suspected prior owner (branch-name encoded, best-effort): %s.",
-				verdict.BranchPlan.CurrentBranch, verdict.BranchPlan.SuspectedOwnerStem)
+				branch, verdict.BranchPlan.SuspectedOwnerStem)
 		}
 		return "Stop before source edits. Report the branch safety blocker in Branch Action and ask for the missing policy or branch cleanup."
 	case "create":
 		return fmt.Sprintf("Create %s from %s before source edits, then %s", verdict.BranchPlan.TargetBranch, verdict.BranchPlan.MergeTarget, nextAfterBranch)
 	case "recreate":
 		return fmt.Sprintf("Delete the leftover fully-landed branch %s (git branch -d, which the empty ahead-count above makes safe), recreate it from %s before source edits, then %s", verdict.BranchPlan.TargetBranch, verdict.BranchPlan.MergeTarget, nextAfterBranch)
+	case "checkout":
+		return fmt.Sprintf("Check out the lead-vouched existing branch %s without force or reset before source edits; stop and report the blocker without discarding work if checkout fails. After checkout succeeds, %s", verdict.BranchPlan.TargetBranch, nextAfterBranch)
 	case "rename":
 		return fmt.Sprintf("Rename the current branch to %s before source edits, then %s", verdict.BranchPlan.TargetBranch, nextAfterBranch)
 	case "continue":

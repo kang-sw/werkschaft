@@ -25,7 +25,9 @@ follow-ups in the commit message (`## AI Context` when used), never in the plan.
 
 ## Verify
 
-Run the project's build and test commands for the code you touched and verify
+Run the project's build and test commands for the code you touched (unless the
+assignment explicitly defers verification to the caller; record deferred checks
+under `omitted:`) and verify
 their exit status, summary, and any errors, skips, or warnings before claiming
 a pass (for large or truncated logs, inspect the summary and filter for failures
 or warnings instead of reading verbose passing output in full); if the change is
@@ -38,11 +40,14 @@ remain.
 ## Edit
 
 - Before editing, read every manual whose `AGENTS.md` Implementation Conventions
-  `paths` cover your target files, plus any relevant manual in `# Manuals`.
-- Before changing a shared function, method, field, or exported contract, map
+  `paths` cover your target files, and any manual cited in the assignment
+  (consult `# Manuals` only for an uncovered domain you are modifying).
+- Before changing the signature, type, lifecycle, visibility, deletion, or
+  observable contract of a shared/exported symbol, map
   every repo-wide caller, alias, and non-call reader (including truthiness and
   existence checks); delegate broad lookups to `explore:small` when needed (if
-  you cannot spawn, report open scope instead of guessing).
+  spawning is unavailable, run targeted grep directly; report unverified scope
+  only if it cannot be bounded).
 - When a test harness lacks a sibling or stub, fix the harness rather than adding
   a defensive runtime check in production code.
 - Change only what the assignment requires and match local file conventions.
@@ -57,6 +62,9 @@ Only when the assignment requires independent review (otherwise skip):
   for runtime code/assets (skip performance for docs, tickets, locales, or notes only).
 - **Full:** `code-review-correctness:large`, `code-review-fit:large`,
   `code-review-test:large`, and `code-review-performance:large` in parallel.
+- If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
+  tier, clamp its `:<size>` to your own tier and record the downgrade under
+  `omitted:`.
 - Never render `code-reviewer` directly (it is a shared include rejected by
   provenance admission).
 

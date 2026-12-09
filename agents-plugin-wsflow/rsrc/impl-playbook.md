@@ -26,10 +26,11 @@
   Never patch tests to match broken implementation or vice versa. When a test
   harness lacks a sibling or stub, fix the harness rather than masking the
   broken contract with a defensive check in production code.
-- Escalate before proceeding on contract ambiguity (both readings plausible) or
-  structural deviations (missing or differing file, type, or interface); adapt
-  cosmetic differences and note them in your report. Stop and escalate on a
-  second failure with the same root cause in the same run.
+- When a required existing dependency or contract is broken, follow Worker
+  Protocol → Broken ticket contract (`blocked / revise`). This excludes files
+  you are creating; adapt renamed or moved paths and routine local differences
+  yourself and note them under `decisions:`. Escalate unresolved policy, scope,
+  or contract ambiguity, and a second failure with the same root cause in the same run.
 - Record non-obvious invariants, ordering constraints, or cross-module
   contracts in commit `## AI Context`, and note any misleading documentation
   you discovered in your completion report.

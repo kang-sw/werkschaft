@@ -191,7 +191,7 @@ func TestPlaybookRenderHostedWorkerRequiresDelegationToolSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(body), piMCPOnlySpawn) || strings.Contains(string(body), piMCPOnlyExplore) {
-		t.Fatal("a connection without mailbox.send received daemon delegation wording")
+	if !strings.Contains(string(body), piMCPOnlySpawn) || !strings.Contains(string(body), piMCPOnlyExplore) {
+		t.Fatal("a connection with agent.spawn lost daemon delegation wording when mailbox.send was unavailable")
 	}
 }

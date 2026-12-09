@@ -239,7 +239,7 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: c.Harness, Records: f.runner}, c, ref, resolve)
 		}
 	})
-	probe := "---\nkind: render\nrole: worker\ntier: small\ntier-role: probe\nvariables:\n  - RoleModel\n---\n"
+	probe := "---\nkind: render\ndelegates: true\nrole: worker\ntier: small\ntier-role: probe\nvariables:\n  - RoleModel\n---\n"
 	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
 		"probe/probe.md":          probe + "claude model={{.RoleModel}}\n",
 		"probe/probe.codex.md":    probe + "codex model={{.RoleModel}}\n",
@@ -349,7 +349,10 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 	explicit, _, err := renderPlaybookBodyForCaller(worker, parent.WSKey, "", resources,
 		"probe", nil, f.cfg, "", "", "", nil, "small", false)
 	if err != nil || !strings.Contains(nestedBody, explicit) {
-		t.Fatalf("forwarded body diverged from explicit destination render: %v, %q", err, explicit)
+		t.Fatalf("forwarded body diverged from explicit destination render: %v, explicit %q, child %q", err, explicit, nestedBody)
+	}
+	if !strings.Contains(explicit, "`ws/mailbox.send to the returned agent address`") || strings.Contains(explicit, "resume_agent") {
+		t.Fatalf("inline render lost the hosted caller's delegation terminology: %s", explicit)
 	}
 	entry, ok := keys.store.lookup(nested.WSKey)
 	if nested.PlaybookCredential == nil || *nested.PlaybookCredential != (wsagent.PlaybookCredential{

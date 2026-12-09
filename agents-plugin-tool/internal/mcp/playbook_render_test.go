@@ -364,8 +364,8 @@ func TestRenderPlaybookWsflowProductModeUsesShippedDelegate(t *testing.T) {
 		t.Fatalf("read rendered playbook: %v", err)
 	}
 	body := string(data)
-	if strings.Contains(body, "Continuity tip") {
-		t.Fatalf("rendered implementer output must not include delegation continuity tip:\n%s", body)
+	if !strings.Contains(body, "Continuity tip") {
+		t.Fatalf("rendered implementer redirect must preserve delegation continuity tip:\n%s", body)
 	}
 	for _, forbidden := range []string{fullOnlyStart, fullOnlyEnd, wsflowOnlyStart, wsflowOnlyEnd, "exec.", "showsflow", "knowsflow", "followsflow", "workflowsflow"} {
 		if strings.Contains(body, forbidden) {
@@ -398,7 +398,7 @@ func TestRenderPlaybookShippedImplementerAcceptsLegacyContext(t *testing.T) {
 		t.Fatalf("read rendered playbook: %v", err)
 	}
 	body := string(data)
-	if !strings.Contains(body, `/playbook.read(name: "delegate-implementer")`) {
+	if !strings.Contains(body, `/playbook.read(name: "delegate-implementer", session_key: <your key>)`) {
 		t.Fatalf("deprecated implementer lacks its replacement redirect: %s", body)
 	}
 	if strings.Contains(body, "{{.") {

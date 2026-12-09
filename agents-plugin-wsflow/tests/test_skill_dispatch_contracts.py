@@ -134,7 +134,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         for anchor in ("Limit direct edits to small spine definitions",
                        "tiny integration-glue fixes", "one at a time",
                        "delegate-implementer:<size>", "delegate-implementer:design:<size>",
-                       "`recommended-tier:` as returned", "Delegate implementation, tests, and",
+                       "using the returned path and tier", "Delegate implementation, tests, and",
                        "use `large` for hard or non-decomposable slices"):
             self.assertIn(anchor, " ".join(elevated.split()))
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
@@ -165,7 +165,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
             ),
             "ticket-worker-elevated": (
                 "`prose-writer:<size>` (split mixed code-and-prose into separate leaves;",
-                "never send code to `prose-writer`). Spawn via",
+                "never send code to `prose-writer`).",
+                'Prefer `{{.McpNamespace}}/agent.spawn_playbook` when advertised, with `authority: "workdir-write"`',
             ),
             "lead-ship": (
                 "Resolves: <follow-up ids> | none. Lead steps: <step names> | none.",

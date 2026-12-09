@@ -89,6 +89,8 @@ func (r *Runner) subagentSteer(rec Record) string {
 	return fmt.Sprintf("Never use the native `%s` tool. ", tool) + hostedSpawnSteer
 }
 
+const hostedAsyncWaitGuidance = "While waiting for an async ws/exec job or child agent, do not sleep, poll, or set timers; end your turn so the host wakes you on completion."
+
 const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`."
 
 const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path." + hostedMailboxSteer

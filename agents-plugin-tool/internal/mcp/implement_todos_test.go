@@ -163,7 +163,7 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 // All full review allocations share repair ownership, bounded rounds, and scoped regression review.
 func implementReviewRoundWants() []string {
 	return []string{
-		"Fix findings yourself by severity (no relay delegate)",
+		"Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves)",
 		"note Minor findings in the summary only",
 		"At most two rounds",
 		"Round 2 uses a fresh reviewer to verify Round 1 fixes",
@@ -262,7 +262,7 @@ func TestDeriveImplementTodoInstructionsMergeConfirmSkip(t *testing.T) {
 			NeedReview:  true,
 		})
 		finalAction := requireInstruction(t, todoByKey(t, skip, "final-action-gate"))
-		if !strings.Contains(finalAction, "Do not merge; the worker ends at the report") {
+		if !strings.Contains(finalAction, "Complete the merge todo to verify the retained-branch handoff without merging from the worker") {
 			t.Fatalf("[action=%s] final-action-gate instruction should default to no-merge: %q", action, finalAction)
 		}
 		if !strings.Contains(finalAction, "merge_confirm: skip") {
@@ -295,7 +295,7 @@ func TestDeriveImplementTodoInstructionsMergeConfirmSkip(t *testing.T) {
 				NeedReview:  true,
 			})
 			finalAction := requireInstruction(t, todoByKey(t, verdict, "final-action-gate"))
-			if !strings.Contains(finalAction, "Do not merge; the worker ends at the report") {
+			if !strings.Contains(finalAction, "Complete the merge todo to verify the retained-branch handoff without merging from the worker") {
 				t.Fatalf("[mergeConfirm=%s action=%s] final-action-gate instruction should default to no-merge: %q", tc.name, action, finalAction)
 			}
 			if !strings.Contains(finalAction, "merge_confirm: ask") {
@@ -404,7 +404,7 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 		"Run `code-review-lite` for correctness/test integrity",
 		"plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets",
 		"docs, tickets, localization tables, or static notes only",
-		"Fix findings yourself by severity (no relay delegate)",
+		"Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves)",
 		"Lite is one pass with no re-review: fix Critical and Important findings once",
 		"An unfixable Critical stops the run (blocked / retry)",
 		"list any unfixed Important under unresolved with its reason",
@@ -416,6 +416,48 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 	for _, forbidden := range append([]string{"two rounds", "round two", "Run `reviewer`", "code-review-correctness", "code-review-fit", "code-review-test"}, implementReviewRoundForbidden()...) {
 		if strings.Contains(review, forbidden) {
 			t.Fatalf("lite review instruction carries %q: %q", forbidden, review)
+		}
+	}
+}
+
+func TestImplementFinalGateRecordsBeforeHandoff(t *testing.T) {
+	gate := implementFinalActionInstruction(implementTodoVerdict{BranchPlan: implementBranchPlan{Action: "continue"}})
+	if !strings.HasPrefix(gate, "Record and commit ### Result (<short-hash>) - YYYY-MM-DD") {
+		t.Fatalf("record must precede handoff: %s", gate)
+	}
+	for _, want := range []string{"Only when every phase has a ### Result", "tickets.close", "commit the closure", "Complete the merge todo", "then write the terminal report"} {
+		if !strings.Contains(gate, want) {
+			t.Errorf("final gate missing %q: %s", want, gate)
+		}
+	}
+	if strings.Contains(gate, "the worker ends at the report") {
+		t.Fatal("premature terminal instruction")
+	}
+}
+
+func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
+	for _, alloc := range []string{"lite", "single", "partitioned: correctness, fit, test", "partitioned"} {
+		text := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
+		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "an elevated orchestrator may assign bounded repair leaves"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q: %s", alloc, want, text)
+			}
+		}
+		if alloc != "lite" {
+			for _, want := range []string{"Round 1 findings artifact path", "repair range <prior-sha>..<head>"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s missing %q", alloc, want)
+				}
+			}
+		}
+	}
+}
+
+func TestImplementMissingFactsBlocksEdit(t *testing.T) {
+	for _, status := range []string{"absent", "unreadable"} {
+		text := implementEditInstruction(implementTodoVerdict{RouteFactsStatus: status, BranchPlan: implementBranchPlan{Action: "continue"}})
+		if text != "Do not start source edits: route facts are missing; report blocked / revise." {
+			t.Fatal(text)
 		}
 	}
 }

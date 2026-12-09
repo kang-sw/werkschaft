@@ -1300,3 +1300,41 @@ func TestRenderImplementRawKeepsExceptionsAndStructuredDetails(t *testing.T) {
 		})
 	}
 }
+
+// A lead vouch for an occupied target from the base must allow a safe checkout,
+// while wrong branch/ticket vouches must retain the original stop.
+func TestResolveImplementBaseBranchIdentityVouch(t *testing.T) {
+	const stem = "260101-feat-vouched-target"
+	target := implTicketBranch("develop", stem)
+	input := implementInput{Target: implementTargetInput{Kind: "ticket", TicketStem: stem}}
+	obs := implementBranchObservation{CurrentBranch: "develop", StartCommit: "base-sha", TargetExists: true, TargetAheadOfMergeRoot: 4}
+	stopped := resolveImplement(input, factsFromTicket(input), obs)
+	if stopped.Verdict.BranchPlan.Action != "stop" || !strings.Contains(stopped.NextInstruction, target+"'s unmerged work") || strings.Contains(stopped.NextInstruction, "whether develop's") {
+		t.Fatalf("unvouched target must be named: %+v, %s", stopped.Verdict.BranchPlan, stopped.NextInstruction)
+	}
+	for _, vouch := range []implementIdentityVouch{
+		{Branch: "develop", TicketStem: stem},
+		{Branch: target, TicketStem: "260101-feat-other"},
+		{Branch: target, TicketStem: stem},
+	} {
+		input.Policy.Branch.IdentityVouch = &vouch
+		result := resolveImplement(input, factsFromTicket(input), obs)
+		plan := result.Verdict.BranchPlan
+		if vouch.Branch != target || vouch.TicketStem != stem {
+			if plan.Action != "stop" {
+				t.Fatalf("mismatched vouch accepted: %+v", plan)
+			}
+			continue
+		}
+		if plan.Action != "checkout" || plan.CurrentBranch != "develop" || plan.TargetBranch != target || plan.StartCommit != "base-sha" || plan.MergeTarget != "develop" {
+			t.Fatalf("matching vouch did not preserve target/base: %+v", plan)
+		}
+		for _, text := range []string{result.NextInstruction, implementRouteInstruction(implementTodoVerdict{BranchPlan: plan})} {
+			for _, want := range []string{target, "without force or reset", "checkout"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("checkout guidance missing %q: %s", want, text)
+				}
+			}
+		}
+	}
+}

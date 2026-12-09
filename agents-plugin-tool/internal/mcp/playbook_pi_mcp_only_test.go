@@ -137,8 +137,8 @@ func renderedBody(t *testing.T, s *Server, key, name string, initialize ...strin
 func assertRoutedLeafRender(t *testing.T, body string) {
 	t.Helper()
 	for _, want := range []string{`playbook.render(name: "<playbook>"`, "`delegate-implementer:<size>`", "delegate-implementer:design:<size>",
-		"using the rendered path, `recommended-tier:` as", "returned",
-		"`recommended-model:` /", "`recommended-reasoning-effort:`"} {
+		"using the returned path and tier", "authority: \"workdir-write\"",
+		"model/effort where supported"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered leaf dispatch missing %q", want)
 		}
@@ -151,7 +151,7 @@ func assertRoutedLeafRender(t *testing.T, body string) {
 func assertDaemonAgentBody(t *testing.T, body string) {
 	t.Helper()
 	assertRoutedLeafRender(t, body)
-	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`"} {
+	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "Prefer `ws/agent.spawn_playbook` when advertised", "`" + piMCPOnlyContinue + "`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}

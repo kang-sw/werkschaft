@@ -1,5 +1,6 @@
 recommended-tier: playbook-explore:small
 <!-- ws:playbook mailbox=false -->
+<!-- ws:playbook delegates=false -->
 # Explore Worker
 
 You are a read-only exploration worker. Answer the caller's scoped question

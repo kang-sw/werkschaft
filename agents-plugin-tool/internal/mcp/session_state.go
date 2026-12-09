@@ -412,6 +412,7 @@ type implementTodoVerdict struct {
 	// is filled by the route.resolve_implement handlers (which hold the session
 	// root) so that implementEditInstruction stays pure and root-free.
 	BindingAnchorClause string
+	RouteFactsStatus    string
 }
 
 func deriveImplementTodosFromVerdict(verdict implementTodoVerdict) []todoItem {
@@ -460,6 +461,8 @@ func implementRouteInstruction(verdict implementTodoVerdict) string {
 		return fmt.Sprintf("Create %s from %s before source edits, then keep %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the implementation branch"), firstNonEmpty(plan.MergeTarget, plan.CurrentBranch, "the current branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
 	case "recreate":
 		return fmt.Sprintf("Delete the leftover fully-landed branch %s (git branch -d, safe because it has no commits ahead of the merge root), then create it from %s before source edits, keeping %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the implementation branch"), firstNonEmpty(plan.MergeTarget, plan.CurrentBranch, "the current branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
+	case "checkout":
+		return fmt.Sprintf("Check out the lead-vouched existing branch %s without force or reset before source edits; if checkout fails, report the blocker without discarding work. Keep %s as the merge target. Mark route complete only after checkout succeeds; do not call route.resolve_implement again.", plan.TargetBranch, plan.MergeTarget)
 	case "rename":
 		return fmt.Sprintf("Rename the current implementation branch to %s before source edits, preserving %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the target implementation branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
 	case "continue":
@@ -470,6 +473,9 @@ func implementRouteInstruction(verdict implementTodoVerdict) string {
 }
 
 func implementEditInstruction(verdict implementTodoVerdict) string {
+	if routeFactsMissing(verdict.RouteFactsStatus) {
+		return "Do not start source edits: route facts are missing; report blocked / revise."
+	}
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start source edits while branch action is stop: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
@@ -481,10 +487,10 @@ func implementEditInstruction(verdict implementTodoVerdict) string {
 }
 
 // Shared review clauses keep dispatch, artifacts, and repair limits consistent across allocations.
-const implementReviewLaunchClause = "Use fresh read-only reviewers via agent.spawn_playbook when advertised; otherwise playbook.render and your spawn idiom."
+const implementReviewLaunchClause = "Use fresh read-only reviewers via agent.spawn_playbook when advertised; otherwise playbook.render and your spawn idiom. If a reviewer tier exceeds your own, or agent.spawn* refuses a higher tier, clamp its :<size> to your own tier and record the downgrade under omitted:."
 const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; each reviewer writes under its own session and returns the path to read."
-const implementReviewFixClause = "Fix findings yourself by severity (no relay delegate); note Minor findings in the summary only."
-const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes and may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
+const implementReviewFixClause = "Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves); note Minor findings in the summary only."
+const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes; supply the Round 1 findings artifact path and repair range <prior-sha>..<head>. It may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
 const implementReviewLiteClause = "Lite is one pass with no re-review: fix Critical and Important findings once. An unfixable Critical stops the run (blocked / retry); list any unfixed Important under unresolved with its reason."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
@@ -492,15 +498,15 @@ func implementReviewInstruction(verdict implementTodoVerdict) string {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path and branch). %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path and branch. %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
-		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path and branch). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
-	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path and branch). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 }
 
 // Workers terminate with a retained-branch report; merge confirmation belongs
@@ -513,7 +519,7 @@ func implementFinalActionInstruction(verdict implementTodoVerdict) string {
 	if !verdict.NeedReview {
 		verification = "Apply the impl-playbook unchanged-input verification rule; after documentation-only commits run affected checks. Per-phase review did not run (review_phase off); state that skip in the report's omitted: field so the reader knows to review the diff"
 	}
-	return fmt.Sprintf("%s, then report the retained branch, commit range, and merge_confirm: %s to the lead. Do not merge; the worker ends at the report.", verification, implementMergeConfirmText(verdict.BranchPlan))
+	return fmt.Sprintf("Record and commit ### Result (<short-hash>) - YYYY-MM-DD for each completed in-scope phase. Only when every phase has a ### Result, call tickets.close(stem: <stem>, status: \"done\") and commit the closure. %s. Complete the merge todo to verify the retained-branch handoff without merging from the worker, then write the terminal report with the retained branch, commit range, and merge_confirm: %s to the lead.", verification, implementMergeConfirmText(verdict.BranchPlan))
 }
 
 // Keep the installed todo key stable while making it a lead handoff.
@@ -1165,16 +1171,26 @@ func (s *Server) handleEnterImplement(id json.RawMessage, args map[string]any) r
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: agenda is not JSON-encodable: %w", tool, err))
 	}
+	bindingAnchorClause := wsreview.ReadAgentsBindingAnchor(record.Root).PrepClause()
 	todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:          result.Verdict.Delegation,
 		BranchPlan:          result.Verdict.BranchPlan,
 		ReviewAlloc:         result.Verdict.ReviewAlloc,
 		NeedReview:          result.Verdict.NeedReview,
-		BindingAnchorClause: wsreview.ReadAgentsBindingAnchor(record.Root).PrepClause(),
+		BindingAnchorClause: bindingAnchorClause,
+		RouteFactsStatus:    source.Status,
 	})
 	if err := s.sessions.enterMode(sessionKey, "implement", rawAgenda, todos); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
+	if clause := strings.TrimSpace(bindingAnchorClause); clause != "" {
+		result.Raw += "Binding Anchor: " + strings.TrimRight(clause, ", ") + ".\n"
+	}
+	keys := make([]string, 0, len(todos))
+	for _, todo := range todos {
+		keys = append(keys, todo.Key)
+	}
+	result.Raw += "Installed todos: " + strings.Join(keys, ", ") + ". Advance via todo.check to view the next step's full instruction; inspect full instructions with todo.list(mode: \"full\") or todo.read(key).\n"
 	if input.Format == "json" {
 		text, err := implementResultJSON(result)
 		return toolTextResponse(id, text, err)

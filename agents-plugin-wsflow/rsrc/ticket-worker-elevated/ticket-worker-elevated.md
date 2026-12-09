@@ -23,7 +23,9 @@ Playbook and Worker Protocol.
 
 - You own **every phase** without a `### Result` unless the task block narrows
   scope. Run Lifecycle steps 2–4 across your owned phases, recording each
-  `### Result` in order.
+  `### Result` in order. Route once; for each later phase reset `edit` and
+  `review` (when installed) via `todo.check(key: ..., status: "pending")` and
+  repeat Lifecycle steps 2–4.
 
 ## Implement
 
@@ -42,19 +44,31 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    covered by design review (recommendation, not a gate).
 3. **Run leaves one at a time** on your single warm worktree — never in
    parallel (avoids concurrent seam writes and preserves incremental builds).
-   Render via `{{.McpNamespace}}/playbook.render(name: "<playbook>",
-   session_key: <your key>)`:
+   Commit your spine edits before each leaf spawn so each starts from a clean
+   tree. Choose the bounded playbook:
    - Logic/backend/data: `delegate-implementer:<size>` (`small`/`medium`/`large`;
      use `large` for hard or non-decomposable slices).
    - UI/visual/interactive (or mixed where it dominates):
      `delegate-implementer:design:<size>`.
    - Bounded reader-facing prose: `prose-writer:<size>` (split mixed
      code-and-prose into separate leaves; never send code to `prose-writer`).
-   Spawn via {{.SpawnIdiom}} using the rendered path, `recommended-tier:` as
-   returned, and `recommended-model:` / `recommended-reasoning-effort:` where
-   the spawn idiom takes a model. Pass each leaf the ticket path, branch, exact
-   files, spine, and verification. Leaves build, test, and commit on the shared
-   branch (batch a heavy build across coherent leaves when that amortizes it).
+   <!-- ws:hosted-only:start -->
+   Prefer `{{.McpNamespace}}/agent.spawn_playbook` when advertised, with
+   `authority: "workdir-write"`. On a capability miss, use the render fallback.
+   <!-- ws:hosted-only:end -->
+   Render fallback: render via
+   `{{.McpNamespace}}/playbook.render(name: "<playbook>", session_key: <your key>)`
+   and spawn via {{.SpawnIdiom}} using the returned path and tier (and returned
+   model/effort where supported), with `authority: "workdir-write"` for hosted
+   launches. Pass each leaf the ticket path as read-only context, branch,
+   exact files, spine, and verification. Tell leaves to stage only their own
+   paths and never edit the ticket, append `### Result`, close/re-route the
+   ticket, or switch branches. Implementation leaves build, test, and commit;
+   explicitly deferred batched checks go under `omitted:` for you to run.
+   Prose leaves run named prose checks and commit only when explicitly
+   requested; otherwise you commit their returned files.
+   You own review dispositions; assign non-trivial repair edits to a fresh
+   bounded leaf.
 4. **Verify:** Run integrated build and test checks per the appended
    Implementation Playbook whenever builds were batched or you edited code
    directly.

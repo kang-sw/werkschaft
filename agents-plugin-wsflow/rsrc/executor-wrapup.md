@@ -6,8 +6,9 @@ commit.
 ## Doc Pipeline
 
 - Update `AGENTS.md` `## Project Orientation` only when repo identity,
-  topology, or canonical flows changed, and record volatile context via
-  `{{.McpNamespace}}/note.write(layer: "repo", ...)`.
+  topology, or canonical flows changed. Top-level leads record volatile context
+  via `{{.McpNamespace}}/note.write(layer: "repo", ...)`; spawned workers return
+  proposed repo notes in their report for the lead to persist.
 
 ## Ticket Update (ticket-driven only)
 
@@ -23,5 +24,6 @@ commit.
 ## Doc Commit Gate
 
 Run `git status --porcelain ai-docs/` after Doc Pipeline and any ticket updates
-finish. If non-empty, commit all `ai-docs/` changes following `AGENTS.md`
-commit rules (`docs` type); if empty, no-op.
+finish. If non-empty, stage and commit only the explicitly named `ai-docs/`
+paths changed by this assignment following `AGENTS.md` commit rules (`docs`
+type); leave unrelated changes untouched. If empty, no-op.

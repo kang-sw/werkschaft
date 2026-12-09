@@ -64,13 +64,18 @@ Classify the request before delegating:
      paths from `AGENTS.md` or the codebase. Never pass mockup HTML bodies
      between agents.
    - **For `live-prototype` (render `delegate-implementer:design[:<size>]`):**
-     Call `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:design[:<size>]", session_key: <your key>)`
-     (always via `playbook.render`, not `agent.spawn_playbook`, because
-     `delegate-implementer` reserves a plan file; set `root_override` when
-     targeting a pooled worktree) and launch via {{.SpawnIdiom}} (or hosted
-     `agent.spawn` with the returned `system_prompt_path` and `tier`). Name the
-     target surface, `Base: existing | greenfield`, prototype goals/options, and
-     any project live-UI manual from `AGENTS.md`.
+     Acquire an isolated checkout via `{{.McpNamespace}}/worktree.acquire` if
+     none is already acquired. Call
+     `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:design[:<size>]", session_key: <your key>, root_override: <acquired path>)`
+     (a top-level lead uses `playbook.render` because it reserves a plan file). Write the settled prototype brief to the
+     returned `plan-path` before spawning; leave it immutable afterward and
+     delete it if it remains uncommitted. Name the target surface,
+     `Base: existing | greenfield`, prototype goals/options, and any project
+     live-UI manual from `AGENTS.md` in that brief. Launch via {{.SpawnIdiom}}
+     (or hosted `agent.spawn` with the returned `system_prompt_path` and `tier`,
+     `authority: "workdir-write"`, and `worktree: <same acquired path>`).
+     `root_override` selects only the render destination, not the spawned
+     child's checkout.
    - Wait for completion without polling.
 3. **Present, review, and track.**
    - **HTML modes:** mount the returned entry with

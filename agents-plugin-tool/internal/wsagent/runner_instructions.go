@@ -48,7 +48,10 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
-			key += fmt.Sprintf(" Your direct parent's mailbox reply address is `id:%s`; send it reports or questions with `mailbox.send`.", rec.Parent.ReplyID)
+			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report.", rec.Parent.ReplyID)
+		}
+		if !slices.Contains(p.WSTools, "agent.spawn") && !slices.Contains(p.WSTools, AgentSpawnPlaybookTool) {
+			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedSpawnSteer, ""))
 		}
 		if !slices.Contains(p.WSTools, "mailbox.send") {
 			steer = strings.ReplaceAll(steer, hostedMailboxSteer, "")
@@ -57,6 +60,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
+		parts = append(parts, hostedAsyncWaitGuidance)
 	}
 	for _, catalog := range toolCatalog {
 		if text := strings.TrimSpace(catalog); text != "" {

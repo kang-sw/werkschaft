@@ -505,7 +505,7 @@ func TestEnterImplementNearMissesPreserveStandardBranchAndMergeTodos(t *testing.
 			}
 			finalAction := requireInstruction(t, todoByKey(t, record.Todos, "final-action-gate"))
 			merge := requireInstruction(t, todoByKey(t, record.Todos, "merge"))
-			if !strings.Contains(finalAction, "Do not merge; the worker ends at the report") || !strings.Contains(merge, "Do not merge from the worker") {
+			if !strings.Contains(finalAction, "Complete the merge todo to verify the retained-branch handoff without merging from the worker") || !strings.Contains(merge, "Do not merge from the worker") {
 				t.Fatalf("standard merge instructions changed: final=%q merge=%q", finalAction, merge)
 			}
 		})
@@ -522,6 +522,7 @@ func TestEnterImplementStopsOnImplementBranchWithoutMergeTarget(t *testing.T) {
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
+	writeImplementReadyTicket(t, root, implementReadyFacts())
 	args := implementReadyArgs("json")
 	delete(args["policy"].(map[string]any)["branch"].(map[string]any), "merge_target")
 	text := callToolWithKey(t, server, 2, key, "route.resolve_implement", args)
@@ -734,6 +735,7 @@ func TestEnterImplementTypedPathRendersDeclaredBindingAnchor(t *testing.T) {
 			}
 			server := NewServer(root, "test")
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+			writeImplementReadyTicket(t, root, implementReadyFacts())
 			callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs("text"))
 			assertEditAnchorClause(t, readEditInstruction(t, server, 3, key), tc.declared)
 		})

@@ -2,7 +2,7 @@
 description: Build an interactive HTML mockup for whiteboard review.
 kind: render
 delegates: true
-role: worker
+role: delegate
 tier: medium
 tier-role: mockup-writer
 tier-parent: design:*

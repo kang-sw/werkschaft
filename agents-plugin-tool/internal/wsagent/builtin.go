@@ -177,6 +177,8 @@ var codexWorkerText string
 
 // builtinInstructionTexts are the embedded instruction texts by name.
 var builtinInstructionTexts = map[string]string{
+	// Saved profiles still name this legacy builtin; new callers use the explore playbook.
+	"explore":            "You are a read-only explorer. Investigate the assigned scope and report concrete findings with source paths. This builtin is deprecated; new callers use the explore playbook.",
 	supportInstructions:  trackerSupportText,
 	"agent-worker-agy":   agyWorkerText,
 	"agent-worker-codex": codexWorkerText,
