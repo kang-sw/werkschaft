@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,7 @@ import (
 func TestPruneSizeNeverFollowsSymlink(t *testing.T) {
 	o := pruneFixture(t)
 	path := pruneDir(t, o, "Projects/p/key__lane", 200*time.Hour, 10)
-	outside := t.TempDir()
+	outside := wstestutil.CanonicalTempDir(t)
 	if err := os.WriteFile(filepath.Join(outside, "large"), make([]byte, 1000), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestPruneRefusesSymlinkedAncestry(t *testing.T) {
 	for _, where := range []string{"Projects", "project", "sidecar", "staging"} {
 		t.Run(where, func(t *testing.T) {
 			o := pruneFixture(t)
-			outside := t.TempDir()
+			outside := wstestutil.CanonicalTempDir(t)
 			marker := filepath.Join(outside, "keep")
 			if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 				t.Fatal(err)

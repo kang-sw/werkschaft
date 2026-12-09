@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"math/bits"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func TestWave2dWindowsCPUAndLinksNormalLifecycle(t *testing.T) {
 }
 
 func TestWave2dWindowsProbeCPUCap(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	// Probe reuses existing directories without creating a workspace.
 	if err := os.Mkdir(filepath.Join(root, "cache"), 0700); err != nil {
 		t.Fatal(err)

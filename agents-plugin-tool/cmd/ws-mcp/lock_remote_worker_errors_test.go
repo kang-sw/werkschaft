@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 func TestRemoteWorkerTypedFailures(t *testing.T) {
 	for _, kind := range []string{"layout", "lock", "payload", "unexpected-control"} {
 		t.Run(kind, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			locks, cache := filepath.Join(root, "locks"), filepath.Join(root, "cache")
 			if kind == "layout" || kind == "lock" {
 				target := cache
@@ -58,7 +59,7 @@ func TestRemoteWorkerTypedFailures(t *testing.T) {
 func TestRemoteWorkerCancelOpenTransfer(t *testing.T) {
 	for _, kind := range []string{"tar_push", "tar_pull"} {
 		t.Run(kind, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			locks, cache := filepath.Join(root, "locks"), filepath.Join(root, "cache")
 			p := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
 			s := remoteStart(t, cache, "key", "lane", "echo", 0)
@@ -105,7 +106,7 @@ func TestRemoteWorkerCancelOpenTransfer(t *testing.T) {
 }
 
 func TestRemoteWorkerTwoLanesOwnSeparateWorkspaces(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	locks, cache := filepath.Join(root, "locks"), filepath.Join(root, "cache")
 	a := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
 	b := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
@@ -117,7 +118,7 @@ func TestRemoteWorkerTwoLanesOwnSeparateWorkspaces(t *testing.T) {
 	}
 	// Both lanes own the critical section before either transfer starts.
 	for i, p := range []*remoteWorkerProcess{a, b} {
-		local := t.TempDir()
+		local := wstestutil.CanonicalTempDir(t)
 		lane := []string{"a", "b"}[i]
 		syncTestPut(t, local, "tree/"+lane, lane)
 		if err := wslockremote.PushSync(p.ctx, remoteProcessOpener{t, p}, wslockremote.SyncOptions{LocalRoot: local, Dirs: []string{"tree"}, Transport: "tar"}); err != nil {

@@ -260,7 +260,12 @@ func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec
 	if err := serve.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = serve.Process.Kill() })
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = serve.Process.Kill()
+		_ = stdout.Close()
+		_ = serve.Wait()
+	})
 	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`+"\n"+`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`+"\n")
 	answered := make(chan string, 1)
 	go func() {

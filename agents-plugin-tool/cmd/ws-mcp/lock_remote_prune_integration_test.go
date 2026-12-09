@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"os"
 	"os/exec"
@@ -17,17 +18,17 @@ import (
 
 func TestPruneRemoteHolderAndQueuedWaiterAcrossLanes(t *testing.T) {
 	o := pruneFixture(t)
-	holder := startRemoteWorker(t, o.LockRoot, filepath.Join(t.TempDir(), "absent"), false)
+	holder := startRemoteWorker(t, o.LockRoot, filepath.Join(wstestutil.CanonicalTempDir(t), "absent"), false)
 	h := remoteStart(t, o.Root, "held", "lane", "echo", 0)
 	h.Mode = wslockremote.ModeHold
 	holder.send(t, h)
 	holder.state(t, "held")
-	waiter := startRemoteWorker(t, o.LockRoot, filepath.Join(t.TempDir(), "absent"), false)
+	waiter := startRemoteWorker(t, o.LockRoot, filepath.Join(wstestutil.CanonicalTempDir(t), "absent"), false)
 	w := remoteStart(t, o.Root, "queued", "lane", "echo", 0)
 	waiter.send(t, w)
 	waiter.state(t, "queued")
 	// Another lane protects an ephemeral run that is still in sync.
-	ephemeral := startRemoteWorker(t, o.LockRoot, filepath.Join(t.TempDir(), "absent"), false)
+	ephemeral := startRemoteWorker(t, o.LockRoot, filepath.Join(wstestutil.CanonicalTempDir(t), "absent"), false)
 	e := remoteStart(t, o.Root, "ephemeral", "other", "echo", 0)
 	e.SyncMode = wslockremote.SyncModeEphemeral
 	ephemeral.send(t, e)

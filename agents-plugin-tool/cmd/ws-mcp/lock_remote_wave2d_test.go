@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -100,7 +101,7 @@ func TestWave2dRemoteEnv(t *testing.T) {
 
 func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
 	f := newControllerFixture(t)
-	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, RemoteLinks: map[string]string{"cache": t.TempDir()}, MaxCPUCount: 3, RemoteEnv: map[string]string{"REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, GuardProcesses: []string{"app"}, GuardOverrideFile: "allow", PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 12}
+	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, RemoteLinks: map[string]string{"cache": wstestutil.CanonicalTempDir(t)}, MaxCPUCount: 3, RemoteEnv: map[string]string{"REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, GuardProcesses: []string{"app"}, GuardOverrideFile: "allow", PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 12}
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
 	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeHold, wslockremote.ModeProbe} {
 		opts := f.opts
@@ -248,7 +249,7 @@ func TestWave2dControllerRejectsMissingFeaturesBeforeStart(t *testing.T) {
 			goos := "windows"
 			switch name {
 			case "links":
-				p.RemoteLinks = map[string]string{"cache": t.TempDir()}
+				p.RemoteLinks = map[string]string{"cache": wstestutil.CanonicalTempDir(t)}
 			case "cpu windows":
 				p.MaxCPUCount = 2
 			case "cpu linux":

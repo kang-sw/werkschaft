@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -105,7 +106,7 @@ func TestLockRemoteDefaultTimeoutAndOldWorker(t *testing.T) {
 				t.Fatalf("start=%+v opts=%+v err=%v", start, opts, err)
 			}
 			events := make(chan wsdashboard.LockWakeBody, 128)
-			startPath := filepath.Join(t.TempDir(), "start.json")
+			startPath := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=fetch-failure", "LOCK_CONTROLLER_START="+startPath)
 			a := f.start(t, opts, lockRemoteControllerDeps{Wakes: controllerWakeEvents(events)})
 			a.wait(t, 23)
@@ -126,7 +127,7 @@ func TestLockRemoteDefaultTimeoutAndOldWorker(t *testing.T) {
 	f := newControllerFixture(t)
 	opts := f.opts
 	opts.Timeout = time.Second
-	path := filepath.Join(t.TempDir(), "start")
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "start")
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker", "LOCK_CONTROLLER_START="+path)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 3)
@@ -160,7 +161,7 @@ func TestLockRemoteFetchTransportFailureKeepsExit(t *testing.T) {
 }
 
 func TestRemoteWorkerDeadlineSurvivesSilentController(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	locks, profile := filepath.Join(root, "locks"), filepath.Join(root, "absent")
 	p := startRemoteWorker(t, locks, profile, false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "tree", 0)

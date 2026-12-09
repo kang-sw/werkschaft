@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,7 @@ func TestPrepareLockRemoteLayeredSyncExcludes(t *testing.T) {
 	for _, checkout := range []bool{false, true} {
 		t.Run(map[bool]string{false: "workdir", true: "checkout"}[checkout], func(t *testing.T) {
 			f := newControllerFixture(t)
-			t.Setenv("WS_CACHE_HOME", t.TempDir())
+			t.Setenv("WS_CACHE_HOME", wstestutil.CanonicalTempDir(t))
 			root := f.work
 			if checkout {
 				if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {

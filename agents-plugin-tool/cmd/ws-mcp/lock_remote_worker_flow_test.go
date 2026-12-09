@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ func TestRemoteWorkerValidation(t *testing.T) {
 				continue
 			} // default lane is canonical.
 			t.Run(field+"/"+unsafe, func(t *testing.T) {
-				root := t.TempDir()
+				root := wstestutil.CanonicalTempDir(t)
 				p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 				s := remoteStart(t, root, "key", "lane", "echo", 0)
 				switch field {
@@ -59,7 +60,7 @@ func TestRemoteWorkerValidation(t *testing.T) {
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 			s := remoteStart(t, root, "key", "lane", "echo", 0)
 			change(&s)
@@ -76,8 +77,8 @@ func TestRemoteWorkerValidation(t *testing.T) {
 func TestRemoteWorkerFullRunLayoutAndProfile(t *testing.T) { remoteWorkerLayoutFlow(t, false) }
 func TestLockRemoteEphemeralFullRun(t *testing.T)          { remoteWorkerLayoutFlow(t, true) }
 func remoteWorkerLayoutFlow(t *testing.T, ephemeral bool) {
-	root := t.TempDir()
-	locks, cache, local := filepath.Join(root, "locks"), filepath.Join(root, "cache"), t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
+	locks, cache, local := filepath.Join(root, "locks"), filepath.Join(root, "cache"), wstestutil.CanonicalTempDir(t)
 	profile := filepath.Join(root, "remote-profile.json")
 	if err := os.WriteFile(profile, []byte("{\"lanes\":{\"a\":{\"max_concurrent\":2,\"max_cores\":4},\"b\":{\"max_cores\":8}}}"), 0600); err != nil {
 		t.Fatal(err)
@@ -166,7 +167,7 @@ func remoteWorkerLayoutFlow(t *testing.T, ephemeral bool) {
 				env["WS_SYS_LOCK_WORK_DIR"] != work || env["REMOTE_OVERRIDE"] != "override" || !strings.Contains(out, "INPUT:stdin payload") || stderr != "remote stderr" {
 				t.Fatalf("out=%s err=%s env=%v", out, stderr, env)
 			}
-			fetch := t.TempDir()
+			fetch := wstestutil.CanonicalTempDir(t)
 			if err := wslockremote.FetchPaths(p.ctx, op, fetch, s.Fetch); err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +202,7 @@ func TestRemoteWorkerRsyncOneConn(t *testing.T) {
 	if !wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync) {
 		t.Skip("remote rsync unavailable")
 	}
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "echo", 23)
 	s.Cwd = "tree"
@@ -210,7 +211,7 @@ func TestRemoteWorkerRsyncOneConn(t *testing.T) {
 	s.StdinOpen = false
 	p.send(t, s)
 	p.state(t, "syncing")
-	local := t.TempDir()
+	local := wstestutil.CanonicalTempDir(t)
 	syncTestPut(t, local, "tree/input", "rsync")
 	op := remoteProcessOpener{t, p}
 	if err := wslockremote.PushSync(p.ctx, op, wslockremote.SyncOptions{LocalRoot: local, Dirs: s.Sync, Transport: "rsync", Rsync: rsync, BridgeExe: os.Args[0]}); err != nil {
@@ -222,7 +223,7 @@ func TestRemoteWorkerRsyncOneConn(t *testing.T) {
 	if !strings.Contains(out, "INPUT:") || stderr != "remote stderr" {
 		t.Fatal(out, stderr)
 	}
-	if err := wslockremote.FetchPaths(p.ctx, op, t.TempDir(), s.Fetch); err != nil {
+	if err := wslockremote.FetchPaths(p.ctx, op, wstestutil.CanonicalTempDir(t), s.Fetch); err != nil {
 		t.Fatal(err)
 	}
 	p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})

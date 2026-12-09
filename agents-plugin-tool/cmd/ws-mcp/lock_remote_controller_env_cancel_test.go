@@ -203,7 +203,7 @@ func remoteTestEnv(f *controllerFixture, mode string, extra ...string) []string 
 func TestLockRemoteControllerEnvOverlay(t *testing.T) {
 	t.Run("explicit-only", func(t *testing.T) {
 		f := newControllerFixture(t)
-		startPath := filepath.Join(t.TempDir(), "start.json")
+		startPath := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 		opts := f.opts
 		opts.Env = append(opts.Env,
 			"CONTROLLER_ONLY_VAR=must-not-leak",
@@ -305,7 +305,7 @@ func TestLockRemoteControllerTimeoutSet(t *testing.T) {
 			f.storeProfiles(t, map[string]wslockremote.Profile{
 				"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, DefaultTimeoutSec: 3},
 			})
-			startPath := filepath.Join(t.TempDir(), "start.json")
+			startPath := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 			opts := f.opts
 			opts.Timeout = tc.timeout
 			opts.Remote.TimeoutSet = tc.timeoutSet
@@ -753,7 +753,7 @@ func TestLockRemoteControllerCancelAndGatedFetch(t *testing.T) {
 
 	t.Run("gated-fetch-survives-past-stop-grace", func(t *testing.T) {
 		f := newControllerFixture(t)
-		fetchRoot := t.TempDir()
+		fetchRoot := wstestutil.CanonicalTempDir(t)
 		controllerPut(t, filepath.Join(fetchRoot, "tree", "result"), "fetched-after-cancel")
 
 		pr, pw := io.Pipe()

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,8 +61,8 @@ func TestLockBootstrapParsing(t *testing.T) {
 	}
 }
 func TestLockBootstrapDownload(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("LOCALAPPDATA", wstestutil.CanonicalTempDir(t))
 	body := []byte("fixture binary")
 	digest := fmt.Sprintf("%x", sha256.Sum256(body))
 	for _, mode := range []string{"good", "mismatch", "missing", "oversized"} {
@@ -130,8 +131,8 @@ func TestLockBootstrapUnreleased(t *testing.T) {
 	}
 }
 func TestLockBootstrapPlatformCache(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("LOCALAPPDATA", wstestutil.CanonicalTempDir(t))
 	p := wslockremote.Profile{Host: "cache-fixture", User: "user", Port: 2222}
 	lockWritePlatform(p, lockPlatformHint{OS: "windows", Arch: "arm64"})
 	if h := lockReadPlatform(p); h.OS != "windows" || h.Arch != "arm64" {
@@ -154,8 +155,8 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 	// Platform and binary caches otherwise live under the user's real cache on
 	// macOS. Keep this end-to-end fixture independent from a prior run's
 	// architecture hint or downloaded binary.
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("HOME", wstestutil.CanonicalTempDir(t))
 	old := version
 	version = "0.55.3"
 	defer func() { version = old }()
@@ -181,8 +182,8 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 			}))
 			defer server.Close()
 			t.Setenv("WS_MCP_RELEASE_BASE_URL", server.URL)
-			home := t.TempDir()
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			home := wstestutil.CanonicalTempDir(t)
+			t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
 			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, OSHint: runtime.GOOS}})
 			opts := f.opts
 			opts.Remote.SCPProgram = f.self
@@ -335,8 +336,8 @@ func TestWindowsProbeAndBootstrapCommands(t *testing.T) {
 	}
 }
 func TestLockBootstrapWindowsCachePreparation(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("LOCALAPPDATA", wstestutil.CanonicalTempDir(t))
 	p := wslockremote.Profile{Host: "cache-fixture", OSHint: "windows"}
 	root := "C:\\Users\\Build User\\AppData\\Local"
 	h := lockPlatformHint{OS: "windows", Arch: "arm64", CacheRoot: root}
@@ -446,9 +447,9 @@ func init() {
 	}
 }
 func TestLockBootstrapWindowsEndToEnd(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("LOCALAPPDATA", wstestutil.CanonicalTempDir(t))
+	t.Setenv("HOME", wstestutil.CanonicalTempDir(t))
 	old := version
 	version = "1.2.3"
 	defer func() { version = old }()
@@ -469,7 +470,7 @@ func TestLockBootstrapWindowsEndToEnd(t *testing.T) {
 	t.Setenv("WS_MCP_RELEASE_BASE_URL", server.URL)
 	for _, probe := range []string{"windows", "fail", "mingw"} {
 		t.Run(probe, func(t *testing.T) {
-			log := filepath.Join(t.TempDir(), "commands")
+			log := filepath.Join(wstestutil.CanonicalTempDir(t), "commands")
 			p := wslockremote.Profile{Host: "host"}
 			if probe == "windows" {
 				p.OSHint = "windows"

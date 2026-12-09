@@ -3,6 +3,7 @@
 package main
 
 import (
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestRemoteWorkerLocalSignalFencesDomain(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	locks := filepath.Join(root, "locks")
 	p := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "tree", 0)
@@ -30,7 +31,7 @@ func TestRemoteWorkerLocalSignalFencesDomain(t *testing.T) {
 }
 
 func TestRemoteWorkerPayloadSignalCode(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "echo", 0)
 	s.Argv = nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +23,7 @@ func TestProbeCompletionStreamsAndNeverCreatesWorkspace(t *testing.T) {
 	}
 	for _, code := range []int{0, 17, 124} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			locks := filepath.Join(root, "locks")
 			p := startRemoteWorker(t, locks, filepath.Join(root, "profile"), false)
 			s := remoteStart(t, root, "key", "lane", "hold-env", code)
@@ -85,7 +86,7 @@ func TestProbeControllerPreparationAndHoldContext(t *testing.T) {
 }
 
 func TestProbeCwdExistingOnly(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	s := wslockremote.Control{RemoteRoot: root, Project: "p", WorktreeKey: "k", Lane: "lane"}
 	_, work, cwd, err := remoteProbeCwd(s)
 	if err != nil || work != root || cwd != root {
@@ -135,7 +136,7 @@ func TestProbeControllerRequiresFeature(t *testing.T) {
 	opts := f.opts
 	opts.Remote.Probe = true
 	opts.Remote.Sync, opts.Remote.Fetch = nil, nil
-	startFile := filepath.Join(t.TempDir(), "start.json")
+	startFile := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker-no-wave2a", "LOCK_CONTROLLER_START="+startFile)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 3)

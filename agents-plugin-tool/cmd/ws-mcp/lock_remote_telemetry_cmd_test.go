@@ -175,7 +175,7 @@ func TestLockRemoteTelemetryCommandFrames(t *testing.T) {
 }
 
 func TestLockRemoteTelemetryCommandEOF(t *testing.T) {
-	p := startTelemetryCommand(t, t.TempDir())
+	p := startTelemetryCommand(t, wstestutil.CanonicalTempDir(t))
 	telemetryCommandControl(t, p.c)
 	if err := p.input.Close(); err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestLockRemoteTelemetryCommandIntervalsAndWatchdog(t *testing.T) {
 			}
 			clock := &telemetryWatchClock{telemetryTestClock: newTelemetryTestClock()}
 			var diagnostic bytes.Buffer
-			args := []string{"--nonce", nonce.String(), "--lock-root", t.TempDir()}
+			args := []string{"--nonce", nonce.String(), "--lock-root", wstestutil.CanonicalTempDir(t)}
 			if tc.arg != "" {
 				args = append(args, "--interval", tc.arg)
 			}

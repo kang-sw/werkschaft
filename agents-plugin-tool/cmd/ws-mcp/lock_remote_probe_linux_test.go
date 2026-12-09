@@ -20,7 +20,7 @@ import (
 func TestProbeLowCPUPastSeveralWindowsAndTimeout(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(strconv.FormatBool(timeout), func(t *testing.T) {
-			s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+			s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 			s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 			clock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
 			deadlineClock := newControllerTimerClock(time.Unix(1000, 0))
@@ -74,7 +74,7 @@ func probePIDsGone(t *testing.T, pids []int) {
 }
 
 func TestProbeRealCPUTreeTrip(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "absent-locks"), filepath.Join(root, "absent-profile"), false)
 	s := remoteStart(t, root, "key", "lane", "hold", 0)
 	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
@@ -95,7 +95,7 @@ func TestProbeRealCPUTreeTrip(t *testing.T) {
 }
 
 func TestProbeAccountingFailureFencesTree(t *testing.T) {
-	s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
 	clock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1), fail: true}
@@ -116,7 +116,7 @@ func TestProbeAccountingFailureFencesTree(t *testing.T) {
 func TestProbeCancelAndSSHDisconnectFenceTree(t *testing.T) {
 	for _, disconnect := range []bool{false, true} {
 		t.Run(strconv.FormatBool(disconnect), func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "profile"), false)
 			s := remoteStart(t, root, "key", "lane", "hold", 0)
 			s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
@@ -139,7 +139,7 @@ func TestProbeCancelAndSSHDisconnectFenceTree(t *testing.T) {
 }
 
 func TestProbeRunsWhenAllRemoteSlotsHeld(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	locks, profile := filepath.Join(root, "locks"), filepath.Join(root, "profile")
 	holder := startRemoteWorker(t, locks, profile, false)
 	hold := remoteStart(t, root, "holder", "lane", "hold", 0)

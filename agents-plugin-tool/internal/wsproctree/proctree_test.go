@@ -70,6 +70,15 @@ func TestParseStatLargeTicksDoNotOverflow(t *testing.T) {
 	}
 }
 
+func TestDescendantsWrappedPIDs(t *testing.T) {
+	all := []Proc{{PID: 2, PPID: 99998}, {PID: 3, PPID: 2}, {PID: 99998, PPID: 100}, {PID: 1, PPID: 99998}}
+	got := Descendants(all, 99998)
+	want := []Proc{all[2], all[3], all[0], all[1]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("wrapped subtree = %+v, want %+v", got, want)
+	}
+}
+
 func TestDescendantsAndKeep(t *testing.T) {
 	all := []Proc{
 		{PID: 1, PPID: 0}, {PID: 10, PPID: 1}, {PID: 11, PPID: 10}, {PID: 12, PPID: 10},
@@ -127,10 +136,11 @@ func TestSnapshotReadsThisProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ps) == 0 || ps[0].PID != os.Getpid() {
+	tree := Descendants(ps, os.Getpid())
+	if len(tree) != len(ps) || len(tree) == 0 || tree[0].PID != os.Getpid() {
 		t.Fatalf("Snapshot(self) = %+v", ps)
 	}
-	if ps[0].RSS == 0 || ps[0].Name == "" {
+	if tree[0].RSS == 0 || tree[0].Name == "" {
 		t.Fatalf("Snapshot(self) lacks rss or name: %+v", ps[0])
 	}
 	if ps, err := Snapshot(nil); err != nil || ps != nil {

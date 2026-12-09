@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,12 +18,12 @@ func TestLockRemoteRsyncDirectRootFiltersAndQuotedSSH(t *testing.T) {
 		t.Skip("real rsync parser unavailable; fake-client tests cover selection")
 	}
 	f := newControllerFixture(t)
-	ssh := filepath.Join(t.TempDir(), `ssh "quoted" bridge`)
+	ssh := filepath.Join(wstestutil.CanonicalTempDir(t), `ssh "quoted" bridge`)
 	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(f.self, "'", "'\\''") + "' \"$@\"\n"
 	if err := os.WriteFile(ssh, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	identity := filepath.Join(t.TempDir(), "identity-key")
+	identity := filepath.Join(wstestutil.CanonicalTempDir(t), "identity-key")
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", User: "build-user", Port: 2200, IdentityFile: identity, RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverRsync, SyncExcludes: []string{"a/**/b"}}})
 	controllerPut(t, filepath.Join(f.work, "tree/input"), "body")
 	controllerPut(t, filepath.Join(f.work, "a/b/unsent"), "excluded")
@@ -33,7 +34,7 @@ func TestLockRemoteRsyncDirectRootFiltersAndQuotedSSH(t *testing.T) {
 	}
 	opts := f.opts
 	opts.Remote.Sync, opts.Remote.SSHProgram = []string{"."}, ssh
-	argvLog := filepath.Join(t.TempDir(), "ssh-argv.json")
+	argvLog := filepath.Join(wstestutil.CanonicalTempDir(t), "ssh-argv.json")
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_SSH_ARGV="+argvLog)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 0)
@@ -70,7 +71,7 @@ func TestLockRemoteSftpAutoAndExplicit(t *testing.T) {
 	for _, mode := range []string{"auto-no-local", "auto-transport", "auto-stall", "sftp"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newControllerFixture(t)
-			bin := t.TempDir()
+			bin := wstestutil.CanonicalTempDir(t)
 			script := "#!/bin/sh\nexec '" + strings.ReplaceAll(f.self, "'", "'\\''") + "' \"$@\"\n"
 			if err := os.WriteFile(filepath.Join(bin, "sftp"), []byte(script), 0755); err != nil {
 				t.Fatal(err)
@@ -88,7 +89,7 @@ func TestLockRemoteSftpAutoAndExplicit(t *testing.T) {
 			opts := f.opts
 			opts.Remote.Sync = []string{"tree"}
 			opts.Cwd = "tree"
-			upload := filepath.Join(t.TempDir(), "uploaded")
+			upload := filepath.Join(wstestutil.CanonicalTempDir(t), "uploaded")
 			// PATH and the fake-client marker exist only in the job environment.
 			opts.Env = append(opts.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "LOCK_CONTROLLER_FAKE_SFTP=1", "LOCK_CONTROLLER_UPLOAD="+upload)
 			deps := lockRemoteControllerDeps{LookRsync: func() string { return rsync }}
@@ -123,7 +124,7 @@ func TestLockRemoteSftpAutoAndExplicit(t *testing.T) {
 }
 
 func TestLockRemoteSyncWorkDirReply(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "profile"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "work", "lane", "hold", 0)
 	p.send(t, s)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func TestLockRemoteSingleFileGateBeforeStart(t *testing.T) {
 	opts := f.opts
 	opts.Remote.Sync = []string{"pyproject.toml"}
 	// This existing old-worker fixture advertises ordinary options but no file support.
-	startFile := filepath.Join(t.TempDir(), "start.json")
+	startFile := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker-no-syncv2", "LOCK_CONTROLLER_START="+startFile)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 3)

@@ -155,8 +155,8 @@ func TestLockRemoteControllerFrozenSSHKeepalive(t *testing.T) {
 
 func TestLockRemoteControllerParallelWorkspaceKeys(t *testing.T) {
 	f := newControllerFixture(t)
-	first := filepath.Join(t.TempDir(), "same")
-	second := filepath.Join(t.TempDir(), "same")
+	first := filepath.Join(wstestutil.CanonicalTempDir(t), "same")
+	second := filepath.Join(wstestutil.CanonicalTempDir(t), "same")
 	for _, work := range []string{first, second} {
 		if err := os.Mkdir(work, 0700); err != nil {
 			t.Fatal(err)

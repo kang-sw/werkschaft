@@ -30,7 +30,7 @@ func telemetryStreamFixture(t *testing.T) *controllerFixture {
 
 func TestLockRemoteTelemetryStreamFramesAndCancellation(t *testing.T) {
 	f := telemetryStreamFixture(t)
-	log := filepath.Join(t.TempDir(), "ssh-argv")
+	log := filepath.Join(wstestutil.CanonicalTempDir(t), "ssh-argv")
 	t.Setenv("LOCK_CONTROLLER_SSH_ARGV", log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -174,15 +174,15 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	old := version
 	version = "0.55.3"
 	defer func() { version = old }()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("LOCK_BOOTSTRAP_HOME", t.TempDir())
+	t.Setenv("HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+	t.Setenv("LOCK_BOOTSTRAP_HOME", wstestutil.CanonicalTempDir(t))
 	t.Setenv("LOCK_BOOTSTRAP_RELEASE", version)
 	binary, err := os.ReadFile(f.self)
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := t.TempDir()
+	release := wstestutil.CanonicalTempDir(t)
 	asset := lockAsset(runtime.GOOS, runtime.GOARCH)
 	controllerPut(t, filepath.Join(release, asset), string(binary))
 	controllerPut(t, filepath.Join(release, "SHA256SUMS"), fmt.Sprintf("%x  %s\n", sha256.Sum256(binary), asset))
@@ -219,17 +219,17 @@ func TestTelemetryWindowsCachedBinary(t *testing.T) {
 			f := telemetryStreamFixture(t)
 			// UserCacheDir uses HOME on macOS, XDG_CACHE_HOME on Linux, and
 			// LOCALAPPDATA on Windows. Isolate all three between cache modes.
-			t.Setenv("HOME", t.TempDir())
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
-			t.Setenv("LOCALAPPDATA", t.TempDir())
+			t.Setenv("HOME", wstestutil.CanonicalTempDir(t))
+			t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
+			t.Setenv("LOCALAPPDATA", wstestutil.CanonicalTempDir(t))
 			t.Setenv("LOCK_BOOTSTRAP_WINDOWS", "1")
 			t.Setenv("LOCK_BOOTSTRAP_RELEASE", version)
-			log := filepath.Join(t.TempDir(), "commands")
+			log := filepath.Join(wstestutil.CanonicalTempDir(t), "commands")
 			t.Setenv("LOCK_BOOTSTRAP_WINDOWS_LOG", log)
 			body := []byte("Windows worker fixture")
 			digest := fmt.Sprintf("%x", sha256.Sum256(body))
 			t.Setenv("LOCK_BOOTSTRAP_WINDOWS_DIGEST", digest)
-			release := t.TempDir()
+			release := wstestutil.CanonicalTempDir(t)
 			controllerPut(t, filepath.Join(release, "ws-mcp-windows-amd64.exe"), string(body))
 			controllerPut(t, filepath.Join(release, "SHA256SUMS"), digest+"  ws-mcp-windows-amd64.exe\n")
 			t.Setenv("WS_MCP_RELEASE_BASE_URL", telemetryReleaseFileURL(release))

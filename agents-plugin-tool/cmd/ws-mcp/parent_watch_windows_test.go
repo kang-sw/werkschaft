@@ -175,6 +175,7 @@ func TestWatchProcessExit_FiresOnRealExit(t *testing.T) {
 	}
 	defer func() {
 		_ = helper.Process.Kill()
+		_ = helper.Wait()
 	}()
 
 	done := make(chan struct{})

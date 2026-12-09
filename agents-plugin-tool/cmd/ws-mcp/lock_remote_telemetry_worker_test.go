@@ -69,7 +69,7 @@ type telemetryWorkerFixture struct {
 
 func newTelemetryWorkerFixture(t *testing.T, lockRoots ...string) *telemetryWorkerFixture {
 	t.Helper()
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestLockRemoteWorkerTelemetryModeGate(t *testing.T) {
 	for _, mode := range []string{wslockremote.ModeHold, wslockremote.ModeProbe} {
 		clock := newTelemetryTestClock()
 		stop := startRemoteWorkerTelemetry(context.Background(), nil, wslockremote.Control{
-			Mode: mode, Features: []string{wslockremote.FeatureTelemetry}}, t.TempDir(), clock)
+			Mode: mode, Features: []string{wslockremote.FeatureTelemetry}}, wstestutil.CanonicalTempDir(t), clock)
 		stop()
 		if len(clock.tickers) != 0 {
 			t.Fatalf("%s started telemetry", mode)
