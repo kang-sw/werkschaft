@@ -1,6 +1,9 @@
 package wslock
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // Usage unavailability reasons reported in UsageReading.Unavailable.
 const (
@@ -26,4 +29,39 @@ type UsageReading struct {
 	Procs       int
 	Breakaway   bool
 	Unavailable string
+}
+
+type usagePeer struct {
+	attempt string
+	domain  Domain
+}
+
+// ReadUsage samples only cached peers, without refreshing, fencing, or touching
+// lock records. Linux membership uses one /proc enumeration for the whole call;
+// callers must request it only on demand, never on the idle host sampler.
+// A concurrently removed peer may be omitted or report UsageNoHandle.
+func ReadUsage(locks []*Lock) []UsageReading {
+	var peers []usagePeer
+	for _, l := range locks {
+		if l == nil {
+			continue
+		}
+		l.peersMu.Lock()
+		for id, p := range l.peers {
+			peers = append(peers, usagePeer{attempt: id, domain: p.domain})
+		}
+		l.peersMu.Unlock()
+	}
+	// Never hold peersMu across OS queries: removal closes domains only after
+	// releasing peersMu, and each platform guards its own handle lifetime.
+	sort.Slice(peers, func(i, j int) bool { return peers[i].attempt < peers[j].attempt })
+	readings := make([]UsageReading, len(peers))
+	for i, p := range peers {
+		readings[i].Attempt = p.attempt
+		if p.domain == nil {
+			readings[i].Unavailable = UsageNoHandle
+		}
+	}
+	readUsage(peers, readings)
+	return readings
 }
