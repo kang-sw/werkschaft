@@ -1,0 +1,86 @@
+package wslockview
+
+import (
+	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+const externalGoneLimit = 256
+
+// ExternalGone is an observed holder's disappearance, without exit-code evidence.
+type ExternalGone struct {
+	AttemptID, HostID, Lane, Owner string
+	PID                            int
+	StartedAt, FinishedAt          int64
+}
+
+// DrainExternalGone transfers the bounded queue. Record history only after this
+// returns: the history sink may call LockOutcome and acquire p.mu again.
+func (p *Projector) DrainExternalGone() []ExternalGone {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.externalGone
+	p.externalGone = nil
+	return out
+}
+
+func externalHeld(s State) map[string]ExternalGone {
+	out := map[string]ExternalGone{}
+	for _, l := range s.Lanes {
+		for _, a := range l.Holders {
+			if a.External && a.Liveness != wslock.Dead {
+				out[a.Domain] = ExternalGone{AttemptID: a.Domain, Lane: a.Lane, Owner: a.Owner, PID: a.Identity.PID, StartedAt: a.SeenAt}
+			}
+		}
+	}
+	for _, g := range s.Remote {
+		for _, a := range g.Attempts {
+			if a.External && a.State == "running" && a.Liveness != wslock.Dead {
+				var identity wslock.Identity
+				_ = json.Unmarshal(a.Holder, &identity)
+				out[a.Domain] = ExternalGone{AttemptID: a.Domain, HostID: g.Profile, Lane: a.Lane, Owner: a.Owner, PID: identity.PID, StartedAt: a.SeenAt}
+			}
+		}
+	}
+	return out
+}
+
+func (p *Projector) observeExternalGone(next State) {
+	present := map[string]bool{}
+	for _, l := range next.Lanes {
+		for _, a := range l.Holders {
+			present[a.Domain] = true
+		}
+		for _, a := range l.Waiters {
+			present[a.Domain] = true
+		}
+	}
+	for _, g := range next.Remote {
+		for _, a := range g.Attempts {
+			present[a.Domain] = true
+		}
+		// remoteState omits dead peers; their raw presence still prevents a release.
+		var lanes map[string]wslock.Snapshot
+		if json.Unmarshal(g.Lanes, &lanes) == nil {
+			for _, l := range lanes {
+				for _, a := range l.Attempts {
+					present[a.ID] = true
+				}
+			}
+		}
+	}
+	for id, e := range externalHeld(p.state) {
+		if _, own := p.own[id]; own || present[id] {
+			continue
+		}
+		e.FinishedAt = p.now().UnixMilli()
+		if e.Owner == "" {
+			e.Owner = "unknown external"
+		}
+		if len(p.externalGone) == externalGoneLimit {
+			copy(p.externalGone, p.externalGone[1:])
+			p.externalGone = p.externalGone[:externalGoneLimit-1]
+		}
+		p.externalGone = append(p.externalGone, e)
+	}
+}

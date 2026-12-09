@@ -12,6 +12,7 @@ import (
 // A payload that itself exits TimeoutExitCode before its deadline is OutcomeFail;
 // only the controller's own deadline produces OutcomeTimeout.
 const (
+	OutcomeReleased  = "released"
 	OutcomePass      = "pass"
 	OutcomeFail      = "fail"
 	OutcomeTimeout   = "timeout"
@@ -51,22 +52,24 @@ func ValidateTimeoutSec(sec int64) error {
 	return nil
 }
 
-// ValidOutcome reports whether o is one of the six attempt outcomes.
+// ValidOutcome reports whether o is a recognized attempt outcome.
 func ValidOutcome(o string) bool {
 	return OutcomeRank(o) > 0
 }
 
 // OutcomeRank orders outcomes for one attempt: timeout and fenced outrank
 // stopped and cancelled, which outrank the exit-code-derived pass and fail.
-// Unknown or empty outcomes rank 0.
+// Released is neutral and below all controller evidence. Unknown or empty outcomes rank 0.
 func OutcomeRank(o string) int {
 	switch o {
-	case OutcomeTimeout, OutcomeFenced:
-		return 3
-	case OutcomeStopped, OutcomeCancelled:
-		return 2
-	case OutcomePass, OutcomeFail:
+	case OutcomeReleased:
 		return 1
+	case OutcomeTimeout, OutcomeFenced:
+		return 4
+	case OutcomeStopped, OutcomeCancelled:
+		return 3
+	case OutcomePass, OutcomeFail:
+		return 2
 	}
 	return 0
 }

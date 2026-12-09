@@ -1902,3 +1902,8 @@
 @media (max-width: 480px) { .lk-tl-scroll { --lk-label-w: 156px; } }
 
 .lk-host-graph-row[hidden] { display: none; }
+
+.lk-bar.is-hist.out-released {
+  background: var(--lk-sf2);
+  color: var(--wb-muted-fg);
+}

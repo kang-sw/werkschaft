@@ -2190,6 +2190,7 @@
   "js.lk.out.cancelled": "Отменено",
   "js.lk.out.fail": "Ошибка",
   "js.lk.out.fenced": "Снято принудительно",
+  "js.lk.out.released": "Освобождено",
   "js.lk.out.pass": "Успешно",
   "js.lk.out.stopped": "Остановлено",
   "js.lk.out.timeout": "Тайм-аут",

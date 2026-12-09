@@ -76,6 +76,7 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
+	externalGone   []ExternalGone
 	remoteCleanup  map[string]WakeMeta
 	durableCleanup map[string]execjob.HostedJobRow
 	mu             sync.Mutex
@@ -462,6 +463,7 @@ func (p *Projector) refresh() error {
 		}
 	}
 	next.Remote = p.remoteState()
+	p.observeExternalGone(next)
 	p.forgetFences(next)
 	p.observePhases(&next)
 	for domain := range p.wakes {

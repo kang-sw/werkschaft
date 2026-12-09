@@ -22,7 +22,7 @@
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
     all: "js.lk.f.all", queued: "js.lk.f.queued", running: "js.lk.st.running", syncing: "js.lk.st.syncing", fetching: "js.lk.st.fetching",
-    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
+    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", released: "js.lk.out.released", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
     fenced: "js.lk.out.fenced", stopped: "js.lk.out.stopped", cancelled: "js.lk.out.cancelled",
     connected: "js.lk.status.connected", online: "js.lk.status.online", idle: "js.lk.status.idle"
   };
@@ -1068,6 +1068,9 @@
     } else {
       put(lkClock(it.started_at || it.finished_at, true) + " ~ " + lkClock(it.finished_at, true) + " (" + lkDur(it.duration_ms) + ")");
       put("lock_outcome " + it.outcome);
+      if (it.outcome === "released") put(lkT("js.lk.out.released"));
+      if (it.pid) put("PID " + it.pid);
+      if (it.external) put(lkT("js.lk.external"));
       var exitChip = lkInspExit(it);
       put(exitChip.text, exitChip.cls);
       if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);

@@ -99,6 +99,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	}()
 	if get {
 		state, err := p.State()
+		d.drainExternalGone(p)
 		writeJSON(w, http.StatusOK, d.locksView(state, err))
 		return
 	}
@@ -129,6 +130,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/locks/fence":
 		state, _ := p.State()
+		d.drainExternalGone(p)
 		// Capture external metadata before the fence removes its protocol record.
 		// A successful fence proves completion. Seed its outcome before forgetting the
 		// mark, so a controller release arriving after the route still merges fenced.
@@ -148,6 +150,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		} else {
 			err = svc.RemoteFence(ctx, body.Profile, body.Lane, body.Domain)
 			_ = p.Refresh()
+			d.drainExternalGone(p)
 		}
 		if err == nil && observed {
 			external.FinishedAt = time.Now().UnixMilli()
@@ -176,6 +179,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/api/locks/cancel":
 		state, _ := p.State()
+		d.drainExternalGone(p)
 		code := lockCancelCode(state, body)
 		if code != "" {
 			status := http.StatusConflict
@@ -192,6 +196,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		}
 		err = canceler.CancelQueuedLock(body.Domain)
 		_ = p.Refresh()
+		d.drainExternalGone(p)
 		if errors.Is(err, wslock.ErrNotQueued) {
 			lockError(w, http.StatusConflict, "not_queued", "")
 			return
@@ -210,7 +215,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 // externalFenceEntry seeds only standalone/peer completions. Hosted records are
 // persisted by LockFinished with their controller outcome and terminal timing.
 func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, bool) {
-	entry := func(details wslockview.Details, capacity, slot int, slots []int, exclusive bool, priority string) wslockhistory.Entry {
+	entry := func(details wslockview.Details, capacity, slot int, slots []int, exclusive bool, priority string, pid int) wslockhistory.Entry {
 		var slotIdx *int
 		if len(slots) > 0 {
 			idx := slot
@@ -222,7 +227,7 @@ func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, 
 			idx := slot
 			slotIdx = &idx
 		}
-		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced,
+		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced, External: true, PID: pid, Owner: "unknown external",
 			Command: details.Command, Cwd: details.Cwd, StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt,
 			TimeoutSec: details.TimeoutSec, SyncDirs: details.SyncDirs, FetchPaths: details.FetchPaths,
 			Capacity: capacity, SlotIndex: slotIdx, Slots: append([]int(nil), slots...), Exclusive: exclusive, Priority: priority, JobBreakaway: details.JobBreakaway}
@@ -231,7 +236,7 @@ func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, 
 		for _, lane := range s.Lanes {
 			for _, a := range append(append([]wslockview.Attempt{}, lane.Holders...), lane.Waiters...) {
 				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
-					return entry(a.Details, max(lane.Capacity, a.Capacity), a.Slot, a.Slots, a.Exclusive, a.Priority), true
+					return entry(a.Details, max(lane.Capacity, a.Capacity), a.Slot, a.Slots, a.Exclusive, a.Priority, a.Identity.PID), true
 				}
 			}
 		}
@@ -242,7 +247,7 @@ func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, 
 			}
 			for _, a := range g.Attempts {
 				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
-					return entry(a.Details, a.Capacity, a.Slot, a.Slots, a.Exclusive, a.Priority), true
+					return entry(a.Details, a.Capacity, a.Slot, a.Slots, a.Exclusive, a.Priority, remoteHolderPID(a.Holder)), true
 				}
 			}
 		}
