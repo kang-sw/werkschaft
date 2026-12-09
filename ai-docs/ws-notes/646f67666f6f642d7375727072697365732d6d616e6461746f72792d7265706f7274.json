@@ -1,0 +1,10 @@
+{
+  "key": "dogfood-surprises-mandatory-report",
+  "value": "Workers must fix small in-scope ws tool bugs or workflow friction in the same change. NEVER silently work around out-of-scope ws tool bugs or friction: ALWAYS include a dogfood_surprises: section in the report to the lead (or escalate immediately if blocking) with the exact tool name, symptom, and reproduction. Keep the branch clean and never create an idea ticket for the surprise.",
+  "priority": 85,
+  "written_at": "2026-12-09T04:37:00Z",
+  "visible": true,
+  "expose_to_workers": true,
+  "updated_at": "2026-12-09T04:37:00Z",
+  "reason": "Owner (3061)=a 2026-12-09: mandatory worker reporting of out-of-scope ws dogfood surprises without silent workarounds"
+}
