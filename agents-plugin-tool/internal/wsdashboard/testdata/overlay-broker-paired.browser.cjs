@@ -89,9 +89,13 @@ async function whole(locator) {
       console.log('PASS Shell live append source-replaced retains top fullscreen');
     }
 
-   await hostFrame.focus();
+   // Focusing the outer iframe preserves its nested iframe focus. Choose a
+   // session control so this key exercises the panel controller's Escape path.
+   await session.locator('#p1 .d-min').focus();
    await tab.keyboard.press('Escape');
    await tab.waitForFunction(() => !document.querySelector('[data-ws-overlay-expanded]'));
+   await session.waitForFunction(() => !document.querySelector('#p1').hasAttribute('data-max'));
+   assert.equal((await tab.locator('#frames').getAttribute('style')) || '', shellStyles || '');
    assert.deepEqual(errors, [], kind + ' console/page errors');
    assert.deepEqual(requests, [], kind + ' failed requests');
    await tab.close();
