@@ -37,6 +37,10 @@ type Profile struct {
 	PruneMaxBytes     int64  `json:"prune_max_bytes,omitempty"`
 	ProbeCPUPercent   int    `json:"probe_cpu_percent,omitempty"`
 	ProbeCPUWindowSec int    `json:"probe_cpu_window_sec,omitempty"`
+
+	// Shared remote Go build cache pruning (T0 additive; lenient reads ignore).
+	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`
+	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"`
 }
 
 // Wave 2b profile defaults applied when the field is zero.
@@ -45,6 +49,12 @@ const (
 	DefaultProbeCPUPercent   = 150
 	DefaultProbeCPUWindowSec = 10
 	MaxProbeTimeoutSec       = 3600
+)
+
+// Shared remote Go build cache prune defaults applied when the field is zero.
+const (
+	DefaultPruneGocacheMaxBytes     int64 = 20 << 30
+	DefaultPruneGocacheProtectHours       = 6
 )
 
 // EffectiveSyncDriver returns the configured driver or SyncDriverAuto.
@@ -69,6 +79,24 @@ func (p Profile) EffectivePruneTTLHours() int {
 		return DefaultPruneTTLHours
 	}
 	return p.PruneTTLHours
+}
+
+// EffectivePruneGocacheMaxBytes returns the configured shared Go build cache
+// cap in bytes, the 20 GiB default when zero, or the negative disable sentinel.
+func (p Profile) EffectivePruneGocacheMaxBytes() int64 {
+	if p.PruneGocacheMaxBytes == 0 {
+		return DefaultPruneGocacheMaxBytes
+	}
+	return p.PruneGocacheMaxBytes
+}
+
+// EffectivePruneGocacheProtectHours returns the configured minimum-age window
+// in hours for shared Go build cache pruning, or the 6h default when zero.
+func (p Profile) EffectivePruneGocacheProtectHours() int {
+	if p.PruneGocacheProtectHours == 0 {
+		return DefaultPruneGocacheProtectHours
+	}
+	return p.PruneGocacheProtectHours
 }
 
 // EffectiveProbeCPU returns the probe breaker threshold (percent of one core)
@@ -125,6 +153,10 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			switch field {
 			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
 				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec":
+				if string(value) == "null" {
+					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
+				}
+			case "prune_gocache_max_bytes", "prune_gocache_protect_hours":
 				if string(value) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
@@ -240,6 +272,10 @@ func (p Profile) validate() error {
 	}
 	if p.PruneMaxBytes < 0 {
 		return fmt.Errorf("prune_max_bytes must be 0 (TTL only) or positive")
+	}
+	// Negative prune_gocache_max_bytes intentionally disables Go cache pruning.
+	if p.PruneGocacheProtectHours < 0 || p.PruneGocacheProtectHours > 87600 {
+		return fmt.Errorf("prune_gocache_protect_hours must be 0 (default %d) or 1..87600", DefaultPruneGocacheProtectHours)
 	}
 	if p.ProbeCPUPercent != 0 && (p.ProbeCPUPercent < 10 || p.ProbeCPUPercent > 12800) {
 		return fmt.Errorf("probe_cpu_percent must be 0 (default 150) or 10..12800")
