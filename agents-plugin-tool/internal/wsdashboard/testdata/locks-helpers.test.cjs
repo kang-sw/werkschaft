@@ -961,18 +961,51 @@ function telemetryEnv() {
     static now() { return now; }
   }
   class Element {
-    constructor() { this.children = []; this.attrs = {}; this.hidden = false; this.textContent = ''; }
-    appendChild(child) { this.children.push(child); return child; }
+    constructor(tag = 'div') {
+      this.tagName = tag; this.children = []; this.attrs = {}; this.hidden = false;
+      this.className = ''; this.style = {}; this.listeners = {}; this._text = '';
+    }
+    appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      child.parentElement = this; this.children.splice(this.children.indexOf(ref), 0, child); return child;
+    }
     get firstChild() { return this.children[0]; }
+    get lastChild() { return this.children.at(-1); }
+    get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
+    set textContent(value) { this._text = value; this.children = []; }
     getAttribute(key) { return this.attrs[key] ?? null; }
-    setAttribute(key, value) { this.attrs[key] = value; }
-    querySelector(selector) { return this.children.find(e => e.className.split(' ').includes(selector.slice(1))); }
+    setAttribute(key, value) { this.attrs[key] = value; if (key === 'class') this.className = value; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    querySelectorAll(selector) {
+      const matches = (el, sel) => {
+        if (sel.includes(' > ')) {
+          const [parent, child] = sel.split(' > ');
+          return matches(el, child) && el.parentElement && matches(el.parentElement, parent);
+        }
+        if (sel.startsWith('.')) return el.className.split(' ').includes(sel.slice(1));
+        const attr = sel.match(/^\[([^=]+)="([^"]+)"\]$/);
+        return attr ? el.getAttribute(attr[1]) === attr[2] : el.tagName === sel;
+      };
+      const found = [];
+      const visit = el => { for (const child of el.children) { if (matches(child, selector)) found.push(child); visit(child); } };
+      visit(this); return found;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   }
+  const english = JSON.parse(fs.readFileSync(path.join(assets, '../../wsi18n/tables/en.json'), 'utf8'));
   const timers = new Map(), requests = [];
   let nextTimer = 1;
   const env = vm.createContext({
     Date: Clock, botBarEl: null, window: { addEventListener() {} },
-    document: { hidden: false, documentElement: { lang: 'en' }, createElement: () => new Element() },
+    document: {
+      hidden: false, documentElement: { lang: 'en' }, createElement: tag => new Element(tag),
+      createElementNS: (ns, tag) => new Element(tag),
+    },
+    wsT: (key, ...args) => {
+      assert.ok(key in english, 'registered telemetry key: ' + key);
+      return english[key].replace(/\{(\d+)\}/g, (_, n) => String(args[n]));
+    },
     console: { log() { assert.fail('unexpected telemetry log'); }, error() { assert.fail('unexpected telemetry error'); } },
     setInterval(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearInterval(id) { timers.delete(id); },
@@ -1027,7 +1060,7 @@ test('slot telemetry: compact middot values, existing byte-rate units, EXT and d
     sm.unavailable_reason = reason; patch();
     assert.equal(el.querySelector('.lk-sm-cpu').hidden, true);
     assert.equal(el.querySelector('.lk-sm-na').hidden, false);
-    assert.match(el.querySelector('.lk-sm-na').textContent, /^— (Restricted|breakaway)$/);
+    assert.equal(el.querySelector('.lk-sm-na').textContent, '— ' + env.lkT(env.LK_REASON[reason]));
   }
   env.lkTeleSlot(el, null); assert.equal(el.hidden, true, 'missing metrics leaves no stale readout');
 });
@@ -1210,19 +1243,116 @@ test('preset switches fetch the new window immediately and coalesce behind an in
   assert.equal(urls.length, 6, 'closed preset changes do not restart modal polling');
 });
 
-test('valid nested telemetry reaches the real collector and preserves its finite history', async () => {
-  const { env, load } = telemetryEnv();
+function telemetryDOM() {
+  const fixture = telemetryEnv(), { env, Element, load } = fixture;
   env.lkMetricsLoad = load;
+  env.lkTrig = new Element();
+  env.lkTeleInit();
   env.lk.open = true;
-  const series = [{ ts: NOW, cpu_pct: 30, mem_pct: 50, disk_read_bps: 1024, disk_write_bps: 2048 }];
-  const payload = { local: { cpu_pct: 30 }, hosts: { local: { series, slots: { 'default#0': { cpu_pct: 20, mem_bytes: 1024 } } } } };
+  env.lk.tw = 500;
+  env.lk.view = { summary: {}, active: [], history: [], queued: [] };
+  const hosts = new Element(), groups = {};
+  for (const id of ['local', 'builder']) {
+    const g = hosts.appendChild(new Element());
+    g.className = 'lk-host-group'; g.setAttribute('data-host', id);
+    env.lkGraphBuild(g, { id, domain: id === 'local' ? 'local' : 'remote' },
+      { viewStart: NOW - H, viewEnd: NOW, total: H }, [], 100);
+    groups[id] = g;
+  }
+  env.lk.E = { hosts };
+  return { ...fixture, groups };
+}
+
+test('valid telemetry applies through the real pill, host and SVG renderer and patches paths on refresh', async () => {
+  const { env, groups } = telemetryDOM();
+  const series = Array.from({ length: 13 }, (_, i) => ({
+    ts: NOW - 60000 + i * 5000, cpu_pct: 20 + i, mem_pct: 50 + i,
+    disk_read_bps: 1024 * i, disk_write_bps: 2048,
+  }));
+  let payload = { hosts: {
+    local: { cpu_pct: 32, mem_pct: 62, series, slots: {} },
+    builder: { cpu_pct: 42, mem_pct: 52, series, slots: {} },
+  } };
   env.fetch = async () => ({ ok: true, json: async () => payload });
-  env.lkMetricsApply = () => env.lkSeriesCollect();
   await env.lkMetricsLoad('modal');
-  assert.equal(env.lk.metrics, payload);
-  assert.equal(env.lkSeries.local[0].cpu_pct, 30);
+  assert.equal(env.lk.metrics, payload, 'a render exception must not silently clear a good payload');
   assert.equal(env.lk.mHold, 0);
   assert.equal(env.lk.mBusy, false);
+  const paths = groups.local.querySelectorAll('path');
+  assert.equal(paths.length, 4);
+  for (const group of Object.values(groups)) {
+    for (const key of ['area', 'cpu', 'mem', 'io']) {
+      const d = group.querySelector('.lk-graph-' + key).getAttribute('d');
+      assert.match(d, /M[-\d.]+,[-\d.]+.*L/, key + ' draws a real non-empty path');
+      assert.doesNotMatch(d, /NaN|Infinity/);
+    }
+    assert.equal(group.querySelector('.lk-host-graph-row').hidden, false);
+  }
+  assert.equal(groups.local.querySelector('.lk-m-cpu').querySelector('.lk-m-v').textContent, '32%');
+  const pill = env.lkTrig.querySelector('.lk-tele');
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.querySelector('[data-k="cpu"]').lastChild.textContent, '32%');
+  const before = paths.map(p => p.getAttribute('d')), ring = env.lkSeries.local;
+  // Gesture patches reuse the collected array and its index.
+  for (let i = 0; i < 3; i++) env.lkMetricsPatch();
+  assert.equal(env.lkSeries.local, ring, 'no recollection or cloning on gestures');
+  payload = { hosts: { local: { cpu_pct: 95, mem_pct: 85,
+    series: series.map(p => ({ ...p, cpu_pct: 95, mem_pct: 85, disk_read_bps: 1e8 })) } } };
+  await env.lkMetricsLoad('modal');
+  assert.notDeepEqual(paths.map(p => p.getAttribute('d')), before);
+  assert.equal(groups.local.querySelector('.lk-graph-cpu'), paths[1], 'keyed SVG nodes survive refresh');
+  assert.equal(pill.querySelector('[data-k="cpu"]').lastChild.textContent, '95%');
+  env.fetch = async () => ({ ok: false, status: 500 });
+  await env.lkMetricsLoad('modal');
+  assert.equal(pill.hidden, true);
+  assert.equal(pill.querySelector('[data-k="cpu"]').lastChild.textContent, '', 'failure clears stale values');
+  assert.equal(groups.local.querySelector('.lk-host-graph-row').hidden, true);
+});
+
+test('24h telemetry: pixel-bounded selection retains extrema, outside boundaries, exact hover and gaps', () => {
+  const { env } = telemetryEnv();
+  // Backend's 5s cadence: 17,280 points per day.
+  const series = Array.from({ length: 17280 }, (_, i) => ({
+    ts: NOW - 86400000 + i * 5000, cpu_pct: i % 99, mem_pct: (i * 7) % 97,
+    disk_read_bps: i % 11 * 1048576, disk_write_bps: 1024,
+  }));
+  series[7777].cpu_pct = 100;
+  series[7778].mem_pct = 100;
+  series[7779].disk_read_bps = 1e9;
+  const index = env.lkSeriesIndexed(series);
+  let reads = 0;
+  const points = index.points;
+  index.points = new Proxy(points, { get(target, key) { if (/^\d+$/.test(String(key))) reads++; return target[key]; } });
+  for (const pixels of [1, 100, 500, 1000]) {
+    for (const hours of [.25, 1, 6, 24]) {
+      const start = hours === 24 ? series[0].ts + 1 : series[7700].ts + 1;
+      const b = { viewStart: start, viewEnd: Math.min(NOW - 1000, start + hours * H), total: 0 };
+      b.total = b.viewEnd - b.viewStart;
+      const selected = env.lkSeriesWindow(series, b, pixels);
+      // <= 2*pixels aligned buckets plus two logarithmic boundary decompositions.
+      assert.ok(selected.length <= 16 * pixels + 16 * Math.ceil(Math.log2(series.length)) + 2);
+      assert.ok(selected.length < series.length);
+      const first = series.findIndex(p => p.ts >= b.viewStart);
+      const after = series.findIndex(p => p.ts > b.viewEnd);
+      assert.equal(selected[0].ts, series[first - 1].ts, 'one immediate left boundary');
+      if (after >= 0) assert.equal(selected.at(-1).ts, series[after].ts, 'one immediate right boundary');
+      for (const key of ['cpu_pct', 'mem_pct', 'io']) {
+        const visible = points.filter(p => p.ts >= b.viewStart && p.ts <= b.viewEnd);
+        assert.equal(Math.max(...selected.filter(p => p.ts >= b.viewStart && p.ts <= b.viewEnd).map(p => p[key])),
+          Math.max(...visible.map(p => p[key])), key + ' peak survives decimation');
+        const d = env.lkSeriesPath(selected, key, b, key === 'io' ? 1e9 : 100, false, true);
+        assert.ok(d.length > 0);
+        assert.doesNotMatch(d, /NaN|Infinity/);
+        assert.equal((d.match(/M/g) || []).length, 1, 'sparse vertices must not create false time gaps');
+      }
+    }
+  }
+  assert.ok(reads < 2000, 'window selection probes logarithmic raw boundaries, never scans retained points: ' + reads);
+  assert.equal(env.lkSeriesNearest(series, series[7777].ts + 1).cpu_pct, 100, 'hover uses undecimated data');
+  const gapSeries = series.slice(0, 7000).concat([null], series.slice(7050));
+  const b = { viewStart: series[0].ts, viewEnd: NOW, total: 86400000 };
+  const d = env.lkSeriesPath(env.lkSeriesWindow(gapSeries, b, 100), 'cpu_pct', b, 100, false, true);
+  assert.equal((d.match(/M/g) || []).length, 2, 'decimation never bridges explicit or timestamp gaps');
 });
 
 test('telemetry accepts hosts-only and pill-only shapes and renders local pill values from either', async () => {
@@ -1238,7 +1368,7 @@ test('telemetry accepts hosts-only and pill-only shapes and renders local pill v
     assert.equal(env.lk.metrics, payload);
     assert.equal(env.lk.mHold, 0);
     const items = { cpu: new Element(), mem: new Element() };
-    for (const item of Object.values(items)) item.lastChild = { textContent: '' };
+    for (const item of Object.values(items)) item.appendChild(new Element());
     const pill = { hidden: true, querySelector: s => items[s.includes('cpu') ? 'cpu' : 'mem'] };
     env.lkTrig = { querySelector: () => pill };
     env.lkTelePill(env.lkPillMetrics());
