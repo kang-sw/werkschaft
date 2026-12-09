@@ -312,7 +312,8 @@
     function tierAgrees() {
       var t = tierPick.name && tierPick.current();
       if (!tierPick.name) return true;
-      return !!t && P.harness === t.harness && P.model === (leadModelKey(t.model, t.provider) || "") && P.effort === (t.effort || "");
+      return !!t && P.harness === t.harness && P.model === (leadModelKey(t.model, t.provider) || "") &&
+        leadModelPick(P.model).provider === (t.provider || "") && P.effort === (t.effort || "");
     }
     function reapplyTier() {
       if (!tierPick.name) return false;
@@ -508,7 +509,7 @@
     }
     function launchSnap(level, ack) {
       var chosen = currentPick();
-      return {
+      var result = {
         harness: P.harness,
         chosen: chosen,
         wbOnly: !!P.wbOnly,
@@ -526,6 +527,12 @@
           dashboardControl: dashboardControlSupported(P.harness) === true && P.dashboardControl === true
         }
       };
+      var tier = tierPick.current();
+      if (tier) {
+        result.form.tier_bundle = tier.bundle || tier.name;
+        result.form.tier_resolution = tier;
+      }
+      return result;
     }
     function launch(snap) {
       notifAsk();

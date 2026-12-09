@@ -332,3 +332,29 @@
     };
     return K;
   }
+
+  // Keep rail.js's shared leadBody contract while adding named-tier provenance.
+  // The new-session form passes the selected resolution as an internal field;
+  // only an exact harness/provider/model/effort match earns tier_bundle.
+  (function installTierBundleLeadBody() {
+    if (typeof WsRail === "undefined" || typeof WsRail.leadBody !== "function") return;
+    var base = WsRail.leadBody;
+    if (base.__tierBundleProvenance) return;
+    function matches(f, tier) {
+      return !!tier && typeof tier === "object" &&
+        String(tier.harness || "") === String(f.harness || "") &&
+        String(tier.provider || "") === String(f.provider || "") &&
+        String(tier.model || "") === String(f.model || "") &&
+        String(tier.effort || "") === String(f.effort || "");
+    }
+    function leadBody(root, f) {
+      var body = base(root, f), tier = f && f.tier_resolution;
+      if (f && typeof f.tier_bundle === "string" && f.tier_bundle && matches(f, tier)) {
+        body.tier_bundle = f.tier_bundle;
+      }
+      return body;
+    }
+    leadBody.__tierBundleProvenance = true;
+    leadBody.base = base;
+    WsRail.leadBody = leadBody;
+  })();
