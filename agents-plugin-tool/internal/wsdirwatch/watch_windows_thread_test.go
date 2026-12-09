@@ -36,14 +36,18 @@ func TestWindowsWatcherOwnsIOThreadWhileUnrelatedPipeReadIsPending(t *testing.T)
 		var b [1]byte
 		_, _ = reader.Read(b[:])
 	}()
-	t.Cleanup(func() {
-		// Release the synchronous read before closing either pipe endpoint:
-		// closing it while pending can itself enter CancelIoEx.
-		_, _ = writer.Write([]byte{1})
-		wstestutil.WaitSignal(t, "unrelated pipe reader exits", pipeDone)
-		_ = reader.Close()
-		_ = writer.Close()
-	})
+	var releaseOnce sync.Once
+	releasePipe := func() {
+		releaseOnce.Do(func() {
+			// Release the synchronous read before closing either pipe endpoint:
+			// closing it while pending can itself enter CancelIoEx.
+			_, _ = writer.Write([]byte{1})
+			wstestutil.WaitSignal(t, "unrelated pipe reader exits", pipeDone)
+			_ = reader.Close()
+			_ = writer.Close()
+		})
+	}
+	t.Cleanup(releasePipe)
 	threadID := <-pipeThread
 	thread, err := windows.OpenThread(windows.THREAD_QUERY_INFORMATION, false, threadID)
 	if err != nil {
@@ -96,13 +100,25 @@ func TestWindowsWatcherOwnsIOThreadWhileUnrelatedPipeReadIsPending(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	stopped := make(chan struct{})
+	var stopOnce sync.Once
+	requestStop := func() {
+		stopOnce.Do(func() {
+			go func() { stop(); close(stopped) }()
+		})
+	}
+	t.Cleanup(func() {
+		// A failed stop assertion must release the competing I/O before joining.
+		// Keep the join bounded even if releasing that I/O cannot unblock stop.
+		releasePipe()
+		requestStop()
+		wstestutil.WaitSignal(t, "watcher exits after pipe release during cleanup", stopped)
+	})
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	wstestutil.WaitSignal(t, "directory read rearms on the owner thread", rearmed)
-	stopped := make(chan struct{})
-	go func() { stop(); close(stopped) }()
+	requestStop()
 	wstestutil.WaitSignal(t, "watcher stops while unrelated pipe read remains pending", stopped)
 	if reads < 3 || cancels != 2 || drains < 3 {
 		t.Fatalf("reads=%d cancels=%d collects=%d; want rearm and both slots cancelled/drained", reads, cancels, drains)
