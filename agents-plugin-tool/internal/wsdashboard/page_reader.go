@@ -170,6 +170,10 @@ func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool,
 		r.timing.End("meta", started, "")
 		return Session{}, PageContent{}, false, nil
 	}
+	if err := r.index.hydratePending(replyID); err != nil {
+		r.timing.End("meta", started, "")
+		return Session{}, PageContent{}, false, err
+	}
 	s, ok := r.index.Session(replyID)
 	if !ok {
 		err := r.index.readError(replyID)
@@ -265,6 +269,12 @@ type sessionReads struct {
 // inboxChanged. An inbox prev did not read (no adapter showed then) is read
 // when an adapter arrives. It returns the reads it used.
 func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChanged, inboxChanged bool) (SessionView, refreshInputs, *sessionReads, bool, error) {
+	if r.index != nil && ValidReplyID(replyID) {
+		if err := r.index.hydratePending(replyID); err != nil {
+			return SessionView{}, refreshInputs{}, nil, false, err
+		}
+	}
+
 	var s Session
 	var page PageContent
 	var err error
@@ -424,6 +434,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	}
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
 	view := buildSessionView(in)
+	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	if r.tiers != nil {
 		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
 			if r.index != nil {

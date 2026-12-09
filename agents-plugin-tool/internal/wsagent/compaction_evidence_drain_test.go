@@ -83,8 +83,11 @@ func TestCompactionEvidenceDrainTimeoutProceeds(t *testing.T) {
 		t.Fatal(set)
 	}
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{Tools: set})
-	cp := wscompact.BuildCheckpoint(wscompact.CheckpointInput{Transcript: tr})
-	if !strings.Contains(cp, "capture-drain-timeout") {
+	if !strings.Contains(tr.Stream(100), "capture-drain-timeout") {
+		t.Fatal("summary transcript lost drain status")
+	}
+	cp := wscompact.BuildCheckpoint(wscompact.CheckpointInput{FailedTools: set.Records})
+	if strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "<transcript") {
 		t.Fatal(cp)
 	}
 	unblock()
@@ -146,6 +149,9 @@ func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
 				ev.In, ev.Out, ev.Meta = `{"command":"verify"}`, "verification failed", map[string]any{"is_error": true}
 				appendEvidence(t, store, ev)
 			}
+			passing, _ := wsaudit.NewEnvelope(id, "claude", at, wsaudit.KindToolResult)
+			passing.ID, passing.CallID, passing.Out = "passing-result", "passing-call", "PASSING-BODY-MUST-NOT-RESTORE"
+			appendEvidence(t, store, passing)
 			resume := true
 			var draft *wscompact.LeadDraft
 			if explicit {
@@ -158,14 +164,14 @@ func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
 			}
 			h2 := waitHolderSwap(t, h, id, h1)
 			cp := waitFirstInput(t, h, h2)
-			if !strings.Contains(cp, `<transcript format="jsonl">`) || !strings.Contains(cp, "verification failed") || !strings.Contains(cp, `"status":"failed"`) {
+			if !strings.Contains(cp, "<dialog>") || strings.Contains(cp, "<transcript") || strings.Contains(cp, passing.Out) {
 				t.Fatal(cp)
 			}
 			if explicit {
-				if !strings.Contains(cp, "authoritative state") || strings.Contains(cp, "Recent failed tools:") {
+				if !strings.Contains(cp, "authoritative state") || strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "verification failed") {
 					t.Fatal(cp)
 				}
-			} else if !strings.Contains(cp, "Recent failed tools:") {
+			} else if !strings.Contains(cp, "<failed-tools>") || !strings.Contains(cp, "verification failed") {
 				t.Fatal(cp)
 			}
 		})

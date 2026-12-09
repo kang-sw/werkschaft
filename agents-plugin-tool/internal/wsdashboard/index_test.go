@@ -474,6 +474,11 @@ func TestNudgeRereadsExactlyOneSession(t *testing.T) {
 // options before the start.
 func startIndexedDaemon(t *testing.T, dir string, src SessionSource, poll time.Duration, options ...func(*DaemonOptions)) *Daemon {
 	t.Helper()
+	return startIndexedDaemonWithPricing(t, dir, src, poll, func(*planUsageStore) {}, options...)
+}
+
+func startIndexedDaemonWithPricing(t *testing.T, dir string, src SessionSource, poll time.Duration, pricing func(*planUsageStore), options ...func(*DaemonOptions)) *Daemon {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts a disk-backed dashboard daemon with a real listener")
 	}
@@ -481,7 +486,7 @@ func startIndexedDaemon(t *testing.T, dir string, src SessionSource, poll time.D
 	for _, option := range options {
 		option(&opts)
 	}
-	d, err := StartDaemon(opts)
+	d, err := startDaemonWithPricing(opts, pricing)
 	if err != nil {
 		t.Fatal(err)
 	}

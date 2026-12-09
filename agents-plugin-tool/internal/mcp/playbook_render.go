@@ -309,6 +309,12 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		body = wsagent.PlaybookNoRepoContextMarker + "\n" + body
 	}
 
+	if !selfExecuted {
+		if marker := wsagent.PlaybookMetaMarker(name, pb.Meta.Role); marker != "" {
+			body = marker + "\n" + body
+		}
+	}
+
 	// A daemon-agent caller is recommended the playbook's role tier, which
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.

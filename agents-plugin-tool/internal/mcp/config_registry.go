@@ -492,7 +492,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		},
 		ValueFields: []tuningField{{
 			Name:        "value",
-			Description: "on (default) removes the native file tools (Claude: Read, Write, Edit, Grep, Glob, MultiEdit; Pi: its built-in file tools) of a dashboard-hosted Claude or Pi session at its next process start, in favour of the ws fs.* tools, only on a harness version verified for the removal; Codex, AGY and Werk are unaffected (Werk already uses daemon-only file tools); off opts out and keeps them. Omit when reset is true.",
+			Description: "on (default) removes the native file tools (Claude: Read, Write, Edit, Grep, Glob, MultiEdit; Pi: its built-in file tools) of a dashboard-hosted Claude or Pi session at its next process start, in favour of the ws fs.* tools, only on a harness version verified for the removal; Codex, AGY and Werk are unaffected (Werk already uses daemon-only file tools); off keeps them. Omit when reset is true.",
 			Enum:        onOffEnum,
 		}},
 		HarnessApplicable: true,
@@ -626,7 +626,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		Key:                   wslockremote.ProfilesConfigKey,
 		WriterTool:            "config.tune",
 		ResetTool:             "config.tune",
-		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection settings, and default_timeout_sec (0..604800; 0 means none). An invocation timeout overrides the profile default. Global-only."}},
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection/sync/prune/probe settings, default_timeout_sec (0..604800; 0 means none; invocation timeout overrides), and optional runtime fields (control_transport, remote_links, remote_env, max_cpu_count, guard_processes, guard_override_file, fetch_excludes, fetch_includes; Windows profiles with explicit remote_bin_path should set os_hint:\"windows\" or control_transport:\"tunnel\"). Global-only."}},
 		NoAgentVisible:        true,
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,

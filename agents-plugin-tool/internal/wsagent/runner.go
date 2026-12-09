@@ -221,13 +221,15 @@ type Options struct {
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
-	LeadSessionState func(key string) (string, error)
+	LeadSessionState func(backend, dir, key string) (LeadStartState, error)
 	// RestoreBundle renders fresh hosted session state at the point it is
 	// delivered after compaction or daemon restart. children is the caller's
 	// direct agent.list projection; the daemon owns the renderer so this
 	// package does not read the ws session store itself. Nil keeps the Phase 1
 	// key-bearing pointer note and disables restart restore.
-	RestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
+	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
+	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel) (string, error)
+	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
 	// commands. The runner reads it once and keeps the list for its
@@ -478,10 +480,7 @@ type Runner struct {
 	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
 	piPurgeMu          sync.Mutex
 	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, under piPurgeMu after startup
-	piArchiveIDs       map[string]bool   // under piPurgeMu after startup
-	piCompleteArchives map[string]bool   // complete directories verified at restore or publication
-	piArchiveStamps    map[string]wsmeta.RetiredPiArchiveStamp
+	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
 	piPurgeLoadErr     error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
@@ -554,7 +553,9 @@ type Runner struct {
 	summaryLocks  map[string]*sync.Mutex
 	// closedRows caches immutable closed states under mu, until reopened.
 	// Handed-off snapshots still belong to a terminal and are not cached.
-	closedRows map[string]State
+	closedRows             map[string]State
+	closedHydrationPending map[string]bool
+	closedHydrationRunning bool
 	// parked marks the ids of closed that are open, waiting spawned
 	// children with no loop (runner_park.go): their record stays in closed
 	// so every read of a record sees them, and a wake path rehydrates the

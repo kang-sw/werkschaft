@@ -179,7 +179,7 @@ func TestComputeTiersSpanNonMachineLayers(t *testing.T) {
 
 	got := Compute(root, opts, 1, 2)
 	text := got.Text
-	if !strings.Contains(text, "- [worktree] w4 (priority 4, t): body-w4\n") {
+	if !strings.Contains(text, "- [worktree] w4 (priority 4): body-w4\n") {
 		t.Fatalf("body tier must hold the top note w4: %q", text)
 	}
 	if !strings.Contains(text, "Key only (note.query for the body): [clone] c3, [repo] r2\n") {
@@ -277,7 +277,7 @@ func TestComputePinsMachineNotesOutsideEveryCap(t *testing.T) {
 	got := Compute(root, opts, 1, 1)
 	text := got.Text
 	// CompareRecords among machine notes: m.b (-1) before m.a (-5).
-	wantHead := "# Notes\n- [machine] m.b (priority -1, t): machine-b\n- [machine] m.a (priority -5, t): machine-a\n- [worktree] w.02 "
+	wantHead := "# Notes\n- [machine] m.b (priority -1): machine-b\n- [machine] m.a (priority -5): machine-a\n- [worktree] w.02 "
 	if !strings.HasPrefix(text, wantHead) {
 		t.Fatalf("Compute = %q, want prefix %q", text, wantHead)
 	}
@@ -471,9 +471,9 @@ func TestComputeMarksExposedNotesWithWorkersTag(t *testing.T) {
 
 	got := Compute(root, opts, 1, 2).Text
 	for _, want := range []string{
-		"- [machine] [workers] m.exposed (priority 1, t): rule\n",
-		"- [machine] m.lead (priority 0, t): private\n",
-		"- [clone] [workers] c.body (priority 3, t): clone-body\n",
+		"- [machine] [workers] m.exposed (priority 1): rule\n",
+		"- [machine] m.lead (priority 0): private\n",
+		"- [clone] [workers] c.body (priority 3): clone-body\n",
 		"Key only (note.query for the body): [clone] [workers] c.keyonly.exposed, [clone] c.keyonly.lead\n",
 	} {
 		if !strings.Contains(got, want) {

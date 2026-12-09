@@ -3,6 +3,7 @@ package mcp
 
 import (
 	"errors"
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"os"
@@ -372,7 +373,9 @@ func TestRenderPlaybookWsflowProductModeUsesShippedDelegate(t *testing.T) {
 			t.Fatalf("rendered wsflow delegate contains forbidden %q:\n%s", forbidden, body)
 		}
 	}
-	if regexp.MustCompile(`\bws[/:]`).MatchString(body) {
+	// The machine-readable comment uses a fixed prefix across namespaces.
+	content := strings.TrimPrefix(body, wsagent.PlaybookMetaMarker("implementer", "implementer")+"\n")
+	if regexp.MustCompile(`\bws[/:]`).MatchString(content) {
 		t.Fatalf("rendered wsflow delegate contains bare ws namespace notation:\n%s", body)
 	}
 }
@@ -500,5 +503,68 @@ func TestRenderPlaybookWsflowNonLegacyStemRejectsUndeclaredContext(t *testing.T)
 		if !errors.As(err, &undeclared) {
 			t.Fatalf("wsflow non-legacy renderPlaybook error = %T %v, want ErrUndeclaredVar", err, err)
 		}
+	}
+}
+
+func TestPlaybookRenderMetadataAndOptOutMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		name, role   string
+		selfExecuted bool
+	}{
+		{"delegate", "leaf", false},
+		{"self-executed", "leaf", true},
+		{"missing-role", "", false},
+		{"invalid-role", "two words", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resources := buildTestRsrcTree(t, map[string]string{
+				"probe/probe.md": "---\nkind: render\ndelegates: false\nmailbox: false\nrole: " + tc.role + "\n---\n" + hostedOnlyStart + "\nHosted.\n" + hostedOnlyEnd + "\nWork.\n",
+			})
+			s := newTestServerWithHarness(t, "claude")
+			body, _, err := renderPlaybookBodyForCaller(s, "", "", os.DirFS(resources), "probe", nil,
+				isolatedPlaybookConfigOptions(t), "", "", "", nil, "", tc.selfExecuted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := wsagent.PlaybookMetaMarker("probe", tc.role)
+			wantMeta := !tc.selfExecuted && marker != ""
+			if strings.Contains(body, "<!-- ws:playbook-meta ") != wantMeta || wantMeta && !strings.HasPrefix(body, marker+"\n") {
+				t.Fatalf("metadata header missing or unexpected: %s", body)
+			}
+			lines := strings.Split(body, "\n")
+			for _, optOut := range []string{wsagent.PlaybookNoMailboxMarker, wsagent.PlaybookNoDelegatesMarker} {
+				present := false
+				for _, line := range lines {
+					present = present || line == optOut
+				}
+				if present == tc.selfExecuted {
+					t.Errorf("standalone opt-out %q presence=%v, self-executed=%v", optOut, present, tc.selfExecuted)
+				}
+			}
+			if !strings.Contains(body, "Work.") || strings.Contains(body, hostedOnlyStart) {
+				t.Fatalf("block selection lost body or retained block marker: %s", body)
+			}
+		})
+	}
+}
+
+func TestPlaybookRenderMetadataUsesBareStemForGroupedRequest(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	resources := buildTestRsrcTree(t, map[string]string{
+		"probe/probe.md": "---\nkind: render\nrole: leaf\ntier: small\ndelegates: false\nmailbox: false\n---\nInvestigate.\n",
+	})
+	useResourceFixture(t, resources)
+	rendered := callToolWithKey(t, f.server, 1, f.key, "playbook.render", map[string]any{"name": "probe:explore:small"})
+	path, _, _ := strings.Cut(rendered, "\n")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("render %q: %v", rendered, err)
+	}
+	body := string(raw)
+	if !strings.HasPrefix(body, wsagent.PlaybookMetaMarker("probe", "leaf")+"\n") || strings.Contains(body, "stem=probe:") {
+		t.Fatalf("grouped request did not retain bare-stem header: %s", body)
+	}
+	if !strings.Contains(body, "\n"+wsagent.PlaybookNoMailboxMarker+"\n") {
+		t.Fatalf("metadata disturbed exact mailbox marker line: %s", body)
 	}
 }

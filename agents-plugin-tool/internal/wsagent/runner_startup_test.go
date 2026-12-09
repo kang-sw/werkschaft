@@ -92,7 +92,10 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait(t, "closed presentation read", hydrating)
+	for _, row := range runner.Children(ParentRef{Kind: ParentConversation, ReplyID: worker}) {
+		runner.scheduleClosedHydration(row.ID)
+	}
+	wait(t, "on-demand closed presentation read", hydrating)
 	if hello, _, ok := runner.ResolveMCPToken(token); !ok || hello.Conversation != worker {
 		t.Fatal("initially published daemon did not restore the held worker")
 	}

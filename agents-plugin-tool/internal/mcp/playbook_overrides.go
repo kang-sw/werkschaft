@@ -113,8 +113,8 @@ const (
 	// declared template variable and a render that gets no plan never fails
 	// over it.
 	planStemContextKey = "plan_stem"
-	// defaultPlanStem names the plan when the caller passed no stem; the
-	// timestamped path is already unique, so a missing stem costs no retry.
+	// defaultPlanStem prefixes default plans; random suffixes reduce collisions
+	// across worktrees, where exclusive creation cannot protect plan paths.
 	defaultPlanStem = "delegate"
 	// planPathLinePrefix starts both the plan-path output line (appended after
 	// the prompt path, which callers read as the first line) and the line the

@@ -23,13 +23,23 @@ func rawEvidence(ev ToolEvidence) ToolEvidence {
 		return ev
 	}
 	ev.callIdentity, ev.eventIdentity = ev.callKey(), ev.eventKey()
+	ev.parentIdentity = ev.parentKey()
+	ev.Failed = ev.Failed || ev.Status == "failed"
 	ev.bodyBytes = len(ev.Body)
 	window := ToolBodyPerOutputBytes
 	if ev.Kind == ToolEvidenceCall {
 		window = 512
+		// Body-heavy call families must condense before raw windowing can make
+		// their JSON incomplete. Other calls keep raw fragments until Set.
+		name := toolToken(ev.Tool)
+		if strings.HasSuffix(name, "mailboxsend") || strings.HasSuffix(name, "whiteboardupdate") {
+			ev.Body = prepareTool(DialogItem{ToolName: ev.Tool, ToolArgs: ev.Body}).ToolArgs
+		}
 	}
 	if ev.Binary || transcriptBinary(ev.Body) {
 		ev.Body, ev.Binary = "", true
+	} else if ev.Kind == ToolEvidenceResult && !ev.Failed {
+		ev.Body = "" // Passing results retain metadata only.
 	} else {
 		ev.Body, ev.bodyCut = rawEvidenceText(ev.Body, window)
 		ev.Truncated = ev.Truncated || ev.bodyCut > 0

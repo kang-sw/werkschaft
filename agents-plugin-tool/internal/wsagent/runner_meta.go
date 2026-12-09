@@ -40,12 +40,6 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	r.bindWerkEfforts(store, snap)
 	r.meta = store
 	r.metaSnap = snap
-	if r.piArchiveStamps == nil {
-		r.piArchiveStamps = make(map[string]wsmeta.RetiredPiArchiveStamp, len(snap.RetiredPiArchives))
-		for id, stamp := range snap.RetiredPiArchives {
-			r.piArchiveStamps[id] = stamp
-		}
-	}
 	r.durableRecords = store
 	r.piPurgeMu.Lock()
 	r.piPurgeStore = store
@@ -219,6 +213,8 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		Label:               rec.Label,
 		WSKey:               rec.WSKey,
 		Profile:             rec.Profile,
+		Playbook:            rec.Playbook,
+		Role:                rec.Role,
 		Backend:             rec.Backend,
 		Root:                rec.Root,
 		Model:               rec.Model,
@@ -248,9 +244,15 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 	// includes permission/resume helpers that this passive endpoint does not need.
 	r.mu.Lock()
 	c := r.convs[replyID]
+	residentLevel := r.closedRows[replyID].PermissionLevel
+	if summary, ok := r.closedIndex[replyID]; ok && residentLevel == "" {
+		residentLevel = summary.state.PermissionLevel
+	}
 	r.mu.Unlock()
 	if c != nil {
 		c.mu.Lock()
+		// State.PermissionLevel for a resident worker is its launch level.
+		residentLevel = c.workerPermissionLevel
 		snap.Status = StatusIdle
 		if c.turn {
 			snap.Status = StatusRunning
@@ -262,6 +264,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 	} else if snap.LastTurn != nil {
 		snap.Status = snap.LastTurn.Status
 	}
+	snap.Authority = r.projectedAuthority(rec, residentLevel)
 	if rec.ClosedAt != "" {
 		snap.Status, snap.Alive, snap.Holding = StatusClosed, false, false
 	} else if rec.handedOff() {

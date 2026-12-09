@@ -130,7 +130,7 @@ func (p *MailProjection) Project(payload string) string {
 			all = append(all, envelopeOccurrences(payload, m[4], m[5], "dialog-wake", mailKey(a["mail-id"]), stampKey(a["timestamp"]))...)
 		}
 	}
-	for _, tag := range []string{"dialog", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"} {
+	for _, tag := range []string{"dialog", "transcript", "failed-tools", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"} {
 		re := regexp.MustCompile(`(?ms)^<` + tag + `\b[^>]*>.*?^</` + tag + `>`)
 		for _, m := range re.FindAllStringIndex(payload, -1) {
 			protected = append(protected, [2]int{m[0], m[1]})

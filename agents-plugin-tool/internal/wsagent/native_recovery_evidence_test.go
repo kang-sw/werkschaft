@@ -3,7 +3,9 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"html"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -47,62 +49,39 @@ func recoveryAuditPair(t *testing.T, store *wsauditstore.Store, session, backend
 			appendEvidence(t, store, ev)
 		}
 	}
+	passing, _ := wsaudit.NewEnvelope(session, backend, time.Now(), wsaudit.KindToolResult)
+	passing.ID, passing.CallID, passing.Out = "passing-result", "passing-call", "PASSING-BODY-MUST-NOT-RESTORE"
+	appendEvidence(t, store, passing)
 }
 
-func checkpointEvidenceRows(t *testing.T, cp string) []map[string]any {
+func checkpointFailedToolRows(t *testing.T, cp string) []map[string]any {
 	t.Helper()
-	const open = `<transcript format="jsonl">`
-	if strings.Count(cp, open) != 1 || strings.Count(cp, "</transcript>") != 1 || strings.Contains(cp, "<dialog>") {
-		t.Fatal("expected one unified transcript", cp)
+	if strings.Contains(cp, "<transcript") {
+		t.Fatal("checkpoint contains summarizer transcript", cp)
 	}
-	_, tail, _ := strings.Cut(cp, open)
-	raw, _, ok := strings.Cut(tail, "</transcript>")
-	if !ok {
-		t.Fatal("missing transcript end")
+	re := regexp.MustCompile(`(?s)<failed-tool tool="([^"]*)" call-id="([^"]*)" status="failed">\n(.*?)\n</failed-tool>`)
+	var rows []map[string]any
+	for _, m := range re.FindAllStringSubmatch(cp, -1) {
+		rows = append(rows, map[string]any{"tool": html.UnescapeString(m[1]), "call_id": html.UnescapeString(m[2]), "body": m[3], "status": "failed"})
 	}
-	return evidenceRows(t, raw)
+	return rows
 }
 
-// Decode only dialog rows so existing byte, mail-pointer and tail assertions
-// continue testing the rendered text rather than JSON escaping/framing bytes.
 func checkpointDialogText(t *testing.T, cp string) string {
 	t.Helper()
-	var texts []string
-	for _, row := range checkpointEvidenceRows(t, cp) {
-		if row["type"] == "dialog" {
-			text, ok := row["text"].(string)
-			if !ok {
-				t.Fatal("dialog row without text", row)
-			}
-			texts = append(texts, text)
-		}
+	_, tail, ok := strings.Cut(cp, "<dialog>")
+	body, _, closed := strings.Cut(tail, "</dialog>")
+	if !ok || !closed || strings.Contains(cp, "<transcript") {
+		t.Fatal("missing XML dialog", cp)
 	}
-	if len(texts) == 0 {
-		t.Fatal("missing dialog")
-	}
-	return "<dialog>\n" + strings.Join(texts, "\n") + "\n</dialog>"
+	return "<dialog>" + body + "</dialog>"
 }
 
 func assertRecoveryPair(t *testing.T, cp string) {
 	t.Helper()
-	rows := checkpointEvidenceRows(t, cp)
-	call, result := -1, -1
-	for i, row := range rows {
-		switch row["type"] {
-		case "tool_call":
-			if call >= 0 || row["call_id"] != "c1" {
-				t.Fatal(rows)
-			}
-			call = i
-		case "tool_result":
-			if result >= 0 || row["call_id"] != "c1" || row["status"] != "failed" || row["body"] != "verification failed" || row["orphan"] != nil {
-				t.Fatal(rows)
-			}
-			result = i
-		}
-	}
-	if call < 0 || result <= call {
-		t.Fatal("tool call/result missing or out of causal order", rows)
+	rows := checkpointFailedToolRows(t, cp)
+	if len(rows) != 1 || rows[0]["call_id"] != "c1" || rows[0]["tool"] == "" || rows[0]["body"] != "verification failed" || strings.Contains(cp, "PASSING-BODY-MUST-NOT-RESTORE") {
+		t.Fatal("failed-tool diagnostic missing or passing body restored", cp)
 	}
 }
 
@@ -205,8 +184,7 @@ func TestNativeRecoveryUnavailableEvidenceStillStarts(t *testing.T) {
 			if !handled || err != nil || b.latest() == nil {
 				t.Fatal(handled, err)
 			}
-			rows := checkpointEvidenceRows(t, note)
-			if rows[0]["type"] != "evidence" || rows[0]["status"] != tc.status || rows[0]["reason"] != tc.reason || !strings.Contains(note, "Tool evidence "+tc.status) {
+			if strings.Contains(note, "<transcript") || strings.Contains(note, "<failed-tools>") || !strings.Contains(note, "Tool evidence "+tc.status) || !strings.Contains(note, tc.reason) {
 				t.Fatal(note)
 			}
 		})

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -44,7 +45,7 @@ func remoteLayout(s wslockremote.Control) (common, work string, err error) {
 				err = e
 				return
 			}
-			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(cur, info) {
 				err = fmt.Errorf("unsafe layout directory %q", cur)
 				return
 			}
@@ -65,6 +66,13 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 	values := make(map[string]string, len(overrides)+3)
 	for k, v := range overrides {
 		values[k] = v
+	}
+	for key := range values {
+		for _, mandatory := range []string{"WS_SYS_LOCK_CACHE_PATH", "WS_SYS_LOCK_COMMON_DIR", "WS_SYS_LOCK_WORK_DIR"} {
+			if strings.EqualFold(key, mandatory) {
+				delete(values, key)
+			}
+		}
 	}
 	effective := func(key string) string {
 		value := ""
@@ -119,8 +127,13 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 			out = append(out, pair)
 		}
 	}
-	for k, v := range values {
-		out = append(out, k+"="+v)
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		out = append(out, key+"="+values[key])
 	}
 	return out
 }

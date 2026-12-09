@@ -16,20 +16,62 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-func evidenceRows(t *testing.T, tr string) []map[string]any {
+func evidenceRows(t *testing.T, text string) []map[string]any {
 	t.Helper()
 	var rows []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(tr), "\n") {
-		if line == "" {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		switch line {
+		case "", "<dialog>", "</dialog>", "<tool-calls>", "</tool-calls>":
 			continue
 		}
-		var row map[string]any
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			t.Fatal(err, line)
+		if strings.HasPrefix(line, "{") {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatalf("invalid transcript JSON record: %v: %q", err, line)
+			}
+			rows = append(rows, row)
+			continue
 		}
-		rows = append(rows, row)
+		end := ""
+		for _, tag := range []string{"message", "mail", "wake", "command"} {
+			if strings.HasPrefix(line, "<"+tag+" ") || line == "<"+tag+">" {
+				end = "</" + tag + ">"
+				break
+			}
+		}
+		if end == "" && !strings.HasPrefix(line, "→ ") {
+			t.Fatalf("unknown transcript frame: %q", line)
+		}
+		entry := line
+		if end != "" {
+			for i++; i < len(lines); i++ {
+				entry += "\n" + lines[i]
+				if lines[i] == end {
+					break
+				}
+			}
+			if i == len(lines) {
+				t.Fatalf("unclosed dialog entry: %s", entry)
+			}
+		}
+		rows = append(rows, map[string]any{"type": "dialog", "text": entry})
 	}
 	return rows
+}
+
+func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+	t.Helper()
+	_, rest, ok := strings.Cut(prompt, "\n")
+	if !ok {
+		t.Fatal("missing summary preamble")
+	}
+	snapshot, stream, ok = strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
+	if !ok || !strings.HasSuffix(stream, "</transcript>\n") {
+		t.Fatal("missing raw transcript framing", prompt)
+	}
+	return snapshot, strings.TrimSuffix(stream, "</transcript>\n")
 }
 
 func appendEvidence(t *testing.T, s *wsauditstore.Store, ev wsaudit.Envelope) {
@@ -84,8 +126,8 @@ func TestCompactionEvidenceHarnessCapture(t *testing.T) {
 			}
 			// A ring that has wrapped away every preview still restores audit bodies.
 			tr := wscompact.BuildTranscript(wscompact.TranscriptInput{Tools: set})
-			rows := evidenceRows(t, tr.JSONL(100))
-			if rows[0]["type"] != "tool_call" || rows[1]["status"] != "failed" || rows[1]["orphan"] != nil || !strings.Contains(tr.JSONL(100), "build failed") {
+			rows := evidenceRows(t, tr.Stream(100))
+			if rows[0]["type"] != "tool_call" || rows[1]["status"] != "failed" || rows[1]["orphan"] != nil || !strings.Contains(tr.Stream(100), "build failed") {
 				t.Fatal(rows)
 			}
 		})
@@ -115,7 +157,7 @@ func TestCompactionEvidenceCurrentWindowAndMetadata(t *testing.T) {
 		t.Fatal(set)
 	}
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{Tools: set})
-	text := tr.JSONL(100)
+	text := tr.Stream(100)
 	if strings.Contains(text, "body-old") || strings.Contains(text, "foreign") || len(evidenceRows(t, text)) != 3 {
 		t.Fatal(text)
 	}
@@ -199,17 +241,13 @@ func TestCompactionEvidencePromptImmutableAndNoIO(t *testing.T) {
 	var originalDialog []string
 	for _, percent := range []int{100, 80, 60, 40, 20, 0} {
 		prompt := c.summaryPrompt(in, percent)
-		_, raw, _ := strings.Cut(prompt, "\n")
+		raw, text := summaryPromptParts(t, prompt)
 		var payload map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 			t.Fatal(err)
 		}
-		if len(payload["transcript"]) == 0 || payload["recovery"] != nil || strings.Contains(prompt, secret) {
+		if payload["transcript"] != nil || text == "" || payload["recovery"] != nil || strings.Contains(prompt, secret) {
 			t.Fatal(prompt)
-		}
-		var text string
-		if err := json.Unmarshal(payload["transcript"], &text); err != nil {
-			t.Fatal(err)
 		}
 		rows := evidenceRows(t, text)
 		var dialog []string
@@ -231,7 +269,26 @@ func TestCompactionEvidencePromptImmutableAndNoIO(t *testing.T) {
 		t.Fatal("formatting reread state or touched files")
 	}
 	tools.Records[1].Body = "mutated"
-	if strings.Contains(in.summaryTranscript.JSONL(100), "mutated") {
+	if strings.Contains(in.summaryTranscript.Stream(100), "mutated") {
 		t.Fatal("mutable transcript")
+	}
+}
+
+func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
+	tools := wscompact.ToolEvidenceSet{Records: []wscompact.ToolEvidence{
+		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
+		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
+	}}
+	in := externalRotationInput{}
+	captureRotationTranscripts(&in, tools)
+	before := in.summaryTranscript.Stream(100)
+	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
+		t.Fatal("explicit lead checkpoint retained tool evidence", got)
+	}
+	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
+		t.Fatal("mechanical checkpoint lost source evidence", got)
+	}
+	if in.summaryTranscript.Stream(100) != before || !strings.Contains(before, "failure") {
+		t.Fatal("checkpoint selection changed summary transcript")
 	}
 }

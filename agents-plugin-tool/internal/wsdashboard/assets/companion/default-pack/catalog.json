@@ -74,9 +74,23 @@
       },
       {
         "description": "세션 전환 시 빠르게 허리 숙여 노트북 교체 후 바깥쪽으로 호를 그리며 들어올렸다 부드럽게 바로 세워 안착 (swap_laptop 마크 포함)",
-        "duration_s": 1.12,
+        "duration_s": 2,
         "expose": false,
         "key": "laptop_swap",
+        "loop": false
+      },
+      {
+        "description": "세션 전환 시 빠르게 허리 숙여 노트북 교체 후 바깥쪽으로 호를 그리며 들어올렸다 부드럽게 바로 세워 안착 (swap_laptop 마크 포함)",
+        "duration_s": 1.8,
+        "expose": false,
+        "key": "laptop_swap_1",
+        "loop": false
+      },
+      {
+        "description": "세션 전환 시 빠르게 허리 숙여 노트북 교체 후 바깥쪽으로 호를 그리며 들어올렸다 부드럽게 바로 세워 안착 (swap_laptop 마크 포함)",
+        "duration_s": 2.14,
+        "expose": false,
+        "key": "laptop_swap_2",
         "loop": false
       }
     ],
@@ -90,7 +104,7 @@
       },
       "laptop_work": {
         "description": "",
-        "duration_s": 2.4,
+        "duration_s": 6,
         "expose": false,
         "key": "laptop_work",
         "loop": true

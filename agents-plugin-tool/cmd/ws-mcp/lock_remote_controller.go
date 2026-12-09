@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -10,10 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -123,18 +120,14 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
-	if profile.RemoteBinPath == "" {
-		opts.Remote.Platform = lockReadPlatform(profile)
-		if profile.OSHint != "" {
-			opts.Remote.Platform = lockPlatformHint{OS: profile.OSHint}
-		}
-		opts.Remote.Binary = lockCachePath(opts.Remote.Platform.OS)
-	}
-	miss := false
+	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote)
+	miss := needsBootstrap
 	deps.CacheMiss = &miss
-	code = attemptLockRemoteController(parent, opts, stops, deps)
-	if !miss {
-		return code
+	if !needsBootstrap {
+		code = attemptLockRemoteController(parent, opts, stops, deps)
+		if !miss {
+			return code
+		}
 	}
 	_ = os.Remove(lockPlatformFile(profile))
 	opts.Remote.Platform = lockPlatformHint{}
@@ -167,6 +160,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
+	if bin == "" {
+		if deps.CacheMiss != nil {
+			*deps.CacheMiss = true
+		}
+		return lockError(opts.Stderr, 3, errors.New("remote worker binary cache path unresolved; bootstrap required"))
+	}
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {
 		return lockError(opts.Stderr, 3, err)
@@ -180,90 +179,23 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if opts.Remote.SSHProgram == "" {
 		opts.Remote.SSHProgram = "ssh"
 	}
-	cmd := exec.Command(opts.Remote.SSHProgram, profile.SSHArgs(bin, "lock-remote-worker", "--nonce", nonce.String(), "--keepalive", strconv.Itoa(start.KeepaliveSec))...)
-	cmd.Env = opts.Env
-	// Owned pipes let Wait reap SSH without closing readers before the final
-	// frames and warning lines have been consumed.
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		return lockError(opts.Stderr, 3, err)
-	}
-	defer outR.Close()
-	defer outW.Close()
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		return lockError(opts.Stderr, 3, err)
-	}
-	defer inR.Close()
-	defer inW.Close()
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		return lockError(opts.Stderr, 3, err)
-	}
-	defer errR.Close()
-	defer errW.Close()
-	// Control uses the worker mux; auto sync uses rsync over direct SSH, then
-	// sftp out-of-band on an eligible failure. Tar-over-mux is explicit opt-in
-	// (or legacy worker compatibility). Corporate-AV/SMB behavior is outside
-	// Core scope and belongs to optional external sync hooks.
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	if err = cmd.Start(); err != nil {
-		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
-	}
-	_ = inR.Close()
-	_ = outW.Close()
-	_ = errW.Close()
-	waited := make(chan struct{})
-	var sshFailed atomic.Bool
-
-	warnings := make(chan struct{})
-	go func() {
-		defer close(warnings)
-		reader := bufio.NewReader(errR)
-		for {
-			line, e := reader.ReadString('\n')
-			if line != "" {
-				_, _ = io.WriteString(opts.Stderr, line)
-			}
-			if e != nil {
-				return
-			}
-		}
-	}()
 	budget := profile.Keepalive()
 	if deps.Keepalive > 0 {
 		budget = deps.Keepalive
 	}
-	c := wslockremote.NewConn(outR, inW, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: deps.Clock})
-	_ = c.Start(context.Background())
-	go func() {
-		if err := cmd.Wait(); err != nil {
-			sshFailed.Store(true)
+	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{
+		Profile: profile, DetectedOS: opts.Remote.Platform.OS, Binary: bin, SSHProgram: opts.Remote.SSHProgram, Env: opts.Env,
+		Nonce: nonce, KeepaliveSec: start.KeepaliveSec, Stderr: opts.Stderr,
+		ConnOptions: wslockremote.ConnOptions{Keepalive: budget, Clock: deps.Clock}, OnWorkerStart: deps.Started,
+	})
+	if err != nil {
+		if deps.CacheMiss != nil {
+			*deps.CacheMiss = miss
 		}
-		close(waited)
-	}()
-
-	defer func() {
-		_ = c.Close()
-		timer := time.NewTimer(lockDrainTimeout)
-		defer timer.Stop()
-		select {
-		case <-waited:
-		case <-timer.C:
-			_ = cmd.Process.Kill()
-			<-waited
-		}
-		timer.Reset(lockDrainTimeout)
-		select {
-		case <-warnings:
-		case <-timer.C:
-			_ = errR.Close()
-			<-warnings
-		}
-	}()
-	if deps.Started != nil {
-		deps.Started(cmd)
+		return lockError(opts.Stderr, 3, err)
 	}
+	defer sess.Close()
+	c := sess.Conn
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	go func() {
@@ -403,6 +335,16 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		}
 	}()
 	phase := "hello"
+	var helloFeatures []string
+	guardNoticeEmitted := false
+	emitGuardNoticeOnce := func(m wslockremote.Control) {
+		if m.GuardReason != "" && !guardNoticeEmitted {
+			text := formatGuardNotice(m.GuardReason, m.GuardProcess)
+			wakes.notice(text)
+			fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+text)
+			guardNoticeEmitted = true
+		}
+	}
 	stopped := false
 	var localFailure error
 	acquired := false
@@ -428,6 +370,15 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return wslock.OutcomeFromExit(code)
 	}
 	defer func() {
+		// A lost connection proves controller completion, not remote cleanup.
+		// finish is idempotent and preserves an earlier terminal worker wake.
+		if deps.RemoteStarted != nil && *deps.RemoteStarted {
+			nativeCode := code
+			if payloadEnded {
+				nativeCode = payloadNativeCode
+			}
+			wakes.finish("canceled", result(), nativeCode, lockSignal(ctx))
+		}
 		if deps.FetchStatus != nil {
 			*deps.FetchStatus = fetchStatus
 		}
@@ -620,6 +571,17 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}
 					}
 				}
+				if err := checkWave2dRemoteFeatures(m, profile, start); err != nil {
+					return lockError(opts.Stderr, 3, err)
+				}
+				helloFeatures = append([]string(nil), m.Features...)
+				if start.Mode != wslockremote.ModeHold && len(profile.RemoteEnv) > 0 {
+					callerEnv, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
+					if err != nil {
+						return lockError(opts.Stderr, 2, err)
+					}
+					start.Env = mergeLockRemoteEnv(profile.RemoteEnv, callerEnv, m.OS == "windows")
+				}
 				helloDeadline = nil
 				helloTimer.Stop()
 				if stopped {
@@ -653,7 +615,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					syncDrivers, _ = wslockremote.SelectSyncDriver(wslockremote.SyncDriverTar, m, rsync)
 					start.Transport = wslockremote.SyncDriverTar
 				}
-				syncPlan = wslockremote.SyncPlan{LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
+				syncPlan = wslockremote.SyncPlan{RemoteLinkRoots: wslockremote.RemoteLinkRoots(profile.RemoteLinks), SftpProgram: opts.Remote.SFTPProgram, LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
 					Excludes: start.Excludes, SymlinkPolicy: start.SymlinkPolicy, SyncMode: start.SyncMode,
 					Profile: profile, Env: opts.Env, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
 					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive()}
@@ -665,6 +627,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				send(start)
 			case wslockremote.ControlNotice:
+				if m.GuardReason != "" || strings.HasPrefix(m.Text, wslock.GuardReasonBlocked+":") || strings.HasPrefix(m.Text, wslock.GuardReasonTerminated+":") {
+					guardNoticeEmitted = true
+				}
 				wakes.notice(m.Text)
 				fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+strings.Join(strings.Fields(m.Text), " "))
 			case wslockremote.ControlError:
@@ -767,13 +732,30 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					active.Add(1)
 					go func() {
 						defer active.Done()
-						status := wslockremote.FetchPathsStatusTo(fetches, router, opts.Remote.Worktree, start.Fetch, opts.Remote.FetchDest)
+						filters := wslockremote.FetchFilters{Includes: profile.FetchIncludes, Excludes: profile.FetchExcludes}
+						var status wslock.FetchStatus
+						if !filters.Empty() && !wslockremote.HasFeature(helloFeatures, wslockremote.FeatureFetchFilter) {
+							status = wslock.FetchStatus{State: wslock.FetchFailed, Error: requireRemoteFeature(helloFeatures, wslockremote.FeatureFetchFilter).Error()}
+						} else {
+							status = wslockremote.FetchPathsStatusToWithFilters(fetches, router, opts.Remote.Worktree, start.Fetch, opts.Remote.FetchDest, filters)
+						}
 						completed <- transferResult{next: wslockremote.ControlFinish, fetch: &status}
 					}()
 				}
 			case wslockremote.ControlExit:
+				emitGuardNoticeOnce(m)
+				if !stopped && phase == "queued" && m.GuardReason == wslock.GuardReasonBlocked && (start.Mode == wslockremote.ModeHold || start.Mode != wslockremote.ModeProbe && !sess.SSHFailed()) {
+					remoteOutcome = wslock.OutcomeFail
+					m.State = "released"
+					if start.Mode != wslockremote.ModeHold {
+						wakes.fetch(fetchStatus)
+					}
+					wakes.result(remoteOutcome, wslock.GuardBlockedExitCode, "")
+					wakes.remote("released", m)
+					return wslock.GuardBlockedExitCode
+				}
 				if start.Mode == wslockremote.ModeProbe {
-					if phase != "running" && !stopped {
+					if phase != "running" && !stopped && !(phase == "queued" && m.GuardReason == wslock.GuardReasonBlocked) {
 						return lockError(opts.Stderr, 3, errors.New("probe exit before running"))
 					}
 					_, portable, ok := parseRemoteExitCode(m.Code)
@@ -781,8 +763,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						return lockError(opts.Stderr, 3, errors.New("invalid probe result"))
 					}
 					remoteOutcome = m.Outcome
+					emitGuardNoticeOnce(m)
+					wakes.result(remoteOutcome, portable, "")
+					m.State = "released"
+					wakes.remote("released", m)
 					if deps.ProbeResult != nil {
-						*deps.ProbeResult = wslockremote.ProbeResult{Outcome: m.Outcome, Code: portable, CircuitBreaker: m.CircuitBreaker, CPUPercent: m.CPUPercent, WindowSec: float64(m.WindowSec), ElapsedMs: m.ElapsedMs}
+						*deps.ProbeResult = wslockremote.ProbeResult{GuardReason: m.GuardReason, GuardProcess: m.GuardProcess, Outcome: m.Outcome, Code: portable, CircuitBreaker: m.CircuitBreaker, CPUPercent: m.CPUPercent, WindowSec: float64(m.WindowSec), ElapsedMs: m.ElapsedMs}
 					}
 					return portable
 				}
@@ -811,7 +797,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						return payloadCode
 					}
 				}
-				if !stopped && sshFailed.Load() {
+				if !stopped && sess.SSHFailed() {
 					return lost()
 				}
 				if !stopped && phase != "fetching" {

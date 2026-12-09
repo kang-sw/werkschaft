@@ -179,7 +179,8 @@
   }
   function frameToggle(e) {
     var d = e.target;
-    if (d && d.tagName === "DETAILS" && d.open) mountFrames(d);
+    // A paired reply card's synthetic toggle arrives the same way (wbPanel).
+    if (d && (d.tagName === "DETAILS" ? d.open : d.tagName === "DIV" && d.classList.contains("entry-panel") && window.wbPanel.isOpen(d))) mountFrames(d);
   }
   doc.addEventListener("toggle", frameToggle, true);
   // --- viewport bands: open frames mount near the view, unmount far ----------
@@ -461,62 +462,105 @@
   }
   // Only existing board items, stream entries, stable panels and topic anchors
   // may be navigated. Topic chips never materialize unloaded closed topics.
-  function boardJump(id) {
+  function boardJump(id, opts, attempt) {
+    if (!attempt) {
+      cancelBoardJump();
+      attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
+      boardJump.attempt = attempt;
+    }
+    if (attempt.cancelled || boardJump.attempt !== attempt) return;
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id); })) return true;
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id, opts, attempt); })) return true;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
     var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
     if (grid && !tabShown("board") && !held($(id))) setTab("board");
-    var isTopic = id.indexOf("topic-") === 0;
-    var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
-    if (typeof virtualHydrateForTarget === "function") {
-      virtualHydrateForTarget(id);
-      if (alternate !== id) virtualHydrateForTarget(alternate);
-    }
-    var target = null, unfoldTopic = window.WsCards && window.WsCards.unfoldTopic;
-    if (!isTopic && window.wbHistory) {
-      boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic)); return !!target; });
-      if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
-        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic)); return !!target; });
+    // Hydration can reconcile the viewport. Keep the destination mounted
+    // until history navigation has selected its owning card.
+    var jumpBatch = BoardViewport.beginUpdate("board-jump");
+    try {
+      var isTopic = id.indexOf("topic-") === 0;
+      var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
+      var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
+      if (typeof virtualHydrateForTarget === "function") {
+        virtualHydrateForTarget(id);
+        if (alternate !== id) virtualHydrateForTarget(alternate);
       }
-    }
-    var loaded = !!target;
-    // A target in history the page has not fetched yet jumps once its topic
-    // arrives (a second miss starts no further wait: its fetch fills nothing).
-    var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
-      [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
-    if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id); }); return true; }
-    if (!target) target = $(id) || (alternate !== id && $(alternate));
-    // A target in a stub's body jumps once the stubs fill.
-    var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
-    if (stubs) { stubs.then(function (n) { if (n) boardJump(id); }); return true; }
-    if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
-    if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
-    function reveal() {
-      if (unfoldTopic) unfoldTopic(target);
-      for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
-      if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
-      var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
-      // loadTarget has already navigated to an exact history target.
-      if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
-      if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
-      else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
-      // History targets were anchored by the loader; never scroll their clip.
-      if (!target.closest(".wb-history")) {
-        if (!loaded && (!w || !w.navigate)) {
-          if (card) anchor.select(card, { smooth: false });
-          if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
-            var navCol = $("bcol");
-            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
-          } else target.scrollIntoView({ block: "start", behavior: "instant" });
-          if (card && anchor.land) anchor.land(target);
+      var target = null, unfoldTopic = window.WsCards && window.WsCards.unfoldTopic;
+      if (!isTopic && window.wbHistory) {
+        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
+        if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
+          boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
         }
       }
-    }
-    if (isTopic && window.WsCards && window.WsCards.revealTopic) window.WsCards.revealTopic(target, reveal);
-    else reveal();
-    return target;
+      var loaded = !!target;
+      // A target in history the page has not fetched yet jumps once its topic
+      // arrives (a second miss starts no further wait: its fetch fills nothing).
+      var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
+        [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
+      if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
+      if (!target) target = $(id) || (alternate !== id && $(alternate));
+      // A target in a stub's body jumps once the stubs fill.
+      var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
+      if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts, attempt); }); return true; }
+      if (!target && !isTopic) {
+        var more = boardQ("button.closed-more[data-closed-next]")[0];
+        // A cancelled loader still owns its disabled cursor until fetch/batch
+        // cleanup finishes. Wait for that owner before retrying the latest jump.
+        if (more && more.disabled && more.wbClosedLoad) {
+          more.wbClosedLoad.then(function () { boardJump(id, opts, attempt); });
+          return true;
+        }
+        // Ten pages bound both network work and retained archive DOM per jump.
+        var pending = more && !more.disabled && attempt.pages < 10 && (++attempt.pages, loadClosed(more, attempt));
+        if (pending && pending.then) {
+          pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts, attempt); });
+          return true;
+        }
+      }
+      if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
+      if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
+      function reveal() {
+        if (attempt.cancelled || boardJump.attempt !== attempt) return;
+        if (unfoldTopic) unfoldTopic(target);
+        // A paired reply card opens like a <details>, except for its reply band
+        // (#eR): reaching the answer does not unfold the card it answers.
+        for (var p = target; p && inBoard(p); p = p.parentNode) {
+          if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+          else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+        }
+        if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
+        var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
+        // loadTarget has already navigated to an exact history target.
+        if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
+        if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
+        else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
+        // History targets were anchored by the loader; never scroll their clip.
+        if (!target.closest(".wb-history")) {
+          if (!loaded && (!w || !w.navigate)) {
+            if (card) anchor.select(card, { smooth: false });
+            if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
+              var navCol = $("bcol");
+              window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
+            } else target.scrollIntoView({ block: "start", behavior: "instant" });
+            if (card && anchor.land) anchor.land(target);
+          }
+        }
+      }
+      var targetTopic = !isTopic && target.closest && target.closest("section.topic[data-topic]");
+      if ((isTopic || (targetTopic && targetTopic.hasAttribute && targetTopic.hasAttribute("data-state-filtered"))) && window.WsCards && window.WsCards.revealTopic) {
+        if (!isTopic) loaded = false;
+        window.WsCards.revealTopic(target, reveal);
+      } else reveal();
+      return target;
+    } finally { BoardViewport.commitUpdate(jumpBatch); }
+  }
+  function cancelBoardJump() {
+    var attempt = boardJump.attempt;
+    if (!attempt) return;
+    attempt.cancelled = true;
+    if (attempt.controller) attempt.controller.abort();
+    boardJump.attempt = null;
   }
   function captureBoardHistory() {
     return window.wbHistory ? boardBoxes().reduce(function (all, b) { return all.concat(window.wbHistory.capture(b)); }, []) : null;
@@ -543,6 +587,11 @@
   }
   doc.addEventListener("click", boardLinkClick);
   window.wbBoardJump = boardJump;
+  onSessionReset(cancelBoardJump);
+  window.addEventListener("pagehide", cancelBoardJump);
+  window.addEventListener("popstate", cancelBoardJump);
+  doc.addEventListener("close", cancelBoardJump, true);
+  doc.addEventListener("visibilitychange", function () { if (doc.hidden) cancelBoardJump(); });
   doc.addEventListener("wbhistoryload", function (e) {
     var el = e.detail && e.detail.root;
     if (!el || !inBoard(el)) return;
@@ -711,7 +760,7 @@
       if (h >= 0 && h < 100000) queueFrameHeight(f, h);
       else postTheme(f);
     } else if (m.wbDoc === "mermaid-error") {
-      var panel = f.closest("details.entry-panel"), entry = f.getAttribute("data-entry");
+      var panel = f.closest(".entry-panel"), entry = f.getAttribute("data-entry");
       if (!panel || !/^p[1-9][0-9]*$/.test(panel.id) || !/^e[1-9][0-9]*$/.test(entry || "") || typeof m.error !== "string") return;
       fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
         method: "POST", headers: { "Content-Type": "application/json" },

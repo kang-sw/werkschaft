@@ -40,7 +40,7 @@ func sanitizePreview(raw string) string {
 	if !ok {
 		return "[unsafe preview omitted]"
 	}
-	data, err := json.Marshal(clean)
+	data, err := encodeJSON(clean)
 	if err != nil {
 		return "[unsafe preview omitted]"
 	}
@@ -87,7 +87,7 @@ func sanitizeValue(value any, depth int) (any, bool) {
 			if !ok {
 				return nil, false
 			}
-			data, _ := json.Marshal(cleaned)
+			data, _ := encodeJSON(cleaned)
 			return string(data), true
 		}
 		if strings.Contains(toolToken(v), "sessionkey") {

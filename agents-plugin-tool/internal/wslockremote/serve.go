@@ -11,9 +11,10 @@ import (
 )
 
 type Workspace struct {
-	Root          string
-	Excludes      []string
-	SymlinkPolicy string
+	Root            string
+	Excludes        []string
+	SymlinkPolicy   string
+	RemoteLinkRoots []string
 }
 
 // ServeOpen handles legacy mux transfers and out-of-band sync metadata. The caller must
@@ -50,6 +51,25 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	rel, err := validate(req.Path)
 	if err != nil {
 		return err
+	}
+	var fetchFilters FetchFilters
+	var workerExcludes []string
+	if req.Kind == "tar_pull" {
+		if len(req.Excludes) > 0 || len(req.Includes) > 0 {
+			fetchFilters = FetchFilters{Includes: req.Includes, Excludes: req.Excludes}
+			if err := fetchFilters.Validate(); err != nil {
+				return err
+			}
+		}
+	} else {
+		if len(req.Excludes) > 0 || len(req.Includes) > 0 {
+			return fmt.Errorf("%s does not support open excludes or includes", req.Kind)
+		}
+		linkExcludes, err := RemoteLinkExcludesForSync(w.RemoteLinkRoots, rel)
+		if err != nil {
+			return err
+		}
+		workerExcludes = combineExcludes(w.Excludes, linkExcludes)
 	}
 	var server RsyncServerArgs
 	switch req.Kind {
@@ -104,7 +124,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 		}
 		// A stale receiver link must not redirect rsync's writes. No parent
 		// below Root, or escaping link in the destination tree, is trusted.
-		if _, err := scanTree(ctx, target, w.Excludes, true); err != nil {
+		if _, err := scanTree(ctx, target, workerExcludes, true); err != nil {
 			return err
 		}
 	}
@@ -113,15 +133,15 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	}
 	switch req.Kind {
 	case "rsync":
-		return serveRsync(ctx, ch, root, rel, server, w.Excludes)
+		return serveRsync(ctx, ch, root, rel, server, workerExcludes)
 	case "tar_push":
-		return serveTarPush(ctx, ch, target, w.Excludes, rel, policy)
+		return serveTarPush(ctx, ch, target, workerExcludes, rel, policy)
 	case "sftp_push":
-		return serveSftpPush(ctx, ch, root, target, rel, w.Excludes, policy)
+		return serveSftpPush(ctx, ch, root, target, rel, workerExcludes, policy)
 	case "rsync_prepare":
-		return serveRsyncPrepare(ctx, ch, target, rel, w.Excludes, policy)
+		return serveRsyncPrepare(ctx, ch, target, rel, workerExcludes, policy)
 	case "tar_pull":
-		return serveTarPull(ctx, ch, root, rel)
+		return serveTarPull(ctx, ch, root, rel, fetchFilters)
 	}
 	return nil
 }

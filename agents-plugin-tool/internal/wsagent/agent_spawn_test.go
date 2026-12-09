@@ -311,3 +311,58 @@ func (b *unavailableWerkFixture) workerProviderGap(string) string {
 }
 
 func (*unavailableWerkFixture) workerTierGap(map[string]wsconfig.AgentTier) string { return "" }
+
+func TestAgentSpawnCapturesResolvedPlaybookMeta(t *testing.T) {
+	for _, tc := range []struct {
+		name, system, stem, role string
+		fromPath                 bool
+	}{
+		{"system-prompt", PlaybookMetaMarker("ticket-worker", "worker") + "\nWork.", "ticket-worker", "worker", false},
+		{"system-prompt-path", PlaybookMetaMarker("explore", "leaf") + "\nInvestigate.", "explore", "leaf", true},
+		{"missing-role", PlaybookMetaMarker("explore", ""), "explore", "", false},
+		{"legacy", "Legacy instructions.", "", "", false},
+		{"filename-is-not-metadata", "Legacy instructions.", "", "", true},
+		{"malformed", "<!-- ws:playbook-meta stem=probe role= -->", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := agentHarness(t, nil)
+			req := AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only", SystemPrompt: tc.system}
+			if tc.fromPath {
+				// The opaque filename deliberately looks like a rendered playbook.
+				req.SystemPromptPath = "run-01-ticket-worker.md"
+				if err := os.WriteFile(filepath.Join(h.root, req.SystemPromptPath), []byte(tc.system), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				req.SystemPrompt = ""
+			}
+			id, _ := h.agentRunning(h.leadCaller(), req)
+			if rec := h.record(id); rec.Playbook != tc.stem || rec.Role != tc.role || rec.Lead {
+				t.Fatalf("captured = %q, %q, lead=%v; want %q, %q", rec.Playbook, rec.Role, rec.Lead, tc.stem, tc.role)
+			}
+		})
+	}
+}
+
+func TestAgentSpawnPlaybookCapturesPreparedIdentity(t *testing.T) {
+	h, _ := agentHarness(t, func(o *Options) { o.Keys = webResearchKeys{o.Keys.(*fakeKeys)} })
+	render := func(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+		if ref != (AgentPlaybookRef{Stem: "probe", Group: "explore", Size: "small"}) {
+			t.Fatalf("renderer ref = %+v", ref)
+		}
+		_, err := resolve(ref.Size)
+		return AgentPlaybook{Role: "leaf", Bind: func(string) string {
+			// Inline capture must prefer the in-memory ref and role over comments.
+			return PlaybookMetaMarker("misleading-prompt", "lead") + "\nWork."
+		}}, err
+	}
+	res, err := h.runner.AgentSpawnPlaybook(h.leadCaller(), AgentPlaybookSpawnRequest{
+		Playbook: "probe:explore:small", Prompt: "work", Authority: "read-only",
+	}, render)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.backend.waitProc(t, 0).nextSent(t)
+	if rec := h.record(agentID(res.Address)); rec.Playbook != "probe" || rec.Role != "leaf" || rec.Lead {
+		t.Fatalf("prepared identity = %q, %q, lead=%v", rec.Playbook, rec.Role, rec.Lead)
+	}
+}

@@ -26,7 +26,7 @@
         return "";
       }
       var held = c.g ? c.g.oc[0] : null, olds = {};
-      var sheet = c.old.querySelector("details.entry-panel[data-max]");
+      var sheet = c.old.querySelector(".entry-panel[data-max]");
       q('iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)', c.old).forEach(function (f) {
         if (f === held || (sheet && sheet.contains(f))) return;
         var k = frameKeepKey(f);
@@ -310,7 +310,7 @@
     return m;
   }
   function boardFullscreenPanel(n) {
-    return !!(n && n.matches && n.matches("details.entry-panel[data-max]"));
+    return !!(n && n.matches && n.matches(".entry-panel[data-max]"));
   }
   // An exposed panel blocks when its shown bytes change or it leaves the
   // shown rows: a new log entry that slides the server window over the row
@@ -319,7 +319,7 @@
     // A maximized individual panel is already the user's deliberate full-screen
     // target. Its bytes may follow the stream; topic cards and every other
     // exposed panel remain blockers so their scroll/input protections stay put.
-    var max = live.querySelector("details.entry-panel[data-max]");
+    var max = live.querySelector(".entry-panel[data-max]");
     function follows(p) {
       var owner = p.closest("[data-panel]");
       // A repost also changes its version counts and prior links in history.
@@ -462,7 +462,7 @@
       var old = boardRendered && boardRendered.topics[k], next = topics[k], live = anchorNode("t:" + k);
       if (boardImmediate[k] || !old || !next || !live || topicSeen(old) === topicSeen(next)) return;
       var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
-      var maxPanel = live.querySelector && live.querySelector("details.entry-panel[data-max]");
+      var maxPanel = live.querySelector && live.querySelector(".entry-panel[data-max]");
       var selection = window.WsBoardSelection && window.WsBoardSelection.activeIn
         ? window.WsBoardSelection.activeIn(live) : false;
       var popupTarget = popup && popup.isOpen() ? popup.currentTarget() : null;

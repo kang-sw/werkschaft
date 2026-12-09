@@ -163,6 +163,7 @@
         done: Number(node.done) || own.done || 0, failed: Number(node.failed) || own.failed || 0,
         outputTps: Number(node.outputTps) || own.outputTps || 0,
         branch: node.branch || "", dir: node.dir || "",
+        playbook: node.playbook || "", role: node.role || "", authority: node.authority || "",
         native: !!node.native, startedAt: Number(node.startedAt) || 0, endedAt: Number(node.endedAt) || 0, endUnknown: !!node.endUnknown,
         contextTokens: Number(node.contextTokens) || 0, contextWindow: Number(node.contextWindow) || 0,
         contextSoft: Number(node.contextSoft) || 0, contextLevel: node.contextLevel || "", contextText: node.contextText || "",
@@ -351,6 +352,7 @@
     });
     if (hudFoldedBtn.classList) hudFoldedBtn.classList.add("is-hovered");
     tt.textContent = "";
+    tt.removeAttribute("data-card");
     var head = doc.createElement("div"); head.className = "tt-head";
     var title = doc.createElement("span"); title.className = "tt-title"; title.textContent = wsT("js.hud.folded.title", hudFoldedCount);
     var pill = doc.createElement("span"); pill.className = "tt-pill"; pill.setAttribute("data-state", "idle"); pill.textContent = "+" + hudFoldedCount;
@@ -373,8 +375,19 @@
     if (hudFoldedBtn && hudFoldedBtn.classList) hudFoldedBtn.classList.remove("is-hovered");
     var d = entry.data;
     tt.textContent = "";
+    tt.removeAttribute("data-card");
     if (entry.xk) {
       XB.fillTooltip(doc, tt, entry.xk, entry.owner, Date.now(), wsT);
+      tt.hidden = false;
+      hudPositionTooltip(tt, entry.el, false);
+      return;
+    }
+    // The agent card (frontend/src/hud-card.ts); without the frontend build the
+    // classic rows below stay the tooltip.
+    var HC = window.WsHudCard;
+    if (HC) {
+      HC.fill(doc, tt, d, { t: wsT, lead: hudLead, state: hudStateText, life: hudLifecycle,
+        fmtTime: typeof fmtTime === "function" ? fmtTime : null, dur: typeof dur === "function" ? dur : null });
       tt.hidden = false;
       hudPositionTooltip(tt, entry.el, false);
       return;

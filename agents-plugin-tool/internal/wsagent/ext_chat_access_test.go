@@ -478,7 +478,7 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		assertRevokedEverywhere(t, r, targetID, "claude-hydrated")
 	})
 
-	t.Run("startup_hydrate_closed_rows", func(t *testing.T) {
+	t.Run("panel_hydrate_closed_rows", func(t *testing.T) {
 		h := newLeadHarness(t)
 		r1 := NewRunner(h.opts)
 		r1.Start(nil)
@@ -517,7 +517,8 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		t.Cleanup(closeProceed)
 		close(serving)
 
-		wstestutil.WaitSignal(t, "hydrateClosedRows entered snapshot read", entered)
+		r2.scheduleClosedHydration(targetID)
+		wstestutil.WaitSignal(t, "panel hydration entered snapshot read", entered)
 		if _, err := r2.SetExtChatAccess(targetID, nil); err != nil {
 			t.Fatalf("concurrent SetExtChatAccess: %v", err)
 		}

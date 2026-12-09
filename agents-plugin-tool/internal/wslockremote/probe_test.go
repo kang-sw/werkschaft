@@ -59,4 +59,13 @@ func TestProbeResultRoundTrip(t *testing.T) {
 	if _, ok := ParseProbeResult(append(tail, []byte(FormatProbeResult("probe-id", ProbeResult{Outcome: "new-outcome", Code: 1}))...), "probe-id", 1); ok {
 		t.Fatal("unknown outcome accepted")
 	}
+
+	blocked := ProbeResult{Outcome: wslock.OutcomeFail, Code: wslock.GuardBlockedExitCode, GuardReason: wslock.GuardReasonBlocked, GuardProcess: "render.exe"}
+	if got, ok := ParseProbeResult([]byte(FormatProbeResult("guard-blocked", blocked)), "guard-blocked", wslock.GuardBlockedExitCode); !ok || got != blocked {
+		t.Fatalf("guard blocked round trip = %+v %v", got, ok)
+	}
+	terminated := ProbeResult{Outcome: wslock.OutcomeFenced, Code: wslock.GuardTerminatedExitCode, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "render.exe"}
+	if got, ok := ParseProbeResult([]byte(FormatProbeResult("guard-term", terminated)), "guard-term", wslock.GuardTerminatedExitCode); !ok || got != terminated {
+		t.Fatalf("guard terminated round trip = %+v %v", got, ok)
+	}
 }

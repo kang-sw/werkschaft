@@ -129,22 +129,13 @@ func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLi
 
 	bodyLimit = max(bodyLimit, 0)
 	keyLimit = max(keyLimit, 0)
-	withBody := rest[:min(bodyLimit, len(rest))]
-	keyOnly := rest[len(withBody):min(bodyLimit+keyLimit, len(rest))]
-	hidden := rest[len(withBody)+len(keyOnly):]
-
 	var sb strings.Builder
 	sb.WriteString("# Notes\n")
-	for _, note := range append(append([]layeredRecord{}, machine...), withBody...) {
-		fmt.Fprintf(&sb, "- %s %s (priority %d, %s): %s\n", noteLayerTag(note.Layer, note.ExposeToWorkers), note.Key, note.Priority, note.WrittenAt, note.Value)
+	for _, note := range machine {
+		sb.WriteString(leadNoteLine(note))
 	}
-	if len(keyOnly) > 0 {
-		keys := make([]string, 0, len(keyOnly))
-		for _, note := range keyOnly {
-			keys = append(keys, fmt.Sprintf("%s %s", noteLayerTag(note.Layer, note.ExposeToWorkers), note.Key))
-		}
-		fmt.Fprintf(&sb, "Key only (note.query for the body): %s\n", strings.Join(keys, ", "))
-	}
+	lines, hidden := boundedLeadNotes(rest, bodyLimit, keyLimit)
+	sb.WriteString(lines)
 	block := Block{}
 	if len(hidden) > 0 {
 		block.Hidden = map[Layer]int{}

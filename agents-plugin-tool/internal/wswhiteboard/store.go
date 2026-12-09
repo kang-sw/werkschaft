@@ -706,7 +706,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		return out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
-	out.Warnings = changedViewWarnings(state, work)
+	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
 	// work is already a deep private copy, including when state is a shared
 	// cache read. Commit only to this caller's header, never the cache's.
 	*state = *work
@@ -916,6 +916,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	// Capture command/coalescing changes before archive maintenance: eviction
 	// still changes the authoritative board, but is not a user-command effect.
 	out.Effects = append(out.Effects, semanticEffects(previous, work)...)
+	// All command comparisons are complete before pairing edits entry values.
+	finishReplyPairings(work, &out)
 	stampEffectLabels(out.Effects, work)
 	work.evictArchive()
 	work.pruneLabels()
@@ -1036,23 +1038,30 @@ type itemFields struct {
 }
 
 func readItemFields(p *problems, cmd command) itemFields {
+	// Retain each field's own XML layout; the container may mix inline and
+	// block fields, and decoded bodies have already lost boundary newlines.
+	cmd.Fields = append(cmd.Fields[:0:0], cmd.Fields...)
+	for i := range cmd.Fields {
+		field := &cmd.Fields[i]
+		switch field.Tag {
+		case "wb:recommend", "wb:why", "wb:option":
+			if commandMarkdownBlockForm(command{Body: field.Body, Source: field.Source}) {
+				field.Body, _ = dedentXMLMarkdown(field.Body, nil)
+			}
+		}
+	}
 	var f itemFields
 	if s, ok := cmd.Single(p, "wb:title"); ok {
 		f.title = &s
 	}
 	if s, ok := cmd.Single(p, "wb:recommend"); ok {
-		s, _ = dedentXMLMarkdown(s, nil)
 		f.recommend = &s
 	}
 	if s, ok := cmd.Single(p, "wb:why"); ok {
-		s, _ = dedentXMLMarkdown(s, nil)
 		f.why = &s
 	}
 	if options := cmd.FieldsOf("wb:option"); len(options) > 0 {
 		f.hasOptions = true
-		for i := range options {
-			options[i], _ = dedentXMLMarkdown(options[i], nil)
-		}
 		f.options = checkOptions(p, cmd, options)
 	}
 	if links := cmd.FieldsOf("wb:link"); len(links) > 0 {

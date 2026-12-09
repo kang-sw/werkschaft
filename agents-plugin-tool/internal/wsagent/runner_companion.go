@@ -40,7 +40,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
 	records, tools := r.companionHandoffEvidence(id)
-	dialog := wscompact.BuildRingDialog(records, "ring")
+	dialog := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
 	if prior := r.loadPriorCompactionSummary(context.Background(), id); prior != nil {
@@ -58,7 +58,8 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		OmitChildren: true,
 		Prose:        prose,
 		Dialog:       dialog.Dialog,
-		Transcript:   recoveryEvidenceTranscript(dialog, tools, rec.WSKey),
+		FailedTools:  tools.Records,
+		Secrets:      []string{rec.WSKey},
 	}), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
 }
 

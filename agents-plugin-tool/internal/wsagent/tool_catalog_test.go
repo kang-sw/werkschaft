@@ -40,9 +40,19 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 				}
 				return catalog, nil
 			}
+
+			h.config.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
+				return "WRONG lead restore", nil
+			}
+			h.config.WorkerRestoreBundle = func(b, d, k string, cause RestoreCause, _ []AgentChild, tools []string, p PermissionLevel) (string, error) {
+				if b != backend || d != root || k != key || !slices.Equal(tools, allowed) || p != permission {
+					return "", errors.New("worker restore authority mismatch")
+				}
+				return "<ws-restore>\n" + catalog + "\n</ws-restore>", nil
+			}
 			h.runner.Close()
 			h.start()
-			h.spawn("catalog", leadParent)
+			spawned := h.spawn("catalog", leadParent)
 			spec := h.backend.waitProcStart(t, 0)
 			raw, err := os.ReadFile(spec.Instructions)
 			if err != nil || !strings.Contains(string(raw), catalog) {
@@ -52,6 +62,22 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 			if backend == "" || root != h.root || key == "" || len(allowed) == 0 || permission == "" || workerForwards {
 				t.Fatalf("callback: %q %q %q %v %q forwards=%v", backend, root, key, allowed, permission, workerForwards)
 			}
+
+			c := h.runner.conv(spawned.ID)
+			c.doT(t, func(failf func(string, ...any)) {
+				if c.installedCatalogHash != "abcdef012345" {
+					failf("worker launch hash=%q", c.installedCatalogHash)
+				}
+				for _, marker := range []string{compactionRestoreMarker, restartRestoreMarker} {
+					got := c.renderPendingNote(marker)
+					if strings.Contains(got, "WRONG") || strings.Contains(got, "status=\"error\"") {
+						failf("restore: %s", got)
+					}
+					if marker == compactionRestoreMarker && !strings.Contains(got, "status=\"current\"") {
+						failf("dedup: %s", got)
+					}
+				}
+			})
 			if degraded {
 				mu.Lock()
 				logged := log.String()
@@ -79,6 +105,9 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 	holder := h.holder(id)
 	eventually(t, "lead catalog installed", func() bool { return len(h.userInputs(holder)) == 1 })
 	c := h.runner.conv(id)
+	if hash, known := h.runner.InstalledCatalogHash(id); !known || hash != "abcdef012345" {
+		t.Fatalf("installed catalog reader after launch = %q, %v", hash, known)
+	}
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.installedCatalogHash != "abcdef012345" {
 			failf("launch hash=%q", c.installedCatalogHash)
@@ -116,6 +145,9 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 		return ready
 	})
 	c = h.runner.conv(id)
+	if hash, known := h.runner.InstalledCatalogHash(id); known || hash != "" {
+		t.Fatalf("installed catalog reader after attach = %q, %v", hash, known)
+	}
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.installedCatalogHash != "" {
 			failf("attach retained unknown launch hash")
@@ -124,6 +156,38 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 			failf("attach: %s", got)
 		}
 	})
+}
+
+func TestWorkerToolCatalogRestartRestoresProfile(t *testing.T) {
+	h, got := childHarness(t)
+	w := h.spawnWorker("medium")
+	p := h.backend.waitProc(t, 0)
+	p.nextSent(t)
+	p.reply("done")
+	eventually(t, "worker report", func() bool { return len(got.lead()) == 1 })
+	h.asleep(w.ID)
+	var allowed []string
+	var permission PermissionLevel
+	h.runner.conv(w.ID).doT(t, func(failf func(string, ...any)) {
+		allowed = slices.Clone(h.runner.conv(w.ID).workerAllowedTools)
+		permission = h.runner.conv(w.ID).workerPermissionLevel
+	})
+	h.runner.Close()
+	h.config.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) { return "WRONG", nil }
+	h.config.WorkerRestoreBundle = func(_, _, _ string, cause RestoreCause, _ []AgentChild, tools []string, level PermissionLevel) (string, error) {
+		if cause != RestoreRestart || !slices.Equal(tools, allowed) || len(tools) == 0 || level != permission {
+			return "", errors.New("restart worker authority mismatch")
+		}
+		return "<ws-restore>restricted restart</ws-restore>", nil
+	}
+	h.start()
+	if _, err := h.runner.Send(w.ID, "wake"); err != nil {
+		t.Fatal(err)
+	}
+	text := h.backend.waitProc(t, 1).nextSent(t)
+	if !strings.Contains(text, "restricted restart") || strings.Contains(text, "WRONG") {
+		t.Fatal(text)
+	}
 }
 
 func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {

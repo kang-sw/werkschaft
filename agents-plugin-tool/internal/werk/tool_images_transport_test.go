@@ -202,7 +202,7 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 			var archive compactArchive
 			_, _, err = store.replayCompaction(&archive)
 			must(t, err)
-			if strings.Contains(archive.transcript("journal").JSONL(100), tc.data) {
+			if strings.Contains(archive.transcript("journal").Stream(100), tc.data) {
 				t.Fatal("compaction replay retained image base64")
 			}
 		})

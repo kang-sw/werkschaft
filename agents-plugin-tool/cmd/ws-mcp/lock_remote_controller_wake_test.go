@@ -39,6 +39,8 @@ func TestLockRemoteWakeCoalescesAndFinalWins(t *testing.T) {
 	}
 	w.remote("running", wslockremote.Control{State: "running"})
 	w.remote("released", wslockremote.Control{State: "released", Code: 17})
+	w.finish("canceled", wslock.OutcomeFail, 3, "")
+	w.finish("canceled", wslock.OutcomeFail, 3, "")
 	w.remote("queued", wslockremote.Control{State: "queued", Position: 99})
 	close(release)
 	w.close()

@@ -113,7 +113,7 @@ func TestToolImagesCompactionNeverRetainsPayload(t *testing.T) {
 	}
 	var archive compactArchive
 	archive.observe(json.RawMessage(`{"type":"function_call_output","call_id":"image","output":` + string(raw) + `}`))
-	transcript := archive.transcript("journal").JSONL(100)
+	transcript := archive.transcript("journal").Stream(100)
 	if strings.Contains(transcript, toolImageData) || !strings.Contains(transcript, `"omitted":"binary"`) {
 		t.Fatalf("unsafe compaction transcript: %s", transcript)
 	}

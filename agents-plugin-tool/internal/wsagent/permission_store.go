@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -44,6 +45,11 @@ type permissionSelection struct {
 	info   os.FileInfo
 	infoAt time.Time
 	absent bool
+	// displayAuthority holds the last effective level a passive HUD read
+	// observed under mu (string; "" when unusable). Writers hold mu across
+	// persistence, so projectedAuthority never waits on mu and serves this
+	// value while a write is in flight.
+	displayAuthority atomic.Value
 }
 
 // permissionRacyWindow is how recent a selection's mtime may be, relative to

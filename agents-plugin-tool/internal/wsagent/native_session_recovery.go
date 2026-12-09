@@ -59,7 +59,7 @@ func (c *conv) queueNativeRecoveryRestore() {
 	} else {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: native history fallback ring: %v\n", rec.ReplyID, err)
 	}
-	dialog := wscompact.BuildRingDialog(history, "ring")
+	dialog := wscompact.BuildRingDialog(history, "ring", rec.WSKey)
 	transcript := recoveryEvidenceTranscript(dialog, tools, rec.WSKey)
 	summary := wscompact.BuildEvidenceFallbackSummary(history, rec.Root, transcript, rec.WSKey)
 	initial, latest := rec.InitialPrompt, rec.LatestInstruction
@@ -71,7 +71,7 @@ func (c *conv) queueNativeRecoveryRestore() {
 	}
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead: rec.Lead, Ticket: dialog.Ticket, InitialPrompt: initial, LatestInstruction: latest,
-		Prose: summary.Prose, Dialog: dialog.Dialog, Transcript: transcript,
+		Prose: summary.Prose, Dialog: dialog.Dialog, FailedTools: tools.Records, Secrets: []string{rec.WSKey},
 	})
 	note := restartRestoreMarker
 	if c.r.opts.RestoreBundle == nil {

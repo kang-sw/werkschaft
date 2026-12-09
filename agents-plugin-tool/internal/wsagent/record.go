@@ -226,6 +226,17 @@ type Record struct {
 	// or xlarge); a conversation it spawns may ask for no higher one.
 	// Empty for a conversation spawned without one, which spawns none.
 	Tier string `json:"tier,omitempty"`
+	// Playbook is the bare stem of the playbook that spawned this
+	// conversation, and Role its frontmatter delegation role: display-only
+	// metadata for the dashboard HUD that never grants a credential or
+	// authority. agent.spawn_playbook records them from its playbook ref;
+	// agent.spawn reads them from a rendered prompt's PlaybookMetaMarker.
+	// Both are empty for a legacy or non-playbook conversation. Additive
+	// top-level members on Record; older daemons keep them as unknown (T0).
+	// No authority is stored here: effective authority lives only in the
+	// permission selection store.
+	Playbook string `json:"playbook,omitempty"`
+	Role     string `json:"role,omitempty"`
 	// SystemPrompt marks a conversation agent.spawn gave a system prompt:
 	// its text is in the session directory's system_prompt.md, written
 	// once at spawn and appended to the harness's system prompt at every

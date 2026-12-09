@@ -64,3 +64,20 @@ func TestDurableAgentRecordKeepsPriorStateOnCommitFailure(t *testing.T) {
 		t.Fatalf("after failed settlement: %v, error %v", items, err)
 	}
 }
+
+func TestDurableAgentRecordPointLookup(t *testing.T) {
+	ctx := context.Background()
+	store := openTest(t, t.TempDir(), Options{})
+	rec := DurableAgentRecord{ReplyID: "worker", Backend: "fixture", JSON: json.RawMessage(`{"closed":true}`)}
+	if err := store.PutDurableAgentRecord(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := store.DurableAgentRecord(ctx, rec.ReplyID)
+	if err != nil || !found || got.ReplyID != rec.ReplyID || got.Backend != rec.Backend || string(got.JSON) != string(rec.JSON) {
+		t.Fatalf("%+v %v %v", got, found, err)
+	}
+	got, found, err = store.DurableAgentRecord(ctx, "missing")
+	if err != nil || found || got.ReplyID != "" || got.Backend != "" || got.JSON != nil {
+		t.Fatalf("%+v %v %v", got, found, err)
+	}
+}

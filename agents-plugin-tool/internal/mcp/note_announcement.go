@@ -52,24 +52,17 @@ const (
 // override it and restore it via t.Cleanup.
 var notesCleanupNow = func() time.Time { return time.Now().UTC() }
 
-// notesCleanupWarning returns the hidden-notes cleanup warning for root's
-// clone when block hides notes and the clone's daily slot is free, and
-// consumes that slot; otherwise it returns "". Only a top-level lead's
-// workflow_manual calls this: a worker cannot erase notes, so it must not
-// spend the slot.
-//
-// Accepted residual: a session-start setup call whose response is discarded
-// before it reaches the model (a setup that finishes after its caller stopped
-// waiting) still consumes the slot. The next day's first lead call shows the
-// warning again, so this self-heals.
-func notesCleanupWarning(runner wsgit.Runner, root string, block wsnote.Block, now time.Time) string {
+// notesCleanupWarning computes the hidden-notes warning without spending the
+// clone's daily slot. The returned callback writes the existing type-5 throttle
+// only after delivery; discarded or retried renders leave it available.
+func notesCleanupWarning(runner wsgit.Runner, root string, block wsnote.Block, now time.Time) (string, func()) {
 	total := block.HiddenTotal()
 	if total == 0 || strings.TrimSpace(root) == "" {
-		return ""
+		return "", nil
 	}
 	out, err := runner.RunGit(context.Background(), root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	throttlePath := filepath.Join(strings.TrimSpace(string(out)), notesCleanupThrottleFile)
 	var last struct {
@@ -79,14 +72,7 @@ func notesCleanupWarning(runner wsgit.Runner, root string, block wsnote.Block, n
 		_ = json.Unmarshal(data, &last) // a corrupt file only loses the throttle
 	}
 	if at, err := time.Parse(time.RFC3339, last.ShownAt); err == nil && now.Sub(at) < notesCleanupInterval {
-		return ""
-	}
-	last.ShownAt = now.UTC().Format(time.RFC3339)
-	if data, err := json.Marshal(last); err == nil {
-		tmp := throttlePath + ".tmp"
-		if os.WriteFile(tmp, data, 0o644) == nil {
-			_ = os.Rename(tmp, throttlePath)
-		}
+		return "", nil
 	}
 
 	var parts []string
@@ -95,5 +81,14 @@ func notesCleanupWarning(runner wsgit.Runner, root string, block wsnote.Block, n
 			parts = append(parts, fmt.Sprintf("%s %d", layer, n))
 		}
 	}
-	return fmt.Sprintf("> **Notes overflow: %d hidden notes** (%s) are past the Notes block's limits, so no session sees even their keys. Clean up now: `note.query` the hidden notes, `note.erase` every stale one, and move still-needed detail into a ticket or a manual. Muting does not fix this.", total, strings.Join(parts, ", "))
+	return fmt.Sprintf("> **Notes overflow: %d hidden notes** (%s) are past the Notes block's limits, so no session sees even their keys. Clean up now: `note.query` the hidden notes, `note.erase` every stale one, and move still-needed detail into a ticket or a manual. Muting does not fix this.", total, strings.Join(parts, ", ")), onceDelivered(func() {
+		last.ShownAt = now.UTC().Format(time.RFC3339)
+		if data, err := json.Marshal(last); err == nil {
+			tmp := throttlePath + ".tmp"
+			if os.WriteFile(tmp, data, 0o644) == nil {
+				_ = os.Rename(tmp, throttlePath)
+			}
+		}
+
+	})
 }

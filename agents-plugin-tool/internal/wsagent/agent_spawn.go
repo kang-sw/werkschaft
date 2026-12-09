@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // AgentSpawn starts a child of caller (agent.spawn).
@@ -151,6 +152,14 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		}
 		system = string(raw)
 	}
+	// Display identity never participates in credential or permission admission.
+	// Inline playbooks use the prepared ref, even if their body claims another role.
+	var playbookStem, playbookRole string
+	if inline != nil {
+		playbookStem, playbookRole = playbook.ref.Stem, inline.Role
+	} else {
+		playbookStem, playbookRole, _ = ParsePlaybookMeta(system)
+	}
 	root, cwd := caller.Root, strings.TrimSpace(req.Cwd)
 	if wt := strings.TrimSpace(req.Worktree); wt != "" {
 		if !filepath.IsAbs(wt) {
@@ -202,6 +211,8 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		PermissionLevel:    level,
 		delegatedAuthority: true,
 		SystemPrompt:       system,
+		Playbook:           playbookStem,
+		Role:               playbookRole,
 		claimWidth:         claimWidth,
 		spawnerBackend:     caller.VerifiedBackend,
 		rootLeadHarness:    r.RootLeadHarness(caller),
@@ -406,17 +417,17 @@ type BoundWorktreeChild struct {
 
 type retiredPiBinding struct {
 	root, cwd, createdAt string
+	unresolved           bool // raw record paths until an explicit occupancy query
 	child                BoundWorktreeChild
 }
 
 func (r *Runner) rememberRetiredPiBinding(rec Record) {
-	root, cwd := canonicalBinding(rec)
 	r.mu.Lock()
 	if r.retiredPiBindings == nil {
 		r.retiredPiBindings = make(map[string]retiredPiBinding)
 	}
 	r.retiredPiBindings[rec.HolderID] = retiredPiBinding{
-		root: root, cwd: cwd, createdAt: rec.CreatedAt,
+		root: rec.Root, cwd: rec.workDir(), createdAt: rec.CreatedAt, unresolved: true,
 		// Occupancy describes the process. The historical record stays ended.
 		child: BoundWorktreeChild{Address: AgentAddress(rec.ReplyID), State: AgentRunning, Cwd: rec.Cwd, Live: true, Holder: rec.HolderID, PID: rec.HostPID},
 	}
@@ -461,6 +472,18 @@ func (r *Runner) boundRetiredPiHolders(target string) (matches []retiredPiBindin
 			delete(r.retiredPiBindings, id)
 			continue
 		}
+		if binding.unresolved {
+			// A removed or inaccessible path keeps canonicalWorktreePath's cleaned
+			// raw fallback, so an unresolved holder never disappears from occupancy.
+			if binding.cwd == binding.root {
+				binding.root = canonicalWorktreePath(binding.root)
+				binding.cwd = binding.root
+			} else {
+				binding.root, binding.cwd = canonicalWorktreePath(binding.root), canonicalWorktreePath(binding.cwd)
+			}
+			binding.unresolved = false
+			r.retiredPiBindings[id] = binding
+		}
 		if worktreePathContains(target, binding.root) || worktreePathContains(target, binding.cwd) {
 			matches = append(matches, binding)
 		}
@@ -481,7 +504,7 @@ func (r *Runner) WorktreePiOccupied(worktree string) bool {
 // a closed one whose process the runner still holds (a close marks the
 // conversation closed before it stops the process), and surviving holders
 // of retired Pi conversations. It reads memory only, apart from worktree's
-// release marker.
+// release marker and the first explicit resolution of retained holder paths.
 func (r *Runner) ActiveChildrenInWorktree(worktree string) []BoundWorktreeChild {
 	target := canonicalWorktreePath(worktree)
 	if target == "" {
@@ -546,7 +569,7 @@ func canonicalWorktreePath(p string) string {
 		return ""
 	}
 	p = filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+	if resolved, err := wsstate.EvalSymlinks(p); err == nil {
 		return filepath.Clean(resolved)
 	}
 	return p

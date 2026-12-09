@@ -163,6 +163,7 @@ type conv struct {
 	actionNeeded string
 	// Worker permission projection is transient. Explicit selection lives in
 	// permission.json; a legacy-derived value is recomputed at each launch.
+	workerAllowedTools     []string
 	workerPermissionLevel  PermissionLevel
 	workerPermissionSource string
 	// failure and mcpBroken are State.Failure and State.MCPBroken.
@@ -197,6 +198,7 @@ type conv struct {
 	compactC                                  <-chan time.Time
 	compactStop                               func()
 	compactNote                               string
+	pendingNoteDelivered                      func() // loop-owned acknowledgement of the latest render
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.
@@ -221,7 +223,9 @@ type conv struct {
 	// Installed guidance belongs to this process only. Attach after a daemon
 	// restart is unknown; successful launch replaces it, including with false.
 	installedWhiteboardGuidance bool
-	installedCatalogHash        string
+	// installedCatalogHash is written by the loop under mu; readers use mu
+	// outside the loop. Restore rendering may read it on the loop directly.
+	installedCatalogHash string
 	// Four bounded hashes of the manual actually installed by this process.
 	// A rejoined process starts unconfirmed after daemon restart.
 	installedLeadSections map[string][32]byte

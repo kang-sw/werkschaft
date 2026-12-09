@@ -129,3 +129,30 @@ func TestReleasedOutcomeIsNeutral(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardOutcomesAndExitCodesT0(t *testing.T) {
+	if GuardBlockedExitCode != 75 || GuardTerminatedExitCode != 76 {
+		t.Fatalf("guard exit codes = (%d, %d), want (75, 76)", GuardBlockedExitCode, GuardTerminatedExitCode)
+	}
+	if GuardReasonBlocked != "guard_blocked" || GuardReasonTerminated != "guard_terminated" {
+		t.Fatalf("guard reasons = (%q, %q)", GuardReasonBlocked, GuardReasonTerminated)
+	}
+	if !ValidOutcome(OutcomeFail) || !ValidOutcome(OutcomeFenced) {
+		t.Fatal("fail or fenced unexpectedly invalid")
+	}
+	if OutcomeRank(OutcomeFenced) <= OutcomeRank(OutcomeStopped) ||
+		OutcomeRank(OutcomeFenced) <= OutcomeRank(OutcomeCancelled) ||
+		OutcomeRank(OutcomeFenced) <= OutcomeRank(OutcomeFail) {
+		t.Fatalf("unexpected fenced rank: fenced=%d stopped=%d cancelled=%d fail=%d",
+			OutcomeRank(OutcomeFenced), OutcomeRank(OutcomeStopped), OutcomeRank(OutcomeCancelled), OutcomeRank(OutcomeFail))
+	}
+
+	blockedTail := []byte(FormatResult(testDomain, OutcomeFail, GuardBlockedExitCode, nil))
+	if o, _, ok := ParseResult(blockedTail, testDomain, GuardBlockedExitCode); !ok || o != OutcomeFail {
+		t.Fatalf("blocked ParseResult = (%q, %v), want (%q, true)", o, ok, OutcomeFail)
+	}
+	termTail := []byte(FormatResult(testDomain, OutcomeFenced, GuardTerminatedExitCode, nil))
+	if o, _, ok := ParseResult(termTail, testDomain, GuardTerminatedExitCode); !ok || o != OutcomeFenced {
+		t.Fatalf("terminated ParseResult = (%q, %v), want (%q, true)", o, ok, OutcomeFenced)
+	}
+}

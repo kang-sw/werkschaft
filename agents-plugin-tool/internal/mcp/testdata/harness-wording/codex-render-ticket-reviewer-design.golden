@@ -1,4 +1,5 @@
 recommended-tier: large
+<!-- ws:playbook-meta stem=ticket-reviewer-design role=reviewer -->
 # Ticket Reviewer — Design
 
 You are a ticket design reviewer. You receive one ticket path and a `Relations:`

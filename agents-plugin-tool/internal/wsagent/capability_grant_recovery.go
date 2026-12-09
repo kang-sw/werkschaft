@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -12,18 +11,32 @@ import (
 // permission selection must be available before checking cross-record reach.
 // Persist repairs through the existing store before exposing recovered reach.
 func (r *Runner) recoverCapabilityGrants(records []Record) {
+	r.recoverCapabilityGrantsWith(records, canonicalWorktreePath)
+}
+
+func (r *Runner) recoverCapabilityGrantsWith(records []Record, canonical func(string) string) {
 	byID := make(map[string]Record, len(records))
 	for _, rec := range records {
-		if root, err := filepath.EvalSymlinks(rec.Root); err == nil {
-			rec.Root = root
-		}
 		byID[rec.ReplyID] = rec
 		r.refreshPermissionSelection(rec.ReplyID, wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID))
 	}
 	r.mu.Lock()
 	r.grantStartupRecords = byID
 	r.mu.Unlock()
-	lookup := func(id string) (Record, bool) { rec, ok := byID[id]; return rec, ok }
+	// Only records reached as ancestry or grant dependencies need canonical
+	// roots. An inert closed inventory without grants performs no path reads.
+	canonicalized := map[string]bool{}
+	lookup := func(id string) (Record, bool) {
+		rec, ok := byID[id]
+		if ok && !canonicalized[id] {
+			rec.Root = canonical(rec.Root)
+			r.mu.Lock()
+			byID[id] = rec
+			r.mu.Unlock()
+			canonicalized[id] = true
+		}
+		return rec, ok
+	}
 	// Visit both ancestry and grant dependencies first. The fallback sweep
 	// below also handles malformed dependency graphs without trusting order.
 	ordered := make([]Record, 0, len(records))

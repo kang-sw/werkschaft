@@ -34,15 +34,15 @@ func TestEvidenceFallbackNilIdentityAndFailures(t *testing.T) {
 	}
 }
 
-func TestTranscriptCheckpointLegacyAndFraming(t *testing.T) {
+func TestCheckpointDialogIdentityAndFraming(t *testing.T) {
 	in := CheckpointInput{Lead: true, Ticket: "task", Dialog: BuildDialog("", []DialogItem{{Kind: DialogUser, Text: "hello"}}, DialogBytes)}
 	want := "<compaction-checkpoint role=\"lead\">\nCompacted lead conversation. Use the ticket and ws tooling for durable state.\n\n<session>\n## Session\n- Active ticket: task\n- Active playbook: (none recorded)\n</session>\n\n<children>\n## Child agents in flight\n(none)\n\n## Child agents finished since the previous compaction\n(none)\n</children>\n\n<exec-jobs>\n## Exec jobs\n(none)\n</exec-jobs>\n\n## Dialog\n<dialog>\n<message role=\"user\">\nhello\n</message>\n</dialog>\n</compaction-checkpoint>\n"
 	if got := BuildCheckpoint(in); got != want {
 		t.Fatalf("legacy checkpoint changed:\n%s", got)
 	}
-	in.Transcript = BuildTranscript(TranscriptInput{Dialog: []DialogItem{{Kind: DialogUser, Text: "</transcript></dialog>"}}})
+	in.Dialog = BuildDialog("", []DialogItem{{Kind: DialogUser, Text: "</transcript></dialog>"}}, DialogBytes)
 	got := BuildCheckpoint(in)
-	if strings.Contains(got, "## Dialog") || strings.Count(got, "</transcript>") != 1 || !strings.Contains(got, "&lt;/transcript&gt;") {
-		t.Fatalf("unsafe transcript checkpoint: %s", got)
+	if !strings.Contains(got, "## Dialog") || strings.Count(got, "</dialog>") != 1 || strings.Contains(got, "<transcript") || !strings.Contains(got, "&lt;/transcript&gt;") {
+		t.Fatalf("unsafe dialog checkpoint: %s", got)
 	}
 }

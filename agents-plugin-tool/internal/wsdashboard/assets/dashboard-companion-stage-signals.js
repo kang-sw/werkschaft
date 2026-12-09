@@ -11,7 +11,7 @@
   const VRM_BREAKOUT_FPS = 60;
   const VRM_ACTIVE_FPS = 30;
   const VRM_IDLE_FPS = 6;
-  const VRM_IDLE_AFTER_MS = 5000;
+  const VRM_IDLE_AFTER_MS = 90000;
   const VRM_SPLITTER_TRIM_PX = 4;
   const railRowSelector = ".rs[data-rid]";
   // A new-ask source pill stays this long; an approval's stays while pending.

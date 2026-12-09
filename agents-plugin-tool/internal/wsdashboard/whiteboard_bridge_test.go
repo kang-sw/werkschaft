@@ -12,6 +12,12 @@ func whiteboardBridgeFunctions(t *testing.T, js string, names ...string) string 
 	js = strings.ReplaceAll(js, "\r\n", "\n")
 	var out strings.Builder
 	for _, name := range names {
+		if name == "boardJump" {
+			names = append(names, "cancelBoardJump")
+			break
+		}
+	}
+	for _, name := range names {
 		block := regexp.MustCompile(`\n  function ` + name + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)
 		if block == "" {
 			block = regexp.MustCompile(`(?s)\n  function ` + name + `\([^)]*\) \{\n.*?\n  \}\n`).FindString(js)
@@ -40,6 +46,8 @@ func TestBoardEntryFrameBridgeStaysNarrow(t *testing.T) {
 		t.Fatal("no source-gated frame listener")
 	}
 	runNode(t, "entry frame bridge", boardFrameClientDependencies+`
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
+function loadClosed() { return null; }
 var bad = [];
 var doc = { body: { classList: { contains: function () { return false; } } } }, grid = null, tkApi = null;
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
@@ -52,7 +60,7 @@ function openLinkMenu(a, x, y) { menus.push({ a: a, x: x, y: y }); }
 var desktopPreviews = [];
 function desktopPreview(a) { desktopPreviews.push(a.href); return true; }
 var board = { name: "board" }, pins = { name: "pins" }, targets = {};
-function target(id, owned) { return targets[id] = { id: id, owned: owned, folded: true, tagName: "DIV", parentNode: null, closest: function () { return this.history ? board : null; }, scrollIntoView: function () { check("owner reveals before fallback scroll " + id, this.folded, false); jumps.push(id); } }; }
+function target(id, owned) { return targets[id] = { id: id, owned: owned, folded: true, tagName: "DIV", classList: { contains: function () { return false; } }, parentNode: null, closest: function () { return this.history ? board : null; }, scrollIntoView: function () { check("owner reveals before fallback scroll " + id, this.folded, false); jumps.push(id); } }; }
 var fold = { tagName: "DETAILS", owned: true, open: false, parentNode: null };
 target("item-3", true).parentNode = fold;
 target("p1", true).parentNode = fold;
