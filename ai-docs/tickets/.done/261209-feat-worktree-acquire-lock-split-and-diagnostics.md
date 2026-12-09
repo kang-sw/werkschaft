@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f289b2de548d57c5
 sage-review-completeness-reviewed: f289b2de548d57c5
+completed: 2026-12-09
 ---
 
 # Worktree Acquire 2-Phase Lock Split, Lock-Holder Diagnostic Metadata, Reuse-Skip Diagnostics, and Windows/Removal Defect Fixes
@@ -178,3 +179,23 @@ Implement the coordinated worktree lock architecture, diagnostics, and correctne
      - Disconnect / 10m-bound test (using injected shorter test timeout): timer starts on `callerCtx.Done()` (connected caller not capped by disconnect timer); caller disconnect during materialization detaches `HEAD` and completes as an unleased detached pool worktree; timeout/failure (including pre-materialization on a fresh `--no-checkout` tree) terminates children, frees the branch, runs bounded `releaseHygiene` so the worktree is clean and removable, clears `<adminDir>/locked` + provisioning state, and quarantines/cleans cleanly.
      - `worktree_reuse_guard_test.go`, `worktree_list_test.go`, `worktree_remove_test.go`, `return_shape_git_worktree_test.go`: verify `skipped_candidates[]` reason codes (including `"locked"` when a user-created `<adminDir>/locked` is preserved untouched, and stale `ws-provisioning:` reclaim on detached candidate), `worktree.list` `runtime_snapshot`, Windows `pathUnder` case-folding, registered `worktree.remove` fast refusal while provisioning flock is held and zero-Git-spawn refusal on non-`ws-provisioning:` `<adminDir>/locked` in step 1, slow `pre_remove` hook not blocking concurrent `git.commit` / `worktree.acquire`, stale `ws-provisioning:` lock recovery only when flock is free (user lock preserved), post-hook re-verification abort if state changed, rollback/intact error handling when `unregisterWorktreeAdmin` fails, and stale `impl/*` recreation in Phase A when `base` differs from merge root or on a reused candidate.
    - Run `go test -race -count=1 ./internal/wsgit/...`, `go test -race -count=1 ./cmd/ws-mcp -run 'TestHostedCLIGitTransaction'`, and targeted `go test -race -count=1 ./internal/mcp -run 'Test.*Worktree|Test.*GitTransaction|Test.*TransactionLock|Test.*ReturnShape.*Worktree|TestToolsGolden'`, plus `GOOS=windows GOARCH=amd64 go vet ./internal/wsgit/... ./internal/mcp/... ./cmd/ws-mcp/...`.
+
+### Result (3423ac9cfb) - 2026-12-09
+
+- **Landed commits (merged to `develop` in `3423ac9cfb`):**
+  - Leaf 1 (`ef8d724c0274`): sibling `<lock>.meta` lock-holder diagnostics (`wsgit.LockHolderMeta`, `wsgit.LockGitTransactionWithMeta`, token-verified cleanup, best-effort Windows sharing tolerance, `last_observed_holder` timeout enrichment) and `wsgit.WorktreeCommonDirNoSpawn`. Per-acquisition `.meta` file-op deltas: `create_temp=1`, `atomic_replace=1`, `read_file=1` (contention/timeout only), `remove=1`.
+  - Leaves 2–3 (`72f331f830bf`, forward-merged `cd62cd3211` in `e5b633b9a1bb`): strict acyclic lock DAG (`ws-repo-git-tx.lock` -> `ws-worktree-acquire.lock` -> per-worktree exclusive release flock -> in-process `worktreeExecFence`), reordered `reserveWorktreeRelease` with stale `ws-provisioning:` lock recovery, Option A 2-phase `worktree.acquire` split with 10-minute disconnect-bounded Phase B and zero repo-lock re-entry in Phase C, bounded `skipped_candidates[]` across all skip gates (including `"locked"`), additive `worktree.list` `runtime_snapshot`, Windows `pathUnder` case-folding, DAG-clean 2-step `worktree.remove`, and `toolsot/05_git_worktree.d.ts` + regenerated `tools_generated.go` / `tools_golden.json` / `baseline.json` (zero unrelated drift).
+  - Independent review repairs (`da94905c0896`): separated retained-metadata `WorktreeChildrenSnapshot` diagnostic reader for `worktree.list` (zero `unpark`, zero `EvalSymlinks`/release-marker disk I/O) and full Phase A partial-add rollback under held global locks for failed/cancelled fresh `git worktree add`.
+- **Verification (Home Mac local, all inherited `WS_*` stripped; plus `GOOS=windows GOARCH=amd64 go vet`):**
+  - `go test -race -count=1 ./internal/wsagent -run 'Test.*Worktree|Test.*Park|Test.*Occupancy'`: PASS (63/63, 17.852s).
+  - `go test -race -count=1 ./internal/mcp -run 'Test.*Worktree|Test.*GitTransaction|Test.*TransactionLock|Test.*ReturnShape|TestToolsGolden|TestToolsGeneratedFreshness'`: PASS (428/428, 212.998s), including `TestToolsGeneratedFreshness`, `TestToolsGoldenParity`, `TestDocReturnShapePreservesExistingSurfaces`, `TestWorktreeAddErrorRollsBackPartialRegistration`, and `TestWorktreeListSnapshotKeepsRealParkedMetadataAndAddsNoIO`.
+  - `go test -race -count=1 ./internal/wsgit/...`: PASS (170/170, 27.150s); `internal/wstestutil/...`: PASS (75/75, 29.705s, `TestTestwaitRatchet` PASS); `internal/execjob`: PASS (35/35, 8.621s); `cmd/ws-mcp -run TestHostedCLIGitTransaction`: PASS (5/5, 3.601s).
+  - `GOOS=windows GOARCH=amd64 go vet ./internal/wsgit/... ./internal/mcp/... ./internal/wsagent/... ./cmd/ws-mcp/...`: exit 0. Native Windows live execution remains unrun on macOS (cross-compiled/vetted and covered by cross-platform Windows-path unit tests).
+- **Independent parallel reviews (Round-2 on `da94905c0896`):**
+  - `code-review-performance:medium`: CLEAN (`b419f4e5-01-findings.md`).
+  - `code-review-lite:medium`: CLEAN (`8fdc3d2e-01-findings.md`).
+
+
+## Resolution (2026-12-09)
+
+Implemented Phase 1 (Leaves 1–3 + parallel Lite/Perf review repairs) and merged to develop in 3423ac9cfbcfbfa9b6db182647e47d06308189db.
