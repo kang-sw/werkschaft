@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func pruneFixture(t *testing.T) remotePruneOptions {
@@ -116,17 +117,35 @@ func TestPruneHourlyAndConcurrentGate(t *testing.T) {
 	o := pruneFixture(t)
 	idle := pruneDir(t, o, "Projects/p/old__lane", 200*time.Hour, 1)
 	entered, release := make(chan struct{}), make(chan struct{})
-	o.BeforeAdmission = func() { close(entered); <-release }
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	joined := make(chan struct{})
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "prune worker joined", joined)
+	})
+	deadline := wstestutil.Deadline(t, 0)
+	o.BeforeAdmission = func() {
+		close(entered)
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		select {
+		case <-release:
+		case <-timer.C:
+			t.Error("prune admission gate was not released")
+		}
+	}
 	done := make(chan error, 1)
-	go func() { done <- remotePrune(o) }()
-	<-entered
+	go func() { defer close(joined); done <- remotePrune(o) }()
+	wstestutil.WaitSignal(t, "prune admission entered", entered)
 	// The first process owns the pass lock at a known boundary.
 	second := o
 	second.BeforeAdmission = func() { t.Error("second pass entered") }
 	if err := remotePrune(second); err != nil {
 		t.Fatal(err)
 	}
-	close(release)
+	unblock()
+	wstestutil.WaitSignal(t, "prune pass completed", joined)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

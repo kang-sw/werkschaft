@@ -28,6 +28,12 @@ import (
 // endpoint file, and starts serving. It returns ErrLocked when another
 // daemon still holds the lock after the lock wait.
 func StartDaemon(opts DaemonOptions) (*Daemon, error) {
+	return startDaemonWithPricing(opts, func(s *planUsageStore) { s.startPricing() })
+}
+
+// startDaemonWithPricing lets fixtures omit external refreshes or supply a local
+// pricing service, without changing production startup or the public options.
+func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStore)) (*Daemon, error) {
 	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
@@ -315,7 +321,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.onAgyChange = d.refreshAccountView
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
-		d.planUsage.startPricing()
+		startPricing(d.planUsage)
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
