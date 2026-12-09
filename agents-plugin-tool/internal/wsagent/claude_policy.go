@@ -35,7 +35,8 @@ func claudePermissionPolicy() PermissionPolicy {
 // agent.spawn.
 func claudeConnectionPolicy() ConnectionPolicy {
 	return ConnectionPolicy{
-		NamedClient: true,
+		NamedClient:   true,
+		ImageMaxBytes: AnthropicImageMaxBytes,
 		DelegatesThroughDaemon: func(rec Record, _ func() *Profile) bool {
 			return RemovesSubagents(rec)
 		},

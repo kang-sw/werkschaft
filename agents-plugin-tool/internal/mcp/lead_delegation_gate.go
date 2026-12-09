@@ -194,6 +194,8 @@ func leadGateRelative(root, target string) (string, bool) {
 
 // allowlistAnchor selects the base to canonicalize, without filesystem calls.
 // ai-docs itself is allowed; the repository root and general scans are not.
+// Retained name check: CLAUDE.md is an external workflow instruction filename
+// kept directly readable (TestLeadDelegationAllowlist).
 func (r leadGateRoots) allowlistAnchor(target string) string {
 	if rel, ok := leadGateRelative(r.repo, target); ok {
 		parts := strings.Split(rel, string(filepath.Separator))

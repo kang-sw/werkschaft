@@ -16,7 +16,7 @@ import (
 
 // Anthropic limits an image to 5 MiB of base64 data. A multiple of three
 // avoids padding taking the encoded payload over that limit.
-const fsAnthropicImageMaxBytes = (5 << 20) / 4 * 3
+const fsAnthropicImageMaxBytes = wsagent.AnthropicImageMaxBytes
 
 type fsImageMetadata struct {
 	Path     string `json:"path"`
@@ -25,6 +25,8 @@ type fsImageMetadata struct {
 	SHA256   string `json:"sha256"`
 }
 
+// Retained name check: retired Pi bridge client identity keeps the Anthropic image cap
+// (TestFSImageCaps); it has no built-in backend registration.
 func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]any) (response, bool) {
 	expected := localImageMIME(path)
 	if expected == "" {
@@ -63,9 +65,12 @@ func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]an
 	maxBytes := int64(studioImageMaxBytes)
 	limit := "10 MiB image size cap"
 	harness := strings.ToLower(strings.TrimSpace(s.currentHarness()))
-	switch harness {
-	case wsagent.BackendClaude, wsagent.BackendPi, wsagent.BackendPiRPC:
-		maxBytes = fsAnthropicImageMaxBytes
+	providerMax := s.connectionOf(harness).ImageMaxBytes
+	if harness == wsagent.BackendPi {
+		providerMax = fsAnthropicImageMaxBytes
+	}
+	if providerMax > 0 && providerMax < maxBytes {
+		maxBytes = providerMax
 		limit = fmt.Sprintf("Anthropic provider limit for %s: 5 MiB base64 (%d raw bytes)", harness, maxBytes)
 	}
 	sizeError := func() error { return fmt.Errorf("image exceeds %s", limit) }
