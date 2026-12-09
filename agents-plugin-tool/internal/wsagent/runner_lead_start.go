@@ -417,6 +417,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+		c.launchedNativeAuto = false
 		if !attach {
 			c.installedLeadSections = sections
 		}

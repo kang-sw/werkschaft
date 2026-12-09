@@ -359,15 +359,16 @@ type conv struct {
 	onPersistRecord func(Record) error
 
 	// loop-owned, except registration timing below.
-	events           <-chan Event
-	idle             *time.Timer
-	idleAfter        time.Duration
-	bgGraceTimer     *time.Timer
-	dirtyModel       bool
-	dirtyEffort      bool
-	dirtyMode        bool
-	dirtyPermission  bool
-	dirtyGrantLaunch bool
+	events             <-chan Event
+	idle               *time.Timer
+	idleAfter          time.Duration
+	bgGraceTimer       *time.Timer
+	dirtyModel         bool
+	dirtyEffort        bool
+	dirtyMode          bool
+	dirtyPermission    bool
+	launchedNativeAuto bool // guarded by mu; true only after launch with the classifier allowlist split
+	dirtyGrantLaunch   bool
 	// reconcileMode marks replay-reconstructed intent, not a new user setting.
 	// Failed reconciliation is advisory; it must not kill an unenforceable lead.
 	reconcileMode bool

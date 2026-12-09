@@ -65,6 +65,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	}
 	c.setStatus(func() {
 		c.proc = nil
+		c.launchedNativeAuto = false
 		if c.lastErr == "" {
 			if c.modelWaitFailErr != "" {
 				c.lastErr = c.modelWaitFailErr
@@ -103,7 +104,10 @@ func (c *conv) processGone() {
 	if hp, ok := proc.(holderProcess); ok {
 		hp.Detach()
 	}
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto = false
+	})
 	c.clearWorkerRejoin()
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
@@ -306,7 +310,10 @@ func (c *conv) stopProcess(reason string) {
 	c.events = nil
 	c.rememberDeadACP(proc)
 	_ = proc.Close()
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto = false
+	})
 	c.releaseHolder(proc)
 	// Close waits for the holder manager's exit write. Record the runner's
 	// intent afterwards: EOF may otherwise look like a plain child exit.
@@ -426,7 +433,10 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 		return true
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: finished child sleeps (daemon shutdown)\n", c.rec.ReplyID)
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto = false
+	})
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

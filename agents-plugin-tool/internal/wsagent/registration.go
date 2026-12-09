@@ -29,11 +29,12 @@ const (
 // This descriptor is runtime-only: it adds nothing to persisted profiles.
 type BackendRegistration struct {
 	// Binary declares machine-wide CLI discovery and selection. Nil is non-CLI.
-	Binary          *HarnessBinaryRegistration
-	Backend         Backend
-	ProcessKind     ProcessKind
-	LeadProfile     string
-	PermissionModes []string
+	Binary               *HarnessBinaryRegistration
+	Backend              Backend
+	ProcessKind          ProcessKind
+	LeadProfile          string
+	PermissionModes      []string
+	ApprovalCapabilities ApprovalCapabilities
 	// WorkerCapable admits agent.spawn on this backend. WorkerProfile is
 	// the internal profile it launches; both must be set to expose tiers.
 	WorkerCapable bool

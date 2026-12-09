@@ -335,9 +335,10 @@ func (s *Support) save() error {
 // SupportHarness is one support harness: a support profile's resolved
 // backend.
 type SupportHarness struct {
-	Harness   string `json:"harness"`
-	Profile   string `json:"profile"`
-	Available bool   `json:"available"`
+	ApprovalCapabilities ApprovalCapabilities `json:"approval_capabilities,omitempty"`
+	Harness              string               `json:"harness"`
+	Profile              string               `json:"profile"`
+	Available            bool                 `json:"available"`
 	// Error is why the harness is unavailable, or why its model listing
 	// failed.
 	Error                 string        `json:"error,omitempty"`
@@ -380,6 +381,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.Lead = reg.LeadProfile != ""
 		h.DashboardControl = h.Lead
 		h.HarnessSwitch = h.Lead && !s.opts.Runner.durableProcess(h.Harness)
+		h.ApprovalCapabilities = reg.ApprovalCapabilities
 		h.PermissionModes = append([]string(nil), reg.PermissionModes...)
 		h.PermissionLevels = s.leadPermissionLevels(h.Harness)
 		if err != nil {

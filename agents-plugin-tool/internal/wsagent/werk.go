@@ -62,18 +62,19 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
 	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch", "web.research")
 	return BackendWerk, BackendRegistration{
-		WebResearch:      WebResearchPolicy{Priority: 4, ProviderSearch: true},
-		Backend:          b,
-		ProcessKind:      ProcessDurable,
-		LeadProfile:      LeadProfileWerk,
-		PermissionLevels: LeadPermissionLevels(),
-		PermissionModes:  []string{werkModeReadOnly, werkModeWorkspaceWrite, werkModeFullAccess},
-		Permission:       werkPermissionPolicy(),
-		ManualHarness:    BackendWerk,
-		PlaybookCommands: true,
-		WorkerCapable:    true,
-		WorkerProfile:    AgentWorkerProfile(BackendWerk),
-		Catalog:          WerkCatalog(),
+		ApprovalCapabilities: ApprovalCapabilities{PendingApproval: true},
+		WebResearch:          WebResearchPolicy{Priority: 4, ProviderSearch: true},
+		Backend:              b,
+		ProcessKind:          ProcessDurable,
+		LeadProfile:          LeadProfileWerk,
+		PermissionLevels:     LeadPermissionLevels(),
+		PermissionModes:      []string{werkModeReadOnly, werkModeWorkspaceWrite, werkModeFullAccess},
+		Permission:           werkPermissionPolicy(),
+		ManualHarness:        BackendWerk,
+		PlaybookCommands:     true,
+		WorkerCapable:        true,
+		WorkerProfile:        AgentWorkerProfile(BackendWerk),
+		Catalog:              WerkCatalog(),
 		// A provider's function names admit no dot, so the model sees ws's
 		// tools spelled exec_shell, agent_spawn (werk.ModelToolName).
 		ToolNameScheme: ToolNameSchemeSanitize,

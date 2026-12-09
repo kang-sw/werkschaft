@@ -251,7 +251,10 @@ func (c *conv) checkReattach() {
 					c.r.holders.reject(id)
 					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
 					hp.Detach()
-					c.setStatus(func() { c.proc = nil })
+					c.setStatus(func() {
+						c.proc = nil
+						c.launchedNativeAuto = false
+					})
 					c.events = nil
 					c.clearWorkerRejoin()
 					c.update(func(rec *Record) {

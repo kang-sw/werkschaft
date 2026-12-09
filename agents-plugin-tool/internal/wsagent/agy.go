@@ -58,15 +58,16 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 	// that removes its tools or MCP servers; --mode and --sandbox restrict or
 	// gate them without disabling them, so no one-shot mode is verifiable.
 	return BackendAgy, BackendRegistration{
-		Binary:          &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_agy", Directories: []string{"%LOCALAPPDATA%/Programs/Antigravity/bin", "%LOCALAPPDATA%/Antigravity/bin", "%LOCALAPPDATA%/Antigravity", "%LOCALAPPDATA%/agy/bin", "/Applications/Antigravity.app/Contents/Resources/app/bin", "~/Applications/Antigravity.app/Contents/Resources/app/bin", "~/.antigravity/antigravity/bin"}},
-		WebResearch:     WebResearchPolicy{Priority: 3},
-		Backend:         b,
-		LeadProfile:     LeadProfileAgy,
-		PermissionModes: AgyPermissionModes,
-		Permission:      agyPermissionPolicy(),
-		Catalog:         AgyCatalog(),
-		ToolNameScheme:  ToolNameSchemeSanitize,
-		CallFallback:    true,
+		ApprovalCapabilities: ApprovalCapabilities{PendingApproval: true},
+		Binary:               &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_agy", Directories: []string{"%LOCALAPPDATA%/Programs/Antigravity/bin", "%LOCALAPPDATA%/Antigravity/bin", "%LOCALAPPDATA%/Antigravity", "%LOCALAPPDATA%/agy/bin", "/Applications/Antigravity.app/Contents/Resources/app/bin", "~/Applications/Antigravity.app/Contents/Resources/app/bin", "~/.antigravity/antigravity/bin"}},
+		WebResearch:          WebResearchPolicy{Priority: 3},
+		Backend:              b,
+		LeadProfile:          LeadProfileAgy,
+		PermissionModes:      AgyPermissionModes,
+		Permission:           agyPermissionPolicy(),
+		Catalog:              AgyCatalog(),
+		ToolNameScheme:       ToolNameSchemeSanitize,
+		CallFallback:         true,
 		DirectTools: []string{
 			"doc",
 			"workflow_manual", "workflow_state", "agenda.set", "agenda.list", "agenda.clear",
