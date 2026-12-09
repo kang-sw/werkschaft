@@ -49,8 +49,9 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 			t.Errorf("%s: Settings page table lost its js.settings.* strings", lang.Code)
 		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
+		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

@@ -170,6 +170,18 @@
 /* Single-Model Live Resolution Summary Bar */
 .tr-card .bm-dialog .bm-single-preview { display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 9px; background: var(--tr-well); }
 .tr-card .bm-dialog .bm-single-preview-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+/* Custom Global bundle badge editor: one compact row on the recessed well. */
+.tr-card .bm-dialog .bm-badge { display: flex; flex-direction: column; gap: 4px; padding: 8px 14px; border-radius: 9px; background: var(--tr-well); }
+.tr-card .bm-dialog .bm-badge-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.tr-card .bm-dialog .bm-badge-lbl { font-size: 11px; font-weight: 800; color: var(--wb-muted-fg); }
+.tr-card .bm-dialog .bm-badge .inp.bm-badge-text { flex: none; width: 44px; text-align: center; }
+.tr-card .bm-dialog .bm-badge .inp.bm-badge-hex { flex: none; width: 86px; }
+.tr-card .bm-dialog .bm-badge-swatches { display: inline-flex; align-items: center; gap: 5px; }
+.tr-card .bm-dialog .bm-badge-swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: var(--sw); cursor: pointer; }
+.tr-card .bm-dialog .bm-badge-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--wb-card), 0 0 0 3.5px var(--wb-primary); }
+.tr-card .bm-dialog .bm-badge-swatch:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.tr-card .bm-dialog .bm-badge-picker { width: 28px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.tr-card .bm-dialog .bm-badge-err { margin: 0; }
 .tr-card .bm-dialog .bm-single-tiers-lbl { font: 800 11px var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; }
 .tr-card .bm-dialog .bm-single-arrow { color: var(--wb-muted-fg); }
 .tr-card .bm-dialog .bm-preview-ok { background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card)); color: var(--wb-ok); }

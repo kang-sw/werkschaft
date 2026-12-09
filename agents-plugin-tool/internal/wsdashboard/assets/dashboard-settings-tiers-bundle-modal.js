@@ -8,6 +8,7 @@
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
   const Ops = window.WsTierBundleOps;
+  const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const RETIRED = "pi";
@@ -277,7 +278,9 @@
 
     function validateState() {
       if (!state) return { ok: false, nameErrorCode: "", generalErrorCode: "", slotErrors: {} };
-      return Ops.validate(state, validationCtx());
+      const v = Ops.validate(state, validationCtx());
+      if (TB && !TB.editorOk(state)) v.ok = false;
+      return v;
     }
 
     function destroyHold() {
@@ -462,7 +465,7 @@
       left.append(
         el("span", "bm-single-tiers-lbl", tr("js.settings.tier_routing.modal.single_preview_tiers")),
         el("span", "bm-single-arrow", "→"),
-        harnessBadge(slot.harness)
+        TB ? TB.decorateModal(harnessBadge(slot.harness), host, state, slot.harness) : harnessBadge(slot.harness)
       );
       if (errMsg) {
         left.append(el("span", "bm-single-model dim", tr("js.settings.tier_routing.matrix.unset_model")));
@@ -534,6 +537,7 @@
         }
         renderSinglePreviewBar();
       }
+      if (TB) TB.sync(bodyEl, host, state);
     }
 
     function renderHeader() {
@@ -933,6 +937,7 @@
       globalErr.setAttribute("role", "alert");
       globalErr.hidden = true;
       bodyEl.append(globalErr);
+      if (TB) TB.mount(bodyEl, host, state, updateLiveFeedback);
 
       if (!isMulti) {
         bodyEl.append(el("div", "bm-single-preview"));
@@ -1039,11 +1044,13 @@
           }
           const finalName = state.draftName.trim();
           const persisted = Ops.toPersisted(state);
+          const badge = TB ? TB.take(state) : undefined;
           if (state.isNew) {
             close();
-            host.edit(tr("js.settings.tier_routing.edit.add_bundle", finalName), function (r) {
+            host.edit(tr("js.settings.tier_routing.edit.add_bundle", finalName), function (r, s) {
               r.bundles = r.bundles || {};
               r.bundles[finalName] = persisted;
+              if (TB) TB.stage(s, "", finalName, badge);
             });
             return;
           }
@@ -1065,6 +1072,7 @@
             } else {
               r.bundles[finalName] = persisted;
             }
+            if (TB) TB.stage(s, orig, finalName, badge);
           });
         });
         acts.append(applyBtn);
