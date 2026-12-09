@@ -1,9 +1,9 @@
 {
-  "brief_sha256": "2d6a9bb2ecac1b688a5f72676675876b39f3c25337d3892c38b5673878ee67f2",
+  "brief_sha256": "8b0a27b8925c8fe901b5ccc24f5a765452faf50cac72c35892c38b9cf688731b",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
-    "agenda.set": "4bb42a9c33c799e2579b070f9969c71f722ad6639b1604c5062f7fe405a8dcb9",
+    "agenda.set": "d35ede5e62f4f1fe7bccd4ebd3300540b4e3d1c1078ceeeb019ef3a0f73e8ae3",
     "agent.collection_release": "e44071e48e53ce1bec3d7196e8fe62bc36524381314d5a25f450ada7ebf033a0",
     "agent.grant": "2498f56f51f862ac2c118d9ecf1ffb635d6bc05b6e516213669be70b60ef33ee",
     "agent.interrupt": "2081b8a3051d676d368cd6cf57bfea9f04f9d3962d2572598448dd9f691e8600",
@@ -111,7 +111,7 @@
     "path.generate": "86712414ac7bc4e999ecafeebde2d0e61b05a16da82fa7d838a4c2256346e14a",
     "path.write": "688519fda961407e8bea53b59092e5a44a889716f60fa60fb929c435d53cf259",
     "playbook.read": "af14e41ed8c6383ee6d7f6d22e3b21f809a15d11eca7f3fe7a1b4ee363ffc8f5",
-    "playbook.render": "ad934970c3a3b0e7db25b5b24ac4923d79e5de8aba60a5283d7a07fb8feea749",
+    "playbook.render": "6f419f5a2e5387098feecf06f7e7a38fd447c55a96b8c1ec024c51a61f0ed1c8",
     "project_tree": "a343406733112e419c36ac0c9e34c4132785a36c71ff8f3caa855bb569e3b0e5",
     "rationale.query": "c35671dee72ddf5039870990efccbbcaa24cc7ab951f8eff8b3ad0bd95ac7e97",
     "review.marker": "5470773d5639bb0c308818ac630a7162738a1b198afea3c7d88639be7ac0bc81",
@@ -175,7 +175,7 @@
   "detail_text_sha256": {
     "agenda.clear": "641a10e2c9cb1520fec5b56c76e7e8edb3e1b117e2d4673e3e9a97227efe3c9e",
     "agenda.list": "8a3842f249676ecb67e42347e745fbd47dc659a3bdae819d17e02d69a3900d11",
-    "agenda.set": "4dbee37c2501c9906a47c4e3ef50f54f7f2909bc7c24c6b2efb30d00bc792997",
+    "agenda.set": "22c7e5c4a4607a9eb3a74fe8699246d609f68a80fd9cf2fad1a7d658a3c9fa1b",
     "agent.collection_release": "8adbe029c0e882c9bd8bd7586b106b936eaaa8e1404e493de6f964ff329b98d1",
     "agent.grant": "4f9e35451392175e23c936c2cf814dc1be4d75014e9f7b70d233bb2b5cf2fed8",
     "agent.interrupt": "75981d0a94246f69a69dc9f9d90aeb91dff6880c3669e42dd32ec4c0a3fb3ccb",
@@ -283,7 +283,7 @@
     "path.generate": "405c28f8ba88289f2b67454912bf1f55575fff8d0d34012e7e5f991535fc2dd4",
     "path.write": "10186480f039be228f6c6a23abcb05137c96801df7df9bde550849d9332e74a3",
     "playbook.read": "412f4d1ac3c03cef0cc9f91495505bbe20d6a5e23a85829aec8f8ac6fb18b180",
-    "playbook.render": "92c7e6efffff8187b4fb6093e5eefb5c17ee4e11db0af79aff27d7dc49e49b09",
+    "playbook.render": "92cb68e898c550e3e46e2082a5914344622827a503e68dc9f8a28691ff076913",
     "project_tree": "c6735b96966eb4d21bbd1c542e92265411b07be822ac9d0471bd4f30d55797bc",
     "rationale.query": "3f38ef430aea88e9261b1a96e9190ac85b32c84728f1c6449cd5efdc01a29da5",
     "review.marker": "5d1e950e5ee55869c234d4f75e64a4191bb685e63e307082ef0fc7b8c95b5aec",

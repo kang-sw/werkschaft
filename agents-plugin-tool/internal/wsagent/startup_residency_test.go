@@ -35,6 +35,14 @@ func TestStartupResidencyScalesWithBoundPaths(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// Startup walks canonical paths; TMPDIR may contain symlinked ancestors.
+			for i := range roots {
+				resolved, err := filepath.EvalSymlinks(roots[i])
+				if err != nil {
+					t.Fatal(err)
+				}
+				roots[i] = resolved
+			}
 			// A release preceding the records is evidence to read, not a dead binding.
 			if err := wsgit.RecordWorktreeRelease(roots[1], now.Add(-time.Hour)); err != nil {
 				t.Fatal(err)
@@ -155,6 +163,12 @@ func TestStartupBindingScanKeepsPerRecordReleaseAndRuntimeRecheck(t *testing.T) 
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Closure paths use the canonical checkout, including symlinked TMPDIR ancestors.
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = resolved
 	now := time.Now().UTC()
 	if err := wsgit.RecordWorktreeRelease(root, now); err != nil {
 		t.Fatal(err)
@@ -223,6 +237,12 @@ func TestStartupClosesDeadBoundParkableChildDurably(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Closure paths use the canonical checkout, including symlinked TMPDIR ancestors.
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = resolved
 	now := time.Now().UTC()
 	if err := wsgit.RecordWorktreeRelease(root, now); err != nil {
 		t.Fatal(err)
