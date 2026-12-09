@@ -21,8 +21,9 @@ func (registrationOnlySource) ReadSession(wsdashboard.Registration) (wsdashboard
 func registrationLookupIndex(t *testing.T, dir string) *wsdashboard.Index {
 	t.Helper()
 	x := wsdashboard.NewIndex(wsdashboard.IndexOptions{Dir: dir, Source: registrationOnlySource{}})
-	x.Refresh()
 	t.Cleanup(x.Close)
+	x.Refresh()
+	x.Settle() // Registration-only measurements exclude cold store hydration.
 	return x
 }
 

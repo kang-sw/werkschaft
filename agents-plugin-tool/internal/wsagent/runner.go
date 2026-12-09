@@ -480,10 +480,7 @@ type Runner struct {
 	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
 	piPurgeMu          sync.Mutex
 	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, under piPurgeMu after startup
-	piArchiveIDs       map[string]bool   // under piPurgeMu after startup
-	piCompleteArchives map[string]bool   // complete directories verified at restore or publication
-	piArchiveStamps    map[string]wsmeta.RetiredPiArchiveStamp
+	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
 	piPurgeLoadErr     error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
@@ -556,7 +553,9 @@ type Runner struct {
 	summaryLocks  map[string]*sync.Mutex
 	// closedRows caches immutable closed states under mu, until reopened.
 	// Handed-off snapshots still belong to a terminal and are not cached.
-	closedRows map[string]State
+	closedRows             map[string]State
+	closedHydrationPending map[string]bool
+	closedHydrationRunning bool
 	// parked marks the ids of closed that are open, waiting spawned
 	// children with no loop (runner_park.go): their record stays in closed
 	// so every read of a record sees them, and a wake path rehydrates the

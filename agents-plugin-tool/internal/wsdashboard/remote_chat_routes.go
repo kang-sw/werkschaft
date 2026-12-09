@@ -51,8 +51,16 @@ func (p remoteSessionDirectory) ListSessions() []wsremote.SessionDirectoryEntry 
 }
 
 func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectoryEntry, bool) {
+	return p.getSession(id, true)
+}
+
+func (p remoteSessionDirectory) getSession(id string, demand bool) (wsremote.SessionDirectoryEntry, bool) {
 	if p.d.index != nil {
-		if s, ok := p.d.index.Session(id); ok && p.eligible(s) {
+		lookup := p.d.index.PeekSession
+		if demand {
+			lookup = p.d.index.Session
+		}
+		if s, ok := lookup(id); ok && p.eligible(s) {
 			return p.entry(s), true
 		}
 	}
@@ -231,7 +239,7 @@ func remoteTurnState(snap *wslive.Snapshot) string {
 func (d *Daemon) notifyRemoteSession(replyID string) {
 	if b := d.remoteBridge.Load(); b != nil {
 		b.NotifyDirectoryChanged()
-		if entry, ok := d.RemoteSessionDirectory(nil).GetSession(replyID); ok {
+		if entry, ok := (remoteSessionDirectory{d: d}).getSession(replyID, false); ok {
 			b.NotifyTurnState(replyID, entry.TurnState)
 		}
 	}

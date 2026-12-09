@@ -9,9 +9,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func (r *Runner) Close() {
+	phase := wsstate.BeginStartupPhase()
+	defer func() {
+		if r.opts.Log != nil {
+			phase.Log(r.opts.Log, "agents", "shutdown_runner")
+		}
+	}()
 	r.once.Do(func() {
 		if r.escalations != nil {
 			r.escalations.Close()

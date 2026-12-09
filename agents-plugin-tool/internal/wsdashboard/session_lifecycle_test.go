@@ -61,6 +61,7 @@ func TestSessionLifecycleIndexSidecarAndClockContract(t *testing.T) {
 	}
 	src := newFakeSource()
 	idx, _ := newTestIndex(t, dir, src, &now)
+	t.Cleanup(idx.Close)
 	idx.Refresh()
 	first, ok := idx.Session(reg.ReplyID)
 	if !ok || !first.Hidden || first.Lifecycle != SessionArchived || !first.Live {
@@ -209,7 +210,9 @@ func TestSessionLifecycleClosedMetadataProjection(t *testing.T) {
 			}
 		}
 	}
+	t.Cleanup(idx.Close)
 	idx.Refresh()
+	idx.Settle() // Join cold setup reads before measuring projections.
 	d := &Daemon{index: idx, agents: &closedLifecycleHost{&stubAgentMetaHost{records: map[string]AgentRecordSnapshot{}}}}
 	host := d.agents.(*closedLifecycleHost)
 	for _, s := range sessions {

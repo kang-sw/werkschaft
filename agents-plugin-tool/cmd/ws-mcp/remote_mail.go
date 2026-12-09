@@ -79,7 +79,7 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 		return wsremote.Ineligible
 	}
 	// Explicit indexed closure/stopped state wins even over a retained runner.
-	session, indexed := d.Index().Session(id)
+	session, indexed := d.Index().PeekSession(id)
 	if indexed && !d.RemoteSessionAdmissionAllowed(session) {
 		return wsremote.Ineligible
 	}

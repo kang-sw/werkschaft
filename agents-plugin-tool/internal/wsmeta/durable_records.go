@@ -63,6 +63,26 @@ func (s *Store) DurableAgentRecords(ctx context.Context) ([]DurableAgentRecord, 
 	return records, nil
 }
 
+// DurableAgentRecord reads one private record without scanning session history.
+func (s *Store) DurableAgentRecord(ctx context.Context, replyID string) (DurableAgentRecord, bool, error) {
+	var rec DurableAgentRecord
+	found := false
+	err := s.read(ctx, func(q querier) error {
+		rec = DurableAgentRecord{}
+		found = false
+		err := q.QueryRowContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records WHERE reply_id = ?`, replyID).Scan(&rec.ReplyID, &rec.Backend, &rec.JSON)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		found = err == nil
+		return err
+	})
+	if err != nil {
+		return DurableAgentRecord{}, false, err
+	}
+	return rec, found, nil
+}
+
 // DeleteDurableAgentRecord removes one private record when its conversation
 // is pruned. Settled sessions keep their record until then.
 func (s *Store) DeleteDurableAgentRecord(ctx context.Context, replyID string) error {

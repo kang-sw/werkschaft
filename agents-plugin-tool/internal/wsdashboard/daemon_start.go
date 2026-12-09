@@ -424,7 +424,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}); ok {
 			h.SetLeadLabelInitializer(d.InitializeLeadLabel, func(id string) error { return d.setSessionLabel(id, "") })
 		}
-		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
+		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnHydrated: d.sessionHydrated, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
 			idxOpts.SessionIndex = d.meta
@@ -434,12 +434,17 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			// their liveness is its memory.
 			idxOpts.OwnedLive = h.OwnsLive
 		}
+		if h, ok := opts.Agents.(interface{ OwnsParked(string) bool }); ok {
+			idxOpts.OwnedParked = h.OwnsParked
+		}
 		if h, ok := opts.Agents.(interface {
 			ReconcileClosedRegistration(Registration) Registration
 		}); ok {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
+		d.index.hydrationStop = d.stop
+		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()

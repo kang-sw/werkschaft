@@ -260,7 +260,16 @@ func (d *Daemon) inboxAnswered(w http.ResponseWriter, s Session, status int, ans
 func (d *Daemon) inboxChanged(s Session) {
 	wsinbox.InvalidateNames(sessionInbox(d.dir, s.ReplyID))
 	d.broker.wake(railListRepoKey)
-	if s.HasBoard {
+	// A write can arrive before initial hydration, or with a Session captured
+	// just before that hydration discovered its board. Preserve the full poke
+	// for either case without doing store reads on the inbox notification path.
+	full := s.HasBoard
+	d.index.mu.Lock()
+	if entry := d.index.sessions[s.ReplyID]; entry != nil {
+		full = full || entry.pendingHydration || entry.session.HasBoard
+	}
+	d.index.mu.Unlock()
+	if full {
 		// Answer replay may also change board metadata asynchronously. Retain
 		// the full board poke without coupling it to the replay worker's lock.
 		d.index.Reread(s.ReplyID)
