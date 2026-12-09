@@ -407,7 +407,7 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 		if !ok {
 			return false, errors.New("the session has no durable exec job recorder")
 		}
-		if call.Approval != nil && level == wsfs.AuthorityWorkdirWrite {
+		if call.Approval != nil && level == wsfs.AuthorityWorkdirWrite && c.effectiveApprovalStrategy() != ApprovalStrategyNativeAuto {
 			call.RequireExplicit = true
 		}
 		explicit, err := recorder.recordExecLaunch(ctx, call)
@@ -749,6 +749,17 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
+	// Both fresh and restored tokens bind to the conversation, never a call's key.
+	if c := r.convs[t.id]; c != nil {
+		hello.ApprovalStrategy = func() string {
+			select {
+			case <-t.void:
+				return string(ApprovalStrategyManual)
+			default:
+				return string(c.effectiveApprovalStrategy())
+			}
+		}
+	}
 	return hello, t.void, "", recoveryAttemptID, false
 }
 

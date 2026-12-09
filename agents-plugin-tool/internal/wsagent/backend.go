@@ -162,6 +162,8 @@ type StartSpec struct {
 
 // LeadSpec is what a lead conversation's process starts with.
 type LeadSpec struct {
+	// NativeAutoAllowedTools names explicit Claude MCP rules, never a server-wide grant.
+	NativeAutoAllowedTools []string
 	// RigStudio isolates permission settings for the pack-scoped coauthor. Runtime only.
 	RigStudio bool
 	// DaemonVersion is the running daemon's version, not the plugin starter's.

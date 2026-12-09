@@ -23,6 +23,13 @@ import (
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.sessionConfirmed, c.resumeInputs = false, nil
+	c.setStatus(func() { c.launchedNativeAuto = false })
+	var launchedAuto, installed bool
+	defer func() {
+		if !installed {
+			c.setStatus(func() { c.launchedNativeAuto = false })
+		}
+	}()
 	if mode := c.r.companionLaunchMode(rec); mode != "" {
 		// A held process cannot consume corrected launch flags. As with Studio,
 		// refuse an unsafe holder rather than attaching with widened authority.
@@ -218,6 +225,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			FrameTrace: c.agyFrameTrace,
 			Spawned: func(holderID string, pid int) {
 				spawned = true
+				c.setStatus(func() { c.launchedNativeAuto = launchedAuto })
 				c.update(func(rec *Record) {
 					rec.HolderID, rec.HostPID, rec.HolderSeq = holderID, pid, 0
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
@@ -347,6 +355,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if source == "explicit" {
 		spec.PermissionLevel = level
 		if mode := c.r.permissionPolicy(rec.Backend).nativeMode(level); mode != "" {
+			if c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto {
+				mode = "auto"
+			}
 			spec.Lead.PermissionMode = mode
 		}
 	}
@@ -379,6 +390,24 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
+	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {
+		launchRec := rec
+		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
+		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")
+		allowed, err := c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
+		if err != nil || len(allowed) == 0 {
+			c.spawning = false
+			c.writeRegistration()
+			c.r.revokeToken(rec.ReplyID)
+			if err != nil {
+				return fmt.Errorf("native auto MCP allowlist: %w", err)
+			}
+			return errors.New("native auto requires a nonempty MCP tool allowlist")
+		}
+		spec.ApprovalStrategy = ApprovalStrategyNativeAuto
+		spec.Lead.NativeAutoAllowedTools = allowed
+		launchedAuto = true
+	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false
@@ -417,11 +446,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
-		c.launchedNativeAuto = false
+		c.launchedNativeAuto = launchedAuto
 		if !attach {
 			c.installedLeadSections = sections
 		}
 	})
+	installed = true
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.installedCatalogHash = ""
 	if !attach {

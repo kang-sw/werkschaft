@@ -213,6 +213,9 @@ type Options struct {
 	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
+	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
+	// A configured callback must succeed with a nonempty result before native auto launches.
+	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)

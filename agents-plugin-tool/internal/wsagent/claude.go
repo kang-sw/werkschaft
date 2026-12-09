@@ -223,8 +223,25 @@ func claudeLeadArgs(spec StartSpec) ([]string, error) {
 	}
 	args = append(append(args, plugins...), servers...)
 	// The allowlist goes last: the option takes every following argument.
-	// The rule names the whole server, as a worker's rules name its own
-	// servers (claudeAllowedRules).
+	if spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		allowed := spec.Lead.NativeAutoAllowedTools
+		if len(allowed) == 0 {
+			return nil, fmt.Errorf("native auto requires an explicit MCP tool allowlist")
+		}
+		prefix := "mcp__" + claudeNamePart(ReservedMCPServer) + "__"
+		for _, rule := range allowed {
+			// Exact per-tool names only: broad rules could pre-allow exec
+			// without passing through the native classifier.
+			if !strings.HasPrefix(rule, prefix) || rule == prefix || claudeNamePart(rule) != rule {
+				return nil, fmt.Errorf("native auto requires exact MCP tool rules: %q", rule)
+			}
+			canonical := strings.ReplaceAll(strings.TrimPrefix(rule, prefix), "_", ".")
+			if IsNativeAutoIndirectBlockedExec(canonical) {
+				return nil, fmt.Errorf("native auto cannot pre-allow %s", canonical)
+			}
+		}
+		return append(args, append([]string{"--allowedTools"}, allowed...)...), nil
+	}
 	if spec.Lead.RigStudio {
 		// ask rules precede allow rules; exclude user/project settings and native
 		// process/delegation tools so an inherited grant cannot bypass path checks.
