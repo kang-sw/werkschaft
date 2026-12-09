@@ -38,55 +38,39 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion. Legacy: command, working_dir, shell; do not mix forms.
+     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only).
+     * @brief Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function shell(args: {
-      /**
-       * Your ws session key.
-       */
+      /** Session key. */
       session_key: string;
-      /**
-       * Return exec id immediately (new form).
-       */
+      /** Return immediately. */
       async?: boolean;
-      /**
-       * Shell line (new form).
-       */
+      /** Bash line. */
       cmd?: string;
-      /**
-       * Shell command (legacy form).
-       */
+      /** Legacy shell line; do not mix forms. */
       command?: string;
-      /**
-       * Working dir, default worktree root (new form).
-       */
+      /** Working dir; default root. */
       cwd?: string;
-      /**
-       * Environment variable overlay.
-       */
+      /** Environment overlay. */
       env?: Record<string, string>;
-      /**
-       * Explicit shell executable (legacy form).
-       */
+      /** Legacy shell. */
       shell?: string;
-      /**
-       * Text written to stdin before closing it.
-       */
+      /** Input, then close. */
       stdin?: string;
-      /**
-       * Keep stdin open for exec.write; omit stdin (new form).
-       */
+      /** Keep input open; omit stdin. */
       stdin_open?: boolean;
-      /**
-       * Working dir, default worktree root (legacy form).
-       */
+      /** Legacy working dir. */
       working_dir?: string;
-      /**
-       * Trailing output byte limit for synchronous completion: default 4096, maximum 65536.
-       */
+      /** Output bytes: default 4096, max 65536. */
       max_bytes?: int;
+      /** SSH profile; omit for local. */
+      profile?: string;
+      /** Remote lane; default "default". Requires profile. */
+      lane?: string;
+      /** Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile. */
+      timeout_sec?: int;
     }): string;
   }
 }
@@ -94,47 +78,35 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion.
+     * Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run a program and argv without a shell (read-only workers: allowlisted read commands only).
+     * @brief Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function run(args: {
-      /**
-       * Program name on PATH or path. For shell lines use exec.shell.
-       */
+      /** Program on PATH or path. */
       exe: string;
-      /**
-       * Your ws session key.
-       */
+      /** Session key. */
       session_key: string;
-      /**
-       * Literal argv; no shell parsing.
-       */
+      /** Literal argv. */
       args?: Array<string>;
-      /**
-       * Answer with the exec id at once instead of waiting up to the execution window.
-       */
+      /** Return immediately. */
       async?: boolean;
-      /**
-       * Working directory. Defaults to the session's worktree root; a relative path resolves beneath it.
-       */
+      /** Working dir; default root. */
       cwd?: string;
-      /**
-       * Environment variable overlay.
-       */
+      /** Environment overlay. */
       env?: Record<string, string>;
-      /**
-       * Text written to stdin, which then closes. Stdin closes immediately by default.
-       */
+      /** Input, then close. */
       stdin?: string;
-      /**
-       * Keep stdin open for exec.write. Omit stdin when setting this to true.
-       */
+      /** Keep input open; omit stdin. */
       stdin_open?: boolean;
-      /**
-       * Trailing output byte limit for synchronous completion: default 4096, maximum 65536.
-       */
+      /** Output bytes: default 4096, max 65536. */
       max_bytes?: int;
+      /** SSH profile; omit for local. */
+      profile?: string;
+      /** Remote lane; default "default". Requires profile. */
+      lane?: string;
+      /** Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile. */
+      timeout_sec?: int;
     }): string;
   }
 }
@@ -677,30 +649,5 @@ declare namespace ws {
         stream?: "stdout" | "stderr" | "combined";
       }): string;
     }
-  }
-}
-
-declare namespace ws {
-  namespace exec {
-    /**
-      * Unlocked, no-sync remote inspection (status, GPU, logs), guarded by a process-tree CPU circuit breaker. Heavy work uses exec.locked. Requires write authority.
-      * @tier 0
-      * @dev_only
-      * @brief Unlocked remote inspection with CPU circuit breaker.
-      */
-    function probe(args: {
-      session_key: string;
-      profile: string;
-      cmd?: string;
-      exe?: string;
-      args?: string[];
-      cwd?: string;
-      env?: Record<string, string>;
-      lane?: string;
-      /** Optional wall timeout, integer 0..3600; default 0 disables. */
-      timeout_sec?: int;
-      async?: boolean;
-      max_bytes?: int;
-    }): string;
   }
 }

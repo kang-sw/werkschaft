@@ -74,7 +74,7 @@ func readOnlyRefusedExecForm(tool string, args map[string]any) bool {
 
 func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 	switch tool {
-	case "exec.run", "exec.probe", "exec.locked", "exec.shell", "exec.spawn", "exec.write":
+	case "exec.run", "exec.locked", "exec.shell", "exec.spawn", "exec.write":
 	default:
 		return false
 	}
@@ -102,6 +102,11 @@ func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 func (s *Server) permissionRefusal(tool string, args map[string]any) string {
 	if !s.readOnlyAuthority() {
 		return ""
+	}
+	if tool == "exec.shell" || tool == "exec.run" {
+		if _, present := args["profile"]; present {
+			return fmt.Sprintf("%s: permission denied: remote execution requires write authority (read-only session)", tool)
+		}
 	}
 	level := strings.TrimSpace(s.getenv(wsagent.EnvPermissionLevel))
 	if s.refuseBoundReadOnlyExec(tool) {

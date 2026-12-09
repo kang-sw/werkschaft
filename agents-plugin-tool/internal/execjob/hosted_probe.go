@@ -23,17 +23,17 @@ func (h *Hosted) prepareProbe(req *HostedLaunch) error {
 		return nil
 	}
 	if req.Lock != nil || req.Legacy {
-		return errors.New("exec.probe cannot use a lock or legacy launch")
+		return errors.New("remote exec cannot use a lock or legacy launch")
 	}
 	if req.ReadOnly {
 		return CheckRemoteReadOnly(req, Reach{})
 	}
 	if h.opts.LockBinary == "" {
-		return errors.New("exec.probe: no controller binary configured")
+		return errors.New("remote exec: no controller binary configured")
 	}
 	spec := *req.Probe
 	if spec.Profile == "" {
-		return errors.New("exec.probe: profile is required")
+		return errors.New("remote exec: profile is required")
 	}
 	if err := wslockremote.ValidateProfileName(spec.Profile); err != nil {
 		return err

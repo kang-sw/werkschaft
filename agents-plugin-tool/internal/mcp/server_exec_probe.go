@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -13,17 +12,23 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-func probeLaunchSpec(args map[string]any) (*execjob.ProbeSpec, error) {
+func probeLaunchSpec(toolName string, args map[string]any) (*execjob.ProbeSpec, error) {
 	allowed := map[string]bool{"session_key": true, "profile": true, "cmd": true, "exe": true, "args": true, "cwd": true, "env": true, "lane": true, "timeout_sec": true, "async": true, "max_bytes": true}
+	if toolName == "exec.shell" {
+		delete(allowed, "exe")
+		delete(allowed, "args")
+	} else {
+		delete(allowed, "cmd")
+	}
 	for field := range args {
 		if !allowed[field] {
-			return nil, fmt.Errorf("exec.probe: %s is not permitted", field)
+			return nil, fmt.Errorf("%s: %s is not permitted", toolName, field)
 		}
 	}
 	for _, field := range []string{"lane", "cwd"} {
 		if raw, present := args[field]; present {
 			if _, ok := raw.(string); !ok {
-				return nil, fmt.Errorf("exec.probe: %s must be a string", field)
+				return nil, fmt.Errorf("%s: %s must be a string", toolName, field)
 			}
 		}
 	}
@@ -33,16 +38,16 @@ func probeLaunchSpec(args map[string]any) (*execjob.ProbeSpec, error) {
 		case []any:
 			for _, value := range values {
 				if _, ok := value.(string); !ok {
-					return nil, errors.New("exec.probe: args must be a string array")
+					return nil, fmt.Errorf("%s: args must be a string array", toolName)
 				}
 			}
 		default:
-			return nil, errors.New("exec.probe: args must be a string array")
+			return nil, fmt.Errorf("%s: args must be a string array", toolName)
 		}
 	}
 	if raw, present := args["async"]; present {
 		if _, ok := raw.(bool); !ok {
-			return nil, errors.New("exec.probe: async must be boolean")
+			return nil, fmt.Errorf("%s: async must be boolean", toolName)
 		}
 	}
 	if raw, present := args["env"]; present {
@@ -51,16 +56,16 @@ func probeLaunchSpec(args map[string]any) (*execjob.ProbeSpec, error) {
 		case map[string]any:
 			for _, value := range values {
 				if _, ok := value.(string); !ok {
-					return nil, errors.New("exec.probe: env values must be strings")
+					return nil, fmt.Errorf("%s: env values must be strings", toolName)
 				}
 			}
 		default:
-			return nil, errors.New("exec.probe: env must be an object")
+			return nil, fmt.Errorf("%s: env must be an object", toolName)
 		}
 	}
 	profile, ok := args["profile"].(string)
 	if !ok || profile == "" {
-		return nil, errors.New("exec.probe: profile is required")
+		return nil, fmt.Errorf("%s: profile is required", toolName)
 	}
 	if err := wslockremote.ValidateProfileName(profile); err != nil {
 		return nil, err
@@ -71,12 +76,12 @@ func probeLaunchSpec(args map[string]any) (*execjob.ProbeSpec, error) {
 		return nil, err
 	}
 	if _, ok := profiles[profile]; !ok {
-		return nil, fmt.Errorf("exec.probe: unknown remote profile %q", profile)
+		return nil, fmt.Errorf("%s: unknown remote profile %q", toolName, profile)
 	}
 	_, cmd := args["cmd"]
 	_, exe := args["exe"]
 	if cmd == exe {
-		return nil, errors.New("exec.probe: exactly one of cmd or exe is required")
+		return nil, fmt.Errorf("%s: exactly one of cmd or exe is required", toolName)
 	}
 	field := "exe"
 	if cmd {
@@ -84,10 +89,10 @@ func probeLaunchSpec(args map[string]any) (*execjob.ProbeSpec, error) {
 	}
 	value, ok := args[field].(string)
 	if !ok || strings.TrimSpace(value) == "" {
-		return nil, errors.New("exec.probe: payload must not be empty")
+		return nil, fmt.Errorf("%s: payload must not be empty", toolName)
 	}
 	if _, ok := args["args"]; ok && !exe {
-		return nil, errors.New("exec.probe: args requires exe")
+		return nil, fmt.Errorf("%s: args requires exe", toolName)
 	}
 	timeout, err := exactIntegerArgument(args, "timeout_sec", 0)
 	if err != nil {

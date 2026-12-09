@@ -17,11 +17,11 @@ func TestHostedProbeIndependentAndDurable(t *testing.T) {
 	defer fx.h.Close()
 	fx.h.opts.LockBinary = "/native/ws-mcp"
 	root := t.TempDir()
-	v, err := fx.h.Launch(context.Background(), make(chan struct{}), HostedLaunch{Owner: "lead", Tool: "exec.probe", Root: root, Cwd: root, Argv: []string{"target-only-program", "status"}, Async: true, Probe: &ProbeSpec{Profile: "builder", Project: "project"}})
+	v, err := fx.h.Launch(context.Background(), make(chan struct{}), HostedLaunch{Owner: "lead", Tool: "exec.run", Root: root, Cwd: root, Argv: []string{"target-only-program", "status"}, Async: true, Probe: &ProbeSpec{Profile: "builder", Project: "project"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.LockDomain != "" || v.LockProfile != "" || v.ProbeProfile != "builder" || v.Tool != "exec.probe" {
+	if v.LockDomain != "" || v.LockProfile != "" || v.ProbeProfile != "builder" || v.Tool != "exec.run" {
 		t.Fatalf("%+v", v)
 	}
 	spawn := fx.holders.spawnOf(v.HolderID)
