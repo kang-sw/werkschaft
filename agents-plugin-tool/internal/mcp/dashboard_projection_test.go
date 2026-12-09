@@ -259,3 +259,37 @@ func TestDashboardRecordModesAvoidUnneededBoardReads(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardSessionUnheldAcknowledgements(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	state := wswhiteboard.State{Items: []wswhiteboard.Item{
+		{ID: 1, Topic: "t", Class: "policy", Status: "open"},
+		{ID: 2, Topic: "t", Class: "technical", Status: "open"},
+		{ID: 3, Topic: "t", Class: "announced", Status: "open"},
+		{ID: 4, Topic: "t", Class: "announced", Status: "answered"},
+	}, Counter: 4}
+	dir := f.s.sessions.boards.dashboardDir
+	if err := f.s.sessions.boards.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := wswhiteboard.CreateBoardDB(f.pageDir(), &state, wswhiteboard.BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetHold(2, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewWhiteboardStores(dir, nil)
+	t.Cleanup(func() { _ = registry.Close() })
+	src := dashboardPageSource(t, nil, registry)
+	got, ok, err := src.ReadSession(wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root})
+	if err != nil || !ok {
+		t.Fatalf("read: %v %v", ok, err)
+	}
+	if got.CountPolicy != 1 || got.OpenAskIDs != "1" || got.CountUnheldAcks != 1 || got.OpenAckIDs != "3" {
+		t.Fatalf("counts: %+v", got)
+	}
+}

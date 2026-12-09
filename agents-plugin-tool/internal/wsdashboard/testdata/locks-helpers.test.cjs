@@ -1657,3 +1657,23 @@ test('future-filtered samples recover after clock catch-up and before later appe
   assert.equal(env.lkSeriesIndexed(ring), index);
   assert.equal(work, 0);
 });
+
+test('detached bar substitutes executing worktree and retains secondary context', () => {
+  const v = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), v);
+  const it = {cwd: 'D:/r/.ws-worktrees/MyApp/cargo-growing-stinger/src', session_path: {root_dir: 'MyApp', branch: 'strata', lead_label: 'Lead', subagents: ['worker']}};
+  assert.equal(v.lkBarParts(it).branch, 'strata');
+  assert.equal(v.lkBarParts(it).root, 'MyApp');
+  assert.equal(v.lkItemSub(it), 'cargo-growing-stinger · src · +1');
+  it.session_path.branch = '';
+  it.session_path.detached = true;
+  assert.equal(v.lkBarParts(it).branch, 'cargo-growing-stinger');
+  assert.equal(v.lkItemSub(it), 'src · +1');
+  assert.match(v.lkSessionFullChain(it), /cargo-growing-stinger/);
+  it.cwd = '';
+  it.session_path.worktree = 'fallback-wt';
+  assert.equal(v.lkBarParts(it).branch, 'fallback-wt');
+  assert.equal(ctx.lkMatch('all', 'fallback-wt', 'history', it), true);
+  it.session_path.detached = false;
+  assert.equal(v.lkBarParts(it).branch, '');
+});

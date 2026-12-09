@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>파일 탐색기 — 자세히 보기 정렬 · 기간 묶어보기 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="mk-bar" role="toolbar" aria-label="목업 제어">
+  <div class="mk-grp"><span class="mk-lbl">테마</span>
+    <div class="mk-seg" id="seg-theme">
+      <button type="button" data-theme-set="dark" aria-pressed="true">Dark</button>
+      <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+    </div></div>
+  <div class="mk-grp"><span class="mk-lbl">폭 모드</span>
+    <div class="mk-seg" id="seg-width">
+      <button type="button" data-width="wide" aria-pressed="true">전체 탐색기 (1120px)</button>
+      <button type="button" data-width="narrow" aria-pressed="false">좁은 카드 (540px)</button>
+    </div></div>
+  <div class="mk-grp"><span class="mk-lbl">시나리오</span>
+    <div class="mk-seg" id="seg-scenario">
+      <button type="button" data-scenario="normal" aria-pressed="true">일반 프로젝트</button>
+      <button type="button" data-scenario="more" aria-pressed="false">2,000건 초과 (more: true)</button>
+      <button type="button" data-scenario="grouped" aria-pressed="false">기간 묶어보기 미리보기</button>
+    </div></div>
+  <div class="mk-grp"><span class="mk-lbl">크기 단위</span>
+    <div class="mk-seg" id="seg-unit">
+      <button type="button" data-unit="auto" aria-pressed="true">자동 (KB/MB)</button>
+      <button type="button" data-unit="kb" aria-pressed="false">KB 고정</button>
+    </div></div>
+  <button type="button" class="mk-btn" id="btn-fail" title="다음 목록 요청을 실패시켜 오류 상태를 확인합니다">오류 상태 보기</button>
+  <div class="mk-readout" id="readout" aria-live="polite"></div>
+</header>
+
+<main class="mk-stage" id="stage" data-w="wide">
+  <div class="mk-frame" id="explorer-host"></div>
+</main>
+
+<aside class="mk-note">
+  기준 시각 <b>2026-12-18 14:30 KST</b> (금) 고정 · 주 시작 일요일 · 묶음 우선순위: 오늘 &gt; 어제 &gt; 이번 주 초 &gt; 지난 주 &gt; 이번 달 초 &gt; 지난 달 &gt; 올해 초 &gt; 오래 전 (빈 묶음은 생략).
+  <ul>
+    <li>자세히: 열 머리글 클릭으로 즉시 정렬(재요청 없음). 1번째 클릭 = 기본 방향, 2번째 = 반대 방향, 3번째 = 정렬 해제(기본 순서). 폴더는 항상 먼저, 이름 동률은 대소문자 무시.</li>
+    <li>목록·아이콘·갤러리·열: 이름 정렬(오름/내림)만 적용. 자세히 보기의 정렬·묶기는 보관되어 돌아오면 복원됩니다.</li>
+    <li>묶어보기: 보기(<code>sliders-horizontal</code>) 팝업 → 묶어보기 → 수정한 날짜(기간별).</li>
+  </ul>
+</aside>
+
+<script src="./mock-api.js"></script>
+<script src="./sort-group.js"></script>
+<script src="./explorer.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
