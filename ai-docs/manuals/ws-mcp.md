@@ -51,7 +51,9 @@ Descriptions reach the rows through harness-stream previews, not per-call
 debug logging. Previews use the same key list and prefer the description in
 running and completed tool rows; the Claude hook places these keys before
 ordinary flattened arguments so truncation does not hide them. Existing
-masking and display limits still apply.
+masking and display limits still apply. Callers write these values in English
+regardless of the conversation's language, matching the English descriptions
+in the tool schemas.
 
 This is T0 for existing calls: no summary is required and no store shape
 changes. It does not make old binaries accept metadata: their precheck rejects

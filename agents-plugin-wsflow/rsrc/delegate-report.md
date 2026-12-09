@@ -17,6 +17,7 @@ resume: <what you do once answered; follow-ups come to this agent>   # blocked, 
 omitted: <scope you left undone, and why> | none
 ```
 
+- Write all reports and outputs in English regardless of input language.
 - Adding a needed adjacent helper or test file is within scope. If work grows
   beyond the assignment's outcome, stop before it; `blocked`.
 - A second failure with the same root cause → stop; `blocked`.
