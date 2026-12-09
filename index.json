@@ -540,6 +540,9 @@
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
       "registered_at": "2026-12-09T08:08:26Z"
     },
+    "261209-feat-lock-monitor-trace-dump-and-lane-fallback": {
+      "registered_at": "2026-12-09T13:28:59Z"
+    },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
     },
