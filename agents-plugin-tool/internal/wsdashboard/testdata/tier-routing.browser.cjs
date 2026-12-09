@@ -745,6 +745,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // Remove the legacy bundle after its inbound pointer has been removed.
     await openEditor('[data-node=pi-user]');
     await panel.locator('.tr-delete').click();
+    // The preview replaces the graph and its inbound reference metadata together.
+    await card.locator('.node[data-node=pi-user]').waitFor({ state: 'detached' });
     await openEditor('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]');
     assert.equal(await modal.locator('.tr-delete').isEnabled(), true);
     await holdDelete(modal.locator('.tr-delete'));
@@ -909,7 +911,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
       assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the bar never leaves the card bounds at max scroll');
       console.log('sticky bar: card is the section tail; the bar stays bound to its bottom');
     }
-    // Cleanup: discard the draft so the section stays clean for what follows.
+    // Cleanup: close the inspector before scrolling the dock back into view.
+    await closePanel();
+    // Discard the draft so the section stays clean for what follows.
     await card.locator('.tr-discard').click();
     await settle(300);
     assert.equal(await card.locator('.dirty.on').count(), 0, 'discard restores the clean docked bar');
@@ -971,7 +975,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await settle(600);
     assert.equal(posts.length, 1, JSON.stringify(posts));
     assert.equal(posts[0].body.model, pick.model);
-    assert.equal(JSON.stringify(posts[0].body).includes(pick.name), false, 'the launch carries concrete fields, no tier name');
+    assert.equal(posts[0].body.tier_bundle, pick.name);
+    assert.equal('tier' in posts[0].body, false, 'the launch carries concrete fields, no tier token');
+    assert.equal('tier_resolution' in posts[0].body, false, 'resolution stays out of the launch payload');
     console.log('picker: saved bundles fill harness/model/effort; launch stays concrete');
 
     assert.deepEqual(overflowCases, [], 'horizontal overflow stays in graph scroller');

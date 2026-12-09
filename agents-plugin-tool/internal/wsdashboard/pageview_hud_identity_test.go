@@ -82,7 +82,9 @@ func TestHUDIdentityPageReaderResidentOnly(t *testing.T) {
 	pages.setPage("owner", PageContent{})
 	writeTestReg(t, dir, Registration{ReplyID: "owner", Project: dir, Harness: "claude", Hosted: true, Agent: true, RegisteredAt: stampFor(testNow)})
 	idx := NewIndex(IndexOptions{Dir: dir, Source: pages, Now: func() time.Time { return testNow }})
+	t.Cleanup(idx.Close)
 	idx.Refresh()
+	idx.Settle()
 	host := &hudIdentityHost{stubRecordOnlyAgentHost: &stubRecordOnlyAgentHost{records: map[string]AgentRecordSnapshot{
 		"owner": {Lead: true}, "child": {Playbook: "explore", Role: "reviewer", Authority: "read-only"},
 	}}}

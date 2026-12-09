@@ -33,6 +33,20 @@ var cssModules = []struct {
 // those modules may both define it. A new module joining the class is a new
 // collision and fails.
 var allowedCSSOverlaps = map[string]string{
+	"d-min dashboard,whiteboard":             "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"entry-body dashboard,whiteboard":        "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"entry-panel-head dashboard,whiteboard":  "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"entry-panel-tools dashboard,whiteboard": "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"historical dashboard,whiteboard":        "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"pchev dashboard,whiteboard":             "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"pfprev dashboard,whiteboard":            "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"wb-pair-reply dashboard,whiteboard":     "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"wb-paired-b dashboard,whiteboard":       "dashboard-board.css overrides the shared page-stream.css paired-panel sheet markup",
+	"re dashboard,whiteboard":                "dashboard-conv-turns.css and page-fold.css style reply-chip descendants within their own scopes",
+	"pid dashboard,whiteboard":               "dashboard-conv-turns.css and page-fold.css scope pid to reply-chip descendants",
+	"ttl dashboard,whiteboard":               "dashboard-conv-turns.css and page-fold.css scope ttl to reply chips; dashboard-daemon-confirm.css scopes ttl buttons",
+	"pending dashboard,whiteboard":           "dashboard-conv-turns.css and page-fold.css scope pending reply chips; dashboard-rail-leads.css scopes pending permission rows",
+
 	"wsv-view dashboard,whiteboard":        "compact conversation layout intentionally sizes the shared whiteboard ws-view renderer inside lead message bubbles",
 	"wb-tbar-actions dashboard,whiteboard": "dashboard decorates the shared whiteboard topic action wrapper",
 	"d-max dashboard,whiteboard":           "shared dashboard maximize control in whiteboard panel headers",

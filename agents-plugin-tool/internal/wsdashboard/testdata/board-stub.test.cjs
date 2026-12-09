@@ -411,7 +411,7 @@ test('boardJump to a target inside a stub body waits for the fill, then jumps', 
     virtualHydrateForTarget: id => { events.push('hydrate:' + id); return false; },
     boardStubWait: () => (Object.keys(nodes).length ? null : new Promise(r => { resolveFill = r; })),
   });
-  vm.runInContext(func(readAssetSource('wsdashboard', 'dashboard.js'), 'boardJump'), context);
+  vm.runInContext(func(readAssetSource('wsdashboard', 'dashboard.js'), 'cancelBoardJump') + func(readAssetSource('wsdashboard', 'dashboard.js'), 'boardJump'), context);
   assert.equal(context.boardJump('item-44'), true, 'the jump is handled while the stubs fill');
   assert.deepEqual(events.filter(e => e.startsWith('scroll')), []);
   nodes['item-44'] = target('item-44');
