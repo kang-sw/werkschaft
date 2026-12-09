@@ -148,7 +148,7 @@
   // fallback: an absent body time stays unknown in the gutter.
   function bodyText(at, now) {
     var ms = at ? Date.parse(at) : NaN;
-    if (!isFinite(ms)) return wsT("js.wb.body.unknown");
+    if (!isFinite(ms) || ms <= 0) return wsT("js.wb.body.unknown");
     if (now === undefined) now = Date.now();
     return wsT("js.wb.body.updated", text(ms, now));
   }
@@ -156,7 +156,9 @@
     if (document.hidden || document.documentElement.hasAttribute("data-animation-paused")) return;
     var now = Date.now();
     Array.prototype.forEach.call(root.querySelectorAll("time.tago[data-at]"), function (t) {
-      put(t, text(+t.getAttribute("data-at"), now));
+      var at = +t.getAttribute("data-at");
+      if (!isFinite(at) || at <= 0) return;
+      put(t, text(at, now));
     });
     Array.prototype.forEach.call(root.querySelectorAll("[data-body-age]"), function (t) {
       if (t.wbBodyAgePinned) return;
@@ -168,12 +170,12 @@
     // History clocks retain the exact server stamp while their labels age.
     Array.prototype.forEach.call(root.querySelectorAll("time.entry-at[data-at]"), function (t) {
       var raw = t.getAttribute("data-at"), at = +raw;
-      if (!raw || !isFinite(at)) return;
+      if (!raw || !isFinite(at) || at <= 0) return;
       put(t, text(at, now));
     });
     Array.prototype.forEach.call(root.querySelectorAll(".wb-range-at[data-from-at][data-to-at]"), function (t) {
       var from = t.getAttribute("data-from-at"), to = t.getAttribute("data-to-at");
-      if (!from || !to || !isFinite(+from) || !isFinite(+to)) return;
+      if (!from || !to || !isFinite(+from) || !isFinite(+to) || +from <= 0 || +to <= 0) return;
       var a = text(+from, now), b = text(+to, now);
       put(t, a === b ? a : a + "–" + b);
     });

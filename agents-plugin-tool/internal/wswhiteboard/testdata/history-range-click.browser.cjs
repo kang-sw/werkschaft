@@ -51,6 +51,20 @@ const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs
       return [label.textContent, label.title, label.dataset.fromAt, label.dataset.toAt];
     });
     assert.deepEqual(range, ['1d ago', '2026-12-08 12:00 – 13:00', '1000', '2000']);
+    const undated = await page.evaluate(() => {
+      const results = [];
+      for (const at of ['', '0', '-1', 'invalid', 'Infinity']) {
+        const fold = document.createElement('details');
+        fold.innerHTML = '<summary><span class="lbl"></span></summary>' +
+          '<article class="wb-entry"><time class="entry-at" data-at="'+at+'">unknown</time></article>' +
+          '<article class="wb-entry"><time class="entry-at" data-at="2000" data-stamp="2026-12-08 13:00">13:00</time></article>';
+        window.rangeLabelTest(fold, '', '13:00');
+        const label = fold.querySelector('.wb-range-at');
+        results.push([label.hasAttribute('data-from-at'), label.hasAttribute('data-to-at'), label.title]);
+      }
+      return results;
+    });
+    for (const result of undated) assert.deepEqual(result, [false, false, '']);
     console.log('PASS Chromium focus and dynamic fold range assertions');
   } finally {
     await browser.close();

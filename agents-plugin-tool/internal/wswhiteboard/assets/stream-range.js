@@ -365,7 +365,8 @@
       var stampTo = lastTime && lastTime.getAttribute('data-stamp') || '';
       var rangeNode = fold.ownerDocument.createElement('span');
       rangeNode.className = 'wb-range-at';
-      if (first && lastTime) {
+      var fromAt = first && +first.getAttribute('data-at'), toAt = lastTime && +lastTime.getAttribute('data-at');
+      if (isFinite(fromAt) && fromAt > 0 && isFinite(toAt) && toAt > 0 && stampFrom && stampTo) {
         rangeNode.setAttribute('data-from-at', first.getAttribute('data-at'));
         rangeNode.setAttribute('data-to-at', lastTime.getAttribute('data-at'));
         if (stampFrom && stampTo) rangeNode.title = stampFrom + ' – ' + (stampFrom.slice(0, 10) === stampTo.slice(0, 10) ? stampTo.slice(11) : stampTo);
