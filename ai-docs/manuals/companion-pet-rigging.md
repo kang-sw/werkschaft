@@ -372,8 +372,11 @@ host actuator foundation. MixerState.breakout and the directed beats of
 resolvable clips drive it, and it is available to every pack.
 
 Frame-rate tiers: breakout (60 fps) over active (30 fps: a playing one-shot
-clip, a laptop swap, the knock FX, or speech) over idle (6 fps once 5 s pass
-without activity).
+clip, a non-resting loop, typing from shared inputState, a pending laptop
+swap, knock FX, or speech) over idle (6 fps after 90 s without activity).
+Resting loops (idle, idle_relaxed, sleepy, sleepy_deep) permit idle cadence;
+other loops stay active while unfinished, unheld, not fading out, and weighted
+above zero. Speech ending also resets the activity clock.
 
 createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
 and four ordered overlays retain each clip's mask and blend mode. Identity is

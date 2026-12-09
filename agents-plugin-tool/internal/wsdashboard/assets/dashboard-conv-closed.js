@@ -20,18 +20,20 @@
     mermaid(scope);
     math(scope);
   }
-  function loadClosed(btn) {
+  function loadClosed(btn, attempt) {
+    if (attempt && attempt.cancelled) return Promise.resolve(false);
     if (!window.fetch || btn.disabled) return;
     btn.disabled = true;
     var from = +btn.getAttribute("data-closed-next"), images = boardImageStamp(), gen = boardSwapGen, session = rid;
-    return fetch("/s/" + session + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+    var activeTail = btn;
+    var loading = fetch("/s/" + session + "/closed?from=" + from, { credentials: "same-origin", signal: attempt && attempt.controller ? attempt.controller.signal : undefined, cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (res) {
-      if (!btn.isConnected || gen !== boardSwapGen || session !== rid || +btn.getAttribute("data-closed-next") !== from) {
+      if ((attempt && attempt.cancelled) || !btn.isConnected || gen !== boardSwapGen || session !== rid || +btn.getAttribute("data-closed-next") !== from) {
         btn.disabled = false; return false;
       }
-      if (images !== boardImageStamp()) { btn.disabled = false; return loadClosed(btn); }
+      if (images !== boardImageStamp()) { btn.disabled = false; return attempt ? false : loadClosed(btn); }
       var page = frag(res.html || "").firstElementChild;
       if (!page) { btn.disabled = false; return false; }
       var pending = q("section.topic[data-topic], .closed-slot[data-slot]", page);
@@ -40,6 +42,8 @@
       pending.forEach(function (t) { t.parentNode.removeChild(t); });
       var committed = 0, mounted = false;
       tailBtn.disabled = true;
+      activeTail = tailBtn;
+      tailBtn.wbClosedLoad = loading;
       function cursor() {
         var more = finalMore + pending.length;
         tailBtn.setAttribute("data-closed-next", String(from + committed));
@@ -48,8 +52,8 @@
       }
       return new Promise(function (resolve, reject) {
         function batch() {
-          if (gen !== boardSwapGen || session !== rid || (mounted ? !page.isConnected : !btn.isConnected)) {
-            tailBtn.disabled = false; resolve(false); return;
+          if ((attempt && attempt.cancelled) || gen !== boardSwapGen || session !== rid || (mounted ? !page.isConnected : !btn.isConnected)) {
+            btn.disabled = false; tailBtn.disabled = false; resolve(false); return;
           }
           var kept = boardKeep(), jank = window.WsJank;
           var tok = jank ? jank.begin("board", { op: "closed-topics:batch", count: Math.min(2, pending.length) }, true) : null;
@@ -88,4 +92,10 @@
         requestAnimationFrame(batch);
       });
     }).catch(function () { btn.disabled = false; return false; });
+    btn.wbClosedLoad = loading;
+    loading.then(function () {
+      if (btn.wbClosedLoad === loading) delete btn.wbClosedLoad;
+      if (activeTail.wbClosedLoad === loading) delete activeTail.wbClosedLoad;
+    });
+    return loading;
   }

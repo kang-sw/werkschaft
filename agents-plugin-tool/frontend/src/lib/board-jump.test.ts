@@ -76,3 +76,38 @@ test("unknown board targets stop after closed loading fails", async () => {
   assert.equal(viewport.commits.length, viewport.tokens.length, "every beginUpdate commits exactly once");
   assert.deepEqual(viewport.commits, viewport.tokens, "commitUpdate receives its own beginUpdate batch");
 });
+test("missing anchors stop at ten archive pages", async () => {
+  const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+  const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
+  let pages = 0;
+  runInNewContext(source + '; boardJump("e999");', {
+    window: {}, doc: { body: { classList: { contains: () => false } } }, grid: false,
+    $: () => null, boardQ: () => [{ disabled: false }],
+    loadClosed: async () => { pages++; return true; }, BoardViewport: viewportStub().BoardViewport,
+  });
+  for (let i = 0; i < 40; i++) await Promise.resolve();
+  assert.equal(pages, 10);
+});
+
+for (const cancel of ['boardJump("topic-aa")', 'cancelBoardJump()']) {
+  test(`pending jump is cancelled by ${cancel}`, async () => {
+    const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+    const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
+    let finish!: (value: boolean) => void;
+    let pages = 0;
+    let signal: AbortSignal | undefined;
+    const context = {
+      AbortController, window: {}, doc: { body: { classList: { contains: () => false } } }, grid: false,
+      $: () => null, boardQ: () => [{ disabled: false }],
+      loadClosed: (_btn: unknown, attempt: {controller: AbortController}) => {
+        pages++; signal = attempt.controller.signal;
+        return new Promise<boolean>(resolve => { finish = resolve; });
+      }, BoardViewport: viewportStub().BoardViewport,
+    };
+    runInNewContext(source + '; boardJump("e999"); ' + cancel, context);
+    assert.equal(signal?.aborted, true);
+    finish(true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    assert.equal(pages, 1, "stale result must not retry or navigate");
+  });
+}

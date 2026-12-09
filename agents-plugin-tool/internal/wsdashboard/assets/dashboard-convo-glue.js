@@ -32,6 +32,7 @@
   }
   function ctabDot() { return doc.querySelector('#conv-sys-group [data-tab-id="main"] .tdot'); }
   function setTab(t) {
+    if (t !== "board") cancelBoardJump();
     grid.setAttribute("data-tab", t);
     q("#tabbar [data-tab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-tab") === t)); });
     cvSyncUnified();
