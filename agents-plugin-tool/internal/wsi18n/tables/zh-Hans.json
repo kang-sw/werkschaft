@@ -157,7 +157,6 @@
   "entry.ui.scope": "项目范围：{0}",
   "entry.ui.search": "搜索项目：“{0}”",
   "entry.ui.view": "项目视图：{0}",
-  "entry.whiteboard": "已提交白板更新",
   "entry.whiteboard.norecap": "摘要不可用",
   "entry.whiteboard.panel": "面板",
   "entry.whiteboard.preview.diagram": "图表",

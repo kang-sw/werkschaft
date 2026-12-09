@@ -157,7 +157,6 @@
   "entry.ui.scope": "items scope: {0}",
   "entry.ui.search": "searched items for “{0}”",
   "entry.ui.view": "items view: {0}",
-  "entry.whiteboard": "Committed whiteboard update",
   "entry.whiteboard.norecap": "Recap unavailable",
   "entry.whiteboard.panel": "Panel",
   "entry.whiteboard.preview.diagram": "Diagram",

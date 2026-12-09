@@ -157,7 +157,6 @@
   "entry.ui.scope": "項目範圍：{0}",
   "entry.ui.search": "搜尋項目：「{0}」",
   "entry.ui.view": "項目檢視：{0}",
-  "entry.whiteboard": "已提交白板更新",
   "entry.whiteboard.norecap": "摘要無法使用",
   "entry.whiteboard.panel": "面板",
   "entry.whiteboard.preview.diagram": "圖表",
