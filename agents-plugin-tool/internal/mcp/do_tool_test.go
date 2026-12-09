@@ -772,7 +772,8 @@ func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					for _, callExpr := range []string{`ws.path_generate`, `ws.path.generate`} {
-						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]}).trim();
+						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]});
+if (p.endsWith("\n") || p.endsWith("\r")) throw new Error("path.generate returned a trailing line ending");
 ws.path_write({path:p, content:"written via do\n"});
 return p;`, callExpr))
 						got, ok := doValue(t, resp).(string)
@@ -791,7 +792,8 @@ return p;`, callExpr))
 
 	t.Run("explicit-outer-non-hosted", func(t *testing.T) {
 		s, key := doTestServer(t)
-		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]}).trim();
+		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]});
+if (p.endsWith("\n") || p.endsWith("\r")) throw new Error("path.generate returned a trailing line ending");
 ws.path.write({path:p, content:"worker ok\n"});
 return p;`)
 		got, ok := doValue(t, resp).(string)

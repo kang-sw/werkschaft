@@ -19,6 +19,9 @@ func normalizeGeneratedPathKey(path string) string {
 }
 
 func normalizeGeneratedPathKeyForOS(path string, isWindows bool) string {
+	// Accept paths pasted from the legacy newline-terminated path.generate
+	// response without stripping legitimate spaces from a filename.
+	path = strings.Trim(path, "\r\n")
 	if !isWindows || path == "" {
 		return path
 	}
