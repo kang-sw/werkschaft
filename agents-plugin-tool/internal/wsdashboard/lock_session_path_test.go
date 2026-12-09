@@ -107,7 +107,7 @@ func TestLockSessionPathDetachedCycleAndExternal(t *testing.T) {
 	d, _, host := lockPathFixture(t)
 	d.addLockPathSession("detached", "/work/wt-detached", "", "Lead D")
 	got := d.lockSessionHierarchy("detached")
-	if got == nil || got.Branch != "" || got.RootDir != "devenv" || got.LeadLabel != "Lead D" {
+	if got == nil || got.Branch != "" || !got.Detached || got.Worktree != "wt-detached" || got.RootDir != "devenv" || got.LeadLabel != "Lead D" {
 		t.Fatalf("detached: %+v", got)
 	}
 	// A parent cycle terminates and still reports the labels it saw.
@@ -146,5 +146,29 @@ func TestLockSessionPathOmittedForExternalHolders(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(v.History[0]); strings.Contains(string(raw), "session_path") {
 		t.Fatal(string(raw))
+	}
+}
+
+func TestLockSessionPathRootEvidence(t *testing.T) {
+	for _, common := range []string{`D:\Repos\MyApp\.git`, "D:/Repos/MyApp/.git/", `D:\Repos\MyApp\.git\worktrees\wt1`} {
+		d, _, _ := lockPathFixture(t)
+		d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: "/work/worktree-261019-1353", GitCommonDir: common, Branch: "strata"}, Label: "Lead"}}
+		got := d.lockSessionHierarchy("lead")
+		if got.RootDir != "MyApp" || got.Branch != "strata" || got.Detached {
+			t.Fatalf("%q: %+v", common, got)
+		}
+	}
+	d, _, _ := lockPathFixture(t)
+	for _, project := range []string{"/work/wt-a", "D:/Repos/.ws-worktrees/devenv/wt-name"} {
+		d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: project, Detached: true}}}
+		got := d.lockSessionHierarchy("lead")
+		if got.RootDir != "devenv" {
+			t.Fatalf("%s: %+v", project, got)
+		}
+	}
+	d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: "/unloaded/wt", Detached: true, Branch: "stale"}}}
+	got := d.lockSessionHierarchy("lead")
+	if !got.Detached || got.Branch != "" || got.Worktree != "wt" {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -33,7 +33,12 @@ func (d *Daemon) MailHierarchy(viewerRoot, replyID, label string) string {
 // worktree entry (a detached HEAD has no branch), then the last known snapshot,
 // then the registration's captured branch.
 func (d *Daemon) mailBranch(replyID string, reg Registration) string {
-	branch := reg.Branch
+	branch, _ := d.mailGitState(replyID, reg)
+	return branch
+}
+
+func (d *Daemon) mailGitState(replyID string, reg Registration) (string, bool) {
+	branch, detached := reg.Branch, reg.Detached
 	branchKnown := false
 	if d.rail != nil {
 		d.rail.mu.Lock()
@@ -41,7 +46,7 @@ func (d *Daemon) mailBranch(replyID string, reg Registration) string {
 			for _, entry := range repo.Entries {
 				if normalizeMailboxDir(entry.Path) == normalizeMailboxDir(reg.Project) {
 					branchKnown = true
-					branch = entry.Branch
+					branch, detached = entry.Branch, entry.Detached
 					if entry.Detached {
 						branch = ""
 					}
@@ -52,19 +57,22 @@ func (d *Daemon) mailBranch(replyID string, reg Registration) string {
 	}
 	if !branchKnown && d.snapshots != nil {
 		if snap := d.snapshots.lastKnown(d.dir, replyID); snap != nil && snap.Repo != nil {
-			branch = snap.Repo.Branch
+			branch, detached = snap.Repo.Branch, snap.Repo.Detached
 			if snap.Repo.Detached {
 				branch = ""
 			}
 		}
 	}
-	return branch
+	if detached {
+		branch = ""
+	}
+	return branch, detached
 }
 
 func mailRepoRoot(reg Registration) string {
 	common := strings.TrimRight(strings.ReplaceAll(reg.GitCommonDir, `\`, "/"), "/")
-	if strings.HasSuffix(common, "/.git") {
-		return strings.TrimSuffix(common, "/.git")
+	if i := strings.Index(common+"/", "/.git/"); i >= 0 {
+		return common[:i]
 	}
 	return ""
 }
