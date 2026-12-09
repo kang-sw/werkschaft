@@ -21,7 +21,6 @@
     medium: { low: "lo", medium: "med", high: "hi", xhigh: "xh", max: "max" },
     narrow: { low: "L", medium: "M", high: "H", xhigh: "XH", max: "MX" }
   };
-  var HARNESS_CODE = { claude: "Cl", codex: "Co", agy: "Ag", pi: "Pi", werk: "Wk", openrouter: "Or" };
   var ICONS = {
     send: [["path", { d: "M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z" }], ["path", { d: "M7.6 9.1l5.9-6.3" }]],
     mic: [["rect", { x: "5.6", y: "2.2", width: "4.8", height: "7.4", rx: "2.4" }], ["path", { d: "M3.4 7.6a4.6 4.6 0 0 0 9.2 0M8 12.2v2M5.8 14.2h4.4" }]],
@@ -144,10 +143,6 @@
     if (!e || tier === "wide") return e;
     var map = EFFORT[tier === "medium" ? "medium" : "narrow"];
     return map[e] || (tier === "medium" ? e : e.slice(0, 2).toUpperCase());
-  }
-  function harnessCode(h) {
-    var k = String(h || "").toLowerCase();
-    return HARNESS_CODE[k] || (k ? k.slice(0, 2).charAt(0).toUpperCase() + k.slice(1, 2) : "?");
   }
   // fitSuffix keeps the tail of full ("…claude-sonnet-4-6"): the longest
   // suffix for which fits(candidate) holds, binary searched.
@@ -278,7 +273,7 @@
     hb.hidden = true;
     hb.setAttribute("aria-haspopup", "dialog");
     hb.setAttribute("aria-expanded", "false");
-    var emb = inst.emblem = mk(doc, "span", "hud-emblem cc-emblem");
+    var emb = inst.emblem = mk(doc, "span", "hud-emblem hb cc-emblem");
     hb.append(emb);
     var mb = inst.modelBtn = btn(doc, "cc-model");
     mb.setAttribute("aria-haspopup", "dialog");
@@ -322,7 +317,7 @@
       agb.setAttribute("aria-expanded", "false");
       var node = mk(doc, "span", "hud-node");
       node.dataset.state = "tool";
-      var agEm = inst.agEmblem = mk(doc, "span", "hud-emblem");
+      var agEm = inst.agEmblem = mk(doc, "span", "hud-emblem hb");
       node.append(mk(doc, "span", "hud-ring"), agEm);
       var agN = inst.agCount = mk(doc, "span", "hud-folded tnum");
       agb.append(node, agN);
@@ -392,7 +387,6 @@
       hb.hidden = !st.harness;
       if (st.harness) {
         emb.dataset.h = st.harness;
-        setText(emb, harnessCode(st.harness));
         var hl = tr("js.cc.harness", "Harness: {0}", st.harness);
         hb.title = hl; hb.setAttribute("aria-label", hl);
       }
@@ -440,7 +434,6 @@
       if (n <= 0) { inst.agPop.hidden = true; inst.agBtn.setAttribute("aria-expanded", "false"); return; }
       var h = (a && a.harness) || st.harness || "";
       inst.agEmblem.dataset.h = h;
-      setText(inst.agEmblem, harnessCode(h));
       setText(inst.agCount, "+" + n);
       var rows = (a && a.rows) || [];
       if (!rows.length) { inst.agPop.replaceChildren && inst.agPop.replaceChildren(); return; }
@@ -448,7 +441,7 @@
         var row_ = mk(doc, "div", "cc-ag-row" + (r.depth ? " child" : ""));
         var nd = mk(doc, "span", "hud-node mini");
         nd.dataset.state = r.state || "idle";
-        var em = mk(doc, "span", "hud-emblem", harnessCode(r.harness || h));
+        var em = mk(doc, "span", "hud-emblem hb");
         em.dataset.h = r.harness || h;
         nd.append(mk(doc, "span", "hud-ring"), em);
         row_.append(nd, mk(doc, "span", "cc-ag-name", r.name || ""), mk(doc, "span", "cc-ag-state", r.state || ""));
@@ -636,7 +629,7 @@
 
   global.WsCompactComposer = {
     create: create, adoptReal: adoptReal, attachSendHold: attachComposerSendHold,
-    compactTier: compactTier, effortLabel: effortLabel, harnessCode: harnessCode, fitSuffix: fitSuffix,
+    compactTier: compactTier, effortLabel: effortLabel, fitSuffix: fitSuffix,
     ringState: ringState, canvasMeasure: canvasMeasure,
     RING_CIRCUMFERENCE: RING_C
   };
