@@ -227,7 +227,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	retiredPiHolders := map[string]bool{}
 	for _, rec := range all {
 		if rec.Backend == BackendPi {
-			recordsPhase.Count("pi_skipped", 1)
+			recordsPhase.Count("retired_skipped", 1)
 			if rec.HolderID != "" {
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
