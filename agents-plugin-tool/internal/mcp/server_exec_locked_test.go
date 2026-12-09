@@ -32,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)

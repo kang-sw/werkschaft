@@ -19,6 +19,7 @@ import (
 )
 
 type lockRemoteOptions struct {
+	FetchDest                              string
 	SCPProgram                             string
 	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
@@ -55,6 +56,9 @@ func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
 	var s wslockremote.Control
+	if err := wslockremote.ValidateFetchDest(opts.Remote.Profile, opts.Remote.Fetch, opts.Remote.FetchDest); err != nil {
+		return wslockremote.Profile{}, s, err
+	}
 	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
