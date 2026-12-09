@@ -7,7 +7,7 @@ func CheckRemoteReadOnly(req *HostedLaunch, reach Reach) error {
 		if len(req.Lock.Sync) > 0 {
 			return refuse("remote sync_dirs is not permitted in read-only mode")
 		}
-		if len(req.Lock.Fetch) > 0 {
+		if len(req.Lock.Fetch) > 0 || req.Lock.FetchDest != "" {
 			return refuse("remote fetch_paths is not permitted in read-only mode")
 		}
 	}

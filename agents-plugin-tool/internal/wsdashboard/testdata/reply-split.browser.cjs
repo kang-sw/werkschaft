@@ -142,7 +142,18 @@ async function readTick(frame) {
     assert.equal(await replay.isVisible(), false);
     await turn.locator(":scope > summary").click();
     await copyBlocks(frame, clone, key);
-    await toggle.click();
+    await frame.hover("#wbonly");
+    await page.mouse.down();
+    await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
+    const hold = await toggle.evaluate(el => {
+      const before = getComputedStyle(el, "::before");
+      return { animation: before.animationName, duration: before.animationDuration };
+    });
+    assert.equal(hold.animation, "d-hold-bar");
+    assert.equal(hold.duration, "1.5s");
+    await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
+    await page.mouse.up();
+    await frame.waitForSelector('#wbonly[aria-pressed="false"]');
     await clone.waitFor({ state: "detached" });
     await replay.waitFor();
 

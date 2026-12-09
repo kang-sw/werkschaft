@@ -3,6 +3,7 @@ package wsagent
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -339,4 +342,93 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 		steered, _ := pp.steered()
 		return len(steered) == 1 && strings.Contains(steered[0], "deferred result")
 	})
+}
+
+func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
+	for _, releaseFirst := range []bool{false, true} {
+		r := NewRunner(Options{})
+		g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
+		var wakes atomic.Int64
+		g.wakeMailbox = func() { wakes.Add(1) }
+		a, b := collectionKey(g, "a"), collectionKey(g, "b")
+		g.seal()
+		a.terminalTurn()
+		a.noReport()
+		h := r.CollectionMail(a.key, leadParent.ReplyID)
+		if h == nil {
+			t.Fatal("settled member bypassed hold")
+		}
+		if releaseFirst {
+			b.terminalTurn()
+			b.noReport()
+		}
+		h.Enqueued()
+		if !releaseFirst {
+			if !h.Held() || !h.Captured() || wakes.Load() != 0 {
+				t.Fatal("follow-up leaked")
+			}
+			b.terminalTurn()
+			b.noReport()
+		}
+		if h.Held() {
+			t.Fatal("release stranded follow-up")
+		}
+		if releaseFirst && h.Captured() {
+			t.Fatal("late enqueue must fail open")
+		}
+		r.Close()
+	}
+}
+
+func TestCollectionReleaseClockAndSweep(t *testing.T) {
+	sent := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := sent
+	r := NewRunner(Options{Now: func() time.Time { return now }})
+	t.Cleanup(r.Close)
+	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
+	m := collectionKey(g, "sender")
+	g.seal()
+	hold := r.CollectionMail(m.key, leadParent.ReplyID)
+	if hold == nil || !hold.ReleasedAt().IsZero() {
+		t.Fatal("unreleased hold has a release clock")
+	}
+	p := wsmailbox.Paths{
+		Config: wsconfig.Options{ConfigHome: filepath.Join(t.TempDir(), "config")},
+		State:  wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")},
+	}
+	if _, err := wsmailbox.OpenPersistent(p); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	if err := p.Store().Update("test", func(tx *wsmailbox.Tx) error {
+		return tx.Enqueue("", leadParent.ReplyID, wsmailbox.Envelope{
+			From: "id:sender", Content: "held", SentAt: sent.Format(time.RFC3339),
+		}, hold)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = sent.Add(time.Hour)
+	if n, err := p.SweepUndelivered(now, 3*time.Minute); err != nil || n != 0 {
+		t.Fatalf("held sweep = %d, %v", n, err)
+	}
+	if err := r.AgentCollectionRelease(AgentCaller{Parent: leadParent}, g.id); err != nil {
+		t.Fatal(err)
+	}
+	released := now
+	if hold.Held() || !hold.ReleasedAt().Equal(released) {
+		t.Fatalf("release clock = %v, held = %v", hold.ReleasedAt(), hold.Held())
+	}
+	now = now.Add(time.Minute)
+	if !g.markReady() || !hold.ReleasedAt().Equal(released) {
+		t.Fatalf("repeated readiness changed release clock: %v", hold.ReleasedAt())
+	}
+	for _, age := range []time.Duration{0, 2 * time.Minute, 3 * time.Minute} {
+		want := 0
+		if age == 3*time.Minute {
+			want = 1
+		}
+		if n, err := p.SweepUndelivered(released.Add(age), 3*time.Minute); err != nil || n != want {
+			t.Fatalf("released age %v: sweep = %d, %v; want %d", age, n, err, want)
+		}
+	}
 }

@@ -123,8 +123,8 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 				}
 				posted++
 				return nil
-			}, record)
-			next = nextUndelivered(reply.Queues, now, threshold)
+			}, record, tx.undeliveredAge(""))
+			next = nextUndelivered(reply.Queues, now, threshold, tx.undeliveredAge(""))
 			return err
 		}
 		store, err := tx.Named(target.Path)
@@ -147,8 +147,8 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 			}
 			posted++
 			return nil
-		}, record)
-		next = nextUndelivered(store.Queues, now, threshold)
+		}, record, tx.undeliveredAge(target.Path))
+		next = nextUndelivered(store.Queues, now, threshold, tx.undeliveredAge(target.Path))
 		return err
 	}))
 	return posted, next, errors.Join(errs...)
@@ -175,10 +175,10 @@ func (p Paths) SweepUndelivered(now time.Time, threshold time.Duration) (posted 
 	return posted, errors.Join(errs...)
 }
 
-func nextUndelivered(queues map[string][]Envelope, now time.Time, threshold time.Duration) time.Time {
+func nextUndelivered(queues map[string][]Envelope, now time.Time, threshold time.Duration, ages ...queueAge) time.Time {
 	var next time.Time
-	for _, queue := range queues {
-		for _, message := range queue {
+	for name, queue := range queues {
+		for i, message := range queue {
 			handle := message.From
 			if handle == "" {
 				handle = message.ReplyTo
@@ -194,7 +194,11 @@ func nextUndelivered(queues map[string][]Envelope, now time.Time, threshold time
 			if err != nil {
 				continue
 			}
+			sent, held := effectiveQueueAge(ages, name, i, sent)
 			due := sent.Add(threshold)
+			if held {
+				due = now.Add(UndeliveredRetryInterval)
+			}
 			if !due.After(now) {
 				due = now.Add(UndeliveredRetryInterval)
 			}
@@ -208,7 +212,7 @@ func nextUndelivered(queues map[string][]Envelope, now time.Time, threshold time
 
 // Mark under the source queue lock, then post after scanning: a notice may
 // append to the very queue being swept (self-mail), trimming its oldest item.
-func sweepQueues(queues map[string][]Envelope, now time.Time, threshold time.Duration, recipient func(string) string, post func(Address, string) error, failed func(error)) error {
+func sweepQueues(queues map[string][]Envelope, now time.Time, threshold time.Duration, recipient func(string) string, post func(Address, string) error, failed func(error), ages ...queueAge) error {
 	type notice struct {
 		sender  Address
 		content string
@@ -226,7 +230,8 @@ func sweepQueues(queues map[string][]Envelope, now time.Time, threshold time.Dur
 				continue
 			}
 			sent, err := time.Parse(time.RFC3339, m.SentAt)
-			if err != nil || now.Sub(sent) < threshold {
+			sent, held := effectiveQueueAge(ages, name, i, sent)
+			if err != nil || held || now.Sub(sent) < threshold {
 				continue
 			}
 			sender, err := ParseAddress(handle)
@@ -249,4 +254,37 @@ func sweepQueues(queues map[string][]Envelope, now time.Time, threshold time.Dur
 		}
 	}
 	return nil
+}
+
+type queueAge func(string, int, time.Time) (time.Time, bool)
+
+func effectiveQueueAge(ages []queueAge, name string, i int, sent time.Time) (time.Time, bool) {
+	if len(ages) > 0 {
+		return ages[0](name, i, sent)
+	}
+	return sent, false
+}
+
+// Memory-only holds add no filesystem operations to sweep processing.
+func (tx *Tx) undeliveredAge(path string) queueAge {
+	return func(name string, i int, sent time.Time) (time.Time, bool) {
+		slot := queueSlot{name: name}
+		if path != "" {
+			slot.path = tx.in.key(path)
+		}
+		holds := tx.holds(slot)
+		if i >= len(holds) || holds[i] == nil {
+			return sent, false
+		}
+		h := holds[i]
+		if h.Held() {
+			return sent, true
+		}
+		if clock, ok := h.(interface{ ReleasedAt() time.Time }); ok {
+			if at := clock.ReleasedAt(); at.After(sent) {
+				sent = at
+			}
+		}
+		return sent, false
+	}
 }

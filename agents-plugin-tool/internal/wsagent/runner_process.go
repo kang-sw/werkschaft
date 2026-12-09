@@ -252,6 +252,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 	}
 	instructions := ""
+	instrBytes := 0
 	if !attach {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
@@ -267,29 +268,32 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			}
 		}
 		if rec.WebResearchOnly {
-			instructions, err = composeInstructions(c.dir, rec, def, level, c.systemPrompt, "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "")
 		} else {
-			instructions, err = composeInstructions(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
 		}
 		if err != nil {
 			return err
 		}
 	}
+	var injectedBytes int
+	var hasInjectedBytes bool
 	spec := StartSpec{
-		WebResearchOnly:  rec.WebResearchOnly,
-		DaemonVersion:    c.r.opts.DaemonVersion,
-		Root:             rec.Root,
-		Dir:              c.dir,
-		Profile:          def,
-		Model:            rec.Model,
-		Provider:         rec.Provider,
-		Effort:           rec.Effort,
-		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
-		SessionID:        rec.SessionID,
-		SessionFile:      rec.SessionFile,
-		Cwd:              rec.Cwd,
-		Instructions:     instructions,
+		WebResearchOnly:   rec.WebResearchOnly,
+		DaemonVersion:     c.r.opts.DaemonVersion,
+		Root:              rec.Root,
+		Dir:               c.dir,
+		Profile:           def,
+		Model:             rec.Model,
+		Provider:          rec.Provider,
+		Effort:            rec.Effort,
+		AccountSlotID:     c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir:  c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		SessionID:         rec.SessionID,
+		SessionFile:       rec.SessionFile,
+		Cwd:               rec.Cwd,
+		Instructions:      instructions,
+		instructionsBytes: instrBytes,
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,
@@ -437,6 +441,12 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if spec.Holder != nil && !attach {
 		spec.Holder.spawned = recordHolder
 	}
+	if !attach {
+		spec.onInjectedPrompt = func(n int) {
+			injectedBytes = n
+			hasInjectedBytes = true
+		}
+	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()
@@ -486,9 +496,18 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyPermission = false, false, false
 	wantListed := def.ListInIndex && rec.CompanionRole == ""
-	if wantListed != rec.Listed {
-		c.update(func(rec *Record) { rec.Listed = wantListed })
-		c.writeRegistration()
+	listedChanged := wantListed != rec.Listed
+	promptChanged := hasInjectedBytes && injectedBytes != rec.InjectedPromptBytes
+	if listedChanged || promptChanged {
+		c.update(func(rec *Record) {
+			rec.Listed = wantListed
+			if hasInjectedBytes {
+				rec.InjectedPromptBytes = injectedBytes
+			}
+		})
+		if listedChanged {
+			c.writeRegistration()
+		}
 	}
 	if rec.SessionID != "" || rec.SessionFile != "" {
 		c.queryRecoveryUsage()

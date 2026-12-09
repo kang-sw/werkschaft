@@ -23,9 +23,14 @@ func TestLeadDelegateReadContract(t *testing.T) {
 			if strings.TrimSpace(body) == "" {
 				t.Fatal("lead-delegate playbook is empty")
 			}
-			for _, token := range []string{namespace + ":lead-ticket", namespace + ":lead-review", namespace + ":lead-run", namespace + "/playbook.render", namespace + "/tickets.close"} {
+			for _, token := range []string{namespace + ":lead-delegate", namespace + "/playbook.render", namespace + "/mailbox.send", `authority: "workdir-write"`} {
 				if !strings.Contains(body, token) {
 					t.Errorf("render missing namespace token %q", token)
+				}
+			}
+			for _, retired := range []string{namespace + ":lead-ticket", namespace + ":lead-review", namespace + ":lead-run", namespace + "/tickets.close"} {
+				if strings.Contains(body, retired) {
+					t.Errorf("render retains retired namespace token %q", retired)
 				}
 			}
 			if strings.Contains(body, "{{.") {

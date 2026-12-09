@@ -149,6 +149,8 @@ declare namespace ws {
       sync_excludes?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
+      /** Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted. */
+      fetch_dest?: string;
       /** Claim all lane slots. */
       exclusive?: boolean;
       /** user precedes normal waiters; holders continue. */
@@ -305,7 +307,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** File-name glob (for example *.go); filters basenames only. */
+      /** Basename glob; supports single-level {a,b} alternation. */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";
@@ -349,7 +351,7 @@ declare namespace ws {
       limit?: int;
       /** Sorted entries to skip; default 0. */
       offset?: int;
-      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
+      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
       format?: "text" | "json";
     }): string;
   }
@@ -372,11 +374,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional name pattern (for example *.md) an entry's name must match.
+       * Optional basename glob; supports single-level {a,b} alternation.
        */
       glob?: string;
       /**
-       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.
+       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.
        */
       format?: "text" | "json";
     }): string;

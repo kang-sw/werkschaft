@@ -87,6 +87,34 @@
     while (keys.length > max) delete out[keys.shift()];
     return out;
   }
+  // sortState is a tab record's Details sort, grouping and non-Details name
+  // direction, each falling back to its default (no sort, no grouping,
+  // ascending) when absent or unknown. normalize is the sort/group bundle's
+  // normalizeSortSpec when it is loaded.
+  function sortState(s, normalize) {
+    s = s || {};
+    var spec = normalize ? normalize(s.sortCol, s.sortDir) :
+      ["name", "mtime", "type", "size"].indexOf(s.sortCol) >= 0 && (s.sortDir === "asc" || s.sortDir === "desc") ? { col: s.sortCol, dir: s.sortDir } : null;
+    return { sortCol: spec ? spec.col : null, sortDir: spec ? spec.dir : null,
+      groupBy: s.groupBy === "date" ? "date" : "none", nonDetailsDir: s.nonDetailsDir === "desc" ? "desc" : "asc" };
+  }
+  // sortGroup is the optional generated sort/group bundle, or null when the
+  // page was served without it: the explorer then keeps the server's order
+  // and never groups.
+  function sortGroup() {
+    var SG = window.WsFilesSortGroup;
+    return SG && ["normalizeSortSpec", "nextDetailsSort", "sortEntries", "groupByDate", "formatSize", "formatDate"].every(function (k) { return typeof SG[k] === "function"; }) ? SG : null;
+  }
+  // uiLocale is the dashboard's interface language as a locale tag for
+  // collation and dates; undefined (the browser's own) when unusable.
+  var localeTag;
+  function uiLocale() {
+    if (localeTag !== undefined) return localeTag || undefined;
+    var lang = window.wsI18n && window.wsI18n.lang;
+    localeTag = "";
+    try { if (typeof lang === "string" && lang && Intl.getCanonicalLocales(lang).length) localeTag = lang; } catch (e) { /* the browser default stays */ }
+    return localeTag || undefined;
+  }
   // kindIcon is a file's Lucide icon by its extension.
   function kindIcon(name) {
     var i = name.lastIndexOf("."), x = i > 0 ? name.slice(i + 1).toLowerCase() : "";
@@ -121,6 +149,10 @@
   var ui = {}, api, tabs = [], active = -1, tabSeq = 0, dir = "", viewMode = "details", contentTop = 0, navAttempt = 0;
   var subscribers = { selection: [], navigation: [] }, detachAttachment = null;
   var columnLeft = 0, columnScroll = {}, ancestorLoads = {};
+  // Details sort (null/null keeps the server's order) and date grouping, and
+  // the name direction of the other views: per tab, in the tab record. Which
+  // date groups are collapsed lives only until the next navigation.
+  var sortCol = null, sortDir = null, groupBy = "none", nonDetailsDir = "asc", collapsed = {}, arrangedMemo = null;
 
   function licon(name) { return cards.icon(name); }
   function mk(tag, cls, text) {
@@ -170,7 +202,8 @@
   function snapshot() {
     if (!tabs[active]) return;
     tabs[active].state = { root: rootAbs, dir: dir, selection: sel, scroll: contentTop, treeScroll: treeTop, view: viewMode,
-      columnLeft: columnLeft, columnScroll: Object.assign({}, columnScroll) };
+      columnLeft: columnLeft, columnScroll: Object.assign({}, columnScroll),
+      sortCol: sortCol, sortDir: sortDir, groupBy: groupBy, nonDetailsDir: nonDetailsDir };
     tabs[active].live = { lists: lists, open: open, cur: cur, info: info, sels: sels.slice(), anchor: anchor,
       search: { q: ui.q.value, mode: mode, caseOn: caseOn, regexOn: regexOn, result: searchResult, scroll: hitsTop } };
   }
@@ -185,11 +218,11 @@
   function newTab(location, background) {
     if (destroyed) return;
     snapshot();
-    var state = location || { root: rootAbs, dir: dir, view: viewMode };
-    tabs.push({ id: ++tabSeq, history: { paths: [cleanLocation(state.dir)], index: 0 }, state: { root: local() && typeof state.root === "string" ? state.root : "", dir: cleanLocation(state.dir),
+    var state = location || { root: rootAbs, dir: dir, view: viewMode }, SG = sortGroup();
+    tabs.push({ id: ++tabSeq, history: { paths: [cleanLocation(state.dir)], index: 0 }, state: Object.assign({ root: local() && typeof state.root === "string" ? state.root : "", dir: cleanLocation(state.dir),
       selection: state.selection == null ? null : cleanLocation(state.selection), scroll: +state.scroll || 0, treeScroll: +state.treeScroll || 0,
       view: viewModes.indexOf(state.view) >= 0 ? state.view : "details", columnLeft: +state.columnLeft || 0,
-      columnScroll: state.columnScroll && typeof state.columnScroll === "object" ? Object.assign({}, state.columnScroll) : {} } });
+      columnScroll: state.columnScroll && typeof state.columnScroll === "object" ? Object.assign({}, state.columnScroll) : {} }, sortState(state, SG && SG.normalizeSortSpec)) });
     if (!background) switchTab(tabs.length - 1);
     else { paintTabs(); persistTabs(); }
   }
@@ -229,6 +262,7 @@
     if (live && live.sels) { sels = live.sels.slice(); anchor = live.anchor; }
     contentTop = s.scroll; treeTop = s.treeScroll; viewMode = s.view;
     columnLeft = s.columnLeft; columnScroll = Object.assign({}, s.columnScroll);
+    sortCol = s.sortCol; sortDir = s.sortDir; groupBy = s.groupBy; nonDetailsDir = s.nonDetailsDir; collapsed = {};
     ui.tree.scrollTop = treeTop;
     lists = live ? live.lists : {}; open = live ? live.open : {}; info = live ? live.info : null;
     if (live && info) { readView(); paintHead(); expandAncestors(); render(); notify("navigation"); }
@@ -268,9 +302,36 @@
     sel = path == null ? null : path;
     sels = sel === null ? [] : [sel]; anchor = sel;
   }
+  function typeLabels() { return { folder: wsT("js.files.folder"), file: wsT("js.files.file") }; }
+  // arranged is a folder's shown entries as the pane orders them: Details by
+  // its header sort (the server's order when cleared), grouped by date when
+  // asked; every other view by name. groups (Details grouping only) holds
+  // every group; shown leaves out the rows of collapsed groups. Selection,
+  // batch actions and the keys all follow shown. The last answer is reused
+  // while its inputs stand, so selection changes never sort again; fresh
+  // (a repaint) asks again, as date buckets move with the clock.
+  function arranged(folder, fresh) {
+    var listing = lists[folder], details = viewMode === "details", SG = sortGroup();
+    var key = [folder, view.ign, view.dot, details, sortCol, sortDir, groupBy, nonDetailsDir, Object.keys(collapsed).join("/"), !!SG].join("\u0000");
+    if (!fresh && arrangedMemo && arrangedMemo.listing === listing && arrangedMemo.key === key) return arrangedMemo.value;
+    var entries = listing ? (listing.entries || []).filter(function (e) { return showsEntry(e, view); }) : [], value;
+    if (!SG) value = { all: entries, shown: entries, groups: null };
+    else {
+      var spec = details ? SG.normalizeSortSpec(sortCol, sortDir) : { col: "name", dir: nonDetailsDir };
+      if (details && groupBy === "date") {
+        var groups = SG.groupByDate(entries, spec, Date.now(), uiLocale(), typeLabels()), shown = [];
+        groups.forEach(function (g) { if (!collapsed[g.key]) shown = shown.concat(g.items); });
+        value = { all: entries, shown: shown, groups: groups };
+      } else {
+        var sorted = SG.sortEntries(entries, spec, uiLocale(), typeLabels());
+        value = { all: sorted, shown: sorted, groups: null };
+      }
+    }
+    arrangedMemo = { listing: listing, key: key, value: value };
+    return value;
+  }
   function visiblePaths() {
-    return ((lists[dir] && lists[dir].entries) || []).filter(function (e) { return showsEntry(e, view); })
-      .map(function (e) { return joinRel(dir, e.name); });
+    return arranged(dir).shown.map(function (e) { return joinRel(dir, e.name); });
   }
   // Batch actions follow displayed order; the public selection stays primary.
   function selections() {
@@ -367,7 +428,7 @@
           hist.paths.push(path); hist.index++;
         }
       }
-      lists[path] = a; dir = path; resetSelection(selected); cur = sel; contentTop = 0;
+      lists[path] = a; dir = path; resetSelection(selected); cur = sel; contentTop = 0; collapsed = {};
       expandAncestors(); render();
       if (viewMode === "column" && focusPath != null) {
         focusColumn(focusPath);
@@ -608,7 +669,7 @@
     lists = { "": a };
     open = {};
     resetSelection(null); cur = null;
-    treeTop = 0; dir = ""; contentTop = 0;
+    treeTop = 0; dir = ""; contentTop = 0; collapsed = {};
     if (!restore) resetHistory();
     columnLeft = saved ? saved.columnLeft : 0; columnScroll = saved ? saved.columnScroll : {}; ancestorLoads = {};
     readView();

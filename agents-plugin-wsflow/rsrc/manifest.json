@@ -42,7 +42,7 @@
     "review-section.md": "36f8837b28ec649b3693fabd6dc04608c932492e246fbab45c4646bcbcc5ec7d",
     "reviewer/reviewer.md": "0a6626d239be14cc2884d5207164b2f3a994876399adf5f380390b7c03b97e45",
     "risk-rubric.md": "0068e83842e9d870fcbabfa6d9b1b91d01f85c0d9abf8d77a011e36e6a9d8a7b",
-    "run-section.md": "0c22f0245239e26091ba92ced09eeba424ab06d582d767a6550aa2f4f7322e52",
+    "run-section.md": "e918fcbb0baca598ed4d01932cd12b1e19cd4074d1ee652e340144d2cab3e0e0",
     "sample-conventions.md": "fd90dadec24fbd89a8489172239a7abe97d450ec16526b54818c9c7634aaeb91",
     "sample-playbook/sample-playbook.codex.md": "ce77a56088246fcaf1996e0fb45c5a4da2d1f7122653862fe6742fc4f5cf1df5",
     "sample-playbook/sample-playbook.md": "f813e57e9c3af21a911072c992f19afa7e8fd63b085d7527c315665543762673",
@@ -65,7 +65,7 @@
     "tracker/tracker.md": "29472852003cbae2ff80a2f988255969a349576f5eb32853765cdcdbd928da3e",
     "web-research/web-research.md": "40219836bf967a457c0dcae95360096ddad0a66bf2fc0c4f3be39b31001ae57c",
     "whiteboard/whiteboard.md": "eef3201c595465d6f5ed798442a1086ebbce38c33602085224443dc9fc45816c",
-    "worker-stop-protocol.md": "7da9a667b6d920160dd8ec3bbdc594f86ff990a7cdac3695b0cf08674f80316f",
+    "worker-stop-protocol.md": "b436be3895f3c3fa676fcf20a6a82ad0b482bc44dca27e34d69f9908307a2e20",
     "worker-supervisor-alert/worker-supervisor-alert.md": "9501b29beee827596176fce2801a162e763f97f6fc319a983d3f417b8d4086c4",
     "worker-supervisor-triage/worker-supervisor-triage.md": "bd0aadbfb4011728533601bac5f4118d95e4de5989cfe78adaade70a5215f7c6"
   }

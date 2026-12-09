@@ -149,4 +149,11 @@ type Control struct {
 	ElapsedMs         int64   `json:"elapsed_ms,omitempty"`           // exit (probe trip)
 	PruneTTLHours     int     `json:"prune_ttl_hours,omitempty"`      // start
 	PruneMaxBytes     int64   `json:"prune_max_bytes,omitempty"`      // start
+
+	// Additive telemetry frame (T0; see telemetry.go).
+	Telemetry *TelemetryFrame `json:"telemetry,omitempty"` // telemetry
+
+	// Shared remote Go build cache pruning (T0 additive; older peers ignore).
+	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`     // start
+	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"` // start
 }

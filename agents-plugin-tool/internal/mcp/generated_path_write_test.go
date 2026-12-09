@@ -538,3 +538,27 @@ func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
 	}
 
 }
+
+func TestNormalizeGeneratedPathKeyForOS(t *testing.T) {
+	cases := []struct {
+		name      string
+		path      string
+		isWindows bool
+		want      string
+	}{
+		{"windows-forward-slashes", `C:/Users/user/.cache/review-paths/a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-mixed-slashes", `C:/Users\user/.cache\review-paths/a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-repeated-slashes", `C://Users//user/.cache\\review-paths//a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-unc-preserved", `//server/share/dir//a.md`, true, `\\server\share\dir\a.md`},
+		{"windows-extended-preserved", `//?/C:/Users/user/a.md`, true, `\\?\C:\Users\user\a.md`},
+		{"windows-traversal-not-resolved", `C:/Users/user/../user/a.md`, true, `C:\Users\user\..\user\a.md`},
+		{"posix-untouched", `/tmp/cache/dir\name/a.md`, false, `/tmp/cache/dir\name/a.md`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeGeneratedPathKeyForOS(tc.path, tc.isWindows); got != tc.want {
+				t.Fatalf("normalizeGeneratedPathKeyForOS(%q, %v) = %q, want %q", tc.path, tc.isWindows, got, tc.want)
+			}
+		})
+	}
+}

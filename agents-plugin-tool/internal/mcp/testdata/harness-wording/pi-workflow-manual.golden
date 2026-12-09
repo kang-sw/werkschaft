@@ -265,7 +265,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
 - **`blocked` + `next: revise`:** run Ticket `revise` in the **worker's worktree at tier +1 (clamped at `xlarge`)** with `proposed_resolution:` verbatim, worker tier, and branch; resume on `done`, else escalate.
 - **`blocked` + `next: vouch`:** judge from context or a bounded explore whether the branch belongs to this ticket; if so, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}` matching both, else leave stopped.
-- **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop.
+- **`blocked` + `next: stop`:** report `blocker` and `tell_user`; release unused checkouts on stop. A stop whose blocker is an empty branch behind its base is released and re-acquired on the current base, never vouched.
 - Resume the same agent; if unavailable, respawn with the same task plus `Resume: branch <branch> (at <head> when committed); <answer, vouch, or revision>; inspect branch log and ticket.`
 
 ### Parallel route (opt-in)

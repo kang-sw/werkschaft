@@ -19,6 +19,7 @@ import (
 )
 
 type lockRemoteOptions struct {
+	FetchDest                              string
 	SCPProgram                             string
 	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
@@ -55,6 +56,9 @@ func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
 	var s wslockremote.Control
+	if err := wslockremote.ValidateFetchDest(opts.Remote.Profile, opts.Remote.Fetch, opts.Remote.FetchDest); err != nil {
+		return wslockremote.Profile{}, s, err
+	}
 	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
@@ -240,6 +244,8 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
 		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
+	s.PruneGocacheMaxBytes = p.EffectivePruneGocacheMaxBytes()
+	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {
 		s.Mode = wslockremote.ModeProbe
