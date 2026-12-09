@@ -462,14 +462,15 @@
   }
   // Only existing board items, stream entries, stable panels and topic anchors
   // may be navigated. Topic chips never materialize unloaded closed topics.
-  function boardJump(id) {
+  function boardJump(id, opts) {
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id); })) return true;
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id, opts); })) return true;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
     var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
     if (grid && !tabShown("board") && !held($(id))) setTab("board");
     var isTopic = id.indexOf("topic-") === 0;
+    var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
     var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
     if (typeof virtualHydrateForTarget === "function") {
       virtualHydrateForTarget(id);
@@ -477,9 +478,9 @@
     }
     var target = null, unfoldTopic = window.WsCards && window.WsCards.unfoldTopic;
     if (!isTopic && window.wbHistory) {
-      boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic)); return !!target; });
+      boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
       if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
-        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic)); return !!target; });
+        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
       }
     }
     var loaded = !!target;
@@ -487,11 +488,11 @@
     // arrives (a second miss starts no further wait: its fetch fills nothing).
     var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
       [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
-    if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id); }); return true; }
+    if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts); }); return true; }
     if (!target) target = $(id) || (alternate !== id && $(alternate));
     // A target in a stub's body jumps once the stubs fill.
     var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
-    if (stubs) { stubs.then(function (n) { if (n) boardJump(id); }); return true; }
+    if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts); }); return true; }
     if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
     if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
     function reveal() {
@@ -499,8 +500,8 @@
       // A paired reply card opens like a <details>, except for its reply band
       // (#eR): reaching the answer does not unfold the card it answers.
       for (var p = target; p && inBoard(p); p = p.parentNode) {
-        if (p.tagName === "DETAILS") p.open = true;
-        else if (p.tagName === "DIV" && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+        if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+        else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
       }
       if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
       var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
@@ -520,8 +521,11 @@
         }
       }
     }
-    if (isTopic && window.WsCards && window.WsCards.revealTopic) window.WsCards.revealTopic(target, reveal);
-    else reveal();
+    var targetTopic = !isTopic && target.closest && target.closest("section.topic[data-topic]");
+    if ((isTopic || (targetTopic && targetTopic.hasAttribute && targetTopic.hasAttribute("data-state-filtered"))) && window.WsCards && window.WsCards.revealTopic) {
+      if (!isTopic) loaded = false;
+      window.WsCards.revealTopic(target, reveal);
+    } else reveal();
     return target;
   }
   function captureBoardHistory() {

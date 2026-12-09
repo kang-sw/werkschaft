@@ -72,9 +72,10 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       assert(await page.locator('.wbupdate-pair .wbupdate-reply-about').count() === 1, theme + ': about strip kept in the band');
 
       // Standalone replies keep their chips; the pair's reply is not repeated.
-      assert.equal(await page.locator('.wbupdate-reply').count(), 4, theme + ': four reply blocks in total');
+      assert.equal(await page.locator('.wbupdate-reply').count(), 5, theme + ': five reply blocks in total');
       const second = page.locator('.wbupdate-reply').filter({ hasText: 'SECOND-REPLY' });
       const later = page.locator('.wbupdate-reply').filter({ hasText: 'LATER-REPLY' });
+      const cross = page.locator('.wbupdate-reply').filter({ hasText: 'CROSS-REPLY' });
       const pending = page.locator('.wbupdate-reply').filter({ hasText: 'PENDING-REPLY' });
       assert.equal(await second.locator('xpath=ancestor::*[contains(@class,"wbupdate-pair")]').count(), 0, theme + ': second reply stays standalone');
       const secondChip = second.locator('.wbupdate-reply-foot a.wbupdate-rechip');
@@ -83,6 +84,11 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       const laterChip = later.locator('.wbupdate-reply-foot a.wbupdate-rechip');
       assert.equal(await laterChip.getAttribute('data-wb-jump'), ids.notes, theme + ': later-turn reply chip pins the earlier version');
       assert.equal(await laterChip.getAttribute('data-wb-quiet'), '1');
+      const crossChip = cross.locator('.wbupdate-reply-foot a.wbupdate-rechip');
+      assert.equal(await crossChip.getAttribute('data-wb-jump'), ids.design, theme + ': cross-topic reply chip pins the other topic panel version');
+      assert.equal(await crossChip.getAttribute('data-wb-quiet'), '1');
+      assert.equal(await crossChip.getAttribute('data-wb-topic'), null, theme + ': cross-topic chip is board-wide, not scoped to reply topic');
+      assert.equal(await crossChip.locator('.pid').textContent(), '#' + ids.designPanel);
       const pendChip = pending.locator('.wbupdate-reply-foot .wbupdate-rechip.pending');
       assert.equal(await pendChip.count(), 1, theme + ': pending chip');
       assert.equal(await pendChip.getAttribute('aria-disabled'), 'true');
@@ -137,7 +143,23 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       await laterChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.notes), theme + ': the chip focuses the pinned board entry');
       assert.deepEqual(await calls(), [[ids.notes, { quiet: true }]], theme + ': chip navigates quietly to the pinned version');
-      assert.equal(await panelOpen(ids.notes), false, theme + ': a quiet chip jump leaves the board panel closed');      await second.locator('.wbupdate-reply-jump').click();
+      assert.equal(await panelOpen(ids.notes), false, theme + ': a quiet chip jump leaves the board panel closed');
+      // Cross-topic .wbupdate-rechip: lands quietly on the other topic's panel,
+      // keeps the panel closed, flashes it, and shows no elementmissing status.
+      await page.evaluate(i => {
+        const d = document.querySelector('[id="' + i + '"] details.entry-panel');
+        d.open = false;
+        d.classList.remove('flash');
+      }, ids.design);
+      assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic board panel closed before chip click');
+      await crossChip.click();
+      await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.design), theme + ': cross-topic chip focuses the other topic panel entry');
+      assert.deepEqual(await calls(), [[ids.design, { quiet: true }]], theme + ': cross-topic chip navigates quietly to the pinned version');
+      assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic chip leaves the other topic panel closed');
+      assert.equal(await page.evaluate(i => !!document.querySelector('[id="' + i + '"] details.entry-panel.flash'), ids.design), true, theme + ': cross-topic chip flashes the other topic panel');
+      const crossStatus = await cross.locator('xpath=ancestor::section[contains(@class,"wbupdate-topic")]').locator('.wbupdate-status').textContent();
+      assert.equal((crossStatus || '').trim(), '', theme + ': cross-topic chip shows no elementmissing status');
+      await second.locator('.wbupdate-reply-jump').click();
       await until(() => page.evaluate(() => window.__lt.length > 0), theme + ': the #eN jump reaches the board owner');
       assert.deepEqual((await calls()).map(c => c[1]), [null], theme + ': a plain #eN jump is not quiet');
       await pendChip.click({ force: true });

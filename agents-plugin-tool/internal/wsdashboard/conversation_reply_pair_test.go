@@ -100,7 +100,7 @@ func TestConversationReplyPairSecondReplyStaysStandaloneWithChip(t *testing.T) {
 	if strings.Contains(blocks[0], "wbupdate-rechip") {
 		t.Errorf("paired reply shows no chip: %s", blocks[0])
 	}
-	for _, want := range []string{`class="wbupdate-rechip" href="#e2" data-wb-jump="e2" data-wb-topic="topic-706c616e" data-wb-quiet="1"`, `<span class="pid">#p1</span>`, "second-reply"} {
+	for _, want := range []string{`class="wbupdate-rechip" href="#e2" data-wb-jump="e2" data-wb-quiet="1"`, `<span class="pid">#p1</span>`, "second-reply"} {
 		if !strings.Contains(blocks[1], want) {
 			t.Errorf("standalone reply missing %q: %s", want, blocks[1])
 		}
@@ -157,8 +157,11 @@ func TestConversationReplyPairNeverGroupsAcrossTopics(t *testing.T) {
 		t.Fatalf("cross-topic reply must stay standalone: %s", html)
 	}
 	blocks := replyBlocks(html)
-	if len(blocks) != 1 || !strings.Contains(blocks[0], `href="#e2" data-wb-jump="e2" data-wb-topic="topic-706c616e"`) {
-		t.Fatalf("cross-topic reply keeps a chip through its own topic: %v", blocks)
+	if len(blocks) != 1 || !strings.Contains(blocks[0], `class="wbupdate-rechip" href="#e2" data-wb-jump="e2" data-wb-quiet="1"`) || !strings.Contains(blocks[0], `<span class="pid">#p1</span>`) {
+		t.Fatalf("cross-topic reply keeps a quiet board-wide chip: %v", blocks)
+	}
+	if strings.Contains(blocks[0], `data-wb-jump="e2" data-wb-topic=`) {
+		t.Fatalf("cross-topic chip must not pin its target to the reply topic: %s", blocks[0])
 	}
 }
 

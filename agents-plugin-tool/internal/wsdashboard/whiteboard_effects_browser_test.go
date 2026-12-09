@@ -399,6 +399,30 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 	if !ok {
 		t.Fatal("pair effects fixture was rejected")
 	}
+	// Update C writes a panel in another topic ("design"); Update D emits a
+	// cross-topic reply in "pair" pinning that panel by its board-wide pN ID.
+	if _, problems := wswhiteboard.Apply(state, `<wb:topic name="design" label="Design"><wb:panel name="arch" recap="Design arch">`+"### Design arch\n\n- design-arch-marker\n"+`</wb:panel></wb:topic>`, wswhiteboard.Env{Now: now.Add(2 * time.Minute)}); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	var designPID string
+	for _, topic := range state.Topics {
+		for _, e := range topic.Entries {
+			if e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "design-arch-marker") {
+				designPID = e.PanelID
+			}
+		}
+	}
+	if designPID == "" {
+		t.Fatal("design panel id not found")
+	}
+	crossOut, problems := wswhiteboard.Apply(state, `<wb:topic name="pair"><wb:reply panel="`+designPID+`">CROSS-REPLY to design arch.</wb:reply></wb:topic>`, wswhiteboard.Env{Now: now.Add(3 * time.Minute)})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	crossEntry, ok := wslive.NewWhiteboardEffects(crossOut.Effects)
+	if !ok {
+		t.Fatal("cross-topic reply effects fixture was rejected")
+	}
 	// A reply to a stem no panel has taken keeps its inert pending chip; Apply
 	// would flag the dangling selector, so commit that effect by hand.
 	ghost := replyEffect("e90", "PENDING-REPLY waits for its panel.", "")
@@ -407,7 +431,7 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 	if !ok {
 		t.Fatal("pending effects fixture was rejected")
 	}
-	ids := map[string]string{}
+	ids := map[string]string{"designPanel": designPID}
 	for _, topic := range state.Topics {
 		for _, e := range topic.Entries {
 			switch {
@@ -415,10 +439,12 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 				ids["notes"] = e.ID
 			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "analysis-v1-marker"):
 				ids["v1"] = e.ID
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "design-arch-marker"):
+				ids["design"] = e.ID
 			}
 		}
 	}
-	if ids["notes"] == "" || ids["v1"] == "" {
+	if ids["notes"] == "" || ids["v1"] == "" || ids["design"] == "" {
 		t.Fatalf("fixture entry ids not found: %v", ids)
 	}
 	idJSON, err := json.Marshal(ids)
@@ -432,7 +458,7 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
 	register(t, f.dir, "boardsession", f.project, time.Now())
 	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: 1, Board: board})
-	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), []wslive.RingEntry{entry, pending}); err != nil {
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), []wslive.RingEntry{entry, crossEntry, pending}); err != nil {
 		t.Fatal(err)
 	}
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
@@ -444,9 +470,9 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 		_, ok := f.d.Index().Session("boardsession")
 		return ok
 	})
-	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `class="wbupdate-pair"`) != 1 || strings.Count(page, `<div class="wbupdate-reply"`) != 4 {
+	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `class="wbupdate-pair"`) != 1 || strings.Count(page, `<div class="wbupdate-reply"`) != 5 {
 		_ = os.WriteFile(filepath.Join(artifacts, "pair-preflight.html"), []byte(page), 0o600)
-		t.Fatalf("pair browser preflight: status=%d, want one pair card and four reply blocks (see pair-preflight.html)", code)
+		t.Fatalf("pair browser preflight: status=%d, want one pair card and five reply blocks (see pair-preflight.html)", code)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

@@ -132,3 +132,105 @@ func TestBoardPairedPanelBrowser(t *testing.T) {
 		t.Fatalf("Chromium paired panel acceptance: %v", err)
 	}
 }
+
+// TestBoardCrossTopicChipBrowser exercises board-rendered re:#pN chips on the
+// dashboard-hosted board (stream-panels.js chipJump -> window.wbBoardJump with
+// {quiet:true}): same-topic, cross-topic open, and cross-topic closed (including
+// revealing a state-filtered closed topic) all scroll and flash the pinned
+// panel version without unfolding it.
+func TestBoardCrossTopicChipBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium board chip acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	wsdevassets.Revert()
+	f := startPageFixture(t)
+	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
+		SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
+	})
+
+	st := &wswhiteboard.State{}
+	day := time.Now().Add(-time.Hour)
+	apply := func(i int, commands string) {
+		t.Helper()
+		if _, problems := wswhiteboard.Apply(st, commands, wswhiteboard.Env{Now: day.Add(time.Duration(i) * time.Minute)}); len(problems) != 0 {
+			t.Fatalf("Apply(%s): %v", commands, problems)
+		}
+	}
+	apply(0, `<wb:topic name="closedref" label="Closed ref"><wb:panel name="archive" recap="Closed panel">`+"### Closed\n\n- closed-panel-marker\n"+`</wb:panel><wb:close result="done"/></wb:topic>`)
+	apply(1, `<wb:topic name="other" label="Other topic"><wb:panel name="target" recap="Other panel">`+"### Other\n\n- other-panel-marker\n"+`</wb:panel></wb:topic>`)
+	var otherPID, closedPID string
+	for _, topic := range st.Topics {
+		for _, e := range topic.Entries {
+			switch {
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "other-panel-marker"):
+				otherPID = e.PanelID
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "closed-panel-marker"):
+				closedPID = e.PanelID
+			}
+		}
+	}
+	if otherPID == "" || closedPID == "" {
+		t.Fatalf("missing destination panel ids: other=%q closed=%q", otherPID, closedPID)
+	}
+	apply(2, `<wb:topic name="pair" label="Source topic"><wb:panel name="local" recap="Local panel">`+"### Local\n\n- local-panel-marker\n"+`</wb:panel></wb:topic>`)
+	apply(3, `<wb:topic name="pair"><wb:log>separator log</wb:log></wb:topic>`)
+	apply(4, `<wb:topic name="pair">`+
+		`<wb:reply panel="local">SAME-TOPIC-BOARD-CHIP</wb:reply>`+
+		`<wb:reply panel="`+otherPID+`">CROSS-OPEN-BOARD-CHIP</wb:reply>`+
+		`<wb:reply panel="`+closedPID+`">CROSS-CLOSED-BOARD-CHIP</wb:reply></wb:topic>`)
+
+	ids := map[string]string{}
+	for _, topic := range st.Topics {
+		for _, e := range topic.Entries {
+			switch {
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "local-panel-marker"):
+				ids["localEntry"] = e.ID
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "other-panel-marker"):
+				ids["otherEntry"] = e.ID
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "closed-panel-marker"):
+				ids["closedEntry"] = e.ID
+			case e.IsReply() && strings.Contains(e.Text, "SAME-TOPIC-BOARD-CHIP"):
+				ids["sameChip"] = e.ID
+			case e.IsReply() && strings.Contains(e.Text, "CROSS-OPEN-BOARD-CHIP"):
+				ids["crossOpenChip"] = e.ID
+			case e.IsReply() && strings.Contains(e.Text, "CROSS-CLOSED-BOARD-CHIP"):
+				ids["crossClosedChip"] = e.ID
+			}
+		}
+	}
+	for _, key := range []string{"localEntry", "otherEntry", "closedEntry", "sameChip", "crossOpenChip", "crossClosedChip"} {
+		if ids[key] == "" {
+			t.Fatalf("fixture missing %s: %v", key, ids)
+		}
+	}
+	idJSON, err := json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "livesession"})
+	regions, err := wswhiteboard.RenderRegions(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.src.setPage("livesession", PageContent{HasBoard: true, Seq: st.Seq, Board: regions})
+	f.d.Index().Refresh()
+
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/board-cross-topic-chip.browser.cjs", f.base, string(idJSON)).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium board cross-topic chip acceptance: %v", err)
+	}
+}

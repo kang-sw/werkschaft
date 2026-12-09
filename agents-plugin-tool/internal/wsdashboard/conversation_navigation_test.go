@@ -15,6 +15,8 @@ function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad
 var doc={body:{classList:{contains:function(){return false;}}}},tkApi=null,grid={},root={getAttribute:function(){return '0';}};
 function tabShown(){return false;}function setTab(t){tabs.push(t);}function wsT(k){return k;}
 function inBoard(n){return !!n&&n.owned;}
+var boardRoot={id:'board',isBoard:true};
+function boardBoxes(){return [boardRoot];}
 function boardQ(s){return s.indexOf('button.')===0?(more?[more]:[]):topics;}
 function node(id,topic,history){return {id:id,owned:true,tagName:'DIV',parentNode:topic||null,topic:topic,history:!!history,
  classList:{remove:function(c){flashes.push(['remove',id,c]);},add:function(c){flashes.push(['add',id,c]);},contains:function(){return false;}},
@@ -25,9 +27,11 @@ function node(id,topic,history){return {id:id,owned:true,tagName:'DIV',parentNod
 function topic(id){var n=node(id);n.tagName='SECTION';n.targets={};topics.push(n);return n;}
 var a=topic('topic-6161'),b=topic('topic-6262');
 var e=node('e7',a,true),p=node('p4',a,true),item=node('item-42',a);a.targets={'e7':e,'p4':p,'item-42':item};
+var crossPanel={tagName:'DETAILS',owned:true,open:false,parentNode:b,matches:function(s){return s==='.entry-panel';}};
+var cross=node('e9',b,true);cross.parentNode=crossPanel;b.targets={'e9':cross};
 var selectionCollapsed=true;
 var window={WsCards:{unfoldTopic:function(n){reveals.push(n.id);},revealTopic:function(n,done){if(pendingReveal===true)pendingReveal=done;else done();}},
- wbHistory:{loadTarget:function(topic,id,before,fetched,opts){loads.push([topic.id,id]);lopts.push(opts||null);var n=topic.targets[id];if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed};}};
+ wbHistory:{loadTarget:function(scope,id,before,fetched,opts){loads.push([scope.id,id]);lopts.push(opts||null);var n=scope.isBoard?topics.reduce(function(hit,t){return hit||(t.targets&&t.targets[id])||null;},null):(scope.targets&&scope.targets[id]);if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed};}};
 function loadClosed(btn){closedLoads++;if(btn.load)btn.load();return Promise.resolve(true);}
 function done(topic,exact){results.push([topic,exact]);}
 var status={textContent:''},card={getAttribute:function(){return 'topic-6161';},querySelector:function(){return status;},contains:function(n){return !n||n.inCard!==false;}},link=null,row=null,interactive=false;
@@ -75,9 +79,22 @@ function keydown(k){return {target:target(),key:k,preventDefault:function(){this
  check('native keyboard link reaches exact element',[ev.prevented,status.textContent,focused[focused.length-1]],[true,'',['e7',true]]);
  link={getAttribute:function(){return 'p999';},hasAttribute:function(){return false;}};effectJumpClick(click());
  check('exact failure is disclosed, not called reached',status.textContent,'js.whiteboard.jump.elementmissing');
- // A re: chip (data-wb-quiet) asks the board owner for a quiet load; a plain link never does.
+ // A re: chip (data-wb-quiet) asks the board owner for a quiet board-wide load; a plain link never does.
  lopts.length=0;link={getAttribute:function(){return 'e7';},hasAttribute:function(n){return n==='data-wb-quiet';}};effectJumpClick(click());
  check('re: chip loads quietly',lopts,[{quiet:true}]);
+ check('same-topic quiet chip focuses entry without status',[status.textContent,focused[focused.length-1]],['',['e7',true]]);
+ // Cross-topic quiet chip lands on the pinned entry in another topic without opening its panel or showing elementmissing.
+ lopts.length=0;crossPanel.open=false;link={getAttribute:function(){return 'e9';},hasAttribute:function(n){return n==='data-wb-quiet';}};effectJumpClick(click());
+ check('cross-topic re: chip loads quietly board-wide',lopts,[{quiet:true}]);
+ check('cross-topic re: chip lands quietly on other topic without status',[status.textContent,focused[focused.length-1],crossPanel.open],['',['e9',true],false]);
+ // Cross-topic quiet chip paginates closed topics when the target is not yet mounted.
+ var d=node('topic-6666');d.tagName='SECTION';var closedEntry=node('e10',d,true);d.targets={'e10':closedEntry};
+ more={disabled:false,getAttribute:function(){return '90';},load:function(){topics.push(d);more=null;}};
+ link={getAttribute:function(){return 'e10';},hasAttribute:function(n){return n==='data-wb-quiet';}};effectJumpClick(click());await Promise.resolve();
+ check('cross-topic re: chip loads paged closed topic',[status.textContent,focused[focused.length-1]],['',['e10',true]]);more=null;
+ // Missing quiet chip target still falls back to the reply topic and discloses elementmissing.
+ link={getAttribute:function(){return 'e999';},hasAttribute:function(n){return n==='data-wb-quiet';}};effectJumpClick(click());
+ check('missing quiet chip falls back to reply topic with status',[status.textContent,focused[focused.length-1]],['js.whiteboard.jump.elementmissing',[a.id,true]]);
  lopts.length=0;link={getAttribute:function(){return 'e7';},hasAttribute:function(){return false;}};effectJumpClick(click());
  check('plain jump link loads without quiet',lopts,[null]);
  link=null;row={getAttribute:function(){return 'e7';},closest:function(s){return s==='.wbupdate-topic[data-wb-topic]'?card:null;}};effectJumpClick(click());

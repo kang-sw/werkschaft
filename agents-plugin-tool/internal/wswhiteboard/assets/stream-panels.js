@@ -252,13 +252,15 @@
   }, true);
   // re:#pN scrolls to and flashes the card it answers without unfolding it;
   // the pending chip names a panel that has not been posted and stays inert.
+  // A pin may live in another topic (loaded, deferred, gap, lazy, or docked),
+  // so delegate to the dashboard's board-wide jumper when present, else search
+  // the whole whiteboard document as form.js/pill.js/panel-diff.js do.
   function chipJump(chip) {
-    var topic = chip.closest('.topic'), id = chip.getAttribute('data-jump');
+    var id = chip.getAttribute('data-jump');
+    if (window.wbBoardJump) { window.wbBoardJump(id, { quiet: true }); return; }
     if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { chipJump(chip); })) return;
-    if (topic && topic.isConnected === false) topic = topic.id ? document.getElementById(topic.id) : null;
-    if (!topic) return;
     // A dashboard card fold hides the whole topic; reveal it before geometry.
-    loadTarget(topic, id, window.WsCards && window.WsCards.unfoldTopic, false, { quiet: true });
+    loadTarget(document, id, window.WsCards && window.WsCards.unfoldTopic, false, { quiet: true });
   }
   document.addEventListener('click', function (e) {
     var chip = e.target.closest && e.target.closest('.wb-rechip');
