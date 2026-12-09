@@ -196,8 +196,10 @@ func TestRemoteHeldSnapshotRestoresQueuedOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			found := 0
 			for _, a := range s.Remote[0].Attempts {
 				if a.Domain == own {
+					found++
 					want := phase
 					if phase == "queued" {
 						want = "running"
@@ -206,6 +208,9 @@ func TestRemoteHeldSnapshotRestoresQueuedOnly(t *testing.T) {
 						t.Fatalf("attempt=%+v", a)
 					}
 				}
+			}
+			if found != 1 {
+				t.Fatalf("own attempt matches=%d, want 1", found)
 			}
 			rev := p.Revision()
 			if err := p.Wake(wake); err != nil || p.Revision() != rev {
