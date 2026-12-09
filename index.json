@@ -576,17 +576,7 @@
       }
     },
     "261209-feat-werkschaft-native-auto-permission-mode": {
-      "registered_at": "2026-12-09T05:36:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-09T05:53:59Z",
-        "impl": {
-          "branch": "impl/develop/opium-swarm-slum"
-        }
-      }
+      "registered_at": "2026-12-09T05:36:36Z"
     },
     "261209-feat-worktree-acquire-lock-split-and-diagnostics": {
       "registered_at": "2026-12-09T06:34:57Z"
