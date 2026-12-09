@@ -88,3 +88,44 @@ func TestExternalGoneRemoteAndBound(t *testing.T) {
 		t.Fatal("oldest eviction", len(ring))
 	}
 }
+
+func TestExternalGoneRemoteObserverLoss(t *testing.T) {
+	for _, mode := range []string{"terminal", "untrack", "missing-lane", "older-reporter"} {
+		t.Run(mode, func(t *testing.T) {
+			p, _ := fixture(t)
+			worker, peer := uuid.NewString(), uuid.NewString()
+			p.Track(worker, execjob.LockMeta{Lane: "build", Profile: "builder"})
+			wake := func(domain string, attempts []wslock.Attempt) {
+				t.Helper()
+				raw, err := json.Marshal(map[string]any{"state": "running", "lanes": map[string]wslock.Snapshot{"build": {Attempts: attempts}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = p.Wake(WakeMeta{Domain: domain, Lane: "build", Profile: "builder", Event: "running", Remote: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "older-reporter" {
+				older := uuid.NewString()
+				p.Track(older, execjob.LockMeta{Lane: "build", Profile: "builder"})
+				wake(older, nil)
+			}
+			wake(worker, []wslock.Attempt{{ID: peer, Phase: "held", Liveness: wslock.Alive, Identity: wslock.Identity{PID: 73}}})
+			switch mode {
+			case "terminal":
+				if err := p.Wake(WakeMeta{Domain: worker, Lane: "build", Profile: "builder", Event: "released"}); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-lane":
+				if err := p.Wake(WakeMeta{Domain: worker, Lane: "build", Profile: "builder", Event: "running", Remote: json.RawMessage(`{"state":"running"}`)}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				p.Untrack(worker)
+			}
+			if got := p.DrainExternalGone(); len(got) != 0 {
+				t.Fatalf("observer loss recorded release: %+v", got)
+			}
+		})
+	}
+}

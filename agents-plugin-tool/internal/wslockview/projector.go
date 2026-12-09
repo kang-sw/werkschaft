@@ -76,25 +76,26 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
-	externalGone   []ExternalGone
-	remoteCleanup  map[string]WakeMeta
-	durableCleanup map[string]execjob.HostedJobRow
-	mu             sync.Mutex
-	root           string
-	directory      *os.File
-	rootListings   uint64
-	lanes          map[string]observer
-	own            map[string]execjob.LockMeta
-	fenced         map[string]bool
-	wakes          map[string]WakeMeta
-	wakeSeq        map[string]uint64
-	sequence       uint64
-	state          State
-	closed         bool
-	lastErr        error
-	changed        chan struct{}
-	now            func() time.Time
-	seenAt         map[attemptPhase]int64
+	externalRemoteSeq map[externalLane]uint64
+	externalGone      []ExternalGone
+	remoteCleanup     map[string]WakeMeta
+	durableCleanup    map[string]execjob.HostedJobRow
+	mu                sync.Mutex
+	root              string
+	directory         *os.File
+	rootListings      uint64
+	lanes             map[string]observer
+	own               map[string]execjob.LockMeta
+	fenced            map[string]bool
+	wakes             map[string]WakeMeta
+	wakeSeq           map[string]uint64
+	sequence          uint64
+	state             State
+	closed            bool
+	lastErr           error
+	changed           chan struct{}
+	now               func() time.Time
+	seenAt            map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
