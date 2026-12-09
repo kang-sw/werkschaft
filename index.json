@@ -537,17 +537,7 @@
       "registered_at": "2026-12-09T13:18:13Z"
     },
     "261209-feat-tier-routing-custom-bundle-badges": {
-      "registered_at": "2026-12-09T07:40:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T10:18:10Z",
-        "impl": {
-          "branch": "impl/develop/wispy-ditto-relax"
-        }
-      }
+      "registered_at": "2026-12-09T07:40:50Z"
     },
     "261209-refactor-go-test-throughput-browser-and-git-split": {
       "registered_at": "2026-12-09T13:29:05Z"
