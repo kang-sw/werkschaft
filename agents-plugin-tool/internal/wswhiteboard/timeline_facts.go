@@ -8,7 +8,7 @@ import (
 // liveAnchors uses durable entry order for the cap and update batch identity
 // only for membership. Current named panels in an oversized latest batch keep
 // their position. The last renderable entry always stays live, even behind a
-// hidden raw tail; older batches otherwise never acquire new anchors.
+// hidden raw tail. A paired reply and version share live membership.
 func liveAnchors(doc TopicDoc, facts streamFacts, tail int) map[string]bool {
 	out := map[string]bool{}
 	if facts.LatestAgent != nil {
@@ -40,6 +40,7 @@ func liveAnchors(doc TopicDoc, facts streamFacts, tail int) map[string]bool {
 			out[e.ID] = true
 		}
 	}
+	extendPairSelection(out, facts)
 	return out
 }
 

@@ -11,7 +11,7 @@
     var key = panel.getAttribute("data-key"), entry = panel.closest("[data-panel]"), id = entry && entry.getAttribute("data-panel");
     var pending = q(".history-gap template[data-history-gap]", n).some(function (t) {
       if (t.closest(".history-gap").hasAttribute("data-lazy")) return !t.content.childNodes.length;
-      return q("details.entry-panel[data-key]", t.content).some(function (p) {
+      return q(".entry-panel[data-key]", t.content).some(function (p) {
         var e = p.closest("[data-panel]");
         return key.endsWith(":history") ? p.getAttribute("data-key") === key :
           !p.getAttribute("data-key").endsWith(":history") && e && e.getAttribute("data-panel") === id;
@@ -38,7 +38,7 @@
     if (!g) {
       // Close through the sheet controller while its shell is still connected,
       // so scrim, host markers, width and fullscreen state are all released.
-      var back = row.querySelector("details.entry-panel[data-max] > summary > .d-min");
+      var back = row.querySelector("details.entry-panel[data-max] > summary > .d-min, div.entry-panel[data-max] > .entry-panel-tools > .d-min");
       if (back) back.click();
       return false;
     }
@@ -46,11 +46,11 @@
     return true;
   }
   function boardSheetGraftable(old, n, body) {
-    var panel = old.querySelector("details.entry-panel[data-max]");
+    var panel = old.querySelector(".entry-panel[data-max]");
     if (!panel || n.classList.contains("closed")) return null;
     var key = panel.getAttribute("data-key") || "", historical = key.endsWith(":history");
     var entry = panel.closest("[data-panel]"), id = entry && entry.getAttribute("data-panel");
-    var next = q("details.entry-panel[data-key]", n).find(function (p) {
+    var next = q(".entry-panel[data-key]", n).find(function (p) {
       if (historical) return p.getAttribute("data-key") === key;
       var e = p.closest("[data-panel]");
       return !p.getAttribute("data-key").endsWith(":history") && e && e.getAttribute("data-panel") === id;
@@ -83,7 +83,9 @@
     if (!same) {
       // The sheet width control belongs to the live sheet object. Preserve
       // its connected summary path while adopting the server's new recap.
-      var summary = panel.querySelector(":scope > summary"), incoming = next.querySelector(":scope > summary");
+      // A paired reply card keeps it in the tools beside its header button.
+      var row = ":scope > summary, :scope > .entry-panel-tools";
+      var summary = panel.querySelector(row), incoming = next.querySelector(row);
       var width = summary && summary.querySelector(".sheet-width");
       if (width && incoming) {
         var slot = width.cloneNode(false);
@@ -104,6 +106,10 @@
       if (have.length !== want.length || have.some(function (c, i) { return c !== want[i]; })) valid = false;
     });
     if (!valid) return null;
+    // A paired card's disclosure lives on the card, its header and its body,
+    // which the graft adopts from the incoming markup: arrive open, as the
+    // sheet holds it.
+    if (next.tagName !== "DETAILS") window.wbPanel.setOpen(next, true);
     return { old: old, n: n, oc: body ? body.oc : [panel], nc: body ? body.nc : [next], sheet: { panel: panel, next: next, pairs: pairs, leaves: leaves } };
   }
   function boardSheetAttrs(old, n) {

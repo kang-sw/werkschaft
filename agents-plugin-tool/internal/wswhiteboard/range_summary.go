@@ -15,6 +15,8 @@ import (
 const rangeFactPrefix = "$range:"
 
 type rangeEntryFact struct {
+	Reply   *replyPairFact    `json:"r,omitempty"`
+	Embed   string            `json:"b,omitempty"`
 	Seq     int               `json:"-"`
 	Version *panelVersionFact `json:"v,omitempty"`
 	First   bool              `json:"f,omitempty"`
@@ -27,6 +29,10 @@ func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 	out := map[string]rangeEntryFact{}
 	for _, e := range entries {
 		fact := rangeEntryFact{Seq: e.Seq, Created: f.Timeline.CreatedAt[e.ID]}
+		fact.Embed = f.Stream.Embeds[e.ID]
+		if reply, ok := f.Stream.Replies[e.ID]; ok {
+			fact.Reply = &reply
+		}
 		if version, ok := f.Stream.Versions[e.ID]; ok {
 			fact.Version = &version
 		}
@@ -35,7 +41,7 @@ func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 			fact.Changed = f.Timeline.Changed[e.Seq]
 			fact.Inputs = f.Inputs[e.Seq]
 		}
-		if fact.Version != nil || fact.First || len(fact.Created) > 0 {
+		if fact.Version != nil || fact.Reply != nil || fact.Embed != "" || fact.First || len(fact.Created) > 0 {
 			out[e.ID] = fact
 		}
 	}
@@ -90,6 +96,7 @@ func writeRangeFacts(tx *sql.Tx, next, prior map[string]rangeEntryFact) error {
 
 func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry) (topicFacts, error) {
 	f := summary.Facts
+	f.Stream.Replies, f.Stream.Embeds = nil, nil
 	f.Stream.Versions = map[string]panelVersionFact{}
 	f.Timeline.CreatedAt = map[string][]int{}
 	f.Timeline.FirstBatch = map[int]string{}
@@ -130,6 +137,18 @@ func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry
 	}
 	for _, e := range entries {
 		fact := facts[e.ID]
+		if fact.Reply != nil {
+			if f.Stream.Replies == nil {
+				f.Stream.Replies = map[string]replyPairFact{}
+			}
+			f.Stream.Replies[e.ID] = *fact.Reply
+		}
+		if fact.Embed != "" {
+			if f.Stream.Embeds == nil {
+				f.Stream.Embeds = map[string]string{}
+			}
+			f.Stream.Embeds[e.ID] = fact.Embed
+		}
 		if fact.Version != nil {
 			f.Stream.Versions[e.ID] = *fact.Version
 		}

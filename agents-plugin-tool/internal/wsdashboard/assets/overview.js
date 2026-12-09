@@ -630,7 +630,7 @@
     var inArea = (col && col.contains(t)) || (overlay && overlay.panel && overlay.panel.contains(t));
     if (!inArea || root.hasAttribute("data-board-max")) return false;
     if (t.closest("a[href], .xterm, .tm-host, .tpop, [popover]:popover-open, dialog[open], [data-max], .board-toolbar")) return false;
-    return !doc.querySelector("#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]");
+    return !doc.querySelector("#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], .entry-panel[data-max]");
   }
   function scroller(n) {
     for (var p = n.parentElement; p && p !== doc.body && p !== root; p = p.parentElement) {
@@ -734,7 +734,7 @@
     save();
   }
   function enter(state) {
-    if (!o || on || doc.querySelector(".bcard[data-max], section.topic[data-max], details.entry-panel[data-max]")) return;
+    if (!o || on || doc.querySelector(".bcard[data-max], section.topic[data-max], .entry-panel[data-max]")) return;
     var initKey = currentBoardKey() || (state && state.key && findBoardNode(state.key) ? state.key : null);
     var initNode = initKey ? findBoardNode(initKey) : null;
     if (initNode && initNode.hasAttribute("data-state-filtered")) { initNode = boardItems()[0] || null; initKey = keyOf(initNode); }

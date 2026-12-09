@@ -13,11 +13,17 @@ import (
 const (
 	maxReplyBytes      = 64 * 1024
 	maxReplyAboutBytes = 1024
+	maxReplyPanelBytes = 128
 )
 
 func applyReply(p *problems, work *State, cmd command, topicOf topicResolver, now time.Time) {
 	before := len(p.List)
 	topic, topicOK := topicOf(cmd)
+	panel, hasPanel := cmd.Attr("panel")
+	selector := strings.TrimSpace(panel)
+	if hasPanel && (selector == "" || len(selector) > maxReplyPanelBytes || !utf8.ValidString(panel) || strings.ContainsAny(panel, "\r\n")) {
+		p.Add("%s: panel must be a non-empty single line of valid UTF-8, at most 128 bytes after trimming", cmd.Label())
+	}
 	about, _ := cmd.Attr("about")
 	if len(about) > maxReplyAboutBytes || !utf8.ValidString(about) || strings.ContainsAny(about, "\r\n") {
 		p.Add("%s: about must be a single line of valid UTF-8, at most 1024 bytes", cmd.Label())
@@ -66,7 +72,7 @@ func applyReply(p *problems, work *State, cmd command, topicOf topicResolver, no
 		return
 	}
 	work.reopenWithEvent(topic, now)
-	work.appendEntry(topic, Entry{Kind: EntryAgent, Role: EntryRoleReply, About: strings.TrimSpace(about), Text: body}, now)
+	work.appendEntry(topic, Entry{Kind: EntryAgent, Role: EntryRoleReply, About: strings.TrimSpace(about), Text: body, ForPanel: selector}, now)
 }
 
 // Markdown's own boundaries decide which tag examples remain inert. The mask

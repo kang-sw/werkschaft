@@ -111,7 +111,7 @@
     var snapshot = message.snapshot;
     if (!snapshot || !Number.isInteger(snapshot.diagramIndex) || snapshot.diagramIndex < 0 ||
         !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
-    var panel = source.closest("details.entry-panel"), entry = source.closest("[data-panel]"), topic = source.closest("section.topic");
+    var panel = source.closest(".entry-panel"), entry = source.closest("[data-panel]"), topic = source.closest("section.topic");
     var identity = panel && entry && topic ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"), history: panel.getAttribute("data-key").endsWith(":history") ? panel.getAttribute("data-key") : null, index: Array.prototype.indexOf.call(panel.querySelectorAll("iframe.doc-frame"), source) } : null;
     var cardBody = source.closest('.bcard[data-kind="panel"] .doc-body.panel-card-doc');
     if (cardBody) identity = { card: cardBody.closest('.bcard').getAttribute('data-card'), index: Array.prototype.indexOf.call(cardBody.querySelectorAll('iframe.doc-frame'), source) };
@@ -154,7 +154,7 @@
     // Child-list records alone do not imply teardown: retained frames survive
     // unrelated updates and synchronous DOM moves within this document.
     modal.sourceObserver = new MutationObserver(function () {
-      var currentPanel = modal.source.closest("details.entry-panel");
+      var currentPanel = modal.source.closest(".entry-panel");
       if (modal.source.isConnected && (!identity || identity.card || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
       var replacement = null;
       if (identity && identity.card) {
@@ -165,7 +165,7 @@
         if (!replacement) return;
       } else if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
         if (sec.getAttribute("data-topic") !== identity.topic) return false;
-        return Array.prototype.some.call(sec.querySelectorAll("details.entry-panel"), function (p) {
+        return Array.prototype.some.call(sec.querySelectorAll(".entry-panel"), function (p) {
           var e = p.closest("[data-panel]"), k = p.getAttribute("data-key");
           if (!e || e.getAttribute("data-panel") !== identity.panel || (identity.history ? k !== identity.history : k.endsWith(":history"))) return false;
           replacement = p.querySelectorAll("iframe.doc-frame")[identity.index];

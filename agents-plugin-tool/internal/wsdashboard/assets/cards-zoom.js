@@ -132,12 +132,9 @@
   }
   function syncWrapAndChrome(wrap, z) {
     applyZoomToTarget(wrap, z);
-    var det = wrap.closest && wrap.closest("details.entry-panel");
+    var det = wrap.closest && wrap.closest(".entry-panel");
     if (det) {
-      var sum = null;
-      for (var n = det.firstElementChild; n; n = n.nextElementSibling) {
-        if (n.tagName === "SUMMARY") { sum = n; break; }
-      }
+      var sum = panelRow(det);
       if (sum) applyZoomToGroup(child(sum, "d-zoom-grp"), z);
     }
     var cardEl = wrap.closest && wrap.closest('.bcard[data-kind="panel"]');
@@ -196,12 +193,12 @@
     if (!t || !t.closest) return null;
     var wrap = t.closest(".mockup-wrap");
     if (wrap) {
-      var ownerDet = wrap.closest("details.entry-panel");
-      if (ownerDet && !ownerDet.open) return null;
+      var ownerDet = wrap.closest(".entry-panel");
+      if (ownerDet && !panelOpen(ownerDet)) return null;
       if (doc.documentElement && doc.documentElement.hasAttribute("data-overview") && !wrap.closest(".overview-preview-stage") && !wrap.closest(".bgal")) return null;
       return wrap;
     }
-    var det = t.closest("details.entry-panel[data-zoom-ctrl][open]");
+    var det = t.closest("details.entry-panel[data-zoom-ctrl][open], div.entry-panel[data-zoom-ctrl][data-open]");
     if (det) {
       if (doc.documentElement && doc.documentElement.hasAttribute("data-overview") && !det.closest(".overview-preview-stage") && !det.closest(".bgal")) return null;
       return det.querySelector(".doc-body > .mockup-wrap") || det.querySelector(".mockup-wrap");
