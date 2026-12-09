@@ -28,7 +28,7 @@ Write `ai-docs/_review.local.md` before the first branch review of a project tha
 ### risk
 <custom risk rule>
 
-## Landing Lens                        ← optional (range always runs built-in default; branch never runs it)
+## Landing Lens                        ← optional (range always runs it; uses the built-in default when omitted; branch never runs it)
 <custom range landing-lens rule>
 
 ## Checklist                           ← optional
@@ -49,7 +49,8 @@ Write `ai-docs/_review.local.md` before the first branch review of a project tha
 ## Contributor Workflow                ← optional; default: mixed
 mixed
 
-## Checkpoint Nudge                    ← optional
+## Checkpoint Nudge
+<!-- optional; keep the heading text exact with no trailing annotation -->
 merges: 10
 lines: 5000
 exclude: <repo-relative Git pathspec>

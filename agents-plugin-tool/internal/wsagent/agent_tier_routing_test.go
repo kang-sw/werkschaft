@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -502,4 +503,112 @@ func TestAgentSpawnWerkRoutingAndBundleProvider(t *testing.T) {
 	if !seenOA || !seenOR {
 		t.Fatalf("bundles missing expected entries: %+v", tiers.Routing.Bundles)
 	}
+}
+
+func TestAgentSpawnPlaybookRoutingAndFreshReaderExplicitRender(t *testing.T) {
+	t.Run("agent_spawn_playbook_routing", func(t *testing.T) {
+		h, declared := shippedRoutingHarness(t)
+		h.runner.opts.Keys = webResearchKeys{h.keys}
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, "medium", "", "codex-medium", BackendCodex, "medium"); err != nil {
+			t.Fatal(err)
+		}
+		setTierRouting(t, h.config.Config, `{"nodes":{"critique":{"*":"codex.*"},"review":{"*":"codex.*"}}}`)
+
+		byPlaybook := make(map[string]wsrsrc.PlaybookTierRole, len(declared))
+		for _, d := range declared {
+			byPlaybook[d.Playbook] = d
+		}
+		render := func(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+			d, ok := byPlaybook[ref.Stem]
+			if !ok {
+				return AgentPlaybook{}, fmt.Errorf("unexpected playbook %q", ref.Stem)
+			}
+			size := ref.Size
+			if size == "" {
+				size = d.Size
+			}
+			node := d.Role
+			if ref.Group != "" {
+				node = ref.Group
+			}
+			if _, err := resolve(node + ":" + size); err != nil {
+				return AgentPlaybook{}, err
+			}
+			return AgentPlaybook{Role: "reviewer", Bind: func(string) string { return "Review " + ref.Stem }}, nil
+		}
+
+		lead := h.leadCaller()
+		fitRes, err := h.runner.AgentSpawnPlaybook(lead, AgentPlaybookSpawnRequest{
+			Playbook: "code-review-fit:large", Prompt: "Review architecture fit", Authority: "read-only",
+		}, render)
+		if err != nil {
+			t.Fatalf("code-review-fit:large: %v", err)
+		}
+		fitRec := h.record(strings.TrimPrefix(fitRes.Address, "id:"))
+		if fitRec.Backend != BackendCodex || fitRec.Tier != "large" || fitRec.Model != "codex-large" {
+			t.Fatalf("code-review-fit:large binding = backend=%s tier=%s model=%s, want codex/large/codex-large", fitRec.Backend, fitRec.Tier, fitRec.Model)
+		}
+
+		liteRes, err := h.runner.AgentSpawnPlaybook(lead, AgentPlaybookSpawnRequest{
+			Playbook: "code-review-lite", Prompt: "Quick review", Authority: "read-only",
+		}, render)
+		if err != nil {
+			t.Fatalf("code-review-lite: %v", err)
+		}
+		liteRec := h.record(strings.TrimPrefix(liteRes.Address, "id:"))
+		if liteRec.Backend != BackendCodex || liteRec.Tier != "medium" || liteRec.Model != "codex-medium" {
+			t.Fatalf("code-review-lite binding = backend=%s tier=%s model=%s, want codex/medium/codex-medium", liteRec.Backend, liteRec.Tier, liteRec.Model)
+		}
+	})
+
+	t.Run("fresh_reader_audit_explicit_render_strips_spawn_tools", func(t *testing.T) {
+		h, _ := shippedRoutingHarness(t)
+		h.runner.opts.WorkerNotes = func(string) (string, error) {
+			return "# Worker Notes\n- [repo] ambient-note: hidden", nil
+		}
+		manualsDir := filepath.Join(h.root, "ai-docs", "manuals")
+		if err := os.MkdirAll(manualsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(manualsDir, "sample.md"), []byte("---\nsummary: Sample manual\n---\n# Sample\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		promptText := strings.Join([]string{
+			PlaybookNoRepoContextMarker,
+			PlaybookNoMailboxMarker,
+			PlaybookNoDelegatesMarker,
+			"# Fresh-Reader Audit",
+			"Target files or excerpts: explicit-target.md",
+		}, "\n")
+		if err := os.WriteFile(filepath.Join(h.root, "rendered-fresh-reader-audit.md"), []byte(promptText), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		childID, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{
+			Prompt:           "Audit explicit-target.md",
+			Tier:             "fresh-reader-audit:large",
+			Authority:        "read-only",
+			SystemPromptPath: "rendered-fresh-reader-audit.md",
+		})
+		spec := h.backend.start(0)
+		for _, forbidden := range []string{"agent.spawn", AgentSpawnPlaybookTool, "agent.spawn_batch"} {
+			if slices.Contains(spec.Profile.WSTools, forbidden) {
+				t.Errorf("explicit-render fresh-reader-audit still exposes %s", forbidden)
+			}
+		}
+		for _, tool := range spec.Profile.WSTools {
+			if strings.HasPrefix(tool, "mailbox.") {
+				t.Errorf("explicit-render fresh-reader-audit still exposes %s", tool)
+			}
+		}
+		body := instructionsOf(t, spec)
+		if !strings.Contains(body, "# Fresh-Reader Audit") || !strings.Contains(body, h.record(childID).WSKey) {
+			t.Fatalf("explicit-render fresh-reader-audit missing prompt or key:\n%s", body)
+		}
+		for _, unwanted := range []string{"ambient-note", "# Manuals", "sample.md", "mailbox.send", hostedSpawnPlaybookSteer, hostedRawSpawnSteer} {
+			if strings.Contains(body, unwanted) {
+				t.Errorf("explicit-render fresh-reader-audit leaked %q:\n%s", unwanted, body)
+			}
+		}
+	})
 }

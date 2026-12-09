@@ -401,6 +401,11 @@ func TestRenderPlaybookShippedImplementerAcceptsLegacyContext(t *testing.T) {
 	if !strings.Contains(body, `/playbook.read(name: "delegate-implementer", session_key: <your key>)`) {
 		t.Fatalf("deprecated implementer lacks its replacement redirect: %s", body)
 	}
+	for name, want := range shippedImplementerContext() {
+		if !strings.Contains(body, want) {
+			t.Errorf("legacy input %s was not rendered: %q\n%s", name, want, body)
+		}
+	}
 	if strings.Contains(body, "{{.") {
 		t.Fatal("implementer render contains unresolved variables")
 	}

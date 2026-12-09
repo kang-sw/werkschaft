@@ -21,7 +21,7 @@ import (
 // through the daemon's conversation record to the rendered playbook.
 
 const (
-	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
+	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	piMCPOnlyExplore  = "a read-only `explore` subagent (`ws/agent.spawn_playbook`)"
 	piMCPOnlyContinue = "ws/mailbox.send to the returned agent address"
 )

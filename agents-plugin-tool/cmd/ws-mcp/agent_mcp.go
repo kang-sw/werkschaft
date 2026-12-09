@@ -230,8 +230,9 @@ func renderLeadManual(render mcp.HostedRender, dir, key string) (string, error) 
 	return mcp.RenderLeadManual(env, dir, render, key)
 }
 
-// renderWorkerToolCatalog uses the worker's exact allowlist and authority.
-func renderWorkerToolCatalog(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
+// renderWorkerToolCatalog uses the worker's exact allowlist, authority, and
+// forwarding capability without passing any bearer secret.
+func renderWorkerToolCatalog(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 	env, err := hostedRenderEnv(dir)
 	if err != nil {
 		return "", err
@@ -245,6 +246,7 @@ func renderWorkerToolCatalog(render mcp.HostedRender, dir, key string, allowedTo
 		kept = append(kept, kv)
 	}
 	kept = append(kept, wsagent.EnvAllowedTools+"="+strings.Join(allowedTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+	render.WorkerForwards = workerForwards
 	return mcp.RenderWorkerToolCatalog(kept, dir, render, key)
 }
 

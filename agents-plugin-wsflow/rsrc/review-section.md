@@ -14,7 +14,7 @@
 Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with child-spawn capability (or render and run it yourself if a higher tier is needed, routing asks to the user).
 
 ```text
-Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Scenario: branch | range. Mode: full | lite (default full; range always full). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
 Retry: <prior findings artifact and prior reviewed SHA> | none.

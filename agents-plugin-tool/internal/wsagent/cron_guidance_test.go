@@ -29,6 +29,7 @@ func TestLeadCronGuidance(t *testing.T) {
 		t.TempDir(),
 		Record{WSKey: "worker"},
 		Profile{},
+		PermissionWorkdirWrite,
 		"Follow the task.",
 		"",
 		"",

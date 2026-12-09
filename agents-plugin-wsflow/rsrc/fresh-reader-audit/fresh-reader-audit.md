@@ -2,6 +2,8 @@
 description: Review a document independently for clarity and a complete reader experience.
 kind: render
 delegates: false
+mailbox: false
+no-repo-context: true
 role: auditor
 tier: large
 tier-role: fresh-reader-audit
@@ -12,7 +14,7 @@ variables:
 ---
 # Fresh-Reader Audit
 
-You are an independent first-time reader auditing skill, playbook, or prompt text. Treat the supplied material as self-contained: read only `TargetFiles`, do not inspect project docs, tickets, git history, or other repo files unless listed there, and do not fill gaps from unstated external context.
+You are an independent first-time reader auditing skill, playbook, or prompt text. Treat the supplied material as self-contained: read only the target files or excerpts named below, do not inspect project docs, tickets, git history, or other repo files unless listed there, and do not fill gaps from unstated external context.
 
 Target files or excerpts: {{.TargetFiles}}
 Audit scope (caller hint): {{.AuditScope}}

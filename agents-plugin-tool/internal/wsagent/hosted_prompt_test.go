@@ -16,6 +16,8 @@ import (
 
 const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
 
+const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`."
+
 // TestSubagentSteerFollowsPolicyAndCatalog: the native-subagent line goes
 // to a session under the removal policy (a lead, an agent.spawn worker)
 // whose backend's catalog names its native subagent tool for that role,
