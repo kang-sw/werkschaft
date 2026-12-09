@@ -521,6 +521,9 @@
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
       "registered_at": "2026-12-08T05:49:19Z"
     },
+    "261209-feat-daemon-bootup-lazy-restore-and-incremental-indexing": {
+      "registered_at": "2026-12-09T02:56:29Z"
+    },
     "261209-feat-exec-lock-resource-telemetry-backend": {
       "registered_at": "2026-12-09T02:09:26Z",
       "lease": {
