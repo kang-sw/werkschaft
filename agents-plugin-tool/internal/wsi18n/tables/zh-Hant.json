@@ -8619,5 +8619,10 @@
   "js.rail.virtual.not_applied": "The virtual group change was not applied",
   "js.rail.virtual.unreachable": "Could not reach the daemon",
   "js.rail.virtual.unchanged": "Already assigned there",
-  "js.rail.virtual.drag_hint": "Drop on a group"
+  "js.rail.virtual.drag_hint": "Drop on a group",
+  "js.extchat.filter_all": "全部",
+  "js.extchat.filter_unread": "未讀",
+  "js.extchat.filter_dm": "私訊",
+  "js.extchat.filter_channels": "頻道",
+  "js.extchat.directory_list": "清單"
 }

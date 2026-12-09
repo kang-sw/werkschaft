@@ -1,5 +1,6 @@
 import { avatar, userDirectory, blobURL, button, el, field, query, report, tr } from './api.ts';
 import type { ChatAPI, OrgNode, User } from './api.ts';
+import { detailPanel } from './detail-panel.ts';
 import { KeyedList } from './state.ts';
 export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T)=>string): {row:T; depth:number}[] {
   const result: {row:T; depth:number}[] = [], seen = new Set<string>(), ids = new Set(rows.map(id));
@@ -9,16 +10,15 @@ export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T
 }
 export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void): void {
   if (!id) return;
-  const dialog = el('dialog','ec-dialog'), body = el('div'), error = el('div','ec-error');
-  dialog.append(body,error,button(tr("js.extchat.close"),()=>dialog.close())); dialog.onclose=()=>dialog.remove();
-  document.body.append(dialog); dialog.showModal();
+  const parent=document.querySelector<HTMLElement>('#ecdrawer .ec-view-slot');if(!parent)return;
+  const panel=detailPanel(parent,tr("js.extchat.contacts")),body=panel.body,error=el('div','ec-error');body.append(error);
   void api.call<{users:User[]}>(api.plugin(plugin) + '/users' + query({workspace_id:workspace,ids:id})).then(result=>{
     for(const u of result.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);
-    if (!dialog.open) return; const user = result.users?.[0];
+    if (!panel.host.isConnected) return; const user = result.users?.[0];
     if (!user) { body.textContent=tr("js.extchat.no_results");return; }
     if (user.avatar_ext_ref || user.avatar_blob_id) { const img=el('img','ec-avatar');img.alt='';img.src=blobURL(plugin,user.avatar_ext_ref || 'blob:'+user.avatar_blob_id,'avatar');body.append(img); }
     body.append(el('h3','',user.display_name),el('p','',[user.title,user.department,user.email,user.handle].filter(Boolean).join(' · ')));
-    if (caps.has('open_dm')) body.append(button(tr("js.extchat.open_dm"),()=>{dialog.close();openDM([id]);}));
+    if (caps.has('open_dm')) body.append(button(tr("js.extchat.open_dm"),()=>{panel.close();openDM([id]);}));
   }).catch(e=>report(e,error));
 }
 export class ContactsOrgView {
@@ -30,7 +30,7 @@ export class ContactsOrgView {
     const keyed = new KeyedList<User>(list);
     const renderUser = (u:User): HTMLElement => {
       const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM));
-      const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id || u.avatar_ext_ref),text);
+      const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
       if (caps.has('open_dm')) row.append(button(tr("js.extchat.open_dm"),()=>openDM([u.ext_user_id]))); return row;
     };
     const load = async (append=false): Promise<void> => {
@@ -60,7 +60,8 @@ export class ContactsOrgView {
     };
     form.append(field(tr(org?"js.extchat.org":"js.extchat.contacts"),input),field(tr("js.extchat.remote"),remote),button(tr("js.extchat.refresh"),()=>{void load();}));
     const toggle=el('div','ec-directory-toggle');toggle.setAttribute('role','tablist');
-    const listTab=button(tr("js.extchat.contacts"),()=>{org=false;update();void load();});
+    const listLabel=tr("js.extchat.directory_list");
+    const listTab=button(listLabel==="js.extchat.directory_list"?tr("js.extchat.contacts"):listLabel,()=>{org=false;update();void load();});
     const orgTab=button(tr("js.extchat.org"),()=>{org=true;update();void load();});
     const update=():void=>{for(const [b,active] of [[listTab,!org],[orgTab,org]] as const){b.setAttribute('role','tab');b.setAttribute('aria-selected',String(active));}more.hidden=true;list.replaceChildren();keyed.nodes.clear();};
     listTab.disabled=!caps.has('user_directory');toggle.append(listTab,orgTab);form.prepend(toggle);update();

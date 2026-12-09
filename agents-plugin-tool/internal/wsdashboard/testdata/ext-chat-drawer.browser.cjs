@@ -100,7 +100,7 @@ const viewport = { width: 1440, height: 1000 };
   assert.equal(await frame.locator('.ec-handle').filter({hasText:'Renamed Messenger'}).evaluate(n=>n.style.getPropertyValue('--ec-accent')),'#67d3dc');
   await api('/drawers/'+lv4.drawer_id,'PATCH',{label:'Team Messenger',accent:'blue'}); await frame.locator('.ec-handle').filter({hasText:'Team Messenger'}).waitFor();
   const pills=await frame.locator('#tkhandles .tk-handle').evaluateAll(ns=>ns.map(n=>({id:n.id,x:n.getBoundingClientRect().x,height:n.getBoundingClientRect().height}))); assert(pills.every(p=>p.height===26)); assert.equal(pills.at(-1).id,'tkadd'); assert(pills.at(-1).x>pills[0].x,'universal + stays at the right end');
-  await frame.waitForFunction(()=>document.querySelector('#ecdrawer[open] .ec-rail')?.getBoundingClientRect().width===60);
+  await frame.waitForFunction(()=>document.querySelector('#ecdrawer[open] .ec-rail')?.getBoundingClientRect().width===52);
   assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),['chat','contacts','mail','search']);
   await screenshot('lv4-chat',4);
   const pane = frame.locator('.ec-room-slot > .ec-room');
@@ -147,7 +147,7 @@ const viewport = { width: 1440, height: 1000 };
   await (await btn(pane.locator('[data-message="root"]'), 'thread')).click();
   await frame.locator('.ec-thread [data-message="thread"]').waitFor();
   assert.equal(await frame.locator('.ec-thread [data-message="quote"]').count(),0);
-  await frame.locator('.ec-thread > button').click();
+  await frame.locator('.ec-thread .ec-detail-close').click();
   await (await btn(rich, 'quote')).click();
   await pane.locator('.ec-compose-context:not([hidden])').waitFor();
   await pane.locator('.ec-compose-context button').click(); await pane.locator('.ec-compose-context').waitFor({state:'hidden'});
@@ -298,7 +298,7 @@ const viewport = { width: 1440, height: 1000 };
    await addDrawer(id,'chat',id.toUpperCase());
    await frame.locator('.ec-nav').first().waitFor();
    assert.deepEqual(await frame.locator('.ec-nav').evaluateAll(ns=>ns.map(n=>n.dataset.tab)),tabs);
-   await frame.waitForFunction(()=>document.querySelector('#ecdrawer[open] .ec-rail')?.getBoundingClientRect().width===60);
+   await frame.waitForFunction(()=>document.querySelector('#ecdrawer[open] .ec-rail')?.getBoundingClientRect().width===52);
    if (id==='lv1' || id==='group') {
     assert.equal(await frame.locator('.ec-message-actions button,.ec-message-actions select,.ec-tools button').count(),0,'unsupported actions hidden');
    }

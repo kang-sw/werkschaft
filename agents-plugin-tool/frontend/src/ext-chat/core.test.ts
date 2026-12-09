@@ -5,7 +5,7 @@ import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
 import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { detailMode, filterRooms, groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
@@ -20,9 +20,10 @@ class Node {
   dataset:Record<string,string>={};
   value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
   style:Record<string,string>={};isConnected=true;
-  classList={add:(..._names:string[])=>{},remove:(..._names:string[])=>{}};
+  classList={add:(...names:string[])=>{this.className=[...new Set([...this.className.split(' ').filter(Boolean),...names])].join(' ');},remove:(...names:string[])=>{this.className=this.className.split(' ').filter(n=>!names.includes(n)).join(' ');}};
   replaceChildren(...nodes:Node[]){for(const n of [...this.children])n.detach();this.text='';this.append(...nodes);}
   querySelector(_selector:string):null{return null;}
+  querySelectorAll(selector:string):Node[]{return this.children.flatMap(n=>[...(n.tag===selector?[n]:[]),...n.querySelectorAll(selector)]);}
   contains(node:Node):boolean{return this.children.includes(node);}
   focus(){}
   static operations=0;
@@ -416,9 +417,36 @@ test('enriched sender names replace external ids and continuation headers omit s
 test('room sidebar presents name and sender preview on separate lines',()=>{
   const view=Object.create(ChatView.prototype) as ChatView;
   const host=new Node('aside');
-  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),selected:'room',panes:new Map()});
+  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),empty:new Node('p'),filters:new Node('div'),selected:'room',panes:new Map()});
   view.update([{conversation_ext_id:'room',kind:'channel_public',display_name:'Team',last_message_preview:'Ready',last_message_sender_name:'Alice',unread_count:3} as Conversation]);
   const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;
   assert.equal(text.children[0]!.textContent,'# Team');
   assert.equal(text.children[1]!.textContent,'Alice: Ready3');
+});
+
+test('quick filters compose with text search and newest-first ordering',()=>{
+  const room=(id:string,kind:string,ts:number,unread=0):Conversation=>({conversation_ext_id:id,display_name:id,kind,last_message_ts_ms:ts,unread_count:unread} as Conversation);
+  const rows=[room('old','dm',1),room('team','channel_public',3,2),room('alice','dm',2,1),room('group','mpim',4)];
+  assert.deepEqual(filterRooms(rows,'all').map(c=>c.conversation_ext_id),['group','team','alice','old']);
+  assert.deepEqual(filterRooms(rows,'unread').map(c=>c.conversation_ext_id),['team','alice']);
+  assert.deepEqual(filterRooms(rows,'dm','ali').map(c=>c.conversation_ext_id),['alice']);
+  assert.deepEqual(filterRooms(rows,'channel').map(c=>c.conversation_ext_id),['team']);
+  assert.deepEqual(filterRooms(rows,'channel','missing'),[]);
+  assert.equal(filterRooms([{...rows[0]!,last_activity_ts_ms:5},...rows.slice(1)],'all')[0]!.conversation_ext_id,'old');
+});
+test('self messages retain the left-aligned message structure with a tonal class',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p'}}});
+  const row=pane.message({...message('self'),sender_ext_id:'me',sender_display_name:'Me',sender_is_self:true}) as unknown as Node;
+  assert(row.className.split(' ').includes('ec-msg-self'));
+  assert.equal(row.children[0]!.className,'ec-initial');
+  assert.equal(row.children[1]!.className,'ec-message-head');
+});
+test('detail mode follows actual drawer width and switches exactly at 1100px',async()=>{
+  assert.equal(detailMode(780),'overlay');assert.equal(detailMode(1099),'overlay');
+  assert.equal(detailMode(1100),'split');assert.equal(detailMode(1180),'split');
+  const drawer=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
+  assert.match(drawer,/detailMode\(entry.contentRect.width\)/);
+  const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
+  assert(css.includes('.ec-drawer[data-detail-mode=split] .ec-detail'));
 });

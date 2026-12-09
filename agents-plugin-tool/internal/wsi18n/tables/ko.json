@@ -8619,5 +8619,10 @@
   "js.rail.virtual.not_applied": "가상 그룹 변경이 적용되지 않았습니다",
   "js.rail.virtual.unreachable": "데몬에 연결할 수 없습니다",
   "js.rail.virtual.unchanged": "이미 그곳에 배치되어 있습니다",
-  "js.rail.virtual.drag_hint": "그룹 위에 놓으세요"
+  "js.rail.virtual.drag_hint": "그룹 위에 놓으세요",
+  "js.extchat.filter_all": "전체",
+  "js.extchat.filter_unread": "안읽음",
+  "js.extchat.filter_dm": "DM",
+  "js.extchat.filter_channels": "채널",
+  "js.extchat.directory_list": "목록"
 }

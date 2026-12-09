@@ -1,4 +1,4 @@
-import type { Message } from './api.ts';
+import type { Conversation, Message } from './api.ts';
 import { byteCompare } from './capabilities.ts';
 export function messageKey(m: Message): string { return m.client_msg_id || m.ext_msg_id; }
 export function mergeMessages(previous: readonly Message[], incoming: readonly Message[]): Message[] {
@@ -47,3 +47,14 @@ export function groupedMessage(previous:Message|undefined,current:Message):boole
     current.ts_ms>=previous.ts_ms && current.ts_ms-previous.ts_ms<=300_000 &&
     new Date(previous.ts_ms).toDateString()===new Date(current.ts_ms).toDateString();
 }
+
+export type RoomFilter = 'all'|'unread'|'dm'|'channel';
+export function filterRooms(rooms:readonly Conversation[],filter:RoomFilter,text=''):Conversation[] {
+  const q=text.trim().toLocaleLowerCase();
+  return rooms.filter(c=>(filter==='all' || filter==='unread' && (c.unread_count>0 || c.unread_mention_count>0) ||
+    filter==='dm' && c.kind==='dm' || filter==='channel' && c.kind.startsWith('channel_')) &&
+    (!q || [c.display_name,c.topic,c.last_message_preview].some(v=>v?.toLocaleLowerCase().includes(q))))
+    .sort((a,b)=>(b.last_activity_ts_ms || b.last_message_ts_ms || 0)-(a.last_activity_ts_ms || a.last_message_ts_ms || 0) ||
+      byteCompare(a.conversation_ext_id,b.conversation_ext_id));
+}
+export function detailMode(width:number):'overlay'|'split' { return width<1100?'overlay':'split'; }

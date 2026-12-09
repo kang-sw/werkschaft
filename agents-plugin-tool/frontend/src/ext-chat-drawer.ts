@@ -3,7 +3,7 @@ import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, report
 import type { Challenge, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './ext-chat/api.ts';
 import { drawerAccent, tabs } from './ext-chat/capabilities.ts';
 import type { Tab } from './ext-chat/capabilities.ts';
-import { eventWork, KeyedList } from './ext-chat/state.ts';
+import { detailMode, eventWork, KeyedList } from './ext-chat/state.ts';
 import { rail } from './ext-chat/rail.ts';
 import { ChatView } from './ext-chat/chat-view.ts';
 import { MailView } from './ext-chat/mail-view.ts';
@@ -38,10 +38,10 @@ export class DrawerClient {
       if(!target?.closest('#ec-add-popover'))this.add.close();
       if(this.active && !target?.closest('#ecdrawer,#tkhandles,.ec-dialog') && !document.querySelector('dialog.ec-dialog[open]'))this.close();
     },true);
-    document.addEventListener('keydown',e=>{if(e.key==='Escape' && !document.querySelector('dialog[open]')){this.add.close();this.close();}});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape' && !document.querySelector('dialog[open]')){const panels=this.sheet.querySelectorAll<HTMLButtonElement>('.ec-detail-close');const close=panels[panels.length-1];if(close){e.preventDefault();close.click();return;}this.add.close();this.close();}});
     document.addEventListener('tk:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
     document.addEventListener('ws:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
-    const fit=new ResizeObserver(()=>{if(this.active)this.geometry();});
+    const fit=new ResizeObserver(entries=>{for(const entry of entries)if(entry.target===clip)this.sheet.dataset.detailMode=detailMode(entry.contentRect.width);if(this.active)this.geometry();});fit.observe(clip);
     const top=document.querySelector('.dwrap > .top'),boundary=document.getElementById('composer');if(top)fit.observe(top);if(boundary)fit.observe(boundary);
     window.addEventListener('pagehide',()=>fit.disconnect(),{once:true});
     window.addEventListener('resize',()=>this.geometry());document.addEventListener('visibilitychange',()=>{if(!document.hidden && this.active){this.currentRoom()?.settle();}});

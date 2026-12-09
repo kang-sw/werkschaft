@@ -86,9 +86,9 @@ export function userDirectory(plugin:string, workspace:string):Map<string,User> 
   const key=JSON.stringify([plugin,workspace]);let users=directories.get(key);
   if(!users){users=new Map();directories.set(key,users);}return users;
 }
-export function avatar(plugin:string,name:string,blob?:string):HTMLElement {
+export function avatar(plugin:string,name:string,blob?:string,extRef?:string):HTMLElement {
   const n=el('span','ec-initial',name.trim().split(/\s+/).map(s=>Array.from(s)[0]).slice(0,2).join('').toUpperCase());
   let hue=0;for(const c of name)hue=(hue*31+c.charCodeAt(0))%360;
   n.style.backgroundColor='hsl('+hue+' 22% 48% / .18)';
-  if(blob){const img=el('img');img.alt='';img.loading='lazy';img.src=blobURL(plugin,blob.startsWith('blob:')?blob:'blob:'+blob,'avatar');img.onerror=()=>img.remove();n.append(img);}return n;
+  if(blob || extRef){const img=el('img');img.alt='';img.loading='lazy';img.src=blobURL(plugin,extRef || (blob!.startsWith('blob:')?blob!:'blob:'+blob),'avatar');img.onerror=()=>img.remove();n.append(img);}return n;
 }

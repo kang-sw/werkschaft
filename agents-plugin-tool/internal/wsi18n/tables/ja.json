@@ -8619,5 +8619,10 @@
   "js.rail.virtual.not_applied": "仮想グループの変更は適用されませんでした",
   "js.rail.virtual.unreachable": "デーモンに接続できませんでした",
   "js.rail.virtual.unchanged": "すでにそこに配置されています",
-  "js.rail.virtual.drag_hint": "グループの上にドロップ"
+  "js.rail.virtual.drag_hint": "グループの上にドロップ",
+  "js.extchat.filter_all": "すべて",
+  "js.extchat.filter_unread": "未読",
+  "js.extchat.filter_dm": "DM",
+  "js.extchat.filter_channels": "チャンネル",
+  "js.extchat.directory_list": "一覧"
 }
