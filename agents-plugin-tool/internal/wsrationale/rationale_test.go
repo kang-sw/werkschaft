@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -678,5 +679,55 @@ func assertEndsWithOmitted(t *testing.T, text string) {
 	last := lines[len(lines)-1]
 	if !strings.HasPrefix(last, "omitted: scanned ") {
 		t.Fatalf("output must end with omitted line, got last line %q\nfull:\n%s", last, text)
+	}
+}
+
+func TestBoundedFormats(t *testing.T) {
+	small := Result{Threads: []Thread{{Stem: "ticket", Records: []Record{{Kind: "commit", Hash: "abcdef012345", Text: "small"}}}}}
+	raw, _ := json.Marshal(JSON(small))
+	if FormatTextBounded(small, 32768) != FormatText(small) || FormatJSONBounded(small, 32768) != string(raw) {
+		t.Fatal("small response changed")
+	}
+	large := Result{}
+	for i := 0; i < 120; i++ {
+		large.Threads = append(large.Threads, Thread{Stem: "duplicate", Records: []Record{{Kind: "commit", Hash: "abcdef012345", Text: strings.Repeat("界\"\n", 5000)}}})
+	}
+	text := FormatTextBounded(large, 32768)
+	if len(text) > 32768 || !utf8.ValidString(text) {
+		t.Fatal("text budget/UTF-8")
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	kept := strings.Count(text, "thread:")
+	if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d record entries omitted", 120-kept)) {
+		t.Fatalf("footer: %s", lines[len(lines)-1])
+	}
+	data := FormatJSONBounded(large, 32768)
+	var got jsonResult
+	if len(data) > 32768 || !utf8.ValidString(data) || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated {
+		t.Fatal("JSON budget/shape")
+	}
+	count := 0
+	for _, th := range got.Threads {
+		for _, rec := range th.Records {
+			count++
+			if len(rec.Text) > 4096 {
+				t.Fatal("record ceiling")
+			}
+		}
+	}
+	if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d record entries omitted", 120-count)) {
+		t.Fatalf("omission count: %v", got.Omitted)
+	}
+	if large.Threads[0].Records[0].Text != strings.Repeat("界\"\n", 5000) {
+		t.Fatal("input mutated")
+	}
+	for _, budget := range []int{1, 2, 4, 12, 128} {
+		data := FormatJSONBounded(large, budget)
+		if len(data) > budget || !json.Valid([]byte(data)) {
+			t.Fatalf("tiny JSON %d: %q", budget, data)
+		}
+		if len(FormatTextBounded(large, budget)) > budget {
+			t.Fatal("tiny text budget")
+		}
 	}
 }

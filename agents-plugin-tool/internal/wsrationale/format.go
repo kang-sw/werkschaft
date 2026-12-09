@@ -1,8 +1,10 @@
 package wsrationale
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -200,3 +202,104 @@ func JSON(res Result) any {
 }
 
 func strPtr(s string) *string { return &s }
+
+// FormatTextBounded preserves complete records and the omission footer within
+// maxBytes. Budgets too small for the footer return a compact omission shell.
+func FormatTextBounded(res Result, maxBytes int) string {
+	render := func(r Result) string { return FormatText(r) }
+	if text := render(res); len(text) <= maxBytes {
+		return text
+	}
+	out := boundResult(res, maxBytes, false, render)
+	text := render(out)
+	if len(text) <= maxBytes {
+		return text
+	}
+	if maxBytes >= len("omitted:\n") {
+		return "omitted:\n"
+	}
+	return ""
+}
+
+// FormatJSONBounded trims before serialization; it never slices JSON bytes.
+// A positive budget smaller than the summary object returns valid JSON null
+// or a numeric shell. A zero budget cannot contain any valid JSON value.
+func FormatJSONBounded(res Result, maxBytes int) string {
+	render := func(r Result) string { b, _ := json.Marshal(JSON(r)); return string(b) }
+	needsClip := false
+	for _, th := range res.Threads {
+		for _, rec := range th.Records {
+			needsClip = needsClip || len(rec.Text) > 4096
+		}
+	}
+	if !needsClip {
+		if text := render(res); len(text) <= maxBytes {
+			return text
+		}
+	}
+	text := render(boundResult(res, maxBytes, true, render))
+	if len(text) <= maxBytes {
+		return text
+	}
+	if maxBytes >= 4 {
+		return "null"
+	}
+	if maxBytes >= 1 {
+		return "0"
+	}
+	return ""
+}
+
+func boundResult(res Result, maxBytes int, jsonMode bool, render func(Result) string) Result {
+	// Copy slices before trimming so direct library callers retain their data.
+	out := res
+	out.Threads = nil
+	out.Omitted = append([]string(nil), res.Omitted...)
+	total := 0
+	for _, th := range res.Threads {
+		total += len(th.Records)
+	}
+	kept := 0
+	clipped := false
+	summary := func(r Result, count int, trimmed bool) Result {
+		r.Omitted = append([]string(nil), res.Omitted...)
+		r.Truncated = res.Truncated || count > 0 || trimmed
+		if count > 0 {
+			r.Omitted = append(r.Omitted, fmt.Sprintf("%d record entries omitted by byte budget (including thread duplicates)", count))
+		}
+		if trimmed {
+			r.Omitted = append(r.Omitted, "record text clipped by byte budget")
+		}
+		return r
+	}
+	for _, th := range res.Threads {
+		next := th
+		next.Records = nil
+		for _, rec := range th.Records {
+			trimmed := false
+			if jsonMode && len(rec.Text) > 4096 {
+				n := 4096 - len("…")
+				for n > 0 && !utf8.RuneStart(rec.Text[n]) {
+					n--
+				}
+				rec.Text = rec.Text[:n] + "…"
+				trimmed = true
+			}
+			candidate := out
+			candidate.Threads = append(append([]Thread(nil), out.Threads...), next)
+			last := len(candidate.Threads) - 1
+			candidate.Threads[last].Records = append(append([]Record(nil), next.Records...), rec)
+			candidate = summary(candidate, total-kept-1, clipped || trimmed)
+			if len(render(candidate)) > maxBytes {
+				continue
+			}
+			next = candidate.Threads[last]
+			kept++
+			clipped = clipped || trimmed
+		}
+		if len(next.Records) > 0 {
+			out.Threads = append(out.Threads, next)
+		}
+	}
+	return summary(out, total-kept, clipped)
+}

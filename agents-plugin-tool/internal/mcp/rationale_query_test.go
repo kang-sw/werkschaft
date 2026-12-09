@@ -1,9 +1,12 @@
 package mcp
 
 import (
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestRationaleQueryListedAndSessionKeyed is Phase 1 acceptance test 12: the
@@ -325,4 +328,33 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 			t.Fatalf("limit arg did not map (expected a capped scan to report 2 records past limit): %s", resp)
 		}
 	})
+}
+
+func TestRationaleQueryByteBudget(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	commitDated(t, root, "2026-01-01", "seed", map[string]string{"seed.txt": "seed"})
+	for i := 0; i < 120; i++ {
+		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-budget-%02d.md", i), "---\ntitle: Budget\n---\n# Budget\n\n## Decisions\n- "+strings.Repeat("界\" budget ", 3000)+"\n")
+	}
+	server := NewServer(root, "test")
+	key, err := server.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"text", "json"} {
+		text := toolText(t, callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, "format": format, "limit": 200}))
+		if len(text) > 32768 || !utf8.ValidString(text) {
+			t.Fatalf("%s budget: %d", format, len(text))
+		}
+		if format == "json" {
+			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "record entries omitted") {
+				t.Fatalf("JSON shape: %s", text)
+			}
+		} else if !strings.Contains(text, "record entries omitted") || !strings.HasSuffix(text, "duplicates)\n") {
+			t.Fatalf("text footer: %s", text)
+		}
+	}
 }
