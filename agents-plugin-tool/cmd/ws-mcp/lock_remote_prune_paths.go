@@ -217,6 +217,13 @@ func remotePruneGoCacheConfined(root, path string) error {
 	if len(parts) < 2 || parts[0] != remoteGoCacheDirName {
 		return fmt.Errorf("unsafe go cache path: %q", path)
 	}
+	rootInfo, err := os.Lstat(cacheRoot)
+	if err != nil {
+		return err
+	}
+	if rootInfo.Mode().Type() != fs.ModeDir {
+		return fmt.Errorf("unsafe go cache directory: %q", cacheRoot)
+	}
 	resolved, err := filepath.EvalSymlinks(cacheRoot)
 	if err != nil {
 		return err

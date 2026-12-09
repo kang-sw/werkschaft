@@ -33,6 +33,9 @@ func TestRemoteEnvGoCache(t *testing.T) {
 		{"flags", []string{"GOFLAGS=-race"}, nil, "managed", "-race -trimpath"},
 		{"quoted", []string{"GOFLAGS='-ldflags=-X main.tag=-trimpath'"}, nil, "managed", "'-ldflags=-X main.tag=-trimpath' -trimpath"},
 		{"double quoted", []string{`GOFLAGS="-ldflags=-X main.tag=-trimpath"`}, nil, "managed", `"-ldflags=-X main.tag=-trimpath" -trimpath`},
+		{"mid-token single quote", []string{"GOFLAGS=-ldflags='-X main.tag -trimpath foo'"}, nil, "managed", "-ldflags='-X main.tag -trimpath foo' -trimpath"},
+		{"mid-token double quote", []string{`GOFLAGS=-ldflags="-X main.tag -trimpath foo"`}, nil, "managed", `-ldflags="-X main.tag -trimpath foo" -trimpath`},
+		{"quoted trimpath token", []string{"GOFLAGS='-trimpath'"}, nil, "managed", "'-trimpath'"},
 		{"malformed", []string{"GOFLAGS='oops -race"}, nil, "managed", "'oops -race -trimpath"},
 		{"present", []string{"GOFLAGS=-trimpath"}, nil, "managed", "-trimpath"},
 		{"double dash", []string{"GOFLAGS=--trimpath"}, nil, "managed", "--trimpath"},
@@ -137,6 +140,18 @@ func TestGoCachePruneBudgetAndProtection(t *testing.T) {
 	if got := remoteGoCacheTarget(math.MaxInt64); got != 7378697629483820645 {
 		t.Fatal(got)
 	}
+	// Evict strictly oldest mtime first, independent of lexical path order.
+	o = pruneFixture(t)
+	o.GocacheMaxBytes = 25
+	newest := goCacheFile(t, o, "00/a", 7*time.Hour, 10)
+	oldest := goCacheFile(t, o, "ff/z", 12*time.Hour, 10)
+	middle := goCacheFile(t, o, "55/m", 9*time.Hour, 10)
+	if err := remotePrune(o); err != nil {
+		t.Fatal(err)
+	}
+	pruneExists(t, oldest, false)
+	pruneExists(t, middle, true)
+	pruneExists(t, newest, true)
 }
 
 func TestGoCacheMetadataAndRefresh(t *testing.T) {

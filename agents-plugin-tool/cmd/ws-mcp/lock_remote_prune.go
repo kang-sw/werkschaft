@@ -17,20 +17,22 @@ import (
 )
 
 type remotePruneOptions struct {
-	GocacheMaxBytes     int64
-	GocacheProtectHours int
-	RemoveFile          func(string) error
-	Root, LockRoot      string
-	TTLHours            int
-	MaxBytes            int64
-	Now                 func() time.Time
-	SettleInterval      time.Duration
-	Settle              func(time.Duration)
+	Root, LockRoot string
+	TTLHours       int
+	MaxBytes       int64
+	Now            func() time.Time
+	SettleInterval time.Duration
+	Settle         func(time.Duration)
 	// Deterministic boundary and failure injection, absent in production.
 	BeforeAdmission func()
 	AfterRename     func()
 	Remove          func(string) error
 	Snapshot        func() (map[string]bool, error)
+
+	// Managed remote Go build cache pruning overrides.
+	GocacheMaxBytes     int64
+	GocacheProtectHours int
+	RemoveFile          func(string) error
 }
 
 type remotePruneCandidate struct {

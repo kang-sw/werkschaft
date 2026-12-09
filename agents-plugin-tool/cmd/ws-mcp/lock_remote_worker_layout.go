@@ -126,31 +126,40 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 }
 
 func remoteGoFlagsTrimpath(flags string) bool {
-	original := flags
 	var tokens []string
-	for {
-		flags = strings.TrimSpace(flags)
-		if flags == "" {
-			break
-		}
-		if flags[0] == '\'' || flags[0] == '"' {
-			quote := flags[0]
-			end := strings.IndexByte(flags[1:], quote)
-			if end < 0 {
-				tokens = strings.Fields(original)
-				break
+	var buf strings.Builder
+	inToken := false
+	var quote byte
+	for i := 0; i < len(flags); i++ {
+		c := flags[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				buf.WriteByte(c)
 			}
-			tokens = append(tokens, flags[1:end+1])
-			flags = flags[end+2:]
-		} else {
-			end := strings.IndexAny(flags, " \t\r\n")
-			if end < 0 {
-				tokens = append(tokens, flags)
-				break
-			}
-			tokens = append(tokens, flags[:end])
-			flags = flags[end:]
+			continue
 		}
+		if c == '\'' || c == '"' {
+			quote = c
+			inToken = true
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			if inToken {
+				tokens = append(tokens, buf.String())
+				buf.Reset()
+				inToken = false
+			}
+			continue
+		}
+		buf.WriteByte(c)
+		inToken = true
+	}
+	if quote != 0 {
+		tokens = strings.Fields(flags)
+	} else if inToken {
+		tokens = append(tokens, buf.String())
 	}
 	for _, token := range tokens {
 		if token == "-trimpath" || token == "--trimpath" ||
