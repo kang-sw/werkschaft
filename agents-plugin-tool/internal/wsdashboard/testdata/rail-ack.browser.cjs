@@ -16,26 +16,26 @@ const cfg = JSON.parse(process.argv[2]);
     const second = page.locator('#r-rail .rs[data-rid="acksecond"]');
     await page.waitForFunction(() => {
       const row = document.querySelector('#r-rail .rs[data-rid="ackfirst"]');
-      return row?.querySelector('.d-qbn-sub')?.textContent === '횞2';
+      return row?.querySelector('.d-qbn-sub')?.textContent === '\u00d72';
     });
     assert.equal(await first.getAttribute('data-asks'), '1 2', 'held announced item excluded');
     assert.equal(await second.getAttribute('data-asks'), '4', 'announced-only row needs attention');
-    assert.equal(await second.locator('.d-qbn-sub').textContent(), '횞1');
+    assert.equal(await second.locator('.d-qbn-sub').textContent(), '\u00d71');
     const worktree = first.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," rwt ")][1]');
     await worktree.locator('.wthd-tog').click();
     await page.mouse.move(1700, 900);
     await page.evaluate(() => document.activeElement?.blur());
     assert.equal(await worktree.locator('.wthd-tog').getAttribute('aria-expanded'), 'false', 'worktree collapsed');
-    await page.waitForFunction(() => document.querySelector('#r-rail .rwt.wtcol .wt-rollup-qbn')?.textContent === '횞3');
+    await page.waitForFunction(() => document.querySelector('#r-rail .rwt.wtcol .wt-rollup-qbn')?.textContent === '\u00d73');
     const response = await fetch(cfg.control);
     assert.equal(response.status, 204);
     await page.waitForFunction(() => {
       const row = document.querySelector('#r-rail .rs[data-rid="ackfirst"]');
       return row?.getAttribute('data-asks') === '1' &&
-        document.querySelector('#r-rail .rwt.wtcol .wt-rollup-qbn')?.textContent === '횞2';
+        document.querySelector('#r-rail .rwt.wtcol .wt-rollup-qbn')?.textContent === '\u00d72';
     });
     assert.deepEqual(errors, []);
-    console.log('PASS policy + technical + announced rollup 횞3; held acknowledgement update 횞2');
+    console.log('PASS policy + technical + announced rollup \u00d73; held acknowledgement update \u00d72');
   } catch (err) {
     if (page) {
       console.error(JSON.stringify({url:page.url(), console:diagnostics, rail:await page.evaluate(() => ({
