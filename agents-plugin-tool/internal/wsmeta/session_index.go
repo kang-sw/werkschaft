@@ -16,6 +16,8 @@ type SessionIndexEntry struct {
 	HasBoard            bool
 	CountPolicy         int
 	OpenAskIDs          string
+	CountUnheldAcks     int
+	OpenAckIDs          string
 	Resumable           bool
 	Fingerprint         string
 	NonLiveFingerprint  string
@@ -66,6 +68,20 @@ func loadSessionIndex(ctx context.Context, q querier, snap *Snapshot) error {
 	}); err != nil {
 		return err
 	}
+	if err := each(ctx, q, "SELECT reply_id, count_unheld_acks, open_ack_ids FROM session_index_acks", func(row scanner) error {
+		var id, ids string
+		var n int
+		if err := row.Scan(&id, &n, &ids); err != nil {
+			return err
+		}
+		if e, ok := snap.SessionIndex[id]; ok {
+			e.CountUnheldAcks, e.OpenAckIDs = n, ids
+			snap.SessionIndex[id] = e
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	return each(ctx, q, "SELECT value FROM meta WHERE key = 'session_index_seeded'", func(row scanner) error {
 		var value string
 		if err := row.Scan(&value); err != nil {
@@ -94,6 +110,9 @@ func (s *Store) PutSessionIndexBatch(ctx context.Context, entries []SessionIndex
 			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO session_index (`+sessionIndexColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET registration_json = excluded.registration_json, hidden = excluded.hidden, ended_at = excluded.ended_at, updated_at = excluded.updated_at, has_board = excluded.has_board, count_policy = excluded.count_policy, open_ask_ids = excluded.open_ask_ids, resumable = excluded.resumable, fingerprint = excluded.fingerprint, non_live_fingerprint = excluded.non_live_fingerprint, live_stores_json = excluded.live_stores_json, snapshot_updated_at = excluded.snapshot_updated_at, snapshot_stale_at = excluded.snapshot_stale_at, cached_live = excluded.cached_live, cached_snapshot_stale = excluded.cached_snapshot_stale, dir_mode = excluded.dir_mode, dir_size = excluded.dir_size, dir_mtime_ns = excluded.dir_mtime_ns, dir_identity = excluded.dir_identity`, e.ReplyID, e.RegistrationJSON, e.Hidden, e.EndedAt, e.UpdatedAt, e.HasBoard, e.CountPolicy, e.OpenAskIDs, e.Resumable, e.Fingerprint, e.NonLiveFingerprint, e.LiveStoresJSON, e.SnapshotUpdatedAt, e.SnapshotStaleAt, e.CachedLive, e.CachedSnapshotStale, e.DirMode, e.DirSize, e.DirMtimeNS, e.DirIdentity); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO session_index_acks(reply_id, count_unheld_acks, open_ack_ids) VALUES (?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET count_unheld_acks=excluded.count_unheld_acks, open_ack_ids=excluded.open_ack_ids`, e.ReplyID, e.CountUnheldAcks, e.OpenAckIDs); err != nil {
+				return err
+			}
 		}
 		if markSeeded {
 			_, err := tx.ExecContext(driverCtx(ctx), "INSERT INTO meta(key, value) VALUES ('session_index_seeded', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -109,6 +128,9 @@ func (s *Store) DeleteSessionIndex(ctx context.Context, replyID string) error {
 		return err
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(driverCtx(ctx), "DELETE FROM session_index_acks WHERE reply_id = ?", replyID); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(driverCtx(ctx), "DELETE FROM session_index WHERE reply_id = ?", replyID)
 		return err
 	})

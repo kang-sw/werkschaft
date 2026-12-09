@@ -371,7 +371,7 @@
       if (!topic) return;
       var c = byTopic.get(topic);
       if (!c) { c = { open: 0, ans: 0, held: 0, ack: 0 }; byTopic.set(topic, c); }
-      if (ack) { if (!answered(el)) c.ack++; }
+      if (ack) { if (!answered(el) && !held(el)) c.ack++; }
       else if (answered(el)) c.ans++;
       else if (held(el)) c.held++;
       else c.open++;
@@ -397,7 +397,7 @@
       var ansChanged = patchAskChip(bar, ".chip.wb-chip-ans", c.ans);
       var heldChanged = patchAskChip(bar, ".chip.wb-chip-held", c.held);
       var ackChanged = patchAskChip(bar, ".chip.ok", c.ack);
-      if (polChanged) openChanged = true;
+      if (polChanged || ackChanged) openChanged = true;
       if ((polChanged || ansChanged || heldChanged || ackChanged) && window.WsOverview && window.WsOverview.syncPlaceholder) {
         window.WsOverview.syncPlaceholder(topic);
       }
