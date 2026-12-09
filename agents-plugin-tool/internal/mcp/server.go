@@ -90,8 +90,11 @@ type Server struct {
 	// (dashboard_sessions.go).
 	dashboard dashboardLink
 	// tracker is this process's tracker host (tracker_host.go).
-	tracker        trackerLink
-	whiteboardSeen *WhiteboardSeen
+	tracker            trackerLink
+	whiteboardSeen     *WhiteboardSeen
+	leadDelegationGate *LeadDelegationGate
+	leadGateIdentity   leadGateIdentity
+	leadGateArtifacts  leadGateArtifacts
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost

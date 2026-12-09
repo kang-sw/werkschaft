@@ -27,7 +27,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemWorkflowTrackerEnabled:               "off",
 		wsconfig.ItemMCPCodeMode:                          "on",
 		wsconfig.ItemExecNativeToolRemoval:                "on",
-		wsconfig.ItemFSNativeToolRemoval:                  "off",
+		wsconfig.ItemFSNativeToolRemoval:                  "on",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
 		wsconfig.ItemAgentRejectBareSpawnTier:             "false",

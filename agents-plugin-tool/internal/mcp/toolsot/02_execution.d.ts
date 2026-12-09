@@ -242,9 +242,9 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Read a text file. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Binary files are refused in either format.
+     * Read text or a local PNG/JPEG/GIF/WebP image with matching extension and magic bytes. Images return an MCP image block plus path, mime_type, bytes and sha256 metadata; format: "json" makes the metadata a JSON object. Images are capped at 10 MiB; Claude and Pi use the Anthropic provider limit of 5 MiB base64 (3932160 raw bytes). Image pagination arguments (offset, limit, byte_offset, max_bytes) are ignored. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Other binary files are refused in either format.
      * @tier 2
-     * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
+     * @brief Read text lines or a bounded local PNG/JPEG/GIF/WebP image with metadata.
      */
     function read(args: {
       /**
@@ -256,23 +256,23 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
+       * Ignored for images. How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
        */
       limit?: int;
       /**
-       * How many lines to skip before the first returned line. Defaults to 0.
+       * Ignored for images. How many lines to skip before the first returned line. Defaults to 0.
        */
       offset?: int;
       /**
-       * Defaults to text. format: "json" returns a JSON object string { path: string, content: string, offset: number, byte_offset: number, lines_returned: number, total_lines: number, truncated: boolean, next_offset?: number, next_byte_offset?: number, sha256: string }. path is the resolved absolute path. A trailing newline adds no extra line. next_offset is present iff truncated; next_byte_offset is present only for an intra-line split and is relative to that line's start.
+       * Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start.
        */
       format?: "text" | "json";
       /**
-       * JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       * Ignored for images. Text JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
        */
       max_bytes?: int;
       /**
-       * JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
+       * Ignored for images. Text JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
        */
       byte_offset?: int;
     }): string;

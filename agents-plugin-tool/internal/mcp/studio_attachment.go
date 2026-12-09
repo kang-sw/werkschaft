@@ -1,11 +1,9 @@
 package mcp
 
 import (
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,19 +24,14 @@ func decodeStudioImage(f *os.File, path string) (contentBlock, int, error) {
 	if !opened.Mode().IsRegular() || opened.Size() > studioImageMaxBytes {
 		return fail(fmt.Errorf("image must be a regular file of at most 10 MiB"))
 	}
-	data, err := io.ReadAll(io.LimitReader(f, studioImageMaxBytes+1))
+	data, err := readLocalImage(f, path, studioImageMaxBytes)
+	if errors.Is(err, errLocalImageSize) {
+		return fail(fmt.Errorf("image exceeds 10 MiB"))
+	}
 	if err != nil {
 		return fail(err)
 	}
-	if len(data) > studioImageMaxBytes {
-		return fail(fmt.Errorf("image exceeds 10 MiB"))
-	}
-	mime := http.DetectContentType(data)
-	expected := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}[strings.ToLower(filepath.Ext(path))]
-	if expected == "" || mime != expected {
-		return fail(fmt.Errorf("image extension and magic bytes must match PNG, JPEG, WebP or GIF"))
-	}
-	return contentBlock{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MIMEType: mime}, len(data), nil
+	return localImageBlock(data, path), len(data), nil
 }
 
 func confinedStudioAttachment(root, path string) (string, error) {

@@ -34,13 +34,13 @@ func fsCutoverReplacement(level PermissionLevel) []string {
 	return tools
 }
 
-// fsRolloutOn is opt-in: backend bucket, all, then bare key. Unset, invalid,
-// and unreadable config keep native tools. It is read only at process start.
+// fsRolloutOn defaults on: backend bucket, all, then bare key. Only explicit
+// off values opt out. It is read only at process start.
 func (c *conv) fsRolloutOn(rec Record) bool {
 	resolver := c.rolloutResolver(rec)
 	values, err := resolver.ListScalars(rec.WSKey, wsconfig.ItemFSNativeToolRemoval)
 	if err != nil {
-		return false
+		return true
 	}
 	byKey := make(map[string]string, len(values))
 	for _, value := range values {
@@ -52,10 +52,10 @@ func (c *conv) fsRolloutOn(rec Record) bool {
 		wsconfig.ItemFSNativeToolRemoval,
 	} {
 		if value := strings.TrimSpace(byKey[key]); value != "" {
-			return envFlagOn(value)
+			return !switchOff(strings.ToLower(value))
 		}
 	}
-	return false
+	return true
 }
 
 // fsCutoverFor returns a reason only when the switch is on and a required

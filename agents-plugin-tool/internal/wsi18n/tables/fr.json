@@ -4422,7 +4422,7 @@
   "js.settings.key.dashboard.weather_provider.label": "Fournisseur météo",
   "js.settings.key.exec.native_tool_removal.description": "Démarre les sessions hébergées par le tableau de bord pour ce harnais sans leurs outils natifs de shell et de processus en arrière-plan ; les commandes passent par les outils ws exec. S’applique à chaque nouveau démarrage de processus ; désactivez pour conserver les outils natifs.",
   "js.settings.key.exec.native_tool_removal.label": "Remplacer les outils shell natifs",
-  "js.settings.key.fs.native_tool_removal.description": "Activé remplace les outils de fichiers natifs par ws fs.* au prochain démarrage des sessions Claude ou Pi hébergées par le tableau de bord, uniquement avec une version vérifiée du harnais. Codex, AGY et Werk restent inchangés. Désactivé (par défaut) conserve les outils natifs.",
+  "js.settings.key.fs.native_tool_removal.description": "Activé (par défaut) remplace les outils de fichiers natifs par ws fs.* au prochain démarrage des sessions Claude ou Pi hébergées par le tableau de bord, uniquement avec une version vérifiée du harnais. Codex, AGY et Werk restent inchangés. Désactivé conserve les outils natifs.",
   "js.settings.key.fs.native_tool_removal.label": "Remplacer les outils de fichiers natifs",
   "js.settings.key.git.merge_size_extensions.description": "Extensions séparées par des espaces soumises au contrôle de taille.",
   "js.settings.key.git.merge_size_extensions.label": "Extensions contrôlées à la fusion",

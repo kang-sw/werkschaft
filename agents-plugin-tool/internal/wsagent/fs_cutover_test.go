@@ -3,6 +3,7 @@ package wsagent
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -228,15 +229,15 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 				values map[string]string
 				want   bool
 			}{
-				{"default", nil, false},
+				{"default", nil, true},
 				{"bare", map[string]string{prefix: "true"}, true},
 				{"all", map[string]string{prefix + ".all": "ON"}, true},
 				{"bucket", map[string]string{prefix + "." + backend: "true"}, true},
 				{"bucket overrides all", map[string]string{prefix + "." + backend: "off", prefix + ".all": "true"}, false},
 				{"all overrides bare", map[string]string{prefix + ".all": "false", prefix: "true"}, false},
 				{"bucket overrides all off", map[string]string{prefix + "." + backend: "yes", prefix + ".all": "off"}, true},
-				{"other bucket", map[string]string{prefix + ".pi": "true"}, false},
-				{"invalid", map[string]string{prefix + "." + backend: "maybe", prefix + ".all": "true"}, false},
+				{"other bucket", map[string]string{prefix + ".pi": "true"}, true},
+				{"invalid", map[string]string{prefix + "." + backend: "maybe", prefix + ".all": "true"}, true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					c, rec, def, in := fsDecisionFixture(t, backend)
@@ -286,7 +287,7 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					c, rec, def, in := fsDecisionFixture(t, backend)
-					writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), map[string]string{prefix + ".all": "true"})
+					writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), nil)
 					tc.mutate(c, &rec, &def, &in)
 					if got, why := c.fsCutoverFor(rec, def, in); got || !strings.Contains(why, tc.want) {
 						t.Fatalf("cutover=%v reason=%q want=%q", got, why, tc.want)
@@ -294,7 +295,7 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 				})
 			}
 			c, rec, def, in := fsDecisionFixture(t, backend)
-			writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), map[string]string{prefix + ".all": "true"})
+			writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), nil)
 			rec.Lead = false
 			if on, why := c.fsCutoverFor(rec, def, in); !on {
 				t.Fatal(why)
@@ -308,7 +309,7 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 				t.Fatal(err)
 			}
 			wsconfig.InvalidatePath(filepath.Join(c.r.opts.Config.ConfigHome, "config.json"))
-			if on, why := c.fsCutoverFor(rec, def, in); on || why != "" {
+			if on, why := c.fsCutoverFor(rec, def, in); !on || why != "" {
 				t.Fatalf("unreadable config cutover=%v why=%s", on, why)
 			}
 		})
@@ -319,7 +320,7 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 			if c.r.opts.Backends[backend].FSCutover != nil {
 				t.Fatal("unexpected FS cutover registration")
 			}
-			writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), map[string]string{prefix + ".all": "true"})
+			writeOverrides(t, filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), nil)
 			if on, _ := c.fsCutoverFor(rec, def, in); on {
 				t.Fatal("unregistered backend affected")
 			}
@@ -455,4 +456,86 @@ func fsWorkerInit(t *testing.T) claudeInit {
 		t.Fatal(err)
 	}
 	return init
+}
+
+type fsRolloutKeys struct {
+	*fakeKeys
+	values map[string]string
+}
+
+func (k fsRolloutKeys) GetOverride(_, key string) (string, bool) {
+	v, ok := k.values[key]
+	return v, ok
+}
+func (k fsRolloutKeys) ListOverrideKeys(string) []string {
+	var keys []string
+	for key := range k.values {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func TestFSRolloutDefaultAndScopedOptOut(t *testing.T) {
+	for _, backend := range []string{BackendClaude, BackendPiRPC} {
+		for _, lead := range []bool{true, false} {
+			for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject, wsconfig.ScopeSession} {
+				for _, suffix := range []string{"", ".all", "." + backend} {
+					t.Run(fmt.Sprintf("%s/lead=%v/%s/%s", backend, lead, scope, suffix), func(t *testing.T) {
+						c, rec, def, in := fsDecisionFixture(t, backend)
+						rec.Lead, rec.WSKey = lead, "fs-session"
+						if on, why := c.fsCutoverFor(rec, def, in); !on {
+							t.Fatalf("default: %s", why)
+						}
+						key := wsconfig.ItemFSNativeToolRemoval + suffix
+						if scope == wsconfig.ScopeSession {
+							c.r.opts.Keys = fsRolloutKeys{fakeKeys: &fakeKeys{}, values: map[string]string{key: "off"}}
+						} else {
+							cfg := c.r.opts.Config
+							cfg.RepoRoot = rec.Root
+							resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
+							if err := resolver.Set(key, "off", wsconfig.SetOptions{ExplicitScope: scope}); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if on, why := c.fsCutoverFor(rec, def, in); on || why != "" {
+							t.Fatalf("opt out: on=%v reason=%s", on, why)
+						}
+					})
+				}
+			}
+			t.Run(fmt.Sprintf("%s/lead=%v/corrupt", backend, lead), func(t *testing.T) {
+				c, rec, def, in := fsDecisionFixture(t, backend)
+				rec.Lead = lead
+				path := filepath.Join(c.r.opts.Config.ConfigHome, "config.json")
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				wsconfig.InvalidatePath(path)
+				if on, why := c.fsCutoverFor(rec, def, in); !on {
+					t.Fatalf("corrupt: %s", why)
+				}
+			})
+		}
+	}
+}
+
+func TestFSCutoverDefaultRetainsVersionAndCoverageGuards(t *testing.T) {
+	for _, backend := range []string{BackendClaude, BackendPiRPC} {
+		for _, lead := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/lead=%v", backend, lead), func(t *testing.T) {
+				c, rec, def, in := fsDecisionFixture(t, backend)
+				rec.Lead = lead
+				c.r.noteHarnessVersion(backend, "0.0.1", in.binary)
+				if on, why := c.fsCutoverFor(rec, def, in); on || !strings.Contains(why, "older than") {
+					t.Fatalf("old version: on=%v reason=%s", on, why)
+				}
+				c.r.noteHarnessVersion(backend, c.r.opts.Backends[backend].FSCutover.Since, in.binary)
+				def.WSTools = nil
+				on, why := c.fsCutoverFor(rec, def, in)
+				if on != lead {
+					t.Fatalf("coverage: on=%v reason=%s", on, why)
+				}
+			})
+		}
+	}
 }

@@ -15,6 +15,7 @@ import (
 // Captured from the exact implementation base before ReturnShape was added.
 // The do entry and brief hash include its later optional trace argument.
 // The daemon.ui hashes also include its additive scenery settings section.
+// The fs.read hashes also include its additive local-image metadata documentation.
 // Hashes pin every byte without duplicating the complete catalog and doc output.
 type returnDocBaseline struct {
 	Brief   string            `json:"brief_sha256"`

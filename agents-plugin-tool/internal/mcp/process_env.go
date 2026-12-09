@@ -71,6 +71,8 @@ type ServerOptions struct {
 	Boards *WhiteboardStores
 	// WhiteboardSeen is the daemon-shared RAM-only ask visibility tracker.
 	WhiteboardSeen *WhiteboardSeen
+	// LeadDelegationGate shares the RAM-only compaction-window nudge budget.
+	LeadDelegationGate *LeadDelegationGate
 
 	// Root is the repository root the server resolves tool roots from.
 	Root string
@@ -308,6 +310,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.sessions.doStates = s.existingDoStateStores
+	s.leadDelegationGate = opts.LeadDelegationGate
+	if s.leadDelegationGate == nil {
+		s.leadDelegationGate = fallbackLeadDelegationGate
+	}
 	s.whiteboardSeen = opts.WhiteboardSeen
 	if s.whiteboardSeen == nil {
 		s.whiteboardSeen = fallbackWhiteboardSeen

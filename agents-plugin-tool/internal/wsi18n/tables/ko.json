@@ -4422,7 +4422,7 @@
   "js.settings.key.dashboard.weather_provider.label": "날씨 제공자",
   "js.settings.key.exec.native_tool_removal.description": "이 하네스의 대시보드 호스팅 세션을 네이티브 셸·백그라운드 프로세스 도구 없이 시작하고, 명령은 ws exec 도구로 실행합니다. 새 프로세스가 시작될 때마다 적용되며, 끄면 네이티브 도구를 유지합니다.",
   "js.settings.key.exec.native_tool_removal.label": "네이티브 셸 도구 대체",
-  "js.settings.key.fs.native_tool_removal.description": "켜면 검증된 하네스 버전의 대시보드 호스팅 Claude 또는 Pi 세션이 다음 프로세스 시작 시 네이티브 파일 도구 대신 ws fs.* 도구를 사용합니다. Codex, AGY, Werk에는 영향이 없습니다. 기본값인 끄기는 네이티브 도구를 유지합니다.",
+  "js.settings.key.fs.native_tool_removal.description": "기본값인 켜기는 검증된 하네스 버전의 대시보드 호스팅 Claude 또는 Pi 세션이 다음 프로세스 시작 시 네이티브 파일 도구 대신 ws fs.* 도구를 사용합니다. Codex, AGY, Werk에는 영향이 없습니다. 끄기는 네이티브 도구를 유지합니다.",
   "js.settings.key.fs.native_tool_removal.label": "네이티브 파일 도구 대체",
   "js.settings.key.git.merge_size_extensions.description": "git.merge 크기 경고가 검사할 파일 확장자(점 제외, 공백 구분). 비우면 검사를 끕니다.",
   "js.settings.key.git.merge_size_extensions.label": "병합 크기 검사 확장자",

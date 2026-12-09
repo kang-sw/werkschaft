@@ -3,6 +3,8 @@ package wsagent
 // MCP compatibility identifiers are kept apart from the common-code scanner.
 func mcpHarnessNameSites(compactKeys, detect string) []nameSite {
 	return []nameSite{
+		site("internal/mcp/server_fs_image.go", "BackendPi", 1, classExternal, "retired Pi bridge client identity keeps the Anthropic image cap", "TestFSImageCaps"),
+		site("internal/mcp/lead_delegation_gate.go", "CLAUDE.md", 1, classExternal, "workflow instruction filename the lead delegation gate keeps directly readable", "TestLeadDelegationAllowlist"),
 		site("internal/mcp/dashboard_agent_relations.go", "pi:", 1, classPersisted, "the hosted row id prefix retained in snapshots from older daemons", "TestDashboardAgentBadgeProjection"),
 		site("internal/mcp/compaction.go", "claude.compaction_advisory_enabled", 1, classPersisted, "config keys a user's config may hold", compactKeys),
 		site("internal/mcp/compaction.go", "claude.compaction_advisory_percent", 1, classPersisted, "config keys a user's config may hold", compactKeys),
