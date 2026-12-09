@@ -1,16 +1,5 @@
 If the host shows this result truncated or saved to a file, read it in full before acting: the session rules below are binding.
 
-> **Review-track branch is not configured.** This project's AGENTS.md has no `### Review Policy` `review-track` field, so the review sweep relies on the git-default branch heuristic (`origin/HEAD`, then local `main`/`master`) — which resolves nothing on a project without one of those branches. Declare `review-track: <branch>` (plus `release-boundary`, `rendezvous-backend`) under a `### Review Policy` subsection to make the declaration explicit.
-
-no review ledger yet for this project; run a sweep (lead-review range: <base>..<head>) to establish a baseline
-
-# Manuals
-Shared project procedures (build, deploy, env setup, …) live here: one markdown
-file per procedure under `ai-docs/manuals/`, each opening with a one-line
-`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)
-out of tracked manuals — write them to a sibling `*.local.md` (gitignored).
-- (none yet)
-
 > **Evidence posture is active.**
 > Verify claims about current code, names, and behavior against repository evidence.
 > Report discrepancies between source state and user intent before changing architecture, naming, or conventions.
@@ -334,6 +323,17 @@ Stop at merge, remote push, checklist response, ambiguous target, or blocked han
 
 ## Session Key
 <key>
+
+> **Review-track branch is not configured.** This project's AGENTS.md has no `### Review Policy` `review-track` field, so the review sweep relies on the git-default branch heuristic (`origin/HEAD`, then local `main`/`master`) — which resolves nothing on a project without one of those branches. Declare `review-track: <branch>` (plus `release-boundary`, `rendezvous-backend`) under a `### Review Policy` subsection to make the declaration explicit.
+
+no review ledger yet for this project; run a sweep (lead-review range: <base>..<head>) to establish a baseline
+
+# Manuals
+Shared project procedures (build, deploy, env setup, …) live here: one markdown
+file per procedure under `ai-docs/manuals/`, each opening with a one-line
+`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)
+out of tracked manuals — write them to a sibling `*.local.md` (gitignored).
+- (none yet)
 
 # Notes
 _No notes. Notes are your short, always-in-context post-it reminders — `note.write` to pin one, `note.erase` when it's no longer needed._

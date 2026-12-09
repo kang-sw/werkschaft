@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -120,22 +121,32 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 // RenderLeadManual renders a hosted lead's workflow manual for its system
 // prompt. The daemon delivers the mutable session state in turn input.
 func RenderLeadManual(env []string, root string, render HostedRender, key string) (string, error) {
+	parts, err := RenderLeadManualParts(env, root, render, key)
+	return parts.Static, err
+}
+
+// LeadManualParts separates permanent instructions from mutable lead context.
+// Neither rendering nor discarding these parts consumes one-shot notices.
+type LeadManualParts struct {
+	Static, Volatile string
+}
+
+func RenderLeadManualParts(env []string, root string, render HostedRender, key string) (LeadManualParts, error) {
 	s, release, err := hostedRenderServer(env, root, render, key, true)
 	if err != nil {
-		return "", fmt.Errorf("workflow manual: %w", err)
+		return LeadManualParts{}, fmt.Errorf("workflow manual: %w", err)
 	}
 	defer release()
-	resp := s.renderWorkflowManual(nil, map[string]any{"session_key": key}, false)
-	text := ""
-	if result, ok := resp.Result.(map[string]any); ok {
-		if content, ok := result["content"].([]map[string]string); ok && len(content) > 0 {
-			text = content[0]["text"]
-		}
+	parts, err := s.renderWorkflowManualParts(map[string]any{"session_key": key}, false)
+	if err != nil {
+		return LeadManualParts{}, fmt.Errorf("workflow manual: %w", err)
 	}
-	if responseIsError(resp) {
-		return "", fmt.Errorf("workflow manual: %s", text)
+	// The launch-manual path runs once per top-level lead process launch.
+	// Preserve its throttled tracker check even though notices commit later.
+	if parts.trackerStart {
+		s.startTrackerSessionCheck()
 	}
-	return strings.TrimSpace(strings.TrimPrefix(text, workflowManualReadFullNotice)), nil
+	return LeadManualParts{Static: strings.TrimSpace(parts.static), Volatile: parts.volatile}, nil
 }
 
 // RenderWorkerToolCatalog renders the worker's allowlisted, authority-filtered
@@ -204,7 +215,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 			s.setLastSurfaceHash(key, surface)
 		}
 	}
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog), nil
+	standing := ""
+	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
+		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
+	}
+	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog, standing), nil
 }
 
 func recentRecvMailForRestore(cacheHome, key string) ([]mailboxHistoryRecord, int) {

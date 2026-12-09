@@ -614,7 +614,7 @@ func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5510, root, nil))
 
-	// No enter.* call, no todos: session exists but has empty agenda/todos.
+	// The session has no agenda or todos.
 	resp := callToolWithKey(t, server, 5511, key, "workflow_state", nil)
 
 	if !strings.Contains(resp, "## Session State") {
@@ -865,11 +865,11 @@ func TestHostedLeadManualAndTurnsReadSessionStateAtDelivery(t *testing.T) {
 	assertState(toolText(t, f.call(t, "workflow_manual", map[string]any{})), "at-launch")
 
 	setAgenda("first-turn")
-	first, err := store.RenderHostedSessionState(f.key)
+	first, err := RenderHostedLeadStartState(os.Environ(), f.root, render, f.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertState(first, "first-turn")
+	assertState(first.Text, "first-turn")
 	for _, cause := range []string{"compaction", "restart"} {
 		setAgenda(cause)
 		bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, cause, nil)
