@@ -631,8 +631,7 @@ func formatNoteSearch(records []wsnote.Record) string {
 }
 
 // formatNoteSearchTagged mirrors formatNoteSearch but prefixes each line
-// with "[<layer>] ", matching inject.go's "# Notes" block line style
-// ("- [%s] %s (priority %d, %s): %s\n"), for note.query's omitted/array
+// with "[<layer>] " for note.query's omitted/array
 // layer result (sub-decision a: only the tagged multi-layer shape gets a
 // layer prefix; single-string layer calls keep formatNoteSearch's untagged
 // line style).
