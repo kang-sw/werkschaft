@@ -38,10 +38,14 @@ type timelineShell struct {
 }
 
 func timelineShells(entries []Entry) []timelineShell {
+	replies, embeds := collectReplyPairFacts(TopicDoc{Entries: entries})
+	hidden := pairedReplies(streamFacts{Replies: replies, Embeds: embeds})
 	var all []timelineShell
 	index := map[string]int{}
-	for _, e := range entries {
-		if renderableEntry(e) {
+	rawIndex := map[string]int{}
+	for i, e := range entries {
+		rawIndex[e.ID] = i
+		if renderableEntry(e) && !hidden[e.ID] {
 			index[e.ID] = len(all)
 			all = append(all, timelineShell{ID: e.ID, At: e.At, Seq: e.Seq, Position: len(all) + 1})
 		}
@@ -51,16 +55,16 @@ func timelineShells(entries []Entry) []timelineShell {
 	for i := start; i < len(all); i++ {
 		keep[i] = true
 	}
-	_, embeds := collectReplyPairFacts(TopicDoc{Entries: entries})
 	for panel, reply := range embeds {
-		p, r := index[panel], index[reply]
-		if p < start && r < start {
+		p, pok := index[panel]
+		if !pok {
 			continue
 		}
-		for _, at := range []int{p, r} {
-			for i := max(0, at-1); i <= min(len(all)-1, at+1); i++ {
-				keep[i] = true
-			}
+		if p < start && rawIndex[reply] < max(0, len(entries)-RangeLimitMax-1) {
+			continue
+		}
+		for i := max(0, p-1); i <= min(len(all)-1, p+1); i++ {
+			keep[i] = true
 		}
 	}
 	var out []timelineShell

@@ -124,10 +124,12 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 			f.Panels[e.PanelID] = p
 		}
 	}
+	f.Replies, f.Embeds = collectReplyPairFacts(doc)
+	hidden := pairedReplies(f)
 	prior := map[string]Entry{}
 	versions := map[string]int{}
 	for _, e := range doc.Entries {
-		if !renderableEntry(e) {
+		if !renderableEntry(e) || hidden[e.ID] {
 			continue
 		}
 		f.Total++
@@ -151,7 +153,6 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 		}
 		prior[e.PanelID] = e
 	}
-	f.Replies, f.Embeds = collectReplyPairFacts(doc)
 	return f
 }
 
@@ -218,6 +219,7 @@ func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 				byID[item.ID] = item
 			}
 		}
+		hidden := pairedReplies(f.Stream)
 		var all []EntryView
 		var latest time.Time
 		for _, e := range doc.Entries {
@@ -227,7 +229,7 @@ func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 					f.UpdatedAt = e.At
 				}
 			}
-			if !renderableEntry(e) {
+			if !renderableEntry(e) || hidden[e.ID] {
 				continue
 			}
 			v := EntryView{Entry: e}

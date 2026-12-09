@@ -98,3 +98,18 @@ func mergeReplyFacts(dst *streamFacts, src streamFacts) {
 		dst.Embeds[id] = reply
 	}
 }
+
+// pairedReplies accepts either edge because range facts contain only selected
+// entries. Embeds also identifies a point-read reply lacking its forward fact.
+func pairedReplies(f streamFacts) map[string]bool {
+	out := map[string]bool{}
+	for id, fact := range f.Replies {
+		if fact.Paired {
+			out[id] = true
+		}
+	}
+	for _, id := range f.Embeds {
+		out[id] = true
+	}
+	return out
+}

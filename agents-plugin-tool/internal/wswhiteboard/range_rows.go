@@ -54,12 +54,21 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 		after, upper = 0, cursor
 	}
 	var entries []Entry
+	var facts topicFacts
 	pageLimit, scanned, renderable := limit, 0, 0
 	for {
 		page, err := b.topicEntryRangeLocked(topic, after, upper, pageLimit, before)
 		if err != nil {
 			return nil, gen, held, err
 		}
+		if len(page) == 0 {
+			break
+		}
+		pageFacts, err := b.rangeFactsLocked(summary, page)
+		if err != nil {
+			return nil, gen, held, err
+		}
+		hidden := pairedReplies(pageFacts.Stream)
 		rawCount := len(page)
 		scanned += rawCount
 		// Walk in the request direction; retain only through the limit-th
@@ -69,7 +78,7 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 			if before {
 				index = rawCount - 1 - i
 			}
-			if renderableEntry(page[index]) {
+			if renderableEntry(page[index]) && !hidden[page[index].ID] {
 				renderable++
 				if renderable == limit {
 					if before {
@@ -80,6 +89,13 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 					break
 				}
 			}
+		}
+		// Reuse the bounded facts read for rendering; suppression must not
+		// double the number of fact rows decoded on ordinary range requests.
+		if len(entries) == 0 {
+			facts = pageFacts
+		} else {
+			mergeHistoryFacts(&facts, pageFacts)
 		}
 		if before {
 			entries = append(page, entries...)
@@ -119,10 +135,7 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 	if d := folderDoc(&meta, topic); d != nil {
 		doc = *d
 	}
-	facts, err := b.rangeFactsLocked(summary, entries)
-	if err != nil {
-		return nil, gen, held, err
-	}
+	facts = selectTopicFacts(facts, entries)
 	p.topics = []displayTopic{{Metadata: doc, Entries: entries, Facts: facts}}
 	return out, gen, held, nil
 }

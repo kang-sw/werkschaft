@@ -30,6 +30,10 @@ type EntryView struct {
 	Newest, Prior VersionRef
 	BoundName     string
 	Diff          *panelDiff
+	// PairedReply is the immutable reply embedded at this panel version.
+	PairedReply *EntryView
+	// ReplyPanel/ReplyEntry are display-resolved chip targets, with stored fallback.
+	ReplyPanel, ReplyEntry string
 	// Item is the current settled item projected at its recorded transition.
 	// It is display-only; Entry and durable item/event records stay unchanged.
 	Item *ItemView
@@ -277,8 +281,11 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 	if loc == nil {
 		loc = time.Local
 	}
+	hidden := pairedReplies(facts)
+	entries := map[string]Entry{}
 	priors := map[string]Entry{}
 	for _, e := range doc.Entries {
+		entries[e.ID] = e
 		if e.Kind == EntryPanel {
 			priors[e.ID] = e
 		}
@@ -305,11 +312,21 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 	}
 	var all []EntryView
 	for _, e := range doc.Entries {
-		if panelEvent(e) || staleReceipt(e) || internalRevisionMarker(e) {
+		if !renderableEntry(e) || hidden[e.ID] {
 			continue
 		}
 		v := viewOf(e)
+		if e.IsReply() {
+			v.ReplyPanel, v.ReplyEntry = e.ForPanel, e.ForEntry
+			if target, ok := facts.Replies[e.ID]; ok {
+				v.ReplyPanel, v.ReplyEntry = target.Panel, target.Entry
+			}
+		}
 		if e.Kind == EntryPanel {
+			if reply, ok := entries[facts.Embeds[e.ID]]; ok && reply.IsReply() {
+				embedded := viewOf(reply)
+				v.PairedReply = &embedded
+			}
 			m := facts.Versions[e.ID]
 			panel := facts.Panels[e.PanelID]
 			v.Historical = panel.Latest.ID != e.ID
