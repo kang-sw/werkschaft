@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -180,20 +181,15 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err != nil {
 		return err
 	}
+	// The hook contract stays directory-only: refuse an existing non-directory
+	// before the hook runs, and leave every other check to the hook as before.
 	for _, dir := range p.Dirs {
 		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
 			return err
 		}
-		_, info, err := syncRootInfo(root, dir)
-		if err != nil {
-			return err
-		}
-		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
-			return err
-		}
-		if info.Mode().IsRegular() {
-			return fmt.Errorf("external sync driver accepts directories only; sync path %q is a regular file", dir)
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err == nil && !info.IsDir() {
+			return fmt.Errorf("external sync driver accepts directories only; sync path %q is not a directory", dir)
 		}
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", p.Profile.SyncExternalCmd)
