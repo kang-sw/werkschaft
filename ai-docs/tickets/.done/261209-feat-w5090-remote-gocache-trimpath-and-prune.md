@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 520eecdff07b968f
 sage-review-completeness-reviewed: 520eecdff07b968f
+completed: 2026-12-09
 ---
 
 # Remote Exec Lock GOCACHE Sharing, Default `-trimpath`, and Hourly Pruner Cap Hygiene
@@ -105,3 +106,38 @@ Owner decisions `(3121)=a` and `(3137)=a` approved splitting this bounded cache/
      - `go test -race -count=1 ./cmd/ws-mcp -run 'TestLockRemote|TestPrune|TestRemoteEnv'`
      - `GOFLAGS=-trimpath go test -count=1 ./internal/wstestutil/... ./internal/wsholdertest/... ./internal/wswhiteboard/...` and one full-module non-heavy `GOFLAGS=-trimpath go test -count=1 ./...` pass confirming zero `-trimpath` regressions across the repo.
      - `GOOS=windows GOARCH=amd64 go vet ./internal/wslockremote/... ./cmd/ws-mcp/...`
+
+### Result (e951f29819) - 2026-12-09
+
+Implemented remote locked worker shared `GOCACHE` (`<RemoteRoot>/.ws-go-build`), token-preserving default `GOFLAGS=-trimpath` injection with `WS_LOCK_DISABLE_TRIMPATH=1` opt-out, additive T0 profile/control limits, independent detached hourly protect-hours cache pruning, `-trimpath`-safe `runtime.Caller` test fallbacks, 11-locale settings documentation, and manual updates on `impl/develop/shelf-axis-oops` (commits `3c6a2feeb1`..`e951f29819` on base `6b6c92bc2e`, kept strictly additive alongside sibling Wave 2d work).
+
+- **Commits landed:**
+  - `3c6a2feeb1` — `feat(wslockremote): add T0 remote Go cache prune profile and control fields` (`agents-plugin-tool/internal/wslockremote/{profile.go,control.go,start.go}`)
+  - `e2b6911235` — `feat(remote-lock): share Go cache and prune aged entries independently` (`agents-plugin-tool/cmd/ws-mcp/{lock_remote_worker_layout.go,lock_remote_controller_options.go,lock_remote_prune.go,lock_remote_prune_paths.go,lock_remote_prune_worker.go,lock_remote_prune_gocache.go,lock_remote_prune_gocache_test.go,lock_remote_prune_integration_test.go}`, `agents-plugin-tool/internal/wslockremote/{profile_test.go,prune_start_test.go}`)
+  - `80d8c16865` — `fix(ws-mcp): harden remote GOFLAGS quoting, cache root Lstat, and struct diff` (char-by-char mid-token quote tokenization in `remoteGoFlagsTrimpath`, `os.Lstat(cacheRoot)` directory check before `EvalSymlinks` in `remotePruneGoCacheConfined`, trailing `remotePruneOptions` field group, and regression tests including non-alphabetical mtime eviction ordering)
+  - `116d96d011` — `docs(ws-mcp): document shared remote Go build cache and hourly pruning` (`ai-docs/manuals/ws-mcp.md`)
+  - `2b79365624` — `Make runtime.Caller-based test source lookups trimpath-safe` (`agents-plugin-tool/internal/{wstestutil/testwait_scan_test.go,wsholdertest/host.go,wsholdertest/host_test.go,wswhiteboard/board_popup_composer_test.go}`, `agents-plugin-tool/internal/wsi18n/supplemental/exec_lock_profiles.json` across all 11 locales; `internal/wsstate/file_io_counts.go:26` audited and left unchanged because it uses `Base(Dir(file))`/`Base(file)`)
+  - `e951f29819` — `fix(wsi18n): polish ko/zh-Hant wording for prune_gocache profile docs`
+- **Decisions & compatibility notes:**
+  - Compatibility tier **T0 (transparent)**: `PruneGocacheMaxBytes` (`prune_gocache_max_bytes,omitempty`, default `DefaultPruneGocacheMaxBytes = 20 << 30`, negative disables) and `PruneGocacheProtectHours` (`prune_gocache_protect_hours,omitempty`, default `DefaultPruneGocacheProtectHours = 6`, rejecting `< 0` or `> 87600`) on `Profile`, `Control`, and the detached prune JSON argv keep `ProtocolVersion=1`, MCP schemas, and `/mcp` hello unchanged; older lenient readers ignore unknown fields, strict `ValidateProfilesJSON` rejects unknown fields on writes, and omitted fields use remote defaults.
+  - Managed cache `<RemoteRoot>/.ws-go-build` is created lazily by Go on first build (zero added launch-path file I/O; no empty directory created on non-Go jobs; `<RemoteRoot>/Projects` and `<RemoteRoot>/Common` remain untouched).
+  - Ticket `## Decisions` line 34 mentions `profile remote_env`, which does not exist on `wslockremote.Profile` at base `6b6c92bc2e`; `ai-docs/manuals/ws-mcp.md` documents only the real override surfaces (caller `env` / `Control.Env` and remote base environment).
+- **Review (`lite`, one-pass parallel against `6b6c92bc2e..e951f29819`):**
+  - `code-review-lite`: clean (`0 Critical / 0 Important / 0 Minor`) — `C:\Users\user\.cache\ws@kang-sw-devenv\proj\de04b4ac@6c320d08\review-paths\a979d9da-01-findings.md`
+  - `code-review-performance:medium`: clean (`0 Critical / 0 Important / 0 Minor`) — `C:\Users\user\.cache\ws@kang-sw-devenv\proj\de04b4ac@6c320d08\review-paths\005a85ac-01-findings.md`
+- **Verification (remote `w5090` `parallel` lane via `ws/exec.locked`; no local `go test` executed due to Windows V3):**
+  - `go test -race -count=1 -v ./internal/wslockremote/...` (plus pre-polish `cmd/ws-mcp` selected tests) on `e2b6911235` (`exec_dayroom-untying-basil`; `internal/wslockremote` unchanged thereafter): pass (`687` pass incl. subtests, `0` fail, `0` skip; `internal/wslockremote` `93.601s`).
+  - `gofmt -l` on all 17 added/modified Go files (`exec_shaky-shower-batting`): clean.
+  - `go test -race -count=1 -v ./internal/wsi18n/...` on `e951f29819` (`exec_shaky-shower-batting`): pass (`51` pass, `0` fail, `0` skip, `93.929s`).
+  - `go test -race -count=1 -v ./cmd/ws-mcp -run 'TestLockRemote|TestPrune|TestRemoteEnv|TestGoCache'` on `e951f29819` (`exec_shaky-shower-batting`): pass (`254` pass, `0` fail, `0` skip, `324.663s`).
+  - `GOOS=windows GOARCH=amd64 go vet ./internal/wslockremote/... ./cmd/ws-mcp/...` on `e951f29819` (`exec_shaky-shower-batting`): exit `0`.
+  - `GOFLAGS=-trimpath go test -count=1 -v ./internal/wsholdertest/...` (`exec_shaky-shower-batting`): pass (`0.397s`).
+  - `GOFLAGS=-trimpath go test -count=1 -v ./internal/wswhiteboard -run '^(TestBoardPopupComposerNodeBehavior|TestTopicStateBadgeResearchingMetadata|TestTopicStateBadgeClockAndReconciliation)$'` (`exec_camping-snowfall-chase`, with `$HOME/.local/node/bin` v22.23.5 on `PATH`): pass (`3` pass, `0` fail, `0` skip, `0.376s`); full `./internal/wswhiteboard` package passed (`155.387s`).
+  - `GOFLAGS=-trimpath go test -count=1 -v ./internal/wstestutil/...` (`exec_camping-snowfall-chase`, with `ai-docs/manuals` synced): `74` pass, `1` fail, `0` skip (`6.456s`); `testwaitModuleRoot()` resolved `ai-docs/manuals/testing.md` (`testing_manual_test.go:16`), and the sole failure is `TestTestingManualRegistrationAndSummary` reading root `AGENTS.md` (`testing_manual_test.go:24`), which could not be synced individually because remote `w5090` `ws-mcp` predates `sync_file`.
+  - Full-module `GOFLAGS=-trimpath go test -count=1 ./...` (`exec_shaky-shower-batting`) plus rerun of the initial 6 non-passing packages (`exec_camping-snowfall-chase` with `node`, `ai-docs/manuals`, stripped `WS_*`, `generate-package-assets.py`, `-timeout 15m`): `86` of `91` tested packages passed (plus `6` with no test files); zero `-trimpath` failures observed. The 5 packages with failures were `internal/wstestutil` (unsynced `AGENTS.md`), `internal/wsrsrc` (9 `ENOENT` on unsynced `.github/workflows/*.yml`), `cmd/ws-mcp` (unrelated `TestAgentWorkerPlaybookRenderMatchesConnection/hosted` and `TestMiniWiringReleasesStartupSnapshot`), `internal/mcp` (unrelated visible baseline drift: `TestDocReturnShapePreservesExistingSurfaces`, `TestExecAsyncTurnEndContract`, `TestLeadDelegateReadContract`, `TestToolsGoldenParity`, `TestDevOnlyDiscovery`), and `internal/wsdashboard` (unrelated/env tail failures: `frontend-settings-nav.test.js:120` catalog count `16 !== 15`, unbuilt `generated/companion-rig-studio-author.mjs`, unsynced `scripts/palette-headless.mjs`; middle bytes `48000..104424` of `rem5.log` were truncated by output capping).
+  - Local Python check on `agents-plugin-tool/internal/wsi18n/supplemental/exec_lock_profiles.json` (`2b79365624`, followed by JSON-preserving wording tweak validated by `internal/wsi18n` `-race` above) and `git diff --check`: clean.
+
+
+## Resolution (2026-12-09)
+
+Implemented shared <RemoteRoot>/.ws-go-build Go build cache, default GOFLAGS=-trimpath injection with WS_LOCK_DISABLE_TRIMPATH=1 opt-out, additive T0 prune_gocache_max_bytes/prune_gocache_protect_hours settings, independent detached hourly protect-hours cache pruner, trimpath-safe runtime.Caller test fallbacks, 11-locale settings descriptions, and ws-mcp.md documentation; clean lite and performance reviews.
