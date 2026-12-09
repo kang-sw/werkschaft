@@ -400,6 +400,22 @@ func init() {
 		for len(args) > 0 && args[0] != "--" {
 			args = args[1:]
 		}
+		if len(args) > 4 && args[3] == "lock-remote-telemetry" {
+			body, _ := json.Marshal(args[2:])
+			appendLog("TELEMETRY " + string(body))
+			nonce, err := wslockremote.ParseNonce(args[5])
+			if err != nil {
+				os.Exit(96)
+			}
+			c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
+			if c.Start(context.Background()) != nil {
+				os.Exit(97)
+			}
+			_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: os.Getenv("LOCK_BOOTSTRAP_RELEASE"), OS: "windows", Arch: "amd64", Features: []string{wslockremote.FeatureTelemetry}})
+			_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &wslockremote.TelemetryFrame{OS: "windows"}})
+			<-c.Done()
+			os.Exit(0)
+		}
 		if len(args) != 3 {
 			os.Exit(93)
 		}

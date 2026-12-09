@@ -2896,6 +2896,8 @@ By contrast, the `exec.lock_profiles` config setting only configures SSH remote 
 
 ### Remote SSH Profiles (`exec.lock_profiles`), Windows Transport, Guards, and Filtered Fetch
 
+Windows drive-letter `remote_root` paths accept both `/` and `\` separators; the worker canonicalizes separators before validation. Trailing separators (except the drive root), repeated separators, and `.` or `..` components remain invalid. Detached pruning receives this canonical root; direct prune CLI calls require native clean spelling.
+
 In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports eight optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
 
 - `control_transport`: `""` (auto-selects `"tunnel"` when the target OS is Windows via `os_hint: "windows"` or cached platform detection, else `"stdio"`), `"stdio"`, or `"tunnel"`. Windows profiles that specify an explicit `remote_bin_path` must set `os_hint: "windows"` or `control_transport: "tunnel"` so initial runs (before the platform cache file exists) do not default to `stdio`.
@@ -2921,6 +2923,9 @@ In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_pr
 - **Detached `lock-remote-prune`:** Receives `GuardProcesses` and `GuardOverrideFile` in its JSON argv and skips the prune sweep cleanly (exiting `0` without modifying workspace files or `.ws-prune-last`) when a guard process is active without a link-free override.
 
 ### Single-File `sync_dirs` / `--sync`
+
+In Git worktrees `.git` is a file. Include both ".git" and ".git/" in
+`sync_excludes` to exclude pointer files and standard Git directories.
 
 `sync_dirs` (and `--sync`) accept root-relative directories or regular files (`.` syncs the whole worktree) for `sftp_push`, `tar_push` (mux tar), and `rsync`. For a regular-file entry:
 

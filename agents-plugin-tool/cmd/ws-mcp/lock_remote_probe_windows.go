@@ -13,10 +13,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func startRemoteProbeTree(cmd *exec.Cmd, id string) (*remoteProbeTree, error) {
+func startRemoteProbeTree(cmd *exec.Cmd, id string, maxCPUCount int, notice func(string)) (*remoteProbeTree, error) {
 	// StartDomain assigns a suspended payload to a no-breakaway, kill-on-close
 	// JobObject before resuming it. It does not acquire or open a lock.
-	domain, err := wslock.StartDomain(cmd, id)
+	domain, message, err := wslock.StartDomainWithOptions(cmd, id, wslock.StartDomainOptions{MaxCPUCount: maxCPUCount})
+	if message != "" && notice != nil {
+		notice(message)
+	}
 	if err != nil {
 		return nil, err
 	}

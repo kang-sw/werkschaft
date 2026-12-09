@@ -163,3 +163,21 @@ func TestValidateStartWave2dFields(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeStartWindowsRoot(t *testing.T) {
+	for _, root := range []string{`D:/ws-lock`, `D:\ws-lock`} {
+		got, err := normalizeStartRoot(root, "windows")
+		if err != nil || got != `D:\ws-lock` {
+			t.Fatalf("%q: %q %v", root, got, err)
+		}
+		got, err = normalizeStartRoot(root, "linux")
+		if err != nil || got != root {
+			t.Fatalf("POSIX changed: %q %v", got, err)
+		}
+	}
+	for _, root := range []string{`D:/ws-lock/`, `D:/ws-lock/./x`, `D:/ws-lock/../x`, `D:/ws-lock//sub`} {
+		if _, err := normalizeStartRoot(root, "windows"); err == nil {
+			t.Fatal("accepted", root)
+		}
+	}
+}

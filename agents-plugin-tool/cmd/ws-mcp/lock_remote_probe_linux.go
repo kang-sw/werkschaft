@@ -12,7 +12,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
-func startRemoteProbeTree(cmd *exec.Cmd, _ string) (*remoteProbeTree, error) {
+func startRemoteProbeTree(cmd *exec.Cmd, _ string, maxCPUCount int, _ func(string)) (*remoteProbeTree, error) {
+	if maxCPUCount > 0 {
+		return nil, fmt.Errorf("max_cpu_count is enforced only on Windows remote workers")
+	}
 	// This worker owns no cgroup. Its private PGID is both the CPU accounting
 	// source and kill boundary; subreaping lets it join orphaned grandchildren.
 	if err := wslock.InitializeSupervisor(); err != nil {
