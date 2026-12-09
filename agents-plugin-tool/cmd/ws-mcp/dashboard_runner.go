@@ -131,6 +131,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
 			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission)
 		},
+		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel) (string, error) {
+			return renderWorkerRestoreBundle(render(backends[backend]), dir, key, cause, children, allowed, permission)
+		},
 		LeadSessionState: keys.RenderHostedSessionState,
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 			return renderHostedRestoreBundle(render(backends[backend]), dir, key, cause, children)

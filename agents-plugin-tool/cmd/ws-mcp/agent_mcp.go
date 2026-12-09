@@ -248,6 +248,17 @@ func renderWorkerToolCatalog(render mcp.HostedRender, dir, key string, allowedTo
 	return mcp.RenderWorkerToolCatalog(kept, dir, render, key)
 }
 
+// renderWorkerRestoreBundle uses the same explicit profile as worker launch.
+func renderWorkerRestoreBundle(render mcp.HostedRender, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel) (string, error) {
+	env, err := hostedRenderEnv(dir)
+	if err != nil {
+		return "", err
+	}
+	env = append(env, wsagent.EnvAllowedTools+"="+strings.Join(allowed, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+	render.Worker = true
+	return mcp.RenderHostedRestoreBundle(env, dir, render, key, string(cause), children)
+}
+
 // renderHostedRestoreBundle selects the environment for the MCP renderer.
 func renderHostedRestoreBundle(render mcp.HostedRender, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 	env, err := hostedRenderEnv(dir)

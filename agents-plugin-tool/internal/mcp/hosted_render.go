@@ -30,6 +30,8 @@ type HostedRender struct {
 	Version            string
 	// InstalledCatalogHash is the catalog in the permanent launch prompt.
 	InstalledCatalogHash string
+	// Worker retains the explicitly supplied worker profile during restore.
+	Worker               bool
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
@@ -171,7 +173,7 @@ func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
 // RenderHostedRestoreBundle reads the current split session state and renders
 // the transient bundle used after native compaction and daemon restart.
 func RenderHostedRestoreBundle(env []string, root string, render HostedRender, key, cause string, children []wsagent.AgentChild) (string, error) {
-	s, release, err := hostedRenderServer(env, root, render, key, true)
+	s, release, err := hostedRenderServer(env, root, render, key, !render.Worker)
 	if err != nil {
 		return "", fmt.Errorf("restore bundle: %w", err)
 	}

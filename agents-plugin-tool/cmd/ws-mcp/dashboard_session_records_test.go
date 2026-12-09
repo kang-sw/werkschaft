@@ -112,7 +112,7 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}
-	if strings.Count(source, "render(backends[") != 5 {
+	if strings.Count(source, "render(backends[") != 6 {
 		t.Fatal("a hosted renderer bypasses the shared capture")
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)

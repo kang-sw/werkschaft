@@ -36,6 +36,21 @@ func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	for _, cause := range []wsagent.RestoreCause{wsagent.RestoreCompaction, wsagent.RestoreRestart} {
+		restored, err := renderWorkerRestoreBundle(render, root, key, cause, nil, allowed, wsagent.PermissionReadOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(restored, block) {
+			t.Fatalf("catalog parity (%s): %s", cause, restored)
+		}
+		for _, absent := range []string{"function agenda_clear(", "function clear(", "function merge(", "function tune(", "function list(", "function remove(", "function index_init("} {
+			if strings.Contains(restored, absent) {
+				t.Fatalf("restore advertises %s: %s", absent, restored)
+			}
+		}
+	}
 	if !strings.Contains(block, "<tool-catalog hash=") || !strings.Contains(block, "function diff(") || strings.Contains(block, "function commit(") || strings.Contains(block, "function workflow_manual(") {
 		t.Fatal(block)
 	}
