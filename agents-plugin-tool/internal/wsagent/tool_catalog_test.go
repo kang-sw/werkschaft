@@ -14,7 +14,7 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 	const catalog = "<tool-catalog hash=\"abcdef012345\">\nworker catalog\n</tool-catalog>"
 	for _, text := range []string{"", catalog} {
 		dir := t.TempDir()
-		path, err := composeInstructions(dir, Record{Root: dir, WSKey: "worker"}, Profile{WSTools: []string{"doc"}}, "system", "", "", text)
+		path, err := composeInstructions(dir, Record{Root: dir, WSKey: "worker"}, Profile{WSTools: []string{"doc"}}, PermissionReadOnly, "system", "", "", text)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,8 +32,9 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 			var backend, root, key string
 			var allowed []string
 			var permission PermissionLevel
-			h.config.WorkerToolCatalog = func(b, d, k string, tools []string, p PermissionLevel) (string, error) {
-				backend, root, key, allowed, permission = b, d, k, slices.Clone(tools), p
+			var workerForwards bool
+			h.config.WorkerToolCatalog = func(b, d, k string, tools []string, p PermissionLevel, forwards bool) (string, error) {
+				backend, root, key, allowed, permission, workerForwards = b, d, k, slices.Clone(tools), p, forwards
 				if degraded {
 					return catalog, errors.New("catalog fixture failure")
 				}
@@ -48,8 +49,8 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 				t.Fatalf("%v\n%s", err, raw)
 			}
 			// Backend start follows rendering; its publication establishes ordering.
-			if backend == "" || root != h.root || key == "" || len(allowed) == 0 || permission == "" {
-				t.Fatalf("callback: %q %q %q %v %q", backend, root, key, allowed, permission)
+			if backend == "" || root != h.root || key == "" || len(allowed) == 0 || permission == "" || workerForwards {
+				t.Fatalf("callback: %q %q %q %v %q forwards=%v", backend, root, key, allowed, permission, workerForwards)
 			}
 			if degraded {
 				mu.Lock()
@@ -123,4 +124,78 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 			failf("attach: %s", got)
 		}
 	})
+}
+
+func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
+	type call struct {
+		permission     PermissionLevel
+		workerForwards bool
+		hasSpawnPB     bool
+	}
+	var mu sync.Mutex
+	var calls []call
+	h, _ := agentHarness(t, func(o *Options) {
+		o.WorkerToolCatalog = func(_, _, _ string, tools []string, permission PermissionLevel, forwards bool) (string, error) {
+			mu.Lock()
+			calls = append(calls, call{
+				permission:     permission,
+				workerForwards: forwards,
+				hasSpawnPB:     slices.Contains(tools, AgentSpawnPlaybookTool),
+			})
+			mu.Unlock()
+			return "<tool-catalog hash=\"0123456789ab\">\ncatalog\n</tool-catalog>", nil
+		}
+	})
+
+	// 1. Read-only reviewer with delegates: true gets workerForwards=true and omits raw agent.spawn steer.
+	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
+		Prompt:       "review diff",
+		Tier:         "small",
+		Authority:    "read-only",
+		SystemPrompt: "Reviewer prompt.",
+	})
+	roText := instructionsOf(t, h.backend.start(0))
+	if !strings.Contains(roText, wantHostedReadOnlySpawnSteer) || strings.Contains(roText, "Use ws `agent.spawn`") {
+		t.Fatalf("read-only worker steer wrong:\n%s", roText)
+	}
+
+	// 2. Workdir-write handler gets workerForwards=true and keeps full agent.spawn steer.
+	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
+		Prompt:       "coordinate review",
+		Tier:         "small",
+		Authority:    "workdir-write",
+		SystemPrompt: "Review handler prompt.",
+	})
+	wwText := instructionsOf(t, h.backend.start(1))
+	if !strings.Contains(wwText, wantHostedSpawnSteer) {
+		t.Fatalf("workdir-write worker steer missing full spawn steer:\n%s", wwText)
+	}
+
+	// 3. Read-only delegates: false worker strips agent.spawn_playbook from allowedTools and omits spawn steer.
+	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
+		Prompt:       "audit docs",
+		Tier:         "small",
+		Authority:    "read-only",
+		SystemPrompt: PlaybookNoDelegatesMarker + "\nFresh reader audit.",
+	})
+	noDelText := instructionsOf(t, h.backend.start(2))
+	if strings.Contains(noDelText, "agent.spawn_playbook") || strings.Contains(noDelText, "Use ws `agent.spawn`") {
+		t.Fatalf("delegates:false worker leaked spawn steer:\n%s", noDelText)
+	}
+
+	mu.Lock()
+	got := slices.Clone(calls)
+	mu.Unlock()
+	if len(got) != 3 {
+		t.Fatalf("WorkerToolCatalog calls = %+v, want 3", got)
+	}
+	if got[0] != (call{permission: PermissionReadOnly, workerForwards: true, hasSpawnPB: true}) {
+		t.Errorf("read-only reviewer call = %+v", got[0])
+	}
+	if got[1] != (call{permission: PermissionWorkdirWrite, workerForwards: true, hasSpawnPB: true}) {
+		t.Errorf("workdir-write handler call = %+v", got[1])
+	}
+	if got[2].permission != PermissionReadOnly || got[2].hasSpawnPB {
+		t.Errorf("delegates:false worker call = %+v, want read-only without agent.spawn_playbook", got[2])
+	}
 }

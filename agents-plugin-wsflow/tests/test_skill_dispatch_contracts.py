@@ -159,7 +159,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 'split mixed tasks so code lands first and prose follows.',
             ),
             "ticket-worker": (
-                "and spawn `prose-writer:<size>` via {{.SpawnIdiom}} with write access",
+                'and spawn `prose-writer:<size>` via {{.SpawnIdiom}} with `authority: "workdir-write"`',
                 "code, tests, verification, commit, and `### Result` with you.",
                 "Never send mixed code-and-prose work to `prose-writer`.",
             ),

@@ -212,8 +212,10 @@ type Options struct {
 	// spawn.
 	WorkerNotes func(root string) (string, error)
 	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
+	// workerForwards reports whether the launch will issue a forwarding capability
+	// token (mayHoldToken), without passing any bearer secret to the renderer.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
-	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
+	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)

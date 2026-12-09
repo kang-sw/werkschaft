@@ -274,6 +274,20 @@ var claudeNativeWorktreeTools = []string{"EnterWorktree", "ExitWorktree"}
 // not have (claudeNativeProcessTools).
 var claudeNativeCoordinationTools = []string{"ListAgents", "SendMessage", "TeamCreate", "TeamDelete"}
 
+// claudeNativeRedundantTools are Claude Code's built-in tools that overlap
+// ws tooling: workflow runs (Workflow), scheduled wake-ups and cron jobs
+// (ScheduleWakeup, CronCreate, CronDelete, CronList), the ask-user question
+// (AskUserQuestion), findings reports (ReportFindings), and push
+// notifications and remote triggers (PushNotification, RemoteTrigger). A
+// hosted Claude session reaches these routes through the ws servers
+// (agent.spawn, ws/cron, the mailbox, and the dashboard), whose routing,
+// recording, and authority the native tools bypass, so every launch that
+// removes the native subagent tool (claudeRemovedTools) removes these with
+// it. AskUserQuestion keeps its runtime denial as defense-in-depth for
+// older CLI builds (claude_control_events.go). The probed CLI tolerates
+// disallowed names it does not have (claudeNativeProcessTools).
+var claudeNativeRedundantTools = []string{"Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "CronCreate", "CronDelete", "CronList", "PushNotification", "RemoteTrigger"}
+
 // claudeNativeFSTools are removed together, including the search tools Claude
 // lists once Bash is removed. Unknown MultiEdit is accepted by the probed CLI.
 var claudeNativeFSTools = []string{"Read", "Write", "Edit", "Grep", "Glob", "MultiEdit"}
@@ -289,6 +303,10 @@ func claudeRemovedTools(spec StartSpec) []string {
 		// session delegates through agent.spawn and the ws mailbox, never
 		// through Claude's own roster, messaging, or teams.
 		removed = append(removed, claudeNativeCoordinationTools...)
+		// The redundant native tools go with them: the ws servers own the
+		// routing, recording, and authority their workflow, cron, question,
+		// report, and notification routes carry.
+		removed = append(removed, claudeNativeRedundantTools...)
 	}
 	if spec.ExecCutover {
 		removed = append(removed, claudeNativeProcessTools...)
@@ -647,13 +665,15 @@ func claudeInitShape(init claudeInit, spec StartSpec) []CapabilityItem {
 			}
 		}
 		for _, name := range removed {
-			// The worktree and coordination tools are launch guards, not
-			// graded removals: a lead launched before either guard and
-			// rejoined after still lists them (the recorded 2.1.326 lead
-			// init lists ListAgents and SendMessage), which must not demote
-			// tool or subagent removal.
+			// The worktree, coordination, and redundant tools are launch
+			// guards, not graded removals: a lead launched before the guards
+			// and rejoined after still lists them (the recorded 2.1.326 lead
+			// init lists ListAgents, SendMessage, and the cron and
+			// notification tools), which must not demote tool or subagent
+			// removal.
 			if listed[name] && !slices.Contains(claudeNativeWorktreeTools, name) &&
-				!slices.Contains(claudeNativeCoordinationTools, name) {
+				!slices.Contains(claudeNativeCoordinationTools, name) &&
+				!slices.Contains(claudeNativeRedundantTools, name) {
 				tools = false
 			}
 		}

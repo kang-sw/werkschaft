@@ -131,8 +131,8 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return renderLeadManual(render(backends[backend]), dir, key)
 		},
 		WorkerNotes: workerNotesHook(notes),
-		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
-			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission)
+		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
+			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission, workerForwards)
 		},
 		LeadNativeAutoAllowedTools: func(backend, root, key string, rec wsagent.Record) ([]string, error) {
 			env, err := hostedRenderEnv(root)

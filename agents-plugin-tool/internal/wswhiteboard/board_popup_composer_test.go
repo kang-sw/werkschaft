@@ -83,11 +83,28 @@ func TestBoardPopupComposerNodeBehavior(t *testing.T) {
 
 func readDashboardVoiceAsset(t *testing.T, name string) string {
 	t.Helper()
+	var path string
 	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("runtime.Caller: locate board_popup_composer_test.go")
+	if ok && filepath.IsAbs(file) {
+		path = filepath.Join(filepath.Dir(file), "..", "wsdashboard", "assets", name)
+	} else {
+		// -trimpath reports module-relative paths; fall back to the working tree.
+		root := ""
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("working directory: %v", err)
+		}
+		for ; ; dir = filepath.Dir(dir) {
+			if info, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !info.IsDir() {
+				root = dir
+				break
+			}
+			if filepath.Dir(dir) == dir {
+				t.Fatalf("no go.mod above working directory; cannot locate wsdashboard assets")
+			}
+		}
+		path = filepath.Join(root, "internal", "wsdashboard", "assets", name)
 	}
-	path := filepath.Join(filepath.Dir(file), "..", "wsdashboard", "assets", name)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

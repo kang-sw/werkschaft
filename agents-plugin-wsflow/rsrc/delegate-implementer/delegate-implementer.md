@@ -65,8 +65,8 @@ Only when the assignment requires independent review (otherwise skip):
 - If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
   tier, clamp its `:<size>` to your own tier and record the downgrade under
   `omitted:`.
-- Never render `code-reviewer` directly (it is a shared include rejected by
-  provenance admission).
+- Do not dispatch `code-reviewer` directly (it is a shared base include without
+  a partition checklist or tier-role route; use the partition wrappers above).
 
 ## Commit
 

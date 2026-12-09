@@ -10,8 +10,80 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestWorktreeReleaseTakesPoolLockBeforeTargetFlock(t *testing.T) {
+	root := profileWorktreeFixture(t)
+	wt := removableWorktree(t, root)
+	runner := wsgit.ExecRunner{}
+	poolUnlock, err := lockWorktreeAcquire(context.Background(), runner, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolUnlocked := false
+	defer func() {
+		if !poolUnlocked {
+			poolUnlock()
+		}
+	}()
+
+	entered := make(chan struct{})
+	continueAttempt := make(chan struct{})
+	worktreeReleaseBeforePoolLockAttempt = func(string) {
+		close(entered)
+		<-continueAttempt
+	}
+	t.Cleanup(func() { worktreeReleaseBeforePoolLockAttempt = nil })
+
+	type result struct {
+		unlock func()
+		err    error
+	}
+	done := make(chan result, 1)
+	completed := make(chan struct{})
+	go func() {
+		_, _, unlock, err := reserveWorktreeRelease(context.Background(), runner, wt.Path, wt.Pool, nil)
+		done <- result{unlock: unlock, err: err}
+		close(completed)
+	}()
+	wstestutil.WaitSignal(t, "release reaches pool lock attempt", entered)
+
+	targetLock, err := worktreeReleaseLock(context.Background(), runner, wt.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetFree, err := targetLock.TryLock()
+	if err != nil {
+		targetLock.Close()
+		t.Fatal(err)
+	}
+	if !targetFree {
+		targetLock.Close()
+		t.Fatal("release acquired the target flock before waiting for the pool lock")
+	}
+	if err := targetLock.Unlock(); err != nil {
+		targetLock.Close()
+		t.Fatal(err)
+	}
+	if err := targetLock.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	close(continueAttempt)
+	poolUnlock()
+	poolUnlocked = true
+	wstestutil.WaitSignal(t, "release completes after pool lock is released", completed)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.unlock == nil {
+		t.Fatal("release did not return a target unlock function")
+	}
+	got.unlock()
+}
 
 // No Git discovery may precede an already-held target guard. In particular,
 // Windows process startup can exhaust a short caller deadline before Git's
