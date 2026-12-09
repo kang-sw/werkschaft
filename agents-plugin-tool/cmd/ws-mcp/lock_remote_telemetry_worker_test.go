@@ -160,7 +160,7 @@ func (f *telemetryWorkerFixture) state(t *testing.T, state string) {
 
 func (f *telemetryWorkerFixture) run(t *testing.T, token bool, mode string, lanes ...string) wslockremote.Control {
 	t.Helper()
-	s := remoteStart(t, filepath.Join(t.TempDir(), "remote"), "key", "parallel", "normal", 23)
+	s := remoteStart(t, filepath.Join(wstestutil.CanonicalTempDir(t), "remote"), "key", "parallel", "normal", 23)
 	if len(lanes) > 0 {
 		s.Lane = lanes[0]
 	}

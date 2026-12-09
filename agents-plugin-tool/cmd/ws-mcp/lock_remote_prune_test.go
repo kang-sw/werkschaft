@@ -20,7 +20,7 @@ import (
 func pruneFixture(t *testing.T) remotePruneOptions {
 	t.Helper()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	return remotePruneOptions{Root: t.TempDir(), LockRoot: t.TempDir(), Now: func() time.Time { return now }, Settle: func(time.Duration) {}}
+	return remotePruneOptions{Root: wstestutil.CanonicalTempDir(t), LockRoot: wstestutil.CanonicalTempDir(t), Now: func() time.Time { return now }, Settle: func(time.Duration) {}}
 }
 func pruneDir(t *testing.T, o remotePruneOptions, rel string, age time.Duration, n int) string {
 	t.Helper()
@@ -57,17 +57,13 @@ func TestPruneTTLProtectionAndLinks(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(idle, "link")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, outside, filepath.Join(idle, "link"))
 	// Creating the link changed root mtime; sidecar remains authoritative.
 	s := wslockremote.Control{RemoteRoot: o.Root, Project: "p", WorktreeKey: "idle", Lane: "lane"}
 	if err := remoteWorkspaceTouch(s, o.Now().Add(-200*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(o.Root, "Projects", "p", "linked__lane")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, outside, filepath.Join(o.Root, "Projects", "p", "linked__lane"))
 	o.Snapshot = func() (map[string]bool, error) {
 		return map[string]bool{"p/held__lane": true, "q/queued__other": true}, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,11 +66,11 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 	mutations := []struct {
 		name      string
 		wantNewer bool
-		mutate    func(t *testing.T, seg2Path string)
+		mutate    func(t *testing.T, s *Store, seg2Path string)
 	}{
 		{
 			name: "corrupt_rewrite",
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				if err := os.WriteFile(seg2Path, []byte("not json header\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -78,7 +79,7 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 		{
 			name:      "truncate_header_unreadable_version",
 			wantNewer: true,
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				// First 12 bytes (`{"t":"h","v"`) have t:"h" with unreadable version -> fail closed as newer.
 				if err := os.Truncate(seg2Path, 12); err != nil {
 					t.Fatal(err)
@@ -87,7 +88,7 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 		},
 		{
 			name: "truncate_header_v1_torn",
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				// First 24 bytes (`{"t":"h","v":1,"session"`) have readable v:1 but torn line -> non-newer failure.
 				if err := os.Truncate(seg2Path, 24); err != nil {
 					t.Fatal(err)
@@ -97,10 +98,35 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 		{
 			name:      "newer_v2_replace",
 			wantNewer: true,
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				tmp := seg2Path + ".replace.tmp"
 				if err := os.WriteFile(tmp, []byte(`{"t":"h","v":2,"session":"sess","state":{}}`+"\n"), 0o600); err != nil {
 					t.Fatal(err)
+				}
+				if runtime.GOOS == "windows" {
+					// Release only the cached segment reader. Keep the live store,
+					// ring index and warmed retention validation state intact.
+					windowWriter(t, s, func() error {
+						info := s.sessions["sess"]
+						info.mu.Lock()
+						defer info.mu.Unlock()
+						r := info.ring
+						r.view.Lock()
+						defer r.view.Unlock()
+						rd := r.readers[2]
+						if rd == nil {
+							return fmt.Errorf("missing cached segment 2 reader")
+						}
+						rd.mu.Lock()
+						refs := rd.refs
+						rd.mu.Unlock()
+						if refs != 1 {
+							return fmt.Errorf("segment 2 reader still borrowed: refs=%d", refs)
+						}
+						delete(r.readers, 2)
+						rd.release()
+						return nil
+					})
 				}
 				if err := os.Rename(tmp, seg2Path); err != nil {
 					t.Fatal(err)
@@ -110,13 +136,13 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 		{
 			name:      "newer_v2_same_size_same_mtime",
 			wantNewer: true,
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				rewriteExactSizeSameMtime(t, seg2Path, []byte(`{"v":2,"t":"h","session":"sess","state":{}}`+"\n"))
 			},
 		},
 		{
 			name: "corrupt_same_size_same_mtime",
-			mutate: func(t *testing.T, seg2Path string) {
+			mutate: func(t *testing.T, s *Store, seg2Path string) {
 				rewriteExactSizeSameMtime(t, seg2Path, []byte("corrupt-in-place-same-size-same-mtime\n"))
 			},
 		},
@@ -159,7 +185,7 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 				})
 
 				// Mutate sibling seg 2 directly on disk between passes (seg 1 untouched).
-				tc.mutate(t, seg2Path)
+				tc.mutate(t, s, seg2Path)
 
 				windowWriter(t, s, func() error {
 					info := s.sessions["sess"]

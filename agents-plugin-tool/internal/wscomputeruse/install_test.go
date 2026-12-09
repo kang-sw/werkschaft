@@ -212,9 +212,9 @@ func TestResolveConfiguredCachePATHPrecedence(t *testing.T) {
 	if _, err = m.Resolve(context.Background(), filepath.Join(root, "missing"), root); err == nil {
 		t.Fatal("invalid override silently fell through")
 	}
-	if err = os.Remove(target); err != nil {
-		t.Fatal(err)
-	}
+	// Use a separate empty cache for PATH selection: the executed cached
+	// image can remain open briefly on Windows after its probe exits.
+	pathCache := t.TempDir()
 	name := "gotto-hando"
 	if strings.HasSuffix(bin, ".exe") {
 		name += ".exe"
@@ -224,7 +224,7 @@ func TestResolveConfiguredCachePATHPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root)
-	b, err = m.Resolve(context.Background(), "", root)
+	b, err = m.Resolve(context.Background(), "", pathCache)
 	if err != nil || b.Source != "PATH" || b.Path != pathBinary {
 		t.Fatalf("%+v %v", b, err)
 	}

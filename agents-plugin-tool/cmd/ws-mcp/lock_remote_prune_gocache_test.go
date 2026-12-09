@@ -202,9 +202,7 @@ func TestGoCacheIndependentOfWorkspace(t *testing.T) {
 					t.Fatal(err)
 				}
 				workspace = filepath.Join(o.Root, "saved/p/key__lane")
-				if err := os.Symlink(t.TempDir(), filepath.Join(o.Root, "Projects")); err != nil {
-					t.Fatal(err)
-				}
+				mustSymlink(t, t.TempDir(), filepath.Join(o.Root, "Projects"))
 			}
 			err := remotePrune(o)
 			if mode == "snapshot" && !errors.Is(err, want) {
@@ -239,13 +237,9 @@ func TestGoCacheConfinementAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(remoteGoCacheDir(o.Root), "link")
-	if err := os.Symlink(external, link); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, external, link)
 	shard := filepath.Join(remoteGoCacheDir(o.Root), "shard")
-	if err := os.Symlink(filepath.Dir(external), shard); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, filepath.Dir(external), shard)
 	for _, p := range []string{link, filepath.Join(shard, "keep")} {
 		if err := remotePruneGoCacheConfined(o.Root, p); err == nil {
 			t.Fatal(p)
@@ -258,9 +252,7 @@ func TestGoCacheConfinementAndLinks(t *testing.T) {
 	pruneExists(t, external, true)
 	pruneExists(t, common, true)
 	o = pruneFixture(t)
-	if err := os.Symlink(filepath.Dir(external), remoteGoCacheDir(o.Root)); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, filepath.Dir(external), remoteGoCacheDir(o.Root))
 	raw := []string{`{"Root":` + strconv.Quote(o.Root) + `,"LockRoot":` + strconv.Quote(o.LockRoot) + `}`}
 	if code := lockRemotePruneWith(raw, remotePrune); code != 0 {
 		t.Fatal(code)

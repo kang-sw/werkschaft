@@ -511,3 +511,19 @@ func TestSyncRemoteLinkRootsProjectionAndQuota(t *testing.T) {
 		}
 	})
 }
+
+func TestExternalSyncWindowsCmdLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"builtin", `exit 23`, `cmd.exe /d /s /c "exit 23"`},
+		{"quoted executable and arguments", `"C:\Program Files\sync tool.exe" "source folder" "C:\dest folder\"`, `cmd.exe /d /s /c ""C:\Program Files\sync tool.exe" "source folder" "C:\dest folder\""`},
+		{"compound", `"C:\tools\sync.exe" "a&b" && echo "done"`, `cmd.exe /d /s /c ""C:\tools\sync.exe" "a&b" && echo "done""`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := externalSyncWindowsCmdLine(tc.raw); got != tc.want {
+				t.Fatalf("command line=%q want=%q", got, tc.want)
+			}
+		})
+	}
+}

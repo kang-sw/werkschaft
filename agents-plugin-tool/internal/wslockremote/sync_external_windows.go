@@ -5,11 +5,18 @@ import (
 	"errors"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
 )
+
+func externalSyncCommand(ctx context.Context, rawCmd string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "cmd.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: externalSyncWindowsCmdLine(rawCmd)}
+	return cmd
+}
 
 func startExternalSync(cmd *exec.Cmd) (func() error, error) {
 	// StartDomain assigns the suspended shell to a no-breakaway, kill-on-close

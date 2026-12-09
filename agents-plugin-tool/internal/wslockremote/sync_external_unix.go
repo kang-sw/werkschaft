@@ -3,10 +3,15 @@
 package wslockremote
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"syscall"
 )
+
+func externalSyncCommand(ctx context.Context, rawCmd string) *exec.Cmd {
+	return exec.CommandContext(ctx, "/bin/sh", "-c", rawCmd)
+}
 
 func startExternalSync(cmd *exec.Cmd) (func() error, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

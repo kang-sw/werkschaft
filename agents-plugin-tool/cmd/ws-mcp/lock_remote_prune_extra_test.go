@@ -16,9 +16,7 @@ func TestPruneSizeNeverFollowsSymlink(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "large"), make([]byte, 1000), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(path, "external")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, outside, filepath.Join(path, "external"))
 	size, err := remotePruneSize(path)
 	if err != nil || size != 10 {
 		t.Fatal(size, err)
@@ -72,9 +70,7 @@ func TestPruneRefusesSymlinkedAncestry(t *testing.T) {
 				pruneDir(t, o, "Projects/p/key__lane", 200*time.Hour, 1)
 				link = filepath.Join(project, "key__lane", ".ws-staging")
 			}
-			if err := os.Symlink(outside, link); err != nil {
-				t.Fatal(err)
-			}
+			mustSymlink(t, outside, link)
 			_ = remotePrune(o) // May skip a non-directory entry or fail closed.
 			pruneExists(t, marker, true)
 		})

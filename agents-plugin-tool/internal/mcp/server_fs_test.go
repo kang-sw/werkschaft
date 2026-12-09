@@ -356,8 +356,9 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 	})
 	t.Run("entries", func(t *testing.T) {
 		// A glob nothing passes still spends a visit on every entry.
+		// Isolate traversal from repository ignore-input accounting.
 		setCap(t, &fsGrepScanEntries, 2)
-		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g", "glob": "*.none"})
+		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g", "glob": "*.none", "respect_gitignore": false})
 		if !strings.Contains(text, "no matches before the scan stopped.") || !strings.Contains(text, "partial search: stopped after visiting 2 directory entries; stopped at c.txt") {
 			t.Fatalf("fs.grep entry cap = %q", text)
 		}

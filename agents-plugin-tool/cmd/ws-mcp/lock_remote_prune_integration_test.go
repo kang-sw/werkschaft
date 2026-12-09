@@ -182,8 +182,9 @@ func TestPruneWorkerPayloadGocacheForwarding(t *testing.T) {
 
 func TestPruneFailureHelperKeepsZeroExit(t *testing.T) {
 	o := pruneFixture(t)
-	// A directory at the exclusive lockfile path injects a real open/lock error.
-	if err := os.Mkdir(filepath.Join(o.Root, ".ws-prune.lock"), 0700); err != nil {
+	// A directory at the timestamp path fails validation on every platform;
+	// macOS can successfully open and lock a directory used as a lockfile.
+	if err := os.Mkdir(filepath.Join(o.Root, ".ws-prune-last"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(struct{ Root, LockRoot string }{o.Root, o.LockRoot})

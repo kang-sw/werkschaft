@@ -208,7 +208,7 @@ func summaryHistoricalModule(t *testing.T, name, revision string) string {
 // keys, installed harness launchers and test-binary stand-in switches.
 func summaryHistoricalEnv(dir string) []string {
 	var env []string
-	for _, key := range []string{"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "GOROOT", "GOCACHE", "GOMODCACHE", "GOOS", "GOARCH", "GOMAXPROCS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_NO_REPLACE_OBJECTS", "GIT_ATTR_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS"} {
+	for _, key := range []string{"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "GOROOT", "GOCACHE", "GOPATH", "GOMODCACHE", "GOOS", "GOARCH", "GOMAXPROCS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_NO_REPLACE_OBJECTS", "GIT_ATTR_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "GIT_SSH_COMMAND", "SSH_ASKPASS"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
 		}
