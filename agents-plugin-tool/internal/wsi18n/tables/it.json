@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "Alias personalizzati dei livelli",
   "js.settings.key.agent.tier_routing.description": "Grafo di puntatori che instrada i nomi dei livelli (ruoli dei playbook, gruppi, nodi propri, bundle) verso harness, modello e impegno all'avvio degli agenti. Un solo grafo globale; il daemon convalida le modifiche prima di salvarle.",
   "js.settings.key.agent.tier_routing.label": "Instradamento dei livelli",
+  "js.settings.key.agent.tier_routing_badges.description": "Badge di due caratteri e colori di sfondo per i bundle di routing globali. Modificali nell’editor dei bundle globali.",
+  "js.settings.key.agent.tier_routing_badges.label": "Badge dei bundle",
   "js.settings.key.agent.tier_routing_dynamic.description": "Usa una chiamata leggera ed effimera di classificatore in agent.spawn per scegliere tra i livelli consentiti del chiamante. Disattivato per impostazione predefinita; ripiega sulla risoluzione statica in caso di timeout, errore o output non valido.",
   "js.settings.key.agent.tier_routing_dynamic.label": "Instradamento dinamico dei livelli",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "Token di livello usato per il classificatore di instradamento dinamico (ad esempio small, claude.small o werk.small). Risolto tramite il risolutore statico; lasciare vuoto per usare small.",

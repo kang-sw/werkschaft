@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "Eigene Stufen-Aliasse",
   "js.settings.key.agent.tier_routing.description": "Zeigergraph, der Tier-Namen (Playbook-Rollen, Gruppen, eigene Knoten, Bundles) beim Agent-Start auf Harness, Modell und Aufwand abbildet. Ein globaler Graph; Änderungen prüft der Daemon, bevor sie gespeichert werden.",
   "js.settings.key.agent.tier_routing.label": "Tier-Routing",
+  "js.settings.key.agent.tier_routing_badges.description": "Zweistellige Abzeichen und Hintergrundfarben für globale Tier-Routing-Bundles. Im globalen Bundle-Editor bearbeiten.",
+  "js.settings.key.agent.tier_routing_badges.label": "Bundle-Abzeichen",
   "js.settings.key.agent.tier_routing_dynamic.description": "Verwendet bei agent.spawn einen leichtgewichtigen temporären Klassifizierer, um aus den zulässigen spawnfähigen Tiers des Aufrufers zu wählen. Standardmäßig aus; fällt bei Zeitüberschreitung, Fehler oder ungültiger Ausgabe auf statische Auflösung zurück.",
   "js.settings.key.agent.tier_routing_dynamic.label": "Dynamisches Tier-Routing",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "Tier-Token für den dynamischen Routing-Klassifizierer (z. B. small, claude.small oder werk.small). Wird über den statischen Tier-Resolver aufgelöst; leer verwendet small.",

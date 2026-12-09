@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "Alias de niveau personnalisés",
   "js.settings.key.agent.tier_routing.description": "Graphe de pointeurs qui route les noms de niveau (rôles de playbook, groupes, nœuds personnalisés, bundles) vers un harnais, un modèle et un effort au lancement d'agents. Un seul graphe global ; le daemon valide les modifications avant de les enregistrer.",
   "js.settings.key.agent.tier_routing.label": "Routage des niveaux",
+  "js.settings.key.agent.tier_routing_badges.description": "Badges de deux caractères et couleurs de fond pour les bundles de routage globaux. À modifier dans l’éditeur de bundles globaux.",
+  "js.settings.key.agent.tier_routing_badges.label": "Badges des bundles",
   "js.settings.key.agent.tier_routing_dynamic.description": "Utilise un appel de classifieur éphémère léger lors de agent.spawn pour choisir parmi les niveaux autorisés de l'appelant. Désactivé par défaut ; bascule vers la résolution statique en cas de délai expiré, d'erreur ou de sortie invalide.",
   "js.settings.key.agent.tier_routing_dynamic.label": "Routage dynamique des niveaux",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "Jeton de niveau utilisé pour le classifieur de routage dynamique (par exemple small, claude.small ou werk.small). Résolu par le résolveur statique ; laisser vide pour utiliser small.",

@@ -136,6 +136,26 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				}
 				return json.Marshal(routing)
 			}
+		} else if entry.Key == wsconfig.ItemAgentTierRoutingBadges {
+			rule.Type, rule.Editable = "object", true
+			rule.NormalizeObject = func(value any, _ wsconfig.Scope) (json.RawMessage, error) {
+				if _, ok := value.(map[string]any); !ok {
+					return nil, wsconfigservice.ErrInvalid
+				}
+				raw, err := json.Marshal(value)
+				if err != nil {
+					return nil, err
+				}
+				parsed, err := wsconfig.ParseTierRoutingBadges(raw)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(parsed)
+			}
+			rule.CheckObject = func(_ wsconfig.Options, _ wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+				return err
+			}
 		} else if entry.Structured {
 			rule.Type = "object"
 			family := worktreeProfileFamily

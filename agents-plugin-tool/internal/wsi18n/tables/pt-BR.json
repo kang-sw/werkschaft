@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "Apelidos de níveis personalizados",
   "js.settings.key.agent.tier_routing.description": "Grafo de ponteiros que roteia nomes de nível (papéis de playbook, grupos, nós próprios, pacotes) para um harness, modelo e esforço ao iniciar agentes. Um único grafo global; o daemon valida as edições antes de salvá-las.",
   "js.settings.key.agent.tier_routing.label": "Roteamento de níveis",
+  "js.settings.key.agent.tier_routing_badges.description": "Emblemas de dois caracteres e cores de fundo para pacotes de roteamento globais. Edite no editor de pacotes globais.",
+  "js.settings.key.agent.tier_routing_badges.label": "Emblemas de pacotes",
   "js.settings.key.agent.tier_routing_dynamic.description": "Usa uma chamada leve e efêmera de classificador em agent.spawn para escolher entre os níveis permitidos do chamador. Desativado por padrão; volta à resolução estática em caso de tempo esgotado, erro ou saída inválida.",
   "js.settings.key.agent.tier_routing_dynamic.label": "Roteamento dinâmico de níveis",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "Token de nível usado para o classificador de roteamento dinâmico (por exemplo small, claude.small ou werk.small). Resolvido pelo resolvedor estático; deixe em branco para usar small.",

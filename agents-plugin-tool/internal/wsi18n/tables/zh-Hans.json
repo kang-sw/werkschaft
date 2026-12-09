@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "自定义档位别名",
   "js.settings.key.agent.tier_routing.description": "指针图：在 agent.spawn 启动子代理时，将层级名称（剧本角色、分组、自定义节点、捆绑包）路由到 harness、模型和强度。全局只有一张图，编辑内容保存前由守护进程校验。",
   "js.settings.key.agent.tier_routing.label": "层级路由",
+  "js.settings.key.agent.tier_routing_badges.description": "全局层级路由套组的双字符徽章和背景色。在全局套组编辑器中编辑。",
+  "js.settings.key.agent.tier_routing_badges.label": "套组徽章",
   "js.settings.key.agent.tier_routing_dynamic.description": "在 agent.spawn 时使用轻量级临时分类器调用，从调用方允许的可生成层级中动态选择。默认关闭；超时、出错或输出无效时回退到静态层级解析。",
   "js.settings.key.agent.tier_routing_dynamic.label": "动态层级路由",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "用于动态路由分类器调用的层级令牌（例如 small、claude.small 或 werk.small）。通过静态层级解析器解析；留空则使用 small。",

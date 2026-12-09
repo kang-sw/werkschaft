@@ -150,11 +150,11 @@ func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.Raw
 			changed = true
 		}
 	}
-	if !changed {
-		return
-	}
 	if len(entries) == 0 {
 		delete(structured, ItemAgentTierRoutingBadges)
+		return
+	}
+	if !changed {
 		return
 	}
 	encoded, err := json.Marshal(entries)

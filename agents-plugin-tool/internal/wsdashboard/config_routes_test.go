@@ -22,6 +22,24 @@ func settingsTestBackend(t *testing.T) *ConfigBackend {
 		{Key: "agents.tier", Harnesses: []string{"codex", "default"}},
 		{Key: "agent.profile.*", Structured: true, ValidateName: func(string) error { return nil },
 			NormalizeObject: func(any, wsconfig.Scope) (json.RawMessage, error) { return nil, wsconfigservice.ErrInvalid }},
+		{Key: wsconfig.ItemAgentTierRoutingBadges, Type: "object", Structured: true, GlobalOnly: true, Editable: true,
+			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) {
+				if _, ok := value.(map[string]any); !ok {
+					return nil, wsconfigservice.ErrInvalid
+				}
+				raw, err := json.Marshal(value)
+				if err != nil {
+					return nil, err
+				}
+				parsed, err := wsconfig.ParseTierRoutingBadges(raw)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(parsed)
+			}, CheckObject: func(_ wsconfig.Options, _ wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+				return err
+			}},
 		{Key: "preference.*"},
 		{Key: wsconfig.ItemAgentTierRouting, Type: "object", Structured: true, GlobalOnly: true, Editable: true, ProjectStored: true,
 			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) { return json.Marshal(value) }},

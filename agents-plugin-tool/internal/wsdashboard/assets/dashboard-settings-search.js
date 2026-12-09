@@ -203,7 +203,7 @@
       var items = [];
       ctx.catalog.forEach(function (spec) {
         if (spec.section === "appearance") return;
-        if (spec.surface === "deprecated" || spec.surface === "unimplemented") return;
+        if (spec.surface === "deprecated" || spec.surface === "unimplemented" || spec.surface === "tier_routing") return;
         var visibleSection = "";
         var adapterTab = "";
         if (!spec.surface) {

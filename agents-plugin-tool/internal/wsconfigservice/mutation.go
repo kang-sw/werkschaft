@@ -25,6 +25,10 @@ type Mutation struct {
 	// profile family member or an exact key such as agent.tier_routing, so
 	// Apply and AfterWrite address structured_overrides for a reset too.
 	IsStructured bool
+	// Global tier-routing saves may rename an existing badge and/or replace
+	// the complete map. Nil badges means sync only; {} clears the key.
+	TierBundleRename  *wsconfig.TierBundleRename
+	TierRoutingBadges json.RawMessage
 	// Precondition (nil: none) runs on the stored file inside a structured
 	// write's locked read-modify-write; its error refuses the write and is
 	// returned by Apply unchanged.
@@ -155,6 +159,10 @@ func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey 
 	if m.Key == "agents.tier" {
 		return m.writeTier(scope, opts)
 	}
+	if (m.TierBundleRename != nil || m.TierRoutingBadges != nil) &&
+		(m.StoredKey != wsconfig.ItemAgentTierRouting || scope != wsconfig.ScopeGlobal || m.Action != "set") {
+		return ErrInvalid
+	}
 	r := wsconfig.NewResolver(opts, nil, nil, writer)
 	if m.Action == "reset" && m.IsStructured {
 		return r.UnsetStructuredIf(m.StoredKey, scope, m.Precondition)
@@ -173,6 +181,9 @@ func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey 
 				}
 				return nil
 			}
+		}
+		if m.StoredKey == wsconfig.ItemAgentTierRouting && scope == wsconfig.ScopeGlobal {
+			return r.SetGlobalTierRoutingIf(m.Structured, m.TierRoutingBadges, m.TierBundleRename, check)
 		}
 		return r.SetStructuredIf(m.StoredKey, m.Structured, scope, check)
 	}
@@ -210,10 +221,22 @@ func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 		for k, v := range file.StructuredOverrides {
 			structured[k] = slices.Clone(v)
 		}
+		prior := structured[m.StoredKey]
 		if m.Action == "reset" {
 			delete(structured, m.StoredKey)
 		} else {
 			structured[m.StoredKey] = slices.Clone(m.Structured)
+		}
+		if m.StoredKey == wsconfig.ItemAgentTierRouting && scope == wsconfig.ScopeGlobal {
+			wsconfig.SyncTierRoutingBadges(structured, prior, m.TierBundleRename)
+			if m.TierRoutingBadges != nil {
+				structured[wsconfig.ItemAgentTierRoutingBadges] = slices.Clone(m.TierRoutingBadges)
+			}
+		}
+		if m.StoredKey == wsconfig.ItemAgentTierRoutingBadges || m.TierRoutingBadges != nil {
+			if badges, err := wsconfig.ParseTierRoutingBadges(structured[wsconfig.ItemAgentTierRoutingBadges]); err == nil && len(badges) == 0 {
+				delete(structured, wsconfig.ItemAgentTierRoutingBadges)
+			}
 		}
 		file.StructuredOverrides = structured
 	} else if scope == wsconfig.ScopeSession {

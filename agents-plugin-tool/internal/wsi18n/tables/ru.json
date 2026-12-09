@@ -4155,6 +4155,8 @@
   "js.settings.key.agent.tier_aliases.label": "Пользовательские псевдонимы уровней",
   "js.settings.key.agent.tier_routing.description": "Граф указателей, который направляет имена уровней (роли плейбуков, группы, собственные узлы, наборы) к харнессу, модели и усилию при запуске агентов. Один глобальный граф; изменения проверяет демон перед сохранением.",
   "js.settings.key.agent.tier_routing.label": "Маршрутизация уровней",
+  "js.settings.key.agent.tier_routing_badges.description": "Двухсимвольные значки и цвета фона глобальных наборов маршрутизации уровней. Настраиваются в редакторе глобальных наборов.",
+  "js.settings.key.agent.tier_routing_badges.label": "Значки наборов",
   "js.settings.key.agent.tier_routing_dynamic.description": "Использует лёгкий эфемерный вызов классификатора при agent.spawn для выбора среди доступных вызывающему уровней. По умолчанию выключено; при таймауте, ошибке или некорректном ответе возвращается к статическому разрешению.",
   "js.settings.key.agent.tier_routing_dynamic.label": "Динамическая маршрутизация уровней",
   "js.settings.key.agent.tier_routing_dynamic_classifier.description": "Токен уровня для вызова классификатора динамической маршрутизации (например small, claude.small или werk.small). Разрешается статическим резолвером; оставьте пустым для использования small.",
