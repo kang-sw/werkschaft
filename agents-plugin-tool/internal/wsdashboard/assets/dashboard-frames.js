@@ -179,7 +179,8 @@
   }
   function frameToggle(e) {
     var d = e.target;
-    if (d && d.tagName === "DETAILS" && d.open) mountFrames(d);
+    // A paired reply card's synthetic toggle arrives the same way (wbPanel).
+    if (d && (d.tagName === "DETAILS" ? d.open : d.tagName === "DIV" && d.classList.contains("entry-panel") && window.wbPanel.isOpen(d))) mountFrames(d);
   }
   doc.addEventListener("toggle", frameToggle, true);
   // --- viewport bands: open frames mount near the view, unmount far ----------
@@ -495,7 +496,12 @@
     if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
     function reveal() {
       if (unfoldTopic) unfoldTopic(target);
-      for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
+      // A paired reply card opens like a <details>, except for its reply band
+      // (#eR): reaching the answer does not unfold the card it answers.
+      for (var p = target; p && inBoard(p); p = p.parentNode) {
+        if (p.tagName === "DETAILS") p.open = true;
+        else if (p.tagName === "DIV" && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+      }
       if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
       var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
       // loadTarget has already navigated to an exact history target.
@@ -711,7 +717,7 @@
       if (h >= 0 && h < 100000) queueFrameHeight(f, h);
       else postTheme(f);
     } else if (m.wbDoc === "mermaid-error") {
-      var panel = f.closest("details.entry-panel"), entry = f.getAttribute("data-entry");
+      var panel = f.closest(".entry-panel"), entry = f.getAttribute("data-entry");
       if (!panel || !/^p[1-9][0-9]*$/.test(panel.id) || !/^e[1-9][0-9]*$/.test(entry || "") || typeof m.error !== "string") return;
       fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
         method: "POST", headers: { "Content-Type": "application/json" },

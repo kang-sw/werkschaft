@@ -401,7 +401,8 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
 /* Contain positioned body content (views, diff gutters, code tools) below
    the sticky summary. Keep overflow visible for body controls and popovers;
    a stacking context bounds z-index without adding a scroll/clip container. */
-.wb-rail details.entry-panel:not([data-max]) > .entry-body {
+.wb-rail details.entry-panel:not([data-max]) > .entry-body,
+.wb-rail .wb-paired-b > div.entry-panel:not([data-max]) > .entry-body {
   position: relative;
   z-index: 0;
 }
@@ -437,6 +438,29 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
 /* Keep total panel height invariant without extending the sticky margin box.
    Optional version/diff notes (including hidden notes) can precede the body. */
 .wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck ~ .entry-body {
+  margin-top: var(--wb-stuck-comp, 0px);
+}
+
+/* A paired card's head row (head button and tools) sticks only while the
+   rail marks its head stuck: a sticky head would become the containing block
+   of the absolute chevron, so the chevron flows into the compact head
+   instead. The reply band below takes the height compensation. */
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg) > :is(.entry-panel-head.wb-panel-stuck, .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools) {
+  position: sticky;
+  top: calc(var(--wb-rail-top, 0px) + var(--wb-topic-head-h, 0px));
+  z-index: 1;
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+}
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg):has(> .entry-panel-head.wb-panel-stuck:hover) > :is(.entry-panel-head, .entry-panel-tools) {
+  background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card));
+}
+.wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck {
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+}
+.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck > .pchev { position: static; }
+.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools { flex-wrap: nowrap; padding-right: 8px; }
+.entry-panel-head.wb-panel-stuck ~ .entry-panel-tools > :is(.mref, .pfnewer, .pdg-chip, .d-zoom-grp) { display: none !important; }
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {
   margin-top: var(--wb-stuck-comp, 0px);
 }
 

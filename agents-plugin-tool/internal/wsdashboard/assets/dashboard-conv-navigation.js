@@ -78,7 +78,12 @@
         if (unfold) unfold(target);
         // A target on a docked page not shown (or, in the narrow view, on
         // the Main Board while a docked page shows) has its page shown first.
-        for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+        // A paired reply card opens as a panel does, but never for its own
+        // reply band (#eR), which shows while the card stays folded.
+        for (var p = target; p && inBoard(p); p = p.parentNode) {
+          if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+          else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+        }
         if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
         else if (!loaded && cards && cards.activate) cards.activate(target);
         // loadTarget owns lazy-history positioning, including version folds.

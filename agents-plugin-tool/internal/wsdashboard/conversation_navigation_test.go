@@ -17,7 +17,7 @@ function tabShown(){return false;}function setTab(t){tabs.push(t);}function wsT(
 function inBoard(n){return !!n&&n.owned;}
 function boardQ(s){return s.indexOf('button.')===0?(more?[more]:[]):topics;}
 function node(id,topic,history){return {id:id,owned:true,tagName:'DIV',parentNode:topic||null,topic:topic,history:!!history,
- classList:{remove:function(c){flashes.push(['remove',id,c]);},add:function(c){flashes.push(['add',id,c]);}},
+ classList:{remove:function(c){flashes.push(['remove',id,c]);},add:function(c){flashes.push(['add',id,c]);},contains:function(){return false;}},
  closest:function(s){return s==='.wb-history'?(this.history?{}:null):s==='section.topic[data-topic]'?(this.topic||this):null;},
  matches:function(s){return s.indexOf('.card.policy')>=0?this.id.indexOf('item-')===0:false;},
  querySelector:function(s){var m=/\[id="([^"]+)"\]/.exec(s);return m&&this.targets?this.targets[m[1]]||null:null;},

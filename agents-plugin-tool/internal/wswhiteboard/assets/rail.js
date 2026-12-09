@@ -77,21 +77,28 @@
 
   var panelRows = [], panelDirty = true, panelStuck = null, panelHeadH = 0;
   var panelSizeCache = new WeakMap();
+  // A paired card (div.entry-panel) folds from its head button; its tools
+  // share the head's row, so they stick and compact with it.
+  var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';
+  function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }
+  function toolsOf(p) { return p.tagName === 'DETAILS' ? null : p.querySelector(':scope > .entry-panel-tools'); }
+  function panelOpen(p) { return p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open'); }
   // Read cache keys first, insert all uncached probes together, then read both
   // layouts together. Body-only resizes reuse header dimensions without probes.
   function measurePanels(panels) {
     var pending = [];
     panels.forEach(function (p) {
-      var sum = p.querySelector(':scope > summary');
+      var sum = headOf(p), tools = toolsOf(p);
       if (!sum) return;
       // Skipped content has no usable header geometry. Its visibility event
       // invalidates the inventory when the browser renders it again.
       if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return;
       var width = p.getBoundingClientRect().width;
-      var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim();
+      var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim() +
+        (tools ? '\n' + tools.innerHTML : '');
       var cached = panelSizeCache.get(p);
       if (cached && cached.width === width && cached.key === key) return;
-      pending.push({ panel: p, sum: sum, width: width, key: key });
+      pending.push({ panel: p, sum: sum, tools: tools, width: width, key: key });
     });
     pending.forEach(function (item) {
       item.probes = [false, true].map(function (compact) {
@@ -100,13 +107,17 @@
         probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
         copy.classList.toggle('wb-panel-stuck', compact);
         probe.appendChild(copy);
+        if (item.tools) probe.appendChild(item.tools.cloneNode(true));
         item.panel.parentElement.appendChild(probe);
         return probe;
       });
     });
+    // A paired probe holds the whole head row (head and tools), so its own
+    // height is the row's; a details probe measures its summary.
+    function rowH(probe, paired) { return (paired ? probe : probe.firstElementChild).getBoundingClientRect().height; }
     pending.forEach(function (item) {
-      var resting = item.probes[0].firstElementChild.getBoundingClientRect().height;
-      var compact = item.probes[1].firstElementChild.getBoundingClientRect().height;
+      var resting = rowH(item.probes[0], !!item.tools);
+      var compact = rowH(item.probes[1], !!item.tools);
       panelSizeCache.set(item.panel, { width: item.width, key: item.key,
         comp: Math.max(0, resting - compact), compact: compact });
     });
@@ -124,15 +135,15 @@
     panelDirty = false;
     var scroll = root ? root.scrollTop : window.scrollY;
     var origin = root ? root.getBoundingClientRect().top : 0;
-    var panels = Array.prototype.slice.call(host.querySelectorAll('details.entry-panel[open]:not([data-max])'));
+    var panels = Array.prototype.slice.call(host.querySelectorAll(OPEN_PANELS));
     measurePanels(panels);
     panelRows = panels.map(function (p) {
       if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return null;
-      var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
+      var sum = headOf(p), tools = toolsOf(p), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
       var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
-      return { panel: p, sum: sum, start: a.top - origin + scroll,
+      return { panel: p, sum: sum, tools: tools, start: a.top - origin + scroll,
         comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
     }).filter(function (r) { return r && r.sum && r.end > r.start; });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
@@ -153,7 +164,7 @@
     var row = null, next = null;
     while (lo > 0) {
       var candidate = panelRows[--lo];
-      if (candidate.panel.open && candidate.start + candidate.comp <= line + candidate.headH &&
+      if (panelOpen(candidate.panel) && candidate.start + candidate.comp <= line + candidate.headH &&
           candidate.end > candidate.start + candidate.comp + candidate.compact && candidate.end > line + candidate.headH) {
         row = candidate; next = row.sum; break;
       }
@@ -164,6 +175,10 @@
       if (publishOffsets) panelRows.forEach(function (r) {
         put(r.sum, '--wb-rail-top', inset + 'px');
         put(r.sum, '--wb-topic-head-h', r.headH + 'px');
+        if (r.tools) {
+          put(r.tools, '--wb-rail-top', inset + 'px');
+          put(r.tools, '--wb-topic-head-h', r.headH + 'px');
+        }
       });
       if (next) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
       if (panelStuck !== next) {
@@ -364,12 +379,12 @@
     if (!observedLayoutTargets) {
       ro.disconnect();
       ro.observe(box);
-      host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
+      host.querySelectorAll('.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
       Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
       return;
     }
     var next = new Set([box]);
-    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { next.add(p); });
+    host.querySelectorAll('.entry-panel, .tophead').forEach(function (p) { next.add(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
     var changed = next.size !== observedLayoutTargets.size;
     if (!changed) next.forEach(function (el) { if (!observedLayoutTargets.has(el)) changed = true; });

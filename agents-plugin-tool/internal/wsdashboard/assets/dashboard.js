@@ -340,6 +340,14 @@
   // it; beyond SHUT_CAP the least recently folded is dropped.
   var SHUT_KEY = "ws.dashboard.panelshut", SHUT_CAP = 200, shutSet = null;
   function isPanel(d) { return d.classList.contains("entry-panel") && d.hasAttribute("data-key"); }
+  // A paired reply card is a div.entry-panel, not a <details>; the board's
+  // shared disclosure helper (stream.js, window.wbPanel) reads and drives both.
+  // That helper is defined by the whiteboard form, which the first boot
+  // restore and virtual sweep can precede: bind the form on that first use.
+  function wbPanelApi() { if (!window.wbPanel && window.wbForm) window.wbForm(); return window.wbPanel; }
+  function isFold(d) { return !!d && (d.tagName === "DETAILS" || d.tagName === "DIV" && d.classList.contains("entry-panel")); }
+  function foldOpen(d) { return d.tagName === "DETAILS" ? d.open : wbPanelApi().isOpen(d); }
+  function setFoldOpen(d, v) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
   function shutId(d) {
     var id = d.getAttribute("id");
     return rid + "/" + (/^p[1-9][0-9]*$/.test(id || "") ? "panel:" + id : d.getAttribute("data-key"));
@@ -388,7 +396,7 @@
   }
   doc.addEventListener("toggle", function (e) {
     var d = e.target;
-    if (!d || d.tagName !== "DETAILS") return;
+    if (!isFold(d)) return;
     if (typeof syncTurnAria === "function") syncTurnAria(d);
     if (isPeer(d)) { save(PEER_KEY + d.getAttribute("data-peer"), d.open ? "1" : null); return; }
     if (d.classList.contains("rended") && d.hasAttribute("data-key") && railSets) { railSets.ended.put(d.getAttribute("data-key"), d.open); return; }
@@ -396,27 +404,27 @@
     // Shared panel policy accepts folds, but acknowledges updates only on
     // explicit summary/navigation intent. Historical folds keep this path.
     if (isPanel(d) && /^p[1-9][0-9]*$/.test(d.getAttribute("id") || "") && window.wbHistory && window.wbHistory.panelToggle && !window.wbHistory.panelToggle(d)) return;
-    var k = openKey(d);
-    if (k) openState[k] = d.open;
-    if (isPanel(d)) shutPut(shutId(d), !d.open);
+    var k = openKey(d), open = foldOpen(d);
+    if (k) openState[k] = open;
+    if (isPanel(d)) shutPut(shutId(d), !open);
   }, true);
   function restoreOpenOne(d) {
     if (isPeer(d)) { d.open = load(PEER_KEY + d.getAttribute("data-peer")) === "1"; if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
     var w = typeof window !== "undefined" && window.wbHistory;
     if (d.classList.contains("entry-panel") && w && w.restorePanel && w.restorePanel(d)) { if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
-    var k = openKey(d), v = k && Object.prototype.hasOwnProperty.call(openState, k) ? openState[k] : isPanel(d) && shutHas(shutId(d)) ? false : d.open;
-    if (d.open !== v) d.open = v;
+    var open = foldOpen(d), k = openKey(d), v = k && Object.prototype.hasOwnProperty.call(openState, k) ? openState[k] : isPanel(d) && shutHas(shutId(d)) ? false : open;
+    if (open !== v) setFoldOpen(d, v);
     if (typeof syncTurnAria === "function") syncTurnAria(d);
   }
   function restoreOpen(el) {
-    if (el.tagName === "DETAILS") restoreOpenOne(el);
-    q("details", el).forEach(restoreOpenOne);
+    if (isFold(el)) restoreOpenOne(el);
+    q("details, div.entry-panel[data-key]", el).forEach(restoreOpenOne);
   }
   q('details[data-conv-turn="1"]').forEach(syncTurnAria);
   // forgetOpen drops what the user chose for the keyed details inside el,
   // so the next restoreOpen leaves the server's markup as it arrived.
   function forgetOpen(el) {
-    q("details[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
+    q("details[data-key], div.entry-panel[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
   }
 
   // --- scroll offsets -------------------------------------------------------

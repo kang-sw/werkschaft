@@ -159,6 +159,28 @@ details.entry-panel[open][data-max] > :not(summary):not(.doc-body) { flex: 0 0 a
 details.entry-panel[open][data-max] > .doc-body { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; display: flex; flex-direction: column; overflow: hidden; }
 details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
 @media (max-width: 640px) { section.topic[data-max], details.entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
+/* Paired reply cards (div.entry-panel): the same panel actions sit in the
+   flex tools beside the header button, decorated in the same order (pin and
+   zoom before d-max). The same sheet holds the whole card: header row, the
+   reply band, notes, then the body filling the rest. */
+.wb-paired-b > .entry-panel > .entry-panel-tools > .d-max { display: inline-grid; height: 22px; }
+.wb-paired-b > .entry-panel:not(.msg) > .entry-panel-tools > .ppin { display: inline-grid; height: 22px; }
+.wb-paired-b > .entry-panel:not([data-max]) > .entry-panel-tools > .d-min { display: none; }
+.wb-paired-b > .entry-panel:not([data-open]):not([data-max]) > .entry-panel-tools > .d-zoom-grp { display: none; }
+.wb-paired-b > .entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: hidden; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); background: var(--wb-bg); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; }
+.wb-paired-b > .entry-panel[data-max] > .entry-panel-head { cursor: default; }
+.wb-paired-b:not(.historical) > .entry-panel[data-max]:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.wb-paired-b > .entry-panel[data-max] > .entry-panel-head > .pchev, .wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > :is(.d-max, .ppin) { display: none; }
+.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools { padding-right: 8px; }
+.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > .d-min { display: inline-grid; height: 22px; }
+.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > .d-zoom-grp { display: inline-flex; }
+.wb-paired-b > .entry-panel[data-max] > .wb-pair-reply { grid-row: 2; }
+.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body { grid-row: 5; min-height: 0; margin: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body[hidden] { display: none; }
+.wb-paired-b > .entry-panel[data-max] > .entry-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
+.wb-paired-b > .entry-panel[data-max] > .entry-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }
+.wb-paired-b > .entry-panel[data-max] > .pfprev { grid-row: 6; }
+@media (max-width: 640px) { .wb-paired-b > .entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) { .bcard.flash .bc-in { animation: none; } .bc-grip::after { transition: none; } }
 
 /* Overview translucent overlay & Quick Look styles live in dashboard-overview.css. */

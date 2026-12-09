@@ -222,11 +222,8 @@
     }, true);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
-    // The dashboard's listener only knows <details>, so paired cards bind here
-    // on both hosts.
-    doc.addEventListener('toggle', function (e) {
-      if (!html.getAttribute('data-rid') || e.target.matches && e.target.matches('div.entry-panel')) toggle(e.target);
-    }, true);
+    // The dashboard's listener covers paired div cards as well as <details>.
+    if (!html.getAttribute('data-rid')) doc.addEventListener('toggle', function (e) { toggle(e.target); }, true);
     return { restore: restorePanel, toggle: toggle, opened: opened, intend: intend, capture: capturePanels, snapshot: restoreSnapshot };
   }
   var kit = viewKit(window);
@@ -246,6 +243,9 @@
   document.addEventListener('click', function (e) {
     var head = e.target.closest && e.target.closest('button.entry-panel-head'), panel = head && head.parentElement;
     if (!panel || !panel.matches('div.entry-panel') || panel.classList.contains('msg')) return;
+    // A maximized card stays open until its d-min restores it, as a
+    // maximized <details> keeps its summary from folding.
+    if (panel.hasAttribute('data-max')) return;
     var open = isPanelOpen(panel);
     if (panelState) panelState.intend(panel, !open);
     setPanelOpen(panel, !open);

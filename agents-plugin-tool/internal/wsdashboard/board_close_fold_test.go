@@ -30,6 +30,7 @@ func TestBoardClosingTopicFolds(t *testing.T) {
 		}
 		src += f
 	}
+	src += dashboardFuncs(t, "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
 	runNode(t, "board closing topic fold", `
 var boardSwapGen = 0, bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
@@ -45,7 +46,10 @@ El.prototype.matches = function () { return false; };
 El.prototype.querySelectorAll = function (sel) {
   var out = [];
   (function walk(n) { n.kids.forEach(function (c) {
-    if (c.tagName === "DETAILS" && (sel === "details" || (sel === "details[data-key]" && c.hasAttribute("data-key")))) out.push(c);
+    var keyed = c.hasAttribute("data-key"), pair = c.tagName === "DIV" && c.classList.contains("entry-panel") && keyed;
+    if (sel.split(", ").some(function (s) {
+      return s === "div.entry-panel[data-key]" ? pair : c.tagName === "DETAILS" && (s === "details" || (s === "details[data-key]" && keyed));
+    })) out.push(c);
     walk(c);
   }); })(this);
   return out;
