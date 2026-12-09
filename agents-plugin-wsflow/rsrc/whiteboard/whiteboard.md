@@ -27,7 +27,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
     <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
   </wb:panel>
   <wb:log>one-line inline-Markdown milestone</wb:log>
-  <wb:reply about?="short context">brief ~1-paragraph direct answer (compact Markdown and &lt;ws:wref/&gt;)</wb:reply>
+  <wb:reply about?="short context" panel?="panel-name|pN">brief ~1-paragraph direct answer (compact Markdown and &lt;ws:wref/&gt;)</wb:reply>
   <wb:add id?="12" class="policy|technical|announced|check">
     <wb:title>inline Markdown</wb:title>
     <wb:option?>choice (policy only; auto-lettered a, b, c...)</wb:option>
@@ -50,7 +50,8 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 - `wb:log`: one-line status milestone; older entries auto-fold while the latest 3 stay visible, and the newest entry updates the topic headline.
 - `wb:reply`: short direct answer to the user (~1 paragraph, a few sentences); stays expanded inline as a one-shot message and reopens a closed topic. Put anything longer or multi-part in a `wb:panel` (optionally citing it from a brief `wb:reply`).
-- Reply constraints: `about` is an optional single trimmed UTF-8 line ≤1024 B (no other attributes or duplicate `about`); body is non-empty valid UTF-8 ≤65,536 B before/after `<` escaping, with no `U+FDD0`; headings, tables, raw/block HTML, images, nested `<wb:*>`, and active `<ws:view>` or other non-`<ws:wref>` `<ws:*>` tags are forbidden, while inert tag examples in Markdown code spans, fenced code, or escaped/`<wb:raw>`/CDATA literals stay allowed.
+- Reply constraints: `about` is an optional single trimmed UTF-8 line ≤1024 B; `panel` is an optional single trimmed UTF-8 line ≤128 B naming a panel `name` or `pN` (an unresolved name is accepted with a warning and the reply still posts); no other attributes or duplicate `about`/`panel`; body is non-empty valid UTF-8 ≤65,536 B before/after `<` escaping, with no `U+FDD0`; headings, tables, raw/block HTML, images, nested `<wb:*>`, and active `<ws:view>` or other non-`<ws:wref>` `<ws:*>` tags are forbidden, while inert tag examples in Markdown code spans, fenced code, or escaped/`<wb:raw>`/CDATA literals stay allowed.
+- `wb:reply panel`: pairs a short reply with the panel it summarizes. When both are in the same `{{.McpNamespace}}/whiteboard.update` call (either order) or sit next to each other in the stream, the board shows one card: panel header, the reply always visible, then the collapsible panel body. A later reply naming an earlier panel stays in its chronological place with a `re: #pN` jump chip. A name no panel has yet shows as pending until a panel with that name is written. Name selectors are topic-local; a `pN` from another topic only links (no card). Use `panel` instead of repeating panel content in the reply.
 - `wb:panel`: versioned (`pN`, `wb:change`) long-form or multi-paragraph write-up, detailed explanation, comparison, durable document, state, mockup, or `<ws:view>`; its `recap` updates the topic headline.
 
 - **Items and patches:** classes are `policy`, `technical`, `announced`, and `check`; **only `policy`** takes options (`a`, `b`, `c`) and `wb:recommend` (`a: <why>`). Omit `id` to mint, or pass a ticket ID. Policy `value` is the letter (optionally `, <text>`) or empty for note-only replies (answer and re-ask); others use `ok`, `no`, or text. Mark vague readings `assumed="true"`. Patch statuses are `open`, `withdrawn`, or `superseded`; editing title, class, options, or reopening re-asks; policy conversion needs `status="open"`, `class="policy"`, and options together.
