@@ -190,7 +190,9 @@ func TestSessionIndexColdStartConstantIO(t *testing.T) {
 			}
 			first := NewIndex(opts)
 			first.Refresh()
+			first.Settle() // Snapshot fixtures need complete store evidence.
 			snap := loadIndexSnapshot(t, meta)
+			first.Close() // Join before advancing the fixture clock.
 			if !snap.SessionIndexSeeded || len(snap.SessionIndex) != n {
 				t.Fatalf("backfill: %d rows seeded=%t", len(snap.SessionIndex), snap.SessionIndexSeeded)
 			}
@@ -406,6 +408,7 @@ func TestSessionIndexHydratedSkipWhenListingLagsBehindStatStamp(t *testing.T) {
 	})
 	first := NewIndex(IndexOptions{Dir: dir, Source: source, SessionIndex: meta})
 	first.Refresh()
+	first.Settle() // Snapshot fixtures need complete store evidence.
 	// Re-age and refresh the single session via os.Stat (simulating a second
 	// SetFileTime or child update whose os.Stat stamp advances ahead of NTFS ReadDir).
 	ageRegistration(t, dir, id)
@@ -486,6 +489,7 @@ func setupHydratedPeriodicRevalidation(t *testing.T, id string, ended bool, cloc
 	opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return *clock }, SessionIndex: meta}
 	first := NewIndex(opts)
 	first.Refresh()
+	first.Settle() // Snapshot fixtures need complete store evidence.
 	ageRegistration(t, dir, id)
 	first.RefreshSession(id)
 	snap = loadIndexSnapshot(t, meta)
@@ -689,6 +693,7 @@ func TestSessionIndexHydrateParkedColdEligibility(t *testing.T) {
 			}
 			first := NewIndex(opts)
 			first.Refresh()
+			first.Settle() // Snapshot fixtures need complete store evidence.
 			snap := loadIndexSnapshot(t, meta)
 			for id, row := range snap.SessionIndex {
 				if row.DirIdentity == "" || row.CachedLive != (tc.owned || tc.external) {
@@ -727,18 +732,23 @@ func TestSessionIndexHydrateParkedColdEligibility(t *testing.T) {
 			x.RefreshCounted(phase)
 			counts := phase.Iterations()
 			wantReads := int64(0)
-			if wantRetry || tc.changed || tc.ended {
+			wantDeferred := int64(0)
+			if wantRetry {
 				wantReads = int64(tc.n)
 			}
-			if counts["full_reads"] != wantReads || counts["cached_skipped"] != int64(tc.n)-wantReads {
-				t.Fatalf("counts=%v want reads=%d", counts, wantReads)
+			if tc.changed || tc.ended {
+				wantDeferred = int64(tc.n)
 			}
+			if counts["full_reads"] != wantReads || counts["deferred"] != wantDeferred || counts["cached_skipped"] != int64(tc.n)-wantReads-wantDeferred {
+				t.Fatalf("counts=%v want reads=%d deferred=%d", counts, wantReads, wantDeferred)
+			}
+			x.Settle() // Source evidence may arrive after the registry barrier.
 			reads := 0
 			for _, n := range restarted.readCounts() {
 				reads += n
 			}
-			if int64(reads) != wantReads {
-				t.Fatalf("source reads=%d want=%d", reads, wantReads)
+			if int64(reads) != wantReads+wantDeferred {
+				t.Fatalf("source reads=%d want=%d", reads, wantReads+wantDeferred)
 			}
 			t.Logf("population=%d full_reads=%d cached_skipped=%d", tc.n, counts["full_reads"], counts["cached_skipped"])
 		})

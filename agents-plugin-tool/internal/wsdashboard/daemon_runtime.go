@@ -28,12 +28,18 @@ func (d *Daemon) sessionChanged(replyID string) {
 	// interval would otherwise serve the pre-change snapshot to the plan-usage
 	// push below and to the stream woken at the end. Pure in-memory.
 	d.invalidateSnapshot(replyID)
+	pending := false
 	if d.index != nil {
 		if session, ok := d.index.Session(replyID); ok {
 			d.auditSessionSeen(session.Registration)
-			d.scheduleAnswerReplay(session.Registration)
-			if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
-				d.pushClaudeFromSession(session, d.snapshotClock())
+			pending = d.index.hydrationPending(replyID)
+			// Lightweight discovery publishes membership only. Store-dependent
+			// hooks run on full hydration, even when its presentation is unchanged.
+			if !pending {
+				d.scheduleAnswerReplay(session.Registration)
+				if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
+					d.pushClaudeFromSession(session, d.snapshotClock())
+				}
 			}
 		} else {
 			d.clearClaudeUsagePushed(replyID)
@@ -55,11 +61,29 @@ func (d *Daemon) sessionChanged(replyID string) {
 	}
 	d.stats.WakeSession.Add(1)
 	d.broker.wake(replyID)
-	if replyID == d.CompanionBrainReplyID() {
+	if !pending && replyID == d.CompanionBrainReplyID() {
 		d.refreshBrainActivity()
 	}
-	d.acks.poke(replyID)
+	if !pending {
+		d.acks.poke(replyID)
+	}
 	d.pokeHires()
+}
+
+// sessionHydrated finishes store-dependent hooks for an unchanged cold row.
+// Membership and presentation were already published; no stream wake, page
+// invalidation, or roster broadcast is needed for this completion alone.
+func (d *Daemon) sessionHydrated(replyID string) {
+	if session, ok := d.index.Session(replyID); ok {
+		d.scheduleAnswerReplay(session.Registration)
+		if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
+			d.pushClaudeFromSession(session, d.snapshotClock())
+		}
+		if replyID == d.CompanionBrainReplyID() {
+			d.refreshBrainActivity()
+		}
+		d.acks.poke(replyID)
+	}
 }
 
 // invalidateSnapshot expires the daemon's snapshot cache validation for

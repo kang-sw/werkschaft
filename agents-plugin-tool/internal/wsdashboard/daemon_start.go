@@ -418,7 +418,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			delay = ackCheckDelay
 		}
 		d.acks = &ackChecker{delay: delay, run: d.checkAnswers}
-		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
+		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnHydrated: d.sessionHydrated, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
 			idxOpts.SessionIndex = d.meta
@@ -437,6 +437,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
+		d.index.hydrationStop = d.stop
 		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()

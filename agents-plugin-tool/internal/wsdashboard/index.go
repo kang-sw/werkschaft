@@ -77,8 +77,11 @@ type SweepSessionSource interface {
 // RefreshSweep is sweep-scoped state passed to SweepSessionSource during an
 // Index.Refresh() safety sweep and discarded when the sweep finishes.
 type RefreshSweep struct {
-	mu   sync.Mutex
-	memo map[string]string
+	mu        sync.Mutex
+	memo      map[string]string
+	initial   bool
+	sequences registrationSnapshot
+	deferred  []string
 }
 
 // MemoString returns the cached string for key within this sweep, computing it
@@ -172,6 +175,10 @@ type IndexOptions struct {
 	// re-read's goroutine under that session's lane, so calls for different
 	// sessions may run concurrently, and calls for one session never do.
 	OnChange func(replyID string)
+	// OnHydrated runs under the row lane, outside the index lock, when pending
+	// store hydration completes without a change that would call OnChange.
+	// It lets deferred store hooks finish without waking public views.
+	OnHydrated func(replyID string)
 	// OnRemove is called, under the index lock, with the last registration
 	// of each session a re-read or purge removes from the index. It must not
 	// block or call back into the index.
@@ -243,6 +250,12 @@ type Index struct {
 	// trailing async reread; configured before the index starts.
 	registrationRead   func(string, string) (Registration, error)
 	registrationReread func(string)
+	registrationList   func(string, func(string, error), func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error)
+	// Hydration work is admitted once, after the initial whole-registry barrier.
+	// Priorities use lanesMu; the instance-local step seam runs without locks.
+	hydrationPriority map[string]bool
+	hydrationStep     func(string, <-chan struct{}) bool
+	hydrationStop     <-chan struct{} // daemon shutdown; nil for standalone indexes
 	// Hosted clock handoffs can precede the first source read/insertion.
 	liveClocks    map[string]indexLiveClock
 	nextLiveClock uint64
@@ -296,6 +309,7 @@ type indexEntry struct {
 	fingerprint       string
 	data              SessionData
 	retry             bool // bypass endedApplied until a successful read
+	pendingHydration  bool // registration is known, stores have not been read
 	snapshotStaleAt   time.Time
 	snapshotStale     bool
 	validatedAt       time.Time
@@ -336,8 +350,8 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	probe := &projectProbe{}
 	x.sweepProbe.Store(probe)
 	defer x.sweepProbe.CompareAndSwap(probe, nil)
-	sweep := &RefreshSweep{}
 	sequences := x.snapshotRegistrations()
+	sweep := &RefreshSweep{initial: !x.loaded.Load(), sequences: sequences}
 	seen := map[string]bool{}
 	type listedRow struct {
 		reg         Registration
@@ -346,7 +360,11 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 		revalidated bool
 	}
 	var rows []listedRow
-	_, err := readRegistrationsDetailed(x.opts.Dir, func(id string, err error) {
+	list := x.registrationList
+	if list == nil {
+		list = readRegistrationsDetailed
+	}
+	_, err := list(x.opts.Dir, func(id string, err error) {
 		// Remember unreadable startup rows too. This uses the listing's
 		// existing read, not a second probe of an already failed file.
 		seen[id] = true
@@ -359,6 +377,19 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	if err != nil {
 		fmt.Fprintf(x.opts.Log, "dashboard: read session registry: %v\n", err)
 		return
+	}
+	if sweep.initial {
+		// Stable partition keeps listing order within each class. Every row still
+		// reconciles before Loaded; only store hydration may outlive that barrier.
+		active, cold := make([]listedRow, 0, len(rows)), make([]listedRow, 0, len(rows))
+		for _, row := range rows {
+			if x.initialActive(row.reg) {
+				active = append(active, row)
+			} else {
+				cold = append(cold, row)
+			}
+		}
+		rows = append(active, cold...)
 	}
 	for _, row := range rows {
 		seen[row.reg.ReplyID] = true
@@ -400,6 +431,7 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	}
 	x.seedSessionIndex()
 	x.loaded.Store(true)
+	x.startHydration(sweep.deferred)
 }
 
 // Loaded reports whether a Refresh has read the whole registry at least
@@ -600,7 +632,7 @@ func (x *Index) RefreshClock() {
 }
 
 // Settle waits until every re-read Nudge and Reread scheduled has landed,
-// including the ones scheduled while it waits.
+// including the ones scheduled while it waits, and initial cold hydration.
 func (x *Index) Settle() {
 	x.lanesMu.Lock()
 	for x.inflight > 0 {
@@ -609,7 +641,7 @@ func (x *Index) Settle() {
 	x.lanesMu.Unlock()
 }
 
-// Close wakes any cooldown-sleeping reread workers, flushes all queued
+// Close stops initial cold hydration, wakes cooldown-sleeping workers, flushes queued
 // asynchronous rereads, waits for in-flight workers to finish, and rejects new
 // async schedules. Safe to call multiple times.
 func (x *Index) Close() {
@@ -781,9 +813,12 @@ func (x *Index) readLane(replyID string, l *lane, full bool, stores LiveStores, 
 
 func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) {
 	seq := x.registrationSequence(replyID)
+	pending := x.hydrationPending(replyID)
 	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep)
 	if changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
+	} else if !changed && pending && !x.hydrationPending(replyID) && x.opts.OnHydrated != nil {
+		x.opts.OnHydrated(replyID)
 	}
 	x.reclaimRegistration(replyID, seq)
 }
@@ -947,6 +982,7 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 		return true, true
 	}
 	entry.retry = false
+	entry.pendingHydration = false
 	if full {
 		entry.validatedAt = now
 	}
@@ -1034,10 +1070,15 @@ func (x *Index) Session(replyID string) (Session, bool) {
 	x.mu.Lock()
 	entry, ok := x.sessions[replyID]
 	var s Session
+	pending := false
 	if ok {
 		s = entry.session
+		pending = entry.pendingHydration
 	}
 	x.mu.Unlock()
+	if pending {
+		x.prioritizeHydration(replyID)
+	}
 	if ok {
 		now := x.opts.Now()
 		s.Registration = x.effective(s.Registration, now)
