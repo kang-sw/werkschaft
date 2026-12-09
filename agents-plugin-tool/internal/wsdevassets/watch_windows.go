@@ -3,7 +3,10 @@
 package wsdevassets
 
 import (
+	"encoding/binary"
+	"path/filepath"
 	"sync"
+	"unicode/utf16"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"golang.org/x/sys/windows"
@@ -34,7 +37,8 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 		})
 	}
 	for _, dir := range AssetDirs {
-		path, err := windows.UTF16PtrFromString(root.real + "\\" + dir)
+		watchDir := filepath.Join(root.real, dir)
+		path, err := windows.UTF16PtrFromString(watchDir)
 		if err != nil {
 			stop()
 			return nil, err
@@ -79,13 +83,61 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 				if err := windows.GetOverlappedResult(h, overlap, &n, true); err != nil {
 					return
 				}
-				// Re-arm before publishing; the buffer is otherwise unused.
+				// Inspect before re-arming: the next overlapped request reuses
+				// this buffer. Overflow or malformed records must invalidate.
+				dirty := true
+				if n <= uint32(len(buf)) {
+					dirty = windowsAssetNotificationChanged(watchDir, buf[:n])
+				}
+				// Re-arm before publishing so later file edits remain covered.
 				if err := start(); err != nil && err != windows.ERROR_IO_PENDING {
 					return
 				}
-				changed()
+				if dirty {
+					changed()
+				}
 			}
 		}()
 	}
 	return stop, nil
+}
+
+// Directory last-write timestamps can finish after copy handles close. Drop
+// only MODIFIED records naming a directory that still exists; every file,
+// rename, removal, lookup failure or uncertain buffer invalidates the cache.
+func windowsAssetNotificationChanged(dir string, buf []byte) bool {
+	for {
+		const header = 12
+		if len(buf) < header {
+			return true
+		}
+		next := int(binary.LittleEndian.Uint32(buf[:4]))
+		action := binary.LittleEndian.Uint32(buf[4:8])
+		nameBytes := int(binary.LittleEndian.Uint32(buf[8:12]))
+		if nameBytes == 0 || nameBytes%2 != 0 || nameBytes > len(buf)-header {
+			return true
+		}
+		if action != windows.FILE_ACTION_MODIFIED {
+			return true
+		}
+		nameUTF16 := make([]uint16, nameBytes/2)
+		for i := range nameUTF16 {
+			nameUTF16[i] = binary.LittleEndian.Uint16(buf[header+i*2:])
+		}
+		name := string(utf16.Decode(nameUTF16))
+		if !filepath.IsLocal(name) {
+			return true
+		}
+		info, err := wsstate.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.IsDir() {
+			return true
+		}
+		if next == 0 {
+			return false
+		}
+		if next < header+nameBytes || next > len(buf) {
+			return true
+		}
+		buf = buf[next:]
+	}
 }

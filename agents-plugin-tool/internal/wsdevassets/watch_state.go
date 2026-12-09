@@ -49,7 +49,14 @@ func sourceState(root *Root, starts []string) (string, []string) {
 				fmt.Fprintf(&state, "%s:%v;", path, err)
 				return nil
 			}
-			fmt.Fprintf(&state, "%s:%d:%d:%d;", path, info.ModTime().UnixNano(), info.Size(), info.Mode())
+			if info.IsDir() {
+				// NTFS may finish directory timestamps after a copy's handles
+				// close. Names/modes and child metadata describe source changes;
+				// a directory timestamp alone changes no compiled asset.
+				fmt.Fprintf(&state, "%s:%d;", path, info.Mode())
+			} else {
+				fmt.Fprintf(&state, "%s:%d:%d:%d;", path, info.ModTime().UnixNano(), info.Size(), info.Mode())
+			}
 			if info.Mode()&fs.ModeSymlink != 0 {
 				links = append(links, path)
 				wsstate.CountFileIO("eval_symlinks")

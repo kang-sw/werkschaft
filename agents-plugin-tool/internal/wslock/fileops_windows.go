@@ -90,11 +90,14 @@ func ntOpenFileRelative(dirHandle windows.Handle, baseName string, access, optio
 
 func isNTDeletePendingOrNotFound(err error) bool {
 	return errors.Is(err, windows.STATUS_DELETE_PENDING) ||
+		// Another reaper may unlink after this caller opens its DELETE handle.
+		// Disposition on that held handle returns FILE_DELETED, not DELETE_PENDING.
+		errors.Is(err, windows.STATUS_FILE_DELETED) ||
 		errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND) ||
 		errors.Is(err, windows.STATUS_OBJECT_PATH_NOT_FOUND)
 }
 
-// classifyNTError maps NTSTATUS_DELETE_PENDING (and object-not-found statuses)
+// classifyNTError maps NTSTATUS_DELETE_PENDING, FILE_DELETED and not-found statuses
 // to os.ErrNotExist while preserving real STATUS_ACCESS_DENIED as
 // windows.ERROR_ACCESS_DENIED (so os.IsPermission stays true and ACL denials
 // are never swallowed).
