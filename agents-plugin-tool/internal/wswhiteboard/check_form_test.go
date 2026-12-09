@@ -25,7 +25,7 @@ function E(tag, attrs) { var me = this; this.tag = tag; this.children = []; this
     add: function (c) { this.toggle(c, true); }, remove: function (c) { this.toggle(c, false); } }; }
 Object.defineProperties(E.prototype, {
   className: { configurable: true, get: function () { return this.attrs["class"] || ""; }, set: function (v) { this.attrs["class"] = v; } },
-  textContent: { configurable: true, get: function () { return this._text || ""; }, set: function (v) { this._text = v; this.children = []; } },
+  textContent: { configurable: true, get: function () { return (this._text || "") + this.children.map(function (child) { return child.textContent; }).join(""); }, set: function (v) { this._text = v; this.children = []; } },
   tagName: { configurable: true, get: function () { return this.tag.toUpperCase(); } },
   ownerDocument: { configurable: true, get: function () { return document; } },
   parentNode: { configurable: true, get: function () { return this.parent; } },

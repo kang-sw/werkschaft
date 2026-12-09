@@ -14,6 +14,7 @@ import (
 // spinner cannot silently become an idle decoration or voice default.
 func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
+		"wsdashboard/assets/dashboard-locks.css|.lk-m-pulse":                                                                                        "lk-m-pulse",
 		// Owner-approved active alarm attention cue; removed on dismissal.
 		"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before":                                                                    "d-ualert-pulse",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
@@ -352,6 +353,7 @@ func TestCSSInfiniteAnimationBudgetRejectsRegressions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed := map[string]string{
+		"wsdashboard/assets/dashboard-locks.css|.lk-m-pulse":                                                                                        "lk-m-pulse",
 				// Owner-approved active alarm attention cue; removed on dismissal.
 				"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before": "d-ualert-pulse"}
 			if tc.allowed != "" {

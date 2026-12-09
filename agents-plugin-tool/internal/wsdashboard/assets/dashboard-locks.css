@@ -1910,7 +1910,7 @@
   border-radius: 50%;
   background: var(--wb-warn);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-warn) 20%, transparent);
-  animation: lk-m-pulse 1.2s ease-in-out infinite;
+  animation: lk-m-pulse 1.2s steps(6) infinite;
 }
 @keyframes lk-m-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
@@ -1958,7 +1958,7 @@
   .lk-sm-p { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lk-m-pulse { animation: none; }
+  .lk-m-pulse { animation: none !important; }
   .lk-m-bar > u { transition: none; }
 }
 
