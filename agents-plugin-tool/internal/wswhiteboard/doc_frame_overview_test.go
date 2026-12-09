@@ -47,7 +47,7 @@ check("already claimed", fire({ defaultPrevented: true }), [true, 0]);
 check("inherited editable", fire({ target: { isContentEditable: true } }), [false, 0]);
 process.stdout.write(bad.join("\n"));
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := exec.Command(node, nodeTestScript(t, script)).CombinedOutput()
 	if err != nil || len(out) > 0 {
 		t.Fatalf("doc-frame Overview key: %v\n%s", err, out)
 	}
@@ -92,7 +92,7 @@ check("Ctrl+Q", fire({ key: "q" }), [true, ["overview"]]);
 });
 process.stdout.write(bad.join("\n"));
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := exec.Command(node, nodeTestScript(t, script)).CombinedOutput()
 	if err != nil || len(out) > 0 {
 		t.Fatalf("doc-frame global shortcut keys: %v\n%s", err, out)
 	}

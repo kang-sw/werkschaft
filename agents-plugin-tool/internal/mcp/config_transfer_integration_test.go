@@ -87,6 +87,7 @@ func transferCatalogSeed(t *testing.T, opts wsconfig.Options, scope wsconfig.Sco
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 func transferCatalogApply(t *testing.T, catalog *wsconfigservice.Catalog, opts wsconfig.Options, scope wsconfig.Scope, bundle wsconfigservice.TransferBundle) {

@@ -39,7 +39,7 @@ func TestWrefTonalAppearanceBrowser(t *testing.T) {
 	defer cancel()
 	script := `const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);const {pathToFileURL}=require('node:url');const path=require('node:path');const assert=require('node:assert/strict');
  (async()=>{const browser=await chromium.launch({headless:true});try{const page=await browser.newPage({viewport:{width:620,height:560}});
- async function snapshot(name,theme){await page.mouse.move(600,500);await page.goto(pathToFileURL(path.join(process.argv[1],name+'.html')).href);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(180);return await page.locator('main > p:first-child .wbref:not([data-kind="topic"]):not(.is-inline)').evaluateAll(nodes=>nodes.map(n=>{const c=getComputedStyle(n),i=getComputedStyle(n.querySelector('svg'));return {background:c.backgroundColor,color:c.color,border:c.borderWidth,radius:c.borderRadius,padding:c.padding,font:c.fontFamily,weight:c.fontWeight,height:c.height,gap:c.gap,icon:[i.width,i.height,i.strokeWidth]}}));}
+ async function snapshot(name,theme){await page.mouse.move(600,500);await page.goto(pathToFileURL(path.join(process.argv[2],name+'.html')).href);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(180);return await page.locator('main > p:first-child .wbref:not([data-kind="topic"]):not(.is-inline)').evaluateAll(nodes=>nodes.map(n=>{const c=getComputedStyle(n),i=getComputedStyle(n.querySelector('svg'));return {background:c.backgroundColor,color:c.color,border:c.borderWidth,radius:c.borderRadius,padding:c.padding,font:c.fontFamily,weight:c.fontWeight,height:c.height,gap:c.gap,icon:[i.width,i.height,i.strokeWidth]}}));}
  for(const theme of ['dark','light']){const expected=await snapshot('reference',theme);const actual=await snapshot('actual',theme);assert.deepEqual(actual,expected,theme+' tonal parity');
  const wrapping=await page.locator('main > p:last-child .wbref').evaluateAll(nodes=>new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().top))).size);assert.ok(wrapping>1,'chips wrap onto multiple rows');
  const flowing=await page.locator('main > p:last-child .is-inline').evaluate(n=>{const s=getComputedStyle(n),r=document.createRange();r.selectNodeContents(n.querySelector('.wbref-lbl'));return {display:s.display,clone:s.boxDecorationBreak,lines:r.getClientRects().length}});assert.equal(flowing.display,'inline');assert.equal(flowing.clone,'clone');assert.ok(flowing.lines>1,'long paired label wraps');
@@ -51,7 +51,7 @@ func TestWrefTonalAppearanceBrowser(t *testing.T) {
  await snapshot('reference',theme);assert.deepEqual(cbar,await page.locator('.cbar .wbref').first().evaluate(n=>({background:getComputedStyle(n).backgroundColor,color:getComputedStyle(n).color,shadow:getComputedStyle(n).boxShadow})),theme+' policy contrast');
  console.log(theme+': numeric pill parity; topic/long paired inline wrap; missing, focus, hover, code adjacency and cbar parity PASS');
  } }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});`
-	cmd := exec.CommandContext(ctx, "node", "-e", script, dir)
+	cmd := exec.CommandContext(ctx, "node", nodeTestScript(t, script), dir)
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {

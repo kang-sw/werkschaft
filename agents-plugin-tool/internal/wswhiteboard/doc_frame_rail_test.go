@@ -72,7 +72,7 @@ check("Ctrl+K while composing", fire({ ctrlKey: true, key: "k", isComposing: tru
 check("plain k", fire({ key: "k" }), 0);
 process.stdout.write(bad.join("\n"));
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := exec.Command(node, nodeTestScript(t, script)).CombinedOutput()
 	if err != nil || len(out) > 0 {
 		t.Fatalf("doc-frame search key: %v\n%s", err, out)
 	}
