@@ -294,14 +294,14 @@
     // pickLevel changes the session's level after a fresh support read.
     function pickLevel(level) {
       var st = state();
-      if (P.busy || !st || (st.permission_source === "explicit" && st.permission_level === level)) return;
+      if (P.busy || !st || permCur(st) === level) return;
       var harness = String(st.backend || ""), gen = P.gen;
       function send(ack) {
         if (!P.live(gen)) return;
         P.busy = true;
         failed = "";
         P.draw();
-        permPreflight(harness, level, function (ok) {
+        permPreflight(harness, permWire(level), function (ok) {
           P.busy = false;
           if (!ok) {
             if (P.live(gen)) failed = wsT("js.perm.unsent");
@@ -310,7 +310,7 @@
             return;
           }
           if (!P.live(gen)) return;
-          var body = { permission_level: level };
+          var body = permBody(level);
           if (ack) body.permission_full_ack = true;
           act("settings/permission", body);
         });
@@ -720,13 +720,13 @@
     // the current daemon offers levels for, the change segment. A worker
     // keeps its state line alone: no worker selection support is offered.
     function permDraw(st) {
-      var harness = String(st.backend || ""), lead = !!st.lead && !st.is_child, levels = lead ? permLevels(harness) : [];
+      var harness = String(st.backend || ""), lead = !!st.lead && !st.is_child, levels = lead ? permWithAuto(harness, permLevels(harness), st) : [];
       var supported = !!(levels && levels.length), level = String(st.permission_level || ""), explicit = st.permission_source === "explicit";
       permState(pst, st, lead && levels && !levels.length && level ? wsT("js.perm.off.settings") : "");
       pchg.hidden = !supported;
-      var cur = explicit ? level : "", modes = leadModes(harness).length > 0;
+      var cur = permCur(st), modes = leadModes(harness).length > 0;
       if (supported) {
-        pseg.set(levels, cur, explicit ? "" : level, P.busy);
+        pseg.set(levels, cur, explicit || cur ? "" : level, P.busy, !permAutoOK(harness));
         pwhat.textContent = cur ? wsT(cur === "full" ? "js.perm.what.full.set" : PERM_WHAT[cur]) : "";
         pwhat.hidden = !cur;
         if (cur) permMap(pmap, harness, cur, String(st.permission_mode || ""), true);

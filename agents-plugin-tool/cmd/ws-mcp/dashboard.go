@@ -273,6 +273,9 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
+	companionHooks.nativeAutoOptions = func(hello wsdashboard.ProxyHello) mcp.ServerOptions {
+		return host.mcpOptions(hello)
+	}
 	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.

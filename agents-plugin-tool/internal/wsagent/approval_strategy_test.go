@@ -1,0 +1,640 @@
+package wsagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func approvalStrategyJSON(t *testing.T, raw []byte) string {
+	t.Helper()
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		t.Fatal(err)
+	}
+	return compact.String()
+}
+
+// approvalStrategyStore exercises the real file reader or SQLite hydration,
+// including a new runner reopening the durable body after every write.
+func approvalStrategyStore(t *testing.T, sqlite bool, body string) (*Runner, string, func() []byte, func() *Runner) {
+	t.Helper()
+	dir := t.TempDir()
+	opts := Options{Backends: BuiltinBackendRegistrations()}
+	if !sqlite {
+		path := filepath.Join(dir, wsdashboard.SessionPermissionFileName)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { permissionSelections.Delete(dir) })
+		read := func() []byte {
+			t.Helper()
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		reopen := func() *Runner {
+			permissionSelections.Delete(dir)
+			return &Runner{opts: opts}
+		}
+		return reopen(), dir, read, reopen
+	}
+	store, _ := openCutoverTestMeta(t, t.TempDir())
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &members); err != nil {
+		t.Fatal(err)
+	}
+	var level string
+	if err := json.Unmarshal(members["permission_level"], &level); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutPermission(context.Background(), "lead", wsmeta.Permission{State: "valid", Level: level, Body: []byte(body)}); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *wsmeta.Snapshot {
+		t.Helper()
+		snap, err := store.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	read := func() []byte { return load().Permissions["lead"].Body }
+	reopen := func() *Runner {
+		r := &Runner{opts: opts}
+		r.SetMeta(store, load())
+		return r
+	}
+	return reopen(), dir, read, reopen
+}
+
+func approvalStrategyRecord() Record {
+	return Record{ReplyID: "lead", Lead: true, Backend: BackendClaude, PermissionMode: "auto"}
+}
+
+func TestApprovalStrategyPersistence(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		name := "file"
+		if sqlite {
+			name = "sqlite"
+		}
+		t.Run(name, func(t *testing.T) {
+			body := `{"permission_level":"workdir-write","approval_strategy":"native_auto","future":{"nested":[1,true,"keep"]}}`
+			r, dir, read, reopen := approvalStrategyStore(t, sqlite, body)
+			rec := approvalStrategyRecord()
+			assertStored := func(want ApprovalStrategy, set bool) {
+				t.Helper()
+				level, explicit, strategy, strategySet, err := r.refreshPermissionSelectionStrategy(rec.ReplyID, dir)
+				if err != nil || level != PermissionWorkdirWrite || !explicit || strategy != want || strategySet != set {
+					t.Fatalf("selection = %q %v %q %v %v", level, explicit, strategy, strategySet, err)
+				}
+				var old struct {
+					Level PermissionLevel `json:"permission_level"`
+				}
+				if err := json.Unmarshal(read(), &old); err != nil || old.Level != PermissionWorkdirWrite {
+					t.Fatalf("old reader = %+v, %v", old, err)
+				}
+				var raw map[string]json.RawMessage
+				if err := json.Unmarshal(read(), &raw); err != nil {
+					t.Fatal(err)
+				}
+				if approvalStrategyJSON(t, raw["future"]) != `{"nested":[1,true,"keep"]}` {
+					t.Fatalf("unknown sibling lost: %s", read())
+				}
+			}
+			assertStored(ApprovalStrategyNativeAuto, true)
+			if got := r.configuredLeadApprovalStrategy(rec, dir); got != ApprovalStrategyNativeAuto {
+				t.Fatal(got)
+			}
+			// Existing level writers and grants writers retain unknown strategy bytes.
+			if err := r.writePermissionSelection(rec.ReplyID, dir, PermissionWorkdirWrite); err != nil {
+				t.Fatal(err)
+			}
+			r = reopen()
+			assertStored(ApprovalStrategyNativeAuto, true)
+			if err := r.writePermissionGrants(rec.ReplyID, dir, PermissionWorkdirWrite, capabilityGrants{}); err != nil {
+				t.Fatal(err)
+			}
+			r = reopen()
+			assertStored(ApprovalStrategyNativeAuto, true)
+			if err := r.writePermissionSelectionStrategy(rec.ReplyID, dir, PermissionWorkdirWrite, strategyClear); err != nil {
+				t.Fatal(err)
+			}
+			r = reopen()
+			assertStored("", false)
+			var raw map[string]json.RawMessage
+			_ = json.Unmarshal(read(), &raw)
+			if _, ok := raw["approval_strategy"]; ok {
+				t.Fatalf("opt-out wrote manual: %s", read())
+			}
+			if err := r.writePermissionSelectionStrategy(rec.ReplyID, dir, PermissionWorkdirWrite, strategySetNativeAuto); err != nil {
+				t.Fatal(err)
+			}
+			r = reopen()
+			assertStored(ApprovalStrategyNativeAuto, true)
+		})
+	}
+}
+
+func TestApprovalStrategyStoredValuesFailClosed(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		for _, value := range []string{`"native_auto"`, `"manual"`, `"future_auto"`, `null`, `42`, `{"future":true}`} {
+			name := "file/"
+			if sqlite {
+				name = "sqlite/"
+			}
+			t.Run(name+value, func(t *testing.T) {
+				body := `{"permission_level":"workdir-write","approval_strategy":` + value + `,"future":true}`
+				r, dir, read, reopen := approvalStrategyStore(t, sqlite, body)
+				rec := approvalStrategyRecord()
+				want := ApprovalStrategyManual
+				if value == `"native_auto"` {
+					want = ApprovalStrategyNativeAuto
+				}
+				if got := r.configuredLeadApprovalStrategy(rec, dir); got != want {
+					t.Fatalf("configured = %q, want %q", got, want)
+				}
+				if err := r.writePermissionGrants(rec.ReplyID, dir, PermissionWorkdirWrite, capabilityGrants{}); err != nil {
+					t.Fatal(err)
+				}
+				r = reopen()
+				_, _, stored, set, err := r.cachedPermissionSelectionStrategy(rec.ReplyID, dir)
+				if err != nil || !set || stored != want {
+					t.Fatalf("hydration = %q %v %v", stored, set, err)
+				}
+				var members map[string]json.RawMessage
+				_ = json.Unmarshal(read(), &members)
+				if approvalStrategyJSON(t, members["approval_strategy"]) != value || string(members["future"]) != "true" {
+					t.Fatalf("unrelated rewrite lost raw values: %s", read())
+				}
+				for _, mode := range []string{"acceptEdits", "plan", ""} {
+					rec.PermissionMode = mode
+					if got := r.configuredLeadApprovalStrategy(rec, dir); got != ApprovalStrategyManual {
+						t.Fatalf("mode %q = %q", mode, got)
+					}
+				}
+				rec.PermissionMode = "auto"
+				if err := r.writePermissionSelection(rec.ReplyID, dir, PermissionReadOnly); err != nil {
+					t.Fatal(err)
+				}
+				r = reopen()
+				if got := r.configuredLeadApprovalStrategy(rec, dir); got != ApprovalStrategyManual {
+					t.Fatalf("lowered = %q", got)
+				}
+			})
+		}
+	}
+}
+
+func TestApprovalStrategyLegacyInterpretation(t *testing.T) {
+	parent := ParentRef{ReplyID: "parent"}
+	for _, tc := range []struct {
+		name, mode, role string
+		parent           *ParentRef
+		want             ApprovalStrategy
+	}{
+		{"top-level", "auto", "", nil, ApprovalStrategyNativeAuto},
+		{"empty-mode", "", "", nil, ApprovalStrategyManual},
+		{"companion-auto", "auto", companionRoleWork, nil, ApprovalStrategyManual},
+		{"companion-default", "default", companionRoleBody, nil, ApprovalStrategyManual},
+		{"studio-auto", "auto", companionRoleRigStudio, nil, ApprovalStrategyManual},
+		{"studio-default", "default", companionRoleRigStudio, nil, ApprovalStrategyManual},
+		{"parented", "auto", "", &parent, ApprovalStrategyManual},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := approvalStrategyRecord()
+			rec.PermissionMode, rec.CompanionRole, rec.Parent = tc.mode, tc.role, tc.parent
+			if got := resolveLeadApprovalStrategy(rec, PermissionWorkdirWrite, true, "", false); got != tc.want {
+				t.Fatalf("legacy = %q, want %q", got, tc.want)
+			}
+			r := &Runner{opts: Options{Backends: BuiltinBackendRegistrations()}}
+			st := r.permissionState(closedState(rec), rec, t.TempDir())
+			want := tc.want
+			if want == ApprovalStrategyManual {
+				want = ""
+			}
+			if st.ApprovalStrategy != want {
+				t.Fatalf("closed projection = %q, want %q", st.ApprovalStrategy, want)
+			}
+		})
+	}
+}
+
+func TestApprovalStrategyExecSets(t *testing.T) {
+	want := []string{"exec.shell", "exec.run", "exec.locked", "exec.write"}
+	if !slices.Equal(NativeAutoExcludedExecTools, want) {
+		t.Fatal(NativeAutoExcludedExecTools)
+	}
+	for _, tool := range append(slices.Clone(want), "exec.spawn", "exec.list", "exec.tail", "exec.stop", "call", "do", "fs.write") {
+		if IsNativeAutoExcludedExec(tool) != slices.Contains(want, tool) || IsNativeAutoIndirectBlockedExec(tool) != (slices.Contains(want, tool) || tool == "exec.spawn") {
+			t.Fatal(tool)
+		}
+	}
+}
+
+func TestApprovalStrategyCachedReadsTouchNoFiles(t *testing.T) {
+	r, dir, _, _ := approvalStrategyStore(t, false, `{"permission_level":"workdir-write","approval_strategy":"native_auto"}`)
+	rec := approvalStrategyRecord()
+	if got := r.configuredLeadApprovalStrategy(rec, dir); got != ApprovalStrategyNativeAuto {
+		t.Fatal(got)
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for range 200 {
+		if got := r.configuredLeadApprovalStrategy(rec, dir); got != ApprovalStrategyNativeAuto {
+			t.Fatal(got)
+		}
+	}
+	if got := wsstate.FileIOCounters()["file_io_total"] - before; got != 0 {
+		t.Fatalf("cached strategy reads made %d file operations", got)
+	}
+}
+
+func approvalStrategyHarness(t *testing.T) *leadHarness {
+	t.Helper()
+	h := permissionHarness(t)
+	reg := h.opts.Backends[BackendClaude]
+	reg.ApprovalCapabilities = BuiltinBackendRegistrations()[BackendClaude].ApprovalCapabilities
+	h.opts.Backends[BackendClaude] = reg
+	return h
+}
+
+func assertApprovalStrategyStatus(t *testing.T, err error, want int) {
+	t.Helper()
+	var re *requestError
+	if !errors.As(err, &re) || re.status != want {
+		t.Fatalf("error = %v, want status %d", err, want)
+	}
+}
+
+func TestApprovalStrategyCapabilities(t *testing.T) {
+	regs := BuiltinBackendRegistrations()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk, BackendPi} {
+		cap := regs[backend].ApprovalCapabilities
+		if cap.NativeClassification != (backend == BackendClaude) || cap.PendingApproval != (backend != BackendPi) || cap.RetryAfterDenial {
+			t.Fatalf("%s capabilities = %+v", backend, cap)
+		}
+	}
+	// Use complete registrations in this harness: partial test registrations
+	// intentionally carry no capability promises.
+	sh := newSupportHarness(t)
+	for name, reg := range regs {
+		sh.config.Backends[name] = reg
+	}
+	sh.restart()
+	found := map[string]bool{}
+	for _, harness := range sh.support.harnesses() {
+		found[harness.Harness] = true
+		if harness.ApprovalCapabilities != regs[harness.Harness].ApprovalCapabilities {
+			t.Fatalf("support %s = %+v", harness.Harness, harness.ApprovalCapabilities)
+		}
+	}
+	// Tracker support currently exposes the Claude support profile. Other
+	// backend capabilities are checked directly above, without adding profiles.
+	if !found[BackendClaude] {
+		t.Fatal("support omitted Claude")
+	}
+	var nilRunner *Runner
+	if nilRunner.supportsNativeClassification(BackendClaude) {
+		t.Fatal("nil runner supports classification")
+	}
+}
+
+func TestApprovalStrategyHTTPSelection(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "workdir-write", "approval_strategy": "native_auto"})
+	if res.status != http.StatusCreated {
+		t.Fatalf("create: %d %s", res.status, res.body)
+	}
+	st := decodeState(t, res)
+	if st.PermissionMode != "auto" || st.ApprovalStrategy != ApprovalStrategyNativeAuto || st.ApprovalStrategyEffective != "" {
+		t.Fatalf("created: %+v", st)
+	}
+	path := "/agents/" + st.ID + "/settings/permission"
+	for _, strategy := range []string{"manual", "native_auto"} {
+		res = h.route(localBrowser, http.MethodPost, path, map[string]any{"permission_level": "workdir-write", "approval_strategy": strategy})
+		if res.status != http.StatusOK {
+			t.Fatalf("settings %s: %d %s", strategy, res.status, res.body)
+		}
+		st = decodeState(t, res)
+		wantMode, wantStrategy := "acceptEdits", ApprovalStrategy("")
+		if strategy == "native_auto" {
+			wantMode, wantStrategy = "auto", ApprovalStrategyNativeAuto
+		}
+		if st.PermissionMode != wantMode || st.ApprovalStrategy != wantStrategy {
+			t.Fatalf("settings: %+v", st)
+		}
+		if strategy == "manual" {
+			raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, st.ID), wsdashboard.SessionPermissionFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var members map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &members)
+			if _, ok := members["approval_strategy"]; ok {
+				t.Fatalf("manual persisted: %s", raw)
+			}
+		}
+	}
+	for _, target := range []string{"/agents/leads", "/agents/" + st.ID + "/settings", "/agents"} {
+		res := h.route(localBrowser, http.MethodPost, target, map[string]any{"root": h.root, "harness": BackendClaude, "approval_strategy": "native_auto"})
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("legacy %s: %d %s", target, res.status, res.body)
+		}
+	}
+	for _, strategy := range []any{"sidecar_auto", nil, "null", "future_auto", "", 42, true, map[string]any{}} {
+		for _, target := range []string{path, "/agents/leads/permission"} {
+			body := map[string]any{"permission_level": "workdir-write", "approval_strategy": strategy}
+			if target != path {
+				body["root"], body["harness"] = h.root, BackendClaude
+			}
+			res := h.route(localBrowser, http.MethodPost, target, body)
+			if res.status != http.StatusBadRequest {
+				t.Fatalf("invalid %v: %d %s", strategy, res.status, res.body)
+			}
+		}
+	}
+	for _, level := range []string{"read-only", "full"} {
+		for _, target := range []string{path, "/agents/leads/permission"} {
+			body := map[string]any{"permission_level": level, "permission_full_ack": true, "approval_strategy": "native_auto"}
+			if target != path {
+				body["root"], body["harness"] = h.root, BackendClaude
+			}
+			res := h.route(localBrowser, http.MethodPost, target, body)
+			if res.status != http.StatusBadRequest {
+				t.Fatalf("invalid level %s: %d %s", level, res.status, res.body)
+			}
+		}
+	}
+	_, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{ApprovalStrategy: ApprovalStrategyNativeAuto, permissionUser: true})
+	assertApprovalStrategyStatus(t, err, http.StatusBadRequest)
+	_, err = h.runner.CreateLead(BackendClaude, h.root, LeadOptions{ApprovalStrategy: ApprovalStrategyNativeAuto, PermissionLevel: PermissionWorkdirWrite})
+	assertApprovalStrategyStatus(t, err, http.StatusForbidden)
+	_, err = h.runner.CreateLead(BackendClaude, h.root, LeadOptions{ApprovalStrategy: ApprovalStrategyNativeAuto, CompanionRole: companionRoleWork, PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
+	assertApprovalStrategyStatus(t, err, http.StatusBadRequest)
+}
+
+func TestApprovalStrategyHTTPUnsupportedBackends(t *testing.T) {
+	for _, backend := range []string{BackendAgy, BackendCodex, BackendWerk} {
+		t.Run(backend, func(t *testing.T) {
+			h := approvalStrategyHarness(t)
+			reg := BuiltinBackendRegistrations()[backend]
+			// These requests never launch; keep the fixture free of CLI discovery.
+			reg.Binary = nil
+			reg.Backend = &fakeBackend{}
+			h.opts.Backends[backend] = reg
+			h.start()
+			st := h.lead(backend, LeadOptions{})
+			for _, target := range []string{"/agents/leads/permission", "/agents/" + st.ID + "/settings/permission"} {
+				body := map[string]any{"permission_level": "workdir-write", "approval_strategy": "native_auto"}
+				if target == "/agents/leads/permission" {
+					body["harness"], body["root"] = backend, h.root
+				}
+				res := h.route(localBrowser, http.MethodPost, target, body)
+				if res.status != http.StatusBadRequest {
+					t.Fatalf("%s: %d %s", target, res.status, res.body)
+				}
+			}
+		})
+	}
+}
+
+func TestApprovalStrategyHTTPChildRefusal(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	st := h.lead(BackendClaude, LeadOptions{})
+	parent := h.lead(BackendClaude, LeadOptions{})
+	c := h.runner.conv(st.ID)
+	c.do(func() { c.update(func(rec *Record) { rec.Parent = &ParentRef{Kind: "agent", ReplyID: parent.ID} }) })
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+st.ID+"/settings/permission", map[string]any{"permission_level": "workdir-write", "approval_strategy": "native_auto"})
+	if res.status != http.StatusForbidden {
+		t.Fatalf("child: %d %s", res.status, res.body)
+	}
+}
+
+func TestApprovalStrategyAgentAuthorization(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
+	if st.PermissionMode != "acceptEdits" {
+		t.Fatal(st.PermissionMode)
+	}
+	_, err := h.runner.SetPermissionSelection(st.ID, PermissionWorkdirWrite, ApprovalStrategyNativeAuto)
+	assertApprovalStrategyStatus(t, err, http.StatusForbidden)
+	_, err = h.runner.SetNativePermissionMode(st.ID, "auto")
+	assertApprovalStrategyStatus(t, err, http.StatusForbidden)
+	_, err = h.runner.SetPermissionSelection(st.ID, PermissionWorkdirWrite, ApprovalStrategySidecarAuto)
+	assertApprovalStrategyStatus(t, err, http.StatusBadRequest)
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+st.ID+"/settings/permission", map[string]any{"permission_level": "workdir-write", "approval_strategy": "native_auto"})
+	if res.status != http.StatusOK {
+		t.Fatalf("user enable: %d %s", res.status, res.body)
+	}
+	if _, err := h.runner.SetNativePermissionMode(st.ID, "auto"); err != nil {
+		t.Fatalf("agent mode keep: %v", err)
+	}
+	if _, err := h.runner.SetPermissionSelection(st.ID, PermissionWorkdirWrite, ApprovalStrategyNativeAuto); err != nil {
+		t.Fatalf("agent strategy keep: %v", err)
+	}
+	got, err := h.runner.SetPermissionSelection(st.ID, PermissionWorkdirWrite, ApprovalStrategyManual)
+	if err != nil || got.ApprovalStrategy != "" || got.PermissionMode != "acceptEdits" {
+		t.Fatalf("agent drop: %+v %v", got, err)
+	}
+}
+
+func TestApprovalStrategyTransitionsClearStoredSelection(t *testing.T) {
+	for _, target := range []string{"workdir-write", "read-only", "full", "acceptEdits", "plan"} {
+		t.Run(target, func(t *testing.T) {
+			h := approvalStrategyHarness(t).start()
+			st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, ApprovalStrategy: ApprovalStrategyNativeAuto, permissionUser: true})
+			var err error
+			if target == "acceptEdits" || target == "plan" {
+				_, err = h.runner.SetNativePermissionMode(st.ID, target)
+			} else {
+				_, err = h.runner.act(st.ID, func(c *conv) error { return c.setPermissionLevel(PermissionLevel(target), true, target == "full") })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := wsdashboard.SessionDir(h.dir, st.ID)
+			_, _, strategy, set, err := h.runner.refreshPermissionSelectionStrategy(st.ID, dir)
+			if err != nil || set || strategy != "" {
+				t.Fatalf("stored = %q %v %v", strategy, set, err)
+			}
+			got := h.state(st.ID)
+			if got.PermissionMode == "auto" || got.ApprovalStrategy != "" || got.ApprovalStrategyEffective != "" {
+				t.Fatalf("transition: %+v", got)
+			}
+		})
+	}
+}
+
+func TestApprovalStrategyEffectiveLaunchedInvariant(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
+	h.send(st.ID, "hold the running turn")
+	c := h.runner.conv(st.ID)
+	c.do(func() {
+		if c.proc == nil || !c.turn {
+			t.Error("fixture did not reach a running turn")
+		}
+		if err := c.setPermissionSelection(PermissionWorkdirWrite, ApprovalStrategyNativeAuto, true, false); err != nil {
+			t.Error(err)
+		}
+		if !c.dirtyPermission || c.launchedNativeAuto || c.effectiveApprovalStrategy() != ApprovalStrategyManual {
+			t.Error("enabling treated the old allowlist process as native auto")
+		}
+	})
+	if got := h.state(st.ID); got.ApprovalStrategy != ApprovalStrategyNativeAuto || got.ApprovalStrategyEffective != "" {
+		t.Errorf("pending relaunch: %+v", got)
+	}
+	// Simulate the future launch seam proving that the split allowlist was
+	// installed. This leaf never makes that claim in production.
+	c.do(func() {
+		c.setStatus(func() { c.launchedNativeAuto = true; c.activeMode = "auto" })
+		c.dirtyPermission = false
+	})
+	if got := h.state(st.ID); got.ApprovalStrategyEffective != ApprovalStrategyNativeAuto {
+		t.Errorf("launched: %+v", got)
+	}
+	c.do(func() {
+		c.setStatus(func() { c.activeMode = "plan" })
+		if c.effectiveApprovalStrategy() != ApprovalStrategyManual {
+			t.Error("mismatching active mode was effective")
+		}
+		c.setStatus(func() { c.activeMode = "" })
+		if c.effectiveApprovalStrategy() != ApprovalStrategyNativeAuto {
+			t.Error("pending active mode lost valid launch proof")
+		}
+		if err := c.setPermissionSelection(PermissionWorkdirWrite, ApprovalStrategyManual, true, false); err != nil {
+			t.Error(err)
+		}
+		if !c.dirtyPermission || !c.launchedNativeAuto || c.effectiveApprovalStrategy() != ApprovalStrategyManual {
+			t.Error("disabling did not revoke effective auto immediately")
+		}
+	})
+	if got := h.state(st.ID); got.ApprovalStrategyEffective != "" {
+		t.Errorf("disabled: %+v", got)
+	}
+	if _, err := h.runner.Stop(st.ID); err != nil {
+		t.Error(err)
+	}
+	c.do(func() {
+		if c.launchedNativeAuto || c.effectiveApprovalStrategy() != ApprovalStrategyManual {
+			t.Error("process clear retained launch proof")
+		}
+	})
+}
+
+func TestApprovalStrategyRelaunchAtTurnBoundary(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
+	h.send(st.ID, "running")
+	holder := h.holder(st.ID)
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+st.ID+"/settings/permission", map[string]any{"permission_level": "workdir-write", "approval_strategy": "native_auto"})
+	if res.status != http.StatusOK {
+		t.Errorf("enable: %d %s", res.status, res.body)
+	}
+	if got := h.state(st.ID); !got.Process || got.ApprovalStrategyEffective != "" {
+		t.Errorf("active turn: %+v", got)
+	}
+	h.holders.out(holder, resultLine(), stateLine(HarnessIdle))
+	eventually(t, "old process stopped at the turn boundary", func() bool { return !h.state(st.ID).Process })
+	if h.holders.opCount("stop") != 1 {
+		t.Errorf("relaunch did not retire old process: %v", h.holders.opList())
+	}
+}
+
+// Calls and reads stay on the owning conversation loop.
+type approvalStrategyLiveProcess struct {
+	Process
+	modes  []string
+	active string
+}
+
+func (p *approvalStrategyLiveProcess) SetPermissionMode(mode string) error {
+	p.modes = append(p.modes, mode)
+	p.active = mode
+	return nil
+}
+
+func (p *approvalStrategyLiveProcess) activePermissionMode() string { return p.active }
+
+func TestApprovalStrategyLiveModeGuard(t *testing.T) {
+	h := approvalStrategyHarness(t).start()
+	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
+	h.send(st.ID, "running")
+	c := h.runner.conv(st.ID)
+	c.do(func() {
+		original := c.proc
+		spy := &approvalStrategyLiveProcess{Process: original, active: "acceptEdits"}
+		c.setStatus(func() { c.proc = spy })
+		defer c.setStatus(func() { c.proc = original })
+		if err := c.setPermissionSelection(PermissionWorkdirWrite, ApprovalStrategyNativeAuto, true, false); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(spy.modes) != 0 || !c.dirtyPermission {
+			t.Error("enabled auto live on the old allowlist process")
+		}
+		c.setStatus(func() { c.launchedNativeAuto = true; c.activeMode = "auto" })
+		c.dirtyPermission = false
+		if err := c.setPermissionSelection(PermissionWorkdirWrite, ApprovalStrategyManual, true, false); err != nil {
+			t.Error(err)
+			return
+		}
+		if !slices.Equal(spy.modes, []string{"acceptEdits"}) || !c.dirtyPermission {
+			t.Error("live mode application cleared required allowlist relaunch")
+		}
+	})
+}
+
+func TestApprovalStrategyReattachRequiresRelaunch(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		name := "legacy"
+		if explicit {
+			name = "explicit"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := approvalStrategyHarness(t).start()
+			opts := LeadOptions{}
+			if explicit {
+				opts = LeadOptions{PermissionLevel: PermissionWorkdirWrite, ApprovalStrategy: ApprovalStrategyNativeAuto, permissionUser: true}
+			}
+			st := h.lead(BackendClaude, opts)
+			h.send(st.ID, "still running")
+			holder := h.holder(st.ID)
+			h.holders.out(holder, initLine("approval-strategy-session", "auto"))
+			h.sync(st.ID, holder)
+			h.restart()
+			wait(t, "holder scan after reattach", h.runner.rejoined)
+			h.sync(st.ID, holder)
+			c := h.runner.conv(st.ID)
+			c.do(func() {
+				if c.proc == nil || c.launchedNativeAuto || !c.dirtyPermission {
+					t.Errorf("attach = process %v, launched %v, dirty %v", c.proc != nil, c.launchedNativeAuto, c.dirtyPermission)
+				}
+				if c.effectiveApprovalStrategy() != ApprovalStrategyManual {
+					t.Error("reattach trusted bare allowlist")
+				}
+				// An existing dirtyMode must not suppress launch reconciliation.
+				c.dirtyPermission, c.dirtyMode = false, true
+				c.reconcileLeadPermission()
+				if !c.dirtyPermission {
+					t.Error("dirtyMode suppressed launch reconciliation")
+				}
+			})
+			if got := h.state(st.ID); got.ApprovalStrategy != ApprovalStrategyNativeAuto || got.ApprovalStrategyEffective != "" {
+				t.Errorf("reattached: %+v", got)
+			}
+		})
+	}
+}

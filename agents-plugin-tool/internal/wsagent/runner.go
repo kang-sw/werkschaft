@@ -147,6 +147,7 @@ type AuditViewReader interface {
 
 // Options configures a Runner.
 type Options struct {
+	EscalationClock EscalationClock
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
 	// outside replay. They must be non-blocking and never re-enter c.do.
 	OnLeadBusy        func(replyID string)
@@ -215,6 +216,9 @@ type Options struct {
 	// token (mayHoldToken), without passing any bearer secret to the renderer.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
+	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
+	// A configured callback must succeed with a nonempty result before native auto launches.
+	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)
@@ -446,6 +450,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	escalations              *RootEscalationBroker
 	leadLabelMu              sync.Mutex
 	createdLeadLabels        map[string]string
 	initializeLeadLabel      func(string, string, map[string]struct{}) (string, error)

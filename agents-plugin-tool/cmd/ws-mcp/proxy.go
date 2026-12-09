@@ -225,90 +225,9 @@ func (h *proxyHost) wait() { h.background.Wait() }
 // Accept builds the session for hello: an MCP server or a one-shot CLI run.
 func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySession, error) {
 	hello = callerHello(hello)
-	env := mcp.EnvFromMap(hello.Env)
 	switch hello.Mode {
 	case wsdashboard.ProxyModeMCP:
-		root := hello.ProjectRoot
-		if root == "" {
-			root = defaultRootFrom(".", func(key string) string { return hello.Env[key] })
-		}
-		if root == "" || root == "." {
-			root = hello.Cwd
-		}
-		opts := mcp.ServerOptions{
-			WebResearchMemo:    true,
-			SessionRecords:     h.sessionRecords,
-			Endpoint:           h.endpoint,
-			RegistrationLookup: h.registration,
-			BoardOwner:         true,
-			Boards:             h.boards,
-			DoStates:           h.doStates,
-			WhiteboardSeen:     h.whiteboardSeen,
-			Root:               root,
-			Notes:              h.notes,
-			Version:            version,
-			SourceCommit:       sourceCommit,
-			Env:                env,
-			OwnerPID:           hello.OwnerPID,
-			Harness:            hello.Harness,
-			Diag:               prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
-			MailLabels:         h.mailLabels,
-		}
-		if h.remote != nil {
-			opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
-		}
-		if d := h.live.Load(); d != nil {
-			opts.AuditSink = d.AuditSink()
-			opts.Live = d
-			opts.Companion = d
-			opts.DaemonControl = d
-			opts.Conv = d
-			opts.ExtChat = d
-		}
-		if h.agents != nil {
-			if source, ok := h.agents.(mcp.AgentBackendRegistry); ok {
-				opts.AgentBackends = source
-			}
-			if reader, ok := h.agents.(mcp.WorktreeChildrenReader); ok {
-				opts.WorktreeChildren = reader
-			}
-			// Every connection, a forwarding worker's too, checks its
-			// authenticated caller against the runner's memory.
-			if binding, ok := h.agents.(mcp.CallerBindingReader); ok {
-				opts.CallerBinding = binding
-			}
-			if reader, ok := h.agents.(mcp.AgentRecordReader); ok {
-				opts.RecordReader = reader
-			}
-			if host, ok := h.agents.(mcp.WebResearchHost); ok {
-				opts.WebResearch = host
-			}
-			// A worker now connects through the launcher too. Its capability
-			// token, not a lead runner handle, scopes its nested pi.* calls.
-			if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {
-				opts.Agents = h.agents
-			}
-		}
-		// Only a token-resolved hello names its conversation: the binding
-		// that owns hosted exec jobs.
-		opts.Exec = h.execFor(hello.ExecCutover != "" && hello.Conversation != "", hello.Conversation)
-		opts.EphemeralPool = h.ephemeralPool
-		opts.Cron = h.cron.Load
-		opts.UserCommands = h.userCommandsNow
-		opts.UserAlerts = h
-		opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
-		opts.Conversation = hello.Conversation
-		opts.ExecCutover = hello.ExecCutover
-		opts.NativeReadsRemoved = hello.NativeReadsRemoved
-		opts.DashboardControlAccess = hello.DashboardControlAccess
-		opts.ComputerUseAccess = hello.ComputerUseAccess
-		if host, ok := h.agents.(mcp.ComputerUseHost); ok {
-			opts.ComputerUse = host
-		}
-		opts.ConvHistoryAccess = hello.ConvHistoryAccess
-		opts.ExtChatAccess = slices.Clone(hello.ExtChatAccess)
-		opts.FileWrites = hello.FileWrites
-		opts.RecordExecLaunch = hello.RecordExecLaunch
+		opts := h.mcpOptions(hello)
 		server := mcp.NewServerWithOptions(opts)
 		if h.mini != nil {
 			server.SetMiniOwnerLookup(h.mini.MiniOwnerOf)
@@ -687,4 +606,92 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
 	}
+}
+
+// mcpOptions shares trusted discovery context between a connection and its launch allowlist.
+func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
+	env := mcp.EnvFromMap(hello.Env)
+	root := hello.ProjectRoot
+	if root == "" {
+		root = defaultRootFrom(".", func(key string) string { return hello.Env[key] })
+	}
+	if root == "" || root == "." {
+		root = hello.Cwd
+	}
+	opts := mcp.ServerOptions{
+		WebResearchMemo:    true,
+		SessionRecords:     h.sessionRecords,
+		Endpoint:           h.endpoint,
+		RegistrationLookup: h.registration,
+		BoardOwner:         true,
+		Boards:             h.boards,
+		DoStates:           h.doStates,
+		WhiteboardSeen:     h.whiteboardSeen,
+		Root:               root,
+		Notes:              h.notes,
+		Version:            version,
+		SourceCommit:       sourceCommit,
+		Env:                env,
+		OwnerPID:           hello.OwnerPID,
+		Harness:            hello.Harness,
+		Diag:               prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
+		MailLabels:         h.mailLabels,
+	}
+	if h.remote != nil {
+		opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
+	}
+	if d := h.live.Load(); d != nil {
+		opts.AuditSink = d.AuditSink()
+		opts.Live = d
+		opts.Companion = d
+		opts.DaemonControl = d
+		opts.Conv = d
+		opts.ExtChat = d
+	}
+	if h.agents != nil {
+		if source, ok := h.agents.(mcp.AgentBackendRegistry); ok {
+			opts.AgentBackends = source
+		}
+		if reader, ok := h.agents.(mcp.WorktreeChildrenReader); ok {
+			opts.WorktreeChildren = reader
+		}
+		// Every connection, a forwarding worker's too, checks its
+		// authenticated caller against the runner's memory.
+		if binding, ok := h.agents.(mcp.CallerBindingReader); ok {
+			opts.CallerBinding = binding
+		}
+		if reader, ok := h.agents.(mcp.AgentRecordReader); ok {
+			opts.RecordReader = reader
+		}
+		if host, ok := h.agents.(mcp.WebResearchHost); ok {
+			opts.WebResearch = host
+		}
+		// A worker now connects through the launcher too. Its capability
+		// token, not a lead runner handle, scopes its nested pi.* calls.
+		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {
+			opts.Agents = h.agents
+		}
+	}
+	// Only a token-resolved hello names its conversation: the binding
+	// that owns hosted exec jobs.
+	opts.Exec = h.execFor(hello.ExecCutover != "" && hello.Conversation != "", hello.Conversation)
+	opts.EphemeralPool = h.ephemeralPool
+	opts.Cron = h.cron.Load
+	opts.UserCommands = h.userCommandsNow
+	opts.UserAlerts = h
+	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
+	opts.Conversation = hello.Conversation
+	opts.ExecCutover = hello.ExecCutover
+	opts.NativeReadsRemoved = hello.NativeReadsRemoved
+	opts.DashboardControlAccess = hello.DashboardControlAccess
+	opts.ComputerUseAccess = hello.ComputerUseAccess
+	if host, ok := h.agents.(mcp.ComputerUseHost); ok {
+		opts.ComputerUse = host
+	}
+	opts.ConvHistoryAccess = hello.ConvHistoryAccess
+	opts.ExtChatAccess = slices.Clone(hello.ExtChatAccess)
+	opts.FileWrites = hello.FileWrites
+	opts.RecordExecLaunch = hello.RecordExecLaunch
+	opts.ApprovalStrategy = hello.ApprovalStrategy
+	return opts
 }

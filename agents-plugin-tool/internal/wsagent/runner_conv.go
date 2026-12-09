@@ -97,6 +97,11 @@ type conv struct {
 	// approvals are a lead's waiting tool permission prompts, oldest first;
 	// activeMode and bgTasks are what its harness last reported.
 	approvals []ApprovalRequest
+	// Process-local escalation state, guarded by mu, never persisted.
+	procGen               uint64
+	foldedApprovals       map[string]ApprovalRequest
+	reattachPendingDeny   map[string]ApprovalRequest
+	workerApprovalProfile *Profile
 	// execAnswers are the daemon-owned exec approvals among approvals
 	// (ApproveExec) by request id, each with the channel its waiting call
 	// reads; loop-owned.
@@ -359,15 +364,17 @@ type conv struct {
 	onPersistRecord func(Record) error
 
 	// loop-owned, except registration timing below.
-	events           <-chan Event
-	idle             *time.Timer
-	idleAfter        time.Duration
-	bgGraceTimer     *time.Timer
-	dirtyModel       bool
-	dirtyEffort      bool
-	dirtyMode        bool
-	dirtyPermission  bool
-	dirtyGrantLaunch bool
+	events               <-chan Event
+	idle                 *time.Timer
+	idleAfter            time.Duration
+	bgGraceTimer         *time.Timer
+	dirtyModel           bool
+	dirtyEffort          bool
+	dirtyMode            bool
+	dirtyPermission      bool
+	launchedNativeAuto   bool // guarded by mu; launch or replay proved native auto
+	reattachedNativeAuto bool // guarded by mu; keep protection until the held auto process ends
+	dirtyGrantLaunch     bool
 	// reconcileMode marks replay-reconstructed intent, not a new user setting.
 	// Failed reconciliation is advisory; it must not kill an unenforceable lead.
 	reconcileMode bool

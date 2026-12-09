@@ -41,6 +41,9 @@ type registrationBackend interface {
 
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
+	ApprovalStrategy ApprovalStrategy
+	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
+	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
 	DaemonVersion string
 	// Root is the conversation's working root: the child's working
@@ -163,6 +166,8 @@ type StartSpec struct {
 
 // LeadSpec is what a lead conversation's process starts with.
 type LeadSpec struct {
+	// NativeAutoAllowedTools names explicit Claude MCP rules, never a server-wide grant.
+	NativeAutoAllowedTools []string
 	// RigStudio isolates permission settings for the pack-scoped coauthor. Runtime only.
 	RigStudio bool
 	// DaemonVersion is the running daemon's version, not the plugin starter's.
@@ -425,6 +430,8 @@ func reportInjectedPrompt(spec StartSpec, n int) {
 // (claude's can_use_tool control request). Field names are the record's
 // on-disk format and the route's answer.
 type ApprovalRequest struct {
+	DecisionReasonType string `json:"decision_reason_type,omitempty"`
+	DecisionReason     string `json:"decision_reason,omitempty"`
 	// ID is the harness's request id: what an answer names.
 	ID   string `json:"id"`
 	Tool string `json:"tool"`
@@ -441,6 +448,12 @@ type ApprovalRequest struct {
 	// AgentID names the subagent whose tool call asks; empty is the lead.
 	AgentID   string `json:"agent_id,omitempty"`
 	StartedAt int64  `json:"started_at,omitempty"`
+	// DeadlineAt is the server deadline in Unix milliseconds, like StartedAt.
+	DeadlineAt     int64          `json:"deadline_at,omitempty"`
+	EscalationKind EscalationKind `json:"escalation_kind,omitempty"`
+	SourceConvID   string         `json:"source_conv_id,omitempty"`
+	SourceLabel    string         `json:"source_label,omitempty"`
+	Nonce          string         `json:"nonce,omitempty"`
 }
 
 // Harness states (Event.HarnessState), under the names Claude Code's
@@ -455,6 +468,7 @@ const (
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
+	PermissionDenial *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool

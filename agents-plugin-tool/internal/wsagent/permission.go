@@ -122,6 +122,10 @@ func (r *Runner) currentWorkerPermission(rec Record) (PermissionLevel, string, e
 // cache old enforcement evidence. Selection is cached separately and invalidated
 // by permission writes.
 func (r *Runner) permissionState(st State, rec Record, dir string) State {
+	st.ApprovalStrategy = ""
+	if rec.Lead && r.configuredLeadApprovalStrategy(rec, dir) == ApprovalStrategyNativeAuto {
+		st.ApprovalStrategy = ApprovalStrategyNativeAuto
+	}
 	st.CapabilityGrants = r.grantViews(rec, dir)
 	selected, explicit, readErr := r.cachedPermissionSelection(rec.ReplyID, dir)
 	var level PermissionLevel
@@ -236,6 +240,19 @@ func (r *Runner) SetPermissionLevel(id string, level PermissionLevel) (State, er
 }
 
 func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
+	return c.setPermissionSelection(level, "", user, ack)
+}
+
+// SetPermissionSelection is the agent-originated selection seam; enabling auto
+// classification requires a trusted user request through the HTTP control.
+func (r *Runner) SetPermissionSelection(id string, level PermissionLevel, strategy ApprovalStrategy) (State, error) {
+	return r.act(id, func(c *conv) error { return c.setPermissionSelection(level, strategy, false, false) })
+}
+
+func (c *conv) setPermissionSelection(level PermissionLevel, strategy ApprovalStrategy, user, ack bool) error {
+	if strategy != "" && strategy != ApprovalStrategyManual && strategy != ApprovalStrategyNativeAuto {
+		return badRequest("approval_strategy must be manual or native_auto")
+	}
 	if c.record().CompanionRole == companionRoleRigStudio {
 		return badRequest("rig-studio permissions are fixed; reopen Studio to change harness")
 	}
@@ -250,6 +267,17 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 	}()
 	selection.admission.Lock()
 	defer selection.admission.Unlock()
+	if strategy == ApprovalStrategyNativeAuto {
+		if !isTopLevelPlainHostedLead(rec) {
+			return &requestError{status: http.StatusForbidden, msg: "approval_strategy native_auto applies to top-level lead sessions only"}
+		}
+		if level != PermissionWorkdirWrite {
+			return badRequest("approval_strategy native_auto requires permission_level workdir-write")
+		}
+		if !c.r.supportsNativeClassification(rec.Backend) {
+			return badRequest("native approval classification is not supported on %s", rec.Backend)
+		}
+	}
 	if rec.Lead && !c.r.supportsLeadPermission(rec.Backend, level) {
 		return badRequest("permission_level %q is not supported on %s", level, rec.Backend)
 	}
@@ -276,6 +304,9 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 	if err != nil {
 		return err
 	}
+	if strategy == ApprovalStrategyNativeAuto && !user && c.r.configuredLeadApprovalStrategy(rec, c.dir) != ApprovalStrategyNativeAuto {
+		return &requestError{status: http.StatusForbidden, msg: "only the user may enable approval_strategy \"native_auto\""}
+	}
 	if current.rank() == 0 {
 		return badRequest("the worker's current permission level is unresolved")
 	}
@@ -293,16 +324,30 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 			return &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("permission admission: authority %s is above the parent's current level %s", level, ceiling)}
 		}
 	}
-	if err := c.r.writePermissionSelection(rec.ReplyID, c.dir, level); err != nil {
+	strategyMode := strategyClear
+	if strategy == ApprovalStrategyNativeAuto {
+		strategyMode = strategySetNativeAuto
+	}
+	if err := c.r.writePermissionSelectionStrategy(rec.ReplyID, c.dir, level, strategyMode); err != nil {
 		return err
 	}
 	narrowed = level.rank() < current.rank()
 	if rec.Lead {
-		c.dirtyPermission = c.r.durableProcess(rec.Backend) || c.r.lifecycle(rec.Backend).RestartLeadOnPermissionChange
-		if mode := c.r.permissionPolicy(rec.Backend).nativeMode(level); mode != "" {
-			c.update(func(rec *Record) { rec.PermissionMode = mode })
+		wantAuto := strategy == ApprovalStrategyNativeAuto
+		c.dirtyPermission = c.dirtyPermission || c.r.durableProcess(rec.Backend) || c.r.lifecycle(rec.Backend).RestartLeadOnPermissionChange || c.launchedNativeAuto != wantAuto
+		mode := c.r.permissionPolicy(rec.Backend).nativeMode(level)
+		if wantAuto {
+			mode = "auto"
+		}
+		if mode != "" {
+			c.update(func(rec *Record) {
+				rec.PermissionMode = mode
+				rec.selectPermissionMode(mode)
+			})
 			c.dirtyMode, c.reconcileMode = true, false
-			c.applyLiveLeadMode(mode)
+			if !(wantAuto && c.proc != nil && !c.launchedNativeAuto) {
+				c.applyLiveLeadMode(mode)
+			}
 		}
 	} else {
 		c.dirtyPermission = true
@@ -345,7 +390,8 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 	}
 	// Extension/native-only registrations retain their historical mode contract.
 	if c.r.supportsLeadPermission(rec.Backend, PermissionReadOnly) {
-		current, source, err := c.r.leadPermission(rec, c.dir)
+		selected, explicit, stored, storedSet, readErr := c.r.refreshPermissionSelectionStrategy(rec.ReplyID, c.dir)
+		current, source, err := c.r.resolveLeadPermission(rec, selected, explicit, readErr)
 		if err != nil {
 			return err
 		}
@@ -353,16 +399,36 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 		if next == "" {
 			return badRequest("native permission mode has no common intent mapping")
 		}
+		if c.r.supportsNativeClassification(rec.Backend) {
+			wasConfiguredNative := resolveLeadApprovalStrategy(rec, current, true, stored, storedSet) == ApprovalStrategyNativeAuto
+			afterRec := rec
+			afterRec.selectPermissionMode(mode)
+			afterStored, afterStoredSet := stored, storedSet
+			if mode != "auto" && stored == ApprovalStrategyNativeAuto {
+				afterStored, afterStoredSet = "", false
+			}
+			wouldBeNative := resolveLeadApprovalStrategy(afterRec, next, true, afterStored, afterStoredSet) == ApprovalStrategyNativeAuto
+			if !user && !wasConfiguredNative && wouldBeNative {
+				return &requestError{status: http.StatusForbidden, msg: "only the user may enable approval_strategy \"native_auto\" through permission_mode"}
+			}
+		}
 		if next.rank() > current.rank() && !user {
 			return &requestError{status: http.StatusForbidden, msg: "only the user may raise permission_level through permission_mode"}
 		}
-		if source == "explicit" && next != current {
+		clearStrategy := mode != "auto" && stored == ApprovalStrategyNativeAuto
+		if source == "explicit" && (next != current || clearStrategy) {
 			// A native-only legacy URL cannot carry a confirmed explicit full
 			// selection. Keep old calls unchanged when no common choice exists.
-			if err := authorizePermission(current, next, user, false); err != nil {
-				return err
+			if next != current {
+				if err := authorizePermission(current, next, user, false); err != nil {
+					return err
+				}
 			}
-			if err := c.r.writePermissionSelection(rec.ReplyID, c.dir, next); err != nil {
+			strategyMode := strategyKeep
+			if clearStrategy {
+				strategyMode = strategyClear
+			}
+			if err := c.r.writePermissionSelectionStrategy(rec.ReplyID, c.dir, next, strategyMode); err != nil {
 				return err
 			}
 		}
@@ -371,7 +437,15 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 	if mode != rec.selectedPermissionMode() {
 		c.update(func(rec *Record) { rec.selectPermissionMode(mode) })
 		c.dirtyMode, c.reconcileMode = true, false
-		c.applyLiveLeadMode(mode)
+	}
+	wantAuto := c.r.configuredLeadApprovalStrategy(c.record(), c.dir) == ApprovalStrategyNativeAuto
+	if c.launchedNativeAuto != wantAuto {
+		c.dirtyPermission = true
+	}
+	if c.dirtyMode || c.dirtyPermission {
+		if !(wantAuto && c.proc != nil && !c.launchedNativeAuto) {
+			c.applyLiveLeadMode(mode)
+		}
 		if !c.turn {
 			c.applySettings()
 		}
@@ -380,6 +454,11 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 		c.recheckExecApprovals()
 	}
 	return nil
+}
+
+// SetNativePermissionMode applies an agent-originated native mode request.
+func (r *Runner) SetNativePermissionMode(id, mode string) (State, error) {
+	return r.SetPermissionMode(id, mode)
 }
 
 // liveLeadMode is a mode control that applies synchronously before the next
@@ -394,7 +473,11 @@ func (c *conv) applyLiveLeadMode(mode string) {
 	if !ok || c.replaying || proc.SetPermissionMode(mode) != nil {
 		return
 	}
-	c.dirtyPermission, c.dirtyMode, c.reconcileMode = false, false, false
+	rec := c.record()
+	if !rec.Lead || c.launchedNativeAuto == (c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto) {
+		c.dirtyPermission = false
+	}
+	c.dirtyMode, c.reconcileMode = false, false
 	c.setStatus(func() { c.activeMode = proc.activePermissionMode() })
 }
 
@@ -405,6 +488,9 @@ func (c *conv) reconcileLeadPermission() {
 	// The loop owns permission state, but Send updates the shared record
 	// concurrently. Copy it under mu before passing it by value.
 	rec := c.record()
+	if rec.Lead && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && !c.launchedNativeAuto {
+		c.dirtyPermission = true
+	}
 	if mode := c.cutoverLaunchMode(); mode != "" {
 		// The cutover's mode, never the saved one, is what the process must
 		// run in; the record keeps the saved preference.
