@@ -229,3 +229,39 @@ func TestTierBadgeConfigWriteInvalidatesBothKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestTierBadgeCacheCloseDrainsLoader(t *testing.T) {
+	entered, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var calls atomic.Int32
+	c := tierBadgeCache{load: func(wsconfig.Options) wsconfig.TierRoutingBadges {
+		calls.Add(1)
+		close(entered)
+		<-release
+		return badgeTestMap()
+	}}
+	t.Cleanup(func() { once.Do(func() { close(release) }); c.close() })
+	c.get(wsconfig.Options{}, testNow)
+	wstestutil.WaitSignal(t, "loader entered", entered)
+	go func() { c.close(); close(closed) }()
+	wstestutil.Wait(t, "cache closing with loader held", func() (bool, string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.closed && c.loading, fmt.Sprintf("closed=%v loading=%v", c.closed, c.loading)
+	})
+	// The loader is held at its explicit release boundary, so a close at this
+	// state must still be joining it rather than completing teardown.
+	select {
+	case <-closed:
+		t.Fatal("close returned before loader")
+	default:
+	}
+	once.Do(func() { close(release) })
+	wstestutil.WaitSignal(t, "cache close joined loader", closed)
+	if got := c.get(wsconfig.Options{}, testNow.Add(time.Hour)); got != nil {
+		t.Fatal("closed loader published", got)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("closed cache restarted loader: %d", calls.Load())
+	}
+}

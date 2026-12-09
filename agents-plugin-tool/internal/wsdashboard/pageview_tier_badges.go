@@ -31,6 +31,8 @@ func resolveTierBadge(slug string, badges wsconfig.TierRoutingBadges) *TierBadge
 // every row. A cold or invalidated entry renders the ordinary harness emblem.
 type tierBadgeCache struct {
 	mu         sync.Mutex
+	loads      sync.WaitGroup
+	closed     bool
 	badges     wsconfig.TierRoutingBadges
 	next       time.Time
 	loading    bool
@@ -49,20 +51,22 @@ func loadTierBadges(opts wsconfig.Options) wsconfig.TierRoutingBadges {
 func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) wsconfig.TierRoutingBadges {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.loading && !now.Before(c.next) {
+	if !c.closed && !c.loading && !now.Before(c.next) {
 		c.loading = true
 		epoch := c.epoch
 		load := c.load
 		if load == nil {
 			load = loadTierBadges
 		}
+		c.loads.Add(1)
 		go func() {
+			defer c.loads.Done()
 			badges := load(opts)
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.loading = false
 			// An in-flight read must never resurrect a pruned or renamed badge.
-			if c.epoch != epoch {
+			if c.closed || c.epoch != epoch {
 				return
 			}
 			c.badges = badges
@@ -122,4 +126,13 @@ func (v *SessionView) projectTierBadges(badges wsconfig.TierRoutingBadges) {
 		}
 	}
 	hud(v.Tree.HUD.Roots)
+}
+
+// close prevents new reads and joins the outstanding loader before daemon
+// teardown returns; no config read may outlive its owner.
+func (c *tierBadgeCache) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.loads.Wait()
 }
