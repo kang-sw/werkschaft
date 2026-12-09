@@ -340,9 +340,15 @@ func TestWaitForSuccessorDelayedShutdownAndStartup(t *testing.T) {
 				ticks <- now
 			}
 			i := 0
+			arms := 0
 			var log strings.Builder
 			got := waitForSuccessorObserved(context.Background(), testClient(), EnsureOptions{Version: "1.0.0"}, "old", true, &log,
-				newSuccessorWaitBudget(now, DefaultStartWait, true), ticks,
+				newSuccessorWaitBudget(now, DefaultStartWait, true), ticks, nil, func(wait time.Duration) {
+					arms++
+					if wait != DefaultStartWait {
+						t.Fatalf("rearmed budget=%s", wait)
+					}
+				},
 				func() (Endpoint, error, time.Time) {
 					if i >= len(tc.observations) {
 						t.Fatal("wait consumed all fixture events")
@@ -351,9 +357,50 @@ func TestWaitForSuccessorDelayedShutdownAndStartup(t *testing.T) {
 					i++
 					return event.ep, event.err, now.Add(event.at)
 				})
+			wantArms := 1
+			if tc.reason == "handoff timeout" {
+				wantArms = 0
+			}
+			if arms != wantArms {
+				t.Fatalf("rearm count=%d want=%d", arms, wantArms)
+			}
 			if got != tc.want || !strings.Contains(log.String(), tc.reason) {
 				t.Fatalf("result=%v log=%s", got, log.String())
 			}
 		})
 	}
+}
+
+// A phase deadline wakes the loop even if the next poll is indefinitely held.
+// These channels model the timer independently of polling without elapsed-time assertions.
+func TestWaitForSuccessorDeadlinePrecedesLongPoll(t *testing.T) {
+	for _, draining := range []bool{false, true} {
+		now := time.Unix(0, 0)
+		expired := make(chan time.Time, 1)
+		expired <- now
+		reads := 0
+		var log strings.Builder
+		got := waitForSuccessorObserved(context.Background(), testClient(), EnsureOptions{}, "old", false, &log,
+			newSuccessorWaitBudget(now, time.Second, draining), nil, expired, func(time.Duration) { t.Fatal("unexpected rearm") },
+			func() (Endpoint, error, time.Time) { reads++; return Endpoint{Token: "old"}, nil, now })
+		if got || reads != 1 || !strings.Contains(log.String(), "timeout") {
+			t.Fatalf("result=%v reads=%d log=%s", got, reads, log.String())
+		}
+	}
+}
+
+func TestWaitForSuccessorShortBudgetWithLongPoll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	opts := EnsureOptions{Dir: t.TempDir(), StartWait: time.Millisecond, PollInterval: time.Hour}
+	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "wait joined", done) })
+	go func() {
+		defer close(done)
+		if waitForSuccessor(ctx, testClient(), opts, "old", false, io.Discard, false) {
+			t.Error("unexpected healthy successor")
+		}
+	}()
+	// The long poll cannot complete this wait: only the independent phase timer can.
+	wstestutil.WaitSignal(t, "startup deadline before next poll", done)
 }

@@ -366,8 +366,19 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	budget := newSuccessorWaitBudget(time.Now(), wait, draining)
+	deadline := time.NewTimer(time.Until(budget.deadline))
+	defer deadline.Stop()
 	return waitForSuccessorObserved(ctx, client, opts, previousToken, prepared, logw,
-		newSuccessorWaitBudget(time.Now(), wait, draining), ticker.C,
+		budget, ticker.C, deadline.C, func(wait time.Duration) {
+			if !deadline.Stop() {
+				select {
+				case <-deadline.C:
+				default:
+				}
+			}
+			deadline.Reset(wait)
+		},
 		func() (Endpoint, error, time.Time) {
 			ep, err := readEndpoint(opts.Dir, 0)
 			return ep, err, time.Now()
@@ -376,7 +387,7 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 
 // Observations carry their clock so phase transitions can be exercised without
 // wall-clock delays; production retains the existing endpoint polling cadence.
-func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, budget successorWaitBudget, ticks <-chan time.Time, observe func() (Endpoint, error, time.Time)) bool {
+func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, budget successorWaitBudget, ticks <-chan time.Time, expired <-chan time.Time, arm func(time.Duration), observe func() (Endpoint, error, time.Time)) bool {
 	var readErr error
 	healthErr := errors.New("not attempted")
 	unmet := func(reason string) bool {
@@ -389,8 +400,12 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		// Close removes its owned endpoint after teardown, immediately before
 		// unlocking. A changed token also proves handoff if polling missed removal.
 		handoff := os.IsNotExist(err) || (err == nil && ep.Token != "" && ep.Token != previousToken)
+		wasDraining := budget.draining
 		if reason := budget.observe(now, handoff); reason != "" {
 			return unmet(reason)
+		}
+		if wasDraining && !budget.draining {
+			arm(budget.startup)
 		}
 		switch {
 		case err != nil:
@@ -412,6 +427,8 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		select {
 		case <-ctx.Done():
 			return unmet(ctx.Err().Error())
+		case <-expired:
+			return unmet(budget.observe(budget.deadline, false))
 		case <-ticks:
 		}
 	}

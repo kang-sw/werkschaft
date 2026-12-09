@@ -1823,11 +1823,13 @@ class DaemonLink:
                     if health is None and (endpoint is not None or (self.daemon_dir / DAEMON_ENDPOINT_FILE).exists()):
                         if not daemon_absence_proven(self.daemon_dir):
                             raise DaemonUnavailable("daemon not answering; dashboard lock is held or unqueryable; refusing absence startup")
-                    if not self.start_daemon(lifecycle_argv, deadline=deadline):
+                    # Coordination is bounded separately from the admitted lifecycle.
+                    # Its drain/start budget must survive an exhausted retry window.
+                    if not self.start_daemon(lifecycle_argv):
                         if self.start_error_newer_minor:
                             raise DaemonNewerMinor(self.start_error)
                         raise DaemonUnavailable(self.start_error or "no daemon could be started")
-                    endpoint, health = self.wait_healthy(min(self.start_budget, max(0, deadline - time.monotonic())))
+                    endpoint, health = self.wait_healthy(self.start_budget)
                     if health is None or endpoint is None:
                         raise DaemonUnavailable(f"no daemon answered within {self.start_budget:.0f}s of starting one")
                     if self.needs_start(health):
