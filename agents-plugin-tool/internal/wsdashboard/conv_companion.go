@@ -124,6 +124,14 @@ func (d *Daemon) ConvBoard(ctx context.Context, req ConvBoardRequest) (ConvBoard
 	if err != nil {
 		return ConvBoardResponse{}, err
 	}
+	if err := d.index.hydratePending(t.SessionID); err != nil {
+		return ConvBoardResponse{}, err
+	}
+	// Re-resolve visibility and board metadata after the targeted read.
+	t, err = d.ConvPeekTarget(ctx, t.SessionID)
+	if err != nil {
+		return ConvBoardResponse{}, err
+	}
 	res := ConvBoardResponse{ConvPeekTarget: t}
 	if s, ok := d.index.Session(t.SessionID); ok {
 		res.OpenAskIDs = strings.Fields(s.OpenAskIDs)
