@@ -169,19 +169,24 @@ func (s *State) OpenAskCount() int {
 	return s.OpenAskCountExcluding(nil)
 }
 
+func makeHeldSet(held []int) map[int]bool {
+	if len(held) == 0 {
+		return nil
+	}
+	heldSet := make(map[int]bool, len(held))
+	for _, id := range held {
+		heldSet[id] = true
+	}
+	return heldSet
+}
+
 // OpenAskCountExcluding is the number of open policy and check items not in
 // held. A nil state has none.
 func (s *State) OpenAskCountExcluding(held []int) int {
-	if s == nil {
+	if s == nil || len(s.Items) == 0 {
 		return 0
 	}
-	var heldSet map[int]bool
-	if len(held) > 0 {
-		heldSet = make(map[int]bool, len(held))
-		for _, id := range held {
-			heldSet[id] = true
-		}
-	}
+	heldSet := makeHeldSet(held)
 	n := 0
 	for _, item := range s.Items {
 		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) && !heldSet[item.ID] {
@@ -215,16 +220,10 @@ func (s *State) OpenAskIDs() string {
 // OpenAckCountExcluding counts open technical and announced items outside held.
 // A nil state has none.
 func (s *State) OpenAckCountExcluding(held []int) int {
-	if s == nil {
+	if s == nil || len(s.Items) == 0 {
 		return 0
 	}
-	var heldSet map[int]bool
-	if len(held) > 0 {
-		heldSet = make(map[int]bool, len(held))
-		for _, id := range held {
-			heldSet[id] = true
-		}
-	}
+	heldSet := makeHeldSet(held)
 	n := 0
 	for _, item := range s.Items {
 		if item.Status == StatusOpen && (item.Class == ClassTechnical || item.Class == ClassAnnounced) && !heldSet[item.ID] {
@@ -241,12 +240,13 @@ func (s *State) OpenAckIDs() string { return s.OpenAckIDsExcluding(nil) }
 
 // OpenAckIDsExcluding uses already-read state and daemon holds.
 func (s *State) OpenAckIDsExcluding(held []int) string {
-	if s == nil {
+	if s == nil || len(s.Items) == 0 {
 		return ""
 	}
+	heldSet := makeHeldSet(held)
 	var ids []int
 	for _, item := range s.Items {
-		if !slices.Contains(held, item.ID) && item.Status == StatusOpen && (item.Class == ClassTechnical || item.Class == ClassAnnounced) {
+		if item.Status == StatusOpen && (item.Class == ClassTechnical || item.Class == ClassAnnounced) && !heldSet[item.ID] {
 			ids = append(ids, item.ID)
 		}
 	}

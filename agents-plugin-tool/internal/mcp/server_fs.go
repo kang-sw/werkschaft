@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsbufio"
@@ -889,7 +890,7 @@ func fsList(path, glob string) (string, error) {
 }
 
 // fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
-// supplies Lstat metadata, so a symlink's size describes the link itself.
+// supplies Lstat metadata, so a symlink's size and mtime describe the link itself.
 func fsListJSON(path, glob string) (string, error) {
 	protection := wsdashboard.NewProviderCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
@@ -919,6 +920,7 @@ func fsListJSON(path, glob string) (string, error) {
 		IsDir     bool   `json:"is_dir"`
 		IsSymlink bool   `json:"is_symlink"`
 		Size      *int64 `json:"size,omitempty"`
+		Mtime     string `json:"mtime,omitempty"`
 	}
 	result := struct {
 		Path      string  `json:"path"`
@@ -944,6 +946,7 @@ func fsListJSON(path, glob string) (string, error) {
 			}
 			size := info.Size()
 			item.Size = &size
+			item.Mtime = info.ModTime().UTC().Format(time.RFC3339)
 		}
 		result.Entries = append(result.Entries, item)
 	}
@@ -957,6 +960,7 @@ type fsGlobEntry struct {
 	IsDir     bool   `json:"is_dir"`
 	IsSymlink bool   `json:"is_symlink"`
 	Size      *int64 `json:"size,omitempty"`
+	Mtime     string `json:"mtime,omitempty"`
 }
 
 func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool) (string, error) {
@@ -1021,6 +1025,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 			}
 			size := info.Size()
 			item.Size = &size
+			item.Mtime = info.ModTime().UTC().Format(time.RFC3339)
 		}
 		entries = append(entries, item)
 		return nil

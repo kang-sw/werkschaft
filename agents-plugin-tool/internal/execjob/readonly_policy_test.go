@@ -19,6 +19,9 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 	for _, line := range []string{
 		"git status",
 		"git --no-pager log --oneline -n 5",
+		"git version",
+		"git --version",
+		"git merge-tree --write-tree HEAD~1 HEAD",
 		"git log -n 3 2>&1",
 		"git diff --stat HEAD~1 | head -n 20",
 		"git ls-files '*.go' | wc -l",
@@ -66,7 +69,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"echo $(touch x)", "echo `touch x`", "cat <(ls)", "cat >(tee x)", "echo $HOME", `echo "$HOME"`, `echo "$(ls)"`, "echo ${HOME}",
 		"echo hi > x", "echo hi >> x", "echo hi 1>x", "echo hi &> x", "echo hi >&2", "ls 2>x", "cat <<EOF\nhi\nEOF", "cat < x", "cat <<< hi",
 		"FOO=bar git status", "GIT_EXTERNAL_DIFF=x git diff", "(git status)", "{ git status; }", "git status |& cat", "| cat", "git status |",
-		"git -c core.pager=x log", "git --config-env=a=b log", "git commit -m x", "git push", "git checkout x", "git config x y", "git status --output=x",
+		"git -c core.pager=x log", "git -C other status", "git --version log", "git --config-env=a=b log", "git commit -m x", "git push", "git checkout x", "git config x y", "git status --output=x",
 		"git log --output=x", "git diff --output x", "git diff --ext-diff", "git diff --ext", "git log -Ofile", "git grep --open-files-in-pager=x y", "git grep -O y",
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
 		"find . -exec rm {} +", "find . -execdir x", "find . -ok x", "find . -okdir x", "find . -delete", "find . -fprint x", "find . -fprintf x y", "find . -fls x",
@@ -357,5 +360,47 @@ func TestWindowsSortRefusal(t *testing.T) {
 	}
 	if _, err := readOnlyLine(t, "sort /OUTPUT out.txt"); err == nil {
 		t.Error("exec.shell: sort /OUTPUT passed")
+	}
+}
+
+func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
+	for _, argv := range [][]string{
+		{"git", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
+		{"git", "merge-tree", "HEAD~2", "HEAD~1", "HEAD"},
+		{"git", "--no-optional-locks", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
+		{"git", "version"},
+		{"git", "version", "--build-options"},
+		{"git", "--no-pager", "version"},
+		{"git", "--version"},
+	} {
+		if err := checkReadOnlyArgv(argv); err != nil {
+			t.Errorf("%q refused: %v", argv, err)
+		}
+	}
+
+	for _, argv := range [][]string{
+		{"git", "--version", "log"},
+		{"git", "--version", "--build-options"},
+		{"git", "--no-pager", "--version"},
+		{"git", "merge-tree", "--output=out.txt", "HEAD~1", "HEAD"},
+	} {
+		err := checkReadOnlyArgv(argv)
+		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+			t.Errorf("%q: got %v, want *ErrReadOnlyLaunch", argv, err)
+		}
+	}
+
+	err := checkReadOnlyArgv([]string{"git", "-C", "subdir", "status"})
+	if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+		t.Fatalf("git -C: got %v, want *ErrReadOnlyLaunch", err)
+	}
+	msg := err.Error()
+	for _, want := range []string{"--no-pager", "--no-optional-locks", "cwd"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("git -C refusal message %q missing %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "such as -c") {
+		t.Errorf("git -C refusal message %q still contains misleading guidance", msg)
 	}
 }
