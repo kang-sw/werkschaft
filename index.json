@@ -589,7 +589,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T11:27:52Z"
+        "touched_at": "2026-12-09T11:28:26Z",
+        "impl": {
+          "branch": "impl/develop/crepe-stony-dove"
+        }
       }
     },
     "261209-feat-wb-reply-panel-pairing": {
