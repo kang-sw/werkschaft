@@ -153,6 +153,40 @@ func TestTierBadgeCacheRefreshAndInvalidation(t *testing.T) {
 	}
 }
 
+func TestTierBadgeCacheIdenticalRefreshKeepsRevision(t *testing.T) {
+	var current atomic.Value
+	current.Store(wsconfig.TierRoutingBadges{})
+	c := tierBadgeCache{load: func(wsconfig.Options) wsconfig.TierRoutingBadges {
+		return current.Load().(wsconfig.TierRoutingBadges)
+	}}
+	opts := wsconfig.Options{}
+	// An empty Global map never advances the revision page stamps fold in.
+	c.get(opts, testNow)
+	waitBadgeCache(t, &c)
+	if rev := c.revision(); rev != 0 {
+		t.Fatal("empty load advanced revision", rev)
+	}
+	current.Store(badgeTestMap())
+	c.get(opts, testNow.Add(30*time.Second))
+	waitBadgeCache(t, &c)
+	changed := c.revision()
+	if changed == 0 || c.get(opts, testNow.Add(31*time.Second))["work"].Text != "A2" {
+		t.Fatal("changed map not published", changed)
+	}
+	current.Store(badgeTestMap())
+	c.get(opts, testNow.Add(60*time.Second))
+	waitBadgeCache(t, &c)
+	if rev := c.revision(); rev != changed {
+		t.Fatal("identical refresh advanced revision", changed, rev)
+	}
+	c.mu.Lock()
+	next := c.next
+	c.mu.Unlock()
+	if !next.Equal(testNow.Add(90 * time.Second)) {
+		t.Fatal("identical refresh must still advance the deadline", next)
+	}
+}
+
 func TestTierBadgeCacheRejectsStalePublication(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once

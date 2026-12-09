@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -69,9 +70,13 @@ func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) wsconfig.Tier
 			if c.closed || c.epoch != epoch {
 				return
 			}
-			c.badges = badges
 			c.next = now.Add(30 * time.Second)
-			c.rev++
+			// Page stamps fold rev in: an identical (or still empty) map must
+			// not advance it, or every idle page re-renders on each refresh.
+			if !maps.Equal(c.badges, badges) {
+				c.badges = badges
+				c.rev++
+			}
 		}()
 	}
 	return c.badges
