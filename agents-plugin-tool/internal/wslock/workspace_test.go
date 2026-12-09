@@ -2,6 +2,7 @@ package wslock
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,9 +85,14 @@ func TestWorkspacePublicationSnapshotCopiesAndCaches(t *testing.T) {
 	if snap.Attempts[0].Workspace.Project != "p" || after.Opens != before.Opens || after.Reads != before.Reads {
 		t.Fatal(snap, before, after)
 	}
-	raw, err := os.ReadFile(filepath.Join(l.dir, a.entry.name))
+	f, err := openReadFile(filepath.Join(l.dir, a.entry.name))
 	if err != nil {
 		t.Fatal(err)
+	}
+	raw, readErr := io.ReadAll(f)
+	closeErr := f.Close()
+	if readErr != nil || closeErr != nil {
+		t.Fatalf("read publication: %v; close: %v", readErr, closeErr)
 	}
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil || r.Workspace == nil || r.Workspace.Project != "p" {

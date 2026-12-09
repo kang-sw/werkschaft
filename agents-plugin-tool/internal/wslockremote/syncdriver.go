@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -242,10 +240,7 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			return fmt.Errorf("external sync driver accepts directories only; sync path %q is not a directory", dir)
 		}
 	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", p.Profile.SyncExternalCmd)
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/d", "/s", "/c", p.Profile.SyncExternalCmd)
-	}
+	cmd := externalSyncCommand(ctx, p.Profile.SyncExternalCmd)
 	cmd.Dir = root
 	array := func(v []string) string { b, _ := json.Marshal(append([]string{}, v...)); return string(b) }
 	policy := p.SymlinkPolicy
@@ -283,4 +278,10 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		return fmt.Errorf("external sync: %w: %s", err, output.String())
 	}
 	return nil
+}
+
+// cmd.exe /s strips these outer quotes; the command's inner quotes must reach
+// CMD verbatim rather than being escaped with the C argv rules.
+func externalSyncWindowsCmdLine(rawCmd string) string {
+	return `cmd.exe /d /s /c "` + rawCmd + `"`
 }

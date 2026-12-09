@@ -187,7 +187,7 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	controllerPut(t, filepath.Join(release, asset), string(binary))
 	controllerPut(t, filepath.Join(release, "SHA256SUMS"), fmt.Sprintf("%x  %s\n", sha256.Sum256(binary), asset))
 	// A file release avoids adding any listening sockets to the fixture.
-	t.Setenv("WS_MCP_RELEASE_BASE_URL", (&url.URL{Scheme: "file", Path: filepath.ToSlash(release)}).String())
+	t.Setenv("WS_MCP_RELEASE_BASE_URL", telemetryReleaseFileURL(release))
 	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: runtime.GOOS}
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -229,7 +229,7 @@ func TestTelemetryWindowsCachedBinary(t *testing.T) {
 			release := t.TempDir()
 			controllerPut(t, filepath.Join(release, "ws-mcp-windows-amd64.exe"), string(body))
 			controllerPut(t, filepath.Join(release, "SHA256SUMS"), digest+"  ws-mcp-windows-amd64.exe\n")
-			t.Setenv("WS_MCP_RELEASE_BASE_URL", (&url.URL{Scheme: "file", Path: filepath.ToSlash(release)}).String())
+			t.Setenv("WS_MCP_RELEASE_BASE_URL", telemetryReleaseFileURL(release))
 			p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: "windows"}
 			hint := lockPlatformHint{OS: "windows", Arch: "amd64", CacheRoot: "C:\\Users\\Build User\\AppData\\Local"}
 			if mode == "cached" {
@@ -267,5 +267,24 @@ func TestTelemetryWindowsCachedBinary(t *testing.T) {
 				t.Fatalf("bootstrap did not precede telemetry: %s", data)
 			}
 		})
+	}
+}
+
+func telemetryReleaseFileURL(path string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
+}
+
+func TestTelemetryReleaseFileURL(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"C:/Users/runner/release mirror", "file:///C:/Users/runner/release%20mirror"},
+		{"/tmp/release mirror", "file:///tmp/release%20mirror"},
+	} {
+		if got := telemetryReleaseFileURL(tc.path); got != tc.want {
+			t.Errorf("file URL for %q=%q want=%q", tc.path, got, tc.want)
+		}
 	}
 }

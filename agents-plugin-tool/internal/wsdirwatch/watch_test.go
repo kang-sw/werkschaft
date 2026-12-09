@@ -370,6 +370,9 @@ func TestWatchReportsRemovedAndMovedDir(t *testing.T) {
 }
 
 func TestWatchReportsAncestorNamespaceReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows NTIFS forbids renaming an ancestor with an open watched descendant handle; ancestor replacement without that handle is covered by TestWindowsPlatformNamespaceStartTriggersInvalidOnMove in watch_windows_test.go")
+	}
 	for _, depth := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
 			root := wstestutil.CanonicalTempDir(t)

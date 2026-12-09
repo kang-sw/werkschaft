@@ -133,7 +133,11 @@ func readObservedSourcesWith(dir string, readFile func(string) ([]byte, error), 
 		}
 	}
 	legacyDir := filepath.Join(dir, ObservedDirName)
-	if _, err := wsstate.Stat(legacyDir); err == nil {
+	if info, err := wsstate.Stat(legacyDir); err == nil && !info.IsDir() {
+		// Windows may report ErrNotExist when ReadDir opens a regular file.
+		// An existing invalid legacy source still makes the fold incomplete.
+		complete = false
+	} else if err == nil {
 		entries, err := wsstate.ReadDir(legacyDir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			complete = false
