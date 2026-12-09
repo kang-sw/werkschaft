@@ -2136,7 +2136,7 @@
   "js.lead.iso.isolated": "Isolado",
   "js.lead.iso.isolated.hint": "Apenas o ws/wsflow incluído é carregado; suas permissões, hooks, memória e configurações de MCP permanecem.",
   "js.lead.label.aria": "Rótulo da sessão",
-  "js.lead.label.placeholder": "Rótulo da sessão (opcional)",
+  "js.lead.label.placeholder": "Opcional (nome automático se vazio)",
   "js.lead.menu": "Sessão executada pelo painel",
   "js.lead.menu.note": "Uma alteração vale a partir do próximo turno.",
   "js.lead.mode": "Modo de permissão",
