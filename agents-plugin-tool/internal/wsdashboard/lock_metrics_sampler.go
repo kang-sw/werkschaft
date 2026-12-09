@@ -69,6 +69,7 @@ type lockMetricsManager struct {
 	cache          map[lockMetricsCacheKey]lockMetricsCached
 	deltas         *wsostelemetry.SlotDeltas
 	modalAt        time.Time
+	localSlotsAt   time.Time
 	active         chan struct{}
 	done           chan struct{}
 	closed         bool
@@ -104,6 +105,7 @@ func (m *lockMetricsManager) cadenceLocked(now time.Time) time.Duration {
 	if remaining <= 0 {
 		m.modalAt = time.Time{}
 		m.deltas.Reset()
+		m.localSlotsAt = time.Time{}
 		m.hosts[lockMetricsLocalHost].slots = map[string]lockMetricsSlot{}
 		for key := range m.cache {
 			if key.scope == lockMetricsScopeModal {
@@ -153,6 +155,16 @@ func (m *lockMetricsManager) run(stop <-chan struct{}) {
 }
 
 func (m *lockMetricsManager) takeHostLocked(now time.Time, disk bool) wsostelemetry.HostSample {
+	// Local OS measurements have their own reuse gate. Remote publications
+	// and window-specific answer invalidations never bypass it, nor can an
+	// adjacent background tick duplicate a modal measurement.
+	if disk {
+		h := m.hosts[lockMetricsLocalHost]
+		age := now.Sub(h.sampledAt)
+		if !h.sampledAt.IsZero() && age >= 0 && age < lockMetricsReuse {
+			return h.latest
+		}
+	}
 	s := m.sampler.Sample(now, disk)
 	if disk {
 		h := m.hosts[lockMetricsLocalHost]

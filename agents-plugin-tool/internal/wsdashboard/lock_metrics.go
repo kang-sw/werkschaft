@@ -49,6 +49,12 @@ func (d *Daemon) handleLockMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duration) lockMetricsResponse {
+	// History reduction happens only on revision changes, before the metrics
+	// mutex; response assembly scans compact lane capacities, never history rows.
+	var history map[string]map[string]int
+	if scope == lockMetricsScopeModal {
+		history = d.lockHistoryLaneCapacities()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.clock.now()
@@ -79,7 +85,7 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		answer.Local.DiskReadBps, answer.Local.DiskWriteBps = tenth(s.DiskReadBps), tenth(s.DiskWriteBps)
 		answer.Local.DiskUnavailableReason = s.DiskUnavailableReason
 		h := m.hosts[lockMetricsLocalHost]
-		slots, active := m.slotsLocked(d, now)
+		slots, active := m.slotsLocked(d, now, history)
 		h.slots = slots
 		at := h.sampledAt
 		series := h.ring.Window(now, window, wsostelemetry.SeriesMaxPoints)
@@ -97,25 +103,35 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		if profiles := d.lockProfiles.Load(); profiles != nil {
 			for _, profile := range *profiles {
 				host := m.remoteHostLocked(profile, now, window)
+				normalizeRemoteMetricSlots(profile, host, active)
 				m.externalActiveLocked(profile, host, active, now)
 				answer.Hosts[profile] = host
 			}
 		}
 	}
-	m.cache[key] = lockMetricsCached{at: now, answer: answer}
+	cacheAt := now
+	if modal {
+		// Assembling a new window or remote overlay must not extend the
+		// lifetime of the local measurements it reuses.
+		cacheAt = m.hosts[lockMetricsLocalHost].sampledAt
+		if !m.localSlotsAt.IsZero() && m.localSlotsAt.Before(cacheAt) {
+			cacheAt = m.localSlotsAt
+		}
+	}
+	m.cache[key] = lockMetricsCached{at: cacheAt, answer: answer}
 	return answer
 }
 
-func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]lockMetricsSlot, []lockTimelineItem) {
+func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time, history map[string]map[string]int) (map[string]lockMetricsSlot, []lockTimelineItem) {
 	slots := map[string]lockMetricsSlot{}
-	attempts := map[string]struct{}{}
-	defer m.deltas.Retain(attempts)
 	svc := d.LockService()
 	if svc == nil {
+		m.deltas.Reset()
 		return slots, nil
 	}
 	p := svc.LockProjection()
 	if p == nil {
+		m.deltas.Reset()
 		return slots, nil
 	}
 	var projection lockMetricsProjector = p
@@ -124,10 +140,22 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]l
 	}
 	// The open modal also polls GET /api/locks, which refreshes the cached
 	// projection. Metrics must never refresh lock files while holding m.mu.
-	state, err := projection.CachedState()
-	view := d.locksView(state, err)
+	state, _ := projection.CachedState()
+	_, active := activeLockSlotLayout(state, d.cachedLocalLockLanes(), history)
+	for i := range active {
+		if p.Fencing(active[i].AttemptID) {
+			active[i].State = "fencing"
+		}
+	}
+	age := now.Sub(m.localSlotsAt)
+	if !m.localSlotsAt.IsZero() && age >= 0 && age < lockMetricsReuse {
+		return m.hosts[lockMetricsLocalHost].slots, active
+	}
+	m.localSlotsAt = now
+	attempts := map[string]struct{}{}
+	defer m.deltas.Retain(attempts)
 	items := map[string]lockTimelineItem{}
-	for _, item := range view.Active {
+	for _, item := range active {
 		if item.HostID == lockMetricsLocalHost && (item.State == "running" || item.State == "holding") {
 			attempts[item.AttemptID] = struct{}{}
 			items[item.AttemptID] = item
@@ -135,7 +163,7 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]l
 		}
 	}
 	if len(items) == 0 {
-		return slots, view.Active
+		return slots, active
 	}
 	for _, reading := range projection.Usage() {
 		item, ok := items[reading.Attempt]
@@ -150,5 +178,5 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]l
 		slot.CPUPct, slot.IOReadBps, slot.IOWriteBps = tenth(cpu), tenth(read), tenth(write)
 		slots[item.Slot] = slot
 	}
-	return slots, view.Active
+	return slots, active
 }

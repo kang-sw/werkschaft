@@ -593,17 +593,18 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD        atomic.Pointer[ExecJobsService]
-	execRev        atomic.Int64
-	lockService    atomic.Pointer[LockService]
-	lockServiceMu  sync.Mutex
-	lockServiceCh  chan struct{}
-	lockHistory    atomic.Pointer[wslockhistory.Store]
-	lockHistoryMu  sync.Mutex
-	lockProfiles   atomic.Pointer[[]string]
-	localLockLanes localLockLaneCache
-	trackerData    atomic.Int64
-	trackerAnswers trackerAnswers
+	execHUD          atomic.Pointer[ExecJobsService]
+	execRev          atomic.Int64
+	lockService      atomic.Pointer[LockService]
+	lockServiceMu    sync.Mutex
+	lockServiceCh    chan struct{}
+	lockHistory      atomic.Pointer[wslockhistory.Store]
+	lockHistoryMu    sync.Mutex
+	lockProfiles     atomic.Pointer[[]string]
+	localLockLanes   localLockLaneCache
+	lockHistoryLanes lockHistoryLaneCache
+	trackerData      atomic.Int64
+	trackerAnswers   trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries

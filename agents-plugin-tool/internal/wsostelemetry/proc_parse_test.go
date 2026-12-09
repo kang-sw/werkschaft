@@ -66,17 +66,25 @@ func diskLine(name string, read, write uint64) string {
 
 func TestPhysicalDiskFilter(t *testing.T) {
 	devices := map[string]struct{}{}
-	for _, name := range []string{"sda", "sda1", "sda12", "nvme0n1", "nvme0n1p2", "mmcblk0", "mmcblk0p1", "vda", "vda1", "disk1", "disk12"} {
+	for _, name := range []string{
+		"sda", "sda1", "sda12",
+		"nvme0n1", "nvme0n1p2", "nvme0n10", "nvme0n10p1",
+		"mmcblk0", "mmcblk0p1", "mmcblk1", "mmcblk10", "mmcblk10p1",
+		"vda", "vda1", "disk1", "disk12", "disk1p2",
+	} {
 		devices[name] = struct{}{}
 	}
 	for _, tc := range []struct {
 		name     string
 		physical bool
 	}{
-		{"sda", true}, {"sda1", false}, {"sda12", false}, {"nvme0n1", true}, {"nvme0n1p2", false},
-		{"mmcblk0", true}, {"mmcblk0p1", false}, {"vda", true}, {"vda1", false},
+		{"sda", true}, {"sda1", false}, {"sda12", false},
+		{"nvme0n1", true}, {"nvme0n1p2", false}, {"nvme0n10", true}, {"nvme0n10p1", false},
+		{"mmcblk0", true}, {"mmcblk0p1", false}, {"mmcblk1", true}, {"mmcblk10", true}, {"mmcblk10p1", false},
+		{"vda", true}, {"vda1", false},
 		{"loop0", false}, {"ram1", false}, {"zram0", false}, {"dm-0", false},
-		{"md0", false}, {"sr0", false}, {"fd0", false}, {"sdb2", true}, {"disk12", false},
+		{"md0", false}, {"sr0", false}, {"fd0", false}, {"sdb2", true},
+		{"disk1", true}, {"disk12", true}, {"disk1p2", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := physicalDisk(tc.name, devices); got != tc.physical {
@@ -94,12 +102,24 @@ func TestParseProcDisks(t *testing.T) {
 		diskLine("loop0", 9999, 9999), diskLine("ram0", 9999, 9999), diskLine("zram0", 9999, 9999),
 		diskLine("dm-0", 9999, 9999), diskLine("md0", 9999, 9999), diskLine("sr0", 9999, 9999), diskLine("fd0", 9999, 9999),
 	}, "\n")
+	multiDigit := strings.Join([]string{
+		diskLine("nvme0n1", 10, 20),
+		diskLine("nvme0n10", 30, 40),
+		diskLine("nvme0n10p1", 9999, 9999),
+		diskLine("mmcblk1", 50, 60),
+		diskLine("mmcblk10", 70, 80),
+		diskLine("mmcblk10p1", 9999, 9999),
+		diskLine("sda", 90, 100),
+		diskLine("sda1", 9999, 9999),
+		diskLine("sda12", 9999, 9999),
+	}, "\n")
 	for _, tc := range []struct {
 		name, data  string
 		read, write uint64
 		ok          bool
 	}{
 		{"physical totals", fixture, 90 * 512, 120 * 512, true},
+		{"multi-digit whole disks", multiDigit, 250 * 512, 300 * 512, true},
 		{"empty", "\n", 0, 0, true},
 		{"short", "8 0 sda 1", 0, 0, false},
 		{"bad read", "8 0 sda 1 2 x 4 5 6 7 8 9 10 11", 0, 0, false},
