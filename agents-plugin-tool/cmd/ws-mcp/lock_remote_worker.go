@@ -46,6 +46,10 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	fs.SetOutput(stderr)
 	var nonceText, root, profile string
 	var seconds int
+	var listenLoopback bool
+	var acceptTTL time.Duration
+	fs.BoolVar(&listenLoopback, "listen-loopback", false, "accept control on loopback TCP")
+	fs.DurationVar(&acceptTTL, "accept-ttl", defaultTunnelAcceptTTL, "loopback accept timeout")
 	fs.StringVar(&nonceText, "nonce", "", "session nonce")
 	fs.IntVar(&seconds, "keepalive", 60, "silence budget in seconds")
 	fs.StringVar(&root, "lock-root", "", "")
@@ -54,7 +58,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		return 2
 	}
 	nonce, err := wslockremote.ParseNonce(nonceText)
-	if err != nil || fs.NArg() != 0 || seconds <= 0 || seconds > 86400 {
+	if err != nil || fs.NArg() != 0 || seconds <= 0 || seconds > 86400 || listenLoopback && (acceptTTL <= 0 || acceptTTL > maxTunnelAcceptTTL) {
 		fmt.Fprintln(stderr, "invalid remote worker arguments")
 		return 2
 	}
@@ -67,7 +71,24 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, lockStopSignals()...)
 	defer signal.Stop(stops)
-	c := wslockremote.NewConn(stdin, stdout, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	go func() {
+		select {
+		case <-stops:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	controlInput, controlOutput := stdin, stdout
+	if listenLoopback {
+		tunnelConn, err := acceptLoopbackTunnel(ctx, stdout, acceptTTL)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer tunnelConn.Close()
+		controlInput, controlOutput = tunnelConn, tunnelConn
+	}
+	c := wslockremote.NewConn(controlInput, controlOutput, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
 	if err = c.Start(context.Background()); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -76,8 +97,6 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	go func() {
 		select {
 		case <-c.Done():
-			cancel()
-		case <-stops:
 			cancel()
 		case <-ctx.Done():
 		}

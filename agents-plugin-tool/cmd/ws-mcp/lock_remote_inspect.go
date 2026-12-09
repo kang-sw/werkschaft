@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,16 +57,14 @@ func remoteLockInspect(ctx context.Context, name string, request wslockremote.Co
 	}
 	opts := lockControllerOptions{Env: os.Environ(), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
 	opts.Remote.Binary = bin
-	if p.RemoteBinPath == "" {
-		opts.Remote.Platform = lockReadPlatform(p)
-		if p.OSHint != "" {
-			opts.Remote.Platform = lockPlatformHint{OS: p.OSHint}
+	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote)
+	var result json.RawMessage
+	if !needsBootstrap {
+		var miss bool
+		result, miss, err = attemptRemoteInspect(ctx, p, opts, request)
+		if !miss || ctx.Err() != nil {
+			return result, err
 		}
-		opts.Remote.Binary = lockCachePath(opts.Remote.Platform.OS)
-	}
-	result, miss, err := attemptRemoteInspect(ctx, p, opts, request)
-	if !miss || ctx.Err() != nil {
-		return result, err
 	}
 	_ = os.Remove(lockPlatformFile(p))
 	opts.Remote.Platform = lockPlatformHint{}
@@ -87,42 +83,21 @@ func attemptRemoteInspect(ctx context.Context, p wslockremote.Profile, opts lock
 	if err != nil {
 		return nil, false, err
 	}
-	ssh := opts.Remote.SSHProgram
-	if ssh == "" {
-		ssh = "ssh"
+	if opts.Remote.Binary == "" {
+		return nil, true, errors.New("remote worker binary cache path unresolved; bootstrap required")
 	}
-	cmd := exec.CommandContext(ctx, ssh, p.SSHArgs(opts.Remote.Binary, "lock-remote-worker", "--nonce", nonce.String(), "--keepalive", strconv.Itoa(int(p.Keepalive()/time.Second)))...)
-	cmd.Env = opts.Env
-	input, err := cmd.StdinPipe()
+	sess, miss, err := dialLockRemoteWorker(ctx, remoteWorkerDialRequest{
+		Profile: p, DetectedOS: opts.Remote.Platform.OS, Binary: opts.Remote.Binary, SSHProgram: opts.Remote.SSHProgram,
+		Env: opts.Env, Nonce: nonce, KeepaliveSec: int(p.Keepalive() / time.Second),
+		ConnOptions: wslockremote.ConnOptions{Keepalive: p.Keepalive()}, KillOnClose: true,
+	})
 	if err != nil {
-		return nil, false, err
+		return nil, miss, err
 	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		input.Close()
-		return nil, false, err
-	}
-	cmd.Stderr = io.Discard
-	if err = cmd.Start(); err != nil {
-		input.Close()
-		output.Close()
-		return nil, false, err
-	}
-	c := wslockremote.NewConn(output, input, nonce, wslockremote.ConnOptions{Keepalive: p.Keepalive()})
-	if err = c.Start(ctx); err != nil {
-		cancel()
-		_ = cmd.Wait()
-		return nil, false, err
-	}
+	defer sess.Close()
+	c := sess.Conn
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	defer func() {
-		stop()
-		_ = c.Close()
-		// Kill only our child PID; Wait reaps it. The worker has already completed
-		// its requested fence/snapshot before the response.
-		cancel()
-		_ = cmd.Wait()
-	}()
+	defer stop()
 	receive := func() (wslockremote.Control, error) {
 		select {
 		case <-ctx.Done():

@@ -20,6 +20,7 @@ import (
 
 type lockRemoteOptions struct {
 	SCPProgram                             string
+	SFTPProgram                            string
 	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
 	Binary                                 string
@@ -50,7 +51,7 @@ func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
 	if !lockPublishedVersion(version) {
 		return "", errors.New("unreleased controller build: set remote_bin_path in the remote profile to a target-native ws-mcp")
 	}
-	return lockCachePath(p.OSHint), nil
+	return lockCachePathForPlatform(lockPlatformHint{OS: p.OSHint}), nil
 }
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
