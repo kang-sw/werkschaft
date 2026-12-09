@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,5 +171,60 @@ func TestLockSessionPathRootEvidence(t *testing.T) {
 	got := d.lockSessionHierarchy("lead")
 	if !got.Detached || got.Branch != "" || got.Worktree != "wt" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLockSessionPathExecutingWorktreeAcrossLists(t *testing.T) {
+	for _, detached := range []bool{false, true} {
+		t.Run(map[bool]string{true: "detached-child", false: "attached-child"}[detached], func(t *testing.T) {
+			d, p, _ := lockPathFixture(t)
+			lead, child := "/work/wt-a", "/work/wt-detached"
+			branch := ""
+			worktree := "wt-detached"
+			if !detached {
+				lead, child = child, lead
+				branch = "impl/feature-x"
+				worktree = ""
+			}
+			d.addLockPathSession("lead", lead, "", "Lead")
+			d.addLockPathSession("child", child, "lead", "Worker")
+			domain := uuid.NewString()
+			p.Track(domain, execjob.LockMeta{ExecID: "exec_child", Owner: "child", Lane: "heavy", Profile: "builder"})
+			if err := p.Wake(wslockview.WakeMeta{Domain: domain, Lane: "heavy", Profile: "builder", Event: "running", Remote: json.RawMessage(`{"state":"running","holder":{"pid":7}}`)}); err != nil {
+				t.Fatal(err)
+			}
+			d.RecordLockFinished(execjob.LockFinish{Domain: uuid.NewString(), Lane: "heavy", ExecID: "exec_done", Owner: "child", Outcome: "pass", FinishedAt: time.Now()})
+			state, err := p.State()
+			view := d.locksView(state, err)
+			if len(view.Active) != 1 || len(view.History) != 1 {
+				t.Fatal(view)
+			}
+			want := &lockSessionPath{RootDir: "devenv", Branch: branch, Detached: detached, Worktree: worktree, LeadLabel: "Lead", Subagents: []string{"Worker"}}
+			for name, item := range map[string]lockTimelineItem{"active": view.Active[0], "history": view.History[0]} {
+				if !reflect.DeepEqual(item.SessionPath, want) {
+					t.Fatalf("%s: %+v want %+v", name, item.SessionPath, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLockSessionPathWindowsCachedRootIdentity(t *testing.T) {
+	for _, cache := range []*sync.Map{&worktreeMains, &railFallbacks} {
+		t.Run(map[*sync.Map]string{&worktreeMains: "main", &railFallbacks: "rail"}[cache], func(t *testing.T) {
+			key := `D:\Repos\Review-Custom-Wt`
+			cache.Store(key, "D:/Repos/MyApp")
+			t.Cleanup(func() { cache.Delete(key) })
+			d, _, _ := lockPathFixture(t)
+			for _, project := range []string{"d:/repos/review-custom-wt", `d:\REPOS\REVIEW-CUSTOM-WT`, "D:/Repos/Review-Custom-Wt/"} {
+				if got := d.lockRepoRoot(Registration{Project: project}); got != "D:/Repos/MyApp" {
+					t.Fatalf("%s: %q", project, got)
+				}
+			}
+		})
+	}
+	d, _, _ := lockPathFixture(t)
+	if got := d.lockRepoRoot(Registration{Project: `D:\Repos\.WS-WORKTREES\MyApp\wt-name`}); got != "MyApp" {
+		t.Fatal(got)
 	}
 }
