@@ -48,6 +48,8 @@ function makeFakeElement(tag, opts = {}) {
     hidden: !!opts.hidden,
     parentNode: null,
     children,
+    style: (() => { const props = new Map(); return { setProperty(k, v) { props.set(String(k), String(v)); }, removeProperty(k) { props.delete(String(k)); }, getPropertyValue(k) { return props.has(String(k)) ? props.get(String(k)) : ""; } }; })(),
+    get isConnected() { for (let n = el; n; n = n.parentNode) if (n._connRoot) return true; return false; },
     _rect: opts.rect || { left: 0, top: 0, width: 100, height: 24, right: 100, bottom: 24 },
     _ctxLog: { clears: 0, fills: 0, strokes: 0, arcs: [], texts: [] },
     classList: {
@@ -158,10 +160,19 @@ function createHarness(opts = {}) {
       if (!docListeners[ev]) return;
       docListeners[ev] = docListeners[ev].filter(f => f !== fn);
     },
+    contains(node) {
+      for (let n = node; n; n = n.parentNode) if (n === doc || n._connRoot) return true;
+      return false;
+    },
     dispatchEvent(ev) {
       (docListeners[ev.type] || []).slice().forEach(fn => fn(ev));
     }
   };
+  // Fake connected-tree roots: hold-confirm.js checks isConnected and the
+  // WsHoldConfirm delegate checks container.contains for the live DOM subtree.
+  root._connRoot = true;
+  grid._connRoot = true;
+  doc.body._connRoot = true;
 
   let reducedMatches = !!opts.reducedMotion;
   const mqlListeners = [];
@@ -203,6 +214,9 @@ function createHarness(opts = {}) {
     removeEventListener(ev, fn) {
       if (!winListeners[ev]) return;
       winListeners[ev] = winListeners[ev].filter(f => f !== fn);
+    },
+    dispatchEvent(ev) {
+      (winListeners[ev.type] || []).slice().forEach(fn => fn(ev));
     }
   };
 
@@ -274,6 +288,11 @@ function createHarness(opts = {}) {
     console
   };
   win.window = win;
+  // hold-confirm.js installs frame-lifetime window/document listeners at load
+  // (never torn down); load it first and baseline them so engine listener
+  // accounting below measures only what the motion engine adds and removes.
+  vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "hold-confirm.js"), "utf8"), sandbox);
+  const engineListenerBaseline = [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0);
   vm.runInNewContext(motionSource, sandbox);
 
   const overlay = grid.children.find(c => c.className === "d-conv-motion-overlay");
@@ -354,7 +373,7 @@ function createHarness(opts = {}) {
     boot() { bootHooks.forEach(fn => fn()); },
     timers,
     flushTimers() { const pending = [...timers.values()]; timers.clear(); frameDeadlines.clear(); pending.forEach(fn => fn()); },
-    listenerCount() { return [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0) + convo.listenerCount(); },
+    listenerCount() { return [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0) - engineListenerBaseline + convo.listenerCount(); },
     observedCount: () => observed,
     doc,
     win,
@@ -516,7 +535,7 @@ test("+m popup is omitted when exact tokens did not advance or only ~ estimate e
   h.engine.destroy();
 });
 
-test("0 rAF enforced on hover mute, Settings OFF, visibilitychange hidden, prefers-reduced-motion, and stale busy state", async t => {
+test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mute), Settings OFF, visibilitychange hidden, prefers-reduced-motion, and stale busy state", async t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
   const clive = h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "t4", turnTokens: 400, hasActivity: true });
@@ -525,10 +544,30 @@ test("0 rAF enforced on hover mute, Settings OFF, visibilitychange hidden, prefe
   const muteBtn = act.querySelector("[data-motion-mute]");
   assert.ok(muteBtn, "inline hover mute button injected inside .activity");
   assert.equal(act.getAttribute("data-motion-active"), "1");
+  assert.ok(h.win.WsHoldConfirm, "hold-confirm.js loaded into the harness sandbox");
 
-  // 1. Clicking inline hover "모션 끄기" cancels rAF, hides canvas, switches to static dot, and syncs Settings + localStorage
+  // 1a. A plain short click on the inline "모션 끄기" pill must NEVER mute (hold-gated).
   h.doc.dispatchEvent({ type: "click", target: muteBtn, preventDefault() {}, stopPropagation() {} });
-  assert.equal(h.rafQueue.size, 0, "hover mute immediately cancels rAF to 0");
+  assert.equal(h.rafQueue.size, 1, "plain click must not cancel rAF");
+  assert.equal(h.engine.getState().enabled, true, "plain click must not disable Extra Motion");
+  assert.equal(h.storageMap.has("ws.dashboard.extraMotion"), false, "plain click must not persist off");
+
+  // 1b. Early release (<1000ms) must not mute either.
+  h.doc.dispatchEvent({ type: "pointerdown", target: muteBtn, button: 0, isPrimary: true, pointerId: 7, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
+  assert.ok(muteBtn.classList.contains("d-hold-active"), "pointerdown arms the 1s hold bar");
+  await new Promise(r => setTimeout(r, 60));
+  h.win.dispatchEvent({ type: "pointerup", pointerId: 7, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
+  assert.equal(h.rafQueue.size, 1, "early release (<1000ms) must not cancel rAF");
+  assert.equal(h.engine.getState().enabled, true, "early release must not disable Extra Motion");
+  assert.equal(muteBtn.classList.contains("d-hold-active"), false, "early release clears hold visuals");
+
+  // 1c. A full 1000ms hold released inside bounds turns motion off: rAF -> 0,
+  // canvas hidden, static dot fallback, Settings + localStorage synced.
+  h.doc.dispatchEvent({ type: "pointerdown", target: muteBtn, button: 0, isPrimary: true, pointerId: 8, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 1100));
+  assert.equal(muteBtn.getAttribute("data-hold-state"), "ready", "full 1000ms hold arms ready state");
+  h.win.dispatchEvent({ type: "pointerup", pointerId: 8, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
+  assert.equal(h.rafQueue.size, 0, "1s hold + release cancels rAF to 0");
   assert.equal(h.engine.getState().canvasHidden, true);
   assert.equal(h.storageMap.get("ws.dashboard.extraMotion"), "off");
   assert.equal(h.gmenuBtnOff.getAttribute("aria-pressed"), "true");

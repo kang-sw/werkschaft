@@ -2283,7 +2283,7 @@
   "js.monitors.one": "мониторов: {0}",
   "js.monitors.other": "мониторов: {0}",
   "js.motion.off": "Откл. анимацию",
-  "js.motion.off.title": "Отключить Extra Motion (можно снова включить в настройках)",
+  "js.motion.off.title": "Удерживайте 1 с, чтобы отключить Extra Motion (можно снова включить в настройках)",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",

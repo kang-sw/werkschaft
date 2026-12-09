@@ -2283,7 +2283,7 @@
   "js.monitors.one": "{0} moniteur",
   "js.monitors.other": "{0} moniteurs",
   "js.motion.off": "Couper l’animation",
-  "js.motion.off.title": "Désactiver Extra Motion (réactivable dans les paramètres)",
+  "js.motion.off.title": "Maintenir 1 s pour désactiver Extra Motion (réactivable dans les paramètres)",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",
