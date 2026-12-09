@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -195,4 +196,16 @@ func startPageFixture(t *testing.T, options ...func(*DaemonOptions)) *pageFixtur
 		return f.d.Index().Loaded() && live && board
 	})
 	return f
+}
+
+// Clear host connection and resource overrides before fixture options run. Tests
+// may explicitly set their own values in an option after this boundary.
+func sanitizeDashboardFixtureEnv(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "WS_") || strings.HasPrefix(key, "WERKSCHAFT_") {
+			t.Setenv(key, "")
+		}
+	}
 }
