@@ -444,8 +444,16 @@ func TestFSBasenameClassCompatibility(t *testing.T) {
 
 func TestFSReadCutRemedyReplyBudget(t *testing.T) {
 	fx := newFSFixture(t, "codex")
-	mustWrite(t, fx.root, "budget.txt", strings.Repeat("skip\n", 1000)+strings.Repeat(strings.Repeat("x", 513)+"\n", 20))
-	text, failed := fx.call("fs.read", map[string]any{"path": "budget.txt", "offset": 1000})
+	// This reaches 4099 reply bytes without reserving the remedy alongside
+	// the truncation note: eight displayed lines alone occupy 3936 bytes.
+	var content strings.Builder
+	content.WriteString(strings.Repeat(string(rune(10)), 10000))
+	for _, size := range []int{513, 500, 500, 500, 500, 500, 500, 334, 512} {
+		content.WriteString(strings.Repeat("x", size))
+		content.WriteByte(10)
+	}
+	mustWrite(t, fx.root, "budget.txt", content.String())
+	text, failed := fx.call("fs.read", map[string]any{"path": "budget.txt", "offset": 10000})
 	if failed || len(text) > fsResultBudget || !strings.Contains(text, `format: "json"`) || !strings.Contains(text, "continue with offset=") {
 		t.Fatalf("reply bytes %d: %v %s", len(text), failed, text)
 	}
