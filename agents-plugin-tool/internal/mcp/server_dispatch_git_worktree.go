@@ -112,9 +112,9 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 		return toolTextResponse(id, "", err)
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, wsrationale.JSON(result), nil)
+		return toolTextResponse(id, wsrationale.FormatJSONBounded(result, 32767)+"\n", nil)
 	}
-	return toolTextResponse(id, wsrationale.FormatText(result), nil)
+	return toolTextResponse(id, wsrationale.FormatTextBounded(result, 32768), nil)
 }
 
 func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]any) response {
