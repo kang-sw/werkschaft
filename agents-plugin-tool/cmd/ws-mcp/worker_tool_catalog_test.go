@@ -39,7 +39,7 @@ func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
 	}
 
 	for _, cause := range []wsagent.RestoreCause{wsagent.RestoreCompaction, wsagent.RestoreRestart} {
-		restored, err := renderWorkerRestoreBundle(render, root, key, cause, nil, allowed, wsagent.PermissionReadOnly)
+		restored, err := renderWorkerRestoreBundle(render, root, key, cause, nil, allowed, wsagent.PermissionReadOnly, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,6 +136,12 @@ func TestWorkerToolCatalogForwardingProjectsRoleDelegateAgentTools(t *testing.T)
 	handlerBlock, err := renderWorkerToolCatalog(mcp.HostedRender{Harness: wsagent.BackendClaude}, root, key, wsagent.AgentWSTools, wsagent.PermissionWorkdirWrite, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, cause := range []wsagent.RestoreCause{wsagent.RestoreCompaction, wsagent.RestoreRestart} {
+		restored, err := renderWorkerRestoreBundle(mcp.HostedRender{Harness: wsagent.BackendClaude}, root, key, cause, nil, wsagent.AgentWSTools, wsagent.PermissionWorkdirWrite, true)
+		if err != nil || !strings.Contains(restored, handlerBlock) {
+			t.Fatalf("forwarding catalog/hash mismatch: %v\n%s", err, restored)
+		}
 	}
 	for _, want := range []string{"namespace agent {", "function spawn(", "function spawn_playbook(", "function spawn_batch(", "function list(", "ws.agent.tiers"} {
 		if !strings.Contains(handlerBlock, want) {

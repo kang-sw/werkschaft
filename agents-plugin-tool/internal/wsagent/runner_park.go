@@ -437,6 +437,9 @@ func (c *conv) maybePark() bool {
 	c.parkedOut = true
 	c.syncStateLocked()
 	delete(r.convs, rec.ReplyID)
+	if r.escalations != nil {
+		r.escalations.forgetRoot(rec.ReplyID)
+	}
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}

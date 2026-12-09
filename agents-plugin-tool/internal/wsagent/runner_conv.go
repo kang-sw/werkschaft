@@ -163,6 +163,7 @@ type conv struct {
 	actionNeeded string
 	// Worker permission projection is transient. Explicit selection lives in
 	// permission.json; a legacy-derived value is recomputed at each launch.
+	workerForwards         bool
 	workerAllowedTools     []string
 	workerPermissionLevel  PermissionLevel
 	workerPermissionSource string

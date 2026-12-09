@@ -22,6 +22,9 @@ func (c *conv) finishClose() {
 	c.stopIdleCompactionNudgeTimer()
 	c.syncHost(false)
 	c.stopProcess("")
+	if c.r.escalations != nil {
+		c.r.escalations.forgetRoot(c.rec.ReplyID)
+	}
 	if !c.rec.Lead && c.proc == nil && c.rec.HolderID == "" {
 		rec := c.record()
 		if c.r.discardChildNativeSession(&rec, c.r.opts.Now()) {

@@ -304,6 +304,7 @@ func (b *RootEscalationBroker) Close() {
 	b.mu.Lock()
 	b.closed = true
 	clear(b.latestGen)
+	clear(b.stoppedRoots)
 	entries := b.takeMatching(func(*escalationEntry) bool { return true })
 	b.mu.Unlock()
 	for _, e := range entries {
@@ -354,6 +355,14 @@ func (b *RootEscalationBroker) PendingForChild(child string) int {
 
 // rootStarted reopens admission only when a fresh process has been installed.
 func (b *RootEscalationBroker) rootStarted(root string) {
+	b.mu.Lock()
+	delete(b.stoppedRoots, root)
+	b.mu.Unlock()
+}
+
+// forgetRoot releases the fence when the resident lifecycle ends. Stale child
+// observations can only retire their own submission, never answer as root.
+func (b *RootEscalationBroker) forgetRoot(root string) {
 	b.mu.Lock()
 	delete(b.stoppedRoots, root)
 	b.mu.Unlock()

@@ -212,7 +212,7 @@ declare namespace ws {
     /**
      * Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It is restored with the session key after compaction or resume via workflow_state; clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.
      * @tier 1
-     * @brief Store session context or apply a JSON Merge Patch. Use note.write for facts future sessions need.
+     * @brief Store session context or apply JSON Merge Patch. Use note.write for durable facts.
      */
     function set(args: {
       /**

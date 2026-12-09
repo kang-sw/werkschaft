@@ -888,6 +888,9 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	r.mu.Lock()
 	if r.convs[id] == expected {
 		delete(r.convs, id)
+		if r.escalations != nil {
+			r.escalations.forgetRoot(id)
+		}
 		r.liveOwners.CompareAndDelete(id, expected)
 		r.storeHydratedClosedLocked(closedRec, st)
 		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
@@ -964,6 +967,9 @@ func (r *Runner) closeOne(id string) (State, error) {
 	r.mu.Lock()
 	if c, ok := r.convs[id]; ok {
 		delete(r.convs, id)
+		if r.escalations != nil {
+			r.escalations.forgetRoot(id)
+		}
 		r.liveOwners.CompareAndDelete(id, c)
 		r.storeHydratedClosedLocked(closedRec, st)
 		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
