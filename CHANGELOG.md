@@ -169,6 +169,7 @@
   render for round two of a two-round budget (one pass for lite review).
 
 ### Removed
+- **The `lead-use-mailbox` and `lead-check-blockers` skills.** The blocker check is now a bullet in the workflow manual's `### Discussion` section and peer-lead mail guidance its `### Peer leads` section; the standalone wake-on-mail procedure is dropped. Older installed shims that still read either playbook get a short retirement redirect (Compatibility: T0).
 - **The `review-adjudicator`, `implementer-relay`, and `implementer-elevated`
   delegate playbooks.** The two-round worker-owned review model left all three
   with no caller; only their own render tests kept them alive. They are gone
@@ -181,6 +182,9 @@
   it. `route.resolve_implement` keeps the shared fact-parsing helpers.
 
 ### Fixed
+- **Hosted lead recovery guidance.** Leads without ws skills are no longer told
+  to invoke `/lead-revive` after compaction; their workflow manual points at the
+  session state delivered by the host.
 - **Durable (`werk`) MCP sessions inherit the daemon's cleaned environment.**
   Worker and lead `ProcessDurable` launches now populate their MCP session
   hello with the daemon's environment (`PATH`, `HOME`, `USERPROFILE`,

@@ -142,9 +142,6 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 	switch ref.Stem {
 	case "fresh-read-doc-auditor":
 		context = map[string]string{"TargetFiles": "the target paths or excerpts in the task prompt"}
-	case mailboxWaitPlaybookName:
-		// This command is executed by the child, so it must use the child key.
-		context = map[string]string{"MailboxWaitCommand": mailboxWaitCommandGeneric}
 	}
 	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,

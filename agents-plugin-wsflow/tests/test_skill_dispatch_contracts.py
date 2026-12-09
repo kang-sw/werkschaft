@@ -22,16 +22,16 @@ EXPECTED_LEAD_SKILLS = {
     "lead-tune",
     "lead-revive",
     "lead-audit-doc",
-    "lead-use-mailbox",
     "lead-coauthor-paged-document",
     "lead-workflow-manual",
-    "lead-check-blockers",
     "lead-proceed",
 }
 
 # Retired names stay absent from canonical skills and playbooks. The retained
 # lead-proceed compatibility alias is checked by the wsflow bundle contract.
 RETIRED_SKILL_NAMES = (
+    "lead-use-mailbox",
+    "lead-check-blockers",
     "lead-discuss",
     "lead-add-rule",
     "lead-prefer-subagent",
@@ -267,9 +267,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         # playbook body only when the attribute names the skill being expanded,
         # so a block naming another playbook would silently stay a model read.
         # lead-revive is inline and lead-proceed aliases lead-run, so neither
-        # has an own-playbook block. lead-use-mailbox
-        # has one like every other shim: the mod replaces the key in its
-        # key-specific wait command with a placeholder before inlining it.
+        # has an own-playbook block. Other shims inline their matching body.
         no_block = {"lead-revive", "lead-proceed"}
         offenders = []
         for skill in sorted(EXPECTED_LEAD_SKILLS):

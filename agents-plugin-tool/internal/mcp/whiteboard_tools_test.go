@@ -884,6 +884,8 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 	for _, want := range []string{
 		"### Whiteboard",
 		"The whiteboard is your primary channel for what you ask the user.",
+		"Use `wb:reply` for short direct answers (~1 paragraph), a topic's `state` panel for durable current state, and other `wb:panel` entries for longer explanations or substantial discussion.",
+		"Fixed-format output lines a playbook mandates (for example `Ticket: <path>`) stay in the terminal.",
 		// Explanations moved to chat with the Now slot; the mandate and the
 		// playbook's each-turn rule must agree on it.
 		"While the user is watching the board (the playbook's Each turn rule says when), progress and explanations go on it too and the chat does not repeat what the board holds; otherwise the chat carries them as usual.",

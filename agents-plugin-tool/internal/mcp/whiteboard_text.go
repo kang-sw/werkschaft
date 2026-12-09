@@ -28,18 +28,19 @@ const (
 		"  Mirror settled answers via `wb:answer` and ticket; omit standalone chat ODQ response block."
 
 	whiteboardManualMandate = "### Whiteboard\n\n" +
-		"The whiteboard is your primary channel for what you ask the user. Every item\n" +
-		"you ask of the user (discussion items and Open Decision Queue items) goes on\n" +
-		"the whiteboard through `{{ns}}/whiteboard.update`. Short direct answers (~1 paragraph) use `wb:reply`; durable current state goes\n" +
-		"in a topic's `state` panel, and any longer explanation or substantial discussion goes in other `wb:panel` entries. While the user is watching the board (the\n" +
+		"The whiteboard is your primary channel for what you ask the user. Every\n" +
+		"discussion and Open Decision Queue item you ask goes on it through\n" +
+		"`{{ns}}/whiteboard.update`. Use `wb:reply` for short direct answers (~1 paragraph),\n" +
+		"a topic's `state` panel for durable current state, and other `wb:panel` entries\n" +
+		"for longer explanations or substantial discussion. While the user is watching the board (the\n" +
 		"playbook's Each turn rule says when), progress and explanations go on it\n" +
 		"too and the chat does not repeat what the board holds; otherwise the chat\n" +
 		"carries them as usual.\n\n" +
 		"- Asks a skill or the project reserves for the user (the next-step handoff\n" +
 		"  of `{{ns}}:lead-review`, the publish confirmation of `{{ns}}:lead-ship`,\n" +
 		"  Approval Protocol asks) remain asks, shown on the whiteboard.\n" +
-		"- Output lines a playbook mandates in a fixed format (for example\n" +
-		"  `Ticket: <path>`) stay in the terminal.\n\n" +
+		"- Fixed-format output lines a playbook mandates (for example `Ticket: <path>`)\n" +
+		"  stay in the terminal.\n\n" +
 		"The rest of this section is the `whiteboard` playbook.\n"
 )
 

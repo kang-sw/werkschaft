@@ -226,22 +226,48 @@ func TestReservedToolVarNamesContainsRequiredNames(t *testing.T) {
 // Golden print: migrated internal procedure playbooks (real rsrc tree)
 // ---------------------------------------------------------------------------
 
-// TestPlaybookPrintGoldenLeadCheckBlockers verifies lead-check-blockers
-// resolves from the real rsrc tree and contains procedure body text.
-func TestPlaybookPrintGoldenLeadCheckBlockers(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
-	s := newTestServerWithHarness(t, "claude")
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-check-blockers", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-	if strings.TrimSpace(body) == "" {
-		t.Fatal("lead-check-blockers rendered empty")
-	}
-	// delegates:false — continuity tip must NOT appear.
-	if strings.Contains(body, "Continuity tip") {
-		t.Errorf("body %q: delegation tip must not appear for delegates:false playbook", body)
+// TestRetiredLeadUtilityReads keeps older skill shims usable without resources,
+// in both runtime namespaces and with or without hosted playbook commands.
+func TestRetiredLeadUtilityReads(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		for _, commands := range []bool{false, true} {
+			for _, tc := range []struct{ name, title, section string }{
+				{"lead-check-blockers", "Check Blockers", "### Discussion"},
+				{"lead-use-mailbox", "Use Mailbox", "### Peer leads"},
+			} {
+				t.Run(fmt.Sprintf("%s/commands=%t/%s", namespace, commands, tc.name), func(t *testing.T) {
+					t.Setenv(envNamespace, namespace)
+					s := newTestServerWithHarness(t, "claude")
+					t.Cleanup(s.Close)
+					s.descriptor.playbookCommands = commands
+					body, err := s.readPlaybook(tc.name, "", nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ref := namespace + ":" + tc.name
+					if commands {
+						ref = "/" + tc.name
+					}
+					for _, want := range []string{"# " + tc.title + " (Retired)", "`" + ref + "`", tc.section, s.runtimeNamespace() + "/workflow_manual"} {
+						if !strings.Contains(body, want) {
+							t.Errorf("redirect missing %q:\n%s", want, body)
+						}
+					}
+					if tc.name == "lead-use-mailbox" {
+						for _, want := range []string{s.runtimeNamespace() + "/doc", "`" + mailboxWaitCommandGeneric + "`"} {
+							if !strings.Contains(body, want) {
+								t.Errorf("mailbox redirect missing %q: %s", want, body)
+							}
+						}
+					} else if !strings.Contains(body, "**Blocker check**") {
+						t.Errorf("redirect lost blocker check: %s", body)
+					}
+					if strings.Contains(body, "{{") || strings.Contains(body, "Continuity tip") {
+						t.Fatalf("redirect must be rendered without delegation: %s", body)
+					}
+				})
+			}
+		}
 	}
 }
 

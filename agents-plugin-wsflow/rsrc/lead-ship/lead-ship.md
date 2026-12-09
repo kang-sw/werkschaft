@@ -54,32 +54,30 @@ review-track tip to the candidate SHA before starting a review.
      `{{.SkillNamespace}}:lead-review` in release-gate mode over
      `<base>..<candidate SHA>`.
    - neither → stop.
-4. Before relying on an existing `concern` within the proposed release,
-   check its recorded dispositions and known findings, including concerns
-   preceding a later clearing stamp. Ask once about any unclear release
-   disposition. Keep affected commits ineligible while findings remain
-   unresolved, even if the ledger frontier has advanced past them.
-   With a usable frontier, review any remaining range from the frontier head
-   to the candidate SHA in release-gate mode. An empty range uses the frontier
-   as the eligible cut. If review finds no later cut, retain the usable frontier
-   as an earlier option.
-5. Consume the terminal review result: reviewed SHA, eligible cut SHA, and
-   open finding IDs. Pin the eligible SHA. A full cut clears the candidate.
-   For a cut-point release, the cut must advance the release target. An
-   earlier eligible cut requires the configured cut-point flow. At a blocked stop,
-   present the eligible earlier cut, if any, a revised repair scope for
-   explicit approval, or a hold. Keep any explicit gate override separate
-   from the verdict and pin the review-track tip at override time. An
-   explicit step-3 bootstrap uses that same override path.
+4. Before relying on an existing `concern` in the proposed release, including
+   one preceding a later clearing stamp, check its recorded dispositions and
+   known findings and ask once about any unclear release disposition; commits
+   with unresolved findings stay ineligible even past the ledger frontier.
+   With a usable frontier, review any remaining range from the frontier head to
+   the candidate SHA in release-gate mode. An empty range makes the frontier the
+   eligible cut; if review finds no later cut, the frontier stays an earlier
+   option.
+5. Pin the eligible cut SHA from the terminal review result; a full cut clears
+   the candidate. A cut-point release's cut must advance the release target; an
+   earlier eligible cut requires the configured cut-point flow. At a blocked
+   stop, present the eligible earlier cut if any, a revised repair scope for
+   explicit approval, or a hold. An explicit gate override, including a step-3
+   bootstrap, stays separate from the verdict and pins the review-track tip at
+   override time.
 6. The gate calls no `review.stamp`. The marker moves only through the step-3
    bootstrap and lead-review; any other override leaves it where it was.
 
 ## Execute
 
-1. Spawn a ship handler.
+1. Spawn a ship handler with the task block below.
 
    <!-- ws:hosted-only:start -->
-   For hosted delegation when current discovery advertises the tool, call
+   When current discovery advertises the tool, call
    `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ship-handler",
    session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
    On a capability miss use the workflow manual's bundled launch fallback.
@@ -87,18 +85,15 @@ review-track tip to the candidate SHA before starting a review.
 
    For native delegation or the hosted fallback, call
    `{{.McpNamespace}}/playbook.render(name: "ship-handler", session_key:
-   <your key>)` and launch with its path, tier, and returned bindings. A native
-   prompt starts with `Read <rendered-path> as your system prompt.`
-
-   Task block:
+   <your key>)` and launch per the workflow manual's `### Spawning helpers`.
 
    ```text
    Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
    Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
    ```
 
-   It runs the config's steps in the config's order and returns version,
-   tag, and each command's full output. `blocked` on a step that needs a
+   It runs the config's steps in order and returns version, tag, and each
+   command's full output. `blocked` on a step that needs a
    capability only you hold, such as a lead-only tool → run that step, send
    its output to the same agent, and it continues from there.
    List any reader-facing release prose step in `Lead steps:`; when `blocked`
@@ -119,8 +114,8 @@ review-track tip to the candidate SHA before starting a review.
 
 ## Stops
 
-The release-gate decision; the publish confirmation, which also covers the
-tag push; any other push of a tag or branch.
+The release-gate decision; the publish confirmation; any other push of a tag
+or branch.
 
 ## Output
 

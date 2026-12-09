@@ -572,14 +572,6 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 	// Override lookup is built for any present session_key (shared helper with
 	// the playbook.read path); it is independent of the lead-gate.
 	renderSessionKey, _ := args["session_key"].(string)
-	// Supply {{.MailboxWaitCommand}} on the render path too, gated on the one
-	// stem that substitutes it: without this an off-contract
-	// playbook.render of that stem fails closed with ErrUnprovidedVar (the
-	// reserved implicit var is declared but unprovided). The stem is not
-	// render-eligible, so this never feeds the wsflow free-text bridge.
-	if name == mailboxWaitPlaybookName {
-		callerContext = s.injectMailboxWaitCommand(callerContext, renderSessionKey)
-	}
 	renderOverrideLookup, err := buildOverrideLookup(s, renderSessionKey)
 	if err != nil {
 		return toolTextResponse(id, "", err)
