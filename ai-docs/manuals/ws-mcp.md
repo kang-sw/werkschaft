@@ -2896,6 +2896,8 @@ By contrast, the `exec.lock_profiles` config setting only configures SSH remote 
 
 ### Remote SSH Profiles (`exec.lock_profiles`), Windows Transport, Guards, and Filtered Fetch
 
+Windows drive-letter `remote_root` paths accept both `/` and `\` separators; the worker canonicalizes separators before validation. Trailing separators (except the drive root), repeated separators, and `.` or `..` components remain invalid. Detached pruning receives this canonical root; direct prune CLI calls require native clean spelling.
+
 In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports eight optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
 
 - `control_transport`: `""` (auto-selects `"tunnel"` when the target OS is Windows via `os_hint: "windows"` or cached platform detection, else `"stdio"`), `"stdio"`, or `"tunnel"`. Windows profiles that specify an explicit `remote_bin_path` must set `os_hint: "windows"` or `control_transport: "tunnel"` so initial runs (before the platform cache file exists) do not default to `stdio`.

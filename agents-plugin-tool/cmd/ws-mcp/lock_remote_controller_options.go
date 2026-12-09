@@ -250,8 +250,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
 	s.GuardProcesses = append([]string(nil), p.GuardProcesses...)
 	s.GuardOverrideFile = p.GuardOverrideFile
-	if !opts.Remote.Probe && !opts.Remote.Hold {
+	if !opts.Remote.Hold {
 		s.MaxCPUCount = p.MaxCPUCount
+	}
+	if !opts.Remote.Probe && !opts.Remote.Hold {
 		s.RemoteLinks, err = wslockremote.ValidateRemoteLinks(p.RemoteLinks)
 		if err != nil {
 			return p, s, err

@@ -116,7 +116,7 @@ func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
 		if mode != wslockremote.ModeHold && (start.Env["REMOTE_OVERRIDE"] != "caller" || start.Env["ONLY_PROFILE"] != "yes") {
 			t.Fatal(start.Env)
 		}
-		if mode == wslockremote.ModeRun && (start.MaxCPUCount != 3 || !reflect.DeepEqual(start.RemoteLinks, p.RemoteLinks)) {
+		if (mode != wslockremote.ModeHold && start.MaxCPUCount != 3) || (mode == wslockremote.ModeRun && !reflect.DeepEqual(start.RemoteLinks, p.RemoteLinks)) {
 			t.Fatal(start)
 		}
 	}

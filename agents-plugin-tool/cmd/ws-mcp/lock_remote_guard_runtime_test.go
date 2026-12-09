@@ -144,7 +144,15 @@ func TestRemoteGuardRunInFlightFencesImmediately(t *testing.T) {
 	if !strings.HasPrefix(ready, "READY ") {
 		t.Fatal(ready)
 	}
-	clock.waitTimer(t, remoteGuardPollInterval)
+	timer := clock.waitTimer(t, remoteGuardPollInterval)
+	for i := 0; i < 2; i++ {
+		clock.advanceTimers(t, p.done, remoteGuardPollInterval)
+		wstestutil.Wait(t, "guard timer rearmed", func() (bool, string) {
+			timer.mu.Lock()
+			defer timer.mu.Unlock()
+			return !timer.fired, "waiting for Reset after clean poll"
+		})
+	}
 	active.Store(true)
 	clock.advanceTimers(t, p.done, remoteGuardPollInterval)
 	fetching := p.state(t, "fetching")

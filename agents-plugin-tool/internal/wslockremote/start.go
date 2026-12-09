@@ -3,6 +3,7 @@ package wslockremote
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -10,8 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
-// ValidateStart canonicalizes only the lane and relative paths. Root spelling
-// must already be clean on the target OS; a controller never cleans for it.
+// ValidateStart canonicalizes lane, relative paths and Windows drive separators.
+// Root components must already be clean on the target OS.
 func ValidateStart(s *Control) error {
 	var err error
 	s.Lane, err = wslock.NormalizeLane(s.Lane)
@@ -26,6 +27,10 @@ func ValidateStart(s *Control) error {
 		if err := wslock.ValidateLane(token); err != nil {
 			return fmt.Errorf("unsafe workspace segment: %w", err)
 		}
+	}
+	s.RemoteRoot, err = normalizeStartRoot(s.RemoteRoot, runtime.GOOS)
+	if err != nil {
+		return err
 	}
 	if !filepath.IsAbs(s.RemoteRoot) || filepath.Clean(s.RemoteRoot) != s.RemoteRoot ||
 		strings.ContainsRune(s.RemoteRoot, 0) {
@@ -143,4 +148,20 @@ func ValidateStart(s *Control) error {
 // that receiver cannot create a link before its target exists.
 func RemoteHasRsync(goos string, look func() string) bool {
 	return goos != "windows" && look() != ""
+}
+
+// normalizeStartRoot changes separators only; cleaning would hide unsafe input.
+func normalizeStartRoot(root, goos string) (string, error) {
+	if goos != "windows" || len(root) < 3 || root[1] != ':' || !((root[0] >= 'A' && root[0] <= 'Z') || (root[0] >= 'a' && root[0] <= 'z')) || (root[2] != '/' && root[2] != '\\') {
+		return root, nil
+	}
+	root = strings.ReplaceAll(root, "/", `\`)
+	if len(root) > 3 {
+		for _, part := range strings.Split(root[3:], `\`) {
+			if part == "" || part == "." || part == ".." {
+				return "", fmt.Errorf("remote_root must be an absolute clean path")
+			}
+		}
+	}
+	return root, nil
 }

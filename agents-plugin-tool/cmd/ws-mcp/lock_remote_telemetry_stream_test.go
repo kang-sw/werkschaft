@@ -209,3 +209,29 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 		t.Fatalf("bootstrap platform=%+v", hint)
 	}
 }
+
+func TestTelemetryWindowsCachedBinary(t *testing.T) {
+	f := telemetryStreamFixture(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: "windows"}
+	hint := lockPlatformHint{OS: "windows", Arch: "amd64", CacheRoot: `C:\Users\builder\AppData\Local`}
+	lockWritePlatform(p, hint)
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+	// Failure to launch SSH occurs before a peer can invalidate the cache.
+	remote := f.opts.Remote
+	remote.SSHProgram = filepath.Join(t.TempDir(), "missing-ssh")
+	if err := streamRemoteTelemetry(context.Background(), "build", func(wslockremote.TelemetryFrame) {}, remote); err == nil {
+		t.Fatal("missing SSH succeeded")
+	}
+	if got := lockReadPlatform(p); got != hint {
+		t.Fatalf("cache changed: %+v", got)
+	}
+	if prepareLockRemoteAttemptBinary(p, &remote) || remote.Binary != lockCachePathForPlatform(hint) || remote.Platform != hint {
+		t.Fatalf("cached Windows binary: %+v", remote)
+	}
+	p.OSHint = "linux"
+	if prepareLockRemoteAttemptBinary(p, &remote) || remote.Platform.OS != "linux" || remote.Platform.CacheRoot != "" {
+		t.Fatalf("stale Windows cache reused: %+v", remote)
+	}
+}

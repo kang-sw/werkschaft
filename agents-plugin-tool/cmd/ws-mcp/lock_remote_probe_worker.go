@@ -155,7 +155,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 	defer input.Close()
 	defer writer.Close()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, outW, errW
-	tree, err := startRemoteProbeTree(cmd, s.Domain)
+	tree, err := startRemoteProbeTree(cmd, s.Domain, s.MaxCPUCount, sendNotice)
 	if err != nil {
 		remoteError(c, "probe_breaker", err)
 		return 1
