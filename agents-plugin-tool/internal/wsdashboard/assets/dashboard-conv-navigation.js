@@ -743,5 +743,3 @@
     }
     scheduleUserJump();
   }
-
-  // --- closed topics past the board cap: dashboard-conv-closed.js -----------

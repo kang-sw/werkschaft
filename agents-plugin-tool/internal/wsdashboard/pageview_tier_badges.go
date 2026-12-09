@@ -28,8 +28,9 @@ func resolveTierBadge(slug string, badges wsconfig.TierRoutingBadges) *TierBadge
 }
 
 // tierBadgeCache holds one immutable Global map, shared across project roots.
-// Loaders alone touch disk; each render takes one snapshot and reuses it for
-// every row. A cold or invalidated entry renders the ordinary harness emblem.
+// Loads read the watched in-memory wsconfig snapshot, with no disk reads on
+// unchanged refreshes; each render reuses one snapshot for every row.
+// A cold or invalidated entry renders the ordinary harness emblem.
 type tierBadgeCache struct {
 	mu         sync.Mutex
 	loads      sync.WaitGroup

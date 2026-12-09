@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -236,6 +237,10 @@ func TestIndexHydrationMetadataWalksDoNotPromote(t *testing.T) {
 		if len(x.hydrationPriority) != 0 || len(x.hydrationWake) != 0 {
 			t.Fatalf("metadata walk promoted rows: %v", x.hydrationPriority)
 		}
+	}
+	assertNoPromotion()
+	if workspace := f.d.sessionWorkspace("metacolda"); workspace != filepath.Clean(f.project) {
+		t.Fatalf("pending session workspace = %q, want %q", workspace, filepath.Clean(f.project))
 	}
 	assertNoPromotion()
 	// Periodic refresh still reads cold evidence as before, without changing
