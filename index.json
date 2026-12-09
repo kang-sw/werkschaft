@@ -521,6 +521,9 @@
     "261209-feat-agent-hud-hover-card-rework-and-playbook-meta": {
       "registered_at": "2026-12-09T07:40:44Z"
     },
+    "261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds": {
+      "registered_at": "2026-12-09T09:42:27Z"
+    },
     "261209-feat-daemon-bootup-lazy-restore-and-incremental-indexing": {
       "registered_at": "2026-12-09T02:56:29Z",
       "lease": {
