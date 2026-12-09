@@ -59,7 +59,9 @@ async function openPage(browser, { theme, vp, idle }) {
   });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('pageerror', e => { errors.push(e.message); console.error('PAGEERROR ' + e.message); });
+  page.on('console', m => { if (m.type() === 'error' && m.text()) console.error('BROWSER CONSOLE ' + m.text()); });
+  page.__locksErrors = errors;
   page.on('request', r => {
     const u = new URL(r.url());
     if (u.pathname === '/api/locks') reads.push(Date.now());
@@ -78,7 +80,7 @@ async function openPage(browser, { theme, vp, idle }) {
 const label = page => page.locator('#lk-pill-label').textContent();
 async function waitLabel(page, want, msg) {
   try { await page.waitForFunction(w => document.querySelector('#lk-pill-label').textContent === w, want, { timeout: 10000 }); } catch (e) {
-    assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want));
+    assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want) + '; pageerrors=' + JSON.stringify(page.__locksErrors));
   }
 }
 async function waitSummary(page, counts, msg) {
@@ -193,6 +195,7 @@ async function checkShortcut(page) {
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
+    assert.deepEqual(errors, [], tag + ': initialization');
     await waitLabel(page, '3', tag);
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
@@ -560,7 +563,7 @@ async function mockupShots(browser) {
   try {
     if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
       const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
-      try { await checkShortcut(page); assert.deepEqual(errors, []); }
+      try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); assert.deepEqual(errors, []); }
       finally { await context.close(); }
       console.log('PASS locks bare Backquote shortcut: EN/Korean, modifiers, IME, repeat, prevented, editable/terminal/search guards');
       return;
