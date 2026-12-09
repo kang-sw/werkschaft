@@ -134,11 +134,21 @@ func TestMeshEngineCapabilitiesToggleAndDowngrade(t *testing.T) {
 		return a.bridge.Mesh().PeerHasFeature(bHost, "daemon_room_fanout"), fmt.Sprint(a.store.PeerFeatures())
 	})
 
+	wstestutil.Wait(t, "enable snapshot consumed", func() (bool, string) {
+		seen := true
+		err := a.bridge.Mesh().call(context.Background(), func(context.Context) error {
+			seen = a.bridge.Mesh().capSeen[bHost]
+			return nil
+		})
+		return err == nil && !seen, fmt.Sprintf("capSeen=%v err=%v", seen, err)
+	})
+
 	quietMeshEngine(t, b)
 	quietMeshEngine(t, a)
 	// A directory_snapshot without a preceding host_capabilities clears features.
 	snap := sealTestMeshPayload(t, b, a, MeshPayload{Kind: "directory_snapshot", Entries: []SessionDirectoryEntry{}})
 	if err := a.bridge.Mesh().call(context.Background(), func(ctx context.Context) error {
+		snap.Seq = a.store.MeshCursors()[bHost] + 1
 		return a.bridge.Mesh().inbound(ctx, snap)
 	}); err != nil {
 		t.Fatal(err)
@@ -155,6 +165,8 @@ func TestMeshEngineCapabilitiesToggleAndDowngrade(t *testing.T) {
 	snap1 := sealTestMeshPayload(t, b, a, MeshPayload{Kind: "directory_snapshot", Entries: []SessionDirectoryEntry{}})
 	snap2 := sealTestMeshPayload(t, b, a, MeshPayload{Kind: "directory_snapshot", Entries: []SessionDirectoryEntry{}})
 	if err := a.bridge.Mesh().call(context.Background(), func(ctx context.Context) error {
+		caps.Seq = a.store.MeshCursors()[bHost] + 1
+		snap1.Seq, snap2.Seq = caps.Seq+1, caps.Seq+2
 		if err := a.bridge.Mesh().inbound(ctx, caps); err != nil {
 			return err
 		}

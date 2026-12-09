@@ -1015,7 +1015,7 @@
           "type": "integer"
         },
         "format": {
-          "description": "Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start.",
+          "description": "Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start. Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1068,7 +1068,7 @@
           "type": "boolean"
         },
         "format": {
-          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array\u003c{ path: string, line: number, text: string, before?: Array\u003c{ line: number, text: string }\u003e, after?: Array\u003c{ line: number, text: string }\u003e }\u003e, files?: Array\u003c{ path: string, count?: number }\u003e, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation.",
+          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array\u003c{ path: string, line: number, text: string, before?: Array\u003c{ line: number, text: string }\u003e, after?: Array\u003c{ line: number, text: string }\u003e }\u003e, files?: Array\u003c{ path: string, count?: number }\u003e, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1131,7 +1131,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array\u003c{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
+          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array\u003c{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1176,7 +1176,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array\u003c{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.",
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array\u003c{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply. Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
