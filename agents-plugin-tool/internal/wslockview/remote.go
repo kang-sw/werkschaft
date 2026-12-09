@@ -203,6 +203,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 					cap := max(raw.Capacity, snap.Capacity)
 					if idx, ok := existing[raw.ID]; ok {
 						a := &g.Attempts[idx]
+						if a.State == "queued" && raw.Phase == "held" {
+							a.State, a.Position = "running", 0
+						}
 						if cap > a.Capacity {
 							a.Capacity = cap
 						}
@@ -212,7 +215,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 							if a.Slot == 0 {
 								a.Slot = raw.Slots[0]
 							}
-						} else if a.Slot == 0 && raw.Slot > 0 {
+						} else if len(a.Slots) == 0 && a.Slot == 0 && raw.Slot > 0 {
 							a.Slot = raw.Slot
 						}
 						if raw.Exclusive {

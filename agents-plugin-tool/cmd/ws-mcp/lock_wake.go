@@ -27,27 +27,57 @@ type lockWakes struct {
 }
 
 func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
-	// Discover once outside callbacks. Older or absent daemons are harmless.
 	return newLockWakesSender(opts, notice, func(ctx context.Context) func(context.Context, wsdashboard.LockWakeBody) {
-		dir, err := wsdashboard.Dir("")
-		if err != nil {
-			return nil
-		}
-		ep, err := wsdashboard.ReadEndpoint(dir)
-		if err != nil {
-			return nil
-		}
 		transport := &http.Transport{Proxy: nil}
-		// Lifetime is the wake context, including the bounded final flush.
 		go func() { <-ctx.Done(); transport.CloseIdleConnections() }()
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		return func(ctx context.Context, body wsdashboard.LockWakeBody) {
-			_ = wsdashboard.SendLockWake(ctx, client, ep, body)
-		}
+		return cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
+			dir, err := wsdashboard.Dir("")
+			if err != nil {
+				return wsdashboard.Endpoint{}, err
+			}
+			return wsdashboard.ReadEndpoint(dir)
+		}, func(ctx context.Context, ep wsdashboard.Endpoint, body wsdashboard.LockWakeBody) error {
+			return wsdashboard.SendLockWake(ctx, client, ep, body)
+		}, time.Now)
 	})
 }
 
+// Only failed delivery invalidates the RAM endpoint. Unavailable daemons are
+// retried by replay, with discovery bounded independently of transition traffic.
+func cachedLockWakeSender(discover func() (wsdashboard.Endpoint, error), send func(context.Context, wsdashboard.Endpoint, wsdashboard.LockWakeBody) error, now func() time.Time) func(context.Context, wsdashboard.LockWakeBody) {
+	var ep wsdashboard.Endpoint
+	valid := false
+	var next time.Time
+	failures := 0
+	return func(ctx context.Context, body wsdashboard.LockWakeBody) {
+		if !valid {
+			if now().Before(next) {
+				return
+			}
+			var err error
+			ep, err = discover()
+			valid = err == nil
+		}
+		if valid && send(ctx, ep, body) == nil {
+			failures = 0
+			return
+		}
+		valid = false
+		delays := [...]time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+		next = now().Add(delays[min(failures, len(delays)-1)])
+		failures++
+	}
+}
+
 func newLockWakesSender(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody)) *lockWakes {
+	return newLockWakesWithTicks(opts, notice, factory, func() (<-chan time.Time, func()) {
+		ticker := time.NewTicker(10 * time.Second)
+		return ticker.C, ticker.Stop
+	})
+}
+
+func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody), ticks func() (<-chan time.Time, func())) *lockWakes {
 	ctx, cancel := context.WithCancel(context.Background())
 	cwd := opts.Cwd
 	if cwd == "" {
@@ -68,8 +98,18 @@ func newLockWakesSender(opts lockControllerOptions, notice string, factory func(
 		if send == nil {
 			return
 		}
+		var replay <-chan time.Time
+		if opts.Remote.Profile != "" {
+			var stop func()
+			replay, stop = ticks()
+			defer stop()
+		}
+		var retained *wsdashboard.LockWakeBody
 		for {
+			periodic := false
 			select {
+			case <-replay:
+				periodic = true
 			case <-w.changed:
 			case <-ctx.Done():
 				return
@@ -79,6 +119,12 @@ func newLockWakesSender(opts lockControllerOptions, notice string, factory func(
 			bodies := w.local
 			w.local = nil
 			w.latest = nil
+			if body != nil {
+				retained = body
+			}
+			if periodic && body == nil && !closed && !w.final {
+				body = retained
+			}
 			w.mu.Unlock()
 			if body != nil {
 				bodies = append(bodies, *body)
@@ -88,7 +134,7 @@ func newLockWakesSender(opts lockControllerOptions, notice string, factory func(
 				send(bounded, body)
 				done()
 			}
-			if closed {
+			if closed || body != nil && (body.Event == "released" || body.Event == "canceled") {
 				return
 			}
 		}
