@@ -73,6 +73,11 @@ func (c *conv) addApproval(a ApprovalRequest, quiet bool) {
 	// auto must reach the root, before either bypass or worker auto-approval.
 	if !quiet && !c.replaying && !c.rec.Lead {
 		if c.isLaunchedNativeAuto() {
+			if c.heldNativeAutoNeedsRelaunch() {
+				c.dirtyPermission = true
+				c.denyChildApproval(a, "Approval denied: the held auto process requires a permission relaunch.")
+				return
+			}
 			c.foldChildApproval(a)
 			return
 		}

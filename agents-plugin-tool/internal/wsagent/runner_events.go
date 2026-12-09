@@ -265,6 +265,12 @@ func (c *conv) handle(ev Event) {
 			c.syncHost(quiet)
 		}
 	case ev.PermissionMode != "":
+		if c.replaying && !c.rec.Lead && c.proc != nil && ev.PermissionMode == "auto" && c.r.supportsNativeClassification(c.rec.Backend) {
+			c.setStatus(func() { c.launchedNativeAuto = true; c.reattachedNativeAuto = true })
+			if c.r.escalations != nil {
+				c.r.escalations.SetChildGeneration(c.rec.ReplyID, c.procGen)
+			}
+		}
 		if c.record().CompanionRole == companionRoleRigStudio {
 			mode, err := c.r.RigStudioPermissionMode(c.record().Backend)
 			if err != nil || ev.PermissionMode != mode {

@@ -64,13 +64,18 @@ func (r *Runner) configuredLeadApprovalStrategy(rec Record, dir string) Approval
 
 func (c *conv) effectiveApprovalStrategy() ApprovalStrategy {
 	c.mu.Lock()
-	rec, active, process, launched, def := c.rec, c.activeMode, c.proc != nil && !c.closed, c.launchedNativeAuto, c.workerApprovalProfile
+	rec, active, process, launched, def, reattached := c.rec, c.activeMode, c.proc != nil && !c.closed, c.launchedNativeAuto, c.workerApprovalProfile, c.reattachedNativeAuto
 	c.mu.Unlock()
 	if !process || !launched || (active != "" && active != "auto") {
 		return ApprovalStrategyManual
 	}
 	if rec.Lead {
 		return c.r.configuredLeadApprovalStrategy(rec, c.dir)
+	}
+	// The held classifier still runs even when current selections require a
+	// manual relaunch. Never reopen indirect exec admission in that window.
+	if reattached {
+		return ApprovalStrategyNativeAuto
 	}
 	if def != nil {
 		level, explicit, err := c.r.cachedPermissionSelection(rec.ReplyID, c.dir)
@@ -138,4 +143,21 @@ func (r *Runner) derivedChildApprovalStrategyWithProfiles(rec Record, def Profil
 		return ApprovalStrategyManual
 	}
 	return r.derivedChildApprovalStrategyWithProfiles(parentRec, *parentDef, parentLevel, refresh, seen)
+}
+
+// heldNativeAutoNeedsRelaunch separates protection of the existing process
+// from eligibility to answer new approvals under the current selections.
+func (c *conv) heldNativeAutoNeedsRelaunch() bool {
+	c.mu.Lock()
+	rec, def, held := c.rec, c.workerApprovalProfile, c.reattachedNativeAuto
+	c.mu.Unlock()
+	if !held {
+		return false
+	}
+	if def == nil {
+		return true
+	}
+	level, explicit, err := c.r.cachedPermissionSelection(rec.ReplyID, c.dir)
+	level, _, err = resolveWorkerPermission(*def, level, explicit, err)
+	return err != nil || c.r.derivedChildApprovalStrategyWithProfiles(rec, *def, level, false, map[string]bool{}) != ApprovalStrategyNativeAuto
 }

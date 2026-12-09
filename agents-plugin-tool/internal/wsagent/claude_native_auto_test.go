@@ -319,6 +319,20 @@ func TestNativeAutoLeadDoesNotChangeWorkerPolicy(t *testing.T) {
 	if mode, _ := flagValue(args, "--permission-mode"); mode != "dontAsk" {
 		t.Fatal(args)
 	}
+	// Neither an ordinary worker start nor its cleanup should populate the
+	// native-auto generation working set.
+	broker := h.runner.escalations
+	assertNoGeneration := func() {
+		t.Helper()
+		broker.mu.Lock()
+		defer broker.mu.Unlock()
+		if len(broker.latestGen) != 0 {
+			t.Fatalf("ordinary worker leaked generations: %v", broker.latestGen)
+		}
+	}
+	assertNoGeneration()
+	h.runner.conv(id).do(func() { h.runner.conv(id).stopProcess("") })
+	assertNoGeneration()
 	if h.runner.BackendRegistrations()[BackendClaude].WorkerAutoApprove != before {
 		t.Fatal("lead changed worker auto approval")
 	}

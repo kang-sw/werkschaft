@@ -66,7 +66,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	}
 	c.setStatus(func() {
 		c.proc = nil
-		c.launchedNativeAuto = false
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 		if c.lastErr == "" {
 			if c.modelWaitFailErr != "" {
 				c.lastErr = c.modelWaitFailErr
@@ -108,7 +108,7 @@ func (c *conv) processGone() {
 	}
 	c.setStatus(func() {
 		c.proc = nil
-		c.launchedNativeAuto = false
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 	})
 	c.clearWorkerRejoin()
 	c.update(func(rec *Record) {
@@ -315,7 +315,7 @@ func (c *conv) stopProcess(reason string) {
 	_ = proc.Close()
 	c.setStatus(func() {
 		c.proc = nil
-		c.launchedNativeAuto = false
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 	})
 	c.releaseHolder(proc)
 	// Close waits for the holder manager's exit write. Record the runner's
@@ -438,7 +438,7 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: finished child sleeps (daemon shutdown)\n", c.rec.ReplyID)
 	c.setStatus(func() {
 		c.proc = nil
-		c.launchedNativeAuto = false
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 	})
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {

@@ -253,7 +253,7 @@ func (c *conv) checkReattach() {
 					hp.Detach()
 					c.setStatus(func() {
 						c.proc = nil
-						c.launchedNativeAuto = false
+						c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 					})
 					c.events = nil
 					c.clearWorkerRejoin()
@@ -365,6 +365,9 @@ func (c *conv) replayDone(lost bool) {
 	boundary := c.replayBoundary
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
 	c.denyReattachedApprovals()
+	if c.heldNativeAutoNeedsRelaunch() {
+		c.dirtyPermission = true
+	}
 	// Agy native rows end their observation here, whatever the turn state
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)

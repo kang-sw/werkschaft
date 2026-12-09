@@ -169,11 +169,11 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
-	c.setStatus(func() { c.launchedNativeAuto = false })
+	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	installed := false
 	defer func() {
 		if !installed {
-			c.setStatus(func() { c.launchedNativeAuto = false })
+			c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 		}
 	}()
 
@@ -500,7 +500,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
 	})
 	installed = true
-	if c.r.escalations != nil {
+	if c.r.escalations != nil && c.launchedNativeAuto {
 		c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)
 	}
 	c.events = proc.Events()

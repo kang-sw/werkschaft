@@ -250,7 +250,13 @@ func (b *RootEscalationBroker) takeMatching(match func(*escalationEntry) bool) [
 	return entries
 }
 func (b *RootEscalationBroker) OnChildExit(child string) {
-	b.removeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child }, EscalationChildExit)
+	b.mu.Lock()
+	delete(b.latestGen, child)
+	entries := b.takeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child })
+	b.mu.Unlock()
+	for _, e := range entries {
+		b.finish(e, false, "", EscalationChildExit)
+	}
 }
 func (b *RootEscalationBroker) OnRootExit(root string) {
 	b.removeMatching(func(e *escalationEntry) bool { return e.sub.RootConvID == root }, EscalationRootExit)
@@ -264,7 +270,7 @@ func (b *RootEscalationBroker) CancelChild(child string) {
 func (b *RootEscalationBroker) SetChildGeneration(child string, gen uint64) {
 	b.mu.Lock()
 	// Never let a delayed generation update reopen an older process.
-	if gen < b.latestGen[child] {
+	if b.closed || gen < b.latestGen[child] {
 		b.mu.Unlock()
 		return
 	}
@@ -278,6 +284,7 @@ func (b *RootEscalationBroker) SetChildGeneration(child string, gen uint64) {
 func (b *RootEscalationBroker) Close() {
 	b.mu.Lock()
 	b.closed = true
+	clear(b.latestGen)
 	entries := b.takeMatching(func(*escalationEntry) bool { return true })
 	b.mu.Unlock()
 	for _, e := range entries {

@@ -79,6 +79,12 @@ func (c *conv) denyChildApproval(a ApprovalRequest, message string) {
 }
 
 func (c *conv) foldChildApproval(a ApprovalRequest) {
+	c.mu.Lock()
+	alive := c.proc != nil && !c.closed
+	c.mu.Unlock()
+	if !alive {
+		return
+	}
 	rec := c.record()
 	rootID, ok := c.r.rootConversationID(rec)
 	if !ok || c.r.escalations == nil {
@@ -164,9 +170,6 @@ func (c *conv) escalationProcessEnded() {
 		c.r.escalations.OnRootExit(c.rec.ReplyID)
 	}
 	c.setStatus(func() { c.procGen++; c.foldedApprovals = nil; c.reattachPendingDeny = nil })
-	if c.r.escalations != nil {
-		c.r.escalations.SetChildGeneration(c.rec.ReplyID, c.procGen)
-	}
 }
 
 func (c *conv) denyReattachedApprovals() {

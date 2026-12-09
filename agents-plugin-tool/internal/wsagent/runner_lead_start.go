@@ -23,11 +23,11 @@ import (
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.sessionConfirmed, c.resumeInputs = false, nil
-	c.setStatus(func() { c.launchedNativeAuto = false })
+	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	var launchedAuto, installed bool
 	defer func() {
 		if !installed {
-			c.setStatus(func() { c.launchedNativeAuto = false })
+			c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 		}
 	}()
 	if mode := c.r.companionLaunchMode(rec); mode != "" {

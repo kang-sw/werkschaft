@@ -89,8 +89,8 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 			checkedSpec := m.spec
 			if replayInit && m.observedAutoWorker {
-				// Validate the original process's mode without enabling auto
-				// classification in the runner after a daemon restart.
+				// Validate the original process's mode; the runner observes
+				// it separately while denying pre-restart pending approvals.
 				checkedSpec.ApprovalStrategy = ApprovalStrategyNativeAuto
 			}
 			checked := init
