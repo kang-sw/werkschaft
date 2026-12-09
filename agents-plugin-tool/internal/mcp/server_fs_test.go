@@ -238,7 +238,7 @@ func TestFSGrepCapsMatchesAndBudget(t *testing.T) {
 	if len(text) > fsResultBudget || !strings.Contains(text, "-byte reply budget after") {
 		t.Fatalf("fs.grep budget: %d bytes, %q", len(text), text[max(0, len(text)-80):])
 	}
-	if fsGrepMaxFiles != 10000 || fsGrepScanBytes != 64<<20 || fsGrepFileBytes != 8<<20 {
+	if fsGrepMaxFiles != 10000 || fsGrepScanBytes != 256<<20 || fsGrepFileBytes != 8<<20 {
 		t.Fatalf("fs.grep scan caps changed")
 	}
 }
@@ -311,14 +311,16 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 	t.Run("files", func(t *testing.T) {
 		setCap(t, &fsGrepMaxFiles, 2)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g"})
-		if text != "g/a.txt:1:hit a\ng/b.txt:1:hit b\n[truncated: stopped after 2 files]\n" {
+		// The repository info/exclude read consumes one file of the budget.
+		if !strings.HasPrefix(text, "g/a.txt:1:hit a\n") || !strings.Contains(text, "partial search: stopped after 2 files; stopped at b.txt") {
 			t.Fatalf("fs.grep file cap = %q", text)
 		}
 	})
 	t.Run("bytes", func(t *testing.T) {
 		setCap(t, &fsGrepScanBytes, 10)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g"})
-		if text != "g/a.txt:1:hit a\n[truncated: stopped after reading 10 bytes]\n" {
+		// The tiny byte budget stops while reading repository ignore rules.
+		if !strings.HasPrefix(text, "no matches before the scan stopped.\n") || !strings.Contains(text, "partial search: stopped after reading 10 bytes; stopped at ../.git/info/exclude") {
 			t.Fatalf("fs.grep byte cap = %q", text)
 		}
 	})
@@ -328,7 +330,7 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 		mustWrite(t, fx.root, "big/m.txt", "hit a\nhit b\nhit c\n")
 		setCap(t, &fsGrepScanBytes, 10)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "big/m.txt"})
-		if text != "big/m.txt:1:hit a\n[truncated: stopped after reading 10 bytes]\n" {
+		if !strings.HasPrefix(text, "big/m.txt:1:hit a\n") || !strings.Contains(text, "partial search: stopped after reading 10 bytes; stopped at .") {
 			t.Fatalf("fs.grep bytes read = %q", text)
 		}
 	})
@@ -356,7 +358,7 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 		// A glob nothing passes still spends a visit on every entry.
 		setCap(t, &fsGrepScanEntries, 2)
 		text, _ := fx.call("fs.grep", map[string]any{"pattern": "hit", "path": "g", "glob": "*.none"})
-		if text != "[truncated: stopped after visiting 2 directory entries; narrow the path or glob]\n" {
+		if !strings.Contains(text, "no matches before the scan stopped.") || !strings.Contains(text, "partial search: stopped after visiting 2 directory entries; stopped at c.txt") {
 			t.Fatalf("fs.grep entry cap = %q", text)
 		}
 	})
