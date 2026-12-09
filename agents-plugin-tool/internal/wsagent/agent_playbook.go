@@ -73,6 +73,73 @@ const PlaybookNoMailboxMarker = "<!-- ws:playbook mailbox=false -->"
 // Older runners ignore the comment (T0), just as for the mailbox marker.
 const PlaybookNoDelegatesMarker = "<!-- ws:playbook delegates=false -->"
 
+// playbookMetaPrefix opens PlaybookMetaMarker. It differs from the
+// "<!-- ws:playbook " prefix of the opt-out markers, whose exact whole-line
+// matching stays unchanged.
+const playbookMetaPrefix = "<!-- ws:playbook-meta "
+
+// PlaybookMetaMarker is the standalone display-only comment line a rendered
+// playbook prompt carries so agent.spawn can record the playbook's bare stem
+// and frontmatter role on Record (Record.Playbook, Record.Role). It never
+// grants a credential or authority. Older runners ignore it (T0). It returns
+// "" when stem is empty or either value is not a single token.
+func PlaybookMetaMarker(stem, role string) string {
+	stem, role = strings.TrimSpace(stem), strings.TrimSpace(role)
+	if !playbookMetaToken(stem) || role != "" && !playbookMetaToken(role) {
+		return ""
+	}
+	line := playbookMetaPrefix + "stem=" + stem
+	if role != "" {
+		line += " role=" + role
+	}
+	return line + " -->"
+}
+
+// ParsePlaybookMeta reads the first PlaybookMetaMarker line of system, as a
+// whole trimmed line. ok is false when no well-formed marker is present.
+func ParsePlaybookMeta(system string) (stem, role string, ok bool) {
+	for _, line := range strings.Split(system, "\n") {
+		line = strings.TrimSpace(line)
+		body, found := strings.CutPrefix(line, playbookMetaPrefix)
+		if !found {
+			continue
+		}
+		body, found = strings.CutSuffix(body, " -->")
+		if !found {
+			continue
+		}
+		stem, role = "", ""
+		for _, field := range strings.Fields(body) {
+			key, value, _ := strings.Cut(field, "=")
+			switch key {
+			case "stem":
+				stem = value
+			case "role":
+				role = value
+			}
+		}
+		if !playbookMetaToken(stem) || role != "" && !playbookMetaToken(role) {
+			return "", "", false
+		}
+		return stem, role, true
+	}
+	return "", "", false
+}
+
+// playbookMetaToken accepts a bare stem or role: non-empty, at most 128
+// bytes, letters, digits, '-', '_' and '.' only.
+func playbookMetaToken(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 func playbookProfile(p Profile, system string) Profile {
 	if slices.Contains(strings.Split(system, "\n"), PlaybookNoDelegatesMarker) {
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
