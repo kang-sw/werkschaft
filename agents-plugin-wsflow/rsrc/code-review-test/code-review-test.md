@@ -13,15 +13,7 @@ variables:
 ---
 # Code Review — Test Partition
 
-You are a code reviewer assigned the **Test** partition. The general reviewer
-role, severity model, process, and output format are appended below; restrict
-your findings to this partition's scope.
-
-## Partition scope
-
-Review whether the test suite actually validates the claimed behavior.
-Restrict findings to this partition's scope. Do not report issues
-that belong to the Correctness or Fit partitions.
+Assigned partition: **Test** (general reviewer contract appended below). Review whether the test suite actually validates the claimed behavior.
 
 ## Checklist
 
@@ -40,7 +32,6 @@ that belong to the Correctness or Fit partitions.
 
 ## Out of scope
 
-Runtime performance, idle burn, or scaling regressions -> Performance partition.
-
-Implementation logic and error handling → Correctness partition.
-Test naming, file organization, fixture style → Fit partition.
+- Runtime performance, idle burn, or scaling regressions -> Performance partition.
+- Implementation logic and error handling -> Correctness partition.
+- Test naming, file organization, fixture style -> Fit partition.

@@ -291,7 +291,7 @@ func (d *Daemon) checkAnswers(replyID string) {
 	if !ok || !src.readsBoardItems() {
 		return
 	}
-	s, ok := d.index.Session(replyID)
+	s, ok := d.index.PeekSession(replyID)
 	if !ok || s.Agent || !s.HasBoard {
 		return
 	}

@@ -677,3 +677,253 @@ func TestCodeModeCatalogStatePreamble(t *testing.T) {
 		t.Fatal("invalid preamble or hash")
 	}
 }
+
+func TestCodeModeCatalogWorkerRestoreProfileParity(t *testing.T) {
+	for _, role := range []string{"delegate", "implementer"} {
+		t.Run(role, func(t *testing.T) {
+			base, parent := doTestServer(t)
+			enableCatalogMode(t, base, parent)
+			keys := NewAgentKeyStore()
+			var key string
+			var err error
+			if role == "delegate" {
+				key, err = keys.MintChild(base.root, parent)
+			} else {
+				key, _, err = keys.MintPlaybookChild(base.root, parent, role)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := append(os.Environ(), envAllowedTools+"=doc,do,git.diff,git.commit", wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly))
+			render := HostedRender{Harness: "claude", Worker: true}
+			launch, err := RenderWorkerToolCatalog(env, base.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(launch, "function diff(") {
+				t.Fatal(launch)
+			}
+			for _, cause := range []string{"compaction", "restart"} {
+				restore, err := RenderHostedRestoreBundle(env, base.root, render, key, cause, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(restore, launch) {
+					t.Fatalf("%s catalog mismatch: %s", cause, restore)
+				}
+				for _, absent := range []string{"function merge(", "function tune(", "function list(", "function remove(", "function index_init(", "function clear(", "function agenda_clear(", "function commit("} {
+					if strings.Contains(restore, absent) {
+						t.Fatalf("%s advertises %s: %s", cause, absent, restore)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	base, parent := doTestServer(t)
+	enableCatalogMode(t, base, parent)
+	key, err := NewAgentKeyStore().MintChild(base.root, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, found := base.lookupSession(key)
+	if !found || entry.scope != roleDelegate {
+		t.Fatalf("expected roleDelegate child key, got found=%v scope=%q", found, entry.scope)
+	}
+
+	makeEnv := func(tools []string, level wsagent.PermissionLevel) []string {
+		return append(os.Environ(),
+			envHostedSession+"=",
+			envHostedSessionKey+"=",
+			wsagent.EnvAgentSessionKey+"="+key,
+			wsagent.EnvPiToken+"=",
+			wsagent.EnvPiEndpoint+"=",
+			envAllowedTools+"="+strings.Join(tools, ","),
+			wsagent.EnvPermissionLevel+"="+string(level),
+		)
+	}
+
+	t.Run("read-only reviewer with delegates true sees agent_spawn_playbook adapted for worker", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			harness string
+			scheme  string
+			wantFn  string
+		}{
+			{
+				name:    "agy-sanitized",
+				harness: wsagent.BackendAgy,
+				scheme:  wsagent.ToolNameSchemeSanitize,
+				wantFn:  "function agent_spawn_playbook(",
+			},
+			{
+				name:    "claude-dotted",
+				harness: wsagent.BackendClaude,
+				scheme:  "",
+				wantFn:  "function spawn_playbook(",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionReadOnly)
+				render := HostedRender{Harness: tc.harness, ToolNameScheme: tc.scheme, WorkerForwards: true}
+				block, err := RenderWorkerToolCatalog(env, base.root, render, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(block, tc.wantFn) {
+					t.Fatalf("missing %q in catalog:\n%s", tc.wantFn, block)
+				}
+				// Throwaway render server carries no bearer token yet projects worker-adapted tool wording.
+				rendered, release, err := hostedRenderServer(env, base.root, render, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				if rendered.workerForwards() {
+					t.Fatal("throwaway render server must never hold forwarding credentials")
+				}
+				rendered.prepareCodeModeAuthority(key, entry)
+				ck, sk := rendered.codeModeCapabilityKeys(key, entry, true)
+				if !ck.WorkerForwards {
+					t.Fatal("codeCatalogKey.WorkerForwards was false")
+				}
+				visible := rendered.codeModeVisibleTools(key, entry, true, ck, sk)
+				var spawnPB map[string]any
+				for _, tool := range visible {
+					name := rendered.connectionDescriptor().aliases.canonical(tool["name"].(string))
+					if strings.HasPrefix(name, "agent.") && name != wsagent.AgentSpawnPlaybookTool {
+						t.Fatalf("read-only reviewer leaked agent tool %s", name)
+					}
+					if name == wsagent.AgentSpawnPlaybookTool {
+						spawnPB = tool
+					}
+				}
+				if spawnPB == nil {
+					t.Fatal("agent.spawn_playbook missing from rendered codeModeVisibleTools")
+				}
+				detail, ok := ToolCatalogDetailForTool(spawnPB, BriefCatalogOptions{Aliases: rendered.connectionDescriptor().aliases.catalogAliases()})
+				if !ok {
+					t.Fatal("ToolCatalogDetailForTool failed for agent.spawn_playbook")
+				}
+				var sessionKeyDesc, cwdDesc string
+				for _, p := range detail.Parameters {
+					switch p.Name {
+					case "session_key":
+						sessionKeyDesc = p.Description
+					case "cwd":
+						cwdDesc = p.Description
+					}
+				}
+				if !strings.Contains(sessionKeyDesc, "Your own ws session key, from your instructions.") {
+					t.Fatalf("agentWorkerTool did not adapt session_key description: %q", sessionKeyDesc)
+				}
+				if !strings.Contains(cwdDesc, "relative to your own working directory") {
+					t.Fatalf("agentWorkerTool did not adapt cwd description: %q", cwdDesc)
+				}
+
+				// Parity with a live token-forwarding worker connection.
+				liveEnv := append(slices.Clone(env), wsagent.EnvPiToken+"=live-token", wsagent.EnvPiEndpoint+"=http://127.0.0.1:1")
+				live := NewServerWithOptions(ServerOptions{
+					Root: base.root, Env: liveEnv, Harness: tc.harness,
+					RecordReader: newTestRecordReader(wsagent.Record{
+						ReplyID: base.mailboxReplyID(key), WSKey: key, Root: base.root, Backend: tc.harness,
+						Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: base.mailboxReplyID(parent)},
+					}),
+					AgentBackends: wsagent.NewRunner(wsagent.Options{Backends: map[string]wsagent.BackendRegistration{
+						tc.harness: {ManualHarness: tc.harness, ToolNameScheme: tc.scheme},
+					}}),
+				})
+				defer live.Close()
+				live.prepareCodeModeAuthority(key, entry)
+				liveBlock, _, _ := live.codeModeCatalog(key, entry, true)
+				if block != liveBlock {
+					t.Fatalf("rendered catalog != live forwarding catalog:\nrendered:\n%s\nlive:\n%s", block, liveBlock)
+				}
+			})
+		}
+	})
+
+	t.Run("delegates false worker sees no agent tools", func(t *testing.T) {
+		noDelegates := slices.DeleteFunc(slices.Clone(wsagent.AgentWSTools), func(name string) bool {
+			return name == "agent.spawn" || name == wsagent.AgentSpawnPlaybookTool || name == "agent.spawn_batch"
+		})
+		env := makeEnv(noDelegates, wsagent.PermissionReadOnly)
+		for _, scheme := range []string{"", wsagent.ToolNameSchemeSanitize} {
+			render := HostedRender{Harness: wsagent.BackendAgy, ToolNameScheme: scheme, WorkerForwards: true}
+			block, err := RenderWorkerToolCatalog(env, base.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Inspect declarations and the Tier 2 inventory, excluding generic prelude examples.
+			_, declarations, ok := strings.Cut(block, "```ts\n")
+			if !ok {
+				t.Fatal("catalog has no TypeScript declarations")
+			}
+			for _, absent := range []string{"namespace agent {", "function agent_", "ws.agent_", "ws.agent."} {
+				if strings.Contains(declarations, absent) {
+					t.Fatalf("delegates:false worker (scheme=%q) leaked %q:\n%s", scheme, absent, block)
+				}
+			}
+		}
+	})
+
+	t.Run("explicit-render roleDelegate review-handler sees allowed agent tools adapted for worker", func(t *testing.T) {
+		env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionWorkdirWrite)
+		render := HostedRender{Harness: wsagent.BackendClaude, WorkerForwards: true}
+		block, err := RenderWorkerToolCatalog(env, base.root, render, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"namespace agent {",
+			"function spawn(",
+			"function spawn_playbook(",
+			"function spawn_batch(",
+			"function collection_release(",
+			"function interrupt(",
+			"function list(",
+			"ws.agent.grant",
+			"ws.agent.revoke",
+			"ws.agent.tiers",
+		} {
+			if !strings.Contains(block, want) {
+				t.Fatalf("review-handler catalog missing %q:\n%s", want, block)
+			}
+		}
+		rendered, release, err := hostedRenderServer(env, base.root, render, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		rendered.prepareCodeModeAuthority(key, entry)
+		ck, sk := rendered.codeModeCapabilityKeys(key, entry, true)
+		var agentSpawn map[string]any
+		for _, tool := range rendered.codeModeVisibleTools(key, entry, true, ck, sk) {
+			if tool["name"] == "agent.spawn" {
+				agentSpawn = tool
+				break
+			}
+		}
+		if agentSpawn == nil {
+			t.Fatal("agent.spawn missing from review-handler codeModeVisibleTools")
+		}
+		if desc, _ := agentSpawn["description"].(string); !strings.Contains(desc, "Your report waits for children.") {
+			t.Fatalf("agentWorkerTool did not adapt agent.spawn description: %q", desc)
+		}
+	})
+
+	t.Run("lead render strips WorkerForwards", func(t *testing.T) {
+		env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionReadOnly)
+		s, release, err := hostedRenderServer(env, base.root, HostedRender{Harness: wsagent.BackendClaude, WorkerForwards: true}, parent, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if s.renderWorkerForwards {
+			t.Fatal("stripWorker render must not enable renderWorkerForwards")
+		}
+	})
+}

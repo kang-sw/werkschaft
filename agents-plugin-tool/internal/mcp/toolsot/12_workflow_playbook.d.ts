@@ -67,6 +67,8 @@ declare namespace ws {
        * Delegate worktree path: the tmp file and child key bind to its Git worktree root.
        */
       root_override?: string;
+      /** Optional template and plan inputs, such as plan_stem. */
+      context?: Record<string, string>;
       /**
        * Your ws session key.
        */

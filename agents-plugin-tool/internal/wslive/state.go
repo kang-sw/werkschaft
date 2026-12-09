@@ -37,7 +37,8 @@ const (
 	KindStatus = "status"
 	// KindCompact marks a main-conversation compaction: phase start shows
 	// the lead compacting, and end or failed settles it into a ring entry.
-	KindCompact = "compact"
+	KindCompact          = "compact"
+	KindPermissionDenied = "permission_denied"
 	// KindCommands replaces the slash commands the session's adapter can
 	// run for the page (Commands); an empty list clears them, and so does
 	// reset, so an adapter re-sends its list after a reset.
@@ -84,8 +85,9 @@ var OptionalKinds = []string{KindStatus, KindCompact, KindCommands, KindCommand,
 // Event is one adapter event. Clocks are epoch milliseconds; an absent At
 // is the intake time.
 type Event struct {
-	Kind string `json:"kind"`
-	At   int64  `json:"at,omitempty"`
+	PermissionDenial *PermissionDenial `json:"permission_denial,omitempty"`
+	Kind             string            `json:"kind"`
+	At               int64             `json:"at,omitempty"`
 	// AgentID selects a subagent by its native agent id; empty is the lead.
 	AgentID  string `json:"agentId,omitempty"`
 	ParentID string `json:"parentId,omitempty"`
@@ -547,6 +549,13 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 					}
 				}
 			}
+		}
+	case KindPermissionDenied:
+		if ev.PermissionDenial != nil {
+			d := *ev.PermissionDenial
+			st.flushTools(&res)
+			res.Ring = append(res.Ring, RingEntry{Kind: RingPermissionDenied, PermissionDenial: &d})
+			res.Changed = true
 		}
 	case KindCompact:
 		if ev.AgentID != "" {

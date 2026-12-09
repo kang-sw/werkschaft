@@ -224,6 +224,16 @@
   }
   const { resetLiveInput, cleanTimestamp, cleanVoiceState, cleanTypingState, createInputTracker, readInputState, reportInput } = C.createStateMachineInput(() => current || dormant);
 
+  let inputTrackers = new WeakMap();
+  function inputState(S) {
+    let tracker = inputTrackers.get(S);
+    if (!tracker) {
+      tracker = createInputTracker();
+      inputTrackers.set(S, tracker);
+    }
+    return readInputState(S, tracker);
+  }
+
   function loadLib() {
     if (!modulePromise) {
       modulePromise = import("/s/companion-state-machine.mjs").catch(error => {
@@ -304,14 +314,13 @@
     activeRunnerEntry = runnerEntry;
     const translator = lib.createClassicTranslator(() => liveCounts(S));
     const catalog = opts.catalog || { clips: [], expressions: [], gestures: [] };
-    const inputTracker = createInputTracker();
     const queueEvent = opts.queueEvent || (event => sandbox.queueEvent(event));
     let live = true;
     const disabled = C.disabledNotificationCues(opts.table);
     function ctx() {
       const counts = translator.counters();
       const activity = S.posture?.activity;
-      const input = readInputState(S, inputTracker);
+      const input = inputState(S);
       const composerTyping = !!(input.typing.active && input.typing.surface === "main-composer") ||
         activity === "typing_user" || S.state?.activity === "typing_user";
       const metadata = liveSignals?.context() || {};
@@ -806,6 +815,7 @@
     dormant = null;
     activeRunnerEntry = null;
     resetLiveInput();
+    inputTrackers = new WeakMap();
     if (!preserveBrain) resetBrain({ S: prevS, silent: true });
   }
 
@@ -914,7 +924,7 @@
   }
 
   C.stateMachine = {
-    attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput,
+    attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
     reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, scriptOwnsBase, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },

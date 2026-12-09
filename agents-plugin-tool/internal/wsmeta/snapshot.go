@@ -13,8 +13,6 @@ type Snapshot struct {
 	MiniAssistants     map[string]MiniAssistantRecord
 	SessionIndex       map[string]SessionIndexEntry
 	SessionIndexSeeded bool
-	RetiredPiArchives  map[string]RetiredPiArchiveStamp
-	RetiredPiPurges    map[string]string
 	Records            map[string]AgentRecord
 	Permissions        map[string]Permission
 	Labels             map[string]string
@@ -273,22 +271,6 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 		return err
 	}
 	snap.Records = records
-	archives, err := loadRetiredPiArchives(ctx, q)
-	if err != nil {
-		return err
-	}
-	snap.RetiredPiArchives = archives
-	snap.RetiredPiPurges = make(map[string]string)
-	if err := each(ctx, q, `SELECT reply_id, worktree FROM retired_pi_purges`, func(row scanner) error {
-		var id, worktree string
-		if err := row.Scan(&id, &worktree); err != nil {
-			return err
-		}
-		snap.RetiredPiPurges[id] = worktree
-		return nil
-	}); err != nil {
-		return err
-	}
 	steps := []struct {
 		query string
 		scan  func(scanner) error

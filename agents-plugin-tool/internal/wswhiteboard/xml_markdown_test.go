@@ -143,3 +143,20 @@ func TestIndentedReferencesRemainActive(t *testing.T) {
 		t.Fatalf("indented action stayed inert: %s", got)
 	}
 }
+
+func TestXMLItemFieldLayout(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"inline", "  a: full rationale &amp; text  ", "  a: full rationale & text  "},
+		{"block paragraph", "\n    a: paragraph\n  ", "a: paragraph"},
+		{"block lines", "\n    a: first\n      second\n  ", "a: first\n  second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &State{}
+			mustApply(t, st, "<wb:topic name=\"t\"><wb:add class=\"policy\"><wb:title>Title</wb:title><wb:option>"+tc.body+"</wb:option><wb:why>"+tc.body+"</wb:why><wb:recommend>"+tc.body+"</wb:recommend></wb:add></wb:topic>")
+			item := st.Items[0]
+			if item.Options[0] != tc.want || item.Rationale != tc.want || item.Recommendation != tc.want {
+				t.Fatalf("item fields: %+v; want %q", item, tc.want)
+			}
+		})
+	}
+}

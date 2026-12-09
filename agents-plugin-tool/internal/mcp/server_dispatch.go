@@ -19,6 +19,7 @@ type dispatchOptions struct {
 	// preflight traverses the authoritative gates without execution hooks.
 	preflight         bool
 	doInner           bool
+	callInner         bool
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
 	doCall            *doCallState
@@ -55,6 +56,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, "", err)
 	}
 	params.Name = descriptor.aliases.canonical(params.Name)
+	if opts.doInner || opts.callInner {
+		params.Name = s.canonicalInnerToolName(params.Name)
+	}
 	webResearchAllowed := s.webResearchTools()
 	if opts.doInner {
 		if toolInputSchema(params.Name) == nil {
@@ -82,7 +86,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			return toolErrorTextResponse(req.ID, "call: tool must be a string")
 		}
 		if name != "" {
-			canonicalName := s.connectionDescriptor().aliases.canonical(name)
+			canonicalName := s.canonicalInnerToolName(name)
 			if canonicalName == "call" {
 				return toolErrorTextResponse(req.ID, "call cannot target itself")
 			}
@@ -108,7 +112,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				if err != nil {
 					return toolTextResponse(req.ID, "", err)
 				}
-				return s.callTool(ctx, request{ID: req.ID, Method: req.Method, Params: inner})
+				opts.callInner = true
+				return s.callToolInternal(ctx, request{ID: req.ID, Method: req.Method, Params: inner}, opts)
 			}
 			schemaOnly = true
 		}
@@ -118,8 +123,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			return toolErrorTextResponse(req.ID, refusal)
 		}
 		if schemaOnly {
-			params.Name = s.connectionDescriptor().aliases.canonical(name)
+			params.Name = s.canonicalInnerToolName(name)
 			params.Arguments = map[string]any{"session_key": params.Arguments["session_key"]}
+		}
+	}
+	if !schemaOnly && (opts.doInner || opts.callInner) {
+		if refusal := s.nativeAutoIndirectRefusal(params.Name); refusal != "" {
+			return toolErrorTextResponse(req.ID, refusal)
 		}
 	}
 	if !schemaOnly && (isWhiteboardTool(params.Name) || params.Name == whiteboardLoadTool) && (!s.boardOwner || s.sessions.boards == nil) {
@@ -275,7 +285,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 
 	if schemaOnly {
-		for _, tool := range s.callDiscoveryTools(callerKey, caller, callerFound) {
+		// Resolve the connection identity only for discovery, never execution.
+		key, entry, found := callerKey, caller, callerFound
+		if strings.TrimSpace(key) == "" {
+			key = s.connectionSessionKey()
+			entry, found = s.lookupSession(key)
+		}
+		for _, tool := range s.callDiscoveryTools(key, entry, found) {
 			if s.connectionDescriptor().aliases.canonical(tool["name"].(string)) != params.Name {
 				continue
 			}
@@ -336,6 +352,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.preflight {
 		return toolTextResponse(req.ID, "", nil)
 	}
+	if refusal := s.leadDelegationRefusal(params.Name, params.Arguments, params.Meta); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 
 	// Successful board and panel writes wake the served page.
 	if dashboardNudgingTool(params.Name) {
@@ -363,7 +382,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":
 		var names []string
-		for _, tool := range s.callDiscoveryTools(callerKey, caller, callerFound) {
+		// Resolve the connection identity only for discovery, never execution.
+		key, entry, found := callerKey, caller, callerFound
+		if strings.TrimSpace(key) == "" {
+			key = s.connectionSessionKey()
+			entry, found = s.lookupSession(key)
+		}
+		for _, tool := range s.callDiscoveryTools(key, entry, found) {
 			names = append(names, tool["name"].(string))
 		}
 		sort.Strings(names)

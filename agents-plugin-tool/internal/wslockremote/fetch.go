@@ -34,11 +34,37 @@ func FetchPathsStatus(ctx context.Context, op Opener, localRoot string, paths []
 
 // FetchPathsStatusTo extracts under a confined local directory prefix.
 func FetchPathsStatusTo(ctx context.Context, op Opener, localRoot string, paths []string, dest string) wslock.FetchStatus {
+	return FetchPathsStatusToWithFilters(ctx, op, localRoot, paths, dest, FetchFilters{})
+}
+
+// FetchPathsStatusWithFilters fetches declared paths with server-side filters.
+// Non-empty filters require a ControlOpener and fail closed without one.
+func FetchPathsStatusWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, filters FetchFilters) wslock.FetchStatus {
+	return FetchPathsStatusToWithFilters(ctx, op, localRoot, paths, "", filters)
+}
+
+// FetchPathsStatusToWithFilters combines a confined destination prefix with
+// server-side Includes/Excludes filters applied before packing files.
+func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, dest string, filters FetchFilters) wslock.FetchStatus {
 	status := wslock.FetchStatus{Dest: dest, State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
+	if err := filters.Validate(); err != nil {
+		status.State, status.Error = wslock.FetchFailed, err.Error()
+		return status
+	}
 	if len(paths) == 0 {
 		return status
 	}
 	status.State = wslock.FetchOK
+	if !filters.Empty() {
+		if err := filters.Validate(); err != nil {
+			status.State, status.Error = wslock.FetchFailed, err.Error()
+			return status
+		}
+		if _, ok := op.(ControlOpener); !ok {
+			status.State, status.Error = wslock.FetchFailed, "remote opener does not support fetch filters"
+			return status
+		}
+	}
 	root, err := canonicalRoot(localRoot)
 	if err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
@@ -55,7 +81,7 @@ func FetchPathsStatusTo(ctx context.Context, op Opener, localRoot string, paths 
 	for _, name := range paths {
 		name, err := ValidateRelPath(name)
 		if err == nil {
-			err = fetchPath(ctx, op, root, name)
+			err = fetchPath(ctx, op, root, name, filters)
 		}
 		switch {
 		case errors.Is(err, ErrFetchMissing):
@@ -74,11 +100,23 @@ func FetchPathsStatusTo(ctx context.Context, op Opener, localRoot string, paths 
 	}
 	return status
 }
-func fetchPath(ctx context.Context, op Opener, root, name string) (err error) {
+
+func fetchPath(ctx context.Context, op Opener, root, name string, filters FetchFilters) (err error) {
 	if _, err := checkedPath(root, name, true); err != nil {
 		return err
 	}
-	ch, err := op.Open(ctx, "tar_pull", nil, name)
+	var ch *Channel
+	if !filters.Empty() {
+		ch, err = op.(ControlOpener).OpenControl(ctx, Control{
+			Type:     ControlOpen,
+			Kind:     "tar_pull",
+			Path:     name,
+			Includes: filters.Includes,
+			Excludes: filters.Excludes,
+		})
+	} else {
+		ch, err = op.Open(ctx, "tar_pull", nil, name)
+	}
 	if err != nil {
 		return err
 	}
@@ -98,7 +136,10 @@ func fetchPath(ctx context.Context, op Opener, root, name string) (err error) {
 	return err
 }
 
-func serveTarPull(ctx context.Context, ch *Channel, root, name string) error {
+func serveTarPull(ctx context.Context, ch *Channel, root, name string, filters FetchFilters) error {
+	if err := filters.Validate(); err != nil {
+		return err
+	}
 	p, i, err := safeInfo(root, name)
 	if err != nil {
 		return err
@@ -112,16 +153,26 @@ func serveTarPull(ctx context.Context, ch *Channel, root, name string) error {
 		for j := range entries {
 			entries[j].Path = path.Join(name, entries[j].Path)
 		}
+		e, err := describe(root, name, i)
+		if err != nil {
+			return err
+		}
+		entries = append([]entry{e}, entries...)
+		if !filters.Empty() {
+			entries = filterTarPullEntries(name, entries, filters)
+		}
 	} else if !i.Mode().IsRegular() {
 		return fmt.Errorf("fetch path %q must be a regular file or directory", name)
+	} else if filters.Empty() || filters.Match(name, name) {
+		e, err := describe(root, name, i)
+		if err != nil {
+			return err
+		}
+		entries = []entry{e}
 	}
-	e, err := describe(root, name, i)
-	if err != nil {
-		return err
-	}
-	entries = append([]entry{e}, entries...)
-	// The subtree pre-scan above enforces the narrower fetch boundary; writer
-	// validation is repeated inline to catch source changes during streaming.
+	// The subtree pre-scan above enforces the narrower fetch boundary and filter
+	// selection before writeTar opens any regular file; writer validation is
+	// repeated inline to catch source changes during streaming.
 	if err := writeTar(ctx, ch, root, entries, nil); err != nil {
 		return err
 	}

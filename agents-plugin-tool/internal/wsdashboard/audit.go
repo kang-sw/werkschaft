@@ -92,7 +92,7 @@ func (d *Daemon) auditRegistryAlive(session string) bool {
 	if d.index == nil {
 		return false
 	}
-	s, ok := d.index.Session(session)
+	s, ok := d.index.PeekSession(session)
 	return ok && s.EndedAt == ""
 }
 
@@ -100,7 +100,7 @@ func (d *Daemon) auditRegistryLastSeen(session string) (time.Time, bool) {
 	if d.index == nil {
 		return time.Time{}, false
 	}
-	s, ok := d.index.Session(session)
+	s, ok := d.index.PeekSession(session)
 	if !ok {
 		return time.Time{}, false
 	}

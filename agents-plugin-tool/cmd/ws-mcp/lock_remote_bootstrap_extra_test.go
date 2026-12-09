@@ -51,12 +51,24 @@ func TestLockBootstrapOutputAndCancellation(t *testing.T) {
 	if pipeErr != nil {
 		t.Fatal(pipeErr)
 	}
-	defer r.Close()
-	defer w.Close()
+	reaped := make(chan struct{})
+	started := false
+	t.Cleanup(func() {
+		cancel()
+		w.Close()
+		if started {
+			<-reaped
+		}
+		r.Close()
+	})
 	cmd.Stdin = r
 	done := make(chan error, 1)
-	go func() { _, e := lockBootstrapOutput(cmd); done <- e }()
-	t.Cleanup(func() { cancel(); w.Close() })
+	started = true
+	go func() {
+		defer close(reaped)
+		_, e := lockBootstrapOutput(cmd)
+		done <- e
+	}()
 	wstestutil.Wait(t, "child entered", func() (bool, string) { _, e := os.Stat(marker); return e == nil, fmt.Sprint(e) })
 	cancel()
 	if e := spikeResult(t, "bootstrap child reaped", done); e == nil || cmd.ProcessState == nil {

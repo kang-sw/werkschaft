@@ -156,16 +156,18 @@ func removeEntry(root, name string, excludes []string, policies ...string) error
 	if err != nil {
 		return err
 	}
-	if excludedSyncEntry(p, name, i.IsDir(), i.Mode()&os.ModeSymlink != 0, excludes) {
+	link := IsReparsePoint(p, i)
+	if excludedSyncEntry(p, name, i.IsDir(), link, excludes) {
 		return nil
 	}
-	if i.Mode()&os.ModeSymlink != 0 {
+	if link {
 		if policy == SymlinkSkip {
 			return nil
 		}
 		if policy == SymlinkError {
 			return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
 		}
+		return os.Remove(p)
 	}
 	if i.IsDir() {
 		children, err := os.ReadDir(p)
@@ -308,7 +310,7 @@ func processTar(ctx context.Context, root string, src io.Reader, prefix string, 
 		case "dir":
 			if dryRun {
 				if targetInfo != nil && !targetInfo.IsDir() {
-					if targetInfo.Mode()&os.ModeSymlink != 0 {
+					if IsReparsePoint(p, targetInfo) {
 						if policy == SymlinkSkip {
 							return fmt.Errorf("cannot replace protected path %q", name)
 						}
@@ -376,7 +378,7 @@ func processTar(ctx context.Context, root string, src io.Reader, prefix string, 
 					if targetInfo.IsDir() && expected == nil {
 						return fmt.Errorf("fetch cannot replace directory %q with a file without deleting local files", name)
 					}
-					if targetInfo.Mode()&os.ModeSymlink != 0 {
+					if IsReparsePoint(p, targetInfo) {
 						if policy == SymlinkSkip {
 							return fmt.Errorf("cannot replace protected link %q", name)
 						}
@@ -416,12 +418,17 @@ func processTar(ctx context.Context, root string, src io.Reader, prefix string, 
 					if _, err := replaceTarget(root, name, false, excludes, policy); err != nil {
 						return err
 					}
-				} else if err == nil && i.Mode()&os.ModeSymlink != 0 {
+				} else if err == nil && IsReparsePoint(p, i) {
 					if policy == SymlinkSkip {
 						return fmt.Errorf("cannot replace protected link %q", name)
 					}
 					if policy == SymlinkError {
 						return fmt.Errorf("symlink %q forbidden by symlink_policy error", name)
+					}
+					if i.Mode()&os.ModeSymlink == 0 {
+						if _, err := replaceTarget(root, name, false, excludes, policy); err != nil {
+							return err
+						}
 					}
 				} else if err != nil && !os.IsNotExist(err) {
 					return err
@@ -477,8 +484,9 @@ func checkArchiveParentsDryRun(root, name string, plannedDirs map[string]bool) (
 		if err != nil {
 			return "", nil, err
 		}
-		if !i.IsDir() || i.Mode()&os.ModeSymlink != 0 {
-			if plannedDirs[relCur] && i.Mode()&os.ModeSymlink == 0 {
+		link := IsReparsePoint(cur, i)
+		if !i.IsDir() || link {
+			if plannedDirs[relCur] && !link {
 				missingParent = true
 				continue
 			}

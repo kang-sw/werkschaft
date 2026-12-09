@@ -2,11 +2,11 @@ package wscompact
 
 import "strings"
 
-// JSONLWithMail projects caller-owned framing before and after the dialog in
+// StreamWithMail projects caller-owned framing before and after the dialog in
 // the same pass as dialog mail. Tool bodies are excluded from this projection.
 // Every render owns its projection and record copy; shedding never changes the
-// projected dialog. JSONL and Section retain their independent legacy behavior.
-func (t *Transcript) JSONLWithMail(retainPercent int, before, after string) (transcript, projectedBefore, projectedAfter string) {
+// projected dialog. Stream projects dialog mail independently when no surrounding fields are supplied.
+func (t *Transcript) StreamWithMail(retainPercent int, before, after string) (transcript, projectedBefore, projectedAfter string) {
 	parts := []string{before}
 	if t != nil {
 		for _, r := range t.records {
@@ -42,5 +42,5 @@ func (t *Transcript) JSONLWithMail(retainPercent int, before, after string) (tra
 			i++
 		}
 	}
-	return copy.JSONL(retainPercent), projectedBefore, projectedAfter
+	return copy.Stream(retainPercent), projectedBefore, projectedAfter
 }

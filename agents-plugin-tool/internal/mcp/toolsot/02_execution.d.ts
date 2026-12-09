@@ -114,20 +114,16 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy builds/tests/install/offload. Fast work: exec.shell/run.
+     * Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.
      * @tier 0
      * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
-      /** Run payload (default), or hold a remote slot while running locally. */
       mode?: "run" | "hold";
-      /** Remote workspace lifetime; requires profile. */
       sync_mode?: "incremental" | "ephemeral";
       session_key: string;
-      /** Shell line. */
       cmd?: string;
-      /** Program without a shell. */
       exe?: string;
       args?: string[];
       cwd?: string;
@@ -136,26 +132,16 @@ declare namespace ws {
       stdin_open?: boolean;
       async?: boolean;
       max_bytes?: number;
-      /** Lane; default "default". */
       lane?: string;
-      /** Global SSH profile; omit for local. */
       profile?: string | null;
-      /** Payload seconds, integer 0..604800; 0 disables. */
       timeout_sec?: number;
       eta?: string;
-      /** Profile only: root-relative sync directories or regular files. */
       sync_dirs?: string[];
-      /** Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune). */
       sync_excludes?: string[];
-      /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
-      /** Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted. */
       fetch_dest?: string;
-      /** Claim all lane slots. */
       exclusive?: boolean;
-      /** user precedes normal waiters; holders continue. */
       priority?: "normal" | "user";
-      /** Windows: allow CREATE_BREAKAWAY_FROM_JOB children. */
       job_breakaway?: boolean;
     }): string;
   }
@@ -256,9 +242,9 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Read a text file. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Binary files are refused in either format.
+     * Read text or a local PNG/JPEG/GIF/WebP image with matching extension and magic bytes. Images return an MCP image block plus path, mime_type, bytes and sha256 metadata; format: "json" makes the metadata a JSON object. Images are capped at 10 MiB; Claude and Pi use the Anthropic provider limit of 5 MiB base64 (3932160 raw bytes). Image pagination arguments (offset, limit, byte_offset, max_bytes) are ignored. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Other binary files are refused in either format.
      * @tier 2
-     * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
+     * @brief Read text lines or a bounded local PNG/JPEG/GIF/WebP image with metadata.
      */
     function read(args: {
       /**
@@ -270,23 +256,23 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
+       * Ignored for images. How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
        */
       limit?: int;
       /**
-       * How many lines to skip before the first returned line. Defaults to 0.
+       * Ignored for images. How many lines to skip before the first returned line. Defaults to 0.
        */
       offset?: int;
       /**
-       * Defaults to text. format: "json" returns a JSON object string { path: string, content: string, offset: number, byte_offset: number, lines_returned: number, total_lines: number, truncated: boolean, next_offset?: number, next_byte_offset?: number, sha256: string }. path is the resolved absolute path. A trailing newline adds no extra line. next_offset is present iff truncated; next_byte_offset is present only for an intra-line split and is relative to that line's start.
+       * Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start.
        */
       format?: "text" | "json";
       /**
-       * JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       * Ignored for images. Text JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
        */
       max_bytes?: int;
       /**
-       * JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
+       * Ignored for images. Text JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
        */
       byte_offset?: int;
     }): string;

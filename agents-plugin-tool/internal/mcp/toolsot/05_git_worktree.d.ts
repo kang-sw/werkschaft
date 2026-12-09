@@ -396,7 +396,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent (not leaf/read-only). Provision a pooled Git worktree of a named profile: reuse an idle one or create one, create target_branch on base when absent and check it out, reset the tree, run the profile's hooks, and mint a key bound to it at the caller's scope; agent.spawn there mints the child its own. Use it, not raw git worktree add, and release it. Refused when it would hide the ticket board its commit tracks; a failing hook quarantines it and fails the call. A result nudge lists stale worktrees for the user to judge (worktree.remove). Profiles: full, housekeeping (ai-docs only), worktree.profile.<name> (config.list). Text by default.
+     * Lead or agent (not leaf/read-only). Lease pooled profile checkout: reuse idle or create, check out target_branch (created on base if absent), reset, run hooks, mint caller-scoped bound key; agent.spawn mints child key. Use instead of raw git worktree add; release afterward. Refuses hiding tracked ticket board. Hook failure quarantines and fails. Stale nudges need user judgment (worktree.remove). Bounded skipped_candidates give path, reason, detail, occupants, active_jobs; locked preserves user Git locks. Profiles: full, housekeeping (ai-docs only), worktree.profile.NAME (config.list). Text default.
      * @returnsGo mcp.worktreeAcquireResult
      * @tier 1
      * @brief Lease a pooled checkout using a project profile; returns its path and bound session key.
@@ -407,7 +407,7 @@ declare namespace ws {
        */
       base: string;
       /**
-       * Profile name, e.g. full or housekeeping, or a project profile from config.list. Reuse requires the same profile.
+       * Profile from config.list (e.g. full, housekeeping); reuse requires a match.
        */
       profile: string;
       /**
@@ -419,7 +419,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Branch to create (when absent) and check out in the worktree, e.g. impl/<parent>/<slug>. Omit to check out base itself; base must then be a local branch not checked out in another worktree.
+       * Create if absent and check out. If omitted, base must be a local branch unused by other worktrees.
        */
       target_branch?: string;
     }): Record<string, unknown>;
@@ -429,7 +429,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent (not leaf/read-only). Return a worktree to the pool by path or worker key: run pre_release hooks, reset --hard and clean -ffdx (discarding uncommitted and unpreserved ignored files), detach HEAD, record preserved size and remove its lease. Hook failure leaves it leased. Does not delete the worktree or retire the key. The caller's key must be the lease's worker or acquirer, or an ancestor of the acquirer (path alone suffices). Refuses another holder's lease, a dirty unleased worktree, or child agents bound since its last release unless forced. Agents bound before a release no longer launch, wake or resume there. Text by default.
+     * Lead or agent (not leaf/read-only). Return by path or worker key: pre_release hooks, reset --hard, clean -ffdx (discard uncommitted and unpreserved ignored files), detach HEAD, record preserved size, remove lease. Hook failure keeps lease. Keeps tree and key. Caller must be lease worker, acquirer or acquirer ancestor; path suffices. Refuses foreign leases, dirty unleased trees or children bound since last release unless forced. Pre-release agents cannot launch, wake or resume there. Text default.
      * @returnsGo mcp.worktreeReleaseResult
      * @tier 1
      * @brief Return a leased checkout to the pool; active occupants require explicit forced closure.
@@ -462,7 +462,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead-only. Delete a pooled worktree: refuse a dirty one, one whose checked-out branch holds commits no other branch reaches, one whose detached HEAD holds commits no ref reaches, the primary worktree, a path outside the owned pool, a leased one active more recently than worktree.nudge_stale_days, and one still occupied by bound agents; then run its profile's pre_remove hooks (a failure leaves it in place; skipped with a note when the profile no longer resolves), move it into the pool's .trash (a failed move changes nothing) and unregister it with its lease and profile marker, clearing any quarantine; files are deleted in the background. An unregistered pool directory holding only empty directories is cleaned up the same way. Keeps the checked-out branch. Identify it by path or by a worker session key bound to it. Returns the path, profile, kept branch, and each hook run (argv, scope, exit code). Defaults to text; use format=json for structured output.
+     * Lead-only. Delete pooled checkout; keep branch. Refuses dirty trees, branch commits unreachable from other branches, detached commits unreachable from refs, primary/foreign trees, recent leases (worktree.nudge_stale_days), bound agents, busy reservations and user Git locks. Runs pre_remove hooks outside repo locks; failure keeps tree, missing profile skips with note. Rechecks occupancy, status, commits, lease and native lock under transaction/reservation; moves to .trash, unregisters lease/profile, clears quarantine, deletes files asynchronously. Failed move changes nothing. Recovers stale ws-provisioning locks only under exclusive reservation. Post-hook abort reports hooks ran but removal failed. Also cleans unregistered pool dirs containing only empty dirs. Returns path, profile, kept branch and hook argv/scope/exit codes. Text default; format=json for structure.
      * @returnsGo mcp.worktreeRemoveResult
      * @tier 1
      * @brief Remove an unoccupied pooled checkout after lease checks; lead-only.
@@ -491,7 +491,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead-only, read-only. List the pooled worktrees worktree.release accepts (the primary worktree and foreign worktrees are excluded; records whose directory is gone are skipped) with facts per worktree: path; branch, or detached (JSON branch null); dirty or clean, counting untracked files; HEAD's commit time; the newest mtime over the paths git status reports (dirty only); and the worktree lease written by worktree.acquire — worker_key, parent_key, acquired_at, and each key record's mtime, or record missing (JSON null) when the record was pruned — or no lease record (JSON worktree_lease null) when the worktree was released or acquired before worktree leases existed. Key records are read without refreshing their mtime. Facts only: it gives no stale or alive verdict; judging whether a holder is done is the reader's call. A clean entry carries a release nudge; a dirty entry carries none. Defaults to text; use format=json for structured output.
+     * Lead-only, read-only. List pooled checkouts accepted by worktree.release; exclude primary/foreign/missing dirs. Reports path, branch (null if detached), dirt including untracked files, HEAD time, newest dirty-path mtime and acquire lease (worker_key, parent_key, acquired_at, key mtimes; missing key null; absent lease null). Reads keys without refreshing mtimes. runtime_snapshot adds observed_at, occupants/active_jobs (null if unknown), provisioning_reserved, optional provisioning metadata and warnings; no extra reads for ordinary entries. Snapshot is diagnostic, never release/removal authority. Reader judges liveness/staleness. Clean entries get release nudge; dirty entries do not. Text default; format=json for structure.
      * @returnsGo mcp.worktreeListResult
      * @tier 1
      * @brief List pooled checkouts, branches, and lease holders; lead-only and read-only.

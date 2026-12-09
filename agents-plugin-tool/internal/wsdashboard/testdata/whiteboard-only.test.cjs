@@ -743,9 +743,14 @@ test("a mid-hold SSE flip to OFF guards the completed hold from re-enabling", ()
   ctx.api.wbSyncFromServer(); // another tab flips OFF mid-hold
   assert.equal(ctx.api.wbOnlyOn(), false, "the SSE flip applies under the pointer");
   pointerUp(h); // the pointer lifts after the flip
+  btn.click(); // browser click belonging to the canceled gesture
   h.flushTimers();
   assert.equal(ctx.api.wbOnlyOn(), false, "the completed hold must not flip a synced OFF back to ON");
   assert.equal(posts.length, 0, "a gesture the sync already settled posts nothing");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  btn.click();
+  assert.equal(posts.length, 1, "a subsequent fresh click turns ON");
+  assert.equal(posts[0].body.whiteboard_only, true);
 });
 
 test("the toggle tooltip explains the hold while ON and restores the server title while OFF", () => {

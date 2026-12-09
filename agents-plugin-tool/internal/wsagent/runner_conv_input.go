@@ -986,7 +986,7 @@ func (c *conv) kickInput() {
 		c.submittedRemoteMail(reports...)
 	}
 	if ordinary {
-		c.compactNote = ""
+		c.clearPendingNote()
 		c.compactNativeFallback = nil
 		c.compactTurnRotations = 0
 		c.passive.ack(c.passiveTook)

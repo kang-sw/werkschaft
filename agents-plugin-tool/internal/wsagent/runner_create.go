@@ -92,6 +92,7 @@ type LeadOptions struct {
 	WhiteboardFirst *bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
+	ApprovalStrategy       ApprovalStrategy
 	PermissionFullAck      bool
 	permissionUser         bool // set by the trusted control owner, never request JSON
 	DashboardControlAccess bool
@@ -129,6 +130,13 @@ func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, erro
 			return State{}, err
 		}
 		opts.PermissionMode, opts.PermissionLevel = mode, ""
+		opts.ApprovalStrategy = ""
+	}
+	if opts.CompanionRole != "" && opts.ApprovalStrategy != "" {
+		return State{}, badRequest("approval_strategy does not apply to companion sessions")
+	}
+	if opts.ApprovalStrategy != "" && opts.ApprovalStrategy != ApprovalStrategyManual && opts.ApprovalStrategy != ApprovalStrategyNativeAuto {
+		return State{}, badRequest("approval_strategy must be manual or native_auto")
 	}
 	profile := LeadProfileFor(strings.TrimSpace(backend), r.opts.Backends)
 	if profile == "" {
@@ -280,6 +288,17 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 		if err := r.admitWorkerLevel(spawn.Parent, level, spawn.delegatedAuthority || source == "legacy-derived"); err != nil {
 			return State{}, err
+		}
+	}
+	if lead != nil && lead.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		if lead.PermissionLevel != PermissionWorkdirWrite {
+			return State{}, badRequest("approval_strategy native_auto requires permission_level workdir-write")
+		}
+		if !r.supportsNativeClassification(rp.Definition.Backend) {
+			return State{}, badRequest("native approval classification is not supported on %s", rp.Definition.Backend)
+		}
+		if !lead.permissionUser {
+			return State{}, &requestError{status: http.StatusForbidden, msg: "only the user may enable approval_strategy \"native_auto\""}
 		}
 	}
 	if lead != nil && lead.PermissionLevel != "" {
@@ -455,11 +474,17 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		return State{}, err
 	}
 	if lead != nil && lead.PermissionLevel != "" {
-		if err := r.writePermissionSelection(rec.ReplyID, dir, lead.PermissionLevel); err != nil {
+		strategyMode := strategyClear
+		mode := r.permissionPolicy(rec.Backend).nativeMode(lead.PermissionLevel)
+		if lead.ApprovalStrategy == ApprovalStrategyNativeAuto {
+			strategyMode, mode = strategySetNativeAuto, "auto"
+		}
+		if err := r.writePermissionSelectionStrategy(rec.ReplyID, dir, lead.PermissionLevel, strategyMode); err != nil {
 			return State{}, err
 		}
-		if mode := r.permissionPolicy(rec.Backend).nativeMode(lead.PermissionLevel); mode != "" {
+		if mode != "" {
 			rec.PermissionMode = mode
+			rec.selectPermissionMode(mode)
 		}
 	}
 	if spawn != nil && spawn.PermissionLevel != "" {

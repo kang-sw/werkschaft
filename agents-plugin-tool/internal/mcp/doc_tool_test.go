@@ -763,3 +763,42 @@ func TestDocTextPreservesJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestDocChildConnectionIdentity(t *testing.T) {
+	s, parent := doTestServer(t)
+	t.Setenv(envHostedSessionKey, "")
+	t.Setenv(envHostedSession, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "workdir-write")
+	child, err := s.sessions.mint(s.root, roleDelegate, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := s.sessions.mint(s.root, roleLeaf, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, child)
+	assertDocVisibility(t, s, "", "git.commit", true)
+	list := docList(t, s, "", map[string]any{"namespace": "git"})
+	if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == "git.commit" }) {
+		t.Fatal(list)
+	}
+	for _, name := range []string{"git.commit", "git_commit"} {
+		var detail map[string]any
+		docJSON(t, s, "", map[string]any{"tool": name}, &detail)
+		if detail["canonical_name"] != "git.commit" {
+			t.Fatal(detail)
+		}
+	}
+	assertDocVisibility(t, s, leaf, "git.commit", false)
+	raw := callToolOnce(t, s, 1, "doc", map[string]any{"session_key": "invalid-doc-key", "tool": "git.commit"})
+	if !callResponseIsError(t, raw) {
+		t.Fatal(raw)
+	}
+	args := map[string]any{}
+	if s.hostedSessionKey() != "" || s.hostedSessionKeyRule("todo.list", args) != "" || len(args) != 0 {
+		t.Fatal("child identity granted hosted authority")
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, "")
+	assertDocVisibility(t, s, "", "git.commit", false)
+}

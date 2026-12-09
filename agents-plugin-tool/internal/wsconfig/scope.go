@@ -293,9 +293,9 @@ const (
 	// reads it at its start.
 	ItemExecNativeToolRemoval = "exec.native_tool_removal"
 
-	// ItemFSNativeToolRemoval is the opt-in native file tool rollout switch.
+	// ItemFSNativeToolRemoval is the default-on native file tool rollout switch with opt-out.
 	// Stored as fs.native_tool_removal.<claude|codex|pi|pi-rpc|agy|werk|all>,
-	// it is read at process start, looking up rec.Backend then all, default off.
+	// it is read at process start, looking up rec.Backend then all, default on.
 	// Only claude and pi-rpc honor it.
 	ItemFSNativeToolRemoval = "fs.native_tool_removal"
 

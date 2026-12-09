@@ -179,7 +179,7 @@ func TestCompanionHandoffCarryChainIsBoundedAndDuplicateFree(t *testing.T) {
 func TestCompanionHandoffCarryMissingRing(t *testing.T) {
 	r := carryRunner(t, "a", "b")
 	cp, carry, err := r.CompanionHandoffCarry("a", "")
-	if err != nil || cp == "" || len(carry) != 0 {
+	if err != nil || cp == "" || len(carry) != 0 || strings.Contains(cp, "<transcript") || strings.Contains(cp, "<failed-tools>") {
 		t.Fatalf("carry from empty ring = (%d bytes, %d rows, %v)", len(cp), len(carry), err)
 	}
 	if n, err := r.SeedCompanionRing("b", carry); err != nil || n != 0 {

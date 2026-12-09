@@ -70,16 +70,14 @@ func compactMedia(value any) bool {
 	return false
 }
 
-// summaryInput keeps prior prose and task separate from the single JSONL
-// string. Both pooled and primary routes use the immutable captured transcript.
+// summaryInput keeps prior prose and task separate from the raw transcript
+// stream. Both pooled and primary routes use the immutable captured transcript.
 func (req CompactionSummaryRequest) summaryInput(retainPercent int) string {
-	encoded, _ := json.Marshal(struct {
+	return wscompact.SummaryInput(struct {
 		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
 		Task         compactionSummaryTask      `json:"task"`
-		Transcript   string                     `json:"transcript"`
 	}{wscompact.SnapshotFromSummary(wscompact.ProseOnlyDraft(req.PriorSummary).Summary()),
-		compactionSummaryTask{req.Ticket, req.Phase, req.Playbook}, req.Transcript.JSONL(retainPercent)})
-	return string(encoded)
+		compactionSummaryTask{req.Ticket, req.Phase, req.Playbook}}, req.Transcript.Stream(retainPercent))
 }
 
 type compactionSummaryTask struct {

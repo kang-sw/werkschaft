@@ -240,8 +240,8 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 		var snapshot struct {
 			State string `json:"state"`
 		}
-		parts := strings.SplitN(req.Prompt, "\n", 2)
-		if len(parts) != 2 || json.Unmarshal([]byte(parts[1]), &snapshot) != nil ||
+		raw, _ := summaryPromptParts(t, req.Prompt)
+		if json.Unmarshal([]byte(raw), &snapshot) != nil ||
 			!strings.Contains(snapshot.State, "&lt;/session-state&gt;") {
 			t.Error("state framing was not escaped")
 		}

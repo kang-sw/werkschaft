@@ -8,13 +8,18 @@ import (
 func TestControlWholeMessageSetRoundTrip(t *testing.T) {
 	cases := []Control{
 		{Type: ControlHello, Version: ProtocolVersion, Release: "1.2.3", OS: "linux", Arch: "amd64", Features: []string{"deadline", "fetch_always", "wave2a_options"}, HasRsync: true},
+		{Type: ControlHello, Version: ProtocolVersion, Release: "1.2.3", OS: "windows", Arch: "amd64", Features: []string{"deadline", "fetch_always", "wave2a_options", FeatureRemoteLinks, FeatureMaxCPU, FeatureGuard, FeatureFetchFilter}, HasRsync: false},
 		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Priority: "user", Exclusive: true, JobBreakaway: true, Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync"},
+		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Priority: "user", Exclusive: true, JobBreakaway: true, Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync", RemoteLinks: map[string]string{"deps/sdk": `C:\SDK`}, MaxCPUCount: 28, GuardProcesses: []string{"render.exe"}, GuardOverrideFile: ".ws-override"},
 		{Type: ControlState, State: "queued", Position: 2, Capacity: 3, Slot: 1, Slots: []int{1}, Priority: "user", Holder: json.RawMessage(`{"pid":123}`), Lanes: json.RawMessage(`[{"lane":"heavy"}]`)},
 		{Type: ControlNotice, Text: "profile clamped"},
+		{Type: ControlNotice, Text: "guard triggered", GuardReason: "guard_blocked", GuardProcess: "render.exe"},
 		{Type: ControlError, Text: "permission denied", Code: "access_denied"},
 		{Type: ControlOpen, Channel: 16, Kind: "rsync", Argv: []string{"rsync", "--server", "-r", ".", "src"}, Path: "src"},
+		{Type: ControlOpen, Channel: 17, Kind: "tar_pull", Path: "out", Excludes: []string{"*.pdb"}, Includes: []string{"*.exe"}},
 		{Type: ControlOpened, Channel: 16},
 		{Type: ControlExit, Code: 2, Signal: "TERM", Error: "command failed", Capacity: 3, Slot: 0, Slots: []int{0, 1, 2}, Exclusive: true, Priority: "user"},
+		{Type: ControlExit, Code: 76, Signal: "TERM", Error: "guard terminated", Capacity: 3, Slot: 0, Slots: []int{0, 1, 2}, Exclusive: true, Priority: "user", GuardReason: "guard_terminated", GuardProcess: "render.exe"},
 		{Type: ControlExit, Code: 0},
 		{Type: ControlCancel},
 		{Type: ControlFence, Lane: "heavy", Attempt: "attempt-id"},

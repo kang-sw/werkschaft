@@ -44,8 +44,14 @@ type Entry struct {
 	Text          string `json:"text,omitempty"`
 	Role          string `json:"role,omitempty"`
 	About         string `json:"about,omitempty"`
-	At            string `json:"at"`
-	Imported      bool   `json:"imported,omitempty"`
+	// ForPanel/ForEntry pair a reply with a panel. ForPanel is the canonical
+	// pN once resolved, else the raw authored selector (a dangling stem bound
+	// at display time); ForEntry pins the resolved panel version eN. Dedicated
+	// fields, never PanelID: wref indexes every PanelID as a panel target.
+	ForPanel string `json:"for_panel,omitempty"`
+	ForEntry string `json:"for_entry,omitempty"`
+	At       string `json:"at"`
+	Imported bool   `json:"imported,omitempty"`
 	// TopicState is immutable machine metadata, parsed separately from Text.
 	TopicState       json.RawMessage `json:"topic_state,omitempty"`
 	TopicRelation    json.RawMessage `json:"topic_relation,omitempty"`

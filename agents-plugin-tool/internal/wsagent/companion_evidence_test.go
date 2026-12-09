@@ -74,8 +74,7 @@ func TestCompanionHandoffUnavailableEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows := checkpointEvidenceRows(t, cp)
-			if rows[0]["type"] != "evidence" || rows[0]["status"] != tc.status || strings.Contains(cp, "<children>") {
+			if strings.Contains(cp, "<transcript") || strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "<children>") {
 				t.Fatal(cp)
 			}
 		})
@@ -126,8 +125,8 @@ func TestCompanionHandoffDrainsLiveCapture(t *testing.T) {
 	if got.err != nil || !strings.Contains(got.cp, "verification failed") {
 		t.Fatal(got.err, got.cp)
 	}
-	rows := checkpointEvidenceRows(t, got.cp)
-	if len(rows) != 1 || rows[0]["type"] != "tool_result" || rows[0]["status"] != "failed" || rows[0]["orphan"] != true {
+	rows := checkpointFailedToolRows(t, got.cp)
+	if len(rows) != 1 || rows[0]["call_id"] != "c1" || rows[0]["status"] != "failed" || rows[0]["body"] != "verification failed" {
 		t.Fatal(rows)
 	}
 }

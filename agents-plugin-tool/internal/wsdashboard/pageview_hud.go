@@ -95,6 +95,13 @@ type HUDNode struct {
 	// already-read snapshot, populated only when different from the viewed session.
 	Branch string `json:"branch,omitempty"`
 	Dir    string `json:"dir,omitempty"`
+	// Playbook (bare stem), Role, and Authority are the hover card's
+	// identity chips, projected from RAM only (the in-memory agent record
+	// and permission state, else the row's own wslive.Agent fields); each is
+	// absent when unknown and its chip is then omitted.
+	Playbook  string `json:"playbook,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Authority string `json:"authority,omitempty"`
 }
 
 type hudRawNode struct {
@@ -271,6 +278,9 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 			CloseActive: a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
 			Model:       an.DisplayModel(),
 			Effort:      a.Effort,
+			Playbook:    a.Playbook,
+			Role:        a.Role,
+			Authority:   a.Authority,
 			ElapsedMs:   max(a.ActiveMs, 0),
 			ActiveSince: an.ActiveSince(),
 			Chain:       slices.Clone(chain),

@@ -127,6 +127,10 @@ type SpawnSpec struct {
 	// SystemPrompt is appended to the harness's system prompt at every
 	// process start; empty is none.
 	SystemPrompt string
+	// Playbook and Role are display-only launch metadata. They never choose
+	// the key's scope or the worker's permissions and tools.
+	Playbook string
+	Role     string
 	// claimWidth transfers an AgentSpawn width reservation when startConv
 	// registers the conversation under r.mu.
 	claimWidth       func()
@@ -151,6 +155,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.TierBundle = spec.TierBundle
+	rec.Playbook, rec.Role = spec.Playbook, spec.Role
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
 	recordWorkerInstruction(rec, spec.Prompt)

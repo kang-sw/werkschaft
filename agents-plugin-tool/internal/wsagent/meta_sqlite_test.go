@@ -286,7 +286,7 @@ func TestRunnerSQLiteHireAndOnHiredCallback(t *testing.T) {
 	}
 }
 
-func TestRunnerSQLiteRetiredPiArchiveAndRestore(t *testing.T) {
+func TestRunnerSQLiteRetiredPiLoadsClosedWithoutArchive(t *testing.T) {
 	h := newLeadHarness(t)
 	store, _ := openCutoverTestMeta(t, h.dir)
 
@@ -325,19 +325,8 @@ func TestRunnerSQLiteRetiredPiArchiveAndRestore(t *testing.T) {
 	r1.Start(nil)
 	r1.Close()
 
-	archiveRec := filepath.Join(h.dir, retiredPiHistoryDir, piID, recordFileName)
-	if _, err := os.Stat(archiveRec); err != nil {
-		t.Fatalf("expected retired Pi archive record at %s: %v", archiveRec, err)
-	}
+	assertNotExist(t, filepath.Join(h.dir, retiredPiHistoryDir))
 	assertNotExist(t, filepath.Join(sessDir, recordFileName))
-
-	// Simulate an old daemon pruning sessions/<id> and remove the SQLite record, then restart.
-	if err := os.RemoveAll(sessDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.DeleteRecord(context.Background(), piID); err != nil {
-		t.Fatal(err)
-	}
 
 	snap2, err := store.Load(context.Background())
 	if err != nil {
@@ -350,12 +339,16 @@ func TestRunnerSQLiteRetiredPiArchiveAndRestore(t *testing.T) {
 
 	restored, ok := r2.RecordByReplyID(piID)
 	if !ok || restored.Backend != BackendPi {
-		t.Fatalf("retired Pi record was not restored from archive into SQLite: ok=%v rec=%+v", ok, restored)
+		t.Fatalf("retired Pi record missing after restart: ok=%v rec=%+v", ok, restored)
 	}
 	if _, found, err := store.Record(context.Background(), piID); err != nil || !found {
-		t.Fatalf("restored Pi record missing from SQLite: found=%v err=%v", found, err)
+		t.Fatalf("retired Pi record missing from SQLite: found=%v err=%v", found, err)
 	}
 	assertNotExist(t, filepath.Join(sessDir, recordFileName))
+	assertNotExist(t, filepath.Join(h.dir, retiredPiHistoryDir))
+	if state, err := r2.Get(piID); err != nil || state.Status != StatusClosed || state.ClosedAt == "" {
+		t.Fatalf("retired Pi state = %+v, %v", state, err)
+	}
 }
 
 func TestSupportSQLiteDeferLoadAndKeyedWrites(t *testing.T) {

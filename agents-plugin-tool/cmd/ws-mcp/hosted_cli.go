@@ -84,6 +84,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 		opts.RegistrationLookup = c.host.registration
 		opts.DoStates = c.host.doStates
 		opts.WhiteboardSeen = c.host.whiteboardSeen
+		opts.LeadDelegationGate = c.host.leadDelegationGate
 		opts.Notes = c.host.notes
 		opts.MailLabels = c.host.mailLabels
 		if c.host.remote != nil {
@@ -427,7 +428,7 @@ func (c *hostedCLI) gitCommand(args []string) int {
 			}
 			*description = string(raw)
 		}
-		unlock, err := wsgit.LockGitTransaction(c.ctx, c.runner(), c.root(*root))
+		unlock, err := wsgit.LockGitTransactionWithMeta(c.ctx, c.runner(), c.root(*root), wsgit.LockHolderMeta{Operation: "cli.git.commit", Worktree: c.root(*root), Branch: *branch})
 		if err != nil {
 			return c.failed(command, err)
 		}
@@ -506,7 +507,7 @@ func (c *hostedCLI) ticketsCommand(args []string) int {
 		verb := "closed"
 		plain := wsstate.IsPlainFolder(c.env, c.root(*root))
 		if !plain {
-			unlock, lockErr := wsgit.LockGitTransaction(c.ctx, c.runner(), c.root(*root))
+			unlock, lockErr := wsgit.LockGitTransactionWithMeta(c.ctx, c.runner(), c.root(*root), wsgit.LockHolderMeta{Operation: "cli.tickets." + args[0], Worktree: c.root(*root)})
 			if lockErr != nil {
 				return c.failed(command, lockErr)
 			}

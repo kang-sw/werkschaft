@@ -103,11 +103,25 @@ type sendRequest struct {
 
 // Raw fields distinguish omission from null, including on legacy URLs.
 type permissionRequest struct {
-	Level json.RawMessage `json:"permission_level"`
-	Ack   json.RawMessage `json:"permission_full_ack"`
+	Level    json.RawMessage `json:"permission_level"`
+	Ack      json.RawMessage `json:"permission_full_ack"`
+	Strategy json.RawMessage `json:"approval_strategy"`
 }
 
-func (p permissionRequest) present() bool { return len(p.Level) != 0 || len(p.Ack) != 0 }
+func (p permissionRequest) present() bool {
+	return len(p.Level) != 0 || len(p.Ack) != 0 || len(p.Strategy) != 0
+}
+
+func (p permissionRequest) approvalStrategy() (ApprovalStrategy, error) {
+	if len(p.Strategy) == 0 {
+		return "", nil
+	}
+	var strategy ApprovalStrategy
+	if json.Unmarshal(p.Strategy, &strategy) != nil || (strategy != ApprovalStrategyManual && strategy != ApprovalStrategyNativeAuto) {
+		return "", badRequest("approval_strategy must be manual or native_auto")
+	}
+	return strategy, nil
+}
 
 func (p permissionRequest) selection() (PermissionLevel, bool, error) {
 	var level PermissionLevel
@@ -165,6 +179,7 @@ type sleepIdleRequest struct {
 }
 
 type approvalRequest struct {
+	Nonce    string `json:"nonce,omitempty"`
 	Behavior string `json:"behavior"`
 	Message  string `json:"message"`
 }
@@ -263,6 +278,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			opts.PermissionLevel, opts.PermissionFullAck, opts.permissionUser = level, ack, true
+			opts.ApprovalStrategy, err = body.approvalStrategy()
+			if err != nil {
+				writeAnswer(w, 0, nil, err)
+				return
+			}
 		} else if body.present() {
 			writeAnswer(w, 0, nil, badRequest("permission selection requires /agents/leads/permission"))
 			return
@@ -341,6 +361,13 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		level, ack, err := body.selection()
+		strategy, strategyErr := body.approvalStrategy()
+		if err == nil {
+			err = strategyErr
+		}
+		if len(body.Strategy) != 0 && r.IsChild(id) {
+			err = &requestError{status: http.StatusForbidden, msg: "child session approval strategy is fixed at spawn"}
+		}
 		if err == nil && body.Model != nil && *body.Model != "" && !modelPattern.MatchString(*body.Model) {
 			err = badRequest("invalid model")
 		}
@@ -371,7 +398,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				if err := c.checkModelSetting(body.Model); err != nil {
 					return err
 				}
-				if err := c.setPermissionLevel(level, true, ack); err != nil {
+				if err := c.setPermissionSelection(level, strategy, true, ack); err != nil {
 					return err
 				}
 				if body.Model != nil || body.Effort != nil {
@@ -511,7 +538,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, badRequest("behavior must be \"allow\" or \"deny\"; got %q", body.Behavior))
 			return
 		}
-		st, err := r.AnswerApproval(id, strings.TrimPrefix(action, "approvals/"), body.Behavior == "allow", body.Message)
+		st, err := r.AnswerApprovalWithNonce(id, strings.TrimPrefix(action, "approvals/"), body.Behavior == "allow", body.Message, body.Nonce)
 		writeAnswer(w, http.StatusOK, view(st), err)
 	default:
 		http.Error(w, "unknown agent route", http.StatusNotFound)
@@ -619,7 +646,7 @@ func decodePermissionRequest(w http.ResponseWriter, req *http.Request, v any, st
 			http.Error(w, "selection requires a JSON object", http.StatusBadRequest)
 			return false
 		}
-		allowed := map[string]bool{"permission_level": true, "permission_full_ack": true}
+		allowed := map[string]bool{"permission_level": true, "permission_full_ack": true, "approval_strategy": true}
 		for _, field := range fields {
 			allowed[field] = true
 		}

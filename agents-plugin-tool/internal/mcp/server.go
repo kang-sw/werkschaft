@@ -39,6 +39,7 @@ type Server struct {
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool
+	renderWorkerForwards     bool
 	codeCatalog              codeModeCatalogCache
 	webResearchListed        atomic.Bool
 	webResearchMemoEnabled   bool
@@ -89,8 +90,11 @@ type Server struct {
 	// (dashboard_sessions.go).
 	dashboard dashboardLink
 	// tracker is this process's tracker host (tracker_host.go).
-	tracker        trackerLink
-	whiteboardSeen *WhiteboardSeen
+	tracker            trackerLink
+	whiteboardSeen     *WhiteboardSeen
+	leadDelegationGate *LeadDelegationGate
+	leadGateIdentity   leadGateIdentity
+	leadGateArtifacts  leadGateArtifacts
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost
@@ -142,6 +146,7 @@ type Server struct {
 	webFetchOpts       wsweb.Options
 	webResearch        WebResearchHost
 	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
+	approvalStrategy   func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.

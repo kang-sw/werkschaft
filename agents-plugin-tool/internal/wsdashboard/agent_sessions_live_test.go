@@ -77,6 +77,8 @@ func TestInboxChangedUsesNamedStoreButPreservesFullBoardPoke(t *testing.T) {
 			src.set("alpha", SessionData{HasBoard: hasBoard})
 			idx := NewIndex(IndexOptions{Dir: dir, Source: src})
 			idx.Refresh()
+			idx.Settle() // Establish the hydrated board state before testing its poke.
+			t.Cleanup(idx.Close)
 			stats := &streamStats{}
 			d := &Daemon{index: idx, stats: stats, broker: newBroker(stats)}
 			session, _ := idx.Session("alpha")

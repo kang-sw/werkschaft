@@ -24,9 +24,15 @@ func TestPanelIdentityFoldAndUnreadBadgeUnderNode(t *testing.T) {
 	if start < 0 || end <= start {
 		t.Fatal("shared panel state factory missing")
 	}
+	// The factory reads disclosure state through the shared panel helpers.
+	helpersStart, helpersEnd := strings.Index(source, "  function isPanelOpen(p)"), strings.Index(source, "  window.wbPanel = ")
+	if helpersStart < 0 || helpersEnd <= helpersStart {
+		t.Fatal("shared panel disclosure helpers missing")
+	}
 	script := `var BOARD = '';` + formPrelude + `
 E.prototype.matches=function(s){var self=this;return s.split(',').some(function(p){return one(self,p.trim());});};
 Object.defineProperty(E.prototype,'parentElement',{get:function(){return this.parent;}});
+Object.defineProperty(E.prototype,'tagName',{get:function(){return this.tag.toUpperCase();}});
 Object.defineProperty(E.prototype,'open',{get:function(){return this.hasAttribute('open');},set:function(v){if(v)this.setAttribute('open','');else this.removeAttribute('open');}});
 var storage={};
 window.document=document;
@@ -40,7 +46,7 @@ function fixture(panel,entry,older){
 }
 function pending(p){return !p.querySelector('.wb-panel-updated').hidden;}
 function userOpen(kit,p){document.on.click.at(-1)({type:'click',target:p.querySelector('.pmark'),preventDefault:function(){}});return kit.toggle(p);}
-` + source[start:end] + `
+` + source[helpersStart:helpersEnd] + source[start:end] + `
 var kit=panelStateKit(window), p=fixture('p1','e1');
 check('new pN retains default open',kit.restore(p)&&p.open&&!pending(p),true);
 p.open=false;kit.toggle(p);

@@ -33,13 +33,14 @@ type ToolEvidence struct {
 	Binary     bool
 
 	// Prepared candidates preserve source lengths and identities after bounding.
-	prepared      bool
-	rawBounded    bool
-	bodyCut       int
-	fieldCuts     [5]int
-	bodyBytes     int
-	callIdentity  [sha256.Size]byte
-	eventIdentity [sha256.Size]byte
+	prepared       bool
+	rawBounded     bool
+	bodyCut        int
+	fieldCuts      [5]int
+	bodyBytes      int
+	callIdentity   [sha256.Size]byte
+	eventIdentity  [sha256.Size]byte
+	parentIdentity [sha256.Size]byte
 }
 
 // EvidenceStatus describes source availability independently of record count.

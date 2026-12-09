@@ -286,13 +286,16 @@ func clone(s State) State {
 	return result
 }
 
-// Status refreshes and returns running or queued with the waiter position.
+// Status refreshes local lanes; tracked remote domains use memory only.
+// Terminal remote wakes remain queryable until the domain is untracked.
 // An absent domain returns an empty state and zero position; a refresh error
 // leaves the previous successful view available for this lookup.
 func (p *Projector) Status(lane, domain string) (string, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lastErr = p.refresh()
+	if p.own[domain].Profile == "" {
+		p.lastErr = p.refresh()
+	}
 	return p.cachedStatus(lane, domain)
 }
 
@@ -300,6 +303,15 @@ func (p *Projector) cachedStatus(lane, domain string) (string, int) {
 	lane, err := wslock.NormalizeLane(lane)
 	if err != nil {
 		return "", 0
+	}
+	if meta, ok := p.own[domain]; ok && meta.Profile != "" && meta.Lane == lane {
+		w := p.wakes[domain]
+		if w.Profile == meta.Profile && w.Lane == lane && TerminalWake(w.Event) {
+			if w.Event == "canceled" {
+				return "stopped", 0
+			}
+			return "done", 0
+		}
 	}
 	for _, g := range p.state.Remote {
 		for _, a := range g.Attempts {

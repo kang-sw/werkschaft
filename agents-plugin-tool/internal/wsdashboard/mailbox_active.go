@@ -46,7 +46,7 @@ func (d *Daemon) syncMailboxActiveSession(replyID string) {
 		return
 	}
 	ids := maps.Clone(cache.replyIDs)
-	s, ok := d.index.Session(replyID)
+	s, ok := d.index.PeekSession(replyID)
 	if ok && s.Live {
 		ids[replyID] = struct{}{}
 	} else {

@@ -20,6 +20,7 @@ func TestMailboxActiveRosterReadinessAndSingleUpdates(t *testing.T) {
 	idx, _ := newTestIndex(t, dir, src, &now)
 	defer idx.Close()
 	idx.Refresh()
+	idx.Settle() // Join cold setup reads before the file-I/O measurement.
 	d := &Daemon{index: idx}
 	d.syncMailboxActiveSession("alpha")
 	if d.mailboxActive.ready {

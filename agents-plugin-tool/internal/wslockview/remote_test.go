@@ -219,3 +219,55 @@ func TestRemoteHeldSnapshotRestoresQueuedOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteTerminalStatusWithoutRefresh(t *testing.T) {
+	for _, event := range []string{"released", "release", "canceled"} {
+		t.Run(event, func(t *testing.T) {
+			p, err := New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			domain := uuid.NewString()
+			p.Track(domain, execjob.LockMeta{Profile: "build", Lane: "heavy"})
+			queuedRoot, queuedLanes := p.CountFileIO()
+			if state, pos := p.Status("heavy", domain); state != "queued" || pos != 0 {
+				t.Fatalf("queued status=%s %d", state, pos)
+			}
+			if root, lanes := p.CountFileIO(); root != queuedRoot || lanes != queuedLanes {
+				t.Fatal("queued remote lookup performed I/O")
+			}
+
+			if err := p.Wake(WakeMeta{Domain: domain, Profile: "build", Lane: "heavy", Event: event}); err != nil {
+				t.Fatal(err)
+			}
+			beforeRoot, beforeLanes := p.CountFileIO()
+			want := "done"
+			if event == "canceled" {
+				want = "stopped"
+			}
+			for range 3 {
+				for _, lookup := range []func(string, string) (string, int){p.Status, p.CachedStatus} {
+					if state, pos := lookup("HEAVY", domain); state != want || pos != 0 {
+						t.Fatalf("state=%s pos=%d", state, pos)
+					}
+				}
+			}
+			afterRoot, afterLanes := p.CountFileIO()
+			if beforeRoot != afterRoot || beforeLanes != afterLanes {
+				t.Fatalf("lookup performed I/O: %d/%+v -> %d/%+v", beforeRoot, beforeLanes, afterRoot, afterLanes)
+			}
+			snapshot, err := p.CachedState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range snapshot.Remote {
+				for _, a := range g.Attempts {
+					if a.Domain == domain {
+						t.Fatal("terminal attempt retained", a)
+					}
+				}
+			}
+		})
+	}
+}

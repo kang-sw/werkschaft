@@ -71,6 +71,8 @@ type ServerOptions struct {
 	Boards *WhiteboardStores
 	// WhiteboardSeen is the daemon-shared RAM-only ask visibility tracker.
 	WhiteboardSeen *WhiteboardSeen
+	// LeadDelegationGate shares the RAM-only compaction-window nudge budget.
+	LeadDelegationGate *LeadDelegationGate
 
 	// Root is the repository root the server resolves tool roots from.
 	Root string
@@ -202,6 +204,8 @@ type ServerOptions struct {
 	// intent recorder. A launcher hello never supplies it.
 	FileWrites       *FileWriteSession
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
+	// ApprovalStrategy reads the live strategy of the token-bound process, never tool arguments.
+	ApprovalStrategy func() string
 	// ExecCutover is the bound conversation's harness when its process
 	// launched under the exec cutover (wsdashboard.ProxyHello.ExecCutover);
 	// empty otherwise and on every launcher connection.
@@ -279,6 +283,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		diag = os.Stderr
 	}
 	s := &Server{root: filepath.Clean(opts.Root), version: opts.Version, sourceCommit: commit, ownerPID: opts.OwnerPID, diag: diag, dispatchBlock: wsdoc.DispatchBlockForEnv}
+	s.approvalStrategy = opts.ApprovalStrategy
 	s.auditSink = opts.AuditSink
 	s.live.host = opts.Live
 	s.notes = opts.Notes
@@ -305,6 +310,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.sessions.doStates = s.existingDoStateStores
+	s.leadDelegationGate = opts.LeadDelegationGate
+	if s.leadDelegationGate == nil {
+		s.leadDelegationGate = fallbackLeadDelegationGate
+	}
 	s.whiteboardSeen = opts.WhiteboardSeen
 	if s.whiteboardSeen == nil {
 		s.whiteboardSeen = fallbackWhiteboardSeen

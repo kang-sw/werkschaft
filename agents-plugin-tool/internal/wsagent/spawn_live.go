@@ -190,6 +190,9 @@ func (c *conv) seedSpawnRows() {
 		if st.Status == StatusClosed && !known["pi:"+st.ID] {
 			continue
 		}
+		if st.Status == StatusClosed {
+			c.r.scheduleClosedHydration(st.ID)
+		}
 		rec, ok := c.r.memoryRecordOf(st.ID)
 		if ok {
 			// A restarted runner counts compactions from zero: the row this
@@ -235,5 +238,55 @@ func (r *Runner) wakeSpawnParents(st State) {
 			return
 		}
 		st = closedState(next) // only the immutable parent edge is needed
+	}
+}
+
+// scheduleClosedHydration queues only displayed closed children. One worker
+// bounds disk concurrency; the pending entry remains until publication so
+// repeated parent refreshes coalesce while the read is in flight.
+func (r *Runner) scheduleClosedHydration(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	summary, ok := r.closedIndex[id]
+	if r.closing || !ok || summary.hydrated || r.closedHydrationPending[id] {
+		return
+	}
+	if r.closedHydrationPending == nil {
+		r.closedHydrationPending = map[string]bool{}
+	}
+	r.closedHydrationPending[id] = true
+	if r.closedHydrationRunning {
+		return
+	}
+	r.closedHydrationRunning = true
+	r.wg.Add(1)
+	go r.hydrateSpawnChildren()
+}
+
+func (r *Runner) hydrateSpawnChildren() {
+	defer r.wg.Done()
+	for {
+		r.mu.Lock()
+		var id string
+		if !r.closing {
+			for pending := range r.closedHydrationPending {
+				id = pending
+				break
+			}
+		}
+		if id == "" {
+			r.closedHydrationPending = nil
+			r.closedHydrationRunning = false
+			r.mu.Unlock()
+			return
+		}
+		hydrated := r.closedIndex[id].hydrated
+		r.mu.Unlock()
+		if !hydrated {
+			_, _ = r.hydrateClosedRecord(id)
+		}
+		r.mu.Lock()
+		delete(r.closedHydrationPending, id)
+		r.mu.Unlock()
 	}
 }

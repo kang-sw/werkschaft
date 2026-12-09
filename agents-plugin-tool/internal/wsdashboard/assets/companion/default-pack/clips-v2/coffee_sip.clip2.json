@@ -39,7 +39,7 @@
     ["look", ["lerp", ["pos_of", "head"], ["pos_of", "coffee"], 3.5], {"w": 0.85, "dur": 0.52, "ease": "ease_in_out"}],
     ["at", 0.14],
     ["blend_off", "hand_r_open", {"dur": 0.45, "ease": "ease_in_out"}],
-    ["ik", "hand_r", ["add", ["pos_of", "coffee#grip"], ["vec", -0.015, 0, -0.045]], {"rot_of": "desk#surface", "rot": [-80, -15, 105], "pole": ["rel", "shoulder_r", -0.14, -0.85, -0.28], "arc": [0, 0.04, -0.015], "dur": 0.6, "ease": "ease_in_out"}],
+    ["ik", "hand_r", ["add", ["pos_of", "coffee#grip"], ["vec", -0.015, 0, -0.045]], {"rot_of": "desk#surface", "rot": [-80, -15, 105], "pole": ["rel", "shoulder_r", -0.14, -0.85, -0.28], "arc": [0, 0.04, -0.015], "dur": 0.48, "ease": "ease_in_out"}],
     ["pose", {
       "spine": [1.5, -1, 0],
       "chest": [1.2, -1.5, 0],

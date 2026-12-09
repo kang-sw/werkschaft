@@ -772,7 +772,8 @@ func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					for _, callExpr := range []string{`ws.path_generate`, `ws.path.generate`} {
-						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]}).trim();
+						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]});
+if (p.endsWith("\n") || p.endsWith("\r")) throw new Error("path.generate returned a trailing line ending");
 ws.path_write({path:p, content:"written via do\n"});
 return p;`, callExpr))
 						got, ok := doValue(t, resp).(string)
@@ -791,7 +792,8 @@ return p;`, callExpr))
 
 	t.Run("explicit-outer-non-hosted", func(t *testing.T) {
 		s, key := doTestServer(t)
-		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]}).trim();
+		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]});
+if (p.endsWith("\n") || p.endsWith("\r")) throw new Error("path.generate returned a trailing line ending");
 ws.path.write({path:p, content:"worker ok\n"});
 return p;`)
 		got, ok := doValue(t, resp).(string)
@@ -802,4 +804,39 @@ return p;`)
 			t.Fatalf("written artifact = %q, %v", body, err)
 		}
 	})
+}
+
+func TestDoToolDocChildConnectionIdentity(t *testing.T) {
+	s, parent := doTestServer(t)
+	t.Setenv(envHostedSessionKey, "")
+	t.Setenv(envHostedSession, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "workdir-write")
+	child, err := s.sessions.mint(s.root, roleDelegate, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := s.sessions.mint(s.root, roleLeaf, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, child)
+	for _, code := range []string{
+		`return ws.doc({namespace:"git"});`,
+		`return ws.doc({tool:"git.commit"});`,
+		`return ws.doc({tool:"git_commit"});`,
+	} {
+		resp := runDo(t, s, "", code)
+		if responseIsError(resp) || !strings.Contains(doResponseText(resp), "git.commit") {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+	resp := runDo(t, s, leaf, `return ws.doc({tool:"git.commit"});`)
+	if !responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, "")
+	resp = runDo(t, s, "", `return ws.doc({tool:"git.commit"});`)
+	if !responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
 }

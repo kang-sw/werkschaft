@@ -369,9 +369,9 @@ func ringKinds(ring []wslive.RingEntry, kind string) int {
 func TestLeadFailedSendShowsTheMessageOnce(t *testing.T) {
 	h := newLeadHarness(t)
 	var reads int
-	h.opts.LeadSessionState = func(string) (string, error) {
+	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) {
 		reads++
-		return fmt.Sprintf("## Session State\n\nRead %d", reads), nil
+		return LeadStartState{Text: fmt.Sprintf("## Session State\n\nRead %d", reads)}, nil
 	}
 	h.start()
 	h.holders.failInputs("user", 1)

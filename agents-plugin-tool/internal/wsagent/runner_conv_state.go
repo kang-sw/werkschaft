@@ -162,6 +162,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st = c.r.permissionState(st, c.rec, c.dir)
 	}
 	c.mu.Unlock()
+	if c.r.escalations != nil && st.Parent == nil && st.Lead {
+		st.Approvals = append(st.Approvals, c.r.escalations.PendingForRoot(st.ID)...)
+	}
+	if c.effectiveApprovalStrategy() == ApprovalStrategyNativeAuto {
+		st.ApprovalStrategyEffective = ApprovalStrategyNativeAuto
+	}
 	st.SafeStop = selfSafe
 	return st
 }
@@ -468,6 +474,9 @@ func (c *conv) release() {
 	c.r.mu.Lock()
 	if c.r.convs[rec.ReplyID] == c {
 		delete(c.r.convs, rec.ReplyID)
+		if c.r.escalations != nil {
+			c.r.escalations.forgetRoot(rec.ReplyID)
+		}
 		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	}
 	c.r.storeHydratedClosedLocked(rec, st)

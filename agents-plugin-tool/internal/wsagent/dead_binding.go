@@ -3,7 +3,6 @@ package wsagent
 import (
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -123,6 +122,8 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.deliverySenders = nil
 	c.mu.Unlock()
 	c.wmu.Unlock()
+	c.escalationProcessEnded()
+	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 
 	if turn {
 		c.live.apply(wslive.Event{Kind: wslive.KindTurnEnd})
@@ -176,6 +177,9 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	st := c.memoryState()
 	c.r.mu.Lock()
 	delete(c.r.convs, rec.ReplyID)
+	if c.r.escalations != nil {
+		c.r.escalations.forgetRoot(rec.ReplyID)
+	}
 	c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	c.r.storeHydratedClosedLocked(rec, st)
 	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
@@ -321,16 +325,15 @@ func (r *Runner) rememberDeadBinding(rec Record, root, cwd string, refusal *admi
 // restoreRetainedReleaseOccupancy re-registers a detached holder's binding
 // when the daemon stopped between persisting the closure and removing the
 // checkout. The normal holder inventory determines whether it is still live.
-func (r *Runner) restoreRetainedReleaseOccupancy(rec Record) {
+func (r *Runner) restoreRetainedReleaseOccupancy(rec Record, scan *startupBindingScan) {
 	closure := rec.DeadBindingClosure
 	if rec.ClosedAt == "" || rec.HolderID == "" || closure == nil || closure.Reason == "" || closure.Checkout == "" {
 		return
 	}
-	info, err := os.Stat(closure.Checkout)
-	if os.IsNotExist(err) || (err == nil && !info.IsDir()) {
+	if !scan.retained(closure.Checkout) {
 		return
 	}
-	root, cwd := canonicalBinding(rec)
+	root, cwd := scan.canonical(rec.Root), scan.canonical(rec.workDir())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.rememberDeadOccupancyLocked(deadBindingOccupancy{

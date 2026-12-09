@@ -1074,6 +1074,13 @@
   // The detail panel (content-sized, never scrolls itself): status, place and
   // badges, a localized metadata grid, the command well, strips for the notice,
   // timeout / fence note and fetch state, and the side actions.
+  // A metadata group card: the div.lk-d-grid stacks the identity and timing
+  // dl cards, and each card lays its cells out on the shared column grid
+  // inside a dim wash. The dl/dt/dd pairing stays a direct WHATWG child so
+  // the markup validates.
+  function lkDCard(parent) {
+    return parent.appendChild(lkEl("dl", "lk-d-card"));
+  }
   function lkDCell(grid, label, wide) {
     var f = grid.appendChild(lkEl("div", "lk-d-f" + (wide ? " is-wide" : "")));
     f.appendChild(lkEl("dt", "lk-d-k", label));
@@ -1140,27 +1147,30 @@
     hd.appendChild(lkEl("span", "lk-d-fold", lkT("js.lk.d.fold")));
     var cb = hd.appendChild(lkBtn("lk-d-close", lkT("js.lk.d.close"), "x"));
     cb.setAttribute("data-act", "close");
-    var main = I.appendChild(lkEl("div", "lk-d-main")), g = main.appendChild(lkEl("dl", "lk-d-grid")), v;
-    lkDSession(lkDCell(g, lkT(kind === "queued" ? "js.lk.d.f.requester" : "js.lk.d.f.session"), true), it);
-    v = lkDCell(g, lkT("js.lk.d.f.worktree"));
+    var main = I.appendChild(lkEl("div", "lk-d-main")), g = main.appendChild(lkEl("div", "lk-d-grid")), v;
+    // Identity (session + worktree) and the timing fields each form one dim
+    // card, so the metadata reads as two grouped blocks instead of bare cells.
+    var gId = lkDCard(g), gTime = lkDCard(g);
+    lkDSession(lkDCell(gId, lkT(kind === "queued" ? "js.lk.d.f.requester" : "js.lk.d.f.session"), true), it);
+    v = lkDCell(gId, lkT("js.lk.d.f.worktree"));
     v.appendChild(lkEl("span", "lk-d-mono", it.cwd ? lkShortPath(it.cwd) : "-")).title = it.cwd || "";
     if (kind === "active") {
       var st = it.started_at || it.seen_at;
-      lkDCell(g, lkT("js.lk.d.f.start")).appendChild(lkEl("span", "lk-d-mono", lkClock(st, true)));
-      lkLive(lkDCell(g, lkT("js.lk.d.f.elapsed")).appendChild(lkEl("b")), st, 0, "el");
-      lkDTimeout(lkDCell(g, lkT("js.lk.d.f.timeout")), st, cap, true);
+      lkDCell(gTime, lkT("js.lk.d.f.start")).appendChild(lkEl("span", "lk-d-mono", lkClock(st, true)));
+      lkLive(lkDCell(gTime, lkT("js.lk.d.f.elapsed")).appendChild(lkEl("b")), st, 0, "el");
+      lkDTimeout(lkDCell(gTime, lkT("js.lk.d.f.timeout")), st, cap, true);
     } else if (kind === "queued") {
-      v = lkDCell(g, lkT("js.lk.d.f.pos"));
+      v = lkDCell(gTime, lkT("js.lk.d.f.pos"));
       v.appendChild(lkEl("b", null, it.queue_position ? "#" + it.queue_position : lkT("js.lk.st.queued.np")));
       if (it.eta) v.appendChild(lkEl("span", "lk-d-mute", "· ETA " + it.eta));
-      lkLiveWait(lkDCell(g, lkT("js.lk.d.f.wait")).appendChild(lkEl("b")), it.enqueued_at);
-      lkDTimeout(lkDCell(g, lkT("js.lk.d.f.timeout")), 0, cap, false);
+      lkLiveWait(lkDCell(gTime, lkT("js.lk.d.f.wait")).appendChild(lkEl("b")), it.enqueued_at);
+      lkDTimeout(lkDCell(gTime, lkT("js.lk.d.f.timeout")), 0, cap, false);
     } else {
-      lkDCell(g, lkT("js.lk.d.f.ran")).appendChild(lkEl("span", "lk-d-mono", lkClock(it.started_at || it.finished_at, true) + " → " + lkClock(it.finished_at, true)));
-      v = lkDCell(g, lkT("js.lk.d.f.dur"));
+      lkDCell(gTime, lkT("js.lk.d.f.ran")).appendChild(lkEl("span", "lk-d-mono", lkClock(it.started_at || it.finished_at, true) + " → " + lkClock(it.finished_at, true)));
+      v = lkDCell(gTime, lkT("js.lk.d.f.dur"));
       v.appendChild(lkEl("b", null, lkDur(it.duration_ms)));
       if (cap) v.appendChild(lkEl("span", "lk-d-mute", "· " + lkT("js.lk.d.limit", lkMMSS(cap))));
-      v = lkDCell(g, lkT("js.lk.d.f.result"));
+      v = lkDCell(gTime, lkT("js.lk.d.f.result"));
       v.appendChild(lkEl("span", "lk-d-chip is-" + tone, lkStatusText(kind, it)));
       var exitChip = lkInspExit(it);
       v.appendChild(lkEl("span", exitChip.cls, exitChip.text));

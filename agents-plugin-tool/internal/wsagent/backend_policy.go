@@ -247,11 +247,17 @@ type ExecOptIn struct {
 	Label string
 }
 
+// AnthropicImageMaxBytes bounds raw image bytes to 5 MiB after base64 encoding.
+const AnthropicImageMaxBytes = (5 << 20) / 4 * 3
+
 // ConnectionPolicy is how a backend's client reaches ws-mcp and how the
 // daemon's MCP server and prompt renderer treat that connection where it
 // differs between harnesses. Every field is runtime-only registration data;
 // the zero value asks for none of it.
 type ConnectionPolicy struct {
+	// ImageMaxBytes limits raw MCP image results for the provider.
+	// Zero uses the common 10 MiB outer cap.
+	ImageMaxBytes int64
 	// NamedClient marks a backend whose client announces the backend's own
 	// name as its MCP clientInfo.name, so a connection with no daemon registry
 	// (a terminal harness's stdio server) resolves its harness by that name.

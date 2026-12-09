@@ -14,30 +14,32 @@ import (
 )
 
 type remoteRun struct {
-	ctx          context.Context
-	c            *wslockremote.Conn
-	start        wslockremote.Control
-	work         string
-	cancel       context.CancelFunc
-	mu           sync.Mutex
-	phase        string
-	transferCtx  context.Context
-	transferErr  error
-	protocolErr  error
-	prepare      func() error
-	active       sync.WaitGroup
-	routerDone   chan struct{}
-	run, finish  chan struct{}
-	stop         chan struct{}
-	stopOnce     sync.Once
-	outcome      string
-	events       chan struct{}
-	capacity     int
-	slot         int
-	slots        []int
-	exclusive    bool
-	priority     string
-	jobBreakaway bool
+	ctx                       context.Context
+	c                         *wslockremote.Conn
+	start                     wslockremote.Control
+	work                      string
+	cancel                    context.CancelFunc
+	mu                        sync.Mutex
+	phase                     string
+	transferCtx               context.Context
+	transferErr               error
+	protocolErr               error
+	prepare                   func() error
+	preSyncCheck              func() error
+	guardReason, guardProcess string
+	active                    sync.WaitGroup
+	routerDone                chan struct{}
+	run, finish               chan struct{}
+	stop                      chan struct{}
+	stopOnce                  sync.Once
+	outcome                   string
+	events                    chan struct{}
+	capacity                  int
+	slot                      int
+	slots                     []int
+	exclusive                 bool
+	priority                  string
+	jobBreakaway              bool
 }
 
 func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc) *remoteRun {
@@ -88,7 +90,7 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					err := (wslockremote.Workspace{Root: r.work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {
@@ -127,6 +129,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 	r.mu.Lock()
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
 	slots := append([]int(nil), r.slots...)
+	guardReason, guardProcess := r.guardReason, r.guardProcess
 	r.mu.Unlock()
 	if !exclusive {
 		exclusive = r.start.Exclusive
@@ -150,6 +153,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 		Exclusive:    exclusive,
 		Priority:     priority,
 		JobBreakaway: jobBreakaway,
+		GuardReason:  guardReason, GuardProcess: guardProcess,
 	}
 }
 
@@ -157,6 +161,7 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 	r.mu.Lock()
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
 	slots := append([]int(nil), r.slots...)
+	guardReason, guardProcess := r.guardReason, r.guardProcess
 	r.mu.Unlock()
 	if !exclusive {
 		exclusive = r.start.Exclusive
@@ -177,6 +182,7 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 		Exclusive:    exclusive,
 		Priority:     priority,
 		JobBreakaway: jobBreakaway,
+		GuardReason:  guardReason, GuardProcess: guardProcess,
 	}
 }
 
@@ -245,6 +251,11 @@ func (r *remoteRun) hooks() lockControllerHooks {
 		},
 		Waiting: r.waiting,
 		BeforeRun: func(ctx context.Context) error {
+			if r.preSyncCheck != nil {
+				if err := r.preSyncCheck(); err != nil {
+					return err
+				}
+			}
 			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
 				return err
 			}
@@ -329,4 +340,15 @@ func (r *remoteRun) hasProtocolFailure() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.protocolErr != nil
+}
+
+func (r *remoteRun) setGuard(reason, process string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.guardReason, r.guardProcess = reason, process
+}
+func (r *remoteRun) guardTerminated() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.guardReason == wslock.GuardReasonTerminated
 }

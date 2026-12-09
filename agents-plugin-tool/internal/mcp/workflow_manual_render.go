@@ -1,0 +1,301 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// manualRender keeps notice-free instructions separate from delivery-time context.
+// Computing it never spends either one-shot notice; delivered acknowledges the text.
+type manualRender struct {
+	static, volatile string
+	delivered        func()
+	trackerStart     bool
+}
+
+func (r manualRender) text() string {
+	if r.static == "" {
+		return r.volatile + "\n"
+	}
+	text := workflowManualReadFullNotice + "\n\n" + r.static
+	if r.volatile != "" {
+		text += "\n\n" + r.volatile
+	}
+	return text + "\n"
+}
+
+func onceDelivered(effects ...func()) func() {
+	return sync.OnceFunc(func() {
+		for _, effect := range effects {
+			if effect != nil {
+				effect()
+			}
+		}
+	})
+}
+
+func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionState bool) (manualRender, error) {
+	key, _ := args["session_key"].(string)
+	key = strings.TrimSpace(key)
+	root, _ := args["root"].(string)
+	root = strings.TrimSpace(root)
+
+	// 1. Key absent — reject with a required-key error. Do not name the sentinel
+	//    or ferrule in the error so no bootstrap hint leaks to keyless callers.
+	if key == "" {
+		return manualRender{}, fmt.Errorf("workflow_manual: a valid session_key is required")
+	}
+
+	// 1b. A hosted session is held to its daemon-minted key and its
+	//     descendant sessions' keys (hostedDescendant): any other key - the
+	//     FRESH sentinel, an unknown key, another lead's, a key a ferrule
+	//     call minted under the hosted key - is refused before anything
+	//     renders or mints.
+	if _, err := s.resolveSession(sessionAccess{mode: sessionAccessManual, key: key}); err != nil {
+		return manualRender{}, err
+	}
+
+	// 2. FAIL-LOUD up front, BEFORE rendering: a syntactically valid but
+	//    unresolvable, non-sentinel key must NOT receive the manual body at all.
+	//    Any unregistered key bypasses the lead-only keyed gate via lookup-miss,
+	//    so a non-lead caller reaching this path must not read the manual (or
+	//    anything in it that names the lead bootstrap surface). Return only a
+	//    no-restore notice naming lead-revive (a skill, not the ferrule/sentinel
+	//    surface). NEVER mint.
+	parts := partKey
+	if includeSessionState {
+		parts = partAgenda | partTodos | partWhiteboard
+	}
+	rec, err := s.sessions.readStateWithError(key, parts)
+	if key != freshBootstrapKey && err != nil {
+		if !errors.Is(err, errSessionNotFound) || errors.Is(err, errSessionUnreadable) {
+			return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+		}
+		notice := fmt.Sprintf("## Session State\n(no restorable state for session key %q; this key resolves to no stored session record — do not assume prior agenda/todo. If you are the lead recovering after compaction, re-run lead-revive to restore your session.)", key)
+		return manualRender{volatile: notice}, nil
+	}
+
+	// Render the manual body (FRESH + CONTINUE only) through the same pipeline as
+	// playbook.read.
+	rsrcRoot, err := s.resolveRsrcRoot("")
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: resolve rsrc root: %w", err)
+	}
+
+	// FRESH with root canonicalizes before rendering so the whiteboard knob
+	// below reads the committed repo scope at that root, as the keyed renders
+	// do; a FRESH render has no session, and the sentinel resolves no root.
+	var canonical string
+	if key == freshBootstrapKey && root != "" {
+		canonical, err = canonicalSetupRoot(s.gitRunner(), root)
+		if err != nil {
+			return manualRender{}, fmt.Errorf("workflow_manual: canonicalize root: %w", err)
+		}
+	}
+
+	knobOpts := s.sessionConfigOptions(key)
+	knobResolver := s.sessionResolver(key, builtinConfigDefaults())
+	if canonical != "" {
+		knobAdapter := sessionConfigAdapter{s: s.sessions}
+		knobOpts.RepoRoot = canonical
+		knobResolver = wsconfig.NewResolver(knobOpts, builtinConfigDefaults(), knobAdapter, knobAdapter)
+	}
+	overrideLookup, err := buildOverrideLookupForOptions(s, key, knobOpts)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+	}
+
+	// Resolve workflow.lang and workflow.skeptical_posture for rendering.
+	langResolver := knobResolver
+	workflowLangRV, err := langResolver.Get(key, wsconfig.ItemWorkflowLang)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+	}
+	workflowLang := workflowLangRV.Value
+	skepticalRV, _ := langResolver.Get(key, wsconfig.ItemWorkflowSkepticalPosture)
+	skepticalPosture := skepticalRV.Value != "off" // builtin default is "on"
+
+	// FRESH mints a parent-less lead, so it selects the profile through the
+	// same resolver as the knobs below; any other key selects one only as a
+	// top-level lead (callerPlaybookProfile).
+	topLevelLead := key == freshBootstrapKey || (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead()
+	profile := ""
+	if topLevelLead {
+		if profile, err = s.resolvedPlaybookProfile(&knobResolver, key); err != nil {
+			return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+		}
+	}
+	body, _, err := printPlaybookForCaller(s, key, profile, rsrcRoot, "lead-workflow-manual", nil, knobOpts, workflowLang, overrideLookup)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: render playbook: %w", err)
+	}
+	whiteboardOn, err := s.whiteboardEnabled(&knobResolver, key)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+	}
+	trackerOn, err := s.trackerEnabled(&knobResolver, key)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+	}
+	// The whiteboard and the tracker are top-level-lead channels: callTool
+	// refuses their tools for any other key, so a spawned key (lead scope
+	// with a parent, or a leaf) reads the knob-off manual. FRESH mints a
+	// parent-less lead.
+	if !topLevelLead {
+		whiteboardOn, trackerOn = false, false
+	}
+	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key, knobOpts)
+	if err != nil {
+		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+	}
+
+	minted := false
+	if key == freshBootstrapKey {
+		if root == "" {
+			// The rootless FRESH sentinel remains a bare, unkeyed manual.
+			body = stripModeGatedRegion(body, true)
+			if skepticalPosture {
+				body = injectSkepticalPosture(body)
+			}
+			return manualRender{static: body}, nil
+		}
+		// Validate committed profiles before minting, just as CONTINUE does.
+		if _, err := worktreeProfilesForManual(knobOpts); err != nil {
+			return manualRender{}, err
+		}
+		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, scope: roleLead, root: canonical})
+		if err != nil {
+			return manualRender{}, err
+		}
+		key, minted = resolved.key, true
+		rec = sessionRecord{sessionKeyRecord: sessionKeyRecord{Root: canonical, Scope: string(roleLead)}}
+		s.rebindMailboxOwnerAtFerrule(key, "", roleLead, canonical)
+	}
+
+	body = stripModeGatedRegion(body, false)
+	if rec.Root != "" {
+		profilesBlock, err := worktreeProfilesForManual(s.sessionConfigOptions(key))
+		if err != nil {
+			return manualRender{}, err
+		}
+		body = injectWorktreeProfiles(body, profilesBlock)
+	}
+	body = injectSessionKeyLine(body, key)
+	body += "\n\n## Session Key\n" + key
+	plain := s.rootIsPlain(rec.Root)
+	if !includeSessionState && plain {
+		body += "\n\n" + projectModePlainLine
+	}
+	if skepticalPosture {
+		body = injectSkepticalPosture(body)
+	}
+	if rec.Root != "" && !plain && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
+		body = s.injectParallelWorktreeDirective(body)
+	}
+	// FRESH-with-root historically returns no callable index. CONTINUE and
+	// hosted launches retain their authority-filtered static catalog.
+	if !minted {
+		entry := sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+		enabled := s.codeModeEnabledForKey(key)
+		if enabled {
+			if resolved, found := s.lookupSession(key); found {
+				entry = resolved
+			}
+		}
+		if enabled && !s.codeModeBypassEntry(entry) {
+			s.prepareCodeModeAuthority(key, entry)
+			block, _, surface := s.codeModeCatalog(key, entry, true)
+			body += "\n\n" + block
+			s.setLastSurfaceHash(key, surface)
+		} else if s.connectionDescriptor().callFallback {
+			body += "\n\n" + s.renderCallToolIndex(key, entry)
+		}
+	}
+	context := s.renderManualContext(key, rec, true)
+	state := ""
+	if includeSessionState {
+		state = s.withCollectionState(withProjectMode(renderSessionState(rec), plain), key)
+	}
+	return manualRender{
+		static:       body,
+		volatile:     context.withState(state),
+		delivered:    context.delivered,
+		trackerStart: rec.Root != "" && (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead(),
+	}, nil
+}
+
+// manualContext preserves the banner injection order while also retaining a
+// standing projection for restores. Notes remain the final standalone section,
+// so workflow_state equals workflow_manual's Session State suffix.
+type manualContext struct {
+	banners, standing, notes string
+	delivered                func()
+}
+
+func (c manualContext) withState(state string) string {
+	tail := c.notes
+	if state != "" {
+		tail = state + "\n\n" + tail
+	}
+	if c.banners != "" {
+		tail = c.banners + "\n\n" + tail
+	}
+	return tail
+}
+
+func (c manualContext) standingText() string {
+	if c.standing == "" {
+		return c.notes
+	}
+	return c.standing + "\n\n" + c.notes
+}
+
+func (s *Server) renderManualContext(key string, rec sessionRecord, oneShots bool) manualContext {
+	notes := computeNotesBlock(rec.Root, s.configOptions(), s.stateOptions())
+	context := manualContext{notes: notes.Text}
+	if rec.Root == "" {
+		return context
+	}
+	var effects []func()
+	prepend := func(text string, standing bool) {
+		context.banners = strings.TrimRight(injectBootstrapStalenessWarning(context.banners, text), "\n")
+		if standing {
+			context.standing = strings.TrimRight(injectBootstrapStalenessWarning(context.standing, text), "\n")
+		}
+	}
+	plain := s.rootIsPlain(rec.Root)
+	topLead := (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead()
+	if skillsRoot, err := s.skillsRoot(); err == nil {
+		adapter := sessionConfigAdapter{s: s.sessions}
+		resolver := wsconfig.NewResolver(s.configOptions(), builtinConfigDefaults(), adapter, adapter)
+		prepend(bootstrapStalenessWarning(rec.Root, skillsRoot, &resolver, key), true)
+	}
+	if rec.Parent == "" && !plain {
+		prepend(occupiedRootAnnouncement(s.gitRunner(), rec.Root), true)
+	}
+	prepend(mailboxAddressAnnouncement(s, key, rec.Root), true)
+	if oneShots && topLead {
+		text, commit := notesCleanupWarning(s.gitRunner(), rec.Root, notes, notesCleanupNow())
+		prepend(text, false)
+		effects = append(effects, commit)
+	}
+	prepend(computeManualsFor(rec.Root, plain), true)
+	if !plain {
+		prepend(s.reviewWatermarkNudge(rec.Root, key), true)
+		if oneShots && !rec.ReviewTrackNudgeShown {
+			if nudge := reviewTrackNudge(rec.Root); nudge != "" {
+				prepend(nudge, false)
+				// Capture the store, which outlives the throwaway render server.
+				sessions := s.sessions
+				effects = append(effects, func() { _ = sessions.setReviewTrackNudgeShown(key) })
+			}
+		}
+	}
+	context.delivered = onceDelivered(effects...)
+	return context
+}

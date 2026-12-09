@@ -17,7 +17,6 @@ import (
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -33,27 +32,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
-
-// CallUser uses the daemon's channel router for an authenticated MCP lead.
-func (h *proxyHost) CallUser(ctx context.Context, req mcp.UserAlertRequest) (mcp.UserAlertResult, error) {
-	d := h.live.Load()
-	if d == nil {
-		return mcp.UserAlertResult{}, fmt.Errorf("user alerts require the dashboard daemon; start Werkschaft or reconnect after daemon startup")
-	}
-	var command *wsalerthistory.Command
-	if req.Command != nil {
-		command = &wsalerthistory.Command{Label: req.Command.Label, Line: req.Command.Line, Cwd: req.Command.Cwd, Description: req.Command.Description}
-	}
-	result, err := d.DispatchUserAlert(ctx, wsdashboard.UserAlert{
-		Command: command,
-		ReplyID: req.ReplyID, Title: req.Title, Message: req.Message,
-		Urgency: req.Urgency, Topic: req.Topic, AlarmID: req.AlarmID,
-	})
-	return mcp.UserAlertResult{
-		AlertID: result.AlertID, Status: result.Status, DeliveredTo: result.DeliveredTo,
-		AlarmDisarmed: result.AlarmDisarmed,
-	}, err
-}
 
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
 // The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
@@ -273,6 +251,9 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
+	companionHooks.nativeAutoOptions = func(hello wsdashboard.ProxyHello) mcp.ServerOptions {
+		return host.mcpOptions(hello)
+	}
 	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
@@ -307,7 +288,7 @@ func dashboardCommand(args []string) {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,

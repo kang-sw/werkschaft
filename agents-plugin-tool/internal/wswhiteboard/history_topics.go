@@ -65,6 +65,10 @@ func (b *BoardDB) HistoryTopics(names []string, tail int) (*BoardDisplayProjecti
 			return nil, gen, held, err
 		}
 		if tail > 0 {
+			entries, facts, err = b.historyPairsLocked(name, summary, entries, facts)
+			if err != nil {
+				return nil, gen, held, err
+			}
 			shells, err := b.tailShellsLocked(name, summary)
 			if err != nil {
 				return nil, gen, held, err
@@ -177,21 +181,60 @@ func (b *BoardDB) historyFactsLocked(summary *topicDisplaySummary, entries []Ent
 		if err != nil {
 			return f, err
 		}
-		for id, v := range part.Stream.Versions {
-			f.Stream.Versions[id] = v
-		}
-		for id, v := range part.Timeline.CreatedAt {
-			f.Timeline.CreatedAt[id] = v
-		}
-		for seq, v := range part.Timeline.FirstBatch {
-			f.Timeline.FirstBatch[seq] = v
-		}
-		for seq, v := range part.Timeline.Changed {
-			f.Timeline.Changed[seq] = v
-		}
-		for seq, v := range part.Inputs {
-			f.Inputs[seq] = v
-		}
+		mergeHistoryFacts(&f, part)
 	}
 	return f, nil
+}
+
+// Complete the disjoint pair edges from selected per-entry facts. Only missing
+// partners are point-read; boards without pairs retain their original read cost.
+func (b *BoardDB) historyPairsLocked(name string, summary *topicDisplaySummary, entries []Entry, facts topicFacts) ([]Entry, topicFacts, error) {
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.ID] = true
+	}
+	keep := cloneMap(present)
+	extendPairSelection(keep, facts.Stream)
+	var partners []Entry
+	for id := range keep {
+		if present[id] {
+			continue
+		}
+		target, ok, err := b.lookupEntryLocked(id)
+		if err != nil {
+			return nil, facts, err
+		}
+		if ok && target.Topic == name {
+			partners = append(partners, target.Entry)
+		}
+	}
+	if len(partners) > 0 {
+		part, err := b.historyFactsLocked(summary, partners)
+		if err != nil {
+			return nil, facts, err
+		}
+		mergeHistoryFacts(&facts, part)
+		entries = append(entries, partners...)
+		slices.SortFunc(entries, func(a, c Entry) int { return folderNumber(a.ID, "e") - folderNumber(c.ID, "e") })
+	}
+	return entries, facts, nil
+}
+
+func mergeHistoryFacts(f *topicFacts, part topicFacts) {
+	mergeReplyFacts(&f.Stream, part.Stream)
+	for id, v := range part.Stream.Versions {
+		f.Stream.Versions[id] = v
+	}
+	for id, v := range part.Timeline.CreatedAt {
+		f.Timeline.CreatedAt[id] = v
+	}
+	for seq, v := range part.Timeline.FirstBatch {
+		f.Timeline.FirstBatch[seq] = v
+	}
+	for seq, v := range part.Timeline.Changed {
+		f.Timeline.Changed[seq] = v
+	}
+	for seq, v := range part.Inputs {
+		f.Inputs[seq] = v
+	}
 }

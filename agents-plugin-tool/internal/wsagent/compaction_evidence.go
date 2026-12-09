@@ -69,9 +69,12 @@ func auditToolFailed(meta map[string]any) bool {
 	if v, ok := meta["exit_code"]; ok {
 		// Store replay uses float64; direct fixture/capture values may be ints or
 		// json.Number. Decode the numeric value without mistaking a missing field.
-		raw, err := json.Marshal(v)
+		var raw strings.Builder
+		encoder := json.NewEncoder(&raw)
+		encoder.SetEscapeHTML(false)
+		err := encoder.Encode(v)
 		var n json.Number
-		if err == nil && json.Unmarshal(raw, &n) == nil {
+		if err == nil && json.Unmarshal([]byte(raw.String()), &n) == nil {
 			f, err := n.Float64()
 			return err == nil && f != 0
 		}
@@ -108,7 +111,7 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 
 func captureRotationTranscripts(in *externalRotationInput, tools wscompact.ToolEvidenceSet) {
 	secrets := []string{in.rec.WSKey}
-	in.checkpointTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: in.dialog.Items, Pointer: "ring", Tools: tools, Secrets: secrets})
+	in.failedTools = tools.Records
 	dialog := in.postCutDialog.Items
 	if len(dialog) == 0 {
 		dialog = in.dialog.Items
@@ -135,7 +138,7 @@ func summaryPromptFields(in externalRotationInput, percent int) (task, state, tr
 	for strings.Contains(task+state, sep) {
 		sep += "\x00"
 	}
-	transcript, before, held := in.summaryTranscript.JSONLWithMail(percent, task+sep+state, in.heldMail)
+	transcript, before, held := in.summaryTranscript.StreamWithMail(percent, task+sep+state, in.heldMail)
 	fields := strings.Split(before, sep)
 	return fields[0], fields[1], transcript, held
 }
@@ -154,4 +157,12 @@ func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Tra
 		fb.Paths = nil
 	}
 	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), wscompact.FallbackRereadBytes, len(fb.Paths) > 0
+}
+
+// rotationFailedTools excludes all tool bodies from explicit lead checkpoints.
+func rotationFailedTools(req *compactRequest, in externalRotationInput) []wscompact.ToolEvidence {
+	if req.lead != nil {
+		return nil
+	}
+	return in.failedTools
 }

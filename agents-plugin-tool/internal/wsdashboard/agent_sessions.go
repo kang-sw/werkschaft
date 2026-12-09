@@ -260,6 +260,15 @@ type AgentRecordSnapshot struct {
 	Tier                string             `json:"tier,omitempty"`
 	TierBundle          string             `json:"tier_bundle,omitempty"`
 	Parent              *AgentRecordParent `json:"parent,omitempty"`
+	// Playbook (bare stem) and Role mirror the record's display-only
+	// playbook metadata, empty for a legacy or non-playbook session.
+	// Authority is the session's effective permission level projected from
+	// RAM only (an already-loaded permission selection with its applied
+	// grants, else the process's launch level, else the mapped permission
+	// mode); empty when unknown. None of them is persisted.
+	Playbook  string `json:"playbook,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Authority string `json:"authority,omitempty"`
 }
 
 // AgentMetadataHost is an optional AgentHost that answers in-memory agent

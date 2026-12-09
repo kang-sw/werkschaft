@@ -1,8 +1,13 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSessionExecution(t *testing.T) {
@@ -46,16 +51,12 @@ func TestDeleteIdleWorktreeFailureAndLeadClosure(t *testing.T) {
 	if c.released() != "" {
 		t.Fatal("failed removal fenced session")
 	}
-	c.mu.Lock()
-	c.turn = true
-	c.mu.Unlock()
+	c.do(func() { c.mu.Lock(); c.turn = true; c.mu.Unlock() })
 	busy, err = h.runner.DeleteIdleWorktree(wt, func() error { t.Fatal("removed active session"); return nil })
 	if !busy || err != nil {
 		t.Fatalf("%v %v", busy, err)
 	}
-	c.mu.Lock()
-	c.turn = false
-	c.mu.Unlock()
+	c.do(func() { c.mu.Lock(); c.turn = false; c.mu.Unlock() })
 	busy, err = h.runner.DeleteIdleWorktree(wt, func() error { return nil })
 	if busy || err != nil {
 		t.Fatalf("%v %v", busy, err)
@@ -161,4 +162,201 @@ func TestDeleteIdleWorktreeExecJobs(t *testing.T) {
 	if tryDeleteTestLaunch(jobs, st.ID) {
 		t.Fatal("successful removal lifted exec fence")
 	}
+}
+
+// Keep the closed incarnation resident while its loop publishes registration.
+func TestDeleteIdleWorktreeClosingNotification(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t).start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(st.ID)
+	entered, resume, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unpause := func() { once.Do(func() { close(resume) }) }
+	defer unpause()
+	go func() {
+		defer close(finished)
+		c.do(func() {
+			c.mu.Lock()
+			c.closed = true
+			c.syncStateLocked()
+			c.mu.Unlock()
+			close(entered)
+			<-resume
+		})
+	}()
+	wstestutil.WaitSignal(t, "closed publication entered", entered)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		busy, err := h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+		if busy || err != nil {
+			t.Errorf("delete: busy=%v err=%v", busy, err)
+		}
+	}()
+	wstestutil.WaitSignal(t, "delete during closed publication", done)
+	if !tryDeleteTestLaunch(jobs, st.ID) {
+		t.Error("closed session acquired temporary exec fence")
+	}
+	unpause()
+	wstestutil.WaitSignal(t, "publication completed", finished)
+}
+
+func TestDeleteIdleWorktreeWedgedLoop(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t).start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(st.ID)
+	entered, resume, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer func() { close(resume); wstestutil.WaitSignal(t, "blocked loop released", finished) }()
+	go func() { defer close(finished); c.do(func() { close(entered); <-resume }) }()
+	wstestutil.WaitSignal(t, "loop blocked", entered)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		busy, err := h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+		if busy || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("delete: busy=%v err=%v", busy, err)
+		}
+	}()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatal("delete did not time out")
+	}
+}
+
+func TestWaitForWorktreeCloseCompletionTimeout(t *testing.T) {
+	requests := make(chan func())
+	accepted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	receiverDone := make(chan struct{})
+	go func() {
+		defer close(receiverDone)
+		closeFn := <-requests
+		close(accepted)
+		<-release
+		closeFn()
+	}()
+
+	timerC := make(chan time.Time, 1)
+	timerStopped := make(chan struct{}, 1)
+	closeRan := make(chan struct{}, 1)
+	timer := func(time.Duration) (<-chan time.Time, func()) {
+		return timerC, func() { timerStopped <- struct{}{} }
+	}
+	waitDone := make(chan struct{})
+	waitResult := make(chan struct {
+		accepted, timedOut bool
+		err                error
+	}, 1)
+	go func() {
+		gotAccepted, timedOut, err := waitForWorktreeClose(requests, make(chan struct{}), timer, func() error {
+			closeRan <- struct{}{}
+			return nil
+		})
+		waitResult <- struct {
+			accepted, timedOut bool
+			err                error
+		}{gotAccepted, timedOut, err}
+		close(waitDone)
+	}()
+
+	wstestutil.WaitSignal(t, "close request accepted", accepted)
+	timerC <- time.Time{}
+	wstestutil.WaitSignal(t, "completion timeout returned", waitDone)
+	unblock()
+	wstestutil.WaitSignal(t, "request receiver joined", receiverDone)
+	result := <-waitResult
+	if !result.accepted || !result.timedOut || !errors.Is(result.err, context.DeadlineExceeded) {
+		t.Fatalf("completion wait = accepted %v timedOut %v err %v", result.accepted, result.timedOut, result.err)
+	}
+	select {
+	case <-closeRan:
+	default:
+		t.Fatal("late close completion did not run")
+	}
+	select {
+	case <-timerStopped:
+	default:
+		t.Fatal("completion timeout did not stop its timer")
+	}
+}
+
+// Exercise the Runner caller as well as the bounded wait: a timeout must
+// escape to the caller while retaining the already committed release fences.
+func TestDeleteIdleWorktreeCloseCompletionTimeout(t *testing.T) {
+	_, _, wt, _ := releaseHarness(t)
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour // no background clock reads during the close seam
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	var armed atomic.Bool
+	now := h.opts.Now
+	h.opts.Now = func() time.Time {
+		// Timer is created after removal, immediately before issuing the close.
+		// The accepted close reads Now while holding wmu in closeDeadBinding.
+		if armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		return now()
+	}
+	timerC := make(chan time.Time, 1)
+	h.opts.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		armed.Store(true)
+		return timerC, func() {}
+	}
+	h.start()
+	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(st.ID)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	done := make(chan struct{})
+	var busy bool
+	var deleteErr error
+	go func() {
+		defer close(done)
+		busy, deleteErr = h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+	}()
+	defer func() {
+		unblock()
+		wstestutil.WaitSignal(t, "delete caller joined", done)
+		// A subsequent loop request is acknowledged only after the late close
+		// callback has returned (including its buffered completion report).
+		joined := make(chan struct{})
+		go func() { c.do(func() {}); close(joined) }()
+		wstestutil.WaitSignal(t, "late close callback joined", joined)
+	}()
+	wstestutil.WaitSignal(t, "closeDeadBinding clock seam entered", entered)
+	timerC <- time.Time{}
+	wstestutil.WaitSignal(t, "Runner completion timeout returned", done)
+	if busy || !errors.Is(deleteErr, context.DeadlineExceeded) {
+		t.Errorf("delete: busy=%v err=%v", busy, deleteErr)
+	}
+	if c.released() == "" {
+		t.Error("timeout lost checkout release fence")
+	}
+	if tryDeleteTestLaunch(jobs, st.ID) {
+		t.Error("timeout lifted execution fence")
+	}
+	unblock()
 }

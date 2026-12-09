@@ -68,3 +68,31 @@ func TestLockRemoteControllerHelloCancelEmitsSingleNeverStartedWake(t *testing.T
 		t.Fatalf("unexpected remote proof payload: %s", w.Remote)
 	}
 }
+
+func TestLockRemoteControllerControlErrorTerminalWake(t *testing.T) {
+	f := newControllerFixture(t)
+	opts := f.opts
+	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=fixture-error")
+	events := make(chan wsdashboard.LockWakeBody, 128)
+	a := f.start(t, opts, lockRemoteControllerDeps{Wakes: controllerWakeEvents(events)})
+	a.wait(t, 3)
+	close(events)
+	count := 0
+	for ev := range events {
+		if ev.Event == "canceled" {
+			count++
+			var proof map[string]any
+			if len(ev.Remote) > 0 {
+				if err := json.Unmarshal(ev.Remote, &proof); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if proof["cleanup_acknowledged"] == true || proof["cleanup_state"] == "never_started" {
+				t.Fatalf("false cleanup proof: %s", ev.Remote)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("canceled wakes=%d", count)
+	}
+}

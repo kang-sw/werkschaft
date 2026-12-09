@@ -87,3 +87,26 @@ func parsePCoreCpuSetBuffer(buf []byte) (mask uint64, hybrid bool, reason string
 	}
 	return mask, true, ""
 }
+
+// selectFirstNBits returns a bitmask containing up to n lowest-order set bits
+// from base. Selecting bit-by-bit preserves non-contiguous CPU sets (such as
+// upper-bit P-cores) and clamps cleanly when n exceeds popcount(base) or 64.
+func selectFirstNBits(base uint64, n int) uint64 {
+	if n <= 0 || base == 0 {
+		return 0
+	}
+	var out uint64
+	for i := 0; i < n && base != 0; i++ {
+		lsb := base & -base
+		out |= lsb
+		base &^= lsb
+	}
+	return out
+}
+
+func capAffinityMask(base uint64, maxCPU int) uint64 {
+	if maxCPU <= 0 || base == 0 {
+		return base
+	}
+	return selectFirstNBits(base, maxCPU)
+}

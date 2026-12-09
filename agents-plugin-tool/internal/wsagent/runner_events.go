@@ -133,6 +133,21 @@ func (c *conv) handle(ev Event) {
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}
+	case ev.PermissionDenial != nil:
+		if !quiet {
+			c.emitPermissionDenial(ev.PermissionDenial)
+			if !c.replaying && !c.rec.Lead && c.isLaunchedNativeAuto() && c.r.escalations != nil {
+				rec := c.record()
+				if rootID, ok := c.r.rootConversationID(rec); ok {
+					notice := *ev.PermissionDenial
+					notice.ChildID, notice.ChildLabel = rec.ReplyID, childEscalationLabel(rec)
+					adapter, err := c.childEscalationAdapter()
+					if err == nil {
+						_ = adapter.Submit(EscalationSubmission{Kind: EscalationNoticeOnly, RootConvID: rootID, Notice: &notice})
+					}
+				}
+			}
+		}
 	case ev.Card != nil:
 		if !quiet {
 			c.live.card(*ev.Card)
@@ -171,6 +186,9 @@ func (c *conv) handle(ev Event) {
 		c.wrapTurnSeen = c.wrapTurnSeen || (c.wrapHold && !quiet)
 		c.beginTurn(quiet)
 	case ev.TurnEnd:
+		if !c.replaying {
+			c.cancelFoldedTurn()
+		}
 		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
 			return
 		}
@@ -238,6 +256,7 @@ func (c *conv) handle(ev Event) {
 	case ev.Approval != nil:
 		c.addApproval(*ev.Approval, quiet)
 	case ev.ApprovalDone != "":
+		c.cancelFoldedApproval(ev.ApprovalDone)
 		c.dropApproval(ev.ApprovalDone, quiet)
 		c.forgetAnswered(ev.ApprovalDone)
 	case ev.ReportedModel != "":
@@ -246,6 +265,12 @@ func (c *conv) handle(ev Event) {
 			c.syncHost(quiet)
 		}
 	case ev.PermissionMode != "":
+		if c.replaying && !c.rec.Lead && c.proc != nil && ev.PermissionMode == "auto" && c.r.supportsNativeClassification(c.rec.Backend) {
+			c.setStatus(func() { c.launchedNativeAuto = true; c.reattachedNativeAuto = true })
+			if c.r.escalations != nil {
+				c.r.escalations.SetChildGeneration(c.rec.ReplyID, c.procGen)
+			}
+		}
 		if c.record().CompanionRole == companionRoleRigStudio {
 			mode, err := c.r.RigStudioPermissionMode(c.record().Backend)
 			if err != nil || ev.PermissionMode != mode {
@@ -813,7 +838,8 @@ func (c *conv) applySettings() {
 	rec := c.record()
 	restart := false
 	controls := controlsFor(c.proc)
-	if permission && (!rec.Lead || c.r.durableProcess(rec.Backend) || c.r.lifecycle(rec.Backend).RestartLeadOnPermissionChange) {
+	if permission && (!rec.Lead || c.r.durableProcess(rec.Backend) || c.r.lifecycle(rec.Backend).RestartLeadOnPermissionChange ||
+		c.launchedNativeAuto != (c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto)) {
 		restart = true
 	}
 	if model && !restart && controls.SetModel(rec.Model) != nil {
@@ -1021,4 +1047,9 @@ func (c *conv) setExtChatAccess(plugins []string) error {
 	}
 	c.r.notify(rec.ReplyID, rec.Root)
 	return nil
+}
+
+// emitPermissionDenial projects a completed refusal without opening an approval.
+func (c *conv) emitPermissionDenial(d *wslive.PermissionDenial) {
+	c.apply(wslive.Event{Kind: wslive.KindPermissionDenied, PermissionDenial: d})
 }

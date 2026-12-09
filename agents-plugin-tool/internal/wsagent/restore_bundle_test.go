@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -229,10 +230,26 @@ func TestRestartRestoreActiveRejoinWaitsForNextInput(t *testing.T) {
 func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	var allowed []string
+	var permission PermissionLevel
+	var forwards bool
+	h.runner.conv(id).do(func() {
+		c := h.runner.conv(id)
+		allowed = slices.Clone(c.workerAllowedTools)
+		permission, forwards = c.workerPermissionLevel, c.workerForwards
+	})
+	const catalog = "<tool-catalog hash=\"abcdef012345\">\nworker catalog\n</tool-catalog>"
 	h.runner.Close()
 	h.holders.restart()
 	probe := &restoreProbe{state: "worker-next-mail"}
-	h.opts.RestoreBundle = probe.render
+	h.opts.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) { return "WRONG lead", nil }
+	h.opts.WorkerRestoreBundle = func(b, d, k string, cause RestoreCause, children []AgentChild, tools []string, level PermissionLevel, f bool) (string, error) {
+		if len(tools) == 0 || !slices.Equal(tools, allowed) || level != permission || f != forwards {
+			return "", errors.New("reattach authority mismatch")
+		}
+		text, err := probe.render(b, d, k, cause, children)
+		return text + "\n" + catalog, err
+	}
 	h.startAt("http://127.0.0.1:1")
 	c := h.runner.conv(id)
 	eventually(t, "active worker rejoined", func() bool {
@@ -259,6 +276,23 @@ func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
 	if calls := probe.snapshot(); len(calls) != 1 || calls[0].cause != RestoreRestart {
 		t.Fatalf("worker restore calls = %+v", calls)
 	}
+	if !strings.Contains(text, catalog) || strings.Contains(text, "WRONG") {
+		t.Fatal(text)
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.installedCatalogHash != "" {
+			failf("reattach claimed unknown launch hash")
+		}
+		full := c.renderPendingNote(compactionRestoreMarker)
+		if !strings.Contains(full, catalog) {
+			failf("unknown launch hash deduplicated: %s", full)
+		}
+		c.installedCatalogHash = "abcdef012345"
+		dedup := c.renderPendingNote(compactionRestoreMarker)
+		if !strings.Contains(dedup, "status=\"current\"") || strings.Contains(dedup, "worker catalog") {
+			failf("known hash not deduplicated: %s", dedup)
+		}
+	})
 }
 
 // Reproduce replayDone winning the race with signalMail: mail still lives
@@ -384,7 +418,9 @@ func TestRestartRestoreSupersedesLeadSessionState(t *testing.T) {
 	}
 	h.runner.Close()
 	h.holders.restart()
-	h.opts.LeadSessionState = func(string) (string, error) { return "STARTUP STATE", nil }
+	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) {
+		return LeadStartState{Text: "STARTUP STATE"}, nil
+	}
 	h.opts.RestoreBundle = (&restoreProbe{state: "## Session State"}).render
 	h.start()
 	h.send(id, "two")

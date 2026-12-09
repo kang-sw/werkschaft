@@ -90,3 +90,45 @@ test('session reset and detached page cancel queued batches without final synchr
     assert.equal(f.calls.includes('count'),false);if(mode==='reset')assert.equal(f.q('section.topic').length,before);
   }
 });
+
+test('cancelled jump drops fetched pages and queued archive batches',async()=>{
+  for(const when of ['fetch','batch']){
+    const f=fixture(),attempt={cancelled:false,controller:new AbortController()};
+    const p=f.c.loadClosed(f.btn,attempt);
+    if(when==='batch')await respond(f,page(5));
+    attempt.cancelled=true;attempt.controller.abort();
+    if(when==='fetch')await respond(f,page(5));else f.step();
+    assert.equal(await p,false);
+    assert.equal(f.q('.closed-page').length,0);
+    assert.equal(f.btn.disabled,false);
+    assert.equal(Object.keys(f.c.boardPaged).length,0);
+  }
+});
+
+test('replacement unloaded jump waits for cancelled loader with one persistent cursor',async()=>{
+  for(const when of ['fetch','batch']){
+    const f=fixture(),navigated=[];
+    const text=fs.readFileSync(path.join(dir,'dashboard-frames.js'),'utf8');
+    const source=text.slice(text.indexOf('  function boardJump('),text.indexOf('  function captureBoardHistory('));
+    Object.assign(f.c,{AbortController,grid:false,$:id=>f.q('[id="'+id+'"]')[0],
+      boardBoxes:()=>[f.board],inBoard:n=>f.board.contains(n),
+      BoardViewport:{beginUpdate(){return {};},commitUpdate(){}}});
+    f.h.window.WsBoardAnchor.owner=()=>null;
+    f.h.window.wbHistory={loadTarget(_box,id){
+      const target=f.q('[id="'+id+'"]')[0];
+      if(target)navigated.push(id);
+      return target;
+    }};
+    vm.runInContext(source+'; boardJump("e1");',f.c);
+    assert.equal(f.btn.disabled,true);
+    if(when==='batch'){await respond(f,page(5,false));f.step();}
+    vm.runInContext('boardJump("e2");',f.c);
+    assert.equal(f.requests.length,1,'replacement waits for the previous owner');
+    if(when==='fetch')await respond(f,page(5,false));else {f.step();await flush();}
+    assert.equal(f.requests.length,2,'cleanup resumes the current jump');
+    assert.equal(f.btn.disabled,true,'new loader owns the same cursor');
+    await respond(f,'<div class="closed-page"><section class="topic closed" id="e2" data-topic="B"></section></div>');
+    f.step();await flush();
+    assert.deepEqual(navigated,['e2']);
+  }
+});

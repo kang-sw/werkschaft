@@ -251,7 +251,10 @@ func (c *conv) checkReattach() {
 					c.r.holders.reject(id)
 					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
 					hp.Detach()
-					c.setStatus(func() { c.proc = nil })
+					c.setStatus(func() {
+						c.proc = nil
+						c.launchedNativeAuto, c.reattachedNativeAuto = false, false
+					})
 					c.events = nil
 					c.clearWorkerRejoin()
 					c.update(func(rec *Record) {
@@ -361,6 +364,10 @@ func (c *conv) replayDone(lost bool) {
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
+	c.denyReattachedApprovals()
+	if c.heldNativeAutoNeedsRelaunch() {
+		c.dirtyPermission = true
+	}
 	// Agy native rows end their observation here, whatever the turn state
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)

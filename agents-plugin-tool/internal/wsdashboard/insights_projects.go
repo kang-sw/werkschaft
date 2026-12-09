@@ -495,7 +495,7 @@ func (d *Daemon) refreshInsightsFriction(ctx context.Context, now time.Time) {
 		for _, hit := range hits {
 			role := "lead"
 			if d.index != nil {
-				if session, ok := d.index.Session(hit.SessionID); ok && session.Agent {
+				if session, ok := d.index.PeekSession(hit.SessionID); ok && session.Agent {
 					role = "worker"
 				}
 			}

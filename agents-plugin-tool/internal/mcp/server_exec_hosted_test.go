@@ -664,3 +664,48 @@ func TestWindowsExecLongShellAndPythonUTF8(t *testing.T) {
 		t.Fatalf("Python UTF-8: %v %s", failed, text)
 	}
 }
+
+// Restored finished rows exercise actual admission pruning without launching
+// hundreds of holder processes.
+func TestHostedExecTailEvictedHistory(t *testing.T) {
+	fx := newHostedExecFixture(t, 5*time.Second)
+	store, err := execjob.OpenHostedStore(filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < execjob.HostedMaxJobs; i++ {
+		if err := store.Put(execjob.HostedJobRow{ID: fmt.Sprintf("old-%d", i), Owner: "lead", State: execjob.HostedExited, EndedAt: int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.manager.AddSink(h)
+	h.Start()
+	t.Cleanup(func() { _ = h.Close() })
+	fx.s.exec = func() *execjob.Hosted { return h }
+	if text, bad := fx.call("exec.run", map[string]any{"exe": "python3", "args": []any{"-c", "pass"}}); bad {
+		t.Fatal(text)
+	}
+	for _, from := range []bool{false, true} {
+		args := map[string]any{"exec_id": "old-0"}
+		if from {
+			args["from_byte"] = 0
+		}
+		text, bad := fx.call("exec.tail", args)
+		if !bad || !strings.Contains(text, "evicted from retained history (cap 200)") || !strings.Contains(text, "output is no longer retained") {
+			t.Fatalf("owner: %v %s", bad, text)
+		}
+		fx.s.conversation = "other"
+		text, bad = fx.call("exec.tail", args)
+		if !bad || !strings.Contains(text, "not found") || strings.Contains(text, "evicted") {
+			t.Fatalf("other: %v %s", bad, text)
+		}
+		fx.s.conversation = "lead"
+	}
+	if text, bad := fx.call("exec.tail", map[string]any{"exec_id": "unknown"}); !bad || !strings.Contains(text, "not found") || strings.Contains(text, "evicted") {
+		t.Fatalf("unknown: %v %s", bad, text)
+	}
+}

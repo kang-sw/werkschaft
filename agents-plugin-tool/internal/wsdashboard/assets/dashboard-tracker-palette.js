@@ -235,10 +235,12 @@
     if (historyId) { entryPick(); return; }
     prepare(topic);
     if (row.kind === "board-body") target = topic.querySelector(".tdoc") || topic;
-    for (var p = target.parentElement; p && p !== topic.parentElement; p = p.parentElement) {
+    // A paired reply card opens too, unless the pick is its reply band (#eR).
+    var band = !!target.closest(".wb-pair-reply");
+    for (var p = target; p && p !== topic.parentElement; p = p.parentElement) {
       if (p.tagName === "DETAILS") p.open = true;
+      else if (!band && p.tagName === "DIV" && p.classList.contains("entry-panel")) window.wbPanel.setOpen(p, true);
     }
-    if (target.tagName === "DETAILS") target.open = true;
     if (!(o && o.keep)) {
       target.setAttribute("tabindex", "-1");
       target.focus({ preventScroll: true });

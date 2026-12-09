@@ -143,6 +143,11 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 	switch ref.Stem {
 	case "fresh-read-doc-auditor":
 		context = map[string]string{"TargetFiles": "the target paths or excerpts in the task prompt"}
+	case "fresh-reader-audit":
+		context = map[string]string{
+			"TargetFiles": "the target paths or excerpts in the task prompt",
+			"AuditScope":  "any scope hint in the task prompt, otherwise none specified",
+		}
 	}
 	entry, found := s.lookupSession(key)
 	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead()}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -20,7 +21,7 @@ import (
 
 // The remote supervisor remains behind its gate for the entire lease. Keeping
 // the normal domain makes peer fencing and crash recovery identical to run.
-func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock, admission *flock.Flock) int {
+func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock, admission *flock.Flock, guard remoteGuardDeps, guardTripped *atomic.Bool) int {
 	r := newRemoteRun(ctx, c, start, "", cancel)
 	defer r.close()
 	hooks := r.hooks()
@@ -37,9 +38,25 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 	failed := false
 	hooks.Fail = func(_ int, err error) { failed = true; remoteError(c, remoteLockCode(err), err) }
 	hooks.Notice = func(text string) {
+		if text == "" {
+			return
+		}
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
 	}
 	hooks.Hold = func(ctx context.Context) (int, string) {
+		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard)
+		hooks.Notice(notice)
+		if err != nil {
+			failed = true
+			remoteError(c, "guard", err)
+			return 1, wslock.OutcomeFail
+		}
+		if matched != "" {
+			guardTripped.Store(true)
+			r.setGuard(wslock.GuardReasonBlocked, matched)
+			_ = c.SendControl(guardNoticeControl(wslock.GuardReasonBlocked, matched))
+			return wslock.GuardBlockedExitCode, wslock.OutcomeFail
+		}
 		defer func() {
 			if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
 				fmt.Fprintf(diagnostic, "workspace last-use notice: %v\n", err)

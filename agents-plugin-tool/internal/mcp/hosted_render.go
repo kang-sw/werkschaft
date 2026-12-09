@@ -3,10 +3,10 @@ package mcp
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -30,6 +30,8 @@ type HostedRender struct {
 	Version            string
 	// InstalledCatalogHash is the catalog in the permanent launch prompt.
 	InstalledCatalogHash string
+	// Worker retains the explicitly supplied worker profile during restore.
+	Worker               bool
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
@@ -39,8 +41,13 @@ type HostedRender struct {
 	DirectTools          []string
 	ExecCutover          string
 	DashboardControl     bool
-	Boards               *WhiteboardStores
-	Records              AgentRecordReader
+	// WorkerForwards reports whether a worker launch will receive a forwarding
+	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
+	// projects the worker's forwarding agent.* surface without receiving any
+	// bearer secret.
+	WorkerForwards bool
+	Boards         *WhiteboardStores
+	Records        AgentRecordReader
 }
 
 type emptyRecordReader struct{}
@@ -94,6 +101,9 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	if render.ExecCutover != "" {
 		s.execCutover = render.ExecCutover
 	}
+	if render.WorkerForwards && !stripWorker {
+		s.renderWorkerForwards = true
+	}
 	if render.DashboardControl {
 		s.dashboardControlEffective = true
 	} else if render.Records != nil {
@@ -120,22 +130,32 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 // RenderLeadManual renders a hosted lead's workflow manual for its system
 // prompt. The daemon delivers the mutable session state in turn input.
 func RenderLeadManual(env []string, root string, render HostedRender, key string) (string, error) {
+	parts, err := RenderLeadManualParts(env, root, render, key)
+	return parts.Static, err
+}
+
+// LeadManualParts separates permanent instructions from mutable lead context.
+// Neither rendering nor discarding these parts consumes one-shot notices.
+type LeadManualParts struct {
+	Static, Volatile string
+}
+
+func RenderLeadManualParts(env []string, root string, render HostedRender, key string) (LeadManualParts, error) {
 	s, release, err := hostedRenderServer(env, root, render, key, true)
 	if err != nil {
-		return "", fmt.Errorf("workflow manual: %w", err)
+		return LeadManualParts{}, fmt.Errorf("workflow manual: %w", err)
 	}
 	defer release()
-	resp := s.renderWorkflowManual(nil, map[string]any{"session_key": key}, false)
-	text := ""
-	if result, ok := resp.Result.(map[string]any); ok {
-		if content, ok := result["content"].([]map[string]string); ok && len(content) > 0 {
-			text = content[0]["text"]
-		}
+	parts, err := s.renderWorkflowManualParts(map[string]any{"session_key": key}, false)
+	if err != nil {
+		return LeadManualParts{}, fmt.Errorf("workflow manual: %w", err)
 	}
-	if responseIsError(resp) {
-		return "", fmt.Errorf("workflow manual: %s", text)
+	// The launch-manual path runs once per top-level lead process launch.
+	// Preserve its throttled tracker check even though notices commit later.
+	if parts.trackerStart {
+		s.startTrackerSessionCheck()
 	}
-	return strings.TrimSpace(strings.TrimPrefix(text, workflowManualReadFullNotice)), nil
+	return LeadManualParts{Static: strings.TrimSpace(parts.static), Volatile: parts.volatile}, nil
 }
 
 // RenderWorkerToolCatalog renders the worker's allowlisted, authority-filtered
@@ -158,20 +178,10 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 	return block, nil
 }
 
-// RenderHostedSessionState reads the current state for a hosted lead's first
-// turn, using the daemon's agent key and whiteboard stores.
-func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
-	rec, err := a.store.readStateWithError(key, partAgenda|partTodos|partWhiteboard)
-	if err != nil {
-		return "", err
-	}
-	return withProjectMode(renderSessionState(rec), rec.Root != "" && wsstate.IsPlainFolder(os.Environ(), rec.Root)), nil
-}
-
 // RenderHostedRestoreBundle reads the current split session state and renders
 // the transient bundle used after native compaction and daemon restart.
 func RenderHostedRestoreBundle(env []string, root string, render HostedRender, key, cause string, children []wsagent.AgentChild) (string, error) {
-	s, release, err := hostedRenderServer(env, root, render, key, true)
+	s, release, err := hostedRenderServer(env, root, render, key, !render.Worker)
 	if err != nil {
 		return "", fmt.Errorf("restore bundle: %w", err)
 	}
@@ -204,7 +214,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 			s.setLastSurfaceHash(key, surface)
 		}
 	}
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog), nil
+	standing := ""
+	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
+		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
+	}
+	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog, standing), nil
 }
 
 func recentRecvMailForRestore(cacheHome, key string) ([]mailboxHistoryRecord, int) {

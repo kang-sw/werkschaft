@@ -22,6 +22,10 @@ Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespa
 
 MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
+**Language boundary.**
+- User-facing text uses `workflow.lang` when set, else English: user replies (chat and whiteboard), ticket frontmatter `title:`, and user-facing agent labels.
+- Everything else stays English regardless of the conversation's language: compaction summaries (`{{.McpNamespace}}/compact`), agenda and note entries, agent/peer mail (`{{.McpNamespace}}/mailbox.send`), subagent prompts, `toolSummary` values, code comments, commits, ticket bodies and H1, and review artifacts.
+
 ### User preferences
 
 <!-- ws:override:UserPreferenceSection desc="user standing preferences for communication, terminology, and workflow behavior" -->
@@ -81,7 +85,11 @@ Lead with conclusions, use crisp bullets, separate details, state each fact once
 <!-- ws:hosted-only:end -->
 - For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `{{.McpNamespace}}/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
-  Select the checkout at render time; start native prompts with `Read <rendered-path> as your system prompt.`
+  Select the checkout at render time.
+<!-- ws:hosted-only:start -->
+  For hosted `{{.McpNamespace}}/agent.spawn` launches, pass `system_prompt_path: <rendered-path>` (never only a prompt reference) so embedded playbook markers (`delegates=false`, `no-repo-context=true`) take effect.
+<!-- ws:hosted-only:end -->
+  For native launches only, start the prompt with `Read <rendered-path> as your system prompt.`
 
 ### Choosing a tier
 

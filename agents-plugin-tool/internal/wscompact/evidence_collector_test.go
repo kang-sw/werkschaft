@@ -30,14 +30,14 @@ func TestEvidenceCollectorTranscriptEquivalence(t *testing.T) {
 	full := BuildTranscript(TranscriptInput{Secrets: secrets, SharedOrder: true, Tools: ToolEvidenceSet{Records: all}})
 	bounded := BuildTranscript(TranscriptInput{Secrets: secrets, SharedOrder: true, Tools: collector.Set()})
 	for _, p := range append([]int{100}, ShedPercents...) {
-		if full.JSONL(p) != bounded.JSONL(p) {
+		if full.Stream(p) != bounded.Stream(p) {
 			t.Fatalf("bounded preparation differs at %d%%", p)
 		}
 	}
-	if strings.Contains(bounded.JSONL(100), "session-private-") || strings.Contains(bounded.JSONL(100), "recognized-private") {
+	if strings.Contains(bounded.Stream(100), "session-private-") || strings.Contains(bounded.Stream(100), "recognized-private") {
 		t.Fatal("secret survived preparation")
 	}
-	if got := BuildTranscript(TranscriptInput{Tools: collector.Set(), SharedOrder: true}).JSONL(100); got != bounded.JSONL(100) {
+	if got := BuildTranscript(TranscriptInput{Tools: collector.Set(), SharedOrder: true}).Stream(100); got != bounded.Stream(100) {
 		t.Fatal("collector did not own redaction or deterministic preparation")
 	}
 }
@@ -55,9 +55,9 @@ func TestEvidenceCollectorIdentityBeforeMetadataCap(t *testing.T) {
 		collector.Add(ev)
 	}
 	in := TranscriptInput{Tools: ToolEvidenceSet{Records: all}, Dialog: []DialogItem{{Kind: DialogTool, ToolCallID: long + "0", ToolName: "read", ToolArgs: "remove me"}}}
-	want := BuildTranscript(in).JSONL(100)
+	want := BuildTranscript(in).Stream(100)
 	in.Tools = collector.Set()
-	if got := BuildTranscript(in).JSONL(100); got != want {
+	if got := BuildTranscript(in).Stream(100); got != want {
 		t.Fatalf("identity collision after metadata cap: %s", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestEvidenceCollectorFailureFrontierAndReset(t *testing.T) {
 		collector.Add(resultEvidence(i, "success", false))
 	}
 	tr := BuildTranscript(TranscriptInput{Tools: collector.Set()})
-	if !strings.Contains(tr.JSONL(100), "failure diagnostic") || !strings.Contains(tr.JSONL(100), `"id":"old-call"`) {
+	if !strings.Contains(tr.Stream(100), "failure diagnostic") || !strings.Contains(tr.Stream(100), `"id":"old-call"`) {
 		t.Fatal("bounded replay lost failure reservation or its call")
 	}
 	collector.Reset()

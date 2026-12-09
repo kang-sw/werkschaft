@@ -47,6 +47,12 @@ func init() {
 		Version:  wslockremote.ProtocolVersion,
 		Features: []string{"deadline", "fetch_always"},
 	}
+	if goos := os.Getenv("LOCK_REMOTE_TEST_OS"); goos != "" {
+		hello.OS = goos
+	}
+	if features := os.Getenv("LOCK_REMOTE_TEST_FEATURES"); features != "" {
+		hello.Features = strings.Split(features, ",")
+	}
 	_ = c.SendControl(hello)
 	if mode == "close-stdin" {
 		// Close only stdin while keeping stdout open so the controller's next
@@ -59,6 +65,25 @@ func init() {
 	if !ok {
 		_ = c.Close()
 		os.Exit(1)
+	}
+	if mode == "guard-blocked" {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 75, Outcome: wslock.OutcomeFail, GuardReason: wslock.GuardReasonBlocked, GuardProcess: "app"})
+		_ = c.Close()
+		os.Exit(0)
+	}
+	if mode == "guard-terminated" {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+		<-c.Controls()
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: 76, Outcome: wslock.OutcomeFenced, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "app"})
+		for req := range c.Controls() {
+			if req.Type == wslockremote.ControlFinish {
+				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 76, Outcome: wslock.OutcomeFenced, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "app"})
+				break
+			}
+		}
+		_ = c.Close()
+		os.Exit(0)
 	}
 	if mode == "fetching-disconnect" {
 		code := remoteTestCodeEnv()
@@ -473,7 +498,7 @@ func TestLockRemoteControllerWindowsExitAndDisconnect(t *testing.T) {
 		}
 	})
 
-	t.Run("fetching-disconnect-preserves-native-without-released-wake", func(t *testing.T) {
+	t.Run("fetching-disconnect-preserves-native-with-canceled-wake", func(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
 		opts.Domain = uuid.NewString()
@@ -490,19 +515,19 @@ func TestLockRemoteControllerWindowsExitAndDisconnect(t *testing.T) {
 		close(events)
 		var last wsdashboard.LockWakeBody
 		for ev := range events {
-			if ev.Event == "released" || ev.Event == "canceled" {
-				t.Fatalf("unexpected terminal wake without ControlExit: %+v", ev)
+			if ev.Event == "released" {
+				t.Fatalf("unexpected released wake without ControlExit: %+v", ev)
 			}
 			last = ev
 		}
-		if last.Event != "fetching" || last.Outcome != wslock.OutcomeFail {
+		if last.Event != "canceled" || last.Outcome != wslock.OutcomeFail {
 			t.Fatalf("last wake=%+v", last)
 		}
 		if strconv.IntSize == 64 && (last.ExitCode == nil || *last.ExitCode != 3221225477) {
 			t.Fatalf("last wake ExitCode=%v want=3221225477", last.ExitCode)
 		}
 		var remote map[string]json.RawMessage
-		if err := json.Unmarshal(last.Remote, &remote); err != nil || string(remote["code"]) != "3221225477" {
+		if err := json.Unmarshal(last.Remote, &remote); err != nil || string(remote["code"]) != "3221225477" || string(remote["cleanup_acknowledged"]) == "true" {
 			t.Fatalf("last remote=%s err=%v", last.Remote, err)
 		}
 	})

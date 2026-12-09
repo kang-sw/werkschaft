@@ -73,7 +73,7 @@ func TestLeadSpawnRunsUnderAHolder(t *testing.T) {
 	if spec.Argv[0] != fakeHarness("claude") || spec.Cwd != h.root || spec.Mode != "pipe" {
 		t.Fatalf("spawn = %+v", spec)
 	}
-	for flag, want := range map[string]string{"--permission-prompt-tool": "stdio", "--permission-mode": "plan", "--model": "opus", "--effort": "high", "--disallowedTools": "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,EnterWorktree,ExitWorktree"} {
+	for flag, want := range map[string]string{"--permission-prompt-tool": "stdio", "--permission-mode": "plan", "--model": "opus", "--effort": "high", "--disallowedTools": "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,EnterWorktree,ExitWorktree"} {
 		if got, ok := flagValue(spec.Argv, flag); !ok || got != want {
 			t.Fatalf("%s = %q (present %v), want %q: %v", flag, got, ok, want, spec.Argv)
 		}
@@ -233,7 +233,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	manual := &leadManualRender{text: "\n# Workflow Manual\n\n## Session Key\nrendered\n\n"}
 	h.opts.LeadManual = manual.render
 	const sessionState = "## Session State\n\n### Todos\n- [ ] {first} Deliver first-turn state"
-	h.opts.LeadSessionState = func(string) (string, error) { return sessionState, nil }
+	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) { return LeadStartState{Text: sessionState}, nil }
 	h.start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	if !h.record(id).WhiteboardOnly {

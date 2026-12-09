@@ -276,9 +276,9 @@ async function checkTierOverflow(b) {
       assert.match(await frame.locator('#agcompact .hud-node[data-id="h1"]').getAttribute('aria-label'), /하위 대기/);
       await shellNode.hover();
       await frame.locator('#hud-tooltip:not([hidden])').waitFor();
-      assert.equal(await frame.locator('#hud-tooltip .tt-pill').textContent(), '셸 종료 대기');
+      assert.equal(await frame.locator('#hud-tooltip .v-state').textContent(), '셸 종료 대기');
       await frame.locator('#agcompact .hud-node[data-id="h1"]').hover();
-      assert.equal(await frame.locator('#hud-tooltip .tt-pill').textContent(), '하위 대기');
+      assert.equal(await frame.locator('#hud-tooltip .v-state').textContent(), '하위 대기');
       const flat = await frame.evaluate(() => {
         const panel = document.getElementById('agisland'), compact = document.getElementById('agcompact');
         const tip = document.getElementById('hud-tooltip');
@@ -316,26 +316,26 @@ async function checkTierOverflow(b) {
       // C no scale at all (unlinked h10, tokens only).
       {
         const tip = frame.locator('#hud-tooltip');
-        const row = tip.locator('.tt-ctx');
+        const row = tip.locator('.v-ctx');
         await frame.locator('#agcompact .hud-node[data-id="h2"]').hover();
         await row.locator('.bar').waitFor();
-        assert.equal(await row.getAttribute('class'), 'tt-ctx', 'A: normal colour');
+        assert.equal(await row.getAttribute('class'), 'v-ctx', 'A: normal colour');
         assert.equal(await row.locator('.pct').textContent(), '38%');
         assert.equal(await row.locator('.tok').textContent(), '104k / 272k');
         assert.equal(await row.locator('.m-soft').count(), 0);
-        const meta = await tip.locator('.tt-meta').boundingBox(), ctxBox = await row.boundingBox();
+        const meta = await tip.locator('.v-run').boundingBox(), ctxBox = await row.boundingBox();
         assert(ctxBox.y >= meta.y + meta.height - 1 && ctxBox.y < meta.y + meta.height + 12, 'row sits right under the meta row');
         assert(ctxBox.x >= (await tip.boundingBox()).x && ctxBox.x + ctxBox.width <= (await tip.boundingBox()).x + (await tip.boundingBox()).width, 'row stays inside the card');
         if (shots) await tip.screenshot({ path: `${shots}/hud-ctx-A-${scheme}.png` });
         await fetch(`${switcher}?s=heavy&usage=soft`);
         await row.locator('.warn, .tok:text("156k / 200k")').first().waitFor();
-        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .tt-ctx.warn'));
+        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .v-ctx.warn'));
         assert.equal(await row.locator('.pct').textContent(), '78%');
         assert.equal(await row.locator('.m-soft').count(), 1);
         if (shots) await tip.screenshot({ path: `${shots}/hud-ctx-B-${scheme}.png` });
         // D: an unlinked hosted child, scaled by the ws thresholds on its own row.
         await frame.locator('#agcompact .hud-node[data-id="h5"]').hover();
-        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .tt-ctx.warn'));
+        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .v-ctx.warn'));
         assert.equal(await row.locator('.pct').textContent(), '78%');
         assert.equal(await row.locator('.tok').textContent(), '156k / 200k');
         assert.equal(await row.locator('.m-soft').count(), 1);
@@ -369,14 +369,14 @@ async function checkTierOverflow(b) {
           if (shots) await tip.screenshot({ path: `${shots}/hud-cmp-E-${scheme}.png` });
         }
         await frame.locator('#agcompact .hud-node[data-id="h10"]').hover();
-        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .tt-ctx.d-unknown'));
+        await frame.waitForFunction(() => document.querySelector('#hud-tooltip .v-ctx.d-unknown'));
         assert.equal(await tip.locator('.tt-cmp').count(), 0, 'F: never compacted, no line');
         if (shots) await tip.screenshot({ path: `${shots}/hud-cmp-F-${scheme}.png` });
         assert.equal(await row.locator('.bar').count(), 0, 'C: no bar');
         assert.equal(await row.locator('.tok').textContent(), '컨텍스트 41.0k');
         if (shots) await tip.screenshot({ path: `${shots}/hud-ctx-C-${scheme}.png` });
         await frame.locator('#agcompact .hud-node[data-id="h7"]').hover();
-        assert.equal(await tip.locator('.tt-ctx').count(), 0, 'unknown tokens: no row');
+        assert.equal(await tip.locator('.v-ctx').count(), 0, 'unknown tokens: no row');
         await fetch(`${switcher}?s=heavy`);
         await frame.waitForTimeout(350);
         await tab.mouse.move(2, 400);
@@ -444,9 +444,9 @@ async function checkTierOverflow(b) {
           return {
             left: tip.left, right: tip.right, top: tip.top, bottom: tip.bottom,
             convoLeft: convo.left, convoRight: convo.right, convoTop: convo.top, convoBottom: convo.bottom,
-            task: document.querySelector('#hud-tooltip .tt-task')?.textContent || '',
-            hint: document.querySelector('#hud-tooltip .tt-hint')?.textContent || '',
-            chain: document.querySelector('#hud-tooltip .tt-chain')?.textContent || ''
+            task: document.querySelector('#hud-tooltip .v-task')?.textContent || '',
+            hint: document.querySelector('#hud-tooltip .v-open')?.textContent || '',
+            chain: document.querySelector('#hud-tooltip .v-par')?.textContent || ''
           };
         });
         assert(tt.left >= tt.convoLeft - 1 && tt.right <= tt.convoRight + 1, 'tooltip horizontally clamped inside #convo');
@@ -470,8 +470,8 @@ async function checkTierOverflow(b) {
 
         // Linked node click -> navigates to /s/<replyId>
         await frame.locator('#agcompact .hud-node[data-id="h2"]').hover();
-        const linkedHint = await frame.textContent('#hud-tooltip .tt-hint');
-        assert.match(linkedHint, /\/s\/boardsession/);
+        const linkedHint = await frame.textContent('#hud-tooltip .v-open');
+        assert.equal(linkedHint, '클릭해 열기');
         await frame.click('#agcompact .hud-node[data-id="h2"]');
         await tab.waitForFunction(() => location.pathname.endsWith('/s/boardsession'));
       }

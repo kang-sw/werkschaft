@@ -1,0 +1,95 @@
+/* Agent Tree HUD hover card (frontend/src/hud-card.ts): the agent row's
+   tooltip as a borderless tonal card. Identity chips (playbook, role,
+   authority) sit over a labelled runtime well (model, effort, tier; task and
+   stats), then the context meter and a footer band with the parent lineage,
+   the open hint and the worktree. Scoped to the agent mark so the exec badge
+   and folded tooltips keep the classic .tt-* rows (dashboard-composer.css).
+   Inks mix the accent toward the text colour so every label holds WCAG AA on
+   its tint in both themes. No animation of its own: the compacting chip keeps
+   the shared .tt-cmp .d-now rule. */
+.hud-tooltip[data-card="agent"] {
+  --v-well: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card));
+  --v-band: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card));
+  --v-mix: 72%;
+  border: 0; width: 410px; padding: 10px 12px 0; gap: 8px; border-radius: 12px; font-size: 12px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); overflow: hidden;
+}
+:root[data-theme="light"] .hud-tooltip[data-card="agent"] { --v-well: color-mix(in srgb, var(--wb-muted) 60%, var(--wb-card)); --v-mix: 58%; }
+.hud-tooltip[data-card="agent"] .v-i { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* header: harness emblem, the title clamped to two lines, the state pill */
+.hud-tooltip[data-card="agent"] .v-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-head > .hb { margin-top: 3px; }
+.hud-tooltip[data-card="agent"] .v-head > .tt-native { margin-top: 2px; }
+.hud-tooltip[data-card="agent"] .v-title { flex: 1 1 auto; min-width: 0; font-weight: 800; font-size: 13px; line-height: 20px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.hud-tooltip[data-card="agent"] .v-state { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px 0 7px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; --c: var(--wb-muted-fg); background: color-mix(in srgb, var(--c) 18%, var(--wb-card)); color: color-mix(in srgb, var(--c) var(--v-mix), var(--wb-fg)); }
+.hud-tooltip[data-card="agent"] .v-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="thinking"] { --c: var(--ring-think); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="tool"] { --c: var(--ring-tool); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="holding"] { --c: var(--ring-hold); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="permission"] { --c: var(--ring-perm); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="failed"] { --c: var(--ring-fail); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="idle"] { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.hud-tooltip[data-card="agent"] .v-state[data-state="idle"]::before { opacity: .55; }
+
+/* zone 1: who it is */
+.hud-tooltip[data-card="agent"] .v-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; min-width: 0; max-width: 100%; overflow: hidden; --c: var(--wb-muted-fg); background: color-mix(in srgb, var(--c) 14%, var(--wb-card)); color: color-mix(in srgb, var(--c) var(--v-mix), var(--wb-fg)); }
+.hud-tooltip[data-card="agent"] .v-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hud-tooltip[data-card="agent"] .v-chip.pb { background: var(--wb-muted); color: var(--wb-fg); font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; }
+.hud-tooltip[data-card="agent"] .v-chip.pb .v-i { color: var(--wb-muted-fg); }
+.hud-tooltip[data-card="agent"] .v-chip.role[data-role="lead"] { --c: var(--wb-fg); }
+.hud-tooltip[data-card="agent"] .v-chip.role:is([data-role="worker"], [data-role="implementer"], [data-role="delegate"]) { --c: var(--wb-primary); }
+.hud-tooltip[data-card="agent"] .v-chip.role:is([data-role="reviewer"], [data-role="auditor"]) { --c: var(--conv-trigger); }
+.hud-tooltip[data-card="agent"] .v-chip.role[data-role="explore"] { --c: var(--ring-think); }
+.hud-tooltip[data-card="agent"] .v-chip.role[data-role="ops"] { --c: var(--wb-warn); }
+.hud-tooltip[data-card="agent"] .v-chip.auth[data-auth="read-only"] { --c: var(--wb-ok); }
+.hud-tooltip[data-card="agent"] .v-chip.auth[data-auth="workdir-write"] { --c: var(--wb-warn); }
+.hud-tooltip[data-card="agent"] .v-chip.auth[data-auth="full"] { --c: var(--wb-hot); }
+
+/* zone 2: how it runs, a labelled well */
+.hud-tooltip[data-card="agent"] .v-run { display: flex; flex-direction: column; gap: 7px; padding: 8px 10px; border-radius: 10px; background: var(--v-well); }
+.hud-tooltip[data-card="agent"] .v-run-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, .9fr) minmax(0, 1.1fr); gap: 10px; }
+.hud-tooltip[data-card="agent"] .v-run-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-lbl { font-size: 10px; font-weight: 800; letter-spacing: .04em; color: var(--wb-muted-fg); white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-val { min-width: 0; font-size: 12px; font-weight: 600; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hud-tooltip[data-card="agent"] .v-val.mono { font-family: var(--wb-mono); font-size: 11.5px; }
+.hud-tooltip[data-card="agent"] .v-val.none { color: var(--wb-muted-fg); font-weight: 500; }
+.hud-tooltip[data-card="agent"] .v-run-foot { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--wb-fg) 7%, transparent); }
+.hud-tooltip[data-card="agent"] .v-task { flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-tooltip[data-card="agent"] .v-stats { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; font-size: 11.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-stats .t { display: inline-flex; align-items: center; gap: 4px; }
+.hud-tooltip[data-card="agent"] .v-stats .ok { color: var(--wb-ok); font-weight: 700; }
+.hud-tooltip[data-card="agent"] .v-stats .fail { color: var(--wb-fail); font-weight: 700; }
+.hud-tooltip[data-card="agent"] .v-stats .tps { color: var(--wb-primary); font-weight: 700; }
+
+/* context meter, with the compaction note inline */
+.hud-tooltip[data-card="agent"] .v-ctx { --c: var(--wb-primary); display: flex; align-items: center; gap: 8px; min-width: 0; font-variant-numeric: tabular-nums; }
+.hud-tooltip[data-card="agent"] .v-ctx.warn { --c: var(--wb-warn); }
+.hud-tooltip[data-card="agent"] .v-ctx.d-hot { --c: var(--wb-hot); }
+.hud-tooltip[data-card="agent"] .v-ctx.crit { --c: var(--wb-fail); }
+.hud-tooltip[data-card="agent"] .v-ctx.d-unknown { --c: var(--wb-muted-fg); }
+.hud-tooltip[data-card="agent"] .v-ctx .pct { flex: none; min-width: 32px; font: 800 12.5px/1 var(--wb-sans); color: color-mix(in srgb, var(--c) 82%, var(--wb-fg)); }
+.hud-tooltip[data-card="agent"] .v-ctx .bar { position: relative; flex: 1 1 auto; min-width: 40px; height: 7px; border-radius: 999px; background: var(--wb-muted); overflow: hidden; }
+.hud-tooltip[data-card="agent"] .v-ctx .fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--c); }
+.hud-tooltip[data-card="agent"] .v-ctx .m-soft { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--wb-card); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fg) 26%, transparent); transform: translateX(-50%); }
+.hud-tooltip[data-card="agent"] .v-ctx .tok { flex: none; font: 600 11px/1 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-ctx.d-unknown .tok { font-weight: 500; }
+.hud-tooltip[data-card="agent"] .v-cmp { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-cmp.inline { flex: 0 1 auto; display: inline-flex; }
+.hud-tooltip[data-card="agent"] .v-cmp:not(:has(.d-now))::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ring-think); opacity: .85; }
+
+/* footer band: tonal, no divider line */
+.hud-tooltip[data-card="agent"] .v-foot { display: flex; flex-direction: column; gap: 4px; margin: 2px -12px 0; padding: 7px 12px 8px; background: var(--v-band); font-size: 11px; color: var(--wb-muted-fg); min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-foot-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-par { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-par > * { flex: none; }
+.hud-tooltip[data-card="agent"] .v-par b { flex: 0 1 auto; min-width: 0; font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; }
+.hud-tooltip[data-card="agent"] .v-par .v-sep { opacity: .55; }
+.hud-tooltip[data-card="agent"] .v-wt { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; height: 18px; padding: 0 7px; border-radius: 6px; background: var(--wb-wash); font: 600 10.5px/1 var(--wb-mono); color: var(--wb-fg); white-space: nowrap; overflow: hidden; }
+.hud-tooltip[data-card="agent"] .v-wt .v-i { color: var(--wb-muted-fg); }
+.hud-tooltip[data-card="agent"] .v-wt .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hud-tooltip[data-card="agent"] .v-wt .nm:not(:last-child) { flex: none; max-width: 60%; }
+.hud-tooltip[data-card="agent"] .v-wt .br { min-width: 0; color: var(--wb-muted-fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.hud-tooltip[data-card="agent"] .v-open { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 700; color: color-mix(in srgb, var(--wb-primary) 82%, var(--wb-muted-fg)); white-space: nowrap; }
+.hud-tooltip[data-card="agent"] .v-open .v-i { width: 10px; height: 10px; }

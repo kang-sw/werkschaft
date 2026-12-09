@@ -17,6 +17,12 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 	norm := strings.ReplaceAll(string(board), "\r\n", "\n")
 	src := ""
 	for _, name := range names {
+		if name == "boardJump" {
+			names = append(names, "cancelBoardJump")
+			break
+		}
+	}
+	for _, name := range names {
 		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(norm)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
@@ -112,8 +118,13 @@ var SEL = {
   "iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]": function (n) { return n.tagName === "IFRAME" && n.classList.contains("doc-frame") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); },
   "section.topic[data-topic]": function (n) { return n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic"); },
   "details": function (n) { return n.tagName === "DETAILS"; },
-  "details[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key"); }
+  "details[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key"); },
+  ".entry-panel[data-max]": function (n) { return n.classList.contains("entry-panel") && n.hasAttribute("data-max"); },
+  "details, div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" || pairedFold(n); },
+  "details[data-key], div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key") || pairedFold(n); }
 };
+// A paired reply card is a keyed div.entry-panel (wswhiteboard page-pair.tmpl).
+function pairedFold(n) { return n.tagName === "DIV" && n.classList.contains("entry-panel") && n.hasAttribute("data-key"); }
 function q(sel, root) {
   var m = SEL[sel];
   if (!m) throw new Error("selector not modelled: " + sel);
@@ -167,8 +178,9 @@ func TestBoardFramesMountLazily(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
 var openState = {}, PEER_KEY = "p.";
 doc.body = { classList: { contains: function () { return false; } } };
 var grid = null, tkApi = null;
@@ -218,6 +230,7 @@ window.wbHistory = null;
 function $(id) { return id === "e2" ? versions.childNodes[0] : null; }
 function inBoard(n) { for (; n; n = n.parentNode) if (n === board) return true; return false; }
 function boardBoxes() { return [board]; }
+function boardQ() { return []; }
 var hit = boardJump("p1");
 check("boardJump refuses an id it cannot find", hit === undefined && placeholder(C));
 $ = function (id) { return id === "p2" ? Object.assign(versions.childNodes[0], { id: "p2" }) : null; };

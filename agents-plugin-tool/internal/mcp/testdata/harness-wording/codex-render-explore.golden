@@ -1,4 +1,5 @@
 recommended-tier: small
+<!-- ws:playbook-meta stem=explore -->
 <!-- ws:playbook mailbox=false -->
 <!-- ws:playbook delegates=false -->
 # Explore Worker

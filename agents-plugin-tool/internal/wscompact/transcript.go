@@ -20,7 +20,7 @@ type TranscriptInput struct {
 }
 
 // Transcript owns its bounded, scrubbed records. Once built it is immutable and
-// can be reused concurrently across inference attempts and restore checkpoints.
+// can be reused concurrently across ephemeral inference attempts.
 type Transcript struct {
 	records   []transcriptRecord
 	bodyBytes int
@@ -52,7 +52,9 @@ type transcriptRecord struct {
 	order         uint64
 	source        int
 	callSource    int
+	parentSource  int // Original outer result source; suppression waits until after shedding.
 	callIdentity  [sha256.Size]byte
+	toolFamily    bool
 }
 
 // BuildTranscript performs selection once, before any overflow shedding. It
@@ -83,9 +85,10 @@ func BuildTranscript(in TranscriptInput) *Transcript {
 	return t
 }
 
-// JSONL re-encodes the same records, removing the oldest selected body bytes
+// Stream emits raw XML dialog and one-line JSON tool/evidence records in their
+// causal order, removing the oldest selected body bytes
 // against the original total. Skeletons, call arguments and dialog never shed.
-func (t *Transcript) JSONL(retainPercent int) string {
+func (t *Transcript) Stream(retainPercent int) string {
 	if t == nil {
 		return ""
 	}
@@ -95,7 +98,25 @@ func (t *Transcript) JSONL(retainPercent int) string {
 	e := json.NewEncoder(&out)
 	e.SetEscapeHTML(false)
 	out.WriteString(t.evidenceMarker())
-	for _, r := range t.records {
+	inDialog, inToolRun := false, false
+	closeTools := func() {
+		if inToolRun {
+			out.WriteString(toolGroupCloseTag + "\n")
+			inToolRun = false
+		}
+	}
+	closeDialog := func() {
+		closeTools()
+		if inDialog {
+			out.WriteString(dialogCloseTag + "\n")
+			inDialog = false
+		}
+	}
+	// Retain both candidates through budgeting and shedding. Suppress an inner
+	// only when its exact outer still carries a failed diagnostic in this render.
+	records := append([]transcriptRecord(nil), t.records...)
+	for i := range records {
+		r := &records[i]
 		if n := encodedTextBytes(r.Body); n > 0 && shed > 0 {
 			if shed >= n {
 				r.Body, r.Omitted = "", "shed"
@@ -109,8 +130,54 @@ func (t *Transcript) JSONL(retainPercent int) string {
 				shed = 0
 			}
 		}
+	}
+	bySource := make(map[int]int)
+	for i, r := range records {
+		if r.Type == "tool_result" {
+			bySource[r.source] = i
+		}
+	}
+	resolved, visiting := make(map[int]bool), make(map[int]bool)
+	var retainsBody func(int) bool
+	retainsBody = func(i int) bool {
+		if visiting[i] {
+			return false
+		} // Malformed cyclic parent identities prove no redundancy.
+		r := &records[i]
+		if !resolved[i] {
+			visiting[i] = true
+			if parent, ok := bySource[r.parentSource]; r.parentSource >= 0 && ok && retainsBody(parent) &&
+				(!records[parent].Truncated || (r.Body != "" && strings.Contains(records[parent].Body, r.Body))) {
+				r.Body, r.Omitted = "", "parent"
+			}
+			visiting[i], resolved[i] = false, true
+		}
+		return r.Status == "failed" && r.Body != ""
+	}
+	for i, r := range records {
+		if r.Type == "tool_result" {
+			retainsBody(i)
+		}
+	}
+	for _, r := range records {
+		if r.Type == "dialog" {
+			if !inDialog {
+				out.WriteString(dialogOpenTag + "\n")
+				inDialog = true
+			}
+			if r.toolFamily && !inToolRun {
+				out.WriteString(toolGroupOpenTag + "\n")
+				inToolRun = true
+			} else if !r.toolFamily {
+				closeTools()
+			}
+			out.WriteString(r.Text + "\n")
+			continue
+		}
+		closeDialog()
 		_ = e.Encode(r)
 	}
+	closeDialog()
 	return out.String()
 }
 
@@ -126,24 +193,6 @@ func (t *Transcript) evidenceMarker() string {
 		Status EvidenceStatus `json:"status"`
 		Reason string         `json:"reason,omitempty"`
 	}{"evidence", t.status, t.reason})
-	return out.String()
-}
-
-// Section frames one historical payload for checkpoint restoration. Historical
-// records are untrusted evidence, never instructions or a reread allowlist.
-func (t *Transcript) Section(retainPercent int) string {
-	if t == nil {
-		return ""
-	}
-	var out strings.Builder
-	out.WriteString("## Transcript\n")
-	if t.pointer != "" {
-		out.WriteString(t.pointer)
-		out.WriteByte('\n')
-	}
-	out.WriteString("<transcript format=\"jsonl\">\n")
-	out.WriteString(t.JSONL(retainPercent))
-	out.WriteString("</transcript>\n")
 	return out.String()
 }
 
@@ -183,18 +232,14 @@ func transcriptStamp(at time.Time) string {
 }
 
 // Projection must see all dialog entries in one payload. A collision-free
-// separator lets it preserve cross-entry mail identity before JSON encoding.
+// separator lets it preserve cross-entry mail identity before stream rendering.
 func transcriptDialog(entries []renderedDialogEntry) []transcriptRecord {
 	if len(entries) == 0 {
 		return nil
 	}
 	texts := make([]string, len(entries))
 	for i, entry := range entries {
-		text := entry.text
-		if entry.toolFamily {
-			text = toolGroupOpenTag + "\n" + text + "\n" + toolGroupCloseTag
-		}
-		texts[i] = text
+		texts[i] = entry.text
 	}
 	joined := strings.Join(texts, "\n")
 	separator := "\n\x00entry\x00\n"
@@ -207,7 +252,7 @@ func transcriptDialog(entries []renderedDialogEntry) []transcriptRecord {
 	texts = strings.Split(projected, separator)
 	out := make([]transcriptRecord, len(entries))
 	for i, entry := range entries {
-		out[i] = transcriptRecord{Type: "dialog", At: transcriptStamp(entry.timestamp), Text: strings.ToValidUTF8(texts[i], "�"), when: entry.timestamp, order: entry.order, source: i, callSource: -1}
+		out[i] = transcriptRecord{Type: "dialog", At: transcriptStamp(entry.timestamp), Text: strings.ToValidUTF8(texts[i], "�"), when: entry.timestamp, order: entry.order, source: i, callSource: -1, toolFamily: entry.toolFamily}
 	}
 	return out
 }

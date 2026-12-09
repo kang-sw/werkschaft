@@ -177,7 +177,7 @@ func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
 				opts := wsconfig.Options{ConfigHome: dir, CacheHome: dir, RepoRoot: dir}
 				resolver := wsconfig.NewResolver(opts, wsconfig.WerkWebSearchDefaults(), nil, nil)
 				for key, value := range map[string]string{
-					wsconfig.ItemWerkWebSearch:   "true",
+					wsconfig.ItemWerkWebSearch:     "true",
 					wsconfig.ItemWerkWebSearchSIWC: "true",
 				} {
 					if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -338,7 +338,7 @@ func TestWebResearchScratchAndInstructions(t *testing.T) {
 		}
 	}
 	rec := Record{Root: filepath.Join(base, "checkout-must-not-be-read"), WebResearchOnly: true, WSKey: "secret"}
-	path, err := composeInstructions(base, rec, Profile{Instructions: "missing.md"}, "web prompt", "repo notes", "spawn steer", "WS catalog")
+	path, err := composeInstructions(base, rec, Profile{Instructions: "missing.md"}, PermissionReadOnly, "web prompt", "repo notes", "spawn steer", "WS catalog")
 	if err != nil {
 		t.Fatal(err)
 	}
