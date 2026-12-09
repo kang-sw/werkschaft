@@ -438,6 +438,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.index = NewIndex(idxOpts)
 		d.index.hydrationStop = d.stop
+		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()

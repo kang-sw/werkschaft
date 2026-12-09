@@ -30,7 +30,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 	d.invalidateSnapshot(replyID)
 	pending := false
 	if d.index != nil {
-		if session, ok := d.index.Session(replyID); ok {
+		if session, ok := d.index.PeekSession(replyID); ok {
 			d.auditSessionSeen(session.Registration)
 			pending = d.index.hydrationPending(replyID)
 			// Lightweight discovery publishes membership only. Store-dependent
@@ -74,7 +74,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 // Membership and presentation were already published; no stream wake, page
 // invalidation, or roster broadcast is needed for this completion alone.
 func (d *Daemon) sessionHydrated(replyID string) {
-	if session, ok := d.index.Session(replyID); ok {
+	if session, ok := d.index.PeekSession(replyID); ok {
 		d.scheduleAnswerReplay(session.Registration)
 		if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
 			d.pushClaudeFromSession(session, d.snapshotClock())

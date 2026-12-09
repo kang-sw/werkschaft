@@ -254,8 +254,14 @@ type Index struct {
 	// Hydration work is admitted once, after the initial whole-registry barrier.
 	// Priorities use lanesMu; the instance-local step seam runs without locks.
 	hydrationPriority map[string]bool
+	hydrationWake     chan struct{} // buffered promotion signal; initialized once
 	hydrationStep     func(string, <-chan struct{}) bool
 	hydrationStop     <-chan struct{} // daemon shutdown; nil for standalone indexes
+	// Daemons pace cold work; standalone fixtures can drain without wall time.
+	// Clock/timer seams are configured before starting the worker.
+	hydrationPaced bool
+	hydrationNow   func() time.Time
+	hydrationTimer func(time.Duration) (<-chan time.Time, func())
 	// Hosted clock handoffs can precede the first source read/insertion.
 	liveClocks    map[string]indexLiveClock
 	nextLiveClock uint64
@@ -328,7 +334,7 @@ func NewIndex(opts IndexOptions) *Index {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
-	x := &Index{opts: opts, sessions: map[string]*indexEntry{}, lanes: map[string]*lane{}, flushC: make(chan struct{}), readErrors: map[string]bool{}, readSem: make(chan struct{}, maxConcurrentReads), indexDeletes: map[string]bool{}}
+	x := &Index{opts: opts, sessions: map[string]*indexEntry{}, lanes: map[string]*lane{}, flushC: make(chan struct{}), hydrationWake: make(chan struct{}, 1), readErrors: map[string]bool{}, readSem: make(chan struct{}, maxConcurrentReads), indexDeletes: map[string]bool{}}
 	x.idle = sync.NewCond(&x.lanesMu)
 	return x
 }
@@ -1066,7 +1072,18 @@ func (x *Index) Sessions() []Session {
 }
 
 // Session returns one indexed session, with Live evaluated now.
+// After readiness, single-row demand promotes pending store hydration.
 func (x *Index) Session(replyID string) (Session, bool) {
+	return x.session(replyID, true)
+}
+
+// PeekSession returns the same projection without promoting hydration. Use it
+// for metadata-only background callbacks and population-wide list expansion.
+func (x *Index) PeekSession(replyID string) (Session, bool) {
+	return x.session(replyID, false)
+}
+
+func (x *Index) session(replyID string, promote bool) (Session, bool) {
 	x.mu.Lock()
 	entry, ok := x.sessions[replyID]
 	var s Session
@@ -1076,7 +1093,7 @@ func (x *Index) Session(replyID string) (Session, bool) {
 		pending = entry.pendingHydration
 	}
 	x.mu.Unlock()
-	if pending {
+	if pending && promote {
 		x.prioritizeHydration(replyID)
 	}
 	if ok {

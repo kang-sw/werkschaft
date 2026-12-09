@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -103,16 +104,28 @@ func (x *Index) startHydration(ids []string) {
 			x.idle.Broadcast()
 			x.lanesMu.Unlock()
 		}()
+		now := x.hydrationNow
+		if now == nil {
+			now = time.Now
+		}
+		var gap time.Duration
 		for len(ids) > 0 {
-			select {
-			case <-x.flushC:
+			// Priority/explicit reads may already have completed queued rows.
+			for len(ids) > 0 && !x.hydrationPending(ids[0]) {
+				ids[0] = ""
+				ids = ids[1:]
+			}
+			if len(ids) == 0 || !x.waitHydrationGap(gap) {
 				return
-			case <-x.hydrationStop:
-				return
-			default:
 			}
 			id := ids[0]
 			x.lanesMu.Lock()
+			// Consume the coalesced wake with its priority snapshot. A promotion
+			// after this lock is released supplies a fresh wake for the next gap.
+			select {
+			case <-x.hydrationWake:
+			default:
+			}
 			for priority := range x.hydrationPriority {
 				id = priority
 				delete(x.hydrationPriority, priority)
@@ -126,15 +139,71 @@ func (x *Index) startHydration(ids []string) {
 			if x.hydrationStep != nil && !x.hydrationStep(id, x.flushC) {
 				return
 			}
+			started := now()
 			x.hydratePending(id)
+			if x.hydrationPaced {
+				gap = hydrationGap(now().Sub(started))
+			}
 			runtime.Gosched()
 		}
 	}()
 }
 
+// Spend about one quarter of a cold drain on reads and their completion hooks.
+// The floor limits very cheap rows; the cap bounds a slow row's trailing pause.
+func hydrationGap(elapsed time.Duration) time.Duration {
+	if elapsed >= time.Second/3 {
+		return time.Second
+	}
+	return max(10*time.Millisecond, 3*elapsed)
+}
+
+func (x *Index) waitHydrationGap(gap time.Duration) bool {
+	select {
+	case <-x.flushC:
+		return false
+	case <-x.hydrationStop:
+		return false
+	default:
+	}
+	if gap <= 0 {
+		return true
+	}
+	x.lanesMu.Lock()
+	priority := len(x.hydrationPriority) != 0
+	x.lanesMu.Unlock()
+	if priority {
+		return true
+	}
+	var tick <-chan time.Time
+	var stop func()
+	if x.hydrationTimer != nil {
+		tick, stop = x.hydrationTimer(gap)
+	} else {
+		timer := time.NewTimer(gap)
+		tick, stop = timer.C, func() { timer.Stop() }
+	}
+	defer stop()
+	select {
+	case <-x.flushC:
+		return false
+	case <-x.hydrationStop:
+		return false
+	case <-x.hydrationWake:
+		return true
+	case <-tick:
+		return true
+	}
+}
+
 // prioritizeHydration promotes a lookup without adding disk reads or another
 // worker to hot internal paths. Repeated lookups coalesce by reply-id.
 func (x *Index) prioritizeHydration(id string) {
+	// Discovery hooks inspect every row before readiness. They are not demand
+	// and must not exempt the entire cold population from background pacing.
+	if !x.loaded.Load() {
+		return
+	}
 	x.lanesMu.Lock()
 	defer x.lanesMu.Unlock()
 	if x.closing || x.closed {
@@ -144,6 +213,10 @@ func (x *Index) prioritizeHydration(id string) {
 		x.hydrationPriority = map[string]bool{}
 	}
 	x.hydrationPriority[id] = true
+	select {
+	case x.hydrationWake <- struct{}{}:
+	default:
+	}
 }
 
 // hydratePending is synchronous only at explicit detail access, or on the
