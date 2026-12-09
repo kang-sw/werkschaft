@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 341d6ca10896cdbd
 sage-review-design-reviewed: 341d6ca10896cdbd
+completed: 2026-12-10
 ---
 
 # Tier Router Custom 2-Character Bundle Icons, Dedicated Font Subset, and Global Badge Display
@@ -121,3 +122,84 @@ Implement the expanded badge font subset, Global-only config registration with a
 5. **Verification:**
    - Go unit tests covering `agent.tier_routing_badges` schema validation, Global-only enforcement, atomic multi-key `bundle_rename`/deletion sync under `TierRoutingAt` (plus `config.tune` orphan cleanup), server-side `leadRequest.tier_bundle` validation, `tier_bundle` T0 serialization/propagation, override clearing on BOTH `settingsRequest` (model/effort) and `Runner.SwitchHarness` (harness), zero-I/O `RailRow`/`SessionView` badge map lookup, font subset embed/hash, and `internal/wsi18n` key tests.
    - Node / Chromium Playwright browser tests (`tier-routing-ui.test.cjs`, `tier-routing.browser.cjs`, and rail/subagent/composer badge tests on active/hydrated sessions without assuming unhydrated cold rows show custom badges) verifying Global-only badge editing, color contrast, canonical `.hb` rendering, tooltip harness attribution, and fallback on bundle deletion or manual override.
+
+### Result (2ac7402965) - 2026-12-10
+
+Landed on `impl/develop/wispy-ditto-relax`, `1fadf6813..2ac7402965`. The work ran as one spine plus six serial leaves, followed by lead review fixes.
+
+**What landed**
+- *Spine* (`d78b64ba9`, `7b626f5cd`): `wsconfig/tier_routing_badges.go` adds the badge types and validation, the shared contrast foreground calculation, and `SyncTierRoutingBadges`. That function runs three passes, in this order: drop orphans against the prior routing, apply the `bundle_rename` move, then prune against the new routing.
+- *1. Font* (`c5796cf0c`): `Nunito-ExtraBold-subset.woff2` was regenerated with 64 glyphs (`A-Za-z0-9?π`, wght 800, layout features off) and is now 4,808 B. The README and the cmap decoder tests were updated. The hash-versioned `harness-badge-<12 hex>.woff2` name re-derives from the new bytes.
+- *2. Config* (`7ce075d4e`): `agent.tier_routing_badges` is registered as a Global-only T0 structured key everywhere it needs to be:
+  - `wsconfig`
+  - the mcp registry, structured, tier-routing, tuning-catalog and dashboard-settings config files
+  - `dashboard-settings-catalog.json`
+  - all 11 locale tables
+
+  It is excluded from manifests by the `agent.*` prefix. `POST /api/config/set` writes routing and badges together through one multi-key `updateConfigFile` writer inside the `TierRoutingAt` fence. `config.tune`, the mcp tier-routing path, wsconfigservice mutation and transfer all go through the same sync, so deletes and renames prune or move badges.
+- *3. Provenance* (`2867cc211`, `cd86d7c97`): `tier_bundle` (omitempty) now flows through two chains:
+  - subagents: `routedBundle` → `SpawnSpec` → `wsagent.Record` / `State`
+  - modal leads: `leadBody` → `leadRequest` → `LeadOptions`
+
+  The server checks the client value against the resolved bundle slot and silently drops it on a mismatch. A `settingsRequest` model or effort override clears it, and so does `SwitchHarness` / `POST /agents/<id>/harness` when it leaves the slot.
+- *Server projection* (`b45a77f945`, `148c0cb330`): `tier_bundle` is projected through `AgentRecordSnapshot`, `wslive.Event` / `Agent`, `RailRow` and `SessionView`. Badges are joined from one Global badge cache per page (`pageview_tier_badges.go`):
+  - async load with a 30 s refresh;
+  - invalidated when either config key changes;
+  - stale loads fenced by epoch;
+  - the loader is joined from `Daemon.Close`;
+  - the cache revision is folded into page stamps.
+
+  There is no per-row file I/O. The canonical carrier is the `.hb` attribute template: `data-h` names the real harness, plus `data-tier-bundle`, `data-hb-text`, `--hb-bg`/`--hb-fg` and the `js.hb.bundle.title` tooltip. CSS draws the text with `attr()`. There is no bespoke chip class.
+- *4. Settings UI* (`fa08f27cc0`, `9140cc3902`):
+  - The badge editor appears on Global bundles only. It has 2-character validation, 8 presets, a custom `#RRGGBB` picker, reset, and a WCAG AA foreground; the pure logic lives in `frontend/src/bundle-badge.ts`.
+  - Badges show in the bundle matrix, the edit modal, the tier picker and beside the reference selects.
+  - Project scope displays badges read-only.
+  - All 11 locale tables were updated in lockstep.
+- *Global surfaces* (`db7929c885`, `7f73efde2e`, `2ac7402965`): server-rendered rail rows, subagent cards and HUD nodes carry badges. The JS-built HUD nodes and the composer emblem follow them. The composer footer is never re-rendered, so it reads the hidden `#head-hb` carrier from the re-rendered `r-head` region.
+- *Lead review fixes*:
+  - `182f86320`: the cache revision only advances when the badge map changes, so idle pages are not re-rendered on every refresh.
+  - `228ed939f9`: an absent prior routing key counts as an empty graph, so badges stored without routing are pruned on the first routing write.
+
+**Verification** (all local on this Mac, `WS_*` stripped; Playwright vars only on the standalone browser runs)
+- `go build ./...`, `go vet ./...` and `GOOS=windows GOARCH=amd64 go vet ./...` all returned rc=0.
+- `TestTestwaitRatchet` passed (3161 files, 446 legacy exceptions).
+- `go test -race` passed for `./internal/wsconfig`, `./internal/wslive` and `./internal/wsconfigservice`, and for the targeted runs below:
+
+  | Package | `-run` filter |
+  |---|---|
+  | `wsagent` | `TierBundle\|SupportChoices` |
+  | `wsdashboard` | `TierBadge\|BundleBadge\|TierRoutingBadges\|HarnessFont` |
+  | `mcp` | `TierBundle\|TierRoutingBadge\|Badges` |
+
+- `wsi18n` passed in full.
+- Full `mcp` shows only the 4 baseline failures: `TestExecAsyncTurnEndContract`, `TestLeadDelegateReadContract`, `TestDevOnlyDiscovery` and `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence`.
+- Full non-browser `wsdashboard` shows only the 4 baseline failures: `TestCSSInfiniteAnimationBudget`, `TestFrontendHistoryBoundedContracts`, `TestFreshSessionLoadClient` and `TestFrontendSettingsNav`.
+- Full `wsagent` passed, with `-skip TestDeadBindingCheckoutDeleteWhileReleasePublishesEndedRow`. That deadlock is already at base and is fixed on develop.
+- Standalone Chromium runs passed: `TestTierRoutingBadgesBrowser`, `TestTierRoutingScopeBrowser` and `TestBundleBadgeSurfacesBrowser`. The last one walks a live chain without navigating: recolor and retext, then delete, then re-add, on the rail, card, HUD and composer, plus override rollback.
+- Node suites: tier-routing 128/128, badges 13/13, `bundle-badge.test.ts` 6/6, surfaces 5/5.
+- Hygiene: authored files are LF-only, with no added `time.Sleep`/`time.After`, and are at most 40,960 B except files that were already over the cap at base and received minimal in-place additions (11 locale tables, `dashboard.tmpl`, `dashboard.css`, `dashboard-settings-tiers-bundle-modal.js`, `dashboard-settings-tiers.js`).
+- Review: lite pass (correctness/fit lite plus performance). One performance Important was fixed in `182f86320`. Backend B-01 Important was fixed in `228ed939f9`. A frontend Important (the composer kept a stale badge across live refreshes) was fixed in `2ac7402965`.
+
+**Decisions**
+- Lookup is a flat Global slug lookup (3141). A Project bundle that shares a Global slug inherits that slug's badge.
+- The page stamp folds badges in only when the key is stored. The cache revision bumps only when the map's content changes.
+- Settings save sends `agent.tier_routing_badges` only when the draft differs from the badges the daemon computed. The lead tier picker fetches `tier-routing?scope=global` once each time the dialog opens.
+- In the reference dropdown, the badge sits beside the native select. Native `<option>` items stay text-only, and route-trace hop chips are omitted.
+- The composer reads its badge from the `r-head` carrier. `WsBundleBadge.follow()` was retired because its memo outlived the badge map. A live Settings change reaches open pages on their next idle re-stamp, about 15 s. Config saves do not wake page streams; that behavior predates this ticket.
+- The compact composer path is covered by tests, but no product caller passes a bundle yet.
+- `wslive/state.go` was split into `state_projection.go` to stay under the size cap.
+
+**Known pre-existing issues (not introduced here)**
+- `TestTierRoutingUIBrowser` fails at `tier-routing.browser.cjs:749`. The same assertion fails on an export of `1fadf6813`.
+- Running the whole `wsdashboard` package with Playwright vars enables every browser suite; that run has 52 unrelated failures.
+- `TestBoardItemStatesEventsTouchNoFiles` (process-wide file-I/O counter) is flaky under `-race`:
+
+  | Commit | Result (sequential `-race -count=10`, `-run 'BoardItemStates\|PlanUsageAgyActivityDoesNotWaitForStoreLock'`) |
+  |---|---|
+  | `1fadf6813` | 1 failure out of 10 (5 instrumented file operations) |
+  | `2ac7402965` | 10/10 passed |
+
+
+## Resolution (2026-12-10)
+
+Phase 1 landed on impl/develop/wispy-ditto-relax 1fadf6813..2ac7402965: 64-glyph badge font, Global-only agent.tier_routing_badges with atomic routing/badge sync, tier_bundle T0 provenance with override clearing, Settings badge editor and global .hb badge rendering; lite review findings fixed.
