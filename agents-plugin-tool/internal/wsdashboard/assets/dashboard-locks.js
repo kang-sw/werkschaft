@@ -263,22 +263,41 @@
   }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
   // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
-  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkCollectedMetrics = null;
+  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
     var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
     Object.keys(hosts).forEach(function (id) {
       var m = hosts[id], ring = lkSeries[id] || [];
-      if (Array.isArray(m.series)) ring = m.series.slice();
+      if (Array.isArray(m.series)) {
+        var source = m.series, stamp = lkSeriesSources[id];
+        var first = source.length && source[0] && source[0].ts, last = source.length && source[source.length - 1] && source[source.length - 1].ts;
+        // Fresh JSON arrays contain immutable ascending samples. Compare the
+        // watermark rather than copying and indexing unchanged history.
+        var unchanged = stamp && stamp.first === first && stamp.length === source.length && stamp.tail === JSON.stringify(source[source.length - 1]);
+        var overlap = !unchanged && stamp && lkSeriesLower(source, stamp.last, false);
+        if (unchanged) { /* Preserve the ring and index on idle poll ticks. */ }
+        else if (stamp && source.length >= stamp.length && stamp.length && source[overlap] && JSON.stringify(source[overlap]) === stamp.tail && first >= stamp.first) {
+          for (var at = overlap + 1; at < source.length; at++) ring.push(source[at]);
+          var drop = lkSeriesLower(ring, first, false);
+          if (drop) lkSeriesTrim(ring, drop);
+        } else if (!stamp || stamp.length !== source.length || stamp.tail !== JSON.stringify(source[source.length - 1])) ring = source.slice();
+        lkSeriesSources[id] = { first: first, last: last, length: source.length, tail: JSON.stringify(source[source.length - 1]) };
+      }
       else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { return j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
         var ts = Date.parse(m.sampled_at) || now;
         if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
       }
-      lkSeries[id] = ring.filter(function (p) { return p === null || p.ts >= now - LK_SERIES_MS && p.ts <= now; }).slice(-57601);
+      var head = 0;
+      while (head < ring.length && ring[head] !== null && ring[head].ts < now - LK_SERIES_MS) head++;
+      head = Math.max(head, ring.length - 57601);
+      if (head) lkSeriesTrim(ring, head);
+      if (ring.length && ring[ring.length - 1] && ring[ring.length - 1].ts > now) ring = ring.filter(function (p) { return p === null || p.ts <= now; });
+      lkSeries[id] = ring;
       lkSeriesIndexed(lkSeries[id]);
     });
   }
-  // Build a bounded min/max pyramid once per response, never during gestures.
+  // Extend the bounded min/max pyramid as samples arrive, never during gestures.
   // Buckets retain extrema; a separate ordered edge index retains every gap
   // boundary, including flat segments that would otherwise lose all vertices.
   var LK_GRAPH_KEYS = ["cpu_pct", "mem_pct", "io"];
@@ -296,34 +315,63 @@
     });
     return keep.sort(function (a, b) { return a._lkIndex - b._lkIndex; }).filter(function (p, i, a) { return !i || p !== a[i - 1]; });
   }
-  function lkSeriesIndexed(series) {
+  // Retire old leaves and whole buckets without cloning surviving points.
+  function lkSeriesTrim(series, count) {
     var cached = lkSeriesCache.get(series);
-    if (cached) return cached;
-    var points = [], prev = null, segments = { cpu_pct: 0, mem_pct: 0, io: 0 };
-    series.forEach(function (p) {
-      if (!p) { prev = null; return; }
-      var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: points.length, _lkSegments: {} });
-      LK_GRAPH_KEYS.forEach(function (key) {
-        if (!prev || p.ts - prev.ts > LK_GAP_MS || lkNum(prev[key]) == null || lkNum(q[key]) == null) segments[key]++;
-        q._lkSegments[key] = segments[key];
+    if (cached) {
+      var removed = 0;
+      for (var i = 0; i < Math.min(count, cached.length); i++) if (series[i]) removed++;
+      cached.length = Math.max(0, cached.length - count);
+      cached.points.splice(0, removed);
+      cached.offset += removed;
+      cached.levels.forEach(function (level, lev) {
+        var base = Math.floor(cached.offset / Math.pow(2, lev)), drop = base - cached.bases[lev];
+        if (drop > 0) level.splice(0, drop);
+        cached.bases[lev] = base;
       });
-      points.push(q); prev = q;
-    });
-    var levels = [points.map(function (p) { return [p]; })], level = levels[0];
-    while (level.length > 1) {
-      var next = [];
-      for (var i = 0; i < level.length; i += 2) next.push(lkSeriesEnvelope(level[i].concat(level[i + 1] || [])));
-      levels.push(next); level = next;
+      while (cached.edges.length && cached.edges[0]._lkIndex < cached.offset) cached.edges.shift();
     }
-    var edges = [];
-    for (var j = 1; j < points.length; j++) {
-      var before = points[j - 1], after = points[j];
-      if (!LK_GRAPH_KEYS.some(function (key) { return before._lkSegments[key] !== after._lkSegments[key]; })) continue;
-      if (edges[edges.length - 1] !== before) edges.push(before);
-      edges.push(after);
+    series.splice(0, count);
+  }
+  function lkSeriesIndexed(series) {
+    var cached = lkSeriesCache.get(series), building = !cached;
+    if (!cached) {
+      cached = { points: [], levels: [[]], bases: [0], offset: 0, edges: [], length: 0, prev: null, segments: { cpu_pct: 0, mem_pct: 0, io: 0 } };
+      lkSeriesCache.set(series, cached);
     }
-    cached = { points: points, levels: levels, edges: edges };
-    lkSeriesCache.set(series, cached);
+    for (; cached.length < series.length; cached.length++) {
+      var p = series[cached.length];
+      if (!p) { cached.prev = null; continue; }
+      var points = cached.points, prev = cached.prev;
+      var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: cached.offset + points.length, _lkSegments: {} });
+      LK_GRAPH_KEYS.forEach(function (key) {
+        if (!prev || p.ts - prev.ts > LK_GAP_MS || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
+        q._lkSegments[key] = cached.segments[key];
+      });
+      var before = points[points.length - 1], edges = cached.edges;
+      if (before && LK_GRAPH_KEYS.some(function (key) { return before._lkSegments[key] !== q._lkSegments[key]; })) {
+        if (edges[edges.length - 1] !== before) edges.push(before);
+        edges.push(q);
+      }
+      points.push(q); cached.prev = q;
+      var pos = cached.offset + points.length - 1, lev = 0;
+      cached.levels[0][pos - cached.bases[0]] = [q];
+      if (building) continue;
+      while (Math.pow(2, lev) < points.length || lev + 1 < cached.levels.length) {
+        var level = cached.levels[lev], parent = pos >>> 1;
+        if (!cached.levels[lev + 1]) { cached.levels.push([]); cached.bases.push(Math.floor(cached.offset / Math.pow(2, lev + 1))); }
+        cached.levels[lev + 1][parent - cached.bases[lev + 1]] = lkSeriesEnvelope((level[parent * 2 - cached.bases[lev]] || []).concat(level[parent * 2 + 1 - cached.bases[lev]] || []));
+        pos = parent; lev++;
+      }
+    }
+    if (building) {
+      var level = cached.levels[0];
+      while (level.length > 1) {
+        var next = [];
+        for (var i = 0; i < level.length; i += 2) next.push(lkSeriesEnvelope(level[i].concat(level[i + 1] || [])));
+        cached.levels.push(next); cached.bases.push(0); level = next;
+      }
+    }
     return cached;
   }
   function lkSeriesLower(points, ts, after) {
@@ -345,8 +393,8 @@
     if (lo) out.push(points[lo - 1]);
     for (var i = lo; i < hi;) {
       var step = size, lev = level;
-      while (i % step || i + step > hi) { step /= 2; lev--; }
-      Array.prototype.push.apply(out, index.levels[lev][i / step]);
+      while ((i + index.offset) % step || i + step > hi) { step /= 2; lev--; }
+      Array.prototype.push.apply(out, index.levels[lev][(i + index.offset) / step - index.bases[lev]]);
       i += step;
     }
     if (hi < n) out.push(points[hi]);

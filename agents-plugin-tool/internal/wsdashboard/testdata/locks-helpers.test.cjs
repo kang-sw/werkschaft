@@ -1560,3 +1560,59 @@ test('conversation Locks relay requires activation and routes to lkToggle', () =
   assert.equal(c.convoFrameAllowed(message.data),true);
   receive(message); assert.equal(calls,2);
 });
+
+test('poll responses reuse the pyramid and append only new points; resets rebuild', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  let samples = Array.from({ length: 100 }, (_, i) => ({ ts: NOW - (100 - i) * 1500, cpu_pct: i % 100 }));
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: samples.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeriesIndexed(env.lkSeries.local);
+  };
+  const index = poll(), point = index.points[0], bucket = index.levels[3][0];
+  let envelopes = 0;
+  const envelope = env.lkSeriesEnvelope;
+  env.lkSeriesEnvelope = points => { envelopes++; return envelope(points); };
+  for (let i = 0; i < 10; i++) { advance(1500); assert.equal(poll(), index); }
+  assert.equal(envelopes, 0, 'unchanged polls do no pyramid work');
+  samples.push({ ts: NOW + 15000, cpu_pct: 99 });
+  assert.equal(poll(), index);
+  assert.equal(index.points[0], point, 'append does not clone old points');
+  assert.equal(index.levels[3][0], bucket, 'append preserves unaffected buckets');
+  assert.ok(envelopes < 10, 'append touches only the pyramid spine');
+  assert.equal(index.points.length, 101);
+  const rebuilt = env.lkSeriesIndexed(samples.slice());
+  assert.equal(JSON.stringify(index.points), JSON.stringify(rebuilt.points));
+  assert.equal(JSON.stringify(index.levels), JSON.stringify(rebuilt.levels));
+  samples = samples.slice(50);
+  assert.notEqual(poll(), index, 'truncation rebuilds');
+  samples = [{ ts: NOW, cpu_pct: 12 }];
+  assert.equal(poll().points.length, 1, 'reset replaces history');
+  samples = [];
+  assert.equal(poll().points.length, 0);
+  assert.equal(poll().points.length, 0);
+});
+
+test('rolling full windows retire buckets while preserving surviving clones and chart output', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  let samples = Array.from({ length: 257 }, (_, i) => ({ ts: NOW - (257 - i) * 1500, cpu_pct: i % 100 }));
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: samples.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeriesIndexed(env.lkSeries.local);
+  };
+  const index = poll();
+  for (let i = 0; i < 600; i++) {
+    advance(1500);
+    const survivor = index.points[1];
+    samples.shift(); samples.push({ ts: NOW + i * 1500, cpu_pct: i % 100 });
+    assert.equal(poll(), index);
+    assert.equal(index.points[0], survivor);
+    assert.equal(index.points.length, 257);
+    assert.ok(index.levels.reduce((n, level) => n + level.length, 0) < 600, 'bucket count remains bounded');
+    const b = { viewStart: samples[0].ts, viewEnd: samples.at(-1).ts, total: samples.at(-1).ts - samples[0].ts };
+    assert.equal(env.lkSeriesPath(env.lkSeries.local, 'cpu_pct', b, 100, false), env.lkSeriesPath(samples.slice(), 'cpu_pct', b, 100, false));
+  }
+});
