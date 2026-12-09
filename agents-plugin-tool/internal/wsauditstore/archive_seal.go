@@ -14,6 +14,7 @@ var sealSegmentTime = func(path string, at time.Time) error {
 }
 
 func (s *Store) attachSegmentInventory(info *sessionInfo, r *ring) {
+	r.invalidatePages = func() { s.clearPageReads(info, false) }
 	r.seal = func(seg *segment) {
 		at := s.opts.Now().Truncate(100 * time.Nanosecond)
 		// Persist the generation identity once, at rotation, so startup can

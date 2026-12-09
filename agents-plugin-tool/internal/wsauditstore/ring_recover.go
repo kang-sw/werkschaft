@@ -245,6 +245,13 @@ func recoverTail(session, dir string, evidence ...*historyEvidence) *ring {
 	if err != nil || len(segs) == 0 {
 		return nil
 	}
+	return recoverTailFromSegments(session, dir, segs, evidence...)
+}
+
+func recoverTailFromSegments(session, dir string, segs []segment, evidence ...*historyEvidence) *ring {
+	if len(segs) == 0 {
+		return nil
+	}
 	raws := make([][]byte, len(segs))
 	start := len(segs) - 1
 	for ; start >= 0; start-- {

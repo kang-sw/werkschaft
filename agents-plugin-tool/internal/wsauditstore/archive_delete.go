@@ -6,6 +6,13 @@ import (
 )
 
 func (s *Store) deleteArchives(dir string) error {
+	s.mu.Lock()
+	info := s.sessions[dir]
+	s.mu.Unlock()
+	if info != nil {
+		defer info.changing()()
+	}
+	defer s.clearSessionReads(dir)
 	if err := removeAll(filepath.Join(s.opts.ArchiveRoot, dir)); err != nil {
 		// Conservatively count every known archive until deletion can finish.
 		// An explicit retry is allowed; ordinary appends never retry it.

@@ -7,6 +7,9 @@ import "github.com/kang-sw/devenv/internal/wsaudit"
 // republish it into the cache.
 func (r *ring) invalidateView() {
 	r.revision++
+	if r.invalidatePages != nil {
+		r.invalidatePages()
+	}
 	if r.cached != nil && r.cacheSlots != nil {
 		r.cacheSlots.Add(-1)
 	}

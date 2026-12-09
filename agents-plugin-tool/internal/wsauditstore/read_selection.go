@@ -42,6 +42,8 @@ type recordRef struct {
 	entry   eventIndex
 	reader  *segmentReader
 	archive *retainedSegment
+	raw     *retainedSegment // cached cold metadata; opened only if selected
+	indexed bool             // a validated event index from the immutable metadata cache
 	origin  EventOrigin
 }
 
@@ -204,6 +206,8 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
+	rawGroups := map[*segmentReader][]int{}
+	coldGroups := map[segmentIdentity][]int{}
 	for i, r := range refs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -213,21 +217,34 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 			continue
 		}
 		if r.reader == nil {
-			return nil, ErrUnavailable
+			if r.raw == nil {
+				return nil, ErrUnavailable
+			}
+			coldGroups[r.raw.id] = append(coldGroups[r.raw.id], i)
+			continue
 		}
-		raw := make([]byte, r.entry.size)
-		n, err := readRecord(r.reader.file, raw, r.entry.offset)
+		rawGroups[r.reader] = append(rawGroups[r.reader], i)
+	}
+	for rd, idx := range rawGroups {
+		if err := decodeRawSpans(ctx, refs, idx, rd, out); err != nil {
+			return nil, err
+		}
+	}
+	for _, idx := range coldGroups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		seg := refs[idx[0]].raw
+		f, err := openSegmentReader(filepath.Join(s.opts.Root, seg.id.dir, segmentName(seg.id.seq)))
 		if err != nil {
 			return nil, err
 		}
-		if n != len(raw) {
-			return nil, io.ErrUnexpectedEOF
-		}
-		ev, err := decodeRecord(raw)
+		rd := &segmentReader{file: f, refs: 1}
+		err = decodeRawSpans(ctx, refs, idx, rd, out)
+		rd.release()
 		if err != nil {
 			return nil, err
 		}
-		out[i] = ev
 	}
 	for _, idx := range archives {
 		seg := *refs[idx[0]].archive

@@ -64,25 +64,35 @@ func (s *Store) retentionPass() {
 		}
 		states[info.dir] = state
 	}
-	entries, _ := s.segments.snapshot("")
-	for _, seg := range entries {
-		if s.segments.rawSize() <= s.limits.EffectiveRawBytes() {
-			break
-		}
-		state, ok := states[seg.id.dir]
-		if !ok || state.info.evictFailed || !seg.raw || !seg.sealed ||
-			protectedSegment(seg, state.info, state.alive) || state.keeps(seg) {
-			continue
-		}
-		if err := s.freezeSegment(seg.id); err != nil {
-			s.retentionFailure(state.info, err)
-		} else {
-			progress = true
+	var entries []retainedSegment
+	if len(states) > 0 {
+		entries, _ = s.segments.snapshot("")
+	}
+	froze := false
+	if s.segments.rawSize() > s.limits.EffectiveRawBytes() {
+		for _, seg := range entries {
+			if s.segments.rawSize() <= s.limits.EffectiveRawBytes() {
+				break
+			}
+			state, ok := states[seg.id.dir]
+			if !ok || state.info.evictFailed || !seg.raw || !seg.sealed ||
+				protectedSegment(seg, state.info, state.alive) || state.keeps(seg) {
+				continue
+			}
+			if err := s.freezeSegment(seg.id); err != nil {
+				s.retentionFailure(state.info, err)
+			} else {
+				progress = true
+				froze = true
+			}
 		}
 	}
 	// Freezing changes representation and physical size, never the seal age.
-	entries, _ = s.segments.snapshot("")
+	if froze {
+		entries, _ = s.segments.snapshot("")
+	}
 	cutoff := s.opts.Now().Add(-s.limits.Retention)
+	aged := false
 	for _, seg := range entries {
 		state, ok := states[seg.id.dir]
 		if !ok || state.info.evictFailed || state.keeps(seg) ||
@@ -93,23 +103,34 @@ func (s *Store) retentionPass() {
 			s.retentionFailure(state.info, err)
 		} else {
 			progress = true
+			aged = true
 		}
 	}
-	for _, protected := range []bool{false, true} {
-		entries, _ = s.segments.snapshot("")
-		for _, seg := range entries {
+	if s.overTotal() {
+		if aged {
+			entries, _ = s.segments.snapshot("")
+		}
+		for i, protected := range []bool{false, true} {
 			if !s.overTotal() {
 				break
 			}
-			state, ok := states[seg.id.dir]
-			if !ok || state.info.evictFailed || state.keeps(seg) ||
-				protectedSegment(seg, state.info, state.alive) != protected {
-				continue
+			if i > 0 {
+				entries, _ = s.segments.snapshot("")
 			}
-			if err := s.evictRetainedSegment(state.info, seg); err != nil {
-				s.retentionFailure(state.info, err)
-			} else {
-				progress = true
+			for _, seg := range entries {
+				if !s.overTotal() {
+					break
+				}
+				state, ok := states[seg.id.dir]
+				if !ok || state.info.evictFailed || state.keeps(seg) ||
+					protectedSegment(seg, state.info, state.alive) != protected {
+					continue
+				}
+				if err := s.evictRetainedSegment(state.info, seg); err != nil {
+					s.retentionFailure(state.info, err)
+				} else {
+					progress = true
+				}
 			}
 		}
 	}

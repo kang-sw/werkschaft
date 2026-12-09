@@ -61,21 +61,27 @@ func TestCurrentWindowSelectsNewestBeforeDecoding(t *testing.T) {
 				windowUnload(t, s)
 			}
 			original := readRecord
+			originalDecode := decodeRecord
 			var decoded, reads atomic.Int64
+			var records atomic.Int64
+			decodeRecord = func(raw []byte) (wsaudit.Envelope, error) {
+				records.Add(1)
+				return originalDecode(raw)
+			}
 			readRecord = func(f *os.File, p []byte, off int64) (int, error) {
 				decoded.Add(int64(len(p)))
 				reads.Add(1)
 				return original(f, p, off)
 			}
-			defer func() { readRecord = original }()
+			defer func() { readRecord = original; decodeRecord = originalDecode }()
 			lim := WindowReadLimits{Kinds: []wsaudit.Kind{wsaudit.KindToolResult}, MaxRecords: 2}
 			got, err := s.CurrentWindow(context.Background(), "sess", lim)
 			if err != nil || !got.Available || !got.Cut || got.Compaction == nil || got.Compaction.ID != "ev-2" || !got.Truncated || got.Archived || got.Lost || !reflect.DeepEqual(windowIDs(got.Events), []string{"ev-5", "ev-6"}) {
 				t.Fatalf("window=%+v err=%v", got, err)
 			}
 			n := decoded.Load()
-			if reads.Load() != 3 {
-				t.Fatalf("decoded %d lines, want two selected records and cut", reads.Load())
+			if records.Load() != 3 || reads.Load() != 1 {
+				t.Fatalf("decoded %d lines in %d span reads, want two selected records and cut in one span", records.Load(), reads.Load())
 			}
 			page, err := s.ReadPage(context.Background(), "sess", EventReadQuery{EventID: "ev-6", MaxRecords: 1})
 			if err != nil || len(page.Events) != 1 {
