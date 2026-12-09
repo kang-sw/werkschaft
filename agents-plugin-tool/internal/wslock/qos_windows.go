@@ -27,6 +27,7 @@ const (
 
 var (
 	procGetSystemCpuSetInformation = modKernel32.NewProc("GetSystemCpuSetInformation")
+	procGetProcessAffinityMask     = modKernel32.NewProc("GetProcessAffinityMask")
 	procSetProcessInformation      = modKernel32.NewProc("SetProcessInformation")
 	procGetProcessInformation      = modKernel32.NewProc("GetProcessInformation")
 )
@@ -154,8 +155,27 @@ func queryEcoQoSState(proc windows.Handle) (processPowerThrottlingState, error) 
 	return state, nil
 }
 
+func currentProcessAffinityMask() (uintptr, error) {
+	if err := procGetProcessAffinityMask.Find(); err != nil {
+		return 0, fmt.Errorf("GetProcessAffinityMask unavailable: %w", err)
+	}
+	var procMask, sysMask uintptr
+	r0, _, e1 := procGetProcessAffinityMask.Call(
+		uintptr(windows.CurrentProcess()),
+		uintptr(unsafe.Pointer(&procMask)),
+		uintptr(unsafe.Pointer(&sysMask)),
+	)
+	if r0 == 0 {
+		return 0, fmt.Errorf("GetProcessAffinityMask failed: %w", e1)
+	}
+	if procMask == 0 {
+		return 0, errors.New("multi-group process affinity mask unavailable")
+	}
+	return procMask, nil
+}
+
 // applyJobLimits executes the unified Windows JobObject fail-open ladder:
-//  1. base + BELOW_NORMAL_PRIORITY_CLASS + P-core AFFINITY (when enabled & hybrid)
+//  1. base + BELOW_NORMAL_PRIORITY_CLASS + CPU AFFINITY (P-core and/or max_cpu_count)
 //  2. base + BELOW_NORMAL_PRIORITY_CLASS (emitting a notice if affinity fell back)
 //  3. base only (KILL_ON_JOB_CLOSE plus opt-in BREAKAWAY_OK; emitting a notice)
 //
@@ -163,6 +183,15 @@ func queryEcoQoSState(proc windows.Handle) (processPowerThrottlingState, error) 
 func applyJobLimits(
 	opts StartDomainOptions,
 	detectMask func() (uintptr, bool, string),
+	setInfo func(windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error,
+) ([]string, error) {
+	return applyJobLimitsWithBaseMask(opts, detectMask, currentProcessAffinityMask, setInfo)
+}
+
+func applyJobLimitsWithBaseMask(
+	opts StartDomainOptions,
+	detectMask func() (uintptr, bool, string),
+	baseMaskFn func() (uintptr, error),
 	setInfo func(windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error,
 ) ([]string, error) {
 	var notices []string
@@ -186,27 +215,59 @@ func applyJobLimits(
 		mode = CPUAffinityAuto
 	}
 
-	var pCoreMask uintptr
+	maxCPUs := opts.MaxCPUCount
+	var affinityMask uintptr
 	if mode != CPUAffinityAll {
 		mask, _, reason := detectMask()
 		if mask != 0 {
-			pCoreMask = mask
+			affinityMask = mask
 		} else if reason != "" {
-			notices = append(notices, fmt.Sprintf("wslock: P-core affinity unavailable (%s); continuing without CPU affinity limit", reason))
+			if maxCPUs > 0 {
+				notices = append(notices, fmt.Sprintf("wslock: P-core affinity unavailable (%s); falling back to process affinity for max_cpu_count=%d", reason, maxCPUs))
+			} else {
+				notices = append(notices, fmt.Sprintf("wslock: P-core affinity unavailable (%s); continuing without CPU affinity limit", reason))
+			}
 		} else if mode == CPUAffinityPCores {
-			notices = append(notices, "wslock: cpu_affinity=p_cores requested on homogeneous CPU; continuing without CPU affinity limit")
+			if maxCPUs > 0 {
+				notices = append(notices, fmt.Sprintf("wslock: cpu_affinity=p_cores requested on homogeneous CPU; falling back to process affinity for max_cpu_count=%d", maxCPUs))
+			} else {
+				notices = append(notices, "wslock: cpu_affinity=p_cores requested on homogeneous CPU; continuing without CPU affinity limit")
+			}
 		}
 	}
 
-	if pCoreMask != 0 {
+	if maxCPUs > 0 {
+		if affinityMask == 0 {
+			if baseMaskFn == nil {
+				baseMaskFn = currentProcessAffinityMask
+			}
+			baseMask, baseErr := baseMaskFn()
+			if baseErr == nil && baseMask != 0 {
+				affinityMask = baseMask
+			} else {
+				reason := "zero process affinity mask"
+				if baseErr != nil {
+					reason = baseErr.Error()
+				}
+				notices = append(notices, fmt.Sprintf("wslock: max_cpu_count=%d affinity unavailable (%s); continuing without CPU affinity limit", maxCPUs, reason))
+			}
+		}
+		if affinityMask != 0 {
+			affinityMask = uintptr(capAffinityMask(uint64(affinityMask), maxCPUs))
+		}
+	}
+
+	if affinityMask != 0 {
 		var withAff windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 		withAff.BasicLimitInformation.LimitFlags = baseFlags |
 			windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS |
 			windows.JOB_OBJECT_LIMIT_AFFINITY
 		withAff.BasicLimitInformation.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
-		withAff.BasicLimitInformation.Affinity = pCoreMask
+		withAff.BasicLimitInformation.Affinity = affinityMask
 		if err := setInfo(withAff); err == nil {
 			return notices, nil
+		} else if maxCPUs > 0 {
+			notices = append(notices, fmt.Sprintf("wslock: job CPU affinity limit failed (%v); retrying without affinity", err))
 		} else {
 			notices = append(notices, fmt.Sprintf("wslock: job P-core affinity limit failed (%v); retrying without affinity", err))
 		}

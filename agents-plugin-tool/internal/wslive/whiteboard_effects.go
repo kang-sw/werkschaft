@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,12 +15,13 @@ import (
 )
 
 const (
-	whiteboardTextMax     = 64 * 1024
-	whiteboardEffectsMax  = 128
-	whiteboardValueMax    = 4096
-	whiteboardAboutMax    = 1024
-	whiteboardTopicMax    = 512
-	whiteboardIdentityMax = 32
+	whiteboardTextMax       = 64 * 1024
+	whiteboardEffectsMax    = 128
+	whiteboardValueMax      = 4096
+	whiteboardAboutMax      = 1024
+	whiteboardReplyPanelMax = 128
+	whiteboardTopicMax      = 512
+	whiteboardIdentityMax   = 32
 )
 
 // WhiteboardReplyCutMarker marks a reply preview cut in the ring carrier.
@@ -62,6 +64,8 @@ func NewWhiteboardEffects(effects []wswhiteboard.Effect) (RingEntry, bool) {
 		effect.Topic = crop(effect.Topic, whiteboardTopicMax)
 		effect.EntryID = crop(effect.EntryID, whiteboardIdentityMax)
 		effect.PanelID = crop(effect.PanelID, whiteboardIdentityMax)
+		effect.ForPanel = crop(effect.ForPanel, whiteboardReplyPanelMax)
+		effect.ForEntry = crop(effect.ForEntry, whiteboardIdentityMax)
 		effect.Label = crop(effect.Label, whiteboardValueMax)
 		effect.Before = crop(effect.Before, whiteboardValueMax)
 		if effect.Role == wswhiteboard.EntryRoleReply && len(effect.After) > whiteboardValueMax {
@@ -147,7 +151,7 @@ func whiteboardJSON(raw []byte, out any) bool {
 				}
 				allowed := []string{"v", "effects"}
 				if depth == 3 {
-					allowed = []string{"kind", "topic", "id", "entryId", "panelId", "field", "before", "after", "label", "role", "about"}
+					allowed = []string{"kind", "topic", "id", "entryId", "panelId", "field", "before", "after", "label", "role", "about", "forPanel", "forEntry"}
 				}
 				if !slices.Contains(allowed, k) {
 					return false
@@ -181,7 +185,21 @@ func whiteboardJSON(raw []byte, out any) bool {
 	return d.Decode(out) == nil
 }
 
+var (
+	whiteboardPairPanelID = regexp.MustCompile(`^p[1-9][0-9]*$`)
+	whiteboardPairEntryID = regexp.MustCompile(`^e[1-9][0-9]*$`)
+)
+
 func validWhiteboardEffect(e wswhiteboard.Effect) bool {
+	if (e.ForPanel != "" || e.ForEntry != "") && e.Role != wswhiteboard.EntryRoleReply {
+		return false
+	}
+	if len(e.ForPanel) > whiteboardReplyPanelMax || !utf8.ValidString(e.ForPanel) || strings.ContainsAny(e.ForPanel, "\r\n") || e.ForPanel != "" && strings.TrimSpace(e.ForPanel) == "" {
+		return false
+	}
+	if e.ForEntry != "" && (len(e.ForEntry) > whiteboardIdentityMax || !whiteboardPairEntryID.MatchString(e.ForEntry) || !whiteboardPairPanelID.MatchString(e.ForPanel)) {
+		return false
+	}
 	if !slices.Contains([]string{"", wswhiteboard.EntryRoleReply}, e.Role) || len(e.About) > whiteboardAboutMax || e.Role != "" && (e.Kind != "log" || e.Field != "text") || e.About != "" && e.Role != wswhiteboard.EntryRoleReply {
 		return false
 	}

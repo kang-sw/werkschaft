@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -113,6 +115,69 @@ func TestPruneStartFieldsAndBackwardDefaults(t *testing.T) {
 	}
 	pruneExists(t, keep, true)
 	pruneExists(t, gone, false)
+}
+
+// TestPruneStartGocacheForwarding pins the controller-side forwarding of the
+// additive Go cache prune limits: configured values reach the start frame
+// unchanged, unset fields forward their effective defaults, and the negative
+// disable sentinel survives intact.
+func TestPruneStartGocacheForwarding(t *testing.T) {
+	f := newControllerFixture(t)
+	for _, tc := range []struct {
+		name         string
+		maxBytes     int64
+		protectHours int
+		wantBytes    int64
+		wantHours    int
+	}{
+		{"configured", 4096, 7, 4096, 7},
+		{"defaults", 0, 0, wslockremote.DefaultPruneGocacheMaxBytes, wslockremote.DefaultPruneGocacheProtectHours},
+		{"disable sentinel", -1, 0, -1, wslockremote.DefaultPruneGocacheProtectHours},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, PruneGocacheMaxBytes: tc.maxBytes, PruneGocacheProtectHours: tc.protectHours}})
+			opts := f.opts
+			_, s, err := prepareLockRemote(&opts)
+			if err != nil || s.PruneGocacheMaxBytes != tc.wantBytes || s.PruneGocacheProtectHours != tc.wantHours {
+				t.Fatalf("%+v: %v", s, err)
+			}
+		})
+	}
+}
+
+// TestPruneWorkerPayloadGocacheForwarding pins the controller-to-prune-worker
+// hop: the start frame's Go cache limits travel inside the detached prune
+// payload and reappear in remotePruneOptions, while a legacy payload without
+// the additive fields decodes to zero limits.
+func TestPruneWorkerPayloadGocacheForwarding(t *testing.T) {
+	o := pruneFixture(t)
+	s := wslockremote.Control{RemoteRoot: o.Root, PruneTTLHours: 24, PruneMaxBytes: 99, PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 7}
+	var payload string
+	startRemotePruneWith(s, o.LockRoot, io.Discard, func(cmd *exec.Cmd) error {
+		payload = cmd.Args[len(cmd.Args)-1]
+		return nil
+	})
+	if payload == "" {
+		t.Fatal("missing prune payload")
+	}
+	var got remotePruneOptions
+	if code := lockRemotePruneWith([]string{payload}, func(opts remotePruneOptions) error { got = opts; return nil }); code != 0 {
+		t.Fatal(code)
+	}
+	if got.Root != o.Root || got.LockRoot != o.LockRoot || got.TTLHours != 24 || got.MaxBytes != 99 || got.GocacheMaxBytes != 4096 || got.GocacheProtectHours != 7 {
+		t.Fatalf("%+v", got)
+	}
+	legacy, err := json.Marshal(struct{ Root, LockRoot string }{o.Root, o.LockRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyGot remotePruneOptions
+	if code := lockRemotePruneWith([]string{string(legacy)}, func(opts remotePruneOptions) error { legacyGot = opts; return nil }); code != 0 {
+		t.Fatal(code)
+	}
+	if legacyGot.GocacheMaxBytes != 0 || legacyGot.GocacheProtectHours != 0 || legacyGot.Root != o.Root {
+		t.Fatalf("%+v", legacyGot)
+	}
 }
 
 func TestPruneFailureHelperKeepsZeroExit(t *testing.T) {

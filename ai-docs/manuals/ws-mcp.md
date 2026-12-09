@@ -51,7 +51,9 @@ Descriptions reach the rows through harness-stream previews, not per-call
 debug logging. Previews use the same key list and prefer the description in
 running and completed tool rows; the Claude hook places these keys before
 ordinary flattened arguments so truncation does not hide them. Existing
-masking and display limits still apply.
+masking and display limits still apply. Callers write these values in English
+regardless of the conversation's language, matching the English descriptions
+in the tool schemas.
 
 This is T0 for existing calls: no summary is required and no store shape
 changes. It does not make old binaries accept metadata: their precheck rejects
@@ -2890,7 +2892,33 @@ Per-PC lane settings live in `~/.werkschaft/sys_lock_profile.json` (resolved fro
 
 Other lane fields are `cpu_affinity` and `nice` (`agents-plugin-tool/internal/wslock/profile.go`). Effective breakaway is `lane.job_breakaway || caller job_breakaway`: a lane's `"job_breakaway": true` wins over a caller's `job_breakaway: false` or `--job-breakaway=false` (`agents-plugin-tool/cmd/ws-mcp/lock.go`). `job_breakaway` is Windows-only (`CREATE_BREAKAWAY_FROM_JOB`); broken-away descendants escape JobObject accounting, so leave it `false` unless a tool requires it.
 
-By contrast, the `exec.lock_profiles` config setting only configures SSH remote profiles (`host`, `remote_root`, sync driver, etc.). It has no `job_breakaway` field, and its JSON schema is intentionally unchanged so older binaries continue loading it; lane QoS and breakaway belong only in the lane profile file above.
+By contrast, the `exec.lock_profiles` config setting only configures SSH remote profiles (`host`, `remote_root`, sync driver, etc.). It has no `job_breakaway` field; lane QoS and breakaway belong only in `~/.werkschaft/sys_lock_profile.json` above. `exec.lock_profiles` follows a **T0 (Transparent Additive)** contract: `ParseProfiles` decodes leniently so older binaries ignore unknown JSON fields and keep loading existing profiles, while `ValidateProfilesJSON` (enforced on `config.tune` writes) uses `DisallowUnknownFields` and rejects `null` values for known fields.
+
+### Remote SSH Profiles (`exec.lock_profiles`), Windows Transport, Guards, and Filtered Fetch
+
+In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports eight optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
+
+- `control_transport`: `""` (auto-selects `"tunnel"` when the target OS is Windows via `os_hint: "windows"` or cached platform detection, else `"stdio"`), `"stdio"`, or `"tunnel"`. Windows profiles that specify an explicit `remote_bin_path` must set `os_hint: "windows"` or `control_transport: "tunnel"` so initial runs (before the platform cache file exists) do not default to `stdio`.
+- `remote_links`: map of workdir-relative link paths (validated via `ValidateRelPath`, rejecting absolute paths and `..`) to existing host absolute target directories (created as NTFS Directory Junctions on Windows, POSIX symlinks on Unix). Declared roots are automatically added to sync excludes and protected from `sftp_push` delete-diffs; `lock-remote-prune` unlinks junctions/symlinks without traversing or deleting target contents.
+- `remote_env`: map of default environment variables merged into the remote payload (`Control.Env`, controller-merged; caller-supplied `env` takes precedence, with case-insensitive key deduplication on Windows).
+- `max_cpu_count`: `>= 0` (`0` = unset); Windows-only logical CPU cap enforced best-effort via Job Object affinity within `applyJobLimits`'s fail-open ladder.
+- `guard_processes`: list of process image names (case-insensitive, optional `.exe` suffix) guarded pre-flight and during execution.
+- `guard_override_file`: absolute or `remote_root`-relative regular file path (checked link-free via `Lstat`, rejecting symlinks/reparse points and symlinked ancestors inside `remote_root`) that bypasses `guard_processes` when present.
+- `fetch_excludes`: server-side `tar_pull` exclude globs evaluated before opening or packing files so excluded artifacts are never read.
+- `fetch_includes`: optional server-side `tar_pull` include globs (applied before `fetch_excludes`). Local extraction preserves atomic non-destructive per-file replacement.
+
+**Transport, Windows dual-shell bootstrap, and SFTP path normalization:**
+
+- **Loopback control tunnel vs. telemetry channels:** When `control_transport` is `"tunnel"`, the controller launches `ws-mcp lock-remote-worker --listen-loopback` via `ssh -n`, forwards `ssh -n -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:<lport>:127.0.0.1:<rport>`, authenticates with a single-use random token (`WS-LOCK-TUNNEL-V1 <token>\n`, verified with `ConstantTimeCompare`, single-accept listener with bounded TTL), and runs the `wslockremote.NewConn` mux over that `net.Conn`. Active-job `ControlTelemetry` frames piggyback over the established `wslockremote.Conn` mux (`stdio` or loopback tunnel) with zero extra listening ports, whereas dedicated `#lk-modal` `lock-remote-telemetry` streams remain strictly outbound `stdio`-only (no extra listening ports; skip/degrade cleanly on tunnel-only Windows profiles).
+- **Dual `cmd.exe` / PowerShell bootstrap and SFTP upload:** Windows remote bootstrap runs shell-agnostic `powershell -NoProfile -NonInteractive -EncodedCommand ...` commands so probe, `%LOCALAPPDATA%` absolute path resolution/caching, and setup work identically whether Windows `sshd` uses `cmd.exe` or PowerShell as `DefaultShell`, and uploads `ws-mcp.exe` via SFTP rather than `scp -O` / SSH `exec` stdin.
+- **SFTP `/X:/...` path normalization:** Windows OpenSSH SFTP commands (`put`, `mkdir`, `rm`, staging paths) normalize `X:\...` / `X:/...` drive-letter paths to `/X:/...` for `sftp-server.exe` while leaving POSIX paths unchanged.
+- **Capability gating and Windows-only `FeatureMaxCPU`:** `ControlHello.Features` advertises additive tokens (`FeatureRemoteLinks`, `FeatureMaxCPU`, `FeatureGuard`, `FeatureFetchFilter`). The controller fails closed with an actionable `upgrade remote_bin_path` (or unsupported-platform) error whenever the profile uses a capability missing from `ControlHello.Features` (or if an older worker rejects `--listen-loopback` with exit `2`). `FeatureMaxCPU` (`"max_cpu_count"`) is advertised **only** by Windows workers; Linux/macOS workers omit it so configuring `max_cpu_count` against non-Windows targets fails closed rather than silently ignoring the cap.
+
+**Declarative process guards (`exit 75` / `exit 76`) and detached prune:**
+
+- **Pre-flight (`exit 75`):** Checked across all remote modes (`run`, `probe`, `hold`) before sync, `remote_links` setup, or payload start. If any `guard_processes` entry is running and the link-free `guard_override_file` check is false, entry fails immediately with exit code `75`, existing `wslock.OutcomeFail` (`fail`), and additive guard reason `guard_blocked` (plus the matched process name).
+- **In-flight (`exit 76`):** While a guarded remote payload runs (`run` or `probe`), a 30-second monotonic watcher polls `guard_processes` and link-free `guard_override_file`; on detection without override, it immediately terminates the owned Job Object tree / process group without graceful drain and reports exit code `76`, existing `wslock.OutcomeFenced` (`fenced`), and additive guard reason `guard_terminated` (plus the matched process name). Using existing `OutcomeFail` and `OutcomeFenced` preserves T0 compatibility for `ValidOutcome`, `ParseResult`, and `wslockhistory`.
+- **Detached `lock-remote-prune`:** Receives `GuardProcesses` and `GuardOverrideFile` in its JSON argv and skips the prune sweep cleanly (exiting `0` without modifying workspace files or `.ws-prune-last`) when a guard process is active without a link-free override.
 
 ### Single-File `sync_dirs` / `--sync`
 
@@ -2908,6 +2936,16 @@ In `sftp_push` incremental mode, a file whose size and whole-second mtime match 
 - **Same size, different mtime:** compared by SHA-256; matching content updates only mtime/mode, while differing content is uploaded. With a worker advertising `sync_lazy_hash`, the remote hashes only the candidate paths named by the controller instead of every file up front (older workers still hash everything up front, which remains accurate but slower).
 - **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always re-checked (hashed when sizes match, uploaded otherwise) and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
 - **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push`; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Mux `tar_push` with content checks (`sync_v2` peers and the tar fallback after an `sftp_push` failure) still compares content for equal-size/equal-mtime files.
+
+### Shared Remote Go Build Cache and Hourly Pruning
+
+Remote locked workers share a managed Go build cache at `<remote_root>/.ws-go-build` (created lazily by Go so launch adds no extra file I/O and non-Go jobs leave no empty directory, keeping `<remote_root>/Projects` and `<remote_root>/Common` untouched):
+
+- **Default environment (`agents-plugin-tool/cmd/ws-mcp/lock_remote_worker_layout.go`):** `remoteEnv` sets `GOCACHE=<remote_root>/.ws-go-build` only when `GOCACHE` is unset or empty across both the caller `env` overlay (`Control.Env`) and the remote base environment (explicit values, including `GOCACHE=off`, are preserved). It appends `-trimpath` to `GOFLAGS` while preserving existing tokens and skipping injection when `-trimpath`, `--trimpath`, `-trimpath=*`, or `--trimpath=*` (including `-trimpath=false`) is already present as a flag token.
+- **Opt-out and `GOENV` precedence:** Set `WS_LOCK_DISABLE_TRIMPATH=1` to disable automatic `-trimpath` injection; caller `Control.Env` takes precedence over the remote base environment (for example, passing `WS_LOCK_DISABLE_TRIMPATH=0` or `""` overrides a base `1`). Because process environment variables override `go env -w` / `GOENV` files and workers intentionally avoid reading `GOENV` on launch, specify custom `GOCACHE` or `GOFLAGS` values via caller `env` (`Control.Env`) or the remote host base environment, or disable `-trimpath` with `WS_LOCK_DISABLE_TRIMPATH=1`.
+- **Profile limits (T0 additive fields on `exec.lock_profiles`):** `prune_gocache_max_bytes` sets the cache size cap in bytes (`0` or omitted defaults to `20 GiB`; negative disables Go build cache pruning), and `prune_gocache_protect_hours` sets the minimum-age window in hours protecting concurrent builds (`0` or omitted defaults to `6`; valid non-zero range `1..87600`). Values are forwarded with `omitempty` on the `Control` `start` frame and detached prune helper payload while keeping `ProtocolVersion=1` unchanged; older readers ignore unknown fields, `ValidateProfilesJSON` rejects unknown fields on writes, and omitted fields use the remote defaults.
+- **Independent hourly sweep (`agents-plugin-tool/cmd/ws-mcp/lock_remote_prune.go`, `lock_remote_prune_gocache.go`):** Inside the existing hourly `.ws-prune.lock` / `.ws-prune-last` gate, the `<remote_root>/.ws-go-build` pass runs even when workspace pruning exits early (admission lock contention, identity-less snapshot abort, or workspace scan error), joining non-fatal diagnostics into `.ws-prune-notice-*`. It skips symlinks and irregular files, preserves top-level `README` and `trim.txt`, checks Lstat/realpath confinement, and when total size exceeds the cap removes the oldest regular files strictly older than `now - prune_gocache_protect_hours` down to an 80% hysteresis target (re-verifying directory identity, regular-file mode, and mtime before unlink).
+- **One-time legacy cache cleanup:** Automatic pruning never reads or deletes under `$HOME`. Pre-existing `$HOME/.cache/go-build` contents left from before this default must be cleared once manually while idle (for example, removing `~/.cache/go-build` or running `GOCACHE=~/.cache/go-build go clean -cache`).
 
 ## Development Verification
 

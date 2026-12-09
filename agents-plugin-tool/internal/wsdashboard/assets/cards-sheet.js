@@ -195,14 +195,14 @@
       var sec = bar.closest("section.topic");
       return topicName(sec) !== null ? { topic: true, key: sec.getAttribute("data-topic"), el: null } : null;
     }
-    var d = p.tagName === "SUMMARY" ? p.parentNode : null;
-    if (!d || !d.matches("details.entry-panel[data-key]")) return null;
+    var d = p.tagName === "SUMMARY" || p.classList.contains("entry-panel-tools") ? p.parentNode : null;
+    if (!d || !d.matches(".entry-panel[data-key]")) return null;
     var key = d.getAttribute("data-key"), entry = d.closest("[data-panel]");
     return { topic: false, key: key, panel: !key.endsWith(":history") && entry && entry.getAttribute("data-panel"),
       panelTopic: topicName(d.closest("section.topic")), el: null };
   }
   function sheetNode(t) {
-    var sel = t.topic ? "section.topic[data-topic]" : "details.entry-panel[data-key]", attr = t.topic ? "data-topic" : "data-key", n = null;
+    var sel = t.topic ? "section.topic[data-topic]" : ".entry-panel[data-key]", attr = t.topic ? "data-topic" : "data-key", n = null;
     function matches(x) {
       if (!t.panel) return x.getAttribute(attr) === t.key;
       var entry = x.closest("[data-panel]"), sec = x.closest("section.topic");
@@ -230,7 +230,7 @@
     return n;
   }
   function sheetBtn(n, cls) {
-    var row = n.tagName === "DETAILS" ? n.firstElementChild : child(child(n, "tophead") || n, "tbar");
+    var row = n.classList.contains("entry-panel") ? panelRow(n) : child(child(n, "tophead") || n, "tbar");
     return row ? child(row, cls) : null;
   }
   function syncBoardMaxAttr(el) {
@@ -258,7 +258,8 @@
         for (var x = n.parentNode; x && x.nodeType === 1; x = x.parentNode) if (x.scrollHeight > x.clientHeight) t.scroll.push([x, x.scrollTop]);
       }
     } else {
-      n.open = true;
+      if (n.tagName === "DETAILS") n.open = true;
+      else window.wbPanel.setOpen(n, true);
       n.parentNode.style.height = n.parentNode.getBoundingClientRect().height + "px";
       var sec = n.closest && n.closest("section.topic");
       var hosts = [];
@@ -349,7 +350,7 @@
   }
   function sheetClick(e) {
     var b = e.target.closest && e.target.closest(".d-max, .d-min");
-    if (b && (topicActionBar(b) || b.parentNode.tagName === "SUMMARY")) {
+    if (b && (topicActionBar(b) || b.parentNode.tagName === "SUMMARY" || b.parentNode.classList.contains("entry-panel-tools"))) {
       // A button in a panel's head must not fold or unfold the panel.
       e.preventDefault();
       if (b.classList.contains("d-min")) { maximize(null); return; }

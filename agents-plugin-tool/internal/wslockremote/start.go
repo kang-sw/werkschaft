@@ -87,6 +87,10 @@ func ValidateStart(s *Control) error {
 	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {
 		return fmt.Errorf("invalid prune limits")
 	}
+	// Negative PruneGocacheMaxBytes is the disable sentinel.
+	if s.PruneGocacheProtectHours < 0 || s.PruneGocacheProtectHours > 87600 {
+		return fmt.Errorf("invalid prune gocache limits")
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}
@@ -115,6 +119,22 @@ func ValidateStart(s *Control) error {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 			return fmt.Errorf("invalid environment override")
 		}
+	}
+	if s.MaxCPUCount < 0 {
+		return fmt.Errorf("invalid max_cpu_count")
+	}
+	if len(s.RemoteLinks) > 0 {
+		normalized, err := ValidateRemoteLinks(s.RemoteLinks)
+		if err != nil {
+			return err
+		}
+		s.RemoteLinks = normalized
+	}
+	if err := ValidateGuardProcesses(s.GuardProcesses); err != nil {
+		return err
+	}
+	if err := ValidateGuardOverrideFile(s.GuardOverrideFile); err != nil {
+		return err
 	}
 	return validateExcludes(s.Excludes)
 }

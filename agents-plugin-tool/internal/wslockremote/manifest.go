@@ -179,7 +179,11 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 		if err != nil {
 			return err
 		}
-		if i.Mode()&os.ModeSymlink != 0 {
+		reparse := IsReparsePoint(p, i)
+		if reparse && excludedSyncEntry(p, rel, d.IsDir(), true, excludes) {
+			return nil
+		}
+		if reparse {
 			if policy == SymlinkSkip {
 				return nil
 			}
@@ -188,7 +192,7 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 			}
 		}
 		var e entry
-		if !checkLinks && i.Mode()&os.ModeSymlink != 0 {
+		if !checkLinks && reparse {
 			e = entry{Path: rel, Type: "link"}
 			e.Link, err = readLink(p)
 		} else {

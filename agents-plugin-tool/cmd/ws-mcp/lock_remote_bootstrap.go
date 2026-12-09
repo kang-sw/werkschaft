@@ -30,7 +30,7 @@ var lockReleaseRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-canary\.[0-9]
 func lockPublishedVersion(v string) bool { return lockReleaseRE.MatchString(v) }
 func lockCachePath(hint string) string {
 	if hint == "windows" {
-		return `"%LOCALAPPDATA%\werkschaft\ws-mcp\` + version + `\ws-mcp.exe"`
+		return ""
 	}
 	return "~/.cache/werkschaft/ws-mcp/" + version + "/ws-mcp"
 }
@@ -250,7 +250,19 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		return string(b), nil
 	}
 	notice("probing remote platform")
-	probe, err := run("echo %OS% %PROCESSOR_ARCHITECTURE% & uname -sm & exit 0")
+	var probe string
+	var err error
+	if p.OSHint == "windows" {
+		probe, err = run(windowsProbeCommand())
+	} else {
+		probe, err = run("uname -sm")
+		if p.OSHint == "" {
+			detected, _, targetErr := lockTarget("", probe)
+			if err != nil || targetErr != nil || detected == "windows" {
+				probe, err = run(windowsProbeCommand())
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -268,23 +280,22 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		return err
 	}
 	target := lockCachePath(osname)
-	temp := strings.TrimSuffix(target, `"`) + ".tmp-" + uuid.NewString()
-	if osname == "windows" {
-		temp += `"`
-	}
+	temp := target + ".tmp-" + uuid.NewString()
 	dir := strings.TrimSuffix(target, "/ws-mcp")
 	mkdir := "mkdir -p " + dir
 	hash := "sha256sum " + temp + " || shasum -a 256 " + temp
 	install := "chmod 0755 " + temp + " && mv -f " + temp + " " + target
-	if osname == "windows" {
-		dir = `"%LOCALAPPDATA%\werkschaft\ws-mcp\` + version + `"`
-		mkdir = "if not exist " + dir + " mkdir " + dir
-		hash = "certutil -hashfile " + temp + " SHA256"
-		install = "move /Y " + temp + " " + target + " >nul"
-	}
 	cleanup := "rm -f " + temp
+	cacheRoot := ""
 	if osname == "windows" {
-		cleanup = "del /Q " + temp + " >nul 2>nul"
+		cacheRoot, err = parseWindowsProbeCacheRoot(probe)
+		if err != nil {
+			return err
+		}
+		dir, target = windowsBootstrapCachePaths(cacheRoot, version)
+		temp = target + ".tmp-" + uuid.NewString()
+		mkdir, hash = windowsBootstrapMkdir(dir), windowsBootstrapHash(temp)
+		install, cleanup = windowsBootstrapInstall(temp, target), windowsBootstrapCleanup(temp)
 	}
 	installed := false
 	defer func() {
@@ -302,25 +313,32 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		return err
 	}
 	notice("uploading verified binary")
-	args := []string{"-O", "-q"}
-	if p.Port != 0 {
-		args = append(args, "-P", fmt.Sprint(p.Port))
-	}
-	if p.IdentityFile != "" {
-		args = append(args, "-i", p.IdentityFile)
-	}
-	host := p.Host
-	if p.User != "" {
-		host = p.User + "@" + host
-	}
-	scp := opts.Remote.SCPProgram
-	if scp == "" {
-		scp = "scp"
-	}
-	cmd := exec.CommandContext(ctx, scp, append(args, "--", local, host+":"+temp)...)
-	cmd.Env = opts.Env
-	if b, e := lockBootstrapOutput(cmd); e != nil {
-		return fmt.Errorf("bootstrap scp: %w: %s", e, strings.Join(strings.Fields(string(b)), " "))
+	if osname == "windows" {
+		if err := wslockremote.SFTPUploadFile(ctx, wslockremote.SyncPlan{Profile: p, Env: opts.Env, SSHProgram: ssh, SftpProgram: opts.Remote.SFTPProgram}, local, temp); err != nil {
+			return fmt.Errorf("bootstrap sftp: %w", err)
+		}
+	} else {
+		args := []string{"-O", "-q"}
+		if p.Port != 0 {
+			args = append(args, "-P", fmt.Sprint(p.Port))
+		}
+		if p.IdentityFile != "" {
+			args = append(args, "-i", p.IdentityFile)
+		}
+		host := p.Host
+		if p.User != "" {
+			host = p.User + "@" + host
+		}
+		scp := opts.Remote.SCPProgram
+		if scp == "" {
+			scp = "scp"
+		}
+		cmd := exec.CommandContext(ctx, scp, append(args, "--", local, host+":"+temp)...)
+		cmd.Env = opts.Env
+		if b, e := lockBootstrapOutput(cmd); e != nil {
+			return fmt.Errorf("bootstrap scp: %w: %s", e, strings.Join(strings.Fields(string(b)), " "))
+		}
+
 	}
 	notice("verifying remote SHA-256")
 	out, err := run(hash)
@@ -340,7 +358,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	}
 	installed = true
 	opts.Remote.Binary = target
-	opts.Remote.Platform = lockPlatformHint{OS: osname, Arch: arch}
+	opts.Remote.Platform = lockPlatformHint{OS: osname, Arch: arch, CacheRoot: cacheRoot}
 	lockWritePlatform(p, opts.Remote.Platform)
 	return nil
 }

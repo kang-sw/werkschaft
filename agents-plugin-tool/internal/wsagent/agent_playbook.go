@@ -142,6 +142,15 @@ func playbookMetaToken(s string) bool {
 	return true
 }
 
+// PlaybookNoRepoContextMarker suppresses ambient repository context (worker
+// notes and the checkout manuals index) for fresh-reader auditors across
+// inline and file renders. Older runners ignore this Markdown comment (T0).
+const PlaybookNoRepoContextMarker = "<!-- ws:playbook no-repo-context=true -->"
+
+func noRepoContextPrompt(system string) bool {
+	return slices.Contains(strings.Split(system, "\n"), PlaybookNoRepoContextMarker)
+}
+
 func playbookProfile(p Profile, system string) Profile {
 	if slices.Contains(strings.Split(system, "\n"), PlaybookNoDelegatesMarker) {
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {

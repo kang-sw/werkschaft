@@ -31,7 +31,7 @@ var grammar = wsxmlcmd.Grammar{
 		"edit":      {Kind: wsxmlcmd.Container, Attrs: []string{"replace_all"}, Fields: []string{"old", "new"}, Scoped: true},
 		"panel":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "name", "recap", "src"}, Wrapper: "change", Fields: []string{"old", "new"}, Scoped: true},
 		"log":       {Kind: wsxmlcmd.Leaf, Scoped: true},
-		"reply":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"about"}, Scoped: true},
+		"reply":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"about", "panel"}, Scoped: true},
 		"add":       {Kind: wsxmlcmd.Container, Attrs: []string{"id", "class"}, Fields: itemFieldNames, Scoped: true},
 		"close":     {Kind: wsxmlcmd.Empty, HiddenAttrs: []string{"result"}, Scoped: true},
 		"state":     {Kind: wsxmlcmd.Empty, Attrs: []string{"value", "owner", "eta_minutes", "on"}, Scoped: true},

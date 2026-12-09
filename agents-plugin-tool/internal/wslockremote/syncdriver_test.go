@@ -424,3 +424,90 @@ func TestMuxTarWithSyncV2ChecksSameSizeMtimeContent(t *testing.T) {
 		t.Fatalf("remote file=%q err=%v", got, err)
 	}
 }
+
+func TestSyncRemoteLinkRootsProjectionAndQuota(t *testing.T) {
+	maxUserExcludes := make([]string, 128)
+	for i := range maxUserExcludes {
+		maxUserExcludes[i] = fmt.Sprintf("ignored-%03d", i)
+	}
+
+	t.Run("128 user excludes plus remote_links stays within quota and protects link", func(t *testing.T) {
+		local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+		putSync(t, local, "src/main.go", "package main")
+		putSync(t, local, "ignored-000", "skip-user")
+		putSync(t, local, "deps/sdk/local-only", "never-upload")
+		putSync(t, outside, "prebuilt.lib", "host-sdk")
+		mustSync(t, os.MkdirAll(filepath.Join(remote, "deps"), 0755))
+		makeSyncLink(t, outside, filepath.Join(remote, "deps/sdk"))
+
+		f := newWorkspaceFixture(t, Workspace{Root: remote, RemoteLinkRoots: []string{"deps/sdk"}})
+		plan := SyncPlan{
+			LocalRoot:       local,
+			Dirs:            []string{"."},
+			Excludes:        maxUserExcludes,
+			RemoteLinkRoots: []string{"deps/sdk"},
+			Transport:       f,
+			Profile:         Profile{Host: "host"},
+		}
+		mustSync(t, (muxSyncDriver(SyncDriverTar)).Push(f.ctx, plan))
+
+		if _, err := os.Stat(filepath.Join(remote, "src/main.go")); err != nil {
+			t.Fatalf("expected synced file: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(remote, "ignored-000")); !os.IsNotExist(err) {
+			t.Fatalf("user exclude ignored-000 uploaded: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "local-only")); !os.IsNotExist(err) {
+			t.Fatalf("local file inside remote_links was uploaded: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(outside, "prebuilt.lib")); err != nil || string(got) != "host-sdk" {
+			t.Fatalf("remote link target modified: %q err=%v", got, err)
+		}
+
+		// Exceeding 128 user excludes must still fail validateExcludes.
+		plan.Excludes = append(append([]string{}, maxUserExcludes...), "extra-129")
+		if err := (muxSyncDriver(SyncDriverTar)).Push(f.ctx, plan); err == nil || !strings.Contains(err.Error(), "too many sync excludes") {
+			t.Fatalf("expected quota error for 129 user excludes, got %v", err)
+		}
+	})
+
+	t.Run("subdir sync scopes link excludes and rejects overlap", func(t *testing.T) {
+		local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+		putSync(t, local, "deps/app.txt", "sync-me")
+		putSync(t, local, "deps/sdk/client-file", "never-upload")
+		putSync(t, outside, "cache.bin", "keep")
+		mustSync(t, os.MkdirAll(filepath.Join(remote, "deps"), 0755))
+		makeSyncLink(t, outside, filepath.Join(remote, "deps/sdk"))
+
+		f := newWorkspaceFixture(t, Workspace{Root: remote, RemoteLinkRoots: []string{"deps/sdk", "other/cache"}})
+		plan := SyncPlan{
+			LocalRoot: local,
+			Dirs:      []string{"deps"},
+			Transport: f,
+			Profile: Profile{
+				Host:        "host",
+				RemoteLinks: map[string]string{"deps/sdk": outside, "other/cache": outside},
+			},
+		}
+		mustSync(t, (muxSyncDriver(SyncDriverTar)).Push(f.ctx, plan))
+		if _, err := os.Stat(filepath.Join(remote, "deps/app.txt")); err != nil {
+			t.Fatalf("expected deps/app.txt: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "client-file")); !os.IsNotExist(err) {
+			t.Fatalf("subdir sync leaked into deps/sdk link: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "cache.bin")); err != nil {
+			t.Fatalf("link target deleted: %v", err)
+		}
+
+		// Sync root equal to or nested inside remote_links fails before mutation.
+		for _, badDir := range []string{"deps/sdk", "deps/sdk/nested"} {
+			putSync(t, local, badDir+"/f", "x")
+			badPlan := plan
+			badPlan.Dirs = []string{badDir}
+			if err := (muxSyncDriver(SyncDriverTar)).Push(f.ctx, badPlan); err == nil || !strings.Contains(err.Error(), "overlaps remote_links") {
+				t.Fatalf("dir %q overlap check failed: %v", badDir, err)
+			}
+		}
+	})
+}

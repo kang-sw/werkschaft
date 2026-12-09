@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,108 +50,76 @@ func removeWorktree(ctx context.Context, runner wsgit.Runner, env []string, wtPa
 	return removeWorktreeFenced(ctx, runner, env, wtPath, poolConfigValue, staleAfter, now, lookup, nil, nil, "")
 }
 
-// removeWorktreeFenced is removeWorktree that first reserves the target
-// against exec jobs (worktreeExecFence): a live job refuses the removal,
-// and none starts there until it is done. It then asks occupancy (nil: no
-// daemon to ask, so not occupied) which agents occupy the target and refuses
-// while any does, or when the daemon cannot answer, before any other check,
-// hook, or change.
-//
-// callerRoot is the caller's repository root (empty: none known). When git
-// cannot resolve wtPath as a registered pooled worktree, a directory inside
-// that repository's owned pool that is no longer registered (left behind by
-// an interrupted removal) is cleaned up instead, under the same fence and
-// occupancy checks (removeOrphanPoolDir).
-func removeWorktreeFenced(ctx context.Context, runner wsgit.Runner, env []string, wtPath, poolConfigValue string, staleAfter time.Duration, now time.Time, lookup worktreeProfileLookup, fenceExec func(string) (func(), error), occupancy func(context.Context, string) (worktreeOccupancy, error), callerRoot string) (worktreeRemoveResult, error) {
-	var res worktreeRemoveResult
-	target, entry, mainRoot, err := ownedPoolWorktree(ctx, runner, wtPath, poolConfigValue, "worktree.remove")
-	if err != nil {
-		orphan, ok, orphanErr := resolveOrphanPoolDir(ctx, runner, callerRoot, wtPath, poolConfigValue)
-		if orphanErr != nil {
-			return res, orphanErr
+// removeWorktreeFenced checks and runs hooks off global locks, then retires
+// under tx -> pool -> release flock -> exec fence. No global lock is acquired
+// while the first step's per-worktree reservation is held.
+func removeWorktreeFenced(ctx context.Context, runner wsgit.Runner, env []string, wtPath, poolConfigValue string, staleAfter time.Duration, now time.Time, lookup worktreeProfileLookup, fenceExec func(string) (func(), error), occupancy func(context.Context, string) (worktreeOccupancy, error), callerRoot string) (res worktreeRemoveResult, err error) {
+	target, err := filepath.Abs(strings.TrimSpace(wtPath))
+	if err != nil || strings.TrimSpace(wtPath) == "" {
+		return res, fmt.Errorf("worktree.remove requires a path")
+	}
+	target = canonicalPath(target)
+	// This filesystem-only admission must precede ownedPoolWorktree, whose
+	// Git discovery can be very slow on a freshly registered --lock checkout.
+	adminDir := wsgit.WorktreeAdminDirNoSpawn(target)
+	if adminDir == "" {
+		target, _, _, err = ownedPoolWorktree(ctx, runner, wtPath, poolConfigValue, "worktree.remove")
+		if err != nil {
+			orphan, ok, orphanErr := resolveOrphanPoolDir(ctx, runner, callerRoot, wtPath, poolConfigValue)
+			if orphanErr != nil {
+				return res, orphanErr
+			}
+			if !ok {
+				return res, err
+			}
+			unfence, fenceErr := removeOccupancyCheck(ctx, orphan.target, fenceExec, occupancy)
+			if fenceErr != nil {
+				return res, fenceErr
+			}
+			defer unfence()
+			return removeOrphanPoolDir(ctx, runner, callerRoot, orphan)
 		}
-		if !ok {
-			return res, err
-		}
-		unfence, err := removeOccupancyCheck(ctx, orphan.target, fenceExec, occupancy)
+		adminDir, err = worktreeAdminDir(ctx, runner, target)
 		if err != nil {
 			return res, err
 		}
-		defer unfence()
-		return removeOrphanPoolDir(ctx, runner, callerRoot, orphan)
 	}
-	unfence, err := removeOccupancyCheck(ctx, target, fenceExec, occupancy)
+	res.Path = target
+	first, err := reserveWorktreeRemoval(ctx, runner, target, adminDir, fenceExec, occupancy, true)
 	if err != nil {
 		return res, err
 	}
-	defer unfence()
-	res.Path = target
+	// Every path, including hook failure, releases fence before flock.
+	defer first.release()
+	target, entry, mainRoot, err := ownedPoolWorktree(ctx, runner, target, poolConfigValue, "worktree.remove")
+	if err != nil {
+		return res, err
+	}
+	// Only an owned linked checkout may have stale provisioning data cleared.
+	// The native lock admission above remains ahead of every Git subprocess.
+	if first.staleProvisioning {
+		if _, err = reclaimStaleWorktreeProvisioning(adminDir); err != nil {
+			return res, fmt.Errorf("worktree.remove: recover stale provisioning of %s: %w", target, err)
+		}
+	}
 	if !entry.Detached {
 		res.Branch = strings.TrimPrefix(entry.Branch, "refs/heads/")
 	}
-
-	dirty, err := wsgit.PorcelainPaths(ctx, runner, target)
-	if err != nil {
-		return res, fmt.Errorf("worktree.remove: read the status of %s: %w", target, err)
+	if err = checkWorktreeRemovalFacts(ctx, runner, target, res.Branch, staleAfter, now); err != nil {
+		return res, err
 	}
-	if len(dirty) > 0 {
-		if len(dirty) > 5 {
-			dirty = append(dirty[:5], "...")
-		}
-		return res, fmt.Errorf("worktree.remove refuses %s: it has uncommitted changes or untracked files (%s); commit or discard them first", target, strings.Join(dirty, ", "))
-	}
-
-	if res.Branch != "" {
-		n, err := wsgit.CountUnreachedCommits(ctx, runner, target, "refs/heads/"+res.Branch, "--exclude="+res.Branch, "--branches", "--remotes")
-		if err != nil {
-			return res, fmt.Errorf("worktree.remove: %w", err)
-		}
-		if n > 0 {
-			return res, fmt.Errorf("worktree.remove refuses %s: its branch %q holds %d commit(s) no other branch reaches; merge them first (remove keeps the branch, but the unmerged work loses its checkout)", target, res.Branch, n)
-		}
-	} else {
-		n, err := wsgit.CountUnreachedCommits(ctx, runner, target, "HEAD", "--branches", "--tags", "--remotes")
-		if err != nil {
-			return res, fmt.Errorf("worktree.remove: %w", err)
-		}
-		if n > 0 {
-			return res, fmt.Errorf("worktree.remove refuses %s: its detached HEAD holds %d commit(s) no ref reaches; put them on a branch or discard them first", target, n)
-		}
-	}
-
-	lease, err := readWorktreeLease(ctx, runner, target)
-	if err != nil {
-		return res, fmt.Errorf("worktree.remove: %w", err)
-	}
-	if lease != nil {
-		activity, err := worktreeActivity(ctx, runner, target, lease)
-		if err != nil {
-			return res, fmt.Errorf("worktree.remove refuses %s: cannot tell how recently its leaseholder was active: %w", target, err)
-		}
-		if now.Sub(activity) < staleAfter {
-			return res, fmt.Errorf("worktree.remove refuses %s: it is leased to worker %s, last active %s, within the worktree.nudge_stale_days threshold; release it with worktree.release once its holder is done", target, lease.WorkerKey, formatFactTime(activity))
-		}
-	}
-
-	// Resolve where the checkout and its admin directory retire to, and
-	// refuse a locked worktree (as git worktree remove --force does), before
-	// any hook runs.
 	poolRoot := containingPoolRoot(ownedPoolRoots(poolConfigValue, mainRoot), target)
-	if poolRoot == "" || poolRoot == target {
+	if poolRoot == "" || pathsEqual(poolRoot, target) {
 		return res, fmt.Errorf("worktree.remove refuses %s: it is a worktree pool root itself, so it has no pool trash to move into. Nothing was changed", target)
 	}
-	adminDir, commonDir, err := worktreeAdminLayout(ctx, runner, target, mainRoot)
+	verifiedAdmin, commonDir, err := worktreeAdminLayout(ctx, runner, target, mainRoot)
 	if err != nil {
 		return res, fmt.Errorf("worktree.remove refuses %s: %v. Nothing was changed", target, err)
 	}
-	if reason, err := os.ReadFile(filepath.Join(adminDir, "locked")); err == nil {
-		why := ""
-		if r := strings.TrimSpace(string(reason)); r != "" {
-			why = " (" + r + ")"
-		}
-		return res, fmt.Errorf("worktree.remove refuses %s: it is locked%s; unlock it with git worktree unlock, then remove again. Nothing was changed", target, why)
+	if !pathsEqual(canonicalPath(adminDir), verifiedAdmin) {
+		return res, fmt.Errorf("worktree.remove: %s changed its Git admin directory; nothing was removed, remove again", target)
 	}
-
+	adminDir = verifiedAdmin
 	marker, err := readWorktreeMarker(ctx, runner, target)
 	if err != nil {
 		return res, fmt.Errorf("worktree.remove: %w", err)
@@ -161,9 +128,9 @@ func removeWorktreeFenced(ctx context.Context, runner wsgit.Runner, env []string
 		res.Profile = worktreeLegacyLabel
 	} else {
 		res.Profile = marker.Profile
-		profile, found, err := lookup(marker.Profile)
-		if err != nil {
-			return res, fmt.Errorf("worktree.remove: resolve profile %q of %s: %w", marker.Profile, target, err)
+		profile, found, lookupErr := lookup(marker.Profile)
+		if lookupErr != nil {
+			return res, fmt.Errorf("worktree.remove: resolve profile %q of %s: %w", marker.Profile, target, lookupErr)
 		}
 		switch {
 		case !found:
@@ -179,17 +146,105 @@ func removeWorktreeFenced(ctx context.Context, runner wsgit.Runner, env []string
 			res.Notes = append(res.Notes, fmt.Sprintf("cleared its quarantine (%s hook failed at %s)", marker.Quarantine.Point, marker.Quarantine.At))
 		}
 	}
-
-	// The refusals above guard uncommitted and unmerged work, standing in for
-	// git's own checks (which also refuse initialized submodules); their Git
-	// directories live in the admin directory and leave with it.
-	aside, err := retireRegisteredWorktree(target, poolRoot, adminDir, commonDir)
+	if err = first.release(); err != nil {
+		return res, fmt.Errorf("worktree.remove: close inspection reservation: %w; pre_remove hooks may have run, but %s was not removed", err, target)
+	}
+	// Any refusal after hooks has an explicit side-effect boundary.
+	defer func() {
+		if err != nil && len(res.Hooks) > 0 {
+			err = fmt.Errorf("%w; pre_remove hooks ran, but %s was not removed", err, target)
+		}
+	}()
+	unlockTx, err := wsgit.LockGitTransactionWithMeta(ctx, runner, mainRoot, wsgit.LockHolderMeta{Operation: "worktree.remove", Worktree: target, Branch: res.Branch})
+	if err != nil {
+		return res, err
+	}
+	defer unlockTx()
+	unlockPool, err := lockWorktreePoolWithMeta(ctx, runner, mainRoot, "worktree.remove", wsgit.LockHolderMeta{Operation: "worktree.remove", Worktree: target, Branch: res.Branch})
+	if err != nil {
+		return res, err
+	}
+	defer unlockPool()
+	// Do not recover a new provisioning reservation during retirement.
+	second, err := reserveWorktreeRemoval(ctx, runner, target, adminDir, fenceExec, occupancy, false)
+	if err != nil {
+		return res, err
+	}
+	defer second.release()
+	rechecked, current, currentRoot, err := ownedPoolWorktree(ctx, runner, target, poolConfigValue, "worktree.remove")
+	if err != nil {
+		return res, err
+	}
+	currentBranch := ""
+	if !current.Detached {
+		currentBranch = strings.TrimPrefix(current.Branch, "refs/heads/")
+	}
+	currentAdmin, currentCommon, err := worktreeAdminLayout(ctx, runner, target, currentRoot)
+	if err != nil {
+		return res, err
+	}
+	if !pathsEqual(target, rechecked) || !pathsEqual(adminDir, currentAdmin) || !pathsEqual(commonDir, currentCommon) || res.Branch != currentBranch {
+		return res, fmt.Errorf("worktree.remove: %s changed registration or branch during removal; remove again", target)
+	}
+	if err = checkWorktreeRemovalFacts(ctx, runner, target, currentBranch, staleAfter, now); err != nil {
+		return res, err
+	}
+	// Keep tx + pool + exec fence through unregister; close the Windows flock
+	// handle at the last possible point, after the checkout has moved aside.
+	aside, err := retireRegisteredWorktree(target, poolRoot, adminDir, commonDir, second.closeFlock)
 	if err != nil {
 		return res, err
 	}
 	res.Removed = true
 	res.Notes = append(res.Notes, "its files are deleted in the background from "+aside)
 	return res, nil
+}
+
+func checkWorktreeRemovalFacts(ctx context.Context, runner wsgit.Runner, target, branch string, staleAfter time.Duration, now time.Time) error {
+	dirty, err := wsgit.PorcelainPaths(ctx, runner, target)
+	if err != nil {
+		return fmt.Errorf("worktree.remove: read the status of %s: %w", target, err)
+	}
+	if len(dirty) > 0 {
+		if len(dirty) > 5 {
+			dirty = append(dirty[:5], "...")
+		}
+		return fmt.Errorf("worktree.remove refuses %s: it has uncommitted changes or untracked files (%s); commit or discard them first", target, strings.Join(dirty, ", "))
+	}
+
+	if branch != "" {
+		n, err := wsgit.CountUnreachedCommits(ctx, runner, target, "refs/heads/"+branch, "--exclude="+branch, "--branches", "--remotes")
+		if err != nil {
+			return fmt.Errorf("worktree.remove: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("worktree.remove refuses %s: its branch %q holds %d commit(s) no other branch reaches; merge them first (remove keeps the branch, but the unmerged work loses its checkout)", target, branch, n)
+		}
+	} else {
+		n, err := wsgit.CountUnreachedCommits(ctx, runner, target, "HEAD", "--branches", "--tags", "--remotes")
+		if err != nil {
+			return fmt.Errorf("worktree.remove: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("worktree.remove refuses %s: its detached HEAD holds %d commit(s) no ref reaches; put them on a branch or discard them first", target, n)
+		}
+	}
+
+	lease, err := readWorktreeLease(ctx, runner, target)
+	if err != nil {
+		return fmt.Errorf("worktree.remove: %w", err)
+	}
+	if lease != nil {
+		activity, err := worktreeActivity(ctx, runner, target, lease)
+		if err != nil {
+			return fmt.Errorf("worktree.remove refuses %s: cannot tell how recently its leaseholder was active: %w", target, err)
+		}
+		if now.Sub(activity) < staleAfter {
+			return fmt.Errorf("worktree.remove refuses %s: it is leased to worker %s, last active %s, within the worktree.nudge_stale_days threshold; release it with worktree.release once its holder is done", target, lease.WorkerKey, formatFactTime(activity))
+		}
+	}
+
+	return nil
 }
 
 // removeOccupancyCheck takes worktree.remove's exec fence on target and

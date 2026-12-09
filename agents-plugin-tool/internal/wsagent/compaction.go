@@ -428,7 +428,10 @@ func (c *conv) compactUnsupported() string {
 	if (c.rec.Lead && !p.LeadCommand && !c.wsManagedLeadCompaction()) || (!c.rec.Lead && !p.WorkerCommand) {
 		return "native compaction command is unsupported for this role"
 	}
-	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
+	// The catalog describes native commands. WS-managed lead rotation does
+	// not need /compact (Rig Studio disables slash commands entirely).
+	wsLeadRotation := c.rec.CompanionRole != companionRoleBody && c.wsManagedLeadCompaction()
+	if c.caps != nil && !c.caps.Allows(ItemCompaction) && !wsLeadRotation {
 		return "the session catalog reports compaction unsupported"
 	}
 	return ""
@@ -1530,7 +1533,7 @@ func stage1CompactionPrompt() string {
 	}
 	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
 		strings.Join(fields, ", ") +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
+		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted

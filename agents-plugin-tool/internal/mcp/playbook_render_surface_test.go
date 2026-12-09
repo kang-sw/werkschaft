@@ -598,8 +598,35 @@ func TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest(t *testing.T) {
 	if tier != "medium" {
 		t.Errorf("code-review-lite tier = %q, want medium", tier)
 	}
-	if strings.TrimSpace(body) == "" {
-		t.Fatal("code-review-lite rendered an empty playbook")
+	_, checklist, ok := strings.Cut(body, "## Checklist")
+	if !ok {
+		t.Fatal("code-review-lite rendered no checklist")
+	}
+	checklist, _, _ = strings.Cut(checklist, "## Out of scope")
+	for _, want := range []string{
+		"**Logic errors**", "**Error paths**", "**Contract compliance**", "**Security surface**", "**Edge cases**",
+		"**Coverage & unrecorded behavior change**", "boundary inputs and failure paths",
+		"**Tautological assertions**", "**Unreachable assert paths**", "**Mock integrity**", "**Test isolation**",
+	} {
+		if !strings.Contains(checklist, want) {
+			t.Errorf("Lite checklist missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Conventions:", "Code reuse:", "Patterns:", "Test style:", "**Conventions**", "**Code reuse**", "**Patterns**", "**Test style**"} {
+		if strings.Contains(checklist, unwanted) {
+			t.Errorf("Lite checklist contains Fit item %q", unwanted)
+		}
+	}
+	for _, label := range []string{"Non-clean findings report:", "Clean findings report:"} {
+		_, report, ok := strings.Cut(body, label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		_, report, _ = strings.Cut(report, "```markdown")
+		report, _, _ = strings.Cut(report, "```")
+		if !strings.Contains(report, "Omitted:") {
+			t.Errorf("%s missing Omitted record", label)
+		}
 	}
 }
 

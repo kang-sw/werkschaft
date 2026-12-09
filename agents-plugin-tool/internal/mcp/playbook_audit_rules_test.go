@@ -81,10 +81,13 @@ func assertAuditBodies(t *testing.T, namespace string, daemonAgents bool, render
 	}
 	for _, name := range auditReviewers {
 		body := render(name)
-		for _, want := range []string{explore, gates, "Gate 2 — deleted-invariant accounting", "Gate 3 — non-vacuous verification", "git grep", "assigned partition"} {
+		for _, want := range []string{gates, "Gate 2 — deleted-invariant accounting", "Gate 3 — non-vacuous verification", "git grep", "assigned partition"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks review rule %q", name, want)
 			}
+		}
+		if got := strings.Contains(body, explore); got != daemonAgents {
+			t.Errorf("%s explore delegation = %v, want hosted=%v", name, got, daemonAgents)
 		}
 		if n := strings.Count(body, gates); n != 1 {
 			t.Errorf("%s carries Gate 1 %d times, want 1", name, n)

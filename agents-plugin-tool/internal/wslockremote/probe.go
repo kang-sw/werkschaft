@@ -28,6 +28,8 @@ type ProbeResult struct {
 	CPUPercent     float64 `json:"cpu_percent,omitempty"`
 	WindowSec      float64 `json:"window_sec,omitempty"`
 	ElapsedMs      int64   `json:"elapsed_ms,omitempty"`
+	GuardReason    string  `json:"guard_reason,omitempty"`
+	GuardProcess   string  `json:"guard_process,omitempty"`
 }
 
 func probeResultMarker(id string) string { return "ws-mcp probe[" + id + "]: result=" }

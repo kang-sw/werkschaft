@@ -23,10 +23,12 @@ type permissionSelection struct {
 	// with descendant creation/start checks that use this session as parent.
 	admission sync.RWMutex
 
-	loaded    bool
-	level     PermissionLevel
-	explicit  bool
-	delegated bool
+	loaded      bool
+	level       PermissionLevel
+	strategy    ApprovalStrategy
+	strategySet bool
+	explicit    bool
+	delegated   bool
 	// delegatedSet distinguishes a new generic worker's explicit false from
 	// a pre-provenance sidecar, whose missing member must retain old behavior.
 	delegatedSet bool
@@ -113,6 +115,7 @@ func (slot *permissionSelection) loadLocked(dir string) {
 	members, level, explicit, err := readPermissionMembers(dir)
 	slot.level, slot.explicit, slot.err = level, explicit, err
 	slot.delegated, slot.delegatedSet = false, false
+	slot.strategy, slot.strategySet = parseApprovalStrategy(members)
 	slot.grants, slot.rawBody = capabilityGrants{}, nil
 	if err == nil && explicit {
 		slot.rawBody, _ = json.Marshal(members)
@@ -230,10 +233,10 @@ func writeGenericPermissionSelection(dir string, level PermissionLevel) error {
 }
 
 func writePermissionSelectionAs(dir string, level PermissionLevel, delegated, setDelegated bool) error {
-	return writePermissionSelectionBody(dir, level, delegated, setDelegated, nil)
+	return writePermissionSelectionBody(dir, level, delegated, setDelegated, nil, strategyKeep)
 }
 
-func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants) error {
+func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants, strategyMode strategyWriteMode) error {
 	slot := permissionSlot(dir)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -249,6 +252,7 @@ func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, 
 		members = make(map[string]json.RawMessage)
 	}
 	members["permission_level"], _ = json.Marshal(level)
+	writeApprovalStrategy(members, strategyMode)
 	storedDelegated, storedDelegatedSet := false, false
 	if raw, ok := members["delegated_authority"]; ok {
 		storedDelegatedSet = true
@@ -285,6 +289,7 @@ func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, 
 		return err
 	}
 	slot.grants, slot.rawBody = parsed, bytes.Clone(raw)
+	slot.strategy, slot.strategySet = parseApprovalStrategy(members)
 	slot.delegated = storedDelegated
 	slot.delegatedSet = storedDelegatedSet
 	slot.level, slot.explicit, slot.err, slot.loaded = level, true, nil, true
@@ -388,7 +393,7 @@ func (r *Runner) writeGenericPermissionSelection(id, dir string, level Permissio
 }
 
 func (r *Runner) writePermissionSelectionAs(id, dir string, level PermissionLevel, delegated, setDelegated bool) error {
-	return r.writePermissionSelectionBody(id, dir, level, delegated, setDelegated, nil)
+	return r.writePermissionSelectionBody(id, dir, level, delegated, setDelegated, nil, strategyKeep)
 }
 
 // writePermissionGrants atomically stores the level and grant body in one
@@ -397,12 +402,12 @@ func (r *Runner) writePermissionGrants(id, dir string, level PermissionLevel, gr
 	if len(grants.History) > maxGrantHistory {
 		grants.History = grants.History[len(grants.History)-maxGrantHistory:]
 	}
-	return r.writePermissionSelectionBody(id, dir, level, false, false, &grants)
+	return r.writePermissionSelectionBody(id, dir, level, false, false, &grants, strategyKeep)
 }
 
-func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants) error {
+func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants, strategyMode strategyWriteMode) error {
 	if r == nil || r.meta == nil {
-		return writePermissionSelectionBody(dir, level, delegated, setDelegated, grants)
+		return writePermissionSelectionBody(dir, level, delegated, setDelegated, grants, strategyMode)
 	}
 	slot := r.permissionSlot(id, dir)
 	slot.mu.Lock()
@@ -423,6 +428,7 @@ func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLe
 		members = make(map[string]json.RawMessage)
 	}
 	members["permission_level"], _ = json.Marshal(level)
+	writeApprovalStrategy(members, strategyMode)
 	storedDelegated, storedDelegatedSet := slot.delegated, slot.delegatedSet
 	if setDelegated {
 		members["delegated_authority"], _ = json.Marshal(delegated)
@@ -462,10 +468,80 @@ func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLe
 	}); err != nil {
 		return err
 	}
+	slot.strategy, slot.strategySet = parseApprovalStrategy(members)
 	slot.delegated = storedDelegated
 	slot.delegatedSet = storedDelegatedSet
 	slot.grants = parsed
 	slot.rawBody = bytes.Clone(raw)
 	slot.level, slot.explicit, slot.err, slot.loaded = level, true, nil, true
 	return nil
+}
+
+// strategyWriteMode keeps unrelated writes transparent to newer strategy values.
+type strategyWriteMode uint8
+
+const (
+	strategyKeep strategyWriteMode = iota
+	strategySetNativeAuto
+	strategyClear
+)
+
+func parseApprovalStrategy(members map[string]json.RawMessage) (ApprovalStrategy, bool) {
+	raw, ok := members["approval_strategy"]
+	if !ok {
+		return "", false
+	}
+	var value string
+	if json.Unmarshal(raw, &value) == nil && value == string(ApprovalStrategyNativeAuto) {
+		return ApprovalStrategyNativeAuto, true
+	}
+	return ApprovalStrategyManual, true
+}
+
+func writeApprovalStrategy(members map[string]json.RawMessage, mode strategyWriteMode) {
+	switch mode {
+	case strategySetNativeAuto:
+		members["approval_strategy"] = json.RawMessage(`"native_auto"`)
+	case strategyClear:
+		delete(members, "approval_strategy")
+	}
+}
+
+func (r *Runner) writePermissionSelectionStrategy(id, dir string, level PermissionLevel, mode strategyWriteMode) error {
+	return r.writePermissionSelectionBody(id, dir, level, false, false, nil, mode)
+}
+
+func cachedPermissionSelectionStrategy(dir string) (PermissionLevel, bool, ApprovalStrategy, bool, error) {
+	slot := permissionSlot(dir)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if !slot.loaded {
+		slot.loadLocked(dir)
+	}
+	return slot.level, slot.explicit, slot.strategy, slot.strategySet, slot.err
+}
+
+func refreshPermissionSelectionStrategy(dir string) (PermissionLevel, bool, ApprovalStrategy, bool, error) {
+	slot := permissionSlot(dir)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	slot.loadLocked(dir)
+	return slot.level, slot.explicit, slot.strategy, slot.strategySet, slot.err
+}
+
+func (r *Runner) cachedPermissionSelectionStrategy(id, dir string) (PermissionLevel, bool, ApprovalStrategy, bool, error) {
+	if r == nil || r.meta == nil {
+		return cachedPermissionSelectionStrategy(dir)
+	}
+	slot := r.permissionSlot(id, dir)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.level, slot.explicit, slot.strategy, slot.strategySet, slot.err
+}
+
+func (r *Runner) refreshPermissionSelectionStrategy(id, dir string) (PermissionLevel, bool, ApprovalStrategy, bool, error) {
+	if r == nil || r.meta == nil {
+		return refreshPermissionSelectionStrategy(dir)
+	}
+	return r.cachedPermissionSelectionStrategy(id, dir)
 }

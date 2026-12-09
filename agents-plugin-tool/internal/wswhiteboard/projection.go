@@ -16,7 +16,8 @@ import "slices"
 //     the extra entries the visible render needs regardless of age (the
 //     current agent line, newest renderable entry, every current named panel
 //     version and the predecessor a current-panel diff compares against,
-//     and the ask or comment events open items point at);
+//     the ask or comment events open items point at, and both payloads of
+//     every selected paired reply/version);
 //   - facts: exact renderable/log/panel-version counts, panel version
 //     numbering, gap counts and clocks, item ask/answer/comment links,
 //     topic state, waiting declaration, agent and topic relations, latest
@@ -173,6 +174,10 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 				}
 			}
 		}
+		for id := range f.Timeline.Anchors {
+			keep[id] = true
+		}
+		extendPairSelection(keep, f.Stream)
 		var entries []Entry
 		for _, e := range doc.Entries {
 			if keep[e.ID] {
@@ -203,8 +208,8 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 
 // newDisplayProjection is the decomposable DB construction seam. Metadata has
 // no entries. Topic facts are complete-history facts with Versions/CreatedAt/
-// FirstBatch/Changed/Inputs restricted to selected rows; Spans retain every
-// exact gap shell. All inputs are owned or immutable after publication.
+// FirstBatch/Changed/Inputs/Replies/Embeds restricted to selected rows. Spans
+// retain every exact gap shell. Inputs are owned or immutable after publication.
 func newDisplayProjection(metadata State, topics []displayTopic, references ReferenceLookup, lookup EntryLookup, held []int, tail int, imagePaths []string) *BoardDisplayProjection {
 	return &BoardDisplayProjection{board: metadata, topics: topics, references: references, lookup: lookup, held: held, tail: tail, imagePaths: imagePaths}
 }

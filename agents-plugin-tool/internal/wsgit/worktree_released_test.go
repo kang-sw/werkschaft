@@ -271,3 +271,51 @@ func TestWorktreeAdminDirNoSpawn(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeCommonDirNoSpawn(t *testing.T) {
+	root := t.TempDir()
+	if got := WorktreeCommonDirNoSpawn(root); got != "" {
+		t.Fatal(got)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := WorktreeCommonDirNoSpawn(" " + root + " "); got != filepath.Join(root, ".git") {
+		t.Fatal(got)
+	}
+	for _, absoluteGitfile := range []bool{false, true} {
+		for _, common := range []string{"../..", filepath.ToSlash(filepath.Join(root, ".git"))} {
+			checkout, admin := linkedCheckout(t)
+			pointer := admin
+			if !absoluteGitfile {
+				var err error
+				pointer, err = filepath.Rel(checkout, admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+filepath.ToSlash(pointer)+"\r\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if got := WorktreeCommonDirNoSpawn(checkout); got != "" {
+				t.Fatal(got)
+			}
+			if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte(" \r\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if got := WorktreeCommonDirNoSpawn(checkout); got != "" {
+				t.Fatal(got)
+			}
+			if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte(common+"\r\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.FromSlash(common)
+			if !filepath.IsAbs(want) {
+				want = filepath.Join(admin, want)
+			}
+			if got := WorktreeCommonDirNoSpawn(checkout); got != filepath.Clean(want) {
+				t.Fatalf("got %q want %q", got, want)
+			}
+		}
+	}
+}

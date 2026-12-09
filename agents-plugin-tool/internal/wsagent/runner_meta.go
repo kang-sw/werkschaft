@@ -40,12 +40,6 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	r.bindWerkEfforts(store, snap)
 	r.meta = store
 	r.metaSnap = snap
-	if r.piArchiveStamps == nil {
-		r.piArchiveStamps = make(map[string]wsmeta.RetiredPiArchiveStamp, len(snap.RetiredPiArchives))
-		for id, stamp := range snap.RetiredPiArchives {
-			r.piArchiveStamps[id] = stamp
-		}
-	}
 	r.durableRecords = store
 	r.piPurgeMu.Lock()
 	r.piPurgeStore = store
@@ -69,6 +63,9 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 				slot.delegated = p.Delegated
 				slot.delegatedSet = p.DelegatedSet
 				slot.rawBody = bytes.Clone(p.Body)
+				var members map[string]json.RawMessage
+				_ = json.Unmarshal(p.Body, &members)
+				slot.strategy, slot.strategySet = parseApprovalStrategy(members)
 				slot.grants, slot.err = parseCapabilityGrants(p.Body)
 			}
 		} else {

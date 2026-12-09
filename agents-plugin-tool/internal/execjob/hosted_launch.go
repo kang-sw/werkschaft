@@ -551,6 +551,7 @@ func (h *Hosted) admit(j *hostedJob) error {
 		}
 		return fmt.Errorf("exec: %d jobs run and %s; retry later, or stop a job", running, strings.Join(waits, " and "))
 	}
+	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
 	var dropped []*hostedJob
 	var ids []string
@@ -571,6 +572,7 @@ func (h *Hosted) admit(j *hostedJob) error {
 		room := max(HostedMaxJobs-len(h.deleting), 0)
 		for _, old := range finished[:min(over, len(finished), room)] {
 			delete(h.jobs, old.row.ID)
+			h.recordEvictedLocked(old.row.ID, old.row.Owner)
 			if h.byHolder[old.row.HolderID] == old {
 				delete(h.byHolder, old.row.HolderID)
 			}

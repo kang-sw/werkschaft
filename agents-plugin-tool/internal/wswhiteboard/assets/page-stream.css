@@ -236,12 +236,74 @@
   from { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
   to { outline: 2px solid transparent; outline-offset: 2px; }
 }
+/* Option B paired card (page-pair.tmpl): one full-width card whose header
+   button folds only the body, with the reply band between them always
+   shown. The 3px primary spine runs down the whole card, so no part repeats
+   it; the 8px clip rounds whichever part ends the card. The tools stay out
+   of the button on its row, with the chevron kept at the right edge. */
+.wb-entry.wb-paired-b:has(> .entry-panel[data-open]:not(.msg)) { margin: 6px 0 10px; }
+.wb-paired-b > .entry-panel { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; border-left: 3px solid var(--wb-primary); border-radius: 8px; overflow: clip; }
+.wb-paired-b > .entry-panel > * { grid-column: 1 / -1; min-width: 0; }
+.wb-paired-b > .entry-panel > .entry-panel-head { grid-column: 1; grid-row: 1; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr); column-gap: 4px; row-gap: 3px; align-items: start; box-sizing: border-box; width: 100%; min-height: 24px; margin: 0; padding: 6px 4px 5px 10px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background .14s ease; }
+.wb-paired-b > .entry-panel > .entry-panel-tools { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: flex-end; gap: 4px; padding: 6px 32px 5px 4px; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); color: var(--wb-muted-fg); font-size: 11px; line-height: 18px; transition: background .14s ease; }
+.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.wb-paired-b > .entry-panel[data-open]:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
+.wb-paired-b > .entry-panel > .entry-panel-head:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wb-paired-b > .entry-panel:not(.msg) > .entry-panel-head > .pmark { color: var(--wb-primary); }
+.entry-panel[data-open] > .entry-panel-head > .pmark .i:first-child { display: none; }
+.entry-panel[data-open] > .entry-panel-head > .pmark .i:last-child { display: block; }
+.entry-panel-head > .entry-recap { grid-column: 2; grid-row: 1; }
+.entry-panel:not([data-open]):not(.msg) > .entry-panel-head .entry-recap { font-size: 13px; font-weight: 600; line-height: 21px; }
+.wb-paired-b > .entry-panel > .entry-panel-head > .pchev { position: absolute; top: 6px; inset-inline-end: 8px; }
+.entry-panel:not([data-open]) > .entry-panel-head > .pchev { transform: rotate(-90deg); }
+.entry-panel:not(.msg) > .entry-panel-head:hover > .pchev { opacity: 1; color: var(--wb-fg); }
+/* A recap-only pair has nothing to fold: a quiet header in the policy accent. */
+.wb-paired-b > .entry-panel.msg { border-left-color: var(--wb-accent-policy); }
+.wb-paired-b > .entry-panel.msg > .entry-panel-head { cursor: default; background: transparent; }
+.wb-paired-b > .entry-panel.msg > .entry-panel-tools { padding-right: 8px; background: transparent; }
+/* Standalone pages have no sheet sprite; the dashboard re-enables these. */
+:where(.entry-panel-tools > .d-max, .entry-panel-tools > .d-min) { display: none; }
+.entry-panel-tools > a.mref { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; font: 600 11px var(--wb-mono); color: inherit; text-decoration: none; }
+.entry-panel-tools > a.mref:hover { color: var(--wb-primary); }
+.entry-panel-tools > a.pfnewer { font: 600 11px var(--wb-mono); color: var(--wb-primary); text-decoration: none; white-space: nowrap; }
+.entry-panel-tools > a.pfnewer:hover { text-decoration: underline; }
+.entry-panel-tools > .pfmention { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; transition: color .14s ease, background .14s ease; }
+.entry-panel-tools > .pfmention:hover, .entry-panel-tools > .pfmention:focus-visible { background: var(--wb-wash); color: var(--wb-primary); }
+.entry-panel-tools > .pfmention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+/* The reply band keeps the reply card's dimmed borderless tone; its quote
+   icon and prose line up under the recap. The header's clock already dates
+   a same-batch pair, so the band's own clock stays out of sight (mockup B). */
+.wb-paired-b > .entry-panel > .wb-pair-reply { padding: 8px 12px 10px calc(var(--h-av, 18px) + 2px); background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); color: var(--wb-fg); font-size: 12.5px; line-height: 1.6; }
+.wb-pair-reply > .wb-pair-time { display: none; }
+.wb-paired-b > .entry-panel > .entry-body.doc-body { padding: 10px 12px 9px 12px; border-left: 0; border-radius: 0; border-top: 1px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); }
+.wb-paired-b > .entry-panel > .entry-body[hidden] { display: none; }
+/* Folded, the card shows only its header and reply, as a closed details. */
+.wb-paired-b > .entry-panel:not(.msg):not([data-open]) > :is(.pfoldnote, .pfprev) { display: none; }
+.wb-paired-b > .entry-panel > .pfprev { margin: 4px 0 6px 12px; }
+/* Part backgrounds would bury an inset shadow; the pending ring is an outline. */
+.wb-panel-pending.wb-paired-b > .entry-panel { box-shadow: none; outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wb-panel-pending.wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools), .wb-panel-pending.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-bg)); }
+.historical.wb-paired-b > .entry-panel:not(.msg) { border-left-color: var(--wb-muted-fg); }
+.historical.wb-paired-b > .entry-panel:not(.msg) > :is(.entry-panel-head, .entry-panel-tools), .historical.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: var(--wb-wash); }
+.historical.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.historical.wb-paired-b > .entry-panel > .entry-panel-head > .pmark, .historical.wb-paired-b > .entry-panel > .entry-panel-head .entry-recap { color: var(--wb-muted-fg); }
+.historical.wb-paired-b > .entry-panel > .entry-body.doc-body { border-left: 0; border-top: 1px dashed var(--wb-line); }
+/* The arrival flash rings the header row (head and tools) from inside, so
+   the card's clip never hides it; the band (#eR) takes the plain .flash. */
+.wb-paired-b > .entry-panel::before { content: ""; grid-column: 1 / -1; grid-row: 1; z-index: 1; pointer-events: none; }
+.wb-paired-b > .entry-panel.flash { animation: none; }
+.wb-paired-b > .entry-panel.flash::before { animation: wb-flash 1.6s ease-out; }
 /* Compact padding and bounded panel-name width on narrow docked/split panes. */
 @container (max-width: 440px) {
   .entry-panel:not(.msg):not([data-max]) > summary { padding: 5px 6px 4px 8px; column-gap: 3px; }
   .entry-panel > summary > .pmeta, .pmeta-info { gap: 3px 6px; }
   .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck) > .pfmention { margin-right: -3px; }
   .pfname { max-width: 14ch; }
+  .wb-paired-b > .entry-panel > .entry-panel-head { padding: 5px 3px 4px 8px; column-gap: 3px; }
+  .wb-paired-b > .entry-panel:not(.msg) > .entry-panel-tools { padding: 5px 28px 4px 3px; gap: 3px; }
+  .wb-paired-b > .entry-panel > .entry-panel-head > .pchev { top: 5px; inset-inline-end: 6px; }
+  .wb-paired-b > .entry-panel > .wb-pair-reply { padding: 7px 10px 9px var(--h-av, 18px); }
 }
 /* History in flight (stream.js data-loading): a lazy gap's gutter icon
    gives way to a same-size tonal ring turned by transform alone, and an
@@ -255,6 +317,7 @@
 .wb-history-placeholder[hidden] > .wb-history-spin { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .entry-panel:not(.msg) > summary, .pchev, .history-gap, .gap-gutter, .gap-actions button { transition: none; }
+  .wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools), .entry-panel-tools > .pfmention { transition: none; }
   .history-gap[data-loading] .gap-gutter::after, .entry-body[data-lazy][data-loading]::before, .wb-history-placeholder > .wb-history-spin { animation-play-state: paused; }
 }
 .topic { position: relative; }
@@ -338,7 +401,8 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
 /* Contain positioned body content (views, diff gutters, code tools) below
    the sticky summary. Keep overflow visible for body controls and popovers;
    a stacking context bounds z-index without adding a scroll/clip container. */
-.wb-rail details.entry-panel:not([data-max]) > .entry-body {
+.wb-rail details.entry-panel:not([data-max]) > .entry-body,
+.wb-rail .wb-paired-b > div.entry-panel:not([data-max]) > .entry-body {
   position: relative;
   z-index: 0;
 }
@@ -374,6 +438,29 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
 /* Keep total panel height invariant without extending the sticky margin box.
    Optional version/diff notes (including hidden notes) can precede the body. */
 .wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck ~ .entry-body {
+  margin-top: var(--wb-stuck-comp, 0px);
+}
+
+/* A paired card's head row (head button and tools) sticks only while the
+   rail marks its head stuck: a sticky head would become the containing block
+   of the absolute chevron, so the chevron flows into the compact head
+   instead. The reply band below takes the height compensation. */
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg) > :is(.entry-panel-head.wb-panel-stuck, .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools) {
+  position: sticky;
+  top: calc(var(--wb-rail-top, 0px) + var(--wb-topic-head-h, 0px));
+  z-index: 1;
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+}
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg):has(> .entry-panel-head.wb-panel-stuck:hover) > :is(.entry-panel-head, .entry-panel-tools) {
+  background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card));
+}
+.wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck {
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+}
+.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck > .pchev { position: static; }
+.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools { flex-wrap: nowrap; padding-right: 8px; }
+.entry-panel-head.wb-panel-stuck ~ .entry-panel-tools > :is(.mref, .pfnewer, .pdg-chip, .d-zoom-grp) { display: none !important; }
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {
   margin-top: var(--wb-stuck-comp, 0px);
 }
 

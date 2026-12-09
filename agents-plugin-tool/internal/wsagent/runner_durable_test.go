@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -508,5 +509,32 @@ func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
 				t.Fatal("the retry lost its stable settlement identity or result")
 			}
 		})
+	}
+}
+
+func TestClosedDurableRecordPointLookup(t *testing.T) {
+	h := newLeadHarness(t)
+	opts := h.opts
+	reg := opts.Backends[BackendClaude]
+	reg.ProcessKind = ProcessDurable
+	opts.Backends[BackendClaude] = reg
+	r := NewRunner(opts)
+	store, err := wsmeta.Open(t.TempDir(), wsmeta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	r.durableRecords = store
+	rec := Record{ReplyID: "closedworker", WSKey: "fixture-key", Root: h.root, Backend: BackendClaude, ClosedAt: "2026-12-09T00:00:00Z"}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutDurableAgentRecord(context.Background(), wsmeta.DurableAgentRecord{ReplyID: rec.ReplyID, Backend: rec.Backend, JSON: raw}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := r.readClosedRecordFromStore(rec.ReplyID, closedSummary{state: State{Backend: BackendClaude}})
+	if !ok || got.ReplyID != rec.ReplyID || got.ClosedAt != rec.ClosedAt {
+		t.Fatalf("%+v %v", got, ok)
 	}
 }

@@ -94,12 +94,15 @@ func (m *claudeMapper) contextUsage(l claudeLine) []Event {
 
 // claudeCanUseTool is a can_use_tool control request's body.
 type claudeCanUseTool struct {
-	Subtype     string          `json:"subtype"`
-	ToolName    string          `json:"tool_name"`
-	Input       json.RawMessage `json:"input"`
-	Description string          `json:"description"`
-	ToolUseID   string          `json:"tool_use_id"`
-	AgentID     string          `json:"agent_id"`
+	DecisionReasonType    string          `json:"decision_reason_type"`
+	DecisionReason        string          `json:"decision_reason"`
+	PermissionSuggestions json.RawMessage `json:"permission_suggestions"`
+	Subtype               string          `json:"subtype"`
+	ToolName              string          `json:"tool_name"`
+	Input                 json.RawMessage `json:"input"`
+	Description           string          `json:"description"`
+	ToolUseID             string          `json:"tool_use_id"`
+	AgentID               string          `json:"agent_id"`
 	// RequiresUserInteraction marks a tool whose prompt is a question to
 	// the user (either spelling).
 	RequiresUserInteraction  bool `json:"requires_user_interaction"`
@@ -121,7 +124,7 @@ func (m *claudeMapper) approval(l claudeLine, now int64, replies lineReplies) []
 		replies.send(claudeControlError(l.RequestID, fmt.Sprintf("this session's host does not handle the control request %q", req.Subtype)))
 		return []Event{{Notice: fmt.Sprintf("the harness sent a control request this session does not handle (%q); it was answered with an error", req.Subtype)}}
 	}
-	ar := ApprovalRequest{ID: l.RequestID, Tool: req.ToolName, Input: req.Input, Description: req.Description, ToolUseID: req.ToolUseID, AgentID: req.AgentID, StartedAt: now}
+	ar := ApprovalRequest{DecisionReasonType: req.DecisionReasonType, DecisionReason: req.DecisionReason, ID: l.RequestID, Tool: req.ToolName, Input: req.Input, Description: req.Description, ToolUseID: req.ToolUseID, AgentID: req.AgentID, StartedAt: now}
 	input := bytes.TrimSpace(req.Input)
 	switch {
 	case req.ToolName == "" || req.ToolUseID == "" || len(input) == 0 || input[0] != '{':

@@ -52,7 +52,7 @@ function openLinkMenu(a, x, y) { menus.push({ a: a, x: x, y: y }); }
 var desktopPreviews = [];
 function desktopPreview(a) { desktopPreviews.push(a.href); return true; }
 var board = { name: "board" }, pins = { name: "pins" }, targets = {};
-function target(id, owned) { return targets[id] = { id: id, owned: owned, folded: true, tagName: "DIV", parentNode: null, closest: function () { return this.history ? board : null; }, scrollIntoView: function () { check("owner reveals before fallback scroll " + id, this.folded, false); jumps.push(id); } }; }
+function target(id, owned) { return targets[id] = { id: id, owned: owned, folded: true, tagName: "DIV", classList: { contains: function () { return false; } }, parentNode: null, closest: function () { return this.history ? board : null; }, scrollIntoView: function () { check("owner reveals before fallback scroll " + id, this.folded, false); jumps.push(id); } }; }
 var fold = { tagName: "DETAILS", owned: true, open: false, parentNode: null };
 target("item-3", true).parentNode = fold;
 target("p1", true).parentNode = fold;

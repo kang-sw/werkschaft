@@ -24,6 +24,18 @@ const (
 // TimeoutExitCode is the controller's exit code when the payload deadline fires.
 const TimeoutExitCode = 124
 
+// GuardBlockedExitCode and GuardTerminatedExitCode report declarative
+// guard_processes rejections without inventing new ValidOutcome values (T0).
+const (
+	GuardBlockedExitCode    = 75
+	GuardTerminatedExitCode = 76
+
+	// GuardReasonBlocked and GuardReasonTerminated are machine-readable guard
+	// causes carried in additive notice, wake, and history Reason fields.
+	GuardReasonBlocked    = "guard_blocked"
+	GuardReasonTerminated = "guard_terminated"
+)
+
 // MaxTimeoutSec bounds an invocation or profile timeout (7 days). Zero means none.
 const MaxTimeoutSec = 604800
 

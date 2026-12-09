@@ -147,6 +147,7 @@ type AuditViewReader interface {
 
 // Options configures a Runner.
 type Options struct {
+	EscalationClock EscalationClock
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
 	// outside replay. They must be non-blocking and never re-enter c.do.
 	OnLeadBusy        func(replyID string)
@@ -211,8 +212,13 @@ type Options struct {
 	// spawn.
 	WorkerNotes func(root string) (string, error)
 	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
+	// workerForwards reports whether the launch will issue a forwarding capability
+	// token (mayHoldToken), without passing any bearer secret to the renderer.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
-	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
+	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
+	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
+	// A configured callback must succeed with a nonempty result before native auto launches.
+	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)
@@ -221,7 +227,9 @@ type Options struct {
 	// direct agent.list projection; the daemon owns the renderer so this
 	// package does not read the ws session store itself. Nil keeps the Phase 1
 	// key-bearing pointer note and disables restart restore.
-	RestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
+	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
+	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel) (string, error)
+	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
 	// commands. The runner reads it once and keeps the list for its
@@ -444,6 +452,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	escalations              *RootEscalationBroker
 	leadLabelMu              sync.Mutex
 	createdLeadLabels        map[string]string
 	initializeLeadLabel      func(string, string, map[string]struct{}) (string, error)
@@ -471,10 +480,7 @@ type Runner struct {
 	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
 	piPurgeMu          sync.Mutex
 	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, under piPurgeMu after startup
-	piArchiveIDs       map[string]bool   // under piPurgeMu after startup
-	piCompleteArchives map[string]bool   // complete directories verified at restore or publication
-	piArchiveStamps    map[string]wsmeta.RetiredPiArchiveStamp
+	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
 	piPurgeLoadErr     error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
@@ -547,7 +553,9 @@ type Runner struct {
 	summaryLocks  map[string]*sync.Mutex
 	// closedRows caches immutable closed states under mu, until reopened.
 	// Handed-off snapshots still belong to a terminal and are not cached.
-	closedRows map[string]State
+	closedRows             map[string]State
+	closedHydrationPending map[string]bool
+	closedHydrationRunning bool
 	// parked marks the ids of closed that are open, waiting spawned
 	// children with no loop (runner_park.go): their record stays in closed
 	// so every read of a record sees them, and a wake path rehydrates the

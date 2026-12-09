@@ -34,14 +34,14 @@ type worktreeReleased struct {
 // admin directory need not exist: CheckoutRegistrationGone checks its absence.
 func WorktreeAdminDirNoSpawn(target string) string {
 	dotGit := filepath.Join(target, ".git")
-	info, err := os.Stat(dotGit)
+	info, err := wsstate.Stat(dotGit)
 	if err != nil {
 		return ""
 	}
 	if info.IsDir() {
 		return dotGit
 	}
-	data, err := os.ReadFile(dotGit)
+	data, err := wsstate.ReadFileOnce(dotGit)
 	if err != nil {
 		return ""
 	}
@@ -104,7 +104,7 @@ func WorktreeReleasedAt(target string) (at time.Time, ok bool, err error) {
 	if dir == "" {
 		return time.Time{}, false, nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, WorktreeReleasedFileName))
+	data, err := wsstate.ReadFileOnce(filepath.Join(dir, WorktreeReleasedFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return time.Time{}, false, nil
 	}
@@ -160,7 +160,7 @@ func CheckoutRegistrationGone(checkout string) bool {
 	if checkout == "" {
 		return false
 	}
-	info, err := os.Lstat(filepath.Join(checkout, ".git"))
+	info, err := wsstate.Lstat(filepath.Join(checkout, ".git"))
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
@@ -171,7 +171,7 @@ func CheckoutRegistrationGone(checkout string) bool {
 	if dir == "" {
 		return false
 	}
-	_, err = os.Stat(dir)
+	_, err = wsstate.Stat(dir)
 	return errors.Is(err, os.ErrNotExist)
 }
 
@@ -189,7 +189,7 @@ func ContainingCheckouts(path string) []string {
 	var out []string
 	dir := filepath.Clean(path)
 	for {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		if _, err := wsstate.Lstat(filepath.Join(dir, ".git")); err == nil {
 			out = append(out, dir)
 		}
 		parent := filepath.Dir(dir)
@@ -198,4 +198,32 @@ func ContainingCheckouts(path string) []string {
 		}
 		dir = parent
 	}
+}
+
+// WorktreeCommonDirNoSpawn resolves primary and linked common directories without Git.
+func WorktreeCommonDirNoSpawn(target string) string {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return ""
+	}
+	dotGit := filepath.Join(target, ".git")
+	if info, err := os.Stat(dotGit); err == nil && info.IsDir() {
+		return filepath.Clean(dotGit)
+	}
+	admin := WorktreeAdminDirNoSpawn(target)
+	if admin == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(admin, "commondir"))
+	if err != nil {
+		return ""
+	}
+	common := filepath.FromSlash(strings.TrimSpace(string(data)))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(admin, common)
+	}
+	return filepath.Clean(common)
 }

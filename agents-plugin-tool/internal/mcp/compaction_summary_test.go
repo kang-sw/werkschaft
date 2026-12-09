@@ -29,6 +29,9 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 		if st.Role != wsagent.CompactionSummaryRole || st.Size != "medium" || strings.HasPrefix(st.SystemPrompt, "---") {
 			t.Fatalf("stage = %+v", st)
 		}
+		if !strings.Contains(st.SystemPrompt, "Write the summary in English regardless of the transcript language.") {
+			t.Fatal("loaded off-loop prompt must require English summaries even for non-English transcripts")
+		}
 		if name == "ws" {
 			baseline = st
 		} else if !reflect.DeepEqual(st, baseline) {

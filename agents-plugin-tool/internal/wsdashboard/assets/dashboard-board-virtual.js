@@ -71,10 +71,11 @@
   }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
-    var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details");
+    // A paired reply card is a div.entry-panel; the board's disclosure helper reads it.
+    var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details, div.entry-panel[data-key]");
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i];
-      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: !!d.open });
+      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: d.tagName === "DETAILS" ? !!d.open : wbPanelApi().isOpen(d) });
     }
     return out;
   }
@@ -82,12 +83,13 @@
     if (!s || !saved || !saved.length || !s.querySelectorAll) return;
     var st = !!(o && o.stashed), h = s.querySelector(":scope > .tophead"), byK = Object.create(null), byI = Object.create(null), byX = Object.create(null);
     saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; else if (x.id) byI[x.id] = x.open; else byX[x.idx] = x.open; });
-    var ls = s.querySelectorAll("details"), bi = 0;
+    var ls = s.querySelectorAll("details, div.entry-panel[data-key]"), bi = 0;
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i]; if (h && h.contains(d)) continue;
       if (st && d.classList && (d.classList.contains("entry-panel") || d.classList.contains("system-run"))) { bi++; continue; }
-      var k = d.getAttribute("data-key") || "", id = d.id || "";
-      if (k && k in byK) d.open = !!byK[k]; else if (id && id in byI) d.open = !!byI[id]; else if (!st && !k && !id && bi in byX) d.open = !!byX[bi];
+      var k = d.getAttribute("data-key") || "", id = d.id || "", v = null;
+      if (k && k in byK) v = !!byK[k]; else if (id && id in byI) v = !!byI[id]; else if (!st && !k && !id && bi in byX) v = !!byX[bi];
+      if (v !== null) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
       bi++;
     }
   }

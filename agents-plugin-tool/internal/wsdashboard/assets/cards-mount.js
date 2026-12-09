@@ -321,7 +321,7 @@
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
           var pp = e.target.closest && e.target.closest(".ppin");
-          if (pp && pp.parentNode && pp.parentNode.tagName === "SUMMARY") {
+          if (pp && pp.parentNode && (pp.parentNode.tagName === "SUMMARY" || pp.parentNode.classList.contains("entry-panel-tools"))) {
             e.preventDefault();
             e.stopPropagation();
             var art = pp.closest && pp.closest(".wb-entry.panel[data-panel]");

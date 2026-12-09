@@ -160,12 +160,12 @@
   // is shown, never resent on a legacy route. Without support the native
   // controls work as before, and nothing selects a level for the user.
   var PERM_LEVELS = ["read-only", "workdir-write", "full"];
-  var PERM_LABEL = { "": "js.perm.level.default", "read-only": "js.perm.level.readonly", "workdir-write": "js.perm.level.workdir", full: "js.perm.level.full" };
-  var PERM_WHAT = { "": "js.perm.what.default", "read-only": "js.perm.what.readonly", "workdir-write": "js.perm.what.workdir", full: "js.perm.what.full" };
+  var PERM_LABEL = { "": "js.perm.level.default", "read-only": "js.perm.level.readonly", "workdir-write": "js.perm.level.workdir", auto: "js.perm.level.auto", full: "js.perm.level.full" };
+  var PERM_WHAT = { "": "js.perm.what.default", "read-only": "js.perm.what.readonly", "workdir-write": "js.perm.what.workdir", auto: "js.perm.what.auto", full: "js.perm.what.full" };
   var PERM_Q = { partial: "js.perm.q.partial", advisory: "js.perm.q.advisory", pending: "js.perm.q.pending", enforced: "js.perm.q.enforced" };
   // The native mode the daemon maps each level to, where it has one.
   var PERM_NATIVE = {
-    claude: { "read-only": "plan", "workdir-write": "acceptEdits", full: "bypassPermissions" },
+    claude: { "read-only": "plan", "workdir-write": "acceptEdits", auto: "auto", full: "bypassPermissions" },
     codex: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" }
   };
   var permEpoch = 0, supLeadChoicesGen = 0, permDlg = null;
@@ -176,6 +176,37 @@
     if (!supChoices || supChoices.error || supChoices.wsEpoch !== permEpoch) return null;
     var h = supHarness(harness), have = h && Array.isArray(h.permission_levels) ? h.permission_levels : [];
     return PERM_LEVELS.filter(function (l) { return have.indexOf(l) >= 0; });
+  }
+  // Auto is a selector choice, not a fourth authority level: it is the
+  // workdir-write ceiling with the harness's native classifier deciding
+  // (approval_strategy native_auto). It is offered only by a daemon that
+  // advertises approval_capabilities (an older one would silently drop the
+  // strategy), enabled only where the harness classifies natively, and
+  // never for a companion lead, whose authority stays fixed.
+  function permAutoCaps(harness) {
+    var h = supHarness(harness), c = h && h.approval_capabilities;
+    return c && typeof c === "object" ? c : null;
+  }
+  function permAutoOK(harness) { var c = permAutoCaps(harness); return !!c && c.native_classification === true; }
+  // permWithAuto is levels with Auto after workdir-write where it applies.
+  function permWithAuto(harness, levels, st) {
+    var i = levels ? levels.indexOf("workdir-write") : -1;
+    if (i < 0 || !permAutoCaps(harness) || (st && st.companion_role)) return levels;
+    return levels.slice(0, i + 1).concat(["auto"], levels.slice(i + 1));
+  }
+  // permAutoOn reports a lead running Auto, chosen or carried over from a
+  // legacy native auto mode.
+  function permAutoOn(st) {
+    return !!st && String(st.permission_level || "") === "workdir-write" && (st.approval_strategy === "native_auto" || st.approval_strategy_effective === "native_auto");
+  }
+  // permCur is the choice a lead's segment checks: Auto, an explicit
+  // level, or none for a derived one.
+  function permCur(st) { return permAutoOn(st) ? "auto" : st.permission_source === "explicit" ? String(st.permission_level || "") : ""; }
+  // permWire is the authority level a choice sends; permBody the settings
+  // request. A plain level carries no strategy, which opts out of Auto.
+  function permWire(level) { return level === "auto" ? "workdir-write" : level; }
+  function permBody(level) {
+    return level === "auto" ? { permission_level: "workdir-write", approval_strategy: "native_auto" } : { permission_level: level };
   }
   // dashboardControlSupported reports whether the current daemon epoch
   // advertises per-session dashboard_control_access opt-in for harness:
@@ -245,7 +276,7 @@
       var b = e.target && e.target.closest && e.target.closest("[data-level]");
       if (b && !b.disabled) picked(b.getAttribute("data-level"));
     });
-    S.set = function (levels, cur, derived, off) {
+    S.set = function (levels, cur, derived, off, autoOff) {
       var sig = levels.join("\n") + "\n" + derived;
       if (S.sig !== sig) {
         S.sig = sig;
@@ -261,7 +292,8 @@
       }
       levels.forEach(function (l) {
         S.btn[l].setAttribute("aria-checked", String(l === cur));
-        S.btn[l].disabled = !!off;
+        S.btn[l].disabled = !!off || (l === "auto" && !!autoOff);
+        if (l === "auto") S.btn[l].title = wsT(autoOff ? "js.perm.auto.unsupported" : "js.perm.what.auto");
       });
     };
     return S;
@@ -375,8 +407,8 @@
       box.appendChild(mk("span", "pmk", wsT(key)));
       return box.appendChild(mk("span", "pmv"));
     }
-    var v = row("js.perm.k.intent");
-    v.appendChild(mk("b", null, PERM_LABEL[level] ? wsT(PERM_LABEL[level]) : level));
+    var v = row("js.perm.k.intent"), shown = permAutoOn(st) ? "auto" : level;
+    v.appendChild(mk("b", null, PERM_LABEL[shown] ? wsT(PERM_LABEL[shown]) : level));
     v.appendChild(mk("span", "pmsrc", wsT(explicit ? "js.perm.src.explicit" : "js.perm.src.derived")));
     v = row("js.perm.k.native");
     var asked = String(st.permission_mode || ""), seen = permObserved(st) ? String(st.active_mode) : "";

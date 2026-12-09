@@ -52,3 +52,52 @@ func TestWriteTarBumpedRejectsDirTypeReplacement(t *testing.T) {
 		t.Fatalf("dir type replacement accepted: %v", err)
 	}
 }
+
+func TestApplyTarAtomicNonDestructiveMerge(t *testing.T) {
+	root := t.TempDir()
+	putSync(t, root, "out/app.exe", "old-binary")
+	putSync(t, root, "out/unrelated.txt", "keep-local")
+	putSync(t, root, "out/dirkeep/item", "inside-dir")
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, item := range []struct {
+		name, body string
+	}{
+		{"out/app.exe", "new-binary"},
+		{"out/added.txt", "fetched-extra"},
+	} {
+		hdr := &tar.Header{
+			Name:     item.name,
+			Typeflag: tar.TypeReg,
+			Mode:     0644,
+			Size:     int64(len(item.body)),
+			ModTime:  time.Unix(1700000200, 0),
+		}
+		mustSync(t, tw.WriteHeader(hdr))
+		_, err := tw.Write([]byte(item.body))
+		mustSync(t, err)
+	}
+	mustSync(t, tw.Close())
+
+	mustSync(t, applyTar(context.Background(), root, bytes.NewReader(buf.Bytes()), "out", nil, nil))
+
+	for path, want := range map[string]string{
+		"out/app.exe":       "new-binary",
+		"out/added.txt":     "fetched-extra",
+		"out/unrelated.txt": "keep-local",
+		"out/dirkeep/item":  "inside-dir",
+	} {
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+		if err != nil || string(got) != want {
+			t.Fatalf("%s = %q (err=%v), want %q", path, got, err, want)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "out"))
+	mustSync(t, err)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".ws-sync-") {
+			t.Fatalf("stale temp file left behind: %s", e.Name())
+		}
+	}
+}

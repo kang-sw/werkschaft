@@ -9,11 +9,18 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+const (
+	retiredPiHistoryDir     = "retired-pi-history"
+	previousPiHistorySuffix = ".previous"
+	stagedPiHistorySuffix   = ".staged"
 )
 
 var _ wsdashboard.AgentHistoryPurger = (*Runner)(nil)
 
-// loadRetiredPiPurges runs once at startup if the runner has Pi history.
+// loadRetiredPiPurges runs on the first worktree purge, under piPurgeMu.
 // Reuse the daemon's held metadata connection where it already has one.
 func (r *Runner) loadRetiredPiPurges() error {
 	if r.piPurges != nil || r.piPurgeLoadErr != nil {
@@ -42,17 +49,24 @@ func (r *Runner) PrepareWorktreeHistoryPurge(worktree string, ended map[string]b
 	}
 	r.piPurgeMu.Lock()
 	defer r.piPurgeMu.Unlock()
-	if r.piPurgeLoadErr != nil {
-		r.piPurgeLoadErr = nil
-		if err := r.loadRetiredPiPurges(); err != nil {
-			return err
-		}
+	r.piPurgeLoadErr = nil
+	if err := r.loadRetiredPiPurges(); err != nil {
+		return err
 	}
 	for id := range ended {
-		if !r.piArchiveIDs[id] {
+		if _, pending := r.piPurges[id]; pending {
 			continue
 		}
-		if _, pending := r.piPurges[id]; pending {
+		archive := filepath.Join(r.opts.Dir, retiredPiHistoryDir, id)
+		present := false
+		for _, path := range []string{archive, archive + stagedPiHistorySuffix, archive + previousPiHistorySuffix} {
+			if _, err := wsstate.Lstat(path); err == nil {
+				present = true
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("session %s: inspect retired Pi archive: %w", id, err)
+			}
+		}
+		if !present {
 			continue
 		}
 		if err := r.piPurgeStore.BeginRetiredPiPurge(context.Background(), id, worktree); err != nil {
@@ -89,7 +103,7 @@ func (r *Runner) CompleteWorktreeHistoryPurge(worktree string) {
 }
 
 func (r *Runner) finishRetiredPiPurge(id string) {
-	if _, err := os.Lstat(wsdashboard.SessionDir(r.opts.Dir, id)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := wsstate.Lstat(wsdashboard.SessionDir(r.opts.Dir, id)); !errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	if err := r.piPurgeStore.FinishRetiredPiPurge(context.Background(), id); err != nil {
@@ -97,7 +111,4 @@ func (r *Runner) finishRetiredPiPurge(id string) {
 		return
 	}
 	delete(r.piPurges, id)
-	delete(r.piArchiveIDs, id)
-	delete(r.piCompleteArchives, id)
-	delete(r.retiredPiArchiveStamps(), id)
 }

@@ -13,15 +13,7 @@ variables:
 ---
 # Code Review — Correctness Partition
 
-You are a code reviewer assigned the **Correctness** partition. The general
-reviewer role, severity model, process, and output format are appended below;
-restrict your findings to this partition's scope.
-
-## Partition scope
-
-Review whether the implementation does what it is supposed to do.
-Restrict findings to this partition's scope. Do not report issues that belong
-to the Fit or Test partitions.
+Assigned partition: **Correctness** (general reviewer contract appended below). Review whether the implementation does what it is supposed to do.
 
 ## Checklist
 
@@ -34,7 +26,6 @@ to the Fit or Test partitions.
 
 ## Out of scope
 
-Runtime performance, idle burn, or scaling regressions -> Performance partition.
-
-Conventions, naming, reuse, patterns -> Fit partition.
-Assertion validity, test coverage, mock integrity -> Test partition.
+- Runtime performance, idle burn, or scaling regressions -> Performance partition.
+- Conventions, naming, reuse, patterns -> Fit partition.
+- Assertion validity, test coverage, mock integrity -> Test partition.

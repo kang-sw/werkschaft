@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -19,10 +20,15 @@ const GitTransactionLockTimeout = 30 * time.Second
 // inspection. Hooks and in-daemon callbacks must not re-enter mutation tools.
 // This persistent type-5 Git admin file is never unlinked, preserving its inode.
 func LockGitTransaction(ctx context.Context, runner Runner, root string) (func(), error) {
-	return lockGitTransaction(ctx, runner, root, GitTransactionLockTimeout)
+	return LockGitTransactionWithMeta(ctx, runner, root, LockHolderMeta{Operation: "git.transaction", Worktree: root})
 }
 
-func lockGitTransaction(ctx context.Context, runner Runner, root string, wait time.Duration) (func(), error) {
+// LockGitTransactionWithMeta serializes mutations and publishes optional diagnostics.
+func LockGitTransactionWithMeta(ctx context.Context, runner Runner, root string, meta LockHolderMeta) (func(), error) {
+	return lockGitTransaction(ctx, runner, root, GitTransactionLockTimeout, meta)
+}
+
+func lockGitTransaction(ctx context.Context, runner Runner, root string, wait time.Duration, metadata ...LockHolderMeta) (func(), error) {
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if err := waitCtx.Err(); err != nil {
@@ -46,11 +52,27 @@ func lockGitTransaction(ctx context.Context, runner Runner, root string, wait ti
 		if err == nil {
 			err = context.DeadlineExceeded
 		}
-		return nil, fmt.Errorf("repo Git transaction: contention waiting for lock %s (wait bounded by %s): %w", lockPath, wait, err)
+		holder := FormatLockHolderMeta(lockPath)
+		if holder != "" {
+			holder = "; " + holder
+		}
+		return nil, fmt.Errorf("repo Git transaction: contention waiting for lock %s (wait bounded by %s)%s: %w", lockPath, wait, holder, err)
 	}
 	if err := waitCtx.Err(); err != nil {
 		_ = lock.Unlock()
 		return nil, err
 	}
-	return func() { _ = lock.Unlock() }, nil
+	var meta LockHolderMeta
+	if len(metadata) > 0 {
+		meta = metadata[0]
+	}
+	if meta.Operation == "" {
+		meta.Operation = "git.transaction"
+	}
+	if meta.Worktree == "" {
+		meta.Worktree = root
+	}
+	token := WriteLockHolderMeta(lockPath, meta)
+	var once sync.Once
+	return func() { once.Do(func() { ClearLockHolderMeta(lockPath, token); _ = lock.Unlock() }) }, nil
 }

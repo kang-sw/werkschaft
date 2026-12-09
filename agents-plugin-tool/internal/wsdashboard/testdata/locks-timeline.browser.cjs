@@ -570,6 +570,21 @@ async function liveRun(browser) {
     assert.doesNotMatch(insp.grid, /lock_outcome|timeout_sec/, `${tag}: raw wire keys are gone from the grid`);
     assert.equal(insp.fetch, 'fetch_status ok');
     assert.deepEqual(insp.paths, ['out/e2e/report.xml', 'out/e2e/trace.zip']);
+    // The metadata grid is valid WHATWG HTML5: a div stack holding two populated
+    // dl.lk-d-card groups whose direct div.lk-d-f children are bare dt + dd pairs.
+    const conform = await page.evaluate(() => {
+      const grid = document.querySelector('.lk-detail .lk-d-grid');
+      const cards = [...grid.querySelectorAll(':scope > dl.lk-d-card')];
+      const fields = cards.flatMap(c => [...c.querySelectorAll(':scope > div.lk-d-f')]);
+      return {
+        gridTag: grid.tagName,
+        cards: cards.length,
+        populated: cards.every(c => c.textContent.trim().length > 0),
+        validFields: fields.length > 0 && fields.every(f => f.parentElement.tagName === 'DL' && f.children.length === 2 && f.children[0].tagName === 'DT' && f.children[1].tagName === 'DD'),
+        nestedDivs: document.querySelectorAll('.lk-detail dl div div').length,
+      };
+    });
+    assert.deepEqual(conform, { gridTag: 'DIV', cards: 2, populated: true, validFields: true, nestedDivs: 0 }, `${tag}: the metadata grid is two valid dl.lk-d-card groups`);
     await page.mouse.move(2, 2);
     assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the tooltip leaves with the pointer after a re-render`);
     await shot(page, 'timeout-fetch-impl');

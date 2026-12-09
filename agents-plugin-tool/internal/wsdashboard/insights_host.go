@@ -169,7 +169,7 @@ func (d *Daemon) logInsights(format string, args ...any) {
 func (d *Daemon) insightsSession(h *insightsHost, id string) wsinsights.Session {
 	reg := h.registrations[id]
 	if d.index != nil {
-		if s, ok := d.index.Session(id); ok {
+		if s, ok := d.index.PeekSession(id); ok {
 			reg = s.Registration
 		}
 	}

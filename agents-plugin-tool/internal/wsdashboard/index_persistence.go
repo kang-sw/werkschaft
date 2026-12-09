@@ -79,9 +79,16 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		}
 		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, CountUnheldAcks: row.CountUnheldAcks, OpenAckIDs: row.OpenAckIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
-		cold := !eff.Live(now) && !row.CachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
+		parked := x.opts.OwnedParked != nil && x.opts.OwnedParked(id)
+		coldReg, cachedLive := eff, row.CachedLive
+		if parked {
+			// CachedLive includes the previous daemon's owned heartbeat, even for
+			// processless parked children. Neither projection proves activity.
+			coldReg, cachedLive, owned = x.withClosedAt(reg), false, false
+		}
+		cold := !coldReg.Live(now) && !cachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
-		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
+		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, pendingHydration: row.DirIdentity == "", observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
 		lane := x.hold(id)
 		x.lanesMu.Unlock()
@@ -126,6 +133,11 @@ func (x *Index) rowLocked(id string, entry *indexEntry) wsmeta.SessionIndexEntry
 	live, _ := json.Marshal(entry.data.LiveStores)
 	s, d := entry.session, entry.data
 	stamp := entry.dirStamp
+	// Empty identity is the existing restart retry marker, understood by older
+	// binaries too; a lightweight row must never certify its store evidence.
+	if entry.pendingHydration {
+		stamp = wsstate.DirStamp{}
+	}
 	return wsmeta.SessionIndexEntry{ReplyID: id, RegistrationJSON: raw, Hidden: s.Hidden, EndedAt: s.EndedAt, UpdatedAt: x.opts.Now().UnixNano(), HasBoard: d.HasBoard, CountPolicy: d.CountPolicy, OpenAskIDs: d.OpenAskIDs, CountUnheldAcks: d.CountUnheldAcks, OpenAckIDs: d.OpenAckIDs, Resumable: d.Resumable, Fingerprint: entry.fingerprint, NonLiveFingerprint: d.NonLiveFingerprint, LiveStoresJSON: live, SnapshotUpdatedAt: indexMillis(d.SnapshotUpdatedAt), SnapshotStaleAt: indexMillis(d.SnapshotStaleAt), CachedLive: s.Live, CachedSnapshotStale: entry.snapshotStale, DirMode: stamp.Mode, DirSize: stamp.Size, DirMtimeNS: stamp.MtimeNS, DirIdentity: stamp.Identity}
 }
 
@@ -199,7 +211,11 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 // revalidated indicates periodic deadline expiry (registrationListedRevalidate /
 // registrationListedEndedRevalidate), which must always force a disk reread
 // even when a listing stamp lags behind os.Stat.
-func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep) {
+func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep, phases ...wsstate.StartupPhase) {
+	var phase wsstate.StartupPhase
+	if len(phases) != 0 {
+		phase = phases[0]
+	}
 	x.lanesMu.Lock()
 	l := x.hold(reg.ReplyID)
 	x.lanesMu.Unlock()
@@ -233,6 +249,7 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		changed, revalidated = false, false
 	}
 	if !changed && !revalidated && (x.endedApplied(reg) || x.coldApplied(reg)) {
+		phase.Count("cached_skipped", 1)
 		x.persistAgedStamp(reg.ReplyID, stamp)
 		return
 	}
@@ -248,9 +265,14 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		statStamp := x.readIndexStamp(reg.ReplyID)
 		if statStamp == observed && agedIndexStamp(statStamp, x.opts.Now()).Identity != "" &&
 			time.Since(time.Unix(0, statStamp.MtimeNS)) >= fileCacheRacyWindow {
+			phase.Count("cached_skipped", 1)
 			return
 		}
 	}
+	if sweep != nil && sweep.initial && !x.initialActive(reg) && x.deferListed(reg, stamp, sweep, phase) {
+		return
+	}
+	phase.Count("full_reads", 1)
 	x.readLaneLocked(reg.ReplyID, true, AllLiveStores, sweep)
 	x.persistAgedStamp(reg.ReplyID, stamp)
 }
@@ -268,7 +290,8 @@ func (x *Index) persistAgedStamp(id string, stamp wsstate.DirStamp) {
 	x.persistIndex(id, false, wsstate.DirStamp{}, x.registrationSequence(id))
 }
 
-// seedSessionIndex commits the marker only after every discovered row is sound.
+// seedSessionIndex commits membership after reconciliation. Pending store
+// evidence has empty DirIdentity and remains retryable on the next boot.
 // Failed reads or writes remain eligible for a later refresh/backfill.
 func (x *Index) seedSessionIndex() {
 	if x.opts.SessionIndex == nil {

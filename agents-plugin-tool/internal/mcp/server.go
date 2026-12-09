@@ -39,6 +39,7 @@ type Server struct {
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool
+	renderWorkerForwards     bool
 	codeCatalog              codeModeCatalogCache
 	webResearchListed        atomic.Bool
 	webResearchMemoEnabled   bool
@@ -142,6 +143,7 @@ type Server struct {
 	webFetchOpts       wsweb.Options
 	webResearch        WebResearchHost
 	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
+	approvalStrategy   func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.

@@ -74,7 +74,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
 		"find . -exec rm {} +", "find . -execdir x", "find . -ok x", "find . -okdir x", "find . -delete", "find . -fprint x", "find . -fprintf x y", "find . -fls x",
 		"sort -o x y", "sort --output=x", "sort -ro x", "sort --compress-program=sh", "sort --compress=sh", "uniq a b", "uniq -c a b", "sed -i s/a/b/ f", "sed -n -i p f",
-		"sed s/a/b/ f", "sed -n 's/a/b/p' f", "sed -n '1w x' f", "sed -n '1p;2p' f", "sed -n 1p f -i", "tree -o x", "tree -ao x", "file -C", "file --compile",
+		"sed s/a/b/ f", "sed -n 's/a/b/p' f", "sed -n '1w x' f", "sed -n 1p f -i", "tree -o x", "tree -ao x", "file -C", "file --compile",
 		"rg --pre sh x", "rg --pre-glob '*' x", "rg -z x", "rg --search-zip x", "rg -nz x",
 		"git grep -nO less x", "git grep -inOless x", "git grep -nO", "git diff -nO x", "git log -mO", "file -p x", "file -bp x", "file --preserve-date x", "file --pres x",
 		"uniq names.txt", "uniq -c names.txt", "uniq - out", "uniq -- a", "uniq -c -- a b", "uniq a -b",
@@ -404,5 +404,82 @@ func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 	}
 	if strings.Contains(msg, "such as -c") {
 		t.Errorf("git -C refusal message %q still contains misleading guidance", msg)
+	}
+}
+
+func TestReadOnlyInspectionPolicy(t *testing.T) {
+	for _, line := range []string{
+		"git branch", "git branch -a -vv", "git branch --list 'feature/*'",
+		"git branch -l -- feature", "git branch --show-current",
+		"git branch --merged HEAD --no-contains HEAD --points-at HEAD",
+		"git branch --sort=-refname --format='%(refname:short)'",
+		"git branch --sort refname --format '%(refname:short)'",
+		"git branch --abbrev=8 --color=never --column=never --omit-empty",
+		"git worktree list", "git worktree list --porcelain -z",
+		"git worktree list -v --verbose", "git show-ref", "git show-ref --verify refs/heads/main",
+		"sed -n '1p;2p' f", "sed -n '265,360p;595,645p' f", "sed -n '1p ; $p' f",
+	} {
+		if err := inspectionPolicy(line); err != nil {
+			t.Errorf("%q: %v", line, err)
+		}
+	}
+	refused := []string{
+		"git status\ntouch x", "git status\ngit log", "git status\r\ngit log",
+		"git branch new", "git branch new HEAD", "git branch -a new", "git branch -- new",
+		"git branch --merged HEAD new", "git branch --sort refname new",
+		"git branch --format '%(signature)'", "git branch --sort=-signature",
+		"git branch --format='%(signature:grade)'", "git branch --sort signature:grade",
+		"git branch --list x; touch x", "git branch --list $(touch x)",
+		"git branch --list x > out", "git branch --list --format", "git branch --sort",
+		"git worktree", "git worktree list unexpected", "git worktree list --expire now",
+		"git worktree list --output=x", "git worktree list --porcelain=x",
+		"sed -n '1p;' f", "sed -n ';1p' f", "sed -n '1p;;2p' f",
+		"sed -n '1p;w /tmp/out' f", "sed -n '1p;e id' f",
+		"sed -n '1p;2s/a/b/p' f", "sed -n '1p;2d' f",
+		"sed -n '1p' -e 'w out' f", "sed -n '1p' -f script f", "sed -ni '1p' f",
+	}
+	for _, action := range []string{"add", "remove", "prune", "move", "lock", "unlock", "repair", "unknown"} {
+		refused = append(refused, "git worktree "+action)
+	}
+	for _, flag := range []string{
+		"-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "-t", "-ld", "-la", "-avd",
+		"--delete", "--move", "--copy", "--force", "--set-upstream-to=x", "--unset-upstream",
+		"--edit-description", "--track", "--no-track", "--create-reflog", "--recurse-submodules",
+		"--unknown", "--lis", "--output=x", "--show-signature",
+	} {
+		refused = append(refused, "git branch --list "+flag+" x")
+	}
+	for _, command := range []string{"q", "r x", "i x", "a x", "c x", "y/a/b/", "="} {
+		refused = append(refused, "sed -n '1p;2"+command+"' f")
+	}
+	for _, line := range refused {
+		if inspectionPolicy(line) == nil {
+			t.Errorf("unsafe line accepted: %q", line)
+		}
+	}
+}
+
+func inspectionPolicy(line string) error {
+	segs, err := parseReadOnlyLine(line)
+	if err != nil {
+		return err
+	}
+	for _, seg := range segs {
+		var argv []string
+		for _, w := range seg.words {
+			argv = append(argv, w.text)
+		}
+		if err := checkReadOnlyArgv(argv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestReadOnlyShellBoundaryWhitespace(t *testing.T) {
+	for _, line := range []string{"git status\n", "\r\ngit status\r\n", " \n git status\n\t"} {
+		if _, err := readOnlyLine(t, line); err != nil {
+			t.Errorf("%q: %v", line, err)
+		}
 	}
 }

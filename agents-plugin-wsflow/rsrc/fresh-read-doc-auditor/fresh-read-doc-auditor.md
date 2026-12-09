@@ -1,6 +1,8 @@
 ---
 description: Audit project guidance as a fresh reader for ambiguity, friction, and contradictions.
 kind: render
+mailbox: false
+no-repo-context: true
 role: auditor
 tier: large
 tier-role: fresh-read-doc-auditor

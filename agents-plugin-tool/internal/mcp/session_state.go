@@ -519,7 +519,11 @@ func implementFinalActionInstruction(verdict implementTodoVerdict) string {
 	if !verdict.NeedReview {
 		verification = "Apply the impl-playbook unchanged-input verification rule; after documentation-only commits run affected checks. Per-phase review did not run (review_phase off); state that skip in the report's omitted: field so the reader knows to review the diff"
 	}
-	return fmt.Sprintf("Record and commit ### Result (<short-hash>) - YYYY-MM-DD for each completed in-scope phase. Only when every phase has a ### Result, call tickets.close(stem: <stem>, status: \"done\") and commit the closure. %s. Complete the merge todo to verify the retained-branch handoff without merging from the worker, then write the terminal report with the retained branch, commit range, and merge_confirm: %s to the lead.", verification, implementMergeConfirmText(verdict.BranchPlan))
+	result := ""
+	if verdict.RouteFactsStatus != "ad-hoc" {
+		result = "Record and commit ### Result (<short-hash>) - YYYY-MM-DD for each completed in-scope phase. Only when every phase has a ### Result, call tickets.close(stem: <stem>, status: \"done\") and commit the closure. "
+	}
+	return result + fmt.Sprintf("%s. Complete the merge todo to verify the retained-branch handoff without merging from the worker, then write the terminal report with the retained branch, commit range, and merge_confirm: %s to the lead.", verification, implementMergeConfirmText(verdict.BranchPlan))
 }
 
 // Keep the installed todo key stable while making it a lead handoff.

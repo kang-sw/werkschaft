@@ -34,6 +34,7 @@ func TestSessionIndexOfflineWritersReconciledBeforeLoaded(t *testing.T) {
 	}
 	first := NewIndex(opts)
 	first.Refresh()
+	first.Settle() // The persisted fixture includes completed store hydration.
 	snap := loadIndexSnapshot(t, meta)
 	// All mutations ignore session_index, just as an old binary/standalone MCP
 	// and holder_exit do while the current daemon is offline.
@@ -99,8 +100,14 @@ func TestSessionIndexOfflineWritersReconciledBeforeLoaded(t *testing.T) {
 		t.Fatal("runner ClosedAt overlay missed")
 	}
 	for _, id := range []string{"modified", "visibility", "active", "owned", "closed", "offlinecreated"} {
-		if !reconciled[id] || source.readCounts()[id] != 1 {
-			t.Fatalf("%s not verified before Loaded: reconcile=%t reads=%v", id, reconciled[id], source.readCounts())
+		if !reconciled[id] {
+			t.Fatalf("%s registration not reconciled before Loaded", id)
+		}
+	}
+	x.Settle() // Cold store reads follow the whole-registry reconciliation above.
+	for _, id := range []string{"modified", "visibility", "active", "owned", "closed", "offlinecreated"} {
+		if source.readCounts()[id] != 1 {
+			t.Fatalf("%s not hydrated: reads=%v", id, source.readCounts())
 		}
 	}
 	if source.readCounts()["unchanged"] != 0 {
@@ -109,7 +116,8 @@ func TestSessionIndexOfflineWritersReconciledBeforeLoaded(t *testing.T) {
 	if _, ok := loadIndexSnapshot(t, meta).SessionIndex["deleted"]; ok {
 		t.Fatal("crash orphan persisted")
 	}
-	// The public readiness barrier must include both hydration and offline reads.
+	// The public readiness barrier must include all offline registry changes.
+	x.Close()
 	if err := meta.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +193,7 @@ func TestSessionIndexInvalidHydrationAndUnseededRestart(t *testing.T) {
 		t.Fatal("partly seeded rows hydrated")
 	}
 	x.Refresh()
+	x.Settle() // The marker covers membership; full backfill drains afterwards.
 	if source.readCounts()["unseeded"] != 1 || !loadIndexSnapshot(t, meta).SessionIndexSeeded {
 		t.Fatal("unseeded restart skipped full backfill")
 	}
@@ -203,6 +212,7 @@ func TestSessionIndexHydrationPreservesStartupHookRead(t *testing.T) {
 	opts := IndexOptions{Dir: dir, Source: source, SessionIndex: meta}
 	first := NewIndex(opts)
 	first.Refresh()
+	first.Settle() // The persisted fixture includes completed store hydration.
 	snap := loadIndexSnapshot(t, meta)
 	source.set(reg.ReplyID, SessionData{Fingerprint: "new startup evidence"})
 	next := NewIndex(opts)

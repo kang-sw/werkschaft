@@ -4,12 +4,26 @@ package wswhiteboard
 // Panel versions for a DB tail can be numbered backwards from Panels.Count;
 // the persisted topic summary therefore needs no row per historical entry.
 func selectTopicFacts(f topicFacts, entries []Entry) topicFacts {
+	var replies map[string]replyPairFact
+	var embeds map[string]string
 	versions := map[string]panelVersionFact{}
 	created := map[string][]int{}
 	first := map[int]string{}
 	changed := map[int]bool{}
 	inputs := map[int][]inputHeader{}
 	for _, e := range entries {
+		if v, ok := f.Stream.Replies[e.ID]; ok {
+			if replies == nil {
+				replies = map[string]replyPairFact{}
+			}
+			replies[e.ID] = v
+		}
+		if id := f.Stream.Embeds[e.ID]; id != "" {
+			if embeds == nil {
+				embeds = map[string]string{}
+			}
+			embeds[e.ID] = id
+		}
 		if v, ok := f.Stream.Versions[e.ID]; ok {
 			versions[e.ID] = v
 		}
@@ -22,6 +36,7 @@ func selectTopicFacts(f topicFacts, entries []Entry) topicFacts {
 			inputs[e.Seq] = h
 		}
 	}
+	f.Stream.Replies, f.Stream.Embeds = replies, embeds
 	f.Stream.Versions = versions
 	f.Timeline.CreatedAt = created
 	f.Timeline.FirstBatch = first

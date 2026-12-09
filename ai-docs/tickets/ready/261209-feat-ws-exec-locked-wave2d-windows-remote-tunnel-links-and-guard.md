@@ -212,6 +212,24 @@ Implement the transport, bootstrap, SFTP path, and profile-schema foundation req
      - SFTP Windows path normalization (`E:\a\b`, `E:/a b/c`, `/posix/path`, control-char rejection).
    - `GOOS=windows GOARCH=amd64 go test -c` on affected packages + `GOOS=windows GOARCH=amd64 go vet ./...`.
 
+### Result (0795047d) - 2026-12-09
+
+- **Landed (`4b3d342c`, `0795047d`):**
+  - Added the 8 additive T0 `exec.lock_profiles` fields (`control_transport`, `remote_links`, `remote_env`, `max_cpu_count`, `guard_processes`, `guard_override_file`, `fetch_excludes`, `fetch_includes`), null-rejection entries, and validators in `agents-plugin-tool/internal/wslockremote/profile.go` (preserving lenient `ParseProfiles` reads and strict `ValidateProfilesJSON` writes), plus updated `internal/mcp/config_registry.go`, all 11 locales in `internal/wsi18n/supplemental/exec_lock_profiles.json`, and `ai-docs/manuals/ws-mcp.md`.
+  - Added Option A loopback control tunnel support (`--listen-loopback` / `--accept-ttl` on `lock-remote-worker`, single-accept `127.0.0.1:0` listener with 32-byte `crypto/rand` token verified via `crypto/subtle.ConstantTimeCompare`, shared `dialLockRemoteWorker` helper in `agents-plugin-tool/cmd/ws-mcp/lock_remote_tunnel.go` reused by both `lock_remote_controller.go` and `lock_remote_inspect.go`, Windows auto-selection, bounded readiness/local-port TOCTOU retry, exit-2 `upgrade remote_bin_path` error, and reaped worker/forwarder cleanup).
+  - Replaced `cmd.exe`-only Windows bootstrap invocations with UTF-16LE base64 `powershell -NoProfile -NonInteractive -EncodedCommand` helpers in `agents-plugin-tool/cmd/ws-mcp/lock_remote_bootstrap_windows_commands.go`, cached additive resolved `CacheRoot` in `lockPlatformHint` (preserving matching `CacheRoot`/`Arch` when `os_hint` matches and triggering probe/bootstrap before the first worker launch when uncached rather than passing raw `%LOCALAPPDATA%`), and switched Windows bootstrap binary upload from `scp -O` to `wslockremote.SFTPUploadFile`.
+  - Added host-OS-independent Windows OpenSSH SFTP drive-letter path normalization (`NormalizeSFTPRemotePath`, `sftpJoinRemote`, `sftpQuoteRemote`) in `agents-plugin-tool/internal/wslockremote/sftp_path.go` and applied it to remote targets in `sync_sftp.go`.
+- **Deviations / Decisions:**
+  - Named cross-platform Windows command builder `lock_remote_bootstrap_windows_commands.go` (avoiding Go's implicit `*_windows.go` GOOS filter so Linux controllers compile).
+  - Used `[System.IO.Directory]::CreateDirectory(...) | Out-Null` for `windowsBootstrapMkdir` because Windows PowerShell 5.1 `New-Item` lacks `-LiteralPath` (kept `-LiteralPath` on hash, install, and cleanup).
+  - Pre-existing cosmetic drift noted: `internal/wslock/outcome.go` already defines 7 `ValidOutcome` constants (`OutcomeReleased` rank 1 through `OutcomeTimeout`/`OutcomeFenced` rank 4) matching the intended precedence; ticket prose referencing "six"/"rank 1"/"rank 3" was left intact.
+- **Verification (`w5090`):**
+  - `GOMAXPROCS=4 go test -p 2 -short -race -count=1 ./internal/wslock/... ./internal/wslockremote/... ./internal/wsconfig/... ./internal/wsi18n/...` — PASS (`42.204s`, `97.483s`, `23.585s`, `105.455s`; `exec_sincere-deputy-request`).
+  - `python3 scripts/generate-package-assets.py && GOMAXPROCS=4 go test -p 2 -short -race -count=1 -run 'LockProfile|ExecLocked|ExecProbe|Settings|Manifest' ./internal/mcp/...` — PASS (`4.384s`; `exec_mummy-wound-language`).
+  - Targeted `cmd/ws-mcp` tunnel/bootstrap/inspect tests (`exec_bankable-monorail-dweeb`: PASS `4.895s`; post-mkdir rerun `exec_nervous-overprice-duller`: PASS `3.243s`).
+  - `GOMAXPROCS=4 go test -p 2 -short -count=1 -run '^TestTestwaitRatchet$' ./internal/wstestutil` — PASS (`1.411s`; `exec_mummy-wound-language`).
+  - `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wslock ./internal/wslockremote ./internal/mcp ./cmd/ws-mcp` and `GOOS=windows GOARCH=amd64 go vet ./...` — PASS (`exec_sincere-deputy-request`).
+
 ### Phase 2: Windows Worker Runtime (`remote_links`, `max_cpu_count`, `remote_env`, `guard_processes`, Filtered `tar_pull`) & Live Acceptance Gate
 
 Build on Phase 1's Windows transport, bootstrap, and profile schema to deliver all runtime capabilities and complete the live Windows acceptance gate:
