@@ -544,7 +544,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T03:05:41Z"
+        "touched_at": "2026-12-09T03:06:22Z",
+        "impl": {
+          "branch": "impl/develop/afar-audio-palm"
+        }
       }
     },
     "261209-feat-ws-exec-locked-wave2c-sftp-hash-skip-single-file-sync-and-ux": {
