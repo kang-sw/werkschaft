@@ -147,6 +147,7 @@ type AuditViewReader interface {
 
 // Options configures a Runner.
 type Options struct {
+	EscalationClock EscalationClock
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
 	// outside replay. They must be non-blocking and never re-enter c.do.
 	OnLeadBusy        func(replyID string)
@@ -447,6 +448,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	escalations              *RootEscalationBroker
 	mini                     *MiniManager // bound once after startup, before serving requests
 	computerUse              wscomputeruse.Manager
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon

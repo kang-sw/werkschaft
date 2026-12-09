@@ -97,6 +97,11 @@ type conv struct {
 	// approvals are a lead's waiting tool permission prompts, oldest first;
 	// activeMode and bgTasks are what its harness last reported.
 	approvals []ApprovalRequest
+	// Process-local escalation state, guarded by mu, never persisted.
+	procGen               uint64
+	foldedApprovals       map[string]ApprovalRequest
+	reattachPendingDeny   map[string]ApprovalRequest
+	workerApprovalProfile *Profile
 	// execAnswers are the daemon-owned exec approvals among approvals
 	// (ApproveExec) by request id, each with the channel its waiting call
 	// reads; loop-owned.

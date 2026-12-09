@@ -364,6 +364,7 @@ func (c *conv) replayDone(lost bool) {
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
+	c.denyReattachedApprovals()
 	// Agy native rows end their observation here, whatever the turn state
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)

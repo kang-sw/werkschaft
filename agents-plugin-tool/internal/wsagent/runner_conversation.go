@@ -13,6 +13,9 @@ import (
 
 func (r *Runner) Close() {
 	r.once.Do(func() {
+		if r.escalations != nil {
+			r.escalations.Close()
+		}
 		// No live-context round may fire into a closing runner.
 		r.stopCompanionLive()
 		r.mu.Lock()

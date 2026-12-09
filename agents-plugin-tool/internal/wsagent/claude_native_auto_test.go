@@ -46,7 +46,7 @@ func TestClaudeNativeAutoArgs(t *testing.T) {
 		}
 	}
 	worker := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
-	worker.ApprovalStrategy = ApprovalStrategyNativeAuto
+	worker.ApprovalStrategy = ApprovalStrategyManual
 	args, err = claudeArgs(worker)
 	if err != nil {
 		t.Fatal(err)

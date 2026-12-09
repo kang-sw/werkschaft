@@ -42,6 +42,8 @@ type registrationBackend interface {
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
 	ApprovalStrategy ApprovalStrategy
+	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
+	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
 	DaemonVersion string
 	// Root is the conversation's working root: the child's working
@@ -432,6 +434,12 @@ type ApprovalRequest struct {
 	// AgentID names the subagent whose tool call asks; empty is the lead.
 	AgentID   string `json:"agent_id,omitempty"`
 	StartedAt int64  `json:"started_at,omitempty"`
+	// DeadlineAt is the server deadline in Unix milliseconds, like StartedAt.
+	DeadlineAt     int64          `json:"deadline_at,omitempty"`
+	EscalationKind EscalationKind `json:"escalation_kind,omitempty"`
+	SourceConvID   string         `json:"source_conv_id,omitempty"`
+	SourceLabel    string         `json:"source_label,omitempty"`
+	Nonce          string         `json:"nonce,omitempty"`
 }
 
 // Harness states (Event.HarnessState), under the names Claude Code's

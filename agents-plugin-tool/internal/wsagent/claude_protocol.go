@@ -17,12 +17,15 @@ import (
 // A line a subagent wrote (parent_tool_use_id set) is not the lead's: its
 // text and tool calls stay out of the lead's reply and batches.
 type claudeMapper struct {
-	toolInputs     map[string]json.RawMessage
-	deniedToolUses map[string]struct{}
-	deniedTuples   map[string]struct{}
-	spec           StartSpec
-	now            func() time.Time
-	batches        batchTracker
+	// observedAutoWorker permits control-channel recovery without proving that
+	// the held process launched with today's native-auto allowlist.
+	observedAutoWorker bool
+	toolInputs         map[string]json.RawMessage
+	deniedToolUses     map[string]struct{}
+	deniedTuples       map[string]struct{}
+	spec               StartSpec
+	now                func() time.Time
+	batches            batchTracker
 	// tasks are the subagent task ids started and not yet ended.
 	tasks map[string]bool
 	// wakeTasks retains task identity past task_updated's terminal state:

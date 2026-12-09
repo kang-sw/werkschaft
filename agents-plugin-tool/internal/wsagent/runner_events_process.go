@@ -18,6 +18,7 @@ func (c *conv) processExited() {
 }
 
 func (c *conv) processExitedWithoutRecovery() {
+	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
@@ -99,6 +100,7 @@ func (c *conv) notifyProcessCrash() {
 // processGone handles a rejoin whose holder no longer exists: the process
 // ended with it while no daemon ran.
 func (c *conv) processGone() {
+	c.escalationProcessEnded()
 	proc := c.proc
 	c.events = nil
 	if hp, ok := proc.(holderProcess); ok {
@@ -263,6 +265,7 @@ func (c *conv) releaseHolder(proc Process) {
 
 // stopProcess ends the process, if any; a running turn ends with it.
 func (c *conv) stopProcess(reason string) {
+	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {

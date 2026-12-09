@@ -43,12 +43,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return m.initialized(l)
 		}
 	case "control_request":
-		if m.lead() {
+		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker {
 			return m.approval(l, now, replies)
 		}
 	case "control_cancel_request":
 		// The harness withdrew a prompt: it is settled with no answer.
-		if m.lead() && l.RequestID != "" {
+		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker) && l.RequestID != "" {
 			for toolUse, id := range m.approvals {
 				if id == l.RequestID {
 					delete(m.approvals, toolUse)
@@ -84,6 +84,15 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			if m.lead() {
 				return m.leadInit(init, replies)
 			}
+			if init.PermissionMode == "auto" {
+				m.observedAutoWorker = true
+			}
+			checkedSpec := m.spec
+			if replayInit && m.observedAutoWorker {
+				// Validate the original process's mode without enabling auto
+				// classification in the runner after a daemon restart.
+				checkedSpec.ApprovalStrategy = ApprovalStrategyNativeAuto
+			}
 			checked := init
 			if replayInit && m.spec.WSMCP != nil {
 				// A re-adopted holder replays the init validated by the old
@@ -93,7 +102,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 					return strings.HasPrefix(tool, "mcp__ws__")
 				})
 			}
-			if err := checkClaudeInit(checked, m.spec); err != nil {
+			if err := checkClaudeInit(checked, checkedSpec); err != nil {
 				return []Event{{Fatal: err}}
 			}
 			// A worker runs the same control channel as a lead: its window
@@ -104,6 +113,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				m.askContextUsage(replies)
 			}
 			out := []Event{m.harnessReport(init)}
+			if init.PermissionMode != "" {
+				out = append(out, Event{PermissionMode: init.PermissionMode})
+			}
 			if init.SessionID != "" {
 				out = append(out, Event{SessionID: init.SessionID})
 			}

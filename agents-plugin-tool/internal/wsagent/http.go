@@ -177,6 +177,7 @@ type sleepIdleRequest struct {
 }
 
 type approvalRequest struct {
+	Nonce    string `json:"nonce,omitempty"`
 	Behavior string `json:"behavior"`
 	Message  string `json:"message"`
 }
@@ -535,7 +536,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, badRequest("behavior must be \"allow\" or \"deny\"; got %q", body.Behavior))
 			return
 		}
-		st, err := r.AnswerApproval(id, strings.TrimPrefix(action, "approvals/"), body.Behavior == "allow", body.Message)
+		st, err := r.AnswerApprovalWithNonce(id, strings.TrimPrefix(action, "approvals/"), body.Behavior == "allow", body.Message, body.Nonce)
 		writeAnswer(w, http.StatusOK, view(st), err)
 	default:
 		http.Error(w, "unknown agent route", http.StatusNotFound)

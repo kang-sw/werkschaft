@@ -169,6 +169,14 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
+	c.setStatus(func() { c.launchedNativeAuto = false })
+	installed := false
+	defer func() {
+		if !installed {
+			c.setStatus(func() { c.launchedNativeAuto = false })
+		}
+	}()
+
 	c.sessionConfirmed, c.resumeInputs = false, nil
 	// Restore the sandbox from the persisted prompt as well as the additive
 	// record field. Read once per daemon, including holder reattachment.
@@ -275,7 +283,12 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			return err
 		}
 	}
+	strategy := ApprovalStrategyManual
+	if !attach {
+		strategy = c.r.derivedChildApprovalStrategy(rec, def, level)
+	}
 	spec := StartSpec{
+		ApprovalStrategy: strategy,
 		WebResearchOnly:  rec.WebResearchOnly,
 		DaemonVersion:    c.r.opts.DaemonVersion,
 		Root:             rec.Root,
@@ -409,6 +422,23 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
 		c.decideFSCutover(rec, def, &spec, level)
 	}
+	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
+		// Workers already use exact, profile-authorized canonical ws tool names.
+		// Unlike lead server-wide grants, these need no catalog expansion.
+		for _, name := range def.WSTools {
+			if IsNativeAutoIndirectBlockedExec(name) {
+				continue
+			}
+			rule := claudeMCPToolName(ReservedMCPServer, name)
+			if err := claudeValidateNativeAutoWSRules([]string{rule}); err != nil {
+				return err
+			}
+			spec.NativeAutoAllowedTools = append(spec.NativeAutoAllowedTools, rule)
+		}
+		if len(spec.NativeAutoAllowedTools) == 0 {
+			return errors.New("native auto requires an explicit worker MCP tool allowlist")
+		}
+	}
 	c.agyLog = nil
 	if !refused && c.r.lifecycle(rec.Backend).WorkerLog {
 		c.agyLog = c.newAgyLog(rec)
@@ -453,7 +483,16 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		return err
 	}
-	c.setStatus(func() { c.proc = proc })
+	c.setStatus(func() {
+		c.proc = proc
+		c.procGen++
+		c.workerApprovalProfile = &def
+		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
+	})
+	installed = true
+	if c.r.escalations != nil {
+		c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)
+	}
 	c.events = proc.Events()
 	if durable && spec.MCPSession != nil {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)

@@ -136,6 +136,17 @@ func (c *conv) handle(ev Event) {
 	case ev.PermissionDenial != nil:
 		if !quiet {
 			c.emitPermissionDenial(ev.PermissionDenial)
+			if !c.replaying && !c.rec.Lead && c.isLaunchedNativeAuto() && c.r.escalations != nil {
+				rec := c.record()
+				if rootID, ok := c.r.rootConversationID(rec); ok {
+					notice := *ev.PermissionDenial
+					notice.ChildID, notice.ChildLabel = rec.ReplyID, childEscalationLabel(rec)
+					adapter, err := DefaultEscalationAdapterRegistry().Adapter("claude_child", c.r.escalations)
+					if err == nil {
+						_ = adapter.Submit(EscalationSubmission{Kind: EscalationNoticeOnly, RootConvID: rootID, Notice: &notice})
+					}
+				}
+			}
 		}
 	case ev.Card != nil:
 		if !quiet {
@@ -175,6 +186,9 @@ func (c *conv) handle(ev Event) {
 		c.wrapTurnSeen = c.wrapTurnSeen || (c.wrapHold && !quiet)
 		c.beginTurn(quiet)
 	case ev.TurnEnd:
+		if !c.replaying {
+			c.cancelFoldedTurn()
+		}
 		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
 			return
 		}
@@ -242,6 +256,7 @@ func (c *conv) handle(ev Event) {
 	case ev.Approval != nil:
 		c.addApproval(*ev.Approval, quiet)
 	case ev.ApprovalDone != "":
+		c.cancelFoldedApproval(ev.ApprovalDone)
 		c.dropApproval(ev.ApprovalDone, quiet)
 		c.forgetAnswered(ev.ApprovalDone)
 	case ev.ReportedModel != "":

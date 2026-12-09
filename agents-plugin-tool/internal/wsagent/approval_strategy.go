@@ -64,7 +64,7 @@ func (r *Runner) configuredLeadApprovalStrategy(rec Record, dir string) Approval
 
 func (c *conv) effectiveApprovalStrategy() ApprovalStrategy {
 	c.mu.Lock()
-	rec, active, process, launched := c.rec, c.activeMode, c.proc != nil, c.launchedNativeAuto
+	rec, active, process, launched, def := c.rec, c.activeMode, c.proc != nil && !c.closed, c.launchedNativeAuto, c.workerApprovalProfile
 	c.mu.Unlock()
 	if !process || !launched || (active != "" && active != "auto") {
 		return ApprovalStrategyManual
@@ -72,5 +72,70 @@ func (c *conv) effectiveApprovalStrategy() ApprovalStrategy {
 	if rec.Lead {
 		return c.r.configuredLeadApprovalStrategy(rec, c.dir)
 	}
+	if def != nil {
+		level, explicit, err := c.r.cachedPermissionSelection(rec.ReplyID, c.dir)
+		level, _, err = resolveWorkerPermission(*def, level, explicit, err)
+		if err == nil {
+			return c.r.derivedChildApprovalStrategyWithProfiles(rec, *def, level, false, map[string]bool{})
+		}
+	}
 	return ApprovalStrategyManual
+}
+
+func (c *conv) isLaunchedNativeAuto() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.launchedNativeAuto
+}
+
+// Launches resolve current profiles. Live MCP checks reuse the running
+// processes' profile ceilings and cached selections, with zero profile I/O.
+func (r *Runner) derivedChildApprovalStrategy(rec Record, def Profile, level PermissionLevel) ApprovalStrategy {
+	return r.derivedChildApprovalStrategyWithProfiles(rec, def, level, true, map[string]bool{})
+}
+
+func (r *Runner) derivedChildApprovalStrategyWithProfiles(rec Record, def Profile, level PermissionLevel, refresh bool, seen map[string]bool) ApprovalStrategy {
+	if rec.Lead || rec.Parent == nil || rec.CompanionRole != "" || rec.WebResearchOnly || !r.supportsNativeClassification(rec.Backend) || level != PermissionWorkdirWrite || !claudeProfileToolsAllUnscoped(def.Tools) || seen[rec.ReplyID] {
+		return ApprovalStrategyManual
+	}
+	seen[rec.ReplyID] = true
+	parent := r.resident(rec.Parent.ReplyID)
+	if parent == nil {
+		return ApprovalStrategyManual
+	}
+	parent.mu.Lock()
+	parentRec, parentDef, dir, closed := parent.rec, parent.workerApprovalProfile, parent.dir, parent.closed
+	parent.mu.Unlock()
+	if closed || seen[parentRec.ReplyID] {
+		return ApprovalStrategyManual
+	}
+	if parentRec.Parent == nil {
+		if !parentRec.Lead {
+			return ApprovalStrategyManual
+		}
+		return r.configuredLeadApprovalStrategy(parentRec, dir)
+	}
+	if refresh {
+		rp, err := r.resolve(parentRec.Profile, parentRec.Root)
+		if err != nil || rp.Definition.Backend != parentRec.Backend {
+			return ApprovalStrategyManual
+		}
+		parentDef = &rp.Definition
+	}
+	if parentDef == nil {
+		return ApprovalStrategyManual
+	}
+	var parentLevel PermissionLevel
+	var err error
+	if refresh {
+		parentLevel, _, err = r.workerPermission(parentRec, *parentDef, dir)
+	} else {
+		var explicit bool
+		parentLevel, explicit, err = r.cachedPermissionSelection(parentRec.ReplyID, dir)
+		parentLevel, _, err = resolveWorkerPermission(*parentDef, parentLevel, explicit, err)
+	}
+	if err != nil {
+		return ApprovalStrategyManual
+	}
+	return r.derivedChildApprovalStrategyWithProfiles(parentRec, *parentDef, parentLevel, refresh, seen)
 }

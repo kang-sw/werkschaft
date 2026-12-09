@@ -228,17 +228,8 @@ func claudeLeadArgs(spec StartSpec) ([]string, error) {
 		if len(allowed) == 0 {
 			return nil, fmt.Errorf("native auto requires an explicit MCP tool allowlist")
 		}
-		prefix := "mcp__" + claudeNamePart(ReservedMCPServer) + "__"
-		for _, rule := range allowed {
-			// Exact per-tool names only: broad rules could pre-allow exec
-			// without passing through the native classifier.
-			if !strings.HasPrefix(rule, prefix) || rule == prefix || claudeNamePart(rule) != rule {
-				return nil, fmt.Errorf("native auto requires exact MCP tool rules: %q", rule)
-			}
-			canonical := strings.ReplaceAll(strings.TrimPrefix(rule, prefix), "_", ".")
-			if IsNativeAutoIndirectBlockedExec(canonical) {
-				return nil, fmt.Errorf("native auto cannot pre-allow %s", canonical)
-			}
+		if err := claudeValidateNativeAutoWSRules(allowed); err != nil {
+			return nil, err
 		}
 		return append(args, append([]string{"--allowedTools"}, allowed...)...), nil
 	}
@@ -382,8 +373,51 @@ func claudeWebResearchArgs(spec StartSpec) []string {
 	return append(args, "--allowedTools", "WebSearch", "WebFetch")
 }
 
+// claudeProfileToolsAllUnscoped admits only exact native tool tokens. An
+// empty set is safe because claudeArgs always emits --tools, including "".
+func claudeProfileToolsAllUnscoped(tools []string) bool {
+	for _, tool := range tools {
+		if !toolBasePattern.MatchString(tool) || tool == "default" {
+			return false
+		}
+	}
+	return true
+}
+
+func claudeValidateNativeAutoWSRules(rules []string) error {
+	prefix := "mcp__" + claudeNamePart(ReservedMCPServer) + "__"
+	for _, rule := range rules {
+		if !strings.HasPrefix(rule, prefix) || rule == prefix || claudeNamePart(rule) != rule {
+			return fmt.Errorf("native auto requires exact MCP tool rules: %q", rule)
+		}
+		canonical := strings.ReplaceAll(strings.TrimPrefix(rule, prefix), "_", ".")
+		if IsNativeAutoIndirectBlockedExec(canonical) {
+			return fmt.Errorf("native auto cannot pre-allow %s", canonical)
+		}
+	}
+	return nil
+}
+
 // claudeArgs is the claude command line for spec, without the executable.
 func claudeArgs(spec StartSpec) ([]string, error) {
+	if spec.Lead == nil && spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		if spec.WebResearchOnly || spec.Ephemeral || !claudeProfileToolsAllUnscoped(spec.Profile.Tools) {
+			return nil, fmt.Errorf("native auto requires a persistent worker with unscoped profile tools")
+		}
+		if spec.WSMCP != nil && len(spec.NativeAutoAllowedTools) == 0 {
+			return nil, fmt.Errorf("native auto requires an explicit MCP tool allowlist")
+		}
+		if err := claudeValidateNativeAutoWSRules(spec.NativeAutoAllowedTools); err != nil {
+			return nil, err
+		}
+		for _, rule := range claudeAllowedRules(spec) {
+			if strings.HasPrefix(rule, "mcp__ws") {
+				if err := claudeValidateNativeAutoWSRules([]string{rule}); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	if spec.WebResearchOnly {
 		return claudeWebResearchArgs(spec), nil
 	}
@@ -425,6 +459,10 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 		"--tools", strings.Join(bases, ","),
 		"--permission-mode", "dontAsk",
 	}
+	if spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		args[slices.Index(args, "--permission-mode")+1] = "auto"
+		args = append(args, "--permission-prompt-tool", "stdio")
+	}
 	for _, dir := range p.PluginPaths(spec.Root) {
 		args = append(args, "--plugin-dir", dir)
 	}
@@ -454,7 +492,8 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 // claudeAllowedRules are the permission rules the child runs without a
 // prompt: the profile's tool entries, its ws tools (restricted to
 // ChildSafeWSTools when launched at PermissionReadOnly), and every tool of its
-// own MCP servers. dontAsk denies everything else.
+// own MCP servers. Manual workers use dontAsk; native-auto workers use
+// the explicit ws catalog so protected exec calls reach the classifier.
 func claudeAllowedRules(spec StartSpec) []string {
 	rules := append([]string{}, spec.Profile.Tools...)
 	if spec.FSCutover {
@@ -463,7 +502,9 @@ func claudeAllowedRules(spec StartSpec) []string {
 			return slices.Contains(removed, ToolBase(entry))
 		})
 	}
-	if spec.WSMCP != nil {
+	if spec.WSMCP != nil && spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		rules = append(rules, spec.NativeAutoAllowedTools...)
+	} else if spec.WSMCP != nil {
 		wsTools := spec.Profile.WSTools
 		if spec.PermissionLevel == PermissionReadOnly {
 			wsTools = childSafeWSToolsFor(spec.Profile)
@@ -680,8 +721,12 @@ func checkClaudeInit(init claudeInit, spec StartSpec) error {
 		}
 		return fmt.Errorf("launch refused: claude loaded plugin %q (%s) outside the profile", pl.Name, pl.Path)
 	}
-	if init.PermissionMode != "dontAsk" {
-		return fmt.Errorf("launch refused: claude runs in permission mode %q, not dontAsk", init.PermissionMode)
+	mode := "dontAsk"
+	if spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		mode = "auto"
+	}
+	if init.PermissionMode != mode {
+		return fmt.Errorf("launch refused: claude runs in permission mode %q, not %s", init.PermissionMode, mode)
 	}
 	return nil
 }
