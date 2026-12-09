@@ -103,7 +103,7 @@ func accessExempt(r *http.Request) bool {
 		return r.Method == http.MethodGet && loopbackExemptCaller(r)
 	case ProxyHTTPPath:
 		return loopbackExemptCaller(r) // any method: the route answers 405 itself
-	case "/shutdown", FullStopPath, "/nudge", companionChangedPath, LockWakePath:
+	case "/shutdown", FullStopPath, "/nudge", companionChangedPath, LockWakePath, LockTelemetryPath:
 		return r.Method == http.MethodPost && loopbackExemptCaller(r)
 	case wscred.TokenRoutePath, credentialChangePath, EndpointChangePath:
 		// The token route checks the session bearer, the change route the
