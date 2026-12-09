@@ -103,13 +103,17 @@ type TierBundleRename struct {
 
 // SyncTierRoutingBadges keeps structured[ItemAgentTierRoutingBadges] in step
 // with structured[ItemAgentTierRouting] inside the locked read-modify-write
-// of the Global config file that just set or removed the routing value: a
-// rename moves the From entry to To (unless To already has one), and every
-// entry whose slug is no longer a stored Global bundle is dropped, so a
-// recreated slug never inherits an orphaned badge. Entries are moved as raw
-// JSON, preserving fields a newer binary wrote. A routing value that does not
-// parse leaves the badges untouched. The key is removed when no entry is left.
-func SyncTierRoutingBadges(structured map[string]json.RawMessage, rename *TierBundleRename) {
+// of the Global config file that just set or removed the routing value. prior
+// is the routing value stored before this write (nil: unknown). In order:
+// entries whose slug was not a bundle of prior are dropped as orphans (left by
+// an older binary's edit, so a recreated slug never inherits one); a rename
+// moves the From entry onto To; every entry whose slug is not a bundle of the
+// new value is dropped. A caller that also replaces the badges in the same
+// write stores its validated value after this call. Entries are moved as raw
+// JSON, preserving fields a newer binary wrote. A new routing value that does
+// not parse leaves the badges untouched; an unparseable prior skips only the
+// orphan pass. The key is removed when no entry is left.
+func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.RawMessage, rename *TierBundleRename) {
 	raw, ok := structured[ItemAgentTierRoutingBadges]
 	if !ok {
 		return
@@ -123,11 +127,19 @@ func SyncTierRoutingBadges(structured map[string]json.RawMessage, rename *TierBu
 		return
 	}
 	changed := false
+	if prior != nil {
+		if before, perr := ParseTierRouting(prior); perr == nil {
+			for slug := range entries {
+				if _, existed := before.Bundles[slug]; !existed {
+					delete(entries, slug)
+					changed = true
+				}
+			}
+		}
+	}
 	if rename != nil {
 		if entry, has := entries[rename.From]; has {
-			if _, taken := entries[rename.To]; !taken {
-				entries[rename.To] = entry
-			}
+			entries[rename.To] = entry
 			delete(entries, rename.From)
 			changed = true
 		}
