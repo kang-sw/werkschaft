@@ -139,7 +139,7 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 
 // whiteboardFirstDirective is what a message sent with the composer's
 // whiteboard-only toggle on adds to the model's input.
-const whiteboardFirstDirective = "The user reads your output through the whiteboard only. Record every response, progress note, and explanation on the relevant topic with wb:log or wb:panel, and keep plain-text output to a minimum."
+const whiteboardFirstDirective = "The user reads your output through the whiteboard only. Use wb:log for status milestones, wb:reply for brief direct answers (~1 paragraph), and wb:panel for longer explanations or durable content; keep plain-text output to a minimum."
 
 // ambientWithDirective joins directive into block, an already rendered
 // ambient block (empty when none), keeping a single <ws-ambient> element.

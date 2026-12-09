@@ -26,7 +26,7 @@ const (
 
 // whiteboardOnlyAdvisory is staged, once, after a whiteboard-only turn that
 // answered in plain text without touching the board.
-const whiteboardOnlyAdvisory = "Your previous turn answered in plain text, but the user reads your output through the whiteboard only, and the board did not change. Put responses and progress notes on the relevant topic with wb:log or wb:panel, and keep plain-text output to a one-line acknowledgement."
+const whiteboardOnlyAdvisory = "Your previous turn answered in plain text, but the user reads your output through the whiteboard only, and the board did not change. Put status milestones in wb:log, brief direct answers (~1 paragraph) in wb:reply, and longer explanations in wb:panel; keep plain-text output to a one-line acknowledgement."
 
 // userOriginEntry reports whether e is a message the user typed into the
 // composer. The inbox also carries what the runner and daemon write for

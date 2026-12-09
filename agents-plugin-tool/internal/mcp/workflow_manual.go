@@ -111,10 +111,11 @@ func agendaSizeNote(agenda map[string]json.RawMessage) string {
 // without extra disk I/O.
 const whiteboardXMLQuickCard = "\n### Whiteboard XML Quick-Card\n" +
 	"- `<wb:topic name=\"<stem>\" label?=\"...\" tickets?=\"...\">` (uses `name=`, NOT `id=`)\n" +
-	"- `<wb:panel name=\"...\" recap=\"...\">` (recap required for new panel) / `<wb:change><wb:old>...</wb:old><wb:new>...</wb:new></wb:change>`\n" +
+	"- `<wb:panel name=\"...\" recap=\"...\">` / `<wb:change><wb:old>...</wb:old><wb:new>...</wb:new></wb:change>`\n" +
 	"- `<wb:log>` (single-line inline Markdown only)\n" +
+	"- `<wb:reply about?=\"...\">brief ~1-paragraph answer</wb:reply>`\n" +
 	"- `<wb:add class=\"policy|technical|announced|check\">` (`<wb:title>`, `<wb:option>`, `<wb:recommend>`, `<wb:why>`)\n" +
-	"- `<wb:answer id=\"N\" value=\"...\">` or `ids=\"N M\"` (at root, outside `wb:topic`)\n" +
+	"- `<wb:answer id=\"N\" value=\"...\">` or `ids=\"N M\"` (root)\n" +
 	"- `<wb:state value=\"discussing|researching|waiting|implementing|awaiting-confirmation\" owner?=\"...\" eta_minutes?=\"...\"/>`\n" +
 	"- `<wb:eta minutes=\"<total>\" reason=\"...\"/>`, `<wb:close/>`\n"
 
