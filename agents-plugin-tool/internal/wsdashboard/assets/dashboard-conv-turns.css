@@ -284,12 +284,24 @@
 .wbupdate-ans { display: none; }
 
 /* Whiteboard-only mode: the composer toggle and the folded replies. */
-.composer .cfoot-actions .wbonly-btn { margin-left: 0; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.composer .cfoot-actions .wbonly-btn { margin-left: 0; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; overflow: hidden; }
 .wbonly-btn:hover { color: var(--wb-fg); }
 .wbonly-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .wbonly-dot { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--wb-muted-fg) 55%, transparent); }
 .wbonly-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
 .wbonly-btn[aria-pressed="true"] .wbonly-dot { background: var(--wb-primary); }
+/* 1.5s hold-to-OFF progress fill (WsHoldConfirm drives data-hold-state; the
+   shared d-hold-bar keyframes live in dashboard-rail-leads.css). Children stay
+   crisp above the wash. */
+.wbonly-btn[data-hold-mode="bar"]::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--wb-fail) 24%, transparent); transform: scaleX(0); transform-origin: 0 50%; opacity: 0; pointer-events: none; z-index: 0; }
+.wbonly-btn[data-hold-state="holding"]::before { opacity: 1; animation: d-hold-bar var(--d-hold-dur, 1500ms) linear forwards; }
+.wbonly-btn[data-hold-state="ready"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 55%, transparent); }
+.wbonly-btn[data-hold-state="ready"]::before { background: color-mix(in srgb, var(--wb-fail) 36%, transparent); transform: scaleX(1); opacity: 1; animation: none; }
+.wbonly-dot, .wbonly-btn > span { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .wbonly-btn[data-hold-state="holding"]::before { animation: none; transform: scaleX(1); opacity: .45; }
+  .wbonly-btn[data-hold-state="ready"]::before { opacity: 1; }
+}
 [data-wb-merged="1"],
 [data-wb-folded] { display: none !important; }
 .turn-plain-host { display: contents; }

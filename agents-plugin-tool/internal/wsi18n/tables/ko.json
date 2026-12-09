@@ -7022,6 +7022,7 @@
   "js.wbmention.context": "선택한 텍스트:",
   "js.wbmention.note": "메모:",
   "js.wbmention.remove": "이 멘션 제거",
+  "js.wbonly.off.title": "1.5초간 눌러 화이트보드 전용 끄기",
   "js.wbsel.aria": "선택 작업",
   "js.wbsel.memo": "메모",
   "js.wbsel.memo.title": "메모",
