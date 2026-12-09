@@ -224,13 +224,34 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 0 {
 		t.Fatalf("completion leaked before the second member: %v %v", got, err)
 	}
+	// A settled member can run again while its sibling is still pending.
+	if _, err := runner.Send(wsmailbox.ReplyID(first.key), "follow up"); err != nil {
+		t.Fatal(err)
+	}
+	backend.finish(first.proc, "follow-up completion")
+	lifecycleEventually(t, "follow-up held report", func() bool { return strings.Contains(runner.CollectionRestoreState(parentID), "2 held entries") })
+	mustSend(t, worker, 48, plain.WSKey, "id:"+parentID, "after manual release")
+	// This sender's original collection was manually released above.
+	select {
+	case <-sub.Hard():
+	default:
+		t.Fatal("post-release mail did not wake")
+	}
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 1 {
+		t.Fatalf("post-release drain=%v %v", got, err)
+	}
+	select {
+	case <-sub.Hard():
+		t.Fatal("follow-up completion woke early")
+	default:
+	}
 	backend.finish(second.proc, "completion two")
 	select {
 	case <-sub.Hard():
 	case <-time.After(5 * time.Second):
 		t.Fatal("collected reports did not wake the parent")
 	}
-	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 2 {
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 3 {
 		t.Fatalf("duplicate callback or missing report: %v %v", got, err)
 	}
 	for i, params := range []map[string]any{
