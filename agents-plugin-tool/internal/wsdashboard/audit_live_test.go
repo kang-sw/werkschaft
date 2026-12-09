@@ -132,10 +132,20 @@ func TestAuditLiveRingCutAndStaleCursors(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = auditJSON[pageOut](t, d, "/s/sess/audit/events?n=500", 200)
-	if len(p.Events) >= len(oldest.Events) || !p.End || !p.Cut {
+	if len(p.Events) != 0 || !p.End || !p.Cut {
 		t.Fatalf("retained recovery segment: %+v", p)
 	}
+	// With no retained events, either cursor direction returns the empty cut page.
+	for _, direction := range []string{"before", "after"} {
+		p = auditJSON[pageOut](t, d, "/s/sess/audit/events?"+direction+"="+oldest.Before, 200)
+		if len(p.Events) != 0 || !p.End || !p.Cut {
+			t.Fatalf("empty recovery page with %s cursor: %+v", direction, p)
+		}
+	}
+	// Once an event is retained, an absent cursor is stale in either direction.
+	liveAppend(t, store, 999, 1, "match retained")
 	assertStale(t, d, "/s/sess/audit/events?before="+oldest.Before)
+	assertStale(t, d, "/s/sess/audit/events?after="+oldest.Before)
 	// Whole-session replacement requires explicit deletion.
 	if err := store.DeleteSession(context.Background(), "sess"); err != nil {
 		t.Fatal(err)
