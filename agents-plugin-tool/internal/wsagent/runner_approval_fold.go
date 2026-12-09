@@ -85,7 +85,7 @@ func (c *conv) foldChildApproval(a ApprovalRequest) {
 		c.denyChildApproval(a, "The root session is unavailable.")
 		return
 	}
-	adapter, err := DefaultEscalationAdapterRegistry().Adapter("claude_child", c.r.escalations)
+	adapter, err := c.childEscalationAdapter()
 	if err != nil {
 		c.denyChildApproval(a, "The approval adapter is unavailable.")
 		return
@@ -191,4 +191,17 @@ func (c *conv) denyReattachedApprovals() {
 			c.denyChildApproval(a, "Approval denied automatically after daemon restart.")
 		}
 	}
+}
+
+// childEscalationAdapter uses the execution backend's declared fold slot.
+func (c *conv) childEscalationAdapter() (EscalationAdapter, error) {
+	descriptor := c.r.opts.Backends[c.rec.Backend].EscalationAdapter
+	if descriptor == nil || c.r.escalations == nil {
+		return nil, fmt.Errorf("child approval adapter unavailable")
+	}
+	d := descriptor()
+	if !d.Wired {
+		return nil, fmt.Errorf("escalation adapter %q unavailable", d.Name)
+	}
+	return escalationBrokerAdapter{broker: c.r.escalations, descriptor: d}, nil
 }

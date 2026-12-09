@@ -62,6 +62,7 @@ func nativeAutoLeadHarness(t *testing.T) *leadHarness {
 	reg.PermissionLevels = LeadPermissionLevels()
 	reg.Catalog = BuiltinBackendRegistrations()[BackendClaude].Catalog
 	reg.ApprovalCapabilities = BuiltinBackendRegistrations()[BackendClaude].ApprovalCapabilities
+	reg.EscalationAdapter = BuiltinBackendRegistrations()[BackendClaude].EscalationAdapter
 	h.opts.Backends[BackendClaude] = reg
 	h.opts.LeadNativeAutoAllowedTools = func(backend, root, key string, rec Record) ([]string, error) {
 		if backend != BackendClaude || key == "" || rec.ReplyID == "" {
@@ -296,6 +297,9 @@ func TestNativeAutoLegacyBareAllowlistRejoinStaysManual(t *testing.T) {
 	})
 	nativeAutoAssertExecModal(t, h, st.ID)
 }
+
+// Ineligible children retain the manual worker launch policy; eligible children
+// inherit native auto under the Phase 2 child-strategy tests.
 func TestNativeAutoLeadDoesNotChangeWorkerPolicy(t *testing.T) {
 	h := nativeAutoLeadHarness(t)
 	before := h.opts.Backends[BackendClaude].WorkerAutoApprove
@@ -306,7 +310,7 @@ func TestNativeAutoLeadDoesNotChangeWorkerPolicy(t *testing.T) {
 	parent := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(parent.ID, "running")
 	h.holder(parent.ID)
-	res, err := h.runner.AgentSpawn(LeadCaller(parent.ID, h.root, BackendClaude, h.opts.Config), AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "workdir-write"})
+	res, err := h.runner.AgentSpawn(LeadCaller(parent.ID, h.root, BackendClaude, h.opts.Config), AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "read-only"})
 	if err != nil {
 		t.Fatal(err)
 	}

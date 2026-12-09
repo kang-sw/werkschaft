@@ -27,6 +27,7 @@ type ClaudeBackend struct {
 
 func (b ClaudeBackend) registration() (string, BackendRegistration) {
 	return BackendClaude, BackendRegistration{
+		EscalationAdapter:    claudeEscalationAdapter,
 		ApprovalCapabilities: ApprovalCapabilities{NativeClassification: true, PendingApproval: true},
 		Binary:               &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_claude", Directories: []string{"%USERPROFILE%/.claude/local", "~/.claude/local"}},
 		WebResearch:          WebResearchPolicy{Priority: 1},
@@ -805,4 +806,8 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		p.send(claudeProtocol{}.requestLine(claudeCommandsAsk, map[string]any{"subtype": "initialize"}))
 	}
 	return claudeProcess{streamProcess: p, lead: spec.Lead != nil, ephemeral: spec.Ephemeral}, nil
+}
+
+func claudeEscalationAdapter() EscalationAdapterDescriptor {
+	return EscalationAdapterDescriptor{Name: "claude_child", Wired: true, Kinds: []EscalationKind{EscalationPendingOperation, EscalationNoticeOnly}}
 }

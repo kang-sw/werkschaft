@@ -141,7 +141,7 @@ func (c *conv) handle(ev Event) {
 				if rootID, ok := c.r.rootConversationID(rec); ok {
 					notice := *ev.PermissionDenial
 					notice.ChildID, notice.ChildLabel = rec.ReplyID, childEscalationLabel(rec)
-					adapter, err := DefaultEscalationAdapterRegistry().Adapter("claude_child", c.r.escalations)
+					adapter, err := c.childEscalationAdapter()
 					if err == nil {
 						_ = adapter.Submit(EscalationSubmission{Kind: EscalationNoticeOnly, RootConvID: rootID, Notice: &notice})
 					}

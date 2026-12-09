@@ -62,6 +62,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
 	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch", "web.research")
 	return BackendWerk, BackendRegistration{
+		EscalationAdapter:    werkEscalationAdapter,
 		ApprovalCapabilities: ApprovalCapabilities{PendingApproval: true},
 		WebResearch:          WebResearchPolicy{Priority: 4, ProviderSearch: true},
 		Backend:              b,
@@ -340,4 +341,8 @@ func (b WerkBackend) workerTierGap(tiers map[string]wsconfig.AgentTier) string {
 // Start opens the daemon loop for a backend supplied directly to a runner.
 func (b WerkBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
 	return b.startLoop(ctx, spec)
+}
+
+func werkEscalationAdapter() EscalationAdapterDescriptor {
+	return EscalationAdapterDescriptor{Name: "werk", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}
 }

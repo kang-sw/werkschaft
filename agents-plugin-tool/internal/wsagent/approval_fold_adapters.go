@@ -14,20 +14,17 @@ type EscalationAdapterDescriptor struct {
 type EscalationAdapterRegistry struct{ descriptors []EscalationAdapterDescriptor }
 
 func DefaultEscalationAdapterRegistry() *EscalationAdapterRegistry {
-	return &EscalationAdapterRegistry{descriptors: []EscalationAdapterDescriptor{
-		{Name: "claude_child", Wired: true, Kinds: []EscalationKind{EscalationPendingOperation, EscalationNoticeOnly}},
-		// Future adapters retain their local approval paths:
-		// Codex: codex_mapper.go:793-822, codex.go:824.
-		// ACP: acp_mapper.go:476-566, acp_process.go:470-480.
-		// Werk: werk_approval.go:57-79,102-121.
-		// Hosted exec: exec_seams.go:179-249, execjob/hosted_launch.go:92-147.
-		// The future sidecar classifier supplies a proved narrow retry.
-		{Name: "codex", Kinds: []EscalationKind{EscalationPendingOperation}},
-		{Name: "acp", Kinds: []EscalationKind{EscalationPendingOperation}},
-		{Name: "werk", Kinds: []EscalationKind{EscalationPendingOperation}},
-		{Name: "hosted_exec", Kinds: []EscalationKind{EscalationPendingOperation}},
-		{Name: "sidecar_auto", Kinds: []EscalationKind{EscalationDeniedOperation}, SupportsRetry: true},
-	}}
+	r := &EscalationAdapterRegistry{}
+	for _, backend := range builtinRegistrations() {
+		if descriptor := backend.reg.EscalationAdapter; descriptor != nil {
+			r.descriptors = append(r.descriptors, descriptor())
+		}
+	}
+	r.descriptors = append(r.descriptors,
+		EscalationAdapterDescriptor{Name: "hosted_exec", Kinds: []EscalationKind{EscalationPendingOperation}},
+		EscalationAdapterDescriptor{Name: "sidecar_auto", Kinds: []EscalationKind{EscalationDeniedOperation}, SupportsRetry: true},
+	)
+	return r
 }
 func (r *EscalationAdapterRegistry) Descriptors() []EscalationAdapterDescriptor {
 	out := make([]EscalationAdapterDescriptor, len(r.descriptors))

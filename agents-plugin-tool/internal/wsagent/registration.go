@@ -35,6 +35,8 @@ type BackendRegistration struct {
 	LeadProfile          string
 	PermissionModes      []string
 	ApprovalCapabilities ApprovalCapabilities
+	// EscalationAdapter declares the backend-owned child approval fold slot.
+	EscalationAdapter func() EscalationAdapterDescriptor
 	// WorkerCapable admits agent.spawn on this backend. WorkerProfile is
 	// the internal profile it launches; both must be set to expose tiers.
 	WorkerCapable bool

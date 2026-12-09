@@ -58,6 +58,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 	// that removes its tools or MCP servers; --mode and --sandbox restrict or
 	// gate them without disabling them, so no one-shot mode is verifiable.
 	return BackendAgy, BackendRegistration{
+		EscalationAdapter:    agyEscalationAdapter,
 		ApprovalCapabilities: ApprovalCapabilities{PendingApproval: true},
 		Binary:               &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_agy", Directories: []string{"%LOCALAPPDATA%/Programs/Antigravity/bin", "%LOCALAPPDATA%/Antigravity/bin", "%LOCALAPPDATA%/Antigravity", "%LOCALAPPDATA%/agy/bin", "/Applications/Antigravity.app/Contents/Resources/app/bin", "~/Applications/Antigravity.app/Contents/Resources/app/bin", "~/.antigravity/antigravity/bin"}},
 		WebResearch:          WebResearchPolicy{Priority: 3},
@@ -350,4 +351,8 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 // newAgyMapper is the shared ACP mapper under agy's dialect.
 func newAgyMapper(sessionID string) *acpMapper {
 	return newACPMapper(sessionID, agyDialect{})
+}
+
+func agyEscalationAdapter() EscalationAdapterDescriptor {
+	return EscalationAdapterDescriptor{Name: "acp", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}
 }
