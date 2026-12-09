@@ -567,7 +567,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T05:48:53Z"
+        "touched_at": "2026-12-09T05:53:59Z",
+        "impl": {
+          "branch": "impl/develop/opium-swarm-slum"
+        }
       }
     },
     "261209-feat-ws-exec-locked-wave2d-windows-remote-tunnel-links-and-guard": {
