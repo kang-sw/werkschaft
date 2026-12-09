@@ -112,8 +112,27 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}
-	if strings.Count(source, "render(backends[") != 5 {
+	if strings.Count(source, "render(backends[") != 6 {
 		t.Fatal("a hosted renderer bypasses the shared capture")
+	}
+	if !strings.Contains(source, "return renderHostedLeadStartState(render(backends[backend]), dir, key)") {
+		t.Fatal("first-turn renderer bypasses the backend's shared capture")
+	}
+	startHook, err := os.ReadFile("agent_lead_start.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{"hostedRenderEnv(dir)", "mcp.RenderHostedLeadStartState(env, dir, render, key)", "Delivered: state.Delivered"} {
+		if !strings.Contains(string(startHook), required) {
+			t.Fatalf("first-turn hook lost %q", required)
+		}
+	}
+	startRenderer, err := os.ReadFile("../../internal/mcp/hosted_lead_start.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(startRenderer), "hostedRenderServer(env, root, render, key, true)") {
+		t.Fatal("first-turn renderer bypasses the shared render server")
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	if err != nil {
