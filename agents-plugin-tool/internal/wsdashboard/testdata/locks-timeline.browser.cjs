@@ -155,14 +155,15 @@ async function checkWindows(page, tag) {
     const g = await page.evaluate(() => {
       const tr = document.querySelector('.lk-slot-track'), r = tr.getBoundingClientRect(), now = tr.querySelector('.lk-now-line').getBoundingClientRect(), fz = tr.querySelector('.lk-future-zone').getBoundingClientRect();
       const ticks = [...document.querySelectorAll('#lk-axis-ticks .lk-tick')].map(t => parseFloat(t.style.left));
-      return { frac: (now.x - r.x) / r.width, fz: (fz.x - r.x) / r.width, fzw: fz.width / r.width, end: Math.max(...ticks), pressed: [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours), pill: !!document.querySelector('#lk-axis-ticks .lk-now-pill') };
+      return { frac: (now.x - r.x) / r.width, fz: (fz.x - r.x) / r.width, fzw: fz.width / r.width, ticks, pressed: [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours), pill: !!document.querySelector('#lk-axis-ticks .lk-now-pill') };
     });
     assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
     assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
-    // A narrow track keeps at most 3 ticks, so its nice step is coarser (1h -> 30m, 24h -> 12h) and
-    // where the last one falls depends on the wall clock; it must still exist and stay inside the edge.
-    const floor = /mobile/.test(tag) ? 0 : 70;
-    assert.ok(g.end > floor && g.end < 100, `${tag} ${h}h: nice ticks reach into the runway without crossing the edge (${g.end})`);
+    // Which ticks render depends on the wall clock: lkTicks drops one within ~20 px of the right
+    // edge, the renderer hides one within 3.5% of NOW, and a narrow track keeps fewer (9h desktop
+    // can end at 55%, mobile 1h can show one). So no tick count or runway floor holds at every
+    // clock. What does hold: every rendered tick sits strictly inside the track.
+    assert.ok(g.ticks.every(p => p > 0 && p < 100), `${tag} ${h}h: ticks inside the track (${JSON.stringify(g.ticks)})`);
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
@@ -624,6 +625,40 @@ const contrastOf = (page, sel) => page.evaluate(s => {
   return { ink: cs.color, washes: washes.length, opaque: washes.every(c => c[3] === 255), min: ratios.length ? Math.min(...ratios) : 0 };
 }, sel);
 
+// Non-text stroke on a conversation summary body. The element is built as a body
+// child, outside .cc-ag, so the composer's local --ring-think override cannot mask
+// an undefined global token. An undefined var() drops the whole border-left
+// declaration (style becomes none), so the solid/2px/opaque checks catch it.
+const strokeOf = page => page.evaluate(() => {
+  const host = document.createElement('div');
+  host.className = 'd-summary';
+  host.innerHTML = '<summary></summary><div class="d-body"><p>x</p></div>';
+  document.body.appendChild(host);
+  try {
+    const cs = getComputedStyle(host.querySelector('.d-body'));
+    const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const px = css => {
+      cx.fillStyle = '#010203';
+      cx.fillStyle = css;
+      if (cx.fillStyle === '#010203') return null;
+      cx.clearRect(0, 0, 1, 1);
+      cx.fillRect(0, 0, 1, 1);
+      return [...cx.getImageData(0, 0, 1, 1).data];
+    };
+    const lum = c => {
+      const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    };
+    const stroke = px(cs.borderLeftColor), card = px(cs.backgroundColor);
+    const a = stroke ? lum(stroke) : 0, b = card ? lum(card) : 0;
+    return {
+      style: cs.borderLeftStyle, width: cs.borderLeftWidth, stroke: cs.borderLeftColor,
+      alpha: stroke ? stroke[3] : -1, card: cs.backgroundColor,
+      ratio: stroke && card ? (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) : 0,
+    };
+  } finally { host.remove(); }
+});
+
 async function contrastRun(browser, theme) {
   const tag = `${theme}/desktop/contrast`, { context, page, errors } = await openPage(browser, { theme, vp: 'desktop' });
   try {
@@ -639,6 +674,9 @@ async function contrastRun(browser, theme) {
       const m = await contrastOf(page, sel);
       assert.ok(m && m.washes > 0 && m.opaque && m.min >= 4.5, `${tag} ${name}: needs >= 4.5:1 ${JSON.stringify(m)}`);
     }
+    const stroke = await strokeOf(page);
+    assert.ok(stroke.style === 'solid' && stroke.width === '2px' && stroke.alpha === 255 && stroke.ratio >= 3,
+      `${tag} conversation summary stroke: needs solid 2px opaque >= 3:1 on card ${JSON.stringify(stroke)}`);
     assert.deepEqual(errors, [], `${tag}: no page errors`);
   } finally { await context.close(); }
 }
