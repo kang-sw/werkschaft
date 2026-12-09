@@ -366,6 +366,7 @@ async function captureRail(page, dir, filename) {
         iconX: icon.getBoundingClientRect().left,
         storage: localStorage.getItem('ws.dashboard.railwtcol'),
         rollupCnt: rollup.querySelector('.wt-rollup-cnt')?.textContent ?? null,
+        openItems: rollup.querySelector('.wt-rollup-qbn')?.textContent ?? null,
         hasDot: !!rollup.querySelector('.wt-rollup-dot'),
         hasRun: !!rollup.querySelector('.wt-rollup-run'),
         sbnText: rollup.querySelector('.wt-rollup-sbn')?.textContent ?? null,
@@ -385,6 +386,7 @@ async function captureRail(page, dir, filename) {
     assert.ok(rot && Math.abs(rot.b + 1) < 0.02 && Math.abs(rot.c - 1) < 0.02, `expected -90deg chevron, got ${collapsedState.chevronTransform}`);
     assert.ok(JSON.parse(collapsedState.storage || '[]').includes(cfg.alphaPath), 'localStorage must persist collapsed worktree');
     assert.equal(collapsedState.rollupCnt, '2', 'roll-up count covers hidden rows');
+    assert.equal(collapsedState.openItems, '×3', 'roll-up sums policy/check plus unheld acknowledgements');
     assert.equal(collapsedState.hasDot, true, 'roll-up attention dot shown for qbn row');
     assert.equal(collapsedState.hasRun, false, 'working dot omitted when subagent badge or attention dot shown');
     assert.equal(collapsedState.sbnText, '2', 'roll-up subagent badge shows total running subagents');

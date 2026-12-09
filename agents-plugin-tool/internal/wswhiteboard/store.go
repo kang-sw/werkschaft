@@ -212,6 +212,8 @@ func (s *State) OpenAskIDs() string {
 	return strings.Join(out, " ")
 }
 
+// OpenAckCountExcluding counts open technical and announced items outside held.
+// A nil state has none.
 func (s *State) OpenAckCountExcluding(held []int) int {
 	if s == nil {
 		return 0
@@ -232,7 +234,7 @@ func (s *State) OpenAckCountExcluding(held []int) int {
 	return n
 }
 
-// OpenAckIDs is the space-separated set of open policy/check item IDs for
+// OpenAckIDs is the space-separated set of open technical/announced item IDs for
 // the dashboard rail. It uses the already-read state, never board files.
 // A nil state has none.
 func (s *State) OpenAckIDs() string { return s.OpenAckIDsExcluding(nil) }

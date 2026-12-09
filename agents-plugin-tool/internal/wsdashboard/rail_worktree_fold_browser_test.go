@@ -73,7 +73,7 @@ func TestRailWorktreeFoldBrowser(t *testing.T) {
 	for _, id := range []string{"rootsess", "attnsess", "idlesess", "worksess"} {
 		src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "board "+id)})
 	}
-	src.set("attnsess", SessionData{HasBoard: true, CountPolicy: 1, Fingerprint: "attn-1", SnapshotUpdatedAt: now})
+	src.set("attnsess", SessionData{HasBoard: true, CountPolicy: 1, CountUnheldAcks: 2, Fingerprint: "attn-1", SnapshotUpdatedAt: now})
 	src.set("worksess", SessionData{HasBoard: true, Fingerprint: "work-1", SnapshotUpdatedAt: now})
 
 	writeSnapshot(t, dir, "rootsess", &wslive.Snapshot{
@@ -170,7 +170,7 @@ func TestRailWorktreeFoldBrowser(t *testing.T) {
 				},
 				Repo: &wslive.Repo{Modified: 3, Untracked: 1, Branch: "feat/alpha"},
 			})
-			src.set("attnsess", SessionData{HasBoard: true, CountPolicy: 1, Fingerprint: "attn-swap-" + ts.String(), SnapshotUpdatedAt: ts})
+			src.set("attnsess", SessionData{HasBoard: true, CountPolicy: 1, CountUnheldAcks: 2, Fingerprint: "attn-swap-" + ts.String(), SnapshotUpdatedAt: ts})
 			d.Index().Refresh()
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"changes": 4})
