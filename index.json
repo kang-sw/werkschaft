@@ -541,17 +541,7 @@
       "registered_at": "2026-12-09T08:08:26Z"
     },
     "261209-feat-file-explorer-details-sort-and-date-grouping": {
-      "registered_at": "2026-12-09T05:57:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T06:19:02Z",
-        "impl": {
-          "branch": "impl/develop/mauve-giver-axis"
-        }
-      }
+      "registered_at": "2026-12-09T05:57:38Z"
     },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
