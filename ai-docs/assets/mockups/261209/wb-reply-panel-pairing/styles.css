@@ -1,8 +1,10 @@
-/* wb:reply ↔ wb:panel pairing mockup.
+/* wb:reply ↔ wb:panel pairing mockup v2.
    Tokens, radii and component rules are lifted from production
    (wswhiteboard page.css / page-stream.css / page-fold.css and
    wsdashboard dashboard-conversation.css / dashboard-conv-turns.css);
-   only the pairing delta (.pair, .o1/.o2/.o3, .wb-rechip) is new. */
+   only the pairing delta (.pair.a / .pair.b, .dock, .wb-rechip) is new.
+   Production .entry-panel / .wb-lfold rows have no timestamp gutter (time lives in
+   .pmeta), so both options span the full .history-live content width. */
 :root {
   color-scheme: dark;
   --wb-bg: #141518; --wb-fg: #e7e7e4; --wb-card: #1e2024; --wb-muted: #2b2d32; --wb-muted-fg: #a2a6ad;
@@ -92,7 +94,7 @@ button { font-family: inherit; color: inherit; }
 .evi { flex: none; width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 8.5px; font-weight: 800; line-height: 1; font-style: normal; }
 .evi.lead { background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
 .evi.owner { background: color-mix(in srgb, var(--wb-accent-policy) 22%, transparent); color: var(--wb-accent-policy); }
-.history-live .entry-line > .evi, .pair > .evi, .wb-reply > .evi { margin-left: calc((var(--h-av) - 15px) / 2); margin-right: calc((var(--h-av) - 15px) / 2); }
+.history-live .entry-line > .evi, .wb-reply > .evi { margin-left: calc((var(--h-av) - 15px) / 2); margin-right: calc((var(--h-av) - 15px) / 2); }
 
 /* ── fold bar (page-fold.css) ──────────────────────────────── */
 .history-live .wb-lfold { margin: 4px 0; }
@@ -109,10 +111,10 @@ button { font-family: inherit; color: inherit; }
 .wb-lfold[open] > .wb-entry { color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
 
 /* ── wb:reply card (page-fold.css .wb-reply / .wb-rcard) ───── */
-.wb-reply, .pair { display: grid; grid-template-columns: var(--h-av) var(--h-time) minmax(0, 1fr); gap: 0 var(--h-gap); align-items: start; margin: 8px 0; }
-.wb-reply > .evi, .pair > .evi { grid-column: 1; grid-row: 1; margin-top: 11px; }
-.wb-reply > .rat, .pair > .rat { grid-column: 2; grid-row: 1; }
-.wb-reply > .wb-rcard, .pair > .wb-rcard { grid-column: 3; grid-row: 1; }
+.wb-reply { display: grid; grid-template-columns: var(--h-av) var(--h-time) minmax(0, 1fr); gap: 0 var(--h-gap); align-items: start; margin: 8px 0; }
+.wb-reply > .evi { grid-column: 1; grid-row: 1; margin-top: 11px; }
+.wb-reply > .rat { grid-column: 2; grid-row: 1; }
+.wb-reply > .wb-rcard { grid-column: 3; grid-row: 1; }
 .rat { min-width: 0; padding-top: 10px; }
 .rat > .entry-at { display: block; font: 10px/20px var(--wb-mono); font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); opacity: .85; white-space: nowrap; }
 .wb-rcard { position: relative; min-width: 0; padding: 10px 14px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); color: var(--wb-fg); font-size: 12.5px; line-height: 1.6; }
@@ -129,9 +131,9 @@ button { font-family: inherit; color: inherit; }
 .wb-rbody li + li { margin-top: 1px; }
 .wb-rfoot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 12px; margin-top: 8px; min-height: 22px; }
 @media (max-width: 560px) {
-  .wb-reply, .pair { grid-template-columns: var(--h-av) minmax(0, 1fr); }
+  .wb-reply { grid-template-columns: var(--h-av) minmax(0, 1fr); }
   .rat { grid-column: 2; grid-row: 1; padding-top: 0; }
-  .wb-reply > .wb-rcard, .pair > .wb-rcard, .pair > .stack, .pair > .frame, .pair.o3 > .entry-panel { grid-column: 2; grid-row: auto; }
+  .wb-reply > .wb-rcard { grid-column: 2; grid-row: auto; }
 }
 
 /* ── re: jump chip (NEW) ───────────────────────────────────── */
@@ -171,7 +173,7 @@ button { font-family: inherit; color: inherit; }
 .pfname { font: 11px var(--wb-mono); max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pfver { padding: 0 6px; border-radius: 999px; font: 700 10.5px/16px var(--wb-sans); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
 .pbody { overflow: clip; }
-/* div-based panels (option 2 frame, dashboard) have no native <details> hiding */
+/* div-based panels (option B card, dashboard) have no native <details> hiding */
 .entry-panel:not([open]):not([data-open]) > .pbody { display: none; }
 .entry-body.doc-body { margin: 0; padding: 9px 0 6px 12px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); border-radius: 0 0 0 4px; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; word-break: keep-all; }
 .doc-body > :first-child { margin-top: 0; }
@@ -202,35 +204,46 @@ button { font-family: inherit; color: inherit; }
   100% { box-shadow: inset 0 0 0 2px transparent, 0 0 0 4px transparent; }
 }
 
-/* ═══ PAIR · OPTION 1 — reply above, panel bar docked beneath ═══ */
-.pair.o1 > .stack { grid-column: 3; grid-row: 1; min-width: 0; border-radius: 10px; overflow: clip; box-shadow: var(--wb-shadow); }
-.o1 .stack > .wb-rcard { border-radius: 0; }
-.o1 .stack > .entry-panel { margin-top: 2px; background: color-mix(in srgb, var(--wb-primary) 4%, var(--wb-card)); }
-.o1 .stack > .entry-panel > summary { border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card)); }
-.o1 .stack > .entry-panel > summary:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
-.o1 .stack > .entry-panel[open] > summary { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
-.o1 .stack > .entry-panel > .pbody > .doc-body { padding: 10px 14px 10px 14px; border-left-color: color-mix(in srgb, var(--wb-primary) 40%, transparent); border-radius: 0; }
+/* ═══ PAIR · shared: one full-width block, same span as a production .entry-panel ═══
+   No timestamp gutter: the block starts at the avatar column's left edge and runs to the
+   right edge of the log area, so ws:view / tables / diagrams keep the full width. */
+.pair { position: relative; min-width: 0; margin: 6px 0; border-radius: 8px; overflow: clip; background: var(--wb-card); }
+.dock { display: grid; grid-template-columns: var(--h-av) minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; align-items: start; padding: 7px 10px 8px 10px; background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); color: var(--wb-fg); font-size: 12.5px; line-height: 1.6; }
+.dock > .evi { grid-column: 1; grid-row: 1; margin: 2px calc((var(--h-av) - 15px) / 2) 0; }
+.dk-about { grid-column: 2; grid-row: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--wb-muted-fg); font-size: 11.5px; line-height: 20px; }
+.dk-about .wb-rqi { margin-top: 3px; }
+.dk-about .wb-raq { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-at { grid-column: 3; grid-row: 1; font: 10.5px/20px var(--wb-mono); font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); opacity: .85; white-space: nowrap; }
+.dk-body { grid-column: 2 / -1; grid-row: 2; }
+.dk-body p, .dk-body ul { margin: 0; }
+.dk-body p + ul { margin-top: 2px; }
+.dk-body ul { padding-left: 17px; }
+.dk-body li + li { margin-top: 1px; }
 
-/* ═══ PAIR · OPTION 2 — unified frame: header, pinned reply band, body ═══ */
-.pair.o2 > .frame { grid-column: 3; grid-row: 1; min-width: 0; border-radius: 12px; overflow: clip; background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow); }
-.o2 .frame > .phead { border-left: 0; border-radius: 0; padding: 8px 10px 7px 12px; background: color-mix(in srgb, var(--wb-primary) 10%, transparent); }
-.o2 .frame > .phead:hover { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); }
-.o2 .frame > .band { padding: 8px; }
-.o2 .frame > .band > .wb-rcard { background: var(--wb-card); box-shadow: var(--wb-shadow); }
-.o2 .frame > .pbody > .doc-body { margin: 0 8px 8px; padding: 10px 14px; border-left: 0; border-radius: 8px; background: var(--wb-log-well-bg); }
-.o2 .frame > .pmetaline { display: none; }
+/* ═══ OPTION A — reply strip docked on the full-width panel header ═══ */
+.pair.a > .dock { border-left: 3px solid var(--wb-primary); }
+.pair.a > .entry-panel > summary { border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card)); }
+.pair.a > .entry-panel > summary:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.pair.a > .entry-panel[open] > summary { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); border-bottom: 1px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); }
+.pair.a > .entry-panel > .pbody > .doc-body { padding: 9px 12px 8px 12px; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 3%, transparent); }
 
-/* ═══ PAIR · OPTION 3 — distinct cards, left tonal rail ═══ */
-.pair.o3 { position: relative; row-gap: 6px; }
-/* rail: a 2px primary-tint line in the gutter just left of both cards, with a node per card */
-.pair.o3::before { content: ""; position: absolute; left: calc(var(--h-av) + var(--h-time) + 2 * var(--h-gap) - 7px); top: 15px; bottom: 15px; width: 2px; border-radius: 2px; background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-primary) 58%, transparent), color-mix(in srgb, var(--wb-primary) 24%, transparent)); }
-.pair.o3 > .wb-rcard, .pair.o3 > .entry-panel { grid-column: 3; }
-.pair.o3 > .rat { grid-row: 1; }
-.pair.o3 > .entry-panel { grid-row: 2; position: relative; }
-.pair.o3 > .wb-rcard::before, .pair.o3 > .entry-panel::before { content: ""; position: absolute; left: -11.5px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-primary); box-shadow: 0 0 0 3px var(--wb-card); }
-.pair.o3 > .entry-panel::before { top: 16px; background: color-mix(in srgb, var(--wb-primary) 60%, var(--wb-card)); }
-.pair.o3 > .entry-panel[open] > summary, .pair.o3 > .entry-panel[data-open] > summary { border-radius: 8px 8px 0 0; }
-@media (max-width: 560px) { .pair.o3::before, .pair.o3 > .wb-rcard::before, .pair.o3 > .entry-panel::before { display: none; } }
+/* ═══ OPTION B — header, always-visible reply band, collapsible body inside one card ═══ */
+.pair.b { border-left: 3px solid var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 4%, var(--wb-card)); }
+.pair.b > .phead { border-left: 0; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.pair.b > .phead:hover { background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card)); }
+.pair.b[data-open] > .phead { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+.pair.b[data-open] > .phead:hover { background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card)); }
+.pair.b > .pbody > .doc-body { padding: 10px 12px 9px 12px; border-left: 0; border-radius: 0; border-top: 1px solid color-mix(in srgb, var(--wb-primary) 20%, var(--wb-line)); }
+
+/* ═══ structure guides (mockup aid only): time column + full-width span ═══ */
+.hl-body { position: relative; isolation: isolate; }
+.stage[data-guides="1"] .hl-body::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: calc(var(--h-av) + var(--h-gap)); width: var(--h-time); background: color-mix(in srgb, var(--wb-ok) 10%, transparent); box-shadow: inset 1px 0 0 color-mix(in srgb, var(--wb-ok) 55%, transparent), inset -1px 0 0 color-mix(in srgb, var(--wb-ok) 55%, transparent); pointer-events: none; }
+.stage[data-guides="1"] .pair { outline: 1.5px dashed var(--wb-accent-policy); outline-offset: 2px; }
+.ctl-guide { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.gk { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; }
+.gk-time { background: color-mix(in srgb, var(--wb-ok) 35%, transparent); box-shadow: inset 0 0 0 1px var(--wb-ok); }
+.gk-span { margin-left: 8px; box-shadow: inset 0 0 0 1.5px var(--wb-accent-policy); }
+.geo { margin-left: 10px; font: 11px var(--wb-mono); color: var(--wb-fg); }
 
 /* ═══ Dashboard conversation card (dashboard-conversation.css / dashboard-conv-turns.css) ═══ */
 .convo { padding: 14px 14px 18px; border-radius: var(--wb-radius); background: var(--d-stage-bg); box-shadow: var(--wb-shadow); }
@@ -286,22 +299,21 @@ button { font-family: inherit; color: inherit; }
 .wbupdate-reply-jump:hover { text-decoration: underline; }
 .wbupdate-reply-foot .wb-rechip { flex: 0 1 auto; min-width: 0; }
 
-/* dashboard pairs */
-.dpair { min-width: 0; }
-.dpair.o1 { border-radius: 10px; overflow: clip; box-shadow: var(--wb-shadow); }
-.dpair.o1 > .wbupdate-reply { border-radius: 0; }
-.dpair.o1 > .wbupdate-panel-wrap { margin-top: 2px; background: color-mix(in srgb, var(--wb-primary) 4%, var(--wb-card)); }
-.dpair.o1 .wbupdate-panel { border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); }
-.dpair.o1 .wbupdate-panel:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
-.dpair.o2 { border-radius: 12px; overflow: clip; background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow); }
-.dpair.o2 .wbupdate-panel { border-left: 0; border-radius: 0; padding: 7px 10px 7px 12px; background: color-mix(in srgb, var(--wb-primary) 10%, transparent); }
-.dpair.o2 .wbupdate-panel:hover { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); }
-.dpair.o2 > .dband { padding: 8px; }
-.dpair.o2 .wbupdate-reply { background: var(--wb-card); box-shadow: var(--wb-shadow); }
-.dpair.o2 .wbupdate-panel-body { margin: 0 8px 8px; border-left: 0; border-radius: 8px; background: var(--wb-log-well-bg); }
-.dpair.o2 .wbupdate-panel-body::after { background: linear-gradient(to bottom, transparent, var(--wb-log-well-bg)); }
-.dpair.o3 { position: relative; display: flex; flex-direction: column; gap: 5px; padding-left: 14px; }
-.dpair.o3::before { content: ""; position: absolute; left: 4px; top: 14px; bottom: 14px; width: 2px; border-radius: 2px; background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-primary) 55%, transparent), color-mix(in srgb, var(--wb-primary) 22%, transparent)); }
+/* dashboard pairs — same two directions inside the whiteboard.update card rows */
+.dpair { min-width: 0; --dp-bg: color-mix(in srgb, var(--wb-primary) 4%, var(--wb-card)); border-radius: 8px; overflow: clip; }
+/* A — reply (with footer chips) docked above the panel bar */
+.dpair.a > .wbupdate-reply { border-radius: 0; border-left: 3px solid var(--wb-primary); }
+.dpair.a > .wbupdate-panel-wrap { background: var(--dp-bg); }
+.dpair.a .wbupdate-panel { border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); }
+.dpair.a .wbupdate-panel:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.dpair.a .wbupdate-panel-body::after { background: linear-gradient(to bottom, transparent, var(--dp-bg)); }
+/* B — bar on top, always-visible reply band, collapsible preview inside one card */
+.dpair.b { border-left: 3px solid var(--wb-primary); background: var(--dp-bg); }
+.dpair.b .wbupdate-panel { border-left: 0; border-radius: 0; padding: 7px 10px; background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); }
+.dpair.b .wbupdate-panel:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.dpair.b .wbupdate-reply { border-radius: 0; }
+.dpair.b .wbupdate-panel-body { margin: 0; border-left: 0; border-radius: 0; padding: 8px 12px; border-top: 1px solid color-mix(in srgb, var(--wb-primary) 20%, var(--wb-line)); }
+.dpair.b .wbupdate-panel-body::after { background: linear-gradient(to bottom, transparent, var(--dp-bg)); }
 
 @media (prefers-reduced-motion: reduce) {
   .pchev, .wb-fchev, .entry-panel > summary, .phead, .wbupdate-panel, .wb-rechip, .toast, .seg button { transition: none; }

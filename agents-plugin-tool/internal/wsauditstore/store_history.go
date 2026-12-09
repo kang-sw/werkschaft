@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -103,13 +104,42 @@ func (s *Store) recoverHistoryTail(info *sessionInfo, dir string) *ring {
 	return r
 }
 
+func (s *Store) inventoryRawSegments(dir string) []segment {
+	entries, _ := s.segments.snapshot(dir)
+	var segs []segment
+	for _, entry := range entries {
+		if !entry.raw {
+			continue
+		}
+		segs = append(segs, segment{
+			seq:      entry.id.seq,
+			size:     entry.rawSize,
+			modified: entry.sealTime(),
+		})
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].seq < segs[j].seq })
+	return segs
+}
+
 // historyRing obtains a transient tail for a cold writer operation. It never
 // loads archive source watermarks and never publishes a resident ring.
 func (s *Store) historyRing(info *sessionInfo) (*ring, func(), error) {
 	if r := info.ring; r != nil {
 		return r, func() {}, nil
 	}
-	r := s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
+	dir := filepath.Join(s.opts.Root, info.dir)
+	var r *ring
+	if info.scanned {
+		if segs := s.inventoryRawSegments(info.dir); len(segs) > 0 {
+			r = recoverTailFromSegments(info.session, dir, segs, info.history.Load())
+			if r != nil {
+				s.restoreHistory(info, r, r.segs)
+			}
+		}
+	}
+	if r == nil {
+		r = s.recoverHistoryTail(info, dir)
+	}
 	if r == nil {
 		return nil, func() {}, errors.New("cannot read RAW recovery history")
 	}
@@ -119,22 +149,102 @@ func (s *Store) historyRing(info *sessionInfo) (*ring, func(), error) {
 func (s *Store) recordHistory(info *sessionInfo, r *ring, h *historyEvidence) error {
 	h.Revision++
 	old := info.history.Load()
+	oldWindow := info.windowStart.Load()
 	info.history.Store(h)
+	if h.Window != nil {
+		if cur, known := info.window(); !known || *h.Window > cur {
+			info.setWindow(*h.Window)
+		}
+	}
 	if err := s.idx.record(info.indexEntry(), s.snapshot); err != nil {
 		info.history.Store(old)
+		info.windowStart.Store(oldWindow)
 		return err
 	}
-	r.view.Lock()
-	r.history = h
-	r.view.Unlock()
+	if r != nil {
+		r.view.Lock()
+		r.history = h
+		r.view.Unlock()
+	}
 	info.historyKnown.Store(true)
 	return nil
+}
+
+func (s *Store) cachedArchiveHistory(info *sessionInfo, seg retainedSegment) (*historyEvidence, error) {
+	if entry, ok := info.cachedRawHeader(seg); ok {
+		return cloneHistory(entry.history), nil
+	}
+	return s.archiveHistory(seg.id.dir, seg.archiveName)
+}
+
+func (s *Store) checkpointColdFreezeFast(info *sessionInfo, seg retainedSegment) (bool, error) {
+	if info.ring != nil || !info.scanned || !info.historyKnown.Load() {
+		return false, nil
+	}
+	h := cloneHistory(info.history.Load())
+	// Require a previously checkpointed revision (> 0): memoReadCoverage can
+	// set historyKnown with Revision == 0 without replaying the tail for
+	// unseen compaction windows or recovering archive coverage on cuts.
+	if h == nil || h.Generation == "" || h.Revision == 0 || h.Pending != nil {
+		return false, nil
+	}
+	window, windowKnown := info.window()
+	if !windowKnown {
+		return false, nil
+	}
+	archivedEntry, ok := info.cachedRawHeader(seg)
+	if !ok || archivedEntry.history == nil || archivedEntry.history.Generation != h.Generation {
+		return false, nil
+	}
+	entries, _ := s.segments.snapshot(info.dir)
+	var (
+		rawSegs []segment
+		newest  retainedSegment
+	)
+	for _, entry := range entries {
+		if !entry.raw {
+			continue
+		}
+		rawSegs = append(rawSegs, segment{
+			seq:      entry.id.seq,
+			size:     entry.rawSize,
+			modified: entry.sealTime(),
+		})
+		if !newest.raw || entry.id.seq > newest.id.seq {
+			newest = entry
+		}
+	}
+	if !newest.raw || newest.id.seq <= seg.id.seq {
+		return false, nil
+	}
+	newestEntry, ok := info.cachedRawHeader(newest)
+	if !ok || newestEntry.history == nil || newestEntry.history.Generation != h.Generation || newestEntry.history.Revision > h.Revision {
+		return false, nil
+	}
+	sort.Slice(rawSegs, func(i, j int) bool { return rawSegs[i].seq < rawSegs[j].seq })
+	h.Cut = h.Cut || newestEntry.history.Cut || historyHasGap(rawSegs, h)
+	if err := h.freeze(seg.id.seq); err != nil {
+		return true, err
+	}
+	h.Pending = nil
+	seq := window
+	if h.Window != nil && *h.Window > seq {
+		seq = *h.Window
+	}
+	if newestEntry.history.Window != nil && *newestEntry.history.Window > seq {
+		seq = *newestEntry.history.Window
+	}
+	h.Window = &seq
+	return true, s.recordHistory(info, nil, h)
 }
 
 // checkpointFreeze runs after archive rename and before RAW unlink. Failure
 // leaves RAW authoritative. A legacy ring gets a generation-bearing snapshot
 // first; no index record alone can identify a recreated RAW generation.
 func (s *Store) checkpointFreeze(info *sessionInfo, seg retainedSegment) error {
+	if handled, err := s.checkpointColdFreezeFast(info, seg); handled {
+		return err
+	}
 	r, release, err := s.historyRing(info)
 	if err != nil {
 		return err
@@ -150,7 +260,7 @@ func (s *Store) checkpointFreeze(info *sessionInfo, seg retainedSegment) error {
 	if err := h.freeze(seg.id.seq); err != nil {
 		return err
 	}
-	archived, err := s.archiveHistory(seg.id.dir, seg.archiveName)
+	archived, err := s.cachedArchiveHistory(info, seg)
 	if err != nil {
 		return err
 	}

@@ -234,6 +234,7 @@
         if (m.wsShell === "key" && shCommandMessage(m)) {}
         else if (m.wsShell === "key" && m.key === "frontend-dump") frontendDumpTrigger();
         else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        else if (m.wsShell === "key" && m.key === "locks") lkToggle();
         else if (m.wsShell === "key" && m.key === "remote-chat") rcToggle();
         else if (m.wsShell === "theme") {
           setTheme(m.theme, true);
@@ -302,6 +303,7 @@
           else if (m.key === "frontend-dump") frontendDumpTrigger();
           else if (m.key === "companion") companionShortcut();
           else if (m.key === "remote-chat") rcToggle();
+          else if (m.key === "locks") lkToggle();
           else if (m.key === "rail") railKey();
           else if (m.key === "esc") shEscape();
           break;

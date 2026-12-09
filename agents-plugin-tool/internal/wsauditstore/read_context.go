@@ -48,7 +48,7 @@ func (e eventIndex) projection() wsaudit.Envelope {
 
 // Page context contains only the call/request projections needed by selected
 // summaries. It does not retain arbitrary Meta trees or unselected bodies.
-func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []retainedSegment, selected []wsaudit.Envelope, refs []recordRef) ([]wsaudit.Envelope, []EventOrigin, error) {
+func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []retainedSegment, selected []wsaudit.Envelope, refs []recordRef, attemptGen ...uint64) ([]wsaudit.Envelope, []EventOrigin, error) {
 	calls, requests := map[string]bool{}, map[string]bool{}
 	for i, ev := range selected {
 		scope := originScope(refs[i].origin)
@@ -94,6 +94,9 @@ func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []re
 		if seg.raw && r != nil {
 			continue
 		}
+		if !s.knownContextSource(info, seg, calls, requests, attemptGen...) {
+			continue
+		}
 		generation := ""
 		visit := func(m readMetadata, ref recordRef) (bool, error) {
 			if m.State != nil && m.State.History != nil {
@@ -103,17 +106,12 @@ func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []re
 				ref.origin.Generation = generation
 			}
 			ref.origin.Position = recordPosition(seg, ref.entry.offset)
-			if m.T == lineEvent && m.Event != nil {
+			if m.T == lineEvent && (m.Event != nil || ref.indexed) {
 				collect(ref.entry, ref.origin)
 			}
 			return true, nil
 		}
-		var err error
-		if seg.raw {
-			err = s.inspectRaw(ctx, info.dir, seg, visit)
-		} else {
-			err = s.inspectArchive(ctx, seg, visit)
-		}
+		err := s.inspectPageSegment(ctx, info, seg, visit, attemptGen...)
 		if err != nil {
 			return nil, nil, err
 		}

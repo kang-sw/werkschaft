@@ -23,9 +23,15 @@
     <div class="ctl-group">
       <span class="ctl-lbl">레이아웃</span>
       <div class="seg" role="tablist" id="seg-opt">
-        <button type="button" role="tab" data-opt="1" aria-selected="true">① 답변 위 · 패널 도킹 <em>추천</em></button>
-        <button type="button" role="tab" data-opt="2" aria-selected="false">② 통합 프레임 · 답변 밴드</button>
-        <button type="button" role="tab" data-opt="3" aria-selected="false">③ 분리 카드 · 좌측 레일</button>
+        <button type="button" role="tab" data-opt="a" aria-selected="true">A · 풀폭 패널 헤더 도킹</button>
+        <button type="button" role="tab" data-opt="b" aria-selected="false">B · 풀폭 패널 내부 통합</button>
+      </div>
+    </div>
+    <div class="ctl-group">
+      <span class="ctl-lbl">가이드</span>
+      <div class="seg" id="seg-guides">
+        <button type="button" data-guides="1" aria-pressed="true">켬</button>
+        <button type="button" data-guides="0" aria-pressed="false">끔</button>
       </div>
     </div>
     <div class="ctl-group">
@@ -51,6 +57,7 @@
     </div>
   </div>
   <p class="ctl-note" id="opt-note"></p>
+  <p class="ctl-note ctl-guide">가이드: <span class="gk gk-time"></span>초록 띠 = 일반 로그 행의 시간 열(64px) · <span class="gk gk-span"></span>주황 점선 = 풀폭으로 span되는 묶음 블록 <span id="geo" class="geo"></span></p>
 </header>
 
 <main class="stage" id="stage" data-view="both">
@@ -65,7 +72,7 @@
 </main>
 
 <aside class="legend" aria-label="상태 설명">
-  <div><b>같은 배치(인접)</b><span>답변이 항상 보이는 한 묶음. 패널 막대를 눌러 상세를 펼침/접음.</span></div>
+  <div><b>같은 배치(인접)</b><span>시간 열을 가로질러 풀폭으로 span되는 한 묶음. 답변은 항상 보이고 패널 막대를 눌러 상세를 펼침/접음.</span></div>
   <div><b>후속 턴(비인접)</b><span>답변은 시간순 위치 유지 + <code>re: #pN · 제목</code> 점프 칩. 클릭하면 패널로 스크롤 + 강조.</span></div>
   <div><b>미생성(dangling)</b><span>아직 없는 이름은 음영 처리된 비링크 칩. 레이아웃은 그대로.</span></div>
 </aside>

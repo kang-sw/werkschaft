@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -129,6 +130,12 @@ func (s *Store) reconcileArchives() {
 			s.mu.Unlock()
 		}
 	}
+	passes := make(map[*sessionInfo]func())
+	defer func() {
+		for _, end := range passes {
+			end()
+		}
+	}()
 	entries, _ := s.segments.snapshot("")
 	for _, seg := range entries {
 		if !seg.raw || seg.archiveName == "" || !seg.sealed {
@@ -140,12 +147,15 @@ func (s *Store) reconcileArchives() {
 		if info == nil || info.evictFailed {
 			continue
 		}
+		if _, ok := passes[info]; !ok {
+			passes[info] = info.beginValidationPass()
+		}
 		raw := filepath.Join(s.opts.Root, seg.id.dir, segmentName(seg.id.seq))
 		if err := s.freezeRingReadable(info); err != nil {
 			info.evictFailed = true
 			continue
 		}
-		if err := s.verifyArchive(seg, raw); err != nil {
+		if err := s.verifyArchiveCached(info, seg, raw); err != nil {
 			info.evictFailed = true
 			s.logf("archive reconciliation session %s: %v; RAW kept", seg.id.dir, err)
 			continue
@@ -157,13 +167,15 @@ func (s *Store) reconcileArchives() {
 	}
 }
 
+const archiveVerifyBufferBytes = 64 << 10
+
 func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 	a, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeFile(a)) }()
-	gz, err := openGzip(archiveReader{a})
+	gz, err := openGzip(bufio.NewReaderSize(archiveReader{a}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
 	}
@@ -173,12 +185,13 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeFile(f)) }()
+	rawReader := bufio.NewReaderSize(archiveReader{f}, archiveVerifyBufferBytes)
 	left, right := make([]byte, 32<<10), make([]byte, 32<<10)
 	for {
 		// Read directly so a short final chunk cannot hide a truncated trailer
 		// behind io.ReadFull's synthesized ErrUnexpectedEOF.
 		m, zipErr := gz.Read(right)
-		n, rawErr := io.ReadFull(archiveReader{f}, left[:m])
+		n, rawErr := io.ReadFull(rawReader, left[:m])
 		if n != m || !bytes.Equal(left[:n], right[:m]) {
 			return errors.New("archive does not match RAW")
 		}
@@ -187,7 +200,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 		}
 		if zipErr == io.EOF {
 			// gzip EOF proves CRC32 and ISIZE were verified. RAW must also end.
-			_, rawErr = io.ReadFull(archiveReader{f}, left[:1])
+			_, rawErr = io.ReadFull(rawReader, left[:1])
 			if rawErr != io.EOF {
 				return fmt.Errorf("archive validation: RAW has trailing data or error: %v", rawErr)
 			}

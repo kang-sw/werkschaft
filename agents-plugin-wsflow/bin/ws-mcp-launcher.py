@@ -971,7 +971,8 @@ PROXY_PATH = "/mcp"
 PROXY_UPGRADE = "ws-mcp"
 PROXY_PROTOCOL = 1
 PROXY_REPLAY_ID_PREFIX = "ws-mcp-launcher-replay-"
-DAEMON_DEFAULT_START_WAIT = 45.0  # wsdashboard.DefaultStartWait, seconds
+DAEMON_SUCCESSOR_LOCK_WAIT = 75.0  # wsdashboard.SuccessorLockWait, seconds
+DAEMON_DEFAULT_START_WAIT = 90.0  # wsdashboard.DefaultStartWait, seconds
 PROXY_LOST_REQUEST_CODE = -32000
 # One bounded wait for requests not yet sent, shared by MCP and CLI forwarding.
 DAEMON_RETRY_SECONDS = 75.0
@@ -1739,7 +1740,7 @@ class DaemonLink:
                 note(self.start_error)
                 return False
         argv = [str(staged), *(lifecycle_argv if lifecycle_argv is not None else ["daemon-start", "--build-time", str(self.build_time)])]
-        budget = 2 * DAEMON_DEFAULT_START_WAIT + self.start_budget
+        budget = DAEMON_DEFAULT_START_WAIT + 2 * (DAEMON_SUCCESSOR_LOCK_WAIT + self.start_budget)
         if deadline is not None:
             budget = min(budget, deadline - time.monotonic())
         if budget <= 0:
@@ -1822,11 +1823,13 @@ class DaemonLink:
                     if health is None and (endpoint is not None or (self.daemon_dir / DAEMON_ENDPOINT_FILE).exists()):
                         if not daemon_absence_proven(self.daemon_dir):
                             raise DaemonUnavailable("daemon not answering; dashboard lock is held or unqueryable; refusing absence startup")
-                    if not self.start_daemon(lifecycle_argv, deadline=deadline):
+                    # Coordination is bounded separately from the admitted lifecycle.
+                    # Its drain/start budget must survive an exhausted retry window.
+                    if not self.start_daemon(lifecycle_argv):
                         if self.start_error_newer_minor:
                             raise DaemonNewerMinor(self.start_error)
                         raise DaemonUnavailable(self.start_error or "no daemon could be started")
-                    endpoint, health = self.wait_healthy(min(self.start_budget, max(0, deadline - time.monotonic())))
+                    endpoint, health = self.wait_healthy(self.start_budget)
                     if health is None or endpoint is None:
                         raise DaemonUnavailable(f"no daemon answered within {self.start_budget:.0f}s of starting one")
                     if self.needs_start(health):

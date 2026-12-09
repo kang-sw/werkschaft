@@ -177,6 +177,7 @@ func TestRetentionMetadataRepresentationInvalidates(t *testing.T) {
 		if info.retentionMetadata == nil {
 			return fmt.Errorf("closed metadata was not validated")
 		}
+		beforeKey := info.retentionMetadata.key
 		if err := s.freezeSegment(first.id); err != nil {
 			return err
 		}
@@ -188,8 +189,14 @@ func TestRetentionMetadataRepresentationInvalidates(t *testing.T) {
 			return original(path, n)
 		}
 		s.retentionPass()
+		if info.retentionMetadata == nil {
+			return fmt.Errorf("closed metadata was not rebuilt after freeze")
+		}
+		if info.retentionMetadata.key.revision == beforeKey.revision || info.retentionMetadata.key.bytes >= beforeKey.bytes {
+			return fmt.Errorf("freeze did not invalidate metadata key: before=%+v after=%+v", beforeKey, info.retentionMetadata.key)
+		}
 		if probes == 0 {
-			return fmt.Errorf("freeze did not invalidate metadata")
+			return fmt.Errorf("fresh pass after freeze did not revalidate remaining RAW headers")
 		}
 		probes = 0
 		s.retentionPass()

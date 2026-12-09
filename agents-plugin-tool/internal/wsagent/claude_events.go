@@ -13,18 +13,18 @@ import (
 )
 
 func (m *claudeMapper) mapLine(line []byte, replies lineReplies) []Event {
-	return m.mapClaudeLine(line, replies, true)
+	return m.mapClaudeLine(line, replies, true, false)
 }
 
-func (m *claudeMapper) mapClaudeLine(line []byte, replies lineReplies, observeLimits bool) []Event {
-	evs := m.mapEvents(line, replies, observeLimits)
+func (m *claudeMapper) mapClaudeLine(line []byte, replies lineReplies, observeLimits, replayInit bool) []Event {
+	evs := m.mapEvents(line, replies, observeLimits, replayInit)
 	if slices.ContainsFunc(evs, func(ev Event) bool { return ev.TurnStart }) {
 		m.ended = false
 	}
 	return evs
 }
 
-func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits bool) []Event {
+func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits, replayInit bool) []Event {
 	var l claudeLine
 	if json.Unmarshal(line, &l) != nil {
 		return nil
@@ -82,7 +82,16 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			if m.lead() {
 				return m.leadInit(init, replies)
 			}
-			if err := checkClaudeInit(init, m.spec); err != nil {
+			checked := init
+			if replayInit && m.spec.WSMCP != nil {
+				// A re-adopted holder replays the init validated by the old
+				// daemon, including ws tools retired since launch. The current
+				// MCP route enforces availability; all authority checks stay strict.
+				checked.Tools = slices.DeleteFunc(slices.Clone(init.Tools), func(tool string) bool {
+					return strings.HasPrefix(tool, "mcp__ws__")
+				})
+			}
+			if err := checkClaudeInit(checked, m.spec); err != nil {
 				return []Event{{Fatal: err}}
 			}
 			// A worker runs the same control channel as a lead: its window

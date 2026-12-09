@@ -143,17 +143,19 @@ type jobResult struct {
 // sessionInfo is one ring directory the store knows. ring is nil until the
 // ring is first used; mu guards ring reads against the writer.
 type sessionInfo struct {
-	dir           string
-	session       string
-	scanned       bool // writer owned; remains true after idle unload
-	scannedAtomic atomic.Bool
-	bytes         int64
-	lastSeen      time.Time
-	tailWritten   time.Time // writer clock of last successful RAW payload, not a heartbeat
-	recorded      time.Time
-	historyKnown  atomic.Bool                     // RAW provenance validated in this process
-	history       atomic.Pointer[historyEvidence] // immutable recovery metadata; survives unload
-	windowStart   atomic.Pointer[windowState]     // nil means unknown; survives unload
+	baselineCache    compactionBaselineCache
+	retentionHeaders *rawHeaderCache // writer-owned immutable header validation
+	dir              string
+	session          string
+	scanned          bool // writer owned; remains true after idle unload
+	scannedAtomic    atomic.Bool
+	bytes            int64
+	lastSeen         time.Time
+	tailWritten      time.Time // writer clock of last successful RAW payload, not a heartbeat
+	recorded         time.Time
+	historyKnown     atomic.Bool                     // RAW provenance validated in this process
+	history          atomic.Pointer[historyEvidence] // immutable recovery metadata; survives unload
+	windowStart      atomic.Pointer[windowState]     // nil means unknown; survives unload
 	// lastActive tracks in-memory ring activity (AppendSourced, Recover,
 	// Retained, RecoverCompactionBaseline, pin, unpin) under Store.mu for
 	// idle unload, separate from persisted lastSeen (7-day disk retention).
@@ -203,6 +205,7 @@ func (info *sessionInfo) changing() func() {
 
 // Store is the audit segment ring store. It implements wsaudit.SourcedSink.
 type Store struct {
+	reads          pageCaches
 	viewCacheSlots atomic.Int32
 	opts           Options
 	limits         Limits
@@ -642,5 +645,6 @@ func (s *Store) Close() error {
 	s.coldMu.Lock()
 	s.cold = nil
 	s.coldMu.Unlock()
+	s.clearPageReads(nil, true)
 	return nil
 }

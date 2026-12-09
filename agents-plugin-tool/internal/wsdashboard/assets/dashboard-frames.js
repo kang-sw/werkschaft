@@ -754,6 +754,8 @@
         shCommandMessage({ key: m.wbDoc === "command-modal" ? "command-modal" : m.wbDoc, mode: m.mode, shortcut: m.shortcut });
     } else if (m.wbDoc === "companion") {
       if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) companionShortcut();
+    } else if (m.wbDoc === "locks") {
+      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) lkToggle();
     } else if (m.wbDoc === "rail") {
       railKey();
     } else if (m.wbDoc === "overview" || m.wbDoc === "git" || m.wbDoc === "ticketmap" || m.wbDoc === "files") {

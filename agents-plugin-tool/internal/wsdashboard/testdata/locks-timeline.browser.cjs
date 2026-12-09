@@ -40,7 +40,7 @@ async function openPage(browser, { theme, vp, idle }) {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
-    // The modal's only timer is setInterval(lkTick, 1000); track it live.
+    // Track the modal text timer; metrics cadence is covered by the Node suite.
     const T = window.__lkTimers = { set: 0, live: new Set() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {
@@ -59,7 +59,9 @@ async function openPage(browser, { theme, vp, idle }) {
   });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('pageerror', e => { errors.push(e.message); console.error('PAGEERROR ' + e.message); });
+  page.on('console', m => { if (m.type() === 'error' && m.text()) console.error('BROWSER CONSOLE ' + m.text()); });
+  page.__locksErrors = errors;
   page.on('request', r => {
     const u = new URL(r.url());
     if (u.pathname === '/api/locks') reads.push(Date.now());
@@ -78,7 +80,7 @@ async function openPage(browser, { theme, vp, idle }) {
 const label = page => page.locator('#lk-pill-label').textContent();
 async function waitLabel(page, want, msg) {
   try { await page.waitForFunction(w => document.querySelector('#lk-pill-label').textContent === w, want, { timeout: 10000 }); } catch (e) {
-    assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want));
+    assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want) + '; pageerrors=' + JSON.stringify(page.__locksErrors));
   }
 }
 async function waitSummary(page, counts, msg) {
@@ -163,13 +165,74 @@ async function checkWindows(page, tag) {
   await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
 }
 
+async function checkShortcut(page) {
+  await page.evaluate(() => {
+    const fire = (target, opts = {}) => {
+      const e = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, code: 'Backquote', key: '`', ...opts});
+      if (opts.prevented) e.preventDefault();
+      target.dispatchEvent(e);
+    };
+    const open = () => !!document.querySelector('#lk-backdrop:not([hidden])');
+    for (const key of ['`', '₩']) {
+      fire(document.body, {key}); if (!open()) throw Error('shortcut open ' + key + ' blockers=' + [...document.querySelectorAll('#sh-modal:not([hidden]), .cq-back:not([hidden]), dialog[open]')].map(e => e.outerHTML.slice(0,200)));
+      fire(document.querySelector('#lk-modal'), {key}); if (open()) throw Error('shortcut close ' + key);
+    }
+    for (const opts of [{shiftKey:true}, {altKey:true}, {metaKey:true}, {isComposing:true}, {keyCode:229}, {repeat:true}, {prevented:true}]) {
+      fire(document.body, opts); if (open()) throw Error('guard ' + JSON.stringify(opts));
+    }
+    for (const html of ['<input>', '<textarea></textarea>', '<select></select>', '<div contenteditable="true"><span></span></div>', '<div class="xterm"><span></span></div>', '<div class="tm-host"><span></span></div>']) {
+      const host = document.createElement('div'); host.innerHTML = html; document.body.append(host);
+      fire(host.querySelector('span') || host.firstChild); host.remove();
+      if (open()) throw Error('editable guard ' + html);
+    }
+    fire(document.body);
+    fire(document.querySelector('#lk-search'));
+    if (!open()) throw Error('search must keep modal open');
+    fire(document.querySelector('#lk-modal'));
+  });
+}
+
+// Mount a real sandboxed document in the session conversation, using the shipped
+// frame runtime. Its message must pass conversation attribution and activation
+// before reaching the shell through the session iframe.
+async function checkConversationShortcut(page) {
+  const session = page.frames().find(f => f !== page.mainFrame() && new URL(f.url()).pathname === '/s/livesession');
+  assert.ok(session, 'session iframe mounted');
+  const wbAssets = path.join(__dirname, '../../wswhiteboard/assets');
+  const runtime = ['svg-view.js','ago.js','chg.js','code.js','panel-diff.js','doc-frame.js']
+    .map(name => fs.readFileSync(path.join(wbAssets,name),'utf8')).join('\n');
+  await session.evaluate(runtime => {
+    const box = document.querySelector('.centries');
+    if (!box) throw Error('conversation entries missing');
+    const f = document.createElement('iframe');
+    f.id = 'locks-conversation-probe'; f.className = 'doc-frame';
+    f.setAttribute('sandbox','allow-scripts');
+    f.setAttribute('data-doc','entry:locks-shortcut');
+    f.setAttribute('data-doc-key','entry:locks-shortcut');
+    f.style.cssText = 'display:block;width:300px;height:100px';
+    f.srcdoc = '<meta name="wb-doc-key" content="entry:locks-shortcut"><div class="doc-body"><button id="plain">Plain content</button><input id="edit"></div><script>' + runtime.replace(/<\/script/gi, '<\\/script') + '</script>';
+    box.append(f);
+  }, runtime);
+  const frame = session.frameLocator('#locks-conversation-probe');
+  await frame.locator('#plain').click();
+  await frame.locator('#plain').press('Backquote');
+  await page.waitForFunction(() => !!document.querySelector('#lk-backdrop:not([hidden])'));
+  await closeModal(page);
+  await frame.locator('#edit').fill('editable');
+  await frame.locator('#edit').press('Backquote');
+  assert.equal(await page.locator('#lk-backdrop').isHidden(),true,'conversation input owns backtick');
+  await session.locator('#locks-conversation-probe').evaluate(f => f.remove());
+}
+
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
+    assert.deepEqual(errors, [], tag + ': initialization');
     await waitLabel(page, '3', tag);
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
     await checkPlacement(page, vp, tag);
+    await checkShortcut(page);
     await openModal(page);
     await checkModalFit(page, vp, tag);
     await checkWindows(page, tag);
@@ -530,6 +593,13 @@ async function mockupShots(browser) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
+      const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
+      try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); await checkConversationShortcut(page); assert.deepEqual(errors, []); }
+      finally { await context.close(); }
+      console.log('PASS locks bare Backquote shortcut: EN/Korean, modifiers, IME, repeat, prevented, editable/terminal/search guards');
+      return;
+    }
     await staticRun(browser, 'light', 'desktop');
     await staticRun(browser, 'dark', 'mobile');
     await staticRun(browser, 'light', 'mobile');

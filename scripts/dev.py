@@ -73,10 +73,10 @@ DAEMON_PACKAGE = REPO / "agents-plugin-wsflow"
 
 # One lifecycle budget for starter-gate acquisition, daemon-start and REST
 # confirmation. Builds and seeding stay outside this deadline and the gate.
-START_TIMEOUT_SECONDS = 300.0
+START_TIMEOUT_SECONDS = 450.0
 # Minimum timeout for daemon-start --replace so lock-gate contention cannot
-# starve daemon-start below its own 2 * DefaultStartWait + effectiveStartWait (270s) budget, plus diagnostics.
-MIN_DAEMON_START_TIMEOUT_SECONDS = 285.0
+# starve daemon-start below its own DefaultStartWait + 2 * (SuccessorLockWait + effectiveStartWait) (420s) budget, plus diagnostics.
+MIN_DAEMON_START_TIMEOUT_SECONDS = 435.0
 # Brief settle window to re-check /health after a daemon-start timeout/failure
 # before concluding the replacement failed and running rollback.
 RECOVERY_SETTLE_SECONDS = 5.0

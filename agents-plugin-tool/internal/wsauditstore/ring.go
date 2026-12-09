@@ -139,12 +139,13 @@ type ring struct {
 
 	// view guards events and ids, the in-memory index readers copy from. The
 	// writer takes it only around in-memory changes, never across disk I/O.
-	view       sync.RWMutex
-	cacheSlots *atomic.Int32 // store-wide limit, including pinned rings
-	revision   uint64
-	cached     *View // bounded decoded snapshot, guarded by view
-	events     []eventIndex
-	ids        []*wsaudit.SourceID // parallel to events; nil for an unsourced event
+	view            sync.RWMutex
+	cacheSlots      *atomic.Int32 // store-wide limit, including pinned rings
+	revision        uint64
+	cached          *View  // bounded decoded snapshot, guarded by view
+	invalidatePages func() // RAM-only Store result-cache invalidation, under view
+	events          []eventIndex
+	ids             []*wsaudit.SourceID // parallel to events; nil for an unsourced event
 	// cut is set (under view) for actual segment loss. Recovery checks RAW
 	// gaps against generation-bound freeze coverage before calling them lost.
 	// A recreated RAW generation begins with its own recovery evidence.

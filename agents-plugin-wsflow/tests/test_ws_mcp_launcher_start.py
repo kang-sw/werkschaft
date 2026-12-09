@@ -80,7 +80,8 @@ class LauncherStartContractTest(unittest.TestCase):
             self.assertEqual(argv[1], "daemon-start")
             self.assertFalse(any("lock-held" in arg for arg in argv))
             self.assertGreater(kwargs["timeout"], 0)
-            self.assertLessEqual(kwargs["timeout"], self.m.DAEMON_RETRY_SECONDS)
+            self.assertEqual(kwargs["timeout"], self.m.DAEMON_DEFAULT_START_WAIT +
+                             2 * (self.m.DAEMON_SUCCESSOR_LOCK_WAIT + self.link.start_budget))
             other = self.m.LauncherStartLock(self.link.daemon_dir)
             try:
                 self.assertFalse(other.acquire())

@@ -125,6 +125,7 @@ func (s *Store) evictRetainedSegment(info *sessionInfo, seg retainedSegment) err
 	info.mu.Lock()
 	defer info.mu.Unlock()
 	defer info.changing()()
+	defer s.dropSegmentReads(seg.id, false)
 	loss, err := s.checkpointHistoryDrop(info, seg)
 	if err != nil {
 		return err
