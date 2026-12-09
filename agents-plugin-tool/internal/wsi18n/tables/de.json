@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "Es wird erzwungen:",
   "js.rail.wt.del.forcesubmit": "Erzwungen löschen",
   "js.rail.wt.del.holders": "Sitzungen und Terminals in diesem Worktree",
+  "js.rail.wt.del.idle_close": "Inaktiv: wird beim Löschen geschlossen",
   "js.rail.wt.del.live": "läuft: verhindert das Löschen",
   "js.rail.wt.del.loading": "Worktree wird geprüft...",
   "js.rail.wt.del.locked": "Gesperrt",

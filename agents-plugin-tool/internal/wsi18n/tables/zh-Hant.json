@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "將使用強制刪除：",
   "js.rail.wt.del.forcesubmit": "強制刪除",
   "js.rail.wt.del.holders": "此工作樹中的工作階段和終端機",
+  "js.rail.wt.del.idle_close": "閒置：刪除時關閉",
   "js.rail.wt.del.live": "執行中：阻止刪除",
   "js.rail.wt.del.loading": "正在檢查工作樹...",
   "js.rail.wt.del.locked": "已鎖定",

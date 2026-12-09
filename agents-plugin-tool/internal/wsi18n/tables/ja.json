@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "強制オプションを使います:",
   "js.rail.wt.del.forcesubmit": "強制削除",
   "js.rail.wt.del.holders": "この Worktree 内のセッションとターミナル",
+  "js.rail.wt.del.idle_close": "待機中：削除時に終了",
   "js.rail.wt.del.live": "実行中: 削除を妨げます",
   "js.rail.wt.del.loading": "Worktree を確認中...",
   "js.rail.wt.del.locked": "ロック中",

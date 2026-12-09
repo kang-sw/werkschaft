@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "La suppression sera forcée :",
   "js.rail.wt.del.forcesubmit": "Supprimer en forçant",
   "js.rail.wt.del.holders": "Sessions et terminaux dans ce worktree",
+  "js.rail.wt.del.idle_close": "Inactive : fermée lors de la suppression",
   "js.rail.wt.del.live": "en cours : empêche la suppression",
   "js.rail.wt.del.loading": "Vérification du worktree...",
   "js.rail.wt.del.locked": "Verrouillé",

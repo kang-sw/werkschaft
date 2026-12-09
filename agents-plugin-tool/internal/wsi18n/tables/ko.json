@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "강제 옵션을 사용합니다:",
   "js.rail.wt.del.forcesubmit": "강제 삭제",
   "js.rail.wt.del.holders": "이 워크트리의 세션과 터미널",
+  "js.rail.wt.del.idle_close": "대기 중: 삭제 시 종료",
   "js.rail.wt.del.live": "실행 중: 삭제를 막음",
   "js.rail.wt.del.loading": "워크트리 확인 중...",
   "js.rail.wt.del.locked": "잠김",

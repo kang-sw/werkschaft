@@ -2960,6 +2960,7 @@
   "js.rail.wt.del.force": "L'eliminazione sarà forzata:",
   "js.rail.wt.del.forcesubmit": "Elimina forzando",
   "js.rail.wt.del.holders": "Sessioni e terminali in questo worktree",
+  "js.rail.wt.del.idle_close": "Inattiva: chiusa alla rimozione",
   "js.rail.wt.del.live": "in esecuzione: blocca l'eliminazione",
   "js.rail.wt.del.loading": "Verifica del worktree...",
   "js.rail.wt.del.locked": "Bloccato",
