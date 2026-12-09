@@ -2866,6 +2866,49 @@ across local rebuilds:
 4. Grant **Full Disk Access** once in **System Settings → Privacy & Security →
    Full Disk Access** to `<cache-root>/dashboard/bin/ws-mcp-dashboard`.
 
+## Locked Execution (`ws-mcp lock` / `exec.locked`)
+
+Use `exec.locked` (or `ws-mcp lock` from a terminal) to serialize heavy builds, tests, or remote-synced jobs across a lane.
+
+### Human Terminal Priority and CLI Help
+
+Run a human-initiated command ahead of normal queued waiters with `--priority user` (`normal` is the default; current holders finish normally):
+
+```bash
+ws-mcp lock --priority user -- PROGRAM [ARGS...]
+```
+
+The `--` separator is required so payload flags are never parsed as controller options. Passing `-h`/`--help` before `--`, or omitting `--`, prints the usage line and public flag list with defaults to `stderr` and exits with code `2` (`agents-plugin-tool/cmd/ws-mcp/lock.go`).
+
+### Lane Profile and `job_breakaway` Precedence
+
+Per-PC lane settings live in `~/.werkschaft/sys_lock_profile.json` (resolved from the OS user home; override with `--profile-file`), configured per `<lane>`:
+
+```json
+{"lanes": {"<lane>": {"max_concurrent": 2, "job_breakaway": true}}}
+```
+
+Other lane fields are `cpu_affinity` and `nice` (`agents-plugin-tool/internal/wslock/profile.go`). Effective breakaway is `lane.job_breakaway || caller job_breakaway`: a lane's `"job_breakaway": true` wins over a caller's `job_breakaway: false` or `--job-breakaway=false` (`agents-plugin-tool/cmd/ws-mcp/lock.go`). `job_breakaway` is Windows-only (`CREATE_BREAKAWAY_FROM_JOB`); broken-away descendants escape JobObject accounting, so leave it `false` unless a tool requires it.
+
+By contrast, the `exec.lock_profiles` config setting only configures SSH remote profiles (`host`, `remote_root`, sync driver, etc.). It has no `job_breakaway` field, and its JSON schema is intentionally unchanged so older binaries continue loading it; lane QoS and breakaway belong only in the lane profile file above.
+
+### Single-File `sync_dirs` / `--sync`
+
+`sync_dirs` (and `--sync`) accept root-relative directories or regular files (`.` syncs the whole worktree) for `sftp_push`, `tar_push` (mux tar), and `rsync`. For a regular-file entry:
+
+- Only that file is created or replaced inside its remote parent directory (an older non-file entry at that path is replaced); siblings are never deleted, parent directory metadata is untouched, and direct `rsync` omits `--delete` for file operands.
+- Symlinked files and special files are rejected.
+- The `external` driver accepts directories only and rejects regular-file entries before SSH starts (keeping its `WS_SYNC_DIRS` hook contract directory-only); `none` is unaffected.
+- **Version gate:** the remote worker must advertise `sync_file` in its hello features; against an older remote `ws-mcp`, a regular-file entry fails with an `upgrade remote_bin_path` error before touching the remote workspace.
+
+### `sftp_push` Incremental Hash Skip
+
+In `sftp_push` incremental mode, a file whose size and whole-second mtime match the remote copy is skipped without opening or hashing either side:
+
+- **Same size, different mtime:** compared by SHA-256; matching content updates only mtime/mode, while differing content is uploaded. With a worker advertising `sync_lazy_hash`, the remote hashes only the candidate paths named by the controller instead of every file up front (older workers still hash everything up front, which remains accurate but slower).
+- **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always hashed and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
+- **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push`; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Mux `tar_push` with content checks (`sync_v2` peers and the tar fallback after an `sftp_push` failure) still compares content for equal-size/equal-mtime files.
+
 ## Development Verification
 
 Use three verification levels while developing `ws-mcp` and plugin-managed
