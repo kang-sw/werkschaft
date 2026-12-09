@@ -80,6 +80,7 @@ func TestStartupResidencyScalesWithBoundPaths(t *testing.T) {
 			r := NewRunner(Options{Dir: dir, Log: &log, ParkIdleChildren: true, Now: func() time.Time { return now }, heartbeat: time.Hour})
 			t.Cleanup(r.Close)
 			r.SetMeta(store, snap)
+			r.readKeepAwake() // Prime config equally before measuring either fixture size.
 			phase := wsstate.BeginStartupPhase()
 			before := wsstate.FileIOCounters()["file_io_total"]
 			r.StartForPublication(nil, make(chan struct{}))

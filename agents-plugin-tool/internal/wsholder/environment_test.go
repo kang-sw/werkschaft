@@ -15,11 +15,11 @@ func TestSpawnRequestScrubsDaemonLifetime(t *testing.T) {
 	t.Setenv("WS_CHILD_ENV_KEEP", "kept")
 	for _, env := range []map[string]string{nil, {"WS_MCP_DAEMON_JOB_LIFETIME": "1", "WS_CHILD_ENV_KEEP": "kept"}, {}} {
 		local, remote := net.Pipe()
+		t.Cleanup(func() { _ = remote.Close() })
 		c := &Client{conn: local, waiters: map[int64]chan reply{}, done: make(chan struct{})}
 		go c.read(bufio.NewReader(local), 0)
 		received := make(chan map[string]any, 1)
 		go func() {
-			defer remote.Close()
 			var req map[string]any
 			if json.NewDecoder(remote).Decode(&req) == nil {
 				received <- req

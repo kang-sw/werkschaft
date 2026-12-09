@@ -25,6 +25,15 @@ func TestRemoteWorkerTypedFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// These fixtures do not exercise pruning; prevent an unjoined prune child.
+			if kind != "layout" {
+				if err := os.MkdirAll(cache, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(cache, ".ws-prune-last"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			p := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
 			s := remoteStart(t, cache, "key", "lane", "echo", 0)
 			s.StdinOpen = false
@@ -61,6 +70,15 @@ func TestRemoteWorkerCancelOpenTransfer(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := wstestutil.CanonicalTempDir(t)
 			locks, cache := filepath.Join(root, "locks"), filepath.Join(root, "cache")
+			// These fixtures do not exercise pruning; prevent an unjoined prune child.
+			if kind != "layout" {
+				if err := os.MkdirAll(cache, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(cache, ".ws-prune-last"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			p := startRemoteWorker(t, locks, filepath.Join(root, "absent"), false)
 			s := remoteStart(t, cache, "key", "lane", "echo", 0)
 			s.StdinOpen = false

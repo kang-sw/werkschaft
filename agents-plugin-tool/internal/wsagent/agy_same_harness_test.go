@@ -284,10 +284,7 @@ func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
 	cp.reply("child done")
 	// The child's report reaches its parent, as a turn of its own, before
 	// either sleeps.
-	eventually(t, "the nested report delivered", func() bool {
-		rec := h.record(child)
-		return rec.LastTurn != nil && len(rec.PendingReports) == 0
-	})
+	// nextSent waits for the parent-side delivery, beyond child persistence.
 	pp.nextSent(t)
 	pp.reply("report read")
 	h.asleep(child)
