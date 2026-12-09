@@ -667,7 +667,7 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   assert.equal(knockCalls, 1, "roam raycast miss must not trigger knock");
   assert.equal(messengerToggles, 1, "roam raycast miss must not toggle the messenger");
 
-  // Return to docked -> drops immediately to 30fps active, then 6fps idle after 5s.
+  // Return to docked -> drops immediately to 30fps active, then 6fps idle after 90s.
   stage.setVrmRenderMode("docked");
   step(16.7);
   assert.equal(stage.debugState().vrmBreakoutActive, false);
@@ -681,8 +681,8 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   step(34);
   assert.equal(renders, dockedActiveRenders + 1, "docked 30fps tier must render after 34ms");
 
-  // After > 5000ms idle with no activity, drops to 6fps idle tier (uses idleTimer instead of 60Hz rAF).
-  step(5500);
+  // After > 90000ms idle with no activity, drops to 6fps idle tier (uses idleTimer instead of 60Hz rAF).
+  step(90500);
   assert.equal(stage.debugState().vrmIdleMode, true);
   assert.equal(stage.debugState().vrmTargetFps, 6, "idle docked VRM must drop to 6fps tier");
   assert.equal(raf, null, "6fps idle tier must sleep on setTimeout instead of spinning 60Hz rAF");

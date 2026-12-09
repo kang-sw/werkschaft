@@ -297,6 +297,7 @@
       quipUntil: 0,
       pendingQuip: "",
       wasVrmSpeaking: false,
+      vrmTypingActive: false,
       size: 96,
       vrmHeight: 240,
       dpr: 1,
@@ -714,10 +715,10 @@
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
-      const activeNow = clipOneShot || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
+      const activeNow = S.vrmTypingActive || clipOneShot || !!S.rig?.isClipLoopActive?.() || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
         S.knockFxLayer.children.length > 0;
       if (activeNow) markVrmActivity();
-      else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
+      else if (S.wasVrmSpeaking && !speaking) markVrmActivity();
       S.wasVrmSpeaking = speaking;
       const idleElapsed = performance.now() - S.lastVrmActivityAt;
       S.vrmIdleMode = !activeNow && idleElapsed >= VRM_IDLE_AFTER_MS;
