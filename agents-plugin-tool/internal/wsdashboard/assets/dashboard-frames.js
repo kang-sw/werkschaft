@@ -462,9 +462,15 @@
   }
   // Only existing board items, stream entries, stable panels and topic anchors
   // may be navigated. Topic chips never materialize unloaded closed topics.
-  function boardJump(id, opts) {
+  function boardJump(id, opts, attempt) {
+    if (!attempt) {
+      cancelBoardJump();
+      attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
+      boardJump.attempt = attempt;
+    }
+    if (attempt.cancelled || boardJump.attempt !== attempt) return;
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id, opts); })) return true;
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id, opts, attempt); })) return true;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
     var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
@@ -492,22 +498,24 @@
       // arrives (a second miss starts no further wait: its fetch fills nothing).
       var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
         [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
-      if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts); }); return true; }
+      if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
       if (!target) target = $(id) || (alternate !== id && $(alternate));
       // A target in a stub's body jumps once the stubs fill.
       var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
-      if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts); }); return true; }
+      if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts, attempt); }); return true; }
       if (!target && !isTopic) {
         var more = boardQ("button.closed-more[data-closed-next]")[0];
-        var pending = more && !more.disabled && loadClosed(more);
+        // Ten pages bound both network work and retained archive DOM per jump.
+        var pending = more && !more.disabled && attempt.pages < 10 && (++attempt.pages, loadClosed(more, attempt));
         if (pending && pending.then) {
-          pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts); });
+          pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts, attempt); });
           return true;
         }
       }
       if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
       if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
       function reveal() {
+        if (attempt.cancelled || boardJump.attempt !== attempt) return;
         if (unfoldTopic) unfoldTopic(target);
         // A paired reply card opens like a <details>, except for its reply band
         // (#eR): reaching the answer does not unfold the card it answers.
@@ -541,6 +549,13 @@
       return target;
     } finally { BoardViewport.commitUpdate(jumpBatch); }
   }
+  function cancelBoardJump() {
+    var attempt = boardJump.attempt;
+    if (!attempt) return;
+    attempt.cancelled = true;
+    if (attempt.controller) attempt.controller.abort();
+    boardJump.attempt = null;
+  }
   function captureBoardHistory() {
     return window.wbHistory ? boardBoxes().reduce(function (all, b) { return all.concat(window.wbHistory.capture(b)); }, []) : null;
   }
@@ -566,6 +581,11 @@
   }
   doc.addEventListener("click", boardLinkClick);
   window.wbBoardJump = boardJump;
+  onSessionReset(cancelBoardJump);
+  window.addEventListener("pagehide", cancelBoardJump);
+  window.addEventListener("popstate", cancelBoardJump);
+  doc.addEventListener("close", cancelBoardJump, true);
+  doc.addEventListener("visibilitychange", function () { if (doc.hidden) cancelBoardJump(); });
   doc.addEventListener("wbhistoryload", function (e) {
     var el = e.detail && e.detail.root;
     if (!el || !inBoard(el)) return;

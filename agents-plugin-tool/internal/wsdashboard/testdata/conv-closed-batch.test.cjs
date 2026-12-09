@@ -90,3 +90,17 @@ test('session reset and detached page cancel queued batches without final synchr
     assert.equal(f.calls.includes('count'),false);if(mode==='reset')assert.equal(f.q('section.topic').length,before);
   }
 });
+
+test('cancelled jump drops fetched pages and queued archive batches',async()=>{
+  for(const when of ['fetch','batch']){
+    const f=fixture(),attempt={cancelled:false,controller:new AbortController()};
+    const p=f.c.loadClosed(f.btn,attempt);
+    if(when==='batch')await respond(f,page(5));
+    attempt.cancelled=true;attempt.controller.abort();
+    if(when==='fetch')await respond(f,page(5));else f.step();
+    assert.equal(await p,false);
+    assert.equal(f.q('.closed-page').length,0);
+    assert.equal(f.btn.disabled,false);
+    assert.equal(Object.keys(f.c.boardPaged).length,0);
+  }
+});

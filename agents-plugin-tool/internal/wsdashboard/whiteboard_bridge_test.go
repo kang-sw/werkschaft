@@ -12,6 +12,12 @@ func whiteboardBridgeFunctions(t *testing.T, js string, names ...string) string 
 	js = strings.ReplaceAll(js, "\r\n", "\n")
 	var out strings.Builder
 	for _, name := range names {
+		if name == "boardJump" {
+			names = append(names, "cancelBoardJump")
+			break
+		}
+	}
+	for _, name := range names {
 		block := regexp.MustCompile(`\n  function ` + name + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)
 		if block == "" {
 			block = regexp.MustCompile(`(?s)\n  function ` + name + `\([^)]*\) \{\n.*?\n  \}\n`).FindString(js)
