@@ -549,9 +549,6 @@
           "branch": "impl/develop/afar-audio-palm"
         }
       }
-    },
-    "261209-feat-ws-exec-locked-wave2c-sftp-hash-skip-single-file-sync-and-ux": {
-      "registered_at": "2026-12-09T00:53:48Z"
     }
   }
 }
