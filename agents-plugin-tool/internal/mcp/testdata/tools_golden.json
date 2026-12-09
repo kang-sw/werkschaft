@@ -661,54 +661,66 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion. Legacy: command, working_dir, shell; do not mix forms.",
+    "description": "Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "async": {
-          "description": "Return exec id immediately (new form).",
+          "description": "Return immediately.",
           "type": "boolean"
         },
         "cmd": {
-          "description": "Shell line (new form).",
+          "description": "Bash line.",
           "type": "string"
         },
         "command": {
-          "description": "Shell command (legacy form).",
+          "description": "Legacy shell line; do not mix forms.",
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir, default worktree root (new form).",
+          "description": "Working dir; default root.",
           "type": "string"
         },
         "env": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Environment variable overlay.",
+          "description": "Environment overlay.",
           "type": "object"
         },
+        "lane": {
+          "description": "Remote lane; default \"default\". Requires profile.",
+          "type": "string"
+        },
         "max_bytes": {
-          "description": "Trailing output byte limit for synchronous completion: default 4096, maximum 65536.",
+          "description": "Output bytes: default 4096, max 65536.",
           "type": "integer"
+        },
+        "profile": {
+          "description": "SSH profile; omit for local.",
+          "type": "string"
         },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
         },
         "shell": {
-          "description": "Explicit shell executable (legacy form).",
+          "description": "Legacy shell.",
           "type": "string"
         },
         "stdin": {
-          "description": "Text written to stdin before closing it.",
+          "description": "Input, then close.",
           "type": "string"
         },
         "stdin_open": {
-          "description": "Keep stdin open for exec.write; omit stdin (new form).",
+          "description": "Keep input open; omit stdin.",
           "type": "boolean"
         },
+        "timeout_sec": {
+          "description": "Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile.",
+          "type": "integer"
+        },
         "working_dir": {
-          "description": "Working dir, default worktree root (legacy form).",
+          "description": "Legacy working dir.",
           "type": "string"
         }
       },
@@ -720,50 +732,62 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion.",
+    "description": "Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "args": {
-          "description": "Literal argv; no shell parsing.",
+          "description": "Literal argv.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "async": {
-          "description": "Answer with the exec id at once instead of waiting up to the execution window.",
+          "description": "Return immediately.",
           "type": "boolean"
         },
         "cwd": {
-          "description": "Working directory. Defaults to the session's worktree root; a relative path resolves beneath it.",
+          "description": "Working dir; default root.",
           "type": "string"
         },
         "env": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Environment variable overlay.",
+          "description": "Environment overlay.",
           "type": "object"
         },
         "exe": {
-          "description": "Program name on PATH or path. For shell lines use exec.shell.",
+          "description": "Program on PATH or path.",
+          "type": "string"
+        },
+        "lane": {
+          "description": "Remote lane; default \"default\". Requires profile.",
           "type": "string"
         },
         "max_bytes": {
-          "description": "Trailing output byte limit for synchronous completion: default 4096, maximum 65536.",
+          "description": "Output bytes: default 4096, max 65536.",
           "type": "integer"
+        },
+        "profile": {
+          "description": "SSH profile; omit for local.",
+          "type": "string"
         },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
         },
         "stdin": {
-          "description": "Text written to stdin, which then closes. Stdin closes immediately by default.",
+          "description": "Input, then close.",
           "type": "string"
         },
         "stdin_open": {
-          "description": "Keep stdin open for exec.write. Omit stdin when setting this to true.",
+          "description": "Keep input open; omit stdin.",
           "type": "boolean"
+        },
+        "timeout_sec": {
+          "description": "Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile.",
+          "type": "integer"
         }
       },
       "required": [
@@ -1491,60 +1515,6 @@
       "type": "object"
     },
     "name": "exec.raw.grep"
-  },
-  {
-    "description": "Unlocked, no-sync remote inspection (status, GPU, logs), guarded by a process-tree CPU circuit breaker. Heavy work uses exec.locked. Requires write authority.",
-    "inputSchema": {
-      "properties": {
-        "args": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "async": {
-          "type": "boolean"
-        },
-        "cmd": {
-          "type": "string"
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "env": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "exe": {
-          "type": "string"
-        },
-        "lane": {
-          "type": "string"
-        },
-        "max_bytes": {
-          "type": "integer"
-        },
-        "profile": {
-          "type": "string"
-        },
-        "session_key": {
-          "description": "Your ws session key.",
-          "type": "string"
-        },
-        "timeout_sec": {
-          "description": "Optional wall timeout, integer 0..3600; default 0 disables.",
-          "type": "integer"
-        }
-      },
-      "required": [
-        "session_key",
-        "profile"
-      ],
-      "type": "object"
-    },
-    "name": "exec.probe"
   },
   {
     "description": "List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.",

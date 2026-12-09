@@ -18,7 +18,7 @@ import (
 // execToolNames are every exec tool callExec dispatches.
 var execToolNames = []string{
 	"exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-	"exec.run", "exec.probe", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
+	"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
 }
 
 // errNoHostedExec refuses a hosted exec tool on a connection without the
@@ -47,7 +47,7 @@ func (s *Server) execJobs() *execjob.Hosted {
 // elsewhere; the legacy readers find a hosted job by its key first.
 func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
 	switch name {
-	case "exec.run", "exec.probe", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
+	case "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callHostedExec(ctx, id, name, args, meta)
 	case "exec.shell":
 		if family, _ := execShellFamily(args); !family.legacy {
@@ -112,11 +112,19 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	}
 
 	var probe *execjob.ProbeSpec
-	if name == "exec.probe" {
-		var err error
-		probe, err = probeLaunchSpec(args)
-		if err != nil {
-			return toolTextResponse(id, "", err)
+	if name == "exec.shell" || name == "exec.run" {
+		if _, present := args["profile"]; !present {
+			for _, field := range []string{"lane", "timeout_sec"} {
+				if _, present := args[field]; present {
+					return toolTextResponse(id, "", fmt.Errorf("%s: %s requires profile", name, field))
+				}
+			}
+		} else {
+			var err error
+			probe, err = probeLaunchSpec(name, args)
+			if err != nil {
+				return toolTextResponse(id, "", err)
+			}
 		}
 	}
 	var lock *execjob.LockSpec

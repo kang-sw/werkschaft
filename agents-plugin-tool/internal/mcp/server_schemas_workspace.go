@@ -1,7 +1,7 @@
 package mcp
 
 func execFSWebTools() []map[string]any {
-	return generatedToolDefsByNames("exec.spawn", "exec.shell", "exec.run", "exec.probe", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write", "fs.read", "fs.grep", "fs.list", "fs.glob", "fs.edit", "fs.write", "web.fetch", "web.research", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep")
+	return generatedToolDefsByNames("exec.spawn", "exec.shell", "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write", "fs.read", "fs.grep", "fs.list", "fs.glob", "fs.edit", "fs.write", "web.fetch", "web.research", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep")
 }
 
 // The exec.shell argument families. The schema declares their union at the
@@ -10,5 +10,5 @@ func execFSWebTools() []map[string]any {
 // per call.
 var (
 	execShellLegacyOnly = []string{"command", "working_dir", "shell"}
-	execShellNewOnly    = []string{"cmd", "cwd", "async", "stdin_open", "max_bytes"}
+	execShellNewOnly    = []string{"cmd", "cwd", "async", "stdin_open", "max_bytes", "profile", "lane", "timeout_sec"}
 )

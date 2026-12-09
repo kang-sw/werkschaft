@@ -191,7 +191,7 @@ var parallelMCP = map[string]bool{
 // an immutable read-only worker may call allowlisted read-only exec_shell,
 // exec_run and exec_locked payloads through the daemon's read-only allowlist gate (exec_spawn stays
 // blocked).
-var execLaunchTools = []string{"exec.probe", "exec.locked", "exec.shell", "exec.run", "exec.spawn", "exec.write"}
+var execLaunchTools = []string{"exec.locked", "exec.shell", "exec.run", "exec.spawn", "exec.write"}
 
 // execLaunchRefusal answers a read-only lead's call to an exec launch tool
 // (or a read-only worker's call to exec_spawn).

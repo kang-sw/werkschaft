@@ -726,7 +726,7 @@ func TestNewRefusesAWorkerWithNoAuthority(t *testing.T) {
 // and hidden). Workdir-write and full keep the shell.
 func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 	tools := []MCPTool{
-		{Name: "exec.probe"}, {Name: "exec.shell"}, {Name: "exec.run"}, {Name: "exec.spawn"}, {Name: "exec.write"},
+		{Name: "exec.shell"}, {Name: "exec.run"}, {Name: "exec.spawn"}, {Name: "exec.write"},
 		{Name: "exec.list"}, {Name: "exec.tail"}, {Name: "git.status"},
 		{Name: "fs.read"}, {Name: "fs.grep"}, {Name: "fs.list"},
 	}
@@ -759,7 +759,7 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 		r.waitTurnEnd(1)
 		reqs := model.requests()
 		got := offered(reqs[0])
-		for _, n := range []string{"exec_probe", "exec_shell", "exec_run", "exec_spawn", "exec_write"} {
+		for _, n := range []string{"exec_shell", "exec_run", "exec_spawn", "exec_write"} {
 			if got[n] {
 				t.Errorf("a read-only lead is offered %s", n)
 			}

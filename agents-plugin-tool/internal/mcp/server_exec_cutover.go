@@ -16,7 +16,7 @@ import (
 
 // cutoverExecTools are the exec tools a cutover session lists. The legacy
 // launch and reader names stay callable everywhere but are never listed.
-var cutoverExecTools = []string{"exec.probe", "exec.locked", "exec.run", "exec.shell", "exec.stop", "exec.tail", "exec.list", "exec.write"}
+var cutoverExecTools = []string{"exec.locked", "exec.run", "exec.shell", "exec.stop", "exec.tail", "exec.list", "exec.write"}
 
 // fsReadToolNames are the read-only fs.* tools offered to cutover sessions
 // whose backend supplies this read surface.
