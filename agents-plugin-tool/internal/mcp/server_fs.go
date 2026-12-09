@@ -109,7 +109,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
-		if _, err := fsPathPattern(glob, true); err != nil {
+		if _, err := fsBasenamePattern(glob); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: bad glob %q: %v", name, glob, err))
 		}
 	}
@@ -496,6 +496,7 @@ func fsRead(path string, offset, limit int) (string, error) {
 	lineNo, shown, scanned := 0, 0, int64(0)
 	more, cutByBudget := false, false
 	cutLine := false
+	const cutRemedy = `[use format: "json" with max_bytes for full lines without the 512-byte cut]` + "\n"
 	for {
 		line, err := reader.ReadString('\n')
 		if line == "" && err != nil {
@@ -512,7 +513,11 @@ func fsRead(path string, offset, limit int) (string, error) {
 		}
 		raw := strings.TrimRight(line, "\r\n")
 		text := fsCutLine(raw)
-		if !out.add(fmt.Sprintf("%d\t%s", lineNo, text), fsTruncNote) {
+		reserve := fsTruncNote
+		if cutLine || len(raw) > fsLineBytes {
+			reserve += len(cutRemedy)
+		}
+		if !out.add(fmt.Sprintf("%d\t%s", lineNo, text), reserve) {
 			more, cutByBudget = true, true
 			break
 		}
@@ -534,7 +539,7 @@ func fsRead(path string, offset, limit int) (string, error) {
 		fmt.Fprintf(&out.b, "[stopped after reading %s of the file; lines beyond it are not reachable with fs.read]\n", fsSize(fsReadScanBytes))
 	}
 	if cutLine {
-		out.b.WriteString(`[use format: "json" with max_bytes for full lines without the 512-byte cut]` + "\n")
+		out.b.WriteString(cutRemedy)
 	}
 	return out.b.String(), nil
 }
@@ -544,7 +549,21 @@ func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
 		glob = "*"
 	}
-	re, err := fsPathPattern(glob, true)
+	// filepath.Match treats ! literally in classes; the path compiler uses
+	// Git ignore negation. Spell the leading ! as a rune escape for that compiler.
+	var pattern strings.Builder
+	for i := 0; i < len(glob); i++ {
+		if glob[i] == 92 && i+1 < len(glob) {
+			pattern.WriteString(glob[i : i+2])
+			i++
+		} else if glob[i] == '[' && i+1 < len(glob) && glob[i+1] == '!' {
+			pattern.WriteString("[\\x{21}")
+			i++
+		} else {
+			pattern.WriteByte(glob[i])
+		}
+	}
+	re, err := fsPathPattern(pattern.String(), true)
 	if err != nil {
 		return nil, fmt.Errorf("bad glob %q: %w", glob, err)
 	}

@@ -415,3 +415,38 @@ func TestFSReadCutRemedy(t *testing.T) {
 		}
 	}
 }
+
+func TestFSBasenameClassCompatibility(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, name := range []string{"a.go", "b.go", "!.go"} {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tool := range []string{"fs.grep", "fs.list"} {
+		for _, advanced := range []bool{false, true} {
+			for _, glob := range []string{"[!a].go", "[^a].go"} {
+				args := map[string]any{"path": ".", "glob": glob}
+				if tool == "fs.grep" {
+					args["pattern"] = "needle"
+					if advanced {
+						args["mode"] = "files"
+					}
+				} else if advanced {
+					args["format"] = "json"
+				}
+				text, failed := fx.call(tool, args)
+				if failed || !strings.Contains(text, "!.go") || strings.Contains(text, "a.go") != (glob == "[!a].go") || strings.Contains(text, "b.go") != (glob == "[^a].go") {
+					t.Fatalf("%s %s: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
+	}
+}
+
+func TestFSReadCutRemedyReplyBudget(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "budget.txt", strings.Repeat("skip\n", 1000)+strings.Repeat(strings.Repeat("x", 513)+"\n", 20))
+	text, failed := fx.call("fs.read", map[string]any{"path": "budget.txt", "offset": 1000})
+	if failed || len(text) > fsResultBudget || !strings.Contains(text, `format: "json"`) || !strings.Contains(text, "continue with offset=") {
+		t.Fatalf("reply bytes %d: %v %s", len(text), failed, text)
+	}
+}
