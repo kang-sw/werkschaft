@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c5c314a54cd1e346
 sage-review-design-reviewed: c5c314a54cd1e346
+completed: 2026-12-09
 ---
 
 # Rework Top-Right Agent Badge HUD Hover Card and Expose Playbook, Role, and Authority (T0)
