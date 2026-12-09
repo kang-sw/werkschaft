@@ -131,6 +131,14 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 		} else {
 			cold = true
 			viewColdGap()
+			if !info.scannedAtomic.Load() {
+				if err := s.WaitInventory(ctx); err != nil {
+					return CompactionWindow{}, err
+				}
+			}
+			// Publication may race the earlier snapshot and readiness check.
+			// Always capture cold entries after establishing inventory readiness.
+			entries, rev = s.segments.snapshot(dir)
 			err = w.cold(ctx, s, info, entries, summaryOnly)
 			stable = coldCurrent(info, gen)
 		}

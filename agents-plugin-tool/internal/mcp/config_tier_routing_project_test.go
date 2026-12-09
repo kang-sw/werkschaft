@@ -212,6 +212,7 @@ func seedProjectTierRouting(t *testing.T, opts wsconfig.Options, raw string) {
 	if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+raw+`}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 func TestConfigTuneProjectTierRoutingBundleGuard(t *testing.T) {

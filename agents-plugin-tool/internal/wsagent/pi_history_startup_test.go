@@ -103,6 +103,8 @@ func TestRetiredPiStartupZeroHistoryIO(t *testing.T) {
 			t.Cleanup(r.Close)
 			r.SetMeta(store, snap)
 			beforeTree := retiredPiTree(t, filepath.Join(dir, "retired-pi-history"))
+			// Prime the unrelated global config lease after slow archive creation.
+			r.readKeepAwake()
 			before := wsstate.FileIOCounters()["file_io_total"]
 			phase := wsstate.BeginStartupPhase()
 			r.Start(nil)

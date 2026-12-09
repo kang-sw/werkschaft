@@ -175,7 +175,7 @@ check("later unset choice defaults on", defaultBoard.querySelectorAll(".cb-wrap"
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
 console.log("ok");
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := exec.Command(node, nodeTestScript(t, script)).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("code block cases: %v\n%s", err, out)
 	}

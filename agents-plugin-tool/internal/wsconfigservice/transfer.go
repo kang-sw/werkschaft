@@ -364,12 +364,19 @@ func checkTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw json.
 		}
 	} else {
 		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-		project, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+		projectConfig, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeProject)
+		if err != nil {
+			return err
+		}
+		project, err := wsconfig.ParseTierRouting(projectConfig.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+		if err == nil {
+			err = wsconfig.ValidateTierRoutingScope(project, wsconfig.ScopeProject)
+		}
 		if err != nil {
 			return err
 		}
 		for name := range prior.Bundles {
-			if _, ok := routing.Bundles[name]; !ok && !project.Routing.ShadowsBundle(name) && len(project.Routing.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
+			if _, ok := routing.Bundles[name]; !ok && !project.ShadowsBundle(name) && len(project.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
 				return errors.New("project_bundle")
 			}
 		}
