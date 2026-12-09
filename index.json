@@ -525,7 +525,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T10:18:17Z"
+        "touched_at": "2026-12-09T10:18:31Z",
+        "impl": {
+          "branch": "impl/develop/crave-polio-duly"
+        }
       }
     },
     "261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds": {
