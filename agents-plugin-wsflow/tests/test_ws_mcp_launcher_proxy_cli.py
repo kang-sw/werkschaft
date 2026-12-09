@@ -206,6 +206,7 @@ class LauncherProxyCliTest(LauncherProxyBase):
         extra = re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time\.Second", ensure_src)
         self.assertIsNotNone(lock, "SuccessorLockWait not found in daemon.go")
         self.assertIsNotNone(extra, "DefaultStartWait not found in ensure.go")
+        self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, float(lock.group(1)))
         self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, float(int(lock.group(1)) + int(extra.group(1))))
 
     def test_daemon_start_gets_the_launcher_interpreter_for_session_holders(self):

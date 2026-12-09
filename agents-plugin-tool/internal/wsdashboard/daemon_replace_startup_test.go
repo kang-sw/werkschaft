@@ -81,7 +81,7 @@ func TestSuccessorLockWaitAndDefaultStartWaitBudgets(t *testing.T) {
 	}
 
 	got := appendLockWaitIfMissing([]string{"dashboard", "--port", "0"}, SuccessorLockWait.String())
-	want := []string{"dashboard", "--port", "0", "--lock-wait", "75s"}
+	want := []string{"dashboard", "--port", "0", "--lock-wait", "1m15s"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("appendLockWaitIfMissing = %v, want %v", got, want)
 	}
@@ -187,7 +187,7 @@ func TestWaitForSuccessorHonorsExplicitShortTimeout(t *testing.T) {
 		PollInterval: 10 * time.Millisecond,
 	}
 	start := time.Now()
-	if waitForSuccessor(context.Background(), testClient(), opts, "old-token", false, io.Discard) {
+	if waitForSuccessor(context.Background(), testClient(), opts, "old-token", false, io.Discard, false) {
 		t.Fatal("waitForSuccessor succeeded with no daemon")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -206,7 +206,7 @@ func TestWaitForSuccessorHonorsExplicitShortTimeout(t *testing.T) {
 			started <- nil
 		}
 	}()
-	if !waitForSuccessor(context.Background(), testClient(), opts, "old-token", false, io.Discard) {
+	if !waitForSuccessor(context.Background(), testClient(), opts, "old-token", false, io.Discard, false) {
 		t.Fatal("waitForSuccessor did not observe newly started successor")
 	}
 	if d := <-started; d != nil {
@@ -263,5 +263,97 @@ func TestPublicationFailureRunsBeforeUnlockAfterAgentsStop(t *testing.T) {
 	}
 	if err := lock.Unlock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Drive the same phase clock used by waitForSuccessor without scheduler delays.
+func TestSuccessorDelayedShutdownAndStartupBudget(t *testing.T) {
+	now := time.Unix(0, 0)
+	startup := DefaultStartWait
+	t.Run("delayed drain and startup succeed", func(t *testing.T) {
+		b := newSuccessorWaitBudget(now, startup, true)
+		handoff := now.Add(SuccessorLockWait * 4 / 5)
+		if got := b.observe(handoff, true); got != "" {
+			t.Fatal(got)
+		}
+		ready := handoff.Add(startup * 4 / 5)
+		if ready.Sub(now) <= startup {
+			t.Fatal("fixture must exceed old combined timer")
+		}
+		if got := b.observe(ready, true); got != "" {
+			t.Fatal(got)
+		}
+		if !b.deadline.Equal(handoff.Add(startup)) {
+			t.Fatal("startup deadline extended by repeat observation")
+		}
+	})
+	t.Run("stalled predecessor", func(t *testing.T) {
+		b := newSuccessorWaitBudget(now, startup, true)
+		if got := b.observe(now.Add(SuccessorLockWait), false); !strings.Contains(got, "handoff timeout") {
+			t.Fatalf("got %q", got)
+		}
+	})
+	t.Run("stalled successor", func(t *testing.T) {
+		b := newSuccessorWaitBudget(now, startup, true)
+		handoff := now.Add(SuccessorLockWait * 4 / 5)
+		if got := b.observe(handoff, true); got != "" {
+			t.Fatal(got)
+		}
+		if got := b.observe(handoff.Add(startup), true); !strings.Contains(got, "startup timeout") {
+			t.Fatalf("got %q", got)
+		}
+	})
+	t.Run("cold start", func(t *testing.T) {
+		b := newSuccessorWaitBudget(now, startup, false)
+		if !b.deadline.Equal(now.Add(startup)) {
+			t.Fatal("cold start received drain allowance")
+		}
+	})
+}
+
+func TestWaitForSuccessorDelayedShutdownAndStartup(t *testing.T) {
+	d, err := StartDaemon(DaemonOptions{Dir: t.TempDir(), Port: 0, Version: "1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	now := time.Unix(0, 0)
+	handoff := SuccessorLockWait * 4 / 5
+	type observation struct {
+		at  time.Duration
+		ep  Endpoint
+		err error
+	}
+	for _, tc := range []struct {
+		name         string
+		observations []observation
+		want         bool
+		reason       string
+	}{
+		{"delayed drain plus delayed startup", []observation{{0, Endpoint{Token: "old"}, nil}, {handoff, Endpoint{}, os.ErrNotExist}, {handoff + DefaultStartWait*4/5, d.endpoint, nil}}, true, ""},
+		{"stalled drain", []observation{{0, Endpoint{Token: "old"}, nil}, {SuccessorLockWait, Endpoint{Token: "old"}, nil}}, false, "handoff timeout"},
+		{"stalled startup", []observation{{handoff, Endpoint{}, os.ErrNotExist}, {handoff + DefaultStartWait, Endpoint{}, os.ErrNotExist}}, false, "startup timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ticks := make(chan time.Time, len(tc.observations))
+			for range tc.observations {
+				ticks <- now
+			}
+			i := 0
+			var log strings.Builder
+			got := waitForSuccessorObserved(context.Background(), testClient(), EnsureOptions{Version: "1.0.0"}, "old", true, &log,
+				newSuccessorWaitBudget(now, DefaultStartWait, true), ticks,
+				func() (Endpoint, error, time.Time) {
+					if i >= len(tc.observations) {
+						t.Fatal("wait consumed all fixture events")
+					}
+					event := tc.observations[i]
+					i++
+					return event.ep, event.err, now.Add(event.at)
+				})
+			if got != tc.want || !strings.Contains(log.String(), tc.reason) {
+				t.Fatalf("result=%v log=%s", got, log.String())
+			}
+		})
 	}
 }

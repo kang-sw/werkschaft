@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -34,7 +35,8 @@ const (
 )
 
 // DefaultStartWait bounds how long Ensure waits for a started daemon's
-// endpoint file: the successor's lock wait plus start-up.
+// endpoint file after predecessor handoff. Replacement drain has its own
+// SuccessorLockWait budget.
 const DefaultStartWait = SuccessorLockWait + 15*time.Second
 
 // maxSpawns bounds the daemons one Ensure starts: the first, and one more to
@@ -87,7 +89,7 @@ type EnsureOptions struct {
 	// HTTP is the client for /health and shutdown; nil uses a client with
 	// DefaultHealthTimeout and no proxy.
 	HTTP *http.Client
-	// StartWait bounds the wait for a started daemon; zero means
+	// StartWait bounds startup after handoff (drain gets SuccessorLockWait); zero means
 	// DefaultStartWait.
 	StartWait time.Duration
 	// PollInterval is the endpoint-file poll period; zero means 50ms.
@@ -200,6 +202,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 	spawns := 0
 	for {
 		intent := StartIntentAbsence
+		drainToken := ""
 		previous, readErr := readEndpoint(opts.Dir, 0)
 		if readErr == nil {
 			info, err := Health(ctx, client, previous)
@@ -230,7 +233,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 					if err := replaceWithPreparedSuccessor(ctx, client, opts, previous, info, intent, logw); err != nil {
 						return OutcomeUnavailable, err
 					}
-					if !waitForSuccessor(ctx, client, opts, previous.Token, true, logw) {
+					if !waitForSuccessor(ctx, client, opts, previous.Token, true, logw, true) {
 						return OutcomeUnavailable, nil
 					}
 					return OutcomeReplaced, nil
@@ -240,6 +243,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 					return OutcomeRunning, nil
 				}
 				fmt.Fprintf(logw, "dashboard: replacing daemon %s (lan %v, build %d) with %s (lan %v, build %d)\n", info.Version, info.LAN, info.BuildTime, opts.Version, opts.LAN, opts.BuildTime)
+				drainToken = previous.Token
 				replaced = true
 			default:
 				fmt.Fprintf(logw, "dashboard: recorded daemon unreachable (%v); starting one\n", err)
@@ -263,7 +267,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 		if err := opts.Spawn(ensureDaemonArgs(opts.Port, opts.LAN, opts.BuildTime, intent, opts.BelowFloor)); err != nil {
 			return OutcomeUnavailable, fmt.Errorf("dashboard: start daemon: %w", err)
 		}
-		if !waitForSuccessor(ctx, client, opts, previous.Token, false, logw) {
+		if !waitForSuccessor(ctx, client, opts, previous.Token, false, logw, drainToken != "") {
 			return OutcomeUnavailable, nil
 		}
 		if opts.DesktopStart {
@@ -351,7 +355,7 @@ func keepRunning(info HealthInfo, opts EnsureOptions) bool {
 // that ends unmet logs its last endpoint-read and health errors: a daemon can
 // serve while its endpoint file stays unreadable to others (seen under heavy
 // antivirus on Windows), and only these lines tell that apart from no daemon.
-func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer) bool {
+func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, draining bool) bool {
 	wait := opts.StartWait
 	if wait <= 0 {
 		wait = DefaultStartWait
@@ -360,10 +364,19 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 	if poll <= 0 {
 		poll = 50 * time.Millisecond
 	}
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	return waitForSuccessorObserved(ctx, client, opts, previousToken, prepared, logw,
+		newSuccessorWaitBudget(time.Now(), wait, draining), ticker.C,
+		func() (Endpoint, error, time.Time) {
+			ep, err := readEndpoint(opts.Dir, 0)
+			return ep, err, time.Now()
+		})
+}
+
+// Observations carry their clock so phase transitions can be exercised without
+// wall-clock delays; production retains the existing endpoint polling cadence.
+func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, budget successorWaitBudget, ticks <-chan time.Time, observe func() (Endpoint, error, time.Time)) bool {
 	var readErr error
 	healthErr := errors.New("not attempted")
 	unmet := func(reason string) bool {
@@ -372,7 +385,13 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 		return false
 	}
 	for {
-		ep, err := readEndpoint(opts.Dir, 0)
+		ep, err, now := observe()
+		// Close removes its owned endpoint after teardown, immediately before
+		// unlocking. A changed token also proves handoff if polling missed removal.
+		handoff := os.IsNotExist(err) || (err == nil && ep.Token != "" && ep.Token != previousToken)
+		if reason := budget.observe(now, handoff); reason != "" {
+			return unmet(reason)
+		}
 		switch {
 		case err != nil:
 			readErr = err
@@ -393,9 +412,38 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 		select {
 		case <-ctx.Done():
 			return unmet(ctx.Err().Error())
-		case <-deadline.C:
-			return unmet("timeout " + wait.String())
-		case <-ticker.C:
+		case <-ticks:
 		}
 	}
+}
+
+// successorWaitBudget is process-local timer arithmetic; endpoint observations
+// never authorize writes or lock acquisition. Unreadable endpoints do not prove
+// handoff. The startup deadline is armed once and cannot be extended by churn.
+type successorWaitBudget struct {
+	deadline time.Time
+	startup  time.Duration
+	draining bool
+}
+
+func newSuccessorWaitBudget(now time.Time, startup time.Duration, draining bool) successorWaitBudget {
+	phase := startup
+	if draining {
+		phase = SuccessorLockWait
+	}
+	return successorWaitBudget{now.Add(phase), startup, draining}
+}
+
+func (b *successorWaitBudget) observe(now time.Time, handoff bool) string {
+	if !now.Before(b.deadline) {
+		if b.draining {
+			return "predecessor handoff timeout " + SuccessorLockWait.String()
+		}
+		return "startup timeout " + b.startup.String()
+	}
+	if b.draining && handoff {
+		b.draining = false
+		b.deadline = now.Add(b.startup)
+	}
+	return ""
 }
