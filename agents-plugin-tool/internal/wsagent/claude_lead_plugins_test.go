@@ -84,9 +84,9 @@ func TestClaudeLeadPluginArgsModes(t *testing.T) {
 				"--model": "opus", "--effort": "high", "--resume": "resume-id",
 				"--input-format": "stream-json", "--output-format": "stream-json",
 				// Every isolation mode removes the native subagent tool,
-				// Claude's native coordination tools, and Claude's own
-				// worktree tools alone.
-				"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,EnterWorktree,ExitWorktree",
+				// Claude's native coordination and redundant tools, and
+				// Claude's own worktree tools alone.
+				"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,EnterWorktree,ExitWorktree",
 				"--append-system-prompt-file": "/sess/instructions.md",
 			} {
 				if got, ok := flagValue(args, flag); !ok || got != value {
