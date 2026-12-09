@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // TestCompanionMessengerLevelBrowser drives the real shell in Chromium at the
@@ -66,6 +67,13 @@ func TestCompanionMessengerLevelBrowser(t *testing.T) {
 				o.Config = backend
 			})
 			bindTestAlertHistory(t, f.d)
+			// The shell's lock badge reads /api/locks even in companion fixtures.
+			projection, err := wslockview.New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = projection.Close() })
+			f.d.SetLockService(&wakeLockService{projection})
 			f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
 				return CompanionBrainInfo{ReplyID: "boardsession", PersonaName: "Aria", Ready: true}, nil
 			})

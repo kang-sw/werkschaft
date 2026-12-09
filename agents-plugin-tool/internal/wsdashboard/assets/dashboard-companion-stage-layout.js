@@ -339,7 +339,16 @@
       S.dpr = window.devicePixelRatio || 1;
       S.frameBox = S.frameElement?.getBoundingClientRect();
       if (!S.menu.hidden) controls.measure();
-      if (S.sceneryOnly) { layoutScenery(); return; }
+      if (S.sceneryOnly) {
+        layoutScenery();
+        // A replaced rail slot has its final geometry only after scenery layout.
+        const messenger = window.WsCompanionMessenger;
+        if (messenger?.isOpen?.()) {
+          if (typeof messenger.repositionPhased === "function") messenger.repositionPhased();
+          else messenger.reposition?.();
+        }
+        return;
+      }
       if (!deps.isVrm()) {
         clearRailDock();
         S.vrmRailVisible = false;

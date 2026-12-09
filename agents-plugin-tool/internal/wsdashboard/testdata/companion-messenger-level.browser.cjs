@@ -50,7 +50,10 @@ async function run(browser, theme, counters) {
 
   await page.goto(base + '/s/livesession');
   await page.frameLocator('.sframe.on').locator('#grid').waitFor();
-  await page.locator('#companion-narrow-entry').waitFor({ state: 'visible' });
+  await page.locator('#companion-narrow-entry').waitFor({ state: 'visible' }).catch(error => {
+    console.error(JSON.stringify({ errors, consoleErrors, failedUrls }));
+    throw error;
+  });
   await page.waitForTimeout(400);
 
   const shot = async (name, clip) => {
@@ -104,6 +107,69 @@ async function run(browser, theme, counters) {
   };
   const inside = (p, b, label) => assert.ok(b.left >= 0 && b.top >= 0 && b.right <= p.vw + 0.5 && b.bottom <= p.vh + 0.5, label + ' inside the viewport ' + JSON.stringify(b));
   const out = {};
+
+  if (messenger) {
+    const railHTML = await page.locator('#r-rail').innerHTML();
+    for (const stageScene of ['off', 'meadow']) {
+      await page.evaluate(stageScene => {
+        document.dispatchEvent(new CustomEvent('ws-companion-config', {
+          detail: { ...window.wsCompanionConfig, level: 'messenger', enabled: true, stageScene, windowMode: 'menu-full' }
+        }));
+      }, stageScene);
+      await page.locator('#companion-narrow-entry').waitFor({ state: 'visible' });
+      for (const open of [false, true]) {
+        if (open) await toggle(true);
+        await page.evaluate(railHTML => {
+          const region = document.querySelector('#r-rail');
+          const clone = document.createElement('div');
+          clone.innerHTML = railHTML;
+          clone.querySelector('.ws-companion-entry')?.remove();
+          const slot = clone.querySelector('#rail-companion-slot');
+          slot.replaceChildren();
+          slot.hidden = true;
+          delete slot.dataset.companionEntry;
+          const rail = document.querySelector('#rail');
+          rail.removeAttribute('data-companion-dock');
+          rail.style.removeProperty('--companion-slot');
+          // Match the rail region swap: replace its children, then notify the companion.
+          region.replaceChildren(...clone.childNodes);
+          window.WsCompanion.railSwapped();
+        }, railHTML);
+        await page.waitForFunction(() => {
+          const slot = document.querySelector('#rail-companion-slot');
+          const entry = document.querySelector('#companion-narrow-entry');
+          const rect = entry?.getBoundingClientRect();
+          return slot && !slot.hidden && slot.contains(entry) && rect.width > 0 && rect.height > 0 &&
+            entry.closest('.ws-companion-entry').dataset.place === 'rail' &&
+            document.querySelector('#rail').dataset.companionDock === 'rail-slot';
+        });
+        if (open) await page.waitForFunction(() => {
+          const popup = document.querySelector('#companion-messenger').getBoundingClientRect();
+          const slot = document.querySelector('#rail-companion-slot').getBoundingClientRect();
+          return popup.left >= slot.right;
+        });
+        const state = await probe();
+        assert.equal(state.open, open, `${stageScene}: rail replacement preserves popup state`);
+        if (open) {
+          inside(state, state.popup, `${stageScene} swapped popup`);
+          assert.ok(state.popup.left >= state.slot.right, 'popup remains beside the new slot');
+          await toggle(false);
+        }
+      }
+    }
+    // Start the original stage-free geometry checks with a fresh page.
+    await page.reload();
+    await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+    await page.locator('#companion-narrow-entry').waitFor({ state: 'visible' });
+  }
+
+  await page.mouse.move(900, 300);
+  await page.waitForFunction(() => {
+    const gear = document.querySelector('.ws-companion-entry-gear');
+    const tip = document.querySelector('.ws-companion-fab-tip');
+    return gear && tip && parseFloat(getComputedStyle(gear).opacity) < 0.3 &&
+      parseFloat(getComputedStyle(tip).opacity) === 0;
+  });
 
   // Wide >= 1600px, rail expanded: the ~58px rail footer, icon left, gear beside it.
   let p = await probe();

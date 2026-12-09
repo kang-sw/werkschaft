@@ -318,21 +318,37 @@
         },
       });
     }
-    let disposed = false;
-    return {
+    let disposed = false, railFrame = 0;
+    const api = {
       level: "messenger",
       apply() { entry.refresh(); },
+      railSwapped() {
+        if (disposed) return;
+        entry.refresh();
+        // The scenery stage synchronizes its bay in the preceding frame callback.
+        if (railFrame) cancelAnimationFrame(railFrame);
+        railFrame = requestAnimationFrame(() => {
+          railFrame = 0;
+          if (disposed) return;
+          entry.refresh();
+          M?.reposition?.();
+        });
+      },
       phoneState(snap) { entry.setUnread(snap?.unreadClient); },
       entry,
       dispose() {
         if (disposed) return;
         disposed = true;
+        if (C.messengerHost === api) C.messengerHost = null;
+        if (railFrame) cancelAnimationFrame(railFrame);
         M?.dispose?.();
         C.messengerPresence?.set?.(false);
         cancel.abort();
         entry.dispose();
       }
     };
+    C.messengerHost = api;
+    return api;
   }
 
   C.messengerEntry = messengerEntry;

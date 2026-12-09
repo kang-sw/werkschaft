@@ -959,7 +959,7 @@
     triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
     abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
-    railSwapped() { mountedStage?.railSwapped(); },
+    railSwapped() { mountedStage?.railSwapped(); C.messengerHost?.railSwapped(); },
     railRowsChanged() { mountedStage?.railRowsChanged(); },
     railScrollRestored(list) { mountedStage?.railScrollRestored(list); },
     phoneWake() { mountedStage?.phoneWake?.(); },
