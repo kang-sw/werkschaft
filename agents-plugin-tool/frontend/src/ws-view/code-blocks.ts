@@ -138,8 +138,8 @@ export function enhanceCodeBlocks(root: HTMLElement): () => void {
       setWrap(on);
       try { win.localStorage.setItem(WRAP_KEY, on ? "1" : "0"); } catch { /* opaque frame */ }
     });
-    let saved = false;
-    try { saved = win.localStorage.getItem(WRAP_KEY) === "1"; } catch { /* opaque frame */ }
+    let saved = true;
+    try { saved = win.localStorage.getItem(WRAP_KEY) !== "0"; } catch { saved = true; }
     setWrap(saved);
     box.appendChild(bar);
     box.appendChild(pre);
