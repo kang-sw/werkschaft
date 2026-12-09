@@ -72,7 +72,7 @@ check("owned topic", fire("#topic-706c616e", {"data-wb-nav":"topic-706c616e", "d
 check("external link", fire("https://example.com/"), inert);
 process.stdout.write(bad.join("\n"));
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := exec.Command(node, nodeTestScript(t, script)).CombinedOutput()
 	if err != nil || len(out) > 0 {
 		t.Fatalf("doc-frame in-page anchor jump: %v\n%s", err, out)
 	}

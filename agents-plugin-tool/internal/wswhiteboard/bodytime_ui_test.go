@@ -35,7 +35,7 @@ func TestBodyTimeUIBehaviorUnderNode(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "-e", bodyTimeNodePrelude+"\nconst shipped = "+string(source)+";\n"+bodyTimeNodeCases)
+	cmd := exec.CommandContext(ctx, node, nodeTestScript(t, bodyTimeNodePrelude+"\nconst shipped = "+string(source)+";\n"+bodyTimeNodeCases))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("body-time JS: %v\n%s", err, out)
 	}

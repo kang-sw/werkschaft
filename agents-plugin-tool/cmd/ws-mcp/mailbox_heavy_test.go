@@ -44,15 +44,16 @@ func TestMailboxWaitReturnsImmediatelyOnUnreadReplyMail(t *testing.T) {
 	const sessionKey = "amber-tide-fox"
 	seedReplyMail(t, env, sessionKey, "run ticket X")
 
-	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", "10s")
+	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", "30s")
 	cmd.Env = env
+	deadline := wstestutil.Deadline(t, 5*time.Second)
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("mailbox wait failed: %v\n%s", err, out)
 	}
-	if elapsed > 5*time.Second {
+	if time.Now().After(deadline) {
 		t.Fatalf("mailbox wait took %s for already-unread mail, want a near-immediate level-triggered return", elapsed)
 	}
 	text := string(out)
