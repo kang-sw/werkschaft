@@ -1,4 +1,5 @@
 {
+  "js.hb.bundle.title": "{0} 번들 · {1}에서 실행",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",
   "agent.deleted": "삭제됨",

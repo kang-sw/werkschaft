@@ -71,6 +71,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		return RailView{}
 	}
 	now := r.clock()
+	badges := r.badgeSnapshot()
 	var inputs []railInput
 	wanted := map[string][]Registration{}
 	// Read the revision before its owner snapshot: a concurrent job change
@@ -167,6 +168,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.Session = projected
 		cached.inboxRetry = !complete
 		d.railInputs.sessions[reg.ReplyID] = cached
+		in.Badges = badges
 		in.AgentMeta = agentMeta
 		in.Harnesses = d.harnesses
 		in.ExecJobs = railExecJobs(jobs, reg.Project)

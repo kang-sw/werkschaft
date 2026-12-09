@@ -1,4 +1,5 @@
 {
+  "js.hb.bundle.title": "{0} bundle · runs on {1}",
   "agent.background": "background",
   "agent.context": "context: {0} tokens",
   "agent.deleted": "deleted",

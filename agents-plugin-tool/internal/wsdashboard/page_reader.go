@@ -22,6 +22,7 @@ import (
 type pageReader struct {
 	miniSession func(string) bool
 	tiers       *hudTierCache
+	badges      *tierBadgeCache
 	tierOptions wsconfig.Options
 	timing      *ServerTiming
 	// lang is the viewer's language, passed to a LangPageSource.
@@ -286,7 +287,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	}
 	started := r.timing.Start()
 	reads := &sessionReads{page: page}
-	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Now: r.clock(), Version: r.version}
+	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Badges: r.badgeSnapshot(), Now: r.clock(), Version: r.version}
 	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
 	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
 	if hasSessionMeta {
@@ -300,6 +301,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.WhiteboardCapable = meta.Hosted && !meta.IsCompanion
 			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
 			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
+			in.TierBundle = meta.TierBundle
 			in.Model, in.Effort = meta.Model, meta.Effort
 		}
 	}
@@ -312,6 +314,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				}
 				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
 				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
+				in.TierBundle = snap.TierBundle
 				in.Model, in.Effort = snap.Model, snap.Effort
 			}
 		} else if r.agents == nil {
@@ -323,6 +326,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				}
 				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
 				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
+				in.TierBundle = record.TierBundle
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}
@@ -330,6 +334,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if !s.Registration.Hosted && !s.Live {
 		if hasRecordHost {
 			if snap, found := recordHost.AgentRecord(replyID); found {
+				if !hasSessionMeta {
+					in.TierBundle = snap.TierBundle
+				}
 				in.HandedOff = snap.Lead && snap.HandedOffAt != ""
 				if in.Session.ParentReplyID == "" && snap.Parent != nil {
 					in.Session.ParentReplyID = snap.Parent.ReplyID
@@ -346,6 +353,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			}
 		} else if r.agents == nil {
 			record, _ := readAgentRecordEnd(SessionDir(r.dir, replyID))
+			if !hasSessionMeta {
+				in.TierBundle = record.TierBundle
+			}
 			in.HandedOff = record.Lead && record.HandedOffAt != ""
 			// An ended child's row may predate ParentReplyID; this record is
 			// already open, so naming its owner from it costs no read.
@@ -467,6 +477,10 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	now := r.clock()
 	h := newStampHash()
+	if r.badges != nil {
+		r.badgeSnapshot()
+		fmt.Fprintf(h, "badges:%d/", r.badges.revision())
+	}
 	if r.tiers != nil {
 		fmt.Fprint(h, r.tiers.revision())
 	}
@@ -545,6 +559,10 @@ func (r pageReader) indexStamp() (string, bool) {
 	}
 	now := r.clock()
 	h := newStampHash()
+	if r.badges != nil {
+		r.badgeSnapshot()
+		fmt.Fprintf(h, "badges:%d/", r.badges.revision())
+	}
 	for _, s := range r.index.Sessions() {
 		if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 			continue
@@ -602,7 +620,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{miniSession: d.isMiniSession, tiers: &d.hudTiers, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	return pageReader{miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.

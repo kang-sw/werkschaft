@@ -30,6 +30,9 @@ type HUDView struct {
 
 // HUDNode is one node in the compact horizontal org-chart HUD.
 type HUDNode struct {
+	TierBundle string     `json:"tier_bundle,omitempty"`
+	Badge      *TierBadge `json:"badge,omitempty"`
+
 	TierRank    string    `json:"tierRank,omitempty"`
 	TierSource  string    `json:"tierSource,omitempty"`
 	ID          string    `json:"id"`
@@ -263,6 +266,7 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 			Linked:      n.linked,
 			Label:       label,
 			Harness:     harness,
+			TierBundle:  a.TierBundle,
 			State:       state,
 			CloseActive: a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
 			Model:       an.DisplayModel(),

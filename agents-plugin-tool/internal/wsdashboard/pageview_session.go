@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -185,8 +186,10 @@ func (e ConvEntry) WhiteboardFallback() string {
 
 // pageInputs is what buildSessionView reads.
 type pageInputs struct {
-	Session Session
-	Page    PageContent
+	TierBundle string
+	Badges     wsconfig.TierRoutingBadges
+	Session    Session
+	Page       PageContent
 	// Snapshot is the session's live snapshot; nil when it has none.
 	Snapshot *wslive.Snapshot
 	Ring     []wslive.RingRecord
@@ -282,6 +285,8 @@ func buildSessionView(in pageInputs) SessionView {
 		Project:           reg.Project,
 		ProjectName:       filepath.Base(reg.Project),
 		Harness:           reg.Harness,
+		TierBundle:        in.TierBundle,
+		Badge:             resolveTierBadge(in.TierBundle, in.Badges),
 		Live:              reg.Live(in.Now),
 		Lifecycle:         DeriveSessionLifecycle(reg, in.Session.Hidden, in.Now),
 		ProcessRunning:    harnessRunning(reg, in.Now),
@@ -413,6 +418,7 @@ func buildSessionView(in pageInputs) SessionView {
 	v.Tree.Subagents, v.Tree.CompactAgents = subagentProjection(reg.ReplyID, in.Snapshot.Agents, lookup, in.Now)
 	v.Tree.HUD = hudProjection(reg.ReplyID, v.Label, v.Harness, reg.Project, selfBranch, in.Snapshot.Agents, len(v.Tree.Peers.Live), lookup, in.Now)
 	v.Conversation.Subagents = v.Tree.Subagents
+	v.projectTierBadges(in.Badges)
 	return v
 }
 

@@ -1,4 +1,5 @@
 {
+  "js.hb.bundle.title": "Pacote {0} · executa em {1}",
   "agent.background": "segundo plano",
   "agent.context": "contexto: {0} tokens",
   "agent.deleted": "excluído",
