@@ -33,6 +33,12 @@ func symlinkPolicy(policies []string) (string, error) {
 }
 
 func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, metadata map[string]bool, policies ...string) error {
+	return writeTarBumped(ctx, dst, root, entries, metadata, nil, policies...)
+}
+
+// bumped marks only wire-adjusted file mtimes; source validation still checks
+// the original local timestamp, while archive headers retain the wire timestamp.
+func writeTarBumped(ctx context.Context, dst io.Writer, root string, entries []entry, metadata, bumped map[string]bool, policies ...string) error {
 	policy, err := symlinkPolicy(policies)
 	if err != nil {
 		return err
@@ -58,7 +64,24 @@ func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, 
 		if err != nil {
 			return err
 		}
-		if actual != e {
+		if bumped[e.Path] {
+			actual.Mtime++
+		}
+		if e.Type == "dir" {
+			// Tolerate directory mtime and mode drift: on NTFS a directory's
+			// mtime moves on transient child churn (temp files, antivirus, editor
+			// metadata) between the initial walk and this re-stat, builds never
+			// depend on directory mtimes, the remote worker applies directory
+			// metadata from the manifest (serveSftpPush), and the unpacked
+			// per-file path already skips directories entirely (pushSftp).
+			// Only a type replacement (a directory swapped for a file or
+			// symlink) is a real structural conflict.
+			if actual.Type != e.Type {
+				return fmt.Errorf("source changed during sync: %q", e.Path)
+			}
+		} else if actual != e {
+			// Regular files and symlinks keep strict full-struct enforcement,
+			// preserving racy bump mirroring and file-modification detection.
 			return fmt.Errorf("source changed during sync: %q", e.Path)
 		}
 		h := &tar.Header{Name: e.Path, Mode: int64(e.Mode), ModTime: time.Unix(e.Mtime, 0), Size: e.Size, Format: tar.FormatPAX}

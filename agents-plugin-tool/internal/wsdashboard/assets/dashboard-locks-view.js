@@ -22,7 +22,7 @@
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
     all: "js.lk.f.all", queued: "js.lk.f.queued", running: "js.lk.st.running", syncing: "js.lk.st.syncing", fetching: "js.lk.st.fetching",
-    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
+    fencing: "js.lk.st.fencing", suspect: "js.lk.st.suspect", released: "js.lk.out.released", pass: "js.lk.out.pass", fail: "js.lk.out.fail", timeout: "js.lk.out.timeout",
     fenced: "js.lk.out.fenced", stopped: "js.lk.out.stopped", cancelled: "js.lk.out.cancelled",
     connected: "js.lk.status.connected", online: "js.lk.status.online", idle: "js.lk.status.idle"
   };
@@ -698,10 +698,14 @@
   }
   // Session Rail identity from the backend's session_path:
   // <root_dir> / <branch> / <lead_label> / <subagent>...; empty segments drop out.
+  function lkBranchLabel(it) {
+    var sp = it && it.session_path;
+    return sp ? String(sp.branch || (sp.detached ? lkCwdContext(it.cwd).stem || sp.worktree || "" : "")) : "";
+  }
   function lkSessionSegs(it) {
     var sp = it && it.session_path, out = [];
     if (!sp) return out;
-    [sp.root_dir, sp.branch, sp.lead_label].forEach(function (s) { if (s) out.push(String(s)); });
+    [sp.root_dir, lkBranchLabel(it), sp.lead_label].forEach(function (s) { if (s) out.push(String(s)); });
     return out;
   }
   function lkSubagents(it) {
@@ -726,7 +730,7 @@
   function lkSessionTree(it, t) {
     var sp = it && it.session_path, rows = [], root = sp && (sp.root_dir || sp.root_name);
     if (root) rows.push({ kind: "root", depth: 0, text: String(root) });
-    if (sp && sp.branch) rows.push({ kind: "branch", depth: 0, text: String(sp.branch) });
+    if (lkBranchLabel(it)) rows.push({ kind: "branch", depth: 0, text: lkBranchLabel(it) });
     if (sp && sp.lead_label) rows.push({ kind: "lead", depth: 0, text: String(sp.lead_label) });
     lkSubagents(it).forEach(function (s, i) { rows.push({ kind: "sub", depth: i + 1, text: s }); });
     if (!rows.length) {
@@ -742,7 +746,7 @@
     return {
       lead: (sp && sp.lead_label) || lkItemStem(it, t),
       subN: lkSubagents(it).length,
-      branch: (sp && sp.branch) ? String(sp.branch) : "",
+      branch: lkBranchLabel(it),
       root: root ? String(root) : ""
     };
   }
@@ -1068,6 +1072,9 @@
     } else {
       put(lkClock(it.started_at || it.finished_at, true) + " ~ " + lkClock(it.finished_at, true) + " (" + lkDur(it.duration_ms) + ")");
       put("lock_outcome " + it.outcome);
+      if (it.outcome === "released") put(lkT("js.lk.out.released"));
+      if (it.pid) put("PID " + it.pid);
+      if (it.external) put(lkT("js.lk.external"));
       var exitChip = lkInspExit(it);
       put(exitChip.text, exitChip.cls);
       if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);

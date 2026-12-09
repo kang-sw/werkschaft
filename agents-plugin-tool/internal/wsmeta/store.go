@@ -282,6 +282,8 @@ var schema = []string{
  updated_at INTEGER NOT NULL
  )`,
 	sessionIndexSchema,
+	// Type 2 derived cache, T0: schema-1 readers ignore and preserve this table.
+	`CREATE TABLE IF NOT EXISTS session_index_acks (reply_id TEXT PRIMARY KEY, count_unheld_acks INTEGER NOT NULL DEFAULT 0, open_ack_ids TEXT NOT NULL DEFAULT '')`,
 	werkEffortsSchema,
 	// The capture journal: the durable original bytes of every bundled
 	// legacy file, keyed by its slash path relative to the dashboard

@@ -2190,6 +2190,7 @@
   "js.lk.out.cancelled": "取り消し",
   "js.lk.out.fail": "失敗",
   "js.lk.out.fenced": "強制解除",
+  "js.lk.out.released": "解放済み",
   "js.lk.out.pass": "成功",
   "js.lk.out.stopped": "停止",
   "js.lk.out.timeout": "タイムアウト",

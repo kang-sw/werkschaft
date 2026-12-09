@@ -310,7 +310,11 @@ test("code copy captures original source while wrap preserves multiline nested t
   assert.equal(code.querySelectorAll(".wb-hl-s").length, 2);
   const tokens = [...code.querySelectorAll(".wb-hl-c")];
   const toggle = requireNode(root, ".wsv-code-wrap");
-  for (const pressed of ["true", "false", "true", "false"]) {
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(requireNode(root, ".wsv-code").classList.contains("wsv-code-wrapped"), true);
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(requireNode(root, ".wsv-code").classList.contains("wsv-code-wrapped"), true);
+  for (const pressed of ["false", "true", "false", "true"]) {
     assert.equal(toggle.emit("click").stopped, true);
     assert.equal(toggle.getAttribute("aria-pressed"), pressed);
     assert.equal(code.textContent, source);
@@ -371,6 +375,9 @@ test("raw code retains live actions and watcher-only spans across initial enhanc
   const opener = requireNode(code, "button");
   const when = requireNode(root, ".wsv-when");
   const wrap = requireNode(root, ".wsv-code-wrap");
+  assert.equal(wrap.getAttribute("aria-pressed"), "true");
+  assert.equal(requireNode(root, ".wsv-code").classList.contains("wsv-code-wrapped"), true);
+  assert.equal(wrap.getAttribute("aria-pressed"), "true");
   const originalChildren = [...code.childNodes];
   function check(open: boolean): void {
     assert.equal(when.hidden, !open);
@@ -383,7 +390,7 @@ test("raw code retains live actions and watcher-only spans across initial enhanc
   }
   check(false);
   // Exercise the same nodes before wrapping and after both wrap transitions.
-  for (const pressed of [null, "true", "false", "true", "false"]) {
+  for (const pressed of [null, "false", "true", "false", "true"]) {
     if (pressed !== null) {
       wrap.emit("click");
       assert.equal(wrap.getAttribute("aria-pressed"), pressed);

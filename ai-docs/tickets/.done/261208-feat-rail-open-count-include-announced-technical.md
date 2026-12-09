@@ -1,5 +1,6 @@
 ---
 title: 세션 레일 미결 카운트에 미보류 ANNOUNCED·TECHNICAL 항목 합산 및 보류 차감 일관화
+completed: 2026-12-09
 ---
 
 # Include unheld ANNOUNCED/TECHNICAL items in session rail open count and align hold subtraction
@@ -66,3 +67,8 @@ Implement the rail open-count inclusion of unheld `announced`/`technical` items 
    - Frontend test: verify `syncTopicBars` in `pill.js` excludes `wb-held` `.arow` items from `.chip.ok`.
    - Remote verification on `w5090`:
      `D:/sys_lock.sh remote w5090 parallel-run <who> <min> --sync '<wt>' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && go test ./internal/wswhiteboard/... ./internal/wsdashboard/... ./internal/mcp/... ./internal/wsmeta/...'`
+
+
+## Resolution (2026-12-09)
+
+Implemented via Discussion lead single-delegation exception and merged into develop at f13cd9171917fb3fec500cf60a057fe5b648efa4 (w5090 -race + Chromium + Node + Windows vet PASS, code-review-lite CLEAN).

@@ -1560,3 +1560,120 @@ test('conversation Locks relay requires activation and routes to lkToggle', () =
   assert.equal(c.convoFrameAllowed(message.data),true);
   receive(message); assert.equal(calls,2);
 });
+
+test('poll responses reuse the pyramid and append only new points; resets rebuild', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  let samples = Array.from({ length: 100 }, (_, i) => ({ ts: NOW - (100 - i) * 1500, cpu_pct: i % 100 }));
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: samples.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeriesIndexed(env.lkSeries.local);
+  };
+  const index = poll(), point = index.points[0], bucket = index.levels[3][0];
+  let envelopes = 0;
+  const envelope = env.lkSeriesEnvelope;
+  env.lkSeriesEnvelope = points => { envelopes++; return envelope(points); };
+  for (let i = 0; i < 10; i++) { advance(1500); assert.equal(poll(), index); }
+  assert.equal(envelopes, 0, 'unchanged polls do no pyramid work');
+  samples.push({ ts: NOW + 15000, cpu_pct: 99 });
+  assert.equal(poll(), index);
+  assert.equal(index.points[0], point, 'append does not clone old points');
+  assert.equal(index.levels[3][0], bucket, 'append preserves unaffected buckets');
+  assert.ok(envelopes < 10, 'append touches only the pyramid spine');
+  assert.equal(index.points.length, 101);
+  const rebuilt = env.lkSeriesIndexed(samples.slice());
+  assert.equal(JSON.stringify(index.points), JSON.stringify(rebuilt.points));
+  assert.equal(JSON.stringify(index.levels), JSON.stringify(rebuilt.levels));
+  samples = samples.slice(50);
+  assert.notEqual(poll(), index, 'truncation rebuilds');
+  samples = [{ ts: NOW, cpu_pct: 12 }];
+  assert.equal(poll().points.length, 1, 'reset replaces history');
+  samples = [];
+  assert.equal(poll().points.length, 0);
+  assert.equal(poll().points.length, 0);
+});
+
+test('rolling full windows retire buckets while preserving surviving clones and chart output', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  let samples = Array.from({ length: 257 }, (_, i) => ({ ts: NOW - (257 - i) * 1500, cpu_pct: i % 100, mem_pct: i % 73 === 0 ? null : i % 80 }));
+  const history = samples.slice();
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: samples.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeriesIndexed(env.lkSeries.local);
+  };
+  const index = poll();
+  for (let i = 0; i < 600; i++) {
+    advance(1500);
+    const survivor = index.points[1];
+    const sample = { ts: NOW + i * 1500, cpu_pct: i % 100, mem_pct: i % 73 === 0 ? null : i % 80 };
+    samples.shift(); samples.push(sample); history.push(sample);
+    assert.equal(poll(), index);
+    assert.equal(index.points[0], survivor);
+    assert.equal(index.points.length, 257);
+    assert.ok(index.levels.reduce((n, level) => n + level.length, 0) < 600, 'bucket count remains bounded');
+    // A fresh index of the complete history provides the same bucket alignment
+    // without any retirement. Boundaries cut through partially retired buckets.
+    const fresh = history.slice();
+    const b = { viewStart: samples[3].ts + 100, viewEnd: samples.at(-4).ts - 100 };
+    b.total = b.viewEnd - b.viewStart;
+    for (const pixels of [3, 11, 37]) {
+      const selected = env.lkSeriesWindow(env.lkSeries.local, b, pixels);
+      const expected = env.lkSeriesWindow(fresh, b, pixels);
+      assert.ok(selected.length > 0, 'indexed rendering selects visible points');
+      for (const key of ['cpu_pct', 'mem_pct']) {
+        assert.equal(env.lkSeriesPath(selected, key, b, 100, false, true),
+          env.lkSeriesPath(expected, key, b, 100, false, true), 'indexed path preserves extrema and gaps: ' + key);
+      }
+    }
+  }
+});
+
+
+test('future-filtered samples recover after clock catch-up and before later appends', () => {
+  const { env, advance } = telemetryEnv();
+  env.lk.open = true;
+  const series = [{ ts: NOW - 1000, cpu_pct: 10 }, { ts: NOW + 1000, cpu_pct: 90 }];
+  const poll = () => {
+    env.lk.metrics = { hosts: { local: { series: series.map(p => ({ ...p })) } } };
+    env.lkSeriesCollect();
+    return env.lkSeries.local;
+  };
+  assert.equal(poll().length, 1, 'future point is initially hidden');
+  advance(2000);
+  assert.equal(poll().length, 2, 'same source recovers when the clock catches up');
+  series.push({ ts: NOW + 3000, cpu_pct: 75 });
+  assert.equal(poll().length, 2);
+  series.push({ ts: NOW + 4000, cpu_pct: 25 });
+  advance(3000);
+  const ring = poll();
+  assert.deepEqual(Array.from(ring, p => p.ts), series.map(p => p.ts), 'append cannot skip pending future samples');
+  const index = env.lkSeriesIndexed(ring), envelope = env.lkSeriesEnvelope;
+  let work = 0;
+  env.lkSeriesEnvelope = points => { work++; return envelope(points); };
+  assert.equal(poll(), ring, 'ordinary unchanged polls retain the fast path');
+  assert.equal(env.lkSeriesIndexed(ring), index);
+  assert.equal(work, 0);
+});
+
+test('detached bar substitutes executing worktree and retains secondary context', () => {
+  const v = vm.createContext({});
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), v);
+  const it = {cwd: 'D:/r/.ws-worktrees/MyApp/cargo-growing-stinger/src', session_path: {root_dir: 'MyApp', branch: 'strata', lead_label: 'Lead', subagents: ['worker']}};
+  assert.equal(v.lkBarParts(it).branch, 'strata');
+  assert.equal(v.lkBarParts(it).root, 'MyApp');
+  assert.equal(v.lkItemSub(it), 'cargo-growing-stinger · src · +1');
+  it.session_path.branch = '';
+  it.session_path.detached = true;
+  assert.equal(v.lkBarParts(it).branch, 'cargo-growing-stinger');
+  assert.equal(v.lkItemSub(it), 'src · +1');
+  assert.match(v.lkSessionFullChain(it), /cargo-growing-stinger/);
+  it.cwd = '';
+  it.session_path.worktree = 'fallback-wt';
+  assert.equal(v.lkBarParts(it).branch, 'fallback-wt');
+  assert.equal(ctx.lkMatch('all', 'fallback-wt', 'history', it), true);
+  it.session_path.detached = false;
+  assert.equal(v.lkBarParts(it).branch, '');
+});

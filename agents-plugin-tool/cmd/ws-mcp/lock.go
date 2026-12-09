@@ -60,28 +60,45 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
 	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
-	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync, or . for the worktree (repeatable)")
+	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory or regular file to sync, or . for the worktree (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.SyncExcludes), "sync-exclude", "Profile only: extra sync exclude glob (repeatable; merged with exec.lock_sync_excludes)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
 	fs.BoolVar(&opts.Exclusive, "exclusive", false, "claim all slots in the lane exclusively")
-	fs.StringVar(&opts.Priority, "priority", wslock.PriorityNormal, "queue priority (normal or user)")
-	fs.BoolVar(&opts.JobBreakaway, "job-breakaway", false, "Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB")
+	fs.StringVar(&opts.Priority, "priority", wslock.PriorityNormal, "queue priority: normal, or user to run ahead of normal waiters (human terminal: ws-mcp lock --priority user -- PROGRAM [ARGS...])")
+	fs.BoolVar(&opts.JobBreakaway, "job-breakaway", false, "Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB (a lane profile with \"job_breakaway\": true enables it even when this is false)")
 	fs.DurationVar(&opts.Timeout, "timeout", 0, "payload execution timeout (maximum 168h)")
 	fs.StringVar(&opts.Domain, "domain", "", "containment domain UUID")
 	fs.StringVar(&opts.LockRoot, "lock-root", "", "explicit lock root")
-	fs.StringVar(&opts.ProfileFile, "profile-file", "", "explicit lane profile")
+	fs.StringVar(&opts.ProfileFile, "profile-file", "", "lane profile JSON (default ~/.werkschaft/sys_lock_profile.json); its \"job_breakaway\": true overrides --job-breakaway=false")
 	// Require the separator so payload flags never become controller options.
+	printDefaults := func() {
+		visible := flag.NewFlagSet("lock", flag.ContinueOnError)
+		visible.SetOutput(stderr)
+		fs.VisitAll(func(f *flag.Flag) {
+			if f.Usage != "" {
+				visible.Var(f.Value, f.Name, f.Usage)
+				visible.Lookup(f.Name).DefValue = f.DefValue
+			}
+		})
+		visible.PrintDefaults()
+	}
 	split := -1
+	help := false
 	for i, arg := range argv {
+		if arg == "-h" || arg == "-help" || arg == "--help" || arg == "--h" {
+			help = true
+		}
 		if arg == "--" {
 			split = i
 			break
 		}
 	}
-	if split < 0 {
-		return lockError(stderr, 2, errors.New("usage: lock [options] -- PROGRAM [ARGS...]"))
+	if help || split < 0 {
+		lockError(stderr, 2, errors.New("usage: lock [options] -- PROGRAM [ARGS...]"))
+		printDefaults()
+		return 2
 	}
 	if err := fs.Parse(argv[:split]); err != nil {
 		return lockError(stderr, 2, err)
