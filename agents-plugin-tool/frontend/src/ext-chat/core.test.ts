@@ -36,6 +36,7 @@ class Node {
   detach(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
   remove(){Node.operations++;this.detach();}
   replaceWith(n:Node){Node.operations++;const p=this.parent;if(!p)throw Error('missing parent');const i=p.children.indexOf(this);n.detach();p.children[i]=n;n.parent=p;this.parent=null;}
+  get childElementCount():number{return this.children.length;}
   get firstElementChild():Node|null{return this.children[0] || null;}
   get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
 }
@@ -55,6 +56,7 @@ test('capabilities select tabs independently of drawer domain and group stopped 
   const caps=new Set(['chat','mail','user_directory','dm']);
   assert.deepEqual(tabs(caps),['chat','contacts','mail','search']);
   assert.deepEqual(tabs(new Set()),['search']);
+  assert.deepEqual(tabs(new Set(['org_tree'])),['contacts','search']);
   const p=(id:string,known:boolean,domains:string[]):Plugin=>({plugin_id:id,capabilities_known:known,domains} as Plugin);
   const plugins=[p('both',true,['chat','mail']),p('stopped',false,[]),p('mail',true,['mail'])];
   assert.deepEqual(available(plugins,'chat').known.map(p=>p.plugin_id),['both']);
@@ -312,11 +314,11 @@ test('unnamed senders stay text and cannot open an unrelated directory profile',
   Object.assign(pane,{options:{caps:new Set(),limits:{},ctx:{plugin:'p',mention:(id:string)=>visits.push(id)}},attempts:new Map()});
   for(const state of ['sending','failed','committed']){
     const row=pane.message({...message('pending','client',state),sender_ext_id:''}) as unknown as Node;
-    const sender=row.children[0]!.children[0]!;
+    const sender=row.children.find(n=>n.className==='ec-message-head')!.children[0]!;
     assert.equal(sender.tag,'span');assert.equal(sender.textContent,'js.extchat.you');assert.equal(sender.onclick,null);
   }
   const row=pane.message({...message('known'),sender_ext_id:'alice'}) as unknown as Node;
-  row.children[0]!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
+  row.children.find(n=>n.className==='ec-message-head')!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
   let requests=0;
   profile({call:()=>{requests++;}} as unknown as ChatAPI,'p','w','',new Set(['open_dm']),()=>{throw Error('unexpected DM');});
   assert.equal(requests,0,'empty profile ids cannot become a directory listing');
@@ -409,4 +411,14 @@ test('enriched sender names replace external ids and continuation headers omit s
   assert(first.textContent.includes('Alice Example'));
   assert(!first.textContent.includes('raw-id'));
   assert(!second.textContent.includes('Alice Example'));
+});
+
+test('room sidebar presents name and sender preview on separate lines',()=>{
+  const view=Object.create(ChatView.prototype) as ChatView;
+  const host=new Node('aside');
+  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),selected:'room',panes:new Map()});
+  view.update([{conversation_ext_id:'room',kind:'channel_public',display_name:'Team',last_message_preview:'Ready',last_message_sender_name:'Alice',unread_count:3} as Conversation]);
+  const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;
+  assert.equal(text.children[0]!.textContent,'# Team');
+  assert.equal(text.children[1]!.textContent,'Alice: Ready3');
 });
