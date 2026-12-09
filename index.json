@@ -574,6 +574,9 @@
           "branch": "impl/develop/crepe-stony-dove"
         }
       }
+    },
+    "261209-refactor-go-test-throughput-browser-and-git-split": {
+      "registered_at": "2026-12-09T13:29:05Z"
     }
   }
 }
