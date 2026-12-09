@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,10 +19,12 @@ import (
 )
 
 func TestHarnessHasNoProductionImporters(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	own := filepath.Dir(file)
-	root := filepath.Clean(filepath.Join(own, "../.."))
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(root, "internal", "wsholdertest")
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

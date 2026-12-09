@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -53,6 +54,15 @@ func TestFSGlobTraversalPagingAndTypes(t *testing.T) {
 	if got := []string{result.Entries[0].Path, result.Entries[1].Path}; !reflect.DeepEqual(got, []string{"a.go", "src/b.go"}) {
 		t.Fatalf("paths=%v", got)
 	}
+	for _, entry := range result.Entries {
+		info, err := os.Lstat(filepath.Join(fx.root, filepath.FromSlash(entry.Path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.Size == nil || *entry.Size != info.Size() || entry.Mtime != info.ModTime().UTC().Format(time.RFC3339) {
+			t.Fatalf("entry metadata %s: %+v (want size=%d mtime=%s)", entry.Path, entry, info.Size(), info.ModTime().UTC().Format(time.RFC3339))
+		}
+	}
 	text, failed = fx.call("fs.glob", map[string]any{"pattern": "**/*.go", "format": "json", "offset": 2, "limit": 2})
 	result = decodeGlob(t, text)
 	if failed || result.Truncated || result.NextOffset != nil || len(result.Entries) != 1 || result.Entries[0].Path != "z.go" {
@@ -90,10 +100,14 @@ func TestFSGlobTraversalPagingAndTypes(t *testing.T) {
 	sawDir, sawLink := false, false
 	for _, e := range result.Entries {
 		if e.Path == "src" {
-			sawDir = e.IsDir && !e.IsSymlink && e.Size == nil
+			sawDir = e.IsDir && !e.IsSymlink && e.Size == nil && e.Mtime == ""
 		}
 		if e.Path == "link" {
-			sawLink = !e.IsDir && e.IsSymlink && e.Size != nil
+			linkInfo, err := os.Lstat(filepath.Join(fx.root, "link"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sawLink = !e.IsDir && e.IsSymlink && e.Size != nil && e.Mtime == linkInfo.ModTime().UTC().Format(time.RFC3339)
 		}
 		if strings.HasPrefix(e.Path, "link/") {
 			t.Fatalf("descended symlink: %s", text)
@@ -155,8 +169,8 @@ func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
 	mustWrite(t, fx.root, "g/visible.txt", "needle\n")
 	want := "g/hidden.txt:1:needle\ng/visible.txt:1:needle\n"
 	text, failed := fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle"})
-	if failed || text != want {
-		t.Fatalf("legacy changed: %v %q", failed, text)
+	if failed || text != "g/visible.txt:1:needle\n" {
+		t.Fatalf("legacy default: %v %q", failed, text)
 	}
 	text, failed = fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle", "respect_gitignore": false})
 	if failed || text != want {

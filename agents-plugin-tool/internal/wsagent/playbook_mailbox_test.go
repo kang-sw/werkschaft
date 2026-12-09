@@ -30,7 +30,7 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 					}
 				}
 				rec := Record{Root: t.TempDir(), WSKey: "child", Parent: &ParentRef{Kind: ParentLead, ReplyID: "parent"}}
-				path, err := composeInstructions(t.TempDir(), rec, profile, system, "", "Never use native subagents. "+hostedSpawnSteer)
+				path, err := composeInstructions(t.TempDir(), rec, profile, PermissionWorkdirWrite, system, "", "Never use native subagents. "+hostedSpawnSteer)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -39,7 +39,7 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 					t.Fatal(err)
 				}
 				body := string(raw)
-				for _, hint := range []string{"mailbox.send", "mailbox reply address"} {
+				for _, hint := range []string{"mailbox.send", "mailbox address"} {
 					if strings.Contains(body, hint) == disabled {
 						t.Errorf("instructions hint %q: disabled=%v, body=%s", hint, disabled, body)
 					}
@@ -71,5 +71,162 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
+		t.Run(backend, func(t *testing.T) {
+			original := builtinProfile(t, AgentWorkerProfile(backend))
+			before := slices.Clone(original.WSTools)
+			profile := playbookProfile(original, PlaybookNoDelegatesMarker+"\nleaf")
+			if !slices.Equal(original.WSTools, before) {
+				t.Fatal("shared profile mutated")
+			}
+			for _, tool := range before {
+				spawn := tool == "agent.spawn" || tool == AgentSpawnPlaybookTool || tool == "agent.spawn_batch"
+				if slices.Contains(profile.WSTools, tool) == spawn {
+					t.Errorf("%s presence wrong", tool)
+				}
+			}
+			rec := Record{Root: t.TempDir(), WSKey: "child", Parent: &ParentRef{ReplyID: "parent", Kind: ParentLead}}
+			system := PlaybookNoDelegatesMarker + "\nleaf"
+			path, err := composeInstructions(t.TempDir(), rec, profile, PermissionReadOnly, system, "", "Never use the native tool. "+hostedSpawnSteer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			if strings.Contains(text, "Use ws") || strings.Contains(text, "Continue a hosted child") || !strings.Contains(text, "Never use the native tool.") {
+				t.Fatal(text)
+			}
+			for _, want := range []string{"automatically", "only for mid-turn updates", "never to duplicate or replace your final report", hostedAsyncWaitGuidance} {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q: %s", want, text)
+				}
+			}
+		})
+	}
+}
+
+func TestHostedAsyncWaitGuidanceDeduplicatesWrappedProtocol(t *testing.T) {
+	system := strings.ReplaceAll(hostedAsyncWaitGuidance, " job or child", " job or\nchild")
+	rec := Record{Parent: &ParentRef{ReplyID: "parent"}}
+	path, err := composeInstructions(t.TempDir(), rec, Profile{}, PermissionReadOnly, system, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(strings.Join(strings.Fields(string(raw)), " "), hostedAsyncWaitGuidance) != 1 {
+		t.Fatalf("duplicated async guidance: %s", raw)
+	}
+}
+
+func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
+	rec := Record{Root: t.TempDir(), WSKey: "child", Parent: &ParentRef{ReplyID: "parent", Kind: ParentLead}}
+	baseSteer := "Never use the native `Agent` tool. " + hostedSpawnSteer
+
+	cases := []struct {
+		name      string
+		tools     []string
+		level     PermissionLevel
+		wantAll   []string
+		wantNoAny []string
+	}{
+		{
+			name:  "read-only with delegates keeps spawn_playbook and mailbox, omits agent.spawn",
+			tools: AgentWSTools,
+			level: PermissionReadOnly,
+			wantAll: []string{
+				"Never use the native `Agent` tool. " + wantHostedReadOnlySpawnSteer,
+			},
+			wantNoAny: []string{
+				"Use ws `agent.spawn`",
+				"explicit render path",
+			},
+		},
+		{
+			name:  "read-only with delegates and no mailbox omits both agent.spawn and mailbox steer",
+			tools: []string{AgentSpawnPlaybookTool, "agent.spawn"},
+			level: PermissionReadOnly,
+			wantAll: []string{
+				"Never use the native `Agent` tool. " + hostedSpawnPlaybookSteer,
+			},
+			wantNoAny: []string{
+				"Use ws `agent.spawn`",
+				"explicit render path",
+				"Continue a hosted child",
+			},
+		},
+		{
+			name:  "read-only with agent.spawn only strips entire spawn steer",
+			tools: []string{"agent.spawn", "mailbox.send"},
+			level: PermissionReadOnly,
+			wantAll: []string{
+				"Never use the native `Agent` tool.",
+			},
+			wantNoAny: []string{
+				"agent.spawn_playbook",
+				"Use ws `agent.spawn`",
+				"Continue a hosted child",
+			},
+		},
+		{
+			name:  "workdir-write with delegates keeps full spawn steer",
+			tools: AgentWSTools,
+			level: PermissionWorkdirWrite,
+			wantAll: []string{
+				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+			},
+		},
+		{
+			name:  "full with delegates keeps full spawn steer",
+			tools: AgentWSTools,
+			level: PermissionFull,
+			wantAll: []string{
+				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+			},
+		},
+		{
+			name:  "workdir-write with agent.spawn only keeps raw spawn steer and omits spawn_playbook",
+			tools: []string{"agent.spawn", "mailbox.send"},
+			level: PermissionWorkdirWrite,
+			wantAll: []string{
+				"Never use the native `Agent` tool. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`.",
+			},
+			wantNoAny: []string{
+				"agent.spawn_playbook",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, err := composeInstructions(t.TempDir(), rec, Profile{WSTools: tc.tools}, tc.level, "Worker prompt.", "", baseSteer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			for _, want := range tc.wantAll {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in:\n%s", want, text)
+				}
+			}
+			for _, absent := range tc.wantNoAny {
+				if strings.Contains(text, absent) {
+					t.Errorf("unexpected %q in:\n%s", absent, text)
+				}
+			}
+		})
 	}
 }

@@ -215,12 +215,17 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	if err != nil {
 		return nil, err
 	}
+	var promptBytes int
+	if !attach {
+		promptBytes = pirpcInjectedPromptBytes(spec)
+	}
 	p := &pirpcProcess{
 		streamProcess: stream,
 		m:             mapper,
 		epoch:         newMCPToken(),
 		worker:        spec.Lead == nil,
 		piHome:        piHome,
+		promptBytes:   promptBytes,
 	}
 
 	holder, pid, _ := stream.HolderInfo()
@@ -240,7 +245,23 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		_ = p.Close()
 		return nil, fmt.Errorf("pi-rpc backend: %w", err)
 	}
+	reportInjectedPrompt(spec, promptBytes)
 	return p, nil
+}
+
+func pirpcInjectedPromptBytes(spec StartSpec) int {
+	n := 0
+	if spec.Instructions != "" {
+		if spec.instructionsBytes > 0 {
+			n += spec.instructionsBytes
+		} else if info, err := os.Stat(spec.Instructions); err == nil && !info.IsDir() {
+			n += int(info.Size())
+		}
+	}
+	if sp := strings.TrimSpace(spec.SystemPrompt); sp != "" {
+		n += len(sp)
+	}
+	return n
 }
 
 type pirpcProtocol struct{}
@@ -260,12 +281,15 @@ func (pirpcProtocol) requestLine(id string, request map[string]any) any {
 
 type pirpcProcess struct {
 	*streamProcess
-	m      *pirpcMapper
-	epoch  string
-	seq    atomic.Uint64
-	worker bool
-	piHome string
+	m           *pirpcMapper
+	epoch       string
+	seq         atomic.Uint64
+	worker      bool
+	piHome      string
+	promptBytes int
 }
+
+func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
 
 var (
 	_ workerRecoverer      = (*pirpcProcess)(nil)

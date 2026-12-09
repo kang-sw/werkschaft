@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsostelemetry"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
@@ -418,6 +419,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			delay = ackCheckDelay
 		}
 		d.acks = &ackChecker{delay: delay, run: d.checkAnswers}
+		if h, ok := opts.Agents.(interface {
+			SetLeadLabelInitializer(func(string, string, map[string]struct{}) (string, error), func(string) error)
+		}); ok {
+			h.SetLeadLabelInitializer(d.InitializeLeadLabel, func(id string) error { return d.setSessionLabel(id, "") })
+		}
 		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnHydrated: d.sessionHydrated, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
@@ -578,6 +584,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	d.metaSnap = nil
 	d.liveAssetWatcher = wsdevassets.OwnWatcher()
+	// Publish the manager and its join channel before Serve can call Close.
+	d.lockMetrics = newLockMetricsManager(wsostelemetry.NewHostSampler(), realLockMetricsClock())
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
@@ -585,6 +593,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 	}()
 	go d.hireLoop()
+	go d.lockMetrics.run(d.stop)
 	if d.index != nil {
 		d.pollDone = make(chan struct{})
 		go d.poll(opts.PollInterval)

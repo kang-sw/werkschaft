@@ -30,7 +30,8 @@ const (
 	// entries, folded into one row (ToolSummary).
 	RingTools = "tools"
 	// RingCompact is a main-conversation compaction that landed or failed.
-	RingCompact = "compact"
+	RingCompact          = "compact"
+	RingPermissionDenied = "permission_denied"
 	// RingCard is a tracker card reference the lead showed (CardRef): a
 	// store conversation's chat draws the item as a mini card.
 	RingCard = "card"
@@ -57,6 +58,7 @@ const ringStampLayout = "20060102T150405.000000000Z"
 
 // RingEntry is one ring file.
 type RingEntry struct {
+	PermissionDenial *PermissionDenial `json:"permission_denial,omitempty"`
 	// Reserved only by the optional receiver path, so freezing a natural
 	// turn before writing its preceding reply/tools cannot reorder the ring.
 	ringStamp time.Time
@@ -112,6 +114,18 @@ type RingEntry struct {
 	Notice *Notice `json:"notice,omitempty"`
 	// Command is a command line's typed command ("/name args").
 	Command string `json:"command,omitempty"`
+}
+
+// PermissionDenial is a completed refusal, never a pending approval.
+type PermissionDenial struct {
+	Tool       string `json:"tool,omitempty"`
+	ToolUseID  string `json:"tool_use_id,omitempty"`
+	Command    string `json:"command,omitempty"`
+	ReasonType string `json:"reason_type,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Message    string `json:"message,omitempty"`
+	ChildID    string `json:"child_id,omitempty"`
+	ChildLabel string `json:"child_label,omitempty"`
 }
 
 // CardRef is a tracker item a conversation showed as a card: the store it

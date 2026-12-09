@@ -13,42 +13,14 @@
   // A daemon that refuses the selection route (P.refused) is shown, and Start
   // becomes a re-check; nothing is resent on the legacy route.
   var LEAD_DANGER_MODE = { bypassPermissions: 1, "danger-full-access": 1 };
-  // The label route's limit (maxLabelRunes in label_route.go) and the time a
-  // slow label write may hold the page before it opens the new session anyway.
-  var LEAD_LABEL_MAX = 64, LEAD_LABEL_WAIT = 5000;
+  // The label route's limit (maxLabelRunes in label_route.go).
+  var LEAD_LABEL_MAX = 64;
   // leadLabelClean is the label the field holds as the route reads it: control
   // characters become spaces, the ends are trimmed, and at most LEAD_LABEL_MAX
   // characters stay.
   function leadLabelClean(text) {
     var v = String(text || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
     return Array.from(v).slice(0, LEAD_LABEL_MAX).join("").trim();
-  }
-  // leadLabelSend names the session id and calls done once, after the write
-  // answered, failed, or ran out of time: a label that is not saved never
-  // keeps the new session from opening (a 404 means the session is not yet
-  // indexed, so it is tried again shortly).
-  function leadLabelSend(id, label, done) {
-    var ended = false, tries = 0, timer = 0;
-    function end() {
-      if (ended) return;
-      ended = true;
-      if (timer) clearTimeout(timer);
-      done();
-    }
-    function send() {
-      tries++;
-      try {
-        fetch("/s/" + encodeURIComponent(id) + "/label", {
-          method: "POST", credentials: "same-origin", cache: "no-store",
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: label })
-        }).then(function (r) {
-          if (r.status === 404 && tries < 3 && !ended) { setTimeout(send, 300); return; }
-          end();
-        }).then(null, end);
-      } catch (_) { end(); }
-    }
-    timer = setTimeout(end, LEAD_LABEL_WAIT);
-    send();
   }
   function rpLeadMake() {
     var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", wbOnly: true, convHistory: false, level: "", dropped: "", refused: 0, statusText: "", dashboardControl: false };
@@ -119,7 +91,7 @@
     var startWarn = start.appendChild(mk("span", "ns-cta-warn", wsT("js.lead.ns.danger.badge")));
     startWarn.hidden = true;
     var startSum = start.appendChild(mk("span", "ns-cta-sum"));
-    // Optional session label, set right after the spawn succeeds (never saved
+    // Optional session label, persisted during creation (never saved
     // with the remembered picks: the field starts empty on every open).
     var labelIn = ctaW.appendChild(mk("input", "ns-label-in"));
     labelIn.type = "text";
@@ -229,6 +201,7 @@
     var pseg = permSeg(psec, function (level) {
       if (P.busy || P.level === level) return;
       P.level = level;
+      P.autoPre = false;
       P.refused = 0;
       edited();
     });
@@ -354,8 +327,18 @@
       return !hbtn[k] || (!!h && (h.lead === true ? h.available !== true : h.available === false));
     }
     function dropped() {
+      var levels = permWithAuto(P.harness, permLevels(P.harness));
+      return P.dropped || (P.level && levels && (levels.indexOf(P.level) < 0 || P.level === "auto" && !permAutoOK(P.harness)) ? P.level : "");
+    }
+    // autoPre starts a new lead on Auto where the harness classifies
+    // natively, until the user picks a level; a harness without it falls
+    // back to no level rather than a dropped Auto.
+    function autoPre() {
       var levels = permLevels(P.harness);
-      return P.dropped || (P.level && levels && levels.indexOf(P.level) < 0 ? P.level : "");
+      if (!P.autoPre || P.busy || !levels) return;
+      var ok = permAutoOK(P.harness) && levels.indexOf("workdir-write") >= 0;
+      if (!P.level && ok) P.level = "auto";
+      else if (P.level === "auto" && !ok) P.level = "";
     }
     function drawModelTag() {
       var known = leadModels(P.harness, "", true);
@@ -401,13 +384,14 @@
       if (ctaHint.classList) ctaHint.classList.toggle("danger", !!danger);
     }
     function permDraw() {
+      autoPre();
       var levels = permLevels(P.harness), supported = !!(levels && levels.length), modes = leadModes(P.harness);
       var gone = dropped(), level = gone ? "" : P.level, unavail = off(P.harness);
       // A level picked before support became unknown stays visible.
       var show = !gone && (supported || (!levels && !!P.level));
       pLbl.textContent = wsT(show ? "js.perm.title" : "js.lead.mode");
       pseg.el.hidden = !show;
-      if (show) pseg.set([""].concat(supported ? levels : PERM_LEVELS), level, "", P.busy || !supported);
+      if (show) pseg.set([""].concat(supported ? permWithAuto(P.harness, levels) : PERM_LEVELS), level, "", P.busy || !supported, !permAutoOK(P.harness));
       var offText = gone ? wsT("js.perm.off.again", wsT(PERM_LABEL[gone])) : show ? "" : !levels ? wsT("js.perm.checking") : modes.length ? wsT("js.perm.off.create") : wsT("js.perm.off.plain", permHarness(P.harness));
       poff.textContent = offText;
       poff.hidden = !offText;
@@ -460,6 +444,7 @@
         advNote.hidden = !noteText;
         if (advNote.classList) advNote.classList.toggle("warn", !owned && !!noteText && !!LEAD_DANGER_MODE[modeNow]);
       }
+      pfine.textContent = wsT(level === "auto" ? "js.perm.what.auto" : "js.perm.fine.intent");
       pfine.hidden = !supported || !!gone;
       perr.hidden = !P.refused;
       perrHd.textContent = P.refused ? wsT("js.perm.refused", P.refused) : "";
@@ -508,6 +493,7 @@
       picks[P.harness] = currentPick();
       P.harness = k;
       P.level = P.dropped = "";
+      P.autoPre = true;
       P.refused = 0;
       P.dashboardControl = false;
       showPick(k);
@@ -536,7 +522,7 @@
     }
     function launchSnap(level, ack) {
       var chosen = currentPick();
-      return {
+      var snap = {
         harness: P.harness,
         chosen: chosen,
         wbOnly: !!P.wbOnly,
@@ -547,13 +533,15 @@
           effort: effortOff() ? "" : P.effort,
           mode: level ? "" : freeMode(),
           isolation: P.iso,
-          level: level,
+          level: permWire(level),
           ack: ack,
           convHistoryAccess: !!P.convHistory,
           whiteboardFirst: !!P.wbOnly,
           dashboardControl: dashboardControlSupported(P.harness) === true && P.dashboardControl === true
         }
       };
+      if (level === "auto") snap.form.strategy = "native_auto";
+      return snap;
     }
     function launch(snap) {
       notifAsk();
@@ -589,7 +577,7 @@
         if (!ok) {
           P.busy = false;
           P.statusText = "";
-          if (P.harness === chosenHarness) P.dropped = level;
+          if (P.harness === chosenHarness) P.dropped = form.strategy ? "auto" : level;
           else setErr(wsT("js.perm.unsent"));
           permDraw();
           sync();
@@ -613,14 +601,12 @@
     }
     function post(gen, chosenHarness, chosen, route, form, label, wbOnly) {
       var perm = !!form.level;
-      railPost(route, WsRail.leadBody(P.root, form), function (st, v, s) {
+      var body = WsRail.leadBody(P.root, form);
+      // Auto rides on the workdir-write level as its approval strategy.
+      if (perm && form.strategy) body.approval_strategy = form.strategy;
+      if (label) body.label = label;
+      railPost(route, body, function (st, v, s) {
         var created = st === 201 && v.id;
-        // A label to set keeps Start busy until its write ends; the session
-        // exists by then, so the page opens it whatever the write answered.
-        if (created && label) {
-          leadLabelSend(String(v.id), label, function () { opened(gen, chosenHarness, chosen, v, wbOnly); });
-          return;
-        }
         P.busy = false;
         P.statusText = "";
         sync();
@@ -666,7 +652,7 @@
       P.busy = true;
       P.statusText = wsT("js.perm.checking");
       sync();
-      permPreflight(P.harness, level, function (ok) {
+      permPreflight(P.harness, permWire(level), function (ok) {
         P.busy = false;
         P.statusText = "";
         if (!rpLive(P, gen)) return;
@@ -696,6 +682,7 @@
       P.statusText = "";
       P.root = key;
       P.level = P.dropped = "";
+      P.autoPre = true;
       P.refused = 0;
       adv.open = false;
       labelIn.value = "";

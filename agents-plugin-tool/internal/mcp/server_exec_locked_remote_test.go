@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 func TestExecLockedRemoteArguments(t *testing.T) {
@@ -27,6 +28,11 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 		args map[string]any
 		want string
 	}{
+		{"dest local", map[string]any{"exe": "remote", "fetch_dest": "copies"}, "requires"},
+		{"dest no fetch", map[string]any{"exe": "remote", "profile": "builder", "fetch_dest": "copies"}, "requires"},
+		{"dest traversal", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "../bad"}, "relative"},
+		{"dest absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "/bad"}, "relative"},
+		{"dest hold", map[string]any{"exe": "remote", "mode": "hold", "profile": "builder", "fetch_dest": "copies"}, "hold"},
 		{"exclude local", map[string]any{"exe": "remote", "sync_excludes": []string{"cache/"}}, "sync_excludes requires a remote profile"},
 		{"exclude type", map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []any{7}}, "sync_excludes must be a string array"},
 		{"exclude invalid", map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []string{"../bad"}}, "sync_excludes:"},
@@ -47,8 +53,8 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 			}
 		})
 	}
-	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_paths": []string{"out/bin"}, "sync_excludes": []any{"cache/"}})
-	if err != nil || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 || len(spec.SyncExcludes) != 1 || spec.SyncExcludes[0] != "cache/" {
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_dest": "copies", "fetch_paths": []string{"out/bin"}, "sync_excludes": []any{"cache/"}})
+	if err != nil || spec.FetchDest != "copies" || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 || len(spec.SyncExcludes) != 1 || spec.SyncExcludes[0] != "cache/" {
 		t.Fatalf("%+v %v", spec, err)
 	}
 	typed, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []string{"cache/"}})
@@ -76,7 +82,7 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	for _, tool := range tools() {
 		if tool["name"] == "exec.locked" {
 			raw, _ := json.Marshal(tool)
-			if len(raw) > 1900 {
+			if len(raw) > 2200 {
 				t.Fatalf("tool schema %d B exceeds cap", len(raw))
 			}
 			if strings.Contains(string(raw), "reserved") {
@@ -179,5 +185,20 @@ func TestExecLockedHoldLocalShell(t *testing.T) {
 	}
 	if _, err := s.remoteLockedLaunch("lead", "exec.locked", root, "", map[string]any{"cmd": "echo held"}, nil, spec, true, execjob.Reach{}); err == nil {
 		t.Fatal("read-only hold allowed")
+	}
+}
+
+func TestExecLockedFetchDestStatus(t *testing.T) {
+	for _, dest := range []string{"", "copies"} {
+		raw, err := json.Marshal(wslock.FetchStatus{Dest: dest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"dest"`) != (dest != "") {
+			t.Fatalf("%s", raw)
+		}
+	}
+	if err := execjob.CheckRemoteReadOnly(&execjob.HostedLaunch{Lock: &execjob.LockSpec{FetchDest: "copies"}}, execjob.Reach{}); err == nil {
+		t.Fatal("read-only accepted")
 	}
 }

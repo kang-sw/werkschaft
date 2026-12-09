@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -185,7 +186,7 @@ func TestSessionIndexColdStartConstantIO(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				source.set(id, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "1 2", Fingerprint: id, NonLiveFingerprint: "non", Resumable: true, SnapshotUpdatedAt: now.Add(-time.Hour), SnapshotStaleAt: now.Add(-time.Minute), LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}}})
+				source.set(id, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "1 2", CountUnheldAcks: 2, OpenAckIDs: "3 4", Fingerprint: id, NonLiveFingerprint: "non", Resumable: true, SnapshotUpdatedAt: now.Add(-time.Hour), SnapshotStaleAt: now.Add(-time.Minute), LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}}})
 				ageRegistration(t, dir, id)
 			}
 			first := NewIndex(opts)
@@ -223,7 +224,7 @@ func TestSessionIndexColdStartConstantIO(t *testing.T) {
 				t.Fatalf("cold hydration: loaded=%t count=%d reads=%v changes=%d", x.Loaded(), len(x.Sessions()), coldSource.readCounts(), changes)
 			}
 			s, _ := x.Session("cold00000")
-			if s.Rev != 1 || s.Label != "label" || !s.HasBoard || s.CountPolicy != 2 || !s.Resumable || s.OpenAskIDs != "1 2" {
+			if s.Rev != 1 || s.Label != "label" || !s.HasBoard || s.CountPolicy != 2 || !s.Resumable || s.OpenAskIDs != "1 2" || s.CountUnheldAcks != 2 || s.OpenAckIDs != "3 4" {
 				t.Fatalf("frozen session lost: %+v", s)
 			}
 			if !reflect.DeepEqual(first.sessions["cold00000"].data, x.sessions["cold00000"].data) {
@@ -752,5 +753,22 @@ func TestSessionIndexHydrateParkedColdEligibility(t *testing.T) {
 			}
 			t.Logf("population=%d full_reads=%d cached_skipped=%d", tc.n, counts["full_reads"], counts["cached_skipped"])
 		})
+	}
+}
+
+func TestSessionIndexPreAckHydrationDefaults(t *testing.T) {
+	reg := Registration{ReplyID: "oldcache", Project: t.TempDir()}
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := &wsmeta.Snapshot{SessionIndexSeeded: true, SessionIndex: map[string]wsmeta.SessionIndexEntry{
+		reg.ReplyID: {ReplyID: reg.ReplyID, RegistrationJSON: raw, CountPolicy: 2, OpenAskIDs: "1 2"},
+	}}
+	x := NewIndex(IndexOptions{Dir: t.TempDir(), Source: newFakeSource()})
+	x.HydrateFromSnapshot(snap)
+	s, ok := x.Session(reg.ReplyID)
+	if !ok || s.CountPolicy != 2 || s.OpenAskIDs != "1 2" || s.CountUnheldAcks != 0 || s.OpenAckIDs != "" {
+		t.Fatalf("legacy hydration: %+v", s)
 	}
 }

@@ -119,19 +119,20 @@ func (s *Server) withDaemonMeta(dir string, fn func() error) error {
 
 func recordFromSnapshot(snap wsdashboard.AgentRecordSnapshot, wsKey string) wsagent.Record {
 	rec := wsagent.Record{
-		ReplyID:     snap.ReplyID,
-		WSKey:       wsKey,
-		Profile:     snap.Profile,
-		Backend:     snap.Backend,
-		Root:        snap.Root,
-		Model:       snap.Model,
-		Effort:      snap.Effort,
-		Lead:        snap.Lead,
-		ClosedAt:    snap.ClosedAt,
-		HandedOffAt: snap.HandedOffAt,
-		HolderID:    snap.HolderID,
-		HostPID:     snap.HostPID,
-		Tier:        snap.Tier,
+		ReplyID:             snap.ReplyID,
+		WSKey:               wsKey,
+		Profile:             snap.Profile,
+		Backend:             snap.Backend,
+		Root:                snap.Root,
+		Model:               snap.Model,
+		Effort:              snap.Effort,
+		Lead:                snap.Lead,
+		InjectedPromptBytes: snap.InjectedPromptBytes,
+		ClosedAt:            snap.ClosedAt,
+		HandedOffAt:         snap.HandedOffAt,
+		HolderID:            snap.HolderID,
+		HostPID:             snap.HostPID,
+		Tier:                snap.Tier,
 	}
 	if len(snap.ResolvedDefinition) > 0 {
 		var profile wsagent.Profile

@@ -1,6 +1,9 @@
 package wsdashboard
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // lockSessionPathDepth bounds the parent walk, guarding against corrupt
 // cycles and pathological chains.
@@ -15,6 +18,8 @@ const lockUnknownExternalOwner = "unknown external"
 // optional so the lock timeline can omit empty segments; subagents run from
 // the lead's direct child down to the owner and exclude the lead itself.
 type lockSessionPath struct {
+	Detached  bool     `json:"detached,omitempty"`
+	Worktree  string   `json:"worktree,omitempty"`
 	RootDir   string   `json:"root_dir,omitempty"`
 	Branch    string   `json:"branch,omitempty"`
 	LeadLabel string   `json:"lead_label,omitempty"`
@@ -60,11 +65,21 @@ func (d *Daemon) lockSessionHierarchy(owner string) *lockSessionPath {
 		recOK      bool
 		sess       Session
 		sessOK     bool
+		gitReg     Registration
+		gitID      string
 	)
 	for hops := 1; ; hops++ {
 		visited[cur] = true
 		rec, recOK = d.lockAgentRecord(cur)
 		sess, sessOK = d.lockIndexSession(cur)
+		// Keep the nearest loaded executing worktree independently of ancestry labels.
+		if gitReg.Project == "" {
+			if sessOK && sess.Project != "" {
+				gitReg, gitID = sess.Registration, cur
+			} else if recOK && rec.Root != "" {
+				gitReg, gitID = Registration{Project: rec.Root}, cur
+			}
+		}
 		parent := ""
 		if recOK && rec.Parent != nil {
 			parent = rec.Parent.ReplyID
@@ -88,13 +103,18 @@ func (d *Daemon) lockSessionHierarchy(owner string) *lockSessionPath {
 	for i := len(leafToRoot) - 1; i >= 0; i-- {
 		out.Subagents = append(out.Subagents, leafToRoot[i])
 	}
-	if sessOK {
-		if root := mailRepoRoot(sess.Registration); root != "" {
+	if gitReg.Project != "" {
+		if root := d.lockRepoRoot(gitReg); root != "" {
 			out.RootDir = lastElem(root)
 		} else {
-			out.RootDir = lastElem(sess.Project)
+			out.RootDir = lastElem(gitReg.Project)
 		}
-		out.Branch = d.mailBranch(cur, sess.Registration)
+		out.Branch, out.Detached = d.mailGitState(gitID, gitReg)
+		if out.Detached {
+			out.Worktree = lastElem(gitReg.Project)
+		}
+	}
+	if sessOK {
 		out.LeadLabel = sess.Label
 	}
 	if out.RootDir == "" && recOK {
@@ -110,4 +130,46 @@ func (d *Daemon) lockSessionHierarchy(owner string) *lockSessionPath {
 		return nil
 	}
 	return out
+}
+
+// lockRepoRoot uses only evidence already loaded by the rail and its cold readers.
+func (d *Daemon) lockRepoRoot(reg Registration) string {
+	if root := mailRepoRoot(reg); root != "" {
+		return root
+	}
+	if d.rail != nil {
+		d.rail.mu.Lock()
+		defer d.rail.mu.Unlock()
+		for root, repo := range d.rail.repos {
+			if !repo.Read {
+				continue
+			}
+			for _, entry := range repo.Entries {
+				if normalizeMailboxDir(entry.Path) == normalizeMailboxDir(reg.Project) {
+					return root
+				}
+			}
+		}
+	}
+	for _, cache := range []*sync.Map{&worktreeMains, &railFallbacks} {
+		var root string
+		cache.Range(func(key, value any) bool {
+			if normalizeMailboxDir(key.(string)) == normalizeMailboxDir(reg.Project) && value.(string) != "" {
+				root = value.(string)
+				return false
+			}
+			return true
+		})
+		if root != "" {
+			return root
+		}
+	}
+	project := strings.ReplaceAll(reg.Project, `\`, "/")
+	if i := strings.Index(strings.ToLower(project), "/.ws-worktrees/"); i >= 0 {
+		rest := project[i+len("/.ws-worktrees/"):]
+		if repo, _, ok := strings.Cut(rest, "/"); ok && repo != "" {
+			return repo
+		}
+	}
+	return ""
 }

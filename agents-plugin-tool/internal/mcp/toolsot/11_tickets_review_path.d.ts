@@ -454,9 +454,9 @@ declare namespace ws {
 declare namespace ws {
   namespace path {
     /**
-     * Write a workflow artifact only when this session key previously minted that exact cache path through path.generate. Repository paths, another session's paths, and generated plan or clone paths are refused.
+     * Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.
      * @tier 2
-     * @brief Write a workflow artifact only when this session key previously minted that exact cache path through path.generate.
+     * @brief Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again.
      */
     function write(args: {
       /**

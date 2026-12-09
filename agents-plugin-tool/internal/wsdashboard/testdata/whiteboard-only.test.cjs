@@ -16,6 +16,12 @@ const src = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-whit
 // no-change sync is write-free.
 const writes = { n: 0 };
 
+// Minimal DOM-event stand-in: the handlers under test only call the cancel and
+// propagation guards, never read the event beyond these fields.
+function ev(type, extra) {
+  return Object.assign({ type, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }, extra);
+}
+
 class El {
   constructor(tag, attrs = {}, children = []) {
     this.nodeType = 1;
@@ -27,7 +33,15 @@ class El {
     this.text = "";
     children.forEach((c) => this.appendChild(c));
   }
-  get style() { return { display: this.attrs.style === "display:none" ? "none" : "" }; }
+  get style() {
+    const self = this;
+    return {
+      get display() { return self.attrs.style === "display:none" ? "none" : ""; },
+      set display(v) { if (v === "none") self.attrs.style = "display:none"; else delete self.attrs.style; },
+      setProperty() {},
+      removeProperty() {},
+    };
+  }
   get hidden() { return "hidden" in this.attrs; }
   set hidden(v) { writes.n++; if (v) this.attrs.hidden = ""; else delete this.attrs.hidden; }
   get textContent() { return this.text; }
@@ -48,7 +62,31 @@ class El {
   }
   remove() { writes.n++; if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((x) => x !== this); this.parentNode = null; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
-  click() { (this.listeners.click || []).forEach((f) => f()); }
+  removeEventListener(t, f) { const a = this.listeners[t]; if (a) { const i = a.indexOf(f); if (i >= 0) a.splice(i, 1); } }
+  click() { (this.listeners.click || []).slice().forEach((f) => f(ev("click"))); }
+  // hold-confirm.js contract surface: a fixed hit rect, a connected flag, and
+  // ancestor lookup for its .rs row probe.
+  getBoundingClientRect() { return { left: 0, top: 0, right: 120, bottom: 24, width: 120, height: 24 }; }
+  get isConnected() { return true; }
+  closest(sel) { let n = this; while (n) { if (n.matches && n.matches(sel)) return n; n = n.parentNode; } return null; }
+  get classList() {
+    const self = this;
+    const list = () => (self.attrs.class || "").split(/\s+/).filter(Boolean);
+    const save = (arr) => { if (arr.length) self.attrs.class = arr.join(" "); else delete self.attrs.class; };
+    return {
+      add(...cs) { const a = list(); for (const c of cs) if (!a.includes(c)) a.push(c); save(a); },
+      remove(...cs) { save(list().filter((c) => !cs.includes(c))); },
+      contains(c) { return list().includes(c); },
+      toggle(c, on) {
+        const a = list();
+        const has = a.includes(c);
+        const want = on === undefined ? !has : !!on;
+        if (want && !has) a.push(c);
+        if (!want && has) save(a.filter((x) => x !== c));
+        else if (want) save(a);
+      },
+    };
+  }
   cloneNode(deep) {
     const c = new El(this.tag, this.attrs);
     if (deep) this.children.forEach((k) => c.appendChild(k.cloneNode(true)));
@@ -78,9 +116,9 @@ function summary(key, replies, plain) {
   return new El("details", a, [new El("span", { "data-conv-turn-folded": "", hidden: "" }, [new El("span", { "data-conv-turn-folded-count": "" })]), new El("div", { "data-conv-turn-drawer": "" })]);
 }
 
-function load({ capable = true, stored = null, serverWbonly = null, serverRev = null, postFn = null } = {}) {
+function load({ capable = true, stored = null, serverWbonly = null, serverRev = null, postFn = null, hold = true } = {}) {
   let box = new El("div", { class: "centries" });
-  const btn = capable ? new El("button", { id: "wbonly", "aria-pressed": serverWbonly === true ? "true" : "false" }) : null;
+  const btn = capable ? new El("button", { id: "wbonly", title: "SERVER-OFF-TITLE", "aria-pressed": serverWbonly === true ? "true" : "false" }) : null;
   const cliveAttrs = serverWbonly === null ? null : { class: "conv clive", "data-wbonly": serverWbonly ? "1" : "0" };
   if (cliveAttrs && serverRev !== null) cliveAttrs["data-wbonly-rev"] = String(serverRev);
   const convlive = new El("div", { id: "r-convlive" }, cliveAttrs ? [new El("div", cliveAttrs)] : []);
@@ -93,6 +131,11 @@ function load({ capable = true, stored = null, serverWbonly = null, serverRev = 
   const observer = { cb: null, taken: 0, targets: [] };
   const boots = [];
   const probes = { n: 0 };
+  // Fake timers + window/document event plumbing so hold-confirm.js (a frame
+  // asset injected before this bundle in production) can run in the sandbox.
+  const timers = [];
+  const winL = {};
+  const docL = {};
   const ctx = {
     rid: "r1",
     onSessionBoot: (f) => boots.push(f),
@@ -124,10 +167,57 @@ function load({ capable = true, stored = null, serverWbonly = null, serverRev = 
       disconnect() { observer.targets = []; }
       takeRecords() { observer.taken++; return []; }
     },
+    addEventListener: (t, f) => { (winL[t] ||= []).push(f); },
+    removeEventListener: (t, f) => { const a = winL[t]; if (a) { const i = a.indexOf(f); if (i >= 0) a.splice(i, 1); } },
+    document: {
+      hidden: false,
+      addEventListener: (t, f) => { (docL[t] ||= []).push(f); },
+      removeEventListener: (t, f) => { const a = docL[t]; if (a) { const i = a.indexOf(f); if (i >= 0) a.splice(i, 1); } },
+    },
+    setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
+    clearTimeout: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
   };
+  ctx.window = ctx;
   vm.createContext(ctx);
+  // hold-confirm.js runs first so window.WsHoldConfirm exists at wbInit time;
+  // hold:false exercises the fail-closed path when the controller is absent.
+  if (hold !== false) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "assets", "hold-confirm.js"), "utf8"), ctx);
+  }
   vm.runInContext(src + "\nthis.api = { wbOnlyOn, wbFoldSync, wbNeedsFoldForMutations, wbRevealClustered, wbSyncFromServer };", ctx);
-  return { ctx, box, btn, convlive, store, calls, posts, warnings, rafs, observer, probes, boots, swapBox: (next) => { box = next; } };
+  const fire = (map) => (t, e) => (map[t] || []).slice().forEach((f) => f(e));
+  return {
+    ctx, box, btn, convlive, store, calls, posts, warnings, rafs, observer, probes, boots, timers,
+    fireWin: fire(winL),
+    fireDoc: fire(docL),
+    flushTimers() { let guard = 0; while (timers.length && guard++ < 100) timers.shift().fn(); },
+    swapBox: (next) => { box = next; },
+  };
+}
+
+// --- hold-gesture helpers: drive WsHoldConfirm's real pointer/keyboard paths ---
+function pointerDown(el) {
+  (el.listeners.pointerdown || []).slice().forEach((f) => f(ev("pointerdown", { button: 0, isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 })));
+}
+function pointerUp(h) {
+  h.fireWin("pointerup", ev("pointerup", { pointerId: 1, clientX: 10, clientY: 10 }));
+}
+function armHold(h) {
+  const i = h.timers.findIndex((t) => t.ms === 1500);
+  assert.ok(i >= 0, "a 1500ms hold timer must be armed");
+  h.timers.splice(i, 1)[0].fn();
+}
+function keyDown(el, key) {
+  (el.listeners.keydown || []).slice().forEach((f) => f(ev("keydown", { key })));
+}
+// Full pointer hold: press, arm the 1500ms timer, verify ready, release inside,
+// then flush the 80ms click-suppression timer so later plain clicks work.
+function holdToggle(h, btn) {
+  pointerDown(btn);
+  armHold(h);
+  assert.equal(btn.getAttribute("data-hold-state"), "ready");
+  pointerUp(h);
+  h.flushTimers();
 }
 
 function populate(box) {
@@ -184,13 +274,14 @@ test("a stored on session starts ON and folds replies into drawers", () => {
 });
 
 test("toggling is persisted per session, scroll-locked, and reversible", () => {
-  const { ctx, box, btn, store, calls } = load();
+  const h = load();
+  const { ctx, box, btn, store, calls } = h;
   const n = populate(box);
   btn.click();
   assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
   assert.deepEqual(calls.slice(0, 2), ["capture", "restore-sync"]);
   assert.equal(n.r1.hasAttribute("data-wb-folded"), true);
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
   assert.equal(ctx.api.wbOnlyOn(), false);
   assert.equal(n.r1.hasAttribute("data-wb-folded"), false);
@@ -521,12 +612,13 @@ test("an entry jump target inside a collapsed cluster opens its cluster", () => 
 });
 
 test("toggling the mode OFF removes every header and mark with no refetch, and ON restores clusters", () => {
-  const { ctx, box, btn } = load({ stored: "on" });
+  const h = load({ stored: "on" });
+  const { ctx, box, btn } = h;
   const t = [1, 2, 3, 4].map((n) => box.appendChild(foldedTurn(n)));
   ctx.api.wbFoldSync();
   headers(box)[0].click();
   assert.equal(headers(box).length, 1);
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(ctx.api.wbOnlyOn(), false);
   assert.equal(headers(box).length, 0);
   assert.deepEqual(t.map(state), ["plain", "plain", "plain", "plain"]);
@@ -564,12 +656,13 @@ test("init prefers server data-wbonly over localStorage and aligns storage", () 
 
 test("clicking #wbonly posts whiteboard-only immediately and reverts with warning on error", () => {
   const pending = [];
-  const { ctx, btn, store, posts, warnings } = load({
+  const h = load({
     serverWbonly: false,
     postFn: (route, body, done) => pending.push({ route, body, done }),
   });
+  const { ctx, btn, store, posts, warnings } = h;
 
-  // Toggle ON optimistically and sync immediately.
+  // Toggle ON with one plain click and sync immediately.
   btn.click();
   assert.equal(ctx.api.wbOnlyOn(), true);
   assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
@@ -581,9 +674,10 @@ test("clicking #wbonly posts whiteboard-only immediately and reverts with warnin
   assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false, "error reverts storage");
   assert.deepEqual(warnings, ["conversation closed"]);
 
-  // Rapid double-click: first fails late after second succeeds; second wins.
+  // Rapid flip (plain click ON + held OFF): first fails late after second
+  // succeeds; second wins.
   btn.click();
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(posts.length, 3);
   assert.deepEqual(JSON.parse(JSON.stringify(posts.slice(1).map((p) => p.body))), [{ whiteboard_only: true }, { whiteboard_only: false }]);
   pending.shift().done(false, "stale failure");
@@ -592,19 +686,19 @@ test("clicking #wbonly posts whiteboard-only immediately and reverts with warnin
   pending.shift().done(true, { whiteboard_only: false });
   assert.equal(ctx.api.wbOnlyOn(), false);
 
-  // Rapid double-click when BOTH requests fail (e.g. closed/offline): reverts
-  // to last server-confirmed state (false), not the first click's optimistic true.
+  // Rapid flip when BOTH requests fail (e.g. closed/offline): reverts
+  // to last server-confirmed state (false), not the first flip's optimistic true.
   btn.click();
-  btn.click();
+  holdToggle(h, btn);
   pending.shift().done(false, "conversation closed");
   pending.shift().done(false, "conversation closed");
   assert.equal(ctx.api.wbOnlyOn(), false, "double failure must revert to server-confirmed false");
   assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
   assert.equal(warnings.length, 2);
 
-  // Rapid double-click when first succeeds (true) and second fails: reverts to true.
+  // Rapid flip when first succeeds (true) and second fails: reverts to true.
   btn.click();
-  btn.click();
+  holdToggle(h, btn);
   pending.shift().done(true, { whiteboard_only: true });
   pending.shift().done(false, "conversation closed");
   assert.equal(ctx.api.wbOnlyOn(), true, "second failure after first success reverts to confirmed true");
@@ -612,12 +706,116 @@ test("clicking #wbonly posts whiteboard-only immediately and reverts with warnin
   assert.equal(warnings.length, 3);
 });
 
+test("OFF is a 1.5s hold: an early release posts nothing and a plain click while ON is swallowed", () => {
+  const h = load({ serverWbonly: false });
+  const { ctx, btn, posts } = h;
+  btn.click(); // ON, the post settles synchronously
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  assert.equal(posts.length, 1);
+
+  // Press and release well before the 1500ms timer: no POST, mode stays ON.
+  pointerDown(btn);
+  assert.equal(btn.getAttribute("data-hold-state"), "holding");
+  pointerUp(h);
+  h.flushTimers();
+  assert.equal(ctx.api.wbOnlyOn(), true, "early release leaves the mode ON");
+  assert.equal(posts.length, 1, "an aborted hold posts nothing");
+  assert.equal(btn.getAttribute("data-hold-state"), null, "the aborted hold clears its visuals");
+
+  // A plain click while ON is swallowed by the controller: only the hold turns OFF.
+  btn.click();
+  assert.equal(posts.length, 1, "a plain click while ON posts nothing");
+  assert.equal(ctx.api.wbOnlyOn(), true);
+
+  // The full 1.5s hold turns the mode OFF.
+  holdToggle(h, btn);
+  assert.equal(ctx.api.wbOnlyOn(), false);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].body.whiteboard_only, false);
+});
+
+test("a mid-hold SSE flip to OFF guards the completed hold from re-enabling", () => {
+  const h = load({ serverWbonly: true });
+  const { ctx, btn, posts } = h;
+  const clive = h.convlive.querySelector(".clive");
+  pointerDown(btn); // the reader is holding to turn OFF
+  clive.attrs["data-wbonly"] = "0";
+  ctx.api.wbSyncFromServer(); // another tab flips OFF mid-hold
+  assert.equal(ctx.api.wbOnlyOn(), false, "the SSE flip applies under the pointer");
+  pointerUp(h); // the pointer lifts after the flip
+  btn.click(); // browser click belonging to the canceled gesture
+  h.flushTimers();
+  assert.equal(ctx.api.wbOnlyOn(), false, "the completed hold must not flip a synced OFF back to ON");
+  assert.equal(posts.length, 0, "a gesture the sync already settled posts nothing");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  btn.click();
+  assert.equal(posts.length, 1, "a subsequent fresh click turns ON");
+  assert.equal(posts[0].body.whiteboard_only, true);
+});
+
+test("the toggle tooltip explains the hold while ON and restores the server title while OFF", () => {
+  const h = load({ serverWbonly: false });
+  const { ctx, btn } = h;
+  assert.equal(btn.getAttribute("title"), "SERVER-OFF-TITLE");
+  btn.click(); // ON
+  assert.equal(btn.getAttribute("title"), "js.wbonly.off.title", "the sandbox wsT returns the key");
+  holdToggle(h, btn); // OFF
+  assert.equal(btn.getAttribute("title"), "SERVER-OFF-TITLE");
+});
+
+test("Space starts a keyboard hold, an early keyup cancels, and Escape cancels a ready hold", () => {
+  const h = load({ serverWbonly: true });
+  const { ctx, btn, posts } = h;
+  // Space down starts the hold; an early Space up cancels it.
+  keyDown(btn, " ");
+  assert.equal(btn.getAttribute("data-hold-state"), "holding");
+  h.fireWin("keyup", ev("keyup", { key: " " }));
+  h.flushTimers();
+  assert.equal(ctx.api.wbOnlyOn(), true, "early keyup must not toggle");
+  assert.equal(posts.length, 0);
+
+  // Space down, ready, Space up confirms the OFF.
+  keyDown(btn, " ");
+  armHold(h);
+  assert.equal(btn.getAttribute("data-hold-state"), "ready");
+  h.fireWin("keyup", ev("keyup", { key: " " }));
+  h.flushTimers();
+  assert.equal(ctx.api.wbOnlyOn(), false);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.whiteboard_only, false);
+
+  // Escape cancels a ready hold.
+  btn.click(); // back ON (plain click while OFF)
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  const onPosts = posts.length;
+  keyDown(btn, " ");
+  armHold(h);
+  h.fireWin("keydown", ev("keydown", { key: "Escape" }));
+  h.flushTimers();
+  assert.equal(btn.getAttribute("data-hold-state"), null);
+  assert.equal(ctx.api.wbOnlyOn(), true, "Escape must not toggle");
+  assert.equal(posts.length, onPosts, "Escape must not post");
+});
+
+test("without WsHoldConfirm a plain click still turns the mode ON but never OFF", () => {
+  const h = load({ serverWbonly: false, hold: false });
+  const { ctx, btn, posts } = h;
+  assert.equal(h.ctx.window.WsHoldConfirm, undefined);
+  btn.click();
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  assert.equal(posts.length, 1);
+  btn.click(); // ON: the fail-closed fallback ignores it (no hold available to turn OFF)
+  assert.equal(ctx.api.wbOnlyOn(), true, "fail-closed: OFF without the controller is impossible");
+  assert.equal(posts.length, 1);
+});
+
 test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores stale or unchanged ticks", () => {
   const pending = [];
-  const { ctx, btn, convlive, store, warnings } = load({
+  const h = load({
     serverWbonly: false,
     postFn: (_r, _b, done) => pending.push(done),
   });
+  const { ctx, btn, convlive, store, warnings } = h;
   const clive = convlive.querySelector(".clive");
 
   // Unchanged server tick is write-free.
@@ -632,7 +830,7 @@ test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores 
   assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
 
   // While a local toggle OFF is in-flight, SSE carrying old 1 is skipped.
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(ctx.api.wbOnlyOn(), false);
   clive.attrs["data-wbonly"] = "1";
   ctx.api.wbSyncFromServer();
@@ -691,13 +889,14 @@ test("monotonic data-wbonly-rev syncs coalesced multi-tab flips and ignores stal
   assert.equal(warnings.length, 0);
 });
 
-test("monotonic rev handles in-flight SSE racing ahead of POST and rapid double-click rollback", () => {
+test("monotonic rev handles in-flight SSE racing ahead of POST and rapid flip rollback", () => {
   const pending = [];
-  const { ctx, btn, convlive, store, warnings } = load({
+  const h = load({
     serverWbonly: false,
     serverRev: 200,
     postFn: (_r, _b, done) => pending.push(done),
   });
+  const { ctx, btn, convlive, store, warnings } = h;
   const clive = convlive.querySelector(".clive");
 
   // Tab A clicks ON (POST 1 in flight -> server rev 201), Tab B flips OFF (rev 202),
@@ -712,18 +911,19 @@ test("monotonic rev handles in-flight SSE racing ahead of POST and rapid double-
   assert.equal(ctx.api.wbOnlyOn(), false, "POST settles to newer SSE rev 202 (OFF)");
   assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
 
-  // Rapid double-click with revs: first succeeds (rev 203, true), second fails -> reverts to true.
+  // Rapid ON-then-held-OFF with revs: first succeeds (rev 203, true), second fails -> reverts to true.
   btn.click();
-  btn.click();
+  holdToggle(h, btn);
   pending.shift()(true, { whiteboard_only: true, whiteboard_only_rev: 203 });
   pending.shift()(false, "persist error");
   assert.equal(ctx.api.wbOnlyOn(), true, "second failure reverts to rev-203 confirmed true");
   assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
   assert.equal(warnings.length, 1);
 
-  // Rapid double-click executed out of order on server (click 2 gets rev 204 OFF,
-  // click 1 gets rev 205 ON and returns second): once drained, UI reconciles to rev 205 (ON).
-  btn.click(); // seq+1 -> OFF
+  // Rapid held-OFF-then-click-ON executed out of order on server (the OFF intent
+  // gets rev 204, the ON intent rev 205 and returns second): once drained, the
+  // UI reconciles to rev 205 (ON).
+  holdToggle(h, btn); // seq+1 -> OFF
   btn.click(); // seq+2 -> ON
   const firstDone = pending.shift();
   const secondDone = pending.shift();
@@ -954,7 +1154,8 @@ test("a board update after the only reply folds it immediately", () => {
 });
 
 test("live persisted replies fold immediately and hand off to completed ownership", () => {
-  const { ctx, box, convlive, btn } = load({ stored: "on" });
+  const h = load({ stored: "on" });
+  const { ctx, box, convlive, btn } = h;
   const mid = box.appendChild(reply("mid", "ACP persisted intermediate"));
   const live = convlive.appendChild(summary("live", "mid", false));
   live.attrs.class += " d-turn-live";
@@ -966,7 +1167,7 @@ test("live persisted replies fold immediately and hand off to completed ownershi
   const before = writes.n;
   ctx.api.wbFoldSync();
   assert.equal(writes.n, before);
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(isFolded(mid), false);
   assert.equal(clones(live).length, 0);
   assert.equal(live.querySelector("[data-conv-turn-folded]").hidden, true);
@@ -988,7 +1189,8 @@ test("live persisted replies fold immediately and hand off to completed ownershi
 });
 
 test("atomic split reply-batch is exempt and then folds as one node", () => {
-  const { ctx, box, btn } = load({ stored: "on" });
+  const h = load({ stored: "on" });
+  const { ctx, box, btn } = h;
   const turn = box.appendChild(summary("split", "split-key", false));
   const batch = box.appendChild(new El("div", { class: "reply-batch", "data-entry": "split-key" }, [reply("", "a"), reply("", "b")]));
   ctx.api.wbFoldSync();
@@ -999,7 +1201,7 @@ test("atomic split reply-batch is exempt and then folds as one node", () => {
   assert.equal(isFolded(batch), true);
   assert.equal(clones(turn).length, 1);
   assert.equal(clones(turn)[0].children.length, 2);
-  btn.click();
+  holdToggle(h, btn);
   assert.equal(isFolded(batch), false);
   assert.equal(clones(turn).length, 0);
 });
@@ -1180,4 +1382,25 @@ test("user prose and answer chips preserve completed replies across notices and 
   ctx.api.wbFoldSync();
   assert.equal(isFolded(first.final), true);
   assert.equal(isFolded(second.reply), false);
+});
+
+
+test("browser pointerdown/up/click turns ON once and only a completed hold turns OFF", () => {
+  const h = load({ serverWbonly: false, serverRev: 1 });
+  pointerDown(h.btn);
+  pointerUp(h);
+  h.btn.click();
+  assert.equal(h.ctx.api.wbOnlyOn(), true);
+  assert.equal(h.posts.length, 1);
+  pointerDown(h.btn);
+  pointerUp(h);
+  h.btn.click();
+  assert.equal(h.ctx.api.wbOnlyOn(), true);
+  assert.equal(h.posts.length, 1);
+  pointerDown(h.btn);
+  armHold(h);
+  pointerUp(h);
+  h.btn.click();
+  assert.equal(h.ctx.api.wbOnlyOn(), false);
+  assert.equal(h.posts.length, 2);
 });

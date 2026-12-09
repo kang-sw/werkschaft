@@ -407,17 +407,17 @@ type implementTodoVerdict struct {
 	BranchPlan  implementBranchPlan
 	ReviewAlloc string
 	NeedReview  bool
-	// BindingAnchorClause is the pre-rendered Prep-guardrail anchor clause,
+	// BindingAnchorClause is the pre-rendered edit-guardrail anchor clause,
 	// empty when the project declares no `### Binding Anchor` in AGENTS.md. It
 	// is filled by the route.resolve_implement handlers (which hold the session
-	// root) so that implementPrepInstruction stays pure and root-free.
+	// root) so that implementEditInstruction stays pure and root-free.
 	BindingAnchorClause string
+	RouteFactsStatus    string
 }
 
 func deriveImplementTodosFromVerdict(verdict implementTodoVerdict) []todoItem {
 	items := []todoItem{
 		{Key: "route", Title: "Route", Instruction: implementInstructionPtr(implementRouteInstruction(verdict))},
-		{Key: "prep", Title: "Prep", Instruction: implementInstructionPtr(implementPrepInstruction(verdict))},
 		{Key: "edit", Title: "Edit", Instruction: implementInstructionPtr(implementEditInstruction(verdict))},
 	}
 	if verdict.NeedReview {
@@ -461,90 +461,52 @@ func implementRouteInstruction(verdict implementTodoVerdict) string {
 		return fmt.Sprintf("Create %s from %s before source edits, then keep %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the implementation branch"), firstNonEmpty(plan.MergeTarget, plan.CurrentBranch, "the current branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
 	case "recreate":
 		return fmt.Sprintf("Delete the leftover fully-landed branch %s (git branch -d, safe because it has no commits ahead of the merge root), then create it from %s before source edits, keeping %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the implementation branch"), firstNonEmpty(plan.MergeTarget, plan.CurrentBranch, "the current branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
+	case "checkout":
+		return fmt.Sprintf("Check out the lead-vouched existing branch %s without force or reset before source edits; if checkout fails, report the blocker without discarding work. Keep %s as the merge target. Mark route complete only after checkout succeeds; do not call route.resolve_implement again.", plan.TargetBranch, plan.MergeTarget)
 	case "rename":
 		return fmt.Sprintf("Rename the current implementation branch to %s before source edits, preserving %s as the merge target. Mark route complete only after the branch action succeeds; do not call route.resolve_implement again.", firstNonEmpty(plan.TargetBranch, "the target implementation branch"), firstNonEmpty(plan.MergeTarget, "the selected base branch"))
 	case "continue":
-		return fmt.Sprintf("Continue on %s for this implementation path before starting prep or edits. Keep the existing implementation branch context and do not call route.resolve_implement again.", firstNonEmpty(plan.CurrentBranch, plan.TargetBranch, "the current implementation branch"))
+		return fmt.Sprintf("Continue on %s for this implementation path before starting edits. Keep the existing implementation branch context and do not call route.resolve_implement again.", firstNonEmpty(plan.CurrentBranch, plan.TargetBranch, "the current implementation branch"))
 	default:
 		return "Confirm the implementation branch setup before source edits, then follow the selected implementation path."
 	}
 }
 
-// implementPrepGuardrails renders the Prep preamble. It carries only what the
-// executing caller cannot derive from the target itself: any project-declared
-// binding anchor (read through the generic AGENTS.md hook, empty when the
-// project declares none) and the implementation playbook, whose verification,
-// test-strategy and mechanical-edit rules the later gates cite by name. The
-// preamble schedules no planning pass: the target is the plan.
-func implementPrepGuardrails(anchorClause string) string {
-	const playbookClause = `read infra.read("impl-playbook"). `
-	if strings.TrimSpace(anchorClause) == "" {
-		return "Before edits or dispatch, " + playbookClause
-	}
-	return "Before edits or dispatch, " + anchorClause + "and " + playbookClause
-}
-
-func implementPrepInstruction(verdict implementTodoVerdict) string {
-	if isBranchStop(verdict) {
-		return fmt.Sprintf("Do not prepare further implementation work until the branch blocker is resolved: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
-	}
-	return implementPrepGuardrails(verdict.BindingAnchorClause) +
-		"Then start from the target's own contract: no survey, research, or planning stage runs before the edits — the target is the plan. " +
-		"Read only what the target leaves open, and resolve a target decision that source contradicts before editing rather than working around it."
-}
-
 func implementEditInstruction(verdict implementTodoVerdict) string {
+	if routeFactsMissing(verdict.RouteFactsStatus) {
+		return "Do not start source edits: route facts are missing; report blocked / revise."
+	}
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start source edits while branch action is stop: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
-	return "Apply the source edits, verify them against the project's build and test commands, commit each logical checkpoint with ## AI Context, and capture the resulting commit range for review."
+	anchor := ""
+	if clause := strings.TrimSpace(verdict.BindingAnchorClause); clause != "" {
+		anchor = "Before edits or dispatch, " + strings.TrimRight(clause, ", ") + ". "
+	}
+	return anchor + "Apply the source edits, verify them against the project's build and test commands, commit each logical checkpoint with ## AI Context, and capture the resulting commit range for review."
 }
 
-// implementReviewFixClause states that the worker dispositions review findings
-// itself — there is no relay delegate — and fixes them by severity, matching the
-// shipped ticket-worker protocol. It is shared by every allocation shape that
-// dispatches a review, so the fix-ownership rule never diverges between single,
-// partitioned, and bare-partitioned generation.
-const implementReviewFixClause = "Fix the findings yourself by severity; there is no relay delegate. Record Minor findings in the review summary only."
-
-// implementReviewRoundsClause states the two-round budget and the stop on an
-// unresolved Critical finding after round two, mirroring the shipped
-// ticket-worker review protocol and worker-stop-protocol exactly: review is two
-// rounds, never more; round two uses a fresh reviewer render that verifies round
-// one's fixes only, raises nothing new, and reports any new observation as
-// unresolved rather than opening a third round; and a Critical finding still
-// open after round two is a stop reported to the lead, never a silent elevation
-// or a re-review.
-const implementReviewRoundsClause = "Review is two rounds, never more: round two uses a fresh reviewer render that checks only whether round one's findings were fixed, raises nothing new, and reports any new observation as unresolved rather than opening a third round. A Critical finding still open after round two is a stop — report it to the lead rather than elevating or re-reviewing it."
-
-// implementReviewLiteClause states the lite allocation's one-pass protocol,
-// mirroring the shipped ticket-worker and worker-stop-protocol text: the worker
-// fixes Critical and Important findings in one pass and dispatches no
-// re-review; a Critical it cannot fix is the review stop, so the lead's
-// elevation ladder stays reachable; an Important it leaves unfixed is reported
-// as unresolved with a reason. Judging "I could not fix it" is not grading its
-// own fix, so this reintroduces no self-review.
-const implementReviewLiteClause = "Lite review is one pass with no re-review: fix the Critical and Important findings in that pass and dispatch no second reviewer. A Critical finding you cannot fix is a stop — report it to the lead; an Important finding you leave unfixed goes under unresolved with the reason."
-
-// implementReviewOwnArtifactClause tells the worker not to pre-generate a
-// findings path: each reviewer produces its own findings artifact under its own
-// session and returns its path, which the worker reads before acting.
-const implementReviewOwnArtifactClause = "Do not pre-generate a findings path for a reviewer: each reviewer produces its own findings artifact under its own session and returns its path; read the artifact path each reviewer returns before acting on findings."
+// Shared review clauses keep dispatch, artifacts, and repair limits consistent across allocations.
+const implementReviewLaunchClause = "Use fresh read-only reviewers via agent.spawn_playbook when advertised; otherwise playbook.render and your spawn idiom. If a reviewer tier exceeds your own, or agent.spawn* refuses a higher tier, clamp its :<size> to your own tier and record the downgrade under omitted:."
+const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; each reviewer writes under its own session and returns the path to read."
+const implementReviewFixClause = "Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves); note Minor findings in the summary only."
+const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes; supply the Round 1 findings artifact path and repair range <prior-sha>..<head>. It may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
+const implementReviewLiteClause = "Lite is one pass with no re-review: fix Critical and Important findings once. An unfixable Critical stops the run (blocked / retry); list any unfixed Important under unresolved with its reason."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers in parallel at large: render each named structured wrapper and supply its rendered path, the ticket path, and the branch. %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity with the rendered path, the ticket path, and the branch. In parallel dispatch `code-review-performance:medium` for runtime code/assets; skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
-		return fmt.Sprintf("Render `reviewer` and dispatch one full-scope review with the rendered path, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
-	return fmt.Sprintf("Dispatch the selected reviewers with the rendered reviewer playbook, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 }
 
 // Workers terminate with a retained-branch report; merge confirmation belongs
@@ -557,7 +519,11 @@ func implementFinalActionInstruction(verdict implementTodoVerdict) string {
 	if !verdict.NeedReview {
 		verification = "Apply the impl-playbook unchanged-input verification rule; after documentation-only commits run affected checks. Per-phase review did not run (review_phase off); state that skip in the report's omitted: field so the reader knows to review the diff"
 	}
-	return fmt.Sprintf("%s, then report the retained branch, commit range, and merge_confirm: %s to the lead. Do not merge; the worker ends at the report.", verification, implementMergeConfirmText(verdict.BranchPlan))
+	result := ""
+	if verdict.RouteFactsStatus != "ad-hoc" {
+		result = "Record and commit ### Result (<short-hash>) - YYYY-MM-DD for each completed in-scope phase. Only when every phase has a ### Result, call tickets.close(stem: <stem>, status: \"done\") and commit the closure. "
+	}
+	return result + fmt.Sprintf("%s. Complete the merge todo to verify the retained-branch handoff without merging from the worker, then write the terminal report with the retained branch, commit range, and merge_confirm: %s to the lead.", verification, implementMergeConfirmText(verdict.BranchPlan))
 }
 
 // Keep the installed todo key stable while making it a lead handoff.
@@ -1209,16 +1175,26 @@ func (s *Server) handleEnterImplement(id json.RawMessage, args map[string]any) r
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: agenda is not JSON-encodable: %w", tool, err))
 	}
+	bindingAnchorClause := wsreview.ReadAgentsBindingAnchor(record.Root).PrepClause()
 	todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:          result.Verdict.Delegation,
 		BranchPlan:          result.Verdict.BranchPlan,
 		ReviewAlloc:         result.Verdict.ReviewAlloc,
 		NeedReview:          result.Verdict.NeedReview,
-		BindingAnchorClause: wsreview.ReadAgentsBindingAnchor(record.Root).PrepClause(),
+		BindingAnchorClause: bindingAnchorClause,
+		RouteFactsStatus:    source.Status,
 	})
 	if err := s.sessions.enterMode(sessionKey, "implement", rawAgenda, todos); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
+	if clause := strings.TrimSpace(bindingAnchorClause); clause != "" {
+		result.Raw += "Binding Anchor: " + strings.TrimRight(clause, ", ") + ".\n"
+	}
+	keys := make([]string, 0, len(todos))
+	for _, todo := range todos {
+		keys = append(keys, todo.Key)
+	}
+	result.Raw += "Installed todos: " + strings.Join(keys, ", ") + ". Advance via todo.check to view the next step's full instruction; inspect full instructions with todo.list(mode: \"full\") or todo.read(key).\n"
 	if input.Format == "json" {
 		text, err := implementResultJSON(result)
 		return toolTextResponse(id, text, err)

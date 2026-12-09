@@ -17,6 +17,7 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
+	FetchDest                    string `json:"fetch_dest,omitempty"`
 	SyncMode                     string `json:"sync_mode,omitempty"`
 	Mode                         string `json:"mode,omitempty"`
 	Lane, Profile, ETA, Notice   string
@@ -75,13 +76,16 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	if len(spec.SyncExcludes) > 0 && spec.Profile == "" {
 		return "", errors.New("exec.locked: sync_excludes requires a remote profile")
 	}
+	if err := wslockremote.ValidateFetchDest(spec.Profile, spec.Fetch, spec.FetchDest); err != nil {
+		return "", err
+	}
 	switch spec.Mode {
 	case "", wslockremote.ModeRun:
 	case wslockremote.ModeHold:
 		if spec.Profile == "" {
 			return "", errors.New("exec.locked: hold requires a remote profile")
 		}
-		if len(spec.Sync) > 0 || len(spec.SyncExcludes) > 0 || len(spec.Fetch) > 0 || spec.SyncMode != "" || spec.JobBreakaway {
+		if len(spec.Sync) > 0 || len(spec.SyncExcludes) > 0 || (len(spec.Fetch) > 0 || spec.FetchDest != "") || spec.SyncMode != "" || spec.JobBreakaway {
 			return "", errors.New("exec.locked: hold does not permit sync, fetch or job_breakaway")
 		}
 	default:
@@ -91,7 +95,7 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		if len(spec.Sync) > 0 {
 			return "", refuse("remote sync_dirs is not permitted in read-only mode")
 		}
-		if len(spec.Fetch) > 0 {
+		if len(spec.Fetch) > 0 || spec.FetchDest != "" {
 			return "", refuse("remote fetch_paths is not permitted in read-only mode")
 		}
 		if spec.Profile != "" {
@@ -201,6 +205,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		}
 		for _, pat := range spec.SyncExcludes {
 			argv = append(argv, "--sync-exclude", pat)
+		}
+		if spec.FetchDest != "" {
+			argv = append(argv, "--fetch-dest", spec.FetchDest)
 		}
 		for _, path := range spec.Fetch {
 			argv = append(argv, "--fetch", path)

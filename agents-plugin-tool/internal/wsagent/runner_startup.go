@@ -91,6 +91,7 @@ func NewRunner(opts Options) *Runner {
 		}
 	}
 	r := &Runner{opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
 	if opts.Holders != nil {
 		// Before the manager's first scan, so a predecessor's holders are
@@ -266,7 +267,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		if cold[rec.ReplyID] {
 			// A waiting child with nothing pending holds no loop: its mail
 			// or a send rehydrates it (unpark).
-			r.loadParked(rec)
+			r.loadParked(rec, binding)
 			recordsPhase.Count("parked", 1)
 			continue
 		}

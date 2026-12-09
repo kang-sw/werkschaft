@@ -14,9 +14,10 @@ blocker: <what stopped you, and the evidence>                         # blocked
 ask: <the decision you need, its options, your recommendation>       # ask-user
 tell_user: <one or two sentences the lead relays to the user as is>  # blocked, ask-user
 resume: <what you do once answered; follow-ups come to this agent>   # blocked, ask-user
-omitted: <scope you left undone, and why>
+omitted: <scope you left undone, and why> | none
 ```
 
-- Scope grows beyond the assignment → stop before it; `blocked`.
+- Adding a needed adjacent helper or test file is within scope. If work grows
+  beyond the assignment's outcome, stop before it; `blocked`.
 - A second failure with the same root cause → stop; `blocked`.
-- A decision the assignment does not settle → `ask-user`; never guess it.
+- A material policy, scope, or contract decision the assignment does not settle → `ask-user`; decide routine local technical choices yourself and note them under `result:`.

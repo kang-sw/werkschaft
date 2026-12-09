@@ -199,3 +199,31 @@ func ContainingCheckouts(path string) []string {
 		dir = parent
 	}
 }
+
+// WorktreeCommonDirNoSpawn resolves primary and linked common directories without Git.
+func WorktreeCommonDirNoSpawn(target string) string {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return ""
+	}
+	dotGit := filepath.Join(target, ".git")
+	if info, err := os.Stat(dotGit); err == nil && info.IsDir() {
+		return filepath.Clean(dotGit)
+	}
+	admin := WorktreeAdminDirNoSpawn(target)
+	if admin == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(admin, "commondir"))
+	if err != nil {
+		return ""
+	}
+	common := filepath.FromSlash(strings.TrimSpace(string(data)))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(admin, common)
+	}
+	return filepath.Clean(common)
+}

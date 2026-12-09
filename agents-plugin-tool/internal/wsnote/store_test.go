@@ -37,7 +37,7 @@ func TestLoadMalformedFileFails(t *testing.T) {
 func TestWriteThenLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	err := Write(path, []Record{
+	_, err := Write(path, []Record{
 		{Key: "a", Value: "alpha", Priority: 5, WrittenAt: "2026-08-01T00:00:00Z"},
 		{Key: "b", Value: "beta", Priority: 1, WrittenAt: "2026-08-02T00:00:00Z"},
 	})
@@ -63,10 +63,10 @@ func TestWriteThenLoadRoundTrip(t *testing.T) {
 func TestWriteFullOverwriteUpdatesPriority(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	if err := Write(path, []Record{{Key: "a", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "a", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("Write 1: %v", err)
 	}
-	if err := Write(path, []Record{{Key: "a", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "a", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
 		t.Fatalf("Write 2: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestWriteFullOverwriteUpdatesPriority(t *testing.T) {
 func TestEraseRemovesKeyAndToleratesMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	if err := Write(path, []Record{{Key: "a", Value: "alpha", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "a", Value: "alpha", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if err := Erase(path, []string{"a", "does-not-exist"}); err != nil {
@@ -108,7 +108,8 @@ func TestWriteIsConcurrencySafe(t *testing.T) {
 		i := i
 		go func() {
 			key := "k" + string(rune('a'+i%26))
-			errs <- Write(path, []Record{{Key: key, Value: "v", Priority: i, WrittenAt: "t"}})
+			_, err := Write(path, []Record{{Key: key, Value: "v", Priority: i, WrittenAt: "t"}})
+			errs <- err
 		}()
 	}
 	for i := 0; i < n; i++ {
@@ -214,7 +215,7 @@ func TestLoadDefaultsVisibleTrueForLegacyRecordMissingField(t *testing.T) {
 func TestWriteSetsVisibleTrueOnNewKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	if err := Write(path, []Record{{Key: "fresh", Value: "v", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "fresh", Value: "v", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	records, err := Load(path)
@@ -233,14 +234,14 @@ func TestWriteSetsVisibleTrueOnNewKey(t *testing.T) {
 func TestWritePreservesVisibleOnExistingMutedKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	if err := Write(path, []Record{{Key: "k", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "k", Value: "v1", Priority: 1, WrittenAt: "t1"}}); err != nil {
 		t.Fatalf("Write initial: %v", err)
 	}
 	if err := SetVisible(path, []string{"k"}, false); err != nil {
 		t.Fatalf("SetVisible(mute): %v", err)
 	}
 
-	if err := Write(path, []Record{{Key: "k", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "k", Value: "v2", Priority: 9, WrittenAt: "t2"}}); err != nil {
 		t.Fatalf("Write over muted key: %v", err)
 	}
 
@@ -263,7 +264,7 @@ func TestWritePreservesVisibleOnExistingMutedKey(t *testing.T) {
 func TestSetVisibleIdempotentAndLeavesWrittenAtUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
 
-	if err := Write(path, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "original-timestamp"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "original-timestamp"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
@@ -291,7 +292,7 @@ func TestSetVisibleIdempotentAndLeavesWrittenAtUnchanged(t *testing.T) {
 // backing record is a no-op, matching Erase's missing-key contract.
 func TestSetVisibleMissingKeyIsNoop(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
-	if err := Write(path, []Record{{Key: "a", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "a", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if err := SetVisible(path, []string{"never-written"}, false); err != nil {
@@ -310,7 +311,7 @@ func TestSetVisibleMissingKeyIsNoop(t *testing.T) {
 // muted key set back to true reads as visible again.
 func TestSetVisibleUnmuteRestoresVisibility(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.json")
-	if err := Write(path, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(path, []Record{{Key: "k", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if err := SetVisible(path, []string{"k"}, false); err != nil {

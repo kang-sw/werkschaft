@@ -99,9 +99,6 @@ func TestWorktreeAcquireProcessHelper(t *testing.T) {
 	var snapshot sync.Once
 	runner := acquireRunnerFunc(func(callCtx context.Context, root string, args ...string) ([]byte, error) {
 		out, err := s.gitRunner().RunGit(callCtx, root, args...)
-		if err == nil && reflect.DeepEqual(args, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}) {
-			signal(".attempt")
-		}
 		if err == nil && reflect.DeepEqual(args, []string{"worktree", "list", "--porcelain"}) {
 			snapshot.Do(func() {
 				signal(".snapshot")
@@ -112,6 +109,7 @@ func TestWorktreeAcquireProcessHelper(t *testing.T) {
 		}
 		return out, err
 	})
+	signal(".attempt") // no-spawn common-dir admission bypasses the runner
 	acq, acqErr := acquireWorktree(ctx, runner, s.environ(), spec.Root, spec.Base, spec.Branch,
 		builtinProfile(t, spec.Profile), spec.Pool, spec.Parent, func(root string) (string, error) {
 			if spec.Stage == "mint" {
@@ -254,13 +252,42 @@ func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
 				waitAcquireGate(t, first.Gate+".held")
 				finishSecond := startAcquireProcess(t, second)
 				waitAcquireGate(t, second.Gate+".attempt")
-				// This short observation is not what makes the overlap happen:
-				// first's explicit barrier still holds its snapshot/publication.
-				ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-				err = acquireFileWait(ctx, second.Gate+".snapshot")
-				cancel()
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("second process took a snapshot while the first was paused: %v", err)
+				if idle {
+					// Both processes have reached admission; first's snapshot
+					// barrier proves the pool lock is still in Phase A.
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					err = acquireFileWait(ctx, second.Gate+".snapshot")
+					cancel()
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("second snapshot entered Phase A: %v", err)
+					}
+				} else {
+					waitAcquireGate(t, second.Gate+".snapshot")
+					finishSecond()
+					entries, err := listWorktrees(context.Background(), s.gitRunner(), root)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, entry := range entries {
+						if entry.Branch != "refs/heads/"+first.Branch {
+							continue
+						}
+						admin := wsgit.WorktreeAdminDirNoSpawn(entry.Path)
+						present, provisioning, _, _, err := inspectWorktreeGitLock(admin)
+						if err != nil || !present || !provisioning {
+							t.Fatalf("mint lost native reservation: %v %v %v", present, provisioning, err)
+						}
+						lock, err := worktreeReleaseLock(context.Background(), s.gitRunner(), entry.Path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if held, err := lock.TryLock(); err != nil || held {
+							if held {
+								lock.Unlock()
+							}
+							t.Fatalf("mint lost release flock: %v", err)
+						}
+					}
 				}
 				if err := os.WriteFile(first.Gate+".resume", nil, 0o600); err != nil {
 					t.Fatal(err)
@@ -419,11 +446,16 @@ func TestWorktreeAcquireRollbackRetainsLock(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("rollback not reached")
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-			_, err = acquireWithServer(ctx, s, s.gitRunner(), root, base, "impl/test/waiting", profile, pool, parent)
-			cancel()
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("waiter must remain excluded through rollback: %v", err)
+			// The failed branch stays attached through rollback, but unrelated
+			// work can register and finish under the released global locks.
+			healthyWaiting := profile
+			healthyWaiting.Definition.Hooks, healthyWaiting.Definition.Sparse = nil, nil
+			waiting, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/waiting", healthyWaiting, pool, parent)
+			if err != nil || waiting.Path == seed.Path {
+				t.Fatalf("unrelated acquire during rollback = %+v, %v", waiting, err)
+			}
+			if _, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/failed", healthyWaiting, pool, parent); err == nil || !strings.Contains(err.Error(), "checked out") {
+				t.Fatalf("same branch not reserved: %v", err)
 			}
 			if b := wtBranch(t, seed.Path); b != "impl/test/failed" {
 				t.Fatalf("waiter changed the holder's branch before rollback: %s", b)

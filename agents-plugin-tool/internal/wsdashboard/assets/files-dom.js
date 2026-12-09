@@ -135,6 +135,9 @@
     el.appendChild(ui.workspace); el.appendChild(ui.hits);
     var footer = mk("div", "ffooter");
     ui.selected = mk("span", "fselection"); footer.appendChild(ui.selected);
+    ui.cap = mk("span", "fcap"); ui.cap.hidden = true;
+    ui.cap.innerHTML = licon("info"); ui.cap.appendChild(mk("span", "", wsT("js.files.cap.pill", capCount())));
+    ui.cap.title = wsT("js.files.cap.tip", capCount()); footer.appendChild(ui.cap);
     ui.attachment = mk("div", "fattachment"); footer.appendChild(ui.attachment); el.appendChild(footer);
 
     ui.viewPop = mk("div", "fpop");
@@ -154,6 +157,9 @@
     ui.vDot = opt(wsT("js.files.view.dot"));
     ui.vIgn.checked = view.ign;
     ui.vDot.checked = view.dot;
+    ui.viewPop.classList.add("fview-pop");
+    // The sort and grouping controls are buttons, drawn again by paintViewPop.
+    ui.viewArrange = mk("div", "farrange"); ui.viewPop.appendChild(ui.viewArrange);
     el.appendChild(ui.viewPop);
 
     ui.rootPop = mk("div", "fpop froot-pop");
@@ -194,7 +200,82 @@
     el.appendChild(ui.rootPop);
   }
 
+  // A listing stops at this many entries (more: true), so sorting and
+  // grouping cover those alone.
+  var LIST_CAP = 2000;
+  function capCount() { return LIST_CAP.toLocaleString(uiLocale()); }
+  function sortLabel() {
+    return sortCol ? columnLabel(sortCol) + (sortDir === "asc" ? " ▲" : " ▼") : wsT("js.files.sort.none");
+  }
+  // paintViewPop draws the View popover's sort and grouping sections for the
+  // current view, keeping the focus on the same control.
+  function paintViewPop() {
+    var box = ui.viewArrange;
+    if (!box) return;
+    var a = doc.activeElement, keep = null;
+    if (a && box.contains(a)) ["data-sort-by", "data-sort-dir", "data-name-dir", "data-group-by"].some(function (k) {
+      if (a.hasAttribute(k)) { keep = "[" + k + '="' + a.getAttribute(k) + '"]'; return true; }
+      return false;
+    });
+    var details = viewMode === "details", SG = sortGroup(), listing = lists[dir];
+    function seg(items, current, attr, off) {
+      var s = mk("div", "fseg"); s.setAttribute("role", "group");
+      items.forEach(function (it) {
+        var b = mk("button", "", it[1]);
+        b.type = "button"; b.setAttribute(attr, it[0]); b.setAttribute("aria-pressed", String(current === it[0]));
+        b.disabled = !!off; s.appendChild(b);
+      });
+      return s;
+    }
+    function hint(lead, bold, tail) {
+      var d = mk("div", "fhint", lead);
+      if (bold != null) { d.appendChild(doc.createTextNode(" ")); d.appendChild(mk("b", "", bold)); }
+      if (tail) d.appendChild(doc.createTextNode(" · " + tail));
+      return d;
+    }
+    var dirs = [["asc", wsT("js.files.sort.asc") + " ↑"], ["desc", wsT("js.files.sort.desc") + " ↓"]];
+    box.textContent = "";
+    box.appendChild(mk("div", "fsep"));
+    var sort = mk("div", "fsec"); sort.setAttribute("data-sec", "sort");
+    sort.appendChild(mk("div", "lb", wsT(details ? "js.files.sort.title" : "js.files.sort.name_title")));
+    if (details) {
+      sort.appendChild(seg(SORT_COLUMNS.map(function (c) { return [c[0], wsT(c[1])]; }), sortCol, "data-sort-by", !SG));
+      sort.appendChild(seg(dirs, sortDir, "data-sort-dir", !SG || !sortCol));
+      sort.appendChild(hint(wsT("js.files.sort.current"), sortLabel(), wsT("js.files.sort.hint")));
+    } else {
+      sort.appendChild(seg(dirs, nonDetailsDir, "data-name-dir", !SG));
+      sort.appendChild(hint(wsT("js.files.sort.name_hint"), sortLabel()));
+    }
+    box.appendChild(sort);
+    box.appendChild(mk("div", "fsep"));
+    var group = mk("div", "fsec"); group.setAttribute("data-sec", "group"); group.setAttribute("data-off", String(!details));
+    group.appendChild(mk("div", "lb", wsT("js.files.groupby.title")));
+    group.appendChild(seg([["none", wsT("js.files.groupby.none")], ["date", wsT("js.files.groupby.date")]], groupBy, "data-group-by", !details || !SG));
+    if (!details) group.appendChild(mk("div", "fhint", wsT("js.files.groupby.details_only")));
+    box.appendChild(group);
+    if (listing && listing.more) {
+      var cap = mk("div", "fhint", wsT("js.files.cap.hint", capCount())); cap.setAttribute("data-cap", "");
+      box.appendChild(cap);
+    }
+    var back = keep && box.querySelector(keep);
+    if (back) back.focus({ preventScroll: true });
+  }
+  // arrangeClick applies a View popover sort or grouping button.
+  function arrangeClick(e) {
+    var b = e.target.closest && e.target.closest("button"), SG = sortGroup();
+    if (!b || b.disabled || !SG) return;
+    if (b.hasAttribute("data-sort-by")) {
+      var col = b.getAttribute("data-sort-by");
+      if (col !== sortCol) setDetailsSort(SG.normalizeSortSpec(col, SG.DEFAULT_SORT_DIR && SG.DEFAULT_SORT_DIR[col] || "asc"));
+    } else if (b.hasAttribute("data-sort-dir")) setDetailsSort(SG.normalizeSortSpec(sortCol, b.getAttribute("data-sort-dir")));
+    else if (b.hasAttribute("data-name-dir")) nonDetailsDir = b.getAttribute("data-name-dir") === "desc" ? "desc" : "asc";
+    else if (b.hasAttribute("data-group-by")) groupBy = b.getAttribute("data-group-by") === "date" ? "date" : "none";
+    else return;
+    rearrange();
+  }
+
   function wire() {
+    ui.viewArrange.addEventListener("click", arrangeClick);
     ui.rootBtn.addEventListener("click", function () { togglePop(ui.rootPop, ui.rootBtn); });
     ui.viewBtn.addEventListener("click", function () { togglePop(ui.viewPop, ui.viewBtn); });
     ui.collapse.addEventListener("click", collapseAll);
@@ -309,7 +390,7 @@
       listen(doc, type, function (e) { if (marquee && e.pointerId === marquee.pointer) endMarquee(); });
     });
     ui.directory.addEventListener("click", function (e) {
-      if (e.target.closest(".fentry, .fdetail-head") || viewMode === "column" || directoriesOnly) return;
+      if (e.target.closest(".fentry, .fdetail-head, .fgroup-hd") || viewMode === "column" || directoriesOnly) return;
       if (skipEmptyClick) { skipEmptyClick = false; return; }
       if (!e.ctrlKey && !e.metaKey) clearSelection();
       ui.directory.focus({ preventScroll: true });

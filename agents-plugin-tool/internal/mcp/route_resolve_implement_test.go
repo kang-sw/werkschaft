@@ -226,12 +226,11 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 	text := callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs("text"))
 	for _, want := range []string{
 		"Implementation Verdict",
-		"Mode: delegated",
 		"Branch Action: create impl/feature/base/jot-pug-mossy",
 		"Review Allocation: partitioned: correctness, fit, test, performance",
 		"Route Facts: read from the ticket",
 		"Next: Create impl/feature/base/jot-pug-mossy",
-		"installed Prep and Edit todos",
+		"installed Edit todo",
 		"partitioned: correctness, fit, test, performance review",
 		"and the final action gate in order",
 	} {
@@ -263,27 +262,21 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 	if agenda.BranchPlan.Action != "create" || agenda.ReviewAlloc != "partitioned: correctness, fit, test, performance" {
 		t.Fatalf("unexpected agenda: %+v", agenda)
 	}
-	if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+	if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 		t.Fatalf("route.resolve_implement did not replace todo list: %v", keysOf(record.Todos))
 	}
-	readPrep := callToolWithKey(t, server, 4, key, "todo.read", map[string]any{"key": "prep"})
-	var prepPayload todoReadPayload
-	if err := json.Unmarshal([]byte(readPrep), &prepPayload); err != nil {
-		t.Fatalf("prep todo read did not parse: %v\n%s", err, readPrep)
-	}
-	if prepPayload.Instruction == nil || !strings.HasPrefix(*prepPayload.Instruction, implementPrepGuardrails("")) {
-		t.Fatalf("prep instruction = %#v", prepPayload.Instruction)
+	if edit := readTodoInstruction(t, server, 4, key, "edit"); !strings.HasPrefix(edit, "Apply the source edits") {
+		t.Fatalf("edit instruction = %q", edit)
 	}
 	full := callToolWithKey(t, server, 5, key, "todo.list", map[string]any{"mode": "full"})
 	for _, want := range []string{
-		"- [ ] {prep} Prep\n      " + implementPrepGuardrails(""),
 		"- [ ] {edit} Edit\n      Apply the source edits",
 	} {
 		if !strings.Contains(full, want) {
 			t.Fatalf("full todo list missing enter-derived instruction %q:\n%s", want, full)
 		}
 	}
-	for _, forbidden := range []string{"Prep (brief", "implementation brief"} {
+	for _, forbidden := range []string{"{prep}", "Prep (brief", "implementation brief"} {
 		if strings.Contains(full, forbidden) {
 			t.Fatalf("full todo list retained old brief wording %q:\n%s", forbidden, full)
 		}
@@ -291,8 +284,7 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 }
 
 // TestEnterImplementTicketTargetTodosCarryNoPlanningStage pins the collapsed
-// route shape for a ticket target: the installed list opens route -> prep ->
-// edit -> review with no stage in between, and no todo mints or names a plan.
+// route shape for a ticket target: the installed list opens route -> edit -> review with no stage in between, and no todo mints or names a plan.
 // The target is the plan.
 func TestEnterImplementTicketTargetTodosCarryNoPlanningStage(t *testing.T) {
 	useLeadProfile(t)
@@ -312,9 +304,9 @@ func TestEnterImplementTicketTargetTodosCarryNoPlanningStage(t *testing.T) {
 		t.Fatal("session record not found")
 	}
 	keys := keysOf(record.Todos)
-	for i, want := range []string{"route", "prep", "edit", "review"} {
+	for i, want := range []string{"route", "edit", "review"} {
 		if i >= len(keys) || keys[i] != want {
-			t.Fatalf("todo list = %v, want it to open with route, prep, edit, review", keys)
+			t.Fatalf("todo list = %v, want it to open with route, edit, review", keys)
 		}
 	}
 	full := callToolWithKey(t, server, 3, key, "todo.list", map[string]any{"mode": "full"})
@@ -353,7 +345,7 @@ func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *
 	}
 	review := readTodoInstruction(t, server, 3, key, "review")
 	for _, want := range []string{
-		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "rendered path", "ticket path", "own findings artifact under its own session",
+		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "agent.spawn_playbook", "otherwise playbook.render", "ticket path", "each reviewer writes under its own session",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("full-review todo instruction missing %q: %q", want, review)
@@ -452,7 +444,7 @@ func TestEnterImplementUnbornRepositoryUsesStandardCreatePath(t *testing.T) {
 	if !ok {
 		t.Fatal("session record not found")
 	}
-	if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+	if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 		t.Fatalf("unborn fallback todo shape = %v", keysOf(record.Todos))
 	}
 }
@@ -508,12 +500,12 @@ func TestEnterImplementNearMissesPreserveStandardBranchAndMergeTodos(t *testing.
 			if !ok {
 				t.Fatal("session record not found")
 			}
-			if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+			if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 				t.Fatalf("standard near-miss todo shape = %v", keysOf(record.Todos))
 			}
 			finalAction := requireInstruction(t, todoByKey(t, record.Todos, "final-action-gate"))
 			merge := requireInstruction(t, todoByKey(t, record.Todos, "merge"))
-			if !strings.Contains(finalAction, "Do not merge; the worker ends at the report") || !strings.Contains(merge, "Do not merge from the worker") {
+			if !strings.Contains(finalAction, "Complete the merge todo to verify the retained-branch handoff without merging from the worker") || !strings.Contains(merge, "Do not merge from the worker") {
 				t.Fatalf("standard merge instructions changed: final=%q merge=%q", finalAction, merge)
 			}
 		})
@@ -530,6 +522,7 @@ func TestEnterImplementStopsOnImplementBranchWithoutMergeTarget(t *testing.T) {
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
+	writeImplementReadyTicket(t, root, implementReadyFacts())
 	args := implementReadyArgs("json")
 	delete(args["policy"].(map[string]any)["branch"].(map[string]any), "merge_target")
 	text := callToolWithKey(t, server, 2, key, "route.resolve_implement", args)
@@ -670,7 +663,7 @@ func TestEnterImplementCreatePathMergeRootRefConflictDetectedByRealGit(t *testin
 const bindingAnchorTestPath = "ai-docs/tickets/idea/000000-demo-anchor.md"
 const bindingAnchorTestTopics = "alpha topic, beta topic"
 
-// bindingAnchorTestClause is the Prep-guardrail clause a declaring root must
+// bindingAnchorTestClause is the edit-guardrail clause a declaring root must
 // render (matching wsreview.BindingAnchor.PrepClause's format).
 const bindingAnchorTestClause = "read " + bindingAnchorTestPath + " when target touches " + bindingAnchorTestTopics + ", "
 
@@ -690,30 +683,30 @@ func writeSectionlessAGENTS(t *testing.T, root string) {
 	}
 }
 
-func readPrepInstruction(t *testing.T, server *Server, id int, key string) string {
+func readEditInstruction(t *testing.T, server *Server, id int, key string) string {
 	t.Helper()
-	readPrep := callToolWithKey(t, server, id, key, "todo.read", map[string]any{"key": "prep"})
-	var prepPayload todoReadPayload
-	if err := json.Unmarshal([]byte(readPrep), &prepPayload); err != nil {
-		t.Fatalf("prep todo read did not parse: %v\n%s", err, readPrep)
+	readEdit := callToolWithKey(t, server, id, key, "todo.read", map[string]any{"key": "edit"})
+	var editPayload todoReadPayload
+	if err := json.Unmarshal([]byte(readEdit), &editPayload); err != nil {
+		t.Fatalf("edit todo read did not parse: %v\n%s", err, readEdit)
 	}
-	if prepPayload.Instruction == nil {
-		t.Fatalf("prep todo has no instruction:\n%s", readPrep)
+	if editPayload.Instruction == nil {
+		t.Fatalf("edit todo has no instruction:\n%s", readEdit)
 	}
-	return *prepPayload.Instruction
+	return *editPayload.Instruction
 }
 
-func assertPrepAnchorClause(t *testing.T, prep string, declared bool) {
+func assertEditAnchorClause(t *testing.T, prep string, declared bool) {
 	t.Helper()
 	if declared {
-		if !strings.Contains(prep, bindingAnchorTestClause) {
-			t.Fatalf("declaring root: prep instruction missing rendered clause %q:\n%s", bindingAnchorTestClause, prep)
+		if !strings.Contains(prep, strings.TrimRight(bindingAnchorTestClause, ", ")) {
+			t.Fatalf("declaring root: edit instruction missing rendered clause %q:\n%s", bindingAnchorTestClause, prep)
 		}
 		return
 	}
 	for _, forbidden := range []string{bindingAnchorTestPath, "when target touches", "alpha topic"} {
 		if strings.Contains(prep, forbidden) {
-			t.Fatalf("sectionless root: prep instruction unexpectedly contains %q:\n%s", forbidden, prep)
+			t.Fatalf("sectionless root: edit instruction unexpectedly contains %q:\n%s", forbidden, prep)
 		}
 	}
 }
@@ -742,8 +735,9 @@ func TestEnterImplementTypedPathRendersDeclaredBindingAnchor(t *testing.T) {
 			}
 			server := NewServer(root, "test")
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+			writeImplementReadyTicket(t, root, implementReadyFacts())
 			callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs("text"))
-			assertPrepAnchorClause(t, readPrepInstruction(t, server, 3, key), tc.declared)
+			assertEditAnchorClause(t, readEditInstruction(t, server, 3, key), tc.declared)
 		})
 	}
 }

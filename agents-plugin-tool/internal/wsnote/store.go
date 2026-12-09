@@ -145,10 +145,16 @@ func Load(path string) (map[string]Record, error) {
 // preserves that key's current Visible value, and a brand new key always
 // initializes Visible to true — note.write has no wire-level way to accept
 // or mutate visibility (see note.mute/note.unmute/SetVisible instead).
-func Write(path string, records []Record, caches ...*Cache) error {
+// The returned slice carries each record exactly as persisted — input order,
+// with the effective Visible value merged in — so callers can report the
+// post-persist state without a second read. Zero extra file I/O: the merge
+// happens on the records rmw already holds under the write lock.
+func Write(path string, records []Record, caches ...*Cache) ([]Record, error) {
 	e, unlock := lockCache(caches, path)
 	defer unlock()
-	return rmw(path, e, func(current map[string]Record) map[string]Record {
+	var written []Record
+	err := rmw(path, e, func(current map[string]Record) map[string]Record {
+		written = make([]Record, 0, len(records))
 		for _, rec := range records {
 			if existing, ok := current[rec.Key]; ok {
 				rec.Visible = existing.Visible
@@ -156,9 +162,14 @@ func Write(path string, records []Record, caches ...*Cache) error {
 				rec.Visible = true
 			}
 			current[rec.Key] = rec
+			written = append(written, rec)
 		}
 		return current
 	})
+	if err != nil {
+		return nil, err
+	}
+	return written, nil
 }
 
 // Erase performs an flock-serialized read-modify-write on the note store at

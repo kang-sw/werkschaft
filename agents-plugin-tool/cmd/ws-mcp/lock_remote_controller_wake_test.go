@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"sync"
 	"testing"
@@ -99,5 +100,121 @@ func TestLockWakeCancellationResult(t *testing.T) {
 	b := bodies[1]
 	if b.Outcome != wslock.OutcomeCancelled || b.ExitCode == nil || *b.ExitCode != 1 || b.Signal != "interrupt" || b.EnqueuedAt == 0 || b.StartedAt != 0 || b.FinishedAt < b.EnqueuedAt {
 		t.Fatalf("canceled wake=%+v", b)
+	}
+}
+
+func TestLockWakeReplayAndEndpointRecovery(t *testing.T) {
+	ticks := make(chan time.Time)
+	delivered := make(chan wsdashboard.LockWakeBody, 16)
+	now := time.Unix(100, 0)
+	calls, sends := 0, 0
+	fail := false
+	sender := cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
+		calls++
+		return wsdashboard.Endpoint{Token: fmt.Sprint(calls)}, nil
+	}, func(_ context.Context, ep wsdashboard.Endpoint, b wsdashboard.LockWakeBody) error {
+		sends++
+		if fail {
+			return fmt.Errorf("401 rotated token")
+		}
+		delivered <- b
+		return nil
+	}, func() time.Time { return now })
+	// Direct deterministic delivery proves successful sends never rediscover and
+	// failed sends back off before reading a replacement endpoint.
+	b := wsdashboard.LockWakeBody{Event: "running", StartedAt: 99, Slots: []int{0}}
+	sender(context.Background(), b)
+	sender(context.Background(), b)
+	<-delivered
+	<-delivered
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	fail = true
+	sender(context.Background(), b)
+	sender(context.Background(), b)
+	if calls != 1 || sends != 3 {
+		t.Fatal(calls, sends)
+	}
+	now = now.Add(time.Second)
+	fail = false
+	sender(context.Background(), b)
+	<-delivered
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+	w := newLockWakesWithTicks(lockControllerOptions{Remote: lockRemoteOptions{Profile: "build"}}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) { return sender }, func() (<-chan time.Time, func()) { return ticks, func() {} })
+	defer w.close()
+	w.remote("syncing", wslockremote.Control{State: "syncing", Slots: []int{0}})
+	wstestutil.Wait(t, "syncing delivery", func() (bool, string) {
+		select {
+		case <-delivered:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	w.remote("running", wslockremote.Control{State: "running"})
+	var first wsdashboard.LockWakeBody
+	wstestutil.Wait(t, "running delivery", func() (bool, string) {
+		select {
+		case first = <-delivered:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	ticks <- now
+	var replay wsdashboard.LockWakeBody
+	wstestutil.Wait(t, "running replay", func() (bool, string) {
+		select {
+		case replay = <-delivered:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	if replay.Event != "running" || replay.StartedAt != first.StartedAt || len(replay.Slots) != 1 || replay.Slots[0] != 0 || calls != 2 {
+		t.Fatalf("replay=%+v calls=%d", replay, calls)
+	}
+	w.remote("released", wslockremote.Control{State: "released"})
+	wstestutil.WaitSignal(t, "terminal stops sender", w.done)
+	w.remote("queued", wslockremote.Control{State: "queued"})
+	w.close()
+	if len(delivered) != 1 {
+		t.Fatalf("terminal deliveries=%d", len(delivered))
+	}
+}
+
+func TestLockWakeTerminalBypassesDiscoveryBackoff(t *testing.T) {
+	for _, event := range []string{"released", "canceled"} {
+		t.Run(event, func(t *testing.T) {
+			now := time.Unix(100, 0)
+			discoveries, deliveries := 0, 0
+			var delivered wsdashboard.LockWakeBody
+			sender := cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
+				discoveries++
+				return wsdashboard.Endpoint{Token: fmt.Sprint(discoveries)}, nil
+			}, func(_ context.Context, ep wsdashboard.Endpoint, body wsdashboard.LockWakeBody) error {
+				deliveries++
+				if ep.Token == "1" {
+					return fmt.Errorf("daemon restarting")
+				}
+				delivered = body
+				return nil
+			}, func() time.Time { return now })
+			sender(context.Background(), wsdashboard.LockWakeBody{Event: "running"})
+			// No clock advance: ordinary replay remains backed off, but the final
+			// cleanup transition must rediscover and deliver before the pump exits.
+			sender(context.Background(), wsdashboard.LockWakeBody{Event: "running"})
+			if discoveries != 1 || deliveries != 1 {
+				t.Fatal(discoveries, deliveries)
+			}
+			terminal := wsdashboard.LockWakeBody{Event: event, Remote: json.RawMessage(`{"cleanup_acknowledged":true}`)}
+			sender(context.Background(), terminal)
+			if discoveries != 2 || deliveries != 2 || delivered.Event != event || string(delivered.Remote) != string(terminal.Remote) {
+				t.Fatalf("discoveries=%d deliveries=%d final=%+v", discoveries, deliveries, delivered)
+			}
+		})
 	}
 }

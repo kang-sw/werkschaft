@@ -3,6 +3,7 @@ package wswhiteboard
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"reflect"
 	"strings"
 	"testing"
@@ -274,4 +275,42 @@ func TestReplyExactCapsAndAuditMetadata(t *testing.T) {
 	if st.Topics[0].LatestSummary() != nil {
 		t.Fatal("reply-only topic gained a status recap")
 	}
+}
+
+// TestReplyWrefRawActiveEscapedInert pins the reply→pill contract end to end
+// through Apply and the real reply render path (entryData.ReplyHTML →
+// Page.Block): a raw <ws:wref/> is stored as an active reference and renders
+// as a navigating pill for a resolved panel or a muted data-missing span for
+// an unresolved one, while the XML-escaped &lt;ws:wref/&gt; stays inert
+// literal text that never navigates. The escaped form is applied against a
+// state where its target resolves, so a broken escape would navigate and
+// fail the negative assertion.
+func TestReplyWrefRawActiveEscapedInert(t *testing.T) {
+	render := func(body string) (Entry, string) {
+		st := &State{}
+		mustApply(t, st, `<wb:topic name="a"><wb:panel name="state" recap="r">draft</wb:panel><wb:reply>`+body+`</wb:reply></wb:topic>`)
+		e := lastReply(t, st)
+		p := &pageData{View: View{References: NewReferenceLookup(st)}}
+		return e, string(p.EntryOf(EntryView{Entry: e}).ReplyHTML())
+	}
+	t.Run("raw active", func(t *testing.T) {
+		const source = `Live <ws:wref p="1"/> and lost <ws:wref p="999"/>.`
+		e, out := render(source)
+		if e.Text != source {
+			t.Fatalf("stored = %q", e.Text)
+		}
+		wantAll(t, out, `<a class="wbref" data-kind="p" href="#p1" data-wb-nav="p1" data-wb-topic="topic-61"`, `<span class="wbref" data-kind="p" data-missing="true"`, ">p999<")
+		wantNone(t, out, `data-wb-nav="p999"`, "<ws:wref", "WSWREFTOKEN")
+	})
+	t.Run("escaped inert", func(t *testing.T) {
+		e, out := render(`Example &lt;ws:wref p="1"/&gt; stays text.`)
+		if !strings.Contains(e.Text, `&lt;ws:wref p="1"/>`) {
+			t.Fatalf("stored = %q", e.Text)
+		}
+		wantAll(t, out, "Example", "stays text")
+		wantNone(t, out, "data-wb-nav", "<ws:wref", "WSWREFTOKEN")
+		if got := html.UnescapeString(out); !strings.Contains(got, `<ws:wref p="1"/>`) {
+			t.Fatalf("literal text vanished: %q", out)
+		}
+	})
 }

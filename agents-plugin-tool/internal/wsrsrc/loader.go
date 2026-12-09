@@ -331,6 +331,10 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 			if s, ok := v.(string); ok {
 				meta.Mailbox = s != "false"
 			}
+		case "no-repo-context":
+			if s, ok := v.(string); ok {
+				meta.NoRepoContext = s == "true"
+			}
 		case "role":
 			if s, ok := v.(string); ok {
 				meta.Role = s

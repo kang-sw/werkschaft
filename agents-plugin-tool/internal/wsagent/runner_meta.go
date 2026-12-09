@@ -63,6 +63,9 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 				slot.delegated = p.Delegated
 				slot.delegatedSet = p.DelegatedSet
 				slot.rawBody = bytes.Clone(p.Body)
+				var members map[string]json.RawMessage
+				_ = json.Unmarshal(p.Body, &members)
+				slot.strategy, slot.strategySet = parseApprovalStrategy(members)
 				slot.grants, slot.err = parseCapabilityGrants(p.Body)
 			}
 		} else {
@@ -206,25 +209,26 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}
 	snap := wsdashboard.AgentRecordSnapshot{
-		ReplyID:           rec.ReplyID,
-		Label:             rec.Label,
-		WSKey:             rec.WSKey,
-		Profile:           rec.Profile,
-		Backend:           rec.Backend,
-		Root:              rec.Root,
-		Model:             rec.Model,
-		Effort:            rec.Effort,
-		Lead:              rec.Lead,
-		CompanionRole:     rec.CompanionRole,
-		MiniOwnerReplyID:  rec.MiniOwnerReplyID,
-		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
-		ExtChatAccess:     slices.Clone(rec.ExtChatAccess),
-		ConvHistoryAccess: rec.ConvHistoryAccess,
-		ClosedAt:          rec.ClosedAt,
-		HandedOffAt:       rec.HandedOffAt,
-		HolderID:          rec.HolderID,
-		HostPID:           rec.HostPID,
-		Tier:              rec.Tier,
+		ReplyID:             rec.ReplyID,
+		Label:               rec.Label,
+		WSKey:               rec.WSKey,
+		Profile:             rec.Profile,
+		Backend:             rec.Backend,
+		Root:                rec.Root,
+		Model:               rec.Model,
+		Effort:              rec.Effort,
+		Lead:                rec.Lead,
+		CompanionRole:       rec.CompanionRole,
+		MiniOwnerReplyID:    rec.MiniOwnerReplyID,
+		WhiteboardOnly:      rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
+		ExtChatAccess:       slices.Clone(rec.ExtChatAccess),
+		ConvHistoryAccess:   rec.ConvHistoryAccess,
+		InjectedPromptBytes: rec.InjectedPromptBytes,
+		ClosedAt:            rec.ClosedAt,
+		HandedOffAt:         rec.HandedOffAt,
+		HolderID:            rec.HolderID,
+		HostPID:             rec.HostPID,
+		Tier:                rec.Tier,
 	}
 	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
 	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)

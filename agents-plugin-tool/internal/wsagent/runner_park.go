@@ -88,7 +88,13 @@ func (r *Runner) coldParkable(open []Record, dead map[string]*admissionRefusal, 
 
 // loadParked lists open, quiet record rec at Start with no loop: its mail is
 // watched by the runner's one parked watch and nothing else of it runs.
-func (r *Runner) loadParked(rec Record) {
+func (r *Runner) loadParked(rec Record, resolved ...resolvedAgentBinding) {
+	var binding resolvedAgentBinding
+	if len(resolved) > 0 {
+		binding = resolved[0]
+	} else {
+		binding.root, binding.cwd = canonicalBinding(rec)
+	}
 	// Validate the cursor in memory, but keep the durable record until wake.
 	// Repairing every inactive record here makes restore writes scale with history.
 	validated := rec
@@ -104,6 +110,7 @@ func (r *Runner) loadParked(rec Record) {
 		r.closedRows = map[string]State{}
 	}
 	r.storeHydratedClosedLocked(rec, st)
+	r.noteParkedWorktreeBindingLocked(rec.ReplyID, binding.root, binding.cwd)
 	r.mu.Unlock()
 	r.watchParked(rec, gen)
 }
@@ -434,6 +441,7 @@ func (c *conv) maybePark() bool {
 		r.closedRows = map[string]State{}
 	}
 	r.storeHydratedClosedLocked(rec, st)
+	r.noteParkedWorktreeBindingLocked(rec.ReplyID, c.canonRoot, c.canonCwd)
 	c.mu.Unlock()
 	r.mu.Unlock()
 	r.watchParked(rec, gen)

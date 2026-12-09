@@ -238,3 +238,60 @@ func readSweepQueue(t *testing.T, p Paths, path string, reply bool, name string)
 	}
 	return s.Queues[name]
 }
+
+type sweepHold struct {
+	held     bool
+	released time.Time
+}
+
+func (h *sweepHold) Enqueued()             {}
+func (h *sweepHold) Removed()              {}
+func (h *sweepHold) Held() bool            { return h.held }
+func (h *sweepHold) HoldGroup() string     { return "sweep" }
+func (h *sweepHold) ReleasedAt() time.Time { return h.released }
+
+func TestSweepUndeliveredCollectionReleaseAge(t *testing.T) {
+	p := sweepTestPaths(t)
+	if _, err := OpenPersistent(p); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ClosePersistent() })
+	sent := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	h := &sweepHold{held: true}
+	if err := p.Store().Update("test", func(tx *Tx) error {
+		return tx.Enqueue("", "recipient", Envelope{From: "id:sender", Content: "held", SentAt: sent.Format(time.RFC3339)}, h)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sweep, err := NewUndeliveredSweep(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := QueueStore{Path: sweep.reply}
+	now := sent.Add(time.Hour)
+	n, next, err := sweep.Sweep(target, now, 3*time.Minute)
+	if err != nil || n != 0 || next.IsZero() {
+		t.Fatalf("held sweep=%d %v %v", n, next, err)
+	}
+	if q := readSweepQueue(t, p, sweep.reply, true, "recipient"); q[0].UndeliveredNotified {
+		t.Fatal("held mail marked")
+	}
+	if q := readSweepQueue(t, p, sweep.reply, true, "sender"); len(q) != 0 {
+		t.Fatal("held mail bounced")
+	}
+	h.held = false
+	h.released = now
+	for _, age := range []time.Duration{0, 2 * time.Minute, 3 * time.Minute} {
+		n, next, err = sweep.Sweep(target, now.Add(age), 3*time.Minute)
+		want := 0
+		if age == 3*time.Minute {
+			want = 1
+		}
+		if err != nil || n != want {
+			t.Fatalf("released age %v: %d %v", age, n, err)
+		}
+		if age == 0 && !next.Equal(now.Add(3*time.Minute)) {
+			t.Fatalf("release deadline=%v", next)
+		}
+	}
+}

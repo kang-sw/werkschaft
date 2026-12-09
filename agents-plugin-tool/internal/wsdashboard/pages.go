@@ -25,7 +25,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -137,6 +137,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-lead-hero.js",
 	"dashboard-harness-popover.js",
 	"dashboard-lead-menu.js",
+	"dashboard-approval-fold.js",
 	"dashboard-leads.js",
 	"dashboard-bootstrap-prompt.js",
 	"dashboard-harness-switch.js",
@@ -276,6 +277,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-rail-popovers.css",
 	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",
+	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
 	"dashboard-harness-selector.css",
 	"dashboard-bootstrap-prompt.css",
@@ -656,6 +658,9 @@ const overviewAgentsModule = "overview-agents-classic.mjs"
 // (window.WsHarnessBinaryPicker) ahead of the classic Account picker fragment.
 const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 
+// filesSortGroupModule exposes pure sorting and date grouping to classic Files scripts.
+const filesSortGroupModule = "files-sort-group-classic.mjs"
+
 // readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
@@ -664,7 +669,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != hudExecBadgesModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -797,7 +802,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	cardsParts = append(cardsParts, scriptPart{content: "\n;\n"})
 	cardsParts = append(cardsParts, cardsFragParts...)
 	cardsJoined := cardsLeadJoined + "\n;\n" + cardsFragJoined
-	filesParts, filesJoined, fErr := readNamedScriptParts(read, filesScriptFiles, "")
+	filesParts, filesJoined, fErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{filesSortGroupModule}, filesScriptFiles...), "")
 	if fErr != nil {
 		return nil, fErr
 	}
@@ -891,7 +896,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			ViewerScript:        wb.ViewerScript,
 			SelectAllScript:     wb.SelectAllScript,
 		}}
-	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl")
+	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl") + get("dashboard-permission.tmpl")
 	if err != nil {
 		return nil, err
 	}

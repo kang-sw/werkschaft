@@ -1,6 +1,6 @@
 ---
 name: lead-mockup
-description: Use when the user wants to explore visual layouts or build an interactive multi-file HTML mockup on the whiteboard via mockup-writer and wb:panel src.
+description: Use when the user wants to explore visual layouts, build an interactive HTML mockup on the whiteboard, or prototype a live/native UI before full implementation.
 ---
 
 <ws-preload playbook="lead-mockup">

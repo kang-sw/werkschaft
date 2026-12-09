@@ -44,6 +44,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 		"FullStopPath":             FullStopPath,
 		"companionChangedPath":     companionChangedPath,
 		"LockWakePath":             LockWakePath,
+		"LockTelemetryPath":        LockTelemetryPath,
 		"wscred.TokenRoutePath":    wscred.TokenRoutePath,
 		"credentialChangePath":     credentialChangePath,
 		"EndpointChangePath":       EndpointChangePath,

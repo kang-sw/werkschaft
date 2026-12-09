@@ -2,12 +2,14 @@ package main
 
 import (
 	"io"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -28,6 +30,7 @@ type companionRunnerHooks struct {
 	endpoint           wsdashboard.EndpointProvider
 	registrationLookup func(string, string) (wsdashboard.Registration, bool)
 	remote             *remoteMailbox
+	nativeAutoOptions  func(wsdashboard.ProxyHello) mcp.ServerOptions
 	onTurnEnd          func(role, replyID, wsKey, status, errText string)
 	onActivity         func(role, replyID, wsKey string)
 	onFilesWritten     func(role, replyID, wsKey string)
@@ -128,8 +131,45 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return renderLeadManual(render(backends[backend]), dir, key)
 		},
 		WorkerNotes: workerNotesHook(notes),
-		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
-			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission)
+		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
+			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission, workerForwards)
+		},
+		LeadNativeAutoAllowedTools: func(backend, root, key string, rec wsagent.Record) ([]string, error) {
+			env, err := hostedRenderEnv(root)
+			if err != nil {
+				return nil, err
+			}
+			hello := wsdashboard.ProxyHello{
+				Cwd: root, ProjectRoot: rec.Root, Env: map[string]string{}, Harness: backend,
+				Conversation: rec.ReplyID, ConvHistoryAccess: rec.ConvHistoryAccess,
+				DashboardControlAccess: rec.DashboardControlAccess,
+				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
+				FileWrites: &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
+			}
+			for _, kv := range env {
+				if name, value, ok := strings.Cut(kv, "="); ok {
+					hello.Env[name] = value
+				}
+			}
+			// rec carries this launch's cutover facts (not the previous holder).
+			if rec.ExecCutoverHolder != "" {
+				hello.ExecCutover = backend
+			}
+			hello.NativeReadsRemoved = rec.NativeReadsRemovedHolder != ""
+			hello.Env[wsagent.EnvHostedSession] = "1"
+			hello.Env[wsagent.EnvHostedSessionKey] = key
+			env = mcp.EnvFromMap(hello.Env)
+			opts := mcp.ServerOptions{
+				Root: root, Env: env, Harness: backend, RecordReader: runner,
+				SessionRecords: companion.sessionRecords, BoardOwner: true, Boards: boards,
+				AgentBackends: runner, CallerBinding: runner, Agents: runner,
+				Conversation: rec.ReplyID, ExecCutover: hello.ExecCutover,
+				NativeReadsRemoved: hello.NativeReadsRemoved, FileWrites: hello.FileWrites,
+			}
+			if companion.nativeAutoOptions != nil {
+				opts = companion.nativeAutoOptions(callerHello(hello))
+			}
+			return mcp.ClaudeNativeAutoAllowedTools(opts, backends[backend], key)
 		},
 		LeadSessionState: keys.RenderHostedSessionState,
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {

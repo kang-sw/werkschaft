@@ -398,6 +398,10 @@ func (d *Daemon) Close() {
 		if d.gcDone != nil {
 			<-d.gcDone
 		}
+		if d.lockMetrics != nil {
+			<-d.lockMetrics.done
+			d.lockMetrics.close()
+		}
 		if d.leadNudges != nil {
 			d.leadNudges.Close()
 		}

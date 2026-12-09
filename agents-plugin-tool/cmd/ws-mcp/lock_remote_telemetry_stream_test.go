@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func telemetryStreamFixture(t *testing.T) *controllerFixture {
+	t.Helper()
+	f := newControllerFixture(t)
+	inspectFixtureEnv(t, f)
+	t.Setenv("LOCK_TELEMETRY_TEST_TICKS", "1")
+	return f
+}
+
+func TestLockRemoteTelemetryStreamFramesAndCancellation(t *testing.T) {
+	f := telemetryStreamFixture(t)
+	log := filepath.Join(t.TempDir(), "ssh-argv")
+	t.Setenv("LOCK_CONTROLLER_SSH_ARGV", log)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	frames := make(chan wslockremote.TelemetryFrame, 4)
+	var streamErr error
+	go func() {
+		streamErr = streamRemoteTelemetry(ctx, "build", func(frame wslockremote.TelemetryFrame) { frames <- frame }, f.opts.Remote)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		wstestutil.WaitSignal(t, "telemetry stream joined", done)
+	})
+	for i := 1; i <= 2; i++ {
+		frame := spikeResult(t, "stream telemetry callback", frames)
+		if frame.SampledAt != time.Unix(1000, 0).Add(time.Duration(i)*remoteTelemetryInterval).UnixMilli() ||
+			frame.OS != runtime.GOOS || string(frame.Lanes) != "{}" {
+			t.Fatal(frame)
+		}
+	}
+	argvBody, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var argv []string
+	if err := json.Unmarshal(argvBody, &argv); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range argv {
+		if arg == "-L" || arg == "-R" || arg == "-D" {
+			t.Fatalf("port forwarding argument: %v", argv)
+		}
+	}
+	for _, want := range []string{"-T", "BatchMode=yes", "ServerAliveInterval=20", "ServerAliveCountMax=3",
+		"lock-remote-telemetry", "--nonce", "--interval", "1500ms"} {
+		if !containsArg(argv, want) {
+			t.Fatalf("missing %q in %v", want, argv)
+		}
+	}
+	body, err := os.ReadFile(f.counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(string(body))
+	if len(pids) != 1 {
+		t.Fatalf("SSH children=%v", pids)
+	}
+	pid, err := strconv.Atoi(pids[0])
+	if err != nil || !wsstate.ProcessAlive(pid) {
+		t.Fatalf("SSH must be alive before cancellation: pid=%d err=%v", pid, err)
+	}
+	cancel()
+	wstestutil.WaitSignal(t, "canceled SSH child waited", done)
+	if !errors.Is(streamErr, context.Canceled) {
+		t.Fatal(streamErr)
+	}
+	if wsstate.ProcessAlive(pid) {
+		t.Fatalf("SSH child %d survived joined stream", pid)
+	}
+}
+
+func containsArg(argv []string, want string) bool {
+	for _, arg := range argv {
+		if arg == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLockRemoteTelemetryStreamUnsupported(t *testing.T) {
+	for _, mode := range []string{"missing-command", "missing-feature"} {
+		t.Run(mode, func(t *testing.T) {
+			f := telemetryStreamFixture(t)
+			if mode == "missing-command" {
+				t.Setenv("LOCK_TELEMETRY_OLD", "1")
+			} else {
+				t.Setenv("LOCK_CONTROLLER_PROTOCOL", "old-worker-no-wave2a")
+			}
+			err := streamRemoteTelemetry(context.Background(), "build", func(wslockremote.TelemetryFrame) {
+				t.Error("unsupported stream delivered a frame")
+			}, f.opts.Remote)
+			if !errors.Is(err, wslockremote.ErrRemoteTelemetryUnsupported) {
+				t.Fatal(err)
+			}
+			if mode == "missing-command" && (!strings.Contains(err.Error(), "unknown subcommand") || len(err.Error()) > 3000) {
+				t.Fatalf("stderr not bounded and summarized: length=%d", len(err.Error()))
+			}
+			f.connections(t, 1)
+		})
+	}
+}
+
+func TestLockRemoteTelemetryStreamUnknownProfile(t *testing.T) {
+	f := telemetryStreamFixture(t)
+	link := &hostedExecLink{}
+	for _, profile := range []string{"missing", "", "local", "../unsafe"} {
+		err := link.StreamRemoteTelemetry(context.Background(), profile, func(wslockremote.TelemetryFrame) {})
+		if err == nil {
+			t.Fatalf("accepted %q", profile)
+		}
+	}
+	if _, err := os.Stat(f.counter); !os.IsNotExist(err) {
+		t.Fatalf("unknown profile opened SSH: %v", err)
+	}
+}
+
+func TestLockRemoteTelemetryHelloCompatibility(t *testing.T) {
+	hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion,
+		Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureTelemetry}}
+	for _, tc := range []struct {
+		name        string
+		profile     wslockremote.Profile
+		hello       wslockremote.Control
+		platform    lockPlatformHint
+		miss, fail  bool
+		unsupported bool
+	}{
+		{name: "matched", hello: hello},
+		{name: "release", hello: func() wslockremote.Control { h := hello; h.Release = "0.0.1"; return h }(), miss: true, fail: true},
+		{name: "platform", hello: hello, platform: lockPlatformHint{OS: "other"}, miss: true, fail: true},
+		{name: "arch", hello: hello, platform: lockPlatformHint{Arch: "other"}, miss: true, fail: true},
+		{name: "explicit-release", profile: wslockremote.Profile{RemoteBinPath: "/remote/ws-mcp"},
+			hello: func() wslockremote.Control { h := hello; h.Release = "0.0.1"; return h }()},
+		{name: "protocol", profile: wslockremote.Profile{RemoteBinPath: "/remote/ws-mcp"},
+			hello: func() wslockremote.Control { h := hello; h.Version++; return h }(), fail: true},
+		{name: "feature", profile: wslockremote.Profile{RemoteBinPath: "/remote/ws-mcp"},
+			hello: func() wslockremote.Control { h := hello; h.Features = nil; return h }(), fail: true, unsupported: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			miss, err := remoteTelemetryHello(tc.profile, lockControllerOptions{Remote: lockRemoteOptions{Platform: tc.platform}}, tc.hello)
+			if miss != tc.miss || (err != nil) != tc.fail || errors.Is(err, wslockremote.ErrRemoteTelemetryUnsupported) != tc.unsupported {
+				t.Fatalf("miss=%v error=%v", miss, err)
+			}
+		})
+	}
+}
+
+func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
+	f := telemetryStreamFixture(t)
+	old := version
+	version = "0.55.3"
+	defer func() { version = old }()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCK_BOOTSTRAP_HOME", t.TempDir())
+	t.Setenv("LOCK_BOOTSTRAP_RELEASE", version)
+	binary, err := os.ReadFile(f.self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := t.TempDir()
+	asset := lockAsset(runtime.GOOS, runtime.GOARCH)
+	controllerPut(t, filepath.Join(release, asset), string(binary))
+	controllerPut(t, filepath.Join(release, "SHA256SUMS"), fmt.Sprintf("%x  %s\n", sha256.Sum256(binary), asset))
+	// A file release avoids adding any listening sockets to the fixture.
+	t.Setenv("WS_MCP_RELEASE_BASE_URL", (&url.URL{Scheme: "file", Path: filepath.ToSlash(release)}).String())
+	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: runtime.GOOS}
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	remote := f.opts.Remote
+	remote.SCPProgram = f.self
+	count := 0
+	err = streamRemoteTelemetry(ctx, "build", func(wslockremote.TelemetryFrame) {
+		count++
+		cancel()
+	}, remote)
+	if !errors.Is(err, context.Canceled) || count == 0 {
+		t.Fatalf("frames=%d err=%v", count, err)
+	}
+	// Initial missing command, probe, mkdir, hash, install, successful retry.
+	f.connections(t, 6)
+	hint := lockReadPlatform(p)
+	if hint.OS != runtime.GOOS || hint.Arch != runtime.GOARCH {
+		t.Fatalf("bootstrap platform=%+v", hint)
+	}
+}

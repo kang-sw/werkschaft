@@ -150,6 +150,8 @@
     var b = el.appendChild(mk("div", "apb")), text = WsRail.approvalText(a.input);
     if (a.description) b.appendChild(mk("div", "apdesc", String(a.description)));
     if (text) b.appendChild(mk("pre", "apin", text));
+    // A child's folded escalation carries a deadline and a nonce.
+    var F = C.fold = apFold(a, el, content, b);
     if (!can) {
       var ro = el.appendChild(mk("div", "apro"));
       ro.appendChild(gIcon("lock"));
@@ -177,7 +179,11 @@
     var err = el.appendChild(mk("p", "aperr"));
     err.hidden = true;
     err.setAttribute("aria-live", "polite");
-    function sync() { [allow, deny, back, send, msg].forEach(function (x) { x.disabled = C.busy; }); }
+    function sync() { [allow, deny, back, send, msg].forEach(function (x) { x.disabled = C.busy || !!(F && F.done); }); }
+    if (F) {
+      F.onSettle = function () { dn.hidden = true; act.hidden = false; sync(); };
+      if (F.done) F.onSettle();
+    }
     function denying(on) {
       var pin = pinned();
       dn.hidden = !on;
@@ -187,10 +193,11 @@
       if (pin) (typeof queuePinConvo === "function" ? queuePinConvo() : pinConvo());
     }
     function answer(behavior) {
-      if (C.busy) return;
+      if (C.busy || F && F.done) return;
       notifAsk();
       var body = { behavior: behavior }, why = msg.value.trim();
       if (behavior === "deny" && why) body.message = why;
+      if (a.nonce) body.nonce = String(a.nonce);
       C.busy = true;
       err.hidden = true;
       sync();
@@ -198,6 +205,8 @@
         C.busy = false;
         sync();
         if (st === 200 && v.id) { apAnswered(a, behavior, body.message, el); lead.st = v; leadDraw(); return; }
+        // A folded card refused (403) or settled elsewhere (409) ends here.
+        if (F && (st === 403 || st === 409)) { F.settle(wsT(st === 403 ? "js.ap.fold.refused" : "js.ap.fold.late")); leadFetch(); return; }
         if (st === 409) { leadFetch(); return; }
         err.textContent = leadErr(st, s);
         err.hidden = false;
@@ -237,6 +246,7 @@
     list.forEach(function (a) { keep[a.id] = true; });
     Object.keys(lead.cards).forEach(function (id) {
       if (keep[id]) return;
+      if (lead.cards[id].fold) lead.cards[id].fold.stop();
       lead.cards[id].el.remove();
       changed = true;
       delete lead.cards[id];
@@ -541,7 +551,6 @@
       var emblem = composerTrigger.querySelector(".hud-emblem");
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
         emblem.setAttribute("data-h", st.backend || "");
-        emblem.textContent = permHarness(st.backend || "").slice(0, 1);
       }
     }
     if (gone || !can) harnessPopoverClose(false);

@@ -580,7 +580,7 @@ func TestAgyWorkerProfile(t *testing.T) {
 		t.Fatalf("worker profile: %+v, %v", p, err)
 	}
 	text, ok := p.BuiltinInstructions()
-	for _, want := range []string{"agent.spawn", "mailbox.send", "Do not use", "invoke_subagent", "define_subagent", "manage_subagents"} {
+	for _, want := range []string{"Do not use", "invoke_subagent", "define_subagent", "manage_subagents"} {
 		if !ok || !strings.Contains(text, want) {
 			t.Errorf("worker instructions lack %q: %q", want, text)
 		}

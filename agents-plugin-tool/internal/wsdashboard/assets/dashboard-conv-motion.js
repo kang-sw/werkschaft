@@ -1219,10 +1219,11 @@
           if (!muteBtn && d && d.createElement) {
             muteBtn = d.createElement("button");
             muteBtn.type = "button";
-            muteBtn.className = "d-motion-mute";
+            muteBtn.className = "d-motion-mute d-hold-btn";
             muteBtn.setAttribute("data-motion-mute", "1");
+            muteBtn.setAttribute("data-hold-mode", "bar");
             muteBtn.textContent = tFn("js.motion.off", "Turn off motion");
-            muteBtn.title = tFn("js.motion.off.title", "Turn off Extra Motion (re-enable in Settings)");
+            muteBtn.title = tFn("js.motion.off.title", "Hold 1s to turn off Extra Motion (re-enable in Settings)");
             muteBtn.setAttribute("aria-label", muteBtn.title);
             act.appendChild(muteBtn);
           }
@@ -1423,15 +1424,18 @@
         ensureLoop();
       }
 
-      function handleClick(e) {
-        var t = e && e.target;
-        if (!t || !t.closest) return;
-        var btn = t.closest("[data-motion-mute]");
-        if (!btn) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setEnabled(false);
-        onMute();
+      // Single short clicks must NEVER turn off Extra Motion (accidental clicks
+      // near the live thinking indicator are why this guard exists): the mute
+      // pill is gated behind the shared 1-second press-and-hold controller
+      // (WsHoldConfirm, injected into every frame before this bundle). Fail
+      // closed when the controller is absent - a plain click then does nothing.
+      var holdCtrl = null;
+      if (win && win.WsHoldConfirm && typeof win.WsHoldConfirm.delegate === "function" && d && d.addEventListener) {
+        holdCtrl = win.WsHoldConfirm.delegate(d, "[data-motion-mute]", {
+          mode: "bar",
+          duration: 1000,
+          onConfirm: function () { setEnabled(false); onMute(); }
+        });
       }
 
       function handleExtraMotionEvent(e) {
@@ -1447,7 +1451,6 @@
       }
 
       if (d && d.addEventListener) {
-        d.addEventListener("click", handleClick);
         d.addEventListener("ws-extra-motion", handleExtraMotionEvent);
         d.addEventListener("visibilitychange", handleVisibilityEvent);
         d.addEventListener("ws-page-visibility", handleVisibilityEvent);
@@ -1459,11 +1462,11 @@
         if (pulseTimer) { clearTimeout(pulseTimer); pulseTimer = 0; }
         stopAllMotion();
         if (d && d.removeEventListener) {
-          d.removeEventListener("click", handleClick);
           d.removeEventListener("ws-extra-motion", handleExtraMotionEvent);
           d.removeEventListener("visibilitychange", handleVisibilityEvent);
           d.removeEventListener("ws-page-visibility", handleVisibilityEvent);
         }
+        if (holdCtrl) holdCtrl.destroy();
         if (mql && mql.removeEventListener) mql.removeEventListener("change", handleReducedMotionChange);
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         else if (canvas && canvas.parentNode && !opts.canvas) canvas.parentNode.removeChild(canvas);

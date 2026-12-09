@@ -282,3 +282,129 @@ func TestWave2bProfileEffectiveDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("partial probe CPU override = %d%%/%ds", percent, window)
 	}
 }
+
+// TestGocacheProfileFields covers validation of the additive shared Go build
+// cache prune fields: a negative cap is the disable sentinel and any int64
+// cap is writable, while protect hours must stay in 0 (default) or 1..87600.
+// Both readers reject null, wrong types, and overflow.
+func TestGocacheProfileFields(t *testing.T) {
+	valid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"gocache max bytes default", map[string]any{"prune_gocache_max_bytes": int64(0)}},
+		{"gocache max bytes disable sentinel", map[string]any{"prune_gocache_max_bytes": int64(-1)}},
+		{"gocache max bytes minimum sentinel", map[string]any{"prune_gocache_max_bytes": int64(-9223372036854775808)}},
+		{"gocache max bytes minimum", map[string]any{"prune_gocache_max_bytes": int64(1)}},
+		{"gocache max bytes maximum", map[string]any{"prune_gocache_max_bytes": int64(9223372036854775807)}},
+		{"gocache protect hours default", map[string]any{"prune_gocache_protect_hours": 0}},
+		{"gocache protect hours minimum", map[string]any{"prune_gocache_protect_hours": 1}},
+		{"gocache protect hours maximum", map[string]any{"prune_gocache_protect_hours": 87600}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := wave2bProfileJSON(tc.fields)
+			if _, err := ParseProfiles(raw); err != nil {
+				t.Fatalf("lenient read rejected %s: %v", raw, err)
+			}
+			if err := ValidateProfilesJSON(raw); err != nil {
+				t.Fatalf("strict read rejected %s: %v", raw, err)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"gocache protect hours below minimum", map[string]any{"prune_gocache_protect_hours": -1}},
+		{"gocache protect hours above maximum", map[string]any{"prune_gocache_protect_hours": 87601}},
+		{"gocache protect hours type", map[string]any{"prune_gocache_protect_hours": 1.5}},
+		{"gocache protect hours null", map[string]any{"prune_gocache_protect_hours": nil}},
+		{"gocache max bytes overflow", map[string]any{"prune_gocache_max_bytes": json.Number("9223372036854775808")}},
+		{"gocache max bytes type", map[string]any{"prune_gocache_max_bytes": "1"}},
+		{"gocache max bytes float", map[string]any{"prune_gocache_max_bytes": 1.5}},
+		{"gocache protect hours string", map[string]any{"prune_gocache_protect_hours": "1"}},
+		{"gocache max bytes null", map[string]any{"prune_gocache_max_bytes": nil}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWave2bProfileRejected(t, tc.fields)
+		})
+	}
+}
+
+// TestGocacheProfileEffectiveDefaultsAndOverrides pins the effective-value
+// contract shared by the controller forwarding path.
+func TestGocacheProfileEffectiveDefaultsAndOverrides(t *testing.T) {
+	var zero Profile
+	if got := zero.EffectivePruneGocacheMaxBytes(); got != DefaultPruneGocacheMaxBytes {
+		t.Fatalf("default gocache cap = %d, want %d", got, DefaultPruneGocacheMaxBytes)
+	}
+	if got := zero.EffectivePruneGocacheProtectHours(); got != DefaultPruneGocacheProtectHours {
+		t.Fatalf("default gocache protect hours = %d, want %d", got, DefaultPruneGocacheProtectHours)
+	}
+	if got := (Profile{PruneGocacheMaxBytes: -1}).EffectivePruneGocacheMaxBytes(); got != -1 {
+		t.Fatalf("disable sentinel = %d, want -1", got)
+	}
+	if got := (Profile{PruneGocacheMaxBytes: 40 << 30}).EffectivePruneGocacheMaxBytes(); got != 40<<30 {
+		t.Fatalf("configured gocache cap = %d, want %d", got, 40<<30)
+	}
+	if got := (Profile{PruneGocacheProtectHours: 12}).EffectivePruneGocacheProtectHours(); got != 12 {
+		t.Fatalf("configured gocache protect hours = %d, want 12", got)
+	}
+}
+
+// TestGocacheProfileJSONCompat pins the T0 additive JSON contract: the new
+// fields appear under their names when set, stay omitted when zero, survive
+// both readers, and are ignored by older readers that do not know them.
+func TestGocacheProfileJSONCompat(t *testing.T) {
+	p := Profile{Host: "build-host", RemoteRoot: "/srv/build", PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 12}
+	raw, err := json.Marshal(map[string]Profile{"build": p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"prune_gocache_max_bytes":4096`, `"prune_gocache_protect_hours":12`} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("missing %s in %s", key, raw)
+		}
+	}
+	profiles, err := ParseProfiles(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := profiles["build"]; got.PruneGocacheMaxBytes != 4096 || got.PruneGocacheProtectHours != 12 {
+		t.Fatalf("%+v", got)
+	}
+	if err := ValidateProfilesJSON(string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	zeroRaw, err := json.Marshal(map[string]Profile{"build": {Host: "build-host", RemoteRoot: "/srv/build"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(zeroRaw), "prune_gocache") {
+		t.Fatalf("zero fields emitted: %s", zeroRaw)
+	}
+	// An older reader that does not know the fields keeps the legacy fields.
+	var old map[string]struct {
+		Host       string `json:"host"`
+		RemoteRoot string `json:"remote_root"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old["build"].Host != "build-host" || old["build"].RemoteRoot != "/srv/build" {
+		t.Fatal(old, err)
+	}
+	// Lenient reads tolerate unknown fields alongside the new ones; strict
+	// writes still reject the unknown field.
+	mixed := wave2bProfileJSON(map[string]any{"prune_gocache_max_bytes": int64(4096), "future_gocache_field": true})
+	got, err := ParseProfiles(mixed)
+	if err != nil {
+		t.Fatalf("lenient read rejected: %v", err)
+	}
+	if got["build"].PruneGocacheMaxBytes != 4096 {
+		t.Fatalf("%+v", got["build"])
+	}
+	if err := ValidateProfilesJSON(mixed); err == nil {
+		t.Fatal("strict read accepted unknown field")
+	}
+}

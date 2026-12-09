@@ -21,7 +21,7 @@ import (
 // through the daemon's conversation record to the rendered playbook.
 
 const (
-	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
+	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: \"read-only\" | \"workdir-write\" | \"full\" (at most your own))"
 	piMCPOnlyExplore  = "a read-only `explore` subagent (`ws/agent.spawn_playbook`)"
 	piMCPOnlyContinue = "ws/mailbox.send to the returned agent address"
 )
@@ -136,9 +136,9 @@ func renderedBody(t *testing.T, s *Server, key, name string, initialize ...strin
 
 func assertRoutedLeafRender(t *testing.T, body string) {
 	t.Helper()
-	for _, want := range []string{`playbook.render(name: "delegate-implementer:<size>"`, "delegate-implementer:design:<size>",
-		"the tier and bindings the render returns", "`recommended-tier:` passed as returned",
-		"`recommended-model:` /", "`recommended-reasoning-effort:`"} {
+	for _, want := range []string{`playbook.render(name: "<playbook>"`, "`delegate-implementer:<size>`", "delegate-implementer:design:<size>",
+		"using the returned path and tier", "authority: \"workdir-write\"",
+		"model/effort where supported"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered leaf dispatch missing %q", want)
 		}
@@ -151,7 +151,7 @@ func assertRoutedLeafRender(t *testing.T, body string) {
 func assertDaemonAgentBody(t *testing.T, body string) {
 	t.Helper()
 	assertRoutedLeafRender(t, body)
-	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`"} {
+	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "Prefer `ws/agent.spawn_playbook` when advertised", "`" + piMCPOnlyContinue + "`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}

@@ -36,7 +36,7 @@ func TestComposeInstructionsWorkerNotesPlacementAndProfiles(t *testing.T) {
 			WSKey:   "child-ws-key",
 			Parent:  &ParentRef{Kind: ParentLead, ReplyID: "parentreply"},
 		}
-		path, err := composeInstructions(t.TempDir(), rec, p, "Spawn system prompt.", block, "")
+		path, err := composeInstructions(t.TempDir(), rec, p, PermissionWorkdirWrite, "Spawn system prompt.", block, "")
 		if err != nil {
 			t.Fatalf("composeInstructions: %v", err)
 		}
@@ -58,7 +58,7 @@ func TestComposeInstructionsWorkerNotesPlacementAndProfiles(t *testing.T) {
 	})
 
 	t.Run("injected for profile without ws tools", func(t *testing.T) {
-		path, err := composeInstructions(t.TempDir(), Record{Profile: "plain"}, Profile{}, "", block, "")
+		path, err := composeInstructions(t.TempDir(), Record{Profile: "plain"}, Profile{}, PermissionWorkdirWrite, "", block, "")
 		if err != nil {
 			t.Fatalf("composeInstructions: %v", err)
 		}
@@ -73,7 +73,7 @@ func TestComposeInstructionsWorkerNotesPlacementAndProfiles(t *testing.T) {
 
 	t.Run("empty block leaves file unchanged and creates no file when otherwise empty", func(t *testing.T) {
 		emptyDir := t.TempDir()
-		path, err := composeInstructions(emptyDir, Record{Profile: "plain"}, Profile{}, "", "", "")
+		path, err := composeInstructions(emptyDir, Record{Profile: "plain"}, Profile{}, PermissionWorkdirWrite, "", "", "")
 		if err != nil {
 			t.Fatalf("composeInstructions: %v", err)
 		}
@@ -83,11 +83,11 @@ func TestComposeInstructionsWorkerNotesPlacementAndProfiles(t *testing.T) {
 
 		p := Profile{WSTools: []string{"git.status"}}
 		rec := Record{Profile: "worker", Root: t.TempDir(), WSKey: "k"}
-		pathA, err := composeInstructions(t.TempDir(), rec, p, "System.", "", "")
+		pathA, err := composeInstructions(t.TempDir(), rec, p, PermissionWorkdirWrite, "System.", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		pathB, err := composeInstructions(t.TempDir(), rec, p, "System.", "   \n  ", "")
+		pathB, err := composeInstructions(t.TempDir(), rec, p, PermissionWorkdirWrite, "System.", "   \n  ", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestSpawnPassesChildRootToWorkerNotesHookAndDegrades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadPaths: %v", err)
 	}
-	if err := wsnote.Write(paths[wsnote.LayerMachine], []wsnote.Record{
+	if _, err := wsnote.Write(paths[wsnote.LayerMachine], []wsnote.Record{
 		{Key: "m.rule", Value: "remote-only", Priority: 5, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 		{Key: "m.private", Value: "lead-only", Priority: 9, WrittenAt: "2026-12-01T00:00:00Z"},
 		{Key: "m.muted", Value: "muted-rule", Priority: 8, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},

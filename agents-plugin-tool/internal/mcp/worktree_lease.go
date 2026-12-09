@@ -38,17 +38,7 @@ type worktreeLease struct {
 // Git when possible. An explicit GIT_DIR or an unresolved .git entry uses Git
 // discovery; --absolute-git-dir keeps that fallback independent of cwd.
 func worktreeAdminDir(ctx context.Context, runner wsgit.Runner, wtPath string) (string, error) {
-	gitDirOverride := os.Getenv("GIT_DIR") != ""
-	// Hosted callers carry their own environment, distinct from the daemon
-	// process. Preserve the same GIT_DIR selection as the runner's git calls.
-	if r, ok := runner.(wsgit.ExecRunner); ok {
-		env := os.Environ()
-		if r.Environ != nil {
-			env = r.Environ()
-		}
-		gitDirOverride = gitDirOverride || newProcEnv(append(env, r.Env...)).get("GIT_DIR") != ""
-	}
-	if !gitDirOverride {
+	if !hasGitDirOverride(runner) {
 		if dir := wsgit.WorktreeAdminDirNoSpawn(wtPath); dir != "" {
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				return dir, nil
@@ -132,4 +122,18 @@ func readWorktreeLeaseFromDir(adminDir string) (*worktreeLease, error) {
 		return nil, fmt.Errorf("parse worktree lease: %v", err)
 	}
 	return &lease, nil
+}
+
+func hasGitDirOverride(runner wsgit.Runner) bool {
+	gitDirOverride := os.Getenv("GIT_DIR") != ""
+	// Hosted callers carry their own environment, distinct from the daemon
+	// process. Preserve the same GIT_DIR selection as the runner's git calls.
+	if r, ok := runner.(wsgit.ExecRunner); ok {
+		env := os.Environ()
+		if r.Environ != nil {
+			env = r.Environ()
+		}
+		gitDirOverride = gitDirOverride || newProcEnv(append(env, r.Env...)).get("GIT_DIR") != ""
+	}
+	return gitDirOverride
 }

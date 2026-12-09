@@ -81,6 +81,80 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     return null;
   }
 
+// Tab-local reading positions survive repeated swaps; DOM references never do.
+var BOARD_READING_STORE = "ws.dashboard.board-anchor.v1", boardReadingCancel = null;
+function boardReadingRows() {
+  try {
+    var rows = JSON.parse(window.sessionStorage.getItem(BOARD_READING_STORE) || "[]");
+    return Array.isArray(rows) ? rows.filter(r => r && typeof r.page === "string" && r.anchor?.v === 1 && typeof r.anchor.key === "string" && Array.isArray(r.anchor.chain) && r.anchor.chain.length <= 3 && r.anchor.chain.every(e => e && Number.isFinite(e.offset) && Number.isFinite(e.rel))).slice(-50) : [];
+  } catch { return []; }
+}
+function boardReadingStore(a) {
+  var page = anchorStoreKey(), rows = boardReadingRows(), row = rows.find(r => r.page === page);
+  if (a) row = { page, anchor: { v: 1, key: a.key, chain: a.chain.map(e => ({ id: e.id || undefined, entry: e.entry || undefined, offset: e.offset, rel: e.rel })), savedAt: Date.now() } };
+  if (!row) return null;
+  rows = rows.filter(r => r.page !== page); rows.push(row);
+  try { window.sessionStorage.setItem(BOARD_READING_STORE, JSON.stringify(rows.slice(-50))); } catch {}
+  return row.anchor;
+}
+function boardReadingSave() {
+  if (boardReadingCancel) return;
+  var col = $("bcol");
+  if (!col || !col.isConnected || !col.clientHeight) return;
+  var a = boardReadingCapture(col);
+  if (!a || !a.key) return;
+  boardReadingStore(a); BoardViewport.storeKey(a.key);
+}
+function boardReadingRestore() {
+  if (location.hash) return false;
+  var a = boardReadingStore(null), col = $("bcol");
+  if (!a || !col) return false;
+  var card = anchorNode(a.key);
+  if (!card) return false;
+  // Select hydrates and mounts the saved card. A single later node jump
+  // supersedes that selection, after boot's layout pass has completed.
+  anchorSelect(card, { keep: true, force: true });
+  if (typeof boardOffsetTake === AF) boardOffsetTake(a.key);
+  if (boardReadingCancel) boardReadingCancel();
+  var g = BoardViewport.generation(), user = anchorUserScroll, observer, queued = false, done = false;
+  var events = ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"];
+  function cancel() {
+    done = true; observer.disconnect();
+    events.forEach(t => window.removeEventListener(t, cancel, true));
+    if (boardReadingCancel === cancel) boardReadingCancel = null;
+  }
+  function attempt() {
+    queued = false;
+    if (done) return;
+    if (g !== BoardViewport.generation() || user !== anchorUserScroll || BoardViewport.selectedKey() !== a.key || location.hash || !col.clientHeight) { cancel(); return; }
+    var target = anchorNode(a.key);
+    if (!target) { cancel(); return; }
+    // Server stubs have no saved entry yet. Keep the chain until the paced
+    // fill installs its body; never finalize a placeholder's numeric offset.
+    if (vpHas(target, "data-wb-stub")) return;
+    if (vpHas(target, "data-wb-virtual")) virtualHydrate(target, { immediate: true });
+    var found = boardReadingResolve(a, col);
+    cancel();
+    if (found) BoardScroll.restoreReading(found.node, found.entry.offset);
+    else {
+      var e = a.chain[a.chain.length - 1];
+      if (e) BoardScroll.restoreReading(target, e.offset + e.rel);
+    }
+  }
+  function schedule() {
+    if (done || queued) return;
+    queued = true; requestAnimationFrame(attempt);
+  }
+  // Event-driven while the response is pending: no idle polling or frame loop.
+  observer = new MutationObserver(schedule);
+  observer.observe(col, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-wb-stub", "data-wb-virtual"] });
+  boardReadingCancel = cancel;
+  events.forEach(t => window.addEventListener(t, cancel, { capture: true, passive: true }));
+  if (typeof sessionScoped === AF) sessionScoped(cancel);
+  schedule();
+  return true;
+}
+
 const aCls = (e, k) => !!e?.classList?.contains(k);
 function anchorToolbarFace() { var b = window.WsCards?.toolbar?.(); return (b && (b.firstElementChild || b)) || null; }
 function anchorRailInset() { return anchorSized.bar ? anchorSized.bar + 6 : anchorSized.inset; }
@@ -267,7 +341,11 @@ function anchorInit() {
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
-  anchorSettle();
+  doc.addEventListener("ws-board-scroll-idle", boardReadingSave);
+  if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("ws-board-scroll-idle", boardReadingSave));
+  // History setup may already publish a default reading card before this
+  // boot hook. Restore once here, independently of that provisional selection.
+  if (!boardReadingRestore()) anchorSettle();
   if (typeof boardDialInit === AF) boardDialInit();
   var bv = BoardViewport, fr = virtualReconcile;
   window.WsBoardAnchor = {

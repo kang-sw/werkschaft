@@ -19,6 +19,8 @@ const (
 // State is one conversation as the REST routes report it. It never carries
 // the ws session key.
 type State struct {
+	ApprovalStrategy          ApprovalStrategy `json:"approval_strategy,omitempty"`
+	ApprovalStrategyEffective ApprovalStrategy `json:"approval_strategy_effective,omitempty"`
 	// Transition is captured at an observed lifecycle edge, never reconstructed on replay.
 	Transition *LifecycleTransition `json:"-"`
 	// ID is the conversation's reply-id: its session directory's name and
@@ -174,6 +176,10 @@ type State struct {
 	// Tier is a spawned conversation's capability tier, when its spawner
 	// chose the model by one.
 	Tier string `json:"tier,omitempty"`
+	// InjectedPromptBytes is the byte length of the Werkschaft-composed system
+	// prompt injected at the conversation's latest process launch, resume, or
+	// rotation. Additive T0 field so cold closedSummary preserves it.
+	InjectedPromptBytes int `json:"injected_prompt_bytes,omitempty"`
 	// ActiveMs excludes the current turn; TurnStartedAt is set only while it runs.
 	ActiveMs      int64 `json:"active_ms,omitempty"`
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
@@ -249,7 +255,7 @@ func (r *Runner) closedRecordState(rec Record) State {
 
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, ActiveMs: rec.ActiveMs}
+	st := State{ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion

@@ -170,8 +170,8 @@ func TestClaudeArgsAgentWorkerRemovesSubagents(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, ok := flagValue(args, "--disallowedTools"); !ok || got != "Agent,Task,Skill" {
-				t.Fatalf("--disallowedTools = %q (present %v), want Agent,Task,Skill: %v", got, ok, args)
+			if got, ok := flagValue(args, "--disallowedTools"); !ok || got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,Skill" {
+				t.Fatalf("--disallowedTools = %q (present %v), want Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,Skill: %v", got, ok, args)
 			}
 			if got, _ := flagValue(args, "--tools"); got != strings.Join(tools, ",") {
 				t.Fatalf("--tools = %q, want the profile's %v", got, tools)
@@ -180,6 +180,140 @@ func TestClaudeArgsAgentWorkerRemovesSubagents(t *testing.T) {
 				t.Fatalf("--disallowedTools must precede the allowlist: %v", args)
 			}
 		})
+	}
+}
+
+// TestClaudeArgsRemovesNativeCoordinationTools: every hosted Claude session
+// that removes the native subagent tool - a hosted lead and an agent.spawn
+// child alike - also removes Claude's native coordination tools
+// (claudeNativeCoordinationTools), so neither can list another session's
+// agents or message them directly, bypassing the ws mailbox. The builtin
+// worker profile's --tools never lists them, and a session that keeps the
+// subagent tool (the tracker support profile) keeps them too.
+func TestClaudeArgsRemovesNativeCoordinationTools(t *testing.T) {
+	for _, name := range claudeNativeCoordinationTools {
+		for _, tool := range AgentClaudeTools {
+			if ToolBase(tool) == name {
+				t.Fatalf("the worker profile's --tools must never list %s", name)
+			}
+		}
+	}
+
+	lead := StartSpec{Root: t.TempDir(), Dir: t.TempDir(), Env: []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()},
+		Profile: Profile{Backend: BackendClaude, Lead: true},
+		Lead:    &LeadSpec{}, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Lead: true})}
+	args, err := claudeArgs(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := flagValue(args, "--disallowedTools")
+	for _, name := range claudeNativeCoordinationTools {
+		if !strings.Contains(got, name) {
+			t.Fatalf("a hosted lead's --disallowedTools = %q must remove %s", got, name)
+		}
+	}
+
+	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+AgentWorkerProfile(BackendClaude)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := StartSpec{Root: "/work", Profile: p, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Profile: AgentWorkerProfile(BackendClaude)})}
+	if args, err = claudeArgs(worker); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = flagValue(args, "--disallowedTools")
+	for _, name := range claudeNativeCoordinationTools {
+		if !strings.Contains(got, name) {
+			t.Fatalf("a worker's --disallowedTools = %q must remove %s", got, name)
+		}
+	}
+	if tools, _ := flagValue(args, "--tools"); strings.Contains(tools, "ListAgents") || strings.Contains(tools, "SendMessage") || strings.Contains(tools, "TeamCreate") {
+		t.Fatalf("a worker's --tools = %q must not list a coordination tool", tools)
+	}
+
+	support, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+SupportProfileClaude])
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := StartSpec{Root: "/work", Profile: support, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Profile: SupportProfileClaude})}
+	if args, err = claudeArgs(spec); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = flagValue(args, "--disallowedTools"); got != "Skill" {
+		t.Fatalf("the support profile keeps the native tool and the coordination tools: --disallowedTools = %q", got)
+	}
+}
+
+// TestClaudeArgsRemovesNativeRedundantTools: every hosted Claude session
+// that removes the native subagent tool - a hosted lead and an agent.spawn
+// child alike - also removes the native tools that overlap ws tooling
+// (claudeNativeRedundantTools), so neither can schedule wake-ups or cron
+// jobs, ask its own question, report findings, or notify outside the ws
+// servers that own the routing, recording, and authority. The builtin
+// worker profile's --tools never lists them, and a session that keeps the
+// subagent tool (the tracker support profile) keeps them too.
+func TestClaudeArgsRemovesNativeRedundantTools(t *testing.T) {
+	for _, name := range claudeNativeRedundantTools {
+		for _, tool := range AgentClaudeTools {
+			if ToolBase(tool) == name {
+				t.Fatalf("the worker profile's --tools must never list %s", name)
+			}
+		}
+	}
+
+	lead := StartSpec{Root: t.TempDir(), Dir: t.TempDir(), Env: []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()},
+		Profile: Profile{Backend: BackendClaude, Lead: true},
+		Lead:    &LeadSpec{}, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Lead: true})}
+	args, err := claudeArgs(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := flagValue(args, "--disallowedTools")
+	for _, name := range claudeNativeRedundantTools {
+		if !strings.Contains(got, name) {
+			t.Fatalf("a hosted lead's --disallowedTools = %q must remove %s", got, name)
+		}
+	}
+
+	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+AgentWorkerProfile(BackendClaude)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := StartSpec{Root: "/work", Profile: p, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Profile: AgentWorkerProfile(BackendClaude)})}
+	if args, err = claudeArgs(worker); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = flagValue(args, "--disallowedTools")
+	for _, name := range claudeNativeRedundantTools {
+		if !strings.Contains(got, name) {
+			t.Fatalf("a worker's --disallowedTools = %q must remove %s", got, name)
+		}
+	}
+	if tools, _ := flagValue(args, "--tools"); tools != "" {
+		listed := strings.Split(tools, ",")
+		for _, name := range claudeNativeRedundantTools {
+			if slices.Contains(listed, name) {
+				t.Fatalf("a worker's --tools = %q must not list a redundant tool", tools)
+			}
+		}
+	}
+
+	support, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+SupportProfileClaude])
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := StartSpec{Root: "/work", Profile: support, WSMCP: &MCPCommand{Command: "/bin/ws-mcp"},
+		RemoveSubagents: RemovesSubagents(Record{Backend: BackendClaude, Profile: SupportProfileClaude})}
+	if args, err = claudeArgs(spec); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = flagValue(args, "--disallowedTools"); got != "Skill" {
+		t.Fatalf("the support profile keeps the native tool and the redundant tools: --disallowedTools = %q", got)
 	}
 }
 

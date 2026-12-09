@@ -1,0 +1,6 @@
+{{/* A permission_denied entry is a refusal the harness's native classifier
+already made: nothing waits, so the row is a note with no Allow or Deny and
+never opens an approval. It names the tool, the command, the classifier's
+reason, and the child it came from, and says the user answers in the next
+reply. */}}
+{{define "permdenial"}}{{with .PermissionDenial}}<div class="d-pdeny" role="note" data-entry="{{$.Key}}" data-permission-denied="1"{{with .ChildID}} data-child="{{.}}"{{end}}{{with $.AtRFC}} data-at="{{.}}"{{end}}><span class="row-icon d-pdeny-mk">{{icon "lock"}}</span><span class="row-content d-pdeny-body"><span class="d-pdeny-hd"><b>{{t "entry.permdenied"}}</b>{{with .Tool}}<code class="d-pdeny-tool" title="{{.}}">{{toolName .}}</code>{{end}}{{if or .ChildLabel .ChildID}}<span class="d-pdeny-child" title="{{.ChildID}}">{{t "entry.permdenied.child" (or .ChildLabel .ChildID)}}</span>{{end}}</span>{{with .Command}}<code class="d-pdeny-cmd">{{.}}</code>{{end}}{{if or .ReasonType .Reason .Message}}<span class="d-pdeny-why">{{with .ReasonType}}<span class="d-pdeny-kind">{{.}}</span>{{end}}{{with .Reason}}<span>{{.}}</span>{{end}}{{with .Message}}<span>{{.}}</span>{{end}}</span>{{end}}<span class="d-pdeny-next">{{t "entry.permdenied.next"}}</span></span><span class="row-time">{{template "clock" $.At}}</span></div>{{end}}{{end}}

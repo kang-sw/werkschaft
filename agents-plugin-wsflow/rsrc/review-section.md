@@ -6,7 +6,7 @@
 
 - When given both a range (`base..head`) and a branch, the range wins; ranges need no checkout and make config optional.
 - For a branch or no argument, read `ai-docs/_review.local.md` (else `{{.McpNamespace}}/playbook.read(name: "review-config")` first). Record the branch, fetch and check out per Remote, offer to restore afterwards, and review `<merge-base>..<head>`.
-- Run `git.diff(mode: "stat")` over the target: stop on blocked paths and offer removal or abandonment; present checklist items together.
+- Run `{{.McpNamespace}}/git.diff(mode: "stat", range: "<base>..<head>")` over the resolved target range: stop on blocked paths and offer removal or abandonment; present checklist items together.
 - Set `Release gate: yes` **only** when invoked by Ship's gate; else `no`.
 
 ### Review
@@ -14,7 +14,7 @@
 Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with child-spawn capability (or render and run it yourself if a higher tier is needed, routing asks to the user).
 
 ```text
-Scenario: branch | range. Range: <base>..<head>. Config: <path> | none.
+Scenario: branch | range. Mode: full | lite (default full; range always full). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
 Retry: <prior findings artifact and prior reviewed SHA> | none.

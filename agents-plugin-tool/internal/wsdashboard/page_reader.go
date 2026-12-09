@@ -426,7 +426,13 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		inputs.contacts = len(page.Contacts) > 0
 	}
 	// After the ring read: a lazily pinned ring seeds its accumulator on load.
-	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)))
+	var injectedPromptBytes int
+	if hasRecordHost {
+		if record, ok := recordHost.AgentRecord(replyID); ok {
+			injectedPromptBytes = record.InjectedPromptBytes
+		}
+	}
+	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
 	view := buildSessionView(in)
 	if r.tiers != nil {
 		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {

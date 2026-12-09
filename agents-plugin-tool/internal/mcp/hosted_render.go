@@ -39,8 +39,13 @@ type HostedRender struct {
 	DirectTools          []string
 	ExecCutover          string
 	DashboardControl     bool
-	Boards               *WhiteboardStores
-	Records              AgentRecordReader
+	// WorkerForwards reports whether a worker launch will receive a forwarding
+	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
+	// projects the worker's forwarding agent.* surface without receiving any
+	// bearer secret.
+	WorkerForwards bool
+	Boards         *WhiteboardStores
+	Records        AgentRecordReader
 }
 
 type emptyRecordReader struct{}
@@ -73,7 +78,10 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	if records == nil {
 		records = emptyRecordReader{}
 	}
-	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records})
+	// Match the caller connection's registry without granting the render server
+	// the runner's spawning interface. Plain record readers keep builtin policy.
+	backends, _ := records.(AgentBackendRegistry)
+	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends})
 	// The harness is declared here, not detected: a name the detection list
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.
@@ -90,6 +98,9 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	s.descriptorResolved = true
 	if render.ExecCutover != "" {
 		s.execCutover = render.ExecCutover
+	}
+	if render.WorkerForwards && !stripWorker {
+		s.renderWorkerForwards = true
 	}
 	if render.DashboardControl {
 		s.dashboardControlEffective = true

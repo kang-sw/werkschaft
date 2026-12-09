@@ -42,6 +42,11 @@ func (s *Server) readOnlyAuthority() bool {
 	return wsagent.PermissionLevel(strings.TrimSpace(s.getenv(wsagent.EnvPermissionLevel))) == wsagent.PermissionReadOnly
 }
 
+// isNativeAuto consults only the daemon's live token binding.
+func (s *Server) isNativeAuto() bool {
+	return s != nil && s.approvalStrategy != nil && s.approvalStrategy() == string(wsagent.ApprovalStrategyNativeAuto)
+}
+
 // readOnlyChildSafeRefusal is shared by ws/do execution and its discovery
 // surfaces. Non-code-mode ws/call retains its existing permission contract.
 func (s *Server) readOnlyChildSafeRefusal(name string) string {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -150,7 +151,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	// Hosted leads with playbook commands and agent.spawn children delegate
 	// through the daemon, where their effective tool surface allows it.
 	daemonAgents := false
-	if s.agentListed() && s.toolAllowed("agent.spawn") && s.toolAllowed("mailbox.send") {
+	if s.agentListed() && s.toolAllowed("agent.spawn") {
 		if (s.connectionOf(harness).ClientDaemonAgents && s.clientPiDaemonAgents()) || descriptor.playbookCommands {
 			daemonAgents = true
 		} else if callerKey != "" {
@@ -222,6 +223,17 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		}
 	}
 
+	if name == "fresh-reader-audit" && slices.Contains(pb.Meta.Variables, "AuditScope") {
+		if _, ok := callerContext["AuditScope"]; !ok {
+			withDefault := make(map[string]string, len(callerContext)+1)
+			for k, v := range callerContext {
+				withDefault[k] = v
+			}
+			withDefault["AuditScope"] = "none specified"
+			callerContext = withDefault
+		}
+	}
+
 	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
 	if err != nil {
 		return "", "", err
@@ -237,7 +249,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			body = spawnOnlyManual(body, s.runtimeNamespace(), policy.AvoidSameHarnessSpawn)
 		}
 	}
-	if pb.Meta.Delegates {
+	if pb.Meta.Delegates && pb.Meta.Mailbox {
 		spawnedWith := ""
 		if nativeFirst {
 			spawnedWith = s.runtimeNamespace() + "/agent.spawn` or `" + s.runtimeNamespace() + "/agent.spawn_playbook"
@@ -247,7 +259,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 
 	// Unit 1: render-minted child key — only when caller is lead (mintRoot != "").
 	if strings.TrimSpace(mintRoot) != "" {
-		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok {
+		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok && !(daemonAgents && childScope == roleDelegate) {
 			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey})
 			if err != nil {
 				return "", "", fmt.Errorf("mint child session key: %w", err)
@@ -264,13 +276,12 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			// A worker-role child of a daemon agent.spawn caller holds two keys:
 			// the delegate-scoped spawn key its system prompt names (which its
 			// todo, agenda and compaction restore are bound to) and this
-			// lead-scoped key. The lead-scoped key reaches only the lead-only
-			// tools the spawn key is refused. Every other role, and a
-			// native-subagent caller whose spliced key is the only key, keeps
-			// the single-key wording; a sublead must use its key for every call.
+			// lead-scoped key for tools needing that additional scope.
+			// Hosted delegates use only the runner key; native renders keep
+			// the rendered key as their single credential.
 			keyUse := "Use this key in all ws tool calls."
-			if daemonAgents && strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == "worker" {
-				keyUse = "Your system prompt's spawn key is your session key for every ws call; use this lead-scoped key only for a lead-only tool the spawn key is refused (for example `tickets.sage_stamp`)."
+			if daemonAgents && childScope == roleLead {
+				keyUse = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 			}
 			body = playbookCredential(childKey, keyUse) + body
 		}
@@ -288,8 +299,14 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		return "", "", err
 	}
 
+	if !selfExecuted && !pb.Meta.Delegates {
+		body = wsagent.PlaybookNoDelegatesMarker + "\n" + body
+	}
 	if !selfExecuted && !pb.Meta.Mailbox {
 		body = wsagent.PlaybookNoMailboxMarker + "\n" + body
+	}
+	if !selfExecuted && pb.Meta.NoRepoContext {
+		body = wsagent.PlaybookNoRepoContextMarker + "\n" + body
 	}
 
 	// A daemon-agent caller is recommended the playbook's role tier, which

@@ -14,6 +14,16 @@ import (
 // addApproval records a waiting tool permission prompt; the session shows
 // as awaiting approval while any waits.
 func (c *conv) addApproval(a ApprovalRequest, quiet bool) {
+	if !c.rec.Lead && c.replaying && (c.launchedNativeAuto || c.activeMode == "auto" || a.DecisionReasonType == "classifier") {
+		c.setStatus(func() {
+			if c.reattachPendingDeny == nil {
+				c.reattachPendingDeny = map[string]ApprovalRequest{}
+			}
+			c.reattachPendingDeny[a.ID] = a
+		})
+		return
+	}
+
 	for _, have := range c.approvals {
 		if have.ID == a.ID {
 			return
@@ -58,6 +68,23 @@ func (c *conv) addApproval(a ApprovalRequest, quiet bool) {
 		// Refused before it is published, ahead of bypass and worker
 		// auto-approval: nobody decides it.
 		return
+	}
+	// Workers isolate setting sources: every live can_use_tool under native
+	// auto must reach the root, before either bypass or worker auto-approval.
+	if !quiet && !c.replaying && !c.rec.Lead {
+		if c.isLaunchedNativeAuto() {
+			if c.heldNativeAutoNeedsRelaunch() {
+				c.dirtyPermission = true
+				c.denyChildApproval(a, "Approval denied: the held auto process requires a permission relaunch.")
+				return
+			}
+			c.foldChildApproval(a)
+			return
+		}
+		if a.DecisionReasonType == "classifier" {
+			c.denyChildApproval(a, "Approval denied automatically after daemon restart.")
+			return
+		}
 	}
 	if rec := c.record(); !quiet && !c.replaying && !c.cutoverRejects(a.Tool) && (rec.agyBypass() || c.cutoverAutoApproves(rec, a)) {
 		// Bypass answers before the prompt is published: the page must not
@@ -113,7 +140,7 @@ const actionNeededTool = "prompt"
 // works. The wait shows after actionGrace, and ends with the state, with a
 // prompt's arrival, or with the process.
 func (c *conv) checkAction(quiet bool) {
-	if c.harnessState == HarnessWaiting && len(c.approvals) == 0 && c.proc != nil {
+	if c.harnessState == HarnessWaiting && len(c.approvals) == 0 && len(c.foldedApprovals) == 0 && c.proc != nil {
 		if c.actionNeeded == "" && c.actionTimer == nil && !quiet {
 			c.actionTimer = time.NewTimer(actionGrace)
 		}
@@ -131,7 +158,7 @@ func (c *conv) checkAction(quiet bool) {
 
 // actionDue shows the wait once its grace has passed.
 func (c *conv) actionDue() {
-	if c.harnessState != HarnessWaiting || len(c.approvals) > 0 || c.proc == nil || c.actionNeeded != "" {
+	if c.harnessState != HarnessWaiting || len(c.approvals) > 0 || len(c.foldedApprovals) > 0 || c.proc == nil || c.actionNeeded != "" {
 		return
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: the harness waits on the user (requires_action) with no permission prompt to answer\n", c.rec.ReplyID)

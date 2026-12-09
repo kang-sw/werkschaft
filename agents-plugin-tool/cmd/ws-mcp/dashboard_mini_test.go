@@ -473,12 +473,17 @@ func TestMiniCatalogChildLifecycleWarmsLeadWithTickerHeld(t *testing.T) {
 }
 
 func TestMiniWiringReleasesStartupSnapshot(t *testing.T) {
-	_, _, wiring := startMiniWiringFixture(t, t.TempDir())
+	_, runner, wiring := startMiniWiringFixture(t, t.TempDir())
 	if wiring.snap != nil {
 		t.Fatal("miniChatWiring retained startup metadata snapshot after start")
 	}
-	aborted := &miniChatWiring{}
-	aborted.bind(nil, nil, &wsmeta.Snapshot{})
+	store, err := wsmeta.Open(t.TempDir(), wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	aborted := &miniChatWiring{runner: runner, host: &proxyHost{}, log: io.Discard}
+	aborted.bind(nil, store, &wsmeta.Snapshot{})
 	if aborted.snap == nil {
 		t.Fatal("expected bind to stage startup snapshot before start")
 	}

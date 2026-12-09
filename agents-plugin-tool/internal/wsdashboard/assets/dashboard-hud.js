@@ -1,5 +1,4 @@
   // --- compact horizontal icon org-chart HUD -------------------------------
-  var HUD_HARNESS_LABEL = { claude: "Cl", codex: "Co", agy: "Ag", werk: "Wk" };
   var HUD_HARNESS_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", werk: "werk" };
   var HUD_STATE_KEYS = {
     thinking: "js.hud.state.thinking",
@@ -86,7 +85,7 @@
     var btn = doc.createElement("button"); btn.type = "button"; btn.className = "hud-node";
     var ring = doc.createElement("span"); ring.className = "hud-ring";
     animationRingSvg(ring, false);
-    var emb = doc.createElement("span"); emb.className = "hud-emblem";
+    var emb = doc.createElement("span"); emb.className = "hud-emblem hb";
     btn.appendChild(ring); btn.appendChild(emb);
     slot.appendChild(btn);
     wrap.appendChild(slot);
@@ -128,7 +127,6 @@
     if (node.native) btn.setAttribute("data-native", "1"); else btn.removeAttribute("data-native");
     btn.setAttribute("aria-label", label + " (" + (HUD_HARNESS_NAME[harness] || harness || "?") + ", " + hudStateText(state, node.holdingShell) + ")");
     if (harness) emb.setAttribute("data-h", harness); else emb.removeAttribute("data-h");
-    emb.textContent = HUD_HARNESS_LABEL[harness] || "??";
     animationRingSvg(ring, !!HUD_ANIMATION_STATE_KEY[state]);
     if (ANIMATION_PERIOD_MS[state]) animationPhaseDelay(ring, ANIMATION_PERIOD_MS[state], node.id || "", HUD_ANIMATION_STATE_KEY[state] || state, moved);
     else if (oldState !== state) { ring.style.setProperty("--ws-phase", ""); ring.wsAnimationStamp = ""; }
@@ -674,7 +672,10 @@
       var seen = Object.create(null);
       hudXkRoots = hud.roots.length;
       hudXkOwners = hudXk && hudXkRoots ? XB.byOwner(hudXk.groups()) : new Map();
-      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen, hudXkOwners.get(rid), null, "");
+      // Lead-owned groups key on the session reply-id the page script holds as
+      // its rid global (data-rid); read it defensively so the fragment also
+      // evaluates where that global is absent instead of throwing.
+      hudReconcile(rootsEl, hud.roots, existing, ownMeta, "", seen, typeof rid !== "undefined" ? hudXkOwners.get(rid) : null, null, "");
       Object.keys(hudRegistry).forEach(function (id) { if (!seen[id]) delete hudRegistry[id]; });
       hudUpdateFolded(rootsEl, hud.roots.length > 0 ? hud.folded : 0);
     }
