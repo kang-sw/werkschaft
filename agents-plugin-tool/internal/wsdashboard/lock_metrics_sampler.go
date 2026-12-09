@@ -1,0 +1,163 @@
+package wsdashboard
+
+import (
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsostelemetry"
+)
+
+const (
+	lockMetricsReuse  = time.Second
+	lockMetricsIdle   = 60 * time.Second
+	lockMetricsCoarse = 5 * time.Second
+	lockMetricsFine   = 1500 * time.Millisecond
+)
+
+// The timer seam covers cadence changes and the exact modal idle deadline.
+// Host handles remain open across idle periods and close only with the daemon.
+type lockMetricsTimer interface {
+	C() <-chan time.Time
+	Reset(time.Duration) bool
+	Stop() bool
+}
+type lockMetricsRealTimer struct{ *time.Timer }
+
+func (t lockMetricsRealTimer) C() <-chan time.Time { return t.Timer.C }
+
+type lockMetricsClock struct {
+	now   func() time.Time
+	timer func(time.Duration) lockMetricsTimer
+}
+
+func realLockMetricsClock() lockMetricsClock {
+	return lockMetricsClock{time.Now, func(d time.Duration) lockMetricsTimer {
+		return lockMetricsRealTimer{time.NewTimer(d)}
+	}}
+}
+
+// Entries are host-neutral: a later remote source can allocate an entry and
+// ring lazily, and publish status/errors without changing local ownership.
+type lockMetricsEntry struct {
+	ring      *wsostelemetry.Ring
+	latest    wsostelemetry.HostSample
+	sampledAt time.Time
+	status    string
+	err       string
+	slots     map[string]lockMetricsSlot
+}
+type lockMetricsCacheKey struct {
+	scope  string
+	window time.Duration
+}
+type lockMetricsCached struct {
+	at     time.Time
+	answer lockMetricsResponse
+}
+type lockMetricsManager struct {
+	mu      sync.Mutex
+	sampler wsostelemetry.Sampler
+	clock   lockMetricsClock
+	hosts   map[string]*lockMetricsEntry
+	cache   map[lockMetricsCacheKey]lockMetricsCached
+	deltas  *wsostelemetry.SlotDeltas
+	modalAt time.Time
+	active  chan struct{}
+	done    chan struct{}
+	closed  bool
+	// The instance-local adapter lets tests supply a projection and counters
+	// without real lock processes, while retaining the actual lock view mapping.
+	projection func(*wslockview.Projector) lockMetricsProjector
+}
+
+func newLockMetricsManager(s wsostelemetry.Sampler, c lockMetricsClock) *lockMetricsManager {
+	return &lockMetricsManager{
+		sampler: s, clock: c,
+		hosts: map[string]*lockMetricsEntry{lockMetricsLocalHost: {
+			ring:   wsostelemetry.NewRing(wsostelemetry.RingBucket, wsostelemetry.RingCapacity),
+			status: lockHostUnavailable, slots: map[string]lockMetricsSlot{},
+		}},
+		cache:  make(map[lockMetricsCacheKey]lockMetricsCached),
+		deltas: wsostelemetry.NewSlotDeltas(), active: make(chan struct{}, 1), done: make(chan struct{}),
+	}
+}
+
+// cadenceLocked also evicts modal-only state. It is called before a request
+// reactivates the modal, so an overdue poll cannot reuse old slot baselines.
+func (m *lockMetricsManager) cadenceLocked(now time.Time) time.Duration {
+	if m.modalAt.IsZero() {
+		return lockMetricsCoarse
+	}
+	remaining := lockMetricsIdle - now.Sub(m.modalAt)
+	if remaining <= 0 {
+		m.modalAt = time.Time{}
+		m.deltas.Reset()
+		m.hosts[lockMetricsLocalHost].slots = map[string]lockMetricsSlot{}
+		for key := range m.cache {
+			if key.scope == lockMetricsScopeModal {
+				delete(m.cache, key)
+			}
+		}
+		return lockMetricsCoarse
+	}
+	return min(lockMetricsFine, remaining)
+}
+
+// run samples only the host. It never consults lock state or per-slot usage.
+func (m *lockMetricsManager) run(stop <-chan struct{}) {
+	defer close(m.done)
+	timer := m.clock.timer(lockMetricsCoarse)
+	defer timer.Stop()
+	fine := false
+	for {
+		select {
+		case <-stop:
+			return
+		case <-m.active:
+			m.mu.Lock()
+			delay := m.cadenceLocked(m.clock.now())
+			m.mu.Unlock()
+			if !fine && delay < lockMetricsCoarse {
+				timer.Reset(delay)
+				fine = true
+			}
+		case <-timer.C():
+			// Check stop before starting another sample if shutdown and a tick race.
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			m.mu.Lock()
+			now := m.clock.now()
+			delay := m.cadenceLocked(now)
+			m.takeHostLocked(now, true)
+			m.mu.Unlock()
+			fine = delay < lockMetricsCoarse
+			timer.Reset(delay)
+		}
+	}
+}
+
+func (m *lockMetricsManager) takeHostLocked(now time.Time, disk bool) wsostelemetry.HostSample {
+	s := m.sampler.Sample(now, disk)
+	if disk {
+		h := m.hosts[lockMetricsLocalHost]
+		h.latest, h.sampledAt, h.status = s, now, s.Status
+		h.ring.Put(wsostelemetry.SeriesPoint{TS: now.UnixMilli(), CPUPct: tenth(s.CPUPct),
+			MemPct: tenth(s.MemPct), DiskReadBps: tenth(s.DiskReadBps), DiskWriteBps: tenth(s.DiskWriteBps)})
+	}
+	return s
+}
+
+// close runs after the loop has joined. The mutex also fences any last HTTP
+// request from sampling a closed OS handle during bounded server shutdown.
+func (m *lockMetricsManager) close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.closed {
+		m.closed = true
+		_ = m.sampler.Close()
+	}
+}
