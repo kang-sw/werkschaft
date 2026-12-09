@@ -1355,6 +1355,68 @@ test('24h telemetry: pixel-bounded selection retains extrema, outside boundaries
   assert.equal((d.match(/M/g) || []).length, 2, 'decimation never bridges explicit or timestamp gaps');
 });
 
+test('24h flat telemetry retains every short segment between multiple gaps inside one bucket', () => {
+  const { env } = telemetryEnv();
+  const flat = Array.from({ length: 17280 }, (_, i) => ({
+    ts: i * 5000, cpu_pct: 50, mem_pct: 50, disk_read_bps: 0, disk_write_bps: 0,
+  }));
+  const full = { viewStart: 0, viewEnd: 86400000, total: 86400000 };
+  for (const lastGap of [80, 23, 22]) {
+    const series = flat.slice();
+    series[20] = series[lastGap] = null;
+    for (const pixels of [1, 100, 500]) {
+      const selected = env.lkSeriesWindow(series, full, pixels);
+      for (const i of [19, 21, lastGap - 1, lastGap + 1]) {
+        assert.ok(selected.some(p => p.ts === flat[i].ts),
+          'keep segment endpoint ' + i + ' with gaps 20/' + lastGap + ' at ' + pixels + 'px');
+      }
+      const middle = selected.filter(p => p.ts >= 105000 && p.ts <= flat[lastGap - 1].ts);
+      assert.ok(middle.length >= (lastGap === 22 ? 1 : 2), 'keep the flat middle interval');
+      assert.equal(middle[0].ts, flat[21].ts);
+      assert.equal(middle.at(-1).ts, flat[lastGap - 1].ts);
+      for (const key of ['cpu_pct', 'mem_pct', 'io']) {
+        const line = env.lkSeriesPath(selected, key, full, 100, false, true);
+        const area = env.lkSeriesPath(selected, key, full, 100, true, true);
+        assert.equal((line.match(/M/g) || []).length, 3, key + ' retains all three disconnected segments');
+        assert.equal((area.match(/Z/g) || []).length, 3, key + ' closes each retained area separately');
+      }
+    }
+  }
+  // The same failure must remain covered for real timestamp gaps, not just null sentinels.
+  const timestamps = flat.filter((p, i) => !(i >= 20 && i <= 25 || i >= 80 && i <= 85));
+  const selected = env.lkSeriesWindow(timestamps, full, 100);
+  for (const i of [19, 26, 79, 86]) assert.ok(selected.some(p => p.ts === flat[i].ts));
+  assert.equal((env.lkSeriesPath(selected, 'cpu_pct', full, 100, false, true).match(/M/g) || []).length, 3);
+});
+
+test('gap-boundary index limits selection work to the visible segments and preserves viewport outside points', () => {
+  const { env } = telemetryEnv();
+  const series = Array.from({ length: 17280 }, (_, i) => i % 80 === 20 ? null : ({
+    ts: i * 5000, cpu_pct: 50, mem_pct: 50, disk_read_bps: 0, disk_write_bps: 0,
+  }));
+  const index = env.lkSeriesIndexed(series);
+  const edges = index.edges, points = index.points;
+  assert.equal(edges.length, 432, 'both sides of all 216 gaps are indexed once');
+  let rawReads = 0, edgeReads = 0;
+  const count = (values, onRead) => new Proxy(values, {
+    get(target, key) { if (/^\d+$/.test(String(key))) onRead(); return target[key]; },
+  });
+  index.points = count(points, () => rawReads++);
+  index.edges = count(edges, () => edgeReads++);
+  const b = { viewStart: 85800001, viewEnd: 86390001, total: 590000 };
+  const selected = env.lkSeriesWindow(series, b, 1);
+  const visibleEdges = edges.filter(p => p.ts >= b.viewStart && p.ts <= b.viewEnd);
+  for (const edge of visibleEdges) assert.ok(selected.includes(edge), 'every visible segment boundary survives');
+  assert.ok(rawReads < 100, 'binary sample boundaries, not a retained-history scan: ' + rawReads);
+  assert.ok(edgeReads < 100, 'binary edge boundaries plus visible endpoints, not all 432 edges: ' + edgeReads);
+  assert.ok(selected.length <= 16 + 16 * Math.ceil(Math.log2(series.length)) + visibleEdges.length + 2);
+  const left = points.filter(p => p.ts < b.viewStart).at(-1);
+  const right = points.find(p => p.ts > b.viewEnd);
+  assert.equal(selected[0], left);
+  if (right) assert.equal(selected.at(-1), right);
+  assert.equal(new Set(selected).size, selected.length, 'deduplicate endpoints already retained by an envelope');
+});
+
 test('telemetry accepts hosts-only and pill-only shapes and renders local pill values from either', async () => {
   const payloads = [
     { hosts: { local: { cpu_pct: 20, mem_pct: 53.1 }, w5090: { status: 'unavailable' } } },

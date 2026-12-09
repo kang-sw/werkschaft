@@ -279,8 +279,8 @@
     });
   }
   // Build a bounded min/max pyramid once per response, never during gestures.
-  // Each bucket retains its endpoints and extrema for all three series.
-  // Segment IDs prevent decimation from bridging missing samples or real gaps.
+  // Buckets retain extrema; a separate ordered edge index retains every gap
+  // boundary, including flat segments that would otherwise lose all vertices.
   var LK_GRAPH_KEYS = ["cpu_pct", "mem_pct", "io"];
   function lkSeriesEnvelope(points) {
     if (points.length <= 2) return points;
@@ -315,7 +315,14 @@
       for (var i = 0; i < level.length; i += 2) next.push(lkSeriesEnvelope(level[i].concat(level[i + 1] || [])));
       levels.push(next); level = next;
     }
-    cached = { points: points, levels: levels };
+    var edges = [];
+    for (var j = 1; j < points.length; j++) {
+      var before = points[j - 1], after = points[j];
+      if (!LK_GRAPH_KEYS.some(function (key) { return before._lkSegments[key] !== after._lkSegments[key]; })) continue;
+      if (edges[edges.length - 1] !== before) edges.push(before);
+      edges.push(after);
+    }
+    cached = { points: points, levels: levels, edges: edges };
     lkSeriesCache.set(series, cached);
     return cached;
   }
@@ -328,8 +335,8 @@
     }
     return lo;
   }
-  // O(log(samples) + pixels) selection, including the immediate outside points.
-  // Aligned pyramid buckets keep full-day extrema without scanning that day.
+  // O(log(samples) + pixels + visible segment boundaries), with one outside
+  // point at each viewport edge. Neither index scans history during gestures.
   function lkSeriesWindow(series, b, pixels) {
     var index = lkSeriesIndexed(series), points = index.points, n = points.length;
     var lo = lkSeriesLower(points, b.viewStart, false), hi = lkSeriesLower(points, b.viewEnd, true);
@@ -343,7 +350,18 @@
       i += step;
     }
     if (hi < n) out.push(points[hi]);
-    return out;
+    // Extrema alone can omit an entire constant-valued interval between gaps.
+    // Merge its exact endpoints from the edge index without sorting or scanning
+    // off-screen boundaries. Rendering every interval costs its own endpoints.
+    var edges = index.edges, from = lkSeriesLower(edges, b.viewStart, false), end = lkSeriesLower(edges, b.viewEnd, true);
+    if (from === end) return out;
+    var merged = [], at = 0;
+    while (at < out.length || from < end) {
+      var left = out[at], right = from < end ? edges[from] : null;
+      if (!right || left && left._lkIndex < right._lkIndex) merged.push(out[at++]);
+      else { merged.push(edges[from++]); if (left === right) at++; }
+    }
+    return merged;
   }
   function lkSeriesNearest(series, ts) {
     var points = lkSeriesIndexed(series).points, i = lkSeriesLower(points, ts, false);
