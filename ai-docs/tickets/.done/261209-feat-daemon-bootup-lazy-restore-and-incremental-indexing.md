@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0e828affd8c848ae
 sage-review-completeness-reviewed: 0e828affd8c848ae
+completed: 2026-12-09
 ---
 
 # Daemon Bootup & Reload Latency: Lazy Inactive Restore, Retired-Pi Archive Removal, and Incremental Indexing
@@ -128,6 +129,21 @@ An in-memory SQLite reconstruction and filesystem inventory on the live dogfood 
    - After restart, a resident lead's spawn panel shows a closed child's snapshot-derived context/usage/model fields once read, without eager `hydrateClosedRows`.
    - Worktree purge of an ended retired-Pi session with an on-disk archive removes the archive and records then finishes the purge intent with no startup listing of `retired-pi-history/` (`(3059)`).
 
+### Result (72e64090e) - 2026-12-09
+
+- **Per-site counters (0223248e3, c3eb68eab):** `wsstate` startup/shutdown phase telemetry now records per-site iteration counts (`decoded`, `closed`, `retired_skipped`, `parked`, `resident`, `registrations_listed`, `cached_skipped`, `full_reads`; Phase 2 adds `deferred` and `hidden_reads`) with per-site file-operation deltas (`file_io_site:` keys), kept separate from process-wide counters. Shutdown flush attribution adds its own spans, with no new locks and no reordered teardown. Leaf A also landed the lazy lookup spine. An additive `OwnsParked` predicate reads only the ownership sentinel and is exposed to the dashboard as `OwnedParked`. A SQLite durable point lookup by ID replaces the `DurableAgentRecords()` full-table scan for closed details in `runner_closed_cache.go`. `Refresh` takes an optional internal phase argument.
+- **Retired-Pi archive removal (9b1a4fe54, `(3049)`, `(3059)`):** Deleted `pi_history_archive.go`, `pi_history_stamp.go`, `pi_history_identity_{windows,unix}.go` and `pi_history_stamp_test.go`, and dropped the startup `restoreRetiredPiHistory` / `archiveRetiredPiHistory` calls. Retired Pi records still register through the explicit retired branch as lazy closed historical records. Holder tracking, orphan exclusion, `errPiRetired`, retention exemptions, `pi.list` / `pi.transcript`, ring transcripts and active `pi-rpc` are unchanged. `PrepareWorktreeHistoryPurge` now uses a per-id `Lstat` for archive presence and loads purge intents lazily. The `wsmeta` tables stay in schema (T0). Startup Pi archive/source file ops: **119 → 0** at N=5 and **1442 → 0** at N=60.
+- **Active-only residency (236a6ad23, `(3048)`, `(3050)`, `(3057)`):** Restore uses the `OwnsParked` / `OwnsLive` separation, keeping the `WatchParked` / `InboxChanged` / `conv(id)` unpark wake paths. Binding verification I/O is memoized per distinct canonical root/cwd/checkout within the scan, goes through `wsstate` wrappers, and keeps verification plus `closeDeadAtStart` for every unclosed record. Binding path I/O at N=5/60 (K=2 active; N each parked, closed and retired; M=2 roots): **152 → 61** and **1142 → 61**. Canonical resolutions fell 31/306 → 2/2, and ancestor `Lstat`s 60/610 → 10/10. The per-site counters showed no residual startup watches or `model-evidence` reads for inactive records, so those sites are unchanged.
+- **Lazy closed hydration (ef6947814, 4e601e83d):** Eager post-accept `hydrateClosedRows` is gone. Closed children in a resident parent's spawn panel resolve their snapshot-derived context, usage and observed-model fields on demand after a restart, through Leaf A's durable point lookup. An unshown sibling stays cold until `Get` or `Transcript` reads it. Startup closed-snapshot reads: **5 → 0** (N=5) and **60 → 0** (N=60).
+- **Docs (72e64090e):** Row 2 of `ai-docs/manuals/release-compatibility.md` no longer cites the retired-Pi archive shield.
+- **Decisions:**
+  - The `pi_skipped` counter is named `retired_skipped`, so the name does not depend on the harness.
+  - `pi_history_fastpath_test.go` was deleted together with the archive fast path it covered.
+  - Parked slot repair is deferred to unpark.
+  - Resolving the retained holder path is lazy, with a cleaned-raw fallback.
+  - The grant-root scan cache is shared within one startup scan.
+- **Verification:** `go test -race` on w5090 covered `internal/wsstate`, `internal/wsagent`, `internal/wsmeta` and `internal/mcp` (`pi_tools_test.go`, session auth) in each leaf, all green. It covered every item above: residency by class with 0 Pi archive ops, lazy closed and retired-Pi reads, purge with an on-disk archive, memoized binding with dead-bound closure, the restart spawn panel, and unpark wake paths. Every full `wsagent` race run had one failure, `TestCodexModelProbeTimeout` (started=0, want 1). It is a known failure from before this branch, and none of its probe-path files were changed. Linux and `GOOS=windows GOARCH=amd64` `go vet` passed for every changed package. The integrated gate is recorded under Phase 2.
+
 ### Phase 2: Cold-eligible parked snapshot hydration and active-first incremental initial indexing (`wsdashboard`)
 
 1. **Snapshot hydration & cold-skip alignment (`internal/wsdashboard/index_persistence.go`, `index.go`, `registry.go`, `agent_sessions.go`):**
@@ -140,3 +156,40 @@ An in-memory SQLite reconstruction and filesystem inventory on the live dogfood 
 3. **Verification:**
    - `go test -race` on `w5090` (`internal/wsdashboard`, plus `GOOS=windows GOARCH=amd64 go vet ./...`) with a synthetic 5,000-record fixture (including parked children and retired Pi records) asserting `O(active + distinct bound paths)` startup file operations on warm reload (`(3057)`), fast pre-accept active-first startup on cold cache, `Loaded()` staying false until the background listing completes and mailbox relief / remote-mail start firing no later than with the current initial refresh (`(3060)`), and zero regressions in session rail listing, opening closed/parked/retired-Pi conversations, and live inbox delivery.
    - Record before/after startup phase counter evidence in `### Result`.
+
+### Result (c330554ce) - 2026-12-09
+
+- **Parked cold-skip (371158649, `(3048)`):** Hydration cold eligibility uses `OwnedParked`. Parked, processless, turnless children take the cached snapshot skip (`coldApplied`) at startup, with no `agent_sessions.go` full read. `OwnedLive`, effective registration and `refreshListed` keep their old meaning. A persisted `CachedLive` is ignored for parked classification only, because it projects the owned heartbeat, not activity. Changed registration content or `EndedAt` still forces one full read. Fixture of 50 owned parked rows: `full_reads` **50 → 0**, `cached_skipped` 0 → 50, source reads 0.
+- **Active-first initial index (a753311a3, `(3047)`, `(3060)`):** The post-accept initial `Refresh` reconciles the whole registry with active sessions first. Cold rows that are not cached become pending lightweight rows, and one background worker that joins on shutdown fills in their stores. `Loaded()` / `InitialRefreshDone()` close only after every registration is listed and offline rows are reconciled, never after just the active pass. An explicit page read hydrates its row synchronously. A pending hosted row reads only the `visibility.json` sidecar, failing closed and counting `hidden_reads`, so Hidden is authoritative before readiness. Pending rows clear `DirIdentity`, so an existing reader's empty-identity retry re-reads them (T0, no schema change). A private `OnHydrated` completion runs the store-dependent hooks deferred from lightweight `OnChange`; it fires no public event and does not bump Rev for unchanged rows. Periodic `Refresh` keeps its full-read behavior.
+- **Counter evidence, 5,000-row fixture** (4 active owned, 2,996 parked, 1,000 retired-Pi ended, 999 ended, 1 live external):
+  - Cold, before (production HEAD a753311a3^): listed 5000, `full_reads` 5000, `file_io_total` 20002 (stat 15001, read 5000, list 1).
+  - Cold, after: listed 5000, `full_reads` **5**, `deferred` 4995, `file_io_total` **10012** (stat 5011). The 5,000 deferred reads move after the barrier, to the paced worker.
+  - Warm, before and after: listed 5000, `full_reads` 5, `cached_skipped` 4995, `file_io_total` 17, which is O(active + distinct bound paths).
+  - Hosted visibility sidecar: `deferred` 2, `hidden_reads` 1, `full_reads` 0.
+- **Pacing (0cf186aa0, 889eb1687; Important finding from the performance review, fixed):**
+  - Daemons enable a paced worker: gap = clamp(3 × measured full-read time, 10 ms, 1 s), measured through persistence and completion hooks. A standalone `Index` stays zero-delay.
+  - A buffered single wake lets explicit demand skip the gap.
+  - Close or daemon stop joins the worker even mid-gap.
+  - `Session` promotes a pending row only after `Loaded`, and only while a worker is active (`hydrationActive` under `lanesMu`); the worker clears priorities and the wake signal on exit.
+  - Metadata-only callers use the new non-promoting `PeekSession`: insights backfill, audit retention, companion context and roster, `mailbox_active`, ack check, remote mail classification, and `conv_host.reconcileNonHostedOnRead`. Explicit detail demand still promotes.
+  - Fake clock and timer hooks test the gap arithmetic and ordering without wall-time assertions.
+- **Demand gate (c330554ce):** `handleSessionEvents` hydrates the requested pending row before its `Session`/`readError` gate and returns the existing 503 on failure. An audit of `readError` callers found no other gate needing the fix. Tests measuring zero I/O over a window now join setup hydration (`Settle`) before the window opens; no assertion was loosened.
+- **Decisions:**
+  - Initial hydration is deferred, but `Loaded` stays tied to the whole-registry listing.
+  - Lightweight rows reuse the empty-identity retry rule instead of adding a schema.
+  - Hooks fire through a private `OnHydrated`, not a public completion event.
+  - Pacing is daemon-only, with the clamp policy above.
+  - `PeekSession` was added, not a promotion flag on `Session`.
+  - `startHydration` refuses to start a second concurrent worker. In production, the initial and periodic `Refresh` calls are sequential.
+- **Verification (w5090, GOMAXPROCS=4, `-p 2`, `-race`):**
+  - Leaf runs were green: D1 broad index 115 PASS; D2 dashboard 168 PASS and cmd remote/mailbox/readiness 13 PASS; leaf E selectors 20 top-level PASS, MCP registration 2, cmd 11.
+  - Integrated gate (`go test -race -count=1 -v ./internal/wsdashboard/ ./internal/mcp/ ./cmd/ws-mcp/`): 5,663 top-level PASS and 0 `DATA RACE`. Linux `go vet ./...` and `GOOS=windows GOARCH=amd64 go vet ./...` both exited 0 with empty logs. `wsagent` `TestRemoteMailConfirmedSteersAndMultiDM -count=3` is ok.
+  - The gate had 18 top-level FAILs, none caused by this branch.
+    - **17 fail identically on base c38c46cab** (archived base, same 18-test selector on w5090):
+      - Frontend: CSS animation budget, CSS class collision, locks trigger, global shortcuts, search palette ×2, settings nav, Rig Studio errors.
+      - `TestBgExecOutputStreamAvoidsPerSampleAuthIO`: same "1 stat" message.
+      - MCP catalog/doc surface: DocReturnShape, ExecAsyncTurnEnd, LeadDelegateRead, ToolsGeneratedFreshness, DevOnlyDiscovery.
+      - `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence`.
+      - `TestAgentWorkerPlaybookRenderMatchesConnection` and the `TestMiniWiringReleasesStartupSnapshot` nil panic.
+    - **`TestSpawnIdiomSitesListIsComplete`** fails only because this worktree has a CRLF checkout of `agents-plugin-wsflow/rsrc/review-handler/review-handler.md` (`git ls-files --eol`: `i/lf w/crlf`). The test matches `"  - SpawnIdiom\n"` literally. The branch has no diff under `agents-plugin-wsflow`, and the LF base archive passes.
+  - Review (lite): correctness was clean. The performance review's one Important was that the deferred worker drained every row with only `runtime.Gosched()` between reads, with no pacing. It was fixed in 0cf186aa0 (pacing) and 889eb1687 (selective promotion), and no Critical or Minor findings were raised.
