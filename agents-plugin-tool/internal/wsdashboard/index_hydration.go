@@ -115,6 +115,9 @@ func (x *Index) startHydration(ids []string) {
 			now = time.Now
 		}
 		var gap time.Duration
+		var sweep *RefreshSweep
+		var sweepStarted time.Time
+		var sweepRows int
 		for len(ids) > 0 {
 			// Priority/explicit reads may already have completed queued rows.
 			for len(ids) > 0 && !x.hydrationPending(ids[0]) {
@@ -146,7 +149,13 @@ func (x *Index) startHydration(ids []string) {
 				return
 			}
 			started := now()
-			x.hydratePending(id)
+			// Bound memoization by rows and elapsed time; independent drains
+			// always start fresh, and long paced drains periodically revalidate.
+			if sweep == nil || sweepRows >= 64 || started.Sub(sweepStarted) >= 30*time.Second {
+				sweep, sweepStarted, sweepRows = &RefreshSweep{}, started, 0
+			}
+			x.hydratePendingWithSweep(id, sweep)
+			sweepRows++
 			if x.hydrationPaced {
 				gap = hydrationGap(now().Sub(started))
 			}
@@ -229,6 +238,10 @@ func (x *Index) prioritizeHydration(id string) {
 // hydration worker. Another path may have completed the read while we waited
 // for the row lane; never repeat it in that case.
 func (x *Index) hydratePending(id string) error {
+	return x.hydratePendingWithSweep(id, nil)
+}
+
+func (x *Index) hydratePendingWithSweep(id string, sweep *RefreshSweep) error {
 	x.mu.Lock()
 	pending := x.sessions[id] != nil && x.sessions[id].pendingHydration
 	x.mu.Unlock()
@@ -245,7 +258,7 @@ func (x *Index) hydratePending(id string) error {
 	pending = x.sessions[id] != nil && x.sessions[id].pendingHydration
 	x.mu.Unlock()
 	if pending {
-		x.readLaneLocked(id, true, AllLiveStores, nil)
+		x.readLaneLocked(id, true, AllLiveStores, sweep)
 	}
 	if x.hydrationPending(id) {
 		return fmt.Errorf("session %s hydration pending retry", id)
