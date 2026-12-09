@@ -949,7 +949,7 @@ func finishImplementBranchPlanTail(plan implementBranchPlan, n normalizedImpleme
 		if obs.AheadOfMergeRoot == 0 && obs.BehindMergeRoot > 0 {
 			plan.Action = "stop"
 			plan.Reason = fmt.Sprintf(
-				"current implementation branch %q has no commits outside merge root %q and is %d commit(s) behind it; a pooled caller must re-acquire the worktree, while an in-root caller must switch this root to %q and route again so the create path can recreate the stale branch",
+				"current implementation branch %q has no commits outside merge root %q and is %d commit(s) behind it; an identity vouch cannot fix an empty stale branch - a pooled caller must worktree.release this checkout, worktree.acquire on the current base, and re-run route.resolve_implement so the create path can recreate the stale branch, while an in-root caller must switch this root to %q and route again",
 				obs.CurrentBranch, plan.MergeTarget, obs.BehindMergeRoot, plan.MergeTarget)
 			return plan
 		}

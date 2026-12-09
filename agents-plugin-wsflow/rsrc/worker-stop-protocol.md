@@ -74,6 +74,7 @@ local technical details yourself and note them in `decisions:` and `## AI Contex
 | All phases closed to `.done/` and merge target is a protected/release branch (default branch, `main`, `master`, `release/*`, or any branch `AGENTS.md` marks protected) | `ask-user` / `merge` | `blocker`, `ask`, `tell_user` |
 | Unresolved policy, scope, or contract decision or `AGENTS.md` always-ask action | `ask-user` / `resume` | `blocker`, `ask`, `tell_user`, `resume` |
 | Branch-identity safety stop (never self-vouch) | `blocked` / `vouch` | `blocker`, `tell_user`, `resume` |
+| Empty stale branch stop (route reports the branch behind its base with no work of yours; a vouch cannot fix it) | `blocked` / `stop` | `blocker`, `tell_user` |
 | Broken ticket contract or missing Route Facts | `blocked` / `revise` | `blocker`, `tell_user`, `proposed_resolution`, `resume` |
 | Critical review finding remains after Round 2, cannot be fixed in lite, or second failed repair with the same root cause | `blocked` / `retry` | `blocker`, `tell_user`, `retry_context` |
 | Other unrecoverable blocker | `blocked` / `stop` | `blocker`, `tell_user` |
