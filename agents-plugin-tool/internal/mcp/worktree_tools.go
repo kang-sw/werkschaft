@@ -410,6 +410,11 @@ func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, to
 	}
 	lockPath := filepath.Join(commonDir, "ws-worktree-acquire.lock")
 	fl := flock.New(lockPath)
+	if tool == "worktree.release" {
+		if hook := worktreeReleaseBeforePoolLockAttempt; hook != nil {
+			hook(lockPath)
+		}
+	}
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if errors.Is(err, context.DeadlineExceeded) || (err == nil && !locked) {
 		holder := wsgit.FormatLockHolderMeta(lockPath)
