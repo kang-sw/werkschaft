@@ -107,21 +107,11 @@ func (r *ring) readEvents(ctx context.Context, match func(eventIndex, *wsaudit.S
 	}()
 	out := View{Cut: cut, Events: make([]wsaudit.Envelope, 0, len(entries))}
 
-	const chunkBytes = 2 << 20
 	var raw []byte
 	encodedBytes := 0
 	for start := 0; start < len(entries); {
 		e := entries[start]
-		end := start + 1
-		limit := e.offset + int64(e.size)
-		for end < len(entries) {
-			next := entries[end]
-			if next.segment != e.segment || next.offset < limit || next.offset-limit > 4096 || next.offset+int64(next.size)-e.offset > chunkBytes {
-				break
-			}
-			limit = next.offset + int64(next.size)
-			end++
-		}
+		end, limit := recordSpan(entries, start)
 		if err := ctx.Err(); err != nil {
 			return View{}, err
 		}

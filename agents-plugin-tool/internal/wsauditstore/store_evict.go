@@ -22,6 +22,7 @@ import (
 // writes one first. info.mu is held.
 func (s *Store) trimRingLocked(info *sessionInfo, capBytes int64) {
 	defer info.changing()()
+	defer s.clearPageReads(info, true)
 	info.markScanned()
 	if r := info.ring; r != nil {
 		if r.forceRotate && r.readOnly == nil && r.bytes > capBytes && len(r.segs) > 1 && r.hasState() {
@@ -127,6 +128,8 @@ func (s *Store) enforceCaps() {
 func (s *Store) forgetRing(info *sessionInfo) error {
 	info.mu.Lock()
 	defer info.changing()()
+	defer s.clearSessionReads(info.dir)
+	info.retentionHeaders = nil
 	info.markScanned()
 	if r := info.ring; r != nil {
 		r.retire()
@@ -242,6 +245,7 @@ func (s *Store) sweep() {
 	for _, info := range s.sessions {
 		if info.evictFailed {
 			info.retentionMetadata = nil
+			info.retentionHeaders = nil
 		}
 		info.evictFailed = false
 	}

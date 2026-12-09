@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
+
+const archiveWriteBufferBytes = 256 << 10
 
 var (
 	archiveRename = renameArchive
@@ -88,8 +91,9 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if protectedSegment(seg, info, s.alive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
+	defer info.beginValidationPass()()
 	path := filepath.Join(s.opts.Root, id.dir, segmentName(id.seq))
-	session, err := readableArchiveSource(path, id.dir)
+	hdr, err := s.validateRawHeader(info, seg)
 	if err != nil {
 		info.evictFailed = true
 		return err
@@ -97,7 +101,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	// A hashed directory's identity may only become known from its header.
 	// Re-evaluate protection after resolving it, before any destructive work.
 	if info.session == "" {
-		info.session = session
+		info.session = hdr.session
 	}
 	if protectedSegment(seg, info, s.alive(info)) {
 		return errors.New("segment belongs to a protected window")
@@ -107,7 +111,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 		return err
 	}
 	if seg.archiveName != "" {
-		if err := s.verifyArchive(seg, path); err != nil {
+		if err := s.verifyArchiveCached(info, seg, path); err != nil {
 			info.evictFailed = true
 			return err
 		}
@@ -141,12 +145,13 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 	}
 	committed := false
 	w := &archiveByteWriter{dst: archiveWriter{f}, store: s}
+	buf := bufio.NewWriterSize(w, archiveWriteBufferBytes)
 	defer func() {
 		if f != nil {
-			_ = closeFile(f)
+			err = errors.Join(err, closeFile(f))
 		}
 		if !committed {
-			if err := removeFile(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if rmErr := removeFile(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 				s.archiveTemps[tmp] = w.n
 			} else {
 				s.mu.Lock()
@@ -159,7 +164,11 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 	if err != nil {
 		return "", 0, err
 	}
-	defer closeFile(src)
+	defer func() {
+		if src != nil {
+			err = errors.Join(err, closeFile(src))
+		}
+	}()
 	// Bind the archive identity to the source generation. A stale scan must
 	// not archive a recreated seq under its predecessor's identity.
 	wsstate.CountFileIO("stat")
@@ -170,16 +179,20 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 	if st.Size() != seg.rawSize || st.ModTime().UnixNano() != seg.id.seal {
 		return "", 0, errors.New("RAW segment changed since inventory")
 	}
-	gz := gzip.NewWriter(w)
+	gz := gzip.NewWriter(buf)
 	copied, err := archiveCopy(gz, archiveReader{src})
 	if err == nil && copied != seg.rawSize {
 		err = io.ErrUnexpectedEOF
 	}
 	if err != nil {
 		_ = gz.Close()
+		_ = buf.Flush()
 		return "", 0, err
 	}
 	if err := gz.Close(); err != nil {
+		return "", 0, err
+	}
+	if err := buf.Flush(); err != nil {
 		return "", 0, err
 	}
 	if err := closeFile(f); err != nil {
@@ -187,6 +200,11 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 		return "", 0, err
 	}
 	f = nil
+	if err := closeFile(src); err != nil {
+		src = nil
+		return "", 0, err
+	}
+	src = nil
 	// Platform rename refuses an existing final path atomically. Randomness
 	// avoids ordinary collisions; refusal protects even an injected collision.
 	if err := archiveRename(tmp, filepath.Join(dir, name)); err != nil {
@@ -214,15 +232,26 @@ func (w *archiveByteWriter) Write(p []byte) (int, error) {
 // freezeRingReadable fails closed for any unreadable/newer RAW header, even
 // when ordinary loaded recovery was able to skip damaged older records.
 func (s *Store) freezeRingReadable(info *sessionInfo) error {
-	if s.foreign(info) {
+	defer info.beginValidationPass()()
+	if info.newer {
 		return ErrNewerFormat
 	}
+	if info.ring != nil && errors.Is(info.ring.readOnly, ErrNewerFormat) {
+		info.newer = true
+		return ErrNewerFormat
+	}
+	if !info.scanned {
+		if s.foreign(info) {
+			return ErrNewerFormat
+		}
+	}
 	entries, _ := s.segments.snapshot(info.dir)
+	info.pruneRawHeaders(entries)
 	for _, seg := range entries {
 		if !seg.raw {
 			continue
 		}
-		if _, err := readableArchiveSource(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), info.dir); err != nil {
+		if _, err := s.validateRawHeader(info, seg); err != nil {
 			return err
 		}
 	}
@@ -233,6 +262,7 @@ func (s *Store) finishFreeze(info *sessionInfo, seg retainedSegment) error {
 	info.mu.Lock()
 	defer info.mu.Unlock()
 	defer info.changing()()
+	defer s.dropSegmentReads(seg.id, true)
 	r := info.ring
 	if r == nil {
 		entries, _ := s.segments.snapshot(info.dir)
@@ -266,6 +296,7 @@ func (s *Store) finishFreeze(info *sessionInfo, seg retainedSegment) error {
 		s.mu.Unlock()
 		s.segments.forgetRaw(seg.id)
 	}
+	info.forgetRawHeader(seg.id.seq)
 	return nil
 }
 

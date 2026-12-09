@@ -195,6 +195,8 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		return info, nil
 	}
 	end := info.changing() // recovery may truncate a torn tail
+	s.clearPageReads(info, true)
+	info.retentionHeaders = nil
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
 	s.attachSegmentInventory(info, r)

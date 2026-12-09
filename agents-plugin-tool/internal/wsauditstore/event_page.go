@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"time"
@@ -34,6 +35,8 @@ type EventPage struct {
 	CursorFound    bool
 }
 
+var pageSnapshotGap = func() {} // test seam between generation and inventory
+
 func (q EventReadQuery) match(e eventIndex) bool {
 	if q.EventID != "" && q.EventID != e.ID {
 		return false
@@ -53,8 +56,8 @@ func (q EventReadQuery) match(e eventIndex) bool {
 	return true
 }
 
-// ReadPage streams only the cold segments needed to find the cursor and fill
-// this page. It never caches decoded archives or creates a RAW/temp file.
+// ReadPage selects compact segment metadata before decoding bodies. Small
+// pages and immutable metadata are cached independently, without temp files.
 func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) (EventPage, error) {
 	if q.Before != "" && q.After != "" {
 		return EventPage{}, errors.New("audit cursors are mutually exclusive")
@@ -65,17 +68,35 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	dir := sessionDirName(wsaudit.NormalizeID(session))
 	wait := time.Millisecond
 	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return EventPage{}, err
+		}
 		s.mu.Lock()
 		info := s.sessions[dir]
 		s.mu.Unlock()
 		if info == nil {
 			return EventPage{End: true, CursorFound: true}, nil
 		}
-		gen := info.gen.Load()
+		fence := s.pageFence(info, 0)
+		pageSnapshotGap()
 		entries, rev := s.segments.snapshot(dir)
-		page, err := s.pageAttempt(ctx, session, info, entries, gen, rev, q)
-		if info.busy.Load() == 0 && info.gen.Load() == gen && s.InventoryRevision() == rev {
+		fence.inventory = rev
+		encoded, keyErr := json.Marshal(q)
+		key := pageKey{pageFence: fence, query: string(encoded)}
+		var page EventPage
+		hit := false
+		if keyErr == nil {
+			page, hit = s.cachedPage(key)
+		}
+		var err error
+		if !hit {
+			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, rev, q)
+		}
+		if s.pageCurrent(fence) {
 			page.InventoryRevision = rev
+			if err == nil && !hit && keyErr == nil {
+				s.cachePage(key, page)
+			}
 			return page, unavailable(err)
 		}
 		if err := s.waitViewRetry(ctx, session, attempt, wait); err != nil {
@@ -140,6 +161,19 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		local := recordSelection{limits: lim}
 		seenCursor := page.CursorFound
 		more := false
+		skip, hasEvents := false, false
+		var cached *pageSegment
+		if !seg.raw || info.view.Load() == nil {
+			cached = s.cachedSegment(segmentPageKey(info, seg, gen))
+			skip, hasEvents = pageSourceEmpty(seg, cached, q, cursor)
+		}
+		inspect := func(visit func(readMetadata, recordRef) (bool, error)) error {
+			if cached != nil {
+				return visitPageSegment(ctx, seg, cached, visit)
+			}
+			return s.inspectPageSegment(ctx, info, seg, visit, gen)
+		}
+		anyEvent = anyEvent || hasEvents
 		visit := func(e eventIndex, ref recordRef) (bool, error) {
 			anyEvent = true
 			ref.origin.Position = recordPosition(seg, e.offset)
@@ -206,7 +240,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				r.view.RUnlock()
 			} else {
 				generation := ""
-				err = s.inspectRaw(ctx, info.dir, seg, func(m readMetadata, ref recordRef) (bool, error) {
+				err = inspect(func(m readMetadata, ref recordRef) (bool, error) {
 					if m.State != nil && m.State.History != nil {
 						generation = m.State.History.Generation
 						history = cloneHistory(m.State.History)
@@ -217,18 +251,24 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 						page.Cut = page.Cut || m.State.History.Cut
 					}
 					ref.origin.Generation = generation
-					if m.T == lineEvent && m.Event != nil {
+					if skip && m.T == lineHeader {
+						return false, nil
+					}
+					if m.T == lineEvent && (m.Event != nil || ref.indexed) && !skip {
 						return visit(ref.entry, ref)
 					}
 					return true, nil
 				})
 			}
 		} else {
-			err = s.inspectArchive(ctx, seg, func(m readMetadata, ref recordRef) (bool, error) {
+			err = inspect(func(m readMetadata, ref recordRef) (bool, error) {
 				if m.T == lineHeader && ref.origin.Generation != "" {
 					proofs = append(proofs, archiveProof{seg.id.seq, ref.origin.Generation})
 				}
-				if m.T == lineEvent && m.Event != nil {
+				if skip && m.T == lineHeader {
+					return false, nil
+				}
+				if m.T == lineEvent && (m.Event != nil || ref.indexed) && !skip {
 					return visit(ref.entry, ref)
 				}
 				return true, nil
@@ -293,7 +333,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, gen)
 	}
 	if err != nil {
 		return EventPage{}, err
