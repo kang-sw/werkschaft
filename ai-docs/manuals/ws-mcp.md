@@ -2924,6 +2924,9 @@ In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_pr
 
 ### Single-File `sync_dirs` / `--sync`
 
+In Git worktrees `.git` is a file. Include both ".git" and ".git/" in
+`sync_excludes` to exclude pointer files and standard Git directories.
+
 `sync_dirs` (and `--sync`) accept root-relative directories or regular files (`.` syncs the whole worktree) for `sftp_push`, `tar_push` (mux tar), and `rsync`. For a regular-file entry:
 
 - Only that file is created or replaced inside its remote parent directory (an older non-file entry at that path is replaced); siblings are never deleted, parent directory metadata is untouched, and direct `rsync` omits `--delete` for file operands.

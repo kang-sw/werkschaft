@@ -45,10 +45,12 @@ func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockre
 	// Match inspection's version-keyed cache and target-native override rules.
 	opts := lockControllerOptions{Env: os.Environ(), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
 	opts.Remote.Binary = bin
-	prepareLockRemoteAttemptBinary(p, &opts.Remote)
-	miss, err := attemptRemoteTelemetry(ctx, p, opts, frame)
-	if !miss || ctx.Err() != nil {
-		return err
+	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote)
+	if !needsBootstrap {
+		miss, err := attemptRemoteTelemetry(ctx, p, opts, frame)
+		if !miss || ctx.Err() != nil {
+			return err
+		}
 	}
 	_ = os.Remove(lockPlatformFile(p))
 	opts.Remote.Platform = lockPlatformHint{}
