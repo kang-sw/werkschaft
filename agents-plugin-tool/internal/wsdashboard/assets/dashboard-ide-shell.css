@@ -92,6 +92,9 @@
   bottom: 0;
   height: var(--botbar-h, 26px);
   z-index: 46;
+  /* The locks capsule drops its memory, then its telemetry, by this bar's own width. */
+  container-type: inline-size;
+  container-name: shb;
   display: grid;
   grid-template-columns: minmax(max-content, auto) minmax(0, 1fr) minmax(0, auto);
   align-items: center;

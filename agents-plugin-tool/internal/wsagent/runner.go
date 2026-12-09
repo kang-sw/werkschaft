@@ -449,6 +449,10 @@ type Options struct {
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
 	escalations              *RootEscalationBroker
+	leadLabelMu              sync.Mutex
+	createdLeadLabels        map[string]string
+	initializeLeadLabel      func(string, string, map[string]struct{}) (string, error)
+	rollbackLeadLabel        func(string) error
 	mini                     *MiniManager // bound once after startup, before serving requests
 	computerUse              wscomputeruse.Manager
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon

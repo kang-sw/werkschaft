@@ -658,6 +658,9 @@ const overviewAgentsModule = "overview-agents-classic.mjs"
 // (window.WsHarnessBinaryPicker) ahead of the classic Account picker fragment.
 const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 
+// filesSortGroupModule exposes pure sorting and date grouping to classic Files scripts.
+const filesSortGroupModule = "files-sort-group-classic.mjs"
+
 // readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
@@ -666,7 +669,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != hudExecBadgesModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -799,7 +802,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	cardsParts = append(cardsParts, scriptPart{content: "\n;\n"})
 	cardsParts = append(cardsParts, cardsFragParts...)
 	cardsJoined := cardsLeadJoined + "\n;\n" + cardsFragJoined
-	filesParts, filesJoined, fErr := readNamedScriptParts(read, filesScriptFiles, "")
+	filesParts, filesJoined, fErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{filesSortGroupModule}, filesScriptFiles...), "")
 	if fErr != nil {
 		return nil, fErr
 	}

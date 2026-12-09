@@ -271,7 +271,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		if cold[rec.ReplyID] {
 			// A waiting child with nothing pending holds no loop: its mail
 			// or a send rehydrates it (unpark).
-			r.loadParked(rec)
+			r.loadParked(rec, binding)
 			continue
 		}
 		// A cross-harness worker must finish the existing rejoin and

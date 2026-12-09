@@ -842,6 +842,10 @@
           },
           "type": "array"
         },
+        "fetch_dest": {
+          "description": "Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted.",
+          "type": "string"
+        },
         "job_breakaway": {
           "description": "Windows: allow CREATE_BREAKAWAY_FROM_JOB children.",
           "type": "boolean"
@@ -1062,7 +1066,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 64 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to false; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
+    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1078,7 +1082,7 @@
           "type": "boolean"
         },
         "format": {
-          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[] }. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation.",
+          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation.",
           "enum": [
             "text",
             "json"
@@ -1086,7 +1090,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "File-name glob (for example *.go); filters basenames only.",
+          "description": "Basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "limit": {
@@ -1119,7 +1123,7 @@
           "type": "string"
         },
         "respect_gitignore": {
-          "description": "Apply scoped Git ignore rules; defaults to false for legacy compatibility. Ignored directories are not descended; a negation cannot re-include their children.",
+          "description": "Apply scoped Git ignore rules; defaults to true; pass false to include ignored files. Ignored directories are not descended; a negation cannot re-include their children.",
           "type": "boolean"
         },
         "session_key": {
@@ -1141,7 +1145,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
+          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
           "enum": [
             "text",
             "json"
@@ -1186,7 +1190,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.",
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.",
           "enum": [
             "text",
             "json"
@@ -1194,7 +1198,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional name pattern (for example *.md) an entry's name must match.",
+          "description": "Optional basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "path": {
@@ -2404,7 +2408,7 @@
     "name": "git.commit"
   },
   {
-    "description": "Lead or agent (not leaf/read-only). Provision a pooled Git worktree of a named profile: reuse an idle one or create one, create target_branch on base when absent and check it out, reset the tree, run the profile's hooks, and mint a key bound to it at the caller's scope; agent.spawn there mints the child its own. Use it, not raw git worktree add, and release it. Refused when it would hide the ticket board its commit tracks; a failing hook quarantines it and fails the call. A result nudge lists stale worktrees for the user to judge (worktree.remove). Profiles: full, housekeeping (ai-docs only), worktree.profile.<name> (config.list). Text by default.",
+    "description": "Lead or agent (not leaf/read-only). Provision a pooled Git worktree of a named profile: reuse an idle one or create one, create target_branch on base when absent and check it out, reset the tree, run the profile's hooks, and mint a key bound to it at the caller's scope; agent.spawn there mints the child its own. Use it, not raw git worktree add, and release it. Refused when it would hide the ticket board its commit tracks; a failing hook quarantines it and fails the call. A result nudge lists stale worktrees for the user to judge (worktree.remove). Bounded skipped_candidates report each unavailable reuse candidate with path, reason, optional detail, occupants, and active_jobs; locked means a user-created Git worktree lock was preserved. Profiles: full, housekeeping (ai-docs only), worktree.profile.<name> (config.list). Text by default.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -2470,7 +2474,7 @@
     "name": "worktree.release"
   },
   {
-    "description": "Lead-only. Delete a pooled worktree: refuse a dirty one, one whose checked-out branch holds commits no other branch reaches, one whose detached HEAD holds commits no ref reaches, the primary worktree, a path outside the owned pool, a leased one active more recently than worktree.nudge_stale_days, and one still occupied by bound agents; then run its profile's pre_remove hooks (a failure leaves it in place; skipped with a note when the profile no longer resolves), move it into the pool's .trash (a failed move changes nothing) and unregister it with its lease and profile marker, clearing any quarantine; files are deleted in the background. An unregistered pool directory holding only empty directories is cleaned up the same way. Keeps the checked-out branch. Identify it by path or by a worker session key bound to it. Returns the path, profile, kept branch, and each hook run (argv, scope, exit code). Defaults to text; use format=json for structured output.",
+    "description": "Lead-only. Delete a pooled worktree: refuse a dirty one, one whose checked-out branch holds commits no other branch reaches, one whose detached HEAD holds commits no ref reaches, the primary worktree, a path outside the owned pool, a leased one active more recently than worktree.nudge_stale_days, and one still occupied by bound agents; then run its profile's pre_remove hooks off repository-wide locks (a failure leaves it in place; skipped with a note when the profile no longer resolves), recheck occupancy, status, unmerged commits, lease, and native lock under a short transaction and pool reservation, then move it into the pool's .trash (a failed move changes nothing) and unregister it with its lease and profile marker, clearing any quarantine; files are deleted in the background. Busy provisioning or release reservations refuse immediately. A user-created Git worktree lock refuses without Git subprocesses; a stale ws-provisioning lock is recovered only under the exclusive target reservation. If retirement aborts after hooks, the error states that hooks ran and the worktree was not removed. An unregistered pool directory holding only empty directories is cleaned up the same way. Keeps the checked-out branch. Identify it by path or by a worker session key bound to it. Returns the path, profile, kept branch, and each hook run (argv, scope, exit code). Defaults to text; use format=json for structured output.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2498,7 +2502,7 @@
     "name": "worktree.remove"
   },
   {
-    "description": "Lead-only, read-only. List the pooled worktrees worktree.release accepts (the primary worktree and foreign worktrees are excluded; records whose directory is gone are skipped) with facts per worktree: path; branch, or detached (JSON branch null); dirty or clean, counting untracked files; HEAD's commit time; the newest mtime over the paths git status reports (dirty only); and the worktree lease written by worktree.acquire — worker_key, parent_key, acquired_at, and each key record's mtime, or record missing (JSON null) when the record was pruned — or no lease record (JSON worktree_lease null) when the worktree was released or acquired before worktree leases existed. Key records are read without refreshing their mtime. Facts only: it gives no stale or alive verdict; judging whether a holder is done is the reader's call. A clean entry carries a release nudge; a dirty entry carries none. Defaults to text; use format=json for structured output.",
+    "description": "Lead-only, read-only. List the pooled worktrees worktree.release accepts (the primary worktree and foreign worktrees are excluded; records whose directory is gone are skipped) with facts per worktree: path; branch, or detached (JSON branch null); dirty or clean, counting untracked files; HEAD's commit time; the newest mtime over the paths git status reports (dirty only); and the worktree lease written by worktree.acquire — worker_key, parent_key, acquired_at, and each key record's mtime, or record missing (JSON null) when the record was pruned — or no lease record (JSON worktree_lease null) when the worktree was released or acquired before worktree leases existed. Key records are read without refreshing their mtime. An additive runtime_snapshot reports observed_at, occupants (null when unknown), active_jobs (null when unknown), provisioning_reserved, optional provisioning metadata, and warnings. This is a point-in-time diagnostic, never removal or release authority; ordinary entries need no extra file reads for it. Facts only: it gives no stale or alive verdict; judging whether a holder is done is the reader's call. A clean entry carries a release nudge; a dirty entry carries none. Defaults to text; use format=json for structured output.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4116,7 +4120,7 @@
     "name": "path.generate"
   },
   {
-    "description": "Write a workflow artifact only when this session key previously minted that exact cache path through path.generate. Repository paths, another session's paths, and generated plan or clone paths are refused.",
+    "description": "Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.",
     "inputSchema": {
       "properties": {
         "content": {

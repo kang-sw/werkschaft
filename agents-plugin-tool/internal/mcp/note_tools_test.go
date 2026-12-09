@@ -581,6 +581,97 @@ func TestNoteWriteOverMutedKeyPreservesMute(t *testing.T) {
 	}
 }
 
+// noteWriteRecordJSON mirrors note.write's format:"json" response record
+// shape for test-side decoding. It does NOT embed wsnote.Record: Record's
+// custom UnmarshalJSON gets promoted to any type that embeds it (the same
+// gotcha documented on taggedNoteRecordJSON), which would hijack decoding of
+// the OUTER type — this struct lists the fields explicitly instead.
+type noteWriteRecordJSON struct {
+	Key             string `json:"key"`
+	Value           string `json:"value"`
+	Priority        int    `json:"priority"`
+	WrittenAt       string `json:"written_at"`
+	Visible         bool   `json:"visible"`
+	ExposeToWorkers bool   `json:"expose_to_workers"`
+}
+
+// callNoteWriteJSON runs note.write with format:"json" and decodes the
+// echoed records, failing the test on a non-JSON or malformed response.
+func callNoteWriteJSON(t *testing.T, s *Server, id int, key, layer string, noteKey, value string, priority int) []noteWriteRecordJSON {
+	t.Helper()
+	args := map[string]any{
+		"layer":  layer,
+		"notes":  []any{map[string]any{"key": noteKey, "value": value, "priority": priority}},
+		"format": "json",
+	}
+	if layer == "clone" || layer == "machine" {
+		args["reason"] = "test fixture: another worktree or project needs it"
+	}
+	resp := callToolWithKey(t, s, id, key, "note.write", args)
+	var out []noteWriteRecordJSON
+	if err := json.Unmarshal([]byte(resp), &out); err != nil {
+		t.Fatalf("unmarshal note.write json response: %v\nresp=%s", err, resp)
+	}
+	return out
+}
+
+// TestNoteWriteJSONReportsEffectiveVisible is the regression for the
+// dogfood bug where note.write(format:"json") echoed the pre-persist input
+// slice, whose Visible was Go's zero false, instead of the effective
+// persisted value the store actually wrote. It covers the file layer (clone)
+// and the repo layer: a new key reports visible:true, an overwrite of a
+// visible key stays true, an overwrite of a muted key reports false, and
+// after note.unmute an overwrite reports true again.
+func TestNoteWriteJSONReportsEffectiveVisible(t *testing.T) {
+	setupNoteTestEnv(t)
+	s := NewServer(t.TempDir(), "test")
+	_, key := mintRootKey(t, s, 1)
+
+	for _, layer := range []string{"clone", "repo"} {
+		t.Run(layer, func(t *testing.T) {
+			noteKey := "jsonvis." + layer
+			id := 2
+
+			// New key: visible true.
+			got := callNoteWriteJSON(t, s, id, key, layer, noteKey, "v1", 1)
+			id++
+			if len(got) != 1 || !got[0].Visible {
+				t.Fatalf("note.write(%s, new key) json = %+v, want one record with visible:true", layer, got)
+			}
+
+			// Overwrite of a visible key: stays true, content updated.
+			got = callNoteWriteJSON(t, s, id, key, layer, noteKey, "v2", 2)
+			id++
+			if len(got) != 1 || !got[0].Visible || got[0].Value != "v2" {
+				t.Fatalf("note.write(%s, overwrite visible) json = %+v, want visible:true value:v2", layer, got)
+			}
+
+			// Mute, then overwrite: muted state preserved as visible:false.
+			callToolWithKey(t, s, id, key, "note.mute", map[string]any{
+				"layer": layer,
+				"keys":  []any{noteKey},
+			})
+			id++
+			got = callNoteWriteJSON(t, s, id, key, layer, noteKey, "v3", 3)
+			id++
+			if len(got) != 1 || got[0].Visible {
+				t.Fatalf("note.write(%s, overwrite muted) json = %+v, want visible:false", layer, got)
+			}
+
+			// Unmute, then overwrite: visible:true again.
+			callToolWithKey(t, s, id, key, "note.unmute", map[string]any{
+				"layer": layer,
+				"keys":  []any{noteKey},
+			})
+			id++
+			got = callNoteWriteJSON(t, s, id, key, layer, noteKey, "v4", 4)
+			if len(got) != 1 || !got[0].Visible {
+				t.Fatalf("note.write(%s, overwrite unmuted) json = %+v, want visible:true", layer, got)
+			}
+		})
+	}
+}
+
 // TestNoteMuteAlreadyMutedKeyIsNoop verifies muting an already-muted key
 // succeeds as a no-op (idempotent set-state), not an error.
 func TestNoteMuteAlreadyMutedKeyIsNoop(t *testing.T) {

@@ -144,6 +144,7 @@
     } else {
       ui.vIgn.checked = view.ign;
       ui.vDot.checked = view.dot;
+      paintViewPop();
       ui.vIgn.focus();
     }
   }

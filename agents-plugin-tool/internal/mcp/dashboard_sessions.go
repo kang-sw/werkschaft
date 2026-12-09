@@ -475,6 +475,7 @@ retry:
 		live.repoMu.Lock()
 		if live.repo != nil {
 			reg.Branch = live.repo.Branch
+			reg.Detached = live.repo.Detached
 			if live.repo.Detached {
 				reg.Branch = ""
 			}

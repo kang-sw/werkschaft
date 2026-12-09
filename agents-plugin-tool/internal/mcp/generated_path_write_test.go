@@ -149,7 +149,7 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 	}
 	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "second",
-	}); !toolIsError(t, resp) {
+	}); !toolIsError(t, resp) || !strings.Contains(resp, "one-shot path was already consumed; call path.generate") {
 		t.Fatalf("completed grant was not consumed: %s", resp)
 	}
 }
@@ -537,4 +537,28 @@ func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
 		t.Fatalf("report content = %q, %v", got, err)
 	}
 
+}
+
+func TestNormalizeGeneratedPathKeyForOS(t *testing.T) {
+	cases := []struct {
+		name      string
+		path      string
+		isWindows bool
+		want      string
+	}{
+		{"windows-forward-slashes", `C:/Users/user/.cache/review-paths/a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-mixed-slashes", `C:/Users\user/.cache\review-paths/a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-repeated-slashes", `C://Users//user/.cache\\review-paths//a.md`, true, `C:\Users\user\.cache\review-paths\a.md`},
+		{"windows-unc-preserved", `//server/share/dir//a.md`, true, `\\server\share\dir\a.md`},
+		{"windows-extended-preserved", `//?/C:/Users/user/a.md`, true, `\\?\C:\Users\user\a.md`},
+		{"windows-traversal-not-resolved", `C:/Users/user/../user/a.md`, true, `C:\Users\user\..\user\a.md`},
+		{"posix-untouched", `/tmp/cache/dir\name/a.md`, false, `/tmp/cache/dir\name/a.md`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeGeneratedPathKeyForOS(tc.path, tc.isWindows); got != tc.want {
+				t.Fatalf("normalizeGeneratedPathKeyForOS(%q, %v) = %q, want %q", tc.path, tc.isWindows, got, tc.want)
+			}
+		})
+	}
 }

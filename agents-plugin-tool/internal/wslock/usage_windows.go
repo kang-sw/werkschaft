@@ -1,0 +1,133 @@
+//go:build windows
+
+package wslock
+
+import (
+	"errors"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	procUsageMemoryInfo = modKernel32.NewProc("K32GetProcessMemoryInfo")
+	usagePIDBuffers     = sync.Pool{New: func() any {
+		buf := make([]uintptr, 64)
+		return &buf
+	}}
+)
+
+func readUsage(peers []usagePeer, readings []UsageReading) {
+	for i, p := range peers {
+		if p.domain == nil {
+			continue
+		}
+		d, ok := p.domain.(*windowsDomain)
+		if !ok {
+			readings[i].Unavailable = UsageUnsupported
+			continue
+		}
+		r := d.readUsage()
+		r.Attempt = p.attempt
+		readings[i] = r
+	}
+}
+
+// readUsage keeps the borrowed job handle under mu for ALL queries, including
+// PID enumeration and working sets. Close zeroes job under the same mu before
+// releasing it, so no query can race a closed or recycled handle.
+func (d *windowsDomain) readUsage() UsageReading {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := UsageReading{}
+	if d.job == 0 {
+		r.Unavailable = UsageNoHandle
+		if !d.closed && !d.jobGone {
+			r.Unavailable = jobUsageReason(d.jobErr)
+		}
+		return r
+	}
+	var accounting struct {
+		User, Kernel, PeriodUser, PeriodKernel int64
+		PageFaults, Total, Active, Terminated  uint32
+		ReadOps, WriteOps, OtherOps            uint64
+		ReadBytes, WriteBytes, OtherBytes      uint64
+	}
+	const jobBasicAndIO = 8
+	err := windows.QueryInformationJobObject(d.job, jobBasicAndIO,
+		uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+	available := err == nil
+	if available {
+		r.CPU = time.Duration(accounting.User+accounting.Kernel) * 100 * time.Nanosecond
+		r.ReadBytes, r.WriteBytes = accounting.ReadBytes, accounting.WriteBytes
+		r.Procs = int(accounting.Active)
+	} else {
+		r.Unavailable = jobUsageReason(err)
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if err := windows.QueryInformationJobObject(d.job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err == nil {
+		// Breakaway flags describe potentially partial accounting. Keep usable
+		// counters and flag them rather than replacing them with job_breakaway.
+		r.Breakaway = jobUsageBreakaway(limits.BasicLimitInformation.LimitFlags)
+	}
+
+	buf := usagePIDBuffers.Get().(*[]uintptr)
+	defer func() { usagePIDBuffers.Put(buf) }()
+	const jobBasicPIDList = 3
+	// Bound retries if the job is forking faster than its PID list can be read.
+	for retry := 0; retry < 8; retry++ {
+		b := *buf
+		err := windows.QueryInformationJobObject(d.job, jobBasicPIDList,
+			uintptr(unsafe.Pointer(&b[0])), uint32(len(b)*int(unsafe.Sizeof(b[0]))), nil)
+		header := (*struct{ Assigned, Listed uint32 })(unsafe.Pointer(&b[0]))
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			*buf = make([]uintptr, jobPIDBufferWords(len(b), int(header.Assigned), int(unsafe.Sizeof(b[0]))))
+			continue
+		}
+		if err != nil {
+			break
+		}
+		offset := 8 / int(unsafe.Sizeof(b[0]))
+		count := min(int(header.Listed), len(b)-offset)
+		if !available {
+			r.Procs = count
+		}
+		available = true
+		for _, pid := range b[offset : offset+count] {
+			r.MemBytes += usageWorkingSet(uint32(pid))
+		}
+		break
+	}
+	if available {
+		r.Unavailable = ""
+	}
+	return r
+}
+
+func usageWorkingSet(pid uint32) uint64 {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(process)
+	if procUsageMemoryInfo.Find() != nil {
+		return 0
+	}
+	var counters struct {
+		Size, PageFaults                         uint32
+		PeakWorkingSet, WorkingSet               uintptr
+		QuotaPeakPagedPool, QuotaPagedPool       uintptr
+		QuotaPeakNonPagedPool, QuotaNonPagedPool uintptr
+		PagefileUsage, PeakPagefileUsage         uintptr
+	}
+	counters.Size = uint32(unsafe.Sizeof(counters))
+	ok, _, _ := procUsageMemoryInfo.Call(uintptr(process),
+		uintptr(unsafe.Pointer(&counters)), uintptr(counters.Size))
+	if ok == 0 {
+		return 0
+	}
+	return uint64(counters.WorkingSet)
+}

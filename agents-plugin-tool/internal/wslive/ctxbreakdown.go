@@ -55,6 +55,8 @@ const (
 // e.g. an external adapter session). Base is the unattributed rest: system
 // prompt, tool schemas, reasoning, images, restored checkpoints.
 type ContextBreakdown struct {
+	// WSPrompt is attributed at serve time from resident launch metadata.
+	WSPrompt int64 `json:"ws_prompt,omitempty"`
 	// HasData reports that any tracked bytes exist; false means the total is
 	// the only figure.
 	HasData bool  `json:"hasData"`

@@ -219,7 +219,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await knob.press('ArrowLeft');
           assert.equal(await knob.getAttribute('aria-valuetext'), 'high', 'ArrowLeft steps down to high');
           await knob.press('Home');
-          assert.equal(await knob.getAttribute('aria-valuetext'), 'low', 'Home jumps to first effort');
+          assert.equal(await knob.getAttribute('aria-valuetext'), '기본값', 'Home jumps to the default stop');
           await knob.press('End');
           assert.equal(await knob.getAttribute('aria-valuetext'), 'xhigh', 'End jumps to last effort');
           await modal.locator('.ns-eff .ns-rst').click();
@@ -290,7 +290,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await page.keyboard.press('Escape');
           m = await openModal();
           assert.equal(await lin.inputValue(), '', `${theme}/${width}: reopening clears the label`);
-          assert.equal(await lin.getAttribute('placeholder'), '세션 라벨 (선택)');
+          assert.equal(await lin.getAttribute('placeholder'), '선택 입력 (비워두면 자동 이름 부여)');
           if (width === 1280 && theme === 'dark') {
             await page.screenshot({ path: out(`ns-label-empty-${theme}-${width}.png`) });
             await lin.fill('  스모크 라벨  ');
@@ -304,8 +304,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await lin.focus();
           await Promise.all([page.waitForURL('**/s/newsess'), page.keyboard.press('Enter')]);
           for (let i = 0; i < 40 && !seq.includes('nav'); i++) await page.waitForTimeout(50);
-          assert.deepEqual(seq, ['lead', 'label', 'nav'], `${theme}/${width}: create, then label, then navigation`);
-          assert.deepEqual(labels, [{ label: '스모크 라벨' }], `${theme}/${width}: trimmed label payload`);
+          assert.deepEqual(seq, ['lead', 'nav'], `${theme}/${width}: create, then label, then navigation`);
+          assert.equal(posts.at(-1).body.label, '스모크 라벨', `${theme}/${width}: trimmed label payload`);
           assert.equal(posts.at(-1).path, '/agents/leads');
           assert.equal(posts.at(-1).body.conv_history_access, true, `${theme}/${width}: conv_history_access=true sent on creation`);
           assert.equal(posts.at(-1).body.whiteboard_first, true, `${theme}/${width}: whiteboard_first=true sent on creation`);

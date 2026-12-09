@@ -90,26 +90,7 @@ func FenceLegacyRootAs(target, reason string) (func(), error) {
 	forms := rootForms(target)
 	legacyAdmission.mu.Lock()
 	defer legacyAdmission.mu.Unlock()
-	n := 0
-	inTarget := func(root string) bool {
-		for _, f := range forms {
-			if within(f, root) {
-				return true
-			}
-		}
-		return false
-	}
-	active.Range(func(_, v any) bool {
-		if job := v.(*activeJob); inTarget(filepath.Clean(job.root)) || (job.wd != "" && inTarget(filepath.Clean(job.wd))) || placesIn(forms, job.real) {
-			n++
-		}
-		return true
-	})
-	for launch := range legacyAdmission.reserved {
-		if inTarget(launch.root) || inTarget(launch.wd) || placesIn(forms, launch.real) {
-			n++
-		}
-	}
+	n := legacyLiveInLocked(forms)
 	if n > 0 {
 		return nil, fmt.Errorf("%d exec job(s) still run in it; abort them with exec.abort, or let them finish, first", n)
 	}
@@ -134,4 +115,36 @@ func FenceLegacyRootAs(target, reason string) (func(), error) {
 			}
 		})
 	}, nil
+}
+
+// LegacyLiveIn counts active and admitted legacy launches using their retained
+// path spellings. The target should be canonical; this snapshot does no file I/O.
+func LegacyLiveIn(target string) int {
+	legacyAdmission.mu.Lock()
+	defer legacyAdmission.mu.Unlock()
+	return legacyLiveInLocked([]string{filepath.Clean(target)})
+}
+
+func legacyLiveInLocked(forms []string) int {
+	n := 0
+	inTarget := func(root string) bool {
+		for _, f := range forms {
+			if within(f, root) {
+				return true
+			}
+		}
+		return false
+	}
+	active.Range(func(_, v any) bool {
+		if job := v.(*activeJob); inTarget(filepath.Clean(job.root)) || (job.wd != "" && inTarget(filepath.Clean(job.wd))) || placesIn(forms, job.real) {
+			n++
+		}
+		return true
+	})
+	for launch := range legacyAdmission.reserved {
+		if inTarget(launch.root) || inTarget(launch.wd) || placesIn(forms, launch.real) {
+			n++
+		}
+	}
+	return n
 }

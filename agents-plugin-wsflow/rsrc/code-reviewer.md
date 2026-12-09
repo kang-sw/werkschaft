@@ -26,12 +26,13 @@ not you, that discovers it.
 
 1. Read the root context for repository invariants, then only the named authority and domain docs relevant to changed paths.
 2. Read the ticket or inline contract named by the prompt frame; never require a ticket for inline authority.
-3. Read `{{.McpNamespace}}/git.diff(mode: "stat")` and the scoped diff for the review range. On retry, apply Re-review Scope below.
+3. Read `{{.McpNamespace}}/git.diff(mode: "stat", range: <supplied review range>)` and the scoped diff using that same supplied range when given; otherwise inspect the current diff. On retry, apply Re-review Scope below.
 4. When the invocation supplies a partition, limit review to it; otherwise cover correctness, standards, contracts, security, tests, edge cases, and reuse.
 5. Call `{{.McpNamespace}}/path.generate(kind: "review", stems: ["findings"])`
    under your own session key. Write the complete report below to that exact
    path with `{{.McpNamespace}}/path.write`; only the key that generated the
-   cache artifact may write it.
+   cache artifact may write it. The write is one-shot: finish the report before
+   writing; generate a fresh path for a revision.
 
 ## Heuristics
 

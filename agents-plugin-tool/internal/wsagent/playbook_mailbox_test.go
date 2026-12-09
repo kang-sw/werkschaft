@@ -39,7 +39,7 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 					t.Fatal(err)
 				}
 				body := string(raw)
-				for _, hint := range []string{"mailbox.send", "mailbox reply address"} {
+				for _, hint := range []string{"mailbox.send", "mailbox address"} {
 					if strings.Contains(body, hint) == disabled {
 						t.Errorf("instructions hint %q: disabled=%v, body=%s", hint, disabled, body)
 					}
@@ -71,5 +71,59 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
+		t.Run(backend, func(t *testing.T) {
+			original := builtinProfile(t, AgentWorkerProfile(backend))
+			before := slices.Clone(original.WSTools)
+			profile := playbookProfile(original, PlaybookNoDelegatesMarker+"\nleaf")
+			if !slices.Equal(original.WSTools, before) {
+				t.Fatal("shared profile mutated")
+			}
+			for _, tool := range before {
+				spawn := tool == "agent.spawn" || tool == AgentSpawnPlaybookTool || tool == "agent.spawn_batch"
+				if slices.Contains(profile.WSTools, tool) == spawn {
+					t.Errorf("%s presence wrong", tool)
+				}
+			}
+			rec := Record{Root: t.TempDir(), WSKey: "child", Parent: &ParentRef{ReplyID: "parent", Kind: ParentLead}}
+			system := PlaybookNoDelegatesMarker + "\nleaf"
+			path, err := composeInstructions(t.TempDir(), rec, profile, system, "", "Never use the native tool. "+hostedSpawnSteer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			if strings.Contains(text, "Use ws") || strings.Contains(text, "Continue a hosted child") || !strings.Contains(text, "Never use the native tool.") {
+				t.Fatal(text)
+			}
+			for _, want := range []string{"automatically", "only for mid-turn updates", "never to duplicate or replace your final report", hostedAsyncWaitGuidance} {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q: %s", want, text)
+				}
+			}
+		})
+	}
+}
+
+func TestHostedAsyncWaitGuidanceDeduplicatesWrappedProtocol(t *testing.T) {
+	system := strings.ReplaceAll(hostedAsyncWaitGuidance, " job or child", " job or\nchild")
+	rec := Record{Parent: &ParentRef{ReplyID: "parent"}}
+	path, err := composeInstructions(t.TempDir(), rec, Profile{}, system, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(strings.Join(strings.Fields(string(raw)), " "), hostedAsyncWaitGuidance) != 1 {
+		t.Fatalf("duplicated async guidance: %s", raw)
 	}
 }

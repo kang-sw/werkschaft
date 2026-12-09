@@ -16,11 +16,12 @@ import (
 func TestAgentRecordResidentOverviewFields(t *testing.T) {
 	at := time.Date(2026, 12, 5, 1, 2, 3, 0, time.UTC)
 	rec := Record{ReplyID: "worker", WSKey: "never-serialize", Root: "/root", Cwd: "/worktree", CreatedAt: at.Format(time.RFC3339), LastActiveAt: at.Add(time.Minute).Format(time.RFC3339),
-		ActiveMs: 1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
+		InjectedPromptBytes: 4321,
+		ActiveMs:            1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
 	r := &Runner{closed: map[string]Record{"worker": rec}}
 	before := wsstate.FileIOCounters()["file_io_total"]
 	snap, ok := r.AgentRecord("worker")
-	if !ok || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
+	if !ok || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.InjectedPromptBytes != 4321 || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
 		t.Fatalf("snapshot=%+v", snap)
 	}
 	if _, ok := r.AgentRecord("missing"); ok {
@@ -189,6 +190,40 @@ func TestMiniOpenTopLevelLeadsSkipsClosedHistoryAndZeroFileIO(t *testing.T) {
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		t.Fatalf("OpenTopLevelLeads performed %d file operations", delta)
+	}
+}
+
+func TestAgentRecordColdClosedSummaryPreservesInjectedPromptBytes(t *testing.T) {
+	rec := Record{
+		ReplyID:             "cold-lead",
+		Lead:                true,
+		Backend:             BackendClaude,
+		Root:                "/root",
+		WSKey:               "ws-cold",
+		CreatedAt:           "2026-12-01T00:00:00Z",
+		ClosedAt:            "2026-12-01T01:00:00Z",
+		InjectedPromptBytes: 1850,
+	}
+	st := closedState(rec)
+	if st.InjectedPromptBytes != 1850 {
+		t.Fatalf("closedState().InjectedPromptBytes = %d, want 1850", st.InjectedPromptBytes)
+	}
+	r := &Runner{closedIndex: map[string]closedSummary{}}
+	r.indexClosedLocked(rec, st)
+	// Evict warm record copy: only closedSummary remains in memory.
+	delete(r.closed, rec.ReplyID)
+
+	before := wsstate.FileIOCounters()["file_io_total"]
+	reconstructed, ok := r.closedRecordLocked(rec.ReplyID)
+	if !ok || reconstructed.InjectedPromptBytes != 1850 {
+		t.Fatalf("closedRecordLocked().InjectedPromptBytes = %d (ok=%v), want 1850", reconstructed.InjectedPromptBytes, ok)
+	}
+	snap, ok := r.AgentRecord(rec.ReplyID)
+	if !ok || snap.InjectedPromptBytes != 1850 {
+		t.Fatalf("cold AgentRecord().InjectedPromptBytes = %d (ok=%v), want 1850", snap.InjectedPromptBytes, ok)
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("cold AgentRecord performed %d file operations", delta)
 	}
 }
 

@@ -756,3 +756,50 @@ throw {toString(){throw new Error("conversion failed");}};`,
 		}
 	}
 }
+
+func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
+	t.Setenv(envAllowedTools, "")
+	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
+		t.Run("hosted/"+backend, func(t *testing.T) {
+			s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
+			t.Cleanup(s.Close)
+			for _, outerKey := range []string{"", f.hosted, f.child} {
+				name := "omitted-outer"
+				if outerKey == f.hosted {
+					name = "explicit-hosted-outer"
+				} else if outerKey == f.child {
+					name = "explicit-child-outer"
+				}
+				t.Run(name, func(t *testing.T) {
+					for _, callExpr := range []string{`ws.path_generate`, `ws.path.generate`} {
+						resp := runDo(t, s, outerKey, fmt.Sprintf(`const p = %s({kind:"report", stems:["tier2-check"]}).trim();
+ws.path_write({path:p, content:"written via do\n"});
+return p;`, callExpr))
+						got, ok := doValue(t, resp).(string)
+						if !ok || strings.TrimSpace(got) == "" {
+							t.Fatalf("%s outerKey=%q: %s", callExpr, outerKey, doResponseText(resp))
+						}
+						body, err := os.ReadFile(got)
+						if err != nil || string(body) != "written via do\n" {
+							t.Fatalf("written artifact = %q, %v", body, err)
+						}
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("explicit-outer-non-hosted", func(t *testing.T) {
+		s, key := doTestServer(t)
+		resp := runDo(t, s, key, `const p = ws.path_generate({kind:"review", stems:["worker-check"]}).trim();
+ws.path.write({path:p, content:"worker ok\n"});
+return p;`)
+		got, ok := doValue(t, resp).(string)
+		if !ok || strings.TrimSpace(got) == "" {
+			t.Fatalf("non-hosted outer key: %s", doResponseText(resp))
+		}
+		if body, err := os.ReadFile(got); err != nil || string(body) != "worker ok\n" {
+			t.Fatalf("written artifact = %q, %v", body, err)
+		}
+	})
+}

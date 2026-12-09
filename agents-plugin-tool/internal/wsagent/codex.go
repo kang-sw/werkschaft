@@ -234,6 +234,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		_ = p.Close()
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
+	reportInjectedPrompt(spec, p.promptBytes)
 	return p, nil
 }
 
@@ -267,7 +268,10 @@ type codexProcess struct {
 	ephemeral           bool
 	ephemeralSpec       StartSpec
 	ephemeralDisableMCP []string
+	promptBytes         int
 }
+
+func (p *codexProcess) injectedPromptBytes() int { return p.promptBytes }
 
 func (p *codexProcess) processControls() processControls {
 	controls := processControls{Process: p, approval: p, mode: p, steer: p, commands: p, turns: p}
@@ -315,6 +319,7 @@ func (p *codexProcess) threadParams(spec StartSpec) (map[string]any, error) {
 	if devInstructions != "" {
 		params["developerInstructions"] = devInstructions
 	}
+	p.promptBytes = len(devInstructions)
 	model := p.model
 	if model == "" {
 		model = spec.Model

@@ -20,7 +20,10 @@ import (
 // wsnote.RepoLoad/RepoWrite/RepoErase/RepoSetVisible).
 type noteStore interface {
 	Load() (map[string]wsnote.Record, error)
-	Write(records []wsnote.Record) error
+	// Write returns the records exactly as persisted (input order, effective
+	// Visible merged in), so handleNoteWrite can echo the true post-persist
+	// state without a second read.
+	Write(records []wsnote.Record) ([]wsnote.Record, error)
 	Erase(keys []string) error
 	SetVisible(keys []string, visible bool) error
 }
@@ -33,7 +36,7 @@ type fileNoteStore struct {
 }
 
 func (f fileNoteStore) Load() (map[string]wsnote.Record, error) { return wsnote.Load(f.path) }
-func (f fileNoteStore) Write(records []wsnote.Record) error {
+func (f fileNoteStore) Write(records []wsnote.Record) ([]wsnote.Record, error) {
 	return wsnote.Write(f.path, records, f.cache)
 }
 func (f fileNoteStore) Erase(keys []string) error { return wsnote.Erase(f.path, keys, f.cache) }
@@ -49,7 +52,7 @@ type repoNoteStore struct {
 }
 
 func (r repoNoteStore) Load() (map[string]wsnote.Record, error) { return wsnote.RepoLoad(r.dir) }
-func (r repoNoteStore) Write(records []wsnote.Record) error {
+func (r repoNoteStore) Write(records []wsnote.Record) ([]wsnote.Record, error) {
 	return wsnote.RepoWrite(r.dir, records, r.cache)
 }
 func (r repoNoteStore) Erase(keys []string) error { return wsnote.RepoErase(r.dir, keys, r.cache) }
@@ -408,14 +411,18 @@ func (s *Server) handleNoteWrite(id json.RawMessage, args map[string]any, meta m
 	if len(records) == 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: notes must be a non-empty array", tool))
 	}
-	if err := store.Write(records); err != nil {
+	written, err := store.Write(records)
+	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, records, nil)
+		// Echo the effective persisted records (not the pre-persist input
+		// slice, whose Visible is Go's zero false until the store merges the
+		// preserve-on-overwrite / default-true-on-new-key value).
+		return toolJSONResponse(id, written, nil)
 	}
-	text := formatNoteWrite(records)
-	if noteWriteExceedsOversizeThreshold(records) {
+	text := formatNoteWrite(written)
+	if noteWriteExceedsOversizeThreshold(written) {
 		// args are already validated by the resolveNoteStore call above, so
 		// this second parse cannot newly fail; resolveNoteStore returns only
 		// the noteStore interface, not the resolved wsnote.Layer, so the

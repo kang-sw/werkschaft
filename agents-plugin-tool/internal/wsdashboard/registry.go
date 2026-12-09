@@ -96,6 +96,7 @@ type Registration struct {
 	// reads the root's .git itself (railRepoRoot).
 	GitCommonDir string `json:"git_common_dir,omitempty"`
 	// Branch is optional display evidence captured by an existing in-memory reader.
+	Detached     bool   `json:"detached,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	RegisteredAt string `json:"registered_at,omitempty"`
 	// HeartbeatAt is refreshed every HeartbeatInterval while the serving

@@ -2,11 +2,14 @@ package wslockview
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -286,5 +289,123 @@ func TestWatchAllSnapshotPathsAndRemoteCount(t *testing.T) {
 	wstestutil.WaitSignal(t, "remote tracked", watch)
 	if s, _ := p.Watch(); s.Remote != 1 || s.Queued != 1 {
 		t.Fatal(s)
+	}
+}
+
+func TestCachedStateNoFileIOAndDeepCopy(t *testing.T) {
+	root := t.TempDir()
+	l, err := wslock.New(filepath.Join(root, "build"), wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	if err = p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	listings, lanes := p.CountFileIO()
+	for i := 0; i < 10; i++ {
+		if _, err := p.CachedState(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	afterListings, afterLanes := p.CountFileIO()
+	if listings != afterListings || lanes != afterLanes {
+		t.Fatalf("cached state touched files: listings %d -> %d lanes %+v -> %+v", listings, afterListings, lanes, afterLanes)
+	}
+	newState := func(rev uint64) State {
+		return State{
+			Revision: rev,
+			Lanes: []Lane{{
+				Name: "build",
+				Holders: []Attempt{{
+					Attempt: wslock.Attempt{ID: "one", Slots: []int{1}},
+					Details: Details{SyncDirs: []string{"src"}, FetchPaths: []string{"out"}},
+					Remote:  json.RawMessage(`{}`),
+				}},
+				Waiters: []Attempt{{
+					Attempt: wslock.Attempt{ID: "one", Slots: []int{1}},
+					Details: Details{SyncDirs: []string{"src"}, FetchPaths: []string{"out"}},
+					Remote:  json.RawMessage(`{}`),
+				}},
+			}},
+			Remote: []RemoteProfile{{
+				Profile: "builder",
+				Lanes:   json.RawMessage(`{}`),
+				Attempts: []RemoteAttempt{{
+					Domain:  "remote",
+					Slots:   []int{2},
+					Holder:  json.RawMessage(`{}`),
+					Details: Details{SyncDirs: []string{"src"}, FetchPaths: []string{"out"}},
+				}},
+			}},
+		}
+	}
+	rev := p.state.Revision
+	p.state = newState(rev)
+	want := newState(rev)
+	wantJSON, err := json.Marshal(p.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.CachedState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotJSON, wantJSON) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("cached state mismatch: got %s want %s", gotJSON, wantJSON)
+	}
+	for _, items := range [][]Attempt{got.Lanes[0].Holders, got.Lanes[0].Waiters} {
+		items[0].Slots[0] = 99
+		items[0].SyncDirs[0] = "changed"
+		items[0].FetchPaths[0] = "changed"
+		items[0].Remote[0] = '['
+	}
+	got.Lanes[0].Holders = nil
+	got.Lanes[0].Waiters = nil
+	got.Lanes = nil
+	got.Remote[0].Lanes[0] = '['
+	got.Remote[0].Attempts[0].Slots[0] = 99
+	got.Remote[0].Attempts[0].Holder[0] = '['
+	got.Remote[0].Attempts[0].SyncDirs[0] = "changed"
+	got.Remote[0].Attempts[0].FetchPaths[0] = "changed"
+	got.Remote[0].Attempts = nil
+	got.Remote = nil
+	afterJSON, err := json.Marshal(p.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(afterJSON, wantJSON) || !reflect.DeepEqual(p.state, want) {
+		t.Fatalf("cached state aliases projector memory: got %s want %s", afterJSON, wantJSON)
+	}
+	sentinel := errors.New("last refresh failed")
+	p.lastErr = sentinel
+	if _, err := p.CachedState(); !errors.Is(err, sentinel) {
+		t.Fatal("lost last error", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.CachedState()
+	closedJSON, merr := json.Marshal(got)
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	if !errors.Is(err, sentinel) || !bytes.Equal(closedJSON, wantJSON) || !reflect.DeepEqual(got, want) {
+		t.Fatal("closed state/error changed", got, err)
+	}
+	p.lastErr = nil
+	if _, err := p.CachedState(); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("closed projector has no error", err)
 	}
 }

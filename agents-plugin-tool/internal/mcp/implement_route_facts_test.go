@@ -163,6 +163,13 @@ func TestEnterImplementMissingRouteFactsIsNamedNotDefaulted(t *testing.T) {
 			if !named {
 				t.Fatalf("warnings did not name the missing facts: %v", result.Warnings)
 			}
+			todos := callToolWithKey(t, server, 4, key, "todo.list", map[string]any{"mode": "full"})
+			if !strings.Contains(todos, "Do not start source edits: route facts are missing; report blocked / revise.") {
+				t.Fatalf("installed edit contradicts missing-facts stop: %s", todos)
+			}
+			if strings.Contains(result.NextInstruction, "If you continue anyway") {
+				t.Fatal(result.NextInstruction)
+			}
 			// The branch plan is still resolved: the caller needs it to act on
 			// the stop, and withholding it would make the outcome unreadable.
 			if result.Verdict.BranchPlan.Action != "create" {
@@ -208,7 +215,7 @@ func TestEnterImplementAdHocTargetReadsNoTicket(t *testing.T) {
 			if !ok {
 				t.Fatal("session record not found")
 			}
-			if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+			if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 				t.Fatalf("ad-hoc todo shape = %v", keysOf(record.Todos))
 			}
 			full := callToolWithKey(t, server, 3, key, "todo.list", map[string]any{"mode": "full"})
@@ -539,5 +546,32 @@ func TestTicketsQueryTextFlagsReadyTicketWithoutRouteFacts(t *testing.T) {
 	}
 	if missing != 1 || len(entries) != 4 {
 		t.Fatalf("want 4 listed tickets with exactly one route_facts: missing, got %d/%d:\n%s", missing, len(entries), out)
+	}
+}
+
+func TestEnterImplementSurfacesInstalledTodosAndBindingAnchor(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	writeImplementReadyTicket(t, root, implementReadyFacts())
+	mustWrite(t, root, "AGENTS.md", "## Workflow\n\n### Binding Anchor\nanchor: ai-docs/ref/example-anchor.md\ntopics: example contracts\n")
+	for _, format := range []string{"text", "json"} {
+		raw := callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs(format))
+		if format == "json" {
+			var result implementResult
+			if err := json.Unmarshal([]byte(raw), &result); err != nil {
+				t.Fatal(err)
+			}
+			raw = result.Raw
+		}
+		for _, want := range []string{"Binding Anchor:", "ai-docs/ref/example-anchor.md", "example contracts", "Installed todos: route, edit, review, final-action-gate, merge", "todo.check", "todo.list(mode: \"full\")", "todo.read(key)"} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%s output missing %q: %s", format, want, raw)
+			}
+		}
 	}
 }

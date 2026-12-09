@@ -1,6 +1,9 @@
 package wswhiteboard
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // liveAnchors uses durable entry order for the cap and update batch identity
 // only for membership. Current named panels in an oversized latest batch keep
@@ -84,13 +87,13 @@ func timelineSpans(all []EntryView, items map[int]Item, facts timelineFacts) []t
 
 // assembleTimeline keeps gap cardinality and clocks independent of selected
 // rows. A projected gap may have no rows at all; its exact shell still exists.
-func assembleTimeline(rows []timelineRow, facts timelineFacts, locClock func(string) string) []timelinePart {
+func assembleTimeline(rows []timelineRow, facts timelineFacts, locClock func(string) string, loc *time.Location) []timelinePart {
 	if len(facts.Spans) == 0 {
 		return nil
 	}
 	out := make([]timelinePart, len(facts.Spans))
 	for i, span := range facts.Spans {
-		out[i] = timelinePart{Gap: span.Gap, Above: i > 0, Count: span.Count, From: locClock(span.FromAt), To: locClock(span.ToAt), After: span.After, Before: span.Before}
+		out[i] = timelinePart{RangeTime: rangeTime(span.FromAt, span.ToAt, loc), Gap: span.Gap, Above: i > 0, Count: span.Count, From: locClock(span.FromAt), To: locClock(span.ToAt), After: span.After, Before: span.Before}
 	}
 	pos := 0
 	for _, r := range rows {

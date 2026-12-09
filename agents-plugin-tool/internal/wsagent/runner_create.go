@@ -59,6 +59,7 @@ func endedError(rec Record) error {
 // LeadOptions are a lead conversation's spawn choices; an empty one takes
 // the profile's value (the harness default when it has none).
 type LeadOptions struct {
+	Label string
 	// HireRequestID and HireLabel are set only by CreateHireLead, never HTTP.
 	HireRequestID string
 	HireLabel     string
@@ -117,6 +118,11 @@ func (r *Runner) Create(profile, root string) (State, error) {
 // the builtin lead profile of that harness (or the user's definition of the
 // same name). The caller has passed the trusted gate.
 func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, error) {
+	label, err := wsdashboard.NewSessionLabel(opts.Label)
+	if err != nil {
+		return State{}, badRequest("%s", err)
+	}
+	opts.Label = label
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
 		if err != nil {
@@ -493,12 +499,66 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, err
 		}
 	}
+	assignedLabel := ""
+	// Serialize label selection through publication, so concurrent creates see each other.
+	if lead != nil && lead.HireRequestID == "" && lead.HireLabel == "" && lead.CompanionRole == "" {
+		r.leadLabelMu.Lock()
+		defer r.leadLabelMu.Unlock()
+		active, used := map[string]struct{}{}, map[string]struct{}{}
+		r.mu.Lock()
+		convs := make([]*conv, 0, len(r.convs))
+		for _, c := range r.convs {
+			convs = append(convs, c)
+		}
+		r.mu.Unlock()
+		for _, c := range convs {
+			prev := c.record()
+			if prev.ClosedAt == "" {
+				active[prev.ReplyID] = struct{}{}
+				used[prev.Label] = struct{}{}
+				used[r.createdLeadLabels[prev.ReplyID]] = struct{}{}
+			}
+		}
+		for id := range r.createdLeadLabels {
+			if _, ok := active[id]; !ok {
+				delete(r.createdLeadLabels, id)
+			}
+		}
+		label := lead.Label
+		if r.initializeLeadLabel != nil {
+			label, err = r.initializeLeadLabel(rec.ReplyID, label, active)
+		} else {
+			if label == "" {
+				label = wsdashboard.DefaultSessionName(used)
+			}
+			if r.meta != nil {
+				err = r.meta.SetLabel(context.Background(), rec.ReplyID, label)
+			} else {
+				err = wsdashboard.WriteSessionLabel(dir, label)
+			}
+		}
+		if err != nil {
+			return State{}, err
+		}
+		assignedLabel = label
+	}
 	if lead != nil && lead.HireRequestID != "" {
 		if err := r.markHired(rec.ReplyID, lead.HireRequestID, lead.HireLabel); err != nil {
 			return State{}, err
 		}
 	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
+		if assignedLabel != "" {
+			var cleanup error
+			if r.rollbackLeadLabel != nil {
+				cleanup = r.rollbackLeadLabel(rec.ReplyID)
+			} else if r.meta != nil {
+				cleanup = r.meta.SetLabel(context.Background(), rec.ReplyID, "")
+			} else {
+				cleanup = wsdashboard.WriteSessionLabel(dir, "")
+			}
+			err = errors.Join(err, cleanup)
+		}
 		return State{}, err
 	}
 	var seed []wslive.SlashCommand
@@ -521,6 +581,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		claimWidth = claimParent
 	}
 	c := r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	if assignedLabel != "" {
+		if r.createdLeadLabels == nil {
+			r.createdLeadLabels = map[string]string{}
+		}
+		r.createdLeadLabels[rec.ReplyID] = assignedLabel
+	}
 	releaseDurableCreation()
 	unlockBound()
 	if spawn != nil {
@@ -529,7 +595,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if rec.ComputerUseAccess {
 		r.prepareComputerUse()
 	}
-	return c.state(), nil
+	st := c.state()
+	if assignedLabel != "" {
+		st.Label = assignedLabel
+	}
+	return st, nil
 }
 
 // lastCommands is the command list in the persisted snapshot of the
@@ -710,4 +780,8 @@ func (c *conv) sessionConfigProvider() func() (wsconfig.Options, wsconfig.Sessio
 	}
 }
 
-// Get reads one conversation's state.
+// SetLeadLabelInitializer binds the daemon label cache before serving requests.
+func (r *Runner) SetLeadLabelInitializer(fn func(string, string, map[string]struct{}) (string, error), rollback func(string) error) {
+	r.rollbackLeadLabel = rollback
+	r.initializeLeadLabel = fn
+}

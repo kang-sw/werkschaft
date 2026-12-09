@@ -1095,6 +1095,14 @@ func (a *Agent) streamHandler(turn int) StreamHandler {
 	}}
 }
 
+// InjectedPromptBytes returns the exact byte length of the composed system
+// prompt passed to model requests.
+func (a *Agent) InjectedPromptBytes() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.instructions())
+}
+
 // instructions is the harness's own preamble followed by the composed
 // instruction text. The caller holds a.mu.
 func (a *Agent) instructions() string {

@@ -296,7 +296,7 @@ func TicketsFindPage(root string, opts TicketFindOptions) ([]TicketInfo, int, er
 		}
 		if query != "" {
 			haystack := strings.Join([]string{ticket.Stem, ticket.Path, ticket.Title, text}, "\n")
-			if !containsFold(haystack, query) {
+			if !queryMatchesFold(haystack, query) {
 				continue
 			}
 			ticket.MatchingSnippets = snippets(text, query, 3)
@@ -967,22 +967,54 @@ func scalarList(value any) []string {
 	}
 }
 
-func containsFold(text, query string) bool {
-	return strings.Contains(strings.ToLower(text), strings.ToLower(query))
+// queryTokens splits a query into lowercase whitespace-separated tokens.
+func queryTokens(query string) []string {
+	return strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+}
+
+// queryMatchesFold reports whether every whitespace token of query appears as
+// a case-insensitive substring of text. A single-token or exact-phrase query
+// behaves exactly as a whole-string substring check; a multi-word query also
+// matches when its tokens appear in different fields, which is strictly
+// looser than the old whole-string check (every previous positive match
+// remains positive).
+func queryMatchesFold(text, query string) bool {
+	lowerText := strings.ToLower(text)
+	for _, token := range queryTokens(query) {
+		if !strings.Contains(lowerText, token) {
+			return false
+		}
+	}
+	return true
 }
 
 func snippets(text, query string, limit int) []string {
 	if query == "" || limit <= 0 {
 		return nil
 	}
-	lowerQuery := strings.ToLower(query)
+	tokens := queryTokens(query)
 	out := []string{}
-	for _, line := range strings.Split(text, "\n") {
-		if containsFold(line, lowerQuery) {
-			out = append(out, strings.TrimSpace(line))
-			if len(out) >= limit {
-				break
+	// First pass keeps the old full-phrase behavior: lines containing every
+	// token. When none exist, fall back to any-token lines so tokens spread
+	// across stem/title/body still surface instead of emptying the snippets.
+	for _, requireAll := range []bool{true, false} {
+		for _, line := range strings.Split(text, "\n") {
+			lowerLine := strings.ToLower(line)
+			matches := 0
+			for _, token := range tokens {
+				if strings.Contains(lowerLine, token) {
+					matches++
+				}
 			}
+			if (requireAll && matches == len(tokens)) || (!requireAll && matches > 0) {
+				out = append(out, strings.TrimSpace(line))
+				if len(out) >= limit {
+					return out
+				}
+			}
+		}
+		if len(out) > 0 {
+			break
 		}
 	}
 	return out

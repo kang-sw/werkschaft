@@ -106,6 +106,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Profile}}
 	}
 	instructions := ""
+	instrBytes := 0
 	if attach {
 		holder.id, holder.skipTo = rec.HolderID, rec.HolderSeq
 	} else {
@@ -127,10 +128,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			// them from their extension, or from its bridge fallback
 			// (writePiLeadBridge, LeadSpec.Manual).
 			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
-				if instructions, err = composeCompanionInstructions(c.dir, rec); err != nil {
+				if instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec); err != nil {
 					return err
 				}
-			} else if instructions, err = composeLeadInstructions(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
+			} else if instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
 				return err
 			}
 		}
@@ -153,20 +154,23 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var cutover bool
 	var nativeReadsRemoved bool
 	leadSubagent := c.r.leadSubagentPolicy(rec)
+	var injectedBytes int
+	var hasInjectedBytes bool
 	spec := StartSpec{
-		Root:             rec.Root,
-		Dir:              c.dir,
-		Profile:          def,
-		Model:            rec.Model,
-		Provider:         rec.Provider,
-		Effort:           rec.Effort,
-		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
-		SessionID:        rec.SessionID,
-		Cwd:              rec.Cwd,
-		SessionFile:      rec.SessionFile,
-		Instructions:     instructions,
-		Holder:           holder,
+		Root:              rec.Root,
+		Dir:               c.dir,
+		Profile:           def,
+		Model:             rec.Model,
+		Provider:          rec.Provider,
+		Effort:            rec.Effort,
+		AccountSlotID:     c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir:  c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		SessionID:         rec.SessionID,
+		Cwd:               rec.Cwd,
+		SessionFile:       rec.SessionFile,
+		Instructions:      instructions,
+		instructionsBytes: instrBytes,
+		Holder:            holder,
 		// A hosted lead delegates through agent.spawn only. A rejoin builds
 		// no command line; the replayed init's shape shows whether the
 		// running process was started without the tool.
@@ -408,6 +412,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		spec.Lead.NativeAutoAllowedTools = allowed
 		launchedAuto = true
 	}
+	if !attach {
+		spec.onInjectedPrompt = func(n int) {
+			injectedBytes = n
+			hasInjectedBytes = true
+		}
+	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false
@@ -484,6 +494,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
 		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
+		if hasInjectedBytes {
+			rec.InjectedPromptBytes = injectedBytes
+		}
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPExtChatAccess = slices.Clone(extChatEffective)

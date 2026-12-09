@@ -79,7 +79,9 @@
 :root:not([data-theme="light"]) .clive .activity[data-motion-cat="file"]     { --d-motion-dot: #8ea6c8; }
 :root:not([data-theme="light"]) .clive .activity[data-motion-cat="thinking"] { --d-motion-dot: #96a8e8; }
 
-/* Inline hover quick-disable ("모션 끄기") micro-button beside the live activity row. */
+/* Inline hover quick-disable ("모션 끄기") micro-button beside the live activity row.
+   1s press-and-hold confirm (WsHoldConfirm bar mode): a single short click must
+   never turn off Extra Motion. */
 .clive .activity .d-motion-mute {
   margin-left: 6px;
   padding: 2px 8px;
@@ -93,11 +95,21 @@
   flex: none;
   opacity: 0;
   pointer-events: none;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
 .clive .activity:hover .d-motion-mute,
 .clive .activity:focus-within .d-motion-mute,
 .clive .activity .d-motion-mute:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Keep the pill fully visible while holding or armed so pointer micro-jitter or
+   a focus change cannot fade it out mid-press. */
+.clive .activity .d-motion-mute.d-hold-active,
+.clive .activity .d-motion-mute.d-hold-ready {
   opacity: 1;
   pointer-events: auto;
 }
@@ -108,6 +120,32 @@
 .clive .activity .d-motion-mute:focus-visible {
   outline: 1.5px solid var(--wb-primary);
   outline-offset: 1px;
+}
+/* Left-to-right hold progress fill (shared d-hold-bar keyframes, dashboard-locks.css).
+   isolation: isolate keeps the z-index: -1 wash above the pill background but
+   below the label, so the text stays legible in dark and light themes. */
+.clive .activity .d-motion-mute.d-hold-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--wb-primary) 24%, transparent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+.clive .activity .d-motion-mute.d-hold-active::before {
+  animation: d-hold-bar var(--d-hold-dur, 1000ms) linear forwards;
+}
+.clive .activity .d-motion-mute.d-hold-ready {
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+}
+.clive .activity .d-motion-mute.d-hold-ready::before {
+  animation: none;
+  transform: scaleX(1);
+  background: color-mix(in srgb, var(--wb-primary) 34%, transparent);
 }
 
 /* Subtle arrival highlight / micro-shake on [data-conv-turn-tokens]. */

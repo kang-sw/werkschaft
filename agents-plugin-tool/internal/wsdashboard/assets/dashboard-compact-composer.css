@@ -15,8 +15,6 @@
   --cc-ok: var(--wb-ok, #3aa56b);
   --cc-warn: var(--wb-warn, #d99a2b);
   --cc-fail: var(--wb-fail, #d9544f);
-  --cc-brand-openrouter: #6d5ce8;
-  --cc-brand-openrouter-fg: var(--wb-primary-fg, #fff);
 }
 .ccomp {
   position: relative;
@@ -71,7 +69,6 @@
 .ccomp .cc-harness { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; display: inline-grid; place-items: center; cursor: pointer; background: transparent; }
 .ccomp .cc-harness:hover, .ccomp .cc-harness[aria-expanded="true"] { background: var(--wb-wash); }
 .ccomp .cc-emblem { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
-.ccomp .cc-emblem[data-h="openrouter"][data-h="openrouter"] { background: var(--cc-brand-openrouter); color: var(--cc-brand-openrouter-fg); }
 
 /* the model pill: LTR suffix-preserving ellipsis, never flipped */
 .ccomp .cc-model { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; cursor: pointer; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; transition: background-color .12s ease, color .12s ease; }

@@ -128,8 +128,8 @@ func TestAgentWorkerPlaybookRenderMatchesConnection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, body, ok := strings.Cut(playbook.Bind("child-key"), "\n---\n\n")
-			if !ok || body != string(explicit) {
+			body := playbook.Bind("child-key")
+			if body != string(explicit) {
 				t.Fatalf("daemon hook diverged from explicit render:\n%s\n\nexplicit:\n%s", body, explicit)
 			}
 			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.absent) {

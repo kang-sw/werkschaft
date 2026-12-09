@@ -875,3 +875,57 @@ func TestWorktreeDeleteRefusesSymlinkedPoolAndKeepsWorktreePooledLexical(t *test
 		t.Fatalf("preview via symlinked pool path = %+v, want refused as %q", c, deletePooled)
 	}
 }
+
+type deleteExecutionAgents struct {
+	deleteForgetAgents
+	running bool
+}
+
+func (a *deleteExecutionAgents) SessionExecution(id string) (bool, bool) {
+	return id != "external", a.running
+}
+func (a *deleteExecutionAgents) DeleteIdleWorktree(_ string, remove func() error) (bool, error) {
+	return false, remove()
+}
+func TestWorktreeDeleteIdleHolders(t *testing.T) {
+	wt := t.TempDir()
+	now := time.Now()
+	host := &deleteExecutionAgents{}
+	sessions := []Session{
+		{Registration: Registration{ReplyID: "idle", Project: wt, HeartbeatAt: stampFor(now)}},
+		{Registration: Registration{ReplyID: "ended", Project: wt, EndedAt: stampFor(now)}},
+		{Registration: Registration{ReplyID: "external", Project: wt, HeartbeatAt: stampFor(now)}},
+	}
+	got := worktreeHolders(wt, sessions, nil, now, host)
+	if len(got) != 3 || !got[0].Live || !got[1].IdleOpen || got[1].Live || got[2].IdleOpen || got[2].Live {
+		t.Fatalf("holders: %+v", got)
+	}
+	host.running = true
+	got = worktreeHolders(wt, sessions[:1], nil, now, host)
+	if !got[0].Live || got[0].IdleOpen {
+		t.Fatalf("running: %+v", got)
+	}
+}
+
+func TestWorktreeDeleteRunnerExecutionGuard(t *testing.T) {
+	for _, id := range []string{"lead", "child"} {
+		t.Run(id, func(t *testing.T) {
+			host := &deleteExecutionAgents{running: true}
+			f := newDeleteFixtureWithAgents(t, host)
+			wt := filepath.Join(f.tmp, "idle")
+			gitRun(t, f.root, "worktree", "add", "-q", "-b", "idle", wt)
+			register(t, f.dir, id, wt, time.Now())
+			f.src.setPage(id, PageContent{})
+			f.d.Index().Refresh()
+			if c := f.check(t, wt); c.Refusal != deleteBusy {
+				t.Fatalf("active preview: %+v", c)
+			}
+			f.refused(t, worktreeDeleteRequest{Path: wt, Force: true}, deleteBusy)
+			host.running = false
+			if c := f.check(t, wt); c.Refusal != "" || len(c.Holders) != 1 || !c.Holders[0].IdleOpen {
+				t.Fatalf("idle preview: %+v", c)
+			}
+			f.deleted(t, worktreeDeleteRequest{Path: wt})
+		})
+	}
+}

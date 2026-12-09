@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -83,7 +84,9 @@ type RailRow struct {
 	// CountPolicy is the board's open policy and check items.
 	CountPolicy int
 	// OpenAskIDs is the index's already-read set, exposed as data-asks.
-	OpenAskIDs string
+	OpenAskIDs      string
+	CountUnheldAcks int
+	OpenAckIDs      string
 	// LastTool is the time of the lead's last tool call (epoch ms; 0 when
 	// unknown). An ended session's stale snapshot still supplies it.
 	LastTool int64
@@ -279,7 +282,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Lifecycle:          lifecycle,
 		Archived:           archived,
 		CountPolicy:        in.Session.CountPolicy,
-		OpenAskIDs:         in.Session.OpenAskIDs,
+		OpenAskIDs:         strings.TrimSpace(in.Session.OpenAskIDs + " " + in.Session.OpenAckIDs),
+		CountUnheldAcks:    in.Session.CountUnheldAcks,
 		Message:            in.Message.Text,
 		User:               in.Message.User,
 		Hosted:             reg.Hosted,
@@ -291,7 +295,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		SubtreeExecJobs:    in.OwnExecJobs + in.DescendantExecJobs,
 		ExecDescendantIDs:  in.ExecDescendantIDs,
 	}
-	row.Hover.OpenAsks = row.CountPolicy
+	row.Hover.OpenAsks = row.CountRailOpen()
 	if !live {
 		row.Revive, row.ReviveBlocked = railRevive(in)
 	}
@@ -508,3 +512,6 @@ func lastToolAt(lead wslive.Lead) int64 {
 func levelOneRunning(agents []wslive.Agent) int {
 	return subagentCounts("", agents, sessionLookup{}, time.Time{}).Direct
 }
+
+// CountRailOpen includes pending acknowledgements only on the session rail.
+func (r RailRow) CountRailOpen() int { return r.CountPolicy + r.CountUnheldAcks }

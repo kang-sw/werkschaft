@@ -152,6 +152,42 @@ func TestTicketsFindByMentionAndQuery(t *testing.T) {
 	}
 }
 
+// TestTicketsFindQueryTokenizedAnd pins the tokenized AND matching: a
+// multi-word query matches a ticket when every whitespace token appears
+// case-insensitively anywhere in stem/path/title/body (hyphenated stems, dotted
+// titles, and tokens spread across body lines), a missing token still rejects
+// the ticket, and snippets survive tokens split across separate body lines.
+func TestTicketsFindQueryTokenizedAnd(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/tickets/ready/261207-feat-ws-exec-locked-demo.md",
+		"---\ntitle: ws/exec.locked remote jobs\n---\n# Body\n\nUse ws/exec.locked for heavy batches.\n")
+	mustWrite(t, root, "ai-docs/tickets/ready/261208-half-demo.md",
+		"---\ntitle: Half match\n---\n# Body\n\nOnly the exec token appears here.\n")
+	mustWrite(t, root, "ai-docs/tickets/ready/261209-split-demo.md",
+		"---\ntitle: Split tokens\n---\n# Body\n\nFirst line mentions exec.\n\nSecond line mentions locked.\n")
+
+	got, err := TicketsFind(root, TicketFindOptions{Query: "exec locked"})
+	if err != nil {
+		t.Fatalf("TicketsFind returned error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("tokenized query matched %d tickets, want 2: %#v", len(got), got)
+	}
+	findTicket(t, got, "261207-feat-ws-exec-locked-demo")
+	split := findTicket(t, got, "261209-split-demo")
+	if joined(split.MatchingSnippets) != "First line mentions exec.,Second line mentions locked." {
+		t.Fatalf("snippets across body lines = %#v", split.MatchingSnippets)
+	}
+
+	missing, err := TicketsFind(root, TicketFindOptions{Query: "exec locked missing"})
+	if err != nil {
+		t.Fatalf("TicketsFind returned error: %v", err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("AND semantics lost, missing-token query matched: %#v", missing)
+	}
+}
+
 func TestTicketsStatusRequiresTicketStem(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/tickets/todo/260504-demo.md", "---\ntitle: Demo\n---\n# Demo\n")
