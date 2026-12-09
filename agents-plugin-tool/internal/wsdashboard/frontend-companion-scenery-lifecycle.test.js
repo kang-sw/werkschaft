@@ -284,3 +284,36 @@ for (const level of ["off", "messenger"]) {
     h.configure({ level: "off", enabled: false, stageScene: "off" });
   });
 }
+
+for (const stageScene of ["off", "meadow"]) {
+  test(`Messenger rail replacement restores the entry with scene ${stageScene}`, async () => {
+    const h = load();
+    h.configure({ level: "messenger", enabled: true, stageScene, windowMode: "menu-full" });
+    await h.flush();
+    const host = h.state().host;
+    const box = host.entry.el;
+    for (const open of [false, true]) {
+      host.entry.setOpen(open);
+      const oldSlot = h.rail.querySelector("#rail-companion-slot");
+      const slot = h.doc.createElement("div");
+      slot.id = "rail-companion-slot";
+      slot.hidden = true;
+      slot.rect = oldSlot.rect;
+      oldSlot.replaceWith(slot);
+      h.rail.removeAttribute("data-companion-dock");
+      h.rail.style.removeProperty("--companion-slot");
+      h.C.railSwapped();
+      await h.flush();
+      assert.equal(slot.contains(box), true);
+      assert.equal(slot.hidden, false);
+      assert.equal(box.dataset.place, "rail");
+      assert.equal(h.rail.dataset.companionDock, "rail-slot");
+      assert.ok(host.entry.anchorRect().width > 0);
+    }
+    h.configure({ level: "off", enabled: false, stageScene: "off" });
+    assert.equal(h.C.messengerHost, null);
+    h.C.railSwapped();
+    await h.flush();
+    assert.equal(box.parentNode, null, "disposed entry stays detached");
+  });
+}
