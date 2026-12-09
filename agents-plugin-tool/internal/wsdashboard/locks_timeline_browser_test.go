@@ -291,3 +291,8 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		t.Fatalf("Chromium locks timeline: %v", err)
 	}
 }
+
+func TestLocksTimelineShortcutBrowser(t *testing.T) {
+	t.Setenv("WS_LOCKS_SHORTCUT_ONLY", "1")
+	TestLocksTimelineBrowser(t)
+}
