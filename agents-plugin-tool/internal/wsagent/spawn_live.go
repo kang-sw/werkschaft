@@ -33,7 +33,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	holding := showLiveness && st.Holding
 	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: "pi:" + st.ID,
 		AgentKind: wslive.AgentKindPi, Harness: st.Backend, Label: label, Status: status,
-		Model: st.Model, Effort: st.Effort, Observed: st.Observed, SessionKey: key,
+		Model: st.Model, Effort: st.Effort, TierBundle: st.TierBundle, Observed: st.Observed, SessionKey: key,
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
 		ContextCompaction: cloneUsageCompaction(st.ContextCompaction),
 		ActiveMs:          st.ActiveMs,

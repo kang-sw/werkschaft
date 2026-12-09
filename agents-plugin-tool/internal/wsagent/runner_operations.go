@@ -572,6 +572,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		Model:             rec.Model,
 		Effort:            rec.Effort,
 		LastActiveAt:      rec.LastActiveAt,
+		TierBundle:        rec.TierBundle,
 	}, true
 }
 

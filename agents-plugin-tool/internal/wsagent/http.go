@@ -143,7 +143,8 @@ type dashboardControlRequest struct {
 }
 
 type leadRequest struct {
-	Label string `json:"label,omitempty"`
+	Label      string `json:"label,omitempty"`
+	TierBundle string `json:"tier_bundle,omitempty"`
 	permissionRequest
 	Root                   string   `json:"root"`
 	Harness                string   `json:"harness"`
@@ -251,10 +252,10 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "tier_bundle") {
 			return
 		}
-		opts := LeadOptions{Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
+		opts := LeadOptions{TierBundle: r.validLeadTierBundle(body), Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {

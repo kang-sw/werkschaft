@@ -133,6 +133,7 @@ func recordFromSnapshot(snap wsdashboard.AgentRecordSnapshot, wsKey string) wsag
 		HolderID:            snap.HolderID,
 		HostPID:             snap.HostPID,
 		Tier:                snap.Tier,
+		TierBundle:          snap.TierBundle,
 	}
 	if len(snap.ResolvedDefinition) > 0 {
 		var profile wsagent.Profile

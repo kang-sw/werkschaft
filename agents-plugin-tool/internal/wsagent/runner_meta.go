@@ -232,6 +232,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		HolderID:            rec.HolderID,
 		HostPID:             rec.HostPID,
 		Tier:                rec.Tier,
+		TierBundle:          rec.TierBundle,
 	}
 	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
 	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)

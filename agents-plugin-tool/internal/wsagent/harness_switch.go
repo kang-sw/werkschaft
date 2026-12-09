@@ -420,6 +420,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		c.rec.selectPermissionMode(mode)
 	}
 	c.rec.Tier = ""
+	c.rec.TierBundle = ""
 	c.rec.PluginIsolation = ""
 	c.rec.PluginWarning = ""
 	c.syncStateLocked()
@@ -446,6 +447,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
 	c.rec.Tier = prev.Tier
+	c.rec.TierBundle = prev.TierBundle
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
 	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
@@ -568,6 +570,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	}
 	c.rec.QuotaContinuation = nil
 	c.rec.Tier = ""
+	c.rec.TierBundle = ""
 	c.rec.PluginIsolation = ""
 	c.rec.PendingCompaction = saved
 	c.syncStateLocked()

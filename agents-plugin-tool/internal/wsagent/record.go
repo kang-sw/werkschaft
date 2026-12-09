@@ -225,7 +225,8 @@ type Record struct {
 	// Tier is the capability tier its spawner chose (small, medium, large,
 	// or xlarge); a conversation it spawns may ask for no higher one.
 	// Empty for a conversation spawned without one, which spawns none.
-	Tier string `json:"tier,omitempty"`
+	Tier       string `json:"tier,omitempty"`
+	TierBundle string `json:"tier_bundle,omitempty"`
 	// SystemPrompt marks a conversation agent.spawn gave a system prompt:
 	// its text is in the session directory's system_prompt.md, written
 	// once at spawn and appended to the harness's system prompt at every

@@ -98,7 +98,8 @@ type SpawnSpec struct {
 	// large, or xlarge): the cap of the tiers the conversation's own
 	// spawns may ask for (children.go). Empty records none, and such a
 	// conversation spawns nothing.
-	Tier string
+	Tier       string
+	TierBundle string
 	// PermissionLevel is this worker's common permission input. A non-empty
 	// value is stored as its explicit selection (permission.json); omission
 	// keeps legacy derivation with no writeback. Every child is re-admitted
@@ -149,6 +150,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.RootLeadHarness = spec.rootLeadHarness
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
+	rec.TierBundle = spec.TierBundle
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
 	recordWorkerInstruction(rec, spec.Prompt)

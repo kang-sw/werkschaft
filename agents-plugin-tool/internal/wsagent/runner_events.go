@@ -760,10 +760,12 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 func (c *conv) setSettings(model, effort *string) {
 	c.update(func(rec *Record) {
 		if model != nil && *model != rec.Model {
+			rec.TierBundle = ""
 			rec.Model = *model
 			c.dirtyModel = true
 		}
 		if effort != nil && *effort != rec.Effort {
+			rec.TierBundle = ""
 			rec.Effort = *effort
 			c.dirtyEffort = true
 		}
