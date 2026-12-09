@@ -334,6 +334,14 @@ func (m *MCP) ListTools(ctx context.Context) ([]MCPTool, error) {
 type CallResult struct {
 	Text    string
 	IsError bool
+	Images  []ToolImage
+}
+
+// ToolImage holds an MCP image payload, encoded as received from the tool.
+// Payloads are request-local; conversation history retains only metadata.
+type ToolImage struct {
+	MIMEType string
+	Data     string
 }
 
 // ErrDeliveryUnknown marks a call whose connection failed after the request
@@ -374,8 +382,10 @@ func (m *MCP) CallCorrelated(ctx context.Context, name string, args json.RawMess
 	}
 	var res struct {
 		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MIMEType string `json:"mimeType"`
+			Data     string `json:"data"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	}
@@ -383,10 +393,14 @@ func (m *MCP) CallCorrelated(ctx context.Context, name string, args json.RawMess
 		return CallResult{}, fmt.Errorf("tools/call answered an unreadable result")
 	}
 	var parts []string
+	var images []ToolImage
 	for _, c := range res.Content {
 		if c.Type == "text" || c.Type == "" {
 			parts = append(parts, c.Text)
 		}
+		if c.Type == "image" && supportedToolImage(c.MIMEType) && c.Data != "" {
+			images = append(images, ToolImage{MIMEType: c.MIMEType, Data: c.Data})
+		}
 	}
-	return CallResult{Text: strings.Join(parts, "\n"), IsError: res.IsError}, nil
+	return CallResult{Text: strings.Join(parts, "\n"), IsError: res.IsError, Images: images}, nil
 }

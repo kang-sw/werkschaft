@@ -236,6 +236,7 @@ type Agent struct {
 	omitReasoning   bool
 	session         string
 	transcript      []json.RawMessage
+	toolImages      map[string]json.RawMessage // RAM-only, for the immediate request and its retries.
 	steers          []Steer
 	turn            int
 	journal         turnJournal
@@ -812,6 +813,7 @@ func (a *Agent) newTurnSearchBudget(priorUsed int) *turnSearchBudget {
 
 // loop runs model requests and tool calls until the model asks for no more.
 func (a *Agent) loop(ctx, host context.Context, turn int, turnID string, budget *turnSearchBudget) (durableEnd, error) {
+	defer a.dropToolImages()
 	// Discovery is fresh for each turn, including live policy changes at the same authority.
 	a.mu.Lock()
 	a.toolsDone = false
@@ -950,11 +952,13 @@ func (a *Agent) reportReply(line Line) {
 
 // request sends one model request, retrying the failures that are worth it.
 func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget) (*Response, error) {
+	defer a.dropToolImages()
 	limit := a.cfg.MaxRetries
 	if limit <= 0 {
 		limit = DefaultMaxRetries
 	}
 	effortRetried := false
+	imageRetried := false
 	for attempt := 0; ; attempt++ {
 		a.mu.Lock()
 		if a.cfg.NormalizeEffort != nil {
@@ -981,6 +985,7 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 				req.Input = projected
 			}
 		}
+		sentImages := a.projectToolImages(&req)
 		wsReq, reserved := budget.reserve()
 		req.WebSearch = wsReq
 		resp, err := a.cfg.Endpoint.Respond(ctx, req, a.streamHandler(turn))
@@ -998,6 +1003,14 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if sentImages && !imageRetried && a.rejectToolImages(err) {
+			imageRetried = true
+			if budget != nil {
+				budget.remaining += reserved
+			}
+			attempt--
+			continue
 		}
 		var effortErr *EffortUnsupportedError
 		if errors.As(err, &effortErr) {
@@ -1215,174 +1228,6 @@ func ModelToolName(wsName string) string {
 		name = name[:64]
 	}
 	return name
-}
-
-// runCalls runs one response's tool calls and appends each result as it
-// finishes. Consecutive read-only calls run together; any other call runs
-// alone. A call the interrupt cut off is answered as interrupted.
-func (a *Agent) runCalls(ctx, host context.Context, turn int, response string, calls []functionCall) bool {
-	a.mu.Lock()
-	tools := a.tools
-	a.mu.Unlock()
-	answered := map[string]bool{}
-	var panicked atomic.Bool
-	i := 0
-	for i < len(calls) && ctx.Err() == nil && !panicked.Load() {
-		j := i
-		if a.readOnlyCall(tools, calls[i]) {
-			for j < len(calls) && a.readOnlyCall(tools, calls[j]) {
-				j++
-			}
-		} else {
-			j = i + 1
-		}
-		var wg sync.WaitGroup
-		for _, c := range calls[i:j] {
-			wg.Add(1)
-			go func(c functionCall) {
-				defer wg.Done()
-				if a.runCall(ctx, host, turn, response, tools, c) {
-					panicked.Store(true)
-				}
-			}(c)
-			answered[c.CallID] = true
-		}
-		wg.Wait()
-		i = j
-	}
-	if host != nil && host.Err() != nil {
-		return panicked.Load()
-	}
-	// Whatever did not run (the turn was interrupted) is answered, so the
-	// transcript has a result for every call.
-	for _, c := range calls {
-		if !answered[c.CallID] {
-			a.out.line(Line{T: LineToolStart, Turn: turn, Response: response, Call: c.CallID, Name: c.Name, Args: clip(c.Arguments, ToolArgsLineBytes)})
-			a.append(functionOutputItem(c.CallID, interruptedOutput))
-			a.out.line(Line{T: LineToolEnd, Turn: turn, Call: c.CallID, Name: c.Name, Output: interruptedOutput, Failed: true})
-		}
-	}
-	return panicked.Load()
-}
-
-func (a *Agent) readOnlyCall(tools map[string]toolEntry, c functionCall) bool {
-	e, ok := tools[c.Name]
-	return ok && e.readOnly
-}
-
-func clip(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-// runCall runs one call: start line, the tool, the result into the
-// transcript, end line.
-func (a *Agent) runCall(ctx, host context.Context, turn int, response string, tools map[string]toolEntry, c functionCall) bool {
-	a.out.line(Line{T: LineToolStart, Turn: turn, Response: response, Call: c.CallID, Name: c.Name, Args: clip(c.Arguments, ToolArgsLineBytes), Truncated: len(c.Arguments) > ToolArgsLineBytes})
-	output, failed, panicked := a.invokeSafely(ctx, tools, c)
-	if host != nil && host.Err() != nil {
-		return panicked
-	}
-	shown, cut := TruncateOutput(output, ToolOutputBytes)
-	a.append(functionOutputItem(c.CallID, shown))
-	a.out.line(Line{T: LineToolEnd, Turn: turn, Call: c.CallID, Name: c.Name, Output: shown, Truncated: cut, Failed: failed})
-	return panicked
-}
-
-func (a *Agent) invokeSafely(ctx context.Context, tools map[string]toolEntry, c functionCall) (output string, failed, panicked bool) {
-	defer func() {
-		if recover() != nil {
-			output, failed, panicked = "Error: the tool failed unexpectedly; its outcome may be unknown.", true, true
-		}
-	}()
-	if a.readOnlyCall(tools, c) {
-		output, failed = a.invoke(ctx, tools, c)
-	} else {
-		output, failed = a.invokeMutating(ctx, tools, c)
-	}
-	return output, failed, false
-}
-
-// invokeMutating runs a call that may change something, after the log holds
-// its function_call line (and everything before it): a worker killed mid-call
-// then resumes with the call on record and answers it as interrupted, never
-// running it again. It fails closed: when the log has failed, the intent
-// cannot be made durable and the call is not run; when the turn was
-// interrupted while the call waited for the log, it is not run either.
-func (a *Agent) invokeMutating(ctx context.Context, tools map[string]toolEntry, c functionCall) (string, bool) {
-	if err := a.log.Flush(); err != nil {
-		return "Error: this call was not run: the conversation log could not be written (" + err.Error() + "), so the call could not be recorded before it ran. Nothing was changed. Tell the user the session's log is failing.", true
-	}
-	if ctx.Err() != nil {
-		return interruptedOutput, true
-	}
-	return a.invoke(ctx, tools, c)
-}
-
-// invoke runs the tool a call names and returns the text the model sees.
-func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functionCall) (string, bool) {
-	if a.Authority() == AuthorityReadOnly && ((a.cfg.Lead && launchesProcess(c.Name)) || (!a.cfg.Lead && c.Name == ModelToolName("exec.spawn"))) {
-		return execLaunchRefusal, true
-	}
-	e, ok := tools[c.Name]
-	if !ok {
-		return "Error: unknown tool " + c.Name, true
-	}
-	args := json.RawMessage(c.Arguments)
-	if strings.TrimSpace(c.Arguments) == "" {
-		args = json.RawMessage("{}")
-	}
-	if !json.Valid(args) {
-		return "Error: the tool arguments are not valid JSON", true
-	}
-	if c.Name == loadSkillTool && e.ws == "" {
-		return a.loadSkill(args)
-	}
-	correlated, hasCorrelation := a.cfg.WS.(correlatedWSTools)
-	// The hosted launch resolves the program and working directory before
-	// asking the loop for approval. Other effects are gated before dispatch.
-	var explicit bool
-	var err error
-	if !hasCorrelation || canonicalExecLaunch(e.ws) == "" {
-		explicit, err = a.permitMutation(ctx, c, approvalTool(e.ws), args, false)
-		if err != nil {
-			if ctx.Err() != nil {
-				return interruptedOutput, true
-			}
-			return "Error: " + err.Error(), true
-		}
-	}
-	var res CallResult
-	if hasCorrelation {
-		tool := canonicalFileTool(e.ws)
-		if tool == "" {
-			tool = canonicalExecLaunch(e.ws)
-		}
-		if e.ws == "do" {
-			tool = "do"
-		}
-		if tool != "" {
-			end, err := a.beginMutationCall(ctx, c.CallID, tool, args, c.reask, explicit)
-			if err != nil {
-				return "Error: " + err.Error(), true
-			}
-			defer end()
-		}
-		res, err = correlated.CallCorrelated(ctx, e.ws, args, c.CallID)
-	} else {
-		res, err = a.cfg.WS.Call(ctx, e.ws, args)
-	}
-	switch {
-	case err == nil:
-		return res.Text, res.IsError
-	case ctx.Err() != nil:
-		return interruptedOutput, true
-	case errors.Is(err, ErrDeliveryUnknown):
-		return "Error: the connection to ws failed while this call ran, so it may or may not have taken effect. It was not run again; check the current state before repeating it.", true
-	}
-	return "Error: " + err.Error(), true
 }
 
 // TruncateOutput keeps at most max bytes of s: its head and its tail, with a
