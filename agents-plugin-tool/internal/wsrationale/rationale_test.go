@@ -398,6 +398,61 @@ func TestExcludeStem(t *testing.T) {
 	if !texts["change naming 260104-feat-delta and 260105-feat-epsilon"] {
 		t.Fatalf("exclude_stem wrongly dropped a multi-stem commit: %v", texts)
 	}
+
+	// Self-referential ticket-path cases: a drafting/move commit whose message
+	// never spells out the stem still belongs to the excluded ticket when every
+	// path it touches is that ticket's own document. Rename detection is off so
+	// the move commit records both its old and new status paths.
+	runGit(t, root, "config", "diff.renames", "false")
+	// Track the delta ticket doc first so later fixture commits stage only
+	// their own files.
+	commitFixture(t, root, "2026-01-03", map[string]string{},
+		"track\n\n## AI Context\n- tracking the ticket document\n")
+	// 1. Stem-free drafting commit touching only the excluded ticket doc.
+	commitFixture(t, root, "2026-01-04",
+		map[string]string{"ai-docs/tickets/idea/260104-feat-delta.md": "---\ntitle: delta\n---\n"},
+		"draft\n\n## AI Context\n- drafted the ticket skeleton\n")
+	// 2. Stem-free move commit touching both status paths of the same stem.
+	if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", "todo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "mv", "ai-docs/tickets/idea/260104-feat-delta.md",
+		"ai-docs/tickets/todo/260104-feat-delta.md")
+	commitFixture(t, root, "2026-01-05", map[string]string{},
+		"promote\n\n## AI Context\n- promoted the ticket to todo\n")
+	// 3. Stem-free commit touching the ticket doc plus a code file: kept.
+	commitFixture(t, root, "2026-01-06",
+		map[string]string{
+			"ai-docs/tickets/todo/260104-feat-delta.md": "---\ntitle: delta\n---\n\n## Decisions\n\n- refined\n",
+			"internal/foo/bar.go":                       "package foo\n",
+		},
+		"mixed\n\n## AI Context\n- refined the ticket alongside the code\n")
+	// 4. Ticket-only commit whose body names another stem: kept.
+	commitFixture(t, root, "2026-01-07",
+		map[string]string{"ai-docs/tickets/todo/260104-feat-delta.md": "---\ntitle: delta\n---\n\n## Decisions\n\n- cross-ticket note\n"},
+		"cross\n\n## AI Context\n- decided while working 260105-feat-epsilon\n")
+	// 5. Prefix-only basename collision: kept (exact <exclude>.md match).
+	commitFixture(t, root, "2026-01-08",
+		map[string]string{"ai-docs/tickets/todo/260104-feat-delta-extra.md": "---\ntitle: extra\n---\n"},
+		"extra\n\n## AI Context\n- drafted a different ticket\n")
+
+	res = query(t, root, Options{ExcludeStem: "260104-feat-delta"})
+	texts = allRecordTexts(res)
+	if texts["drafted the ticket skeleton"] {
+		t.Fatalf("exclude_stem did not drop a stem-free drafting commit of the excluded ticket: %v", texts)
+	}
+	if texts["promoted the ticket to todo"] {
+		t.Fatalf("exclude_stem did not drop a stem-free move commit of the excluded ticket: %v", texts)
+	}
+	if !texts["refined the ticket alongside the code"] {
+		t.Fatalf("exclude_stem wrongly dropped a commit mixing the ticket doc with code: %v", texts)
+	}
+	if !texts["decided while working 260105-feat-epsilon"] {
+		t.Fatalf("exclude_stem wrongly dropped a ticket-only commit naming another stem: %v", texts)
+	}
+	if !texts["drafted a different ticket"] {
+		t.Fatalf("exclude_stem wrongly dropped a prefix-only basename collision: %v", texts)
+	}
 }
 
 // --- Test 6: ranking ---
