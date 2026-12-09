@@ -1,6 +1,8 @@
-/* wb:reply ↔ wb:panel pairing mockup — pure visual; all content is fixture text.
-   One data set, three layout renderers (option 1/2/3), two surfaces
-   (whiteboard stream, dashboard whiteboard.update card). */
+/* wb:reply ↔ wb:panel pairing mockup v2 — pure visual; all content is fixture text.
+   One data set, two full-width renderers (A: reply docked on the panel header,
+   B: reply band embedded in the panel card), two surfaces (whiteboard stream,
+   dashboard whiteboard.update card). Both options span the same width as a
+   production .entry-panel (history-live content box, no timestamp gutter). */
 (function () {
   'use strict';
 
@@ -8,7 +10,7 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  var state = { opt: 1, open: false, view: 'both', theme: 'dark' };
+  var state = { opt: 'a', open: false, view: 'both', theme: 'dark', guides: true };
   var openMap = {}; // per-panel override of state.open, keyed by data-key
 
   function ico(id, cls) {
@@ -38,29 +40,28 @@
 
   var PANEL_DOC =
     '<h4>1. 렌더링 규칙</h4>' +
-    '<p>답변이 어떤 패널을 가리키는지에 따라 배치가 달라집니다.</p>' +
+    '<p>답변이 어떤 패널을 가리키는지에 따라 배치가 달라집니다. 패널은 시간 열과 무관하게 로그 영역 전체 폭을 사용하므로, 표와 흐름도가 넓게 펼쳐집니다.</p>' +
     '<table><thead><tr><th>참조</th><th>배치</th><th>칩</th></tr></thead><tbody>' +
-    '<tr><td><code>panel="analysis"</code> · 같은 배치</td><td>한 묶음으로 렌더</td><td>없음</td></tr>' +
+    '<tr><td><code>panel="analysis"</code> · 같은 배치</td><td>풀폭 패널에 도킹/내장</td><td>없음</td></tr>' +
     '<tr><td><code>panel="p248"</code> · 후속 턴</td><td>시간순 위치 유지</td><td><code>re: #p248</code></td></tr>' +
     '<tr><td><code>panel="next-phase"</code> · 미생성</td><td>시간순 위치 유지</td><td>음영 칩(비링크)</td></tr>' +
     '</tbody></table>' +
     '<div class="ws-view"><div class="vh">ws:view · 페어링 판정 흐름</div><div class="flow">' +
     '<span class="step">wb:reply<small>panel="…"</small></span><span class="arr">→</span>' +
     '<span class="step hl">같은 배치?<small>인접 · 동일 batch</small></span><span class="arr">→</span>' +
-    '<span class="step">한 묶음 / 칩<small>.wb-rcard + .entry-panel</small></span></div></div>' +
+    '<span class="step">풀폭 패널 + 답변<small>.entry-panel 폭 그대로</small></span></div></div>' +
     '<h4>2. 마크업</h4>' +
     '<pre><code>&lt;wb:reply panel="analysis"&gt;한 줄 답변&lt;/wb:reply&gt;\n&lt;wb:panel name="analysis"&gt;# 상세 분석 …&lt;/wb:panel&gt;</code></pre>' +
-    '<ul><li>답변은 <code>.wb-rcard</code> 그대로, 패널은 <code>.entry-panel</code> 그대로 재사용</li><li>접힘 상태에서도 답변 카드는 줄어들지 않음</li></ul>';
+    '<ul><li>패널은 <code>.entry-panel</code> 폭(시간 열 포함 전체 폭)을 그대로 유지</li><li>접힘 상태에서도 답변은 줄어들지 않음</li></ul>';
 
   var PANEL_PREVIEW =
     '<p><strong>페어링 규칙 3종</strong></p>' +
-    '<ul><li>같은 배치 → 한 묶음으로 렌더</li><li>후속 턴 → 시간순 위치 + <code>re:</code> 칩</li><li>미생성 → 음영 비링크 칩</li></ul>' +
+    '<ul><li>같은 배치 → 풀폭 패널과 한 묶음으로 렌더</li><li>후속 턴 → 시간순 위치 + <code>re:</code> 칩</li><li>미생성 → 음영 비링크 칩</li></ul>' +
     '<p>상세 표와 판정 흐름도는 패널에서 확인합니다.</p>';
 
   var NOTES = {
-    1: '<b>① 답변 위 · 패널 도킹</b> — 답변 카드 바로 아래에 패널 막대가 붙어 한 장의 카드처럼 읽힙니다. 네이티브 <code>&lt;details&gt;</code> 그대로 유지. 패널 메타(이름·버전)는 답변 밑에 위치.',
-    2: '<b>② 통합 프레임 · 답변 밴드 고정</b> — 패널 헤더(#pN·제목·메타)가 맨 위, 답변은 헤더 바로 아래에 고정, 상세는 그 아래로 펼침. 답변을 접히는 영역 밖에 두려면 <code>&lt;summary&gt;</code> 대신 <code>button[aria-expanded]</code> 토글이 필요.',
-    3: '<b>③ 분리 카드 · 좌측 레일</b> — 두 카드는 기존 모양을 그대로 두고 primary 틴트 레일과 노드로만 한 쌍임을 표시. 마크업 변경이 가장 작지만 시각적 결속은 가장 약함.'
+    a: '<b>A · 풀폭 패널 헤더 도킹</b> — 답변 띠(L · about · 시각 · 본문)가 네이티브 <code>&lt;details&gt;</code> 패널 막대 바로 위에 붙어 한 덩어리가 됩니다. 시간 열 없이 <code>.entry-panel</code> 폭 그대로이며, 패널 막대를 누르면 본문이 그 아래로 펼쳐집니다. 접어도 답변 띠는 유지됩니다.',
+    b: '<b>B · 풀폭 패널 내부 통합</b> — 패널 카드 안에서 헤더가 맨 위, 바로 아래에 항상 보이는 답변 밴드, 그 아래 접히는 본문 순서입니다. 답변을 접히는 영역 밖에 두기 위해 <code>&lt;summary&gt;</code> 대신 <code>button[aria-expanded]</code> 토글을 사용합니다.'
   };
 
   /* ── shared fragments ────────────────────────────────────── */
@@ -76,6 +77,7 @@
   function badge() { return '<span class="evi lead" title="리드 답변">L</span>'; }
   function time(t) { return '<span class="rat"><span class="entry-at">' + t + '</span></span>'; }
 
+  // standalone reply card (later turns keep the production gutter row)
   function replyCard(r) {
     var about = r.about
       ? '<div class="wb-rabout">' + ico('i-q', 'wb-rqi') + '<span class="wb-raq">' + r.about + '</span></div>' : '';
@@ -83,7 +85,17 @@
     return '<div class="wb-rcard">' + about + '<div class="wb-rrow"><div class="wb-rbody">' + r.body + '</div></div>' + foot + '</div>';
   }
 
-  function panelHead(open) {
+  // compact docked reply strip / band: L badge · about · [time] / prose
+  function dock(r, withTime) {
+    var about = r.about
+      ? '<span class="dk-about" title="' + r.about + '">' + ico('i-q', 'wb-rqi') + '<span class="wb-raq">' + r.about + '</span></span>'
+      : '<span class="dk-about"></span>';
+    return '<div class="dock">' + badge() + about +
+      (withTime ? '<span class="entry-at dk-at">' + r.at + '</span>' : '') +
+      '<div class="dk-body wb-rbody">' + r.body + '</div></div>';
+  }
+
+  function panelHead() {
     return '<span class="pmark">' + ico('i-env', 'c') + ico('i-env-open', 'o') + '</span>' +
       '<span class="entry-recap"><span class="pid">#' + P.id + '</span>' + P.title + '</span>' +
       '<span class="pchev">' + ico('i-chev') + '</span>' +
@@ -105,17 +117,15 @@
   /* ── whiteboard stream ───────────────────────────────────── */
   function streamPair(opt) {
     var key = 's-analysis';
-    if (opt === 1) {
-      return '<div class="pair o1">' + badge() + time(R1.at) + '<div class="stack">' + replyCard(R1) + detailsPanel(key) + '</div></div>';
+    if (opt === 'a') {
+      // reply strip docked on top of the native <details> panel; one clipped, full-width block
+      return '<div class="wb-entry panel pair a">' + dock(R1, true) + detailsPanel(key) + '</div>';
     }
-    if (opt === 2) {
-      var o = isOpenKey(key);
-      return '<div class="pair o2">' + badge() + time(R1.at) +
-        '<div class="frame entry-panel" data-key="' + key + '" data-pid="' + P.id + '"' + (o ? ' data-open' : '') + '>' +
-        '<button type="button" class="phead" data-toggle aria-expanded="' + o + '">' + panelHead() + '</button>' +
-        '<div class="band">' + replyCard(R1) + '</div>' + bodyDoc() + '</div></div>';
-    }
-    return '<div class="pair o3">' + badge() + time(R1.at) + replyCard(R1) + detailsPanel(key) + '</div>';
+    var o = isOpenKey(key);
+    // header · always-visible reply band · collapsible body, all inside one .entry-panel card
+    return '<div class="wb-entry panel pair b entry-panel" data-key="' + key + '" data-pid="' + P.id + '"' + (o ? ' data-open' : '') + '>' +
+      '<button type="button" class="phead" data-toggle aria-expanded="' + o + '">' + panelHead() + '</button>' +
+      dock(R1, false) + bodyDoc() + '</div>';
   }
 
   function standaloneReply(r) {
@@ -136,17 +146,18 @@
   function renderStream() {
     $('#stream').innerHTML =
       '<div class="tbar"><span class="tname">wb:reply 페어링 설계</span><span class="tkey">wb-reply-pairing</span></div>' +
-      '<div class="scroller history-live">' +
+      '<div class="scroller history-live"><div class="hl-body">' +
       entry('owner', '10:44', '분석 결과 한 줄로 요약해 줘 — 패널은 접어둬도 돼.') +
       entry('agent', '10:45', 'reply/panel 렌더 경로 조사 후 분석 패널을 올립니다.') +
       streamPair(state.opt) +
+      entry('agent', '10:47', '토큰 점검표 갱신 — 패널 막대 높이는 그대로 유지합니다.') +
       foldBar() +
       entry('agent', '10:57', '후속 질문을 확인했습니다.') +
       entry('owner', '10:57', 'p248에서 말한 칩 규칙, 대시보드에도 똑같이 들어가?') +
       standaloneReply(R2) +
       standaloneReply(R3) +
       entry('agent', '11:00', '다음 단계 패널을 준비하는 중입니다.') +
-      '</div>';
+      '</div></div>';
   }
 
   /* ── dashboard whiteboard.update card ────────────────────── */
@@ -163,19 +174,16 @@
       '<span class="wbupdate-text">' + P.title + '</span><span class="pchev">' + ico('i-chev') + '</span></button>';
   }
   function dPreview() { return '<div class="pbody"><div class="wbupdate-panel-body md">' + PANEL_PREVIEW + '</div></div>'; }
-  function dPanelWrap(key) {
-    var o = isOpenKey(key);
-    return '<div class="wbupdate-panel-wrap entry-panel" data-key="' + key + '" data-pid="' + P.id + '"' + (o ? ' data-open' : '') + '>' + dBar(o) + dPreview() + '</div>';
-  }
   function dPair(opt) {
-    var key = 'd-analysis';
-    if (opt === 1) return '<div class="dpair o1">' + dReply(R1) + dPanelWrap(key) + '</div>';
-    if (opt === 2) {
-      var o = isOpenKey(key);
-      return '<div class="dpair o2 entry-panel" data-key="' + key + '" data-pid="' + P.id + '"' + (o ? ' data-open' : '') + '>' +
-        dBar(o) + '<div class="dband">' + dReply(R1) + '</div>' + dPreview() + '</div>';
+    var key = 'd-analysis', o = isOpenKey(key);
+    var attrs = ' data-key="' + key + '" data-pid="' + P.id + '"' + (o ? ' data-open' : '');
+    if (opt === 'a') {
+      // reply (with footer chips) docked on the panel bar
+      return '<div class="dpair a">' + dReply(R1) +
+        '<div class="wbupdate-panel-wrap entry-panel"' + attrs + '>' + dBar(o) + dPreview() + '</div></div>';
     }
-    return '<div class="dpair o3">' + dReply(R1) + dPanelWrap(key) + '</div>';
+    // bar on top, always-visible reply band, collapsible preview
+    return '<div class="dpair b entry-panel"' + attrs + '>' + dBar(o) + '<div class="dband">' + dReply(R1) + '</div>' + dPreview() + '</div>';
   }
   function dCard(at, rows) {
     return '<article class="wbeffects wbupdate"><div class="wbupdate-head"><b>화이트보드</b><span class="t">' + at + '</span></div>' +
@@ -234,7 +242,8 @@
     var target = root && $('[data-pid="' + pid + '"]', root);
     var sc = root && $('.scroller', root);
     if (!target || !sc) return;
-    var y = target.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 28;
+    var anchor = target.closest('.pair, .dpair') || target; // scroll to the head of the whole block
+    var y = anchor.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 28;
     sc.scrollTo({ top: Math.max(0, y), behavior: reduced ? 'auto' : 'smooth' });
     target.classList.remove('flash');
     setTimeout(function () { target.classList.add('flash'); }, reduced ? 0 : 220);
@@ -244,15 +253,30 @@
       : '#' + pid + ' 패널로 이동했습니다');
   }
 
+  /* ── geometry readout: paired block vs. an ordinary log row ── */
+  function geo() {
+    var out = $('#geo');
+    var body = $('#stream .hl-body');
+    if (!out || !body || !body.offsetWidth) { if (out) out.textContent = ''; return; }
+    var pair = $('.pair', body), row = $('.entry-line', body);
+    if (!pair || !row) { out.textContent = ''; return; }
+    var pw = pair.getBoundingClientRect().width, rw = row.getBoundingClientRect().width;
+    var tail = Math.abs(pw - rw) < 1 ? '= 로그 행 전체 폭' : '≠ 로그 행 ' + Math.round(rw) + 'px';
+    out.textContent = '측정: 묶음 블록 ' + Math.round(pw) + 'px ' + tail + ' (시간 열 64px 포함)';
+  }
+
   /* ── wiring ──────────────────────────────────────────────── */
   function syncControls() {
-    $$('#seg-opt button').forEach(function (b) { b.setAttribute('aria-selected', String(+b.dataset.opt === state.opt)); });
+    $$('#seg-opt button').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.opt === state.opt)); });
     $$('#seg-open button').forEach(function (b) { b.setAttribute('aria-pressed', String((b.dataset.open === '1') === state.open)); });
     $$('#seg-view button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === state.view)); });
     $$('#seg-theme button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.theme === state.theme)); });
+    $$('#seg-guides button').forEach(function (b) { b.setAttribute('aria-pressed', String((b.dataset.guides === '1') === state.guides)); });
     $('#opt-note').innerHTML = NOTES[state.opt];
     $('#stage').dataset.view = state.view;
+    $('#stage').dataset.guides = state.guides ? '1' : '0';
     document.documentElement.dataset.theme = state.theme;
+    geo();
   }
   function renderAll() {
     var s = $('#stream .scroller'), d = $('#dash .scroller');
@@ -277,7 +301,7 @@
     var a = e.target.closest('a[href^="#"]');
     if (a) { e.preventDefault(); toast(a.textContent.replace(' ↗', '') + ' — 실제 화면에서는 화이트보드 해당 항목으로 이동합니다'); return; }
     var b = e.target.closest('#seg-opt button');
-    if (b) { state.opt = +b.dataset.opt; renderAll(); return; }
+    if (b) { state.opt = b.dataset.opt; renderAll(); return; }
     b = e.target.closest('#seg-open button');
     if (b) {
       state.open = b.dataset.open === '1'; openMap = {};
@@ -287,16 +311,20 @@
     }
     b = e.target.closest('#seg-view button');
     if (b) { state.view = b.dataset.view; syncControls(); return; }
+    b = e.target.closest('#seg-guides button');
+    if (b) { state.guides = b.dataset.guides === '1'; syncControls(); return; }
     b = e.target.closest('#seg-theme button');
     if (b) { state.theme = b.dataset.theme; syncControls(); }
   });
+  window.addEventListener('resize', geo);
 
-  // Optional deep link, e.g. index.html?opt=2&open=1&view=stream&theme=light
+  // Optional deep link, e.g. index.html?opt=b&open=1&view=stream&theme=light&guides=0
   var q = new URLSearchParams(location.search);
-  if (q.get('opt')) state.opt = Math.min(3, Math.max(1, +q.get('opt') || 1));
+  if (/^[ab]$/.test(q.get('opt') || '')) state.opt = q.get('opt');
   if (q.get('open') === '1') state.open = true;
   if (/^(stream|dash|both)$/.test(q.get('view') || '')) state.view = q.get('view');
   if (q.get('theme') === 'light') state.theme = 'light';
+  if (q.get('guides') === '0') state.guides = false;
 
   renderAll();
 })();
