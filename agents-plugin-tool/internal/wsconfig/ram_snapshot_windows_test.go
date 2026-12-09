@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"golang.org/x/sys/windows"
 )
 
 func TestRAMSnapshotSteadyReadsWithDirectoryChurn(t *testing.T) {
@@ -50,4 +51,30 @@ func TestRAMSnapshotSteadyReadsWithDirectoryChurn(t *testing.T) {
 		}
 	}()
 	TestRAMSnapshotSteadyReads(t)
+}
+
+// A rename opens the destination with DELETE access before publishing the new
+// name. Snapshot reloads must remain readable throughout that unlocked window.
+func TestRAMSnapshotReadSharesDeleteWithReplacementHandle(t *testing.T) {
+	CloseWatchers()
+	t.Cleanup(CloseWatchers)
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+	if err := os.WriteFile(path, []byte(`{"overrides":{"x":"one"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(ptr, windows.DELETE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	cfg, err := loadConfigView(path, "test")
+	if err != nil || cfg.Overrides["x"] != "one" {
+		t.Fatalf("snapshot while replacement holds DELETE access = %+v, %v", cfg, err)
+	}
 }

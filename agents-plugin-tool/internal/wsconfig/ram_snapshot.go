@@ -160,7 +160,9 @@ func configSnapshotLocked(path string) (*fileSnapshot, error) {
 	}
 	// Read after arming the watcher and capturing its revision. An event during
 	// this read forces another revision on the next lookup, never stale trust.
-	raw, err := wsstate.ReadFileOnce(path)
+	// Share deletion so an atomic writer can hold its replacement handle while
+	// this unlocked snapshot reads either committed generation.
+	raw, err := wsstate.ReadFileShared(path)
 	snap := &fileSnapshot{dirRevision: revision, checked: now, used: snapshots.clock}
 	// A file symlink can name a target outside this directory. Native directory
 	// events do not cover target writes, so retain bounded disk revalidation.
