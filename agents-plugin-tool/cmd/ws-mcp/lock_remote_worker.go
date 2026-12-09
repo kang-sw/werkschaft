@@ -82,7 +82,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		case <-ctx.Done():
 		}
 	}()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
 		return 1
 	}
 	var start wslockremote.Control

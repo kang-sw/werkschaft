@@ -188,7 +188,9 @@ func TestSyncTarSymlinkPolicyMatrix(t *testing.T) {
 	for _, policy := range []string{SymlinkPreserve, SymlinkSkip, SymlinkError} {
 		for _, target := range []string{"file", "../outside", "/absolute"} {
 			t.Run(policy+"/"+target, func(t *testing.T) {
-				root := t.TempDir()
+				// Production callers canonicalize roots before scanning or archiving.
+				root, err := canonicalRoot(t.TempDir())
+				mustSync(t, err)
 				putSync(t, root, "file", "body")
 				makeSyncLink(t, target, filepath.Join(root, "link"))
 				entries, err := scanTree(context.Background(), root, nil, true, policy)
@@ -203,7 +205,8 @@ func TestSyncTarSymlinkPolicyMatrix(t *testing.T) {
 				if (err != nil) != wantError {
 					t.Fatalf("writeTar=%v", err)
 				}
-				dst := t.TempDir()
+				dst, err := canonicalRoot(t.TempDir())
+				mustSync(t, err)
 				b := craftedTar(t, &tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: target})
 				err = applyTar(context.Background(), dst, bytes.NewReader(b), "", nil, nil, policy)
 				if (err != nil) != wantError {

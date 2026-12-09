@@ -367,8 +367,14 @@ func TestSftpManifestDeltasAndStaging(t *testing.T) {
 		t.Fatalf("initial remote body=%q err=%v", got, err)
 	}
 	push(0, false)
-	// Same size and second-resolution mtime: hashes still detect the change.
+	// Non-racy same-(size, mtime) rewrites are the accepted rsync -a blind spot.
 	putSync(t, local, "src/sp ace[1]$file", "changed")
+	push(0, false)
+	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "initial" {
+		t.Fatalf("same-(size, mtime) rewrite was not skipped: %q err=%v", got, err)
+	}
+	stamp := time.Unix(1700000010, 0)
+	mustSync(t, os.Chtimes(filepath.Join(local, "src/sp ace[1]$file"), stamp, stamp))
 	push(1, false)
 	if got, err := os.ReadFile(filepath.Join(remote, "src/sp ace[1]$file")); err != nil || string(got) != "changed" {
 		t.Fatalf("updated remote body=%q err=%v", got, err)
@@ -624,6 +630,11 @@ func TestSftpUploadIntegrityBeforeMutationAndBoundedDiagnostics(t *testing.T) {
 			putSync(t, local, "b", "new-b-longer")
 			if tc.mode == "corrupt-second" {
 				putSync(t, local, "b", "new-b")
+			}
+			// Integrity cases need real deltas under the size/mtime fast path.
+			stamp := time.Unix(1700000010, 0)
+			for _, name := range []string{"a", "b"} {
+				mustSync(t, os.Chtimes(filepath.Join(local, name), stamp, stamp))
 			}
 			syncMode := SyncModeIncremental
 			if tc.packed {

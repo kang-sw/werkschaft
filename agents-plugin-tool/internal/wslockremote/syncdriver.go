@@ -28,6 +28,7 @@ type SyncPlan struct {
 	LocalRsync                         string
 	Hello                              Control
 	Transport                          ControlTransport
+	now                                func() time.Time // nil uses time.Now
 	forceContentCheck                  bool
 }
 
