@@ -82,15 +82,16 @@ type escalationEntry struct {
 
 // RootEscalationBroker holds only live operations; no approval survives Close.
 type RootEscalationBroker struct {
-	mu        sync.Mutex
-	clock     EscalationClock
-	timeout   time.Duration
-	onChange  func(string)
-	onNotice  func(string, *wslive.PermissionDenial)
-	entries   map[string]*escalationEntry
-	latestGen map[string]uint64
-	seq       uint64
-	closed    bool
+	mu           sync.Mutex
+	clock        EscalationClock
+	timeout      time.Duration
+	onChange     func(string)
+	onNotice     func(string, *wslive.PermissionDenial)
+	entries      map[string]*escalationEntry
+	latestGen    map[string]uint64
+	seq          uint64
+	closed       bool
+	stoppedRoots map[string]bool
 }
 
 func NewRootEscalationBroker(clock EscalationClock, timeout time.Duration, onChange func(string), onNotice func(string, *wslive.PermissionDenial)) *RootEscalationBroker {
@@ -100,7 +101,7 @@ func NewRootEscalationBroker(clock EscalationClock, timeout time.Duration, onCha
 	if timeout <= 0 {
 		timeout = DefaultRootEscalationTimeout
 	}
-	return &RootEscalationBroker{clock: clock, timeout: timeout, onChange: onChange, onNotice: onNotice, entries: make(map[string]*escalationEntry), latestGen: make(map[string]uint64)}
+	return &RootEscalationBroker{clock: clock, timeout: timeout, onChange: onChange, onNotice: onNotice, entries: make(map[string]*escalationEntry), latestGen: make(map[string]uint64), stoppedRoots: make(map[string]bool)}
 }
 func copyEscalationRequest(req ApprovalRequest) ApprovalRequest {
 	req.Input = append(req.Input[:0:0], req.Input...)
@@ -146,6 +147,10 @@ func (b *RootEscalationBroker) Submit(sub EscalationSubmission) error {
 	if b.closed {
 		b.mu.Unlock()
 		return ErrEscalationClosed
+	}
+	if b.stoppedRoots[sub.RootConvID] {
+		b.mu.Unlock()
+		return ErrEscalationNotFound
 	}
 	if sub.Generation < b.latestGen[sub.ChildConvID] {
 		b.mu.Unlock()
@@ -204,7 +209,7 @@ func (b *RootEscalationBroker) expire(id string, expected *escalationEntry) {
 func (b *RootEscalationBroker) Resolve(rootConvID, requestID, nonce string, allow bool, message string) (EscalationOutcome, error) {
 	b.mu.Lock()
 	e := b.entries[requestID]
-	if e == nil {
+	if e == nil || b.stoppedRoots[rootConvID] {
 		b.mu.Unlock()
 		return EscalationOutcome{}, ErrEscalationNotFound
 	}
@@ -259,7 +264,21 @@ func (b *RootEscalationBroker) OnChildExit(child string) {
 	}
 }
 func (b *RootEscalationBroker) OnRootExit(root string) {
-	b.removeMatching(func(e *escalationEntry) bool { return e.sub.RootConvID == root }, EscalationRootExit)
+	// Fence admission and drain atomically; callbacks never run under mu.
+	b.mu.Lock()
+	b.stoppedRoots[root] = true
+	entries := b.takeMatching(func(e *escalationEntry) bool { return e.sub.RootConvID == root })
+	b.mu.Unlock()
+	for _, e := range entries {
+		b.finish(e, false, "", EscalationRootExit)
+	}
+}
+
+// rootUnavailable retires only the submission whose child observed a missing
+// root. That observation may predate a fresh root process, so it cannot fence
+// root admission or retire other submissions. The root actor owns that fence.
+func (b *RootEscalationBroker) rootUnavailable(child, id string) {
+	b.removeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child && e.sub.Request.ID == id }, EscalationRootExit)
 }
 func (b *RootEscalationBroker) Cancel(child, id string) {
 	b.removeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child && e.sub.Request.ID == id }, EscalationCanceled)
@@ -331,4 +350,11 @@ func (b *RootEscalationBroker) PendingForChild(child string) int {
 		}
 	}
 	return count
+}
+
+// rootStarted reopens admission only when a fresh process has been installed.
+func (b *RootEscalationBroker) rootStarted(root string) {
+	b.mu.Lock()
+	delete(b.stoppedRoots, root)
+	b.mu.Unlock()
 }

@@ -461,6 +461,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			c.installedLeadSections = sections
 		}
 	})
+	if c.r.escalations != nil {
+		c.r.escalations.rootStarted(rec.ReplyID)
+	}
+
 	installed = true
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.installedCatalogHash = ""

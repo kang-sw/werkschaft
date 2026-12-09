@@ -137,7 +137,7 @@ func (c *conv) foldChildApproval(a ApprovalRequest) {
 	}
 	// Close the lookup/submit race with a concurrent root exit.
 	if current, alive := c.r.rootConversationID(rec); !alive || current != rootID {
-		c.r.escalations.OnRootExit(rootID)
+		c.r.escalations.rootUnavailable(rec.ReplyID, a.ID)
 	}
 	c.checkAction(false)
 }
