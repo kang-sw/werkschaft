@@ -191,3 +191,27 @@ func tierBadgeLuminance(color string) float64 {
 	}
 	return 0.2126*channel(color[1:3]) + 0.7152*channel(color[3:5]) + 0.0722*channel(color[5:7])
 }
+
+// GlobalTierRoutingBadges returns display badges for live Global bundles from
+// one watched config snapshot. The returned map is owned by the caller.
+func GlobalTierRoutingBadges(opts Options) TierRoutingBadges {
+	cfg, err := loadGlobalConfig(opts)
+	if err != nil {
+		return nil
+	}
+	// Display filtering only needs bundle names. Strict routing validation would
+	// hide valid badges when a newer writer adds unrelated routing fields.
+	var routing struct {
+		Bundles map[string]json.RawMessage `json:"bundles"`
+	}
+	if json.Unmarshal(cfg.StructuredOverrides[ItemAgentTierRouting], &routing) != nil {
+		return nil
+	}
+	badges := ReadTierRoutingBadges(cfg.StructuredOverrides[ItemAgentTierRoutingBadges])
+	for slug := range badges {
+		if _, live := routing.Bundles[slug]; !live {
+			delete(badges, slug)
+		}
+	}
+	return badges
+}

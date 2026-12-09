@@ -9,6 +9,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestTierBadgeGlobalForgivingLoader(t *testing.T) {
@@ -20,8 +22,8 @@ func TestTierBadgeGlobalForgivingLoader(t *testing.T) {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// Routing can be malformed independently of its forgiving display sibling.
-	raw := []byte(`{"structured_overrides":{"agent.tier_routing":{"unknown":true},"agent.tier_routing_badges":{"work":{"text":"G2","color":"#eeeeee","future":true},"invalid":{"text":"!","color":"#123456"},"bad slug":{"text":"AB","color":"#123456"}}}}`)
+	// Unknown routing and badge fields remain display-compatible.
+	raw := []byte(`{"structured_overrides":{"agent.tier_routing":{"unknown":true,"bundles":{"work":{}}},"agent.tier_routing_badges":{"work":{"text":"G2","color":"#eeeeee","future":true},"invalid":{"text":"!","color":"#123456"},"bad slug":{"text":"AB","color":"#123456"}}}}`)
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +47,7 @@ func TestTierBadgeGlobalForgivingLoader(t *testing.T) {
 	if err = os.WriteFile(path, []byte(`{`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	if got := loadTierBadges(opts); len(got) != 0 {
 		t.Fatal(got)
 	}
@@ -133,5 +136,68 @@ func TestTierBadgeConfigResetInvalidatesBothKeys(t *testing.T) {
 				t.Fatal("reset kept stale badge")
 			}
 		})
+	}
+}
+
+func TestTierBadgeRealLoaderRefreshAndOldWriterDeletion(t *testing.T) {
+	t.Cleanup(wsconfig.CloseWatchers)
+	opts := wsconfig.Options{ConfigHome: wstestutil.CanonicalTempDir(t)}
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(routing string) {
+		t.Helper()
+		raw := `{"structured_overrides":{"agent.tier_routing":` + routing + `,"agent.tier_routing_badges":{"work":{"text":"AB","color":"#123456"},"keep":{"text":"CD","color":"#abcdef"}}}}`
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		wsconfig.InvalidatePath(path)
+	}
+	write(`{"future":true,"bundles":{"work":{},"keep":{}}}`)
+	c := &tierBadgeCache{}
+	t.Cleanup(c.close)
+	refresh := func(now time.Time) wsconfig.TierRoutingBadges {
+		c.get(opts, now)
+		waitBadgeCache(t, c)
+		return c.get(opts, now)
+	}
+	if got := refresh(testNow); len(got) != 2 {
+		t.Fatal(got)
+	}
+	// Drain native publication events before measuring unchanged refreshes.
+	wsconfig.InvalidatePath(path)
+	loadTierBadges(opts)
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for i := 1; i <= 4; i++ {
+		if got := refresh(testNow.Add(time.Duration(i) * 30 * time.Second)); len(got) != 2 {
+			t.Fatal(got)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("unchanged refreshes performed %d file operations", delta)
+	}
+	// An old writer leaves the badge sibling untouched when removing routing.
+	write(`{"future":{"new":true},"bundles":{"keep":{}}}`)
+	got := refresh(testNow.Add(150 * time.Second))
+	if len(got) != 1 || got["keep"].Text != "CD" || resolveTierBadge("work", got) != nil {
+		t.Fatal(got)
+	}
+	wsconfig.CloseWatchers()
+	if got := loadTierBadges(opts); len(got) != 1 || got["keep"].Text != "CD" {
+		t.Fatal("restart", got)
+	}
+	for _, routing := range []string{`{}`, `{"bundles":{}}`, `null`, `{"bundles":[]}`} {
+		write(routing)
+		if got := loadTierBadges(opts); len(got) != 0 {
+			t.Fatal(routing, got)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(path)
+	if got := loadTierBadges(opts); len(got) != 0 {
+		t.Fatal(got)
 	}
 }
