@@ -378,9 +378,7 @@
 
 /* Chat whiteboard reply (R1-a, mockup 261208/wb-log-compaction v3): a tonal
    block in .wbupdate-rows, never inside a log well. 12px card padding plus the
-   10px body inset put prose and footer on one symmetric 22px rail. The clamp
-   is pure CSS; the wbupdate-reply module only sets [data-more] (fade and
-   expander) when the clamp actually hides text, and [data-open] on toggle. */
+   10px body inset put prose and footer on one symmetric 22px rail. Reply prose stays fully visible. */
 .wbupdate-reply { --wbupdate-reply-bg: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-muted) 46%, var(--wb-card))); min-width: 0; padding: 8px 12px 7px; border-radius: 10px; background: var(--wbupdate-reply-bg); cursor: pointer; }
 .wbupdate-reply-about { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 10px 4px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 62%, transparent); font-size: 11.5px; line-height: 1.45; }
 .wbupdate-reply-qi { flex: none; width: 14px; height: 14px; color: var(--wb-primary); opacity: .8; }
@@ -397,14 +395,9 @@
 .wbupdate-reply-prose.md pre { max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; padding: 4px 8px; border-radius: 6px; background: var(--wb-log-code-bg); font: 11.2px/1.5 var(--wb-mono); }
 .wbupdate-reply-prose.md table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
 .wbupdate-reply-prose.md a:where(:not([class~="wbref"])) { font-size: inherit; color: var(--wb-primary); text-decoration: underline; text-underline-offset: 2px; }
-.wbupdate-reply-prose:not([data-open]) { max-height: calc(5 * 1.62em); overflow: hidden; }
-.wbupdate-reply-prose[data-more]:not([data-open])::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.4em; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--wbupdate-reply-bg)); }
 .wbupdate-reply-foot { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-top: 3px; }
 .wbupdate-reply-tag { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: var(--wb-primary); font-size: 10.5px; font-weight: 800; }
 .wbupdate-reply-tag svg { width: 12px; height: 12px; }
-.wbupdate-reply-more { height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--wb-primary); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 20px; cursor: pointer; }
-.wbupdate-reply-more:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
-.wbupdate-reply-more[hidden], .wbupdate-reply-more[aria-expanded="true"] .wbupdate-reply-open, .wbupdate-reply-more:not([aria-expanded="true"]) .wbupdate-reply-close { display: none; }
 .wbupdate-reply-cut { color: var(--wb-muted-fg); font-weight: 800; letter-spacing: .5px; cursor: help; }
 .wbupdate-reply-jump { margin-right: 2px; color: var(--wb-primary); white-space: nowrap; }
-.wbupdate-reply :is(.wbupdate-reply-more, .wbupdate-reply-jump):focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 4px; }
+.wbupdate-reply .wbupdate-reply-jump:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 4px; }

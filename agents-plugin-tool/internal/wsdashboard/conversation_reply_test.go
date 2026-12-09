@@ -94,8 +94,13 @@ func TestConversationReplySplitBeforeLogGrouping(t *testing.T) {
 		}
 		last = at
 	}
+	for _, bad := range []string{"wbupdate-reply-more", "wbupdate-reply-open", "wbupdate-reply-close", "/s/wbupdate-reply-"} {
+		if strings.Contains(html, bad) {
+			t.Errorf("retired reply control or asset %q rendered", bad)
+		}
+	}
 	first := blocks[0]
-	for _, want := range []string{`data-wb-element="e3"`, `class="wbupdate-reply-about" title="why?"`, `<span class="wbupdate-reply-aq">why?</span>`, `class="wbupdate-reply-jump" href="#e3" data-wb-jump="e3" data-wb-topic="topic-706c616e">#e3 ↗</a>`, `aria-expanded="false" hidden`, `>Reply</span>`, `<span class="wbupdate-reply-open">`, `<span class="wbupdate-reply-close">`} {
+	for _, want := range []string{`data-wb-element="e3"`, `class="wbupdate-reply-about" title="why?"`, `<span class="wbupdate-reply-aq">why?</span>`, `class="wbupdate-reply-jump" href="#e3" data-wb-jump="e3" data-wb-topic="topic-706c616e">#e3 ↗</a>`, `>Reply</span>`} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("reply block missing %q: %s", want, first)
 		}
@@ -199,12 +204,14 @@ func TestConversationReplyStylesAndTemplateBudget(t *testing.T) {
 		".wbupdate-reply { --wbupdate-reply-bg:",
 		"padding: 8px 12px 7px;",
 		".wbupdate-reply-body { padding: 0 10px; }",
-		".wbupdate-reply-prose:not([data-open]) { max-height: calc(5 * 1.62em); overflow: hidden; }",
-		".wbupdate-reply-prose[data-more]:not([data-open])::after",
-		".wbupdate-reply-more[hidden]",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("reply CSS missing %q", want)
+		}
+	}
+	for _, line := range strings.Split(css, "\n") {
+		if strings.Contains(line, ".wbupdate-reply-prose") && (strings.Contains(line, "max-height") || strings.Contains(line, "::after")) || strings.Contains(line, ".wbupdate-reply-more") {
+			t.Errorf("reply must stay fully visible: %s", line)
 		}
 	}
 	for _, name := range []string{"assets/dashboard-conv-turns.css", "assets/dashboard-wbupdate.tmpl"} {

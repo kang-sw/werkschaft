@@ -550,7 +550,6 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
-	WbReplyFile        string
 	TopbarGitDiffFile  string
 	RailFolderDropFile string
 	BoardAuditFile     string
@@ -733,7 +732,6 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
-	wbReplyName, _ := asset(wbReplyAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
@@ -860,7 +858,6 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			AlarmCommandFile:    alarmCommandName,
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
-			WbReplyFile:         wbReplyName,
 			TopbarGitDiffFile:   topbarGitDiffName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
