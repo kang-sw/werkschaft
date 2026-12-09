@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a5737b50134e50e6
 sage-review-completeness-reviewed: a5737b50134e50e6
+completed: 2026-12-09
 ---
 
 # ws/exec.locked Wave 2c — sftp_push (Size, Mtime) Hash-Skip, Single-File sync_dirs, Hold Noise Suppression, and CLI/job_breakaway Docs
