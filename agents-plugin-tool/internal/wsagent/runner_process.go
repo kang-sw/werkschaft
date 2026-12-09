@@ -502,6 +502,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.workerApprovalProfile = &def
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
 	})
+	if c.r.escalations != nil {
+		c.r.escalations.rootStarted(rec.ReplyID)
+	}
 	installed = true
 	if c.r.escalations != nil && c.launchedNativeAuto {
 		c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)

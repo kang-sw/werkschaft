@@ -599,6 +599,10 @@ func (r *Runner) AnswerApproval(id, requestID string, allow bool, message string
 func (r *Runner) AnswerApprovalWithNonce(id, requestID string, allow bool, message, nonce string) (State, error) {
 	return r.act(id, func(c *conv) error {
 		if r.escalations != nil && (nonce != "" || r.escalations.Has(requestID)) {
+			if c.proc == nil || c.closed || c.parkedOut {
+				r.escalations.OnRootExit(id)
+				return &requestError{status: http.StatusConflict, msg: ErrEscalationNotFound.Error()}
+			}
 			_, err := r.escalations.Resolve(id, requestID, nonce, allow, message)
 			if errors.Is(err, ErrEscalationUnauthorized) {
 				return &requestError{status: http.StatusForbidden, msg: err.Error()}
