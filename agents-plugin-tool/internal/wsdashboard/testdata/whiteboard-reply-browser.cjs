@@ -40,8 +40,8 @@ const replies = page => page.evaluate(() => [...document.querySelectorAll('.wbup
     name: (prose.textContent.match(/[A-Z]+-REPLY/) || ['?'])[0], clone: r.hasAttribute('data-test-clone'),
     proseLeft: P.left - R.left, proseRight: R.right - P.right, footLeft: F.left - R.left, footRight: R.right - F.right,
     inRows: !!r.closest('.wbupdate-rows'), inWell: !!r.closest('.wbupdate-log-well'), lBadge: r.querySelectorAll('.wbupdate-l').length,
-    more: prose.hasAttribute('data-more'), open: prose.hasAttribute('data-open'), expanded: btn.getAttribute('aria-expanded'),
-    button: getComputedStyle(btn).display !== 'none' && btn.getBoundingClientRect().width > 0,
+    more: prose.hasAttribute('data-more'), open: prose.hasAttribute('data-open'),
+    button: !!btn,
     fade: getComputedStyle(prose, '::after').content, height: P.height, lh, scroll: prose.scrollHeight,
     cut: !!cutEl && cutEl.getBoundingClientRect().width > 0 && getComputedStyle(cutEl).visibility !== 'hidden', cutLabel: cutEl ? cutEl.getAttribute('aria-label') : '',
     cutBesideJump: !!cutEl && cutEl.nextElementSibling === r.querySelector('.wbupdate-reply-jump'),
@@ -94,7 +94,6 @@ const metrics = {};
         new MutationObserver(rs => { for (const r of rs) if (r.target.closest && r.target.closest('.wbupdate-reply')) M.muts++; })
           .observe(document.documentElement, { attributes: true, childList: true, subtree: true });
       });
-      await until(async () => (byName(await replies(page), 'LONG-REPLY') || {}).more, theme + ': long reply gets data-more from the clamp module');
       await frames(page);
       const meter = () => page.evaluate(() => ({ ...window.__replyMeter, rafStacks: undefined }));
       const resetMeter = () => page.evaluate(() => Object.assign(window.__replyMeter, { reads: 0, moduleReads: 0, raf: 0, rafStacks: [], muts: 0 }));
@@ -108,86 +107,26 @@ const metrics = {};
         assert(r.jump && /^e\d+$/.test(r.jump), `${r.name}: #eN jump present`);
       }
       const long = byName(list, 'LONG-REPLY'), short = byName(list, 'SHORT-REPLY'), medium = byName(list, 'MEDIUM-REPLY'), cut = byName(list, 'CUT-REPLY');
-      assert(long.more && long.button && long.fade !== 'none' && long.expanded === 'false', 'long reply: fade and expander on overflow ' + JSON.stringify(long));
-      assert(Math.abs(long.height - 5 * long.lh) <= 1, 'long reply clamps to five lines ' + JSON.stringify(long));
-      assert(!short.more && !short.button && short.fade === 'none', 'short reply: no fade, no expander ' + JSON.stringify(short));
+      for (const r of list) assert(!r.more && !r.open && !r.button && r.fade === 'none' && r.height + 0.5 >= r.scroll, 'full reply: ' + JSON.stringify(r));
+      assert(long.height > 5 * long.lh, 'long reply exceeds five lines');
+      assert.equal(await page.locator('.wbupdate-reply-more').count(), 0);
+      assert.equal(await page.locator('script[src*="/s/wbupdate-reply-"]').count(), 0);
       assert.equal(short.about, null, 'reply without about omits the strip');
       assert(long.about && long.about.oneLine && long.about.clipped && long.about.italic === 'italic' && long.about.text.includes('<b>fold</b>'), 'about strip: escaped, italic, one ellipsized line ' + JSON.stringify(long.about));
       assert(cut.cut && cut.cutLabel && cut.cutBesideJump, 'cut reply shows a labelled marker beside #eN ' + JSON.stringify(cut));
       assert(!long.cut && !short.cut && !medium.cut, 'uncut replies show no cut marker');
-      assert(!medium.more && !medium.button && medium.scroll <= 5 * medium.lh + 1, 'medium reply fits at 1280 ' + JSON.stringify(medium));
       const card = page.locator('.wbeffects').filter({ has: page.locator('.wbupdate-reply') }).first();
       await card.screenshot({ path: path.join(output, `reply-${theme}.png`) });
 
-      // Toggle: writes only (aria-expanded + data-open), no layout read in
-      // the click task, no navigation, no request.
-      await resetMeter();
-      const req0 = requests;
-      const clickReads = await page.evaluate(() => {
-        const btn = [...document.querySelectorAll('.wbupdate-reply')].find(r => r.textContent.includes('LONG-REPLY')).querySelector('.wbupdate-reply-more');
-        const before = window.__replyMeter.reads, muts = window.__replyMeter.muts;
-        btn.click();
-        return { reads: window.__replyMeter.reads - before, sameTaskMutRecordsPending: window.__replyMeter.muts - muts };
-      });
-      await frames(page);
-      const toggleMeter = await meter();
-      // Module reads happen only inside ResizeObserver delivery, after layout;
-      // other reads/rAF in the window belong to existing conversation code.
-      metrics[theme + '.toggle'] = { clickTaskLayoutReads: clickReads.reads, moduleReadsAfterLayout: toggleMeter.moduleReads, pageReadsAllCode: toggleMeter.reads, replyMutations: toggleMeter.muts, pageRafAllCode: toggleMeter.raf, requests: requests - req0 };
-      list = await replies(page);
-      const opened = byName(list, 'LONG-REPLY');
-      assert(opened.open && opened.expanded === 'true' && opened.button && opened.fade === 'none' && opened.height > 5 * opened.lh + 1, 'expanded long reply ' + JSON.stringify(opened));
-      assert.equal(clickReads.reads, 0, 'toggle click reads no layout');
-      assert.equal(toggleMeter.muts, 2, 'toggle writes exactly aria-expanded and data-open');
-      assert(toggleMeter.moduleReads <= 3, 'one post-layout measurement of the toggled reply ' + toggleMeter.moduleReads);
-      assert.equal(requests - req0, 0, 'toggle requests nothing');
-      await card.screenshot({ path: path.join(output, `reply-${theme}-open.png`) });
-      // Real pointer and keyboard input on the expander never navigate.
       const longBlock = page.locator('.wbupdate-reply').filter({ hasText: 'LONG-REPLY' }).first();
-      const btn = longBlock.locator('.wbupdate-reply-more');
-      await btn.click();
-      assert.equal(await btn.getAttribute('aria-expanded'), 'false');
-      await btn.focus();
-      await tab.keyboard.press('Enter');
-      assert.equal(await btn.getAttribute('aria-expanded'), 'true');
-      await tab.keyboard.press('Space');
-      assert.equal(await btn.getAttribute('aria-expanded'), 'false');
-      await frames(page);
-      await new Promise(r => setTimeout(r, 250));
-      const nav = await page.evaluate(j => ({ active: document.activeElement && document.activeElement.className, status: [...document.querySelectorAll('.wbupdate-status')].map(s => s.textContent).join('') , focusedTarget: !!document.activeElement && document.activeElement.id === j }), long.jump);
-      assert(nav.active === 'wbupdate-reply-more' && !nav.status && !nav.focusedTarget, 'expander never navigates ' + JSON.stringify(nav));
-
-      // Resize recomputes: narrow until the medium reply's content passes the
-      // clamp, then back.
-      let narrow = null;
-      await resetMeter();
-      for (const width of [900, 720, 600, 480, 400, 360]) {
+      for (const width of [480, 1280]) {
         await tab.setViewportSize({ width, height: 900 });
         if (!(await convo.isVisible())) await page.locator('#tabbar [data-tab="convo"], #conv-sys-group [data-tab-id="main"]').first().click();
         await frames(page);
-        const m = byName(await replies(page), 'MEDIUM-REPLY');
-        if (m.scroll > 5 * m.lh + 1) { narrow = width; break; }
+        for (const r of await replies(page)) assert(!r.button && r.fade === 'none' && r.height + 0.5 >= r.scroll, 'resize keeps full reply: ' + JSON.stringify(r));
       }
-      assert(narrow, 'medium reply overflows at some narrow width');
-      await until(async () => { const m = byName(await replies(page), 'MEDIUM-REPLY'); return m.more && m.button && m.fade !== 'none'; }, 'narrow resize reveals medium expander');
-      await frames(page);
-      metrics[theme + '.resizeNarrow'] = { narrowWidth: narrow, replyMutations: (await meter()).muts, moduleReads: (await meter()).moduleReads };
-      await resetMeter();
-      await tab.setViewportSize({ width: 1280, height: 900 });
-      if (!(await convo.isVisible())) await page.locator('#tabbar [data-tab="convo"], #conv-sys-group [data-tab-id="main"]').first().click();
-      await until(async () => { const m = byName(await replies(page), 'MEDIUM-REPLY'); return !m.more && !m.button; }, 'wide resize hides medium expander again');
-      await frames(page);
-      metrics[theme + '.resizeWide'] = { replyMutations: (await meter()).muts };
-      assert.equal(metrics[theme + '.resizeNarrow'].replyMutations, 2, 'narrowing writes only the medium data-more and expander');
-      assert.equal(metrics[theme + '.resizeWide'].replyMutations, 2, 'widening clears only the medium data-more and expander');
-      await resetMeter();
-      await tab.setViewportSize({ width: 1270, height: 900 });
-      await frames(page); await frames(page);
-      metrics[theme + '.resizeNoChange'] = { replyMutations: (await meter()).muts };
-      assert.equal(metrics[theme + '.resizeNoChange'].replyMutations, 0, 'a resize that changes no overflow writes nothing');
-      await tab.setViewportSize({ width: 1280, height: 900 });
 
-      // Live insert: a fresh block (server markup state) gets the clamp.
+      // Live insert: a fresh block stays fully visible without measurement.
       await resetMeter();
       await page.evaluate(() => {
         const src = [...document.querySelectorAll('.wbupdate-reply')].find(r => r.textContent.includes('LONG-REPLY'));
@@ -195,13 +134,13 @@ const metrics = {};
         copy.setAttribute('data-test-clone', '1');
         const prose = copy.querySelector('.wbupdate-reply-prose');
         prose.removeAttribute('data-more'); prose.removeAttribute('data-open');
-        const b = copy.querySelector('.wbupdate-reply-more'); b.hidden = true; b.setAttribute('aria-expanded', 'false');
         src.parentNode.appendChild(copy);
       });
-      await until(() => page.evaluate(() => { const c = document.querySelector('[data-test-clone] .wbupdate-reply-prose'); return !!c && c.hasAttribute('data-more') && !c.closest('.wbupdate-reply').querySelector('.wbupdate-reply-more').hidden; }), 'inserted reply gets the clamp');
       await frames(page);
+      const inserted = (await replies(page)).find(r => r.clone);
+      assert(inserted && !inserted.button && inserted.fade === 'none' && inserted.height + 0.5 >= inserted.scroll, 'inserted reply fully visible');
       metrics[theme + '.liveInsert'] = { replyMutations: (await meter()).muts };
-      assert.equal(metrics[theme + '.liveInsert'].replyMutations, 2, 'an inserted reply gets exactly data-more and its expander');
+      assert.equal(metrics[theme + '.liveInsert'].replyMutations, 0, 'insert needs no reply attribute mutations');
       await page.evaluate(() => document.querySelector('[data-test-clone]').remove());
 
       // Unrelated churn (a streaming-bubble-like subtree) does no reply work.
@@ -215,13 +154,13 @@ const metrics = {};
       metrics[theme + '.unrelatedChurn'] = { moduleReads: churn.moduleReads, replyMutations: churn.muts };
       assert.equal(churn.moduleReads + churn.muts, 0, 'unrelated mutations neither measure nor write replies');
 
-      // Idle: no animation frames requested by the clamp module.
+      // Idle: no animation frames requested by the reply code.
       await frames(page);
       await resetMeter();
       await page.evaluate(() => new Promise(r => setTimeout(r, 1000)));
       const idle = await page.evaluate(() => ({ raf: window.__replyMeter.raf, fromModule: window.__replyMeter.rafStacks.filter(s => s.includes('wbupdate-reply')).length, callers: [...new Set(window.__replyMeter.rafStacks.map(s => (s.split('\n')[2] || '').trim()))].slice(0, 5) }));
       metrics[theme + '.idle1s'] = idle;
-      assert.equal(idle.fromModule, 0, 'clamp module requests no idle frames');
+      assert.equal(idle.fromModule, 0, 'reply code requests no idle frames');
 
       // The #eN chip is the jump: it focuses the board entry.
       await longBlock.locator('.wbupdate-reply-jump').click();
@@ -229,7 +168,7 @@ const metrics = {};
 
       assert.deepEqual(errors, []);
       assert.deepEqual(consoleErrors, []);
-      console.log(`PASS ${theme}: rails 22px, placement, no L, clamp/fade/expander only on overflow, escaped about, cut marker, toggle w/o navigation, resize + live insert recompute, #eN jump`);
+      console.log(`PASS ${theme}: rails 22px, placement, no L, fully visible prose, zero expanders, escaped about, cut marker, resize + live insert full visibility, #eN jump`);
       await tab.close();
     }
     fs.writeFileSync(path.join(output, 'reply-metrics.json'), JSON.stringify(metrics, null, 2));

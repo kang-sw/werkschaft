@@ -103,7 +103,6 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}</script>{{end}}
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
-{{with .Assets.WbReplyFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}

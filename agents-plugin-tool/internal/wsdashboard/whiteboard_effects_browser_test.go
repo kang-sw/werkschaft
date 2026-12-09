@@ -414,7 +414,7 @@ func TestWhiteboardReplyBrowser(t *testing.T) {
 		_, ok := f.d.Index().Session("boardsession")
 		return ok
 	})
-	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `<div class="wbupdate-reply"`) != 4 || !strings.Contains(page, "/s/wbupdate-reply-") {
+	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `<div class="wbupdate-reply"`) != 4 || strings.Contains(page, "/s/wbupdate-reply-") || strings.Contains(page, "wbupdate-reply-more") {
 		_ = os.WriteFile(filepath.Join(artifacts, "reply-preflight.html"), []byte(page), 0o600)
 		t.Fatalf("reply browser preflight: status=%d, missing reply blocks or module (see reply-preflight.html)", code)
 	}

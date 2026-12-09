@@ -278,12 +278,6 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if strings.HasPrefix(rest, "wbupdate-reply-") {
-		if name, data := wbReplyAsset(); name != "" && name == rest {
-			serveCompanionModule(w, data)
-			return
-		}
-	}
 	if strings.HasPrefix(rest, "topbar-git-diff-") {
 		if name, data := topbarGitDiffAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
