@@ -320,15 +320,10 @@ func (r *Runner) readClosedRecordFromStore(id string, s closedSummary) (Record, 
 	var rec Record
 	var err error
 	if r.durableProcess(s.state.Backend) && r.durableRecords != nil {
-		rows, readErr := r.durableRecords.DurableAgentRecords(context.Background())
+		row, found, readErr := r.durableRecords.DurableAgentRecord(context.Background(), id)
 		err = readErr
-		if err == nil {
-			for _, row := range rows {
-				if row.ReplyID == id {
-					rec, err = decodeRecord("durable agent record", id, row.JSON)
-					break
-				}
-			}
+		if found && err == nil {
+			rec, err = decodeRecord("durable agent record", id, row.JSON)
 		}
 	}
 	if rec.ReplyID == "" && err == nil {

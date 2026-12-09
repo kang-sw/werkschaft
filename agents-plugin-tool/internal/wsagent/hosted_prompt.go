@@ -91,9 +91,13 @@ func (r *Runner) subagentSteer(rec Record) string {
 
 const hostedAsyncWaitGuidance = "While waiting for an async ws/exec job or child agent, do not sleep, poll, or set timers; end your turn so the host wakes you on completion."
 
+const hostedSpawnPlaybookSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it."
+
+const hostedRawSpawnSteer = " Use ws `agent.spawn` for raw prompts and the explicit render path."
+
 const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`."
 
-const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path." + hostedMailboxSteer
+const hostedSpawnSteer = hostedSpawnPlaybookSteer + hostedRawSpawnSteer + hostedMailboxSteer
 
 const agyAvoidSameHarnessTierRule = "Pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed. An agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier."
 

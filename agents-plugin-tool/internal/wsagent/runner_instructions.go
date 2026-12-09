@@ -17,16 +17,18 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // composeInstructions writes the instruction file a process appends to the
 // harness's own system prompt: agent.spawn's system prompt, the profile's
 // instruction file or builtin text, workerNotes (when non-empty, for every
-// profile), and, when the profile allows ws tools, the conversation's ws
+// profile unless PlaybookNoRepoContextMarker suppresses ambient repo context),
+// and, when the profile allows ws tools, the conversation's ws
 // session key and direct parent's reply address, followed by steer, the
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
-// manuals summary index when present. It returns "" when there is nothing to append.
-func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
-	path, _, err := composeInstructionsWithBytes(dir, rec, p, system, workerNotes, steer, toolCatalog...)
+// manuals summary index when present (also omitted under
+// PlaybookNoRepoContextMarker). It returns "" when there is nothing to append.
+func composeInstructions(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, toolCatalog...)
 	return path, err
 }
 
-func composeInstructionsWithBytes(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, int, error) {
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, int, error) {
 	if rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
 		data := []byte(strings.TrimSpace(system) + "\n")
@@ -35,6 +37,7 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, system, wor
 		}
 		return path, len(data), nil
 	}
+	noRepoContext := noRepoContextPrompt(system)
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
@@ -48,19 +51,30 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, system, wor
 		}
 		parts = append(parts, strings.TrimSpace(string(raw)))
 	}
-	if text := strings.TrimSpace(workerNotes); text != "" {
-		parts = append(parts, text)
+	if !noRepoContext {
+		if text := strings.TrimSpace(workerNotes); text != "" {
+			parts = append(parts, text)
+		}
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
 			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report.", rec.Parent.ReplyID)
 		}
-		if !slices.Contains(p.WSTools, "agent.spawn") && !slices.Contains(p.WSTools, AgentSpawnPlaybookTool) {
+		canSpawnPlaybook := slices.Contains(p.WSTools, AgentSpawnPlaybookTool)
+		canRawSpawn := level != PermissionReadOnly && slices.Contains(p.WSTools, "agent.spawn")
+		if !canSpawnPlaybook && !canRawSpawn {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedSpawnSteer, ""))
+		} else {
+			if !canSpawnPlaybook {
+				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedSpawnPlaybookSteer+" ", ""))
+			}
+			if !canRawSpawn {
+				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedRawSpawnSteer, ""))
+			}
 		}
 		if !slices.Contains(p.WSTools, "mailbox.send") {
-			steer = strings.ReplaceAll(steer, hostedMailboxSteer, "")
+			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedMailboxSteer, ""))
 		}
 		if steer != "" {
 			key += " " + steer
@@ -75,19 +89,21 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, system, wor
 			parts = append(parts, text)
 		}
 	}
-	// Snapshot the child's checkout once per instruction build, never per turn.
-	// ManualsList opens/stat/reads/closes one directory and reads each markdown
-	// file once; this adds no persisted state or lead workflow rendering.
-	if manuals, err := wsdoc.ManualsList(rec.Root); err == nil && len(manuals) > 0 {
-		var index strings.Builder
-		index.WriteString("# Manuals")
-		for _, manual := range manuals {
-			fmt.Fprintf(&index, "\n- %s", manual.Path)
-			if !strings.HasSuffix(manual.Path, ".local.md") && manual.Summary != "" {
-				fmt.Fprintf(&index, " — %s", strings.Join(strings.Fields(manual.Summary), " "))
+	if !noRepoContext {
+		// Snapshot the child's checkout once per instruction build, never per turn.
+		// ManualsList opens/stat/reads/closes one directory and reads each markdown
+		// file once; this adds no persisted state or lead workflow rendering.
+		if manuals, err := wsdoc.ManualsList(rec.Root); err == nil && len(manuals) > 0 {
+			var index strings.Builder
+			index.WriteString("# Manuals")
+			for _, manual := range manuals {
+				fmt.Fprintf(&index, "\n- %s", manual.Path)
+				if !strings.HasSuffix(manual.Path, ".local.md") && manual.Summary != "" {
+					fmt.Fprintf(&index, " — %s", strings.Join(strings.Fields(manual.Summary), " "))
+				}
 			}
+			parts = append(parts, index.String())
 		}
-		parts = append(parts, index.String())
 	}
 	if len(parts) == 0 {
 		return "", 0, nil

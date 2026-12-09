@@ -207,6 +207,7 @@ test('non-free title navigation and frame fallback instrument the actual outer s
     var before=writes;
     assert.equal(titleClick({target:titleTarget}),true);
     assert.equal(b.last,'jump'); assert.equal(writes,before+1);
+    var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
     var doc=document,grid=null,tkApi=null;
     doc.body.classList={contains(){return false;}};
     function $(id){return doc.getElementById(id);}

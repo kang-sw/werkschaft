@@ -23,11 +23,11 @@ func ChooseTransport(localRsync string, remoteHasRsync bool) string {
 	return "tar"
 }
 
-func pushRsync(ctx context.Context, op Opener, opts SyncOptions, source, dir string) error {
+func pushRsync(ctx context.Context, op Opener, opts SyncOptions, effExcludes []string, source, dir string) error {
 	if opts.Rsync == "" || opts.BridgeExe == "" {
 		return fmt.Errorf("rsync transport needs Rsync and BridgeExe")
 	}
-	excludes, err := rsyncExcludes(opts.Excludes)
+	excludes, err := rsyncExcludes(effExcludes)
 	if err != nil {
 		return err
 	}

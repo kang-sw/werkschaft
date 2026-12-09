@@ -85,6 +85,7 @@ func TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard(t *testing.T) {
 // handler with HTTP snapshots and with one authenticated output stream.
 func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	f, fake := startHUDFixture(t)
+	f.d.index.Settle() // Join cold setup reads before the auth-I/O window.
 	f.d.SetExecJobs(&execTreeFake{execJobsFake: fake})
 	advance := useSecretClock(f.d)
 	const jobID = "exec_a-b-c"

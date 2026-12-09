@@ -117,6 +117,9 @@ func TestOwnsLiveLockFreeAndTransitionContinuity(t *testing.T) {
 		t.Fatalf("conv %q missing", a)
 	}
 
+	if h.runner.OwnsParked(a) || h.runner.OwnsParked("unknown-reply-id") || h.runner.OwnsParked(h.leadCaller().Parent.ReplyID) {
+		t.Fatal("resident, lead or unknown owned as parked")
+	}
 	// Verify OwnsLive succeeds without blocking while r.mu and c.mu are held.
 	assertOwnsLiveImmediate := func(label string, want bool) {
 		t.Helper()
@@ -176,6 +179,16 @@ func TestOwnsLiveLockFreeAndTransitionContinuity(t *testing.T) {
 	// While parked, OwnsLive must also stay lock-free even when r.mu is held.
 	h.runner.mu.Lock()
 	assertOwnsLiveImmediate("parked with r.mu held", true)
+	parkedResult := make(chan bool, 1)
+	go func() { parkedResult <- h.runner.OwnsParked(a) }()
+	select {
+	case got := <-parkedResult:
+		if !got {
+			t.Error("parked child not owned as parked")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("OwnsParked blocked on r.mu")
+	}
 	h.runner.mu.Unlock()
 
 	n := h.backend.startCount()
@@ -202,6 +215,9 @@ func TestOwnsLiveLockFreeAndTransitionContinuity(t *testing.T) {
 	}
 	if h.runner.OwnsLive(a) {
 		t.Fatal("OwnsLive returned true after CloseConversation")
+	}
+	if h.runner.OwnsParked(a) {
+		t.Fatal("OwnsParked returned true after close")
 	}
 }
 

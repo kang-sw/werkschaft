@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -62,6 +63,14 @@ func removeWorktreeFenced(ctx context.Context, runner wsgit.Runner, env []string
 	// This filesystem-only admission must precede ownedPoolWorktree, whose
 	// Git discovery can be very slow on a freshly registered --lock checkout.
 	adminDir := wsgit.WorktreeAdminDirNoSpawn(target)
+	if adminDir != "" {
+		// The no-spawn resolver deliberately retains dangling gitfile targets.
+		// Only an existing admin directory can take a release reservation;
+		// orphan admission below still refuses any remaining .git entry.
+		if _, statErr := os.Stat(adminDir); os.IsNotExist(statErr) {
+			adminDir = ""
+		}
+	}
 	if adminDir == "" {
 		target, _, _, err = ownedPoolWorktree(ctx, runner, wtPath, poolConfigValue, "worktree.remove")
 		if err != nil {

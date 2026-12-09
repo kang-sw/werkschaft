@@ -28,6 +28,12 @@ import (
 // endpoint file, and starts serving. It returns ErrLocked when another
 // daemon still holds the lock after the lock wait.
 func StartDaemon(opts DaemonOptions) (*Daemon, error) {
+	return startDaemonWithPricing(opts, func(s *planUsageStore) { s.startPricing() })
+}
+
+// startDaemonWithPricing lets fixtures omit external refreshes or supply a local
+// pricing service, without changing production startup or the public options.
+func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStore)) (*Daemon, error) {
 	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
@@ -315,7 +321,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.onAgyChange = d.refreshAccountView
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
-		d.planUsage.startPricing()
+		startPricing(d.planUsage)
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
@@ -424,7 +430,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}); ok {
 			h.SetLeadLabelInitializer(d.InitializeLeadLabel, func(id string) error { return d.setSessionLabel(id, "") })
 		}
-		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
+		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnHydrated: d.sessionHydrated, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
 			idxOpts.SessionIndex = d.meta
@@ -434,12 +440,17 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			// their liveness is its memory.
 			idxOpts.OwnedLive = h.OwnsLive
 		}
+		if h, ok := opts.Agents.(interface{ OwnsParked(string) bool }); ok {
+			idxOpts.OwnedParked = h.OwnsParked
+		}
 		if h, ok := opts.Agents.(interface {
 			ReconcileClosedRegistration(Registration) Registration
 		}); ok {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
+		d.index.hydrationStop = d.stop
+		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
 	d.loadSessionRetention()

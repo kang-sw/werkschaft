@@ -62,7 +62,8 @@ type QueryTopic struct {
 // requested, and counts explaining what the defaults left out.
 type QueryResult struct {
 	Held map[int]bool `json:"held,omitempty"`
-	// references is a render-only snapshot; direct payload retrieval stays raw.
+	// Pairing and reference snapshots are render-only; direct payloads stay raw.
+	replyPairs map[string]replyPairFact
 	references ReferenceLookup
 	// Mode is empty for explicit legacy item/content queries.
 	Mode   string

@@ -40,6 +40,11 @@ func init() {
 			if err != nil {
 				os.Exit(94)
 			}
+			// OpenSSH represents Windows drive roots as /C:/; the fake
+			// client writes through native filesystem APIs instead.
+			if runtime.GOOS == "windows" && len(target) >= 4 && target[0] == '/' && target[2] == ':' {
+				target = target[1:]
+			}
 			output, err := os.Create(target)
 			if err != nil {
 				_ = input.Close()
@@ -119,7 +124,7 @@ func init() {
 	if home := os.Getenv("LOCK_BOOTSTRAP_HOME"); home != "" {
 		if len(argv) == 1 {
 			command := strings.ReplaceAll(argv[0], "~/", home+"/")
-			if strings.HasPrefix(command, "echo %OS%") {
+			if command == "uname -sm" {
 				fmt.Fprintln(os.Stdout, runtime.GOOS+" "+runtime.GOARCH)
 				os.Exit(0)
 			}

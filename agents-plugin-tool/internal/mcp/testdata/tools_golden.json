@@ -75,7 +75,7 @@
     "inputSchema": {
       "properties": {
         "agenda_updates": {
-          "description": "Self-only map: key -> null (clear) or {value, merge?} (wrap plain values in {value: ...}).",
+          "description": "Self-only map: key -\u003e null (clear) or {value, merge?} (wrap plain values in {value: ...}).",
           "type": "object"
         },
         "format": {
@@ -130,7 +130,7 @@
           "type": "object"
         },
         "target": {
-          "description": "Self key or owned descendant key/id:<id>; default self.",
+          "description": "Self key or owned descendant key/id:\u003cid\u003e; default self.",
           "type": "string"
         }
       },
@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Heavy builds/tests/install/offload. Fast work: exec.shell/run.",
+    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -812,7 +812,6 @@
           "type": "boolean"
         },
         "cmd": {
-          "description": "Shell line.",
           "type": "string"
         },
         "cwd": {
@@ -828,37 +827,30 @@
           "type": "string"
         },
         "exclusive": {
-          "description": "Claim all lane slots.",
           "type": "boolean"
         },
         "exe": {
-          "description": "Program without a shell.",
+          "type": "string"
+        },
+        "fetch_dest": {
           "type": "string"
         },
         "fetch_paths": {
-          "description": "Profile only: root-relative artifact paths.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
-        "fetch_dest": {
-          "description": "Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted.",
-          "type": "string"
-        },
         "job_breakaway": {
-          "description": "Windows: allow CREATE_BREAKAWAY_FROM_JOB children.",
           "type": "boolean"
         },
         "lane": {
-          "description": "Lane; default \"default\".",
           "type": "string"
         },
         "max_bytes": {
           "type": "number"
         },
         "mode": {
-          "description": "Run payload (default), or hold a remote slot while running locally.",
           "enum": [
             "run",
             "hold"
@@ -866,7 +858,6 @@
           "type": "string"
         },
         "priority": {
-          "description": "user precedes normal waiters; holders continue.",
           "enum": [
             "normal",
             "user"
@@ -874,7 +865,6 @@
           "type": "string"
         },
         "profile": {
-          "description": "Global SSH profile; omit for local.",
           "type": [
             "string",
             "null"
@@ -891,14 +881,18 @@
           "type": "boolean"
         },
         "sync_dirs": {
-          "description": "Profile only: root-relative sync directories or regular files.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sync_excludes": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "sync_mode": {
-          "description": "Remote workspace lifetime; requires profile.",
           "enum": [
             "incremental",
             "ephemeral"
@@ -906,15 +900,7 @@
           "type": "string"
         },
         "timeout_sec": {
-          "description": "Payload seconds, integer 0..604800; 0 disables.",
           "type": "number"
-        },
-        "sync_excludes": {
-          "description": "Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         }
       },
       "required": [
@@ -958,7 +944,7 @@
           "type": "string"
         },
         "from_byte": {
-          "description": "Optional 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.",
+          "description": "Optional 0-based absolute byte offset (\u003e= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.",
           "type": "integer"
         },
         "session_key": {
@@ -1082,7 +1068,7 @@
           "type": "boolean"
         },
         "format": {
-          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation.",
+          "description": "Defaults to text (4 KiB). JSON returns an object string { root: string, mode: \"content\" | \"files\" | \"count\", matches?: Array\u003c{ path: string, line: number, text: string, before?: Array\u003c{ line: number, text: string }\u003e, after?: Array\u003c{ line: number, text: string }\u003e }\u003e, files?: Array\u003c{ path: string, count?: number }\u003e, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation.",
           "enum": [
             "text",
             "json"
@@ -1141,11 +1127,11 @@
     "name": "fs.grep"
   },
   {
-    "description": "Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.",
+    "description": "Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or \u003e1 MiB ignore files are skipped.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
+          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array\u003c{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it.",
           "enum": [
             "text",
             "json"
@@ -1190,7 +1176,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.",
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array\u003c{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.",
           "enum": [
             "text",
             "json"
@@ -1322,7 +1308,7 @@
     "name": "web.fetch"
   },
   {
-    "description": "Delegate external web research to an isolated web-only helper with no access to local files or shell. Send one self-contained research brief with exact versions, constraints, and desired citations; avoid rapid-fire keyword fragments. Returns the cited synthesis inline if completed within the sync window (default 90s), otherwise promotes to background and returns { status: \"running\", id: \"<id>\" }. On promotion, do not poll or sleep: end your turn so completion arrives automatically.",
+    "description": "Delegate external web research to an isolated web-only helper with no access to local files or shell. Send one self-contained research brief with exact versions, constraints, and desired citations; avoid rapid-fire keyword fragments. Returns the cited synthesis inline if completed within the sync window (default 90s), otherwise promotes to background and returns { status: \"running\", id: \"\u003cid\u003e\" }. On promotion, do not poll or sleep: end your turn so completion arrives automatically.",
     "inputSchema": {
       "properties": {
         "prompt": {
@@ -1528,7 +1514,7 @@
     "name": "exec.raw.grep"
   },
   {
-    "description": "List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.",
+    "description": "List the embedded std clip templates (ref std:\u003cgroup\u003e/\u003cname\u003e, local key, duration, loop, step count). Read-only.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1541,7 +1527,7 @@
     "name": "studio.std_list"
   },
   {
-    "description": "Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list). Read-only.",
+    "description": "Read one embedded std clip template verbatim by ref (std:\u003cgroup\u003e/\u003cname\u003e from studio.std_list). Read-only.",
     "inputSchema": {
       "properties": {
         "ref": {
@@ -1557,7 +1543,7 @@
     "name": "studio.std_read"
   },
   {
-    "description": "Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.",
+    "description": "Copy one std template into this pack as clips-v2/\u003ckey\u003e.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1573,7 +1559,7 @@
           "type": "string"
         },
         "sentinel": {
-          "description": "Optional sentinel override key (for example laptop_work or idle); seeds and binds clips_v2.sentinels from its matching std ref instead of actions. With overwrite:true, adopts or replaces an existing orphan clips-v2/<key>.clip2.json.",
+          "description": "Optional sentinel override key (for example laptop_work or idle); seeds and binds clips_v2.sentinels from its matching std ref instead of actions. With overwrite:true, adopts or replaces an existing orphan clips-v2/\u003ckey\u003e.clip2.json.",
           "type": "string"
         },
         "target_key": {
@@ -1808,7 +1794,7 @@
     "name": "config.list"
   },
   {
-    "description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
+    "description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.\u003cname\u003e. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
     "inputSchema": {
       "properties": {
         "harness": {
@@ -1816,7 +1802,7 @@
           "type": "string"
         },
         "key": {
-          "description": "Knob key, e.g. workflow.prefer_subagent, agents.tier, prompt.<pointId>, worktree.profile.<name>.",
+          "description": "Knob key, e.g. workflow.prefer_subagent, agents.tier, prompt.\u003cpointId\u003e, worktree.profile.\u003cname\u003e.",
           "type": "string"
         },
         "reset": {
@@ -1929,7 +1915,7 @@
           "type": "string"
         },
         "tier": {
-          "description": "Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, <harness>.<tier>, or bundle) resolves through agent.tier_routing and reports its trace.",
+          "description": "Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, \u003charness\u003e.\u003ctier\u003e, or bundle) resolves through agent.tier_routing and reports its trace.",
           "type": "string"
         }
       },
@@ -2048,7 +2034,7 @@
           "type": "string"
         },
         "min_level": {
-          "description": "Optional lowest level to include (minor < important < critical). Omitted: every level.",
+          "description": "Optional lowest level to include (minor \u003c important \u003c critical). Omitted: every level.",
           "enum": [
             "minor",
             "important",
@@ -2057,7 +2043,7 @@
           "type": "string"
         },
         "range": {
-          "description": "Optional revision range (e.g. <start>..HEAD). Omitted: full history from HEAD.",
+          "description": "Optional revision range (e.g. \u003cstart\u003e..HEAD). Omitted: full history from HEAD.",
           "type": "string"
         },
         "session_key": {
@@ -2408,7 +2394,7 @@
     "name": "git.commit"
   },
   {
-    "description": "Lead or agent (not leaf/read-only). Provision a pooled Git worktree of a named profile: reuse an idle one or create one, create target_branch on base when absent and check it out, reset the tree, run the profile's hooks, and mint a key bound to it at the caller's scope; agent.spawn there mints the child its own. Use it, not raw git worktree add, and release it. Refused when it would hide the ticket board its commit tracks; a failing hook quarantines it and fails the call. A result nudge lists stale worktrees for the user to judge (worktree.remove). Bounded skipped_candidates report each unavailable reuse candidate with path, reason, optional detail, occupants, and active_jobs; locked means a user-created Git worktree lock was preserved. Profiles: full, housekeeping (ai-docs only), worktree.profile.<name> (config.list). Text by default.",
+    "description": "Lead or agent (not leaf/read-only). Lease pooled profile checkout: reuse idle or create, check out target_branch (created on base if absent), reset, run hooks, mint caller-scoped bound key; agent.spawn mints child key. Use instead of raw git worktree add; release afterward. Refuses hiding tracked ticket board. Hook failure quarantines and fails. Stale nudges need user judgment (worktree.remove). Bounded skipped_candidates give path, reason, detail, occupants, active_jobs; locked preserves user Git locks. Profiles: full, housekeeping (ai-docs only), worktree.profile.NAME (config.list). Text default.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -2420,7 +2406,7 @@
           "type": "string"
         },
         "profile": {
-          "description": "Profile name, e.g. full or housekeeping, or a project profile from config.list. Reuse requires the same profile.",
+          "description": "Profile from config.list (e.g. full, housekeeping); reuse requires a match.",
           "type": "string"
         },
         "session_key": {
@@ -2428,7 +2414,7 @@
           "type": "string"
         },
         "target_branch": {
-          "description": "Branch to create (when absent) and check out in the worktree, e.g. impl/<parent>/<slug>. Omit to check out base itself; base must then be a local branch not checked out in another worktree.",
+          "description": "Create if absent and check out. If omitted, base must be a local branch unused by other worktrees.",
           "type": "string"
         }
       },
@@ -2442,7 +2428,7 @@
     "name": "worktree.acquire"
   },
   {
-    "description": "Lead or agent (not leaf/read-only). Return a worktree to the pool by path or worker key: run pre_release hooks, reset --hard and clean -ffdx (discarding uncommitted and unpreserved ignored files), detach HEAD, record preserved size and remove its lease. Hook failure leaves it leased. Does not delete the worktree or retire the key. The caller's key must be the lease's worker or acquirer, or an ancestor of the acquirer (path alone suffices). Refuses another holder's lease, a dirty unleased worktree, or child agents bound since its last release unless forced. Agents bound before a release no longer launch, wake or resume there. Text by default.",
+    "description": "Lead or agent (not leaf/read-only). Return by path or worker key: pre_release hooks, reset --hard, clean -ffdx (discard uncommitted and unpreserved ignored files), detach HEAD, record preserved size, remove lease. Hook failure keeps lease. Keeps tree and key. Caller must be lease worker, acquirer or acquirer ancestor; path suffices. Refuses foreign leases, dirty unleased trees or children bound since last release unless forced. Pre-release agents cannot launch, wake or resume there. Text default.",
     "inputSchema": {
       "properties": {
         "force": {
@@ -2474,7 +2460,7 @@
     "name": "worktree.release"
   },
   {
-    "description": "Lead-only. Delete a pooled worktree: refuse a dirty one, one whose checked-out branch holds commits no other branch reaches, one whose detached HEAD holds commits no ref reaches, the primary worktree, a path outside the owned pool, a leased one active more recently than worktree.nudge_stale_days, and one still occupied by bound agents; then run its profile's pre_remove hooks off repository-wide locks (a failure leaves it in place; skipped with a note when the profile no longer resolves), recheck occupancy, status, unmerged commits, lease, and native lock under a short transaction and pool reservation, then move it into the pool's .trash (a failed move changes nothing) and unregister it with its lease and profile marker, clearing any quarantine; files are deleted in the background. Busy provisioning or release reservations refuse immediately. A user-created Git worktree lock refuses without Git subprocesses; a stale ws-provisioning lock is recovered only under the exclusive target reservation. If retirement aborts after hooks, the error states that hooks ran and the worktree was not removed. An unregistered pool directory holding only empty directories is cleaned up the same way. Keeps the checked-out branch. Identify it by path or by a worker session key bound to it. Returns the path, profile, kept branch, and each hook run (argv, scope, exit code). Defaults to text; use format=json for structured output.",
+    "description": "Lead-only. Delete pooled checkout; keep branch. Refuses dirty trees, branch commits unreachable from other branches, detached commits unreachable from refs, primary/foreign trees, recent leases (worktree.nudge_stale_days), bound agents, busy reservations and user Git locks. Runs pre_remove hooks outside repo locks; failure keeps tree, missing profile skips with note. Rechecks occupancy, status, commits, lease and native lock under transaction/reservation; moves to .trash, unregisters lease/profile, clears quarantine, deletes files asynchronously. Failed move changes nothing. Recovers stale ws-provisioning locks only under exclusive reservation. Post-hook abort reports hooks ran but removal failed. Also cleans unregistered pool dirs containing only empty dirs. Returns path, profile, kept branch and hook argv/scope/exit codes. Text default; format=json for structure.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2502,7 +2488,7 @@
     "name": "worktree.remove"
   },
   {
-    "description": "Lead-only, read-only. List the pooled worktrees worktree.release accepts (the primary worktree and foreign worktrees are excluded; records whose directory is gone are skipped) with facts per worktree: path; branch, or detached (JSON branch null); dirty or clean, counting untracked files; HEAD's commit time; the newest mtime over the paths git status reports (dirty only); and the worktree lease written by worktree.acquire — worker_key, parent_key, acquired_at, and each key record's mtime, or record missing (JSON null) when the record was pruned — or no lease record (JSON worktree_lease null) when the worktree was released or acquired before worktree leases existed. Key records are read without refreshing their mtime. An additive runtime_snapshot reports observed_at, occupants (null when unknown), active_jobs (null when unknown), provisioning_reserved, optional provisioning metadata, and warnings. This is a point-in-time diagnostic, never removal or release authority; ordinary entries need no extra file reads for it. Facts only: it gives no stale or alive verdict; judging whether a holder is done is the reader's call. A clean entry carries a release nudge; a dirty entry carries none. Defaults to text; use format=json for structured output.",
+    "description": "Lead-only, read-only. List pooled checkouts accepted by worktree.release; exclude primary/foreign/missing dirs. Reports path, branch (null if detached), dirt including untracked files, HEAD time, newest dirty-path mtime and acquire lease (worker_key, parent_key, acquired_at, key mtimes; missing key null; absent lease null). Reads keys without refreshing mtimes. runtime_snapshot adds observed_at, occupants/active_jobs (null if unknown), provisioning_reserved, optional provisioning metadata and warnings; no extra reads for ordinary entries. Snapshot is diagnostic, never release/removal authority. Reader judges liveness/staleness. Clean entries get release nudge; dirty entries do not. Text default; format=json for structure.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2982,7 +2968,7 @@
     "name": "tracker.query"
   },
   {
-    "description": "Read tracker wikis (Markdown or .html) and history; top-level lead or store support only. Use read's commit as wiki.update base. Link: [text](wiki:<name>/<path>). Text by default.",
+    "description": "Read tracker wikis (Markdown or .html) and history; top-level lead or store support only. Use read's commit as wiki.update base. Link: [text](wiki:\u003cname\u003e/\u003cpath\u003e). Text by default.",
     "inputSchema": {
       "properties": {
         "commit": {
@@ -3236,7 +3222,7 @@
           "type": "string"
         },
         "options": {
-          "description": "Flags for the command, each value attached (--max-count=5, -n5, -S<text>, -L10,20). No git global options (-c, -C <dir>, --git-dir, --work-tree).",
+          "description": "Flags for the command, each value attached (--max-count=5, -n5, -S\u003ctext\u003e, -L10,20). No git global options (-c, -C \u003cdir\u003e, --git-dir, --work-tree).",
           "items": {
             "type": "string"
           },
@@ -3250,7 +3236,7 @@
           "type": "array"
         },
         "pattern": {
-          "description": "grep only, and required for it: the pattern, passed as -e <pattern>.",
+          "description": "grep only, and required for it: the pattern, passed as -e \u003cpattern\u003e.",
           "type": "string"
         },
         "repo": {
@@ -3277,7 +3263,7 @@
     "name": "git.search"
   },
   {
-    "description": "Send without blocking to slug@scope (machine/worktree/clone inbox) or id:<reply-id> from recv/lookup_peers. Every send opens your reply channel for mailbox.recv. Top-level leads prepend a peer-lead authority note. Array to, cc or bcc sends individual copies: authority note, group id/public count, then unchanged content. mailbox.recipients lists To/CC, never BCC; receipts list delivered/failed recipients. Remote sends attach local files with <ws:attach path=\"...\" name=\"...\"/>; held transfers return optional transfer_id and transfer_status fields.",
+    "description": "Send without blocking to slug@scope (machine/worktree/clone inbox) or id:\u003creply-id\u003e from recv/lookup_peers. Every send opens your reply channel for mailbox.recv. Top-level leads prepend a peer-lead authority note. Array to, cc or bcc sends individual copies: authority note, group id/public count, then unchanged content. mailbox.recipients lists To/CC, never BCC; receipts list delivered/failed recipients. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
     "inputSchema": {
       "properties": {
         "bcc": {
@@ -3331,7 +3317,7 @@
     "name": "mailbox.send"
   },
   {
-    "description": "Drain and return every unread message addressed to the caller: both this session's own reply-id queue (always, once opened by a prior mailbox.send or self-lookup) and, when this session currently holds the owner binding for the process's active WS_MAILBOX/WS_MAILBOX_AUTO named inbox, that inbox's queue too. Each returned message carries the sender's return handle (its own slug when reachable, otherwise an id:<reply-id>) to reply to with mailbox.send. Non-blocking: returns immediately, empty when there is nothing unread.",
+    "description": "Drain and return every unread message addressed to the caller: both this session's own reply-id queue (always, once opened by a prior mailbox.send or self-lookup) and, when this session currently holds the owner binding for the process's active WS_MAILBOX/WS_MAILBOX_AUTO named inbox, that inbox's queue too. Each returned message carries the sender's return handle (its own slug when reachable, otherwise an id:\u003creply-id\u003e) to reply to with mailbox.send. Non-blocking: returns immediately, empty when there is nothing unread.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3381,7 +3367,7 @@
     "name": "mailbox.lookup_peers"
   },
   {
-    "description": "Discover mailbox destinations from the dashboard daemon. Leads see listed root sessions in their workspace across worktrees; child agents see their parent and direct siblings. Excludes self and closed, hidden or unlisted peers. Rows contain mailbox (id:<reply-id>), label, worktree, branch, harness and status (running/idle/stopped); child results also contain role (parent/sibling). Read-only; does not open a reply channel. Use mailbox.send to message a destination.",
+    "description": "Discover mailbox destinations from the dashboard daemon. Leads see listed root sessions in their workspace across worktrees; child agents see their parent and direct siblings. Excludes self and closed, hidden or unlisted peers. Rows contain mailbox (id:\u003creply-id\u003e), label, worktree, branch, harness and status (running/idle/stopped); child results also contain role (parent/sibling). Read-only; does not open a reply channel. Use mailbox.send to message a destination.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3422,7 +3408,7 @@
           "type": "string"
         },
         "limit": {
-          "description": "Max entries (default 10; <1 uses default).",
+          "description": "Max entries (default 10; \u003c1 uses default).",
           "type": "integer"
         },
         "offset": {
@@ -3475,7 +3461,7 @@
     "name": "mailbox.read"
   },
   {
-    "description": "Read-only: list the public audience of a group mail. A copy of a mail sent to several recipients opens with a \"group mail <id>\" line; pass that id. Returns the sender, the sent time, and the To and CC addresses, each with a display label when known; BCC recipients are never listed. Only the sender and the mail's own recipients can read a group. Groups are kept in memory for a bounded window and lost when the daemon restarts; an unknown, expired, or foreign id answers \"group not found or no longer kept\".",
+    "description": "Read-only: list the public audience of a group mail. A copy of a mail sent to several recipients opens with a \"group mail \u003cid\u003e\" line; pass that id. Returns the sender, the sent time, and the To and CC addresses, each with a display label when known; BCC recipients are never listed. Only the sender and the mail's own recipients can read a group. Groups are kept in memory for a bounded window and lost when the daemon restarts; an unknown, expired, or foreign id answers \"group not found or no longer kept\".",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3676,7 +3662,7 @@
     "name": "tickets.query"
   },
   {
-    "description": "Close a ticket to .done/ (status=done) or .dropped/ (status=dropped), writing the dated frontmatter field and optionally appending a ## Resolution section. Stages the change set atomically (frontmatter write -> git add -> git mv); does not commit. With the origin ticket ownership index, a lease held by another person (email) or another clone refuses the call unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone proceeds with a warning, and the lease never moves.",
+    "description": "Close a ticket to .done/ (status=done) or .dropped/ (status=dropped), writing the dated frontmatter field and optionally appending a ## Resolution section. Stages the change set atomically (frontmatter write -\u003e git add -\u003e git mv); does not commit. With the origin ticket ownership index, a lease held by another person (email) or another clone refuses the call unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone proceeds with a warning, and the lease never moves.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
@@ -3714,7 +3700,7 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -> ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.",
+    "description": "Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -\u003e ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.",
     "inputSchema": {
       "properties": {
         "bootstrap": {
@@ -3773,7 +3759,7 @@
     "name": "review.stamp"
   },
   {
-    "description": "Move a ticket along idea <-> todo <-> ready; stages atomically, does not commit. Ready rejects epic, research and workset tickets (board artifacts, never execution targets) and tickets with a ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement resolve sage-review posture from config; actionable todo is ungated. With the ownership index, a lease held by another person (email) or another clone refuses unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone warns; the lease never moves.",
+    "description": "Move a ticket along idea \u003c-\u003e todo \u003c-\u003e ready; stages atomically, does not commit. Ready rejects epic, research and workset tickets (board artifacts, never execution targets) and tickets with a ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement resolve sage-review posture from config; actionable todo is ungated. With the ownership index, a lease held by another person (email) or another clone refuses unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone warns; the lease never moves.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
@@ -4064,7 +4050,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "Ticket file paths to verify (ai-docs/tickets/<status>/<stem>.md).",
+          "description": "Ticket file paths to verify (ai-docs/tickets/\u003cstatus\u003e/\u003cstem\u003e.md).",
           "items": {
             "type": "string"
           },
@@ -4084,11 +4070,11 @@
     "name": "tickets.verify"
   },
   {
-    "description": "Generate worktree-scoped writable paths for workflow artifacts. A cache artifact (review, report, prompt) is writable through path.write only under the session key that generated it, so do not generate one for a child agent to write; each agent generates its own and returns the path.",
+    "description": "Generate worktree-scoped writable paths for workflow artifacts. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) are writable through path.write only by the generating session; each agent generates its own and returns the path.",
     "inputSchema": {
       "properties": {
         "kind": {
-          "description": "Generated path kind. \"review\", \"report\" and \"prompt\" allocate cache artifacts (\"report\" is for standalone reports and analyses, in its own directory; an older server refuses it, so check this enum first); \"plan\" allocates a repo-local implementation plan under ai-docs/.plans/; \"clone\" allocates a worktree-agnostic shared doc under the clone's SharedDir (readable \"<stem>-<suffix>.md\" filename), for the note.write clone-layer oversize nudge.",
+          "description": "Generated path kind. \"review\", \"report\" and \"prompt\" allocate cache artifacts (\"report\" is for standalone reports and analyses, in its own directory; an older server refuses it, so check this enum first); \"plan\" allocates a repo-local implementation plan under ai-docs/.plans/; \"clone\" allocates a worktree-agnostic shared doc under the clone's SharedDir (readable \"\u003cstem\u003e-\u003csuffix\u003e.md\" filename), for the note.write clone-layer oversize nudge.",
           "enum": [
             "review",
             "report",
@@ -4205,8 +4191,15 @@
     "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
     "inputSchema": {
       "properties": {
+        "context": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional template and plan inputs, such as plan_stem.",
+          "type": "object"
+        },
         "name": {
-          "description": "<stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge.",
           "type": "string"
         },
         "root_override": {
@@ -5038,7 +5031,7 @@
           "type": "string"
         },
         "entry_id": {
-          "description": "For focus_session: optional conversation entry ID to reveal (#entry=<entry_id>).",
+          "description": "For focus_session: optional conversation entry ID to reveal (#entry=\u003centry_id\u003e).",
           "type": "string"
         },
         "generation": {
@@ -5063,7 +5056,7 @@
           "type": "string"
         },
         "path": {
-          "description": "For navigate: daemon-relative path starting with '/' (e.g. '/', '/s/<reply_id>', '/s/<reply_id>#entry=<key>', '/settings').",
+          "description": "For navigate: daemon-relative path starting with '/' (e.g. '/', '/s/\u003creply_id\u003e', '/s/\u003creply_id\u003e#entry=\u003ckey\u003e', '/settings').",
           "type": "string"
         },
         "ref": {
@@ -5173,7 +5166,7 @@
           "type": "string"
         },
         "scopes": {
-          "description": "Exact canonical scope keys (no wildcards): daemon.curl:<METHOD>:<normalized_path>, daemon.ui:click_ref, daemon.ui:fill_ref, or mcp:<tool_name> (companion-work callers only).",
+          "description": "Exact canonical scope keys (no wildcards): daemon.curl:\u003cMETHOD\u003e:\u003cnormalized_path\u003e, daemon.ui:click_ref, daemon.ui:fill_ref, or mcp:\u003ctool_name\u003e (companion-work callers only).",
           "items": {
             "type": "string"
           },
@@ -6018,7 +6011,12 @@
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "read-only, workdir-write or full; capped at own level.",
+          "description": "Capped at your level.",
+          "enum": [
+            "read-only",
+            "workdir-write",
+            "full"
+          ],
           "type": "string"
         },
         "cwd": {
@@ -6050,7 +6048,7 @@
           "type": "string"
         },
         "tier": {
-          "description": "Tier from agent.tiers: role:size, bundle, <harness>.<size> or @lead.<size>. Bare sizes may be refused.",
+          "description": "Tier from agent.tiers: role:size, bundle, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may be refused.",
           "type": "string"
         },
         "worktree": {
@@ -6073,7 +6071,12 @@
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "read-only (default), workdir-write or full; capped at your own level.",
+          "description": "Default read-only; capped at your level.",
+          "enum": [
+            "read-only",
+            "workdir-write",
+            "full"
+          ],
           "type": "string"
         },
         "cwd": {
@@ -6089,7 +6092,7 @@
           "type": "string"
         },
         "playbook": {
-          "description": "<stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge. Tier-less playbooks need a size.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge. Tier-less playbooks need a size.",
           "type": "string"
         },
         "prompt": {
@@ -6119,7 +6122,7 @@
     "inputSchema": {
       "properties": {
         "address": {
-          "description": "The child's address, as agent.spawn returned it (id:<id>).",
+          "description": "The child's address, as agent.spawn returned it (id:\u003cid\u003e).",
           "type": "string"
         },
         "format": {
@@ -6164,7 +6167,7 @@
     "name": "agent.list"
   },
   {
-    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
+    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit \u003charness\u003e.\u003csize\u003e / @lead.\u003csize\u003e for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
     "inputSchema": {
       "properties": {
         "format": {

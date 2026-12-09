@@ -35,23 +35,34 @@ func (r *Runner) Get(id string) (State, error) {
 	if resident && hydrated && st.Status != StatusHandedOff {
 		return r.permissionState(st, rec, wsdashboard.SessionDir(r.opts.Dir, id)), nil
 	}
+	return r.hydrateClosedRecord(id)
+}
+
+// hydrateClosedRecord reads retained evidence outside mu and preserves newer
+// policy mutations when publishing the presentation.
+func (r *Runner) hydrateClosedRecord(id string) (State, error) {
 	rec, loadRev, ok := r.loadClosedRecordWithRev(id)
 	if !ok {
 		return State{}, errUnknown
 	}
 	st, commands := r.closedStateWithCommands(rec)
 	r.mu.Lock()
-	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen &&
+	publish := false
+	if current, exists := r.closedIndex[id]; !r.closing && exists && current.openGen == rec.OpenGen &&
 		current.state.ClosedAt == rec.ClosedAt && current.state.HandedOffAt == rec.HandedOffAt {
 		if current.rev == loadRev {
 			r.storeHydratedClosedLocked(rec, st)
 		} else {
 			st = r.mergeHydratedClosedLocked(id, current, st)
 		}
+		publish = true
 		r.rememberClosedCommandsLocked(id, commands)
 	}
 	r.mu.Unlock()
 	r.pruneClosedBase()
+	if publish {
+		r.wakeSpawnParents(st)
+	}
 	return st, nil
 }
 
@@ -581,7 +592,22 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 // waiting (answered from another tab, withdrawn, or of an ended process) is
 // a conflict.
 func (r *Runner) AnswerApproval(id, requestID string, allow bool, message string) (State, error) {
+	return r.AnswerApprovalWithNonce(id, requestID, allow, message, "")
+}
+
+// AnswerApprovalWithNonce authorizes a root answer for exactly one child operation.
+func (r *Runner) AnswerApprovalWithNonce(id, requestID string, allow bool, message, nonce string) (State, error) {
 	return r.act(id, func(c *conv) error {
+		if r.escalations != nil && (nonce != "" || r.escalations.Has(requestID)) {
+			_, err := r.escalations.Resolve(id, requestID, nonce, allow, message)
+			if errors.Is(err, ErrEscalationUnauthorized) {
+				return &requestError{status: http.StatusForbidden, msg: err.Error()}
+			}
+			if err != nil {
+				return &requestError{status: http.StatusConflict, msg: err.Error()}
+			}
+			return nil
+		}
 		return c.answerApproval(requestID, allow, message)
 	})
 }

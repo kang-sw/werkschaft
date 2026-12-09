@@ -170,7 +170,7 @@ func (d *Daemon) RemoteSessionWakeable(id string) bool {
 	if rec.CompanionRole != "" && !d.CompanionRemoteEligible(id) {
 		return false
 	}
-	s, ok := d.index.Session(id)
+	s, ok := d.index.PeekSession(id)
 	if !ok || !s.Hosted || !s.HostStopped || s.HostExitReason != "idle_timeout" || s.EndedAt != "" || s.Lifecycle == SessionArchived || s.Lifecycle == SessionPendingDeletion || s.Hidden {
 		return false
 	}

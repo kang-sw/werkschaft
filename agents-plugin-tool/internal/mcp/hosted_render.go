@@ -30,6 +30,8 @@ type HostedRender struct {
 	Version            string
 	// InstalledCatalogHash is the catalog in the permanent launch prompt.
 	InstalledCatalogHash string
+	// Worker retains the explicitly supplied worker profile during restore.
+	Worker               bool
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
@@ -39,8 +41,13 @@ type HostedRender struct {
 	DirectTools          []string
 	ExecCutover          string
 	DashboardControl     bool
-	Boards               *WhiteboardStores
-	Records              AgentRecordReader
+	// WorkerForwards reports whether a worker launch will receive a forwarding
+	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
+	// projects the worker's forwarding agent.* surface without receiving any
+	// bearer secret.
+	WorkerForwards bool
+	Boards         *WhiteboardStores
+	Records        AgentRecordReader
 }
 
 type emptyRecordReader struct{}
@@ -93,6 +100,9 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	s.descriptorResolved = true
 	if render.ExecCutover != "" {
 		s.execCutover = render.ExecCutover
+	}
+	if render.WorkerForwards && !stripWorker {
+		s.renderWorkerForwards = true
 	}
 	if render.DashboardControl {
 		s.dashboardControlEffective = true
@@ -171,7 +181,7 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 // RenderHostedRestoreBundle reads the current split session state and renders
 // the transient bundle used after native compaction and daemon restart.
 func RenderHostedRestoreBundle(env []string, root string, render HostedRender, key, cause string, children []wsagent.AgentChild) (string, error) {
-	s, release, err := hostedRenderServer(env, root, render, key, true)
+	s, release, err := hostedRenderServer(env, root, render, key, !render.Worker)
 	if err != nil {
 		return "", fmt.Errorf("restore bundle: %w", err)
 	}

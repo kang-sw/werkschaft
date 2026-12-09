@@ -230,7 +230,10 @@ func TestLiteralCodeNearLinearGrowth(t *testing.T) {
 			for attempt := 1; attempt <= attempts; attempt++ {
 				t.Logf("interleaved growth attempt %d/%d", attempt, attempts)
 				bests := bestInterleavedLiteralParseTimes(t, inputs, parse)
-				if bests[2] >= 100*time.Millisecond {
+				if !literalAbsoluteBudgetEnabled {
+					t.Logf("200KB duration (absolute budget disabled): %s", bests[2])
+				}
+				if literalAbsoluteBudgetEnabled && bests[2] >= 100*time.Millisecond {
 					t.Fatalf("200KB absolute bound: %s >= 100ms", bests[2])
 				}
 				// Preserve the existing ratio/slack gates. A transient failure

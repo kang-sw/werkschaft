@@ -91,6 +91,7 @@ func NewRunner(opts Options) *Runner {
 		}
 	}
 	r := &Runner{opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
 	if opts.Holders != nil {
 		// Before the manager's first scan, so a predecessor's holders are
@@ -112,12 +113,10 @@ func (r *Runner) SetAuditSink(sink wsaudit.Sink) { r.opts.AuditSink = sink }
 // daemon calls Start once it holds its lock.
 func (r *Runner) Start(notify func(replyID, project string)) {
 	r.startWithServing(notify, nil)
-	r.hydrateClosedRows()
 }
 
 // StartForPublication waits for held-session recovery before the daemon
-// publishes its endpoint. Deferred processless kicks and closed presentations
-// run once it accepts requests.
+// publishes its endpoint. Deferred processless kicks run once it accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
@@ -129,7 +128,6 @@ func (r *Runner) StartForPublication(notify func(replyID, project string), servi
 		select {
 		case <-serving:
 			r.kickAfterServing()
-			r.hydrateClosedRows()
 		case <-r.quit:
 		}
 	}()
@@ -148,9 +146,6 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		r.notify = notify
 	}
 	private := r.openDurableAgentRecords()
-	restorePhase := wsstate.BeginStartupPhase()
-	r.restoreRetiredPiHistory()
-	restorePhase.Log(r.opts.Log, "agents", "restoreRetiredPiHistory")
 	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
@@ -210,7 +205,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			all = append(all, rec)
 		}
 	}
-	// Startup recovery and archive restoration have consumed all metadata from
+	recordsPhase.Count("decoded", int64(len(all)))
+	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
 	// From the full set, before any record is loaded or rejoined, so a
@@ -219,20 +215,20 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	r.nativeDiscardStartup = all
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); r.nativeDiscardStartup = nil; r.grantStartupRecords = nil; r.mu.Unlock() }()
-	r.recoverCapabilityGrants(all)
+	bindingScan := newStartupBindingScan(r, recordsPhase)
+	r.recoverCapabilityGrantsWith(all, bindingScan.canonical)
 	r.resolveSpawnerBackends(all)
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
 	retiredPiHolders := map[string]bool{}
 	for _, rec := range all {
 		if rec.Backend == BackendPi {
+			recordsPhase.Count("retired_skipped", 1)
 			if rec.HolderID != "" {
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
 			}
-			if err := r.archiveRetiredPiHistory(rec); err != nil {
-				fmt.Fprintf(r.opts.Log, "agent %s: archive retired Pi history: %v\n", rec.ReplyID, err)
-			} else if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
+			if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
 				continue
 			}
 			// Even if the record could not be written, never rejoin a Pi process.
@@ -240,17 +236,18 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			continue
 		}
 		if rec.ClosedAt != "" || rec.handedOff() {
+			recordsPhase.Count("closed", 1)
 			// A handed-off session is a terminal harness's: nothing here
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
-			r.restoreRetainedReleaseOccupancy(rec)
+			r.restoreRetainedReleaseOccupancy(rec, bindingScan)
 		} else {
 			open = append(open, rec)
-			binding := r.resolveAgentBinding(rec)
+			binding := bindingScan.resolveAgentBinding(rec)
 			bindings[rec.ReplyID] = binding
 			// A checkout removed with its release marker still ends the
 			// binding: the gone path refuses it like a recorded release.
-			if refusal := r.deadBindingRefusal(rec, binding.ended()); refusal != nil {
+			if refusal := bindingScan.deadBindingRefusal(rec, binding.ended()); refusal != nil {
 				dead[rec.ReplyID] = refusal
 			}
 		}
@@ -271,6 +268,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// A waiting child with nothing pending holds no loop: its mail
 			// or a send rehydrates it (unpark).
 			r.loadParked(rec, binding)
+			recordsPhase.Count("parked", 1)
 			continue
 		}
 		// A cross-harness worker must finish the existing rejoin and
@@ -297,6 +295,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// A turn the last daemon's exit cut off settles there too.
 		binding := target.binding
 		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
+		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
 	close(startupLoaded)
@@ -468,51 +467,6 @@ func (r *Runner) loadClosed(rec Record) {
 	r.indexChildLocked(rec)
 	if dead {
 		r.rememberDeadRefusalLocked(rec.ReplyID, &admissionRefusal{reason: closure.Reason, checkout: closure.Checkout})
-	}
-}
-
-// Hydration reads retained evidence outside the runner lock. A concurrent
-// reopen, close, or forget owns any newer presentation for the same ID.
-func (r *Runner) hydrateClosedRows() {
-	type hydrateItem struct {
-		rec Record
-		rev uint64
-	}
-	r.mu.Lock()
-	items := make([]hydrateItem, 0, len(r.closed))
-	for id, rec := range r.closed {
-		if _, hydrated := r.closedRows[id]; !hydrated {
-			items = append(items, hydrateItem{rec: rec, rev: r.closedIndex[id].rev})
-		}
-	}
-	r.mu.Unlock()
-	for _, item := range items {
-		select {
-		case <-r.quit:
-			return
-		default:
-		}
-		rec := item.rec
-		st, commands := r.closedStateWithCommands(rec)
-		r.mu.Lock()
-		current, stillClosed := r.closed[rec.ReplyID]
-		summary, indexed := r.closedIndex[rec.ReplyID]
-		_, hydrated := r.closedRows[rec.ReplyID]
-		publish := stillClosed && indexed && !hydrated && current.OpenGen == rec.OpenGen &&
-			current.ClosedAt == rec.ClosedAt && current.HandedOffAt == rec.HandedOffAt
-		if publish {
-			if summary.rev == item.rev {
-				r.storeHydratedClosedLocked(rec, st)
-			} else {
-				st = r.mergeHydratedClosedLocked(rec.ReplyID, summary, st)
-			}
-			r.rememberClosedCommandsLocked(rec.ReplyID, commands)
-		}
-		r.mu.Unlock()
-		r.pruneClosedBase()
-		if publish {
-			r.wakeSpawnParents(st)
-		}
 	}
 }
 

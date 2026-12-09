@@ -64,10 +64,27 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
 		props, _ := tool.InputSchema["properties"].(map[string]any)
-		if tool.Name == "playbook.read" || tool.Name == "playbook.render" {
+		if tool.Name == "playbook.read" {
 			if _, advertised := props["context"]; advertised {
 				t.Fatalf("%s advertises legacy context", tool.Name)
 			}
+		}
+		if tool.Name == "playbook.render" {
+			context, _ := props["context"].(map[string]any)
+			additional, _ := context["additionalProperties"].(map[string]any)
+			if context["type"] != "object" || additional["type"] != "string" {
+				t.Fatal("playbook.render context must be a string map")
+			}
+			required, _ := tool.InputSchema["required"].([]any)
+			for _, name := range required {
+				if name == "context" {
+					t.Fatal("context must be optional")
+				}
+			}
+			if _, advertised := props["tier_override"]; advertised {
+				t.Fatal("playbook.render advertises legacy tier_override")
+			}
+			t.Logf("playbook.render: %d B", len(encoded))
 		}
 		if tool.Name == "compact" {
 			if _, hasLegacy := props["lead_summary"]; hasLegacy {

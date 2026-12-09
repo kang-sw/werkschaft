@@ -282,6 +282,12 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	if m.JobBreakaway {
 		w.body.JobBreakaway = true
 	}
+	if m.GuardReason != "" {
+		w.body.GuardReason = m.GuardReason
+	}
+	if m.GuardProcess != "" {
+		w.body.GuardProcess = m.GuardProcess
+	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
 		Profile             string          `json:"profile"`
@@ -297,6 +303,8 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		JobBreakaway        bool            `json:"job_breakaway,omitempty"`
 		CleanupAcknowledged bool            `json:"cleanup_acknowledged,omitempty"`
 		Code                any             `json:"code"`
+		GuardReason         string          `json:"guard_reason,omitempty"`
+		GuardProcess        string          `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
 	last.CleanupAcknowledged = m.Type == wslockremote.ControlExit
@@ -322,6 +330,12 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	if m.JobBreakaway {
 		last.JobBreakaway = true
+	}
+	if m.GuardReason != "" {
+		last.GuardReason = m.GuardReason
+	}
+	if m.GuardProcess != "" {
+		last.GuardProcess = m.GuardProcess
 	}
 	raw, err := json.Marshal(last)
 	if err != nil {

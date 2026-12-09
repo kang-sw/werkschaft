@@ -407,3 +407,13 @@ func TestHostedLockFenceReconcilesSettledRow(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedLockViewPreservesTerminalWake(t *testing.T) {
+	for _, state := range []string{"done", "stopped"} {
+		h := &Hosted{opts: HostedOptions{Locks: &outcomeProjector{state: state}}}
+		v := h.lockView(HostedView{HostedJobRow: HostedJobRow{State: HostedRunning, LockDomain: "domain", LockLane: "heavy", LockProfile: "build"}})
+		if v.LockState != state || v.QueuePosition != 0 {
+			t.Fatalf("view=%+v", v)
+		}
+	}
+}

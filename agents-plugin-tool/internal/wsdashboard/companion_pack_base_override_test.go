@@ -33,7 +33,7 @@ func companionAssertLocalManifestFields(t *testing.T, effective, local []byte) {
 
 func TestCompanionBaseIntegrity(t *testing.T) {
 	base := companionBase()
-	if len(base.clips) != 25 || !base.scriptInfo.usable() || !base.scriptInfo.Inherited ||
+	if len(base.clips) != 27 || !base.scriptInfo.usable() || !base.scriptInfo.Inherited ||
 		base.scriptDigest != companionScriptDigest(base.script) || len(base.baseDigest) != 64 {
 		t.Fatalf("base integrity: clips=%d script=%+v", len(base.clips), base.scriptInfo)
 	}
@@ -124,7 +124,7 @@ func companionBaseManifest(t *testing.T, raw []byte) companionBaseCatalog {
 		}
 		seen[entry.Key] = true
 	}
-	if len(seen) != 25 {
+	if len(seen) != 27 {
 		t.Fatalf("effective catalog: %d keys", len(seen))
 	}
 	return obj.Clips

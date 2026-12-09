@@ -61,7 +61,7 @@ func (s *Server) initCodeModeConnection() {
 		entry, ok := s.hostedSessionEntry()
 		s.webResearchToolsForRole(entry)
 		s.codeModeConnectionBypass = ok && s.codeModeBypassEntry(entry)
-		s.codeModeWorkerForwards = s.workerForwards()
+		s.codeModeWorkerForwards = s.workerForwards() || s.renderWorkerForwards
 	})
 }
 

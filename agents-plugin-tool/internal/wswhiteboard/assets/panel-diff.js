@@ -147,7 +147,8 @@
         if (!target) {
           target = d.getElementById(id);
           if (target) {
-            var details = target.querySelector('.entry-panel'); if (details) details.open = true;
+            var details = target.querySelector('.entry-panel');
+            if (details && window.wbPanel) window.wbPanel.setOpen(details, true); else if (details) details.open = true;
             if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
             else {
               if (window.WsCards && window.WsCards.activate) window.WsCards.activate(target);

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -80,11 +81,28 @@ func TestLaneDirectories(t *testing.T) {
 	}
 }
 
+func TestProfileDefaultLaneNice(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want int
+	}{{"linux", 0}, {"darwin", 0}, {"windows", 10}} {
+		t.Run(tc.goos, func(t *testing.T) {
+			if got := defaultLaneNice(tc.goos); got != tc.want {
+				t.Fatalf("defaultLaneNice(%q) = %d, want %d", tc.goos, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestProfileEffectiveLane(t *testing.T) {
+	nativeNice := 0
+	if runtime.GOOS == "windows" {
+		nativeNice = 10
+	}
 	defaults := EffectiveConfig{
 		MaxConcurrent: 1,
 		CPUAffinity:   CPUAffinityAuto,
-		Nice:          10,
+		Nice:          nativeNice,
 		JobBreakaway:  false,
 	}
 	for _, tc := range []struct {
@@ -97,22 +115,23 @@ func TestProfileEffectiveLane(t *testing.T) {
 		{"absent", "", false, defaults, false, ""},
 		{"omitted_zero", `{"lanes":{"HEAVY":{}}}`, false, defaults, false, ""},
 		{"exclusive", `{"lanes":{"HEAVY":{"max_concurrent":1}}}`, false, defaults, false, ""},
-		{"multi_slot", `{"lanes":{"heavy":{"max_concurrent":4}}}`, false, EffectiveConfig{MaxConcurrent: 4, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
-		{"max_slot_cap", `{"lanes":{"heavy":{"max_concurrent":64}}}`, false, EffectiveConfig{MaxConcurrent: 64, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
-		{"over_slot_cap", `{"lanes":{"heavy":{"max_concurrent":65}}}`, false, EffectiveConfig{MaxConcurrent: MaxLaneSlots, CPUAffinity: CPUAffinityAuto, Nice: 10}, true, "exceeds cap 64"},
+		{"multi_slot", `{"lanes":{"heavy":{"max_concurrent":4}}}`, false, EffectiveConfig{MaxConcurrent: 4, CPUAffinity: CPUAffinityAuto, Nice: nativeNice}, false, ""},
+		{"max_slot_cap", `{"lanes":{"heavy":{"max_concurrent":64}}}`, false, EffectiveConfig{MaxConcurrent: 64, CPUAffinity: CPUAffinityAuto, Nice: nativeNice}, false, ""},
+		{"over_slot_cap", `{"lanes":{"heavy":{"max_concurrent":65}}}`, false, EffectiveConfig{MaxConcurrent: MaxLaneSlots, CPUAffinity: CPUAffinityAuto, Nice: nativeNice}, true, "exceeds cap 64"},
 		{"negative_slots", `{"lanes":{"heavy":{"max_concurrent":-3}}}`, false, defaults, true, "is invalid; clamping to 1"},
-		{"affinity_all", `{"lanes":{"heavy":{"cpu_affinity":"all"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAll, Nice: 10}, false, ""},
-		{"affinity_p_cores", `{"lanes":{"heavy":{"cpu_affinity":"p_cores"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityPCores, Nice: 10}, false, ""},
+		{"affinity_all", `{"lanes":{"heavy":{"cpu_affinity":"all"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAll, Nice: nativeNice}, false, ""},
+		{"affinity_p_cores", `{"lanes":{"heavy":{"cpu_affinity":"p_cores"}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityPCores, Nice: nativeNice}, false, ""},
 		{"affinity_invalid", `{"lanes":{"heavy":{"cpu_affinity":"e_cores"}}}`, false, defaults, true, `cpu_affinity="e_cores" is invalid`},
 		{"nice_zero_disabled", `{"lanes":{"heavy":{"nice":0}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 0}, false, ""},
+		{"nice_ten", `{"lanes":{"heavy":{"nice":10}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
 		{"nice_custom", `{"lanes":{"heavy":{"nice":15}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 15}, false, ""},
 		{"nice_max", `{"lanes":{"heavy":{"nice":19}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 19}, false, ""},
 		{"nice_negative", `{"lanes":{"heavy":{"nice":-2}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 0}, true, "nice=-2 is below 0"},
 		{"nice_over_max", `{"lanes":{"heavy":{"nice":25}}}`, false, EffectiveConfig{MaxConcurrent: 1, CPUAffinity: CPUAffinityAuto, Nice: 19}, true, "nice=25 exceeds 19"},
-		{"job_breakaway", `{"lanes":{"heavy":{"max_concurrent":2,"job_breakaway":true}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: 10, JobBreakaway: true}, false, ""},
-		{"reserved_max_cores", `{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: 10}, true, "reserved resource controls"},
+		{"job_breakaway", `{"lanes":{"heavy":{"max_concurrent":2,"job_breakaway":true}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: nativeNice, JobBreakaway: true}, false, ""},
+		{"reserved_max_cores", `{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`, false, EffectiveConfig{MaxConcurrent: 2, CPUAffinity: CPUAffinityAuto, Nice: nativeNice}, true, "reserved resource controls"},
 		{"reserved_priority", `{"lanes":{"heavy":{"max_concurrent":1,"priority":"low"}}}`, false, defaults, true, "reserved resource controls"},
-		{"unknown_ignored", `{"future":true,"lanes":{"heavy":{"max_concurrent":3,"future":{"x":42}}}}`, false, EffectiveConfig{MaxConcurrent: 3, CPUAffinity: CPUAffinityAuto, Nice: 10}, false, ""},
+		{"unknown_ignored", `{"future":true,"lanes":{"heavy":{"max_concurrent":3,"future":{"x":42}}}}`, false, EffectiveConfig{MaxConcurrent: 3, CPUAffinity: CPUAffinityAuto, Nice: nativeNice}, false, ""},
 		{"malformed", `{"lanes":`, true, defaults, false, ""},
 		{"wrong-shape", `{"lanes":{"heavy":{"max_concurrent":"two"}}}`, true, defaults, false, ""},
 	} {

@@ -63,7 +63,7 @@ func (d *Daemon) isInsightsWatermarkEligible(h *insightsHost, id string) bool {
 		return false
 	}
 	if d.index != nil {
-		if s, ok := d.index.Session(id); ok {
+		if s, ok := d.index.PeekSession(id); ok {
 			return !s.Live
 		}
 	}
@@ -107,7 +107,7 @@ func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
 	}
 	if _, ok := h.registrations[id]; !ok {
 		if d.index != nil {
-			if s, exists := d.index.Session(id); exists {
+			if s, exists := d.index.PeekSession(id); exists {
 				h.registrations[id] = s.Registration
 			}
 		}

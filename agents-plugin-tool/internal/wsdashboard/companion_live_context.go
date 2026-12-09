@@ -176,7 +176,7 @@ func (d *Daemon) companionFocus() CompanionFocus {
 	if t.ActiveReplyID == "" || d.index == nil {
 		return f
 	}
-	if s, ok := d.index.Session(t.ActiveReplyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
+	if s, ok := d.index.PeekSession(t.ActiveReplyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
 		f.ReplyID, f.Label, f.Project = s.ReplyID, s.Label, normalizeWorkspace(s.Project)
 	}
 	return f
@@ -198,7 +198,7 @@ func (d *Daemon) tabProject(replyID string) string {
 	if replyID == "" || d.index == nil {
 		return ""
 	}
-	if s, ok := d.index.Session(replyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
+	if s, ok := d.index.PeekSession(replyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
 		return normalizeWorkspace(s.Project)
 	}
 	return ""
@@ -251,7 +251,7 @@ func (d *Daemon) convSessionLiveFlags(items []ConvSessionItem) {
 		if d.index == nil {
 			continue
 		}
-		if s, ok := d.index.Session(items[i].SessionID); ok {
+		if s, ok := d.index.PeekSession(items[i].SessionID); ok {
 			items[i].HasBoard = s.HasBoard
 			items[i].OpenAsks = openAskCount(s)
 		}

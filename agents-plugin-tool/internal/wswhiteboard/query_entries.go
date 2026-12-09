@@ -120,7 +120,55 @@ func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
+	if state != nil {
+		result.replyPairs = queryReplyPairs(state, result)
+	}
 	return result, nil
+}
+
+// queryReplyPairs annotates only the replies a result prints. A canonical
+// stored pin is its own fact; only a dangling selector folds history, and
+// only its own topic's, once per read.
+func queryReplyPairs(state *State, r QueryResult) map[string]replyPairFact {
+	var out map[string]replyPairFact
+	var folded map[string]map[string]replyPairFact
+	add := func(topic string, e Entry) {
+		if !e.IsReply() || e.ForPanel == "" {
+			return
+		}
+		fact := replyPairFact{Panel: e.ForPanel, Entry: e.ForEntry}
+		if fact.Entry == "" {
+			facts, done := folded[topic]
+			if !done {
+				for _, doc := range state.Topics {
+					if doc.Name == topic {
+						facts, _ = collectReplyPairFacts(doc)
+						break
+					}
+				}
+				if folded == nil {
+					folded = map[string]map[string]replyPairFact{}
+				}
+				folded[topic] = facts
+			}
+			if bound, ok := facts[e.ID]; ok {
+				fact = bound
+			}
+		}
+		if out == nil {
+			out = map[string]replyPairFact{}
+		}
+		out[e.ID] = fact
+	}
+	if r.Direct != nil {
+		add(r.Direct.Topic, r.Direct.Entry)
+	}
+	for _, topic := range r.Topics {
+		for _, e := range topic.Entries {
+			add(topic.Name, e)
+		}
+	}
+	return out
 }
 
 func queryLocator(id, prefix string) int {
@@ -467,7 +515,7 @@ func formatEntryQuery(r QueryResult) string {
 			header += " [imported]"
 		}
 		if e.IsReply() {
-			header += " [reply]"
+			header += " [reply]" + queryReplyPair(r.replyPairs[e.ID])
 			if e.About != "" {
 				header += fmt.Sprintf(" about %q", e.About)
 			}
@@ -488,7 +536,7 @@ func formatEntryQuery(r QueryResult) string {
 				kind, text = "panel "+e.PanelID, PrepareReferenceText(e.Recap, r.references).Plain()
 			}
 			if e.IsReply() {
-				kind = "reply"
+				kind = "reply" + queryReplyPair(r.replyPairs[e.ID])
 				if e.About != "" {
 					text = fmt.Sprintf("about %q\n", e.About) + text
 				}
@@ -517,4 +565,15 @@ func formatEntryQuery(r QueryResult) string {
 		sb.WriteString(line + "\n")
 	}
 	return sb.String()
+}
+
+// Pairing annotations are display metadata; direct entry payloads stay raw.
+func queryReplyPair(fact replyPairFact) string {
+	if fact.Panel == "" {
+		return ""
+	}
+	if fact.Entry == "" {
+		return fmt.Sprintf(" panel %q (pending)", fact.Panel)
+	}
+	return fmt.Sprintf(" panel %s entry %s", fact.Panel, fact.Entry)
 }

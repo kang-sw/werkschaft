@@ -114,20 +114,16 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy builds/tests/install/offload. Fast work: exec.shell/run.
+     * Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.
      * @tier 0
      * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
-      /** Run payload (default), or hold a remote slot while running locally. */
       mode?: "run" | "hold";
-      /** Remote workspace lifetime; requires profile. */
       sync_mode?: "incremental" | "ephemeral";
       session_key: string;
-      /** Shell line. */
       cmd?: string;
-      /** Program without a shell. */
       exe?: string;
       args?: string[];
       cwd?: string;
@@ -136,26 +132,16 @@ declare namespace ws {
       stdin_open?: boolean;
       async?: boolean;
       max_bytes?: number;
-      /** Lane; default "default". */
       lane?: string;
-      /** Global SSH profile; omit for local. */
       profile?: string | null;
-      /** Payload seconds, integer 0..604800; 0 disables. */
       timeout_sec?: number;
       eta?: string;
-      /** Profile only: root-relative sync directories or regular files. */
       sync_dirs?: string[];
-      /** Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune). */
       sync_excludes?: string[];
-      /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
-      /** Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted. */
       fetch_dest?: string;
-      /** Claim all lane slots. */
       exclusive?: boolean;
-      /** user precedes normal waiters; holders continue. */
       priority?: "normal" | "user";
-      /** Windows: allow CREATE_BREAKAWAY_FROM_JOB children. */
       job_breakaway?: boolean;
     }): string;
   }

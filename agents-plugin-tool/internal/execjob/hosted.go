@@ -32,10 +32,13 @@ type Hosted struct {
 	// lockOrphans retains unowned holder identities until their domains are empty.
 	lockOrphans map[string]HostedJobRow
 
-	mu       sync.Mutex
-	endSeq   uint64
-	jobs     map[string]*hostedJob
-	byHolder map[string]*hostedJob
+	mu          sync.Mutex
+	endSeq      uint64
+	jobs        map[string]*hostedJob
+	evicted     map[string]string // Evicted ID to owner; protected by mu.
+	evictedIDs  [hostedEvictedCap]string
+	evictedNext int
+	byHolder    map[string]*hostedJob
 	// deleting holds the ids of the jobs the job cap dropped whose row
 	// delete has not succeeded (still under way, or failed): a holder's end
 	// for one of them leaves the exit copy to the delete, the id draw skips
@@ -1092,6 +1095,10 @@ type HostedView struct {
 
 // ErrExecNotFound answers an exec id the caller cannot see.
 var ErrExecNotFound = errors.New("exec job not found")
+
+// ErrExecEvicted identifies a job removed from retained history.
+// It preserves the not-found contract for existing callers.
+var ErrExecEvicted = fmt.Errorf("exec job evicted from retained history: %w", ErrExecNotFound)
 
 // Close stops the notice retries and the store. The jobs keep running
 // under their holders for the next daemon.

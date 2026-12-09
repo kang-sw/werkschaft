@@ -42,6 +42,7 @@ func TestWaitingOnTopicFragmentBridge(t *testing.T) {
 
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "boardJump")
 	runNode(t, "waiting-on fragment bridge", `
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
 var bad=[],loaded=[],scrolled=[],revealed=[],after;
 var doc={body:{classList:{contains:function(){return false;}}}},grid=null,tkApi=null;
 function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(label+': '+JSON.stringify(got));}

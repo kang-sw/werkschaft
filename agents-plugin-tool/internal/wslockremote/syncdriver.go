@@ -20,6 +20,7 @@ import (
 type SyncPlan struct {
 	LocalRoot, RemoteWorkdir           string
 	Dirs, Excludes                     []string
+	RemoteLinkRoots                    []string
 	SymlinkPolicy, SyncMode            string
 	Deadline                           time.Time
 	StallTimeout                       time.Duration
@@ -33,6 +34,33 @@ type SyncPlan struct {
 	forceContentCheck                  bool
 }
 
+func (p SyncPlan) linkRoots() ([]string, error) {
+	if len(p.RemoteLinkRoots) > 0 {
+		out := make([]string, 0, len(p.RemoteLinkRoots))
+		seen := make(map[string]bool, len(p.RemoteLinkRoots))
+		for _, r := range p.RemoteLinkRoots {
+			clean, err := ValidateRelPath(r)
+			if err != nil {
+				return nil, fmt.Errorf("remote_links key %q: %w", r, err)
+			}
+			if !seen[clean] {
+				seen[clean] = true
+				out = append(out, clean)
+			}
+		}
+		return out, nil
+	}
+	if len(p.Profile.RemoteLinks) > 0 {
+		for k := range p.Profile.RemoteLinks {
+			if _, err := ValidateRelPath(k); err != nil {
+				return nil, fmt.Errorf("remote_links key %q: %w", k, err)
+			}
+		}
+		return RemoteLinkRoots(p.Profile.RemoteLinks), nil
+	}
+	return nil, nil
+}
+
 type SyncDriver interface {
 	Name() string
 	Push(context.Context, SyncPlan) error
@@ -42,6 +70,13 @@ type muxSyncDriver string
 
 func (d muxSyncDriver) Name() string { return string(d) }
 func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
+	if err := validateExcludes(p.Excludes); err != nil {
+		return err
+	}
+	linkRoots, err := p.linkRoots()
+	if err != nil {
+		return err
+	}
 	root, err := canonicalRoot(p.LocalRoot)
 	if err != nil {
 		return err
@@ -51,11 +86,15 @@ func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
+		linkExcludes, err := RemoteLinkExcludesForSync(linkRoots, dir)
+		if err != nil {
+			return err
+		}
 		_, info, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
-		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+		if err := validateSyncSource(info, dir, combineExcludes(p.Excludes, linkExcludes)); err != nil {
 			return err
 		}
 		if err := requireSyncFile(p, dir, info); err != nil {
@@ -63,7 +102,7 @@ func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		}
 	}
 	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
-		Excludes: p.Excludes, Transport: d.Name(), BridgeExe: p.BridgeExe,
+		Excludes: p.Excludes, RemoteLinkRoots: linkRoots, Transport: d.Name(), BridgeExe: p.BridgeExe,
 		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy,
 		ContentCheck: p.forceContentCheck || HasFeature(p.Hello.Features, FeatureSyncV2)})
 }
@@ -181,11 +220,22 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err != nil {
 		return err
 	}
+	linkRoots, err := p.linkRoots()
+	if err != nil {
+		return err
+	}
+	rootLinkExcludes, err := RemoteLinkExcludesForSync(linkRoots, ".")
+	if err != nil {
+		return err
+	}
 	// The hook contract stays directory-only: refuse an existing non-directory
 	// before the hook runs, and leave every other check to the hook as before.
 	for _, dir := range p.Dirs {
 		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
+			return err
+		}
+		if _, err := RemoteLinkExcludesForSync(linkRoots, dir); err != nil {
 			return err
 		}
 		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err == nil && !info.IsDir() {
@@ -207,7 +257,7 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		mode = SyncModeIncremental
 	}
 	values := map[string]string{"WS_SYNC_LOCAL_ROOT": root, "WS_SYNC_DIRS": array(p.Dirs),
-		"WS_SYNC_EXCLUDES": array(p.Excludes), "WS_SYNC_REMOTE_HOST": p.Profile.Host,
+		"WS_SYNC_EXCLUDES": array(combineExcludes(p.Excludes, rootLinkExcludes)), "WS_SYNC_REMOTE_HOST": p.Profile.Host,
 		"WS_SYNC_REMOTE_ROOT": p.Profile.RemoteRoot, "WS_SYNC_REMOTE_WORKDIR": p.RemoteWorkdir,
 		"WS_SYNC_SYMLINK_POLICY": policy, "WS_SYNC_MODE": mode}
 	for _, env := range os.Environ() {

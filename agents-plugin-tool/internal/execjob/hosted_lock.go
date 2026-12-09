@@ -292,7 +292,7 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 		v.LockState = "queued"
 		if h.opts.Locks != nil {
 			state, position := h.opts.Locks.Status(v.LockLane, v.LockDomain)
-			if state == "running" || state == "queued" || state == "syncing" || state == "fetching" {
+			if state == "running" || state == "queued" || state == "syncing" || state == "fetching" || state == "done" || state == "stopped" {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}

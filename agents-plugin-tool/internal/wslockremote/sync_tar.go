@@ -37,19 +37,25 @@ import (
 // SyncOptions is the legacy mux push adapter. New controllers use SyncPlan and
 // SelectSyncDriver; existing channel-only callers retain this narrow API.
 type SyncOptions struct {
-	LocalRoot     string
-	Dirs          []string
-	Excludes      []string
-	Transport     string // "rsync" or "tar"
-	BridgeExe     string
-	Rsync         string
-	SymlinkPolicy string
-	ContentCheck  bool
+	LocalRoot       string
+	Dirs            []string
+	Excludes        []string
+	RemoteLinkRoots []string
+	Transport       string // "rsync" or "tar"
+	BridgeExe       string
+	Rsync           string
+	SymlinkPolicy   string
+	ContentCheck    bool
 }
 
 func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 	if err := validateExcludes(opts.Excludes); err != nil {
 		return err
+	}
+	for _, r := range opts.RemoteLinkRoots {
+		if _, err := ValidateRelPath(r); err != nil {
+			return fmt.Errorf("remote_links key %q: %w", r, err)
+		}
 	}
 	if opts.Transport != "tar" && opts.Transport != "rsync" {
 		return fmt.Errorf("unknown sync transport %q", opts.Transport)
@@ -68,28 +74,33 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 		if err != nil {
 			return err
 		}
+		linkExcludes, err := RemoteLinkExcludesForSync(opts.RemoteLinkRoots, dir)
+		if err != nil {
+			return err
+		}
+		effExcludes := combineExcludes(opts.Excludes, linkExcludes)
 		p, i, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
-		if err := validateSyncSource(i, dir, opts.Excludes); err != nil {
+		if err := validateSyncSource(i, dir, effExcludes); err != nil {
 			return err
 		}
 		if i.Mode().IsRegular() && opts.Transport == "rsync" {
 			return fmt.Errorf("legacy mux rsync does not support sync file %q", dir)
 		}
-		p, entries, err := scanSyncSource(ctx, p, dir, i, opts.Excludes, policy)
+		p, entries, err := scanSyncSource(ctx, p, dir, i, effExcludes, policy)
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
 		}
-		planned = append(planned, scannedSyncDir{source: p, dir: dir, entries: entries, info: i})
+		planned = append(planned, scannedSyncDir{source: p, dir: dir, entries: entries, excludes: effExcludes, info: i})
 	}
 	for _, item := range planned {
 		p, dir, entries := item.source, item.dir, item.entries
 		if opts.Transport == "rsync" && policy == SymlinkPreserve {
-			err = pushRsync(ctx, op, opts, p, dir)
+			err = pushRsync(ctx, op, opts, item.excludes, p, dir)
 		} else {
-			err = pushTar(ctx, op, p, dir, entries, item.info, opts.Excludes, policy, opts.ContentCheck)
+			err = pushTar(ctx, op, p, dir, entries, item.info, item.excludes, opts.Excludes, policy, opts.ContentCheck)
 		}
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
@@ -103,7 +114,7 @@ func abortOnCancel(ctx context.Context, ch *Channel) func() {
 	return func() { stop() }
 }
 
-func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, info os.FileInfo, excludes []string, policy string, contentCheck bool) (err error) {
+func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, info os.FileInfo, excludes, wireExcludes []string, policy string, contentCheck bool) (err error) {
 	ch, err := op.Open(ctx, "tar_push", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return err
@@ -115,7 +126,7 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		}
 	}()
 	rootEntry := syncHeader(dir, info)
-	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
+	if err = writeMessage(ch, syncMessage{Excludes: wireExcludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
 		return err
 	}
 	local := make(map[string]entry, len(entries))
@@ -194,7 +205,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if err := validateExcludes(header.Excludes); err != nil {
 		return err
 	}
-	excludes := append(append([]string{}, workerExcludes...), header.Excludes...)
+	excludes := combineExcludes(workerExcludes, header.Excludes)
 	local := make(map[string]entry)
 	for {
 		m, err := readMessage(ch)

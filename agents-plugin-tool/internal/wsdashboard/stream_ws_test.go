@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -36,13 +37,24 @@ func openWS(t *testing.T, base, path, origin string, answer bool) wsClient {
 	if d, ok := localhostTestDaemons.Load(base); ok {
 		cfg.Header.Set("Cookie", localhostTestCookie(t, d.(*Daemon)).String())
 	}
-	conn, err := websocket.DialConfig(cfg)
+	ctx, cancelStream := context.WithCancel(streamTestContext(t))
+	t.Cleanup(cancelStream)
+	conn, err := cfg.DialContext(ctx)
 	if err != nil {
 		t.Fatalf("websocket %s: %v", path, err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(wstestutil.Deadline(t, 2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancelStream()
+		conn.Close()
+		wstestutil.WaitSignal(t, "websocket reader joined", done)
+	})
 	events := make(chan sseEvent, 64)
 	go func() {
+		defer close(done)
 		defer close(events)
 		for {
 			var frame string
@@ -54,7 +66,11 @@ func openWS(t *testing.T, base, path, origin string, answer bool) wsClient {
 				Data  json.RawMessage `json:"data"`
 			}
 			if err := json.Unmarshal([]byte(frame), &m); err != nil {
-				events <- sseEvent{name: "malformed", data: frame}
+				select {
+				case events <- sseEvent{name: "malformed", data: frame}:
+				case <-ctx.Done():
+					return
+				}
 				continue
 			}
 			if m.Event == "ping" {
@@ -63,7 +79,11 @@ func openWS(t *testing.T, base, path, origin string, answer bool) wsClient {
 				}
 				continue
 			}
-			events <- sseEvent{name: m.Event, data: string(m.Data)}
+			select {
+			case events <- sseEvent{name: m.Event, data: string(m.Data)}:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 	return wsClient{events: events, conn: conn}
@@ -73,16 +93,53 @@ func openWS(t *testing.T, base, path, origin string, answer bool) wsClient {
 func openSSE(t *testing.T, url string) <-chan sseEvent {
 	t.Helper()
 	client := &http.Client{Transport: localhostTestHTTPTransport()}
-	resp, err := client.Get(url)
+	ctx, cancel := context.WithCancel(streamTestContext(t))
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		resp.Body.Close()
 		t.Fatalf("stream %s = %d %q, want SSE", url, resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		resp.Body.Close()
+		client.CloseIdleConnections()
+		wstestutil.WaitSignal(t, "SSE reader joined", done)
+	})
 	events := make(chan sseEvent, 64)
-	go readEvents(t, bufio.NewReader(resp.Body), events)
+	go func() {
+		defer close(done)
+		defer close(events)
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 4096), 16*1024*1024)
+		var ev sseEvent
+		for scanner.Scan() {
+			line := scanner.Text()
+			switch {
+			case line == "":
+				if ev.name != "" {
+					select {
+					case events <- ev:
+					case <-ctx.Done():
+						return
+					}
+				}
+				ev = sseEvent{}
+			case strings.HasPrefix(line, "event: "):
+				ev.name = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				ev.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
 	return events
 }
 
@@ -107,12 +164,12 @@ func collect(events <-chan sseEvent) (got []sseEvent, closed bool) {
 // code: 101 when it upgraded.
 func handshake(t *testing.T, base, path, host string, headers map[string]string) int {
 	t.Helper()
-	conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
+	conn, err := (&net.Dialer{}).DialContext(streamTestContext(t), "tcp", strings.TrimPrefix(base, "http://"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(wstestutil.Deadline(t, 0))
 	req := "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
 	if d, ok := localhostTestDaemons.Load(base); ok {
@@ -318,11 +375,18 @@ func TestWebSocketSinkConsumesPongAndCloses(t *testing.T) {
 		sink.read(time.Hour)
 	}))
 	defer server.Close()
-	conn, err := websocket.Dial("ws"+strings.TrimPrefix(server.URL, "http"), "", server.URL)
+	cfg, err := websocket.NewConfig("ws"+strings.TrimPrefix(server.URL, "http"), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := cfg.DialContext(streamTestContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	if err := conn.SetDeadline(wstestutil.Deadline(t, 0)); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { wstestutil.WaitSignal(t, "sink reader joined after connection close", done) })
 	if err := websocket.Message.Send(conn, `{"event":"pong"}`); err != nil {
 		t.Fatal(err)
@@ -337,4 +401,11 @@ func TestWebSocketSinkConsumesPongAndCloses(t *testing.T) {
 	})
 	_ = conn.Close()
 	wstestutil.WaitSignal(t, "sink read loop closed", done)
+}
+
+func streamTestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	t.Cleanup(cancel)
+	return ctx
 }

@@ -11,6 +11,8 @@ Perform an incremental delta merge from the supplied JSON snapshot
 (`prior_summary`, post-cut dialog in `recovery`, and fresh `<session-state>`)
 to produce the updated summary for the session resuming after compaction.
 
+Write the summary in English regardless of the transcript language.
+
 Apply these per-field retention lifetimes:
 - **Sticky** (`user_preferences`, `working_practices`, `unrecorded_decisions`):
   carry forward unless explicitly superseded or cleared by newer activity.

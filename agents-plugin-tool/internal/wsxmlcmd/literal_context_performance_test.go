@@ -277,10 +277,13 @@ func TestLiteralContextNearLinearGrowth(t *testing.T) {
 				}
 				exponent := literalParseGrowthExponent(inputBytes, bests)
 				t.Logf("50..800KB growth exponent=%.3f", exponent)
+				if !literalAbsoluteBudgetEnabled {
+					t.Logf("200KB duration (absolute budget disabled): %s", bests[2])
+				}
 				if exponent > maxLiteralContextExponent {
 					t.Errorf("superlinear growth: exponent=%.3f > %.1f: %v", exponent, maxLiteralContextExponent, bests)
 				}
-				if bests[2] >= 100*time.Millisecond {
+				if literalAbsoluteBudgetEnabled && bests[2] >= 100*time.Millisecond {
 					t.Errorf("200KB absolute bound: %s >= 100ms", bests[2])
 				}
 			})

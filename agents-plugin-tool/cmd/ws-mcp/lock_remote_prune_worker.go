@@ -52,6 +52,7 @@ func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io
 		raw, e := json.Marshal(remotePrunePayload{
 			Root: s.RemoteRoot, LockRoot: lockRoot, TTLHours: s.PruneTTLHours, MaxBytes: s.PruneMaxBytes,
 			GocacheMaxBytes: s.PruneGocacheMaxBytes, GocacheProtectHours: s.PruneGocacheProtectHours,
+			GuardProcesses: s.GuardProcesses, GuardOverrideFile: s.GuardOverrideFile,
 		})
 		if e != nil {
 			err = e
@@ -78,7 +79,7 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 	if json.Unmarshal([]byte(argv[0]), &values) != nil || !filepath.IsAbs(values.Root) || !filepath.IsAbs(values.LockRoot) {
 		return 0
 	}
-	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours}
+	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardOverrideFile: values.GuardOverrideFile}
 	// A single bounded-size diagnostic is replaced once per sweep, outside all
 	// payload/sync roots; no growing log, and no inherited controller pipe.
 	err := prune(o)
@@ -103,6 +104,8 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 }
 
 type remotePrunePayload struct {
+	GuardProcesses      []string `json:"GuardProcesses,omitempty"`
+	GuardOverrideFile   string   `json:"GuardOverrideFile,omitempty"`
 	Root, LockRoot      string
 	TTLHours            int
 	MaxBytes            int64

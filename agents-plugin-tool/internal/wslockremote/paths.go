@@ -125,6 +125,30 @@ func excluded(name string, dir bool, patterns []string) bool {
 
 func reservedSyncExcludes() []string { return []string{".ws-staging/", ".ws-ephemeral/"} }
 
+// combineExcludes merges validated user excludes with internal excludes (such
+// as scoped remote_links) into a fresh slice without counting internal entries
+// against validateExcludes' 128-pattern user quota.
+func combineExcludes(userExcludes, internalExcludes []string) []string {
+	if len(userExcludes) == 0 && len(internalExcludes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(userExcludes)+len(internalExcludes))
+	seen := make(map[string]bool, len(userExcludes)+len(internalExcludes))
+	for _, p := range userExcludes {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range internalExcludes {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Each ** step keeps only the reachable name prefixes, avoiding exponential
 // backtracking on long paths or repeated recursive segments.
 func matchSegments(pattern, name []string) bool {
@@ -225,7 +249,7 @@ func canonicalRoot(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if i.Mode()&os.ModeSymlink != 0 {
+	if IsReparsePoint(root, i) {
 		return "", fmt.Errorf("workspace root must not be a symlink: %q", root)
 	}
 	root, err = filepath.EvalSymlinks(root)
@@ -264,7 +288,7 @@ func checkedPath(root, rel string, createParents bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !i.IsDir() || i.Mode()&os.ModeSymlink != 0 {
+		if !i.IsDir() || IsReparsePoint(cur, i) {
 			return "", fmt.Errorf("symlink or non-directory parent %q", cur)
 		}
 	}
@@ -286,7 +310,7 @@ func ensureDir(root, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !i.IsDir() || i.Mode()&os.ModeSymlink != 0 {
+	if !i.IsDir() || IsReparsePoint(p, i) {
 		return "", fmt.Errorf("unsafe directory %q", rel)
 	}
 	return p, nil

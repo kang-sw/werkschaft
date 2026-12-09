@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -230,10 +229,6 @@ func TestAgentRecordColdClosedSummaryPreservesInjectedPromptBytes(t *testing.T) 
 func TestRunnerReleasesStartupMetaSnapshotAfterStart(t *testing.T) {
 	h := newLeadHarness(t)
 	store, _ := openCutoverTestMeta(t, h.dir)
-	wantStamp := wsmeta.RetiredPiArchiveStamp{ReplyID: "retiredpi", RecordSHA256: "abc123"}
-	if err := store.PutRetiredPiArchive(context.Background(), wantStamp); err != nil {
-		t.Fatal(err)
-	}
 	snap, err := store.Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -247,9 +242,6 @@ func TestRunnerReleasesStartupMetaSnapshotAfterStart(t *testing.T) {
 	r.Start(nil)
 	if r.metaSnap != nil {
 		t.Fatal("Runner retained startup metaSnap after Start")
-	}
-	if got := r.retiredPiArchiveStamps()["retiredpi"]; got != wantStamp {
-		t.Fatalf("retiredPiArchiveStamps()[retiredpi] = %+v, want %+v", got, wantStamp)
 	}
 	r.Close()
 

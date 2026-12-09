@@ -1,0 +1,25 @@
+/* class prefix: d- */
+/* Native Auto permission surfaces: the non-blocking permission_denied
+   timeline note (dashboard-permission.tmpl) and the folded child
+   escalation additions to the approval card (dashboard-approval-fold.js).
+   Tonal washes of the permission phase colour only, no 1px boxes; the
+   countdown uses tabular figures so it never jitters. */
+.d-pdeny { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-items: start; align-self: stretch; margin-block: 6px; padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--wb-ph-perm) 10%, var(--wb-card)); color: var(--wb-fg); font-size: 12.5px; line-height: 1.4; }
+.d-pdeny-mk { display: inline-flex; padding-top: 2px; color: var(--wb-perm-ink); }
+.d-pdeny-mk .i { width: 13px; height: 13px; }
+.d-pdeny-body { display: grid; gap: 3px; min-width: 0; }
+.d-pdeny-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.d-pdeny-tool, .d-pdeny-cmd, .d-pdeny-kind { font-family: var(--wb-mono); font-size: 12px; }
+.d-pdeny-tool { font-weight: 700; overflow-wrap: anywhere; }
+.d-pdeny-cmd { display: block; padding: 4px 8px; border-radius: 8px; background: var(--wb-muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow-y: auto; }
+.d-pdeny-child, .apcard .d-apfrom { flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-ph-perm) 22%, var(--wb-card)); color: var(--wb-perm-ink); }
+.d-pdeny-why { display: flex; flex-wrap: wrap; gap: 6px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.d-pdeny-kind { font-size: 11px; }
+.d-pdeny-next { color: var(--wb-muted-fg); font-size: 12px; }
+.d-pdeny > .row-time { font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.apcard .d-apclock { flex: none; margin-left: auto; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--wb-perm-ink); }
+.apcard[data-settled] .d-apclock { color: var(--wb-muted-fg); }
+.apcard .d-apwhy { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.apcard .d-apwhy code { font-family: var(--wb-mono); font-size: 11px; }
+.apcard .d-apone { font-size: 12px; padding: 5px 8px; border-radius: 8px; background: color-mix(in srgb, var(--wb-ph-perm) 9%, var(--wb-card)); }
+.apcard .d-apstate { margin: 0; padding: 6px 11px 0; font-size: 12px; font-weight: 600; color: var(--wb-muted-fg); }

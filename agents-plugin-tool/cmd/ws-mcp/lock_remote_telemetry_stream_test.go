@@ -209,3 +209,63 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 		t.Fatalf("bootstrap platform=%+v", hint)
 	}
 }
+
+func TestTelemetryWindowsCachedBinary(t *testing.T) {
+	old := version
+	version = "1.2.3"
+	defer func() { version = old }()
+	for _, mode := range []string{"cached", "empty", "stale"} {
+		t.Run(mode, func(t *testing.T) {
+			f := telemetryStreamFixture(t)
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			t.Setenv("LOCK_BOOTSTRAP_WINDOWS", "1")
+			t.Setenv("LOCK_BOOTSTRAP_RELEASE", version)
+			log := filepath.Join(t.TempDir(), "commands")
+			t.Setenv("LOCK_BOOTSTRAP_WINDOWS_LOG", log)
+			body := []byte("Windows worker fixture")
+			digest := fmt.Sprintf("%x", sha256.Sum256(body))
+			t.Setenv("LOCK_BOOTSTRAP_WINDOWS_DIGEST", digest)
+			release := t.TempDir()
+			controllerPut(t, filepath.Join(release, "ws-mcp-windows-amd64.exe"), string(body))
+			controllerPut(t, filepath.Join(release, "SHA256SUMS"), digest+"  ws-mcp-windows-amd64.exe\n")
+			t.Setenv("WS_MCP_RELEASE_BASE_URL", (&url.URL{Scheme: "file", Path: filepath.ToSlash(release)}).String())
+			p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: "windows"}
+			hint := lockPlatformHint{OS: "windows", Arch: "amd64", CacheRoot: "C:\\Users\\Build User\\AppData\\Local"}
+			if mode == "cached" {
+				lockWritePlatform(p, hint)
+			}
+			if mode == "stale" {
+				lockWritePlatform(p, lockPlatformHint{OS: "linux", Arch: "amd64"})
+			}
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+			remote := f.opts.Remote
+			remote.SFTPProgram, remote.SCPProgram = f.self, f.self
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			count := 0
+			err := streamRemoteTelemetry(ctx, "build", func(wslockremote.TelemetryFrame) { count++; cancel() }, remote)
+			if !errors.Is(err, context.Canceled) || count == 0 {
+				t.Fatalf("frames=%d err=%v", count, err)
+			}
+			data, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			var argv []string
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[len(lines)-1], "TELEMETRY ")), &argv); err != nil {
+				t.Fatalf("%s: %v", data, err)
+			}
+			if len(argv) != 6 || argv[0] != lockCachePathForPlatform(hint) || argv[1] != "lock-remote-telemetry" || argv[2] != "--nonce" || argv[4] != "--interval" || argv[5] != "1500ms" {
+				t.Fatalf("argv=%v", argv)
+			}
+			if mode == "cached" && len(lines) != 1 {
+				t.Fatalf("cached hit bootstrapped: %s", data)
+			}
+			if mode != "cached" && (!strings.Contains(string(data), "Move-Item") || !strings.Contains(string(data), "put ")) {
+				t.Fatalf("bootstrap did not precede telemetry: %s", data)
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ func (c *conv) processExited() {
 }
 
 func (c *conv) processExitedWithoutRecovery() {
+	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
@@ -65,6 +66,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	}
 	c.setStatus(func() {
 		c.proc = nil
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 		if c.lastErr == "" {
 			if c.modelWaitFailErr != "" {
 				c.lastErr = c.modelWaitFailErr
@@ -98,12 +100,16 @@ func (c *conv) notifyProcessCrash() {
 // processGone handles a rejoin whose holder no longer exists: the process
 // ended with it while no daemon ran.
 func (c *conv) processGone() {
+	c.escalationProcessEnded()
 	proc := c.proc
 	c.events = nil
 	if hp, ok := proc.(holderProcess); ok {
 		hp.Detach()
 	}
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
+	})
 	c.clearWorkerRejoin()
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
@@ -259,6 +265,7 @@ func (c *conv) releaseHolder(proc Process) {
 
 // stopProcess ends the process, if any; a running turn ends with it.
 func (c *conv) stopProcess(reason string) {
+	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {
@@ -306,7 +313,10 @@ func (c *conv) stopProcess(reason string) {
 	c.events = nil
 	c.rememberDeadACP(proc)
 	_ = proc.Close()
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
+	})
 	c.releaseHolder(proc)
 	// Close waits for the holder manager's exit write. Record the runner's
 	// intent afterwards: EOF may otherwise look like a plain child exit.
@@ -426,7 +436,10 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 		return true
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: finished child sleeps (daemon shutdown)\n", c.rec.ReplyID)
-	c.setStatus(func() { c.proc = nil })
+	c.setStatus(func() {
+		c.proc = nil
+		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
+	})
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

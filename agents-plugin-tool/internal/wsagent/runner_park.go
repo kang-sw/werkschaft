@@ -95,10 +95,10 @@ func (r *Runner) loadParked(rec Record, resolved ...resolvedAgentBinding) {
 	} else {
 		binding.root, binding.cwd = canonicalBinding(rec)
 	}
-	loadedCur, repaired := r.reconcileLoadedSlotProvenance(&rec)
-	if repaired {
-		_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
-	}
+	// Validate the cursor in memory, but keep the durable record until wake.
+	// Repairing every inactive record here makes restore writes scale with history.
+	validated := rec
+	loadedCur, _ := r.reconcileLoadedSlotProvenance(&validated)
 	st := r.parkedState(rec)
 	r.mu.Lock()
 	gen := r.registerParkedLocked(rec)
@@ -257,6 +257,9 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		r.mu.Unlock()
 		if stop != nil {
 			stop()
+		}
+		if _, repaired := r.reconcileLoadedSlotProvenance(&rec); repaired {
+			_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
 		}
 		harnessTarget, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
 		initCur := maxSlotCursor(parkedCur, harnessCur)
@@ -523,4 +526,11 @@ func (r *Runner) boundParkedConvs(target string) []*conv {
 
 func (r *Runner) logPark(format string, args ...any) {
 	fmt.Fprintf(r.opts.Log, format+"\n", args...)
+}
+
+// OwnsParked is consumed only by the dashboard index's startup snapshot
+// cold/retry decision. It acquires neither runner nor conversation locks.
+func (r *Runner) OwnsParked(id string) bool {
+	owner, ok := r.liveOwners.Load(id)
+	return ok && owner == parkedOwnerSentinel
 }

@@ -818,6 +818,15 @@
       pause() { S.paused = true; setScrollBounce(0); S.spawns?.clear("hide"); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
+      isClipLoopActive() {
+        const state = clipRt?.getState();
+        // These default-pack loops are resting poses; phone/work/action loops
+        // must keep their visible motion smooth even without new input edges.
+        const resting = /^(?:std:motion\/)?(?:idle|idle_relaxed|sleepy|sleepy_deep)$/;
+        return !!state && (state.layers || [state]).some(layer =>
+          layer.loop && !layer.finished && !layer.holding && !layer.fadingOut &&
+          layer.weight > 0 && !resting.test(layer.clip || layer.key));
+      },
       isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
       setSpeechMouthDriver: speech.setSpeechMouthDriver,
       getSpeechMouthDriver: speech.getSpeechMouthDriver,

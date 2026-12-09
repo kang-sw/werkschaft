@@ -140,6 +140,31 @@ type conversationEffectRow struct {
 	// and whether the ring writer cut the body (WhiteboardReplyCut).
 	About, TopicTarget string
 	Cut                bool
+	// Reply rows only: the committed pairing (Effect.ForPanel/ForEntry).
+	// ForPanel is the canonical pN, or the raw stem while pending (ForEntry
+	// empty). Paired marks the row embedded in its panel's Pair card, which
+	// shows no chip: the card itself is the pairing.
+	ForPanel, ForEntry string
+	Paired             bool
+	// Panel rows only: EntryID is the committed panel version (eN), and Pair
+	// is the reply merged into this row (Option B), at most one per version.
+	EntryID string
+	Pair    *conversationEffectRow
+}
+
+// ReChip classifies the reply's "re:" footer chip: "link" (a resolved pin the
+// board can jump to), "ref" (resolved, but no topic to navigate through),
+// "pending" (an unresolved stem), or "" (no pairing, or the pair card).
+func (r conversationEffectRow) ReChip() string {
+	switch {
+	case r.Kind != "reply" || r.Paired || r.ForPanel == "":
+		return ""
+	case r.ForEntry == "":
+		return "pending"
+	case r.TopicTarget == "" || !conversationEntryID.MatchString(r.ForEntry) || !conversationPanelID.MatchString(r.ForPanel):
+		return "ref"
+	}
+	return "link"
 }
 
 type conversationEffectRowGroup struct {
@@ -224,7 +249,7 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			// renders; the board is never read to restore a cut body.
 			if effect.Role == wswhiteboard.EntryRoleReply {
 				text, cut := wslive.WhiteboardReplyCut(effect)
-				topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "reply", Target: target, Text: text, About: effect.About, TopicTarget: topic.Target, Cut: cut})
+				topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "reply", Target: target, Text: text, About: effect.About, TopicTarget: topic.Target, Cut: cut, ForPanel: effect.ForPanel, ForEntry: effect.ForEntry})
 				break
 			}
 			topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "log", Target: target, Text: e.effectReferenceSource(effect)})
@@ -232,6 +257,9 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			// A payload and its recap describe one immutable panel revision.
 			key := effect.EntryID + "/" + effect.PanelID
 			row := effectRow(topic, "panel", key)
+			if conversationEntryID.MatchString(effect.EntryID) {
+				row.EntryID = effect.EntryID
+			}
 			if conversationPanelID.MatchString(effect.PanelID) {
 				row.Target = effect.PanelID
 			}
@@ -277,7 +305,56 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			}
 		}
 	}
+	for i := range card.Topics {
+		card.Topics[i].pairReplies()
+	}
 	return card
+}
+
+// pairReplies merges a reply into the panel row it answers (Option B,
+// decisions (3047)-(3049)). Pairing is topic-local: only a panel version
+// written in this same update and topic, named by the reply's committed
+// ForEntry pin, qualifies, so a cross-topic or earlier-version pin keeps its
+// reply standalone with the "re:" chip. A panel version embeds the first reply
+// in write order; later replies to it stay standalone. The reply leaves its
+// own row position and the merged card sits at the panel row's. Effects
+// without the pairing keys carry no pin and render as before.
+func (t *conversationEffectTopic) pairReplies() {
+	panels := map[string]int{}
+	for i, row := range t.Rows {
+		if row.Kind == "panel" && row.EntryID != "" {
+			panels[row.EntryID] = i
+		}
+	}
+	if len(panels) == 0 {
+		return
+	}
+	merged := false
+	for i := range t.Rows {
+		row := &t.Rows[i]
+		if row.Kind != "reply" || row.ForEntry == "" {
+			continue
+		}
+		at, ok := panels[row.ForEntry]
+		if !ok || t.Rows[at].Pair != nil {
+			continue
+		}
+		reply := *row
+		reply.Paired = true
+		t.Rows[at].Pair = &reply
+		row.Paired = true
+		merged = true
+	}
+	if !merged {
+		return
+	}
+	kept := t.Rows[:0]
+	for _, row := range t.Rows {
+		if !(row.Kind == "reply" && row.Paired) {
+			kept = append(kept, row)
+		}
+	}
+	t.Rows = kept
 }
 
 func effectRow(topic *conversationEffectTopic, kind, id string) *conversationEffectRow {

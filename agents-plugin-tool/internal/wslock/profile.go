@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -24,9 +25,16 @@ const (
 	// CPUAffinityAll disables automatic hybrid P-core affinity confinement.
 	CPUAffinityAll = "all"
 
-	defaultLaneNice = 10
-	maxLaneNice     = 19
+	maxLaneNice = 19
 )
+
+// defaultLaneNice preserves Windows QoS while leaving Unix payload priority unchanged.
+func defaultLaneNice(goos string) int {
+	if goos == "windows" {
+		return 10
+	}
+	return 0
+}
 
 // LaneProfile configures per-lane concurrency, OS QoS, and Windows JobObject
 // breakaway behavior. Reserved controls (max_cores, priority) are parsed so
@@ -91,7 +99,7 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 	cfg = EffectiveConfig{
 		MaxConcurrent: 1,
 		CPUAffinity:   CPUAffinityAuto,
-		Nice:          defaultLaneNice,
+		Nice:          defaultLaneNice(runtime.GOOS),
 		JobBreakaway:  false,
 	}
 	normalized, err := NormalizeLane(lane)

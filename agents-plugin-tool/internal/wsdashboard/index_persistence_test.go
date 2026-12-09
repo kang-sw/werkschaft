@@ -191,7 +191,9 @@ func TestSessionIndexColdStartConstantIO(t *testing.T) {
 			}
 			first := NewIndex(opts)
 			first.Refresh()
+			first.Settle() // Snapshot fixtures need complete store evidence.
 			snap := loadIndexSnapshot(t, meta)
+			first.Close() // Join before advancing the fixture clock.
 			if !snap.SessionIndexSeeded || len(snap.SessionIndex) != n {
 				t.Fatalf("backfill: %d rows seeded=%t", len(snap.SessionIndex), snap.SessionIndexSeeded)
 			}
@@ -407,6 +409,7 @@ func TestSessionIndexHydratedSkipWhenListingLagsBehindStatStamp(t *testing.T) {
 	})
 	first := NewIndex(IndexOptions{Dir: dir, Source: source, SessionIndex: meta})
 	first.Refresh()
+	first.Settle() // Snapshot fixtures need complete store evidence.
 	// Re-age and refresh the single session via os.Stat (simulating a second
 	// SetFileTime or child update whose os.Stat stamp advances ahead of NTFS ReadDir).
 	ageRegistration(t, dir, id)
@@ -487,6 +490,7 @@ func setupHydratedPeriodicRevalidation(t *testing.T, id string, ended bool, cloc
 	opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return *clock }, SessionIndex: meta}
 	first := NewIndex(opts)
 	first.Refresh()
+	first.Settle() // Snapshot fixtures need complete store evidence.
 	ageRegistration(t, dir, id)
 	first.RefreshSession(id)
 	snap = loadIndexSnapshot(t, meta)
@@ -653,6 +657,103 @@ func (s *boardHoldRestartSource) SetBoardHolds(reg Registration, ids []int, held
 		}
 	}
 	return ids, all, true, nil
+}
+
+func TestSessionIndexHydrateParkedColdEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name                                    string
+		owned, parked, external, changed, ended bool
+		n                                       int
+	}{
+		{name: "parked", owned: true, parked: true, n: 50},
+		{name: "resident_baseline", owned: true, n: 50},
+		{name: "cold", n: 1},
+		{name: "external", external: true, n: 1},
+		{name: "parked_changed", owned: true, parked: true, changed: true, n: 1},
+		{name: "parked_ended", owned: true, parked: true, ended: true, n: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, project := t.TempDir(), t.TempDir()
+			meta, _ := openTestMetaStore(t, dir)
+			now := time.Now().Truncate(time.Millisecond)
+			source := newFakeSource()
+			opts := IndexOptions{Dir: dir, Source: source, SessionIndex: meta, Now: func() time.Time { return now }, OwnedLive: func(string) bool { return tc.owned }}
+			for i := 0; i < tc.n; i++ {
+				id := fmt.Sprintf("parked%03d", i)
+				beat := now.Add(-time.Hour)
+				if tc.external {
+					beat = now
+				}
+				reg := register(t, dir, id, project, beat)
+				reg.Hosted = true
+				if err := WriteRegistration(dir, reg); err != nil {
+					t.Fatal(err)
+				}
+				ageRegistration(t, dir, id)
+				source.set(id, SessionData{Fingerprint: "frozen", SnapshotStaleAt: now.Add(-time.Minute)})
+			}
+			first := NewIndex(opts)
+			first.Refresh()
+			first.Settle() // Snapshot fixtures need complete store evidence.
+			snap := loadIndexSnapshot(t, meta)
+			for id, row := range snap.SessionIndex {
+				if row.DirIdentity == "" || row.CachedLive != (tc.owned || tc.external) {
+					t.Fatalf("row %s: %+v", id, row)
+				}
+			}
+			restarted := newFakeSource()
+			opts.Source = restarted
+			opts.OwnedParked = func(string) bool { return tc.parked }
+			x := NewIndex(opts)
+			x.HydrateFromSnapshot(snap)
+			wantRetry := tc.external || (tc.owned && !tc.parked)
+			for id, entry := range x.sessions {
+				if entry.retry != wantRetry {
+					t.Fatalf("%s retry=%v want %v", id, entry.retry, wantRetry)
+				}
+				if tc.owned && !entry.session.Registration.Live(now) {
+					t.Fatal("owned presentation lost")
+				}
+			}
+			if tc.changed || tc.ended {
+				reg, err := ReadRegistration(dir, "parked000")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.ended {
+					reg.EndedAt = stampFor(now)
+				} else {
+					reg.Project = t.TempDir()
+				}
+				if err := WriteRegistration(dir, reg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			phase := wsstate.BeginStartupPhase()
+			x.RefreshCounted(phase)
+			counts := phase.Iterations()
+			wantReads := int64(0)
+			wantDeferred := int64(0)
+			if wantRetry {
+				wantReads = int64(tc.n)
+			}
+			if tc.changed || tc.ended {
+				wantDeferred = int64(tc.n)
+			}
+			if counts["full_reads"] != wantReads || counts["deferred"] != wantDeferred || counts["cached_skipped"] != int64(tc.n)-wantReads-wantDeferred {
+				t.Fatalf("counts=%v want reads=%d deferred=%d", counts, wantReads, wantDeferred)
+			}
+			x.Settle() // Source evidence may arrive after the registry barrier.
+			reads := 0
+			for _, n := range restarted.readCounts() {
+				reads += n
+			}
+			if int64(reads) != wantReads+wantDeferred {
+				t.Fatalf("source reads=%d want=%d", reads, wantReads+wantDeferred)
+			}
+			t.Logf("population=%d full_reads=%d cached_skipped=%d", tc.n, counts["full_reads"], counts["cached_skipped"])
+		})
+	}
 }
 
 func TestSessionIndexPreAckHydrationDefaults(t *testing.T) {

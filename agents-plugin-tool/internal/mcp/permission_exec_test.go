@@ -93,6 +93,8 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 				{"exec.run", map[string]any{"exe": "git", "args": []string{"status"}, "env": map[string]any{"GIT_PAGER": "touch pwned"}}, "environment override"},
 				{"exec.shell", map[string]any{"cmd": "echo x > pwned"}, "only 2>&1"},
 				{"exec.shell", map[string]any{"cmd": "git status; touch pwned"}, "command list"},
+				{"exec.shell", map[string]any{"cmd": "git status || touch pwned"}, "not an allowed read command"},
+				{"exec.shell", map[string]any{"cmd": "git status && touch pwned"}, "not an allowed read command"},
 				{"exec.shell", map[string]any{"cmd": "echo $(touch pwned)"}, "unquoted $"},
 				{"exec.shell", map[string]any{"cmd": "ls *"}, "unquoted glob"},
 				{"exec.shell", map[string]any{"cmd": "sed -i s/x/y/ README.md"}, "sed"},
@@ -118,6 +120,15 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 			text, isErr = w.call("exec.shell", map[string]any{"cmd": "git ls-files '*.md' 2>&1 | head -n 5"})
 			if isErr || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "README.md") {
 				t.Fatalf("read-only exec.shell pipeline = %v %s", isErr, text)
+			}
+			for _, line := range []string{
+				"git status && git ls-files README.md",
+				"git rev-parse --verify missing-ref || git ls-files README.md",
+			} {
+				text, isErr := w.call("exec.shell", map[string]any{"cmd": line})
+				if isErr || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "README.md") {
+					t.Fatalf("read-only boolean %q = %v %s", line, isErr, text)
+				}
 			}
 			// The process receives exactly the checked vector: no glob,
 			// variable or word-splitting expansion happens.

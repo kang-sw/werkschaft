@@ -298,6 +298,10 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 	var s Session
 	ok := d.index != nil && ValidReplyID(replyID)
 	if ok {
+		if err := d.index.hydratePending(replyID); err != nil {
+			http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		s, ok = d.index.Session(replyID)
 	}
 	if !ok {

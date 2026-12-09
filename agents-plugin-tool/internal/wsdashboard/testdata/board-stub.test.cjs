@@ -403,8 +403,9 @@ function func(source, name, indent = '  ') {
 test('boardJump to a target inside a stub body waits for the fill, then jumps', async () => {
   const nodes = {}, events = [];
   let resolveFill;
-  const target = id => ({ id, tagName: 'DIV', hasAttribute: () => false, closest: () => null, scrollIntoView() { events.push('scroll:' + id); } });
+  const target = id => ({ id, tagName: 'DIV', classList: { contains: () => false }, hasAttribute: () => false, closest: () => null, scrollIntoView() { events.push('scroll:' + id); } });
   const context = vm.createContext({
+    BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
     window: {}, doc: { body: { classList: { contains: () => false } } }, grid: null, tkApi: null,
     $: id => nodes[id] || null, boardBoxes: () => [], inBoard: n => !!n && Object.values(nodes).includes(n),
     virtualHydrateForTarget: id => { events.push('hydrate:' + id); return false; },

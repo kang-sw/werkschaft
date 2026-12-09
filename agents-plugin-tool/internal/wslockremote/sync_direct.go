@@ -78,6 +78,10 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	if err := validateExcludes(p.Excludes); err != nil {
 		return err
 	}
+	linkRoots, err := p.linkRoots()
+	if err != nil {
+		return err
+	}
 	policy, err := symlinkPolicy([]string{p.SymlinkPolicy})
 	if err != nil {
 		return err
@@ -95,27 +99,31 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
+		linkExcludes, err := RemoteLinkExcludesForSync(linkRoots, dir)
+		if err != nil {
+			return err
+		}
+		effExcludes := combineExcludes(p.Excludes, linkExcludes)
 		source, info, err := syncRootInfo(root, dir)
 		if err != nil {
 			return err
 		}
-		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+		if err := validateSyncSource(info, dir, effExcludes); err != nil {
 			return err
 		}
 		if err := requireSyncFile(p, dir, info); err != nil {
 			return err
 		}
-		if _, _, err := scanSyncSource(ctx, source, dir, info, p.Excludes, policy); err != nil {
+		if _, _, err := scanSyncSource(ctx, source, dir, info, effExcludes, policy); err != nil {
 			return err
 		}
-		planned = append(planned, scannedSyncDir{dir: dir, info: info})
+		if _, err := rsyncExcludes(effExcludes); err != nil {
+			return err
+		}
+		planned = append(planned, scannedSyncDir{dir: dir, info: info, excludes: effExcludes})
 	}
 	if p.LocalRsync == "" {
 		return &rsyncFallbackError{fmt.Errorf("local rsync unavailable; install rsync or select sftp")}
-	}
-	filters, err := rsyncExcludes(p.Excludes)
-	if err != nil {
-		return err
 	}
 	ssh := p.SSHProgram
 	if ssh == "" {
@@ -123,6 +131,10 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	}
 	for _, item := range planned {
 		dir := item.dir
+		filters, err := rsyncExcludes(item.excludes)
+		if err != nil {
+			return err
+		}
 		// Ensures receiver parents and rejects stale escaping receiver links.
 		// Only metadata crosses this channel; file bytes use the direct SSH.
 		protect, err := prepareDirectRsync(ctx, p, dir, policy, item.info)
@@ -219,7 +231,7 @@ func serveRsyncPrepare(ctx context.Context, ch *Channel, root, dir string, exclu
 	if err := validateExcludes(m.Excludes); err != nil {
 		return err
 	}
-	excludes = append(append([]string{}, excludes...), m.Excludes...)
+	excludes = combineExcludes(excludes, m.Excludes)
 	if m.Entry != nil {
 		base, err := syncFileBase(m.Entry, dir)
 		if err != nil {

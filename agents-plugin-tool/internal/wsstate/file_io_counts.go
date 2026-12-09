@@ -90,3 +90,10 @@ func ReadFileOnce(path string) ([]byte, error) {
 	countFileIO("read_file")
 	return os.ReadFile(path)
 }
+
+// EvalSymlinks counts one path-resolution attempt, including failed attempts.
+// Like ReadFile, kernel operations inside filepath are not counted separately.
+func EvalSymlinks(path string) (string, error) {
+	countFileIO("eval_symlinks")
+	return filepath.EvalSymlinks(path)
+}

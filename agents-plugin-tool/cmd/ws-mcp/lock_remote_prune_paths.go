@@ -28,7 +28,7 @@ func remotePruneSafeRoot(root string) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(cur, info) {
 			return fmt.Errorf("unsafe remote root ancestor %q", cur)
 		}
 		if filepath.Dir(cur) == cur {
@@ -63,7 +63,7 @@ func remotePruneConfined(root, path string) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(cur, info) {
 			return fmt.Errorf("unsafe prune directory: %q", cur)
 		}
 	}
@@ -97,7 +97,7 @@ func remoteWorkspaceTouch(s wslockremote.Control, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(parent, info) {
 		return fmt.Errorf("unsafe workspace project")
 	}
 	if err := remotePruneConfined(s.RemoteRoot, filepath.Join(parent, s.WorktreeKey+"__"+s.Lane)); err != nil && !os.IsNotExist(err) {
@@ -149,18 +149,27 @@ func remoteWorkspaceLastUse(root, project, name string, fallback time.Time) (tim
 
 func remotePruneSize(path string) (int64, error) {
 	var size int64
-	err := filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(path, func(entryPath string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if wslockremote.IsReparsePoint(entryPath, info) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !d.IsDir() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
 			size += info.Size()
 		}
 		return nil

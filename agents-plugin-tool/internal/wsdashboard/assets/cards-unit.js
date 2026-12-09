@@ -24,15 +24,12 @@
       if (on) sec.setAttribute("data-docked", ""); else sec.removeAttribute("data-docked");
       if (inGallery) filtered(sec, false);
       if (on && inGallery) wrapTopic(sec); else unwrapTopic(sec);
-      Array.prototype.forEach.call(sec.querySelectorAll("details.entry-panel"), function (det) {
+      Array.prototype.forEach.call(sec.querySelectorAll("details.entry-panel, div.entry-panel"), function (det) {
         if (det.classList.contains("msg")) return;
         var art = det.parentNode;
         var isPanel = !!(art && art.classList && art.classList.contains("wb-entry") && art.classList.contains("panel"));
         var isHistorical = !!(art && art.classList && art.classList.contains("historical"));
-        var sum = null;
-        for (var n = det.firstElementChild; n; n = n.nextElementSibling) {
-          if (n.tagName === "SUMMARY") { sum = n; break; }
-        }
+        var sum = panelRow(det);
         if (!sum) return;
         var dmax = child(sum, "d-max");
         if (isPanel && !isHistorical && dmax) {
@@ -153,6 +150,16 @@
     var actions = el.classList.contains("tbar") && el.querySelector(".wb-tbar-actions");
     return actions ? child(actions, cls) : null;
   }
+  // panelRow is the row holding a panel's actions: a <details> panel's
+  // summary, or a paired reply card's tools beside its header button.
+  function panelRow(det) {
+    if (det.tagName === "DETAILS") {
+      for (var n = det.firstElementChild; n; n = n.nextElementSibling) if (n.tagName === "SUMMARY") return n;
+      return null;
+    }
+    return child(det, "entry-panel-tools");
+  }
+  function panelOpen(det) { return det.tagName === "DETAILS" ? !!det.open : window.wbPanel.isOpen(det); }
   // Native and decorated topic headers share actions, either directly on the
   // toolbar or inside its hover-expanding group. Ignore buttons in topic bodies.
   function topicActionBar(btn) {

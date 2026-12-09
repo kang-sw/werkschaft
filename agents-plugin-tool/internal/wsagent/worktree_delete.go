@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -109,16 +110,51 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	// The admin directory (and its durable marker) was removed by Git. Persist
 	// closure on each record, including leads, before registration purge.
 	for _, c := range convs {
-		var closeErr error
-		c.do(func() {
+		if c.closedOrParked.Load() {
+			continue
+		}
+		// The loop may be publishing a notification. Neither admission to it
+		// nor closure completion may hold the delete request indefinitely.
+		accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
+			defer c.syncLoopBusy()
 			if !c.closed && !c.rec.handedOff() {
-				closeErr = c.closeDeadBinding(checkoutReleasedRefusal(target))
+				return c.closeDeadBinding(checkoutReleasedRefusal(target))
 			}
+			return nil
 		})
+		if timedOut {
+			return false, closeErr
+		}
+		if !accepted {
+			continue
+		}
 		if closeErr != nil {
 			fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
 		}
 	}
-	r.CheckoutReleased(target, at, false)
 	return false, nil
+}
+
+// waitForWorktreeClose bounds both admission to a conversation loop and the
+// completion report from the accepted close request. The timer is shared so a
+// request accepted near the deadline cannot receive a fresh completion budget.
+func waitForWorktreeClose(reqs chan<- func(), done <-chan struct{}, timer func(time.Duration) (<-chan time.Time, func()), closeFn func() error) (accepted, timedOut bool, closeErr error) {
+	result := make(chan error, 1)
+	closeConv := func() { result <- closeFn() }
+	timerC, stopTimer := timer(5 * time.Second)
+	defer stopTimer()
+	select {
+	case reqs <- closeConv:
+		accepted = true
+	case <-done:
+		return false, false, nil
+	case <-timerC:
+		return false, true, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+	}
+	select {
+	case closeErr = <-result:
+		return true, false, closeErr
+	case <-timerC:
+		return true, true, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+	}
 }

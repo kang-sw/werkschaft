@@ -1,0 +1,153 @@
+// Run by TestBoardPairedPanelBrowser against real board region events.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, updates, idJSON] = process.argv.slice(2);
+const ids = JSON.parse(idJSON);
+const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 10000;
+const card = '#' + ids.paired, plain = '#' + ids.plain;
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const tab = await browser.newPage({ viewport: { width: 1440, height: 950 }, reducedMotion: 'reduce' });
+    tab.setDefaultTimeout(budget);
+    const errors = [];
+    tab.on('pageerror', e => { errors.push(e.message); console.error('pageerror:', e.message); });
+    async function open() {
+      await tab.goto(base + '/s/livesession');
+      const active = tab.locator('iframe.sframe.on');
+      await active.waitFor();
+      const page = await (await active.elementHandle()).contentFrame();
+      await page.waitForFunction(() => window.WsBoardAnchor?.free() && window.wbPanel);
+      await page.locator('section.topic[data-topic="pair"]').evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
+      await page.locator(card).waitFor();
+      // Show the topic from its head, so the card sits below the rail line:
+      // a stuck head row hides the zoom group as a stuck summary does.
+      await page.locator('section.topic[data-topic="pair"]').evaluate(el => el.scrollIntoView({ block: 'start' }));
+      return page;
+    }
+    async function update(action) {
+      const response = await tab.request.post(updates + '/?action=' + action);
+      assert.equal(response.status(), 204);
+    }
+    // state reads the card's disclosure and the visibility of its parts.
+    function state(page) {
+      return page.evaluate(sel => {
+        const p = document.querySelector(sel), head = p.querySelector(':scope > .entry-panel-head');
+        const tools = p.querySelector(':scope > .entry-panel-tools'), band = p.querySelector(':scope > .wb-pair-reply');
+        const body = p.querySelector(':scope > .entry-body');
+        const shown = n => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
+        return {
+          tag: p.tagName, open: p.hasAttribute('data-open'), max: p.hasAttribute('data-max'),
+          aria: head.getAttribute('aria-expanded'), body: shown(body), band: shown(band) && band.getBoundingClientRect().height > 0,
+          dmax: shown(tools.querySelector(':scope > .d-max')), dmin: shown(tools.querySelector(':scope > .d-min')),
+          zoom: shown(tools.querySelector(':scope > .d-zoom-grp')), position: getComputedStyle(p).position,
+          frame: !!body.querySelector('iframe.doc-frame'),
+        };
+      }, card);
+    }
+    // admit waits for a live update to reach the shown topic. The update pill
+    // holds a change to an exposed topic; apply it as the reader would.
+    async function admit(page, marker) {
+      const admitted = m => !!document.querySelector('section.topic[data-topic="pair"]')?.textContent.includes(m);
+      await page.waitForFunction(m => window.wbPill?.pending > 0 || !!document.querySelector('section.topic[data-topic="pair"]')?.textContent.includes(m), marker);
+      if (!(await page.evaluate(admitted, marker))) assert.equal(await page.evaluate(() => window.wbPill.apply()), true, 'the pill applies the held update');
+      await page.waitForFunction(admitted, marker);
+    }
+    async function plainOpen(page) { return page.locator(plain).evaluate(d => d.open); }
+
+    let page = await open();
+    assert.equal(await page.locator(plain).evaluate(d => d.tagName + '|' + !!d.querySelector(':scope > summary > .d-max')), 'DETAILS|true', 'the unpaired panel stays a details with its summary tools');
+    await page.waitForFunction(sel => document.querySelector(sel)?.querySelector(':scope > .entry-panel-tools > .d-zoom-grp')?.getClientRects().length > 0, card).catch(async err => {
+      console.error('zoom state', await page.evaluate(sel => {
+        const p = document.querySelector(sel), g = p && p.querySelector('.d-zoom-grp');
+        return { attrs: p && Array.from(p.attributes, a => a.name + '=' + a.value).join(' '), tools: p && p.querySelector(':scope > .entry-panel-tools')?.outerHTML.slice(0, 600),
+          body: p && p.querySelector(':scope > .entry-body')?.outerHTML.slice(0, 400), grp: g && getComputedStyle(g).display, parent: p && p.parentElement.className };
+      }, card));
+      throw err;
+    });
+    let s = await state(page);
+    assert.deepEqual([s.tag, s.open, s.aria, s.body, s.band, s.dmax, s.dmin, s.zoom], ['DIV', true, 'true', true, true, true, false, true], 'an open paired card shows its body, band, d-max and zoom group, not d-min: ' + JSON.stringify(s));
+    await page.waitForFunction(sel => document.querySelector(sel + ' > .entry-body iframe.doc-frame'), card);
+    console.log('open paired card: tools carry d-max and zoom; the body frame mounts while shown');
+
+    await page.locator(card + ' > .entry-panel-head').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), card);
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom, s.dmax], [false, 'false', false, true, false, true], 'the head folds the body and zoom; the reply band and d-max stay');
+    // Fold the unpaired panel through its summary chevron, the details way
+    // (its header body only opens a closed panel).
+    if (!(await plainOpen(page))) await page.locator(plain + ' > summary .entry-recap').click();
+    await page.waitForFunction(sel => document.querySelector(sel).open, plain);
+    await page.locator(plain + ' > summary > .pchev').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).open, plain);
+
+    await update('log');
+    await admit(page, 'LIVE-LOG-MARKER');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body, s.band], [false, 'false', false, true], 'a live re-render keeps the paired fold');
+    assert.equal(await plainOpen(page), false, 'a live re-render keeps the unpaired fold');
+    console.log('folds survive a live re-render');
+
+    page = await open();
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body, s.band, s.frame], [false, 'false', false, true, false], 'a reload restores the paired fold with its frame left unmounted');
+    assert.equal(await plainOpen(page), false, 'a reload restores the unpaired fold');
+    await page.locator(card + ' > .entry-panel-head').click();
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-open') && document.querySelector(sel + ' > .entry-body iframe.doc-frame'), card);
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom], [true, 'true', true, true, true], 'expanding the remounted card mounts its frame and shows the zoom group');
+    console.log('folds survive a reload; expand mounts the frame lazily');
+
+    // Scroll the open card's top past the rail line: its head row sticks
+    // under the topic head while the body still runs below it.
+    const railed = await page.evaluate(async sel => {
+      const p = document.querySelector(sel), head = p.querySelector(':scope > .entry-panel-head');
+      let sc = p.parentElement;
+      while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+      sc = sc || document.scrollingElement;
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      p.scrollIntoView({ block: 'start' });
+      await frame();
+      sc.scrollTop += 160;
+      for (let i = 0; i < 30 && !head.classList.contains('wb-panel-stuck'); i++) await frame();
+      const tools = p.querySelector(':scope > .entry-panel-tools'), tophead = p.closest('section.topic').querySelector(':scope > .tophead');
+      const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect(), top = tophead.getBoundingClientRect(), card = p.getBoundingClientRect();
+      return { stuck: head.classList.contains('wb-panel-stuck'), position: getComputedStyle(head).position, toolsPosition: getComputedStyle(tools).position,
+        below: h.top >= top.bottom - 1, sameRow: Math.abs(h.top - t.top) < 1, cardAbove: card.top < h.top - 1, chevron: getComputedStyle(head.querySelector('.pchev')).position };
+    }, card);
+    assert.deepEqual(railed, { stuck: true, position: 'sticky', toolsPosition: 'sticky', below: true, sameRow: true, cardAbove: true, chevron: 'static' }, 'the open paired card rails its head row under the topic head');
+    await page.locator('section.topic[data-topic="pair"]').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    console.log('the rail sticks an open paired card head with its tools');
+
+    await page.locator(card + ' > .entry-panel-tools > .d-max').click();
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-max'), card);
+    s = await state(page);
+    assert.deepEqual([s.max, s.open, s.position, s.body, s.band, s.dmin, s.dmax, s.zoom], [true, true, 'fixed', true, true, true, false, true], 'd-max opens the sheet with band, body, d-min and zoom');
+    await page.locator(card + ' > .entry-panel-head').click();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+    s = await state(page);
+    assert.deepEqual([s.max, s.open, s.body], [true, true, true], 'the head does not fold a maximized card');
+    const shell = await page.locator(card).elementHandle();
+
+    await update('version');
+    await admit(page, 'PAIRED-REPLY-TWO');
+    await page.waitForFunction(sel => document.querySelector(sel + ' > .wb-pair-reply')?.textContent.includes('PAIRED-REPLY-TWO'), card).catch(async err => {
+      console.error('graft state', await page.evaluate(sel => ({ html: document.querySelector(sel)?.outerHTML.slice(0, 800), boardMax: document.documentElement.hasAttribute('data-board-max') }), card));
+      throw err;
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    s = await state(page);
+    assert.deepEqual([s.max, s.open, s.aria, s.position, s.body, s.band, s.dmin], [true, true, 'true', 'fixed', true, true, true], 'a changed live version keeps the paired sheet open and maximized');
+    assert.equal(await shell.evaluate((n, sel) => n === document.querySelector(sel), card), true, 'the sheet keeps its shell across the version');
+    console.log('the sheet survives a changed live version (sheetkeep)');
+
+    await page.locator(card + ' > .entry-panel-tools > .d-min').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), card);
+    s = await state(page);
+    assert.deepEqual([s.max, s.open, s.position === 'fixed', s.body, s.band, s.dmin, s.dmax], [false, true, false, true, true, false, true], 'd-min returns the open card to the board');
+    assert.deepEqual(errors, []);
+    console.log('d-min returns the card');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

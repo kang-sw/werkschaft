@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // releaseBound reports whether rec can lose its binding to a release: only a
@@ -50,9 +51,13 @@ func canonicalBinding(rec Record) (root, cwd string) {
 // a root or working directory inside a submodule or nested repository of a
 // pooled worktree reaches that worktree. It costs one Lstat per ancestor.
 func bindingCheckouts(root, cwd string) []string {
+	return bindingCheckoutsWith(root, cwd, wsgit.ContainingCheckouts)
+}
+
+func bindingCheckoutsWith(root, cwd string, containing func(string) []string) []string {
 	var out []string
 	for _, path := range []string{root, cwd} {
-		for _, checkout := range wsgit.ContainingCheckouts(path) {
+		for _, checkout := range containing(path) {
 			if !slices.ContainsFunc(out, func(have string) bool { return sameWorktreePath(have, checkout) }) {
 				out = append(out, checkout)
 			}
@@ -214,16 +219,20 @@ func (b resolvedAgentBinding) ended() string {
 // here; the persisted release closure and the finished-child sleep keep
 // such a conversation from launching there.
 func goneBinding(rec Record, root, cwd string, checkouts []string) string {
+	return goneBindingWith(rec, root, cwd, checkouts, wsgit.CheckoutRegistrationGone, removedDir)
+}
+
+func goneBindingWith(rec Record, root, cwd string, checkouts []string, gone, removed func(string) bool) string {
 	if !releaseBound(rec) {
 		return ""
 	}
 	for _, checkout := range checkouts {
-		if wsgit.CheckoutRegistrationGone(checkout) {
+		if gone(checkout) {
 			return checkout
 		}
 	}
 	for _, path := range []string{root, cwd} {
-		if !slices.ContainsFunc(checkouts, func(checkout string) bool { return pathWithin(checkout, path) }) && removedDir(path) {
+		if !slices.ContainsFunc(checkouts, func(checkout string) bool { return pathWithin(checkout, path) }) && removed(path) {
 			return path
 		}
 	}
@@ -250,7 +259,7 @@ func removedDir(path string) bool {
 	if path == "" {
 		return false
 	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+	if _, err := wsstate.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
 	path = filepath.Clean(path)
@@ -258,7 +267,7 @@ func removedDir(path string) bool {
 	if parent == path {
 		return false
 	}
-	_, err := os.Lstat(parent)
+	_, err := wsstate.Lstat(parent)
 	return err == nil
 }
 
@@ -266,7 +275,7 @@ func removedDir(path string) bool {
 // (checkoutGoneRefusal) when it no longer exists as a checkout, else
 // released (checkoutReleasedRefusal).
 func deadCheckoutRefusal(checkout string) *admissionRefusal {
-	if _, err := os.Lstat(checkout); errors.Is(err, os.ErrNotExist) || wsgit.CheckoutRegistrationGone(checkout) {
+	if _, err := wsstate.Lstat(checkout); errors.Is(err, os.ErrNotExist) || wsgit.CheckoutRegistrationGone(checkout) {
 		return checkoutGoneRefusal(checkout)
 	}
 	return checkoutReleasedRefusal(checkout)

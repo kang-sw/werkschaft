@@ -28,9 +28,13 @@ type docOverview struct {
 	Tools   []docEntry `json:"tools"`
 }
 
-// handleDoc uses the identity callTool already resolved. The only documentation
-// source is the in-memory visible inventory, including connection rewrites.
+// handleDoc falls back to the connection identity for discovery only.
+// Execution authority remains in the dispatcher.
 func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, caller sessionEntry, found bool) response {
+	if strings.TrimSpace(key) == "" {
+		key = s.connectionSessionKey()
+		caller, found = s.lookupSession(key)
+	}
 	textArg := func(name string) string {
 		value, _ := args[name].(string)
 		return value

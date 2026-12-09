@@ -400,7 +400,22 @@ func TestInsightsFrictionRefreshUsesFTSAndScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Model metadata-only cold rows while the drain is active. Keyword scans
+	// must neither hydrate nor enqueue priority work for any hit.
+	d.index.loaded.Store(true)
+	d.index.hydrationActive = true
+	for _, entry := range d.index.sessions {
+		entry.pendingHydration = true
+	}
 	d.refreshInsightsProjects(context.Background(), now)
+	if len(d.index.hydrationPriority) != 0 {
+		t.Fatalf("friction promoted cold rows: %v", d.index.hydrationPriority)
+	}
+	for id, entry := range d.index.sessions {
+		if !entry.pendingHydration {
+			t.Fatalf("hydrated %s", id)
+		}
+	}
 	o := d.insightsOverview("7d", "worker", root, now)
 	found := false
 	for _, chip := range o.Friction {

@@ -186,13 +186,18 @@ async function main() {
 
     if (shotsDir) await view.locator('#agisland').screenshot({ path: path.join(shotsDir, 'hud-xk-dark.png') });
 
-    // 7. Tooltip: the exec card, not the agent card.
+    // 7. Tooltip: the exec card, not the agent card, even right after an agent card.
+    await view.locator(agentNode('a1')).hover();
+    await view.waitForSelector('#hud-tooltip[data-card="agent"]:not([hidden]) .v-run', { timeout: 3000 });
     await view.locator(badge('x:livesession|shell')).hover();
     await view.waitForSelector('#hud-tooltip:not([hidden]) .tt-xcmds', { timeout: 3000 });
     const tip = await view.evaluate(() => {
       const tt = document.getElementById('hud-tooltip');
-      return { rows: tt.querySelectorAll('.tt-xcmd').length, pill: tt.querySelector('.tt-pill').getAttribute('data-state'), text: tt.textContent };
+      return { rows: tt.querySelectorAll('.tt-xcmd').length, pill: tt.querySelector('.tt-pill').getAttribute('data-state'), text: tt.textContent,
+        card: tt.getAttribute('data-card'), border: getComputedStyle(tt).borderTopWidth };
     });
+    assert.equal(tip.card, null, 'the exec tooltip drops the agent card mark');
+    assert.equal(tip.border, '1px', 'the exec tooltip keeps the classic card styling');
     assert.equal(tip.rows, 2);
     assert.equal(tip.pill, 'running');
     assert.match(tip.text, /TestLong/);

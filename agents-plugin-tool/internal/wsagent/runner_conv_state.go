@@ -162,6 +162,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st = c.r.permissionState(st, c.rec, c.dir)
 	}
 	c.mu.Unlock()
+	if c.r.escalations != nil && st.Parent == nil && st.Lead {
+		st.Approvals = append(st.Approvals, c.r.escalations.PendingForRoot(st.ID)...)
+	}
+	if c.effectiveApprovalStrategy() == ApprovalStrategyNativeAuto {
+		st.ApprovalStrategyEffective = ApprovalStrategyNativeAuto
+	}
 	st.SafeStop = selfSafe
 	return st
 }

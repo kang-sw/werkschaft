@@ -73,6 +73,7 @@ func TestBoardPinnedClosedPagesCount(t *testing.T) {
 		}
 		src += f
 	}
+	src += dashboardFuncs(t, "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
 	lit, err := json.Marshal(string(cards))
 	if err != nil {
 		t.Fatal(err)

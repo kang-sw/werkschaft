@@ -421,7 +421,11 @@ func (h *Hosted) output(id string) *JobOutput {
 func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	j := h.jobs[strings.TrimSpace(id)]
+	key := strings.TrimSpace(id)
+	j := h.jobs[key]
+	if j == nil && owner != "" && h.evicted[key] == owner {
+		return nil, fmt.Errorf("%w: %s", ErrExecEvicted, id)
+	}
 	if j == nil || owner == "" || j.row.Owner != owner {
 		return nil, fmt.Errorf("%w: %s", ErrExecNotFound, id)
 	}

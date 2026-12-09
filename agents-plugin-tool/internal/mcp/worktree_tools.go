@@ -410,6 +410,11 @@ func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, to
 	}
 	lockPath := filepath.Join(commonDir, "ws-worktree-acquire.lock")
 	fl := flock.New(lockPath)
+	if tool == "worktree.release" {
+		if hook := worktreeReleaseBeforePoolLockAttempt; hook != nil {
+			hook(lockPath)
+		}
+	}
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if errors.Is(err, context.DeadlineExceeded) || (err == nil && !locked) {
 		holder := wsgit.FormatLockHolderMeta(lockPath)
@@ -565,6 +570,15 @@ func worktreeHygiene(ctx context.Context, runner wsgit.Runner, wtPath string, pr
 		clean = append(clean, "-e", pattern)
 	}
 	_, err := wtRun(ctx, runner, wtPath, noSubmoduleRecurse(append([]string{"-c", "core.longPaths=true"}, clean...)...)...)
+	if err != nil && worktreeCurrentOS == "windows" {
+		removed, recoveryErr := recoverWindowsClean(ctx, runner, wtPath, clean)
+		if recoveryErr != nil {
+			return fmt.Errorf("%w; Windows reserved-name recovery: %v", err, recoveryErr)
+		}
+		if removed {
+			_, err = wtRun(ctx, runner, wtPath, noSubmoduleRecurse(append([]string{"-c", "core.longPaths=true"}, clean...)...)...)
+		}
+	}
 	return err
 }
 

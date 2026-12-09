@@ -500,7 +500,7 @@ func (d *Daemon) reconcileNonHostedOnRead(replyID string) {
 		return
 	}
 	if d.index != nil {
-		if s, ok := d.index.Session(replyID); ok {
+		if s, ok := d.index.PeekSession(replyID); ok {
 			status := classifyConvStatus(s, AgentRecordSnapshot{}, false)
 			if status != "active" {
 				return

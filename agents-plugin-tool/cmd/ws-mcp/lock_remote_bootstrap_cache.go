@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -13,8 +14,9 @@ import (
 // Platform hints are type-5 cache blobs: one read per attempt, atomic writes
 // only after discovery, and no transfer with project or profile configuration.
 type lockPlatformHint struct {
-	OS   string
-	Arch string
+	OS        string
+	Arch      string
+	CacheRoot string `json:"CacheRoot,omitempty"`
 }
 
 func lockPlatformFile(p wslockremote.Profile) string {
@@ -37,6 +39,9 @@ func lockReadPlatform(p wslockremote.Profile) lockPlatformHint {
 	if _, _, err = lockTarget(h.OS, h.OS+" "+h.Arch); err != nil {
 		return lockPlatformHint{}
 	}
+	if h.CacheRoot != "" && (strings.Contains(h.CacheRoot, "%") || wslockremote.ValidateHostAbsPath(h.CacheRoot) != nil) {
+		h.CacheRoot = ""
+	}
 	return h
 }
 func lockWritePlatform(p wslockremote.Profile, h lockPlatformHint) {
@@ -58,4 +63,31 @@ func lockWritePlatform(p wslockremote.Profile, h lockPlatformHint) {
 	if err == nil && e == nil {
 		_ = os.Rename(f.Name(), path)
 	}
+}
+
+func lockCachePathForPlatform(h lockPlatformHint) string {
+	if h.OS == "windows" {
+		if h.CacheRoot == "" {
+			return ""
+		}
+		_, target := windowsBootstrapCachePaths(h.CacheRoot, version)
+		return target
+	}
+	return lockCachePath(h.OS)
+}
+func prepareLockRemoteAttemptBinary(p wslockremote.Profile, remote *lockRemoteOptions) (needsBootstrap bool) {
+	if p.RemoteBinPath != "" {
+		return false
+	}
+	cached := lockReadPlatform(p)
+	if p.OSHint != "" && cached.OS != p.OSHint {
+		cached = lockPlatformHint{OS: p.OSHint}
+	}
+	remote.Platform = cached
+	bin := lockCachePathForPlatform(cached)
+	if bin == "" {
+		return true
+	}
+	remote.Binary = bin
+	return false
 }

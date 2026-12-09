@@ -94,6 +94,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			v, tail, err = jobs.Tail(owner, execID, bytes)
 		}
 		if err != nil {
+			if errors.Is(err, execjob.ErrExecEvicted) {
+				err = fmt.Errorf("exec job was evicted from retained history (cap %d); its output is no longer retained", execjob.HostedMaxJobs)
+			}
 			return toolTextResponse(id, "", err)
 		}
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
@@ -390,6 +393,9 @@ func (s *Server) bindExecLaunch(ctx context.Context, req *execjob.HostedLaunch, 
 	tool := req.Tool
 	if s.fileWrites != nil && s.fileWrites.LiveAuthority {
 		req.ApproveModel = func(ctx context.Context, preview execjob.HostedCall, requireExplicit bool) (bool, error) {
+			if s.isNativeAuto() && s.fileWrites.AuthorityForCall() == wsfs.AuthorityWorkdirWrite {
+				return false, nil
+			}
 			return s.recordExecLaunch(ctx, execjob.ModelLaunch{ID: callID, Tool: tool, Arguments: raw, Approval: &preview, RequireExplicit: requireExplicit})
 		}
 	}
@@ -402,7 +408,7 @@ func (s *Server) bindExecLaunch(ctx context.Context, req *execjob.HostedLaunch, 
 			if level != wsfs.AuthorityFull && level != wsfs.AuthorityWorkdirWrite {
 				return false, errors.New("the session cannot launch exec jobs with its current authority")
 			}
-			return !s.fileWrites.LiveAuthority || level == wsfs.AuthorityFull, nil
+			return !s.fileWrites.LiveAuthority || level == wsfs.AuthorityFull || s.isNativeAuto(), nil
 		}
 	}
 	req.BindJob = func(jobID string) error {
