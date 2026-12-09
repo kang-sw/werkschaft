@@ -148,9 +148,6 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		r.notify = notify
 	}
 	private := r.openDurableAgentRecords()
-	restorePhase := wsstate.BeginStartupPhase()
-	r.restoreRetiredPiHistory()
-	restorePhase.Log(r.opts.Log, "agents", "restoreRetiredPiHistory")
 	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
@@ -211,7 +208,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
-	// Startup recovery and archive restoration have consumed all metadata from
+	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
 	// From the full set, before any record is loaded or rejoined, so a
@@ -232,9 +229,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
 			}
-			if err := r.archiveRetiredPiHistory(rec); err != nil {
-				fmt.Fprintf(r.opts.Log, "agent %s: archive retired Pi history: %v\n", rec.ReplyID, err)
-			} else if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
+			if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
 				continue
 			}
 			// Even if the record could not be written, never rejoin a Pi process.

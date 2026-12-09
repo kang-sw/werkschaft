@@ -467,10 +467,7 @@ type Runner struct {
 	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
 	piPurgeMu          sync.Mutex
 	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, under piPurgeMu after startup
-	piArchiveIDs       map[string]bool   // under piPurgeMu after startup
-	piCompleteArchives map[string]bool   // complete directories verified at restore or publication
-	piArchiveStamps    map[string]wsmeta.RetiredPiArchiveStamp
+	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
 	piPurgeLoadErr     error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
