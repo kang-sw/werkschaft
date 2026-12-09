@@ -304,6 +304,16 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
+	stopTelemetry := func() {}
+	defer func() { stopTelemetry() }()
+	beforeRun := hooks.BeforeRun
+	hooks.BeforeRun = func(ctx context.Context) error {
+		if err := beforeRun(ctx); err != nil {
+			return err
+		}
+		stopTelemetry = startRemoteWorkerTelemetry(ctx, c, start, root, clock)
+		return nil
+	}
 	hooks.Diagnostic = stderr
 	if len(start.GuardProcesses) > 0 {
 		hooks.StartGuard = func(watchCtx context.Context) (<-chan string, func()) {
@@ -326,6 +336,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	afterFence := hooks.AfterFence
 	hooks.AfterFence = func(ctx context.Context, code int, outcome string) error {
+		stopTelemetry()
 		defer touchEnd()
 		if afterFence != nil {
 			return afterFence(ctx, code, outcome)
@@ -351,6 +362,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		remoteError(c, name, err)
 	}
 	code := runLockControllerCore(ctx, opts, nil, hooks)
+	stopTelemetry()
 	_ = outWriter.Close()
 	_ = errWriter.Close()
 	if failed || ctx.Err() != nil {

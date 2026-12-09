@@ -240,6 +240,9 @@ func TestPanelVersionsKeepWriteOrderAndLinks(t *testing.T) {
 	if rows != 6 {
 		t.Fatalf("logs and panels: %d", rows)
 	}
+	// Clock attributes are covered by TestVersionClockMarkupAndEscapedProse;
+	// retain the version-link prose checks across the new time elements.
+	out = regexp.MustCompile(`<time class="entry-at"[^>]*>(09:[0-9]+)</time>`).ReplaceAllString(out, "$1")
 	wantAll(t, out, "PLAN-V1", "PLAN-V2", "PLAN-V3", "OTHER-V1",
 		`<article class="wb-entry panel historical" id="`+v1+`"`,
 		// The question it leads cannot reopen an earlier version.

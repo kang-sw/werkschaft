@@ -66,7 +66,7 @@ func ReadOnlyProgramAlias(name string) bool {
 var readOnlyGitSubcommands = map[string]bool{
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
 	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
-	"shortlog": true, "for-each-ref": true, "name-rev": true,
+	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true,
 }
 
 // gitRefusedOptions are long options that write a file or run a helper;
@@ -263,6 +263,11 @@ func longMatches(a string, names ...string) bool {
 }
 
 func checkGit(args []string) error {
+	// Exact two-token `git --version` (without placing --version in the flag-skip
+	// loop, so `git --version log` or extra arguments stay rejected).
+	if len(args) == 1 && args[0] == "--version" {
+		return nil
+	}
 	i := 0
 	for i < len(args) && (args[i] == "--no-pager" || args[i] == "--no-optional-locks") {
 		i++
@@ -272,7 +277,10 @@ func checkGit(args []string) error {
 	}
 	sub := args[i]
 	if !readOnlyGitSubcommands[sub] {
-		return refuse("git %q is not an allowed read subcommand (global options such as -c are refused)", sub)
+		if strings.HasPrefix(sub, "-") {
+			return refuse("git %q is not an allowed read subcommand (only --no-pager and --no-optional-locks global flags are allowed; pass the cwd parameter instead of -C)", sub)
+		}
+		return refuse("git %q is not an allowed read subcommand", sub)
 	}
 	rest := args[i+1:]
 	for j, a := range rest {

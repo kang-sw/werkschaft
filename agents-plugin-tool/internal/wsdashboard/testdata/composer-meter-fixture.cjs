@@ -43,8 +43,7 @@ function pillsMarkup({ harness = 'claude', model, effort, isChild, canEdit }) {
   const tail = isChild ? 'lock' : 'chevron-down';
   const tip = EN_TABLE[isChild ? 'js.lead.controls.child' : !canEdit ? 'js.lead.controls.host' : 'js.lmenu.hero.model'];
   return '<button type="button" class="harness-trigger" id="composer-harness" aria-haspopup="dialog" aria-expanded="false"' +
-    (!canEdit ? ' disabled' : '') + ' title="' + tip + '"><span class="hud-emblem" data-h="' + harness + '">' +
-    harness.slice(0, 1) + '</span><span class="harness-value">' + (model || 'default') + ' · ' + (effort || 'default') +
+    (!canEdit ? ' disabled' : '') + ' title="' + tip + '"><span class="hud-emblem hb" data-h="' + harness + '" aria-hidden="true"></span><span class="harness-value">' + (model || 'default') + ' · ' + (effort || 'default') +
     '</span><svg class="i li ' + (isChild ? 'lock' : 'chev') + '"><use href="#l-' + tail + '"/></svg></button>';
 }
 

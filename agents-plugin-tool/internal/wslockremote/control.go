@@ -172,4 +172,11 @@ type Control struct {
 	Includes          []string          `json:"includes,omitempty"`            // open (tar_pull); gated by FeatureFetchFilter
 	GuardReason       string            `json:"guard_reason,omitempty"`        // state/exit/notice; machine-readable guard cause
 	GuardProcess      string            `json:"guard_process,omitempty"`       // state/exit/notice; matched guard process name
+
+	// Additive telemetry frame (T0; see telemetry.go).
+	Telemetry *TelemetryFrame `json:"telemetry,omitempty"` // telemetry
+
+	// Shared remote Go build cache pruning (T0 additive; older peers ignore).
+	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`     // start
+	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"` // start
 }

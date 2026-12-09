@@ -87,6 +87,10 @@ func ValidateStart(s *Control) error {
 	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {
 		return fmt.Errorf("invalid prune limits")
 	}
+	// Negative PruneGocacheMaxBytes is the disable sentinel.
+	if s.PruneGocacheProtectHours < 0 || s.PruneGocacheProtectHours > 87600 {
+		return fmt.Errorf("invalid prune gocache limits")
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}

@@ -277,12 +277,12 @@ func TestWorkflowManualContinueMode(t *testing.T) {
 	if !strings.Contains(resp, "### agenda: implement") {
 		t.Errorf("continue mode: agenda heading '### agenda: implement' absent:\n%s", resp)
 	}
-	// Todo summary content present (Route and Prep are active).
+	// Todo summary content present (Route and Edit are active).
 	if !strings.Contains(resp, "Route") {
 		t.Errorf("continue mode: todo 'Route' absent from summary:\n%s", resp)
 	}
-	if !strings.Contains(resp, "Prep") {
-		t.Errorf("continue mode: todo 'Prep' absent from summary:\n%s", resp)
+	if !strings.Contains(resp, "Edit") {
+		t.Errorf("continue mode: todo 'Edit' absent from summary:\n%s", resp)
 	}
 }
 

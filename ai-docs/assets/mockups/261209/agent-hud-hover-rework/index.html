@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에이전트 HUD 호버 카드 리워크 — 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="pv-page">
+  <header class="pv-bar" role="toolbar" aria-label="미리보기 설정">
+    <div class="pv-grp">
+      <span class="pv-lbl">레이아웃</span>
+      <div class="pv-seg" id="pv-opt" role="tablist" aria-label="레이아웃 옵션">
+        <button type="button" role="tab" data-opt="cur">현재 (Before)</button>
+        <button type="button" role="tab" data-opt="a">A · 2-Zone 시맨틱</button>
+        <button type="button" role="tab" data-opt="b">B · 컴팩트 칩</button>
+        <button type="button" role="tab" data-opt="c">C · 스펙 그리드</button>
+      </div>
+    </div>
+    <div class="pv-grp">
+      <span class="pv-lbl">테마</span>
+      <div class="pv-seg" id="pv-theme" role="tablist" aria-label="테마">
+        <button type="button" role="tab" data-theme-set="dark">Dark</button>
+        <button type="button" role="tab" data-theme-set="light">Light</button>
+      </div>
+    </div>
+    <div class="pv-grp pv-grp-wide">
+      <span class="pv-lbl">시나리오</span>
+      <div class="pv-seg" id="pv-scen" role="tablist" aria-label="시나리오"></div>
+    </div>
+  </header>
+
+  <main class="pv-stage" id="pv-stage" aria-label="상단 우측 에이전트 아일랜드 컨텍스트">
+    <div class="pv-chat" aria-hidden="true">
+      <i style="width:46%"></i><i style="width:72%"></i><i style="width:58%"></i><i style="width:80%"></i><i style="width:34%"></i><i style="width:66%"></i><i style="width:52%"></i>
+    </div>
+    <div class="v-island" id="agisland" role="group" aria-label="에이전트 아일랜드"></div>
+    <div class="hud-tooltip" id="hud-tooltip" role="tooltip"></div>
+  </main>
+
+  <section class="pv-note" id="pv-note" aria-live="polite"></section>
+  <p class="pv-keys">단축키 <kbd>1</kbd>–<kbd>4</kbd> 레이아웃 · <kbd>←</kbd> <kbd>→</kbd> 시나리오 · <kbd>T</kbd> 테마</p>
+</div>
+<script src="./app.js"></script>
+</body>
+</html>

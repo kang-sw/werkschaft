@@ -228,16 +228,16 @@ vm.runInContext(shipped, s);
 const now = Date.parse('2026-11-14T13:00:00Z');
 const atMinutes = n => new Date(now - n * 60000).toISOString();
 for (const [minutes, want] of [[0, '방금'], [1, '1분 전'], [59, '59분 전'], [60, '1시간 전'],
-  [1439, '23시간 전'], [1440, '1일 전'], [29*1440, '29일 전'], [30*1440, '1개월 전'],
-  [364*1440, '12개월 전'], [365*1440, '1년 전'], [730*1440, '2년 전']]) {
+  [1439, '23시간 전'], [1440, '1일 전'], [29*1440, '4주 전'], [30*1440, '1개월 전'],
+  [364*1440, '11개월 전'], [365*1440, '1년 전'], [730*1440, '2년 전']]) {
   assert.equal(s.wbBodyTimeText(atMinutes(minutes)), '본문 ' + want + ' 갱신');
 }
 assert.equal(s.wbBodyTimeText(''), '변경 시각 모름');
 assert.equal(s.wbBodyTimeText(null), '변경 시각 모름');
 assert.equal(s.wbBodyTimeText('not-a-time'), '변경 시각 모름');
 assert.equal(s.wbBodyTimeText(atMinutes(-10)), '본문 방금 갱신');
-// Existing activity/stream behavior remains day-based, even for old entries.
-assert.equal(s.wbAgoText(now - 730*86400000), '730일 전');
+// All whiteboard ages share the same ladder.
+assert.equal(s.wbAgoText(now - 730*86400000), '2년 전');
 header.setAttribute('data-body-at', atMinutes(5));
 s.wbAgo(doc);
 assert.equal(header.textContent, '', 'body age metadata is not rendered in the topic header');

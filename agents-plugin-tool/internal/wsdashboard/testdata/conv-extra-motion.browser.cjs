@@ -35,7 +35,8 @@ async function countNonTransparentPixels(frame) {
   if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Dark mode (default) — full live motion, flights, +m popup, hover mute, shell<->frame Settings sync
+    // 1. Dark mode (default) — full live motion, flights, +m popup, hover-revealed
+    // hold-to-mute pill, shell<->frame Settings sync
     const darkCtx = await browser.newContext({ viewport: { width: 1700, height: 900 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
     darkCtx.setDefaultTimeout(10000);
     const page = await darkCtx.newPage();
@@ -105,9 +106,45 @@ async function countNonTransparentPixels(frame) {
       await page.screenshot({ path: path.join(shotDir, 'dark-fail-impact-popup.png') });
     }
 
-    // Click inline hover mute button inside session frame -> turns off Extra Motion, 0 rAF, hides canvas, syncs shell Settings + localStorage
+    // Single short click on the inline pill must NOT mute (1s hold-gated)
     await frame.hover('#r-convlive .clive .activity');
-    await frame.click('#r-convlive .clive .activity [data-motion-mute]');
+    const muteSel = '#r-convlive .clive .activity [data-motion-mute]';
+    await frame.click(muteSel);
+    await page.waitForTimeout(150);
+    const afterClick = await frame.evaluate(() => ({
+      st: window.WsConvMotion.getInstance().getState(),
+      ls: localStorage.getItem('ws.dashboard.extraMotion')
+    }));
+    assert.equal(afterClick.st.rafActive, true, 'plain click must not stop rAF');
+    assert.equal(afterClick.st.canvasHidden, false, 'plain click must not hide canvas');
+    assert.notEqual(afterClick.ls, 'off', 'plain click must not persist off');
+
+    // 1s press-and-hold + release inside bounds -> turns off Extra Motion, 0 rAF,
+    // hides canvas, syncs shell Settings + localStorage
+    await frame.hover(muteSel);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    const midHold = await frame.evaluate(() => {
+      const el = document.querySelector('#r-convlive .clive .activity [data-motion-mute]');
+      const before = getComputedStyle(el, '::before');
+      return {
+        state: el.getAttribute('data-hold-state'),
+        opacity: parseFloat(getComputedStyle(el).opacity),
+        anim: before.animationName,
+        dur: before.animationDuration
+      };
+    });
+    assert.equal(midHold.state, 'holding', 'mid-hold reports holding state');
+    assert.ok(midHold.opacity > 0.85, `pill must stay visible mid-hold, opacity=${midHold.opacity}`);
+    assert.equal(midHold.anim, 'd-hold-bar', 'hold bar keyframes must run on ::before');
+    assert.equal(midHold.dur, '1s', 'hold bar duration must match the 1000ms hold');
+    await page.waitForTimeout(750);
+    const armed = await frame.evaluate(() => {
+      const el = document.querySelector('#r-convlive .clive .activity [data-motion-mute]');
+      return el.getAttribute('data-hold-state');
+    });
+    assert.equal(armed, 'ready', '1s hold arms ready state before release');
+    await page.mouse.up();
     await page.waitForTimeout(120);
     const afterMuteFrame = await frame.evaluate(() => ({
       st: window.WsConvMotion.getInstance().getState(),
@@ -185,7 +222,7 @@ async function countNonTransparentPixels(frame) {
       await mCtx.close();
     }
 
-    console.log('Conv Extra Motion browser acceptance (dark, light, hover-mute, shell<->frame Settings sync, reduced-motion) passed.');
+    console.log('Conv Extra Motion browser acceptance (dark, light, hold-to-mute, shell<->frame Settings sync, reduced-motion) passed.');
   } finally {
     await browser.close();
   }

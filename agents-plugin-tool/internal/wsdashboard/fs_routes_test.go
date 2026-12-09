@@ -517,3 +517,125 @@ func TestFSChangeRootIsLoopbackOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestFSListMetadata keeps zero-byte files distinct from unavailable sizes.
+func TestFSListMetadata(t *testing.T) {
+	dir := t.TempDir()
+	stamp := time.Unix(1700000000, 0)
+	writeFile(t, filepath.Join(dir, "full"), "hello")
+	writeFile(t, filepath.Join(dir, "empty"), "")
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"full", "empty", "folder"} {
+		if err := os.Chtimes(filepath.Join(dir, name), stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, more, _, err := listDirEntries(dir, read, false)
+	if err != nil || more || len(entries) != 3 {
+		t.Fatalf("listing = %+v, more %v, err %v", entries, more, err)
+	}
+	for _, e := range entries {
+		if e.Mtime != stamp.UnixMilli() {
+			t.Errorf("%s mtime = %d, want %d", e.Name, e.Mtime, stamp.UnixMilli())
+		}
+		if e.Dir {
+			if e.Size != nil {
+				t.Errorf("directory size = %v", e.Size)
+			}
+			continue
+		}
+		want := int64(5)
+		if e.Name == "empty" {
+			want = 0
+		}
+		if e.Size == nil || *e.Size != want {
+			t.Errorf("%s size = %v, want %d", e.Name, e.Size, want)
+		}
+		body, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Name == "empty" && !strings.Contains(string(body), `"size":0`) {
+			t.Errorf("zero-byte JSON = %s", body)
+		}
+	}
+}
+
+// TestFSListMetadataJSON pins the additive shape and synthetic gone defaults.
+func TestFSListMetadataJSON(t *testing.T) {
+	e := fsEntry{Name: "removed", Dir: true, Link: true, Ignored: true, Status: "D", Gone: true}
+	body, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Size != nil || e.Mtime != 0 || string(body) != `{"name":"removed","dir":true,"link":true,"ign":true,"st":"D","gone":true}` {
+		t.Fatalf("gone JSON = %s", body)
+	}
+	body, err = json.Marshal(fsEntry{Name: "plain"})
+	if err != nil || string(body) != `{"name":"plain"}` {
+		t.Fatalf("old shape = %s, err %v", body, err)
+	}
+}
+
+func TestFSListMetadataLinks(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, lan := fsViewers(t, f)
+	target := filepath.Join(f.project, "target")
+	writeFile(t, target, "target bytes")
+	stamp := time.Unix(1600000000, 0)
+	if err := os.Chtimes(target, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(f.project, "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, v := range []viewer{lan, local} {
+		code, a := fsList(t, f, v, "")
+		if code != http.StatusOK {
+			t.Fatalf("listing = %d", code)
+		}
+		found := false
+		for _, e := range a.Entries {
+			if e.Name != "alias" {
+				continue
+			}
+			found = true
+			if v.name == local.name && runtime.GOOS != "windows" {
+				if e.Link || e.Size == nil || *e.Size != 12 || e.Mtime != stamp.UnixMilli() {
+					t.Errorf("resolved target metadata = %+v", e)
+				}
+			} else if !e.Link || e.Size != nil || e.Mtime <= 0 {
+				t.Errorf("opaque link metadata = %+v", e)
+			}
+		}
+		if !found {
+			t.Fatal("alias missing")
+		}
+	}
+}
+
+func TestFSListMetadataTruncation(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < fsListMax+1; i++ {
+		writeFile(t, filepath.Join(dir, strconv.Itoa(10000+i)), "x")
+	}
+	read, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, more, _, err := listDirEntries(dir, read, false)
+	if err != nil || !more || len(entries) != fsListMax {
+		t.Fatalf("listing count %d, more %v, err %v", len(entries), more, err)
+	}
+	for _, e := range entries {
+		if e.Size == nil || *e.Size != 1 || e.Mtime <= 0 || e.Name == strconv.Itoa(10000+fsListMax) {
+			t.Fatalf("retained metadata = %+v", e)
+		}
+	}
+}

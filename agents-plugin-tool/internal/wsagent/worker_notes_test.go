@@ -115,7 +115,7 @@ func TestSpawnPassesChildRootToWorkerNotesHookAndDegrades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadPaths: %v", err)
 	}
-	if err := wsnote.Write(paths[wsnote.LayerMachine], []wsnote.Record{
+	if _, err := wsnote.Write(paths[wsnote.LayerMachine], []wsnote.Record{
 		{Key: "m.rule", Value: "remote-only", Priority: 5, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},
 		{Key: "m.private", Value: "lead-only", Priority: 9, WrittenAt: "2026-12-01T00:00:00Z"},
 		{Key: "m.muted", Value: "muted-rule", Priority: 8, WrittenAt: "2026-12-01T00:00:00Z", ExposeToWorkers: true},

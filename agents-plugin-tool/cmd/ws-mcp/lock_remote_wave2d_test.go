@@ -93,14 +93,14 @@ func TestWave2dRemoteEnv(t *testing.T) {
 		}
 		seen[folded] = value
 	}
-	if seen["PATH"] != "caller" || seen["ONLY_PROFILE"] != "yes" || seen["WS_SYS_LOCK_WORK_DIR"] != "work" {
+	if seen["PATH"] != "caller" || seen["ONLY_PROFILE"] != "yes" || seen["WS_SYS_LOCK_WORK_DIR"] != "work" || seen["GOCACHE"] != remoteGoCacheDir("root") || seen["GOFLAGS"] != "-trimpath" {
 		t.Fatal(seen)
 	}
 }
 
 func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
 	f := newControllerFixture(t)
-	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, RemoteLinks: map[string]string{"cache": t.TempDir()}, MaxCPUCount: 3, RemoteEnv: map[string]string{"REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, GuardProcesses: []string{"app"}, GuardOverrideFile: "allow"}
+	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, RemoteLinks: map[string]string{"cache": t.TempDir()}, MaxCPUCount: 3, RemoteEnv: map[string]string{"REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, GuardProcesses: []string{"app"}, GuardOverrideFile: "allow", PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 12}
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
 	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeHold, wslockremote.ModeProbe} {
 		opts := f.opts
@@ -110,7 +110,7 @@ func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(start.GuardProcesses, p.GuardProcesses) || start.GuardOverrideFile != "allow" {
+		if !reflect.DeepEqual(start.GuardProcesses, p.GuardProcesses) || start.GuardOverrideFile != "allow" || start.PruneGocacheMaxBytes != 4096 || start.PruneGocacheProtectHours != 12 {
 			t.Fatal(start)
 		}
 		if mode != wslockremote.ModeHold && (start.Env["REMOTE_OVERRIDE"] != "caller" || start.Env["ONLY_PROFILE"] != "yes") {
@@ -131,31 +131,50 @@ func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
 }
 
 func TestWave2dControllerFilteredFetch(t *testing.T) {
-	f := newControllerFixture(t)
-	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, FetchIncludes: []string{"result", "*.pdb"}, FetchExcludes: []string{"*.pdb"}}})
-	opts := f.opts
-	opts.Remote.Sync, opts.Remote.Fetch = []string{"tree"}, []string{"tree"}
-	controllerPut(t, filepath.Join(f.work, "tree", "result"), "old")
-	controllerPut(t, filepath.Join(f.work, "tree", "debug.pdb"), "old symbols")
-	controllerPut(t, filepath.Join(f.work, "tree", "unrelated"), "keep")
-	a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
-		if m.Type == wslockremote.ControlRun {
-			remote := filepath.Join(f.remote, "Projects", "my-project", wslockremote.WorktreeKey(f.work)+"__heavy", "tree")
-			if err := os.WriteFile(filepath.Join(remote, "debug.pdb"), []byte("new symbols"), 0600); err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(remote, "unrelated"), []byte("remote unrelated"), 0600); err != nil {
-				return err
-			}
+	for _, dest := range []string{"", "copies/nested"} {
+		name := "default"
+		if dest != "" {
+			name = "prefixed"
 		}
-		return c.SendControl(m)
-	}})
-	a.wait(t, 0)
-	for name, want := range map[string]string{"result": "artifact", "debug.pdb": "old symbols", "unrelated": "keep"} {
-		raw, err := os.ReadFile(filepath.Join(f.work, "tree", name))
-		if err != nil || string(raw) != want {
-			t.Fatalf("%s=%q %v", name, raw, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			f := newControllerFixture(t)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, FetchIncludes: []string{"result", "*.pdb"}, FetchExcludes: []string{"*.pdb"}}})
+			opts := f.opts
+			opts.Remote.Sync, opts.Remote.Fetch = []string{"tree"}, []string{"tree"}
+			opts.Remote.FetchDest = dest
+			fetchRoot := filepath.Join(f.work, dest)
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "result"), "old")
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "debug.pdb"), "old symbols")
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "unrelated"), "keep")
+			controllerPut(t, filepath.Join(f.work, "tree", "result"), "old")
+			controllerPut(t, filepath.Join(f.work, "tree", "debug.pdb"), "old symbols")
+			controllerPut(t, filepath.Join(f.work, "tree", "unrelated"), "keep")
+			a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+				if m.Type == wslockremote.ControlRun {
+					remote := filepath.Join(f.remote, "Projects", "my-project", wslockremote.WorktreeKey(f.work)+"__heavy", "tree")
+					if err := os.WriteFile(filepath.Join(remote, "debug.pdb"), []byte("new symbols"), 0600); err != nil {
+						return err
+					}
+					if err := os.WriteFile(filepath.Join(remote, "unrelated"), []byte("remote unrelated"), 0600); err != nil {
+						return err
+					}
+				}
+				return c.SendControl(m)
+			}})
+			a.wait(t, 0)
+			for name, want := range map[string]string{"result": "artifact", "debug.pdb": "old symbols", "unrelated": "keep"} {
+				raw, err := os.ReadFile(filepath.Join(fetchRoot, "tree", name))
+				if err != nil || string(raw) != want {
+					t.Fatalf("%s=%q %v", name, raw, err)
+				}
+			}
+			if dest != "" {
+				raw, err := os.ReadFile(filepath.Join(f.work, "tree", "result"))
+				if err != nil || string(raw) != "old" {
+					t.Fatalf("unprefixed result=%q %v", raw, err)
+				}
+			}
+		})
 	}
 }
 

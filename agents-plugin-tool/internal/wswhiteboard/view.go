@@ -223,6 +223,7 @@ type TopicView struct {
 	// is the same instant in Unix milliseconds for the page script, and
 	// UpdatedClock its local HH:MM.
 	UpdatedAt    string
+	UpdatedStamp string
 	UpdatedMs    int64
 	UpdatedClock string
 	// Tickets are the topic's linked tickets, in the order the lead wrote
@@ -455,11 +456,12 @@ type ItemView struct {
 	Answer    string
 	// AnswerLetter and AnswerText split a policy answer into its option
 	// letter and the rest.
-	AnswerLetter   string
-	AnswerText     string
-	AnswerQuote    string
-	AnsweredAt     string
-	CommentReasked string
+	AnswerLetter            string
+	AnswerText              string
+	AnswerQuote             string
+	AnsweredAt              string
+	CommentReasked          string
+	AnswerClock, ReaskClock *clockView
 	// Links are the item's link strings; a page resolves their authored
 	// references as it does the other lead-authored text.
 	Links []string
@@ -691,7 +693,7 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 	}
 	for _, item := range state.Items {
 		block := blockOf(item.Topic)
-		iv := itemView(item)
+		iv := timedItemView(item, in.Location)
 		if item.Status == StatusOpen && heldSet[item.ID] {
 			iv.Held = true
 		}
@@ -956,6 +958,7 @@ func stampUpdatedFacts(state *State, blocks map[string]*TopicView, loc *time.Loc
 	for topic, t := range latest {
 		block := blocks[topic]
 		block.UpdatedAt = t.UTC().Format(time.RFC3339)
+		block.UpdatedStamp = t.In(loc).Format("2006-01-02 15:04")
 		block.UpdatedMs = t.UnixMilli()
 		block.UpdatedClock = t.In(loc).Format("15:04")
 	}

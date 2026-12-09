@@ -240,11 +240,19 @@ async function checkTierOverflow(b) {
           idleOpacity: Number(getComputedStyle(idleNode).opacity).toFixed(2),
           nodeCount: document.querySelectorAll('#agcompact .hud-node').length,
           harnesses: [...new Set([...document.querySelectorAll('#agcompact .hud-emblem')].map(x => x.getAttribute('data-h')))].sort(),
+          emblems: [...document.querySelectorAll('#agcompact .hud-emblem')].map(x => ({ h: x.getAttribute('data-h'), cls: x.className, text: x.textContent, label: getComputedStyle(x, '::before').content })),
           states: [...new Set([...document.querySelectorAll('#agcompact .hud-node')].map(x => x.getAttribute('data-state')))].sort()
         };
       });
       assert.equal(geom.nodeW, 24); assert.equal(geom.nodeH, 24);
       assert.equal(geom.emblemW, 18); assert.equal(geom.emblemH, 18);
+      const HB_LABEL = { agy: '"Ag"', claude: '"Cl"', codex: '"Co"' };
+      for (const em of geom.emblems) {
+        const cls = em.cls.split(/\s+/);
+        assert.ok(cls.includes('hud-emblem') && cls.includes('hb'), 'emblem pairs the geometry hook with the canonical badge: ' + em.cls);
+        assert.equal(em.text, '', 'the label renders from .hb[data-h]::before, not text');
+        assert.equal(em.label, HB_LABEL[em.h], 'the canonical table renders the label for ' + em.h);
+      }
       assert.equal(geom.ringWidth, '1.5px');
       assert.equal(geom.ringHeadWidth, '2px');
       assert.equal(geom.ringViewBox, '0 0 24 24');

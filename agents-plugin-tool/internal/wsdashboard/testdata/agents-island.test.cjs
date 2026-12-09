@@ -148,6 +148,44 @@ doc.activeElement = null;
 const navigated = [];
 const win = node('window');
 win.innerWidth = 800; win.innerHeight = 600;
+// window.WsHudExecBadges is read while dashboard-hud.js evaluates; the stub
+// keeps the built module's shape (createController/byOwner/renderBadge/
+// fillTooltip) plus a mutable group list so the HUD's xk paths run in the
+// contract without the frontend bundle.
+let xkGroups = [];
+win.WsHudExecBadges = {
+  createController() { return { groups: () => xkGroups, reset: () => { xkGroups = []; } }; },
+  byOwner(groups) {
+    const map = new Map();
+    for (const g of groups) { const list = map.get(g.owner); if (list) list.push(g); else map.set(g.owner, [g]); }
+    return map;
+  },
+  renderBadge(doc, wrap, group, owner, t) {
+    let slot, btn;
+    if (wrap && wrap.firstElementChild && wrap.firstElementChild.firstElementChild) {
+      slot = wrap.firstElementChild; btn = slot.firstElementChild;
+    } else {
+      wrap = doc.createElement('div'); wrap.className = 'tree-node';
+      slot = doc.createElement('div'); slot.className = 'node-slot';
+      btn = doc.createElement('button'); btn.type = 'button'; btn.className = 'hud-node xk';
+      slot.appendChild(btn); wrap.appendChild(slot);
+    }
+    slot.setAttribute('data-xk', group.kind);
+    slot.setAttribute('data-xk-state', group.state);
+    btn.setAttribute('data-id', group.id);
+    btn.setAttribute('data-kind', group.kind);
+    btn.setAttribute('data-state', group.state);
+    btn.setAttribute('aria-label', t('js.hud.exec.aria', owner, t('js.hud.exec.kind.' + group.kind), String(group.ids.length), t('js.hud.exec.' + group.state)));
+    const count = group.ids.length >= 2 ? '\u00d7' + group.ids.length : '';
+    let badge = btn.querySelector('.xk-n');
+    if (count) {
+      if (!badge) { badge = doc.createElement('span'); badge.className = 'xk-n'; btn.appendChild(badge); }
+      if (badge.textContent !== count) badge.textContent = count;
+    } else if (badge) badge.remove();
+    return wrap;
+  },
+  fillTooltip(doc, tt, group) { tt.textContent = 'xk:' + group.id; }
+};
 const ctx = vm.createContext({
   $: id => els[id] || null, sbadge: badge, doc, window: win, SVGNS: 'http://www.w3.org/2000/svg',
   region: () => tree,
@@ -419,6 +457,10 @@ ctx.agSwapped();
 assert.equal(hudRoots.children[0].firstElementChild.firstElementChild, buttons[0]);
 assert.equal(buttons[0].querySelector('.hud-ring'), oldRing);
 assert.equal(buttons[0].querySelector('.hud-emblem'), oldEmblem);
+const embCls = oldEmblem.className.split(/\s+/);
+assert.ok(embCls.includes('hud-emblem') && embCls.includes('hb'), 'HUD emblem pairs the geometry hook with the canonical badge: ' + oldEmblem.className);
+assert.equal(oldEmblem.getAttribute('data-h'), 'codex');
+assert.equal(oldEmblem.textContent || '', '', 'the label renders from .hb[data-h]::before, not text');
 assert.equal(buttons[0].getAttribute('data-state'), 'tool');
 assert.notEqual(oldRing.style['--ws-phase'], oldDelay);
 assert.equal(buttons[1].querySelector('.hud-badge').className, 'hud-badge fail');
@@ -534,6 +576,38 @@ assert.equal(island.attrs['data-mode'], 'idle');
 assert.equal(idle.querySelector('.agidle-label'), null);
 assert.equal(idle.querySelector('.hud-obs'), null, 'no observation-ended count without such rows');
 assert.equal(hudRoots.children.some(c => c.classList && c.classList.contains('hud-folded')), false);
+
+// Regression (5abb0cb3a): hudProject looks the lead-owned exec group up by the
+// page's rid global (the session reply-id) without throwing where that global
+// is absent, and an agent-owned group trails its node's child agents inside
+// .tree-kids.
+xkGroups = [
+  { id: 'x:coord|shell', owner: 'coord', kind: 'shell', state: 'running', ids: ['j1', 'j2'], jobs: [] },
+  { id: 'x:r2|locked', owner: 'r2', kind: 'locked', state: 'queued', ids: ['j3'], jobs: [] }
+];
+ctx.rid = 'coord';
+hudPayload = { lead: 'coord', completed: 0, peers: 0, roots: [
+  { id: 'a1', label: 'alpha', harness: 'codex', state: 'holding', replyId: 'r2',
+    children: [{ id: 'a2', label: 'beta', harness: 'claude', state: 'idle' }] }
+] };
+ctx.agSwapped();
+const xkLeadWrap = hudRoots.children[0];
+assert.equal(xkLeadWrap.firstElementChild.getAttribute('data-xk'), 'shell', 'the lead-owned exec group leads .hud-roots');
+const xkLeadBtn = xkLeadWrap.firstElementChild.firstElementChild;
+assert.equal(xkLeadBtn.getAttribute('data-id'), 'x:coord|shell');
+assert.equal(xkLeadBtn.classList.contains('xk'), true);
+assert.equal(xkLeadBtn.querySelector('.xk-n').textContent, '\u00d72', 'group count badge');
+const xkAgentWrap = hudRoots.children[1];
+assert.equal(xkAgentWrap.firstElementChild.firstElementChild.getAttribute('data-id'), 'a1', 'the agent root follows the lead group');
+const xkKids = xkAgentWrap.querySelector(':scope > .tree-kids');
+assert.ok(xkKids, 'an agent with child agents keeps .tree-kids');
+assert.equal(xkKids.children[0].firstElementChild.firstElementChild.getAttribute('data-id'), 'a2', 'agent nodes precede their exec group');
+assert.equal(xkKids.children[1].firstElementChild.getAttribute('data-xk'), 'locked', 'the agent-owned group trails the child agents inside .tree-kids');
+win.wsBgExecJump = (id, btn, ids) => { win.wsBgJump = { id: id, ids: ids }; };
+hudRoots.listeners.click[0]({ target: xkLeadBtn });
+assert.deepEqual(win.wsBgJump, { id: 'j1', ids: ['j1', 'j2'] }, 'clicking an xk badge jumps to the owning bg exec rows');
+xkGroups = [];
+ctx.rid = undefined;
 
 // Preserve drawerWait and tlPerms exclusions of .ag-source
 const drawerSrc = readAssetSource('wsdashboard', 'dashboard-workpanel.js');

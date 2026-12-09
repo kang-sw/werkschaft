@@ -159,7 +159,11 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 	}
 	s.mu.Lock()
 	if !s.cleanup {
-		if budget := s.mainBudgetLocked(false); budget != nil {
+		budget := s.mainBudgetLocked(false)
+		if s.completedPastSoft {
+			budget = s.terminalBudgetLocked()
+		}
+		if budget != nil {
 			s.beginCleanupLocked(budget)
 		}
 	}
@@ -188,6 +192,7 @@ type runState struct {
 	paused                                   time.Duration
 	pauseDepth                               int
 	jsActive, cleanup                        bool
+	completedPastSoft                        bool
 	mainCalls, cleanupCalls                  int
 	mainStateOps, cleanupStateOps            int
 	cleanupStart, hardCeiling                time.Duration
@@ -200,7 +205,7 @@ type runState struct {
 func newRunState(ctx context.Context, vm *goja.Runtime, l Limits) *runState {
 	mainCtx, cancel := context.WithCancel(ctx)
 	return &runState{vm: vm, l: l, ctx: ctx, mainCtx: mainCtx, mainCancel: cancel,
-		origin: l.Now(), hardCeiling: l.HardDeadline + l.CleanupGrace}
+		origin: l.Now(), hardCeiling: l.HardDeadline}
 }
 
 func (s *runState) elapsedLocked() time.Duration {
@@ -245,14 +250,26 @@ func (s *runState) beginCleanupLocked(err error) {
 }
 
 func (s *runState) mainBudgetLocked(includeCap bool) error {
-	if err := s.ctx.Err(); err != nil {
-		return fmt.Errorf("script cancelled: %w", err)
+	if err := s.terminalBudgetLocked(); err != nil {
+		return err
 	}
 	if s.elapsedLocked() >= s.l.SoftDeadline {
 		return errors.New("script soft deadline exceeded")
 	}
 	if includeCap && s.mainCalls >= s.l.MaxMainCalls {
 		return fmt.Errorf("main tool call limit exceeded (%d)", s.l.MaxMainCalls)
+	}
+	return nil
+}
+
+// terminalBudgetLocked excludes the soft launch boundary: a completed successful
+// call may return its value, but cancellation and the hard ceiling still apply.
+func (s *runState) terminalBudgetLocked() error {
+	if err := s.ctx.Err(); err != nil {
+		return fmt.Errorf("script cancelled: %w", err)
+	}
+	if s.elapsedLocked() >= s.hardCeiling {
+		return errors.New("script hard deadline exceeded")
 	}
 	return nil
 }
@@ -306,10 +323,8 @@ func (s *runState) watch() {
 		case <-ticker.C:
 			s.mu.Lock()
 			if !s.cleanup && s.elapsedLocked() >= s.l.SoftDeadline {
-				s.boundaryErr = errors.New("script soft deadline exceeded")
-				s.beginCleanupLocked(s.boundaryErr)
-				// Cooperating host calls stop at the soft boundary. The bridge
-				// throws on return, leaving JS finally available for cleanup.
+				// Cancel cooperating calls, but let the bridge distinguish a failed
+				// call from a successful result that must remain available to JS.
 				s.mainCancel()
 			}
 			var reason string
@@ -570,7 +585,14 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	s.mu.Lock()
 	var budget error
 	if !cleanup {
-		budget = s.mainBudgetLocked(res.Err != nil)
+		if res.Err != nil {
+			budget = s.mainBudgetLocked(true)
+		} else {
+			budget = s.terminalBudgetLocked()
+			if budget == nil && s.elapsedLocked() >= s.l.SoftDeadline {
+				s.completedPastSoft = true
+			}
+		}
 		if budget != nil {
 			s.beginCleanupLocked(budget)
 			s.boundaryErr = nil

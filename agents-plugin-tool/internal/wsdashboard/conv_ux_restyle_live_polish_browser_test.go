@@ -11,21 +11,24 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-type livePolishAgentHost struct{}
+type livePolishAgentHost struct{ stubWhiteboardAgentHost }
 
 func (*livePolishAgentHost) Start(func(string, string)) {}
 func (*livePolishAgentHost) InboxChanged(string)        {}
 func (*livePolishAgentHost) Close()                     {}
-func (*livePolishAgentHost) SessionMeta(id string) (AgentSessionMeta, bool) {
+func (h *livePolishAgentHost) SessionMeta(id string) (AgentSessionMeta, bool) {
 	if id != "polishsession" {
 		return AgentSessionMeta{}, false
 	}
+	m, _ := h.stubWhiteboardAgentHost.SessionMeta(id)
 	return AgentSessionMeta{
-		Hosted:     true,
-		HasProcess: true,
-		SafeStop:   true,
-		Model:      "claude-sonnet-4-6",
-		Effort:     "high",
+		WhiteboardOnly:    m.WhiteboardOnly,
+		WhiteboardOnlyRev: m.WhiteboardOnlyRev,
+		Hosted:            true,
+		HasProcess:        true,
+		SafeStop:          true,
+		Model:             "claude-sonnet-4-6",
+		Effort:            "high",
 	}, true
 }
 func (*livePolishAgentHost) Handler() http.Handler {
@@ -126,7 +129,9 @@ func TestConvUXRestyleLivePolishBrowser(t *testing.T) {
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
 		o.noGitBadge = true
 		o.Home = t.TempDir()
-		o.Agents = &livePolishAgentHost{}
+		o.Agents = &livePolishAgentHost{stubWhiteboardAgentHost: stubWhiteboardAgentHost{
+			project: project, meta: map[string]AgentSessionMeta{"polishsession": {Hosted: true}},
+		}}
 	})
 	waitFor(t, "polishsession indexed", func() bool {
 		_, ok := d.Index().Session("polishsession")

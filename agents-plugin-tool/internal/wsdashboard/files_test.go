@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -100,7 +102,14 @@ func TestFilesExplorerInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runNode(t, "file explorer instances", "var CARDS = "+string(cards)+", FILES = "+string(files)+", PREVIEW = "+string(preview)+", PICKER = "+string(pickerJSON)+";\n"+cardsDOM+string(pickerFixture)+explorerDOM+string(fixture))
+	// The generated sort/group bundle is optional: without a frontend build
+	// only the explorer's fallback (server order, no grouping) runs.
+	sortGroup, err := generatedAssetFrom(nil, filesSortGroupModule)
+	if err != nil && (!errors.Is(err, fs.ErrNotExist) || os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1") {
+		t.Fatal(err)
+	}
+	sortGroupJSON, _ := json.Marshal(string(sortGroup))
+	runNode(t, "file explorer instances", "var CARDS = "+string(cards)+", FILES = "+string(files)+", PREVIEW = "+string(preview)+", PICKER = "+string(pickerJSON)+", SORTGROUP = "+string(sortGroupJSON)+";\n"+cardsDOM+string(pickerFixture)+explorerDOM+string(fixture))
 }
 
 const explorerDOM = `
@@ -247,7 +256,7 @@ func TestFilesExplorerRows(t *testing.T) {
 
 	js := mustAsset(t, "files.js")
 	var parts strings.Builder
-	for _, name := range []string{"showsEntry", "opens", "joinRel", "absPath", "flatRows", "rememberView"} {
+	for _, name := range []string{"showsEntry", "opens", "joinRel", "absPath", "flatRows", "rememberView", "sortState"} {
 		fn := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
 		if fn == "" {
 			t.Fatalf("files.js holds no function %s", name)
@@ -297,6 +306,15 @@ m = rememberView(m, "/r2", { dot: true }, 200, 3);
 m = rememberView(m, "/r5", {}, 201, 3);
 check("setting a root again keeps it", Object.keys(m).sort(), ["/r2", "/r4", "/r5"]);
 check("with its new toggles", [m["/r2"].ign, m["/r2"].dot], [false, true]);
+
+var cleared = { sortCol: null, sortDir: null, groupBy: "none", nonDetailsDir: "asc" };
+check("a tab record without sort state takes the defaults", sortState(undefined), cleared);
+check("a valid tab record keeps its sort state", sortState({ sortCol: "mtime", sortDir: "desc", groupBy: "date", nonDetailsDir: "desc" }),
+  { sortCol: "mtime", sortDir: "desc", groupBy: "date", nonDetailsDir: "desc" });
+check("an unknown column, direction or grouping falls back", sortState({ sortCol: "owner", sortDir: "asc", groupBy: "kind", nonDetailsDir: "up" }), cleared);
+check("a column without a direction is no sort", sortState({ sortCol: "size" }), cleared);
+check("the bundle's normalizer decides when loaded",
+  sortState({ sortCol: "x", sortDir: "y" }, function (c, d) { return c === "x" ? { col: "type", dir: "asc" } : null; }).sortCol, "type");
 process.stdout.write(bad.join("\n"));
 `)
 }

@@ -21,7 +21,7 @@ func TestExecAsyncTurnEndContract(t *testing.T) {
 			continue
 		}
 		text := tool["description"].(string)
-		for _, want := range []string{"do not call sleep or poll", "end your turn immediately", "daemon"} {
+		for _, want := range []string{"Async completion wakes you", "end your turn without polling"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s missing %q", tool["name"], want)
 			}

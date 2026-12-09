@@ -57,7 +57,7 @@ type PlaybookCredential struct {
 	Parented   bool   `json:"parented,omitempty"`
 }
 
-// AgentPlaybook is the prepared system prompt. Bind adds the credential in memory.
+// AgentPlaybook is the prepared system prompt. Bind supplies the launch prompt once the child key is known.
 type AgentPlaybook struct {
 	WebResearchOnly bool
 	Role            string
@@ -69,7 +69,16 @@ type AgentPlaybook struct {
 // older runners ignore this Markdown comment (T0).
 const PlaybookNoMailboxMarker = "<!-- ws:playbook mailbox=false -->"
 
+// PlaybookNoDelegatesMarker preserves the leaf-role boundary across restarts.
+// Older runners ignore the comment (T0), just as for the mailbox marker.
+const PlaybookNoDelegatesMarker = "<!-- ws:playbook delegates=false -->"
+
 func playbookProfile(p Profile, system string) Profile {
+	if slices.Contains(strings.Split(system, "\n"), PlaybookNoDelegatesMarker) {
+		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
+			return name == "agent.spawn" || name == AgentSpawnPlaybookTool || name == "agent.spawn_batch"
+		})
+	}
 	if slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker) {
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
 			return strings.HasPrefix(name, "mailbox.")

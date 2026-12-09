@@ -532,7 +532,7 @@ func TestEnterModeReplacesTodos(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, _ := store.readState(key, partAll)
-	if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+	if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 		t.Fatalf("enter did not replace todo list: %v", keysOf(record.Todos))
 	}
 	if record.Agenda["implement"] == nil {
@@ -724,7 +724,7 @@ func TestServeStdioSessionStateFlow(t *testing.T) {
 	}
 
 	full := callToolWithKey(t, server, 2, key, "todo.list", map[string]any{"mode": "full"})
-	for _, want := range []string{"Route", "Prep", "Edit", "Review", "Final action gate", "Merge"} {
+	for _, want := range []string{"Route", "Edit", "Review", "Final action gate", "Merge"} {
 		if !strings.Contains(full, want) {
 			t.Fatalf("full todo list missing %q: %s", want, full)
 		}
@@ -738,7 +738,7 @@ func TestServeStdioSessionStateFlow(t *testing.T) {
 	}
 
 	// After checking route done, the summary renders route with the done marker as
-	// adjacent context for the still-active prep step.
+	// adjacent context for the still-active edit step.
 	summary := callToolWithKey(t, server, 4, key, "todo.list", nil)
 	if !strings.Contains(summary, "- [x] {route} Route") {
 		t.Fatalf("summary missing checked Route context: %s", summary)

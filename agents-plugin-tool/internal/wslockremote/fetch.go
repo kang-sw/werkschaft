@@ -29,14 +29,24 @@ func FetchPaths(ctx context.Context, op Opener, localRoot string, paths []string
 // FetchPathsStatus attempts every declared path and retains the payload's result
 // separately. Only explicit missing replies count as missing paths.
 func FetchPathsStatus(ctx context.Context, op Opener, localRoot string, paths []string) wslock.FetchStatus {
-	return FetchPathsStatusWithFilters(ctx, op, localRoot, paths, FetchFilters{})
+	return FetchPathsStatusTo(ctx, op, localRoot, paths, "")
 }
 
-// FetchPathsStatusWithFilters fetches declared paths while enforcing optional
-// server-side Includes/Excludes filters on tar_pull. Non-empty filters require
-// a ControlOpener and fail closed if the opener does not support them.
+// FetchPathsStatusTo extracts under a confined local directory prefix.
+func FetchPathsStatusTo(ctx context.Context, op Opener, localRoot string, paths []string, dest string) wslock.FetchStatus {
+	return FetchPathsStatusToWithFilters(ctx, op, localRoot, paths, dest, FetchFilters{})
+}
+
+// FetchPathsStatusWithFilters fetches declared paths with server-side filters.
+// Non-empty filters require a ControlOpener and fail closed without one.
 func FetchPathsStatusWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, filters FetchFilters) wslock.FetchStatus {
-	status := wslock.FetchStatus{State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
+	return FetchPathsStatusToWithFilters(ctx, op, localRoot, paths, "", filters)
+}
+
+// FetchPathsStatusToWithFilters combines a confined destination prefix with
+// server-side Includes/Excludes filters applied before packing files.
+func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, dest string, filters FetchFilters) wslock.FetchStatus {
+	status := wslock.FetchStatus{Dest: dest, State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
 	if err := filters.Validate(); err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
 		return status
@@ -59,6 +69,13 @@ func FetchPathsStatusWithFilters(ctx context.Context, op Opener, localRoot strin
 	if err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
 		return status
+	}
+	if dest != "" {
+		root, err = ensureDir(root, dest)
+		if err != nil {
+			status.State, status.Error = wslock.FetchFailed, err.Error()
+			return status
+		}
 	}
 	var failures []error
 	for _, name := range paths {
@@ -161,4 +178,18 @@ func serveTarPull(ctx context.Context, ch *Channel, root, name string, filters F
 	}
 	_, err = io.Copy(io.Discard, ch)
 	return err
+}
+
+// ValidateFetchDest keeps destination prefixes local to remote fetch requests.
+func ValidateFetchDest(profile string, paths []string, dest string) error {
+	if dest == "" {
+		return nil
+	}
+	if profile == "" || len(paths) == 0 {
+		return fmt.Errorf("fetch_dest requires a remote profile and fetch_paths")
+	}
+	if _, err := ValidateRelPath(dest); err != nil {
+		return fmt.Errorf("fetch_dest: %w", err)
+	}
+	return nil
 }

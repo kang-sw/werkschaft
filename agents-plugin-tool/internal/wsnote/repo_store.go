@@ -73,19 +73,25 @@ func RepoLoad(dir string) (map[string]Record, error) {
 // repoLockPath), not beside the target file: dir is git-tracked, and a
 // sibling "<hex>.json.lock" would be picked up by the caller's ordinary
 // `git status`/`git add ai-docs/ws-notes/` and committed as orphaned litter,
-// defeating the layer's clean-tracking contract.
-func RepoWrite(dir string, records []Record, caches ...*Cache) error {
+// defeating the layer's clean-tracking contract. The returned slice carries
+// each record exactly as persisted (input order, effective Visible merged
+// in), so callers can report the post-persist state without re-reading the
+// files just written — zero extra file I/O.
+func RepoWrite(dir string, records []Record, caches ...*Cache) ([]Record, error) {
 	entry, unlockCache := lockCache(caches, dir)
 	defer unlockCache()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create repo note dir: %w", err)
+		return nil, fmt.Errorf("create repo note dir: %w", err)
 	}
+	written := make([]Record, 0, len(records))
 	for _, rec := range records {
-		if err := writeRepoRecordFile(dir, rec, entry); err != nil {
-			return err
+		saved, err := writeRepoRecordFile(dir, rec, entry)
+		if err != nil {
+			return nil, err
 		}
+		written = append(written, saved)
 	}
-	return nil
+	return written, nil
 }
 
 // repoLockPath derives the non-tracked flock path for the tracked note file
@@ -180,18 +186,19 @@ func atomicWriteRepoRecordFileLocked(dir, path string, rec Record) error {
 // per-key flock this function already holds before marshaling, so the
 // preserve-on-overwrite / default-true-on-new-key contract is enforced
 // race-free at the same serialization point as the write itself — never as a
-// separate Load-then-Write pair.
-func writeRepoRecordFile(dir string, rec Record, entry *cacheEntry) error {
+// separate Load-then-Write pair. It returns the record exactly as persisted
+// (effective Visible merged in) so RepoWrite can echo it without re-reading.
+func writeRepoRecordFile(dir string, rec Record, entry *cacheEntry) (Record, error) {
 	path := filepath.Join(dir, repoKeyFilename(rec.Key))
 
 	unlock, err := lockRepoRecordFile(path)
 	if err != nil {
-		return err
+		return Record{}, err
 	}
 	defer unlock()
 
 	if existing, ok, rerr := readRepoRecordFileLocked(path); rerr != nil {
-		return rerr
+		return Record{}, rerr
 	} else if ok {
 		rec.Visible = existing.Visible
 	} else {
@@ -199,10 +206,10 @@ func writeRepoRecordFile(dir string, rec Record, entry *cacheEntry) error {
 	}
 
 	if err := atomicWriteRepoRecordFileLocked(dir, path, rec); err != nil {
-		return err
+		return Record{}, err
 	}
 	entry.putRepo(dir, rec)
-	return nil
+	return rec, nil
 }
 
 // RepoSetVisible sets Visible to visible for each listed key's tracked file

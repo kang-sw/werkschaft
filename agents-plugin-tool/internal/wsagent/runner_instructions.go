@@ -22,26 +22,29 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
 // manuals summary index when present. It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, system, workerNotes, steer, toolCatalog...)
+	return path, err
+}
+
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, int, error) {
 	if rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
-		if err := writeFileAtomic(path, []byte(strings.TrimSpace(system)+"\n"), 0o600); err != nil {
-			return "", err
+		data := []byte(strings.TrimSpace(system) + "\n")
+		if err := writeFileAtomic(path, data, 0o600); err != nil {
+			return "", 0, err
 		}
-		return path, nil
+		return path, len(data), nil
 	}
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
 	}
 	if text, ok := p.BuiltinInstructions(); ok {
-		if !slices.Contains(p.WSTools, "mailbox.send") {
-			text = strings.ReplaceAll(text, " and communicate through mailbox.send", "")
-		}
 		parts = append(parts, strings.TrimSpace(text))
 	} else if path := p.InstructionsPath(rec.Root); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return "", fmt.Errorf("agent profile %q: read instruction file: %w", rec.Profile, err)
+			return "", 0, fmt.Errorf("agent profile %q: read instruction file: %w", rec.Profile, err)
 		}
 		parts = append(parts, strings.TrimSpace(string(raw)))
 	}
@@ -49,9 +52,12 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, text)
 	}
 	if len(p.WSTools) > 0 {
-		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
+		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
-			key += fmt.Sprintf(" Your direct parent's mailbox reply address is `id:%s`; send it reports or questions with `mailbox.send`.", rec.Parent.ReplyID)
+			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report.", rec.Parent.ReplyID)
+		}
+		if !slices.Contains(p.WSTools, "agent.spawn") && !slices.Contains(p.WSTools, AgentSpawnPlaybookTool) {
+			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedSpawnSteer, ""))
 		}
 		if !slices.Contains(p.WSTools, "mailbox.send") {
 			steer = strings.ReplaceAll(steer, hostedMailboxSteer, "")
@@ -60,6 +66,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
+		parts = append(parts, hostedAsyncWaitGuidance)
 	}
 	for _, catalog := range toolCatalog {
 		if text := strings.TrimSpace(catalog); text != "" {
@@ -81,13 +90,14 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, index.String())
 	}
 	if len(parts) == 0 {
-		return "", nil
+		return "", 0, nil
 	}
 	path := filepath.Join(dir, "instructions.md")
-	if err := writeFileAtomic(path, []byte(strings.Join(parts, "\n\n")+"\n"), 0o600); err != nil {
-		return "", err
+	data := []byte(strings.Join(parts, "\n\n") + "\n")
+	if err := writeFileAtomic(path, data, 0o600); err != nil {
+		return "", 0, err
 	}
-	return path, nil
+	return path, len(data), nil
 }
 
 // composeLeadInstructions writes the instruction file a hosted lead (Claude,
@@ -100,6 +110,11 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 // prompt says what a `/lead-*` reference is, and the manual it carries is
 // the only copy it is told to read.
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
+	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands)
+	return path, err
+}
+
+func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool) (string, int, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
 	text := hostedLeadCronGuidance + " "
@@ -132,7 +147,7 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 			if rec.WhiteboardOnly && rec.CompanionRole == "" {
 				convention, err := wsdoc.ReadConvention("ws-view")
 				if err != nil {
-					return "", fmt.Errorf("read ws-view convention: %w", err)
+					return "", 0, fmt.Errorf("read ws-view convention: %w", err)
 				}
 				text += "\n\n" + strings.TrimSpace(convention)
 			} else if !rec.WhiteboardOnly {
@@ -144,10 +159,11 @@ Read ws/convention.read(name: "ws-view") only for advanced tags or state express
 		}
 	}
 	path := filepath.Join(dir, "instructions.md")
-	if err := writeFileAtomic(path, []byte(text+"\n"), 0o600); err != nil {
-		return "", err
+	data := []byte(text + "\n")
+	if err := writeFileAtomic(path, data, 0o600); err != nil {
+		return "", 0, err
 	}
-	return path, nil
+	return path, len(data), nil
 }
 
 // combineLeadManualAndAddendum joins a companion-work Brain persona/memory
@@ -170,6 +186,11 @@ func combineLeadManualAndAddendum(manual, addendum string) string {
 // It injects the minted ws session key and the companion prompt directly,
 // bypassing the standard lead workflow manual.
 func composeCompanionInstructions(dir string, rec Record) (string, error) {
+	path, _, err := composeCompanionInstructionsWithBytes(dir, rec)
+	return path, err
+}
+
+func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement.", rec.WSKey)
@@ -179,10 +200,11 @@ func composeCompanionInstructions(dir string, rec Record) (string, error) {
 	}
 	b.WriteByte('\n')
 	path := filepath.Join(dir, "instructions.md")
-	if err := writeFileAtomic(path, []byte(b.String()), 0o600); err != nil {
-		return "", err
+	data := []byte(b.String())
+	if err := writeFileAtomic(path, data, 0o600); err != nil {
+		return "", 0, err
 	}
-	return path, nil
+	return path, len(data), nil
 }
 
 // leadManual is the workflow manual rec's lead reads from its first turn

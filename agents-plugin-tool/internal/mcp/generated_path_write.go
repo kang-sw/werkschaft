@@ -3,12 +3,40 @@ package mcp
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
+
+// normalizeGeneratedPathKey aligns Windows path separator variants (/ vs \
+// and repeated interior backslashes) without resolving . or .. segments so
+// traversal aliases remain rejected.
+func normalizeGeneratedPathKey(path string) string {
+	return normalizeGeneratedPathKeyForOS(path, runtime.GOOS == "windows")
+}
+
+func normalizeGeneratedPathKeyForOS(path string, isWindows bool) string {
+	if !isWindows || path == "" {
+		return path
+	}
+	if !strings.ContainsRune(path, '/') && !strings.Contains(path, `\\`) {
+		return path
+	}
+	normalized := strings.ReplaceAll(path, "/", `\`)
+	prefix := ""
+	rest := normalized
+	if strings.HasPrefix(normalized, `\\`) {
+		prefix = `\\`
+		rest = normalized[2:]
+	}
+	for strings.Contains(rest, `\\`) {
+		rest = strings.ReplaceAll(rest, `\\`, `\`)
+	}
+	return prefix + rest
+}
 
 // generatedPathWrites records cache-artifact capabilities minted by
 // path.generate. Repository-local plan paths and clone-shared documents are
@@ -87,7 +115,8 @@ func (g *generatedPathWrites) grant(sessionKey string, generated []wsstate.Gener
 			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: writable cache artifact %q has no creation identity", item.Path)
 		}
-		before, err := lstatGeneratedPath(item.Path)
+		itemPath := normalizeGeneratedPathKey(item.Path)
+		before, err := lstatGeneratedPath(itemPath)
 		if err != nil {
 			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: inspect writable cache artifact %q: %w", item.Path, err)
@@ -96,7 +125,7 @@ func (g *generatedPathWrites) grant(sessionKey string, generated []wsstate.Gener
 			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: writable cache artifact %q is not a regular file", item.Path)
 		}
-		file, err := openGeneratedPathGrant(item.Path)
+		file, err := openGeneratedPathGrant(itemPath)
 		if err != nil {
 			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: open writable cache artifact %q: %w", item.Path, err)
@@ -113,7 +142,7 @@ func (g *generatedPathWrites) grant(sessionKey string, generated []wsstate.Gener
 		} else {
 			_ = file.Close()
 		}
-		opened[item.Path] = grant
+		opened[itemPath] = grant
 	}
 	for g.grantCountLocked()+len(opened) > maxGeneratedPathGrants {
 		g.evictOldestLocked()
@@ -170,6 +199,7 @@ func (g *generatedPathWrites) evictOldestLocked() {
 
 func (g *generatedPathWrites) write(sessionKey, path, content string) error {
 	sessionKey = strings.TrimSpace(sessionKey)
+	path = normalizeGeneratedPathKey(path)
 	g.mu.Lock()
 	grant := g.paths[sessionKey][path]
 	if grant == nil {

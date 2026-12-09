@@ -113,13 +113,10 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-node { position: relative; width: 24px; height: 24px; border-radius: 7px; padding: 0; border: 0; background: color-mix(in srgb, var(--wb-card) 24%, transparent); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s ease, opacity .15s ease, background-color .12s ease; }
 .hud-node:hover, .hud-node:focus-visible, .hud-node.is-hovered { transform: translateY(-1px); outline: none; background: color-mix(in srgb, var(--wb-card) 30%, transparent); }
 .hud-node:focus-visible { box-shadow: 0 0 0 1.5px var(--wb-primary); }
-.hud-emblem { position: relative; z-index: 1; width: 18px; height: 18px; border-radius: 4.5px; display: inline-flex; align-items: center; justify-content: center; background: #3a3b3f; color: #e6e6e6; font: 800 9px/1 "WsHarnessBadge", ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; letter-spacing: -.02em; user-select: none; }
-.hud-emblem[data-h="claude"] { background: #d97757; color: #ffffff; }
-.hud-emblem[data-h="codex"]  { background: #f2f2f2; color: #18181b; box-shadow: inset 0 0 0 1px rgb(24 24 27 / .18); }
-.hud-emblem[data-h="agy"]    { background: #3b7be8; color: #ffffff; }
-.hud-emblem[data-h="pi"]     { background: var(--wb-wash); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); opacity: .7; }
-.hud-emblem[data-h="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
-.hud-emblem[data-h="werk"]   { background: #2f6f5e; color: #ffffff; }
+/* Emblem geometry only; the harness label and colors come from the canonical
+   .hb[data-h] ::before table in dashboard.css, so composer pill, agent HUD and
+   compact composer emblems cannot drift. */
+.hud-emblem { position: relative; z-index: 1; width: 18px; height: 18px; border-radius: 4.5px; display: inline-flex; align-items: center; justify-content: center; font: 800 9px/1 "WsHarnessBadge", ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; letter-spacing: -.02em; user-select: none; }
 /* SVG state ink stays on the ring host. */
 .hud-ring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; z-index: 2; --ws-ring-c: var(--ring-idle); }
 .hud-node[data-state="thinking"] .hud-ring { --ws-ring-c: var(--ring-think); }

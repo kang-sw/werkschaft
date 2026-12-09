@@ -25,6 +25,8 @@ func main() {
 		switch os.Args[1] {
 		case "lock-remote-prune":
 			os.Exit(lockRemotePruneMain(os.Args[2:]))
+		case "lock-remote-telemetry":
+			os.Exit(lockRemoteTelemetryMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case "lock-remote-worker":
 			os.Exit(lockRemoteWorkerMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case "lock-remote-payload":

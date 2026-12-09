@@ -241,7 +241,8 @@ func TestCodeModeCutoverSchemas(t *testing.T) {
 				case "fs.read":
 					budget = 1800
 				case "fs.grep":
-					budget = 2400
+					// Includes additive scan-stop telemetry and partial-search guidance.
+					budget = 2800
 				case "fs.glob":
 					budget = 1600
 				}

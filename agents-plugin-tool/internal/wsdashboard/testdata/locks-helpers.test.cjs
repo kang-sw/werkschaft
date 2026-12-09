@@ -26,12 +26,52 @@ vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
 
-test('pill label is only the active numeric count', () => {
+test('pill label is only the local numeric count (active minus remote)', () => {
   assert.equal(ctx.lkPillLabel(null), '0');
   assert.equal(ctx.lkPillLabel({ active: 0, remote_active: 0, queued: 0 }), '0');
-  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), '2');
+  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), '1');
   assert.equal(ctx.lkPillLabel({ active: 1, remote_active: 0, queued: 2 }), '1');
+  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 2 }), '0');
+  assert.equal(ctx.lkPillLabel({ active: 1, remote_active: 5 }), '0', 'never negative');
   assert.match(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), /^\d+$/);
+});
+
+test('pill split: local = active - remote, queued split by host_id, flags and state', () => {
+  const idle = ctx.lkPillSplit(null);
+  assert.deepEqual({ ...idle }, { local: 0, remote: 0, ql: 0, qr: 0, queued: 0, suspect: false, fencing: false, state: 'idle' });
+  const mixed = ctx.lkPillSplit({
+    summary: { active: 3, remote_active: 2, queued: 3, has_suspect: true },
+    queued: [{ host_id: 'local' }, { host_id: 'w5090' }, { host_id: 'w5090' }],
+  });
+  assert.equal(mixed.local, 1);
+  assert.equal(mixed.remote, 2);
+  assert.equal(mixed.ql, 1);
+  assert.equal(mixed.qr, 2);
+  assert.equal(mixed.queued, 3);
+  assert.equal(mixed.suspect, true);
+  assert.equal(mixed.state, 'warn');
+  // Remote can never exceed active, and the queued halves always sum to the summary count.
+  const skew = ctx.lkPillSplit({ summary: { active: 1, remote_active: 4, queued: 1 }, queued: [{ host_id: 'local' }, { host_id: 'local' }] });
+  assert.equal(skew.remote, 1);
+  assert.equal(skew.local, 0);
+  assert.equal(skew.ql + skew.qr, 1);
+  const fencing = ctx.lkPillSplit({ summary: { active: 1, has_fencing: true } });
+  assert.equal(fencing.fencing, true);
+  assert.equal(fencing.state, 'warn');
+  assert.equal(ctx.lkPillSplit({ summary: { active: 1 } }).state, 'active');
+});
+
+test('detail panel helpers: worktree path shortening and session-jump eligibility', () => {
+  const viewCtx = vm.createContext({ lkT: k => k });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  assert.equal(viewCtx.lkShortPath('D:\\Workspace\\Repos\\devenv'), '…/Repos/devenv');
+  assert.equal(viewCtx.lkShortPath('/home/u/ws/repo/'), '…/ws/repo');
+  assert.equal(viewCtx.lkShortPath('/srv/repo'), '/srv/repo', 'two segments or fewer stay whole');
+  assert.equal(viewCtx.lkShortPath(''), '');
+  assert.equal(viewCtx.lkCanJump({ owner: 'sess-1' }), true);
+  assert.equal(viewCtx.lkCanJump({ owner: 'sess-1', external: true }), false);
+  assert.equal(viewCtx.lkCanJump({ external: false }), false);
+  assert.equal(viewCtx.lkCanJump(null), false);
 });
 
 test('pill state ranks error, warn, active, idle', () => {
@@ -984,8 +1024,10 @@ function telemetryEnv() {
           return matches(el, child) && el.parentElement && matches(el.parentElement, parent);
         }
         if (sel.startsWith('.')) return el.className.split(' ').includes(sel.slice(1));
-        const attr = sel.match(/^\[([^=]+)="([^"]+)"\]$/);
-        return attr ? el.getAttribute(attr[1]) === attr[2] : el.tagName === sel;
+        const attr = sel.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+        if (attr) return el.getAttribute(attr[1]) === attr[2];
+        const bare = sel.match(/^\[([^=\]]+)\]$/);
+        return bare ? el.getAttribute(bare[1]) !== null : el.tagName === sel;
       };
       const found = [];
       const visit = el => { for (const child of el.children) { if (matches(child, selector)) found.push(child); visit(child); } };
@@ -999,7 +1041,13 @@ function telemetryEnv() {
   const env = vm.createContext({
     Date: Clock, botBarEl: null, window: { addEventListener() {} },
     document: {
-      hidden: false, documentElement: { lang: 'en' }, createElement: tag => new Element(tag),
+      hidden: false, documentElement: { lang: 'en' },
+      // lkSvg parses markup through a <template>; the fixture answers with one svg root.
+      createElement: tag => {
+        const el = new Element(tag);
+        if (tag === 'template') Object.defineProperty(el, 'innerHTML', { set() { el.content = { firstChild: new Element('svg') }; } });
+        return el;
+      },
       createElementNS: (ns, tag) => new Element(tag),
     },
     wsT: (key, ...args) => {
@@ -1270,7 +1318,7 @@ test('valid telemetry applies through the real pill, host and SVG renderer and p
     disk_read_bps: 1024 * i, disk_write_bps: 2048,
   }));
   let payload = { hosts: {
-    local: { cpu_pct: 32, mem_pct: 62, series, slots: {} },
+    local: { cpu_pct: 32, mem_pct: 62, mem_used_bytes: 19.84 * 2 ** 30, series, slots: {} },
     builder: { cpu_pct: 42, mem_pct: 52, series, slots: {} },
   } };
   env.fetch = async () => ({ ok: true, json: async () => payload });
@@ -1292,16 +1340,30 @@ test('valid telemetry applies through the real pill, host and SVG renderer and p
   const pill = env.lkTrig.querySelector('.lk-tele');
   assert.equal(pill.hidden, false);
   assert.equal(pill.querySelector('[data-k="cpu"]').lastChild.textContent, '32%');
+  assert.equal(pill.querySelector('[data-k="mem"]').lastChild.textContent, '19.8G', 'memory is the compact used-GiB form');
+  assert.equal(pill.querySelector('[data-k="mem"]').getAttribute('data-tone'), '', '62% is below the warm threshold');
+  // (3087)=a: the two readings are separated by spacing alone - no divider element, no label text.
+  assert.deepEqual(pill.children.map(c => c.className), ['lk-tele-it', 'lk-tele-it']);
+  for (const item of pill.children) {
+    assert.equal(item.querySelectorAll('[data-ico]').length, 1, 'one icon per reading, never re-added on refresh');
+    assert.equal(item.children.length, 2);
+    assert.equal(item.children[0].tagName, 'svg');
+    assert.equal(item.children[1].className, 'lk-tele-v');
+  }
+  assert.doesNotMatch(env.lkTeleInit.toString() + env.lkTelePill.toString(), /lk-tele-(sep|gap|lbl)/);
   const before = paths.map(p => p.getAttribute('d')), ring = env.lkSeries.local;
   // Gesture patches reuse the collected array and its index.
   for (let i = 0; i < 3; i++) env.lkMetricsPatch();
   assert.equal(env.lkSeries.local, ring, 'no recollection or cloning on gestures');
-  payload = { hosts: { local: { cpu_pct: 95, mem_pct: 85,
+  payload = { hosts: { local: { cpu_pct: 95, mem_pct: 85, mem_used_bytes: 27.2 * 2 ** 30,
     series: series.map(p => ({ ...p, cpu_pct: 95, mem_pct: 85, disk_read_bps: 1e8 })) } } };
   await env.lkMetricsLoad('modal');
   assert.notDeepEqual(paths.map(p => p.getAttribute('d')), before);
   assert.equal(groups.local.querySelector('.lk-graph-cpu'), paths[1], 'keyed SVG nodes survive refresh');
   assert.equal(pill.querySelector('[data-k="cpu"]').lastChild.textContent, '95%');
+  assert.equal(pill.querySelector('[data-k="cpu"]').getAttribute('data-tone'), 'hot');
+  assert.equal(pill.querySelector('[data-k="mem"]').lastChild.textContent, '27.2G');
+  assert.equal(pill.querySelector('[data-k="mem"]').getAttribute('data-tone'), 'warm', '85% memory is warm, not hot');
   env.fetch = async () => ({ ok: false, status: 500 });
   await env.lkMetricsLoad('modal');
   assert.equal(pill.hidden, true);
@@ -1419,8 +1481,8 @@ test('gap-boundary index limits selection work to the visible segments and prese
 
 test('telemetry accepts hosts-only and pill-only shapes and renders local pill values from either', async () => {
   const payloads = [
-    { hosts: { local: { cpu_pct: 20, mem_pct: 53.1 }, w5090: { status: 'unavailable' } } },
-    { local: { cpu_pct: 20, mem_pct: 53.1 } },
+    { hosts: { local: { cpu_pct: 20, mem_pct: 53.1, mem_used_bytes: 17 * 2 ** 30 }, w5090: { status: 'unavailable' } } },
+    { local: { cpu_pct: 20, mem_pct: 53.1, mem_used_bytes: 17 * 2 ** 30 } },
   ];
   for (const payload of payloads) {
     const { env, load, Element } = telemetryEnv();
@@ -1436,7 +1498,7 @@ test('telemetry accepts hosts-only and pill-only shapes and renders local pill v
     env.lkTelePill(env.lkPillMetrics());
     assert.equal(pill.hidden, false);
     assert.equal(items.cpu.lastChild.textContent, '20%');
-    assert.equal(items.mem.lastChild.textContent, '53%');
+    assert.equal(items.mem.lastChild.textContent, '17.0G');
     assert.equal(env.lkHostM('local').cpu_pct, 20, 'modal local lookup accepts either alias');
   }
   const { env, load } = telemetryEnv();

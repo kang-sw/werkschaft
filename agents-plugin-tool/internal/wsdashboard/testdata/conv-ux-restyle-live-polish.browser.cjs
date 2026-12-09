@@ -75,7 +75,19 @@ const [base] = process.argv.slice(2);
       assert(wbAfter.cfootOverflow <= 1, `cfoot must not overflow (${wbAfter.cfootOverflow}px)`);
       assert(wbAfter.pillsOverflow <= 1, `composer-harness must not truncate (${wbAfter.pillsOverflow}px)`);
       await frame.locator('#wbonly').click();
-      await page.waitForTimeout(80);
+      assert.equal(await frame.locator('#wbonly').getAttribute('aria-pressed'), 'true', 'plain click must not turn off Whiteboard only');
+      await frame.hover('#wbonly');
+      await page.mouse.down();
+      await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
+      const hold = await frame.locator('#wbonly').evaluate(el => {
+        const before = getComputedStyle(el, '::before');
+        return { animation: before.animationName, duration: before.animationDuration };
+      });
+      assert.equal(hold.animation, 'd-hold-bar');
+      assert.equal(hold.duration, '1.5s');
+      await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
+      await page.mouse.up();
+      await frame.waitForSelector('#wbonly[aria-pressed="false"]');
 
       // 4. Check Fix 2, 5, 6 & minor polish (mail folding, per-tool .au-tok, flat unified drawer + continuous rail, aria-expanded toggle, .d-turn-tok flex-shrink)
       const turnsBefore = await frame.evaluate(() => {

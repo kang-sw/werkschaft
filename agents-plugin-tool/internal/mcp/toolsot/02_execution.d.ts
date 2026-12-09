@@ -149,6 +149,8 @@ declare namespace ws {
       sync_excludes?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
+      /** Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted. */
+      fetch_dest?: string;
       /** Claim all lane slots. */
       exclusive?: boolean;
       /** user precedes normal waiters; holders continue. */
@@ -294,7 +296,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 64 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to false; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
+     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
      * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */
@@ -305,7 +307,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** File-name glob (for example *.go); filters basenames only. */
+      /** Basename glob; supports single-level {a,b} alternation. */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";
@@ -317,13 +319,13 @@ declare namespace ws {
       case_insensitive?: boolean;
       /** Quote the pattern as literal text before matching; defaults to false. */
       literal?: boolean;
-      /** Apply scoped Git ignore rules; defaults to false for legacy compatibility. Ignored directories are not descended; a negation cannot re-include their children. */
+      /** Apply scoped Git ignore rules; defaults to true; pass false to include ignored files. Ignored directories are not descended; a negation cannot re-include their children. */
       respect_gitignore?: boolean;
       /** Records to skip (matching lines in content mode, matching files otherwise); default 0. */
       offset?: int;
       /** Records per page; default 100, maximum 1000. */
       limit?: int;
-      /** Defaults to text (4 KiB). JSON returns an object string { root: string, mode: "content" | "files" | "count", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[] }. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. */
+      /** Defaults to text (4 KiB). JSON returns an object string { root: string, mode: "content" | "files" | "count", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. */
       format?: "text" | "json";
     }): string;
   }
@@ -349,7 +351,7 @@ declare namespace ws {
       limit?: int;
       /** Sorted entries to skip; default 0. */
       offset?: int;
-      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
+      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
       format?: "text" | "json";
     }): string;
   }
@@ -372,11 +374,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional name pattern (for example *.md) an entry's name must match.
+       * Optional basename glob; supports single-level {a,b} alternation.
        */
       glob?: string;
       /**
-       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.
+       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply.
        */
       format?: "text" | "json";
     }): string;

@@ -541,7 +541,6 @@
       var emblem = composerTrigger.querySelector(".hud-emblem");
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
         emblem.setAttribute("data-h", st.backend || "");
-        emblem.textContent = permHarness(st.backend || "").slice(0, 1);
       }
     }
     if (gone || !can) harnessPopoverClose(false);

@@ -22,7 +22,7 @@ func writeWorktreeNotes(t *testing.T, root, prefix string, n int) {
 	for i := 0; i < n; i++ {
 		records = append(records, Record{Key: fmt.Sprintf("%s.%02d", prefix, i), Value: "body-" + prefix, Priority: i, WrittenAt: "t"})
 	}
-	if err := Write(path, records); err != nil {
+	if _, err := Write(path, records); err != nil {
 		t.Fatalf("Write worktree: %v", err)
 	}
 }
@@ -53,7 +53,7 @@ func TestComputeAppendsStaleNoteFooterWhenVisible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
@@ -73,7 +73,7 @@ func TestComputeAppendsStaleNoteFooterWhenAllMuted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{{Key: "m", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(machinePath, []Record{{Key: "m", Value: "v", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if err := SetVisible(machinePath, []string{"m"}, false); err != nil {
@@ -95,7 +95,7 @@ func TestComputeRendersAllLayersWithMachineFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "2026-08-01T00:00:00Z"}}); err != nil {
+	if _, err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "2026-08-01T00:00:00Z"}}); err != nil {
 		t.Fatalf("Write machine: %v", err)
 	}
 
@@ -104,14 +104,14 @@ func TestComputeRendersAllLayersWithMachineFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WorktreePath: %v", err)
 	}
-	if err := Write(worktreePath, []Record{{Key: "w", Value: "worktree note", Priority: 2, WrittenAt: "2026-08-02T00:00:00Z"}}); err != nil {
+	if _, err := Write(worktreePath, []Record{{Key: "w", Value: "worktree note", Priority: 2, WrittenAt: "2026-08-02T00:00:00Z"}}); err != nil {
 		t.Fatalf("Write worktree: %v", err)
 	}
 	clonePath, err := ClonePath(root)
 	if err != nil {
 		t.Fatalf("ClonePath: %v", err)
 	}
-	if err := Write(clonePath, []Record{{Key: "c", Value: "clone note", Priority: 3, WrittenAt: "2026-08-03T00:00:00Z"}}); err != nil {
+	if _, err := Write(clonePath, []Record{{Key: "c", Value: "clone note", Priority: 3, WrittenAt: "2026-08-03T00:00:00Z"}}); err != nil {
 		t.Fatalf("Write clone: %v", err)
 	}
 
@@ -135,7 +135,7 @@ func TestComputeRendersRepoLayer(t *testing.T) {
 	opts := isolatedNoteEnv(t)
 
 	root := initGitFixture(t)
-	if err := RepoWrite(RepoDir(root), []Record{
+	if _, err := RepoWrite(RepoDir(root), []Record{
 		{Key: "r", Value: "repo note", Priority: 5, WrittenAt: "2026-08-03T00:00:00Z"},
 	}); err != nil {
 		t.Fatalf("RepoWrite: %v", err)
@@ -157,7 +157,7 @@ func TestComputeTiersSpanNonMachineLayers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WorktreePath: %v", err)
 	}
-	if err := Write(worktreePath, []Record{
+	if _, err := Write(worktreePath, []Record{
 		{Key: "w4", Value: "body-w4", Priority: 4, WrittenAt: "t"},
 		{Key: "w1", Value: "body-w1", Priority: 1, WrittenAt: "t"},
 	}); err != nil {
@@ -167,10 +167,10 @@ func TestComputeTiersSpanNonMachineLayers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClonePath: %v", err)
 	}
-	if err := Write(clonePath, []Record{{Key: "c3", Value: "body-c3", Priority: 3, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(clonePath, []Record{{Key: "c3", Value: "body-c3", Priority: 3, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write clone: %v", err)
 	}
-	if err := RepoWrite(RepoDir(root), []Record{
+	if _, err := RepoWrite(RepoDir(root), []Record{
 		{Key: "r2", Value: "body-r2", Priority: 2, WrittenAt: "t"},
 		{Key: "r0", Value: "body-r0", Priority: 0, WrittenAt: "t"},
 	}); err != nil {
@@ -261,7 +261,7 @@ func TestComputePinsMachineNotesOutsideEveryCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{
+	if _, err := Write(machinePath, []Record{
 		{Key: "m.a", Value: "machine-a", Priority: -5, WrittenAt: "t"},
 		{Key: "m.b", Value: "machine-b", Priority: -1, WrittenAt: "t"},
 		{Key: "m.muted", Value: "machine-muted", Priority: 99, WrittenAt: "t"},
@@ -301,7 +301,7 @@ func TestComputeDegradesSilentlyOnAbsentRepoDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
@@ -325,7 +325,7 @@ func TestComputeExcludesMutedNotesFromTierBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WorktreePath: %v", err)
 	}
-	if err := Write(worktreePath, []Record{
+	if _, err := Write(worktreePath, []Record{
 		{Key: "high", Value: "v", Priority: 3, WrittenAt: "t"},
 		{Key: "mid", Value: "v", Priority: 2, WrittenAt: "t"},
 		{Key: "low", Value: "v", Priority: 1, WrittenAt: "t"},
@@ -365,7 +365,7 @@ func TestComputeRendersMutedLineIndependentOfHiddenLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WorktreePath: %v", err)
 	}
-	if err := Write(worktreePath, []Record{
+	if _, err := Write(worktreePath, []Record{
 		{Key: "a", Value: "v", Priority: 4, WrittenAt: "t"},
 		{Key: "b", Value: "v", Priority: 3, WrittenAt: "t"},
 		{Key: "c", Value: "v", Priority: 2, WrittenAt: "t"},
@@ -402,7 +402,7 @@ func TestComputeRendersHeadingOnlyWhenAllNotesMuted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{
+	if _, err := Write(machinePath, []Record{
 		{Key: "only1", Value: "v", Priority: 1, WrittenAt: "t"},
 		{Key: "only2", Value: "v", Priority: 2, WrittenAt: "t"},
 	}); err != nil {
@@ -434,7 +434,7 @@ func TestComputeDegradesToMachineOnlyWithEmptyRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
+	if _, err := Write(machinePath, []Record{{Key: "m", Value: "machine note", Priority: 1, WrittenAt: "t"}}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
@@ -450,7 +450,7 @@ func TestComputeMarksExposedNotesWithWorkersTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MachinePath: %v", err)
 	}
-	if err := Write(machinePath, []Record{
+	if _, err := Write(machinePath, []Record{
 		{Key: "m.exposed", Value: "rule", Priority: 1, WrittenAt: "t", ExposeToWorkers: true},
 		{Key: "m.lead", Value: "private", Priority: 0, WrittenAt: "t"},
 	}); err != nil {
@@ -461,7 +461,7 @@ func TestComputeMarksExposedNotesWithWorkersTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClonePath: %v", err)
 	}
-	if err := Write(clonePath, []Record{
+	if _, err := Write(clonePath, []Record{
 		{Key: "c.body", Value: "clone-body", Priority: 3, WrittenAt: "t", ExposeToWorkers: true},
 		{Key: "c.keyonly.exposed", Value: "clone-ko", Priority: 2, WrittenAt: "t", ExposeToWorkers: true},
 		{Key: "c.keyonly.lead", Value: "clone-ko-lead", Priority: 1, WrittenAt: "t"},

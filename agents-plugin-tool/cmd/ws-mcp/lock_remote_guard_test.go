@@ -107,7 +107,8 @@ func TestRemoteGuardWatcher(t *testing.T) {
 func TestRemoteGuardPruneRoundTripAndSkip(t *testing.T) {
 	o := pruneFixture(t)
 	stale := pruneDir(t, o, "Projects/p/key__lane", 200*time.Hour, 4)
-	start := wslockremote.Control{RemoteRoot: o.Root, PruneTTLHours: 24, GuardProcesses: []string{"app.exe"}, GuardOverrideFile: "allow"}
+	cache := goCacheFile(t, o, "00/old", 20*time.Hour, 16)
+	start := wslockremote.Control{RemoteRoot: o.Root, PruneTTLHours: 24, PruneGocacheMaxBytes: 1, PruneGocacheProtectHours: 12, GuardProcesses: []string{"app.exe"}, GuardOverrideFile: "allow"}
 	var diagnostic bytes.Buffer
 	invoked := false
 	startRemotePruneWith(start, o.LockRoot, &diagnostic, func(cmd *exec.Cmd) error {
@@ -116,7 +117,7 @@ func TestRemoteGuardPruneRoundTripAndSkip(t *testing.T) {
 			t.Fatalf("argv=%v", cmd.Args)
 		}
 		code := lockRemotePruneWith(cmd.Args[2:], func(got remotePruneOptions) error {
-			if !reflect.DeepEqual(got.GuardProcesses, start.GuardProcesses) || got.GuardOverrideFile != "allow" {
+			if !reflect.DeepEqual(got.GuardProcesses, start.GuardProcesses) || got.GuardOverrideFile != "allow" || got.GocacheMaxBytes != 1 || got.GocacheProtectHours != 12 {
 				t.Fatalf("round trip: %+v", got)
 			}
 			got.Guard = remoteGuardDeps{Lister: fixedGuardLister("APP")}
@@ -131,6 +132,7 @@ func TestRemoteGuardPruneRoundTripAndSkip(t *testing.T) {
 		t.Fatalf("launch=%v notice=%s", invoked, &diagnostic)
 	}
 	pruneExists(t, stale, true)
+	pruneExists(t, cache, true)
 	for _, name := range []string{".ws-prune-last", ".ws-prune-notice", ".ws-prune-admission.lock", ".ws-prune.lock"} {
 		pruneExists(t, filepath.Join(o.Root, name), false)
 	}

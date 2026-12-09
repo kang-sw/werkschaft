@@ -50,6 +50,7 @@ const (
 // FetchStatus reports remote fetch_paths retrieval next to the command's exit
 // code. A missing declared path makes the state partial, never failed.
 type FetchStatus struct {
+	Dest    string   `json:"dest,omitempty"`
 	State   string   `json:"state"`
 	Fetched []string `json:"fetched"`
 	Missing []string `json:"missing"`
