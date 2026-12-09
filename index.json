@@ -576,7 +576,14 @@
       }
     },
     "261209-feat-werkschaft-native-auto-permission-mode": {
-      "registered_at": "2026-12-09T05:36:36Z"
+      "registered_at": "2026-12-09T05:36:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T09:30:12Z"
+      }
     },
     "261209-feat-worktree-acquire-lock-split-and-diagnostics": {
       "registered_at": "2026-12-09T06:34:57Z"
