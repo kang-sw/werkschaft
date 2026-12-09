@@ -270,7 +270,6 @@ function anchorSettle(before) {
     }
   }
   if (!sk && !BoardViewport.reading()) {
-    if (boardReadingRestore()) return;
     var st = null; try { st = window.sessionStorage.getItem(ANCHOR_STORE); } catch {}
     var sv = st ? anchorNode(st) : null, sn = sv && typeof boardOffsetTake === AF ? boardOffsetTake(st) : null;
     if (sv) { BoardViewport.select(sv, { keep: true, still: false, force: true, jumpOffset: typeof sn === AN ? sn : (typeof sn?.cardOffset === AN ? sn.cardOffset : undefined) }); return; }
@@ -316,7 +315,9 @@ function anchorInit() {
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
   doc.addEventListener("ws-board-scroll-idle", boardReadingSave);
   if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("ws-board-scroll-idle", boardReadingSave));
-  anchorSettle();
+  // History setup may already publish a default reading card before this
+  // boot hook. Restore once here, independently of that provisional selection.
+  if (!boardReadingRestore()) anchorSettle();
   if (typeof boardDialInit === AF) boardDialInit();
   var bv = BoardViewport, fr = virtualReconcile;
   window.WsBoardAnchor = {
