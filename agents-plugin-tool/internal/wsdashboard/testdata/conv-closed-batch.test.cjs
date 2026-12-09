@@ -104,3 +104,31 @@ test('cancelled jump drops fetched pages and queued archive batches',async()=>{
     assert.equal(Object.keys(f.c.boardPaged).length,0);
   }
 });
+
+test('replacement unloaded jump waits for cancelled loader with one persistent cursor',async()=>{
+  for(const when of ['fetch','batch']){
+    const f=fixture(),navigated=[];
+    const text=fs.readFileSync(path.join(dir,'dashboard-frames.js'),'utf8');
+    const source=text.slice(text.indexOf('  function boardJump('),text.indexOf('  function captureBoardHistory('));
+    Object.assign(f.c,{AbortController,grid:false,$:id=>f.q('[id="'+id+'"]')[0],
+      boardBoxes:()=>[f.board],inBoard:n=>f.board.contains(n),
+      BoardViewport:{beginUpdate(){return {};},commitUpdate(){}}});
+    f.h.window.WsBoardAnchor.owner=()=>null;
+    f.h.window.wbHistory={loadTarget(_box,id){
+      const target=f.q('[id="'+id+'"]')[0];
+      if(target)navigated.push(id);
+      return target;
+    }};
+    vm.runInContext(source+'; boardJump("e1");',f.c);
+    assert.equal(f.btn.disabled,true);
+    if(when==='batch'){await respond(f,page(5,false));f.step();}
+    vm.runInContext('boardJump("e2");',f.c);
+    assert.equal(f.requests.length,1,'replacement waits for the previous owner');
+    if(when==='fetch')await respond(f,page(5,false));else {f.step();await flush();}
+    assert.equal(f.requests.length,2,'cleanup resumes the current jump');
+    assert.equal(f.btn.disabled,true,'new loader owns the same cursor');
+    await respond(f,'<div class="closed-page"><section class="topic closed" id="e2" data-topic="B"></section></div>');
+    f.step();await flush();
+    assert.deepEqual(navigated,['e2']);
+  }
+});

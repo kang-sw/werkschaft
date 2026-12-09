@@ -25,7 +25,8 @@
     if (!window.fetch || btn.disabled) return;
     btn.disabled = true;
     var from = +btn.getAttribute("data-closed-next"), images = boardImageStamp(), gen = boardSwapGen, session = rid;
-    return fetch("/s/" + session + "/closed?from=" + from, { credentials: "same-origin", signal: attempt && attempt.controller ? attempt.controller.signal : undefined, cache: "no-store" }).then(function (r) {
+    var activeTail = btn;
+    var loading = fetch("/s/" + session + "/closed?from=" + from, { credentials: "same-origin", signal: attempt && attempt.controller ? attempt.controller.signal : undefined, cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (res) {
@@ -41,6 +42,8 @@
       pending.forEach(function (t) { t.parentNode.removeChild(t); });
       var committed = 0, mounted = false;
       tailBtn.disabled = true;
+      activeTail = tailBtn;
+      tailBtn.wbClosedLoad = loading;
       function cursor() {
         var more = finalMore + pending.length;
         tailBtn.setAttribute("data-closed-next", String(from + committed));
@@ -89,4 +92,10 @@
         requestAnimationFrame(batch);
       });
     }).catch(function () { btn.disabled = false; return false; });
+    btn.wbClosedLoad = loading;
+    loading.then(function () {
+      if (btn.wbClosedLoad === loading) delete btn.wbClosedLoad;
+      if (activeTail.wbClosedLoad === loading) delete activeTail.wbClosedLoad;
+    });
+    return loading;
   }

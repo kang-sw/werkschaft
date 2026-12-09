@@ -505,6 +505,12 @@
       if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts, attempt); }); return true; }
       if (!target && !isTopic) {
         var more = boardQ("button.closed-more[data-closed-next]")[0];
+        // A cancelled loader still owns its disabled cursor until fetch/batch
+        // cleanup finishes. Wait for that owner before retrying the latest jump.
+        if (more && more.disabled && more.wbClosedLoad) {
+          more.wbClosedLoad.then(function () { boardJump(id, opts, attempt); });
+          return true;
+        }
         // Ten pages bound both network work and retained archive DOM per jump.
         var pending = more && !more.disabled && attempt.pages < 10 && (++attempt.pages, loadClosed(more, attempt));
         if (pending && pending.then) {
