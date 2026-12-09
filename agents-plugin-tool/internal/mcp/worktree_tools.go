@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -356,9 +357,21 @@ func lockWorktreeAcquire(ctx context.Context, runner wsgit.Runner, root string) 
 }
 
 func lockWorktreePool(ctx context.Context, runner wsgit.Runner, root, tool string) (func(), error) {
+	return lockWorktreePoolWithMeta(ctx, runner, root, tool, wsgit.LockHolderMeta{Operation: tool, Worktree: root})
+}
+
+func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, tool string, meta wsgit.LockHolderMeta) (func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, worktreeAcquireLockTimeout)
 	defer cancel()
-	commonDir, err := wtRun(ctx, runner, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	var commonDir string
+	var err error
+	if !hasGitDirOverride(runner) {
+		commonDir = wsgit.WorktreeCommonDirNoSpawn(strings.TrimSpace(root))
+	}
+	info, statErr := os.Stat(commonDir)
+	if commonDir == "" || statErr != nil || !info.IsDir() {
+		commonDir, err = wtRun(ctx, runner, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: resolve common git directory: %w", tool, err)
 	}
@@ -370,12 +383,28 @@ func lockWorktreePool(ctx context.Context, runner wsgit.Runner, root, tool strin
 	fl := flock.New(lockPath)
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if errors.Is(err, context.DeadlineExceeded) || (err == nil && !locked) {
-		return nil, fmt.Errorf("%s: contention waiting for pool acquisition lock %s (wait bounded by %s): %w", tool, lockPath, worktreeAcquireLockTimeout, context.DeadlineExceeded)
+		holder := wsgit.FormatLockHolderMeta(lockPath)
+		if holder != "" {
+			holder = "; " + holder
+		}
+		return nil, fmt.Errorf("%s: contention waiting for pool acquisition lock %s (wait bounded by %s)%s: %w", tool, lockPath, worktreeAcquireLockTimeout, holder, context.DeadlineExceeded)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: acquire pool acquisition lock: %w", tool, err)
 	}
-	return func() { _ = fl.Unlock() }, nil
+	if err := ctx.Err(); err != nil {
+		_ = fl.Unlock()
+		return nil, err
+	}
+	if meta.Operation == "" {
+		meta.Operation = tool
+	}
+	if meta.Worktree == "" {
+		meta.Worktree = root
+	}
+	token := wsgit.WriteLockHolderMeta(lockPath, meta)
+	var once sync.Once
+	return func() { once.Do(func() { wsgit.ClearLockHolderMeta(lockPath, token); _ = fl.Unlock() }) }, nil
 }
 
 // acquireWorktree keeps the common-directory lock from before the eligibility

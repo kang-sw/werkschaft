@@ -168,7 +168,7 @@ func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, arg
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := s.lockTicketGitMutation(ctx, root)
+	unlock, err := s.lockTicketGitMutationWithMeta(ctx, root, "tickets.close", callerKey)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -287,7 +287,7 @@ func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := s.lockTicketGitMutation(ctx, root)
+	unlock, err := s.lockTicketGitMutationWithMeta(ctx, root, "tickets.move", optString(args["session_key"]))
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}

@@ -135,7 +135,11 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), root)
+	mergeBranch := optString(args["branch"])
+	if mergeBranch == "" {
+		mergeBranch = optString(args["target"])
+	}
+	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), root, wsgit.LockHolderMeta{Operation: "git.merge", SessionKey: optString(args["session_key"]), Worktree: root, Branch: mergeBranch})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -188,13 +192,13 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), entry.root)
+	targetBranch, _ := args["target_branch"].(string)
+	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), entry.root, wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	defer unlock()
 	base, _ := args["base"].(string)
-	targetBranch, _ := args["target_branch"].(string)
 	if strings.TrimSpace(base) == "" {
 		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: base is required"))
 	}
@@ -253,7 +257,7 @@ func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), callerEntry.root)
+	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), callerEntry.root, wsgit.LockHolderMeta{Operation: "worktree.release", SessionKey: key, Worktree: callerEntry.root})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -382,7 +386,7 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), root)
+	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), root, wsgit.LockHolderMeta{Operation: "git.commit", SessionKey: optString(args["session_key"]), Worktree: root, Branch: optString(args["expected_branch"])})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
