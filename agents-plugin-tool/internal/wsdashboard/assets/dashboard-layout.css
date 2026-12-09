@@ -260,7 +260,7 @@ body[data-fpane-max] > .fmenu { z-index: calc(var(--z-modal) + 2); }
 .froot-pop .froot-separator { height: 1px; background: var(--wb-line); margin: 5px 4px; }
 .froot-pop .froot-current[hidden], .froot-pop .froot-filter[hidden], .froot-pop .froot-list[hidden] { display: none; }
 .fpop .lb { font-size: 11px; font-weight: 800; color: var(--wb-muted-fg); margin: 2px 4px 6px; }
-.fpop .opt { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.fpop .opt { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; background: transparent; box-shadow: none; cursor: pointer; }
 .fpop .opt:hover { background: var(--wb-muted); }
 .fpop .opt input { margin: 0; }
 .fpin { width: 100%; font: 12px var(--wb-mono); padding: 5px 8px; border-radius: 6px; border: 0; background: var(--wb-muted); color: var(--wb-fg); outline: none; }
@@ -380,6 +380,7 @@ body[data-fpane-max] > .fmenu { z-index: calc(var(--z-modal) + 2); }
 .fentry .fdate, .fentry .fsize { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--wb-sans); font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }
 .fentry .fsize { text-align: right; font-family: var(--wb-mono); font-size: 10.5px; }
 .fentry.sel :is(.fdate, .fsize, .ftype) { color: var(--wb-fg); }
+.fdirectory[data-view="details"] .fentry.fdir .fn { font-weight: 600; }
 .fdetail-head > .fh { display: flex; align-items: center; gap: 4px; min-width: 0; height: 22px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 .fdetail-head > .fh:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-fg) 6%, transparent); color: var(--wb-fg); }
 .fdetail-head > .fh:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
@@ -426,7 +427,7 @@ body[data-fpane-max] > .fmenu { z-index: calc(var(--z-modal) + 2); }
 .fview-pop { width: 276px; max-height: calc(100% - 48px); box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; }
 .fpop .fsep { height: 1px; margin: 6px 4px; background: var(--wb-line); }
 .fpop .fseg { display: flex; width: 100%; box-sizing: border-box; padding: 2px; border-radius: 7px; background: var(--wb-muted); }
-.fpop .fseg button { flex: 1 1 0; min-width: 0; height: 24px; padding: 0 4px; border-radius: 5px; font: 700 11px var(--wb-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpop .fseg button { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 4px; border-radius: 5px; font: 700 11px var(--wb-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fpop .fseg button:disabled { opacity: .45; cursor: default; }
 .fpop .fseg button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .fpop .fseg + .fseg { margin-top: 6px; }

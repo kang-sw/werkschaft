@@ -177,7 +177,7 @@
   }
   function directoryEntry(e, folder, column) {
     var p = joinRel(folder, e.name), selected = (column ? sel === p : sels.indexOf(p) >= 0) || !!(column && opens(e) && (dir === p || dir.indexOf(p + "/") === 0));
-    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
+    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.dir ? " fdir" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
     row.setAttribute("data-entry", p); row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(selected)); row.tabIndex = 0;
     var ic = mk("span", "fi");
     ic.innerHTML = licon(e.dir ? "folder" : e.link ? "file-symlink" : kindIcon(e.name));
