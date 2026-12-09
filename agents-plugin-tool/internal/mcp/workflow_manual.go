@@ -484,8 +484,8 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	}
 
 	// 3. Resolved record — render only the Session State section, no manual body.
-	//    Hosted leads already carry # Notes in their launch system prompt
-	//    (RenderLeadManual), so omitting the redundant # Notes block keeps
+	//    Hosted leads receive # Notes at session start and restore, so
+	//    omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
 	state := s.withCollectionState(withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root)), key)
 	if s.codeModeEnabledForKey(key) {
@@ -495,13 +495,13 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 		}
 		if !s.codeModeBypassEntry(entry) {
 			s.prepareCodeModeAuthority(key, entry)
-			block, _, surface := s.codeModeCatalog(key, entry, true)
-			state += "\n\n" + block
+			block, hash, surface := s.codeModeCatalog(key, entry, true)
+			state += "\n\n" + s.workflowStateCatalog(key, block, hash)
 			s.setLastSurfaceHash(key, surface)
 		}
 	}
 	if s.hostedSessionKey() != "" {
-		return toolTextResponse(id, state+"\n(Notes already in system prompt; use note.query if fresh notes are needed.)\n", nil)
+		return toolTextResponse(id, state+"\n(Notes delivered at session start and restore; use note.query if fresh notes are needed.)\n", nil)
 	}
 	//    Non-hosted callers match workflow_manual's exact trailing-newline and
 	//    notes-append shape (its CONTINUE branch appends "\n\n"+computeNotes(rec.Root)

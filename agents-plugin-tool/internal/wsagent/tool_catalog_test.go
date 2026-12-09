@@ -78,6 +78,9 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 	holder := h.holder(id)
 	eventually(t, "lead catalog installed", func() bool { return len(h.userInputs(holder)) == 1 })
 	c := h.runner.conv(id)
+	if hash, known := h.runner.InstalledCatalogHash(id); !known || hash != "abcdef012345" {
+		t.Fatalf("installed catalog reader after launch = %q, %v", hash, known)
+	}
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.installedCatalogHash != "abcdef012345" {
 			failf("launch hash=%q", c.installedCatalogHash)
@@ -115,6 +118,9 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 		return ready
 	})
 	c = h.runner.conv(id)
+	if hash, known := h.runner.InstalledCatalogHash(id); known || hash != "" {
+		t.Fatalf("installed catalog reader after attach = %q, %v", hash, known)
+	}
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.installedCatalogHash != "" {
 			failf("attach retained unknown launch hash")

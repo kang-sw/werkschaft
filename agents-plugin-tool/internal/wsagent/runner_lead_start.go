@@ -427,15 +427,13 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+		c.installedCatalogHash = ""
 		if !attach {
 			c.installedLeadSections = sections
+			c.installedCatalogHash = catalogHash
 		}
 	})
 	c.installedWhiteboardGuidance = !attach && guidance
-	c.installedCatalogHash = ""
-	if !attach {
-		c.installedCatalogHash = catalogHash
-	}
 	c.events = proc.Events()
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
