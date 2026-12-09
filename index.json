@@ -549,19 +549,6 @@
         }
       }
     },
-    "261209-feat-universal-fs-cutover-and-lead-delegation-gate": {
-      "registered_at": "2026-12-09T09:00:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T11:28:26Z",
-        "impl": {
-          "branch": "impl/develop/crepe-stony-dove"
-        }
-      }
-    },
     "261209-refactor-go-test-throughput-browser-and-git-split": {
       "registered_at": "2026-12-09T13:29:05Z"
     }
