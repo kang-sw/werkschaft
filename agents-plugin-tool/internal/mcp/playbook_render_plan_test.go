@@ -213,6 +213,21 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 				t.Fatalf("both floors must carry the delegate-report body")
 			}
 
+			for _, rendered := range [][]byte{report, impl} {
+				for _, want := range []string{
+					"Write all reports and outputs in English regardless of input language.",
+					"translates `tell_user` and",
+					"`ask` into `workflow.lang` (English when unset)",
+				} {
+					if !strings.Contains(string(rendered), want) {
+						t.Fatalf("rendered delegate floor lacks language boundary %q", want)
+					}
+				}
+				if strings.Contains(string(rendered), "relays to the user as is") {
+					t.Fatal("English reports must allow translation before user delivery")
+				}
+			}
+
 			// ship-handler mutates the repository (version bump, tag) but is
 			// not delegate-implementer: it reserves no plan and still ends
 			// with the shared report.

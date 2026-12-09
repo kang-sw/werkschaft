@@ -24,7 +24,7 @@ func newNativeFallbackLead(t *testing.T) (*Runner, *wsCompactBackend, *conv, *ws
 		t.Fatal(err)
 	}
 	NotifyCompactionConfigChanged()
-	if _, err := r.Send(id, "work"); err != nil {
+	if _, err := r.Send(id, "한국어 작업을 계속하세요"); err != nil {
 		t.Fatal(err)
 	}
 	c := r.conv(id)
@@ -62,6 +62,13 @@ func assertNativeFallbackDeferred(t *testing.T, b *wsCompactBackend, c *conv, p 
 	starts, _, _ := b.snapshot()
 	if len(sends) != 2 || len(cmds) != 0 || len(starts) != 1 {
 		t.Fatalf("missed Stage 1 dispatched fallback: sends=%q commands=%+v starts=%d", sends, cmds, len(starts))
+	}
+}
+
+// Pin the language boundary independently of the production prompt builder.
+func TestStage1CompactionPromptRequiresEnglish(t *testing.T) {
+	if !strings.Contains(stage1CompactionPrompt(), "Write the summary in English regardless of the transcript language.") {
+		t.Fatal("Stage 1 must request an English summary even for a non-English transcript")
 	}
 }
 
@@ -138,6 +145,9 @@ func TestNativeFallbackMissedStage1DefersUntilConfiguredPoint(t *testing.T) {
 			})
 			if sends, cmds := p.sent(); len(sends) != 2 || sends[1] != stage1CompactionPrompt() || len(cmds) != 0 {
 				t.Fatalf("hard crossing: sends=%q commands=%+v", sends, cmds)
+			}
+			if sends, _ := p.sent(); !strings.Contains(sends[1], "Write the summary in English regardless of the transcript language.") {
+				t.Fatal("Stage 1 following Korean input must still request an English summary")
 			}
 			endNativeFallbackTurn(c, tc.below)
 			assertNativeFallbackDeferred(t, b, c, p)
