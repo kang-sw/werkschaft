@@ -109,3 +109,57 @@ func TestValidateStartSyncRootAndPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateStartWave2dFields(t *testing.T) {
+	base := func(mode string) Control {
+		c := Control{
+			Type:              ControlStart,
+			Mode:              mode,
+			Lane:              "build",
+			Domain:            uuid.NewString(),
+			Project:           "sample",
+			WorktreeKey:       "wt-1",
+			RemoteRoot:        t.TempDir(),
+			RemoteLinks:       map[string]string{"./deps/sdk/": `C:\SDK Cache\v1`},
+			MaxCPUCount:       28,
+			GuardProcesses:    []string{"render.exe"},
+			GuardOverrideFile: ".ws-guard-override",
+		}
+		if mode != ModeHold {
+			c.Argv = []string{"echo", "ok"}
+		}
+		return c
+	}
+	for _, mode := range []string{ModeRun, ModeProbe, ModeHold} {
+		s := base(mode)
+		if err := ValidateStart(&s); err != nil {
+			t.Fatalf("mode %q rejected valid Wave 2d start: %v", mode, err)
+		}
+		if _, ok := s.RemoteLinks["deps/sdk"]; !ok {
+			t.Fatalf("mode %q did not normalize remote_links key: %+v", mode, s.RemoteLinks)
+		}
+	}
+
+	invalid := []struct {
+		name   string
+		mutate func(*Control)
+	}{
+		{"negative_max_cpu_count", func(c *Control) { c.MaxCPUCount = -1 }},
+		{"remote_links_traversal_key", func(c *Control) { c.RemoteLinks = map[string]string{"../deps": "/opt/deps"} }},
+		{"remote_links_overlap_key", func(c *Control) { c.RemoteLinks = map[string]string{"deps": "/a", "deps/sub": "/b"} }},
+		{"remote_links_unc_target", func(c *Control) { c.RemoteLinks = map[string]string{"deps": `\\server\share`} }},
+		{"guard_process_separator", func(c *Control) { c.GuardProcesses = []string{"bin/app.exe"} }},
+		{"guard_process_untrimmed", func(c *Control) { c.GuardProcesses = []string{" app.exe"} }},
+		{"guard_override_traversal", func(c *Control) { c.GuardOverrideFile = "../override" }},
+		{"guard_override_unc", func(c *Control) { c.GuardOverrideFile = `\\server\share\flag` }},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base(ModeRun)
+			tc.mutate(&s)
+			if err := ValidateStart(&s); err == nil {
+				t.Fatalf("ValidateStart accepted %s", tc.name)
+			}
+		})
+	}
+}

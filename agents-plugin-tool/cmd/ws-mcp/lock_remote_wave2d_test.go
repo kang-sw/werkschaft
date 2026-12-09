@@ -1,0 +1,303 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+func TestWave2dFeatureGates(t *testing.T) {
+	cases := []struct {
+		name, goos, token string
+		profile           wslockremote.Profile
+		start             wslockremote.Control
+	}{
+		{name: "links", token: wslockremote.FeatureRemoteLinks, start: wslockremote.Control{RemoteLinks: map[string]string{"cache": "/cache"}}},
+		{name: "cpu windows", goos: "windows", token: wslockremote.FeatureMaxCPU, start: wslockremote.Control{MaxCPUCount: 4}},
+		{name: "cpu linux", goos: "linux", token: wslockremote.FeatureMaxCPU, start: wslockremote.Control{MaxCPUCount: 4}},
+		{name: "guard", token: wslockremote.FeatureGuard, start: wslockremote.Control{GuardProcesses: []string{"app"}}},
+		{name: "fetch excludes", token: wslockremote.FeatureFetchFilter, profile: wslockremote.Profile{FetchExcludes: []string{"*.pdb"}}},
+		{name: "fetch includes", token: wslockremote.FeatureFetchFilter, profile: wslockremote.Profile{FetchIncludes: []string{"*.dll"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hello := wslockremote.Control{OS: tc.goos}
+			err := checkWave2dRemoteFeatures(hello, tc.profile, tc.start)
+			if err == nil || !strings.Contains(err.Error(), "upgrade remote_bin_path") || !strings.Contains(err.Error(), tc.token) {
+				t.Fatalf("gate=%v", err)
+			}
+			if tc.goos == "linux" && !strings.Contains(err.Error(), "enforced only on Windows") {
+				t.Fatal(err)
+			}
+			hello.Features = []string{tc.token}
+			if err := checkWave2dRemoteFeatures(hello, tc.profile, tc.start); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if err := checkWave2dRemoteFeatures(wslockremote.Control{}, wslockremote.Profile{}, wslockremote.Control{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		features := remoteWorkerFeatures(goos)
+		if slices.Contains(features, wslockremote.FeatureMaxCPU) != (goos == "windows") {
+			t.Fatal(goos, features)
+		}
+		for _, token := range []string{wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter} {
+			if !slices.Contains(features, token) {
+				t.Fatal(goos, token)
+			}
+		}
+	}
+	for _, mode := range []string{wslockremote.ModeHold, wslockremote.ModeProbe} {
+		if err := checkWave2dRemoteFeatures(wslockremote.Control{}, wslockremote.Profile{FetchExcludes: []string{"*.pdb"}}, wslockremote.Control{Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWave2dRemoteEnv(t *testing.T) {
+	profile, caller := map[string]string{"Path": "profile", "REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, map[string]string{"PATH": "caller", "REMOTE_OVERRIDE": "caller"}
+	got := mergeLockRemoteEnv(profile, caller, true)
+	want := map[string]string{"PATH": "caller", "REMOTE_OVERRIDE": "caller", "ONLY_PROFILE": "yes"}
+	if !reflect.DeepEqual(got, want) || profile["Path"] != "profile" {
+		t.Fatal(got, profile)
+	}
+	if got := mergeLockRemoteEnv(nil, nil, true); got != nil {
+		t.Fatal(got)
+	}
+	if got := mergeLockRemoteEnv(profile, caller, false); len(got) != 4 {
+		t.Fatal(got)
+	}
+	for i := 0; i < 10; i++ {
+		if got := mergeLockRemoteEnv(map[string]string{"Path": "upper", "path": "lower"}, nil, true); !reflect.DeepEqual(got, map[string]string{"path": "lower"}) {
+			t.Fatal(got)
+		}
+	}
+	got["ws_sys_lock_work_dir"] = "untrusted"
+	env := remoteEnv([]string{"PATH=host", "ONLY_PROFILE=host", "WS_SYS_LOCK_WORK_DIR=host"}, got, "root", "common", "work")
+	seen := map[string]string{}
+	for _, pair := range env {
+		key, value, _ := strings.Cut(pair, "=")
+		folded := strings.ToUpper(key)
+		if _, exists := seen[folded]; exists {
+			t.Fatal("duplicate", env)
+		}
+		seen[folded] = value
+	}
+	if seen["PATH"] != "caller" || seen["ONLY_PROFILE"] != "yes" || seen["WS_SYS_LOCK_WORK_DIR"] != "work" || seen["GOCACHE"] != remoteGoCacheDir("root") || seen["GOFLAGS"] != "-trimpath" {
+		t.Fatal(seen)
+	}
+}
+
+func TestWave2dPrepareLinksEnvAndGuards(t *testing.T) {
+	f := newControllerFixture(t)
+	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, RemoteLinks: map[string]string{"cache": t.TempDir()}, MaxCPUCount: 3, RemoteEnv: map[string]string{"REMOTE_OVERRIDE": "profile", "ONLY_PROFILE": "yes"}, GuardProcesses: []string{"app"}, GuardOverrideFile: "allow", PruneGocacheMaxBytes: 4096, PruneGocacheProtectHours: 12}
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeHold, wslockremote.ModeProbe} {
+		opts := f.opts
+		opts.Remote.Hold, opts.Remote.Probe = mode == wslockremote.ModeHold, mode == wslockremote.ModeProbe
+		opts.Remote.Env = map[string]string{"REMOTE_OVERRIDE": "caller"}
+		_, start, err := prepareLockRemote(&opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(start.GuardProcesses, p.GuardProcesses) || start.GuardOverrideFile != "allow" || start.PruneGocacheMaxBytes != 4096 || start.PruneGocacheProtectHours != 12 {
+			t.Fatal(start)
+		}
+		if mode != wslockremote.ModeHold && (start.Env["REMOTE_OVERRIDE"] != "caller" || start.Env["ONLY_PROFILE"] != "yes") {
+			t.Fatal(start.Env)
+		}
+		if mode == wslockremote.ModeRun && (start.MaxCPUCount != 3 || !reflect.DeepEqual(start.RemoteLinks, p.RemoteLinks)) {
+			t.Fatal(start)
+		}
+	}
+	for _, dir := range []string{"cache", "cache/nested"} {
+		controllerPut(t, filepath.Join(f.work, dir, "source"), "data")
+		opts := f.opts
+		opts.Remote.Sync = []string{dir}
+		if _, _, err := prepareLockRemote(&opts); err == nil || !strings.Contains(err.Error(), "overlaps remote_links") {
+			t.Fatal(dir, err)
+		}
+	}
+}
+
+func TestWave2dControllerFilteredFetch(t *testing.T) {
+	for _, dest := range []string{"", "copies/nested"} {
+		name := "default"
+		if dest != "" {
+			name = "prefixed"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newControllerFixture(t)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, FetchIncludes: []string{"result", "*.pdb"}, FetchExcludes: []string{"*.pdb"}}})
+			opts := f.opts
+			opts.Remote.Sync, opts.Remote.Fetch = []string{"tree"}, []string{"tree"}
+			opts.Remote.FetchDest = dest
+			fetchRoot := filepath.Join(f.work, dest)
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "result"), "old")
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "debug.pdb"), "old symbols")
+			controllerPut(t, filepath.Join(fetchRoot, "tree", "unrelated"), "keep")
+			controllerPut(t, filepath.Join(f.work, "tree", "result"), "old")
+			controllerPut(t, filepath.Join(f.work, "tree", "debug.pdb"), "old symbols")
+			controllerPut(t, filepath.Join(f.work, "tree", "unrelated"), "keep")
+			a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+				if m.Type == wslockremote.ControlRun {
+					remote := filepath.Join(f.remote, "Projects", "my-project", wslockremote.WorktreeKey(f.work)+"__heavy", "tree")
+					if err := os.WriteFile(filepath.Join(remote, "debug.pdb"), []byte("new symbols"), 0600); err != nil {
+						return err
+					}
+					if err := os.WriteFile(filepath.Join(remote, "unrelated"), []byte("remote unrelated"), 0600); err != nil {
+						return err
+					}
+				}
+				return c.SendControl(m)
+			}})
+			a.wait(t, 0)
+			for name, want := range map[string]string{"result": "artifact", "debug.pdb": "old symbols", "unrelated": "keep"} {
+				raw, err := os.ReadFile(filepath.Join(fetchRoot, "tree", name))
+				if err != nil || string(raw) != want {
+					t.Fatalf("%s=%q %v", name, raw, err)
+				}
+			}
+			if dest != "" {
+				raw, err := os.ReadFile(filepath.Join(f.work, "tree", "result"))
+				if err != nil || string(raw) != "old" {
+					t.Fatalf("unprefixed result=%q %v", raw, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWave2dControllerGuardBlockedAllModes(t *testing.T) {
+	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeProbe, wslockremote.ModeHold} {
+		t.Run(mode, func(t *testing.T) {
+			f := newControllerFixture(t)
+			process := filepath.Base(f.self)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar, GuardProcesses: []string{process}}})
+			opts := f.opts
+			opts.Remote.Hold, opts.Remote.Probe = mode == wslockremote.ModeHold, mode == wslockremote.ModeProbe
+			var final wsdashboard.LockWakeBody
+			deps := lockRemoteControllerDeps{Wakes: func(o lockControllerOptions) *lockWakes {
+				return newLockWakesSender(o, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+					return func(_ context.Context, b wsdashboard.LockWakeBody) { final = b }
+				})
+			}}
+			a := f.start(t, opts, deps)
+			a.wait(t, 75)
+			stderr := a.stderr.String()
+			if strings.Count(stderr, "guard_blocked: guarded process") != 1 {
+				t.Fatal(stderr)
+			}
+			if mode != wslockremote.ModeProbe && (final.Outcome != wslock.OutcomeFail || final.GuardReason != wslock.GuardReasonBlocked || final.GuardProcess != process) {
+				t.Fatalf("wake=%+v stderr=%s", final, stderr)
+			}
+			if mode == wslockremote.ModeProbe {
+				result, ok := wslockremote.ParseProbeResult([]byte(stderr), opts.Domain, 75)
+				if !ok || result.GuardReason != wslock.GuardReasonBlocked || result.GuardProcess != process || result.Code != 75 {
+					t.Fatal(stderr)
+				}
+			} else if outcome, _, ok := wslock.ParseResult([]byte(stderr), opts.Domain, 75); !ok || outcome != wslock.OutcomeFail {
+				t.Fatal(stderr)
+			}
+			pruneExists(t, filepath.Join(f.remote, "Projects"), false)
+		})
+	}
+}
+
+func TestWave2dRemoteEnvRemergesFromWindowsHello(t *testing.T) {
+	f := newControllerFixture(t)
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, RemoteEnv: map[string]string{"Path": "profile", "ONLY_PROFILE": "yes"}}})
+	opts := f.opts
+	opts.Remote.Env = map[string]string{"PATH": "caller"}
+	opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_OS=windows", "LOCK_REMOTE_TEST_CODE=0")
+	_, prepared, err := prepareLockRemote(&opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.Env) != 3 {
+		t.Fatalf("pre-hello merge should preserve POSIX casing without os_hint: %v", prepared.Env)
+	}
+	var sent map[string]string
+	a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+		if m.Type == wslockremote.ControlStart {
+			sent = m.Env
+		}
+		return c.SendControl(m)
+	}})
+	a.wait(t, 0)
+	if !reflect.DeepEqual(sent, map[string]string{"PATH": "caller", "ONLY_PROFILE": "yes"}) {
+		t.Fatalf("Windows hello merge=%v", sent)
+	}
+}
+
+func TestWave2dControllerRejectsMissingFeaturesBeforeStart(t *testing.T) {
+	for _, name := range []string{"links", "cpu windows", "cpu linux", "guard", "fetch"} {
+		t.Run(name, func(t *testing.T) {
+			f := newControllerFixture(t)
+			p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone}
+			goos := "windows"
+			switch name {
+			case "links":
+				p.RemoteLinks = map[string]string{"cache": t.TempDir()}
+			case "cpu windows":
+				p.MaxCPUCount = 2
+			case "cpu linux":
+				p.MaxCPUCount = 2
+				goos = "linux"
+			case "guard":
+				p.GuardProcesses = []string{"app"}
+			case "fetch":
+				p.FetchExcludes = []string{"*.pdb"}
+			}
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+			opts := f.opts
+			opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_OS="+goos, "LOCK_REMOTE_TEST_CODE=0")
+			sentStart := false
+			a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+				if m.Type == wslockremote.ControlStart {
+					sentStart = true
+				}
+				return c.SendControl(m)
+			}})
+			a.wait(t, 3)
+			if sentStart || !strings.Contains(a.stderr.String(), "upgrade remote_bin_path") {
+				t.Fatalf("sent=%v stderr=%s", sentStart, a.stderr.String())
+			}
+		})
+	}
+}
+
+func TestWave2dControllerSynthesizesGuardNotice(t *testing.T) {
+	for _, terminated := range []bool{false, true} {
+		name, reason, outcome, code := "guard-blocked", wslock.GuardReasonBlocked, wslock.OutcomeFail, 75
+		if terminated {
+			name, reason, outcome, code = "guard-terminated", wslock.GuardReasonTerminated, wslock.OutcomeFenced, 76
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newControllerFixture(t)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcesses: []string{"app"}}})
+			opts := f.opts
+			opts.Env = remoteTestEnv(f, name, "LOCK_REMOTE_TEST_FEATURES="+wslockremote.FeatureGuard)
+			var final wsdashboard.LockWakeBody
+			a := f.start(t, opts, lockRemoteControllerDeps{Wakes: func(o lockControllerOptions) *lockWakes {
+				return newLockWakesSender(o, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+					return func(_ context.Context, b wsdashboard.LockWakeBody) { final = b }
+				})
+			}})
+			a.wait(t, code)
+			if strings.Count(a.stderr.String(), reason+": guarded process") != 1 || final.GuardReason != reason || final.GuardProcess != "app" || final.Outcome != outcome {
+				t.Fatalf("wake=%+v stderr=%s", final, a.stderr.String())
+			}
+		})
+	}
+}

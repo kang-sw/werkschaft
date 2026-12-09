@@ -119,7 +119,7 @@ func init() {
 	if home := os.Getenv("LOCK_BOOTSTRAP_HOME"); home != "" {
 		if len(argv) == 1 {
 			command := strings.ReplaceAll(argv[0], "~/", home+"/")
-			if strings.HasPrefix(command, "echo %OS%") {
+			if command == "uname -sm" {
 				fmt.Fprintln(os.Stdout, runtime.GOOS+" "+runtime.GOARCH)
 				os.Exit(0)
 			}

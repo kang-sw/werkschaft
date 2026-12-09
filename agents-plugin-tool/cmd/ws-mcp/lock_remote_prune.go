@@ -17,12 +17,15 @@ import (
 )
 
 type remotePruneOptions struct {
-	Root, LockRoot string
-	TTLHours       int
-	MaxBytes       int64
-	Now            func() time.Time
-	SettleInterval time.Duration
-	Settle         func(time.Duration)
+	Root, LockRoot    string
+	GuardProcesses    []string
+	GuardOverrideFile string
+	Guard             remoteGuardDeps
+	TTLHours          int
+	MaxBytes          int64
+	Now               func() time.Time
+	SettleInterval    time.Duration
+	Settle            func(time.Duration)
 	// Deterministic boundary and failure injection, absent in production.
 	BeforeAdmission func()
 	AfterRename     func()
@@ -85,7 +88,7 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 	if err != nil {
 		return nil, nil, err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(projects, info) {
 		return nil, nil, fmt.Errorf("unsafe Projects directory")
 	}
 	entries, err := os.ReadDir(projects)
@@ -199,6 +202,15 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 // A start with omitted fields (including Wave 2a controllers) prunes with 168h/0:
 // the worker owns its disk, independently of controller feature negotiation.
 func remotePrune(o remotePruneOptions) error {
+	if len(o.GuardProcesses) > 0 {
+		matched, _, err := checkRemoteGuard(o.Root, o.GuardProcesses, o.GuardOverrideFile, o.Guard)
+		if err != nil {
+			return err
+		}
+		if matched != "" {
+			return nil
+		}
+	}
 	if err := remotePruneSafeRoot(o.Root); err != nil {
 		return err
 	}

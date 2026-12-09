@@ -32,6 +32,12 @@ func (r *OpenRouter) Route(m Control) bool {
 }
 
 func (r *OpenRouter) Open(ctx context.Context, kind string, argv []string, path string) (*Channel, error) {
+	return r.OpenControl(ctx, Control{Kind: kind, Argv: argv, Path: path})
+}
+
+// OpenControl sends a ControlOpen message on a newly allocated transfer channel
+// and waits for the peer's ControlOpened reply or channel reset.
+func (r *OpenRouter) OpenControl(ctx context.Context, req Control) (*Channel, error) {
 	id := r.conn.NextChannel()
 	if id == 0 {
 		return nil, errors.New("transfer channels exhausted")
@@ -50,12 +56,14 @@ func (r *OpenRouter) Open(ctx context.Context, kind string, argv []string, path 
 	resetDone := make(chan struct{})
 	go func() { defer close(resetDone); reset <- ch.waitReset(watch) }()
 	defer func() { cancel(); <-resetDone }()
-	if err := r.conn.SendControl(Control{Type: ControlOpen, Channel: id, Kind: kind, Argv: argv, Path: path}); err != nil {
+	req.Type = ControlOpen
+	req.Channel = id
+	if err := r.conn.SendControl(req); err != nil {
 		return nil, err
 	}
 	select {
 	case m := <-ack:
-		if m.Error == "missing" && kind == "tar_pull" {
+		if m.Error == "missing" && req.Kind == "tar_pull" {
 			return nil, ErrFetchMissing
 		}
 		if m.Error != "" {

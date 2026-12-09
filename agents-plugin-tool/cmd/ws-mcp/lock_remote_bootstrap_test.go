@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -128,7 +133,7 @@ func TestLockBootstrapPlatformCache(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	p := wslockremote.Profile{Host: "cache-fixture", User: "user", Port: 2222}
-	lockWritePlatform(p, lockPlatformHint{"windows", "arm64"})
+	lockWritePlatform(p, lockPlatformHint{OS: "windows", Arch: "arm64"})
 	if h := lockReadPlatform(p); h.OS != "windows" || h.Arch != "arm64" {
 		t.Fatal(h)
 	}
@@ -219,7 +224,7 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 				t.Fatalf("steady state connections before=%s after=%s", before, after)
 			}
 			p := wslockremote.Profile{Host: "host", RemoteRoot: f.remote, OSHint: runtime.GOOS}
-			lockWritePlatform(p, lockPlatformHint{"windows", "arm64"})
+			lockWritePlatform(p, lockPlatformHint{OS: "windows", Arch: "arm64"})
 			a = f.start(t, opts, lockRemoteControllerDeps{})
 			a.wait(t, 0)
 			priority, _ := os.ReadFile(f.counter)
@@ -228,9 +233,9 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 			}
 			p.OSHint = ""
 			f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
-			lockWritePlatform(p, lockPlatformHint{runtime.GOOS, "wrong"})
+			lockWritePlatform(p, lockPlatformHint{OS: runtime.GOOS, Arch: "wrong"})
 			// Valid OS but wrong architecture is an invalid cache file, hence a miss.
-			lockWritePlatform(p, lockPlatformHint{runtime.GOOS, map[string]string{"arm64": "amd64", "amd64": "arm64"}[runtime.GOARCH]})
+			lockWritePlatform(p, lockPlatformHint{OS: runtime.GOOS, Arch: map[string]string{"arm64": "amd64", "amd64": "arm64"}[runtime.GOARCH]})
 			a = f.start(t, opts, lockRemoteControllerDeps{})
 			a.wait(t, 0)
 			h := lockReadPlatform(p)
@@ -248,6 +253,239 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 				t.Fatal("cache did not beat probe")
 			}
 
+		})
+	}
+}
+
+func decodePowerShellTest(command string) (string, error) {
+	fields := strings.Fields(command)
+	if len(fields) != 5 || strings.Join(fields[:4], " ") != "powershell -NoProfile -NonInteractive -EncodedCommand" {
+		return "", fmt.Errorf("invalid PowerShell argv")
+	}
+	b, err := base64.StdEncoding.DecodeString(fields[4])
+	if err != nil || len(b)%2 != 0 {
+		return "", fmt.Errorf("invalid UTF-16LE command")
+	}
+	units := make([]uint16, len(b)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(b[2*i:])
+	}
+	return string(utf16.Decode(units)), nil
+}
+func TestWindowsRemoteCommand(t *testing.T) {
+	plain := formatWindowsRemoteCommand("C:\\cache\\ws-mcp.exe", "lock-remote-worker", "--nonce", "012345")
+	if len(plain) != 4 || plain[0] != "C:\\cache\\ws-mcp.exe" {
+		t.Fatal(plain)
+	}
+	for _, bin := range []string{"C:\\Build User\\worker.exe", "C:\\a'b\\worker.exe", "C:\\a&b\\worker.exe", "C:\\%TEMP%\\worker.exe", "C:\\é\\worker.exe", ""} {
+		args := formatWindowsRemoteCommand(bin, "--value", "a'; $x & b")
+		script, err := decodePowerShellTest(strings.Join(args, " "))
+		if err != nil || script != "& "+psSingleQuote(bin)+" '--value' 'a''; $x & b'; exit $LASTEXITCODE" {
+			t.Fatalf("%q: %s %v", bin, script, err)
+		}
+	}
+	if got := encodePowerShellCommand("😀"); got != "PdgA3g==" {
+		t.Fatalf("surrogate pair encoding: %s", got)
+	}
+}
+func TestWindowsProbeAndBootstrapCommands(t *testing.T) {
+	probe, err := decodePowerShellTest(windowsProbeCommand())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"$ErrorActionPreference = 'Stop'", "PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE", "LOCALAPPDATA", "GetFolderPath('LocalApplicationData')", "WINDOWS_NT ", "WS_LOCALAPPDATA="} {
+		if !strings.Contains(probe, want) {
+			t.Fatalf("probe lacks %s: %s", want, probe)
+		}
+	}
+	path := "C:\\Build User\\a'b"
+	mkdir, err := decodePowerShellTest(windowsBootstrapMkdir(path))
+	if err != nil || !strings.Contains(mkdir, "$ErrorActionPreference = 'Stop'") || !strings.Contains(mkdir, "[System.IO.Directory]::CreateDirectory('C:\\Build User\\a''b') | Out-Null") {
+		t.Fatalf("mkdir %s: %v", mkdir, err)
+	}
+	for _, command := range []string{windowsBootstrapHash(path), windowsBootstrapInstall(path, path+"2"), windowsBootstrapCleanup(path)} {
+		script, err := decodePowerShellTest(command)
+		if err != nil || !strings.Contains(script, "$ErrorActionPreference = 'Stop'") || !strings.Contains(script, "-LiteralPath 'C:\\Build User\\a''b'") {
+			t.Fatalf("%s: %v", script, err)
+		}
+		for _, bad := range []string{"%LOCALAPPDATA%", "cmd.exe", ">nul", "if not exist", "move /Y", "del /Q"} {
+			if strings.Contains(script, bad) {
+				t.Fatalf("shell-specific token %s", script)
+			}
+		}
+	}
+	root := "C:\\Users\\Build User\\AppData\\Local"
+	if got, err := parseWindowsProbeCacheRoot("WINDOWS_NT AMD64\r\n WS_LOCALAPPDATA= " + root + " \r\n"); err != nil || got != root {
+		t.Fatalf("%s %v", got, err)
+	}
+	for _, bad := range []string{"", "relative", "\\\\server\\share", "%LOCALAPPDATA%", "C:\\%USER%\\cache"} {
+		if _, err := parseWindowsProbeCacheRoot("WS_LOCALAPPDATA=" + bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if _, err := parseWindowsProbeCacheRoot("WINDOWS_NT AMD64"); err == nil {
+		t.Fatal("missing root accepted")
+	}
+	dir, target := windowsBootstrapCachePaths(root+"\\", "1.2.3")
+	if dir != root+"\\werkschaft\\ws-mcp\\1.2.3" || target != dir+"\\ws-mcp.exe" {
+		t.Fatalf("%s %s", dir, target)
+	}
+	if lockCachePath("windows") != "" {
+		t.Fatal("unresolved Windows path returned")
+	}
+}
+func TestLockBootstrapWindowsCachePreparation(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	p := wslockremote.Profile{Host: "cache-fixture", OSHint: "windows"}
+	root := "C:\\Users\\Build User\\AppData\\Local"
+	h := lockPlatformHint{OS: "windows", Arch: "arm64", CacheRoot: root}
+	lockWritePlatform(p, h)
+	if got := lockReadPlatform(p); got != h {
+		t.Fatalf("%+v", got)
+	}
+	var remote lockRemoteOptions
+	if prepareLockRemoteAttemptBinary(p, &remote) || remote.Platform != h || remote.Binary != lockCachePathForPlatform(h) {
+		t.Fatalf("%+v", remote)
+	}
+	for _, bad := range []string{"", "%LOCALAPPDATA%", "relative", "\\\\server\\share"} {
+		lockWritePlatform(p, lockPlatformHint{OS: "windows", Arch: "arm64", CacheRoot: bad})
+		if got := lockReadPlatform(p); got.CacheRoot != "" || got.Arch != "arm64" {
+			t.Fatalf("%+v", got)
+		}
+		remote = lockRemoteOptions{}
+		if !prepareLockRemoteAttemptBinary(p, &remote) || strings.Contains(remote.Binary, "%") {
+			t.Fatalf("%+v", remote)
+		}
+	}
+	p.OSHint = "linux"
+	remote = lockRemoteOptions{}
+	if prepareLockRemoteAttemptBinary(p, &remote) || remote.Platform.OS != "linux" || remote.Platform.Arch != "" {
+		t.Fatalf("%+v", remote)
+	}
+	p.RemoteBinPath = "explicit"
+	if prepareLockRemoteAttemptBinary(p, &remote) {
+		t.Fatal("explicit binary bootstrapped")
+	}
+}
+
+// The Windows bootstrap fixture decodes commands instead of requiring a
+// Windows shell on the controller. Its SFTP sibling records the batch upload.
+func init() {
+	if os.Getenv("LOCK_BOOTSTRAP_WINDOWS") != "1" || len(os.Args) < 2 {
+		return
+	}
+	log := os.Getenv("LOCK_BOOTSTRAP_WINDOWS_LOG")
+	appendLog := func(text string) {
+		f, err := os.OpenFile(log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			os.Exit(90)
+		}
+		fmt.Fprintln(f, text)
+		f.Close()
+	}
+	switch os.Args[1] {
+	case "-O":
+		appendLog("UNEXPECTED_SCP")
+		os.Exit(91)
+	case "-b":
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			os.Exit(92)
+		}
+		appendLog(string(b))
+		os.Exit(0)
+	case "-T":
+		args := os.Args[1:]
+		for len(args) > 0 && args[0] != "--" {
+			args = args[1:]
+		}
+		if len(args) != 3 {
+			os.Exit(93)
+		}
+		command := args[2]
+		if command == "uname -sm" {
+			appendLog(command)
+			if os.Getenv("LOCK_BOOTSTRAP_WINDOWS_PROBE") == "mingw" {
+				fmt.Fprintln(os.Stdout, "MINGW64_NT x86_64")
+				os.Exit(0)
+			}
+			os.Exit(1)
+		}
+		script, err := decodePowerShellTest(command)
+		if err != nil {
+			os.Exit(94)
+		}
+		appendLog(script)
+		switch {
+		case strings.Contains(script, "WS_LOCALAPPDATA="):
+			fmt.Fprintln(os.Stdout, "WINDOWS_NT AMD64\nWS_LOCALAPPDATA=C:\\Users\\Build User\\AppData\\Local")
+		case strings.Contains(script, "Get-FileHash"):
+			fmt.Fprintln(os.Stdout, os.Getenv("LOCK_BOOTSTRAP_WINDOWS_DIGEST"))
+		case strings.Contains(script, "[System.IO.Directory]::CreateDirectory"), strings.Contains(script, "Move-Item"), strings.Contains(script, "Remove-Item"):
+		default:
+			os.Exit(95)
+		}
+		os.Exit(0)
+	}
+}
+func TestLockBootstrapWindowsEndToEnd(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	old := version
+	version = "1.2.3"
+	defer func() { version = old }()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("Windows worker fixture")
+	digest := fmt.Sprintf("%x", sha256.Sum256(body))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/SHA256SUMS" {
+			fmt.Fprintln(w, digest+"  ws-mcp-windows-amd64.exe")
+			return
+		}
+		w.Write(body)
+	}))
+	defer server.Close()
+	t.Setenv("WS_MCP_RELEASE_BASE_URL", server.URL)
+	for _, probe := range []string{"windows", "fail", "mingw"} {
+		t.Run(probe, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "commands")
+			p := wslockremote.Profile{Host: "host"}
+			if probe == "windows" {
+				p.OSHint = "windows"
+			}
+			opts := lockControllerOptions{Stderr: io.Discard, Env: append(os.Environ(), "LOCK_BOOTSTRAP_WINDOWS=1", "LOCK_BOOTSTRAP_WINDOWS_LOG="+log, "LOCK_BOOTSTRAP_WINDOWS_PROBE="+probe, "LOCK_BOOTSTRAP_WINDOWS_DIGEST="+digest), Remote: lockRemoteOptions{SSHProgram: self, SFTPProgram: self, SCPProgram: self}}
+			if err := bootstrapLockRemote(tunnelTestContext(t), &opts, p); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{"UNEXPECTED_SCP", "%LOCALAPPDATA%"} {
+				if bytes.Contains(b, []byte(bad)) {
+					t.Fatalf("unexpected %s: %s", bad, b)
+				}
+			}
+			if !bytes.Contains(b, []byte("/C:/Users/Build User/AppData/Local/werkschaft/ws-mcp/")) || !bytes.Contains(b, []byte("put ")) {
+				t.Fatalf("missing normalized SFTP upload: %s", b)
+			}
+			if probe != "windows" && !bytes.Contains(b, []byte("uname -sm")) {
+				t.Fatal("fallback not exercised")
+			}
+			h := lockReadPlatform(p)
+			if h.CacheRoot != "C:\\Users\\Build User\\AppData\\Local" || h.Arch != "amd64" || opts.Remote.Binary != lockCachePathForPlatform(h) {
+				t.Fatalf("%+v binary=%s", h, opts.Remote.Binary)
+			}
+			raw, err := os.ReadFile(lockPlatformFile(p))
+			var persisted lockPlatformHint
+			if err != nil || json.Unmarshal(raw, &persisted) != nil || persisted != h {
+				t.Fatalf("cache %s %v", raw, err)
+			}
 		})
 	}
 }

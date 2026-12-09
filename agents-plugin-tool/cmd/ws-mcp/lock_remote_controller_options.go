@@ -21,6 +21,7 @@ import (
 type lockRemoteOptions struct {
 	FetchDest                              string
 	SCPProgram                             string
+	SFTPProgram                            string
 	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
 	Binary                                 string
@@ -51,7 +52,7 @@ func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
 	if !lockPublishedVersion(version) {
 		return "", errors.New("unreleased controller build: set remote_bin_path in the remote profile to a target-native ws-mcp")
 	}
-	return lockCachePath(p.OSHint), nil
+	return lockCachePathForPlatform(lockPlatformHint{OS: p.OSHint}), nil
 }
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
@@ -238,12 +239,32 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if err != nil {
 		return p, s, err
 	}
+	if !opts.Remote.Hold {
+		env = mergeLockRemoteEnv(p.RemoteEnv, env, p.OSHint == "windows")
+	}
 	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
 		Priority: opts.Priority, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
 		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
+	s.GuardProcesses = append([]string(nil), p.GuardProcesses...)
+	s.GuardOverrideFile = p.GuardOverrideFile
+	if !opts.Remote.Probe && !opts.Remote.Hold {
+		s.MaxCPUCount = p.MaxCPUCount
+		s.RemoteLinks, err = wslockremote.ValidateRemoteLinks(p.RemoteLinks)
+		if err != nil {
+			return p, s, err
+		}
+		if p.EffectiveSyncDriver() != wslockremote.SyncDriverNone {
+			for _, dir := range opts.Remote.Sync {
+				if _, err := wslockremote.RemoteLinkExcludesForSync(wslockremote.RemoteLinkRoots(s.RemoteLinks), dir); err != nil {
+					return p, s, err
+				}
+			}
+		}
+	}
+
 	s.PruneGocacheMaxBytes = p.EffectivePruneGocacheMaxBytes()
 	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
 	s.SyncMode = opts.Remote.SyncMode
