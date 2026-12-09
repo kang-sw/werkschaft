@@ -108,6 +108,11 @@
       if (r === "u") out += q(5, 7.2);
       return '<svg class="hud-tier-insignia" viewBox="0 0 10 10" aria-hidden="true">' + out + "</svg>";
   }
+  // hudBundleBadge shows a node's custom tier bundle badge (HUD JSON tier_bundle
+  // + badge) on a canonical span.hb, or the default one when the node has none.
+  function hudBundleBadge(el, d) {
+    if (window.WsBundleBadge) window.WsBundleBadge.sync(el, d.tierBundle, d.badge, d.tierBundle ? wsT("js.hb.bundle.title", d.tierBundle, d.harness) : "");
+  }
   function hudUpdateNode(wrap, node, ownMeta, moved) {
     var slot = wrap.firstElementChild, btn = slot.firstElementChild;
     var ring = btn.querySelector(".hud-ring"), emb = btn.querySelector(".hud-emblem");
@@ -166,8 +171,10 @@
         native: !!node.native, startedAt: Number(node.startedAt) || 0, endedAt: Number(node.endedAt) || 0, endUnknown: !!node.endUnknown,
         contextTokens: Number(node.contextTokens) || 0, contextWindow: Number(node.contextWindow) || 0,
         contextSoft: Number(node.contextSoft) || 0, contextLevel: node.contextLevel || "", contextText: node.contextText || "",
-        compacting: !!node.compacting, compactions: Number(node.compactions) || 0, compactOrigin: node.compactOrigin || ""
+        compacting: !!node.compacting, compactions: Number(node.compactions) || 0, compactOrigin: node.compactOrigin || "",
+        tierBundle: node.tier_bundle || "", badge: node.badge || null
     });
+    hudBundleBadge(emb, entry.data);
     entry.el = btn;
     hudRegistry[node.id] = entry;
   }
@@ -382,6 +389,7 @@
     var head = doc.createElement("div"); head.className = "tt-head";
     var hb = doc.createElement("span"); hb.className = "hb sm";
     if (d.harness) hb.setAttribute("data-h", d.harness);
+    hudBundleBadge(hb, d);
     var title = doc.createElement("span"); title.className = "tt-title"; title.textContent = d.label;
     var pill = doc.createElement("span"); pill.className = "tt-pill"; pill.setAttribute("data-state", d.state); pill.textContent = hudStateText(d.state, d.holdingShell);
     head.appendChild(hb); head.appendChild(title);

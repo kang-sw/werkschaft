@@ -542,6 +542,11 @@
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
         emblem.setAttribute("data-h", st.backend || "");
       }
+      // A manual override leaves the bundle slot: the server clears
+      // tier_bundle, so drop the badge while it is in flight and restore the
+      // carried one when the request fails or is rolled back.
+      var bundle = composerRequest || harnessSwitchingIds.has(st.id) ? "" : String(st.tier_bundle || "");
+      if (emblem && window.WsBundleBadge) window.WsBundleBadge.follow(emblem, bundle, bundle ? wsT("js.hb.bundle.title", bundle, st.backend || "") : "");
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();

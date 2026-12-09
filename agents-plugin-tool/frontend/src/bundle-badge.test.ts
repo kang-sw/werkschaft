@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { PRESETS, validText, validColor, foreground, contrastRatio, read, resolve, apply, clear } from "./bundle-badge.ts";
+import { PRESETS, validText, validColor, foreground, contrastRatio, read, resolve, apply, clear, carried, sync, follow } from "./bundle-badge.ts";
 
 interface Fixture {
   presets: { id: string; color: string }[];
@@ -54,17 +54,69 @@ test("read is forgiving like ReadTierRoutingBadges; resolve is a flat slug looku
 function fakeSpan() {
   const attrs = new Map<string, string>(), props = new Map<string, string>();
   const span = {
-    attrs, props,
-    setAttribute: (k: string, v: string) => void attrs.set(k, String(v)),
-    removeAttribute: (k: string) => void attrs.delete(k),
+    attrs, props, writes: 0,
+    setAttribute: (k: string, v: string) => { span.writes++; attrs.set(k, String(v)); },
+    removeAttribute: (k: string) => { if (attrs.has(k)) span.writes++; attrs.delete(k); },
     getAttribute: (k: string) => attrs.get(k) ?? null,
     style: {
-      setProperty: (k: string, v: string) => void props.set(k, v),
-      removeProperty: (k: string) => void props.delete(k),
+      setProperty: (k: string, v: string) => { span.writes++; props.set(k, v); },
+      removeProperty: (k: string) => { if (props.has(k)) span.writes++; props.delete(k); },
+      getPropertyValue: (k: string) => props.get(k) ?? "",
     },
   };
   return span;
 }
+
+test("carried reads a server-rendered or applied carrier; sync paints, clears, and skips no-op writes", () => {
+  const span = fakeSpan();
+  const el = span as unknown as HTMLElement;
+  span.setAttribute("data-h", "codex");
+  assert.equal(carried(el), null);
+  // Server carrier shape: attributes plus inline custom properties.
+  span.setAttribute("data-tier-bundle", "opus-max");
+  span.setAttribute("data-hb-text", "OM");
+  span.style.setProperty("--hb-bg", " #6A4FC4");
+  span.style.setProperty("--hb-fg", "#ffffff");
+  assert.deepEqual(carried(el), { slug: "opus-max", text: "OM", color: "#6A4FC4" });
+
+  span.writes = 0;
+  assert.equal(sync(el, "opus-max", { text: "OM", color: "#6a4fc4" }, ""), true);
+  assert.equal(span.writes, 0, "unchanged badge writes nothing");
+  assert.equal(sync(el, "opus-max", { text: "OM", color: "#6a4fc4" }, "opus-max bundle · runs on codex"), true);
+  assert.equal(span.attrs.get("title"), "opus-max bundle · runs on codex");
+  span.writes = 0;
+  assert.equal(sync(el, "opus-max", { text: "OM", color: "#6a4fc4" }, "opus-max bundle · runs on codex"), true);
+  assert.equal(span.writes, 0);
+
+  for (const [slug, badge] of [["", { text: "OM", color: "#6a4fc4" }], ["opus-max", null], ["opus-max", { text: "O", color: "#6a4fc4" }], ["Bad Slug", { text: "OM", color: "#6a4fc4" }]] as const) {
+    sync(el, "opus-max", { text: "OM", color: "#6a4fc4" }, "t");
+    assert.equal(sync(el, slug, badge, "t"), false, String(slug));
+    assert.deepEqual([...span.attrs], [["data-h", "codex"]]);
+    assert.equal(span.props.size, 0);
+  }
+  span.writes = 0;
+  assert.equal(sync(el, "", null), false);
+  assert.equal(span.writes, 0, "default badge stays untouched");
+});
+
+test("follow clears on override and restores the carried badge on rollback", () => {
+  const span = fakeSpan();
+  const el = span as unknown as HTMLElement;
+  span.setAttribute("data-h", "claude");
+  apply(el, { slug: "opus-max", text: "OM", color: "#6a4fc4", title: "server title" });
+  assert.equal(follow(el, "opus-max", "opus-max bundle · runs on claude"), true);
+  assert.equal(span.attrs.get("title"), "opus-max bundle · runs on claude");
+  assert.equal(follow(el, "", "ignored"), false, "override in flight clears at once");
+  assert.equal(carried(el), null);
+  assert.equal(span.attrs.get("data-h"), "claude");
+  assert.equal(follow(el, "opus-max", "opus-max bundle · runs on claude"), true, "rollback restores");
+  assert.deepEqual(carried(el), { slug: "opus-max", text: "OM", color: "#6a4fc4" });
+  assert.equal(follow(el, "other-bundle", "x"), false, "another bundle has no payload here");
+  assert.equal(carried(el), null);
+  const bare = fakeSpan() as unknown as HTMLElement;
+  assert.equal(follow(bare, "opus-max", "x"), false, "nothing carried, nothing to restore");
+  assert.equal(carried(bare), null);
+});
 
 test("apply paints the canonical carrier and clear removes exactly that; data-h stays", () => {
   const span = fakeSpan();

@@ -125,3 +125,56 @@ export function clear(span: HTMLElement): void {
   span.style.removeProperty("--hb-fg");
   span.removeAttribute("title");
 }
+
+/** A badge together with the bundle slug it belongs to. */
+export interface Carried extends Badge {
+  slug: string;
+}
+
+/**
+ * The custom badge a span.hb carries now, whether the server rendered it or
+ * apply() painted it; null when the span shows the default harness badge.
+ */
+export function carried(span: HTMLElement): Carried | null {
+  if (!span) return null;
+  const text = span.getAttribute("data-hb-text");
+  const color = span.style.getPropertyValue("--hb-bg").trim();
+  if (!validText(text) || !validColor(color)) return null;
+  return { slug: span.getAttribute("data-tier-bundle") || "", text: text as string, color };
+}
+
+/**
+ * Shows badge for slug on span when both are valid, else the default harness
+ * badge. Surfaces that rebuild from JSON call it on every update: it writes
+ * nothing when the span already shows the wanted state. Returns whether a
+ * custom badge is shown.
+ */
+export function sync(span: HTMLElement, slug: unknown, badge: unknown, title?: string): boolean {
+  if (!span) return false;
+  const s = typeof slug === "string" ? slug : "";
+  if (!s || !SLUG.test(s) || !valid(badge)) {
+    if (span.getAttribute("data-tier-bundle") !== null || span.getAttribute("data-hb-text") !== null) clear(span);
+    return false;
+  }
+  const cur = carried(span);
+  if (cur && cur.slug === s && cur.text === badge.text && cur.color.toLowerCase() === badge.color.toLowerCase() &&
+    (span.getAttribute("title") || "") === (title || "")) return true;
+  return apply(span, { slug: s, text: badge.text, color: badge.color, title });
+}
+
+const followed = new WeakMap<HTMLElement, Carried>();
+
+/**
+ * Keeps a server-rendered carrier in step with live session state that names
+ * only the bundle slug (no badge payload): an empty or different slug shows
+ * the default badge at once, and the same slug restores the badge the span
+ * last carried, so a cancelled or failed override brings it back without a
+ * fetch. The next server render of the span is authoritative.
+ */
+export function follow(span: HTMLElement, slug: unknown, title?: string): boolean {
+  if (!span) return false;
+  const cur = carried(span);
+  if (cur && cur.slug) followed.set(span, cur);
+  const memo = followed.get(span);
+  return sync(span, slug, memo && memo.slug === slug ? memo : null, title);
+}
