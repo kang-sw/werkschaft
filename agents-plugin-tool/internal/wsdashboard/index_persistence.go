@@ -79,7 +79,14 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		}
 		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
-		cold := !eff.Live(now) && !row.CachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
+		parked := x.opts.OwnedParked != nil && x.opts.OwnedParked(id)
+		coldReg, cachedLive := eff, row.CachedLive
+		if parked {
+			// CachedLive includes the previous daemon's owned heartbeat, even for
+			// processless parked children. Neither projection proves activity.
+			coldReg, cachedLive, owned = x.withClosedAt(reg), false, false
+		}
+		cold := !coldReg.Live(now) && !cachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
 		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
