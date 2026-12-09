@@ -608,16 +608,6 @@
         "touched_at": "2026-12-09T09:30:12Z"
       }
     },
-    "261209-feat-worktree-acquire-lock-split-and-diagnostics": {
-      "registered_at": "2026-12-09T06:34:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T09:32:17Z"
-      }
-    },
     "261209-feat-ws-exec-locked-wave2d-windows-remote-tunnel-links-and-guard": {
       "registered_at": "2026-12-09T05:24:47Z",
       "lease": {
