@@ -119,12 +119,14 @@ func clearWorktreeProvisionLock(adminDir, token string) error {
 	return removeWorktreeProvisionFile(filepath.Join(adminDir, "locked"))
 }
 
-func clearBareFreshWorktreeLock(adminDir string) error {
+// Only the fresh attempt calls this while it still owns the global locks.
+// Git versions use either an empty reason or this default for add --lock.
+func clearFreshWorktreeAddLock(adminDir string) error {
 	present, provisioning, _, reason, err := inspectWorktreeGitLock(adminDir)
 	if err != nil {
 		return err
 	}
-	if !present || provisioning || reason != "" {
+	if !present || provisioning || (reason != "" && reason != "added with --lock") {
 		return nil
 	}
 	return removeWorktreeProvisionFile(filepath.Join(adminDir, "locked"))
@@ -546,7 +548,7 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 			}
 		}
 		if freshAdded && adminDir != "" {
-			if e := clearBareFreshWorktreeLock(adminDir); e != nil {
+			if e := clearFreshWorktreeAddLock(adminDir); e != nil {
 				cleanupErrors = append(cleanupErrors, e)
 			}
 		}
@@ -569,19 +571,40 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 			return res, unclaim, e
 		}
 		wtPath = filepath.Join(poolRoot, stem)
+		for _, entry := range entries {
+			if pathsEqual(entry.Path, wtPath) {
+				return res, unclaim, fmt.Errorf("worktree.acquire: fresh path %s is already registered", wtPath)
+			}
+		}
+		// Git names the linked admin directory after this basename when it is
+		// free. Establish ownership of both names before add: cancellation can
+		// leave an admin directory before the checkout's .git file is written.
+		freshAdmin := filepath.Join(commonDir, "worktrees", stem)
+		if _, e := os.Lstat(freshAdmin); !errors.Is(e, os.ErrNotExist) {
+			return res, unclaim, fmt.Errorf("worktree.acquire: fresh admin path %s is unavailable: %v", freshAdmin, e)
+		}
+		if e := os.Mkdir(wtPath, 0o755); e != nil {
+			return res, unclaim, fmt.Errorf("worktree.acquire: reserve fresh path %s: %w", wtPath, e)
+		}
+		adminDir, freshAdded = freshAdmin, true
 		if _, e := wtRun(ctx, runner, root, noSubmoduleRecurse("worktree", "add", "--detach", "--no-checkout", "--lock", wtPath, base)...); e != nil {
+			// An Output wrapper can report failure after Git completed. Prefer
+			// its actual registration, even if Git chose a suffixed admin name.
+			if addedAdmin := wsgit.WorktreeAdminDirNoSpawn(wtPath); addedAdmin != "" {
+				adminDir = addedAdmin
+			}
 			return res, unclaim, e
 		}
-		freshAdded = true
 		if afterFreshWorktreeAdd != nil {
 			afterFreshWorktreeAdd(wtPath)
 		}
 	}
 	res.Path = wtPath
-	adminDir, err = resolveWorktreeProvisionAdmin(ctx, runner, wtPath)
-	if err != nil {
-		return res, unclaim, err
+	resolvedAdmin, resolveErr := resolveWorktreeProvisionAdmin(ctx, runner, wtPath)
+	if resolveErr != nil {
+		return res, unclaim, resolveErr
 	}
+	adminDir = resolvedAdmin
 	if !res.Reused {
 		flockCtx, cancel := context.WithTimeout(waitCtx, worktreeFreshFlockTimeout)
 		freshLock, e := worktreeReleaseLock(flockCtx, runner, wtPath)

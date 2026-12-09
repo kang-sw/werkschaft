@@ -377,7 +377,7 @@ func (s *Server) handleWorktreeList(ctx context.Context, id json.RawMessage, arg
 		return toolTextResponse(id, "", fmt.Errorf("worktree.list: %w", err))
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), entry.root, poolRV.Value)
-	result, err := listPoolWorktrees(ctx, s.gitRunner(), entry.root, poolRV.Value, s.sessions.recordMtime, worktreeListRuntime{Occupancy: s.worktreeOccupancy, ActiveJobs: s.worktreeActiveExecJobs})
+	result, err := listPoolWorktrees(ctx, s.gitRunner(), entry.root, poolRV.Value, s.sessions.recordMtime, worktreeListRuntime{Occupancy: s.worktreeOccupancySnapshot, ActiveJobs: s.worktreeActiveExecJobs})
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
