@@ -167,10 +167,10 @@
     "wiki.update": "e90b57ba0f723b076edd585f023f60978576f76b0fb3b5391abc4cfadae1c621",
     "workflow_manual": "ff2eece223a73f19ed8923314992ddb64dd59a5661f16665bc5887439076d019",
     "workflow_state": "a6f28317679eebc40602d24f4d154082faafa9c991365016d872032645c7a769",
-    "worktree.acquire": "252068bc1a23f1a358e7354a744640df1a98db08b85c17e87f3f1725b5d60935",
-    "worktree.list": "7cd1b337b0f5a90adc77bf8c82d64c7f292584adc9ff9aba0a4b31caa857b6e2",
+    "worktree.acquire": "b13dd965ea2b4edcb5f9ba52129bc851024b96fbee175676697d8e0e80f5da04",
+    "worktree.list": "ab6a000a96a8734f4233797b095a408f5cddc54cf30459ab50f0cd844497e5dc",
     "worktree.release": "98df903ba7bb7e21a0a656b0bc6243038709dc7c56204423cd5dd3c298f6a4d6",
-    "worktree.remove": "1ffcb9459c24c7d06f8d494fb66a2e5c419d42495f0170e5fc73efafff603b16"
+    "worktree.remove": "7c33ac66d54aafd14e793bce9cc93cb9c6262b0cc41bfb8ee5e34f23628640f5"
   },
   "detail_text_sha256": {
     "agenda.clear": "641a10e2c9cb1520fec5b56c76e7e8edb3e1b117e2d4673e3e9a97227efe3c9e",
@@ -339,10 +339,10 @@
     "wiki.update": "b5f4e2f37dfe8d33e7f3344bb7910f7c3376a2073f0e847f90fc9b3a6cc0bd2a",
     "workflow_manual": "32cc8ecddbc097bd46e5e54d4076b0ad8d3c2c0b2120c82b85e64e8b87fd2937",
     "workflow_state": "8b7c7af009d728e15de450e4830e27abdf4180b4de2c7535dad719305c3ccc14",
-    "worktree.acquire": "1dade50091b74fb03217df660a026cc9f50a7ab64bce68bb510722082e9513f7",
-    "worktree.list": "72e8585de40b287855f36c060e657d0603c0527fb375ab0f3177b7d6368b8d6b",
+    "worktree.acquire": "40763a3269a19bfcd9367a6990ac712d2f8b62ac2a35f188c499c762bdff1a92",
+    "worktree.list": "71300216cf931257caaa9e52e48bb0198c47d92337bfdc41adbe4a7476bfa004",
     "worktree.release": "e3179f974d71be3e96253c7e8bd21957f5cd70d24c067fc8edcdb358c90ab8d4",
-    "worktree.remove": "50fdb4d033b943ecd3918eb95cbe644652ca39626eaa782e68c9b1ca3e5bfd0a"
+    "worktree.remove": "179c9cd58d1a6825857f43c3d9b114c4092a9d1c831e4c7ab60fe4daf0c01f0a"
   },
   "return_types": {
     "agenda.clear": "string",

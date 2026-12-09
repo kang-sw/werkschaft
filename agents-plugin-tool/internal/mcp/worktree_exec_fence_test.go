@@ -61,8 +61,10 @@ func TestWorktreeReleaseAndRemoveRefuseWhileAnExecJobRuns(t *testing.T) {
 	if _, err := removeWorktreeFenced(ctx, runner, nil, wt.Path, "", testStaleAfter, time.Now(), lookup, fence, nil, ""); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
-	if held != 2 || lifted != 2 {
-		t.Fatalf("remove reservation held %d lifted %d", held, lifted)
+	// Removal reserves inspection/hooks, releases it before global lock
+	// entry, then independently reserves retirement.
+	if held != 3 || lifted != 3 {
+		t.Fatalf("release plus two-step remove reservation held %d lifted %d", held, lifted)
 	}
 }
 

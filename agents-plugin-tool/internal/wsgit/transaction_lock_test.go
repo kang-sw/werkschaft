@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -120,5 +121,118 @@ func TestGitTransactionLockHookReentry(t *testing.T) {
 	}
 	if got := gitIn(t, root, "status", "--porcelain"); got != "" {
 		t.Fatalf("dirty after hook: %q", got)
+	}
+}
+
+func TestGitTransactionMetadata(t *testing.T) {
+	root := t.TempDir()
+	gitIn(t, root, "init", "-q", "-b", "main")
+	path := filepath.Join(root, ".git", "ws-repo-git-tx.lock")
+	before := wsstate.FileIOCounters()
+	unlock, err := LockGitTransaction(context.Background(), ExecRunner{}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Stat(path)
+	if err != nil || held.Size() != 0 {
+		t.Fatalf("lock file: %v", err)
+	}
+	unlock()
+	unlock()
+	after := wsstate.FileIOCounters()
+	for _, kind := range []string{"create_temp", "atomic_replace", "read_file", "remove"} {
+		delta := after["file_io_"+kind] - before["file_io_"+kind]
+		t.Logf("acquire+release %s=%d", kind, delta)
+		if delta != 1 {
+			t.Fatalf("%s=%d", kind, delta)
+		}
+	}
+	current, err := os.Stat(path)
+	if err != nil || !os.SameFile(held, current) || current.Size() != 0 {
+		t.Fatalf("lock inode changed: %v", err)
+	}
+	for _, custom := range []bool{false, true} {
+		var release func()
+		if custom {
+			release, err = LockGitTransactionWithMeta(context.Background(), ExecRunner{}, root, LockHolderMeta{Operation: "custom", SessionKey: "session", Worktree: "some path", Branch: "topic"})
+		} else {
+			release, err = LockGitTransaction(context.Background(), ExecRunner{}, root)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, ok := ReadLockHolderMeta(path)
+		if !ok || meta.PID != os.Getpid() || meta.Token == "" || meta.AcquiredAt == "" {
+			t.Fatalf("metadata: %+v", meta)
+		}
+		if _, err := time.Parse(time.RFC3339, meta.AcquiredAt); err != nil {
+			t.Fatal(err)
+		}
+		if custom {
+			if meta.Operation != "custom" || meta.SessionKey != "session" || meta.Worktree != "some path" || meta.Branch != "topic" {
+				t.Fatalf("custom: %+v", meta)
+			}
+		} else if meta.Operation != "git.transaction" || meta.Worktree != root {
+			t.Fatalf("default: %+v", meta)
+		}
+		ClearLockHolderMeta(path, "other-token")
+		if _, ok := ReadLockHolderMeta(path); !ok {
+			t.Fatal("mismatch cleared holder")
+		}
+		before = wsstate.FileIOCounters()
+		_, err = lockGitTransaction(context.Background(), ExecRunner{}, root, time.Second)
+		after = wsstate.FileIOCounters()
+		t.Logf("timeout read_file=%d", after["file_io_read_file"]-before["file_io_read_file"])
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "last_observed_holder") || after["file_io_read_file"]-before["file_io_read_file"] != 1 {
+			t.Fatalf("timeout: %v", err)
+		}
+		release()
+		if _, ok := ReadLockHolderMeta(path); ok {
+			t.Fatal("metadata survived unlock")
+		}
+	}
+	for _, payload := range []string{"{", "{}"} {
+		if err := os.WriteFile(LockMetaPath(path), []byte(payload), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if FormatLockHolderMeta(path) != "" {
+			t.Fatal("corrupt metadata formatted")
+		}
+	}
+}
+
+func TestGitTransactionMetadataBestEffort(t *testing.T) {
+	root := t.TempDir()
+	gitIn(t, root, "init", "-q", "-b", "main")
+	commitFile(t, root, "seed")
+	path := filepath.Join(root, ".git", "ws-repo-git-tx.lock")
+	for _, failure := range []string{"create", "rename", "remove"} {
+		t.Run(failure, func(t *testing.T) {
+			create, rename, remove := lockMetaCreateTemp, lockMetaRename, lockMetaRemove
+			defer func() { lockMetaCreateTemp, lockMetaRename, lockMetaRemove = create, rename, remove }()
+			switch failure {
+			case "create":
+				lockMetaCreateTemp = func(string, string) (*os.File, error) { return nil, os.ErrPermission }
+			case "rename":
+				lockMetaRename = func(string, string) error { return os.ErrPermission }
+			case "remove":
+				lockMetaRemove = func(string) error { return os.ErrPermission }
+			}
+			unlock, err := LockGitTransaction(context.Background(), ExecRunner{}, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", failure)
+			unlock()
+			files, err := filepath.Glob(path + ".*.tmp")
+			if err != nil || len(files) != 0 {
+				t.Fatalf("temporary files: %v %v", files, err)
+			}
+			next, err := LockGitTransaction(context.Background(), ExecRunner{}, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next()
+		})
 	}
 }

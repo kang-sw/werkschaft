@@ -49,6 +49,8 @@ type worktreeListEntry struct {
 	// clean entry.
 	Release  string   `json:"release,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+	// RuntimeSnapshot is an observation, never authority to release/remove.
+	RuntimeSnapshot *worktreeRuntimeSnapshot `json:"runtime_snapshot,omitempty"`
 }
 
 type worktreeListLease struct {
@@ -115,6 +117,23 @@ func (r worktreeListResult) text() string {
 		} else {
 			b.WriteString("  worktree_lease: no lease record\n")
 		}
+		if snap := e.RuntimeSnapshot; snap != nil {
+			fmt.Fprintf(&b, "  runtime_snapshot (point-in-time, %s): ", snap.ObservedAt)
+			if snap.Occupants == nil {
+				b.WriteString("occupancy unknown")
+			} else {
+				fmt.Fprintf(&b, "%d occupant(s)", len(snap.Occupants))
+			}
+			if snap.ActiveJobs == nil {
+				b.WriteString("; active exec jobs unknown")
+			} else {
+				fmt.Fprintf(&b, "; active exec jobs %d", *snap.ActiveJobs)
+			}
+			fmt.Fprintf(&b, "; provisioning reserved %t\n", snap.ProvisioningReserved)
+			for _, warning := range snap.Warnings {
+				fmt.Fprintf(&b, "    warning: %s\n", warning)
+			}
+		}
 		if e.Release != "" {
 			fmt.Fprintf(&b, "  release: %s\n", e.Release)
 		}
@@ -132,7 +151,7 @@ const worktreeListConcurrency = 4
 // directory is gone, and reports facts per entry ordered by path. It is
 // read-only: key record mtimes come from keyMtime, which must not touch them.
 // runner and keyMtime must support concurrent reads.
-func listPoolWorktrees(ctx context.Context, runner wsgit.Runner, root, poolConfigValue string, keyMtime keyRecordMtimeFunc) (worktreeListResult, error) {
+func listPoolWorktrees(ctx context.Context, runner wsgit.Runner, root, poolConfigValue string, keyMtime keyRecordMtimeFunc, runtime ...worktreeListRuntime) (worktreeListResult, error) {
 	res := worktreeListResult{Worktrees: []worktreeListEntry{}}
 	if err := ctx.Err(); err != nil {
 		return res, err
@@ -167,7 +186,7 @@ func listPoolWorktrees(ctx context.Context, runner wsgit.Runner, root, poolConfi
 				if ctx.Err() != nil {
 					return
 				}
-				results[idx] = describePoolWorktree(ctx, runner, eligible[idx], keyMtime)
+				results[idx] = describePoolWorktree(ctx, runner, eligible[idx], keyMtime, runtime...)
 			}
 		}()
 	}
@@ -192,7 +211,7 @@ schedule:
 	return res, nil
 }
 
-func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEntry, keyMtime keyRecordMtimeFunc) worktreeListEntry {
+func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEntry, keyMtime keyRecordMtimeFunc, runtime ...worktreeListRuntime) worktreeListEntry {
 	out := worktreeListEntry{Path: e.Path}
 	if !e.Detached && e.Branch != "" {
 		branch := strings.TrimPrefix(e.Branch, "refs/heads/")
@@ -200,6 +219,9 @@ func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEn
 	}
 
 	adminDir, adminErr := worktreeAdminDir(ctx, runner, e.Path)
+	if len(runtime) > 0 {
+		out.RuntimeSnapshot = describeWorktreeRuntime(ctx, e, adminDir, adminErr, runtime[0])
+	}
 	var marker *worktreeMarker
 	err := adminErr
 	if err == nil {
