@@ -9,9 +9,11 @@
 //      and is never interrupted by workspace lead, session switch, or idle routines.
 //   2. Brain handoff to laptop: when Brain leaves "working", the companion puts
 //      the phone down (`phone_putdown`) and returns to the laptop steady state.
-//   3. Session switch + laptop swap & rapid-switch dizzy: `session:switch` plays
-//      `laptop_swap` (1.12s) and calls `ctx.swapLaptop()` on `clip:mark` (`swap_laptop`
-//      at 0.44s), with a safety fallback commit if preempted or if a mark is dropped.
+//   3. Session switch + laptop swap & rapid-switch dizzy: `session:switch` plays a
+//      random variant from LAPTOP_SWAP_VARIANTS (`laptop_swap` right-turn crouch 2.00s,
+//      `laptop_swap_1` center squat 1.80s, `laptop_swap_2` left-turn 2.14s) and
+//      calls `ctx.swapLaptop()` on its `swap_laptop` clip:mark, with a per-variant
+//      safety fallback commit if preempted or if a mark is dropped.
 //      4+ session switches within 4.5s commit immediately and play `dizzy` ->
 //      `dizzy_shake` -> `dizzy_recover` before settling. When Brain holds the phone or
 //      the companion is asleep/holding the phone, commits `ctx.swapLaptop()` silently
@@ -36,7 +38,9 @@ const ADDITIVE_CLIPS = new Set(["head_nod", "head_shake", "knock_startle"]);
 
 // Authoritative one-shot clip durations (ms) matching clips-v2/*.clip2.json.
 const DUR = {
-  laptop_swap: 1120,
+  laptop_swap: 2000,
+  laptop_swap_1: 1800,
+  laptop_swap_2: 2140,
   dizzy_hold: 3200,
   dizzy_shake: 360,
   dizzy_recover: 390,
@@ -53,6 +57,30 @@ const DUR = {
   wakeup_jolt: 2150,
   sleepy_startle: 4800,
 };
+
+// Laptop swap variants picked at random on session:switch (avoiding an immediate
+// repeat when more than one exists). markMs is the authored `swap_laptop` mark time;
+// the fallback commit fires a little after it if the mark event is dropped.
+const LAPTOP_SWAP_VARIANTS = [
+  { clip: "laptop_swap", ms: DUR.laptop_swap, markMs: 800 },
+  { clip: "laptop_swap_1", ms: DUR.laptop_swap_1, markMs: 640 },
+  { clip: "laptop_swap_2", ms: DUR.laptop_swap_2, markMs: 880 },
+];
+const LAPTOP_SWAP_CLIPS = new Set(["laptop_swap", ...LAPTOP_SWAP_VARIANTS.map((v) => v.clip)]);
+let lastSwapVariant = null;
+
+function isLaptopSwapClip(clip) {
+  return typeof clip === "string" && LAPTOP_SWAP_CLIPS.has(clip);
+}
+
+function pickLaptopSwapVariant() {
+  const pool = LAPTOP_SWAP_VARIANTS.length > 1
+    ? LAPTOP_SWAP_VARIANTS.filter((v) => v.clip !== lastSwapVariant)
+    : LAPTOP_SWAP_VARIANTS;
+  const pick = pool[Math.floor(Math.random() * pool.length)] ?? LAPTOP_SWAP_VARIANTS[0];
+  lastSwapVariant = pick.clip;
+  return pick;
+}
 
 // Persistent module-level runtime state across 20 Hz update() calls.
 const state = {
@@ -253,7 +281,7 @@ function prependRecovery(steps, { urgent = false } = {}) {
 // Steady-state loops carry activePriority 0 so any new action can transition smoothly.
 function enqueueCandidate(candidate, now, ctx) {
   if (!candidate) return false;
-  const { id, priority, steps, cooldownMs = 0, isLaptopSwap = false } = candidate;
+  const { id, priority, steps, cooldownMs = 0, isLaptopSwap = false, swapFallbackMs = SWAP_FALLBACK_MS } = candidate;
   if (!steps || !steps.length) return false;
   if (candidate.idleEpoch !== undefined && candidate.idleEpoch !== state.idleEpoch) return false;
   if (onCooldown(id, now, cooldownMs)) return false;
@@ -266,7 +294,7 @@ function enqueueCandidate(candidate, now, ctx) {
 
   // If a higher-priority action preempts an in-progress laptop_swap before its mark,
   // commit the pending laptop texture swap immediately so it is never dropped.
-  if (!isLaptopSwap && current?.clip === "laptop_swap" && state.swapPendingCommit) {
+  if (!isLaptopSwap && isLaptopSwapClip(current?.clip) && state.swapPendingCommit) {
     commitSwapIfPending(ctx, now);
   }
 
@@ -287,7 +315,7 @@ function enqueueCandidate(candidate, now, ctx) {
 
   if (isLaptopSwap) {
     state.swapPendingCommit = true;
-    state.swapFallbackAtMs = now + SWAP_FALLBACK_MS;
+    state.swapFallbackAtMs = now + swapFallbackMs;
   }
   return true;
 }
@@ -450,7 +478,7 @@ function handleSessionSwitch(payload, now, ctx) {
   }
 
   // If laptop_swap is already descending toward its swap_laptop mark, let it commit on mark.
-  if (current?.clip === "laptop_swap" && state.swapPendingCommit) {
+  if (isLaptopSwapClip(current?.clip) && state.swapPendingCommit) {
     updateTrailingSteady();
     return null;
   }
@@ -469,13 +497,15 @@ function handleSessionSwitch(payload, now, ctx) {
 
   resetIdle();
 
+  const variant = pickLaptopSwapVariant();
   return {
     id: "session_switch_swap",
     priority: 46,
     cooldownMs: 500,
     isLaptopSwap: true,
+    swapFallbackMs: variant.markMs + 360,
     steps: [
-      oneShotStep("laptop_swap", DUR.laptop_swap, { crossfadeMs: 60 }),
+      oneShotStep(variant.clip, variant.ms, { crossfadeMs: 80 }),
       laptopSteadyStep(),
     ],
   };
@@ -849,7 +879,7 @@ function advanceQueue(dt, now, ctx) {
   state.stepElapsedMs += dt;
   while (state.queue.length > 1 && cur.ms !== null && state.stepElapsedMs >= cur.ms) {
     state.stepElapsedMs -= cur.ms;
-    if (cur.clip === "laptop_swap" && state.swapPendingCommit) {
+    if (isLaptopSwapClip(cur.clip) && state.swapPendingCommit) {
       commitSwapIfPending(ctx, now);
     }
     state.queue.shift();
@@ -934,7 +964,7 @@ export function update(dtMs, events, ctx) {
 
     switch (ev.kind) {
       case "clip:mark": {
-        if (payload.clip === "laptop_swap" && payload.mark === "swap_laptop") {
+        if (isLaptopSwapClip(payload.clip) && payload.mark === "swap_laptop") {
           commitSwapIfPending(ctx, now);
         }
         break;
@@ -1111,7 +1141,7 @@ export function update(dtMs, events, ctx) {
   if (
     ctx?.pendingLaptopSwap &&
     !state.swapPendingCommit &&
-    state.queue[0]?.clip !== "laptop_swap" &&
+    !isLaptopSwapClip(state.queue[0]?.clip) &&
     now - state.lastSwapCommitMs >= 200
   ) {
     commitSwapImmediately(ctx, now);
