@@ -358,11 +358,6 @@ func TestRailAckOpenCount(t *testing.T) {
 	if row.CountRailOpen() != 2 || row.Hover.OpenAsks != 2 || row.OpenAskIDs != "1 4" {
 		t.Fatalf("row: %+v", row)
 	}
-	view := RailView{Workspaces: []RailWorkspace{{Name: "w", Path: "/w", Worktrees: []RailWorktree{{Path: "/w", Sessions: []RailRow{row}}}}}}
-	region, err := renderRailRegion(view, "en")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, "rail acknowledgement badge", string(region.HTML), `data-asks="1 4"`, `class="qbn"`, `>×2</span>`)
-
+	html := renderNamed(t, "rrow", row)
+	contains(t, "rail acknowledgement badge", html, `data-asks="1 4"`, `class="qbn"`, `>×2</span>`)
 }
