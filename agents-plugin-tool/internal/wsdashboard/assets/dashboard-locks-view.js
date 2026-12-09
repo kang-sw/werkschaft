@@ -1074,10 +1074,12 @@
   // The detail panel (content-sized, never scrolls itself): status, place and
   // badges, a localized metadata grid, the command well, strips for the notice,
   // timeout / fence note and fetch state, and the side actions.
-  // A metadata group card: the dl stacks the identity and timing cards, and
-  // each card lays its cells out on the shared column grid inside a dim wash.
+  // A metadata group card: the div.lk-d-grid stacks the identity and timing
+  // dl cards, and each card lays its cells out on the shared column grid
+  // inside a dim wash. The dl/dt/dd pairing stays a direct WHATWG child so
+  // the markup validates.
   function lkDCard(parent) {
-    return parent.appendChild(lkEl("div", "lk-d-card"));
+    return parent.appendChild(lkEl("dl", "lk-d-card"));
   }
   function lkDCell(grid, label, wide) {
     var f = grid.appendChild(lkEl("div", "lk-d-f" + (wide ? " is-wide" : "")));
@@ -1145,7 +1147,7 @@
     hd.appendChild(lkEl("span", "lk-d-fold", lkT("js.lk.d.fold")));
     var cb = hd.appendChild(lkBtn("lk-d-close", lkT("js.lk.d.close"), "x"));
     cb.setAttribute("data-act", "close");
-    var main = I.appendChild(lkEl("div", "lk-d-main")), g = main.appendChild(lkEl("dl", "lk-d-grid")), v;
+    var main = I.appendChild(lkEl("div", "lk-d-main")), g = main.appendChild(lkEl("div", "lk-d-grid")), v;
     // Identity (session + worktree) and the timing fields each form one dim
     // card, so the metadata reads as two grouped blocks instead of bare cells.
     var gId = lkDCard(g), gTime = lkDCard(g);
