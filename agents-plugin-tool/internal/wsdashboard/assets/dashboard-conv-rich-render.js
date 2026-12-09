@@ -119,3 +119,4 @@
     doc.head.appendChild(s);
   }
 
+  // --- closed topics past the board cap: dashboard-conv-closed.js -----------

@@ -160,8 +160,8 @@ test("boot overview, audit, and diagrams wait for paint and separate idle slices
   c.IntersectionObserver=function(){};
   c.wbHistory={watch(_node,o){reveal=o.onChange;return {unwatch(){}};}};
   c.mermaid={};c.wbMermaid=()=>log.push("mermaid");
-  const nav=source("dashboard-conv-rich-render.js");
-  vm.runInContext(nav,c);
+  const richRender=source("dashboard-conv-rich-render.js");
+  vm.runInContext(richRender,c);
   vm.runInContext(fn("dashboard-lifecycle.js","bootSession"),c);
   c.bootSession(); c.auBootRows();
   assert.deepEqual(log,[]);
@@ -443,8 +443,8 @@ test("mermaid processed pre bypasses admission/spinner across reset, preserves m
   c.doc.head={appendChild(s){scripts.push(s);}};
   c.IntersectionObserver=function(){};
   c.q=()=>[];
-  const nav=source("dashboard-conv-rich-render.js");
-  vm.runInContext("(function(){\n"+nav+"\nwindow.__testMermaid=mermaid;\n})();",c);
+  const richRender=source("dashboard-conv-rich-render.js");
+  vm.runInContext("(function(){\n"+richRender+"\nwindow.__testMermaid=mermaid;\n})();",c);
   const runMermaid=c.__testMermaid;
 
   // 1. Synchronous watch onChange still triggers unwatch, and mid-load session reset preserves mermaidLoading.
@@ -502,8 +502,8 @@ test("mermaid async watch completion followed by session reset calls unwatch onc
   c.IntersectionObserver=function(){};
   c.q=()=>[];
   c.wbHistory={watch(_node,o){onChangeCb=o.onChange;return {unwatch(){unwatchCalls++;}};}};
-  const nav=source("dashboard-conv-rich-render.js");
-  vm.runInContext("(function(){\n"+nav+"\nwindow.__testMermaid=mermaid;\n})();",c);
+  const richRender=source("dashboard-conv-rich-render.js");
+  vm.runInContext("(function(){\n"+richRender+"\nwindow.__testMermaid=mermaid;\n})();",c);
 
   const pre=makePre("graph TD; A-->B");
   c.__testMermaid(pre);
