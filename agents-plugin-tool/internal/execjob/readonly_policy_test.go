@@ -18,6 +18,11 @@ func readOnlyLine(t *testing.T, line string) (HostedLaunch, error) {
 func TestReadOnlyShellLineAllowed(t *testing.T) {
 	for _, line := range []string{
 		"git status",
+		"git status || git diff", "git status && git diff",
+		"git status | head -n 5 || git diff",
+		"git status 2>&1 && git diff >/dev/null",
+		"git status >/dev/null || git status 2>/dev/null",
+		"git status 2>&1&&git diff",
 		"git --no-pager log --oneline -n 5",
 		"git version",
 		"git --version",
@@ -63,6 +68,11 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 
 func TestReadOnlyShellLineRefused(t *testing.T) {
 	for _, line := range []string{
+		"touch x || git status", "touch x && git status",
+		"|| git status", "git status ||", "&& git status", "git status &&",
+		"git status || && git diff", "git status && | git diff", "git status | || git diff",
+		"git status &&& git diff", "git status ||| git diff", "git status & git diff",
+		"git status 2>&1&&&git diff", "git status 2>&1 & git diff",
 		"touch x", "rm -rf x", "mv a b", "cp a b", "tee x", "awk '{print}'", "python3 -c 1", "go build ./...", "npm i", "vim x",
 		"git status; touch x", "git status && touch x", "git status || touch x", "git status &", "git status\ntouch x", "git status & touch x",
 		"echo $(touch x)", "echo `touch x`", "cat <(ls)", "cat >(tee x)", "echo $HOME", `echo "$HOME"`, `echo "$(ls)"`, "echo ${HOME}",
@@ -481,5 +491,43 @@ func TestReadOnlyShellBoundaryWhitespace(t *testing.T) {
 		if _, err := readOnlyLine(t, line); err != nil {
 			t.Errorf("%q: %v", line, err)
 		}
+	}
+}
+
+func TestReadOnlyShellBooleanReserialization(t *testing.T) {
+	env := readOnlyEnvironment(os.Environ())
+	git, err := resolveReadOnly("git", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := resolveReadOnly("head", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := shQuote(filepath.ToSlash(git))
+	h := shQuote(filepath.ToSlash(head))
+	for _, tc := range []struct {
+		line, want string
+		programs   []string
+	}{
+		{"git status||git diff", g + " 'status' || " + g + " 'diff'", []string{"git", "git"}},
+		{"git status&&git diff", g + " 'status' && " + g + " 'diff'", []string{"git", "git"}},
+		{"git status | head -n 5 || git diff && git status", g + " 'status' | " + h + " '-n' '5' || " + g + " 'diff' && " + g + " 'status'", []string{"git", "head", "git", "git"}},
+		{"git status 2>&1 && git diff >/dev/null", g + " 'status' 2>&1 && " + g + " 'diff' >/dev/null", []string{"git", "git"}},
+		{"git status 2>&1&&git diff", g + " 'status' 2>&1 && " + g + " 'diff'", []string{"git", "git"}},
+		{"git status >/dev/null || git status 2>/dev/null", g + " 'status' >/dev/null || " + g + " 'status' 2>/dev/null", []string{"git", "git"}},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			launch, err := readOnlyLine(t, tc.line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launch.Argv[len(launch.Argv)-1]; got != tc.want {
+				t.Errorf("line = %q, want %q", got, tc.want)
+			}
+			if strings.Join(launch.requestedPrograms, ",") != strings.Join(tc.programs, ",") {
+				t.Errorf("programs = %q, want %q", launch.requestedPrograms, tc.programs)
+			}
+		})
 	}
 }

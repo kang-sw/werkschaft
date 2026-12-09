@@ -398,7 +398,7 @@ type word struct {
 	text string
 }
 
-// parseReadOnlyLine parses line into pipeline segments of words and
+// parseReadOnlyLine parses line into command segments of words and
 // redirects, refusing everything outside the allowed shell subset. Nothing
 // runs and nothing is read.
 func parseReadOnlyLine(line string) ([]segment, error) {
@@ -451,16 +451,26 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 			return nil, refuse("command substitution `")
 		case '<':
 			return nil, refuse("input redirection, here-doc or process substitution <")
-		case '|':
+		case '|', '&':
+			// The ampersand in 2>&1 belongs to the redirect token.
+			if r == '&' && hasUnquotedMeta && buf.String() == "2>" {
+				buf.WriteRune(r)
+				continue
+			}
 			if err := flush(); err != nil {
 				return nil, err
 			}
-			if i+1 < len(rs) && (rs[i+1] == '|' || rs[i+1] == '&') {
-				return nil, refuse("control operator %c%c", r, rs[i+1])
+			op := string(r)
+			if i+1 < len(rs) && rs[i+1] == r {
+				op += string(r)
+				i++
+			} else if r == '&' || (i+1 < len(rs) && rs[i+1] == '&') {
+				return nil, refuse("control operator %c", r)
 			}
 			if len(cur.words) == 0 {
 				return nil, refuse("empty pipeline segment")
 			}
+			cur.operator = op
 			segs = append(segs, cur)
 			cur = segment{}
 			start = true
@@ -479,7 +489,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 			if start {
 				return nil, refuse("unquoted # (a comment)")
 			}
-		case '&', '>':
+		case '>':
 			begin()
 			hasUnquotedMeta = true
 			buf.WriteRune(r)
@@ -554,6 +564,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 }
 
 type segment struct {
+	operator  string // joins this segment to the next; empty on the final segment
 	words     []word
 	redirects []string
 }
@@ -685,8 +696,11 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 			quoted[i] = shQuote(argv[i])
 		}
 		parts = append(parts, strings.Join(append(quoted, seg.redirects...), " "))
+		if seg.operator != "" {
+			parts = append(parts, seg.operator)
+		}
 	}
-	shellArgv, err := ShellArgv(strings.Join(parts, " | "), env)
+	shellArgv, err := ShellArgv(strings.Join(parts, " "), env)
 	if err != nil {
 		return HostedLaunch{}, err
 	}
