@@ -38,8 +38,11 @@ func defaultWindowsIOHooks() windowsIOHooks {
 		openParent:    defaultOpenWindowsDir,
 		readChanges:   windows.ReadDirectoryChanges,
 		getOverlapped: windows.GetOverlappedResult,
-		cancelIO:      windows.CancelIoEx,
-		closeHandle:   windows.CloseHandle,
+		// All requests are submitted and cancelled by the watcher owner thread.
+		cancelIO: func(handle windows.Handle, _ *windows.Overlapped) error {
+			return windows.CancelIo(handle)
+		},
+		closeHandle: windows.CloseHandle,
 	}
 }
 
@@ -93,6 +96,41 @@ func platformNamespaceStart(dir string, invalid func()) (func(), error) {
 }
 
 func startWindowsWithHooks(dir string, changed func(string), failed func(), hooks windowsIOHooks, namespace ...bool) (func(), error) {
+	type started struct {
+		w   *windowsWatcher
+		err error
+	}
+	ready := make(chan started)
+	go func() {
+		// CancelIoEx can wait for another thread's cancellation APC while that
+		// thread is blocked in synchronous pipe I/O. Keep submission, rearming,
+		// cancellation and draining on one owner thread so CancelIo only has to
+		// cancel this thread's directory requests.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		w, err := newWindowsWatcher(dir, changed, failed, hooks, namespace...)
+		ready <- started{w, err}
+		if err == nil {
+			w.run()
+		}
+	}()
+	result := <-ready
+	if result.err != nil {
+		return nil, result.err
+	}
+	w := result.w
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			w.signalStop()
+			<-w.done
+		})
+	}, nil
+}
+
+// newWindowsWatcher runs on the same owner thread as run, including all
+// cancellation and completion draining on partial startup failure.
+func newWindowsWatcher(dir string, changed func(string), failed func(), hooks windowsIOHooks, namespace ...bool) (*windowsWatcher, error) {
 	dirNotifyMask := uint32(windowsNotifyFilter)
 	if len(namespace) > 0 && namespace[0] {
 		dirNotifyMask = windowsParentNotifyFilter
@@ -201,16 +239,7 @@ func startWindowsWithHooks(dir string, changed func(string), failed func(), hook
 		}
 	}
 
-	go w.run()
-
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			w.signalStop()
-			<-w.done
-		})
-	}
-	return stop, nil
+	return w, nil
 }
 
 func validHandle(h windows.Handle) bool {
@@ -252,12 +281,7 @@ func (w *windowsWatcher) signalStop() {
 	if validHandle(w.stopEvent) {
 		_ = windows.SetEvent(w.stopEvent)
 	}
-	if w.dir.pending && validHandle(w.dir.h) {
-		_ = w.io.cancelIO(w.dir.h, w.dir.overlap)
-	}
-	if w.parent.pending && validHandle(w.parent.h) {
-		_ = w.io.cancelIO(w.parent.h, w.parent.overlap)
-	}
+	// The owner wakes, cancels and drains before closing any resources.
 	w.mu.Unlock()
 }
 

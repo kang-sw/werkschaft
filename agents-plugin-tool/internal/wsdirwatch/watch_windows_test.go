@@ -276,8 +276,9 @@ func TestWindowsStartupFailureAfterArmDirDrainsDirBeforeClosing(t *testing.T) {
 	}
 
 	var (
-		armedDirH  windows.Handle
-		armedEvent windows.Handle
+		armedDirH   windows.Handle
+		armedEvent  windows.Handle
+		ownerThread uint32
 	)
 	injected := errors.New("injected parent open failure")
 	hooks := defaultWindowsIOHooks()
@@ -288,14 +289,19 @@ func TestWindowsStartupFailureAfterArmDirDrainsDirBeforeClosing(t *testing.T) {
 	hooks.readChanges = func(h windows.Handle, buf *byte, bufLen uint32, watchSubtree bool, notifyFilter uint32, bytesReturned *uint32, overlapped *windows.Overlapped, completionRoutine uintptr) error {
 		armedDirH = h
 		armedEvent = overlapped.HEvent
+		ownerThread = windows.GetCurrentThreadId()
 		record("armDir")
 		return windows.ReadDirectoryChanges(h, buf, bufLen, watchSubtree, notifyFilter, bytesReturned, overlapped, completionRoutine)
 	}
+	cancelIO := hooks.cancelIO
 	hooks.cancelIO = func(h windows.Handle, overlap *windows.Overlapped) error {
+		if tid := windows.GetCurrentThreadId(); tid != ownerThread {
+			t.Errorf("startup cancellation thread=%d; want submitting thread=%d", tid, ownerThread)
+		}
 		if h == armedDirH {
 			record("cancelDir")
 		}
-		return windows.CancelIoEx(h, overlap)
+		return cancelIO(h, overlap)
 	}
 	hooks.getOverlapped = func(h windows.Handle, overlap *windows.Overlapped, qty *uint32, wait bool) error {
 		err := windows.GetOverlappedResult(h, overlap, qty, wait)
