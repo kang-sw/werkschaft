@@ -8,6 +8,7 @@ import type { FixtureNode } from "./ui-fixture.test.ts";
 import { createChat } from "./ui-chat.ts";
 import { roomStrings } from "./ui-strings-rooms.ts";
 import { translator } from "./ui-strings.ts";
+import { css } from "./ui-styles.ts";
 
 const hosts: HostRecord[] = [
   { host_id: "pc", host_name: "Office PC", relay_url: "", is_local: false, status: "paired", last_seq: 0, updated_at: "" },
@@ -169,18 +170,50 @@ test("group agent bubbles show the full session path above the sender line, incl
   assert.match(rows[1]!.dataset.meta!, /^Worker · /);
   assert.equal(path(2)?.textContent, "Lab Box");
   assert.match(rows[2]!.dataset.meta!, /^Ghost · /);
-  assert.equal(path(3), null); assert.equal(rows[3]!.dataset.path, "");
-  assert.equal(path(4), null); assert.match(rows[4]!.dataset.meta!, /^나|^Me|^You/);
+  assert.ok(path(3)!.hidden); assert.equal(rows[3]!.dataset.path, "");
+  assert.ok(path(4)!.hidden); assert.match(rows[4]!.dataset.meta!, /^나|^Me|^You/);
   assert.ok(!rows[0]!.getAttribute("aria-label")!.startsWith("\n"));
   assert.match(rows[0]!.getAttribute("aria-label")!, /^Office PC \/ project \/ develop\nResearch · /);
   m.chat.update(group({ fanout_mode: "daemon" }), msgs, d);
-  assert.equal(m.root.querySelectorAll(".rc-msg-path").length, 3);
+  assert.equal(m.root.querySelectorAll(".rc-msg-path").filter((n) => !n.hidden).length, 3);
+});
+
+test("message body text stays in the bubble apart from head and receipt, and the head/receipt are unselectable", () => {
+  const m = mount("en", { eligible: true });
+  const d = { contacts: [contact, peer], hosts };
+  m.chat.update(group({ fanout_mode: "daemon" }), [message({ event_id: "b", host_id: "pc", session_reply_id: "agent", text: "plain body" })], d);
+  const row = find(m.root, ".rc-msg-row");
+  assert.equal(find(row, ".rc-msg-bubble").textContent, "plain body");
+  assert.equal(find(row, ".rc-msg-path").textContent, "Office PC / project / develop");
+  assert.ok(find(row, ".rc-msg-head").getAttribute("aria-hidden") === "true" && find(row, ".rc-msg-receipt").getAttribute("aria-hidden") === "true");
+  assert.ok(!find(row, ".rc-msg-bubble").textContent.includes("Office PC"));
+  const none = (selector: string) => new RegExp(`${selector.replace(/\./g, "\\.")}\\s*(?:,[^{]*)?\\{[^}]*user-select:none`).test(css);
+  assert.ok(none(".rc-msg-head")); assert.ok(none(".rc-msg-receipt"));
+});
+
+test("keyed re-render of one event id moves across text, markdown, badges and path presence", () => {
+  const m = mount("en", { eligible: true });
+  const base = { event_id: "k", host_id: "pc", session_reply_id: "agent", display_only: true, sender_label: "메인" };
+  const render = (extra: Partial<ChatMessage>, d = data) => { m.chat.update(group({ fanout_mode: "daemon" }), [message({ ...base, ...extra })], d); return find(m.root, ".rc-msg-row"); };
+  let row = render({ text: "plain" }, { contacts: [], hosts });
+  const first = row;
+  assert.equal(find(row, ".rc-msg-bubble").textContent, "plain"); assert.equal(find(row, ".rc-msg-path").textContent, "Office PC");
+  row = render({ text: "**bold** md", stop_reason: "hop_limit", forwarding_stopped: true }, data);
+  assert.equal(row, first);
+  assert.equal(find(row, ".rc-msg-path").textContent, "Office PC / project / develop");
+  assert.equal(row.querySelectorAll(".rc-msg-badge").length, 1);
+  assert.ok(!find(row, ".rc-msg-path").hidden);
+  row = render({ text: "plain again" }, { contacts: [], hosts: [] });
+  assert.equal(find(row, ".rc-msg-bubble").textContent, "plain again");
+  assert.equal(row.querySelectorAll(".rc-msg-badge").length, 0);
+  assert.ok(find(row, ".rc-msg-path").hidden); assert.equal(row.dataset.path, "");
+  assert.equal(m.root.querySelectorAll(".rc-msg-row").length, 1);
 });
 
 test("1:1 DM bubbles render no session path line", () => {
   const m = mount("en", { eligible: true });
   m.chat.update({ ...room, read_only: false, section: "active" }, [message({ conv_id: "room", host_id: "pc", session_reply_id: "agent" }), message({ event_id: "h", role: "human" })], data);
-  assert.equal(m.root.querySelectorAll(".rc-msg-path").length, 0);
+  assert.equal(m.root.querySelectorAll(".rc-msg-path").filter((n) => !n.hidden).length, 0);
   assert.equal(find(m.root, ".rc-msg-row").dataset.path, "");
 });
 

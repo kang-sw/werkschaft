@@ -13,7 +13,7 @@ export const css = `
 
 .rc-avatar[data-host-colored="true"],.rc-badge[data-host-colored="true"],.rc-member-pill .rc-hb {background:color-mix(in srgb,var(--rc-host-color) 20%,var(--wb-card));color:var(--wb-fg)}
 .rc-member-pill[data-host-colored="true"] {background:color-mix(in srgb,var(--rc-host-color) 14%,var(--wb-card))}
-.rc-msg-row[data-host-colored="true"]::before,.rc-ab-host[data-host-colored="true"] .rc-ab-toggle {color:color-mix(in srgb,var(--rc-host-color) 65%,var(--wb-fg))}
+.rc-msg-row[data-host-colored="true"] .rc-msg-meta,.rc-ab-host[data-host-colored="true"] .rc-ab-toggle {color:color-mix(in srgb,var(--rc-host-color) 65%,var(--wb-fg))}
 .rc-member-spinner {width:11px;height:11px;flex:none;border-radius:50%;border:2px solid color-mix(in srgb,var(--rc-host-color) 25%,transparent);border-top-color:var(--wb-fg);animation:rc-member-spin 1s linear infinite;contain:layout style;will-change:transform}
 @keyframes rc-member-spin {to {transform:rotate(1turn)}}
 .rc-root[data-motion-paused="true"] .rc-member-spinner {animation-play-state:paused}
@@ -110,16 +110,17 @@ export const css = `
 .rc-member-text {max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-member-remove {border-radius:50%;padding:0 3px}
 .rc-messages {display:flex;flex-direction:column;gap:10px;padding:14px;overflow-y:auto;overflow-x:hidden;min-height:0;flex:1;overflow-anchor:auto}
-.rc-msg-row {max-width:86%;display:flex;flex-direction:column;gap:4px;align-self:flex-start;contain:style;flex-shrink:0;padding:9px 12px;border-radius:12px;background:var(--wb-surface-2);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
-.rc-msg-row::before {content:attr(data-meta);font-size:10.5px;color:var(--wb-subtle-fg);font-variant-numeric:tabular-nums;white-space:normal}
-.rc-msg-row::after {content:attr(data-receipt);font-size:10.5px;color:var(--wb-warn);white-space:normal}
-.rc-msg-human {align-self:flex-end;background:color-mix(in srgb,var(--wb-accent) 18%,var(--wb-surface-1))}
-.rc-msg-system,.rc-msg-divider {align-self:center;max-width:95%;color:var(--wb-muted-fg);font-size:11px;text-align:center}
-.rc-msg-meta {font-size:10.5px;color:var(--wb-subtle-fg);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.rc-msg-bubble {padding:9px 12px;border-radius:12px;background:var(--wb-surface-2);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
+.rc-msg-row {max-width:86%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px;align-self:flex-start;contain:style;flex-shrink:0;overflow-wrap:anywhere;font-size:12.5px}
+.rc-msg-human {align-self:flex-end;align-items:flex-end}
+.rc-msg-system,.rc-msg-divider {align-self:center;align-items:center;max-width:95%;color:var(--wb-muted-fg);font-size:11px;text-align:center}
+.rc-msg-head {display:flex;flex-direction:column;gap:1px;min-width:0;max-width:100%;padding:0 4px;user-select:none;-webkit-user-select:none}
+.rc-msg-human .rc-msg-head,.rc-msg-human .rc-msg-receipt {align-items:flex-end;text-align:right}
+.rc-msg-path {display:block;max-width:100%;font-size:10px;line-height:1.3;color:var(--wb-muted-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-msg-meta {display:block;max-width:100%;font-size:10.5px;line-height:1.4;color:var(--wb-subtle-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.rc-msg-path[hidden],.rc-msg-receipt[hidden] {display:none}
+.rc-msg-bubble {display:flex;flex-direction:column;gap:4px;max-width:100%;min-width:0;padding:9px 12px;border-radius:12px;background:var(--wb-surface-2);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
 .rc-msg-human .rc-msg-bubble {background:color-mix(in srgb,var(--wb-accent) 18%,var(--wb-surface-1))}
-.rc-msg-divider .rc-msg-bubble {background:transparent}
-.rc-msg-receipt {font-size:10.5px;color:var(--wb-warn);overflow-wrap:anywhere}
+.rc-msg-receipt {max-width:100%;padding:0 4px;font-size:10px;line-height:1.3;color:var(--wb-warn);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none}
 .rc-flush-bar,.rc-loop-banner {padding:9px 14px;background:color-mix(in srgb,var(--wb-accent) 14%,transparent);display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;flex-shrink:0}
 .rc-loop-banner {background:color-mix(in srgb,var(--wb-warn) 14%,transparent)}
 .rc-composer {padding:10px 14px 12px;display:flex;gap:8px;align-items:flex-end;flex-shrink:0}
@@ -404,13 +405,12 @@ export const css = `
 .rc-chat-title {font-size:13.5px;font-weight:800}
 .rc-chat-subtitle {font-size:11px}
 .rc-member-pill {background:var(--wb-surface-2);box-shadow:none;padding:2px 7px 2px 4px}
-.rc-messages {padding:30px 16px 24px;gap:30px}
-.rc-msg-row {position:relative;display:block;max-width:82%;padding:9px 13px;border-radius:14px;border-top-left-radius:4px;background:var(--wb-surface-1);box-shadow:var(--wb-shadow);line-height:1.5}
-.rc-msg-row::before {position:absolute;bottom:calc(100% + 3px);left:4px;right:0;content:attr(data-meta);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rc-msg-row::after {position:absolute;top:calc(100% + 3px);left:4px;right:0;content:attr(data-receipt);font-size:10px;line-height:1.3}
-.rc-msg-human {border-top-left-radius:14px;border-top-right-radius:4px;background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-surface-1))}
-.rc-msg-human::before,.rc-msg-human::after {text-align:right}
-.rc-msg-divider,.rc-msg-system {border-radius:999px;padding:4px 11px;background:var(--wb-surface-2);box-shadow:none}
+.rc-messages {padding:18px 16px 24px;gap:16px}
+.rc-msg-row {max-width:82%;line-height:1.5}
+.rc-msg-bubble {padding:9px 13px;border-radius:14px;border-top-left-radius:4px;background:var(--wb-surface-1);box-shadow:var(--wb-shadow)}
+.rc-msg-human .rc-msg-bubble {border-top-left-radius:14px;border-top-right-radius:4px;background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-surface-1))}
+.rc-msg-system .rc-msg-bubble {border-radius:999px;padding:4px 11px;background:var(--wb-surface-2);box-shadow:none}
+.rc-msg-row.rc-msg-divider,.rc-msg-row.rc-msg-gap {border-radius:999px;padding:4px 11px;background:var(--wb-surface-2);box-shadow:none}
 .rc-new-room-dropzone {border:0;border-radius:10px;background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-surface-1))}
 .rc-ab-session-row {background:transparent!important}
 .rc-ab-session-row:hover {background:var(--wb-surface-3)!important}

@@ -54,7 +54,8 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
     else element.scrollTop = element.scrollHeight;
   }
   let roomId: string | undefined;
-  const badges = new WeakMap<HTMLElement, HTMLElement>(); const paths = new WeakMap<HTMLElement, HTMLElement>();
+  interface RowView { path: HTMLElement; meta: HTMLElement; bubble: HTMLElement; receipt: HTMLElement; badge?: HTMLElement }
+  const views = new WeakMap<HTMLElement, RowView>();
   return { element, scrollToBottom, nearBottom,
     destroy() { if (frame !== undefined) doc.defaultView?.cancelAnimationFrame(frame); },
     update(messages: ChatMessage[], room: ConversationRecord, data: ChatData) {
@@ -87,18 +88,34 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
         row.dataset.meta = message.role === "divider" || gapMarker ? "" : `${sender} · ${time}`;
         row.title = message.ts;
         row.dataset.path = path;
-        badges.get(row)?.remove(); badges.delete(row); paths.get(row)?.remove(); paths.delete(row);
-        if (message.role === "divider") setText(row, t("응답 없이 작업이 완료되었습니다"));
-        else if (gapMarker) { setText(row, t("이 기기에서 이전 메시지를 볼 수 없습니다")); delete row.dataset.markdown; }
-        else if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(row, message.text); delete row.dataset.markdown; }
-        else if (row.dataset.markdown !== message.text) {
-          row.textContent = ""; row.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
+        // Dividers and gap notices are bare pills; every other row is head / bubble / receipt in normal flow.
+        let view = views.get(row);
+        if (message.role === "divider" || gapMarker) {
+          if (view) { row.textContent = ""; views.delete(row); }
+          setText(row, message.role === "divider" ? t("응답 없이 작업이 완료되었습니다") : t("이 기기에서 이전 메시지를 볼 수 없습니다")); delete row.dataset.markdown;
+          row.dataset.receipt = receipt;
+          row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
+          return;
         }
-        cards?.render(row, message);
-        if (status) { const badge = el(doc, "span", "rc-msg-badge", status); badges.set(row, badge); row.append(badge); }
+        if (!view) {
+          row.textContent = ""; delete row.dataset.markdown;
+          view = { path: el(doc, "span", "rc-msg-path"), meta: el(doc, "span", "rc-msg-meta"), bubble: el(doc, "div", "rc-msg-bubble"), receipt: el(doc, "div", "rc-msg-receipt") };
+          const head = el(doc, "div", "rc-msg-head"); head.setAttribute("aria-hidden", "true"); head.append(view.path, view.meta);
+          view.receipt.setAttribute("aria-hidden", "true");
+          row.append(head, view.bubble, view.receipt); views.set(row, view);
+        }
+        const bubble = view.bubble;
+        setText(view.path, path); view.path.hidden = !path; view.path.title = path;
+        setText(view.meta, row.dataset.meta); setText(view.receipt, receipt); view.receipt.hidden = !receipt;
+        view.badge?.remove(); view.badge = undefined;
+        if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(bubble, message.text); delete row.dataset.markdown; }
+        else if (row.dataset.markdown !== message.text) {
+          bubble.textContent = ""; bubble.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
+        }
+        cards?.render(row, message, bubble);
+        if (status) { view.badge = el(doc, "span", "rc-msg-badge", status); bubble.append(view.badge); }
         row.dataset.receipt = receipt;
-        row.setAttribute("aria-label", `${path ? `${path}\n` : ""}${row.dataset.meta}\n${row.textContent}\n${receipt}`);
-        if (path) { const line = el(doc, "span", "rc-msg-path", path); line.title = path; line.setAttribute("aria-hidden", "true"); paths.set(row, line); row.append(line); }
+        row.setAttribute("aria-label", `${path ? `${path}\n` : ""}${row.dataset.meta}\n${bubble.textContent}\n${receipt}`);
       });
       cards?.sweep(element);
       if (stick) scrollToBottom();

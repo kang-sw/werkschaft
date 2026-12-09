@@ -89,13 +89,14 @@ test("real timeline appending one message creates exactly one element, removes z
   timeline.update(records, room, data); const nodes = [...container.children]; const before = created;
   nodes.forEach((node) => { node.updates = 0; });
   records.push(message(50)); timeline.update(records, room, data);
-  assert.equal(created - before, 1); assert.equal(container.removals, 0); assert.equal(container.moves, 0);
+  // One message = article + head, path, meta, bubble and receipt nodes.
+  assert.equal(created - before, 6); assert.equal(container.removals, 0); assert.equal(container.moves, 0);
   nodes.forEach((node, index) => { assert.equal(container.children[index], node); assert.equal(node.updates, 0); });
-  assert.equal(nodes[0]?.textContent, records[0]?.text);
+  assert.equal(nodes[0]?.children[1]?.textContent, records[0]?.text);
   container.children.forEach((node) => { node.updates = 0; });
   const receipt = records[23]!.receipts[0]!; receipt.status = "consumed_by_cli"; receipt.updated_at = "2"; records[23]!.updated_at = "2";
   timeline.update(records, room, data);
-  assert.equal(created - before, 1); assert.equal(container.removals, 0);
+  assert.equal(created - before, 6); assert.equal(container.removals, 0);
   container.children.forEach((node, index) => assert.equal(node.updates, index === 23 ? 1 : 0));
   assert.equal(container.children[23]?.dataset.receipt, "CLI 수신 확인");
 });
@@ -401,7 +402,11 @@ test("rejected receipts preserve transport hints and safely display future reaso
       const row = (timeline.element as unknown as StubNode).children[0]!;
       assert.equal(row.dataset.receipt, `${base} (${reason})`);
       assert.ok(row.attributes["aria-label"]!.includes(`${base} (${reason})`));
-      assert.equal(row.children.length, 0);
+      const [head, bubble, receipt] = row.children;
+      assert.equal(row.children.length, 3);
+      assert.equal(receipt!.textContent, `${base} (${reason})`);
+      for (const node of [bubble!, receipt!]) assert.equal(node.children.length, 0, "reason text is never parsed as markup");
+      assert.equal(head!.children.length, 2);
     }
   }
 });

@@ -4,9 +4,7 @@ export const roomsCSS = `
 .rc-room-mode[data-mode="daemon"] .rc-room-mode-label {background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-surface-2));color:var(--wb-fg)}
 .rc-room-mode-note {flex-basis:100%;margin:0;color:var(--wb-muted-fg);line-height:1.45;overflow-wrap:anywhere}
 .rc-msg-badge {display:inline-block;align-self:flex-start;margin-top:5px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--wb-warn) 14%,var(--wb-surface-2));color:var(--wb-fg);font-size:10.5px;font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
-.rc-msg-row[data-path]:not([data-path=""]) {margin-top:14px}
-.rc-msg-row .rc-msg-path {position:absolute;left:4px;bottom:calc(100% + 19px);width:max-content;min-width:calc(100% - 4px);max-width:min(320px,70vw);font-size:10px;line-height:1.3;font-weight:500;color:var(--wb-muted-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rc-msg-gap {color:var(--wb-subtle-fg);background:transparent;box-shadow:none;font-style:italic}
+.rc-msg-row.rc-msg-gap {color:var(--wb-subtle-fg);background:transparent;box-shadow:none;font-style:italic}
 .rc-conv-muted {display:inline-grid;flex:none;place-items:center;color:var(--wb-subtle-fg)}
 .rc-conv-muted .rc-icon {width:13px;height:13px}
 .rc-settings-subheading {margin:4px 0 0;font-size:11px;font-weight:800;color:var(--wb-muted-fg)}

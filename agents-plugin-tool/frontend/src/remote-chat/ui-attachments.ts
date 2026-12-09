@@ -88,7 +88,8 @@ export function createAttachmentCards(doc: Document, t: Translate, viewer: Attac
   }
 
   return {
-    render(row: HTMLElement, message: ChatMessage) {
+    /** `row` keys the lease; the card list is placed inside `into` (default: the row itself). */
+    render(row: HTMLElement, message: ChatMessage, into: HTMLElement = row) {
       const list = message.attachments ?? [];
       const key = JSON.stringify([message.host_id ?? "", list]);
       const prior = rows.get(row);
@@ -100,7 +101,7 @@ export function createAttachmentCards(doc: Document, t: Translate, viewer: Attac
         view = { key, container, cards: list.map((d) => card(d, { host_id: message.host_id })) };
         container.append(...view.cards.map((c) => c.element)); rows.set(row, view);
       }
-      row.append(view.container);
+      into.append(view.container);
     },
     /** Release leases for rows the keyed timeline removed. */
     sweep(parent: Node) {
