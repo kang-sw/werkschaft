@@ -38,7 +38,8 @@ async function run(browser, lang) {
   assert.equal(await tooltip.locator('.tt-native').count(), 1);
   assert.equal(await tooltip.locator('.tt-life time').count(), 1, 'a running native row shows its start only');
   assert.equal(await tooltip.locator('.tt-unknown').count(), 0);
-  assert(!(await tooltip.locator('.tt-meta').innerText()).trim().startsWith('\u00b7'), 'no orphan leading separator in the tooltip meta');
+  assert.equal(await tooltip.getAttribute('data-card'), 'agent', 'a native row uses the agent card');
+  assert(!(await tooltip.locator('.v-stats').innerText()).trim().startsWith('\u00b7'), 'no orphan leading separator in the card stats');
   await frame.waitForTimeout(150);
   if (shots) {
     const island = await frame.locator('#agisland').boundingBox();

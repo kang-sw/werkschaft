@@ -451,6 +451,15 @@ type Agent struct {
 	Alive   bool `json:"alive,omitempty"`
 	// HoldingShell is the live HUD label hint for an exclusively shell-held report.
 	HoldingShell bool `json:"holdingShell,omitempty"`
+	// Playbook (bare stem), Role, and Authority are a daemon-spawned
+	// subagent's display-only identity for the HUD hover card, as its runner
+	// last published them; each is absent while unknown. An older reader
+	// ignores them; a reader re-projects them from the in-memory agent record
+	// and permission state when present, so a rewritten snapshot loses
+	// nothing durable.
+	Playbook  string `json:"playbook,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Authority string `json:"authority,omitempty"`
 }
 
 // Permission is a tool permission prompt the agent waits on. The approval

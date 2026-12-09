@@ -434,6 +434,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	}
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
 	view := buildSessionView(in)
+	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	if r.tiers != nil {
 		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
 			if r.index != nil {
