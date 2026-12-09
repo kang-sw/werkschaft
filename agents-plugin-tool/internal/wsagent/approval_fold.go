@@ -273,6 +273,13 @@ func (b *RootEscalationBroker) OnRootExit(root string) {
 		b.finish(e, false, "", EscalationRootExit)
 	}
 }
+
+// rootUnavailable retires only the submission whose child observed a missing
+// root. That observation may predate a fresh root process, so it cannot fence
+// root admission or retire other submissions. The root actor owns that fence.
+func (b *RootEscalationBroker) rootUnavailable(child, id string) {
+	b.removeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child && e.sub.Request.ID == id }, EscalationRootExit)
+}
 func (b *RootEscalationBroker) Cancel(child, id string) {
 	b.removeMatching(func(e *escalationEntry) bool { return e.sub.ChildConvID == child && e.sub.Request.ID == id }, EscalationCanceled)
 }

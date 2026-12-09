@@ -109,3 +109,46 @@ func TestRootEscalationRunnerChildCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestRootEscalationRunnerDelayedChildCleanupAfterRootRestart(t *testing.T) {
+	h, root, child, proc, _ := rootFoldHarness(t)
+	submitLifecycleFold(child, "old")
+	root.do(func() { root.stopProcess("") })
+	eventually(t, "old approval denied", func() bool { return len(proc.snapshot()) == 1 })
+
+	observed, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "delayed child cleanup joined", done) })
+	go func() {
+		defer close(done)
+		child.do(func() {
+			// Reproduce the post-submit dead-root observation, then hold its
+			// cleanup until the real root actor has installed a fresh process.
+			if _, alive := h.runner.rootConversationID(child.record()); alive {
+				t.Error("stopped root still alive")
+				return
+			}
+			close(observed)
+			<-release
+			h.runner.escalations.rootUnavailable(child.id, "old")
+		})
+	}()
+	wstestutil.WaitSignal(t, "child observed unavailable root", observed)
+	h.send(root.id, "restart root")
+	h.holder(root.id)
+	if id, alive := h.runner.rootConversationID(child.record()); !alive || id != root.id {
+		t.Fatal("fresh root is unavailable")
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "delayed child cleanup completed", done)
+	submitLifecycleFold(child, "fresh")
+	fresh := rootFoldPending(t, h, root)
+	if _, err := h.runner.AnswerApprovalWithNonce(root.id, fresh.ID, true, "", fresh.Nonce); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "fresh approval answered", func() bool { return len(proc.snapshot()) == 2 })
+	if answers := proc.snapshot(); answers[0].allow || !answers[1].allow || answers[1].request.ID != "fresh" {
+		t.Fatalf("answers after delayed cleanup: %+v", answers)
+	}
+}
