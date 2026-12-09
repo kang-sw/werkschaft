@@ -313,9 +313,10 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		heading := "**Your ws session_key: `" + rec.WSKey + "`**\n"
-		if !strings.Contains(string(body), heading+"Use this key in all ws tool calls.") || strings.Contains(string(body), "use this lead-scoped key only") {
-			t.Fatal("instructions did not carry the authoritative key")
+		if strings.Count(string(body), rec.WSKey) != 1 || strings.Contains(string(body), "**Your ws session_key:") ||
+			!strings.Contains(string(body), "Your ws session key is `"+rec.WSKey+"`") ||
+			!strings.Contains(string(body), "you are already authenticated, so do not mint, log in, or escalate credentials") {
+			t.Fatal("instructions did not carry the runner's authoritative key exactly once")
 		}
 		return spec, rec, string(body)
 	}

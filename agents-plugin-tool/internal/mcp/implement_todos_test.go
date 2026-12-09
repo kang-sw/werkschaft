@@ -32,8 +32,8 @@ func TestDeriveImplementTodos(t *testing.T) {
 		needReview bool
 		want       []string
 	}{
-		{false, []string{"route", "prep", "edit", "final-action-gate", "merge"}},
-		{true, []string{"route", "prep", "edit", "review", "final-action-gate", "merge"}},
+		{false, []string{"route", "edit", "final-action-gate", "merge"}},
+		{true, []string{"route", "edit", "review", "final-action-gate", "merge"}},
 	}
 	for _, tc := range cases {
 		got := deriveImplementTodosFromVerdict(implementTodoVerdict{
@@ -59,7 +59,6 @@ func TestDeriveImplementTodosFromVerdictTitles(t *testing.T) {
 		NeedReview:  true,
 	})
 	wantTitles := map[string]string{
-		"prep":   "Prep",
 		"edit":   "Edit",
 		"review": "Review (single)",
 	}
@@ -70,51 +69,25 @@ func TestDeriveImplementTodosFromVerdictTitles(t *testing.T) {
 	}
 }
 
-// TestDeriveImplementTodoInstructionsPrepGuardrails pins the reduced Prep
-// preamble: the project-declared binding anchor (a generic hook, omitted
-// entirely when the project declares none) plus the implementation playbook,
-// and nothing else. The mental-model lookup clause is gone with the layer that
-// backed it.
-func TestDeriveImplementTodoInstructionsPrepGuardrails(t *testing.T) {
-	// declaredClause is the pre-rendered anchor clause a declaring project's
-	// route.resolve_implement handler would splice in; the no-declaration case
-	// leaves BindingAnchorClause empty so the clause is omitted entirely.
+// The static worker include supplies impl-playbook; only project-declared anchor reads stay dynamic.
+func TestDeriveImplementTodoInstructionsEditGuardrails(t *testing.T) {
 	const declaredClause = "read ai-docs/tickets/idea/demo-anchor.md when target touches plugin architecture, adapter boundaries, "
-	for _, tc := range []struct {
-		name         string
-		anchorClause string
-	}{
-		{name: "no declaration"},
-		{name: "declared anchor", anchorClause: declaredClause},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := deriveImplementTodosFromVerdict(implementTodoVerdict{
-				Delegation:          "delegated",
-				BranchPlan:          implementBranchPlan{Action: "continue", CurrentBranch: "impl/demo/demo"},
-				ReviewAlloc:         "single",
-				NeedReview:          true,
-				BindingAnchorClause: tc.anchorClause,
-			})
-			prep := requireInstruction(t, todoByKey(t, got, "prep"))
-			if !strings.HasPrefix(prep, "Before edits or dispatch, ") {
-				t.Fatalf("prep instruction for %s lost its preamble: %q", tc.name, prep)
-			}
-			if !strings.Contains(prep, `infra.read("impl-playbook")`) {
-				t.Fatalf("prep instruction for %s dropped the implementation playbook read: %q", tc.name, prep)
-			}
-			for _, forbidden := range []string{"mental-model lookup", "docs ancestors", "plan-populator", "path.generate"} {
-				if strings.Contains(prep, forbidden) {
-					t.Fatalf("prep instruction for %s retained removed clause %q: %q", tc.name, forbidden, prep)
-				}
-			}
-			if tc.anchorClause == "" {
-				if strings.Contains(prep, "when target touches") {
-					t.Fatalf("prep instruction for %s unexpectedly rendered an anchor clause: %q", tc.name, prep)
-				}
-			} else if !strings.Contains(prep, tc.anchorClause) {
-				t.Fatalf("prep instruction for %s missing declared anchor clause %q: %q", tc.name, tc.anchorClause, prep)
-			}
+	for _, clause := range []string{"", declaredClause} {
+		got := deriveImplementTodosFromVerdict(implementTodoVerdict{
+			BranchPlan:          implementBranchPlan{Action: "continue", CurrentBranch: "impl/demo/demo"},
+			BindingAnchorClause: clause,
 		})
+		edit := requireInstruction(t, todoByKey(t, got, "edit"))
+		if indexOfTodo(got, "prep") >= 0 || strings.Contains(edit, `infra.read("impl-playbook")`) {
+			t.Fatalf("static implementation playbook still has a dynamic read: %q", edit)
+		}
+		if clause == "" {
+			if !strings.HasPrefix(edit, "Apply the source edits") {
+				t.Fatalf("sectionless project got an anchor preamble: %q", edit)
+			}
+		} else if !strings.HasPrefix(edit, "Before edits or dispatch, "+strings.TrimRight(clause, ", ")+". Apply the source edits") {
+			t.Fatalf("declared anchor missing before edits: %q", edit)
+		}
 	}
 }
 
@@ -131,7 +104,7 @@ func TestImplementReviewStructuredWrappers(t *testing.T) {
 		})
 	}
 	review := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: "single"})
-	if !strings.Contains(review, "Render `reviewer`") || strings.Contains(review, "code-review-") {
+	if !strings.Contains(review, "Run `reviewer`") || strings.Contains(review, "code-review-") {
 		t.Fatalf("single review lost its full-scope wrapper: %q", review)
 	}
 }
@@ -141,9 +114,9 @@ func TestImplementReviewInstructionReviewerOwnsArtifact(t *testing.T) {
 		t.Run(alloc, func(t *testing.T) {
 			review := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
 			for _, want := range []string{
-				"Do not pre-generate a findings path",
-				"own findings artifact under its own session",
-				"read the artifact path each reviewer returns",
+				"Do not pre-generate artifact paths",
+				"each reviewer writes under its own session",
+				"returns the path to read",
 			} {
 				if !strings.Contains(review, want) {
 					t.Fatalf("review instruction for %q missing %q: %q", alloc, want, review)
@@ -169,7 +142,7 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 	if !strings.Contains(review, "Dispatch correctness (`code-review-correctness`) and test (`code-review-test`) reviewers in parallel at large") {
 		t.Fatalf("review instruction missing selected partitions: %q", review)
 	}
-	if !strings.Contains(review, "render each named structured wrapper") || !strings.Contains(review, "fresh reviewer render") {
+	if !strings.Contains(review, "Use fresh read-only reviewers via agent.spawn_playbook when advertised") || !strings.Contains(review, "otherwise playbook.render and your spawn idiom") {
 		t.Fatalf("review instruction missing named template guidance: %q", review)
 	}
 	if strings.Contains(review, "fit") {
@@ -187,26 +160,16 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 	}
 }
 
-// implementReviewRoundWants pins the two-round clause set every review-dispatching
-// allocation shape (single, partitioned, bare partitioned) shares, matching the
-// shipped ticket-worker review protocol. Each entry is load-bearing:
-//   - the worker fixes findings itself, by severity, with no relay delegate;
-//   - Minor findings are recorded in the review summary only;
-//   - review is two rounds, never more, and round two uses a fresh reviewer
-//     render that verifies round one's fixes only and raises nothing new;
-//   - a new observation from round two is reported as unresolved, not a third
-//     round;
-//   - a Critical finding still open after round two is a stop reported to the
-//     lead, never a silent elevation or re-review.
+// All full review allocations share repair ownership, bounded rounds, and scoped regression review.
 func implementReviewRoundWants() []string {
 	return []string{
-		"Fix the findings yourself by severity; there is no relay delegate",
-		"Record Minor findings in the review summary only",
-		"Review is two rounds, never more",
-		"round two uses a fresh reviewer render that checks only whether round one's findings were fixed",
-		"raises nothing new, and reports any new observation as unresolved rather than opening a third round",
-		"A Critical finding still open after round two is a stop",
-		"report it to the lead rather than elevating or re-reviewing it",
+		"Fix findings yourself by severity (no relay delegate)",
+		"note Minor findings in the summary only",
+		"At most two rounds",
+		"Round 2 uses a fresh reviewer to verify Round 1 fixes",
+		"may block on regressions or Critical defects introduced by the repair",
+		"without opening unrelated findings on pre-existing code (list any under unresolved)",
+		"An unresolved Critical after Round 2 stops the run (blocked / retry)",
 	}
 }
 
@@ -379,7 +342,7 @@ func TestDeriveImplementTodoInstructionsBranchStop(t *testing.T) {
 		ReviewAlloc: "partitioned: correctness, fit, test",
 		NeedReview:  true,
 	})
-	for _, key := range []string{"route", "prep", "edit", "review", "final-action-gate", "merge"} {
+	for _, key := range []string{"route", "edit", "review", "final-action-gate", "merge"} {
 		instruction := requireInstruction(t, todoByKey(t, got, key))
 		if !strings.Contains(instruction, "merge target required") {
 			t.Fatalf("%s stop instruction did not include blocker: %q", key, instruction)
@@ -405,12 +368,7 @@ func TestDeriveImplementTodoInstructionsCriticalStop(t *testing.T) {
 		NeedReview:  true,
 	})
 	review := requireInstruction(t, todoByKey(t, got, "review"))
-	for _, want := range []string{
-		"Review is two rounds, never more",
-		"round two uses a fresh reviewer render that checks only whether round one's findings were fixed",
-		"A Critical finding still open after round two is a stop",
-		"report it to the lead rather than elevating or re-reviewing it",
-	} {
+	for _, want := range implementReviewRoundWants() {
 		if !strings.Contains(review, want) {
 			t.Fatalf("Critical-stop review instruction missing %q: %q", want, review)
 		}
@@ -443,20 +401,19 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 	}
 	review := requireInstruction(t, item)
 	for _, want := range []string{
-		"Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity",
-		"In parallel dispatch `code-review-performance:medium`",
-		"skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets",
-		"Fix the findings yourself by severity; there is no relay delegate",
-		"Lite review is one pass with no re-review",
-		"fix the Critical and Important findings in that pass and dispatch no second reviewer",
-		"A Critical finding you cannot fix is a stop — report it to the lead",
-		"an Important finding you leave unfixed goes under unresolved with the reason",
+		"Run `code-review-lite` for correctness/test integrity",
+		"plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets",
+		"docs, tickets, localization tables, or static notes only",
+		"Fix findings yourself by severity (no relay delegate)",
+		"Lite is one pass with no re-review: fix Critical and Important findings once",
+		"An unfixable Critical stops the run (blocked / retry)",
+		"list any unfixed Important under unresolved with its reason",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)
 		}
 	}
-	for _, forbidden := range append([]string{"two rounds", "round two", "Render `reviewer`", "code-review-correctness", "code-review-fit", "code-review-test"}, implementReviewRoundForbidden()...) {
+	for _, forbidden := range append([]string{"two rounds", "round two", "Run `reviewer`", "code-review-correctness", "code-review-fit", "code-review-test"}, implementReviewRoundForbidden()...) {
 		if strings.Contains(review, forbidden) {
 			t.Fatalf("lite review instruction carries %q: %q", forbidden, review)
 		}

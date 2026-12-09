@@ -39,9 +39,9 @@ func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 		SystemPromptPath: "rendered-explore.md",
 	})
 	text := instructionsOf(t, h.backend.start(0))
-	want := playbook.Body + "\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call. " +
+	want := playbook.Body + "\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
-		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`.\n"
+		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`. " + wantHostedSpawnSteer + "\n"
 	if text != want {
 		t.Fatalf("the rendered playbook body was not delivered exactly: %q, want %q", text, want)
 	}
@@ -61,9 +61,9 @@ func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
 	h, _ := agentHarness(t, func(o *Options) { o.LeadManual = manual.render })
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "go", Tier: "small", Authority: "read-only", SystemPrompt: "You are the cache probe."})
 	text := instructionsOf(t, h.backend.start(0))
-	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call. " +
+	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
-		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`.\n"
+		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`. " + wantHostedSpawnSteer + "\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
 	}

@@ -169,9 +169,6 @@ var AgentClaudeTools = []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep"}
 //go:embed instructions/tracker-support.md
 var trackerSupportText string
 
-//go:embed instructions/explore.md
-var exploreText string
-
 //go:embed instructions/agent-worker-agy.md
 var agyWorkerText string
 
@@ -181,7 +178,6 @@ var codexWorkerText string
 // builtinInstructionTexts are the embedded instruction texts by name.
 var builtinInstructionTexts = map[string]string{
 	supportInstructions:  trackerSupportText,
-	"explore":            exploreText,
 	"agent-worker-agy":   agyWorkerText,
 	"agent-worker-codex": codexWorkerText,
 }

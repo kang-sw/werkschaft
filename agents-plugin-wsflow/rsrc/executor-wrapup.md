@@ -1,49 +1,27 @@
 # Executor Wrapup
 
-Shared wrapup procedure for executor-series skills. Load and follow after a
-completed implementation phase has a reviewable result commit.
-
-## Invariants
-
-- Wait for the Doc Pipeline step and any ticket updates to complete before running the doc-commit gate.
-- Doc-commit gate always runs; prior steps may have dirtied `ai-docs/`.
-- Commit message for doc updates follows AGENTS.md commit rules; type is `docs`.
+Shared wrapup procedure after an implementation phase has a reviewable result
+commit.
 
 ## Doc Pipeline
 
-1. If `ai-docs/_index.md` exists, refresh it to reflect current inventory, descriptions, and focus state (pre-dissolution coexistence only - inventory and focus are otherwise generated/derivable and need no refresh). Otherwise, update `AGENTS.md`'s `## Project Orientation` section only when repo identity, topology, or canonical flows actually changed, and record session-scoped updates via `{{.McpNamespace}}/note.write(layer: "repo", ...)`.
+- Update `AGENTS.md` `## Project Orientation` only when repo identity,
+  topology, or canonical flows changed, and record volatile context via
+  `{{.McpNamespace}}/note.write(layer: "repo", ...)`.
+
+## Ticket Update (ticket-driven only)
+
+- `Result` records the completed phase's behavioral delta and `Edition` records
+  only its follow-up pass's delta. Include deviations (diffed between the
+  selected phase text and what landed, not recalled from memory), verification
+  evidence, unresolved findings, and deferred follow-ups; do not restate
+  unchanged plan content.
+- Append `### Result (<short-hash>) - YYYY-MM-DD` to newly completed phases, or
+  `#### Edition (<short-hash>) - YYYY-MM-DD` under an already completed phase,
+  using the caller's result commit. Move the ticket when all phases complete.
 
 ## Doc Commit Gate
 
-Run after Doc Pipeline and any ticket update complete:
-
-```bash
-git status --porcelain ai-docs/
-```
-
-- If output is non-empty: create a commit covering all `ai-docs/` changes.
-- If output is empty: no-op and proceed.
-
-## Ticket Update
-
-Ticket-driven only:
-
-`Result` records the completed phase's behavioral delta; `Edition` records only
-its follow-up pass's delta. For either, include deviations — diffed between the
-ticket's selected phase text and what landed, not recalled from the implementer —
-verification evidence, unresolved findings, and deferred follow-ups; do not
-restate unchanged plan content.
-
-1. Append `### Result (<short-hash>) - YYYY-MM-DD` to each newly completed phase.
-   Use the result commit supplied by the caller.
-2. For follow-up implementation on an already completed phase, append
-   `#### Edition (<short-hash>) - YYYY-MM-DD` under that phase's Result area.
-   Use the result commit supplied by the caller.
-3. Move completed tickets to the next status directory when all phases complete.
-
-## Doctrine
-
-This playbook optimizes for complete doc-state capture: every executor skill
-exits with a clean git working tree for `ai-docs/`. When a rule is ambiguous,
-apply whichever interpretation ensures no doc-pipeline output is left
-uncommitted.
+Run `git status --porcelain ai-docs/` after Doc Pipeline and any ticket updates
+finish. If non-empty, commit all `ai-docs/` changes following `AGENTS.md`
+commit rules (`docs` type); if empty, no-op.

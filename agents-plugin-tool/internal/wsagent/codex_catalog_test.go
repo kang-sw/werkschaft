@@ -117,7 +117,7 @@ func TestCodexWorkerProfileAndAdmission(t *testing.T) {
 		t.Fatalf("worker profile: %+v, %v", p, err)
 	}
 	text, ok := p.BuiltinInstructions()
-	if !ok || !strings.Contains(text, "spawn_agent") || !strings.Contains(text, "agent.spawn") || !strings.Contains(text, "mailbox.send") {
+	if !ok || !strings.Contains(text, "spawn_agent") || !strings.Contains(text, "Do not use Codex's native collaboration tools") {
 		t.Fatalf("worker instructions: %q", text)
 	}
 	if !slices.Contains(BuiltinInstructionNames(), "agent-worker-codex") || !isAgentWorkerProfile(AgentWorkerProfile(BackendCodex)) {

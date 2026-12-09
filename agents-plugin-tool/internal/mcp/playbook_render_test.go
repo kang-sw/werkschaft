@@ -377,7 +377,7 @@ func TestRenderPlaybookWsflowProductModeUsesShippedDelegate(t *testing.T) {
 	}
 }
 
-func TestRenderPlaybookShippedImplementerDeclaredContext(t *testing.T) {
+func TestRenderPlaybookShippedImplementerAcceptsLegacyContext(t *testing.T) {
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envNamespace, "")
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
@@ -398,10 +398,8 @@ func TestRenderPlaybookShippedImplementerDeclaredContext(t *testing.T) {
 		t.Fatalf("read rendered playbook: %v", err)
 	}
 	body := string(data)
-	for _, value := range shippedImplementerContext() {
-		if !strings.Contains(body, value) {
-			t.Fatalf("implementer render missing substituted value %q", value)
-		}
+	if !strings.Contains(body, `/playbook.read(name: "delegate-implementer")`) {
+		t.Fatalf("deprecated implementer lacks its replacement redirect: %s", body)
 	}
 	if strings.Contains(body, "{{.") {
 		t.Fatal("implementer render contains unresolved variables")

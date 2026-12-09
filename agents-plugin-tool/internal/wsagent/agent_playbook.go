@@ -57,7 +57,7 @@ type PlaybookCredential struct {
 	Parented   bool   `json:"parented,omitempty"`
 }
 
-// AgentPlaybook is the prepared system prompt. Bind adds the credential in memory.
+// AgentPlaybook is the prepared system prompt. Bind supplies the launch prompt once the child key is known.
 type AgentPlaybook struct {
 	WebResearchOnly bool
 	Role            string

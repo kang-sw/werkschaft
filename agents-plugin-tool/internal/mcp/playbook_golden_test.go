@@ -166,9 +166,9 @@ func assertExploreWorkerContract(t *testing.T, body string) {
 		"You are a read-only exploration worker",
 		"Stop immediately if the task requests a mutation",
 		"Use final output as the sole report",
-		"report and finish without waiting for a reply.",
+		"gaps there, and finish without waiting for a reply.",
 		"checkout-relative `path:line`",
-		"## Answer\n## Evidence\n## Assumptions / Gaps\n## Omitted / Deferred\n## Follow-ups",
+		"`## Answer` and `## Evidence`", "`## Assumptions / Gaps`", "`## Omitted / Deferred`", "`## Follow-ups` only when you have something",
 	)
 	assertLacks(t, "explore worker", body, "{{", "Continuity tip", "session_key:")
 }
@@ -796,7 +796,7 @@ title: Risk fixture
 // ---------------------------------------------------------------------------
 
 // spawnIdiomSites are the real playbooks that substitute {{.SpawnIdiom}}.
-var spawnIdiomSites = []string{"lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample", "mockup-writer"}
+var spawnIdiomSites = []string{"lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample"}
 
 // wantClaudeSpawnIdiom is the hardcoded Claude SpawnIdiom per namespace, so a
 // wrong claudeSpawnIdiom cannot agree with itself in a derived assertion.
@@ -934,7 +934,7 @@ func TestMockupBaseContractRenders(t *testing.T) {
 			for name, wants := range map[string][]string{
 				"lead-mockup":   {"Base: existing (<target surface / known paths>) | greenfield", "Base: greenfield", "template/component/stylesheet/token paths"},
 				"prose-writer":  {"Edit only the named prose files", "never code, tests, build, or config", "Commit only if the assignment names a branch and asks to commit", "put unverifiable claims in"},
-				"mockup-writer": {"real markup/template structure", "layout/viewport proportions", "untouched surrounding chrome", "paths are missing or incomplete", "before authoring", "ground truth", "skip existing-surface lookup", "Minimal snapshot", "256", "8 MiB", "node_modules", "verification goal"},
+				"mockup-writer": {"real markup/template structure", "layout/viewport proportions", "untouched surrounding chrome", "paths are missing or incomplete", "before authoring", "read them directly", "skip existing-surface lookup", "Minimal snapshot", "256", "8 MiB", "node_modules", "verification goal"},
 			} {
 				body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), name, nil, isolatedPlaybookConfigOptions(t), "", nil)
 				if err != nil {

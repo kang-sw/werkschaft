@@ -208,7 +208,7 @@ func TestEnterImplementAdHocTargetReadsNoTicket(t *testing.T) {
 			if !ok {
 				t.Fatal("session record not found")
 			}
-			if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
+			if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 				t.Fatalf("ad-hoc todo shape = %v", keysOf(record.Todos))
 			}
 			full := callToolWithKey(t, server, 3, key, "todo.list", map[string]any{"mode": "full"})

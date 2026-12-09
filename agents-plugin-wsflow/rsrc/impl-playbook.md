@@ -1,74 +1,35 @@
 # Implementation Playbook
 
-## Invariants
+## Verification
 
-- Claim "pass" only after reading full test/build output — never "should pass" or "looks correct."
-- Diagnose blame (test vs implementation) before fixing any failure.
-- Structural deviations → escalate before proceeding. Cosmetic → adapt silently, note in report.
-- Review subprocess results before committing. Roll back on criteria failure.
-- Plan annotations (TDD/post-impl/manual) override default test strategy when present.
-- If a doc entry led to a wrong assumption that you only discovered by checking code, include the discrepancy in your completion report.
-- When implementation creates a non-obvious invariant, ordering constraint, lifecycle assumption, or cross-module contract, record it under `## AI Context` in the commit body.
+- Honor project test strategy and plan annotations (TDD, post-implementation,
+  manual) when present; otherwise run affected build and test commands (from
+  `AGENTS.md` or project manuals), broadening when
+  integration risk or failures warrant it. For docs-only changes, run checks
+  covering the edited docs; report when no applicable suite exists.
+- Reuse passing verification evidence only while its covered inputs (code,
+  tests, dependencies, build config, generated files) are unchanged. Claim
+  "pass" only after verifying each command's exit status, summary, and any
+  failures, skips, or warnings—on large or truncated logs, inspect the
+  tail/summary and filter for errors or warnings rather than reading verbose
+  passing output in full.
+- Resolve warnings introduced by your change (including in affected downstream
+  files), or add a scoped suppression with a one-line reason. Pre-existing
+  warnings in untouched, unaffected files are out of scope, but whenever a
+  command emits warnings, always report the total warning count in your
+  verification output so pre-existing warning debt stays visible.
 
-## §Test Strategy
+## Failure Diagnosis & Escalation
 
-| Code type | Approach |
-|---|---|
-| **Pure logic** (calculations, parsing, state transitions) | Tests first → implement until pass |
-| **Integration / FFI / IO-bound** | Implement first → test observable behavior |
-
-TDD: write complex/edge-case tests first (exemplars); populate 3+ remaining simple cases from the exemplar pattern.
-
-## §Test Failure Diagnosis
-
-Determine blame before fixing:
-
-- **Implementation wrong** — logic error, missing edge case → fix the code.
-- **Test wrong** — stale assumption, incorrect setup → fix the test.
-- **Contract ambiguity** — both readings are plausible → escalate for clarification.
-- **Test infrastructure** — setup/teardown/harness issue, not a logic defect → fix the test environment.
-
-Never patch tests to match broken implementation or vice versa.
-
-**Repetition check** (mechanical, every failure): Before fixing, ask and answer: "Is this the same root cause as a previous failure in this session?" If yes, stop and escalate immediately. Do not attempt another fix.
-
-## §Verify
-
-Run the project's test suite(s) and build step (commands live in `AGENTS.md`'s `## Project Orientation` section or `ai-docs/manuals/`; `ai-docs/_index.md` when the project has not migrated off it).
-Reuse passing full-suite evidence only while its covered source inputs (code,
-tests, dependencies, build configuration, and generated inputs) are unchanged.
-Documentation-only commits require only project checks covering the edited docs;
-report when none exist. Skip if no test suite exists. Read the full output of
-every command actually run.
-
-**Warnings.** Resolve any warnings introduced by your change (in edited files or in downstream files affected by the change) before claiming pass — fix the cause, or suppress at source with a scoped annotation and a one-line comment explaining why. Pre-existing warnings in untouched, unaffected files are out of scope. Rationale: unresolved warnings re-emit on every incremental build and compound in the session context window.
-
-## §Deviation Protocol
-
-| Gap type | Action |
-|---|---|
-| **Cosmetic** (renamed param, minor signature change) | Adapt silently, note in report |
-| **Structural** (missing file/type/function, different interface) | Escalate before proceeding |
-
-Escalation target: user (top-level) or team lead (subagent).
-
-## §Mechanical-Edit Criteria
-
-Trigger: repetitive edit spans 3+ locations.
-
-Delegation prompt must include: (1) before/after example, (2) target file list, (3) success criteria, (4) bail-out condition.
-
-| Method | When |
-|---|---|
-| **replace_all=true or native regex replacement** | Pure text substitution expressible as regex |
-| **Direct edit loop** | File-by-file judgment needed (Read → Edit per file) |
-
-On failure: stop and report the failed mechanical edit, affected files, and rollback recommendation.
-
-## Doctrine
-
-The playbook optimizes for **defect prevention before commit** — every
-procedure exists so that incorrect code, misdiagnosed failures, and
-silent deviations do not reach the branch. When a rule is ambiguous,
-apply whichever interpretation catches more errors before they
-propagate.
+- Diagnose root cause before editing: fix logic defects in code, stale
+  expectations in tests, and harness/setup issues in the test environment.
+  Never patch tests to match broken implementation or vice versa. When a test
+  harness lacks a sibling or stub, fix the harness rather than masking the
+  broken contract with a defensive check in production code.
+- Escalate before proceeding on contract ambiguity (both readings plausible) or
+  structural deviations (missing or differing file, type, or interface); adapt
+  cosmetic differences and note them in your report. Stop and escalate on a
+  second failure with the same root cause in the same run.
+- Record non-obvious invariants, ordering constraints, or cross-module
+  contracts in commit `## AI Context`, and note any misleading documentation
+  you discovered in your completion report.

@@ -153,7 +153,7 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 		if inline.webResearchOnly {
 			return wsagent.PlaybookWebResearchOnlyMarker + "\n" + body
 		}
-		return playbookCredential(key, "Use this key in all ws tool calls.") + body
+		return body
 	}}, nil
 }
 

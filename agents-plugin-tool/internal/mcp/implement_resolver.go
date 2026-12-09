@@ -1045,12 +1045,12 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 
 func implementNextAfterBranch(verdict implementVerdict) string {
 	if !verdict.NeedReview {
-		return "execute the installed Prep and Edit todos and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
+		return "execute the installed Edit todo and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
 	}
 	if verdict.ReviewAlloc == implementReviewAllocLite {
-		return "execute the installed Prep and Edit todos, the one-pass lite review, and the final action gate in order."
+		return "execute the installed Edit todo, the one-pass lite review, and the final action gate in order."
 	}
-	return fmt.Sprintf("execute the installed Prep and Edit todos, %s review, and the final action gate in order.", verdict.ReviewAlloc)
+	return fmt.Sprintf("execute the installed Edit todo, %s review, and the final action gate in order.", verdict.ReviewAlloc)
 }
 
 func implementConditions(n normalizedImplementFacts, source implementRouteFactsSource) []string {
@@ -1085,7 +1085,6 @@ func renderImplementRaw(result implementResult) string {
 	var b strings.Builder
 	v := result.Verdict
 	fmt.Fprintf(&b, "Implementation Verdict\n")
-	fmt.Fprintf(&b, "Mode: %s\n", v.Delegation)
 	if v.BranchPlan.Action == "stop" {
 		fmt.Fprintf(&b, "Branch Action: stop - %s\n", v.BranchPlan.Reason)
 	} else {
@@ -1094,36 +1093,18 @@ func renderImplementRaw(result implementResult) string {
 	fmt.Fprintf(&b, "Merge Target: %s\n", firstNonEmpty(v.BranchPlan.MergeTarget, "n/a"))
 	fmt.Fprintf(&b, "Merge Confirm: %s\n", implementMergeConfirmText(v.BranchPlan))
 	fmt.Fprintf(&b, "Review Allocation: %s\n", v.ReviewAlloc)
-	fmt.Fprintf(&b, "Doc Mode: %s\n\n", v.DocMode)
-	fmt.Fprintf(&b, "Next: %s\n\n", result.NextInstruction)
+	if v.BranchPlan.Action != "continue" || strings.HasPrefix(result.NextInstruction, "Stop and report missing route facts:") {
+		fmt.Fprintf(&b, "Next: %s\n", result.NextInstruction)
+	}
 	fmt.Fprintf(&b, "Target: %s\n", firstNonEmpty(result.Target.Label, result.Target.TicketStem, result.Target.TicketPath, "n/a"))
 	fmt.Fprintf(&b, "Scope: %s\n", result.Scope)
 	fmt.Fprintf(&b, "Route Facts: %s\n", result.RouteFacts)
-	fmt.Fprintf(&b, "Reason: %s\n\n", result.Reason)
-	b.WriteString("Conditions:\n")
-	for _, condition := range result.Conditions {
-		fmt.Fprintf(&b, "- %s\n", condition)
-	}
-	b.WriteString("\nWarnings:\n")
-	if len(result.Warnings) == 0 {
-		b.WriteString("- none\n")
-	} else {
+	fmt.Fprintf(&b, "Reason: %s\n", result.Reason)
+	if len(result.Warnings) > 0 {
+		b.WriteString("Warnings:\n")
 		for _, warning := range result.Warnings {
 			fmt.Fprintf(&b, "- %s\n", warning)
 		}
-	}
-	b.WriteString("\nAgenda:\n")
-	fmt.Fprintf(&b, "- delegation: %s\n", result.Agenda.Delegation)
-	fmt.Fprintf(&b, "- branch_plan.action: %s\n", result.Agenda.BranchPlan.Action)
-	fmt.Fprintf(&b, "- branch_plan.target_branch: %s\n", firstNonEmpty(result.Agenda.BranchPlan.TargetBranch, "n/a"))
-	fmt.Fprintf(&b, "- merge_target: %s\n", firstNonEmpty(result.Agenda.BranchPlan.MergeTarget, "n/a"))
-	fmt.Fprintf(&b, "- merge_confirm: %s\n", implementMergeConfirmText(result.Agenda.BranchPlan))
-	fmt.Fprintf(&b, "- review_alloc: %s\n", result.Agenda.ReviewAlloc)
-	fmt.Fprintf(&b, "- need_review: %t\n", result.Agenda.NeedReview)
-	fmt.Fprintf(&b, "- doc_mode: %s\n", result.Agenda.DocMode)
-	fmt.Fprintf(&b, "- route_facts: %s\n", result.Agenda.RouteFacts)
-	if result.Agenda.DocMode == "skipped" {
-		fmt.Fprintf(&b, "- doc_reason: %s\n", result.Agenda.DocReason)
 	}
 	return b.String()
 }

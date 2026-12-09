@@ -34,9 +34,6 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, text)
 	}
 	if text, ok := p.BuiltinInstructions(); ok {
-		if !slices.Contains(p.WSTools, "mailbox.send") {
-			text = strings.ReplaceAll(text, " and communicate through mailbox.send", "")
-		}
 		parts = append(parts, strings.TrimSpace(text))
 	} else if path := p.InstructionsPath(rec.Root); path != "" {
 		raw, err := os.ReadFile(path)
@@ -49,7 +46,7 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, text)
 	}
 	if len(p.WSTools) > 0 {
-		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
+		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
 			key += fmt.Sprintf(" Your direct parent's mailbox reply address is `id:%s`; send it reports or questions with `mailbox.send`.", rec.Parent.ReplyID)
 		}

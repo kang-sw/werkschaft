@@ -958,8 +958,8 @@ func TestResolveImplementDocSkipAndWarnings(t *testing.T) {
 	if !containsString(result.Conditions, "doc-mode-policy=skip-with-reason") || !containsString(result.Conditions, "doc-reason=documentation tracked in follow-up") {
 		t.Fatalf("conditions missing doc policy/reason: %v", result.Conditions)
 	}
-	if !strings.Contains(result.Raw, "- doc_reason: documentation tracked in follow-up") {
-		t.Fatalf("raw missing doc reason:\n%s", result.Raw)
+	if strings.Contains(result.Raw, "Agenda:") {
+		t.Fatalf("raw retained the duplicate agenda:\n%s", result.Raw)
 	}
 
 	input.Policy.Docs.Reason = factString{}
@@ -1245,7 +1245,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 				instruction = *review.Instruction
 			}
 			if tc.wantAlloc == "lite" {
-				if review.Title != "Review (lite)" || !strings.Contains(instruction, "Render `code-review-lite`") || strings.Contains(instruction, "two rounds") {
+				if review.Title != "Review (lite)" || !strings.Contains(instruction, "Run `code-review-lite`") || strings.Contains(instruction, "two rounds") {
 					t.Fatalf("lite review todo = %q: %q", review.Title, instruction)
 				}
 				if !strings.Contains(result.NextInstruction, "the one-pass lite review") {
@@ -1255,8 +1255,47 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			}
 			// Every non-lite allocation, an override under knob lite included,
 			// installs the two-round protocol.
-			if review.Title == "Review (lite)" || !strings.Contains(instruction, "Review is two rounds, never more") || strings.Contains(instruction, "code-review-lite") {
+			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || strings.Contains(instruction, "code-review-lite") {
 				t.Fatalf("two-round review todo = %q: %q", review.Title, instruction)
+			}
+		})
+	}
+}
+
+func TestRenderImplementRawKeepsExceptionsAndStructuredDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, next string
+		wantNext           bool
+	}{
+		{"continue", "continue", "Continue on impl/demo", false},
+		{"create", "create", "Create impl/demo", true},
+		{"stop", "stop", "Stop before source edits", true},
+		{"missing facts", "continue", "Stop and report missing route facts: ticket has no facts", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := implementResult{
+				Verdict:         implementVerdict{BranchPlan: implementBranchPlan{Action: tc.action, Reason: "branch blocker", MergeTarget: "develop", MergeConfirm: "skip"}, ReviewAlloc: "lite"},
+				NextInstruction: tc.next,
+				Conditions:      []string{"retained-condition"},
+				Agenda:          implementAgenda{DocReason: "retained-detail"},
+			}
+			text := renderImplementRaw(result)
+			if strings.Contains(text, "Next:") != tc.wantNext {
+				t.Fatalf("next visibility: %s", text)
+			}
+			for _, gone := range []string{"Agenda:", "Conditions:", "Warnings:", "Mode:"} {
+				if strings.Contains(text, gone) {
+					t.Errorf("raw contains duplicate or empty section %q: %s", gone, text)
+				}
+			}
+			result.Raw = text
+			structured, err := implementResultJSON(result)
+			if err != nil || !strings.Contains(structured, "retained-condition") || !strings.Contains(structured, "retained-detail") || !strings.Contains(structured, tc.next) {
+				t.Fatalf("structured details lost: %v, %s", err, structured)
+			}
+			result.Warnings = []string{"retained-warning"}
+			if !strings.Contains(renderImplementRaw(result), "Warnings:\n- retained-warning\n") {
+				t.Fatal("non-empty warnings omitted")
 			}
 		})
 	}
