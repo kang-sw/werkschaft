@@ -30,8 +30,8 @@ const (
 	whiteboardManualMandate = "### Whiteboard\n\n" +
 		"The whiteboard is your primary channel for what you ask the user. Every item\n" +
 		"you ask of the user (discussion items and Open Decision Queue items) goes on\n" +
-		"the whiteboard through `{{ns}}/whiteboard.update`. Durable current state goes\n" +
-		"in a topic's `state` panel; substantial discussion goes in other panels. While the user is watching the board (the\n" +
+		"the whiteboard through `{{ns}}/whiteboard.update`. Short direct answers (~1 paragraph) use `wb:reply`; durable current state goes\n" +
+		"in a topic's `state` panel, and any longer explanation or substantial discussion goes in other `wb:panel` entries. While the user is watching the board (the\n" +
 		"playbook's Each turn rule says when), progress and explanations go on it\n" +
 		"too and the chat does not repeat what the board holds; otherwise the chat\n" +
 		"carries them as usual.\n\n" +
