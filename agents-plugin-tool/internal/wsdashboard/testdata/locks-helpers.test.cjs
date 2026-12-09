@@ -997,3 +997,30 @@ test('Settings and sandbox doc frames forward only unclaimed bare backtick', () 
     assert.equal(posts,2);
   }
 });
+
+test('conversation Locks relay requires activation and routes to lkToggle', () => {
+  let receive, calls = 0;
+  const child = {}, frame = {getAttribute: () => 'entry:locks', getClientRects: () => [{}]};
+  const c = vm.createContext({
+    window:{addEventListener:(_,fn) => {receive=fn;}},
+    navigator:{userActivation:{isActive:true}},
+    docFrame:source => source === child ? frame : null,
+    convoFrame:() => true, shHidden:false, lkToggle:() => {calls++;}
+  });
+  const convo = fs.readFileSync(path.join(assets,'dashboard-conversation-frames.js'),'utf8');
+  vm.runInContext(extractBlock(convo,/  function convoFrameAllowed\(m\)/,/  function convoBandDrop/),c);
+  const receiver = fs.readFileSync(path.join(assets,'dashboard-frames.js'),'utf8');
+  const start = receiver.indexOf('  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)');
+  const end = receiver.indexOf('  // A swap re-creates a changed topic',start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(receiver.slice(start,end),c);
+  const message = {source:child,data:{docKey:'entry:locks',wbDoc:'locks'}};
+  assert.equal(c.convoFrameAllowed(message.data),true);
+  receive(message); assert.equal(calls,1);
+  c.navigator.userActivation.isActive=false;
+  assert.equal(c.convoFrameAllowed(message.data),false);
+  receive(message); assert.equal(calls,1);
+  delete c.navigator.userActivation;
+  assert.equal(c.convoFrameAllowed(message.data),true);
+  receive(message); assert.equal(calls,2);
+});

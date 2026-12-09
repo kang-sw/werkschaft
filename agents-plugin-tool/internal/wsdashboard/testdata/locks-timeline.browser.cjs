@@ -192,6 +192,38 @@ async function checkShortcut(page) {
   });
 }
 
+// Mount a real sandboxed document in the session conversation, using the shipped
+// frame runtime. Its message must pass conversation attribution and activation
+// before reaching the shell through the session iframe.
+async function checkConversationShortcut(page) {
+  const session = page.frames().find(f => f !== page.mainFrame() && new URL(f.url()).pathname === '/s/livesession');
+  assert.ok(session, 'session iframe mounted');
+  const wbAssets = path.join(__dirname, '../../wswhiteboard/assets');
+  const runtime = ['svg-view.js','ago.js','chg.js','code.js','panel-diff.js','doc-frame.js']
+    .map(name => fs.readFileSync(path.join(wbAssets,name),'utf8')).join('\n');
+  await session.evaluate(runtime => {
+    const box = document.querySelector('.centries');
+    if (!box) throw Error('conversation entries missing');
+    const f = document.createElement('iframe');
+    f.id = 'locks-conversation-probe'; f.className = 'doc-frame';
+    f.setAttribute('sandbox','allow-scripts');
+    f.setAttribute('data-doc','entry:locks-shortcut');
+    f.setAttribute('data-doc-key','entry:locks-shortcut');
+    f.style.cssText = 'display:block;width:300px;height:100px';
+    f.srcdoc = '<meta name="wb-doc-key" content="entry:locks-shortcut"><div class="doc-body"><button id="plain">Plain content</button><input id="edit"></div><script>' + runtime.replace(/<\/script/gi, '<\\/script') + '</script>';
+    box.append(f);
+  }, runtime);
+  const frame = session.frameLocator('#locks-conversation-probe');
+  await frame.locator('#plain').click();
+  await frame.locator('#plain').press('Backquote');
+  await page.waitForFunction(() => !!document.querySelector('#lk-backdrop:not([hidden])'));
+  await closeModal(page);
+  await frame.locator('#edit').fill('editable');
+  await frame.locator('#edit').press('Backquote');
+  assert.equal(await page.locator('#lk-backdrop').isHidden(),true,'conversation input owns backtick');
+  await session.locator('#locks-conversation-probe').evaluate(f => f.remove());
+}
+
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
@@ -563,7 +595,7 @@ async function mockupShots(browser) {
   try {
     if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
       const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
-      try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); assert.deepEqual(errors, []); }
+      try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); await checkConversationShortcut(page); assert.deepEqual(errors, []); }
       finally { await context.close(); }
       console.log('PASS locks bare Backquote shortcut: EN/Korean, modifiers, IME, repeat, prevented, editable/terminal/search guards');
       return;
