@@ -592,3 +592,20 @@ func TestWhiteboardPanelPreviewViewFormatting(t *testing.T) {
 		t.Fatalf("display %q; expected prefix of %q", got, want)
 	}
 }
+
+func TestWhiteboardPanelPreviewIndentedProse(t *testing.T) {
+	for _, source := range []string{"    prose", "first\n\n    later"} {
+		got := string(whiteboardPanelPreview(source, "en"))
+		if !strings.Contains(got, "<p>") || strings.Contains(got, "<pre") || strings.Contains(got, "<code") {
+			t.Fatalf("indented preview: %s", got)
+		}
+	}
+	got := string(whiteboardPanelPreview("prose\n\n    later", "en"))
+	if !strings.Contains(got, "later") {
+		t.Fatalf("dropped indented paragraph: %s", got)
+	}
+	got = string(whiteboardPanelPreview("```go\n  inner\n```", "en"))
+	if !strings.Contains(got, "<pre>") || !strings.Contains(got, "  inner") {
+		t.Fatalf("fence: %s", got)
+	}
+}

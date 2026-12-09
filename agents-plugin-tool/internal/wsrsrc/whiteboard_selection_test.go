@@ -73,7 +73,7 @@ func assertWhiteboardReferenceGuidance(t *testing.T, body string) {
 	for _, want := range []string{
 		`<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`,
 		`<ws:wref p="3">the rollout plan</ws:wref>`,
-		"muted text without navigation", "code spans", "fenced or indented code", "escaped examples", "`code`/`pre`",
+		"muted text without navigation", "code spans", "fenced code", "escaped examples", "`code`/`pre`",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("reference guidance missing %q", want)

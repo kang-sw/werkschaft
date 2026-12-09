@@ -85,6 +85,12 @@ var (
 	previewParser     goldmark.Markdown
 )
 
+// previewIndentedParagraph matches the whiteboard prose rule: indentation
+// alone never creates a code block or drops a paragraph after a blank line.
+type previewIndentedParagraph struct{ parser.BlockParser }
+
+func (previewIndentedParagraph) CanAcceptIndentedLine() bool { return true }
+
 func getPreviewMarkdown() goldmark.Markdown {
 	previewParserOnce.Do(func() {
 		// Standard block & inline parsers excluding HTML blocks/inline HTML and mermaid;
@@ -94,11 +100,10 @@ func getPreviewMarkdown() goldmark.Markdown {
 			util.Prioritized(parser.NewThematicBreakParser(), 200),
 			util.Prioritized(parser.NewListParser(), 300),
 			util.Prioritized(parser.NewListItemParser(), 400),
-			util.Prioritized(parser.NewCodeBlockParser(), 500),
 			util.Prioritized(parser.NewATXHeadingParser(), 600),
 			util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
 			util.Prioritized(parser.NewBlockquoteParser(), 800),
-			util.Prioritized(parser.NewParagraphParser(), 1000),
+			util.Prioritized(previewIndentedParagraph{parser.NewParagraphParser()}, 1000),
 		}
 		inlines := []util.PrioritizedValue{
 			util.Prioritized(parser.NewCodeSpanParser(), 100),

@@ -144,8 +144,9 @@ type blockMarkdownOpts struct {
 // a framed body's raw <img> paths, rawHTMLRenderer).
 func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
 	return blockMarkdownWith(p, blockMarkdownOpts{
-		rawHTML: rawHTML,
-		panel:   len(panel) > 0 && panel[0],
+		rawHTML:        rawHTML,
+		noIndentedCode: true,
+		panel:          len(panel) > 0 && panel[0],
 	})
 }
 

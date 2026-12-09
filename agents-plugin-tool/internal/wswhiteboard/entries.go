@@ -226,6 +226,9 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 	sourceRoot := env.SourceRoot
 	body := cmd.Body
 	src, hasSrc := cmd.Attr("src")
+	if !patch && !hasSrc && commandMarkdownBlockForm(cmd) {
+		body, _ = dedentXMLMarkdown(body, nil)
+	}
 	sourced := false
 	if hasSrc {
 		switch {
