@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6d25b0e3b0784318
 sage-review-completeness-reviewed: 6d25b0e3b0784318
+completed: 2026-12-09
 ---
 
 # Werkschaft 1st-class auto permission mode (authority vs. approval strategy, Claude native_auto delegation, 90-second root approval fold)
@@ -173,6 +174,11 @@ This ticket introduces a 1st-class Werkschaft `Auto` permission choice that sepa
      - Dashboard browser/Node test verifying `Auto` option enabled and pre-selected for a new Claude session, shown for a legacy auto-mode Claude lead, and disabled with tooltip for AgY/Codex/Werk/Pi.
      - Cross-platform `GOOS=windows GOARCH=amd64 go vet ./...`.
 
+### Result (83aefb6346) - 2026-12-09
+- Implemented T0-compatible `approval_strategy: "native_auto"` persistence and capability metadata (`NativeClassification`), Claude lead `--allowedTools` split excluding direct `exec_shell`/`exec_run`/`exec_locked`/`exec_write`, Werkschaft modal bypass across all three deciders, `ws/call` (`callInner`) and `ws/do` (`doInner`) indirect exec refusal in preflight and runtime, classifier soft-denial timeline notices (`system:permission_denied` / `result.permission_denials`), and unified Permission UI + 11-locale i18n (`1b02e92ddb`, `770923e230`, `80d5e9f545`, `ed155271d3`, merged as `83aefb6346`).
+- Verified locally on Home Mac with `go test -race` (`./internal/wsagent`, `./internal/mcp`, `./internal/wsdashboard`), real Chromium Playwright (`TestAutoPermissionUIBrowser`, `TestPermissionUIBrowser`), Node 26/26, `wsi18n` 11-locale parity, `TestTestwaitRatchet`, and `GOOS=windows GOARCH=amd64 go vet`.
+- Independent Round-2 parallel reviews returned CLEAN: `code-review-lite:medium` (`2146b758-01-findings.md`) and `code-review-performance:medium` (`1e5be682-01-findings.md`).
+
 ### Phase 2: Common `RootEscalationBroker` (90-second root approval fold), Claude child `native_auto`, and adapter slots
 
 Depends on Phase 1 (`ApprovalStrategy`, capability contract, protected-exec allowlist split, indirect exec gate, soft-denial notice).
@@ -200,3 +206,13 @@ Depends on Phase 1 (`ApprovalStrategy`, capability contract, protected-exec allo
      - Claude child adapter tests from a checked-in fixture of the #3 classifier `control_request(can_use_tool)` shape (`(3077)`): it reaches the root modal instead of `WorkerAutoApprove`; #1/#2 fixtures yield `NoticeOnly` with no `control_response` written.
      - Dashboard browser test for the root modal countdown and its auto-deny at deadline; `wsi18n` parity across all 11 locale tables.
      - Cross-platform `GOOS=windows GOARCH=amd64 go vet ./...`.
+
+### Result (83aefb6346) - 2026-12-09
+- Implemented in-memory `RootEscalationBroker` (`internal/wsagent/approval_fold.go`) with 90-second server-authoritative countdown, fail-closed auto-deny (timeout, child/root exit, cancel, stale generation, daemon loss), bounded live-only `latestGen` lifecycle cleanup (`80d5e9f545`), backend-owned `EscalationAdapter` registration hooks (`770923e230`), eligible unscoped `workdir-write` Claude child `native_auto` inheritance and attach-recovery (`ReplayDone` pending denial + held-process indirect-exec protection + live fold/relaunch), and root countdown modal UI + 11-locale i18n (`1b02e92ddb`, merged as `83aefb6346`).
+- Verified locally on Home Mac with `go test -race` (`TestRootEscalation*`, `TestNativeAuto*`, `TestClaudeChildNativeAuto*`, `TestChildApprovalStrategy*`, `TestCommonCodeHasNoHarnessNameBranch`, `internal/mcp`, `internal/wsdashboard` browser/countdown), `TestTestwaitRatchet`, and `GOOS=windows GOARCH=amd64 go vet`.
+- Independent Round-2 parallel reviews returned CLEAN: `code-review-lite:medium` (`2146b758-01-findings.md`) and `code-review-performance:medium` (`1e5be682-01-findings.md`).
+
+
+## Resolution (2026-12-09)
+
+Phases 1 & 2 merged to develop as 83aefb6346 after Round-2 parallel Lite (2146b758-01-findings.md) and Performance (1e5be682-01-findings.md) reviews both returned CLEAN.
