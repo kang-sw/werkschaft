@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -72,6 +73,15 @@ func (r *reservedCleanRunner) RunGit(_ context.Context, _ string, args ...string
 }
 func TestWorktreeWindowsReservedRecovery(t *testing.T) {
 	oldOS, oldRemove := worktreeCurrentOS, worktreeRemoveReserved
+	oldLstat := worktreeReservedLstat
+	t.Cleanup(func() { worktreeReservedLstat = oldLstat })
+	worktreeReservedLstat = func(p string) (os.FileInfo, error) {
+		info, err := os.Stat(t.TempDir())
+		if strings.HasSuffix(p, "nul") {
+			return reservedModeInfo{FileInfo: info, mode: 0}, err
+		}
+		return info, err
+	}
 	t.Cleanup(func() { worktreeCurrentOS, worktreeRemoveReserved = oldOS, oldRemove })
 	for _, tc := range []struct {
 		name, goos, output string
@@ -170,6 +180,15 @@ func TestWindowsReservedGitQuotedProtocol(t *testing.T) {
 
 func TestWorktreeWindowsReservedRecoveryErrors(t *testing.T) {
 	oldOS, oldRemove := worktreeCurrentOS, worktreeRemoveReserved
+	oldLstat := worktreeReservedLstat
+	t.Cleanup(func() { worktreeReservedLstat = oldLstat })
+	worktreeReservedLstat = func(p string) (os.FileInfo, error) {
+		info, err := os.Stat(t.TempDir())
+		if strings.HasSuffix(p, "nul") {
+			return reservedModeInfo{FileInfo: info, mode: 0}, err
+		}
+		return info, err
+	}
 	t.Cleanup(func() { worktreeCurrentOS, worktreeRemoveReserved = oldOS, oldRemove })
 	worktreeCurrentOS = "windows"
 	for _, mode := range []string{"dry", "remove", "retry"} {
@@ -192,5 +211,67 @@ func TestWorktreeWindowsReservedRecoveryErrors(t *testing.T) {
 				t.Fatalf("calls=%d want=%d", len(r.calls), want)
 			}
 		})
+	}
+}
+
+type reservedModeInfo struct {
+	os.FileInfo
+	mode os.FileMode
+}
+
+func (i reservedModeInfo) Mode() os.FileMode { return i.mode }
+func (i reservedModeInfo) IsDir() bool       { return i.mode.IsDir() }
+
+func TestWindowsReservedRejectsJunctions(t *testing.T) {
+	oldPath, oldLstat, oldRemove := worktreeReservedPath, worktreeReservedLstat, worktreeRemoveReserved
+	t.Cleanup(func() {
+		worktreeReservedPath, worktreeReservedLstat, worktreeRemoveReserved = oldPath, oldLstat, oldRemove
+	})
+	worktreeReservedPath = func(p string) string { return p }
+	for _, mode := range []os.FileMode{os.ModeDir | os.ModeIrregular, os.ModeDir | os.ModeSymlink, os.ModeDir | os.ModeDevice} {
+		for _, scenario := range []string{"ancestor", "nested", "reserved-target", "reserved-subtree"} {
+			t.Run(fmt.Sprintf("%s/%v", scenario, mode), func(t *testing.T) {
+				root := t.TempDir()
+				external := filepath.Join(t.TempDir(), "entry.txt")
+				if err := os.WriteFile(external, []byte("external"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				candidate := "tmp/"
+				bad := filepath.Join(root, "tmp", "junction")
+				if scenario == "ancestor" {
+					candidate = "junction/nul"
+					bad = filepath.Join(root, "junction")
+				}
+				if scenario == "reserved-target" {
+					candidate = "aux/"
+					bad = filepath.Join(root, "aux")
+				}
+				if scenario == "reserved-subtree" {
+					candidate = "aux/"
+					bad = filepath.Join(root, "aux", "junction")
+				}
+				if err := os.MkdirAll(bad, 0700); err != nil {
+					t.Fatal(err)
+				}
+				worktreeReservedLstat = func(p string) (os.FileInfo, error) {
+					info, err := os.Lstat(p)
+					if err == nil && p == bad {
+						return reservedModeInfo{FileInfo: info, mode: mode}, nil
+					}
+					return info, err
+				}
+				calls := 0
+				worktreeRemoveReserved = func(string) error { calls++; return nil }
+				r := &reservedCleanRunner{output: "Would remove " + candidate + "\n"}
+				removed, err := recoverWindowsClean(context.Background(), r, root, []string{"clean", "-ffdx"})
+				if err == nil || removed || calls != 0 {
+					t.Fatalf("err=%v removed=%v calls=%d", err, removed, calls)
+				}
+				data, err := os.ReadFile(external)
+				if err != nil || string(data) != "external" {
+					t.Fatalf("external entry changed: %q %v", data, err)
+				}
+			})
+		}
 	}
 }

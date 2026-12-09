@@ -16,6 +16,7 @@ import (
 var worktreeCurrentOS = runtime.GOOS
 var worktreeRemoveReserved = os.RemoveAll
 var worktreeReservedPath = toWindowsExtendedPath
+var worktreeReservedLstat = os.Lstat
 
 func isWindowsReservedSegment(seg string) bool {
 	if seg == "." || seg == ".." {
@@ -96,47 +97,67 @@ func recoverWindowsClean(ctx context.Context, runner wsgit.Runner, root string, 
 	if err != nil {
 		return false, err
 	}
-	removed := false
+	// Preflight all candidates before deleting anything. Windows junctions can
+	// report ModeDir|ModeIrregular rather than ModeSymlink in Go 1.23+.
+	// Only plain directories may be ancestors or traversed directories.
+	var removals []string
 	for _, rel := range candidates {
 		parts := strings.Split(strings.TrimSuffix(rel, "/"), "/")
 		parent := root
-		for _, part := range parts[:len(parts)-1] {
-			parent = filepath.Join(parent, part)
-			info, e := os.Lstat(worktreeReservedPath(parent))
+		for i := 0; i < len(parts); i++ {
+			info, e := worktreeReservedLstat(worktreeReservedPath(parent))
 			if e != nil {
-				return removed, e
+				return false, e
 			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				return removed, fmt.Errorf("symlink ancestor in clean candidate %q", rel)
+			if info.Mode()&os.ModeType != os.ModeDir {
+				return false, fmt.Errorf("non-regular directory in clean candidate %q", rel)
 			}
+			parent = filepath.Join(parent, parts[i])
 		}
-		full := worktreeReservedPath(filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(rel, "/"))))
-		if hasWindowsReservedSegment(rel) {
-			if err := worktreeRemoveReserved(full); err != nil {
-				return removed, err
-			}
-			removed = true
-		} else if strings.HasSuffix(rel, "/") {
-			err := filepath.WalkDir(full, func(p string, d fs.DirEntry, e error) error {
-				if e != nil {
-					return e
+		full := worktreeReservedPath(parent)
+		reserved := hasWindowsReservedSegment(rel)
+		if !reserved && !strings.HasSuffix(rel, "/") {
+			continue
+		}
+		info, e := worktreeReservedLstat(full)
+		if e != nil {
+			return false, e
+		}
+		if info.Mode()&os.ModeType != 0 && info.Mode()&os.ModeType != os.ModeDir {
+			return false, fmt.Errorf("special clean candidate %q", rel)
+		}
+		if info.IsDir() {
+			e = filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
 				}
-				if p == full || !isWindowsReservedSegment(d.Name()) {
-					return nil
+				entry, err := worktreeReservedLstat(p)
+				if err != nil {
+					return err
 				}
-				if e := worktreeRemoveReserved(p); e != nil {
-					return e
+				kind := entry.Mode() & os.ModeType
+				if kind != 0 && kind != os.ModeDir {
+					return fmt.Errorf("special entry in clean candidate %q", p)
 				}
-				removed = true
-				if d.IsDir() {
-					return filepath.SkipDir
+				if !reserved && isWindowsReservedSegment(d.Name()) {
+					removals = append(removals, p)
 				}
 				return nil
 			})
-			if err != nil {
-				return removed, err
+			if e != nil {
+				return false, e
 			}
 		}
+		if reserved {
+			removals = append(removals, full)
+		}
+	}
+	removed := false
+	for _, p := range removals {
+		if err := worktreeRemoveReserved(p); err != nil {
+			return removed, err
+		}
+		removed = true
 	}
 	return removed, nil
 }
