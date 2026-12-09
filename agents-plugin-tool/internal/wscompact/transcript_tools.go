@@ -104,19 +104,19 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	}
 	// Exact original identities alone correlate an inner audit result with its
 	// selected outer do result. ParentTool/name/text similarity proves nothing.
-	outer := make(map[[sha256.Size]byte]bool)
-	for _, r := range out {
+	outer := make(map[[sha256.Size]byte]int)
+	for i, r := range out {
 		if r.Type != "tool_result" || !transcriptDoTool(r.Tool) {
 			continue
 		}
 		ev := input[r.source]
 		if ev.ID != "" {
-			outer[ev.eventKey()] = true
+			outer[ev.eventKey()] = i
 		}
 		if ev.CallID != "" {
-			outer[ev.callKey()] = true
+			outer[ev.callKey()] = i
 			if call, ok := calls[ev.callKey()]; ok && selected[call] && input[call].ID != "" {
-				outer[input[call].eventKey()] = true
+				outer[input[call].eventKey()] = i
 			}
 		}
 	}
@@ -136,9 +136,9 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 		if parent.ParentID == "" && r.callSource >= 0 {
 			parent = input[r.callSource]
 		}
-		if parent.ParentID != "" && outer[parent.parentKey()] {
-			r.Omitted = "parent"
-			continue
+		r.parentSource = -1
+		if index, ok := outer[parent.parentKey()]; parent.ParentID != "" && ok {
+			r.parentSource = out[index].source
 		}
 		body := getBody(r.source)
 		r.Body, r.Omitted = body.Body, body.Omitted

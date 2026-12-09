@@ -85,6 +85,25 @@ func TestTranscriptDoParentIdentity(t *testing.T) {
 						t.Fatal("joined unrelated identity", row)
 					}
 				}
+				// A passing outer may catch a failed inner; it has no diagnostic.
+				passing := append([]ToolEvidence(nil), input...)
+				passing[len(passing)-1].Failed = false
+				passingSet := ToolEvidenceSet{Records: passing}
+				if prepared {
+					c := NewEvidenceCollector()
+					for _, ev := range passing {
+						c.Add(ev)
+					}
+					passingSet = c.Set()
+				}
+				if !strings.Contains(BuildTranscript(TranscriptInput{Tools: passingSet}).Stream(100), `"body":"duplicated inner diagnostic"`) {
+					t.Fatal("passing outer suppressed inner failure")
+				}
+				for _, row := range transcriptRows(t, tr.Stream(0)) {
+					if row["omitted"] == "parent" {
+						t.Fatal("shed outer still suppresses inner", row)
+					}
+				}
 				// If the outer result is absent, the inner diagnostic remains useful.
 				set.Records = set.Records[:len(set.Records)-1]
 				if !strings.Contains(BuildTranscript(TranscriptInput{Tools: set}).Stream(100), `"body":"duplicated inner diagnostic"`) {
@@ -118,5 +137,32 @@ func TestTranscriptRawFramingAllFields(t *testing.T) {
 	rows := transcriptRows(t, stream)
 	if rows[0]["reason"] != EscapeFramingCloseTags(spoof) {
 		t.Fatal("reason bypassed framing escape", rows[0])
+	}
+}
+
+func TestTranscriptParentShedBeforeInner(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		input := []ToolEvidence{
+			{Kind: ToolEvidenceResult, ID: "outer", Tool: "do", Failed: true, Body: strings.Repeat("x", 64)},
+			{Kind: ToolEvidenceResult, ID: "inner", ParentID: "outer", Failed: true, Body: "inner diagnostic"},
+		}
+		set := ToolEvidenceSet{Records: input}
+		if prepared {
+			c := NewEvidenceCollector()
+			for _, ev := range input {
+				c.Add(ev)
+			}
+			set = c.Set()
+		}
+		tr := BuildTranscript(TranscriptInput{Tools: set})
+		stream := tr.Stream(20)
+		for _, row := range transcriptRows(t, stream) {
+			if row["id"] == "outer" && row["body"] != nil {
+				t.Fatal("fixture did not shed outer", row)
+			}
+			if row["id"] == "inner" && row["body"] != "inner diagnostic" {
+				t.Fatal("shed outer suppressed inner", row)
+			}
+		}
 	}
 }

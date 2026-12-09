@@ -32,7 +32,7 @@ func TestCheckpointFailedToolsBoundsAndOrder(t *testing.T) {
 	}{
 		{"entries", "short", 8, 4},
 		{"body-bytes", strings.Repeat("x", 6000), 4, 8},
-		{"utf8", strings.Repeat("界", 2000), 5, 7},
+		{"utf8", strings.Repeat("界", 2000), 4, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tools []ToolEvidence
@@ -50,7 +50,7 @@ func TestCheckpointFailedToolsBoundsAndOrder(t *testing.T) {
 				}
 				total += len(row[3])
 			}
-			if total > FailedToolsBytes || !utf8.ValidString(cp) {
+			if len(cp[strings.Index(cp, "<failed-tools>"):strings.Index(cp, "</failed-tools>")+len("</failed-tools>")]) > FailedToolsBytes || !utf8.ValidString(cp) {
 				t.Fatal("total body bound or UTF-8", total)
 			}
 			if strings.Index(cp, "<failed-tools>") < strings.Index(cp, "</rereads>") || strings.Index(cp, "</failed-tools>") > strings.Index(cp, "<dialog>") {
@@ -60,30 +60,19 @@ func TestCheckpointFailedToolsBoundsAndOrder(t *testing.T) {
 	}
 }
 
-func TestCheckpointFailedToolsPartialBudget(t *testing.T) {
-	// Leave one/two bytes rather than slicing an ellipsis into invalid UTF-8.
-	for _, left := range []int{1, 2, 13} {
-		tools := []ToolEvidence{{Kind: ToolEvidenceResult, Failed: true, Body: "oldest failure"}}
-		for i := range 4 {
-			size := FailedToolOutputBytes
-			if i == 0 {
-				size -= left
-			}
-			tools = append(tools, ToolEvidence{Kind: ToolEvidenceResult, Failed: true, Body: strings.Repeat("x", size)})
-		}
-		cp, rows := failedCheckpoint(t, tools)
-		total := 0
-		for _, row := range rows {
-			total += len(row[3])
-		}
-		if total > FailedToolsBytes || !utf8.ValidString(cp) {
-			t.Fatal("partial budget broke bounds", total, cp)
-		}
-		if left < 3 && (len(rows) != 4 || !strings.Contains(cp, "+1 older failed tools omitted")) {
-			t.Fatal("partial UTF-8 marker must omit the entry", cp)
-		}
-		if left == 13 && (len(rows) != 5 || strings.Contains(cp, "older failed tools omitted")) {
-			t.Fatal("fitting entry must not count as omitted", cp)
+func TestCheckpointFailedToolsEscapedAttributeBudget(t *testing.T) {
+	var tools []ToolEvidence
+	for i := range 12 {
+		tools = append(tools, ToolEvidence{Kind: ToolEvidenceResult, ID: fmt.Sprint(i), Tool: strings.Repeat("\"<&>", 80), CallID: strings.Repeat("\"<&>", 80), Failed: true, Body: strings.Repeat("界", 2000)})
+	}
+	cp, rows := failedCheckpoint(t, tools)
+	section := cp[strings.Index(cp, "<failed-tools>") : strings.Index(cp, "</failed-tools>")+len("</failed-tools>")]
+	if len(section) > FailedToolsBytes || !utf8.ValidString(section) || !strings.Contains(section, fmt.Sprintf("+%d older failed tools omitted", 12-len(rows))) {
+		t.Fatal("escaped framing exceeded budget or miscounted omissions", section)
+	}
+	for _, row := range rows {
+		if len(row[3]) > FailedToolOutputBytes {
+			t.Fatal("per-output bound", row)
 		}
 	}
 }

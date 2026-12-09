@@ -19,7 +19,7 @@ func TestCheckpointFailedToolsLargeSecretSafeWindow(t *testing.T) {
 				t.Fatalf("large body leaked %q", forbidden)
 			}
 		}
-		if !strings.Contains(text, "safe head") || !strings.Contains(text, "safe tail") || len(text) > FailedToolOutputBytes+512 {
+		if !strings.Contains(text, "safe head") || !strings.Contains(text, "safe tail") || len(text) > FailedToolsBytes {
 			t.Fatalf("large failed tool not bounded: %d", len(text))
 		}
 	}

@@ -52,6 +52,7 @@ type transcriptRecord struct {
 	order         uint64
 	source        int
 	callSource    int
+	parentSource  int // Original outer result source; suppression waits until after shedding.
 	callIdentity  [sha256.Size]byte
 	toolFamily    bool
 }
@@ -111,7 +112,53 @@ func (t *Transcript) Stream(retainPercent int) string {
 			inDialog = false
 		}
 	}
-	for _, r := range t.records {
+	// Retain both candidates through budgeting and shedding. Suppress an inner
+	// only when its exact outer still carries a failed diagnostic in this render.
+	records := append([]transcriptRecord(nil), t.records...)
+	for i := range records {
+		r := &records[i]
+		if n := encodedTextBytes(r.Body); n > 0 && shed > 0 {
+			if shed >= n {
+				r.Body, r.Omitted = "", "shed"
+				shed -= n
+			} else {
+				r.Body = encodedTail(r.Body, n-shed)
+				r.Truncated = true
+				if r.Body == "" {
+					r.Omitted = "shed"
+				}
+				shed = 0
+			}
+		}
+	}
+	bySource := make(map[int]int)
+	for i, r := range records {
+		if r.Type == "tool_result" {
+			bySource[r.source] = i
+		}
+	}
+	resolved, visiting := make(map[int]bool), make(map[int]bool)
+	var retainsBody func(int) bool
+	retainsBody = func(i int) bool {
+		if visiting[i] {
+			return false
+		} // Malformed cyclic parent identities prove no redundancy.
+		r := &records[i]
+		if !resolved[i] {
+			visiting[i] = true
+			if parent, ok := bySource[r.parentSource]; r.parentSource >= 0 && ok && retainsBody(parent) {
+				r.Body, r.Omitted = "", "parent"
+			}
+			visiting[i], resolved[i] = false, true
+		}
+		return r.Status == "failed" && r.Body != ""
+	}
+	for i, r := range records {
+		if r.Type == "tool_result" {
+			retainsBody(i)
+		}
+	}
+	for _, r := range records {
 		if r.Type == "dialog" {
 			if !inDialog {
 				out.WriteString(dialogOpenTag + "\n")
@@ -127,19 +174,6 @@ func (t *Transcript) Stream(retainPercent int) string {
 			continue
 		}
 		closeDialog()
-		if n := encodedTextBytes(r.Body); n > 0 && shed > 0 {
-			if shed >= n {
-				r.Body, r.Omitted = "", "shed"
-				shed -= n
-			} else {
-				r.Body = encodedTail(r.Body, n-shed)
-				r.Truncated = true
-				if r.Body == "" {
-					r.Omitted = "shed"
-				}
-				shed = 0
-			}
-		}
 		_ = e.Encode(r)
 	}
 	closeDialog()
