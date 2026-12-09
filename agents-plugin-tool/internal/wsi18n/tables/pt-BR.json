@@ -2190,6 +2190,7 @@
   "js.lk.out.cancelled": "Cancelado",
   "js.lk.out.fail": "Falhou",
   "js.lk.out.fenced": "Liberado à força",
+  "js.lk.out.released": "Liberado",
   "js.lk.out.pass": "Passou",
   "js.lk.out.stopped": "Parado",
   "js.lk.out.timeout": "Tempo esgotado",

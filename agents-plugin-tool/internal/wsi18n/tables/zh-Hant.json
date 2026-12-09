@@ -2190,6 +2190,7 @@
   "js.lk.out.cancelled": "已取消",
   "js.lk.out.fail": "失敗",
   "js.lk.out.fenced": "已強制釋放",
+  "js.lk.out.released": "已釋放",
   "js.lk.out.pass": "通過",
   "js.lk.out.stopped": "已停止",
   "js.lk.out.timeout": "逾時",

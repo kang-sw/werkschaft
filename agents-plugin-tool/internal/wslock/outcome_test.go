@@ -118,3 +118,14 @@ func TestValidateTimeoutSec(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasedOutcomeIsNeutral(t *testing.T) {
+	if !ValidOutcome(OutcomeReleased) {
+		t.Fatal("released invalid")
+	}
+	for _, richer := range []string{OutcomePass, OutcomeFail, OutcomeStopped, OutcomeCancelled, OutcomeTimeout, OutcomeFenced} {
+		if MergeOutcome(OutcomeReleased, richer) != richer || MergeOutcome(richer, OutcomeReleased) != richer {
+			t.Fatal(richer)
+		}
+	}
+}

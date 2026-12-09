@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // SetLockHistory binds a daemon-owned store; its owner closes it after Hosted.
@@ -117,4 +119,20 @@ func (d *Daemon) finishLockFence(domain string, success bool) {
 			}
 		}
 	}
+}
+
+// drainExternalGone runs outside the projector lock; recording consults attribution.
+func (d *Daemon) drainExternalGone(p *wslockview.Projector) {
+	for _, e := range p.DrainExternalGone() {
+		err := d.recordLockHistory(wslockhistory.Entry{AttemptID: e.AttemptID, HostID: e.HostID, Lane: e.Lane, Owner: e.Owner, PID: e.PID, External: true, Outcome: wslock.OutcomeReleased, StartedAt: e.StartedAt, FinishedAt: e.FinishedAt})
+		if err != nil && d.log != nil {
+			fmt.Fprintf(d.log, "dashboard: external execution history: %v\n", err)
+		}
+	}
+}
+
+func remoteHolderPID(raw json.RawMessage) int {
+	var identity wslock.Identity
+	_ = json.Unmarshal(raw, &identity)
+	return identity.PID
 }

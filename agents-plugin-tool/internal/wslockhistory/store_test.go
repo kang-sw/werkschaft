@@ -366,3 +366,17 @@ func TestStoreWave2aFieldsMergeCloneAndT0Compat(t *testing.T) {
 		t.Fatal("merged entry missing after reopen")
 	}
 }
+
+func TestExternalHistoryMergeAttribution(t *testing.T) {
+	external := Entry{External: true, PID: 42, Owner: "unknown external", Outcome: wslock.OutcomeReleased}
+	fenced := merge(external, Entry{Outcome: wslock.OutcomeFenced})
+	if !fenced.External || fenced.PID != 42 || fenced.Outcome != wslock.OutcomeFenced {
+		t.Fatal(fenced)
+	}
+	managed := Entry{ExecID: "exec_owned", Owner: "lead", Outcome: wslock.OutcomePass}
+	for _, got := range []Entry{merge(external, managed), merge(managed, external)} {
+		if got.External || got.Owner != "lead" || got.PID != 42 || got.Outcome != wslock.OutcomePass {
+			t.Fatal(got)
+		}
+	}
+}
