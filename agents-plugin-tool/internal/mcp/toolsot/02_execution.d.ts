@@ -143,7 +143,7 @@ declare namespace ws {
       /** Payload seconds, integer 0..604800; 0 disables. */
       timeout_sec?: number;
       eta?: string;
-      /** Profile only: root-relative sync directories. */
+      /** Profile only: root-relative sync directories or regular files. */
       sync_dirs?: string[];
       /** Profile only: extra sync exclude globs (merged with exec.lock_sync_excludes via config.tune). */
       sync_excludes?: string[];

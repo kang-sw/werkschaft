@@ -887,7 +887,7 @@
           "type": "boolean"
         },
         "sync_dirs": {
-          "description": "Profile only: root-relative sync directories.",
+          "description": "Profile only: root-relative sync directories or regular files.",
           "items": {
             "type": "string"
           },

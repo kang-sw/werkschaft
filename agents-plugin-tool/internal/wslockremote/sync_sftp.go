@@ -73,10 +73,11 @@ var defaultSftpClients = sftpClientResolver{
 }
 
 type scannedSyncDir struct {
-	dir     string
-	source  string
-	info    os.FileInfo
-	entries []entry
+	dir       string
+	source    string
+	info      os.FileInfo
+	entries   []entry
+	scanStart time.Time
 }
 
 type sftpSyncDriver struct {
@@ -200,14 +201,22 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			return fmt.Errorf("sync path %q must be a directory", dir)
+		if err := validateSyncSource(info, dir, p.Excludes); err != nil {
+			return err
 		}
-		entries, err := scanTree(ctx, source, p.Excludes, true, policy)
+		if err := requireSyncFile(p, dir, info); err != nil {
+			return err
+		}
+		now := p.now
+		if now == nil {
+			now = time.Now
+		}
+		scanStart := now()
+		source, entries, err := scanSyncSource(ctx, source, dir, info, p.Excludes, policy)
 		if err != nil {
 			return err
 		}
-		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries})
+		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries, scanStart: scanStart})
 	}
 	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
 	if err != nil {
@@ -215,7 +224,7 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	}
 	p.SSHProgram = sshProgram
 	for i, item := range planned {
-		if err := pushSftp(ctx, p, program, item.source, item.dir, item.entries, item.info, policy); err != nil {
+		if err := pushSftp(ctx, p, program, item.source, item.dir, item.entries, item.info, policy, item.scanStart); err != nil {
 			if i > 0 {
 				var fb *sftpFallbackError
 				if errors.As(err, &fb) {
@@ -298,8 +307,8 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	return diag, nil
 }
 
-func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, info os.FileInfo, policy string) (err error) {
-	ch, err := p.Transport.Open(ctx, "sftp_push", nil, dir)
+func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entries []entry, info os.FileInfo, policy string, scanStart time.Time) (err error) {
+	ch, err := p.Transport.Open(ctx, "sftp_push", nil, syncOpenPath(dir, info))
 	if err != nil {
 		return err
 	}
@@ -330,8 +339,9 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		aborted = true
 		return true
 	}
-	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(info.Mode().Perm()), Mtime: info.ModTime().Unix()}
-	if err := writeMessage(ch, syncMessage{Entry: &rootEntry, Excludes: p.Excludes}); err != nil {
+	rootEntry := syncHeader(dir, info)
+	requested := HasFeature(p.Hello.Features, FeatureSyncLazyHash)
+	if err := writeMessage(ch, syncMessage{Entry: &rootEntry, Excludes: p.Excludes, LazyHash: requested}); err != nil {
 		return err
 	}
 	header, err := readMessage(ch)
@@ -364,11 +374,33 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		}
 		remote[m.Entry.Path] = m
 	}
+	// Only regular files get a wire-side bump. Keep entries as scanned so the
+	// source re-stat checks still reject changes to the unadjusted local state.
+	bumped := make(map[string]bool)
+	wireEntries := make([]entry, len(entries))
+	var candidates []entry
+	for i, e := range entries {
+		racy := e.Type == "file" && e.Mtime >= scanStart.Unix()-2
+		if racy {
+			bumped[e.Path] = true
+			e.Mtime++
+		}
+		wireEntries[i] = e
+		if old, ok := remote[e.Path]; ok && e.Type == "file" && old.Entry.Type == "file" &&
+			e.Size == old.Entry.Size && (racy || e.Mtime != old.Entry.Mtime) {
+			candidates = append(candidates, *old.Entry)
+		}
+	}
+	if requested && header.LazyHash {
+		if err := requestSftpHashes(ch, candidates, remote); err != nil {
+			return err
+		}
+	}
 	var needed []entry
 	metadata := make(map[string]bool)
 	hashes := make(map[string]string)
 	count, size := 0, int64(0)
-	for _, e := range entries {
+	for _, e := range wireEntries {
 		if err := writeMessage(ch, syncMessage{Entry: &e}); err != nil {
 			return err
 		}
@@ -376,7 +408,12 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		if exists && old.Entry.Type == e.Type {
 			switch e.Type {
 			case "file":
-				if e.Size == old.Entry.Size {
+				if e.Size == old.Entry.Size && !bumped[e.Path] && e.Mtime == old.Entry.Mtime {
+					if e.Mode == old.Entry.Mode {
+						continue
+					}
+					metadata[e.Path] = true
+				} else if e.Size == old.Entry.Size {
 					hash, err := fileHash(ctx, root, e.Path)
 					if err != nil {
 						return err
@@ -438,7 +475,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 		defer os.Remove(f.Name())
 		h := sha256.New()
 		var cw countingWriter
-		writeErr := writeTar(ctx, io.MultiWriter(f, h, &cw), root, needed, metadata, policy)
+		writeErr := writeTarBumped(ctx, io.MultiWriter(f, h, &cw), root, needed, metadata, bumped, policy)
 		closeErr := f.Close()
 		if writeErr != nil {
 			return writeErr
@@ -469,6 +506,9 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 			actual, err := describe(root, e.Path, info)
 			if err != nil {
 				return err
+			}
+			if bumped[e.Path] {
+				actual.Mtime++
 			}
 			if actual != e {
 				return fmt.Errorf("source changed during sync: %q", e.Path)
@@ -515,7 +555,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	return err
 }
 
-func readSftpEntries(ch io.Reader, root string, excludes []string, policy string) ([]syncMessage, syncMessage, error) {
+func readSftpEntries(ch io.Reader, root string, excludes []string, policy string, fileBase ...string) ([]syncMessage, syncMessage, error) {
 	var out []syncMessage
 	seen := make(map[string]bool)
 	for {
@@ -530,6 +570,11 @@ func readSftpEntries(ch io.Reader, root string, excludes []string, policy string
 			return nil, m, fmt.Errorf("missing sftp manifest entry")
 		}
 		e := *m.Entry
+		if len(fileBase) > 0 {
+			if err := validateSyncFileEntry(fileBase[0], e); err != nil {
+				return nil, m, err
+			}
+		}
 		if _, err := ValidateRelPath(e.Path); err != nil {
 			return nil, m, err
 		}
@@ -555,19 +600,16 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err != nil {
 		return err
 	}
-	if header.Entry == nil || header.Entry.Path != dir || header.Entry.Type != "dir" {
-		return fmt.Errorf("missing sync-directory metadata")
-	}
-	rootEntry := *header.Entry
-	rootEntry.Path = "sync-root"
-	if err := validateEntry(rootEntry); err != nil {
+	base, err := syncFileBase(header.Entry, dir)
+	if err != nil {
 		return err
 	}
+	rootEntry := *header.Entry
 	if err := validateExcludes(header.Excludes); err != nil {
 		return err
 	}
 	excludes = append(append([]string{}, excludes...), header.Excludes...)
-	remote, err := scanTree(ctx, root, excludes, false, policy)
+	remote, err := scanSyncTarget(ctx, root, base, excludes, policy)
 	if err != nil {
 		return err
 	}
@@ -584,12 +626,12 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			_ = os.RemoveAll(stage)
 		}
 	}() // worker-owned nonce; never follows an uploaded link
-	if err := writeMessage(ch, syncMessage{Stage: filepath.ToSlash(stage)}); err != nil {
+	if err := writeMessage(ch, syncMessage{Stage: filepath.ToSlash(stage), LazyHash: header.LazyHash}); err != nil {
 		return err
 	}
 	for _, e := range remote {
 		hash := ""
-		if e.Type == "file" {
+		if e.Type == "file" && !header.LazyHash {
 			hash, err = fileHash(ctx, root, e.Path)
 			if err != nil {
 				return err
@@ -602,11 +644,19 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
 		return err
 	}
-	desired, _, err := readSftpEntries(ch, root, excludes, policy)
+	if header.LazyHash {
+		if err := serveSftpHashes(ctx, ch, root, remote); err != nil {
+			return err
+		}
+	}
+	desired, _, err := readSftpEntries(ch, root, excludes, policy, base)
 	if err != nil {
 		return err
 	}
-	needed, end, err := readSftpEntries(ch, root, excludes, policy)
+	if base != "" && len(desired) != 1 {
+		return fmt.Errorf("single-file manifest must contain exactly %q", base)
+	}
+	needed, end, err := readSftpEntries(ch, root, excludes, policy, base)
 	if err != nil {
 		return err
 	}
@@ -682,40 +732,42 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			return err
 		}
 	}
-	// Deepest first, skipping descendants replaced by non-directories. Protected
-	// children keep their parent directory alive through removeEntry.
-	sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
-	for _, e := range remote {
-		if _, ok := local[e.Path]; ok {
-			continue
-		}
-		replaced := false
-		for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
-			if item, ok := local[parent]; ok && item.Type != "dir" {
-				replaced = true
-				break
+	if base == "" {
+		// Deepest first, skipping descendants replaced by non-directories. Protected
+		// children keep their parent directory alive through removeEntry.
+		sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
+		for _, e := range remote {
+			if _, ok := local[e.Path]; ok {
+				continue
+			}
+			replaced := false
+			for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
+				if item, ok := local[parent]; ok && item.Type != "dir" {
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				if err := removeEntry(root, e.Path, excludes, policy); err != nil {
+					return err
+				}
 			}
 		}
-		if !replaced {
-			if err := removeEntry(root, e.Path, excludes, policy); err != nil {
-				return err
+		for i := len(desired) - 1; i >= 0; i-- {
+			e := *desired[i].Entry
+			if e.Type == "dir" {
+				target, err := checkedPath(root, e.Path, false)
+				if err != nil {
+					return err
+				}
+				if err := setMetadata(target, e.Mode, e.Mtime); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	for i := len(desired) - 1; i >= 0; i-- {
-		e := *desired[i].Entry
-		if e.Type == "dir" {
-			target, err := checkedPath(root, e.Path, false)
-			if err != nil {
-				return err
-			}
-			if err := setMetadata(target, e.Mode, e.Mtime); err != nil {
-				return err
-			}
+		if err := setMetadata(root, rootEntry.Mode, rootEntry.Mtime); err != nil {
+			return err
 		}
-	}
-	if err := setMetadata(root, rootEntry.Mode, rootEntry.Mtime); err != nil {
-		return err
 	}
 	// Cleanup precedes acknowledgement so a successful sync observes no nonce.
 	if err := os.RemoveAll(stage); err != nil {
@@ -878,6 +930,77 @@ func verifyStagedFiles(ctx context.Context, root, stage string, needed []syncMes
 				)}
 			}
 		}
+	}
+	return nil
+}
+
+// Drain the request batch before sending responses: both peers share bounded
+// channel credit, so interleaving replies with unread requests can deadlock.
+func serveSftpHashes(ctx context.Context, ch io.ReadWriter, root string, remote []entry) error {
+	manifest := make(map[string]entry, len(remote))
+	for _, e := range remote {
+		manifest[e.Path] = e
+	}
+	var requests []entry
+	seen := make(map[string]bool)
+	for {
+		m, err := readMessage(ch)
+		if err != nil {
+			return err
+		}
+		if m.Done {
+			break
+		}
+		if m.Entry == nil {
+			return fmt.Errorf("missing sftp hash request entry")
+		}
+		e := *m.Entry
+		old, ok := manifest[e.Path]
+		if !ok || old.Type != "file" || old != e || seen[e.Path] || len(requests) >= maxManifestEntries {
+			return fmt.Errorf("invalid sftp hash request at %q", e.Path)
+		}
+		seen[e.Path] = true
+		requests = append(requests, e)
+	}
+	for _, e := range requests {
+		hash, err := fileHash(ctx, root, e.Path)
+		if err != nil {
+			return err
+		}
+		if err := writeMessage(ch, syncMessage{Entry: &e, SHA256: hash}); err != nil {
+			return err
+		}
+	}
+	return writeMessage(ch, syncMessage{Done: true})
+}
+
+func requestSftpHashes(ch io.ReadWriter, candidates []entry, remote map[string]syncMessage) error {
+	for _, e := range candidates {
+		if err := writeMessage(ch, syncMessage{Entry: &e}); err != nil {
+			return err
+		}
+	}
+	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
+		return err
+	}
+	for _, e := range candidates {
+		m, err := readMessage(ch)
+		if err != nil {
+			return err
+		}
+		if m.Done || m.Entry == nil || m.Entry.Path != e.Path || m.SHA256 == "" {
+			return fmt.Errorf("unexpected sftp hash response for %q", e.Path)
+		}
+		old := remote[e.Path]
+		old.SHA256 = m.SHA256
+		remote[e.Path] = old
+	}
+	end, err := readMessage(ch)
+	if err != nil {
+		return err
+	}
+	if !end.Done {
+		return fmt.Errorf("missing sftp hash response terminator")
 	}
 	return nil
 }

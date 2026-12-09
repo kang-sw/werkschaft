@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a5737b50134e50e6
 sage-review-completeness-reviewed: a5737b50134e50e6
+completed: 2026-12-09
 ---
 
 # ws/exec.locked Wave 2c — sftp_push (Size, Mtime) Hash-Skip, Single-File sync_dirs, Hold Noise Suppression, and CLI/job_breakaway Docs
@@ -133,3 +134,44 @@ Wave 2b (`261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune`, l
      - `go vet ./...`
      - Verify `toolsot` -> `tools_generated.go` freshness and `tools_golden.json` golden tests pass.
    - `(2997)` Design A handoff: measure a second incremental `sftp_push` of a representative tree from Windows before and after the change (wall time and local files opened/hashed), record the numbers in the `### Result`, and state whether the remaining `WalkDir` `stat` cost still warrants Design A; if it does, file a follow-up ticket and name its stem in the Result.
+
+### Result (8c964581a) - 2026-12-09
+
+Landed on `impl/develop/alone-smell-avoid` (`251619b5c..8c964581a`):
+
+- **Spine** `dbb65da7b`: T0 tokens `FeatureSyncLazyHash = "sync_lazy_hash"` / `FeatureSyncFile = "sync_file"` (`internal/wslockremote/control.go`), additive `syncMessage.LazyHash`, test-only `fileHashObserver` seam, and the `timing`-tagged `sync_measure_timing_test.go` (`TestSftpIncrementalMeasurement`).
+- **Hash skip + lazy hashing** `5263d9a06`: `pushSftp` skips unchanged `(Size, Mtime)` files with zero local/remote opens; same-size/different-mtime candidates are hashed locally and, with an acked `LazyHash` header, the worker hashes only the controller-named candidates (batched, drained before replies; no upfront remote hashes). The `(3002)` racy guard (`Mtime >= scanStart-2s`) bumps the wire mtime +1 s on the desired manifest, needed set and tar headers, while source-changed re-stats compare the unadjusted entry (`writeTarBumped`). `ContentCheck`/`forceContentCheck` stay mux-tar only. Older workers (no token) keep upfront hashing. The worker hello advertises `sync_lazy_hash`.
+- **Single-file `sync_dirs`** `ad01e9a56` + `29930d784`: regular files sync via `sftp_push`, mux `tar_push`/`PushSync` and direct `rsync`, each opened at `path.Dir(rel)` with a one-basename manifest. Sibling scans, deletions and parent metadata writes are avoided; a non-file target is replaced. Direct rsync uses `./<rel>` → `<workdir>/<dir>/` without `--delete`. Capability checks require `sync_file` before any Open and before controller start (exit 3, `upgrade remote_bin_path`). The worker hello advertises `sync_file`. Controller options reject symlinked/special files and regular files under `external`. The external driver's defensive check refuses only existing non-directories and passes everything else to the hook as before (`29930d784`).
+- **Hold noise + CLI help + schema** `e8564a88a`: hold mode passes `nil` fetch to `FormatResult` (run mode keeps `FetchSkipped`; protected tests untouched). `ws-mcp lock` prints usage plus public flag defaults on `-h`/`--help` before `--` or a missing `--`, hiding internal flags (exit 2). Flag text documents `--priority user` and the lane-profile `job_breakaway` precedence. The `sync_dirs`/`--sync` text now says "directories or regular files", with toolsot, `tools_generated.go` and the `tools_golden.json` `exec.locked` entry updated.
+- **Docs** `6417ff80a` + `813ff6862`: new `## Locked Execution` section in `ai-docs/manuals/ws-mcp.md`, covering priority CLI, lane-profile precedence, SSH-only `exec.lock_profiles`, single-file sync, and the hash-skip/racy/blind-spot semantics.
+- **Baselines/tests** `ab9617b0b` + `8c964581a`: refreshed only the `exec.locked` hashes in `internal/mcp/testdata/return-shapes/baseline.json`. `TestNativeLockControllers` now asserts the (3007) help output for `lock true` instead of the old 1–2 line bound.
+
+Verification (macOS host, `WS_*` stripped, `TMPDIR=/private/tmp`; the `w5090` gate was replaced by the lead's macOS host note):
+
+- PASS: `go build ./...`; `GOOS=windows GOARCH=amd64 go vet` and `GOOS=linux GOARCH=amd64 go vet` on `./internal/wslockremote/... ./internal/wslock/... ./internal/mcp/... ./cmd/ws-mcp/...`; `go vet -tags timing ./internal/wslockremote/`.
+- PASS: `go test -race -count=1` for `./internal/wslock/...` (32.8s), `./internal/wslockremote/...` (96.9s), `./internal/execjob/...` (53.6s), `./internal/wsi18n/...` (87.3s), and `internal/mcp/toolgen`.
+- `./internal/mcp/...` FAIL, baseline/env only:
+  - Missing `generated/inventory.json` (tier-routing, config-transfer, settings-catalog and compaction tests).
+  - Pre-existing brief/`exec.shell`/`exec.run` return-shape hashes.
+  - `TestToolsGeneratedFreshness`: the generator diff is the single `fs.edit` line only.
+  - `TestDevOnlyDiscovery`: `exec_locked` schema 1858 B > 1450 B cap; ~1841 B before this branch's +17 B.
+  - Unrelated tests: `TestExecAsyncTurnEndContract` (exec.shell), `TestLeadDelegateReadContract`, `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence`.
+  - `exec.locked` entries match after `ab9617b0b`.
+- `./cmd/ws-mcp/...` (`-skip TestMiniWiringReleasesStartupSnapshot` (nil-fixture panic at `dashboard_mini.go:53`, which aborts the package)) FAIL, baseline/env only:
+  - `TestAgentWorkerPlaybookRenderMatchesConnection/hosted` (stale wording).
+  - `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild` (missing `generated/inventory.json`).
+  - `TestPruneFailureHelperKeepsZeroExit` (missing `.ws-prune-notice`).
+  - Real-rsync cases `TestLockBootstrapEndToEnd/false`, `TestLockRemoteControllerSyncRunFetch/rsync`, `TestLockRemoteRsyncDirectRootFiltersAndQuotedSSH` and `TestLockRemoteSftpAutoAndExplicit/auto-stall`: the host's `/usr/bin/rsync` is openrsync (protocol 29), which rejects `-s` (`rsync: invalid option -- s`).
+  - The one in-scope failure (`TestNativeLockControllers`) is fixed: `-run '^(TestNativeLockControllers|TestLockCLIHelp)$'` PASS.
+- Review (lite): `code-review-lite` clean, `code-review-performance:medium` clean (no findings).
+- `(2997)` measurement, macOS loopback, 5000 × 16 KiB unchanged tree, 5 incremental `sftp_push` runs (`go test -tags timing -run '^TestSftpIncrementalMeasurement$' ./internal/wslockremote -args -sftp-measure-files=5000 -sftp-measure-pushes=5`):
+  - Before (`dbb65da7b`): 430.9 / 485.9 / 485.8 / 500.2 / 492.9 ms, with 5000 local + 5000 remote hashes per push.
+  - After (`8c964581a` tree): 80.9 / 73.6 / 72.7 / 75.6 / 72.9 ms, with 0 local / 0 remote hashes.
+  - Design A verdict: not decided. These are macOS loopback numbers; the live Windows V3 before/after (wall time, files opened/hashed, remaining `WalkDir` `stat` cost) is still owed as a post-merge Windows check. No Design A follow-up ticket was filed; file one only if that Windows measurement shows the `stat` walk dominating.
+
+Decisions:
+
+- Integrity fixtures in `sync_clients_test.go` now use distinct old/new mtimes, because equal size+mtime is a legitimate `(3002)` skip.
+- The symlink matrix harness canonicalizes temp roots (`/var` → `/private/var`), as production does.
+- `exec_lock_profiles.json` i18n is unchanged: it already scopes the setting to SSH remote profiles, and the CLI help plus the manual carry the precedence.
+- File operands drop `--delete`, so a file entry never claims ownership of its siblings.

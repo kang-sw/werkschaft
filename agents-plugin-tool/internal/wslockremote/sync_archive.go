@@ -33,6 +33,12 @@ func symlinkPolicy(policies []string) (string, error) {
 }
 
 func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, metadata map[string]bool, policies ...string) error {
+	return writeTarBumped(ctx, dst, root, entries, metadata, nil, policies...)
+}
+
+// bumped marks only wire-adjusted file mtimes; source validation still checks
+// the original local timestamp, while archive headers retain the wire timestamp.
+func writeTarBumped(ctx context.Context, dst io.Writer, root string, entries []entry, metadata, bumped map[string]bool, policies ...string) error {
 	policy, err := symlinkPolicy(policies)
 	if err != nil {
 		return err
@@ -57,6 +63,9 @@ func writeTar(ctx context.Context, dst io.Writer, root string, entries []entry, 
 		actual, err := describe(root, e.Path, i)
 		if err != nil {
 			return err
+		}
+		if bumped[e.Path] {
+			actual.Mtime++
 		}
 		if actual != e {
 			return fmt.Errorf("source changed during sync: %q", e.Path)
