@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 )
 
-// rawHeaderKey identifies one immutable RAW segment representation in
-// inventory. It omits session revision and generation so freezing or appending
-// to a sibling segment does not invalidate unchanged RAW headers.
+// rawHeaderKey identifies one RAW segment representation within an active
+// validation pass. It omits session revision and generation so freezing or
+// appending to a sibling segment does not invalidate unchanged siblings during
+// the same pass.
 type rawHeaderKey struct {
 	seq    uint64
 	seal   int64
@@ -24,7 +25,8 @@ type rawHeaderEntry struct {
 }
 
 // verifiedArchiveKey identifies a RAW+archive pair proven byte-identical by
-// verifyArchive in this process. Only clean verification successes are stored.
+// verifyArchive within the active validation pass. Only clean verification
+// successes are stored, and proofs expire when the pass closes.
 type verifiedArchiveKey struct {
 	id          segmentIdentity
 	rawSize     int64
@@ -32,10 +34,14 @@ type verifiedArchiveKey struct {
 	archiveSize int64
 }
 
-// rawHeaderCache is writer-owned, RAM-only, and never survives Open. It stores
-// positive validations only; unreadable, corrupt, or newer-format segments are
-// never cached and always fail closed.
+// rawHeaderCache is writer-owned, RAM-only, and pass-scoped: it never survives
+// Open or a destructive retention/freeze/reconcile pass boundary. Entries are
+// only read or stored while depth > 0; closing the outermost pass clears
+// info.retentionHeaders so external in-place rewrites are always detected on
+// the next pass. Unreadable, corrupt, or newer-format segments are never cached
+// and always fail closed.
 type rawHeaderCache struct {
+	depth    int
 	raw      map[uint64]rawHeaderEntry
 	verified map[uint64]verifiedArchiveKey
 }
@@ -58,18 +64,59 @@ func makeVerifiedArchiveKey(seg retainedSegment) verifiedArchiveKey {
 	}
 }
 
-func (info *sessionInfo) headerCache() *rawHeaderCache {
-	if info.retentionHeaders == nil {
-		info.retentionHeaders = &rawHeaderCache{}
+// beginValidationPass opens a writer-owned validation scope for info. The
+// outermost call starts fresh with an empty cache; nested calls share that
+// pass's proofs; closing the outermost scope clears info.retentionHeaders.
+func (info *sessionInfo) beginValidationPass() func() {
+	if info == nil {
+		return func() {}
 	}
-	return info.retentionHeaders
+	c := info.retentionHeaders
+	if c == nil || c.depth <= 0 {
+		c = &rawHeaderCache{depth: 1}
+		info.retentionHeaders = c
+	} else {
+		c.depth++
+	}
+	return func() {
+		if info.retentionHeaders != c {
+			return
+		}
+		c.depth--
+		if c.depth <= 0 {
+			info.retentionHeaders = nil
+		}
+	}
+}
+
+func (s *Store) beginValidationPass(infos []*sessionInfo) func() {
+	ends := make([]func(), 0, len(infos))
+	for _, info := range infos {
+		if info != nil {
+			ends = append(ends, info.beginValidationPass())
+		}
+	}
+	return func() {
+		for i := len(ends) - 1; i >= 0; i-- {
+			ends[i]()
+		}
+	}
+}
+
+func (info *sessionInfo) activeHeaderCache() *rawHeaderCache {
+	c := info.retentionHeaders
+	if c == nil || c.depth <= 0 {
+		return nil
+	}
+	return c
 }
 
 func (info *sessionInfo) cachedRawHeader(seg retainedSegment) (rawHeaderEntry, bool) {
-	if !seg.raw || info.retentionHeaders == nil || info.retentionHeaders.raw == nil {
+	c := info.activeHeaderCache()
+	if !seg.raw || c == nil || c.raw == nil {
 		return rawHeaderEntry{}, false
 	}
-	entry, ok := info.retentionHeaders.raw[seg.id.seq]
+	entry, ok := c.raw[seg.id.seq]
 	if !ok || entry.key != makeRawHeaderKey(seg) {
 		return rawHeaderEntry{}, false
 	}
@@ -85,7 +132,7 @@ func (info *sessionInfo) forgetRawHeader(seq uint64) {
 }
 
 func (info *sessionInfo) pruneRawHeaders(entries []retainedSegment) {
-	c := info.retentionHeaders
+	c := info.activeHeaderCache()
 	if c == nil || (len(c.raw) == 0 && len(c.verified) == 0) {
 		return
 	}
@@ -133,8 +180,9 @@ func parseRawHeader(head []byte, dir string) (session string, history *historyEv
 	return ln.Session, cloneHistory(ln.State.History), false, nil
 }
 
-// validateRawHeader verifies one RAW segment's header, returning the cached
-// validation when the segment's immutable inventory identity is unchanged.
+// validateRawHeader verifies one RAW segment's header, reusing a proof from
+// the active validation pass when the segment's inventory identity matches.
+// Outside an active pass it always reads disk fresh and stores nothing.
 // Errors, corrupt headers, and newer formats are never cached and fail closed.
 func (s *Store) validateRawHeader(info *sessionInfo, seg retainedSegment) (rawHeaderEntry, error) {
 	if !seg.raw {
@@ -165,22 +213,24 @@ func (s *Store) validateRawHeader(info *sessionInfo, seg retainedSegment) (rawHe
 		session: session,
 		history: history,
 	}
-	c := info.headerCache()
-	if c.raw == nil {
-		c.raw = make(map[uint64]rawHeaderEntry)
+	if c := info.activeHeaderCache(); c != nil {
+		if c.raw == nil {
+			c.raw = make(map[uint64]rawHeaderEntry)
+		}
+		c.raw[seg.id.seq] = entry
 	}
-	c.raw[seg.id.seq] = entry
 	return entry, nil
 }
 
 // verifyArchiveCached runs verifyArchive unless this exact RAW+archive pair was
-// already proven byte-identical in this process. Failures are never cached.
+// already proven byte-identical during the active validation pass. Outside an
+// active pass it always verifies fresh and stores nothing. Failures are never cached.
 func (s *Store) verifyArchiveCached(info *sessionInfo, seg retainedSegment, raw string) error {
 	if !seg.raw || seg.archiveName == "" {
 		return errors.New("segment has no archive to verify")
 	}
 	key := makeVerifiedArchiveKey(seg)
-	if c := info.retentionHeaders; c != nil && c.verified != nil {
+	if c := info.activeHeaderCache(); c != nil && c.verified != nil {
 		if cached, ok := c.verified[seg.id.seq]; ok && cached == key {
 			return nil
 		}
@@ -191,10 +241,11 @@ func (s *Store) verifyArchiveCached(info *sessionInfo, seg retainedSegment, raw 
 		}
 		return err
 	}
-	c := info.headerCache()
-	if c.verified == nil {
-		c.verified = make(map[uint64]verifiedArchiveKey)
+	if c := info.activeHeaderCache(); c != nil {
+		if c.verified == nil {
+			c.verified = make(map[uint64]verifiedArchiveKey)
+		}
+		c.verified[seg.id.seq] = key
 	}
-	c.verified[seg.id.seq] = key
 	return nil
 }

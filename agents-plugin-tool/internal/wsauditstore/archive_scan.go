@@ -130,6 +130,12 @@ func (s *Store) reconcileArchives() {
 			s.mu.Unlock()
 		}
 	}
+	passes := make(map[*sessionInfo]func())
+	defer func() {
+		for _, end := range passes {
+			end()
+		}
+	}()
 	entries, _ := s.segments.snapshot("")
 	for _, seg := range entries {
 		if !seg.raw || seg.archiveName == "" || !seg.sealed {
@@ -140,6 +146,9 @@ func (s *Store) reconcileArchives() {
 		s.mu.Unlock()
 		if info == nil || info.evictFailed {
 			continue
+		}
+		if _, ok := passes[info]; !ok {
+			passes[info] = info.beginValidationPass()
 		}
 		raw := filepath.Join(s.opts.Root, seg.id.dir, segmentName(seg.id.seq))
 		if err := s.freezeRingReadable(info); err != nil {

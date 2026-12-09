@@ -91,6 +91,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if protectedSegment(seg, info, s.alive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
+	defer info.beginValidationPass()()
 	path := filepath.Join(s.opts.Root, id.dir, segmentName(id.seq))
 	hdr, err := s.validateRawHeader(info, seg)
 	if err != nil {
@@ -231,6 +232,7 @@ func (w *archiveByteWriter) Write(p []byte) (int, error) {
 // freezeRingReadable fails closed for any unreadable/newer RAW header, even
 // when ordinary loaded recovery was able to skip damaged older records.
 func (s *Store) freezeRingReadable(info *sessionInfo) error {
+	defer info.beginValidationPass()()
 	if info.newer {
 		return ErrNewerFormat
 	}

@@ -195,8 +195,8 @@ func TestRetentionMetadataRepresentationInvalidates(t *testing.T) {
 		if info.retentionMetadata.key.revision == beforeKey.revision || info.retentionMetadata.key.bytes >= beforeKey.bytes {
 			return fmt.Errorf("freeze did not invalidate metadata key: before=%+v after=%+v", beforeKey, info.retentionMetadata.key)
 		}
-		if probes != 0 {
-			return fmt.Errorf("unchanged sibling RAW headers reprobed after freeze: %d", probes)
+		if probes == 0 {
+			return fmt.Errorf("fresh pass after freeze did not revalidate remaining RAW headers")
 		}
 		probes = 0
 		s.retentionPass()

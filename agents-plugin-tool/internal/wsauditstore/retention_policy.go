@@ -52,6 +52,7 @@ func (s *Store) retentionPass() {
 	}
 	s.mu.Unlock()
 	sort.Slice(infos, func(i, j int) bool { return infos[i].dir < infos[j].dir })
+	defer s.beginValidationPass(infos)()
 	states := make(map[string]retentionSession, len(infos))
 	for _, info := range infos {
 		if !info.scanned || info.evictFailed || info.newer {

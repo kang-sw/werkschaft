@@ -196,9 +196,9 @@ func TestRetentionHeaderCacheLinearProbesAcrossFreezes(t *testing.T) {
 				if diff["file_io_read"] > tc.maxFileReads {
 					return fmt.Errorf("file_io_read=%d exceeds bound %d", diff["file_io_read"], tc.maxFileReads)
 				}
-				// Verify pruned header cache retains only the 1 live RAW segment.
-				if info.retentionHeaders == nil || len(info.retentionHeaders.raw) != 1 {
-					return fmt.Errorf("header cache not pruned to live RAW tail: %+v", info.retentionHeaders)
+				// Pass-scoped header cache must be cleared once retentionPass exits.
+				if info.retentionHeaders != nil {
+					return fmt.Errorf("pass-scoped header cache leaked after retentionPass: %+v", info.retentionHeaders)
 				}
 				return nil
 			})
@@ -216,7 +216,12 @@ func TestRetentionHeaderCacheKeyInvalidationAndRestart(t *testing.T) {
 	windowWriter(t, s, func() error {
 		info := s.sessions["sess"]
 		s.retentionStarted = true
+
+		// Within one active validation pass, unchanged siblings stay memoized while
+		// key mutations and unlinks invalidate only the affected segment.
+		endPass := info.beginValidationPass()
 		if err := s.freezeRingReadable(info); err != nil {
+			endPass()
 			return err
 		}
 		entries, _ := s.segments.snapshot("sess")
@@ -227,6 +232,7 @@ func TestRetentionHeaderCacheKeyInvalidationAndRestart(t *testing.T) {
 			}
 		}
 		if len(bySeq) != 3 {
+			endPass()
 			return fmt.Errorf("expected 3 RAW segments, got %d", len(bySeq))
 		}
 
@@ -238,12 +244,14 @@ func TestRetentionHeaderCacheKeyInvalidationAndRestart(t *testing.T) {
 			return origReadHead(path, n)
 		}
 
-		// Unchanged ring: 0 probes.
+		// Nested freezeRingReadable within the same pass: 0 probes.
 		if err := s.freezeRingReadable(info); err != nil {
+			endPass()
 			return err
 		}
 		if len(probed) != 0 {
-			return fmt.Errorf("unchanged segments reprobed: %v", probed)
+			endPass()
+			return fmt.Errorf("unchanged segments reprobed within pass: %v", probed)
 		}
 
 		// Mutating each immutable key component of seg 2 misses ONLY seg 2; siblings 1 & 3 stay cached.
@@ -255,44 +263,72 @@ func TestRetentionHeaderCacheKeyInvalidationAndRestart(t *testing.T) {
 		}
 		for i, mutated := range variants {
 			if _, ok := info.cachedRawHeader(mutated); ok {
+				endPass()
 				return fmt.Errorf("variant %d unexpectedly hit cache", i)
 			}
 			if _, ok := info.cachedRawHeader(bySeq[1]); !ok {
+				endPass()
 				return fmt.Errorf("variant %d invalidated sibling seg 1", i)
 			}
 			if _, ok := info.cachedRawHeader(bySeq[3]); !ok {
+				endPass()
 				return fmt.Errorf("variant %d invalidated sibling seg 3", i)
 			}
 		}
 
 		// Appending to active tail (seg 3) invalidates only seg 3, not sealed siblings 1 & 2.
 		if err := s.appendEvent(sourced("sess", 4, wsaudit.KindToolResult).Envelope, nil, wsaudit.SourceID{}, false); err != nil {
+			endPass()
 			return err
+		}
+		probed = nil
+		if err := s.freezeRingReadable(info); err != nil {
+			endPass()
+			return err
+		}
+		if len(probed) != 1 || probed[0] != segmentName(3) {
+			endPass()
+			return fmt.Errorf("tail append probed %v, want only [%s]", probed, segmentName(3))
+		}
+
+		// Freezing seg 1 inside the same pass forgets seg 1 and keeps seg 2 & seg 3 memoized.
+		probed = nil
+		if err := s.freezeSegment(bySeq[1].id); err != nil {
+			endPass()
+			return err
+		}
+		if len(probed) != 0 {
+			endPass()
+			return fmt.Errorf("freezeSegment of cached seg 1 within pass probed %v", probed)
+		}
+		if _, ok := info.retentionHeaders.raw[1]; ok {
+			endPass()
+			return fmt.Errorf("unlinked seg 1 still in rawHeaderCache")
+		}
+		if _, ok := info.retentionHeaders.raw[2]; !ok {
+			endPass()
+			return fmt.Errorf("unchanged sibling seg 2 missing from rawHeaderCache")
+		}
+		if _, ok := info.retentionHeaders.raw[3]; !ok {
+			endPass()
+			return fmt.Errorf("unchanged sibling seg 3 missing from rawHeaderCache")
+		}
+
+		// Closing the outermost pass clears all proofs so the next standalone call
+		// always revalidates fresh from disk.
+		endPass()
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("header cache not cleared on pass exit")
 		}
 		probed = nil
 		if err := s.freezeRingReadable(info); err != nil {
 			return err
 		}
-		if len(probed) != 1 || probed[0] != segmentName(3) {
-			return fmt.Errorf("tail append probed %v, want only [%s]", probed, segmentName(3))
+		if len(probed) != 2 {
+			return fmt.Errorf("fresh standalone freezeRingReadable probed %v, want 2 RAW segments", probed)
 		}
-
-		// Freezing seg 1 forgets seg 1 and keeps seg 2 & seg 3 memoized.
-		probed = nil
-		if err := s.freezeSegment(bySeq[1].id); err != nil {
-			return err
-		}
-		if len(probed) != 0 {
-			return fmt.Errorf("freezeSegment of cached seg 1 probed %v", probed)
-		}
-		if _, ok := info.retentionHeaders.raw[1]; ok {
-			return fmt.Errorf("unlinked seg 1 still in rawHeaderCache")
-		}
-		if _, ok := info.retentionHeaders.raw[2]; !ok {
-			return fmt.Errorf("unchanged sibling seg 2 missing from rawHeaderCache")
-		}
-		if _, ok := info.retentionHeaders.raw[3]; !ok {
-			return fmt.Errorf("unchanged sibling seg 3 missing from rawHeaderCache")
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("standalone freezeRingReadable leaked header cache")
 		}
 		return nil
 	})
@@ -324,12 +360,8 @@ func TestRetentionHeaderCacheKeyInvalidationAndRestart(t *testing.T) {
 		if probes != 2 {
 			return fmt.Errorf("restart revalidated %d RAW segments, want 2", probes)
 		}
-		probes = 0
-		if err := reopened.freezeRingReadable(info); err != nil {
-			return err
-		}
-		if probes != 0 {
-			return fmt.Errorf("revalidated restarted ring reprobed %d times", probes)
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("restarted standalone freezeRingReadable leaked header cache")
 		}
 		return nil
 	})
@@ -498,24 +530,51 @@ func TestRetentionHeaderCacheReconcileVerifyCachingAndBuffering(t *testing.T) {
 			return origReadHead(path, n)
 		}
 
-		// Pass 1: buffered verifyArchive succeeds, unlink fails.
+		// Pass 1: buffered verifyArchive succeeds, unlink fails, and pass closes cleanly.
 		before1 := wsstate.FileIOCounters()
 		reopened.reconcileArchives()
 		after1 := wsstate.FileIOCounters()
 		d1 := diffIOCounters(before1, after1)
 
-		if info.retentionHeaders == nil {
-			return fmt.Errorf("expected retentionHeaders populated after verify")
-		}
-		if _, ok := info.retentionHeaders.verified[1]; !ok {
-			return fmt.Errorf("verified archive key not recorded after clean verify")
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("reconcileArchives leaked pass-scoped cache on exit")
 		}
 		// 64 KiB buffered RAW + gzip reads must be bounded (<= 6 reads, not 4 KiB unbuffered chunks).
 		if d1["file_io_read"] > 6 {
 			return fmt.Errorf("reconcile pass1 file_io_read=%d exceeds buffered bound 6", d1["file_io_read"])
 		}
 
-		// Pass 2: retry unlink on the already-verified pair skips both header probes and full-file verifyArchive.
+		// Within a single active pass, repeated verifyArchiveCached deduplicates (0 opens/reads).
+		entries, _ := reopened.segments.snapshot("sess")
+		var dual retainedSegment
+		for _, e := range entries {
+			if e.raw && e.id.seq == 1 && e.archiveName != "" {
+				dual = e
+			}
+		}
+		rawPath := filepath.Join(reopened.opts.Root, "sess", segmentName(1))
+		endWithin := info.beginValidationPass()
+		if err := reopened.verifyArchiveCached(info, dual, rawPath); err != nil {
+			endWithin()
+			return err
+		}
+		beforeDedup := wsstate.FileIOCounters()
+		if err := reopened.verifyArchiveCached(info, dual, rawPath); err != nil {
+			endWithin()
+			return err
+		}
+		dDedup := diffIOCounters(beforeDedup, wsstate.FileIOCounters())
+		if dDedup["file_io_open_file"] != 0 || dDedup["file_io_read"] != 0 {
+			endWithin()
+			return fmt.Errorf("within-pass verifyArchiveCached did not deduplicate: %v", dDedup)
+		}
+		endWithin()
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("within-pass verify cache not cleared on exit")
+		}
+
+		// Pass 2: a fresh reconcileArchives pass MUST re-probe headers and re-verify
+		// the archive from disk before unlinking (no stale cross-pass verified proof).
 		info.evictFailed = false
 		failRemove = false
 		headProbes = 0
@@ -528,17 +587,14 @@ func TestRetentionHeaderCacheReconcileVerifyCachingAndBuffering(t *testing.T) {
 			d1["file_io_total"], d1["file_io_open_file"], d1["file_io_read"],
 			d2["file_io_total"], d2["file_io_open_file"], d2["file_io_read"], headProbes)
 
-		if headProbes != 0 {
-			return fmt.Errorf("reconcile pass2 reprobed %d headers", headProbes)
+		if headProbes == 0 {
+			return fmt.Errorf("reconcile pass2 skipped fresh header probes across pass boundary")
 		}
-		if d2["file_io_read"] != 0 {
-			return fmt.Errorf("reconcile pass2 re-read archive/RAW: file_io_read=%d", d2["file_io_read"])
+		if d2["file_io_open_file"] == 0 || d2["file_io_read"] == 0 || d2["file_io_read"] > 6 {
+			return fmt.Errorf("reconcile pass2 did not perform fresh buffered verification: open=%d read=%d", d2["file_io_open_file"], d2["file_io_read"])
 		}
-		if d2["file_io_open_file"] != 0 {
-			return fmt.Errorf("reconcile pass2 opened files instead of using verified cache: open=%d", d2["file_io_open_file"])
-		}
-		if _, ok := info.retentionHeaders.verified[1]; ok {
-			return fmt.Errorf("verified entry not removed after RAW unlink")
+		if info.retentionHeaders != nil {
+			return fmt.Errorf("reconcile pass2 leaked pass-scoped cache")
 		}
 		return nil
 	})
@@ -784,9 +840,9 @@ func TestCheckpointColdFreezeFastFoldsNewestHeaderWindowWhenRevisionPositive(t *
 		if !seg2.raw || !seg4.raw {
 			return fmt.Errorf("missing expected RAW segments 2 and 4: %+v", entries)
 		}
-		newestHdr, ok := info.cachedRawHeader(seg4)
-		if !ok || newestHdr.history == nil || newestHdr.history.Window == nil || *newestHdr.history.Window != 3 {
-			return fmt.Errorf("newest header did not record Window=3: ok=%v hdr=%+v", ok, newestHdr)
+		newestHdr, err := reopened.validateRawHeader(info, seg4)
+		if err != nil || newestHdr.history == nil || newestHdr.history.Window == nil || *newestHdr.history.Window != 3 {
+			return fmt.Errorf("newest header did not record Window=3: err=%v hdr=%+v", err, newestHdr)
 		}
 
 		origReadFile := readFile
