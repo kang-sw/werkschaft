@@ -88,6 +88,23 @@ func TestAgentRecordIdentityAuthorityPrecedence(t *testing.T) {
 			assert("full") // Invalid RAM values do not become chips.
 			slot.level, slot.err = PermissionReadOnly, errors.New("invalid selection")
 			assert("full")
+
+			// A permission writer holds slot.mu across sidecar/SQLite
+			// persistence. Projection must not wait on it: it serves the last
+			// uncontended observation, or the resident fallbacks when that
+			// observation was unusable. A blocking read deadlocks here.
+			slot.err = nil
+			assert("read-only")
+			slot.mu.Lock()
+			slot.level = PermissionWorkdirWrite // in-flight write, not yet committed
+			assert("read-only")
+			slot.mu.Unlock()
+			assert("workdir-write")
+			slot.err = errors.New("invalid selection")
+			assert("full")
+			slot.mu.Lock()
+			assert("full")
+			slot.mu.Unlock()
 		})
 	}
 }
