@@ -690,3 +690,25 @@ test('sync cancellation suppresses only the canceled pointer gesture', () => {
     assert.equal(btn.getAttribute('data-hold-state'), null);
   }
 });
+
+
+test('secondary pointerdown preserves the sync-canceled primary gesture', () => {
+  for (const target of ['window', 'button']) {
+    const h = makeHarness(), btn = h.makeEl('button');
+    let hold = true, confirms = 0;
+    const ctrl = h.api.attach(btn, { shouldHold: () => hold, onConfirm: () => confirms++ });
+    h.fire(btn, 'pointerdown', { pointerId: 1, isPrimary: true });
+    hold = false;
+    ctrl.sync();
+    h.fire(h.window, 'pointerdown', { pointerId: 2, isPrimary: false });
+    if (target === 'button') h.fire(btn, 'pointerdown', { pointerId: 2, isPrimary: false });
+    h.fire(h.window, 'pointerup', { pointerId: 2, clientX: 50, clientY: 20 });
+    h.fire(h.window, 'pointerup', { pointerId: 1, clientX: 50, clientY: 20 });
+    h.fire(btn, 'click');
+    assert.equal(confirms, 0, target + ': primary trailing click stays suppressed');
+    h.fire(btn, 'pointerdown', { pointerId: 3, isPrimary: true });
+    h.fire(h.window, 'pointerup', { pointerId: 3, clientX: 50, clientY: 20 });
+    h.fire(btn, 'click');
+    assert.equal(confirms, 1, 'fresh primary gesture remains usable');
+  }
+});

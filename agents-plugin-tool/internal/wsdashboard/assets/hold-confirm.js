@@ -38,6 +38,13 @@
     }
   }
 
+  function resetPointerSuppression(e) {
+    if (e.isPrimary === false) return;
+    if (cancelledPointer && cancelledPointer.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== cancelledPointer.pointerId) return;
+    cancelledPointer = null;
+    clearSuppression();
+  }
+
   function clearVisuals(h) {
     if (!h) return;
     if (h.timer) {
@@ -104,10 +111,7 @@
   }
 
   if (typeof window !== "undefined") {
-    window.addEventListener("pointerdown", function () {
-      cancelledPointer = null;
-      clearSuppression();
-    }, true);
+    window.addEventListener("pointerdown", resetPointerSuppression, true);
 
     window.addEventListener("pointermove", function (e) {
       if (!active || active.source !== "pointer") return;
@@ -236,7 +240,7 @@
       el.setAttribute("data-hold-mode", opts.mode || "bar");
       el.classList.toggle("d-hold-btn", !!shouldHold(el));
     }
-    function onPointerDown(e) { cancelledPointer = null; clearSuppression(); handlePointerDown(el, opts, e); }
+    function onPointerDown(e) { resetPointerSuppression(e); handlePointerDown(el, opts, e); }
     function onPointerLeave() {
       if (active && active.el === el && active.source === "pointer") cancelActive(true, "leave");
     }
