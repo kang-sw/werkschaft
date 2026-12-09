@@ -169,9 +169,6 @@ var AgentClaudeTools = []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep"}
 //go:embed instructions/tracker-support.md
 var trackerSupportText string
 
-//go:embed instructions/explore.md
-var exploreText string
-
 //go:embed instructions/agent-worker-agy.md
 var agyWorkerText string
 
@@ -180,8 +177,9 @@ var codexWorkerText string
 
 // builtinInstructionTexts are the embedded instruction texts by name.
 var builtinInstructionTexts = map[string]string{
+	// Saved profiles still name this legacy builtin; new callers use the explore playbook.
+	"explore":            "You are a read-only explorer. Investigate the assigned scope and report concrete findings with source paths. This builtin is deprecated; new callers use the explore playbook.",
 	supportInstructions:  trackerSupportText,
-	"explore":            exploreText,
 	"agent-worker-agy":   agyWorkerText,
 	"agent-worker-codex": codexWorkerText,
 }

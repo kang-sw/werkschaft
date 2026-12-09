@@ -881,6 +881,12 @@ func deriveImplementBranchPlan(n normalizedImplementFacts, obs implementBranchOb
 		// unique work is a genuine collision that stops, never a silent discard.
 		if obs.TargetExists {
 			if obs.TargetAheadOfMergeRoot > 0 {
+				if n.IdentityVouch != nil && n.TicketStem != "" &&
+					n.IdentityVouch.Branch == targetBranch && n.IdentityVouch.TicketStem == n.TicketStem {
+					plan.Action = "checkout"
+					plan.Reason = "lead vouched target branch identity; check out the existing branch without discarding unmerged work"
+					return plan
+				}
 				_, suspectedStem, _ := parseImplBranchRoot(targetBranch)
 				plan.Action = "stop"
 				plan.SuspectedOwnerStem = firstNonEmpty(suspectedStem, "unknown")
@@ -1012,7 +1018,7 @@ func implementNextInstruction(verdict implementVerdict, source implementRouteFac
 func implementRouteFactsPreamble(source implementRouteFactsSource) string {
 	switch {
 	case routeFactsMissing(source.Status):
-		return fmt.Sprintf("Stop and report missing route facts: %s. Report blocked with `proposed_resolution: run ticket-fact-populator on %s`; the facts are populated once at ticket authoring, so a run that reaches this point was handed over out of order, and you do not re-derive them here. If you continue anyway, note that every fact below resolved to unknown. ", source.Detail, firstNonEmpty(source.Ticket, "<ticket path>"))
+		return fmt.Sprintf("Stop and report missing route facts: %s. Report blocked with `proposed_resolution: run ticket-fact-populator on %s`; the facts are populated once at ticket authoring, so a run that reaches this point was handed over out of order, and you do not re-derive them here. ", source.Detail, firstNonEmpty(source.Ticket, "<ticket path>"))
 	case source.Status == "ad-hoc":
 		return "Ad-hoc target: the description in your task block is the contract, and no ticket is read. Proceed from it and stop only on your stop protocol's closed list. "
 	default:
@@ -1025,15 +1031,21 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 	switch verdict.BranchPlan.Action {
 	case "stop":
 		if verdict.BranchPlan.SuspectedOwnerStem != "" {
+			branch := verdict.BranchPlan.CurrentBranch
+			if !strings.HasPrefix(branch, "impl/") && !strings.HasPrefix(branch, "implement/") {
+				branch = verdict.BranchPlan.TargetBranch
+			}
 			return fmt.Sprintf(
 				"Stop before source edits and report the branch identity blocker to the lead. Only the lead may judge whether %s's unmerged work belongs to the target ticket and supply policy.branch.identity_vouch with branch and ticket_stem on re-invocation; the worker must not self-authorize. Suspected prior owner (branch-name encoded, best-effort): %s.",
-				verdict.BranchPlan.CurrentBranch, verdict.BranchPlan.SuspectedOwnerStem)
+				branch, verdict.BranchPlan.SuspectedOwnerStem)
 		}
 		return "Stop before source edits. Report the branch safety blocker in Branch Action and ask for the missing policy or branch cleanup."
 	case "create":
 		return fmt.Sprintf("Create %s from %s before source edits, then %s", verdict.BranchPlan.TargetBranch, verdict.BranchPlan.MergeTarget, nextAfterBranch)
 	case "recreate":
 		return fmt.Sprintf("Delete the leftover fully-landed branch %s (git branch -d, which the empty ahead-count above makes safe), recreate it from %s before source edits, then %s", verdict.BranchPlan.TargetBranch, verdict.BranchPlan.MergeTarget, nextAfterBranch)
+	case "checkout":
+		return fmt.Sprintf("Check out the lead-vouched existing branch %s without force or reset before source edits; stop and report the blocker without discarding work if checkout fails. After checkout succeeds, %s", verdict.BranchPlan.TargetBranch, nextAfterBranch)
 	case "rename":
 		return fmt.Sprintf("Rename the current branch to %s before source edits, then %s", verdict.BranchPlan.TargetBranch, nextAfterBranch)
 	case "continue":
@@ -1045,12 +1057,12 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 
 func implementNextAfterBranch(verdict implementVerdict) string {
 	if !verdict.NeedReview {
-		return "execute the installed Prep and Edit todos and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
+		return "execute the installed Edit todo and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
 	}
 	if verdict.ReviewAlloc == implementReviewAllocLite {
-		return "execute the installed Prep and Edit todos, the one-pass lite review, and the final action gate in order."
+		return "execute the installed Edit todo, the one-pass lite review, and the final action gate in order."
 	}
-	return fmt.Sprintf("execute the installed Prep and Edit todos, %s review, and the final action gate in order.", verdict.ReviewAlloc)
+	return fmt.Sprintf("execute the installed Edit todo, %s review, and the final action gate in order.", verdict.ReviewAlloc)
 }
 
 func implementConditions(n normalizedImplementFacts, source implementRouteFactsSource) []string {
@@ -1085,7 +1097,6 @@ func renderImplementRaw(result implementResult) string {
 	var b strings.Builder
 	v := result.Verdict
 	fmt.Fprintf(&b, "Implementation Verdict\n")
-	fmt.Fprintf(&b, "Mode: %s\n", v.Delegation)
 	if v.BranchPlan.Action == "stop" {
 		fmt.Fprintf(&b, "Branch Action: stop - %s\n", v.BranchPlan.Reason)
 	} else {
@@ -1094,36 +1105,18 @@ func renderImplementRaw(result implementResult) string {
 	fmt.Fprintf(&b, "Merge Target: %s\n", firstNonEmpty(v.BranchPlan.MergeTarget, "n/a"))
 	fmt.Fprintf(&b, "Merge Confirm: %s\n", implementMergeConfirmText(v.BranchPlan))
 	fmt.Fprintf(&b, "Review Allocation: %s\n", v.ReviewAlloc)
-	fmt.Fprintf(&b, "Doc Mode: %s\n\n", v.DocMode)
-	fmt.Fprintf(&b, "Next: %s\n\n", result.NextInstruction)
+	if v.BranchPlan.Action != "continue" || strings.HasPrefix(result.NextInstruction, "Stop and report missing route facts:") {
+		fmt.Fprintf(&b, "Next: %s\n", result.NextInstruction)
+	}
 	fmt.Fprintf(&b, "Target: %s\n", firstNonEmpty(result.Target.Label, result.Target.TicketStem, result.Target.TicketPath, "n/a"))
 	fmt.Fprintf(&b, "Scope: %s\n", result.Scope)
 	fmt.Fprintf(&b, "Route Facts: %s\n", result.RouteFacts)
-	fmt.Fprintf(&b, "Reason: %s\n\n", result.Reason)
-	b.WriteString("Conditions:\n")
-	for _, condition := range result.Conditions {
-		fmt.Fprintf(&b, "- %s\n", condition)
-	}
-	b.WriteString("\nWarnings:\n")
-	if len(result.Warnings) == 0 {
-		b.WriteString("- none\n")
-	} else {
+	fmt.Fprintf(&b, "Reason: %s\n", result.Reason)
+	if len(result.Warnings) > 0 {
+		b.WriteString("Warnings:\n")
 		for _, warning := range result.Warnings {
 			fmt.Fprintf(&b, "- %s\n", warning)
 		}
-	}
-	b.WriteString("\nAgenda:\n")
-	fmt.Fprintf(&b, "- delegation: %s\n", result.Agenda.Delegation)
-	fmt.Fprintf(&b, "- branch_plan.action: %s\n", result.Agenda.BranchPlan.Action)
-	fmt.Fprintf(&b, "- branch_plan.target_branch: %s\n", firstNonEmpty(result.Agenda.BranchPlan.TargetBranch, "n/a"))
-	fmt.Fprintf(&b, "- merge_target: %s\n", firstNonEmpty(result.Agenda.BranchPlan.MergeTarget, "n/a"))
-	fmt.Fprintf(&b, "- merge_confirm: %s\n", implementMergeConfirmText(result.Agenda.BranchPlan))
-	fmt.Fprintf(&b, "- review_alloc: %s\n", result.Agenda.ReviewAlloc)
-	fmt.Fprintf(&b, "- need_review: %t\n", result.Agenda.NeedReview)
-	fmt.Fprintf(&b, "- doc_mode: %s\n", result.Agenda.DocMode)
-	fmt.Fprintf(&b, "- route_facts: %s\n", result.Agenda.RouteFacts)
-	if result.Agenda.DocMode == "skipped" {
-		fmt.Fprintf(&b, "- doc_reason: %s\n", result.Agenda.DocReason)
 	}
 	return b.String()
 }
