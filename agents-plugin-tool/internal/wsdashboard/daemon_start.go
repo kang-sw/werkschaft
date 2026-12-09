@@ -428,6 +428,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			// their liveness is its memory.
 			idxOpts.OwnedLive = h.OwnsLive
 		}
+		if h, ok := opts.Agents.(interface{ OwnsParked(string) bool }); ok {
+			idxOpts.OwnedParked = h.OwnsParked
+		}
 		if h, ok := opts.Agents.(interface {
 			ReconcileClosedRegistration(Registration) Registration
 		}); ok {

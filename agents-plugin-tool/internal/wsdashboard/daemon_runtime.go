@@ -265,7 +265,7 @@ func (d *Daemon) poll(interval time.Duration) {
 		interval = DefaultPollInterval
 	}
 	phase := wsstate.BeginStartupPhase()
-	d.index.Refresh()
+	d.index.RefreshCounted(phase)
 	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
 	if d.initialRefreshDone != nil {
@@ -344,6 +344,7 @@ func (d *Daemon) Done() <-chan struct{} { return d.done }
 // for it.
 func (d *Daemon) Close() {
 	d.closeOnce.Do(func() {
+		totalPhase := wsstate.BeginStartupPhase()
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
@@ -421,7 +422,9 @@ func (d *Daemon) Close() {
 		go func() {
 			defer teardownWG.Done()
 			if d.agents != nil {
+				agentsPhase := wsstate.BeginStartupPhase()
 				d.agents.Close()
+				agentsPhase.Log(d.log, "dashboard", "shutdown_agents")
 			}
 			// Detaches only: the holders and their children outlive the daemon.
 			if d.holders != nil {
@@ -435,9 +438,11 @@ func (d *Daemon) Close() {
 		// cooldowns) after HTTP, poller, web, foreign, and agent callbacks have
 		// stopped, and strictly before audit/SQLite teardown so pending
 		// board-hold or label updates write through before d.meta.Close().
+		indexPhase := wsstate.BeginStartupPhase()
 		if d.index != nil {
 			d.index.Close()
 		}
+		indexPhase.Log(d.log, "dashboard", "shutdown_index")
 		indexMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()
 		// After the runner and holders let go, so no capture appends race
@@ -478,6 +483,7 @@ func (d *Daemon) Close() {
 		// usage probe, runner, and BeforeUnlock hook (including tracker
 		// hooks) has drained, and strictly before releasing dashboard.lock
 		// so a successor never overlaps a live writer (2122).
+		metaPhase := wsstate.BeginStartupPhase()
 		d.closeExtensions()
 		d.closeConvIndex()
 		d.closeInsightsReports()
@@ -487,6 +493,7 @@ func (d *Daemon) Close() {
 				fmt.Fprintf(d.log, "dashboard: metadata store close: %v\n", err)
 			}
 		}
+		metaPhase.Log(d.log, "dashboard", "shutdown_meta")
 		d.closeCompanionMemory()
 		d.companionPresence.cancel()
 		d.closeCompanionMessengerRing()
@@ -494,6 +501,7 @@ func (d *Daemon) Close() {
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
 		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
+		totalPhase.Log(d.log, "dashboard", "shutdown_total")
 		if d.endLog != nil {
 			d.endLog()
 		}

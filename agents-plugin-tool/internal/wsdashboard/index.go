@@ -187,6 +187,10 @@ type IndexOptions struct {
 	// registration.json heartbeat is never rewritten, so the index treats it
 	// as beating now (effective). Nil keeps every session heartbeat-read.
 	OwnedLive func(replyID string) bool
+	// OwnedParked is the subset of OwnedLive consisting of processless, turnless
+	// parked children whose liveness must use their raw registration rather than
+	// the owned-live heartbeat projection.
+	OwnedParked func(replyID string) bool
 	// ClosedAt returns authoritative runner closure from memory. It is applied
 	// before heartbeat ownership and every lifecycle/liveness projection.
 	ClosedAt func(replyID string) string
@@ -325,7 +329,10 @@ func NewIndex(opts IndexOptions) *Index {
 // already holds with this same registration is not re-read (endedApplied):
 // nothing serves it, so only a nudge or a resume changes it, and a resume
 // rewrites its registration.
-func (x *Index) Refresh() {
+func (x *Index) Refresh() { x.RefreshCounted(wsstate.StartupPhase{}) }
+
+// RefreshCounted refreshes registrations while recording sweep iterations.
+func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	probe := &projectProbe{}
 	x.sweepProbe.Store(probe)
 	defer x.sweepProbe.CompareAndSwap(probe, nil)
@@ -346,6 +353,7 @@ func (x *Index) Refresh() {
 		x.retryRegistration(id, sequences.sequence(id))
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", id, err)
 	}, func(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool) {
+		phase.Count("registrations_listed", 1)
 		rows = append(rows, listedRow{reg, stamp, changed, revalidated})
 	})
 	if err != nil {
@@ -354,7 +362,7 @@ func (x *Index) Refresh() {
 	}
 	for _, row := range rows {
 		seen[row.reg.ReplyID] = true
-		x.refreshListed(row.reg, row.stamp, row.changed, row.revalidated, sweep)
+		x.refreshListed(row.reg, row.stamp, row.changed, row.revalidated, sweep, phase)
 	}
 	x.mu.Lock()
 	var gone []string

@@ -199,7 +199,11 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 // revalidated indicates periodic deadline expiry (registrationListedRevalidate /
 // registrationListedEndedRevalidate), which must always force a disk reread
 // even when a listing stamp lags behind os.Stat.
-func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep) {
+func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep, phases ...wsstate.StartupPhase) {
+	var phase wsstate.StartupPhase
+	if len(phases) != 0 {
+		phase = phases[0]
+	}
 	x.lanesMu.Lock()
 	l := x.hold(reg.ReplyID)
 	x.lanesMu.Unlock()
@@ -233,6 +237,7 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		changed, revalidated = false, false
 	}
 	if !changed && !revalidated && (x.endedApplied(reg) || x.coldApplied(reg)) {
+		phase.Count("cached_skipped", 1)
 		x.persistAgedStamp(reg.ReplyID, stamp)
 		return
 	}
@@ -248,9 +253,11 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		statStamp := x.readIndexStamp(reg.ReplyID)
 		if statStamp == observed && agedIndexStamp(statStamp, x.opts.Now()).Identity != "" &&
 			time.Since(time.Unix(0, statStamp.MtimeNS)) >= fileCacheRacyWindow {
+			phase.Count("cached_skipped", 1)
 			return
 		}
 	}
+	phase.Count("full_reads", 1)
 	x.readLaneLocked(reg.ReplyID, true, AllLiveStores, sweep)
 	x.persistAgedStamp(reg.ReplyID, stamp)
 }

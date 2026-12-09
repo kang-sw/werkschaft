@@ -210,6 +210,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			all = append(all, rec)
 		}
 	}
+	recordsPhase.Count("decoded", int64(len(all)))
 	// Startup recovery and archive restoration have consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
@@ -226,6 +227,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	retiredPiHolders := map[string]bool{}
 	for _, rec := range all {
 		if rec.Backend == BackendPi {
+			recordsPhase.Count("pi_skipped", 1)
 			if rec.HolderID != "" {
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
@@ -240,6 +242,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			continue
 		}
 		if rec.ClosedAt != "" || rec.handedOff() {
+			recordsPhase.Count("closed", 1)
 			// A handed-off session is a terminal harness's: nothing here
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
@@ -271,6 +274,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// A waiting child with nothing pending holds no loop: its mail
 			// or a send rehydrates it (unpark).
 			r.loadParked(rec)
+			recordsPhase.Count("parked", 1)
 			continue
 		}
 		// A cross-harness worker must finish the existing rejoin and
@@ -297,6 +301,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// A turn the last daemon's exit cut off settles there too.
 		binding := target.binding
 		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
+		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
 	close(startupLoaded)

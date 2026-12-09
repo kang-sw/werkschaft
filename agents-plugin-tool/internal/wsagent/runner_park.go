@@ -516,3 +516,10 @@ func (r *Runner) boundParkedConvs(target string) []*conv {
 func (r *Runner) logPark(format string, args ...any) {
 	fmt.Fprintf(r.opts.Log, format+"\n", args...)
 }
+
+// OwnsParked is consumed only by the dashboard index's startup snapshot
+// cold/retry decision. It acquires neither runner nor conversation locks.
+func (r *Runner) OwnsParked(id string) bool {
+	owner, ok := r.liveOwners.Load(id)
+	return ok && owner == parkedOwnerSentinel
+}
