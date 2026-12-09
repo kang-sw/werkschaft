@@ -155,7 +155,20 @@ func (d *Daemon) setSessionLabel(replyID, label string) error {
 		}
 		return nil
 	}
-	return writeSessionLabel(SessionDir(d.dir, replyID), label)
+	if err := writeSessionLabel(SessionDir(d.dir, replyID), label); err != nil {
+		return err
+	}
+	d.labelMu.Lock()
+	if d.labels == nil {
+		d.labels = map[string]string{}
+	}
+	if label == "" {
+		delete(d.labels, replyID)
+	} else {
+		d.labels[replyID] = label
+	}
+	d.labelMu.Unlock()
+	return nil
 }
 
 // handleSessionLabel serves POST /s/<reply-id>/label: it sets or clears the

@@ -2107,7 +2107,7 @@
   "js.lead.iso.isolated": "Isolated",
   "js.lead.iso.isolated.hint": "Only the bundled ws/wsflow load; your permissions, hooks, memory and MCP settings stay.",
   "js.lead.label.aria": "Session label",
-  "js.lead.label.placeholder": "Session label (optional)",
+  "js.lead.label.placeholder": "Optional (auto-assigned if blank)",
   "js.lead.menu": "Session the dashboard runs",
   "js.lead.menu.note": "A change applies from the next turn.",
   "js.lead.mode": "Permission mode",
