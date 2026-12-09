@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func fdumpPost(t *testing.T, url, origin, fetchSite string, body []byte) (int, string) {
@@ -25,7 +27,9 @@ func fdumpPost(t *testing.T, url, origin, fetchSite string, body []byte) (int, s
 	if fetchSite != "" {
 		req.Header.Set("Sec-Fetch-Site", fetchSite)
 	}
-	resp, err := testClient().Do(req)
+	client := testClient()
+	client.Timeout = time.Until(wstestutil.Deadline(t, 0))
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
