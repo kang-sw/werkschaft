@@ -563,6 +563,9 @@
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
     },
+    "261209-feat-tier-routing-custom-bundle-badges": {
+      "registered_at": "2026-12-09T07:40:50Z"
+    },
     "261209-feat-w5090-remote-gocache-trimpath-and-prune": {
       "registered_at": "2026-12-09T07:33:15Z"
     },
