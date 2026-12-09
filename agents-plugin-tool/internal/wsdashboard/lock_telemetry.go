@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
 )
 
@@ -104,6 +105,13 @@ func (m *lockMetricsManager) ingestRemote(body LockTelemetryBody) bool {
 	if m.closed {
 		return false
 	}
+	m.ingestRemoteLocked(body)
+	return true
+}
+
+// Both the machine ingestion route and the modal stream publish through this
+// receive-time path; neither source touches wakes, history, or the projector.
+func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 	now := m.clock.now()
 	h := m.hosts[body.Profile]
 	if h == nil {
@@ -134,20 +142,26 @@ func (m *lockMetricsManager) ingestRemote(body LockTelemetryBody) bool {
 			Breakaway: slot.Breakaway, UnavailableReason: slot.UnavailableReason}
 	}
 	h.lanes = bytes.Clone(body.Frame.Lanes)
-	for key := range m.cache {
-		if key.scope == lockMetricsScopeModal {
-			delete(m.cache, key)
-		}
+	h.parsedLanes = nil
+	var lanes map[string]wslock.Snapshot
+	if json.Unmarshal(h.lanes, &lanes) == nil {
+		h.parsedLanes = lanes
 	}
-	return true
+	m.invalidateModalLocked()
 }
 
 const lockMetricsRemoteFresh = 15 * time.Second
 
-// remoteHostLocked assembles history independently of live availability. Later
-// stream status and external-active overlays belong here, beside freshness.
+// Fresh frames from either source take precedence over transport failures.
+// Otherwise only stream state is live; ring history survives every failure.
 func (m *lockMetricsManager) remoteHostLocked(profile string, now time.Time, window time.Duration) *lockMetricsHost {
 	host := &lockMetricsHost{Status: lockHostUnavailable, Slots: map[string]lockMetricsSlot{}, Series: []wsostelemetry.SeriesPoint{}}
+	if remote := m.remotes[profile]; remote != nil {
+		switch remote.status {
+		case lockHostConnecting, lockHostError, lockHostUnavailable:
+			host.Status, host.Error = remote.status, remote.err
+		}
+	}
 	entry := m.hosts[profile]
 	if entry == nil {
 		return host
@@ -163,7 +177,7 @@ func (m *lockMetricsManager) remoteHostLocked(profile string, now time.Time, win
 		return host
 	}
 	s, at := entry.latest, entry.sampledAt
-	host.Status, host.SampledAt = lockHostOK, &at
+	host.Status, host.SampledAt, host.Error = lockHostOK, &at, ""
 	host.CPUPct, host.MemPct = tenth(s.CPUPct), tenth(s.MemPct)
 	host.MemUsedBytes, host.MemTotalBytes = s.MemUsedBytes, s.MemTotalBytes
 	host.DiskReadBps, host.DiskWriteBps = tenth(s.DiskReadBps), tenth(s.DiskWriteBps)

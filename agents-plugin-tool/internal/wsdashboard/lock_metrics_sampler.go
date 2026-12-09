@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
 )
@@ -41,13 +42,14 @@ func realLockMetricsClock() lockMetricsClock {
 // Entries are host-neutral: a later remote source can allocate an entry and
 // ring lazily, and publish status/errors without changing local ownership.
 type lockMetricsEntry struct {
-	ring      *wsostelemetry.Ring
-	latest    wsostelemetry.HostSample
-	sampledAt time.Time
-	status    string
-	err       string
-	slots     map[string]lockMetricsSlot
-	lanes     json.RawMessage
+	ring        *wsostelemetry.Ring
+	latest      wsostelemetry.HostSample
+	sampledAt   time.Time
+	status      string
+	err         string
+	slots       map[string]lockMetricsSlot
+	lanes       json.RawMessage
+	parsedLanes map[string]wslock.Snapshot
 }
 type lockMetricsCacheKey struct {
 	scope  string
@@ -58,16 +60,19 @@ type lockMetricsCached struct {
 	answer lockMetricsResponse
 }
 type lockMetricsManager struct {
-	mu      sync.Mutex
-	sampler wsostelemetry.Sampler
-	clock   lockMetricsClock
-	hosts   map[string]*lockMetricsEntry
-	cache   map[lockMetricsCacheKey]lockMetricsCached
-	deltas  *wsostelemetry.SlotDeltas
-	modalAt time.Time
-	active  chan struct{}
-	done    chan struct{}
-	closed  bool
+	mu             sync.Mutex
+	sampler        wsostelemetry.Sampler
+	clock          lockMetricsClock
+	hosts          map[string]*lockMetricsEntry
+	cache          map[lockMetricsCacheKey]lockMetricsCached
+	deltas         *wsostelemetry.SlotDeltas
+	modalAt        time.Time
+	active         chan struct{}
+	done           chan struct{}
+	closed         bool
+	remotes        map[string]*lockMetricsRemote
+	remoteProfiles []string
+	remoteWG       sync.WaitGroup
 	// The instance-local adapter lets tests supply a projection and counters
 	// without real lock processes, while retaining the actual lock view mapping.
 	projection func(*wslockview.Projector) lockMetricsProjector
@@ -80,14 +85,16 @@ func newLockMetricsManager(s wsostelemetry.Sampler, c lockMetricsClock) *lockMet
 			ring:   wsostelemetry.NewRing(wsostelemetry.RingBucket, wsostelemetry.RingCapacity),
 			status: lockHostUnavailable, slots: map[string]lockMetricsSlot{},
 		}},
-		cache:  make(map[lockMetricsCacheKey]lockMetricsCached),
-		deltas: wsostelemetry.NewSlotDeltas(), active: make(chan struct{}, 1), done: make(chan struct{}),
+		remotes: make(map[string]*lockMetricsRemote),
+		cache:   make(map[lockMetricsCacheKey]lockMetricsCached),
+		deltas:  wsostelemetry.NewSlotDeltas(), active: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 }
 
 // cadenceLocked also evicts modal-only state. It is called before a request
 // reactivates the modal, so an overdue poll cannot reuse old slot baselines.
 func (m *lockMetricsManager) cadenceLocked(now time.Time) time.Duration {
+	m.expireRemotesLocked(now)
 	if m.modalAt.IsZero() {
 		return lockMetricsCoarse
 	}
@@ -109,6 +116,7 @@ func (m *lockMetricsManager) cadenceLocked(now time.Time) time.Duration {
 // run samples only the host. It never consults lock state or per-slot usage.
 func (m *lockMetricsManager) run(stop <-chan struct{}) {
 	defer close(m.done)
+	defer m.close()
 	timer := m.clock.timer(lockMetricsCoarse)
 	defer timer.Stop()
 	fine := false
@@ -153,13 +161,17 @@ func (m *lockMetricsManager) takeHostLocked(now time.Time, disk bool) wsosteleme
 	return s
 }
 
-// close runs after the loop has joined. The mutex also fences any last HTTP
-// request from sampling a closed OS handle during bounded server shutdown.
+// close fences HTTP sampling, cancels transports, and joins every remote
+// worker without holding the mutex needed by a final callback or teardown.
 func (m *lockMetricsManager) close() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if !m.closed {
 		m.closed = true
+		for _, remote := range m.remotes {
+			m.stopRemoteLocked(remote)
+		}
 		_ = m.sampler.Close()
 	}
+	m.mu.Unlock()
+	m.remoteWG.Wait()
 }

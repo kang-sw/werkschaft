@@ -60,6 +60,7 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		m.cadenceLocked(now)
 		key.window = window
 		m.modalAt = now
+		m.ensureRemotesLocked(d, now)
 		// HTTP never waits for the loop; several tabs coalesce into one wake.
 		select {
 		case m.active <- struct{}{}:
@@ -78,7 +79,8 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		answer.Local.DiskReadBps, answer.Local.DiskWriteBps = tenth(s.DiskReadBps), tenth(s.DiskWriteBps)
 		answer.Local.DiskUnavailableReason = s.DiskUnavailableReason
 		h := m.hosts[lockMetricsLocalHost]
-		h.slots = m.slotsLocked(d, now)
+		slots, active := m.slotsLocked(d, now)
+		h.slots = slots
 		at := h.sampledAt
 		series := h.ring.Window(now, window, wsostelemetry.SeriesMaxPoints)
 		for i := range series {
@@ -94,7 +96,9 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		}}
 		if profiles := d.lockProfiles.Load(); profiles != nil {
 			for _, profile := range *profiles {
-				answer.Hosts[profile] = m.remoteHostLocked(profile, now, window)
+				host := m.remoteHostLocked(profile, now, window)
+				m.externalActiveLocked(profile, host, active)
+				answer.Hosts[profile] = host
 			}
 		}
 	}
@@ -102,17 +106,17 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 	return answer
 }
 
-func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) map[string]lockMetricsSlot {
+func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) (map[string]lockMetricsSlot, []lockTimelineItem) {
 	slots := map[string]lockMetricsSlot{}
 	attempts := map[string]struct{}{}
 	defer m.deltas.Retain(attempts)
 	svc := d.LockService()
 	if svc == nil {
-		return slots
+		return slots, nil
 	}
 	p := svc.LockProjection()
 	if p == nil {
-		return slots
+		return slots, nil
 	}
 	var projection lockMetricsProjector = p
 	if m.projection != nil {
@@ -129,7 +133,7 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) map[string]lo
 		}
 	}
 	if len(items) == 0 {
-		return slots
+		return slots, view.Active
 	}
 	for _, reading := range projection.Usage() {
 		item, ok := items[reading.Attempt]
@@ -144,5 +148,5 @@ func (m *lockMetricsManager) slotsLocked(d *Daemon, now time.Time) map[string]lo
 		slot.CPUPct, slot.IOReadBps, slot.IOWriteBps = tenth(cpu), tenth(read), tenth(write)
 		slots[item.Slot] = slot
 	}
-	return slots
+	return slots, view.Active
 }
