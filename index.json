@@ -553,7 +553,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-09T10:17:54Z"
+        "touched_at": "2026-12-09T10:18:10Z",
+        "impl": {
+          "branch": "impl/develop/wispy-ditto-relax"
+        }
       }
     },
     "261209-feat-universal-fs-cutover-and-lead-delegation-gate": {
