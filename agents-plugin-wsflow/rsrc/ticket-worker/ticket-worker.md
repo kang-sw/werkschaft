@@ -33,6 +33,6 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    citing paths); its answer is evidence, not your plan.
 2. Edit and verify per the appended Implementation Playbook.
 3. For a bounded reader-facing prose deliverable (when you can spawn), render
-   and spawn `prose-writer:<size>` via {{.SpawnIdiom}} with write access; keep
+   and spawn `prose-writer:<size>` via {{.SpawnIdiom}} with `authority: "workdir-write"`; keep
    code, tests, verification, commit, and `### Result` with you. Never send
    mixed code-and-prose work to `prose-writer`.

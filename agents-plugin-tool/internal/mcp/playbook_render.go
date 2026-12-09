@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -222,6 +223,17 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		}
 	}
 
+	if name == "fresh-reader-audit" && slices.Contains(pb.Meta.Variables, "AuditScope") {
+		if _, ok := callerContext["AuditScope"]; !ok {
+			withDefault := make(map[string]string, len(callerContext)+1)
+			for k, v := range callerContext {
+				withDefault[k] = v
+			}
+			withDefault["AuditScope"] = "none specified"
+			callerContext = withDefault
+		}
+	}
+
 	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
 	if err != nil {
 		return "", "", err
@@ -292,6 +304,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	}
 	if !selfExecuted && !pb.Meta.Mailbox {
 		body = wsagent.PlaybookNoMailboxMarker + "\n" + body
+	}
+	if !selfExecuted && pb.Meta.NoRepoContext {
+		body = wsagent.PlaybookNoRepoContextMarker + "\n" + body
 	}
 
 	// A daemon-agent caller is recommended the playbook's role tier, which

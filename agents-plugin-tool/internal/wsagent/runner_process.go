@@ -262,15 +262,15 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		catalog := ""
 		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
 			var catalogErr error
-			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level)
+			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
 			if catalogErr != nil {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
 			}
 		}
 		if rec.WebResearchOnly {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, c.systemPrompt, "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
 		}
 		if err != nil {
 			return err
