@@ -165,7 +165,8 @@ type Attr struct {
 // Field is one field tag inside a container command.
 type Field struct {
 	// Source retains XML layout before boundary newlines are removed from Body.
-	Source string
+	// It is parser metadata, excluded from semantic JSON snapshots.
+	Source string `json:"-"`
 	Tag    string
 	Line   int
 	Body   string
