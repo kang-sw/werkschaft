@@ -975,7 +975,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await settle(600);
     assert.equal(posts.length, 1, JSON.stringify(posts));
     assert.equal(posts[0].body.model, pick.model);
-    assert.equal(JSON.stringify(posts[0].body).includes(pick.name), false, 'the launch carries concrete fields, no tier name');
+    assert.equal(posts[0].body.tier_bundle, pick.name);
+    assert.equal('tier' in posts[0].body, false, 'the launch carries concrete fields, no tier token');
+    assert.equal('tier_resolution' in posts[0].body, false, 'resolution stays out of the launch payload');
     console.log('picker: saved bundles fill harness/model/effort; launch stays concrete');
 
     assert.deepEqual(overflowCases, [], 'horizontal overflow stays in graph scroller');

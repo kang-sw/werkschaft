@@ -497,6 +497,8 @@ async function checkDynamicRouting(ctx) {
     await smallExceptionInput.waitForElementState('hidden');
     assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
+    await card.locator('.wire.explicit-lead').first().waitFor({ state: 'attached' });
+    await card.locator('.wire.explicit-caller').first().waitFor({ state: 'attached' });
     assert.ok(await card.locator('.wire.explicit-lead').count());
     assert.ok(await card.locator('.wire.explicit-caller').count());
     await closePanel();

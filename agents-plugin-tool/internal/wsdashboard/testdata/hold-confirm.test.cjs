@@ -361,6 +361,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     permSeg: () => ({ set: () => {} }),
     permLevels: () => [],
     permState: () => {},
+    permCur: () => "",
     permMap: () => {},
     permFullDrop: () => {},
     permPreflight: () => {},

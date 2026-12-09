@@ -362,7 +362,7 @@ func (d *Daemon) deleteConvIndexSession(replyID string) {
 
 func (d *Daemon) sessionWorkspace(replyID string) string {
 	if d.index != nil {
-		if sess, ok := d.index.Session(replyID); ok && sess.Project != "" {
+		if sess, ok := d.index.PeekSession(replyID); ok && sess.Project != "" {
 			return filepath.Clean(sess.Project)
 		}
 	}

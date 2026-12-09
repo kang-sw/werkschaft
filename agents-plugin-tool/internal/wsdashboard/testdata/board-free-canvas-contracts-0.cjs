@@ -172,7 +172,7 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.doesNotMatch(overviewSrc, /resumeFromOverview/);
   assert.match(overviewSrc, /WsBoardAnchor\.releaseNode/);
   assert.match(cardsSrc, /WsBoardAnchor\.releaseNode/);
-  const loadClosedMatch = convSrc.match(/\n  function loadClosed\(btn\) \{[\s\S]*?\n  \}/);
+  const loadClosedMatch = convSrc.match(/\n  function loadClosed\(btn, attempt\) \{[\s\S]*?\n  \}/);
   assert.ok(loadClosedMatch, 'loadClosed exists in closed-topic module');
   const loadClosedSrc = loadClosedMatch[0];
   const applyAt = loadClosedSrc.indexOf('kept.h.apply();');

@@ -214,7 +214,7 @@ test('non-free title navigation and frame fallback instrument the actual outer s
     function inBoard(){return true;}
     a.id='p33'; a.closest=function(){return null;}; a.parentNode=null;
     a.getBoundingClientRect=function(){return {top:250,height:50};};
-  `+fn(dashboard('dashboard-frames.js'),'boardJump')+`
+  `+fn(dashboard('dashboard-frames.js'),'cancelBoardJump')+fn(dashboard('dashboard-frames.js'),'boardJump')+`
     before=writes; boardJump('p33');
     assert.equal(b.last,'jump'); assert.equal(writes,before+1);
   `,c);

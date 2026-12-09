@@ -64,6 +64,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-board-dial.js",
 	"dashboard-conversation.js",
 	"dashboard-conv-navigation.js",
+	"dashboard-conv-rich-render.js",
 	"dashboard-conv-closed.js",
 	"dashboard-conv-actions.js",
 	"dashboard-icapsule-pop.js",

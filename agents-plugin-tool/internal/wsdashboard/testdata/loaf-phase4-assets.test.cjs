@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {readAssetSource}=require('./asset-source.cjs');
 test('phase4 classic assets keep valid syntax, LF bytes and ticket size budgets',()=>{
   const assets={
-    wsdashboard:['dashboard-conv-navigation.js','dashboard-conv-closed.js','dashboard-board.js','dashboard-session-reset.js',
+    wsdashboard:['dashboard-conv-navigation.js','dashboard-conv-rich-render.js','dashboard-conv-closed.js','dashboard-board.js','dashboard-session-reset.js',
       'dashboard-lifecycle.js','cards-mount.js','md-editor.js','ws-input.js','dashboard-composer-keyboard.js',
       'dashboard-jank.js','capsules.js','dashboard-composer-exec.js'],
     wswhiteboard:['stream.js','stream-hydrate.js','stream-navigation.js','board-popup-composer.js']
