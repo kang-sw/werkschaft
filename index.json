@@ -564,17 +564,7 @@
       }
     },
     "261209-refactor-lead-playbook-t0-retirement-and-compression": {
-      "registered_at": "2026-12-09T00:29:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T02:05:37Z",
-        "impl": {
-          "branch": "impl/develop/yodel-drier-cycle"
-        }
-      }
+      "registered_at": "2026-12-09T00:29:36Z"
     }
   }
 }
