@@ -483,7 +483,7 @@
     el.appendChild(lkEl("span", "lk-sm lk-sm-p")).hidden = true;
     el.appendChild(lkEl("span", "lk-sm-na")).hidden = true;
   }
-  // Per active slot: `CPU 28% · 2.0G · IO 10M/s` + `6p`; degraded → a dash badge;
+  // Per active slot: `28% · 2.0G · 10M/s` + `6p`; degraded → a dash badge;
   // externally started remote lock → EXT. An idle slot has no element at all.
   function lkTeleSlot(el, hm) {
     var key = el.getAttribute("data-slot"), sm = lkSlotMetric(hm, key, el.getAttribute("data-lane"), el.getAttribute("data-slot-index")), it = lkFind(el.getAttribute("data-lk-item"));
@@ -506,14 +506,14 @@
     }
     show(na, false);
     var c = lkNum(sm.cpu_pct);
-    lkSetText(cpu, "CPU " + (c == null ? "—" : lkPctTxt(c)));
+    lkSetText(cpu, c == null ? "—" : lkPctTxt(c));
     lkAttr(cpu, "data-tone", c == null ? "" : lkTone(c));
     lkSetText(mem, lkSlotMem(sm.mem_bytes));
-    lkSetText(io, "IO " + lkRateShort((sm.io_read_bps || 0) + (sm.io_write_bps || 0)));
+    lkSetText(io, lkRateShort((sm.io_read_bps || 0) + (sm.io_write_bps || 0)));
     lkSetText(pr, (sm.procs || 0) + "p");
     [cpu, mem, io].forEach(function (n) { show(n, true); });
     show(pr, !!sm.procs);
-    var tip2 = "CPU " + (c == null ? "—" : c.toFixed(1) + "%") + " · RAM " + ((sm.mem_bytes || 0) / LK_GIB).toFixed(2) + " GiB · " + lkIoPair(sm.io_read_bps, sm.io_write_bps) + " · " + (sm.procs || 0) + " " + lkL("프로세스", "procs");
+    var tip2 = "CPU · Memory · Disk IO: CPU " + (c == null ? "—" : c.toFixed(1) + "%") + " · RAM " + ((sm.mem_bytes || 0) / LK_GIB).toFixed(2) + " GiB · " + lkIoPair(sm.io_read_bps, sm.io_write_bps) + " · " + (sm.procs || 0) + " " + lkL("프로세스", "procs");
     if (el.title !== tip2) el.title = tip2;
   }
   // --- end telemetry readouts
