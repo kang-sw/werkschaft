@@ -54,7 +54,7 @@ var (
 	// fsGrepMaxFiles and fsGrepScanBytes bound fs.grep's scan: files
 	// opened and bytes read across them.
 	fsGrepMaxFiles        = 10000
-	fsGrepScanBytes int64 = 64 << 20
+	fsGrepScanBytes int64 = 256 << 20
 	// fsGrepScanEntries bounds the directory entries fs.grep's walk visits,
 	// whatever its glob or the files' sizes let through.
 	fsGrepScanEntries = 100000
@@ -151,7 +151,10 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		o.mode, _ = args["mode"].(string)
 		o.insensitive, _ = args["case_insensitive"].(bool)
 		o.literal, _ = args["literal"].(bool)
-		o.respectIgnore, _ = args["respect_gitignore"].(bool)
+		o.respectIgnore = true
+		if value, ok := args["respect_gitignore"].(bool); ok {
+			o.respectIgnore = value
+		}
 		o.jsonFormat = args["format"] == "json"
 		values := []int{0, 0, 0, fsGrepMaxMatches}
 		for i, key := range []string{"before", "after", "offset", "limit"} {
@@ -570,20 +573,22 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		return "", err
 	}
 	var out fsBudget
-	matches, files, skippedBinary, skippedLarge := 0, 0, 0, 0
-	scanned := int64(0)
+	matches, skippedBinary, skippedLarge := 0, 0, 0
+	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
 	stop := ""
 	searchFile := func(file string, size int64) error {
 		if size > fsGrepFileBytes {
 			skippedLarge++
 			return nil
 		}
-		if files == fsGrepMaxFiles {
-			stop = fmt.Sprintf("stopped after %d files", fsGrepMaxFiles)
+		if walk.files >= fsGrepMaxFiles {
+			walk.halt("files", file)
+			stop = walk.stop
 			return fs.SkipAll
 		}
-		if scanned >= fsGrepScanBytes {
-			stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+		if walk.bytes >= fsGrepScanBytes {
+			walk.halt("bytes", file)
+			stop = walk.stop
 			return fs.SkipAll
 		}
 		f, err := os.Open(file)
@@ -597,14 +602,14 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 			}
 			return nil
 		}
-		files++
+		walk.files++
 		// The bytes actually read count, not the size stat saw nor what
 		// the search consumed: a file that grows while it is read stops at
 		// what is left, and the reader's read-ahead (a binary file's sniff
 		// reads a whole buffer) is charged as read.
-		budget := fsGrepScanBytes - scanned
+		budget := fsGrepScanBytes - walk.bytes
 		limited := &io.LimitedReader{R: f, N: budget}
-		defer func() { scanned += budget - limited.N }()
+		defer func() { walk.bytes += budget - limited.N }()
 		reader := wsbufio.GetReader(limited)
 		defer wsbufio.PutReader(reader)
 		head, _ := reader.Peek(fsBinarySniff)
@@ -619,7 +624,8 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 			if err != nil && limited.N == 0 && fsMoreToRead(f) {
 				// Cut at the scan budget: a partial last line is not
 				// searched.
-				stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+				walk.halt("bytes", file)
+				stop = walk.stop
 				return fs.SkipAll
 			}
 			if line == "" && err != nil {
@@ -632,7 +638,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 					stop = fmt.Sprintf("stopped at %d matches", fsGrepMaxMatches)
 					return fs.SkipAll
 				}
-				if !out.add(fmt.Sprintf("%s:%d:%s", name, lineNo, fsCutLine(text)), fsTruncNote) {
+				if !out.add(fmt.Sprintf("%s:%d:%s", name, lineNo, fsCutLine(text)), fsGrepReserve(walk, path)) {
 					stop = fmt.Sprintf("stopped at the %d-byte reply budget after %d matches", fsResultBudget, matches)
 					return fs.SkipAll
 				}
@@ -663,12 +669,16 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 				return nil
 			}
 			return searchFile(p, fi.Size())
-		}, func() {
-			stop = fmt.Sprintf("stopped after visiting %d directory entries; narrow the path or glob", fsGrepScanEntries)
-		})
+		}, func() { stop = walk.stop }, walk)
 		if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
 			return "", walkErr
 		}
+	}
+	if walk.stop != "" {
+		stop = walk.grepNotice(path, true)
+	}
+	if matches == 0 && walk.stop != "" {
+		out.b.WriteString("no matches before the scan stopped.\n")
 	}
 	if matches == 0 && stop == "" {
 		out.b.WriteString("no matches.\n")
@@ -775,7 +785,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 				o.entries++
 				if o.entries > fsGrepScanEntries {
 					f.Close()
-					o.stop = fmt.Sprintf("stopped after visiting %d directory entries; narrow the path or glob", fsGrepScanEntries)
+					o.halt("entries", filepath.Join(dir, e.Name()))
 					return stop()
 				}
 				p := filepath.Join(dir, e.Name())
@@ -1080,13 +1090,16 @@ type fsGrepFile struct {
 	Count *int   `json:"count,omitempty"`
 }
 type fsGrepResult struct {
-	Root       string         `json:"root"`
-	Mode       string         `json:"mode"`
-	Matches    *[]fsGrepMatch `json:"matches,omitempty"`
-	Files      *[]fsGrepFile  `json:"files,omitempty"`
-	Truncated  bool           `json:"truncated"`
-	NextOffset *int           `json:"next_offset,omitempty"`
-	Notes      []string       `json:"notes,omitempty"`
+	Root         string           `json:"root"`
+	Mode         string           `json:"mode"`
+	Matches      *[]fsGrepMatch   `json:"matches,omitempty"`
+	Files        *[]fsGrepFile    `json:"files,omitempty"`
+	Truncated    bool             `json:"truncated"`
+	NextOffset   *int             `json:"next_offset,omitempty"`
+	Notes        []string         `json:"notes,omitempty"`
+	ScanStopped  bool             `json:"scan_stopped,omitempty"`
+	ScanFrontier string           `json:"scan_frontier,omitempty"`
+	ScanStats    *fsGrepScanStats `json:"scan_stats,omitempty"`
 }
 
 func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
@@ -1158,11 +1171,11 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 			return nil
 		}
 		if walk.files >= fsGrepMaxFiles {
-			walk.stop = fmt.Sprintf("stopped after %d files", fsGrepMaxFiles)
+			walk.halt("files", file)
 			return fs.SkipAll
 		}
 		if walk.bytes >= fsGrepScanBytes {
-			walk.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+			walk.halt("bytes", file)
 			return fs.SkipAll
 		}
 		f, err := os.Open(file)
@@ -1194,7 +1207,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		for {
 			line, readErr := reader.ReadString('\n')
 			if readErr != nil && limited.N == 0 && fsMoreToRead(f) {
-				walk.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+				walk.halt("bytes", file)
 				break
 			}
 			if line == "" && readErr != nil {
@@ -1291,7 +1304,10 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		return "", err
 	}
 	if walk.stop != "" {
-		result.Notes = append(result.Notes, walk.stop)
+		result.ScanStopped = true
+		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
+		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
+		result.Notes = append(result.Notes, walk.grepNotice(path, o.respectIgnore))
 	}
 	if skippedBinary > 0 {
 		result.Notes = append(result.Notes, fmt.Sprintf("%d binary files skipped", skippedBinary))
@@ -1307,7 +1323,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 	if o.mode != "content" {
 		shown = len(files)
 	}
-	if more {
+	if more && !result.ScanStopped {
 		next := o.offset + shown
 		result.NextOffset = &next
 	}
@@ -1344,7 +1360,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		// Context may exceed a whole text reply. Keep the match reachable
 		// and trim the farthest context on the first record; JSON retains it.
 		if emitted == 0 {
-			for len(text)+1 > fsResultBudget-512 && len(lines) > 1 {
+			for len(text)+1 > fsResultBudget-fsGrepReserve(walk, path) && len(lines) > 1 {
 				if m.Line-lines[0].Line >= lines[len(lines)-1].Line-m.Line && lines[0].Line < m.Line {
 					lines = lines[1:]
 				} else {
@@ -1354,7 +1370,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 				text = render(lines)
 			}
 		}
-		if text != "" && !out.add(text, 512) {
+		if text != "" && !out.add(text, fsGrepReserve(walk, path)) {
 			more = true
 			break
 		}
@@ -1368,17 +1384,23 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		if f.Count != nil {
 			line = fmt.Sprintf("%s:%d", f.Path, *f.Count)
 		}
-		if !out.add(line, 512) {
+		if !out.add(line, fsGrepReserve(walk, path)) {
 			more = true
 			break
 		}
 		emitted++
 	}
+	if shown == 0 && walk.stop != "" {
+		out.add("no matches before the scan stopped.", fsGrepReserve(walk, path))
+	}
 	if shown == 0 && walk.stop == "" {
 		out.add("no matches.", 512)
 	}
-	if more {
+	if more && !result.ScanStopped {
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", o.offset+emitted)
+	}
+	if emitted < shown && result.ScanStopped {
+		fmt.Fprintf(&out.b, "[reply truncated: showing %d of %d collected records; use format: \"json\" for collected records; the scan remains partial]\n", emitted, shown)
 	}
 	if contextCut {
 		result.Notes = append(result.Notes, "context cut at the 4096-byte reply budget; use JSON for full context")

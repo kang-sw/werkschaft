@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -225,6 +224,7 @@ type fsWalkOptions struct {
 	bytes                      int64
 	entries                    int
 	stop                       string
+	reason, frontier           string
 	protection                 *wsdashboard.ProviderCredentialProtection
 }
 
@@ -238,11 +238,11 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 		return nil
 	}
 	if o.files >= fsGrepMaxFiles {
-		o.stop = fmt.Sprintf("stopped after %d files", fsGrepMaxFiles)
+		o.halt("files", path)
 		return nil
 	}
 	if o.bytes >= fsGrepScanBytes {
-		o.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+		o.halt("bytes", path)
 		return nil
 	}
 	info, err := os.Stat(path)
@@ -257,7 +257,7 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 	o.files++
 	o.entries++
 	if o.entries > fsGrepScanEntries {
-		o.stop = fmt.Sprintf("stopped after visiting %d directory entries", fsGrepScanEntries)
+		o.halt("entries", path)
 		return nil
 	}
 	info, err = fsCheckOpened(f, o.protection)
@@ -268,7 +268,7 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 	data, readErr := io.ReadAll(io.LimitReader(f, min(maxBytes+1, remaining)))
 	o.bytes += int64(len(data))
 	if o.bytes >= fsGrepScanBytes {
-		o.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+		o.halt("bytes", path)
 	}
 	if readErr != nil || int64(len(data)) > maxBytes || info.Size() > int64(len(data)) {
 		return nil

@@ -155,8 +155,8 @@ func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
 	mustWrite(t, fx.root, "g/visible.txt", "needle\n")
 	want := "g/hidden.txt:1:needle\ng/visible.txt:1:needle\n"
 	text, failed := fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle"})
-	if failed || text != want {
-		t.Fatalf("legacy changed: %v %q", failed, text)
+	if failed || text != "g/visible.txt:1:needle\n" {
+		t.Fatalf("legacy default: %v %q", failed, text)
 	}
 	text, failed = fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle", "respect_gitignore": false})
 	if failed || text != want {
