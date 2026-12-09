@@ -169,8 +169,16 @@
     if (width < minPct) left = Math.min(left, 100 - minPct);
     return { left: left, width: width };
   }
+  // The footer capsule counts local and remote holders apart: remote_active is
+  // the subset of active running on a remote host, and each host's queued waiters
+  // belong to that host's chip (queued[].host_id local = the local chip).
+  function lkPillSplit(v) {
+    var s = v && v.summary || {}, active = s.active || 0, remote = Math.min(active, s.remote_active || 0), queued = s.queued || 0;
+    var ql = (v && v.queued || []).filter(function (q) { return q.host_id === "local"; }).length;
+    return { local: active - remote, remote: remote, ql: Math.min(ql, queued), qr: Math.max(0, queued - ql), queued: queued, suspect: !!s.has_suspect, fencing: !!s.has_fencing, state: lkPillState(v) };
+  }
   function lkPillLabel(s) {
-    return String((s && s.active) || 0);
+    return String(Math.max(0, ((s && s.active) || 0) - ((s && s.remote_active) || 0)));
   }
   function lkPillState(v) {
     if (!v) return "idle";
@@ -245,6 +253,8 @@
     var g = (bytes || 0) / LK_GIB;
     return total && g >= 10 ? String(Math.round(g)) : g.toFixed(1);
   }
+  // The capsule's compact memory: used GiB only ("18.2G"), no total, no percent.
+  function lkMemG(bytes) { return ((bytes || 0) / LK_GIB).toFixed(1) + "G"; }
   // "17.0 / 32G"
   function lkMemPair(used, total) { return lkGiB(used) + " / " + lkGiB(total, true) + "G"; }
   function lkSlotMem(bytes) {
@@ -382,7 +392,7 @@
   // --- end lk telemetry pure helpers
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
     metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
@@ -403,13 +413,42 @@
     s = s || {};
     return lkT("js.lk.sum", s.active || 0, s.remote_active || 0, s.queued || 0);
   }
+  // One tonal chip of the capsule: its holder count, its host's queued pill,
+  // and (remote chip) the attention flag shown when nothing is queued.
+  function lkChipSync(chip, n, queued, flag) {
+    if (!chip) return;
+    var num = chip.querySelector(".lk-n"), qp = chip.querySelector('[data-k="q"]'), fp = chip.querySelector('[data-k="flag"]');
+    lkAttr(chip, "data-busy", String(n > 0));
+    if (num) lkSetText(num, String(n));
+    if (qp) {
+      if (qp.hidden !== !(queued > 0)) qp.hidden = !(queued > 0);
+      var qn = qp.querySelector(".lk-qn");
+      if (qn) lkSetText(qn, String(queued));
+      if (queued > 0) qp.title = lkT("js.lk.pill.queued", queued);
+    }
+    if (fp && fp.hidden !== !flag) fp.hidden = !flag;
+  }
+  // The capsule's tooltip and accessible name: local / remote split first,
+  // then only the conditions that are true.
+  function lkPillTip(v, L) {
+    var tip = lkT("js.lk.title") + " (`) — ";
+    if (!v) return tip + lkT("js.lk.loading");
+    if (v.error) return tip + lkT("js.lk.fail", v.error);
+    var p = lkPillSplit(v), parts = [lkT("js.lk.pill.split", p.local, p.remote)];
+    if (p.queued) parts.push(lkT("js.lk.pill.queued", p.queued));
+    if (p.suspect) parts.push(lkT("js.lk.pill.suspect"));
+    if (p.fencing) parts.push(lkT("js.lk.pill.fencing"));
+    tip += parts.join(" · ");
+    if (L) tip += "\n" + lkMemTip(L);
+    return tip;
+  }
   function lkTrigSync() {
     if (!lkTrig) return;
-    var v = lk.view, label = lkPillLabel(v && v.summary), lbl = lkTrig.querySelector(".lk-label");
+    var v = lk.view, p = lkPillSplit(v && !v.error ? v : null), L = lkPillMetrics();
     lkAttr(lkTrig, "data-state", lkPillState(v));
-    if (lbl && lbl.textContent !== label) lbl.textContent = label;
-    var tip = lkT("js.lk.title") + " (`) — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading")), L = lkPillMetrics();
-    if (L) tip += "\n" + lkMemTip(L);
+    lkChipSync(lkTrig.querySelector('[data-side="local"]'), p.local, p.ql, false);
+    lkChipSync(lkTrig.querySelector('[data-side="remote"]'), p.remote, p.qr, !p.queued && (p.suspect || p.fencing));
+    var tip = lkPillTip(v, L);
     if (lkTrig.title !== tip) { lkTrig.title = tip; lkTrig.setAttribute("aria-label", tip); }
     lkTelePill(L);
   }
@@ -420,20 +459,20 @@
     var m = lk.metrics, L = m && (m.local || m.hosts && m.hosts.local);
     return L && (L.status || "ok") === "ok" && lkNum(L.cpu_pct) != null ? L : null;
   }
-  // Built once, hidden until the first good sample: `CPU 42% | MEM 53%`.
+  // Built once inside the local chip, hidden until the first good sample:
+  // `[cpu icon] 42%  [memory icon] 18.2G`. The two items are separated by
+  // spacing alone, never a divider element.
   function lkTeleInit() {
     if (!lkTrig || lkTrig.querySelector(".lk-tele")) return;
-    var t = lkEl("span", "lk-tele");
+    var t = lkEl("span", "lk-tele"), host = lkTrig.querySelector('[data-side="local"]') || lkTrig;
     t.hidden = true;
     t.setAttribute("aria-hidden", "true");
-    ["cpu", "mem"].forEach(function (k, i) {
-      if (i) t.appendChild(lkEl("i", "lk-tele-sep"));
+    ["cpu", "mem"].forEach(function (k) {
       var it = t.appendChild(lkEl("span", "lk-tele-it"));
       it.setAttribute("data-k", k);
-      it.appendChild(lkEl("span", "lk-tele-lbl", lkT(k === "cpu" ? "js.lk.tele.cpu" : "js.lk.tele.mem")));
       it.appendChild(lkEl("span", "lk-tele-v"));
     });
-    lkTrig.appendChild(t);
+    host.appendChild(t);
   }
   function lkTelePill(L) {
     var t = lkTrig && lkTrig.querySelector(".lk-tele");
@@ -446,12 +485,18 @@
       });
       return;
     }
-    var vals = { cpu: L.cpu_pct, mem: lkMemPct(L) };
+    var vals = { cpu: lkNum(L.cpu_pct), mem: lkMemPct(L) }, txt = { cpu: lkPctTxt(L.cpu_pct), mem: lkNum(L.mem_used_bytes) == null ? "—" : lkMemG(L.mem_used_bytes) };
     ["cpu", "mem"].forEach(function (k) {
       var it = t.querySelector('[data-k="' + k + '"]'), p = vals[k];
-      if (p == null) { lkSetText(it.lastChild, "—"); lkAttr(it, "data-tone", ""); return; }
-      lkSetText(it.lastChild, lkPctTxt(p));
-      lkAttr(it, "data-tone", lkTone(p));
+      // The icons come from the view module, which loads after this one, so the
+      // first sample (never the init pass) is the earliest they can be drawn.
+      if (!it.querySelector("[data-ico]")) {
+        var ico = lkSvg(LK_ICO[k]);
+        ico.setAttribute("data-ico", "1");
+        it.insertBefore(ico, it.firstChild);
+      }
+      lkSetText(it.lastChild, txt[k]);
+      lkAttr(it, "data-tone", p == null ? "" : lkTone(p));
     });
   }
 
@@ -604,6 +649,47 @@
     b.textContent = text || "";
     lkAttr(b, "data-tone", tone || "warn");
   }
+  // Open the holder's session page. The modal closes first: an in-page route
+  // change would otherwise leave it covering the new view.
+  function lkJump(it) {
+    if (!lkCanJump(it)) return;
+    var href = "/s/" + encodeURIComponent(it.owner);
+    lkClose(false);
+    if (typeof go === "function") go(href); else window.location.href = href;
+  }
+  function lkCopyFallback(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (x) { /* a sandboxed page may block copying */ }
+  }
+  // Copy text; a labelled button (.t child) reads "Copied" for the length of
+  // its .is-done CSS animation, whose end restores the label (no JS timer).
+  function lkCopy(text, btn) {
+    var t = btn && btn.querySelector && btn.querySelector(".t");
+    function done() {
+      if (!t) return;
+      if (!btn.classList.contains("is-done")) {
+        var old = t.textContent;
+        btn.classList.add("is-done");
+        btn.addEventListener("animationend", function back(e) {
+          if (e.target !== btn) return;
+          btn.removeEventListener("animationend", back);
+          btn.classList.remove("is-done");
+          t.textContent = old;
+        });
+      }
+      t.textContent = lkT("js.lk.d.copied");
+    }
+    try { navigator.clipboard.writeText(text).then(done, function () { lkCopyFallback(text); done(); }); }
+    catch (x) { lkCopyFallback(text); done(); }
+  }
 
   function lkOpen() {
     if (!lkTrig || lk.open) return;
@@ -627,6 +713,7 @@
     lkTipHide();
     lkGestureEnd(true);
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
+    if (lk.det) { lk.det = false; lk.sel = ""; lk.origin = ""; lkDetailSync(); }
     lk.E.backdrop.hidden = true;
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();
@@ -665,8 +752,13 @@
       if (e.className !== c) e.className = c;
       return;
     }
+    if (kind === "meter") {
+      var mw = (cap ? Math.round(Math.min(1, el / cap) * 100) : 0) + "%";
+      if (e.style.width !== mw) e.style.width = mw;
+      return;
+    }
     if (kind === "el") s = lkMMSS(el);
-    else if (kind === "cap") s = lkT("js.lk.k.cap", lkMMSS(cap), lkMMSS(Math.max(0, cap - el)));
+    else if (kind === "left") s = lkT("js.lk.d.left", lkMMSS(Math.max(0, cap - el)));
     else s = lkMMSS(el) + (cap ? " / " + lkMMSS(cap) : "");
     if (e.textContent !== s) e.textContent = s;
   }
