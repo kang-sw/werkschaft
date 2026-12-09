@@ -40,10 +40,10 @@ func TestDashboardNotesUsesHostedCallerStoreIdentity(t *testing.T) {
 		if caller[layer] == daemon[layer] {
 			t.Fatalf("fixture did not isolate %s", layer)
 		}
-		if err := wsnote.Write(caller[layer], []wsnote.Record{{Key: "caller", Value: string(layer)}}); err != nil {
+		if _, err := wsnote.Write(caller[layer], []wsnote.Record{{Key: "caller", Value: string(layer)}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := wsnote.Write(daemon[layer], []wsnote.Record{{Key: "daemon", Value: "wrong store"}}); err != nil {
+		if _, err := wsnote.Write(daemon[layer], []wsnote.Record{{Key: "daemon", Value: "wrong store"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +89,7 @@ func TestDashboardNotesLocalFailureDoesNotSuppressRepo(t *testing.T) {
 	if err := os.WriteFile(paths[wsnote.LayerMachine], []byte("bad-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := wsnote.RepoWrite(paths[wsnote.LayerRepo], []wsnote.Record{{Key: "handoff", Value: "LAN handoff"}}); err != nil {
+	if _, err := wsnote.RepoWrite(paths[wsnote.LayerRepo], []wsnote.Record{{Key: "handoff", Value: "LAN handoff"}}); err != nil {
 		t.Fatal(err)
 	}
 	src := NewDashboardSessionSource()
@@ -166,9 +166,9 @@ func TestDashboardNotesDaemonWritesAndExplicitRefresh(t *testing.T) {
 		var err error
 		records := []wsnote.Record{{Key: "written", Value: "external", Priority: 5}}
 		if layer == wsnote.LayerRepo {
-			err = wsnote.RepoWrite(paths[layer], records)
+			_, err = wsnote.RepoWrite(paths[layer], records)
 		} else {
-			err = wsnote.Write(paths[layer], records)
+			_, err = wsnote.Write(paths[layer], records)
 		}
 		if err != nil {
 			t.Fatal(err)

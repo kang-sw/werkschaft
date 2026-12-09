@@ -50,6 +50,10 @@ func TestReplySplitBrowser(t *testing.T) {
 	ring := wslive.RingDir(session)
 	if err := wslive.AppendRing(ring, []wslive.RingEntry{
 		{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: "Reply in two parts"},
+		// Keep the split reply between completed replies: first and tail replies
+		// intentionally stay visible in Whiteboard only mode.
+		{Kind: wslive.RingReply, Text: "Earlier reply"},
+		{Kind: wslive.RingTurn, Reason: "completed"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +78,8 @@ func TestReplySplitBrowser(t *testing.T) {
 			if err := wslive.AppendRing(ring, []wslive.RingEntry{
 				{Kind: wslive.RingReply, Text: first + separator + finalTail},
 				{Kind: wslive.RingTurn, Origin: wslive.OriginWhiteboard, DurationMs: 2000, Reason: "completed"},
+				{Kind: wslive.RingReply, Text: "Later reply"},
+				{Kind: wslive.RingTurn, Reason: "completed"},
 			}); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return

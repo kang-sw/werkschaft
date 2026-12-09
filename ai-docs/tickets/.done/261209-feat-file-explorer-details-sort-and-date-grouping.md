@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 786ed8e92e1a0675
 sage-review-design-reviewed: 786ed8e92e1a0675
+completed: 2026-12-09
 ---
 
 # File Explorer Details 4-Column View, 3-Click Column Sorting, Standard Windows 8-Bucket Date Grouping, and Non-Details Name Sort
@@ -166,3 +167,29 @@ type fsEntry struct {
    - Go unit & race tests: `go test -race -count=1 ./internal/wsi18n/... ./internal/wsdashboard/...` (targeted Explorer/FS/i18n packages + existing Explorer fixtures `files_test.go`, `explorer_cards_test.go`, `files_dnd_client_test.go`, `fs_routes_test.go`, `fs_local_test.go`, `fs_git_boundary_test.go`, and new `files_sort_group_assets_test.go`) and `GOOS=windows GOARCH=amd64 go vet ./internal/wsdashboard/... ./internal/wsi18n/...`.
    - Chromium Playwright browser test (skipping when `files-sort-group-classic.mjs` is absent unless `WS_REQUIRE_FRONTEND_BUILD=1`) covering: 4-column Details view (dark + light, wide + narrow with zero overflow), 3-click column header sort cycle (default -> reversed -> cleared), 8-bucket Windows date grouping + group collapse/expand + Shift-range / keyboard navigation over grouped & collapsed rows, `ui.viewPop` Details grouping & non-Details Name sort (including multi-column chain order vs untouched side tree) with view-switch state preservation, `more: true` 2,000-entry indicator, and reload persistence.
    - **Visual acceptance check:** Capture dark & light (wide + narrow) screenshots of the implemented Explorer and compare side-by-side against `ai-docs/assets/mockups/261209/file-explorer-details-sort-group/index.html` to verify column proportions, header alignment, group header density, and `ui.viewPop` layout fidelity.
+
+### Result (f32cb93ed) - 2026-12-09
+
+Landed on `impl/develop/mauve-giver-axis` (`31cf61890..f32cb93ed`):
+
+- `3bfaac11f` backend: `fsEntry` gains T0-additive `Size *int64` (`size`, regular non-link files only; `"size": 0` preserved) and `Mtime int64` (`mtime`, Unix ms). `listDirEntries` calls `DirEntry.Info()` only for kept non-`gone` entries after `sortEntries` + `fsListMax` truncation (kept-name map, no `os.Stat`/`os.Lstat` per entry); resolved non-Windows trusted-root symlinks reuse the existing `os.Stat(real)` `FileInfo`. Opaque-link guards, sort, and cap unchanged.
+- `a93e86931` engine + bridge: `frontend/src/files-sort-group.ts` (`DEFAULT_SORT_DIR`, `BUCKETS`, `normalizeSortSpec`, `nextDetailsSort`, `typeLabel`, `sortEntries`, `dateBucketKey`, `groupByDate`, `formatSize`, `formatDate`) with `files-sort-group.test.ts`; local-time calendar boundaries via `new Date(y, m, d)` (DST-safe), Sunday week start, missing size/mtime last in both directions, `unknown` always last. `build.mjs` emits `files-sort-group-classic.mjs` (`window.WsFilesSortGroup`, HTML-inline guarded); `pages.go` allowlists it in `readWithWordNavFor` and prepends it only at the `FilesScript` call site (`filesScriptFiles` / `readDashboardSource` unchanged); `files_sort_group_assets_test.go` covers the unbuilt `nil, nil` read and the built bundle order.
+- `d84b6cd43` classic UI: 4 Details header buttons (`aria-sort`, 3-click cycle), Date-modified grouping with collapsible `.fgroup-hd` headers (collapse state in memory only), non-Details name sort across every `column`-view column (side tree and search hits untouched), `visiblePaths` = displayed order minus collapsed groups, Arrow navigation / marquee skip headers, `ui.viewPop` Sort / Sort-by-name / Group-by sections plus a 2,000-cap hint and `.fcap` footer pill (zero refetch), per-tab `sortCol`/`sortDir`/`groupBy`/`nonDetailsDir` validated with safe defaults (`VIEW_KEY` still `ign`/`dot` only), guarded fallback (server order, no grouping, disabled controls, em dash cells) when the bundle is absent; responsive `@container` grid (600 / 480 hides Type as in the mockup / 360 also hides Date for zero overflow) replacing the legacy Type-hiding rule; 30 new `js.files.*` keys in all 11 locale tables (Windows 11 bucket labels, `지정되지 않음` / `Unspecified`).
+- `b2a476c53` visual fixes from side-by-side comparison: popover segment flex basis (no truncated `수정한 날짜`), semibold Details folder names (`fdir`), reset of the whiteboard `.opt` chip style leaking into `.fpop .opt`.
+- `f32cb93ed` `TestFilesSortGroupBrowser` (Chromium, real `/fs/list`, fixed clock/timezone): 4 columns + cells, 3-click cycle on all columns, 9 date groups incl. `Unspecified` and Date-asc reversal, collapse/expand, Shift-range and Arrow keys over grouped/collapsed rows, viewPop grouping and non-Details name sort incl. a 3-column chain vs side tree, view-switch preservation, zero `/fs/list` fetches on toggles, `more: true` pill/hint with a 2,001-entry folder, reload persistence and bad-record defaults, dark/light × 1100/560/420/340 zero horizontal overflow, no console errors.
+
+Verification (w5090, `ws/exec.locked` parallel lane, frontend built in the same job):
+- `npm run verify` (both typechecks + node tests): 2840 PASS / 0 FAIL / 3 SKIP.
+- L1 `go test -race -run '^TestFS(List|PathBar)'`: 11 PASS / 0 FAIL / 0 SKIP; broader FS/Files sweep 148 PASS / 0 FAIL / 5 SKIP (browser/env-only skips).
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -run 'TestFilesExplorer|TestExplorer|TestFilesSortGroup|TestReadWithWordNavServesFilesSortGroup|TestFiles'` with Playwright: `TestFilesSortGroupBrowser` and all other Files/Explorer browser tests PASS; `TestFilesMkdirBrowser` FAILS deterministically from pre-base code (`files-mkdir.browser.cjs` and the `files.js` mkdir error path are untouched in this range).
+- Integrated `go test -p 2 -count=1 -short ./internal/wsdashboard/ ./internal/wsi18n/...`: `wsi18n` ok; `wsdashboard` 3 failures, none in this diff: `TestCompanionAuthoringSchemaMatchesManual` (remote sync omits `ai-docs/manuals/`), `TestCSSInfiniteAnimationBudget` (`dashboard-locks.css` `.lk-m-pulse`, pre-base `bd4b9c7df`), `TestCSSClassesDoNotCollideAcrossModules` (`.wsv-view`, pre-base `f71116b22`).
+- `go vet` (linux) and `GOOS=windows GOARCH=amd64 go vet ./internal/wsdashboard/`: clean.
+- Visual: 14 implementation-vs-mockup capture pairs (dark/light × 1100/420 × flat/grouped/popover/cap) match after `b2a476c53`; captures kept as review artifacts outside git.
+- Lite review (`code-review-lite` + `code-review-performance:medium`): both clean, no findings.
+
+Decisions: popover controls are segmented buttons (existing fixtures index `.fpop input` by position); the extra 360px step hides Date to guarantee zero overflow in very narrow cards; cap copy reads "sorted within the first {0}" rather than the mockup's terser wording.
+
+
+## Resolution (2026-12-09)
+
+Details 4-column view, 3-click sort, Windows 8-bucket date grouping, and non-Details name sort landed on impl/develop/mauve-giver-axis (31cf61890..f32cb93ed).

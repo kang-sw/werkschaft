@@ -50,7 +50,8 @@ func (s closedSummary) record() Record {
 		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
-		AccountSlotID: st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness}
+		InjectedPromptBytes: st.InjectedPromptBytes,
+		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness}
 }
 
 func (r *Runner) closedRecordLocked(id string) (Record, bool) {

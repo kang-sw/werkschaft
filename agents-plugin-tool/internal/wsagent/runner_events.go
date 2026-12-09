@@ -841,6 +841,10 @@ func (c *conv) applySettings() {
 			} else {
 				restart = true
 			}
+		} else if sizer, ok := c.proc.(injectedPromptSizer); ok {
+			if n := sizer.injectedPromptBytes(); n >= 0 && n != rec.InjectedPromptBytes {
+				c.update(func(r *Record) { r.InjectedPromptBytes = n })
+			}
 		}
 	}
 	if restart {

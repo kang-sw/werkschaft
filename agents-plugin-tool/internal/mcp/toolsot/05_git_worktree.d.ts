@@ -59,7 +59,7 @@ declare namespace ws {
      * Return a bounded read-only Git commit log. Defaults to text blocks; use format=json for structured output.
      * @returnsGo wsgit.LogResult
      * @tier 1
-     * @brief Read recent Git commits with optional path, range, and count filters; does not change the checkout.
+     * @brief Read recent Git commits with optional range and count filters; does not change the checkout.
      */
     function log(args: {
       /**

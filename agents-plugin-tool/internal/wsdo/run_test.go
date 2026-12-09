@@ -238,6 +238,7 @@ func TestRunSoftDeadlineAndCancellationDuringCall(t *testing.T) {
 				if len(requests) == 1 {
 					if mode == "soft" {
 						clock.add(111 * time.Second)
+						return CallResult{Err: context.DeadlineExceeded}
 					} else {
 						cancel()
 					}
@@ -279,6 +280,7 @@ func TestRunSoftDeadlineCancelsBlockedHost(t *testing.T) {
 		if req.Path == "tick" {
 			clock.add(111 * time.Second)
 			<-ctx.Done()
+			return CallResult{Err: ctx.Err()}
 		} else if !req.Finally || ctx.Err() != nil {
 			t.Errorf("invalid cleanup request %+v: %v", req, ctx.Err())
 		}
@@ -397,7 +399,10 @@ func TestRunHardCeilingAndRunawayFinally(t *testing.T) {
 		t.Fatal(outer)
 	}
 	clock := &virtualClock{}
-	r := runBounded(t, RunOptions{Code: `try { ws.tick(); } finally { while(true){} }`, ToolPaths: []string{"tick"}, Limits: Limits{Now: clock.now, CPUSliceLimit: 10 * time.Second, CleanupGrace: time.Second}, Invoke: func(context.Context, CallRequest) CallResult { clock.add(111 * time.Second); return CallResult{} }})
+	r := runBounded(t, RunOptions{Code: `try { ws.tick(); } finally { while(true){} }`, ToolPaths: []string{"tick"}, Limits: Limits{Now: clock.now, CPUSliceLimit: 10 * time.Second, CleanupGrace: time.Second}, Invoke: func(context.Context, CallRequest) CallResult {
+		clock.add(111 * time.Second)
+		return CallResult{Err: context.DeadlineExceeded}
+	}})
 	if r.Err == nil || (!strings.Contains(r.Err.Error(), "grace") && !strings.Contains(r.Err.Error(), "hard")) {
 		t.Fatal(r)
 	}
@@ -528,6 +533,71 @@ func TestRunStaticDiagnosticsAppearOnce(t *testing.T) {
 			}
 			if len(r.Trace) != 0 {
 				t.Fatal(r.Trace)
+			}
+		})
+	}
+}
+
+func TestRunCompletedCallPastSoftDeadline(t *testing.T) {
+	for _, watchdog := range []bool{false, true} {
+		for _, next := range []bool{false, true} {
+			t.Run(fmt.Sprintf("watchdog=%v/next=%v", watchdog, next), func(t *testing.T) {
+				clock := &virtualClock{}
+				code := `return ws.tick();`
+				if next {
+					code = `try { ws.tick(); ws.tick(); } catch(e) { return "suppressed"; } finally { ws.worktree.release(); }`
+				}
+				var requests []CallRequest
+				r := runBounded(t, RunOptions{Code: code, ToolPaths: []string{"tick", "worktree.release"}, Limits: Limits{Now: clock.now}, Invoke: func(ctx context.Context, req CallRequest) CallResult {
+					requests = append(requests, req)
+					if len(requests) == 1 {
+						clock.add(111 * time.Second)
+						if watchdog {
+							// Observe watchdog cancellation before returning success.
+							<-ctx.Done()
+						}
+					} else if req.Path != "worktree.release" || !req.Finally || ctx.Err() != nil {
+						t.Errorf("unexpected dispatched call: %+v ctx=%v", req, ctx.Err())
+					}
+					return CallResult{Value: "retained-handle"}
+				}})
+				if len(r.Trace) == 0 || !r.Trace[0].OK || r.Trace[0].Finally {
+					t.Fatal(r)
+				}
+				if next {
+					if r.Err == nil || !strings.Contains(r.Err.Error(), "soft deadline") || len(requests) != 2 || !requests[1].Finally {
+						t.Fatal(r, requests)
+					}
+				} else if r.Err != nil || !r.HasValue || r.Value != "retained-handle" || len(requests) != 1 {
+					t.Fatal(r, requests)
+				}
+			})
+		}
+	}
+}
+
+func TestRunLateSuccessFinallyBoundaryAndHardDeadline(t *testing.T) {
+	for _, hard := range []bool{false, true} {
+		t.Run(fmt.Sprint(hard), func(t *testing.T) {
+			clock := &virtualClock{}
+			calls := 0
+			code := `try { return ws.tick(); } finally { ws.worktree.release(); }`
+			want := "soft deadline"
+			if hard {
+				code = `return ws.tick();`
+				want = "hard deadline"
+			}
+			r := executeTest(code, func(context.Context, CallRequest) CallResult {
+				calls++
+				if hard {
+					clock.add(120 * time.Second)
+				} else {
+					clock.add(111 * time.Second)
+				}
+				return CallResult{Value: "handle"}
+			}, Limits{Now: clock.now})
+			if calls != 1 || r.Err == nil || !strings.Contains(r.Err.Error(), want) || len(r.Trace) != 1 || !r.Trace[0].OK {
+				t.Fatal(r, calls)
 			}
 		})
 	}

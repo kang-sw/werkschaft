@@ -33,6 +33,7 @@ var cssModules = []struct {
 // those modules may both define it. A new module joining the class is a new
 // collision and fails.
 var allowedCSSOverlaps = map[string]string{
+	"wsv-view dashboard,whiteboard":        "compact conversation layout intentionally sizes the shared whiteboard ws-view renderer inside lead message bubbles",
 	"wb-tbar-actions dashboard,whiteboard": "dashboard decorates the shared whiteboard topic action wrapper",
 	"d-max dashboard,whiteboard":           "shared dashboard maximize control in whiteboard panel headers",
 	"d-zoom-grp dashboard,whiteboard":      "shared dashboard zoom control in whiteboard panel headers",

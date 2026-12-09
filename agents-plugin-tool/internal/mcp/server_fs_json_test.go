@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -219,7 +220,7 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 		}
 		text, failed := fx.call("fs.list", map[string]any{"path": "docs", "glob": "link", "format": "json"})
 		// Lstat reports zero link size on Windows and target length on Unix.
-		wantMetadata := fmt.Sprintf(`"is_dir":false,"is_symlink":true,"size":%d`, info.Size())
+		wantMetadata := fmt.Sprintf(`"is_dir":false,"is_symlink":true,"size":%d,"mtime":%q`, info.Size(), info.ModTime().UTC().Format(time.RFC3339))
 		if failed || !strings.Contains(text, wantMetadata) {
 			t.Fatalf("symlink Lstat metadata: %v %s", failed, text)
 		}
@@ -230,7 +231,20 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	pathJSON, _ := json.Marshal(resolvedPath)
-	want := fmt.Sprintf(`{"path":%s,"entries":[{"name":"a.md","is_dir":false,"is_symlink":false,"size":0},{"name":"b.md","is_dir":false,"is_symlink":false,"size":2}],"truncated":false}`, pathJSON)
+	aInfo, err := os.Lstat(filepath.Join(fx.root, "docs", "a.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bInfo, err := os.Lstat(filepath.Join(fx.root, "docs", "b.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(
+		`{"path":%s,"entries":[{"name":"a.md","is_dir":false,"is_symlink":false,"size":0,"mtime":%q},{"name":"b.md","is_dir":false,"is_symlink":false,"size":2,"mtime":%q}],"truncated":false}`,
+		pathJSON,
+		aInfo.ModTime().UTC().Format(time.RFC3339),
+		bInfo.ModTime().UTC().Format(time.RFC3339),
+	)
 	if failed || text != want {
 		t.Fatalf("glob listing: %v %s, want %s", failed, text, want)
 	}

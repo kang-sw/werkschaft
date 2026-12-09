@@ -428,6 +428,82 @@ async function multiSelectChecks() {
   p.instance.destroy(); peer.instance.destroy();
   check('marquee document listeners are retired', ['pointermove', 'pointerup', 'pointercancel'].map(k => doc.listeners[k].length), [0, 0, 0]);
 }
+// Without the generated sort/group bundle the explorer keeps the server's
+// order, never groups, and shows a dash for dates and sizes.
+async function arrangeFallbackChecks() {
+  var x = explorer('arrange-plain'); x.instance.shown();
+  await answer(take('arrange-plain', 'list'), listing('/plain', [{ name: 'b.txt', size: 1, mtime: 5 }, { name: 'docs', dir: true }, { name: 'a.txt' }], true));
+  var order = () => x.all('.fentry').map(r => r.getAttribute('data-entry'));
+  check('fallback keeps the server order', order(), ['b.txt', 'docs', 'a.txt']);
+  check('fallback headers are present but disabled', x.all('.fdetail-head .fh').map(b => [b.getAttribute('data-sort'), b.disabled]), [['name', true], ['mtime', true], ['type', true], ['size', true]]);
+  check('fallback cells: dashes for date and file size, blank folder size, type still named',
+    [x.at('[data-entry="b.txt"] .fdate').textContent, x.at('[data-entry="b.txt"] .fsize').textContent, x.at('[data-entry="docs"] .fsize').textContent, x.at('[data-entry="b.txt"] .ftype').textContent, x.at('[data-entry="docs"] .ftype').textContent],
+    ['—', '—', '', 'TXT', 'js.files.folder']);
+  x.at('.fhd [aria-haspopup]').click();
+  check('fallback View popover keeps its checkboxes and disables sorting and grouping',
+    [x.all('.fpop input').length >= 2, x.all('.fview-pop [data-sort-by]').every(b => b.disabled), x.all('.fview-pop [data-group-by]').every(b => b.disabled)], [true, true, true]);
+  event(x.at('.farrange'), 'click', { target: x.at('[data-group-by="date"]') });
+  check('fallback ignores a grouping click', [x.all('.fgroup-hd').length, order()], [0, ['b.txt', 'docs', 'a.txt']]);
+  key(x.at('.fpop'), 'Escape');
+  x.instance.destroy();
+}
+// With the bundle: header sort cycle, date groups and collapse, the View
+// popover, per-tab persistence and the cap pill, all without a fetch.
+async function arrangeChecks() {
+  new Function('window', SORTGROUP)(win);
+  var x = explorer('arrange'); x.instance.shown();
+  // The shared DOM preamble pins Date.now at 1000; date buckets need a real
+  // calendar day, so the virtual clock moves to local noon for these checks.
+  var clock = now, day = 864e5; now = new Date(2026, 11, 9, 12).getTime();
+  var entries = [{ name: 'b.txt', size: 10, mtime: now - 400 * day }, { name: 'docs', dir: true, mtime: now }, { name: 'a.txt', size: 2048, mtime: now }, { name: 'c.md', size: 5, mtime: 0 }];
+  await answer(take('arrange', 'list'), Object.assign(listing('/arrange', entries, true), { more: true }));
+  var fetched = () => requests.filter(r => r.url.pathname.indexOf('/s/arrange/') === 0).length, before = fetched();
+  var order = () => x.all('.fentry').map(r => r.getAttribute('data-entry'));
+  var head = s => x.at('.fdetail-head [data-sort="' + s + '"]');
+  function pop(sel) { event(x.at('.farrange'), 'click', { target: x.at(sel) }); }
+  check('a cleared Details sort keeps the server order', order(), ['b.txt', 'docs', 'a.txt', 'c.md']);
+  check('four enabled sortable headers', x.all('.fdetail-head .fh').map(b => [b.getAttribute('data-sort'), b.getAttribute('aria-sort'), !!b.disabled]),
+    [['name', 'none', false], ['mtime', 'none', false], ['type', 'none', false], ['size', 'none', false]]);
+  head('name').click();
+  check('Name sorts ascending with folders first and keeps the header focused', [order(), head('name').getAttribute('aria-sort'), doc.activeElement.getAttribute('data-sort')], [['docs', 'a.txt', 'b.txt', 'c.md'], 'ascending', 'name']);
+  head('name').click(); check('a second click descends', order(), ['docs', 'c.md', 'b.txt', 'a.txt']);
+  head('name').click(); check('a third click restores the server order', [order(), head('name').getAttribute('aria-sort')], [['b.txt', 'docs', 'a.txt', 'c.md'], 'none']);
+  head('size').click(); check('Size starts descending', [order(), head('size').getAttribute('aria-sort')], [['docs', 'a.txt', 'b.txt', 'c.md'], 'descending']);
+  check('Details cells format size and date', [x.at('[data-entry="a.txt"] .fsize').textContent, x.at('[data-entry="docs"] .fsize').textContent, x.at('[data-entry="c.md"] .fdate').textContent, /^\d{4}-\d\d-\d\d /.test(x.at('[data-entry="a.txt"] .fdate').textContent)], ['2.0 KB', '', '—', true]);
+  check('the cap pill shows for a capped listing', x.at('.fcap').hidden, false);
+  x.at('.fhd [aria-haspopup]').click();
+  check('the View popover offers the Details sort and a cap hint', [x.at('[data-sort-by="size"]').getAttribute('aria-pressed'), x.at('[data-sort-dir="desc"]').getAttribute('aria-pressed'), !!x.at('.fview-pop [data-cap]'), x.at('[data-sec="group"]').getAttribute('data-off')], ['true', 'true', true, 'false']);
+  pop('[data-group-by="date"]');
+  check('grouping by date draws headers in bucket order', x.all('.fgroup-hd').map(h => [h.getAttribute('data-group'), h.getAttribute('aria-expanded'), h.querySelector('.fgl').textContent, h.querySelector('.fgn').textContent]),
+    [['today', 'true', 'js.files.group.today', '(2)'], ['long_ago', 'true', 'js.files.group.long_ago', '(1)'], ['unknown', 'true', 'js.files.group.unknown', '(1)']]);
+  check('the popover stays open on the pressed group button', [x.at('.fview-pop').hidden, x.at('[data-group-by="date"]').getAttribute('aria-pressed')], [false, 'true']);
+  key(x.at('.fpop'), 'Escape');
+  event(x.at('[data-entry="a.txt"]'), 'click', { ctrlKey: true });
+  x.at('.fgroup-hd[data-group="today"]').click();
+  check('a collapsed group drops its rows and their selection', [order(), x.at('.fgroup-hd[data-group="today"]').getAttribute('aria-expanded'), x.instance.selection().path], [['b.txt', 'c.md'], 'false', '.']);
+  x.tree.focus(); var all = { target: x.tree, key: 'a', ctrlKey: true, preventDefault() {} }; doc.listeners.keydown.slice().forEach(fn => fn(all));
+  check('select all takes only the rows of open groups', x.at('.fselection').textContent, '2 selected');
+  x.at('.fgroup-hd[data-group="today"]').click();
+  x.all('.fview-modes button')[1].click();
+  check('List sorts by name and never groups', [order(), x.all('.fgroup-hd').length], [['docs', 'a.txt', 'b.txt', 'c.md'], 0]);
+  x.at('.fhd [aria-haspopup]').click();
+  check('outside Details grouping is disabled', [x.at('[data-sec="group"]').getAttribute('data-off'), x.at('[data-group-by="date"]').disabled, !!x.at('[data-sort-by]')], ['true', true, false]);
+  pop('[data-name-dir="desc"]'); check('the name direction flips', order(), ['docs', 'c.md', 'b.txt', 'a.txt']);
+  key(x.at('.fpop'), 'Escape');
+  x.all('.fview-modes button')[0].click();
+  check('Details keeps its own sort and grouping', [head('size').getAttribute('aria-sort'), x.all('.fgroup-hd').length], ['descending', 3]);
+  check('sorting, grouping and view toggles fetch nothing', fetched(), before);
+  var saved = JSON.parse(x.store['ws.dashboard.files.tabs.arrange']).tabs[0];
+  check('the tab record keeps the sort state', [saved.sortCol, saved.sortDir, saved.groupBy, saved.nonDetailsDir], ['size', 'desc', 'date', 'desc']);
+  x.at('.fgroup-hd[data-group="today"]').click();
+  x.instance.destroy();
+  var y = explorer('arrange', true, { store: x.store }); y.instance.shown();
+  await answer(take('arrange', 'list'), listing('/arrange', entries, true));
+  check('a reload restores the sort and grouping with every group open',
+    [y.at('.fdetail-head [data-sort="size"]').getAttribute('aria-sort'), y.all('.fgroup-hd').map(h => h.getAttribute('aria-expanded')), y.at('.fcap').hidden], ['descending', ['true', 'true', 'true'], true]);
+  y.instance.destroy();
+  delete win.WsFilesSortGroup; now = clock;
+}
 (async function () {
   await previewHookChecks();
   await multiSelectChecks();
@@ -833,6 +909,8 @@ async function multiSelectChecks() {
   remoteChoices.instance.destroy();
   await rootFilterChecks();
   await workspacePickerChecks();
+  await arrangeFallbackChecks();
+  if (SORTGROUP) await arrangeChecks();
   check('extended core leaves no global handlers or timers', [doc.listeners.keydown.length, win.listeners.resize.length, pendingTimers.size], [0, 0, 0]);
   // Run both production modules together: activation preflights before card
   // creation, and a failing player reuses the originating explorer's row menu.

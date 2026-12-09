@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ff8894c14ef84a78
 sage-review-completeness-reviewed: ff8894c14ef84a78
+completed: 2026-12-09
 ---
 
 # Exec Lock Resource Telemetry Backend (Local Win32/JobObject + Zero-Port Remote SSH stdio Stream)
@@ -212,6 +213,47 @@ Implement `internal/wsostelemetry` and wire `GET /api/locks/metrics?scope=pill|m
   - Linux `go test -race` on `w5090` for `internal/wsostelemetry`, `internal/wslock`, `internal/wslockview`, `internal/wsdashboard`.
   - Windows cross-compile check (`GOOS=windows go vet ./internal/wsostelemetry/... ./internal/wslock/... ./internal/wslockview/... ./internal/wsdashboard/...` and `GOOS=windows go test -c`).
 
+### Result (1728f967b) - 2026-12-09
+
+- **Landed:**
+  - `067458e0c`: type spine (`wsostelemetry` sample/ring types, `wsdashboard` lock-metrics response types, `wslockremote` `ControlTelemetry`, `FeatureTelemetry`, `TelemetryFrame`).
+  - `b045c324f`: `internal/wsostelemetry`.
+    - Linux host samplers read held `/proc/{stat,meminfo,diskstats}` with `ReadAt(0)`.
+    - Windows samplers use `GetSystemTimes`, `GlobalMemoryStatusEx`, and lazily opened held PDH `_Total` disk counters, retried at most once per 60s.
+    - Other operating systems report `unavailable`.
+    - Delta and counter-wrap math, plus a pre-allocated 24h ring of 5s buckets that folds 1.5s fine ticks into the current bucket, with window slicing, downsampling, and gaps.
+  - `e96e827f6`: read-only `wslock` `ReadUsage` over held peer domains, with `wslockview` `Projector.Usage` sampling under the projector lock.
+    - Windows: JobObject basic and IO accounting, process-ID list, `GetProcessMemoryInfo`.
+    - Linux: one `/proc` readdir per sample plus `/proc/<pid>/{stat,io}`.
+    - Degradation: `unavailable_reason` (`no_handle`, `access_denied`) and the breakaway flag.
+  - `2220a8190`: `GET /api/locks/metrics?scope=pill|modal&window=`, covering:
+    - a per-scope 1s reuse cache;
+    - the always-on 5s local ring sampler;
+    - a 1.5s fine tick while modal polls continue;
+    - 60s idle release of slot delta state;
+    - a join on daemon close;
+    - curl-exemption classification.
+  - `1728f967b` (lite-review fixes):
+    - The modal path reads `Projector.CachedState`, with zero file I/O and no refresh.
+    - `accessGuard` returns `403` to non-local `/api/locks/metrics` callers before auth, and the public handler does the same.
+- **Decisions:**
+  - Only `/api/locks/metrics` returns the locked-contract `403`; existing `localViewer` routes keep `404`.
+  - A slot affected by breakaway keeps its counters and reports `breakaway: true`.
+  - `GET /api/locks` and `/rail/events` payloads are unchanged (`TestLockMetricsLeavesLocksResponseUnchanged`).
+- **Verification (w5090):**
+  - `exec_satirical-vanilla-krypton` at `1728f967b`, all pass:
+    - gofmt clean, `go build ./...`, `go vet ./...`, and `GOOS=windows GOARCH=amd64 go vet ./...`;
+    - `GOOS=windows go test -c` for `wsostelemetry`, `wslock`, `wslockview`, `wsdashboard`, `wslockremote`, and `cmd/ws-mcp`;
+    - `go test -race` for `wsostelemetry`, `wslock`, `wslockview`, and `wslockremote`;
+    - `TestTestwaitRatchet`.
+  - `internal/wsdashboard` `-race -v -skip Browser` (`GOMAXPROCS=4`, `exec_stargazer-laziness-thinness`): 4604 PASS before the 25-minute package timeout.
+  - The 813 non-browser tests after the timeout point ran separately (`exec_nautical-italicize-vacate`): 1540 PASS, counting subtests.
+  - Every new `TestLockMetrics*`, `TestLockTelemetry*`, and `TestSendLockTelemetry` test passed with 0 SKIP.
+  - Eight tests also fail on the base snapshot `e1af991e1`, so they predate this branch or come from the environment: `TestBgExecOutputStreamAvoidsPerSampleAuthIO`, `TestCSSClassesDoNotCollideAcrossModules`, `TestCompanionAuthoringSchemaMatchesManual`, `TestDevLiveSourceCLIStatusAuthentication`, `TestSuccessorLockWaitAndDefaultStartWaitBudgets`, `TestFrontendSettingsNav`, `TestTrackerRegistrationFrontend`, `TestCommandModalFileOpBudget`.
+  - Browser tests `TestLocksTimelineBrowser`, `TestFrontendLocksNodeSuite`, `TestAuditViewPhase2Browser`, `TestAuditViewBrowser`, and `TestAppearanceUIBrowser`: 5/5 PASS after `node frontend/build.mjs --install` in the same job.
+- **Not verified natively:** Windows native accounting (JobObject, PDH, `GetSystemTimes`) has only been compiled and vetted, not run on Windows.
+- **Review:** lite review (`code-review-lite` + `code-review-performance:medium`) found 5 Important and 0 Critical findings, all fixed in `1728f967b`.
+
 ### Phase 2: Zero-Port Remote Outbound SSH `stdio` Telemetry Stream (`ws-mcp lock-remote-telemetry`)
 
 Add the modal-scoped remote telemetry stream over outbound SSH `stdio` reusing `wslockremote.Conn` and auto-bootstrapped `ws-mcp`.
@@ -236,3 +278,41 @@ Add the modal-scoped remote telemetry stream over outbound SSH `stdio` reusing `
   - Compatibility test confirming old/missing remote subcommand degrades per-host status cleanly (`T0`) without breaking local metrics or `exec.locked`.
   - `ControlTelemetry` tests: the worker emits frames only while a remote job runs, a controller whose `start` lacks the telemetry `Features` token never receives one and its job completes normally (`(3032)=ok`), a frame interleaved with `ControlExit` and the fetching/finish handshake is accepted without failing the job, the telemetry ingestion route lands samples in that profile's ring with gaps between job spans while leaving `GET /api/locks` output and the projector's wake state unchanged, an older daemon's 404 is ignored, and a Windows remote reports host metrics with per-slot `unsupported_remote_os`.
   - `go test -race` on `w5090` across `cmd/ws-mcp`, `internal/wslockremote`, `internal/wsostelemetry`, `internal/wsdashboard` + `GOOS=windows go vet ./...`.
+
+### Result (1728f967b) - 2026-12-09
+
+- **Landed:**
+  - `9d4468c5f`: machine-bearer `POST /locks/telemetry` ingestion.
+    - Writes only into the profile's ring and slot cache, with no `Projector.Wake`, `refresh`, or lock history.
+    - Accepts only profiles listed in `exec.lock_profiles` and stamps samples with the daemon's receive time.
+    - The `wsdashboard.SendLockTelemetry` client maps an older daemon's `404` to `ErrLockTelemetryUnsupported`, so the controller ignores it.
+  - `d79bda0cd`: worker and controller piggyback.
+    - The worker emits `ControlTelemetry` about every 5s, only when `start.Features` carries `FeatureTelemetry`, a token is present, and the job is in run mode. It stops the ticker before `ControlExit`.
+    - The controller adds the token only to run-mode `start` and accepts `ControlTelemetry` in every phase after `start`.
+    - Frames reach the daemon through a forwarder with one request in flight and one pending frame, so control handling never waits on HTTP.
+  - `a350244f3`: `ws-mcp lock-remote-telemetry --nonce --interval` over `wslockremote.Conn` stdio, with no listening ports.
+    - Each tick emits host, `wslock.Snapshot`, and per-slot frames.
+    - The command exits on stdin EOF, cancel, or watchdog expiry.
+    - A Windows remote reports `unsupported_remote_os` per slot.
+    - `wslockremote` gains a shared unsupported-subcommand sentinel.
+  - `26cb760d6`: daemon per-profile stream manager.
+    - At most one `ssh -T -o BatchMode=yes` child per profile; `connecting` is returned asynchronously, then moves to `ok`.
+    - 60s linger and `2s->5s->15s->30s` backoff; removing a profile or closing the daemon cancels and joins the stream.
+    - `external_active` items are `lockTimelineItem` values with `external: true`, deduplicated against local wakes by host and `Domain == snapshot Attempt.ID`.
+  - `1728f967b` (lite-review fixes):
+    - The worker samples only its own attempt, using the new `ReadUsageOf` scoped to the start lane and `Domain == Attempt.ID`.
+    - A frame carrying `Lanes` replaces the host's full state. A worker frame upserts its slots with 15s per-slot freshness, and lane snapshots keep their own freshness.
+    - An unavailable remote host keeps its status and adds no ring point, leaving a gap.
+- **Decisions:**
+  - **Bootstrap reuse through adapter wiring:** `cmd/ws-mcp` supplies an optional `LockTelemetryStreamer` capability to `wsdashboard`, instead of extracting `lock_remote_bootstrap.go` from `package main`. This avoids an import cycle and a code move.
+  - **Additive `wslockremote` changes only:** new `telemetry.go` and `telemetry_errors.go` files plus one appended `Control.Telemetry` field. The worker `hello` `Features` line is untouched to avoid conflicts with the parallel Wave 2c ticket.
+  - **Run mode only:** hold mode never carries the telemetry token.
+- **Verification (w5090):**
+  - `cmd/ws-mcp` `-race -v -run 'Lock|Telemetry'`: 253 PASS / 0 FAIL / 3 SKIP.
+    - The skips are existing rsync/sftp environment skips: `TestLockRemoteControllerSyncRunFetch/rsync`, `TestLockRemoteRsyncDirectRootFiltersAndQuotedSSH`, `TestLockRemoteSftpAutoAndExplicit/auto-stall`.
+    - Every new telemetry test passed with 0 SKIP.
+  - A full `cmd/ws-mcp -race` run exceeds the 15-minute package timeout on both base `e1af991e1` and the branch under shared host load.
+    - Failures shared with base, so predating this branch: `TestAgentWorkerPlaybookRenderMatchesConnection/hosted`, `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild`, `TestSmokeCommandRunsExecutableChecksInOneProcess`, and the `TestMiniWiringReleasesStartupSnapshot` nil panic at `dashboard_mini.go:53`.
+    - Four tests failed only on the branch under that load and pass when run alone (14 PASS / 0 FAIL / 0 SKIP): `TestLockRemoteControllerOversizedAndSendError/real-pipe-epipe-writer-error`, `TestLockRemoteHoldControllerLeaseEnds/timeout`, `TestProductionCoreMCPExec`, `TestProductionCoreWarmPathFileOperations`.
+  - `internal/wslockremote` and `internal/wsostelemetry` `-race`, Linux and Windows `go vet ./...`, and Windows `go test -c` pass (the same gate as Phase 1).
+  - The `internal/wsdashboard` results are recorded under Phase 1.
