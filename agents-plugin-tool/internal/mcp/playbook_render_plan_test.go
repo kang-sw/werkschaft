@@ -97,9 +97,40 @@ func TestPlaybookRenderDelegateImplementerPlanStemFallsBackToDelegate(t *testing
 			args["context"] = map[string]any{"plan_stem": stem}
 		}
 		lines := renderLines(t, callToolOnce(t, s, 2, "playbook.render", args))
-		if !strings.HasPrefix(lines[len(lines)-1], "plan-path: ") || !strings.HasSuffix(lines[len(lines)-1], "-delegate.md") {
+		if !strings.HasPrefix(lines[len(lines)-1], "plan-path: ") || !regexp.MustCompile(`-delegate-[0-9a-f]{6}\.md$`).MatchString(lines[len(lines)-1]) {
 			t.Fatalf("stem %v: render output = %q, want a plan named after the default stem", stem, lines)
 		}
+	}
+}
+
+func TestPlaybookRenderExplicitPlanStemVerbatim(t *testing.T) {
+	_, stem := renderPlanStem(delegateImplementerPlaybookName, map[string]string{planStemContextKey: "  fix-widget  "}, true)
+	if stem != "  fix-widget  " {
+		t.Fatalf("explicit stem changed: %q", stem)
+	}
+}
+
+func TestPlaybookRenderDefaultPlansAcrossWorktrees(t *testing.T) {
+	s, _, key := setupPlanRenderServer(t, "ws")
+	original := randomPlanSuffix
+	t.Cleanup(func() { randomPlanSuffix = original })
+	suffixes := []string{"aabbcc", "ddeeff"}
+	randomPlanSuffix = func() string { value := suffixes[0]; suffixes = suffixes[1:]; return value }
+	var previous string
+	for i := 0; i < 2; i++ {
+		root := initGitRepo(t)
+		lines := renderLines(t, callToolOnce(t, s, i+2, "playbook.render", map[string]any{
+			"name": "delegate-implementer", "session_key": key, "root_override": root,
+		}))
+		plan := strings.TrimPrefix(lines[len(lines)-1], planPathLinePrefix)
+		relative, err := filepath.Rel(canonicalRootForTest(t, root), plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`-delegate-[0-9a-f]{6}\.md$`).MatchString(relative) || relative == previous {
+			t.Fatalf("default plan collision or invalid name: %q, previous %q", relative, previous)
+		}
+		previous = relative
 	}
 }
 

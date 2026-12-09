@@ -4191,6 +4191,13 @@
     "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
     "inputSchema": {
       "properties": {
+        "context": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional template and plan inputs, such as plan_stem.",
+          "type": "object"
+        },
         "name": {
           "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge.",
           "type": "string"
