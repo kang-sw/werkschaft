@@ -6,10 +6,68 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
+
+const localLockProfileTTL = 5 * time.Second
+
+// localLockLaneCache caches the normalized set of configured local lane names
+// and effective capacities from sys_lock_profile.json so hot GET /api/locks
+// polls avoid repeated file opens/stats while still reflecting profile edits.
+type localLockLaneCache struct {
+	mu          sync.Mutex
+	valid       bool
+	expires     time.Time
+	lanes       map[string]int
+	now         func() time.Time
+	profilePath func() (string, error)
+	loadProfile func(path string) (wslock.Profile, string)
+}
+
+func (c *localLockLaneCache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (d *Daemon) configuredLocalLanes() map[string]int {
+	c := &d.localLockLanes
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clock()
+	if c.valid && now.Before(c.expires) {
+		return c.lanes
+	}
+	resolvePath := c.profilePath
+	if resolvePath == nil {
+		resolvePath = wslock.ProfilePath
+	}
+	var profile wslock.Profile
+	if path, err := resolvePath(); err == nil && path != "" {
+		load := c.loadProfile
+		if load == nil {
+			load = wslock.LoadProfile
+		}
+		profile, _ = load(path)
+	}
+	defaultCfg, _ := profile.EffectiveLane("default")
+	lanes := map[string]int{"default": max(1, defaultCfg.MaxConcurrent)}
+	for name := range profile.Lanes {
+		if norm, err := wslock.NormalizeLane(name); err == nil {
+			cfg, _ := profile.EffectiveLane(norm)
+			lanes[norm] = max(1, cfg.MaxConcurrent)
+		}
+	}
+	c.lanes = lanes
+	c.valid = true
+	c.expires = now.Add(localLockProfileTTL)
+	return lanes
+}
 
 // Timeline contract for the lock modal. All four lists are non-null. Slot is
 // the host-local slots[].key (the lane when capacity == 1, or "lane#N" when
@@ -193,6 +251,10 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 		return p
 	}
 	host("local")
+	configuredLocal := d.configuredLocalLanes()
+	for lane, cap := range configuredLocal {
+		noteLane("local", lane, cap)
+	}
 	if names := d.lockProfiles.Load(); names != nil {
 		for _, name := range *names {
 			host(name)
@@ -247,9 +309,20 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			}
 		}
 	}
+	liveLocal := map[string]bool{}
+	noteLiveLocal := func(lane string) {
+		if lane == "" {
+			return
+		}
+		liveLocal[lane] = true
+		if norm, normErr := wslock.NormalizeLane(lane); normErr == nil {
+			liveLocal[norm] = true
+		}
+	}
 	for _, l := range s.Lanes {
 		host("local")
 		noteLane("local", l.Name, l.Capacity)
+		noteLiveLocal(l.Name)
 		local := func(raw wslockview.Attempt, queued bool) {
 			state := "running"
 			if queued {
@@ -265,6 +338,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			a.Exclusive = raw.Exclusive
 			a.Priority = raw.Priority
 			noteLane("local", raw.Lane, raw.Capacity)
+			noteLiveLocal(raw.Lane)
 			if !queued {
 				if len(raw.Slots) > 0 {
 					a.Slots = append([]int(nil), raw.Slots...)
@@ -359,14 +433,26 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			appendItem(a, raw.State == "queued")
 		}
 	}
+	allowLocalLane := func(lane string) bool {
+		if lane == "" {
+			return false
+		}
+		if liveLocal[lane] || configuredLocal[lane] > 0 {
+			return true
+		}
+		norm, normErr := wslock.NormalizeLane(lane)
+		return normErr == nil && (liveLocal[norm] || configuredLocal[norm] > 0)
+	}
 	if history := d.lockHistory.Load(); history != nil {
 		for _, e := range history.Snapshot().Entries {
 			h := host(e.HostID)
-			noteLane(h.ID, e.Lane, e.Capacity)
-			if e.SlotIndex != nil {
-				noteLane(h.ID, e.Lane, *e.SlotIndex+1)
+			if h.ID != "local" || allowLocalLane(e.Lane) {
+				noteLane(h.ID, e.Lane, e.Capacity)
+				if e.SlotIndex != nil {
+					noteLane(h.ID, e.Lane, *e.SlotIndex+1)
+				}
+				noteSlots(h.ID, e.Lane, e.Slots, 0)
 			}
-			noteSlots(h.ID, e.Lane, e.Slots, 0)
 			profile := e.HostID
 			if profile == "local" {
 				profile = ""

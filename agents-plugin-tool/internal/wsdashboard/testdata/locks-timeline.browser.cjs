@@ -447,8 +447,21 @@ async function liveRun(browser) {
     assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the tooltip leaves with the pointer after a re-render`);
     await shot(page, 'timeout-fetch-impl');
 
-    // Clear history empties the remembered bars live.
-    await page.locator('#lk-clear-history').click();
+    // Short activation and cancellation must preserve the remembered bars.
+    const clear = page.locator('#lk-clear-history');
+    const beforeClear = posts.filter(p => p.path === '/api/locks/history/clear').length;
+    await clear.click();
+    for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) {
+      await clear.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
+      if (event === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      else await clear.dispatchEvent(event, { pointerId: 1 });
+      assert.equal(await clear.getAttribute('data-hold-state'), null);
+    }
+    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').length, beforeClear);
+    await clear.focus();
+    await page.keyboard.down('Space');
+    await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
+    await page.keyboard.up('Space');
     await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length === 0);
     assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').at(-1).status, 204);
     await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
