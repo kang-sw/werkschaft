@@ -176,6 +176,7 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	defer func() { version = old }()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Setenv("LOCK_BOOTSTRAP_HOME", t.TempDir())
 	t.Setenv("LOCK_BOOTSTRAP_RELEASE", version)
 	binary, err := os.ReadFile(f.self)
@@ -190,10 +191,18 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	t.Setenv("WS_MCP_RELEASE_BASE_URL", telemetryReleaseFileURL(release))
 	p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, OSHint: runtime.GOOS}
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+	// A known platform with a missing worker forces the initial failed attempt
+	// even on Windows, where an unknown cache root bootstraps immediately.
+	lockWritePlatform(p, lockPlatformHint{OS: runtime.GOOS, Arch: runtime.GOARCH, CacheRoot: t.TempDir()})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	remote := f.opts.Remote
-	remote.SCPProgram = f.self
+	// The SSH helper accepts controller -T argv, not the argv emitted by
+	// a real sftp -S client. Use its batch-upload sibling on every platform.
+	remote.SFTPProgram, remote.SCPProgram = f.self, f.self
+	upload := filepath.Join(t.TempDir(), "upload")
+	t.Setenv("LOCK_CONTROLLER_FAKE_SFTP", "1")
+	t.Setenv("LOCK_CONTROLLER_UPLOAD", upload)
 	count := 0
 	err = streamRemoteTelemetry(ctx, "build", func(wslockremote.TelemetryFrame) {
 		count++
@@ -201,6 +210,11 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	}, remote)
 	if !errors.Is(err, context.Canceled) || count == 0 {
 		t.Fatalf("frames=%d err=%v", count, err)
+	}
+	if runtime.GOOS == "windows" {
+		if uploaded, err := os.ReadFile(upload); err != nil || len(uploaded) == 0 {
+			t.Fatalf("SFTP bootstrap upload=%q err=%v", uploaded, err)
+		}
 	}
 	// Initial missing command, probe, mkdir, hash, install, successful retry.
 	f.connections(t, 6)
