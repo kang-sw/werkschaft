@@ -373,3 +373,45 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 		t.Fatal("fs.grep entry cap changed")
 	}
 }
+
+func TestFSBraceBasenameGlobs(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, name := range []string{"a.go", "b.go", "c.txt"} {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tool := range []string{"fs.grep", "fs.list"} {
+		for _, advanced := range []bool{false, true} {
+			args := map[string]any{"path": ".", "glob": "{a.go,b.go}"}
+			if tool == "fs.grep" {
+				args["pattern"] = "needle"
+				if advanced {
+					args["mode"] = "files"
+				}
+			} else if advanced {
+				args["format"] = "json"
+			}
+			text, failed := fx.call(tool, args)
+			if failed || !strings.Contains(text, "a.go") || !strings.Contains(text, "b.go") || strings.Contains(text, "c.txt") {
+				t.Fatalf("%s: %v %s", tool, failed, text)
+			}
+			for _, glob := range []string{"{one}", "{a,{b,c}}", "{a,b", "["} {
+				args["glob"] = glob
+				text, failed = fx.call(tool, args)
+				if !failed || !strings.Contains(text, "bad glob") {
+					t.Fatalf("%s %s: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
+	}
+}
+
+func TestFSReadCutRemedy(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for _, size := range []int{512, 513} {
+		mustWrite(t, fx.root, "line.txt", strings.Repeat("x", size)+"\n")
+		text, failed := fx.call("fs.read", map[string]any{"path": "line.txt"})
+		if failed || strings.Contains(text, `format: "json"`) != (size > 512) {
+			t.Fatalf("size %d: %v %s", size, failed, text)
+		}
+	}
+}
