@@ -157,7 +157,6 @@
   "entry.ui.scope": "область элементов: {0}",
   "entry.ui.search": "поиск элементов: «{0}»",
   "entry.ui.view": "вид элементов: {0}",
-  "entry.whiteboard": "Изменение доски зафиксировано",
   "entry.whiteboard.norecap": "Краткое описание недоступно",
   "entry.whiteboard.panel": "Панель",
   "entry.whiteboard.preview.diagram": "Диаграмма",

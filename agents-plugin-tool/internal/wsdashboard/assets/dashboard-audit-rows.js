@@ -149,7 +149,7 @@
       var el = doc.createElement("button");
       el.type = "button";
       el.className = "conv-row au-turn-tool";
-      var name = source.querySelector(".au-tool, .bp, .tsl, .mpeer, .nt, .wbupdate-head, .row-content > b, .cra");
+      var name = source.querySelector(".au-tool, .bp, .tsl, .mpeer, .nt, .wbupdate-bar b, .row-content > b, .cra");
       var preview = source.querySelector(".au-args, .mfirst, .bub, .cmdecho");
       var meta = item.tool && source.querySelector(".au-dur, .bm");
       var glyph = source.querySelector(".row-icon use, summary .mk use, .wbupdate-head use");
