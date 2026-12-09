@@ -552,7 +552,6 @@
         deps.schedule();
         return;
       }
-      if (signal.kind === "user:typing_activity") S.vrmTypingActive = signal.payload?.active === true;
       if (typeof signal.kind === "string" && keyedGate.duplicate(signal, performance.now())) return;
       // The rail names the session behind the `!` even when the frame's
       // twin signal already startled her.

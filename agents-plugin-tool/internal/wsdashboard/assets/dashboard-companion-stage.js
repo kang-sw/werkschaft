@@ -297,7 +297,6 @@
       quipUntil: 0,
       pendingQuip: "",
       wasVrmSpeaking: false,
-      vrmTypingActive: false,
       size: 96,
       vrmHeight: 240,
       dpr: 1,
@@ -715,7 +714,8 @@
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
-      const activeNow = S.vrmTypingActive || clipOneShot || !!S.rig?.isClipLoopActive?.() || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
+      const typingActive = !!(C.stateMachine?.inputState?.(S) || S.state.input)?.typing?.active;
+      const activeNow = typingActive || clipOneShot || !!S.rig?.isClipLoopActive?.() || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
         S.knockFxLayer.children.length > 0;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) markVrmActivity();

@@ -66,8 +66,8 @@ const loopMethod = rigSource.slice(rigSource.indexOf("      isClipLoopActive() {
 
 test("typing edges and active loops preserve 30fps with a 90s true idle window", () => {
   let now = 0, clip = null, speaking = false;
-  const S = { lastVrmActivityAt: 0, posture: {}, knockFxLayer: { children: [] } };
-  const context = vm.createContext({ S, performance: { now: () => now },
+  const S = { lastVrmActivityAt: 0, state: {}, posture: {}, knockFxLayer: { children: [] } };
+  const context = vm.createContext({ S, C: {}, performance: { now: () => now },
     clipRt: { getState: () => clip }, markVrmActivity() { S.lastVrmActivityAt = now; },
     VRM_IDLE_AFTER_MS: Number(signalsSource.match(/VRM_IDLE_AFTER_MS = (\d+)/)[1]),
     VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6 });
@@ -77,13 +77,10 @@ test("typing edges and active loops preserve 30fps with a 90s true idle window",
   assert.equal(context.VRM_IDLE_AFTER_MS, 90000);
   for (const ms of [5000, 60000, 89999]) assert.equal(tick(ms), 30);
   assert.equal(tick(90000), 6);
-  const edge = signalsSource.match(/if \(signal.kind === "user:typing_activity"\)[^\n]+/)[0];
-  context.signal = { kind: "user:typing_activity", payload: { active: true } };
-  vm.runInContext(edge, context);
+  S.state.input = { typing: { active: true } };
   assert.equal(tick(100000), 30);
   assert.equal(tick(300000), 30);
-  context.signal.payload.active = false;
-  vm.runInContext(edge, context);
+  S.state.input.typing.active = false;
   assert.equal(tick(389999), 30);
   assert.equal(tick(390000), 6);
   for (const key of ["phone_browse", "phone_typing", "laptop_work", "laptop_thinking", "coffee_sip"]) {
@@ -115,4 +112,77 @@ test("scheduler stops for invisible stages", () => {
       setTimeout() { assert.fail("unexpected timer"); } });
     vm.runInContext(scheduler + "\nschedule();", context);
   }
+});
+
+function resolvedInputCadence() {
+  let now = 0;
+  const snapshot = active => ({ activity: "idle", routeKind: "session", landmarks: {}, events: [],
+    input: { typing: { active, source: "browser", surface: "main-composer", lastTypedMs: now } } });
+  const S = { lastVrmActivityAt: 0, now: 0, state: snapshot(false), posture: { activity: "idle" },
+    knockFxLayer: { children: [] }, marks: {}, guards: {}, pairs: { clear() {}, observe() { return false; } },
+    runner: { fire() {}, reset() {} }, doc: {},
+    railEvents: { posture: () => ({ activity: "idle" }) } };
+  const C = { own: (o, k) => o?.[k], record: v => !!v && typeof v === "object",
+    clamp: (v, a, b) => Math.min(b, Math.max(a, v)) };
+  const context = vm.createContext({ S, C, window: { WsCompanion: C,
+    WsShell: { companionContext: () => snapshot(false) } }, performance: { now: () => now },
+    clipRt: { getState: () => ({ layers: [{ clip: "std:motion/idle", loop: true, weight: 1 }] }) },
+    markVrmActivity() { S.lastVrmActivityAt = now; },
+    VRM_IDLE_AFTER_MS: 90000, VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6 });
+  for (const name of ["state-machine-input", "state-machine", "stage-signals"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-" + name + ".js"), "utf8"), context);
+  }
+  vm.runInContext("S.rig = { " + loopMethod + " };", context);
+  const signals = C.stageSignals.create(S, { isVrm: () => true,
+    markVrmActivity: context.markVrmActivity, schedule() {}, requestPack() {}, invalidated() {}, reportFocus() {} });
+  const tick = ms => { now = ms; vm.runInContext("{ " + governor + " }", context); return S.vrmTargetFps; };
+  return { S, C, context, signals, tick, snapshot };
+}
+
+test("Messenger reportInput keeps resting clip active without repeated edges", () => {
+  const { C, tick } = resolvedInputCadence();
+  assert.equal(tick(90000), 6);
+  C.stateMachine.reportInput({ typing: { active: true, source: "browser", surface: "companion-messenger" } }, { emit: true });
+  assert.equal(tick(90001), 30);
+  assert.equal(tick(300000), 30);
+  C.stateMachine.reportInput({ typing: { active: false, source: "browser", surface: "companion-messenger" } }, { emit: true });
+  assert.equal(tick(389999), 30);
+  assert.equal(tick(390000), 6);
+});
+
+for (const reset of [false, true]) {
+  test("inactive snapshot clears typing after " + (reset ? "route reset" : "frame reveal"), () => {
+    const { S, signals, tick, snapshot } = resolvedInputCadence();
+    signals.context(snapshot(true), {});
+    assert.equal(tick(300000), 30);
+    if (reset) signals.reset("r2", false);
+    else signals.context(snapshot(false), {});
+    assert.equal(tick(389999), 30);
+    assert.equal(tick(390000), 6);
+    assert.equal(S.vrmIdleMode, true);
+  });
+}
+
+test("frame reset preserves active Messenger typing until its own inactive report", () => {
+  const { C, signals, tick, snapshot } = resolvedInputCadence();
+  signals.context(snapshot(true), {});
+  tick(100000);
+  C.stateMachine.reportInput({ typing: { active: true, source: "browser", surface: "companion-messenger" } });
+  signals.reset("r2", false);
+  signals.context(snapshot(false), {});
+  assert.equal(tick(300000), 30);
+  C.stateMachine.reportInput({ typing: { active: false, source: "browser", surface: "companion-messenger" } });
+  assert.equal(tick(390000), 6);
+});
+
+test("detaching resets input ordering before the next direct report", () => {
+  const { C, S, signals, tick, snapshot } = resolvedInputCadence();
+  for (let i = 0; i < 8; i++) {
+    signals.context(snapshot(i % 2 === 1), {});
+    tick(i * 100);
+  }
+  C.stateMachine.detach();
+  C.stateMachine.inputState(S);
+  C.stateMachine.reportInput({ typing: { active: false, source: "browser", surface: "main-composer" } });
+  assert.equal(tick(90700), 6);
 });

@@ -18,7 +18,7 @@ function loadCompanion(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose",
-    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
+    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
@@ -127,7 +127,7 @@ function makeFakeVrm(metaVersion = "1", extraPresets = {}) {
   return {
     meta: { metaVersion },
     values,
-    expressionManager: {
+    expressionManager: { update() {},
       presetExpressionMap: presetMap,
       customExpressionMap: {},
       expressions: Object.keys(presetMap).map(expressionName => ({ expressionName })),
@@ -195,8 +195,8 @@ function makeFakeVrmRuntime(metaVersion = "1") {
       const vrm = {
         ...fake,
         scene: new Object3D(),
-        humanoid: { getNormalizedBoneNode: name => bones.get(name) || null },
-        lookAt: { target: null },
+        humanoid: { update() {}, getNormalizedBoneNode: name => bones.get(name) || null },
+        lookAt: { target: null, update() {} },
         update() {}
       };
       lastVrm = vrm;
@@ -498,11 +498,12 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
 
   const speechLog = [];
   let mountedRig = null;
+  let rigReady = false;
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
   const origMakeVrmRig = C.makeVrmRig;
   C.makeVrmRig = (pack, opts) => {
-    const r = origMakeVrmRig(pack, { ...opts, onReady() { opts.onReady?.(); resolveReady(); } });
+    const r = origMakeVrmRig(pack, { ...opts, onReady() { opts.onReady?.(); rigReady = true; resolveReady(); } });
     const origStart = r.startSpeech.bind(r);
     const origStop = r.stopSpeech.bind(r);
     r.startSpeech = (text, o) => { speechLog.push(["start", text, o?.durationMs]); return origStart(text, o); };
@@ -532,7 +533,11 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
   };
 
   // Release the explicit first-draw yield on the fixture clock, then join readiness.
-  stepFrame(0);
+  for (let i = 0; i < 20 && !rigReady; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    stepFrame(0);
+  }
+  assert.equal(rigReady, true, "fake-clock first-draw yield completes");
   await ready;
 
   // Settle initial frames (so gaze converges) and let idle mode kick in after 90s.
