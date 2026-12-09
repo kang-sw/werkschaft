@@ -56,10 +56,51 @@ func remoteLayout(s wslockremote.Control) (common, work string, err error) {
 	return
 }
 
+const remoteGoCacheDirName = ".ws-go-build"
+
+func remoteGoCacheDir(root string) string { return filepath.Join(root, remoteGoCacheDirName) }
+
+// Go creates the cache lazily; GOENV file settings are intentionally not read on launch.
 func remoteEnv(base []string, overrides map[string]string, root, common, work string) []string {
 	values := make(map[string]string, len(overrides)+3)
 	for k, v := range overrides {
 		values[k] = v
+	}
+	effective := func(key string) string {
+		value := ""
+		for _, pair := range base {
+			k, v, _ := strings.Cut(pair, "=")
+			if strings.EqualFold(k, key) {
+				value = v
+			}
+		}
+		for k, v := range overrides {
+			if strings.EqualFold(k, key) {
+				value = v
+			}
+		}
+		return value
+	}
+	canonical := func(key, value string) {
+		for k := range values {
+			if strings.EqualFold(k, key) {
+				delete(values, k)
+			}
+		}
+		values[key] = value
+	}
+	if root != "" && effective("GOCACHE") == "" {
+		canonical("GOCACHE", remoteGoCacheDir(root))
+	}
+	if effective("WS_LOCK_DISABLE_TRIMPATH") != "1" {
+		flags := effective("GOFLAGS")
+		if !remoteGoFlagsTrimpath(flags) {
+			flags = strings.TrimSpace(flags)
+			if flags != "" {
+				flags += " "
+			}
+			canonical("GOFLAGS", flags+"-trimpath")
+		}
 	}
 	values["WS_SYS_LOCK_CACHE_PATH"] = root
 	values["WS_SYS_LOCK_COMMON_DIR"] = common
@@ -82,6 +123,42 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+func remoteGoFlagsTrimpath(flags string) bool {
+	original := flags
+	var tokens []string
+	for {
+		flags = strings.TrimSpace(flags)
+		if flags == "" {
+			break
+		}
+		if flags[0] == '\'' || flags[0] == '"' {
+			quote := flags[0]
+			end := strings.IndexByte(flags[1:], quote)
+			if end < 0 {
+				tokens = strings.Fields(original)
+				break
+			}
+			tokens = append(tokens, flags[1:end+1])
+			flags = flags[end+2:]
+		} else {
+			end := strings.IndexAny(flags, " \t\r\n")
+			if end < 0 {
+				tokens = append(tokens, flags)
+				break
+			}
+			tokens = append(tokens, flags[:end])
+			flags = flags[end:]
+		}
+	}
+	for _, token := range tokens {
+		if token == "-trimpath" || token == "--trimpath" ||
+			strings.HasPrefix(token, "-trimpath=") || strings.HasPrefix(token, "--trimpath=") {
+			return true
+		}
+	}
+	return false
 }
 
 func remoteLockCode(err error) string {

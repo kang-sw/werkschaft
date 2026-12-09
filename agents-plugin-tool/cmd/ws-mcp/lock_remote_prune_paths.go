@@ -167,3 +167,69 @@ func remotePruneSize(path string) (int64, error) {
 	})
 	return size, err
 }
+
+func remotePruneGoCacheDirConfined(root, cacheRoot, resolvedCacheRoot, dir string) (os.FileInfo, error) {
+	root, cacheRoot, dir = filepath.Clean(root), filepath.Clean(cacheRoot), filepath.Clean(dir)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || remotePruneProtected(cacheRoot) || remotePruneProtected(dir) ||
+		rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("unsafe go cache directory: %q", dir)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if parts[0] != remoteGoCacheDirName || cacheRoot != remoteGoCacheDir(root) {
+		return nil, fmt.Errorf("unsafe go cache directory: %q", dir)
+	}
+	cur := root
+	var info os.FileInfo
+	for _, part := range parts {
+		cur = filepath.Join(cur, part)
+		info, err = os.Lstat(cur)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().Type() != fs.ModeDir {
+			return nil, fmt.Errorf("unsafe go cache directory: %q", cur)
+		}
+	}
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	rel, err = filepath.Rel(resolvedCacheRoot, resolvedDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("go cache directory outside root: %q", dir)
+	}
+	return info, nil
+}
+
+func remotePruneGoCacheConfined(root, path string) error {
+	if err := remotePruneSafeRoot(root); err != nil {
+		return err
+	}
+	root, path = filepath.Clean(root), filepath.Clean(path)
+	cacheRoot := remoteGoCacheDir(root)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || remotePruneProtected(cacheRoot) || remotePruneProtected(path) ||
+		rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("unsafe go cache path: %q", path)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 2 || parts[0] != remoteGoCacheDirName {
+		return fmt.Errorf("unsafe go cache path: %q", path)
+	}
+	resolved, err := filepath.EvalSymlinks(cacheRoot)
+	if err != nil {
+		return err
+	}
+	if _, err := remotePruneGoCacheDirConfined(root, cacheRoot, resolved, filepath.Dir(path)); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() != fs.ModeDir && !info.Mode().IsRegular() {
+		return fmt.Errorf("unsafe go cache entry: %q", path)
+	}
+	return nil
+}
