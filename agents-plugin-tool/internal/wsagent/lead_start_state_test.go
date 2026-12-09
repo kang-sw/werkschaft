@@ -63,7 +63,7 @@ func TestLeadStartStateRetriesReplacePendingReceipt(t *testing.T) {
 	id, _ := h.runLead("initial")
 	c := h.runner.conv(id)
 	var reads int
-	var delivered []int
+	var delivered, beforeClear []int
 	c.do(func() {
 		h.runner.opts.LeadSessionState = func(_, _, _ string) (LeadStartState, error) {
 			reads++
@@ -73,14 +73,12 @@ func TestLeadStartStateRetriesReplacePendingReceipt(t *testing.T) {
 		c.compactNote = leadStartStateMarker
 		_ = c.renderPendingNote(c.compactNote)
 		_ = c.renderPendingNote(c.compactNote)
-		if len(delivered) != 0 {
-			t.Fatal("rendering committed a receipt")
-		}
+		beforeClear = slices.Clone(delivered)
 		c.clearPendingNote()
 		c.clearPendingNote()
 	})
-	if !slices.Equal(delivered, []int{2}) {
-		t.Fatalf("retried renders accumulated receipts: %v", delivered)
+	if len(beforeClear) != 0 || !slices.Equal(delivered, []int{2}) {
+		t.Fatalf("rendered receipts %v; delivered %v; only the last may commit", beforeClear, delivered)
 	}
 }
 
