@@ -387,11 +387,22 @@ func RemoteLinkRoots(links map[string]string) []string {
 	return roots
 }
 
-// RemoteLinkExcludesForSync returns anchored sync exclude patterns relative to
-// syncDir (validated via ValidateSyncRoot) for linkRoots, and rejects a
-// syncDir that equals or lies inside any link root. Patterns omit a trailing
-// slash so Windows NTFS Directory Junctions (Go os.ModeIrregular) match
-// uniformly across sync drivers.
+// escapeSyncExcludeLiteral escapes glob syntax for a normalized relative link
+// root. ValidateRelPath already rejects \ ? *; escaping only when a wildcard
+// opener (*, ?, [) is present ensures both Go's path.Match and rsync (which
+// interprets \ escapes solely in wildcard patterns) match the literal path.
+func escapeSyncExcludeLiteral(rel string) string {
+	if !strings.ContainsAny(rel, "*?[") {
+		return rel
+	}
+	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`).Replace(rel)
+}
+
+// RemoteLinkExcludesForSync returns literal-escaped, anchored sync exclude
+// patterns relative to syncDir (validated via ValidateSyncRoot) for linkRoots,
+// and rejects a syncDir that equals or lies inside any link root. Patterns omit
+// a trailing slash so Windows NTFS Directory Junctions (Go os.ModeIrregular)
+// match uniformly across sync drivers.
 func RemoteLinkExcludesForSync(linkRoots []string, syncDir string) ([]string, error) {
 	cleanDir, err := ValidateSyncRoot(syncDir)
 	if err != nil {
@@ -407,14 +418,14 @@ func RemoteLinkExcludesForSync(linkRoots []string, syncDir string) ([]string, er
 			return nil, fmt.Errorf("remote_links key %q: %w", rawRoot, err)
 		}
 		if cleanDir == "." {
-			out = append(out, "/"+root)
+			out = append(out, "/"+escapeSyncExcludeLiteral(root))
 			continue
 		}
 		if cleanDir == root || strings.HasPrefix(cleanDir, root+"/") {
 			return nil, fmt.Errorf("sync path %q overlaps remote_links root %q", syncDir, root)
 		}
 		if strings.HasPrefix(root, cleanDir+"/") {
-			out = append(out, "/"+strings.TrimPrefix(root, cleanDir+"/"))
+			out = append(out, "/"+escapeSyncExcludeLiteral(strings.TrimPrefix(root, cleanDir+"/")))
 		}
 	}
 	if len(out) == 0 {

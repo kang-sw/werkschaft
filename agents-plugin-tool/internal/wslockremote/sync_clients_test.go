@@ -983,3 +983,108 @@ func TestSftpAndDirectRsyncRemoteLinkExcludesQuotaAndSubdir(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteLinkRootsBracketLiteralExclusion(t *testing.T) {
+	got, err := RemoteLinkExcludesForSync([]string{"cache[1]", "cache[2", "cache]3"}, ".")
+	if err != nil {
+		t.Fatalf("RemoteLinkExcludesForSync: %v", err)
+	}
+	want := []string{`/cache\[1\]`, `/cache\[2`, `/cache]3`}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("RemoteLinkExcludesForSync root = %v, want %v", got, want)
+	}
+	sub, err := RemoteLinkExcludesForSync([]string{"deps/cache[1]"}, "deps")
+	if err != nil {
+		t.Fatalf("RemoteLinkExcludesForSync subdir: %v", err)
+	}
+	if len(sub) != 1 || sub[0] != `/cache\[1\]` {
+		t.Fatalf("RemoteLinkExcludesForSync subdir = %v, want [/cache\\[1\\]]", sub)
+	}
+	if !excluded("cache[1]", true, got) || !excluded("cache[1]/nested.bin", false, got) {
+		t.Fatalf("expected literal cache[1] to be excluded by %v", got)
+	}
+	if excluded("cache1", true, got) || excluded("cache1/keep.txt", false, got) {
+		t.Fatalf("expected sibling cache1 not to be excluded by %v", got)
+	}
+	if !excluded("cache[2", true, got) || !excluded("cache]3", true, got) {
+		t.Fatalf("expected unclosed/closing bracket roots to be excluded by %v", got)
+	}
+
+	rsync, log := fakeSyncClients(t)
+	for _, tc := range []struct {
+		name   string
+		driver SyncDriver
+	}{
+		{name: "tar", driver: muxSyncDriver(SyncDriverTar)},
+		{name: "sftp", driver: sftpSyncDriver{}},
+	} {
+		t.Run(tc.name+" two consecutive syncs", func(t *testing.T) {
+			local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			putSync(t, local, "cache[1]/local-only", "never-upload")
+			putSync(t, local, "cache1/keep.txt", "v1")
+			putSync(t, outside, "host.dat", "keep")
+
+			f := newWorkspaceFixture(t, Workspace{Root: remote, RemoteLinkRoots: []string{"cache[1]"}})
+			plan := SyncPlan{
+				LocalRoot:       local,
+				RemoteWorkdir:   remote,
+				Dirs:            []string{"."},
+				RemoteLinkRoots: []string{"cache[1]"},
+				LocalRsync:      rsync,
+				Transport:       f,
+				Profile:         Profile{Host: "host"},
+			}
+			// Pass 1: exclude local cache[1] before remote link creation while uploading cache1.
+			mustSync(t, tc.driver.Push(f.ctx, plan))
+			if _, err := os.Lstat(filepath.Join(remote, "cache[1]")); !os.IsNotExist(err) {
+				t.Fatalf("pass 1 uploaded bracketed link root cache[1]: err=%v", err)
+			}
+			if data, err := os.ReadFile(filepath.Join(remote, "cache1/keep.txt")); err != nil || string(data) != "v1" {
+				t.Fatalf("pass 1 cache1/keep.txt = %q err=%v, want v1", data, err)
+			}
+
+			// Simulate setupRemoteLinks attaching the external host cache between runs.
+			mustSync(t, os.Symlink(outside, filepath.Join(remote, "cache[1]")))
+			putSync(t, local, "cache1/keep.txt", "v2-updated")
+
+			// Pass 2: preserve the external symlink without confinement error and update cache1.
+			mustSync(t, tc.driver.Push(f.ctx, plan))
+			info, err := os.Lstat(filepath.Join(remote, "cache[1]"))
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("pass 2 did not preserve cache[1] symlink: info=%v err=%v", info, err)
+			}
+			if _, err := os.Stat(filepath.Join(outside, "local-only")); !os.IsNotExist(err) {
+				t.Fatalf("pass 2 leaked local-only into external link target: err=%v", err)
+			}
+			if data, err := os.ReadFile(filepath.Join(outside, "host.dat")); err != nil || string(data) != "keep" {
+				t.Fatalf("pass 2 modified host.dat = %q err=%v", data, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(remote, "cache1/keep.txt")); err != nil || string(data) != "v2-updated" {
+				t.Fatalf("pass 2 cache1/keep.txt = %q err=%v, want v2-updated", data, err)
+			}
+		})
+	}
+
+	t.Run("direct rsync escapes bracket root", func(t *testing.T) {
+		local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+		putSync(t, local, "cache1/keep.txt", "v1")
+		mustSync(t, os.Symlink(outside, filepath.Join(remote, "cache[1]")))
+		_ = takeClientCalls(t, log)
+
+		f := newWorkspaceFixture(t, Workspace{Root: remote, RemoteLinkRoots: []string{"cache[1]"}})
+		plan := SyncPlan{
+			LocalRoot:       local,
+			RemoteWorkdir:   remote,
+			Dirs:            []string{"."},
+			RemoteLinkRoots: []string{"cache[1]"},
+			LocalRsync:      rsync,
+			Transport:       f,
+			Profile:         Profile{Host: "host"},
+		}
+		mustSync(t, (directRsyncDriver{}).Push(f.ctx, plan))
+		calls := takeClientCalls(t, log)
+		if len(calls) != 1 || !strings.Contains(strings.Join(calls[0], " "), `--exclude=/cache\[1\]`) {
+			t.Fatalf("expected escaped exclude in rsync argv, got calls=%v", calls)
+		}
+	})
+}
