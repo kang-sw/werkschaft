@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -359,7 +360,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		return fail(3, err)
 	}
 	defer d.Close()
-	notice = joinLockNotices(loadNotice, laneNotice, domainNotice)
+	notice = joinLockNotices(loadNotice, laneNotice, domainNotice, wslock.BreakawayPayloadNotice(runtime.GOOS, effectiveBreakaway, opts.Payload))
 	wakes.configure(effective.MaxConcurrent, effectiveBreakaway, notice)
 	if hooks.Configured != nil {
 		hooks.Configured(effective.MaxConcurrent, effectiveBreakaway)
