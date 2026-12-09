@@ -171,8 +171,8 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			}
 			return mcp.ClaudeNativeAutoAllowedTools(opts, backends[backend], key)
 		},
-		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel) (string, error) {
-			return renderWorkerRestoreBundle(render(backends[backend]), dir, key, cause, children, allowed, permission)
+		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
+			return renderWorkerRestoreBundle(render(backends[backend]), dir, key, cause, children, allowed, permission, workerForwards)
 		},
 		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
 			return renderHostedLeadStartState(render(backends[backend]), dir, key)

@@ -474,6 +474,9 @@ func (c *conv) release() {
 	c.r.mu.Lock()
 	if c.r.convs[rec.ReplyID] == c {
 		delete(c.r.convs, rec.ReplyID)
+		if c.r.escalations != nil {
+			c.r.escalations.forgetRoot(rec.ReplyID)
+		}
 		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	}
 	c.r.storeHydratedClosedLocked(rec, st)

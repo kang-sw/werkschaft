@@ -177,6 +177,9 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	st := c.memoryState()
 	c.r.mu.Lock()
 	delete(c.r.convs, rec.ReplyID)
+	if c.r.escalations != nil {
+		c.r.escalations.forgetRoot(rec.ReplyID)
+	}
 	c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	c.r.storeHydratedClosedLocked(rec, st)
 	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)

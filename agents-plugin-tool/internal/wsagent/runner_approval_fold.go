@@ -136,7 +136,11 @@ func (c *conv) foldChildApproval(a ApprovalRequest) {
 		return
 	}
 	// Close the lookup/submit race with a concurrent root exit.
-	if current, alive := c.r.rootConversationID(rec); !alive || current != rootID {
+	current, alive := c.r.rootConversationID(rec)
+	if c.r.afterFoldRootLookup != nil {
+		c.r.afterFoldRootLookup()
+	}
+	if !alive || current != rootID {
 		c.r.escalations.rootUnavailable(rec.ReplyID, a.ID)
 	}
 	c.checkAction(false)
@@ -167,7 +171,9 @@ func (c *conv) cancelFoldedTurn() {
 func (c *conv) escalationProcessEnded() {
 	if c.r.escalations != nil {
 		c.r.escalations.OnChildExit(c.rec.ReplyID)
-		c.r.escalations.OnRootExit(c.rec.ReplyID)
+		if c.rec.Lead && c.rec.Parent == nil {
+			c.r.escalations.OnRootExit(c.rec.ReplyID)
+		}
 	}
 	c.setStatus(func() { c.procGen++; c.foldedApprovals = nil; c.reattachPendingDeny = nil })
 }

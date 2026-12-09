@@ -41,7 +41,7 @@ func (c *conv) renderPendingNote(note string) string {
 	var bundle string
 	var err error
 	if !rec.Lead && c.r.opts.WorkerRestoreBundle != nil {
-		bundle, err = c.r.opts.WorkerRestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.workerAllowedTools, c.workerPermissionLevel)
+		bundle, err = c.r.opts.WorkerRestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.workerAllowedTools, c.workerPermissionLevel, c.workerForwards)
 	} else {
 		bundle, err = c.r.opts.RestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller))
 	}

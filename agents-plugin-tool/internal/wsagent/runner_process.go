@@ -264,6 +264,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	instrBytes := 0
 	def = playbookProfile(def, c.systemPrompt)
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
+	c.workerForwards = mayHoldToken(rec, def)
 	if !attach {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)

@@ -228,7 +228,7 @@ type Options struct {
 	// package does not read the ws session store itself. Nil keeps the Phase 1
 	// key-bearing pointer note and disables restart restore.
 	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
-	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel) (string, error)
+	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
@@ -452,6 +452,8 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	// Test seam after the post-submit root observation.
+	afterFoldRootLookup      func()
 	escalations              *RootEscalationBroker
 	leadLabelMu              sync.Mutex
 	createdLeadLabels        map[string]string

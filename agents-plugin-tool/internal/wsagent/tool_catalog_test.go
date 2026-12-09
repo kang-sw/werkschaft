@@ -44,8 +44,8 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 			h.config.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
 				return "WRONG lead restore", nil
 			}
-			h.config.WorkerRestoreBundle = func(b, d, k string, cause RestoreCause, _ []AgentChild, tools []string, p PermissionLevel) (string, error) {
-				if b != backend || d != root || k != key || !slices.Equal(tools, allowed) || p != permission {
+			h.config.WorkerRestoreBundle = func(b, d, k string, cause RestoreCause, _ []AgentChild, tools []string, p PermissionLevel, forwards bool) (string, error) {
+				if b != backend || d != root || k != key || !slices.Equal(tools, allowed) || p != permission || forwards != workerForwards {
 					return "", errors.New("worker restore authority mismatch")
 				}
 				return "<ws-restore>\n" + catalog + "\n</ws-restore>", nil
@@ -174,7 +174,7 @@ func TestWorkerToolCatalogRestartRestoresProfile(t *testing.T) {
 	})
 	h.runner.Close()
 	h.config.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) { return "WRONG", nil }
-	h.config.WorkerRestoreBundle = func(_, _, _ string, cause RestoreCause, _ []AgentChild, tools []string, level PermissionLevel) (string, error) {
+	h.config.WorkerRestoreBundle = func(_, _, _ string, cause RestoreCause, _ []AgentChild, tools []string, level PermissionLevel, forwards bool) (string, error) {
 		if cause != RestoreRestart || !slices.Equal(tools, allowed) || len(tools) == 0 || level != permission {
 			return "", errors.New("restart worker authority mismatch")
 		}
