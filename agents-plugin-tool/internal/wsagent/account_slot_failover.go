@@ -326,7 +326,7 @@ func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinu
 	}); err != nil {
 		return err
 	}
-	c.compactNote = ""
+	c.clearPendingNote()
 	if c.rec.PendingCompaction != nil {
 		c.update(func(r *Record) { r.PendingCompaction = nil })
 	}

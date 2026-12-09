@@ -474,6 +474,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
 		ev.Subkind, ev.CallID = canonical, callID
+		// Only provider-supplied identity joins the outer harness audit row.
+		// The synthetic do execution id is local and proves no such relation.
+		ev.ParentID, _ = meta[mcpframe.ToolCallIDMeta].(string)
 		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
 		if isFSWriteTool(canonical) && state != nil {
 			ev.Meta["mutation_id"] = fmt.Sprintf("%s#%d", state.id, req.Step)

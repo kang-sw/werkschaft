@@ -11,13 +11,16 @@ import (
 // send. The marker stays in compactNote until that send succeeds, so a failed
 // send retries with newly read state.
 func (c *conv) renderPendingNote(note string) string {
+	c.pendingNoteDelivered = nil
 	if tail, ok := strings.CutPrefix(note, leadStartStateMarker); ok {
-		state, err := c.r.opts.LeadSessionState(c.rec.WSKey)
+		rec := c.record()
+		state, err := c.r.opts.LeadSessionState(rec.Backend, rec.workDir(), rec.WSKey)
 		if err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: first-turn session state: %v\n", c.rec.ReplyID, err)
-			state = "The hosted session state could not be rendered for this turn. Call workflow_state with your existing key before continuing."
+			state = LeadStartState{Text: "The hosted session state could not be rendered for this turn. Call workflow_state with your existing key before continuing."}
 		}
-		return strings.TrimSpace(state) + "\n\n" + tail
+		c.pendingNoteDelivered = state.Delivered
+		return strings.TrimSpace(state.Text) + "\n\n" + tail
 	}
 	cause, tail := RestoreCause(""), ""
 	switch {

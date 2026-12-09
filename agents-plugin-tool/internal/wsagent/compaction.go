@@ -1372,7 +1372,7 @@ postCompact:
 			c.releaseHeld()
 			return false
 		}
-		c.compactNote = ""
+		c.clearPendingNote()
 		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
@@ -1562,7 +1562,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
-	dialogRes := wscompact.BuildRingDialog(records, "ring")
+	dialogRes := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
 	postCutDialog := wscompact.BuildPostCutRingDialog(records, "ring")
 	initialPrompt, latestInstruction := "", ""
 	ticket := dialogRes.Ticket
@@ -1614,7 +1614,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	in = externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes,
-		checkpointTranscript: in.checkpointTranscript, summaryTranscript: in.summaryTranscript,
+		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
@@ -1637,9 +1637,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		files := wsdashboard.ReadWorktreeTextFiles(rec.Root, summary.Paths, int64(rereadBudget))
 		paths := summary.Paths
 		if autoFallback {
-			// Auto-extracted paths from tool previews may include deleted or
-			// non-regular targets; only inline files that resolved as readable
-			// worktree text.
+			// Inline only readable text from auto-extracted tool paths.
 			readable := make([]string, 0, len(paths))
 			for _, p := range paths {
 				if _, ok := files[p]; ok {
@@ -1653,18 +1651,19 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			rereads = wscompact.FormatRereadsWithBudget(paths, files, rereadBudget)
 		}
 	}
-	state := in.state
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:              rec.Lead,
 		Ticket:            ticket,
 		Playbook:          dialogRes.Playbook,
 		InitialPrompt:     initialPrompt,
 		LatestInstruction: latestInstruction,
-		State:             state,
+		State:             in.state,
 		OmitChildren:      rec.Lead && c.r.opts.RestoreBundle != nil,
 		Prose:             prose,
 		Rereads:           rereads,
-		Transcript:        in.checkpointTranscript,
+		Dialog:            dialogRes.Dialog,
+		FailedTools:       rotationFailedTools(req, in),
+		Secrets:           []string{rec.WSKey},
 	})
 
 	preTokens := int64(math.Round(c.compactTokens))
@@ -2437,8 +2436,7 @@ func (c *conv) appendRestoreInstructions() {
 		return
 	}
 	if c.rec.Lead {
-		// Rotation starts a fresh process via startLead, which already
-		// embeds composeLeadInstructions (including leadManual).
+		// startLead embeds static instructions; the restore bundle carries context.
 		if !c.compactRotated || !c.r.lifecycle(c.rec.Backend).ComposedLeadInstructions {
 			c.compactNote += c.leadManual(c.record())
 		}

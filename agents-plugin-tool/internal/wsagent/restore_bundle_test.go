@@ -384,7 +384,9 @@ func TestRestartRestoreSupersedesLeadSessionState(t *testing.T) {
 	}
 	h.runner.Close()
 	h.holders.restart()
-	h.opts.LeadSessionState = func(string) (string, error) { return "STARTUP STATE", nil }
+	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) {
+		return LeadStartState{Text: "STARTUP STATE"}, nil
+	}
 	h.opts.RestoreBundle = (&restoreProbe{state: "## Session State"}).render
 	h.start()
 	h.send(id, "two")

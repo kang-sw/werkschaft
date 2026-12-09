@@ -31,6 +31,28 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	selected := make(map[int]bool)
 	out := make([]transcriptRecord, 0, min(len(input), ToolRecordCap))
 	meta := 0
+	// Admission can revisit a paired call or a rejected candidate. Prepare each
+	// metadata record once, especially for adversarial large display fields.
+	metadata := make(map[int]transcriptRecord)
+	fields := make(map[string]string)
+	getMetadata := func(index int) transcriptRecord {
+		if r, ok := metadata[index]; ok {
+			return r
+		}
+		r := transcriptToolMetadata(input, index, calls, secrets, fields)
+		metadata[index] = r
+		return r
+	}
+	bodies := make(map[int]transcriptRecord)
+	getBody := func(index int) transcriptRecord {
+		if r, ok := bodies[index]; ok {
+			return r
+		}
+		ev := input[index]
+		r := transcriptResultBody(ev, transcriptRecord{Truncated: ev.Truncated, Redacted: ev.Redacted}, secrets)
+		bodies[index] = r
+		return r
+	}
 	admit := func(i int) bool {
 		if !valid[i] || selected[i] || len(out) == ToolRecordCap {
 			return false
@@ -44,7 +66,7 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 		candidates := make([]transcriptRecord, 0, len(group))
 		cost := 0
 		for _, index := range group {
-			r := transcriptToolMetadata(input, index, calls, secrets)
+			r := getMetadata(index)
 			cost += transcriptMetadataBytes(r)
 			candidates = append(candidates, r)
 		}
@@ -68,10 +90,10 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	// the record/metadata capacity needed by the bounded failure evidence.
 	reserved := 0
 	for i := len(input) - 1; i >= 0; i-- {
-		if !valid[i] || input[i].Kind != ToolEvidenceResult || !input[i].Failed {
+		if !valid[i] || input[i].Kind != ToolEvidenceResult || !(input[i].Failed || input[i].Status == "failed") {
 			continue
 		}
-		r := transcriptResultBody(input[i], transcriptRecord{}, secrets)
+		r := getBody(i)
 		n := encodedTextBytes(r.Body)
 		if reserved+n <= ToolFailureReserveBytes && admit(i) {
 			reserved += n
@@ -80,9 +102,26 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	for i := len(input) - 1; i >= 0; i-- {
 		admit(i)
 	}
+	// Exact original identities alone correlate an inner audit result with its
+	// selected outer do result. ParentTool/name/text similarity proves nothing.
+	outer := make(map[[sha256.Size]byte]int)
+	for i, r := range out {
+		if r.Type != "tool_result" || !transcriptDoTool(r.Tool) {
+			continue
+		}
+		ev := input[r.source]
+		if ev.ID != "" {
+			outer[ev.eventKey()] = i
+		}
+		if ev.CallID != "" {
+			outer[ev.callKey()] = i
+			if call, ok := calls[ev.callKey()]; ok && selected[call] && input[call].ID != "" {
+				outer[input[call].eventKey()] = i
+			}
+		}
+	}
 	// Body selection is source-newest first, independent of group admission.
-	// Reservation protects failures on admission and here; the ladder later sheds
-	// all selected bodies in emitted chronological order, including failures.
+	// The ladder later sheds selected failed bodies in chronological order.
 	for i := range out {
 		r := &out[i]
 		if r.Type != "tool_result" {
@@ -92,7 +131,18 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 			r.callSource = -1
 		}
 		r.Orphan = r.callSource < 0
-		*r = transcriptResultBody(input[r.source], *r, secrets)
+		ev := input[r.source]
+		parent := ev
+		if parent.ParentID == "" && r.callSource >= 0 {
+			parent = input[r.callSource]
+		}
+		r.parentSource = -1
+		if index, ok := outer[parent.parentKey()]; parent.ParentID != "" && ok {
+			r.parentSource = out[index].source
+		}
+		body := getBody(r.source)
+		r.Body, r.Omitted = body.Body, body.Omitted
+		r.Truncated, r.Redacted = r.Truncated || body.Truncated, r.Redacted || body.Redacted
 	}
 	// Admission above is newest-first but a skewed call can introduce an older
 	// group member ahead of a newer result. Compare actual source positions.
@@ -111,14 +161,7 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	for _, i := range order {
 		r := out[i]
 		n := encodedTextBytes(r.Body)
-		if r.Status == "failed" && n > 0 && used+n <= ToolFailureReserveBytes {
-			kept[i] = true
-			used += n
-		}
-	}
-	for _, i := range order {
-		n := encodedTextBytes(out[i].Body)
-		if !kept[i] && n > 0 && used+n <= ToolBodyBudgetBytes {
+		if r.Status == "failed" && n > 0 && used+n <= ToolBodyBudgetBytes {
 			kept[i] = true
 			used += n
 		}
@@ -137,21 +180,33 @@ func selectTranscriptTools(input []ToolEvidence, secrets []string, metaBudget in
 	return out, admittedCalls
 }
 
-func transcriptToolMetadata(input []ToolEvidence, index int, calls map[[sha256.Size]byte]int, secrets []string) transcriptRecord {
+func transcriptToolMetadata(input []ToolEvidence, index int, calls map[[sha256.Size]byte]int, secrets []string, fields map[string]string) transcriptRecord {
 	ev := input[index]
+	field := func(ev ToolEvidence, value string) string {
+		if ev.prepared {
+			return value
+		}
+		if clean, ok := fields[value]; ok {
+			return clean
+		}
+		clean := ev.displayField(value, secrets)
+		fields[value] = clean
+		return clean
+	}
 	r := transcriptRecord{
-		Type: string(ev.Kind), ID: ev.displayField(ev.ID, secrets), Seq: ev.Seq,
-		At: transcriptStamp(ev.At), CallID: ev.displayField(ev.CallID, secrets),
-		Tool: ev.displayField(ev.Tool, secrets), when: ev.At, order: ev.Seq,
+		Type: string(ev.Kind), ID: field(ev, ev.ID), Seq: ev.Seq,
+		At: transcriptStamp(ev.At), CallID: field(ev, ev.CallID),
+		Tool: field(ev, ev.Tool), when: ev.At, order: ev.Seq,
 		source: index, callSource: -1,
 	}
 	if ev.CallID != "" {
 		r.callIdentity = ev.callKey()
 	}
 	if ev.Kind == ToolEvidenceCall {
-		r.ParentID, r.ParentTool = ev.displayField(ev.ParentID, secrets), ev.displayField(ev.ParentTool, secrets)
+		r.ParentID, r.ParentTool = field(ev, ev.ParentID), field(ev, ev.ParentTool)
 		clean := ev.Body
 		if !ev.prepared {
+			clean = prepareTool(DialogItem{ToolName: ev.Tool, ToolArgs: clean}).ToolArgs
 			clean, _ = transcriptClean(clean, secrets)
 		}
 		if ev.Binary || !ev.prepared && transcriptBinary(clean) {
@@ -162,18 +217,18 @@ func transcriptToolMetadata(input []ToolEvidence, index int, calls map[[sha256.S
 		r.Args, r.ArgsTruncated = args, r.ArgsTruncated || truncated || ev.Truncated
 	} else {
 		r.Status = "ok"
-		if ev.Failed {
+		if ev.Failed || ev.Status == "failed" {
 			r.Status = "failed"
 		}
 		r.BodyBytes, r.Truncated, r.Redacted = len(ev.Body), ev.Truncated, ev.Redacted
-		if ev.prepared {
+		if ev.prepared || ev.rawBounded {
 			r.BodyBytes = ev.bodyBytes
 		}
 		if ev.CallID != "" {
 			if call, ok := calls[ev.callKey()]; ok {
 				r.callSource = call
 				if r.Tool == "" {
-					r.Tool = input[call].displayField(input[call].Tool, secrets)
+					r.Tool = field(input[call], input[call].Tool)
 				}
 			}
 		}
@@ -186,7 +241,7 @@ func transcriptMetadataBytes(r transcriptRecord) int {
 	if r.Type == "tool_result" {
 		// Reserve the largest dynamic skeleton before selection; shedding or
 		// budget/binary omission must never push metadata over its ceiling.
-		r.Omitted, r.Orphan, r.Truncated, r.Redacted = "budget", true, true, true
+		r.Omitted, r.Orphan, r.Truncated, r.Redacted = "passing", true, true, true
 	}
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
@@ -205,12 +260,29 @@ func transcriptResultBody(ev ToolEvidence, r transcriptRecord, secrets []string)
 		r.Omitted = "binary"
 		return r
 	}
+	if !ev.Failed && ev.Status != "failed" {
+		r.Omitted = "passing"
+		return r
+	}
 	if ev.prepared {
 		r.Body = ev.Body
 		return r
 	}
-	clean, redacted := transcriptClean(ev.Body, secrets)
+	raw, cut := rawEvidenceText(ev.Body, ToolBodyPerOutputBytes)
+	if ev.rawBounded {
+		raw, cut = ev.Body, ev.bodyCut
+	}
+	raw, edgeRedacted := evidenceCutEdges(raw, cut, secrets)
+	clean, redacted := transcriptClean(raw, secrets)
 	body, truncated := boundEncodedText(clean, ToolBodyPerOutputBytes)
-	r.Body, r.Truncated, r.Redacted = body, r.Truncated || truncated, r.Redacted || redacted
+	r.Body, r.Truncated, r.Redacted = body, r.Truncated || truncated || cut > 0, r.Redacted || redacted || edgeRedacted
 	return r
+}
+
+func transcriptDoTool(name string) bool {
+	switch toolToken(name) {
+	case "do", "wsdo", "wsflowdo", "mcpwsdo", "mcpwsflowdo":
+		return true
+	}
+	return false
 }

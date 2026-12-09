@@ -186,8 +186,8 @@ func assertCleanupWarning(t *testing.T, label, body string, want bool) {
 	if !strings.Contains(body, "(clone 1)") || !strings.Contains(body, "`note.query` the hidden notes, `note.erase` every stale one, and move still-needed detail into a ticket or a manual. Muting does not fix this.") {
 		t.Fatalf("%s: warning missing the per-layer breakdown or remediation:\n%s", label, body)
 	}
-	if strings.Index(body, notesOverflowMarker) > strings.Index(body, "## Session Key") {
-		t.Fatalf("%s: warning must sit in the banner region, ahead of ## Session Key:\n%s", label, body)
+	if strings.Index(body, notesOverflowMarker) < strings.Index(body, "## Session Key") {
+		t.Fatalf("%s: warning must sit in the banner region, after ## Session Key:\n%s", label, body)
 	}
 }
 

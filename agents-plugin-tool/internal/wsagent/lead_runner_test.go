@@ -233,7 +233,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	manual := &leadManualRender{text: "\n# Workflow Manual\n\n## Session Key\nrendered\n\n"}
 	h.opts.LeadManual = manual.render
 	const sessionState = "## Session State\n\n### Todos\n- [ ] {first} Deliver first-turn state"
-	h.opts.LeadSessionState = func(string) (string, error) { return sessionState, nil }
+	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) { return LeadStartState{Text: sessionState}, nil }
 	h.start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	if !h.record(id).WhiteboardOnly {

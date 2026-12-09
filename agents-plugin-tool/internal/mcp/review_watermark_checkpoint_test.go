@@ -536,7 +536,7 @@ func TestServeStdioReviewStampRejectsBlockVerdictWithoutRef(t *testing.T) {
 
 // TestReviewWatermarkAdvisoryParityAcrossActiveEmitters verifies that all
 // active review-watermark checkpoint emitters — workflow_manual FRESH-with-root,
-// workflow_manual CONTINUE, hosted RenderLeadManual, route.resolve_implement,
+// workflow_manual CONTINUE, hosted first-turn state, route.resolve_implement,
 // and tickets.close — surface the exact same single-tier advisory computed from
 // the new metric + exclusion contract and go quiet together when thresholds are
 // not met.
@@ -577,7 +577,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 
 	freshResp := callToolWithKey(t, server, 2, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	continueResp := callToolWithKey(t, server, 3, key, "workflow_manual", nil)
-	hostedResp, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "codex"}, key)
+	hostedResp, err := RenderHostedLeadStartState(os.Environ(), root, HostedRender{Harness: "codex"}, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual: %v", err)
 	}
@@ -589,7 +589,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	for name, body := range map[string]string{
 		"workflow_manual FRESH":    freshResp,
 		"workflow_manual CONTINUE": continueResp,
-		"hosted RenderLeadManual":  hostedResp,
+		"hosted first-turn state":  hostedResp.Text,
 		"route.resolve_implement":  routeResp,
 		"tickets.close":            closeResp,
 	} {
@@ -605,7 +605,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 
 	freshQuiet := callToolWithKey(t, server, 6, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	continueQuiet := callToolWithKey(t, server, 7, key, "workflow_manual", nil)
-	hostedQuiet, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "codex"}, key)
+	hostedQuiet, err := RenderHostedLeadStartState(os.Environ(), root, HostedRender{Harness: "codex"}, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual quiet: %v", err)
 	}
@@ -615,7 +615,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	for name, body := range map[string]string{
 		"workflow_manual FRESH":    freshQuiet,
 		"workflow_manual CONTINUE": continueQuiet,
-		"hosted RenderLeadManual":  hostedQuiet,
+		"hosted first-turn state":  hostedQuiet.Text,
 		"route.resolve_implement":  routeQuiet,
 		"tickets.close":            closeQuiet,
 	} {

@@ -174,7 +174,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel) (string, error) {
 			return renderWorkerRestoreBundle(render(backends[backend]), dir, key, cause, children, allowed, permission)
 		},
-		LeadSessionState: keys.RenderHostedSessionState,
+		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
+			return renderHostedLeadStartState(render(backends[backend]), dir, key)
+		},
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 			return renderHostedRestoreBundle(render(backends[backend]), dir, key, cause, children)
 		},

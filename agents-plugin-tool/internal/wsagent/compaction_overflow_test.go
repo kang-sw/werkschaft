@@ -216,7 +216,7 @@ func ladderTranscript() *wscompact.Transcript {
 		Dialog:      []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: "unchanged dialog", Order: 1}},
 		SharedOrder: true, Tools: wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{
 			{Kind: wscompact.ToolEvidenceResult, ID: "old", Seq: 2, Body: strings.Repeat("A", 1000), Failed: true},
-			{Kind: wscompact.ToolEvidenceResult, ID: "new", Seq: 3, Body: strings.Repeat("B", 1000)},
+			{Kind: wscompact.ToolEvidenceResult, ID: "new", Seq: 3, Failed: true, Body: strings.Repeat("B", 1000)},
 		}},
 	})
 }
@@ -235,38 +235,32 @@ func TestCompactionLadderPayloadIdentity(t *testing.T) {
 		var originalDialog json.RawMessage
 		before := wsstate.FileIOCounters()
 		for _, p := range []int{100, 80, 60, 40, 20, 0} {
+			raw, transcript := summaryPromptParts(t, render(p))
 			var fields map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(strings.SplitN(render(p), "\n", 2)[1]), &fields); err != nil {
+			if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 				t.Fatal(err)
 			}
-			var transcript string
-			if err := json.Unmarshal(fields["transcript"], &transcript); err != nil {
-				t.Fatal(err)
-			}
-			delete(fields, "transcript")
 			if fixed == nil {
 				fixed = fields
 			} else if !reflect.DeepEqual(fixed, fields) {
 				t.Fatal("non-tool payload changed")
 			}
 			var oldBody, newBody int
-			for _, line := range strings.Split(strings.TrimSpace(transcript), "\n") {
-				var record struct{ Type, ID, Body string }
-				if err := json.Unmarshal([]byte(line), &record); err != nil {
-					t.Fatal(err)
-				}
-				if strings.Contains(line, "unchanged dialog") {
+			for _, record := range evidenceRows(t, transcript) {
+				if record["type"] == "dialog" {
+					line := record["text"].(string)
 					if originalDialog == nil {
 						originalDialog = json.RawMessage(line)
 					} else if string(originalDialog) != line {
 						t.Fatal("dialog changed")
 					}
 				}
-				if record.ID == "old" {
-					oldBody = len(record.Body)
+				body, _ := record["body"].(string)
+				if record["id"] == "old" {
+					oldBody = len(body)
 				}
-				if record.ID == "new" {
-					newBody = len(record.Body)
+				if record["id"] == "new" {
+					newBody = len(body)
 				}
 			}
 			if oldBody+newBody != 2000*p/100 {

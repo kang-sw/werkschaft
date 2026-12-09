@@ -219,7 +219,7 @@ func EncodeCompactionSummaryMeta(s *LeadSummary, secrets ...string) (map[string]
 	if snap == nil {
 		return nil, false
 	}
-	raw, err := json.Marshal(snap)
+	raw, err := encodeJSON(snap)
 	if err != nil || len(raw) > MaxSummaryBytes {
 		return nil, false
 	}

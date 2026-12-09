@@ -221,7 +221,7 @@ type Options struct {
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
-	LeadSessionState func(key string) (string, error)
+	LeadSessionState func(backend, dir, key string) (LeadStartState, error)
 	// RestoreBundle renders fresh hosted session state at the point it is
 	// delivered after compaction or daemon restart. children is the caller's
 	// direct agent.list projection; the daemon owns the renderer so this

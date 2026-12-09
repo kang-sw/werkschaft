@@ -18,7 +18,7 @@ func TestTranscriptRejectedCallKeepsDialogPreview(t *testing.T) {
 				tools = append(tools, ev)
 			}
 			tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: tools}, Dialog: []DialogItem{{Kind: DialogTool, ToolCallID: "keep", ToolName: "read", ToolArgs: "retained preview"}}})
-			text := tr.JSONL(100)
+			text := tr.Stream(100)
 			if !strings.Contains(text, "retained preview") || strings.Contains(text, `"id":"old"`) {
 				t.Fatalf("rejected call erased preview: %s", text)
 			}
@@ -73,12 +73,12 @@ func TestTranscriptFailureAdmissionBeforeNewerSuccesses(t *testing.T) {
 			if !strings.Contains(strings.Join(summary.Prose, "\n"), "old failure diagnostic") {
 				t.Fatal("fallback lost admitted failure")
 			}
-			text := tr.JSONL(100)
+			text := tr.Stream(100)
 			if strings.Index(text, `"id":"failed-call"`) > strings.Index(text, `"id":"failed-result"`) || !strings.Contains(text, "independent dialog") {
 				t.Fatal("causal order or dialog budget changed")
 			}
 			for _, percent := range ShedPercents {
-				if !strings.Contains(tr.JSONL(percent), `"status":"failed"`) {
+				if !strings.Contains(tr.Stream(percent), `"status":"failed"`) {
 					t.Fatal("shedding erased failure metadata")
 				}
 			}

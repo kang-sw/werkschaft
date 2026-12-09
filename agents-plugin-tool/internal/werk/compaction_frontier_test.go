@@ -33,7 +33,7 @@ func TestWerkJournalFrontierTranscriptEquivalence(t *testing.T) {
 	actual := archive.transcript("journal")
 	want := wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: archive.items, Secrets: archive.secrets, SharedOrder: true, Tools: wscompact.ToolEvidenceSet{Records: full}})
 	for _, p := range append([]int{100}, wscompact.ShedPercents...) {
-		if actual.JSONL(p) != want.JSONL(p) {
+		if actual.Stream(p) != want.Stream(p) {
 			t.Fatalf("journal changed bounded selection at %d%%", p)
 		}
 	}
@@ -67,7 +67,7 @@ func TestWerkJournalFrontierCheckpointWindows(t *testing.T) {
 	if prior == nil || prior.Sequence != 3 || archive.tools.Len() != 3 {
 		t.Fatalf("checkpoint frontier not reset: prior=%+v len=%d", prior, archive.tools.Len())
 	}
-	text := archive.transcript(pointer).JSONL(100)
+	text := archive.transcript(pointer).Stream(100)
 	if strings.Contains(text, "old-output") || strings.Contains(text, `"type":"tool_call","id":"journal-1"`) {
 		t.Fatal("earlier window accumulated")
 	}
@@ -79,7 +79,7 @@ func TestWerkJournalFrontierCheckpointWindows(t *testing.T) {
 	var again compactArchive
 	_, _, err = store.replayCompaction(&again)
 	must(t, err)
-	if again.transcript(pointer).JSONL(100) != first {
+	if again.transcript(pointer).Stream(100) != first {
 		t.Fatal("replay frontier was nondeterministic")
 	}
 }

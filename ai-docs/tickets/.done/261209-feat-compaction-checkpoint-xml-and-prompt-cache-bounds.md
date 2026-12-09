@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e63dfaa6ae3db12c
 sage-review-design-reviewed: e63dfaa6ae3db12c
+completed: 2026-12-09
 ---
 
 # Compaction Checkpoint XML Restoration, Summarizer Separation, and Prompt Prefix Cache & Context Bounds
@@ -149,6 +150,31 @@ Restore clean XML `<dialog>` on all compaction/recovery checkpoints, isolate ric
   3. Summarizer prompts contain zero `\u003c`/`\u003e`/`\u0026` HTML-escaped angle brackets, apply `prepareTool` condensation, and exclude 48–64 KiB passing body hoarding.
   4. Checkpoint `<dialog>` deduplicates mail already carried in `<recent-mail>`.
 
+### Result (1ef4819ea) - 2026-12-09
+
+- Landed in `7f8cf9eba`, `5cf47b042`, and lite-review fix `1ef4819ea`:
+  - Checkpoint: `BuildCheckpoint` emits clean XML `<dialog>` plus a bounded `<failed-tools>` section (`internal/wscompact/checkpoint_failures.go`). The 16 KiB budget covers the whole emitted block, including framing, escaped attributes, and the reserved trailer. Each output is capped at 4 KiB and at most 8 entries render, selected newest first and emitted chronologically, with a `+N older failed tools omitted` trailer.
+  - Removed `CheckpointInput.Transcript` and `Transcript.Section`.
+  - External rotation, native recovery, and companion handoff pass `Dialog` + `FailedTools`. Explicit lead self-compaction attaches zero tool bodies. Werk checkpoints stay dialog-only.
+  - `MailProjection` protects the `transcript` and `failed-tools` tags.
+- Summarizer evidence:
+  - Bodies are failure-only. Passing results keep metadata skeletons, and call args are `prepareTool`-condensed.
+  - Exact-`ParentID` dedupe of `ws/do` inner results runs after budgeting and shedding. It applies only when the outer result still carries a failed diagnostic.
+  - The shared `SummaryInput` streams raw XML dialog plus JSON-line tool records outside the JSON snapshot for `summaryPrompt`, `werkSummaryPrompt`, and Werk `summaryInput`. HTML escaping is disabled (`SetEscapeHTML(false)`).
+  - `internal/mcp/do_tool.go` assigns the inner `ParentID` only from incoming `ws/modelToolCallID` metadata, never from the synthetic call id.
+- Verification ran locally on the Mac (per owner directive instead of `w5090`), with inherited `WS_*` stripped:
+  - `go build ./...`, `go vet ./...`, and `GOOS=windows GOARCH=amd64 go vet ./...`: PASS.
+  - `go test -race ./internal/wscompact/... ./internal/werk/... ./internal/wsnote/...`: PASS (126.5s / 24.7s / 7.6s).
+  - `go test -race ./internal/wsagent/... -skip TestDeadBindingCheckoutDeleteWhileReleasePublishesEndedRow`: PASS (578.5s). The skipped test is a pre-existing `develop` deadlock.
+  - `TestTestwaitRatchet`: PASS.
+  - After the review fix, the wscompact/werk race suites and the wsagent compaction race selector were re-run: PASS.
+  - Unweakened `TestTranscriptEncodedMetadataAndFields` race run: 585.95s before, 79.74s after.
+- Decisions:
+  - Renamed `JSONL`/`JSONLWithMail` to `Stream`/`StreamWithMail`.
+  - Parent suppression is deferred until after shedding (lite review I1). The failed-tools budget charges the full block (lite review I2).
+  - Duplicate inner bodies count toward the body budget until they are suppressed. This is bounded and accepted.
+- Open: external harnesses that do not send `ws/modelToolCallID` cannot correlate inner `ws/do` audit events. They keep their bodies; there is no heuristic fallback.
+
 ### Phase 2: Static Hosted Lead `instructions.md`, Volatile First-Turn/Restore Split, `# Notes` & `<session-state>` Bounds, and `workflow_state` Deduplication
 
 Keep hosted-lead `instructions.md` (`system[2]`) 100% static across launches and rotations by moving volatile lead sections to first-turn / `<ws-restore>` delivery (`(3162)=a`), reorder standalone `workflow_manual` static-before-volatile, bound non-machine `# Notes` and `<session-state>` / `<direct-children>` payload sizes (`(3161)=a`, `(3166)`), and eliminate redundant `workflow_state` `<tool-catalog>` duplication (`18,662 B` in the live audit, `(3163)`).
@@ -180,3 +206,40 @@ Keep hosted-lead `instructions.md` (`system[2]`) 100% static across launches and
   3. Large whiteboard topic lists (e.g. 50+ topics) in `<session-state>` and active children lists in sibling `<direct-children>` (agents-plugin-tool/internal/mcp/workflow_manual.go#L207-L246) are bounded at 15 / 4 KiB and 15 active respectively with accurate `+N more` counts, while non-hosted `workflow_state` stays byte-identical to `workflow_manual`'s `## Session State` suffix.
   4. Hosted `workflow_state` emits `<tool-catalog hash="..." status="current"/>` when the installed hash matches, emits the full `<tool-catalog>` block when the catalog hash changes mid-session, and reports the updated first-turn/restore notes pointer, while standalone/non-hosted behavior remains intact.
 - Post-land live wire smoke check (when dogfooding on hosted Claude): write a note, rotate/relaunch a hosted Claude lead, and confirm `system[2]` (`instructions.md`) bytes remain unchanged and `cache_read` covers the static `system[2]` block rather than breaking at `L20 system[2]`.
+
+### Result (aa4ba00e3) - 2026-12-09
+
+- Landed:
+  - `6287a9b76` (ambient notes caps, `internal/wsnote/ambient_bounds.go`):
+    - Non-machine budgets are 6144 B for the lead `# Notes` and 4096 B for the worker `# Worker Notes`. Machine-layer notes render first and are exempt.
+    - Lead overflow degrades to key-only lines and then `+N hidden`. Worker overflow ends with `+N more — call ws/note.query`. Single oversized bodies are truncated on a UTF-8 boundary.
+    - `WrittenAt` is removed from ambient lines and kept in `note.query`.
+  - `efe7f34a8` (`internal/mcp/session_state_bounds.go`):
+    - Whiteboard summaries are capped at 15 topics / 4 KiB, with a `+N more open topics — call ws/whiteboard.query` tail.
+    - Restore `<direct-children>` is capped at 15 active entries, with a `+N more active children — call ws/agent.list` tail. `agent.list(full: true)` is unchanged.
+  - `159132ba4`..`3762304a9` (static/volatile manual split):
+    - `RenderLeadManualParts{Static,Volatile}` lives in `internal/mcp/workflow_manual_render.go`. Hosted `RenderLeadManual` returns only Static, so `instructions.md` is static.
+    - First turn: `RenderHostedLeadStartState` (`internal/mcp/hosted_lead_start.go`) backs the widened `Options.LeadSessionState(backend, dir, key) (LeadStartState, error)`. Its `Delivered` callback commits one-shot notices only after accepted input.
+    - Restore: top-level-lead `<ws-restore>` re-emits the standing volatile context (Notes, Manuals, staleness, occupied-root, mailbox, and watermark banners) without one-shot nudges.
+    - Standalone `workflow_manual` now orders static before volatile. Golden diffs only reorder lines.
+  - `aa4ba00e3`: hosted `workflow_state` emits `<tool-catalog hash="..." status="current"/>` only when the daemon-local `Runner.InstalledCatalogHash` matches the current hash, and the full block otherwise. It also carries the new notes pointer wording.
+- Verification ran locally on the Mac, with `WS_*` stripped:
+  - Build, `go vet ./...`, and Windows amd64 vet: PASS.
+  - `go test -race` for wsagent (with the deadlock skip) and wsnote: PASS.
+  - Each leaf added targeted tests: `instructions.md` byte invariance across note-body, added-manual, and watermark changes; one-shot delivery on failed vs. accepted sends; cap boundaries; catalog hash match and mismatch. All pass.
+  - `go test -race ./cmd/ws-mcp/...` fails only on tests outside this branch's diff:
+    - `TestAgentWorkerPlaybookRenderMatchesConnection/hosted` (playbook wording vs. test drift).
+    - `TestPruneFailureHelperKeepsZeroExit`.
+    - Four remote-lock rsync tests, because macOS openrsync rejects `-s`.
+  - `go test -race ./internal/mcp/...` fails only on known base failures (`TestListedToolSchemasFitByteCap`, `TestDevOnlyDiscovery`, `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence`, `TestRemoveOrphanPoolDirectory`) plus `TestMergeSizeAttributeOverrides`. That test failed only under full-suite load and passes in isolation.
+- Decisions:
+  - The launch path keeps the throttled tracker session check.
+  - `workflow_manual.go` shrank from 40,401 to 25,855 B.
+  - The catalog reader takes a resident-memory snapshot under `c.mu`, with no actor dispatch or I/O.
+  - Compatibility tier stays T0: no `ProxyHello`, MCP schema, or store changes.
+- Open: the post-land live wire smoke check on hosted Claude still needs to run after landing.
+
+
+## Resolution (2026-12-09)
+
+Both phases landed on impl/develop/fall-swept-relic (7f8cf9eba..1ef4819ea); lite review I1/I2 fixed; post-land hosted Claude cache smoke check pending.

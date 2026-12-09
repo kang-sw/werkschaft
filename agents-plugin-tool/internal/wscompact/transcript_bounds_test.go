@@ -19,7 +19,7 @@ func TestTranscriptEncodedMetadataAndFields(t *testing.T) {
 	}
 	tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Status: EvidencePartial, Reason: huge, Records: tools}})
 	for _, p := range []int{100, 80, 0} {
-		text := tr.JSONL(p)
+		text := tr.Stream(p)
 		rows := transcriptRows(t, text)
 		bodyBytes, count := 0, 0
 		for _, row := range rows {
@@ -53,14 +53,14 @@ func TestTranscriptRecordCapAndGroups(t *testing.T) {
 	for i := 1; i <= 150; i++ {
 		calls = append(calls, ToolEvidence{Kind: ToolEvidenceCall, Seq: uint64(i), ID: fmt.Sprint(i)})
 	}
-	rows := transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).JSONL(100))
+	rows := transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).Stream(100))
 	if len(rows) != ToolRecordCap || rows[0]["id"] != "23" {
 		t.Fatalf("cap: %d %v", len(rows), rows[0])
 	}
 	// A recent result brings its old call with it ahead of unrelated old calls.
 	calls[0].CallID, calls[0].Tool = "paired", "original"
 	calls = append(calls, ToolEvidence{Kind: ToolEvidenceResult, ID: "result", Seq: 151, CallID: "paired", Body: "done"})
-	rows = transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).JSONL(100))
+	rows = transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).Stream(100))
 	if len(rows) != ToolRecordCap || rows[0]["id"] != "1" || rows[len(rows)-1]["orphan"] != nil || rows[len(rows)-1]["tool"] != "original" {
 		t.Fatal("group dropped")
 	}
@@ -69,7 +69,7 @@ func TestTranscriptRecordCapAndGroups(t *testing.T) {
 	for i := 0; i < 127; i++ {
 		calls = append(calls, ToolEvidence{Kind: ToolEvidenceCall, ID: fmt.Sprint(i)})
 	}
-	rows = transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).JSONL(100))
+	rows = transcriptRows(t, BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: calls}}).Stream(100))
 	if len(rows) != 128 || rows[0]["id"] != "r" || rows[0]["orphan"] != true {
 		t.Fatalf("missing context hidden: %v", rows[0])
 	}
@@ -84,10 +84,10 @@ func TestTranscriptExactIdentitiesBeforeDisplayCaps(t *testing.T) {
 	}, Tools: ToolEvidenceSet{Records: []ToolEvidence{
 		{Kind: ToolEvidenceCall, ID: "call", CallID: a, Tool: "correct"},
 		{Kind: ToolEvidenceResult, ID: "result", CallID: b, Body: "unpaired"},
-		{Kind: ToolEvidenceResult, ID: "duplicate", Body: "obsolete"},
-		{Kind: ToolEvidenceResult, ID: "duplicate", Body: "newest"},
+		{Kind: ToolEvidenceResult, ID: "duplicate", Failed: true, Body: "obsolete"},
+		{Kind: ToolEvidenceResult, ID: "duplicate", Failed: true, Body: "newest"},
 	}}})
-	text := tr.JSONL(100)
+	text := tr.Stream(100)
 	if strings.Contains(text, "drop preview") || !strings.Contains(text, "keep preview") || strings.Contains(text, "obsolete") || !strings.Contains(text, "newest") {
 		t.Fatal("identity dedup failed")
 	}
@@ -100,14 +100,14 @@ func TestTranscriptExactIdentitiesBeforeDisplayCaps(t *testing.T) {
 
 func TestTranscriptEncodingAndShedBoundary(t *testing.T) {
 	body := "<plain>&\"\\\x00\x01\b\f\t\r\n\u2028\u2029界\xff"
-	tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{resultEvidence(1, body, false)}}})
-	rows := transcriptRows(t, tr.JSONL(100))
+	tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{resultEvidence(1, body, true)}}})
+	rows := transcriptRows(t, tr.Stream(100))
 	clean := rows[0]["body"].(string)
-	if encodedContent(t, clean) != tr.ToolBodyBytes() || strings.Contains(tr.JSONL(100), `\u003cplain`) || !strings.Contains(clean, "�") {
+	if encodedContent(t, clean) != tr.ToolBodyBytes() || strings.Contains(tr.Stream(100), `\u003cplain`) || !strings.Contains(clean, "�") {
 		t.Fatal("JSON byte accounting differs from encoder")
 	}
 	for _, p := range ShedPercents {
-		row := transcriptRows(t, tr.JSONL(p))[0]
+		row := transcriptRows(t, tr.Stream(p))[0]
 		if got, ok := row["body"].(string); ok {
 			if !strings.HasSuffix(clean, got) || encodedContent(t, got) > tr.ToolBodyBytes()*p/100 {
 				t.Fatalf("shed boundary %d: %q", p, got)
@@ -127,7 +127,7 @@ func TestTranscriptDialogSelectionMailAndRingItems(t *testing.T) {
 	items = append(items, DialogItem{Kind: DialogAssistant, Timestamp: at.Add(time.Second), Text: "latest"})
 	tr := BuildTranscript(TranscriptInput{Dialog: items})
 	var entries []string
-	for _, row := range transcriptRows(t, tr.JSONL(100)) {
+	for _, row := range transcriptRows(t, tr.Stream(100)) {
 		entries = append(entries, row["text"].(string))
 	}
 	legacy := BuildDialog("", items, DialogBytes)
@@ -143,7 +143,7 @@ func TestTranscriptDialogSelectionMailAndRingItems(t *testing.T) {
 		{Kind: DialogWake, Timestamp: at, Cause: "mail", Text: "mail from id:peer (" + at.UTC().Format(time.RFC3339) + "):\n" + body},
 	}
 	tr = BuildTranscript(TranscriptInput{Dialog: items})
-	text := tr.JSONL(100)
+	text := tr.Stream(100)
 	if strings.Count(text, body) != 2 || !strings.Contains(text, "[mail-ref ") || !strings.Contains(text, "[mail-body ") {
 		t.Fatalf("mail projection lost identity: %s", text)
 	} // body in title plus canonical body
@@ -167,7 +167,7 @@ func TestTranscriptBoundedOwnedPayloadAtMaximum(t *testing.T) {
 	if len(tr.records) > ToolRecordCap+1 || owned > DialogBytes+ToolMetaBudgetBytes+ToolBodyBudgetBytes {
 		t.Fatalf("unbounded retained payload: records=%d bytes=%d", len(tr.records), owned)
 	}
-	if len(tr.JSONL(100)) > 6*DialogBytes+ToolMetaBudgetBytes+ToolBodyBudgetBytes {
+	if len(tr.Stream(100)) > 6*DialogBytes+ToolMetaBudgetBytes+ToolBodyBudgetBytes {
 		t.Fatal("unbounded encoded payload")
 	}
 }

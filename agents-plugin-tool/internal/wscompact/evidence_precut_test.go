@@ -15,7 +15,7 @@ func TestEvidencePrecutExplicitSecretEdges(t *testing.T) {
 		strings.Repeat("z", 100000) + secret + strings.Repeat("x", ToolBodyPerOutputBytes+EvidenceCutMargin-100),
 	} {
 		collector := NewEvidenceCollector(secret)
-		collector.Add(ToolEvidence{Kind: ToolEvidenceResult, ID: "edge", Body: body})
+		collector.Add(ToolEvidence{Kind: ToolEvidenceResult, Failed: true, ID: "edge", Body: body})
 		ev := collector.Set().Records[0]
 		tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{ev}}})
 		row := tr.records[0]
@@ -40,8 +40,8 @@ func TestEvidencePrecutPEMEdges(t *testing.T) {
 		strings.Repeat("private-key-data", 10000) + "\n-----END PRIVATE KEY-----\nsafe tail",
 	} {
 		collector := NewEvidenceCollector()
-		collector.Add(ToolEvidence{Kind: ToolEvidenceResult, Body: body})
-		text := BuildTranscript(TranscriptInput{Tools: collector.Set()}).JSONL(100)
+		collector.Add(ToolEvidence{Kind: ToolEvidenceResult, Failed: true, Body: body})
+		text := BuildTranscript(TranscriptInput{Tools: collector.Set()}).Stream(100)
 		if strings.Contains(text, "private-key-data") || strings.Contains(text, "PRIVATE KEY") {
 			t.Fatal("partial PEM leaked from a cut edge")
 		}
@@ -54,10 +54,10 @@ func TestEvidencePrecutWholeAndOrdinaryEquivalence(t *testing.T) {
 		strings.Repeat("ordinary output.\n", 10000),
 	} {
 		collector := NewEvidenceCollector("known-session-secret")
-		ev := ToolEvidence{Kind: ToolEvidenceResult, Body: body}
+		ev := ToolEvidence{Kind: ToolEvidenceResult, Failed: true, Body: body}
 		collector.Add(ev)
-		want := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{ev}}, Secrets: []string{"known-session-secret"}}).JSONL(100)
-		if got := BuildTranscript(TranscriptInput{Tools: collector.Set()}).JSONL(100); got != want {
+		want := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{ev}}, Secrets: []string{"known-session-secret"}}).Stream(100)
+		if got := BuildTranscript(TranscriptInput{Tools: collector.Set()}).Stream(100); got != want {
 			t.Fatal("whole or ordinary pre-cut evidence changed final head/tail")
 		}
 	}

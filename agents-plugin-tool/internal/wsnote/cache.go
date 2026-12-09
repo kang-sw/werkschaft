@@ -354,8 +354,13 @@ func WorkerNotesBlock(cache *Cache, root string, config wsconfig.Options, state 
 	var sb strings.Builder
 	sb.WriteString("# Worker Notes\n")
 	sb.WriteString("Binding operating rules exposed to spawned workers. An agent you spawn receives this block too.\n")
-	for _, note := range append(machine, rest...) {
+	for _, note := range machine {
 		fmt.Fprintf(&sb, "- [%s] %s: %s\n", note.Layer, note.Key, note.Value)
+	}
+	lines, hidden := boundedWorkerNotes(rest)
+	sb.WriteString(lines)
+	if hidden > 0 {
+		fmt.Fprintf(&sb, "+%d more — call ws/note.query\n", hidden)
 	}
 	return strings.TrimRight(sb.String(), "\n"), errors.Join(errs...)
 }

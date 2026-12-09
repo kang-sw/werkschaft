@@ -43,7 +43,7 @@ func BuildEvidenceFallbackSummary(records []wslive.RingRecord, root string, tr *
 		if r.Type != "tool_result" {
 			continue
 		}
-		if r.Omitted != "" {
+		if r.Omitted == "budget" || r.Omitted == "shed" || r.Omitted == "binary" {
 			omitted++
 		}
 		if r.Status != "failed" || len(failures) >= maxFallbackToolTargets {

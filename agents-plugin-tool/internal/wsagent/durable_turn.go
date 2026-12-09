@@ -157,7 +157,7 @@ func (c *conv) compactDurableContinue() bool {
 	}
 	if committed {
 		c.compactCutResume = false
-		c.compactNote = ""
+		c.compactNote = "" // delivery is acknowledged by submitDurableTurn, including retries
 		c.compactResumeInternal = false
 	}
 	if err != nil {
@@ -188,6 +188,9 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 		c.setStatus(func() { c.turn = false })
 		return err
 	}
+	// Admission can commit before submission fails. A durable retry reaches
+	// this same acceptance boundary with the captured input and callback.
+	c.acceptPendingNote()
 	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
 		if err := hooks.SubmittedInput(c.rec.ReplyID, input.ID); err != nil {
 			// Model input is already accepted. Do not turn an observer failure into
