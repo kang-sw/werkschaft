@@ -596,7 +596,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	_ = os.Unsetenv(inheritedLock)
 	fs := flag.NewFlagSet("daemon-start", flag.ExitOnError)
 	buildTime := fs.Int64("build-time", 0, "the build time of the ws-mcp this daemon stands for, in Unix milliseconds; 0 reads this executable's modification time")
-	startWait := fs.Duration("start-wait", 0, "how long to wait for a started daemon; 0 means the default")
+	startWait := fs.Duration("start-wait", 0, "startup wait after predecessor handoff; drain has a separate budget; 0 means the default")
 	replace := fs.Bool("replace", false, "explicitly replace an equal-core daemon once, even with identical content; never downgrade a newer core")
 	belowFloor := fs.Bool("below-floor", false, "admit starting a daemon below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
@@ -627,7 +627,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if effectiveStartWait <= 0 {
 		effectiveStartWait = wsdashboard.DefaultStartWait
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*wsdashboard.DefaultStartWait+effectiveStartWait)
+	ctx, cancel := context.WithTimeout(context.Background(), wsdashboard.DefaultStartWait+2*(wsdashboard.SuccessorLockWait+effectiveStartWait))
 	defer cancel()
 	lan := daemonStartLAN(server.DashboardApplies(), settings.LAN,
 		func() (bool, bool) {

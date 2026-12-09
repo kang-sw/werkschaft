@@ -1159,4 +1159,13 @@ var wsSettingsChoiceLabels = {
     companionRefreshing = false;
     if (companionPending) syncCompanion();
   });
+  document.addEventListener("keydown", function (e) {
+    if (e.code !== "Backquote" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+        e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
+    var el = e.target instanceof Element ? e.target : document.activeElement;
+    if (el && (el.isContentEditable || (el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm, .tm-host')))) return;
+    e.preventDefault();
+    send("key", {key: "locks"});
+  });
+
 })();

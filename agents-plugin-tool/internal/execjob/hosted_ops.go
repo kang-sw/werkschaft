@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 // stop ends j's process group through its holder and waits for the end. A
@@ -83,7 +84,12 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 // proof together, including stops that find the holder row already terminal.
 func (h *Hosted) finishStopAttempt(j *hostedJob, a *stopAttempt, err error) error {
 	h.mu.Lock()
-	if err != nil && !j.row.Terminal() {
+	var refusal *core.Error
+	// Pending cleanup retains stop authority for the later exit event. The
+	// fence already ran outside h.mu; its failure stays visible and retryable
+	// even after that event makes the row terminal.
+	cleanupPending := errors.As(err, &refusal) && refusal.Code == "cleanup_pending"
+	if err != nil && !cleanupPending && !j.row.Terminal() {
 		// The holder did not go: the job may still run, and nothing marks
 		// it as stopped. Cleared here, once, with the attempt, so a stop
 		// that follows starts afresh and its own intent stands.

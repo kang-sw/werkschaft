@@ -320,7 +320,7 @@
     var v = lk.view, label = lkPillLabel(v && v.summary), lbl = lkTrig.querySelector(".lk-label");
     lkAttr(lkTrig, "data-state", lkPillState(v));
     if (lbl && lbl.textContent !== label) lbl.textContent = label;
-    var tip = lkT("js.lk.title") + " — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading")), L = lkPillMetrics();
+    var tip = lkT("js.lk.title") + " (`) — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading")), L = lkPillMetrics();
     if (L) tip += "\n" + lkMemTip(L);
     if (lkTrig.title !== tip) { lkTrig.title = tip; lkTrig.setAttribute("aria-label", tip); }
     lkTelePill(L);
@@ -571,3 +571,22 @@
     });
     document.addEventListener("visibilitychange", lkTimerSync);
   }
+
+  // Match physical backtick across keyboard layouts; text and terminals own it.
+  function lkKey(e) {
+    if (e.code !== "Backquote" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+        e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return false;
+    var el = e.target instanceof Element ? e.target : document.activeElement;
+    return !(el && (el.isContentEditable || (el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm, .tm-host'))));
+  }
+  function lkToggle() {
+    if (framed) { shPost("key", { key: "locks" }); return true; }
+    if (!lkTrig) return false;
+    // These shell modals own shortcuts and share the modal stacking layer.
+    if (document.querySelector('#sh-modal:not([hidden]), .cq-back:not([hidden]), dialog[open]')) return false;
+    if (lk.open) lkClose(true); else lkOpen();
+    return true;
+  }
+  window.addEventListener("keydown", function (e) {
+    if (lkKey(e) && lkToggle()) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);

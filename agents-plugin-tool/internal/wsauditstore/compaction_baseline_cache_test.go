@@ -607,7 +607,11 @@ func TestCompactionBaselineCacheCoalescingAndBounds(t *testing.T) {
 		unloadSession(t, s, "sess")
 
 		entered, release := make(chan struct{}), make(chan struct{})
-		origGap := compactionBaselineScanGap
+		origGap, origWait := compactionBaselineScanGap, compactionBaselineWaitGap
+		joined := make(chan struct{})
+		var joinedOnce sync.Once
+		var workers sync.WaitGroup
+		compactionBaselineWaitGap = func() { joinedOnce.Do(func() { close(joined) }) }
 		var once, free sync.Once
 		compactionBaselineScanGap = func() {
 			once.Do(func() {
@@ -617,31 +621,32 @@ func TestCompactionBaselineCacheCoalescingAndBounds(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			free.Do(func() { close(release) })
+			workers.Wait()
 			compactionBaselineScanGap = origGap
+			compactionBaselineWaitGap = origWait
 		})
 
 		ctxLeader, cancelLeader := context.WithCancel(ctx)
+		t.Cleanup(cancelLeader)
 		leaderDone := make(chan error, 1)
 		waiterDone := make(chan error, 1)
+		workers.Add(1)
 		go func() {
+			defer workers.Done()
 			_, _, err := s.RecoverCompactionBaseline(ctxLeader, "sess", "holder:one")
 			leaderDone <- err
 		}()
 		wstestutil.WaitSignal(t, "leader entered scan gap", entered)
+		workers.Add(1)
 		go func() {
+			defer workers.Done()
 			b, n, err := s.RecoverCompactionBaseline(ctx, "sess", "holder:one")
 			if err == nil && (b != 42 || n != 3) {
 				err = fmt.Errorf("got (%d,%d)", b, n)
 			}
 			waiterDone <- err
 		}()
-		info := s.sessions["sess"]
-		wstestutil.Wait(t, "flight registered", func() (bool, string) {
-			info.baselineCache.mu.Lock()
-			f := info.baselineCache.flights["holder:one"]
-			info.baselineCache.mu.Unlock()
-			return f != nil, "waiting for leader flight"
-		})
+		wstestutil.WaitSignal(t, "waiter joined leader flight", joined)
 		cancelLeader()
 		free.Do(func() { close(release) })
 		var lErr, wErr error

@@ -971,7 +971,7 @@ function telemetryEnv() {
   const timers = new Map(), requests = [];
   let nextTimer = 1;
   const env = vm.createContext({
-    Date: Clock, botBarEl: null, window: {},
+    Date: Clock, botBarEl: null, window: { addEventListener() {} },
     document: { hidden: false, documentElement: { lang: 'en' }, createElement: () => new Element() },
     console: { log() { assert.fail('unexpected telemetry log'); }, error() { assert.fail('unexpected telemetry error'); } },
     setInterval(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
@@ -1292,4 +1292,79 @@ test('an obsolete in-flight failure cannot block a queued different preset, but 
       assert.equal(env.lk.mAgain, false);
     }
   }
+});
+
+test('physical backtick guards and shell/frame toggle routing', () => {
+  class Element { closest() { return this.editable; } }
+  let listener, posts = 0, opens = 0, closes = 0;
+  const c = vm.createContext({
+    Element, document: {activeElement: null, querySelector: () => null},
+    window: {addEventListener: (type, fn) => { listener = fn; }},
+    framed: false, lkTrig: {}, lk: {open:false},
+    lkOpen: () => { opens++; c.lk.open = true; },
+    lkClose: refocus => { assert.equal(refocus, true); closes++; c.lk.open = false; },
+    shPost: (kind, msg) => { assert.equal(kind, 'key'); assert.equal(msg.key, 'locks'); posts++; }
+  });
+  vm.runInContext(modelSrc.slice(modelSrc.indexOf('  // Match physical backtick')), c);
+  const fire = opts => listener({code:'Backquote', target:new Element(), preventDefault(){}, stopImmediatePropagation(){}, ...opts});
+  for (const key of ['`', '₩']) { fire({key}); fire({key}); }
+  assert.equal(opens, 2); assert.equal(closes, 2);
+  for (const flag of ['ctrlKey','altKey','metaKey','shiftKey','defaultPrevented','repeat','isComposing']) fire({[flag]:true});
+  fire({keyCode:229});
+  const target = new Element(); target.editable = true; fire({target});
+  c.document.activeElement = target; fire({target:{}});
+  assert.equal(opens, 2);
+  c.lkTrig = null; fire({}); assert.equal(opens, 2);
+  c.framed = true; fire({}); assert.equal(posts, 1);
+});
+
+test('Settings and sandbox doc frames forward only unclaimed bare backtick', () => {
+  for (const [file, docName] of [
+    [path.join(assets, 'dashboard-settings.js'), 'document'],
+    [path.join(assets, '..', '..', 'wswhiteboard', 'assets', 'doc-frame.js'), 'd']
+  ]) {
+    const source = fs.readFileSync(file, 'utf8');
+    const start = source.indexOf('    if (e.code !== "Backquote" || e.ctrlKey');
+    const end = source.indexOf('\n  });', start);
+    assert.ok(start > 0 && end > start);
+    let posts = 0;
+    class Element { closest(){ return this.editable; } }
+    const doc = {activeElement:null};
+    const c = vm.createContext({Element, [docName]:doc, send:(kind,m) => {assert.equal(m.key,'locks');posts++;}, post:m => {assert.equal(m.wbDoc,'locks');posts++;}});
+    vm.runInContext('function handle(e) {\n' + source.slice(start,end) + '\n}', c);
+    const fire = opts => c.handle({code:'Backquote', target:new Element(), preventDefault(){}, ...opts});
+    fire({key:'`'}); fire({key:'₩'}); assert.equal(posts,2);
+    for (const flag of ['ctrlKey','altKey','metaKey','shiftKey','defaultPrevented','repeat','isComposing']) fire({[flag]:true});
+    fire({keyCode:229});
+    const el = new Element(); el.editable = true; fire({target:el});
+    doc.activeElement = el; fire({target:{}});
+    assert.equal(posts,2);
+  }
+});
+
+test('conversation Locks relay requires activation and routes to lkToggle', () => {
+  let receive, calls = 0;
+  const child = {}, frame = {getAttribute: () => 'entry:locks', getClientRects: () => [{}]};
+  const c = vm.createContext({
+    window:{addEventListener:(_,fn) => {receive=fn;}},
+    navigator:{userActivation:{isActive:true}},
+    docFrame:source => source === child ? frame : null,
+    convoFrame:() => true, shHidden:false, lkToggle:() => {calls++;}
+  });
+  const convo = fs.readFileSync(path.join(assets,'dashboard-conversation-frames.js'),'utf8');
+  vm.runInContext(extractBlock(convo,/  function convoFrameAllowed\(m\)/,/  function convoBandDrop/),c);
+  const receiver = fs.readFileSync(path.join(assets,'dashboard-frames.js'),'utf8');
+  const start = receiver.indexOf('  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)');
+  const end = receiver.indexOf('  // A swap re-creates a changed topic',start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(receiver.slice(start,end),c);
+  const message = {source:child,data:{docKey:'entry:locks',wbDoc:'locks'}};
+  assert.equal(c.convoFrameAllowed(message.data),true);
+  receive(message); assert.equal(calls,1);
+  c.navigator.userActivation.isActive=false;
+  assert.equal(c.convoFrameAllowed(message.data),false);
+  receive(message); assert.equal(calls,1);
+  delete c.navigator.userActivation;
+  assert.equal(c.convoFrameAllowed(message.data),true);
+  receive(message); assert.equal(calls,2);
 });
