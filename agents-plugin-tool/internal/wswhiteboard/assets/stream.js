@@ -22,10 +22,30 @@
     if (!valid(id)) return null;
     var node = root.querySelector('[id="' + id + '"]');
     if (!node || node.closest('[data-wb-held]')) return null;
-    if (id[0] === 'e') return node.matches('.wb-entry[data-entry="' + id + '"]') ? node : null;
+    if (id[0] === 'e') return node.matches('.wb-entry[data-entry="' + id + '"], .wb-pair-reply[data-entry="' + id + '"]') ? node : null;
     if (id[0] === 'p') return node.matches('.entry-panel') && node.closest('.wb-entry[data-panel="' + id + '"]') ? node : null;
     return node.closest('.topic') || root.nodeType === 11 ? node : null;
   }
+  // Unpaired panels disclose through <details>; a paired card is a div whose
+  // header button owns data-open, aria-expanded, and the body's hidden flag.
+  // Its synthetic toggle is queued like the native one, so every capture
+  // listener (lazy body, panel state, frames, rail) sees one settled change.
+  function isPanelOpen(p) { return !!p && (p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open')); }
+  function setPanelOpen(p, open) {
+    if (!p) return;
+    open = !!open;
+    if (p.tagName === 'DETAILS') { if (p.open !== open) p.open = open; return; }
+    var body = p.querySelector(':scope > .entry-body');
+    if (!body || p.hasAttribute('data-open') === open) return;
+    p.toggleAttribute('data-open', open);
+    var head = p.querySelector(':scope > .entry-panel-head');
+    if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    body.hidden = !open;
+    if (p._wbToggleQueued) return;
+    p._wbToggleQueued = true;
+    window.setTimeout(function () { p._wbToggleQueued = false; p.dispatchEvent(new Event('toggle')); }, 0);
+  }
+  window.wbPanel = { isOpen: isPanelOpen, setOpen: setPanelOpen };
   var WINDOW_PX = 1000;
   function payload(gap) {
     var tpl = gap && gap.querySelector && gap.querySelector('template[data-history-gap]');
@@ -78,9 +98,9 @@
     return row;
   }
   function readyHeight(row) {
-    var frames = Array.from(row.querySelectorAll('.entry-panel[open] .doc-frame'));
+    var frames = Array.from(row.querySelectorAll('.entry-panel[open] .doc-frame, .entry-panel[data-open] .doc-frame'));
     if (frames.some(function (f) {
-      for (var p = f.parentElement; p && p !== row; p = p.parentElement) if (p.tagName === 'DETAILS' && !p.open) return false;
+      for (var p = f.parentElement; p && p !== row; p = p.parentElement) if (p.tagName === 'DETAILS' && !p.open || p.hidden) return false;
       return !f.classList.contains('mockup-frame') && !parseFloat(f.style.height);
     })) return null;
     var height = row.getBoundingClientRect().height;
@@ -644,7 +664,7 @@
   // (admitted's wbhistoryload).
   document.addEventListener('toggle', function (e) {
     var d = e.target;
-    if (!d || d.tagName !== 'DETAILS' || !d.open) return;
+    if (!d || !(d.tagName === 'DETAILS' || d.matches && d.matches('div.entry-panel')) || !isPanelOpen(d)) return;
     var body = Array.from(d.children || []).find(function (n) { return n.matches && n.matches('.entry-body[data-lazy]'); });
     if (body && !entryLoad(body)) hydrateTopic(d.closest('section.topic'));
     var deferred = deferredTemplates(d, true);

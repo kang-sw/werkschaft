@@ -48,7 +48,7 @@
       var r = records.get(i.key);
       if (!r) {
         var old = legacy(i);
-        r = { key: i.key, folded: !!old || !i.panel.open, read: old || i.entry, seen: i.entry };
+        r = { key: i.key, folded: !!old || !isPanelOpen(i.panel), read: old || i.entry, seen: i.entry };
         put(r);
       }
       return r;
@@ -62,11 +62,11 @@
       var i = info(panel);
       if (!i) return false;
       var intent = panel._wbPanelIntent;
-      if (panel.open && intent && intent.open && intent.entry === i.entry) toggle(panel);
+      if (isPanelOpen(panel) && intent && intent.open && intent.entry === i.entry) toggle(panel);
       var r = record(i), changed = r.seen !== i.entry;
       r.seen = i.entry;
       if (!r.folded && r.read !== i.entry) { r.read = i.entry; changed = true; }
-      if (panel.open !== !r.folded) panel.open = !r.folded;
+      if (isPanelOpen(panel) !== !r.folded) setPanelOpen(panel, !r.folded);
       badge(i, r);
       if (changed) put(r);
       return true;
@@ -74,12 +74,12 @@
     function toggle(panel) {
       var i = info(panel);
       if (!i) return false;
-      var r = record(i), intent = panel._wbPanelIntent;
+      var r = record(i), intent = panel._wbPanelIntent, open = isPanelOpen(panel);
       // Native toggle is also emitted for programmatic attribute changes.
       // Only explicit opening intent may acknowledge a pending new version.
-      if (panel.open && (!intent || !intent.open || intent.entry !== i.entry)) { badge(i, r); return false; }
-      r.folded = !panel.open; r.seen = i.entry;
-      if (panel.open) r.read = i.entry;
+      if (open && (!intent || !intent.open || intent.entry !== i.entry)) { badge(i, r); return false; }
+      r.folded = !open; r.seen = i.entry;
+      if (open) r.read = i.entry;
       delete panel._wbPanelIntent;
       put(r); badge(i, r);
       return true;
@@ -88,14 +88,14 @@
       var i = info(panel);
       if (!i) return;
       panel._wbPanelIntent = { entry: i.entry, open: true };
-      panel.open = true;
+      setPanelOpen(panel, true);
       toggle(panel);
     }
     function panels(root) { return Array.from(root.querySelectorAll('.entry-panel[data-key]')).filter(function (p) { return !!info(p); }); }
     function capturePanels(root) {
       return panels(root).map(function (p) {
         var i = info(p), r = record(i);
-        if (!p.open && !r.folded) { r.folded = true; put(r); }
+        if (!isPanelOpen(p) && !r.folded) { r.folded = true; put(r); }
         return { key: r.key, folded: r.folded, read: r.read, seen: i.entry };
       });
     }
@@ -207,6 +207,13 @@
       if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
       else sc.scrollTo({ top: top, behavior: 'instant' });
     }
+    // An explicit reader fold or open, as panelHeader records it.
+    function intend(panel, open) {
+      var i = info(panel);
+      if (!i) return;
+      panel._wbPanelIntent = { entry: i.entry, open: open };
+      if (!open) { var r = record(i); r.folded = true; put(r); }
+    }
     doc.addEventListener('click', panelHeader, true);
     doc.addEventListener('keydown', panelHeader, true);
     doc.addEventListener('toggle', function (e) {
@@ -215,8 +222,12 @@
     }, true);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
-    if (!html.getAttribute('data-rid')) doc.addEventListener('toggle', function (e) { toggle(e.target); }, true);
-    return { restore: restorePanel, toggle: toggle, opened: opened, capture: capturePanels, snapshot: restoreSnapshot };
+    // The dashboard's listener only knows <details>, so paired cards bind here
+    // on both hosts.
+    doc.addEventListener('toggle', function (e) {
+      if (!html.getAttribute('data-rid') || e.target.matches && e.target.matches('div.entry-panel')) toggle(e.target);
+    }, true);
+    return { restore: restorePanel, toggle: toggle, opened: opened, intend: intend, capture: capturePanels, snapshot: restoreSnapshot };
   }
   var kit = viewKit(window);
   var panelState = panelStateKit(window);
@@ -230,6 +241,31 @@
     var t = e.target && e.target.closest && e.target.closest('time.entry-at[data-at]');
     if (t && window.wbAgoText) t.title = window.wbAgoText(+t.getAttribute('data-at')) + ' · ' + (t.getAttribute('data-stamp') || '');
   });
+  // A paired card's header is a real button: Enter and Space arrive as its
+  // click, and the tools beside it never reach this handler.
+  document.addEventListener('click', function (e) {
+    var head = e.target.closest && e.target.closest('button.entry-panel-head'), panel = head && head.parentElement;
+    if (!panel || !panel.matches('div.entry-panel') || panel.classList.contains('msg')) return;
+    var open = isPanelOpen(panel);
+    if (panelState) panelState.intend(panel, !open);
+    setPanelOpen(panel, !open);
+  }, true);
+  // re:#pN scrolls to and flashes the card it answers without unfolding it;
+  // the pending chip names a panel that has not been posted and stays inert.
+  function chipJump(chip) {
+    var topic = chip.closest('.topic'), id = chip.getAttribute('data-jump');
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { chipJump(chip); })) return;
+    if (topic && topic.isConnected === false) topic = topic.id ? document.getElementById(topic.id) : null;
+    if (!topic) return;
+    // A dashboard card fold hides the whole topic; reveal it before geometry.
+    loadTarget(topic, id, window.WsCards && window.WsCards.unfoldTopic, false, { quiet: true });
+  }
+  document.addEventListener('click', function (e) {
+    var chip = e.target.closest && e.target.closest('.wb-rechip');
+    if (!chip) return;
+    e.preventDefault();
+    if (!chip.classList.contains('pending') && valid(chip.getAttribute('data-jump'))) chipJump(chip);
+  }, true);
   document.addEventListener('click', function (e) {
     var mentionButton = e.target.closest && e.target.closest('button.pfmention');
     if (mentionButton) {
