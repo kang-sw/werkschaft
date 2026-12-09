@@ -370,6 +370,15 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return wslock.OutcomeFromExit(code)
 	}
 	defer func() {
+		// A lost connection proves controller completion, not remote cleanup.
+		// finish is idempotent and preserves an earlier terminal worker wake.
+		if deps.RemoteStarted != nil && *deps.RemoteStarted {
+			nativeCode := code
+			if payloadEnded {
+				nativeCode = payloadNativeCode
+			}
+			wakes.finish("canceled", result(), nativeCode, lockSignal(ctx))
+		}
 		if deps.FetchStatus != nil {
 			*deps.FetchStatus = fetchStatus
 		}

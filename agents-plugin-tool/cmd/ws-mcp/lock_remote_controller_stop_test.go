@@ -68,6 +68,19 @@ func TestLockRemoteControllerCancelAndDisconnect(t *testing.T) {
 				a.cancel()
 				a.wait(t, 1)
 			}
+			close(events)
+			terminalCount := 0
+			for ev := range events {
+				if ev.Event == "released" || ev.Event == "canceled" {
+					terminalCount++
+					if mode == "disconnect" && ev.Event != "canceled" {
+						t.Fatalf("disconnect wake=%+v", ev)
+					}
+				}
+			}
+			if terminalCount != 1 {
+				t.Fatalf("terminal wakes=%d", terminalCount)
+			}
 			wantOutcome, wantExit := wslock.OutcomeStopped, 1
 			if mode == "queued" {
 				wantOutcome = wslock.OutcomeCancelled
