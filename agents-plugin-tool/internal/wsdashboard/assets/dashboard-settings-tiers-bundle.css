@@ -176,6 +176,11 @@
 .tr-card .bm-dialog .bm-badge-lbl { font-size: 11px; font-weight: 800; color: var(--wb-muted-fg); }
 .tr-card .bm-dialog .bm-badge .inp.bm-badge-text { flex: none; width: 44px; text-align: center; }
 .tr-card .bm-dialog .bm-badge .inp.bm-badge-hex { flex: none; width: 86px; }
+/* A bundle reference <select> carries its badge beside it (an <option> cannot). */
+.tr-card .hb.tr-ref-badge { align-self: center; }
+.tr-card .hb.tr-ref-badge[hidden] { display: none; }
+.tr-card .grp-main > .hb.tr-ref-badge { align-self: flex-start; }
+.tr-card .prow:has(> .tr-ref-badge:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto 104px; }
 .tr-card .bm-dialog .bm-badge-swatches { display: inline-flex; align-items: center; gap: 5px; }
 .tr-card .bm-dialog .bm-badge-swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: var(--sw); cursor: pointer; }
 .tr-card .bm-dialog .bm-badge-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--wb-card), 0 0 0 3.5px var(--wb-primary); }

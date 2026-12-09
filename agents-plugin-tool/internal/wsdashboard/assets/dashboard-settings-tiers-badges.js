@@ -103,6 +103,36 @@
   // a Project bundle sharing a Global slug shows that badge (flat lookup).
   function decorate(span, S, slug, harness) { return paint(span, slug, harness, lookup(S, slug)); }
 
+  // ---- reference carriers
+  // A native <option> cannot hold a span, so a bundle reference <select> (an
+  // inspector pointer row, a bare size row) and a bundle terminal carry one
+  // span.hb beside them. It shows the Global badge resolved by flat slug (also
+  // in Project scope) from the draft, so staged badge edits show at once, and
+  // hides for any other target or a bundle without a custom badge.
+  function refHarness(view, slug, size) {
+    const b = view && (view.bundles || []).find(function (x) { return x.name === slug; });
+    if (!b) return "";
+    if (!b.slots) return b.harness || "";
+    if (size && b.slots[size]) return b.slots[size].harness || "";
+    return Object.keys(b.slots).map(function (k) { return b.slots[k] && b.slots[k].harness; })
+      .filter(function (h, i, all) { return h && all.indexOf(h) === i; }).join(" / ");
+  }
+  function refCarrier() {
+    const span = el("span", "hb tr-ref-badge");
+    span.hidden = true;
+    return span;
+  }
+  function syncRef(span, S, slug, size) {
+    if (!span) return span;
+    const badge = slug ? lookup(S, slug) : null;
+    const h = badge ? refHarness(S && S.view, slug, size) : "";
+    if (h && h.indexOf(" ") < 0) span.dataset.h = h;
+    else span.removeAttribute("data-h");
+    paint(span, slug, h, badge);
+    span.hidden = !badge;
+    return span;
+  }
+
   // ---- bundle modal editor
   function visible(host, state) {
     return Boolean(BB() && host.editable && host.S.scope === "global" && !state.legacy && !state.readOnly);
@@ -291,7 +321,7 @@
 
   window.WsTierBadges = {
     seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, stage: stage,
-    lookup: lookup, decorate: decorate, decorateModal: decorateModal,
+    lookup: lookup, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
     mount: mount, sync: sync, editorOk: editorOk, take: take, suggest: suggest
   };
 })();

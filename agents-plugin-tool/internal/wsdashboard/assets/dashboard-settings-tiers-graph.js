@@ -216,8 +216,16 @@
         select.append(o);
       }
       select.value = b.pointer;
-      select.addEventListener("change", function () { host.setBare(b.size, select.value); });
+      // A native <option> cannot hold a span: the selected bundle's badge sits beside.
+      const badge = window.WsTierBadges ? window.WsTierBadges.refCarrier() : null;
+      function syncBadge() {
+        const d = select.value ? M.decode(select.value, view) : null;
+        if (badge) window.WsTierBadges.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", d && M.SIZES.indexOf(d.size) >= 0 ? d.size : "");
+      }
+      syncBadge();
+      select.addEventListener("change", function () { syncBadge(); host.setBare(b.size, select.value); });
       row.append(select);
+      if (badge) row.append(badge);
       const dynamic = M.isDynamicRoute(b.route);
       const bound = dynamic ? dynamicRouteText(b.route) : M.bindText(b.route);
       const result = el("span", "bres", bound);
@@ -307,7 +315,9 @@
       term.tabIndex = 0;
       term.setAttribute("role", "button");
       if (b.legacy_project) term.dataset.legacyProject = "1";
-      term.append(el("i", "inport"), el("b", "tn mono", b.name));
+      term.append(el("i", "inport"));
+      if (window.WsTierBadges) term.append(window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, ""));
+      term.append(el("b", "tn mono", b.name));
       if (b.slots) {
         const chips = el("div", "tchips");
         M.SIZES.forEach(function (size) {

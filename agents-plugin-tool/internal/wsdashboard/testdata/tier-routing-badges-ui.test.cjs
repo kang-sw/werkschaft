@@ -5,7 +5,7 @@
 // save body, and canonical span.hb painting on the matrix and modal.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mountEditor, tick } = require('./tier-routing-ui-harness.cjs');
+const { mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
 const BB = require('../../../frontend/src/bundle-badge.ts');
 
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -242,6 +242,82 @@ test('Project scope shows no badge editor but projects Global badges by flat slu
   }
   assert.equal(f.card.querySelector('.bm-badge'), null);
   assert.equal(f.saves.length, 0);
+});
+
+// A native <option> cannot hold a span, so every bundle reference <select>
+// carries one span.hb beside it for the selected bundle's Global badge.
+const refBadge = (root, sel) => {
+  const span = root.querySelector(sel);
+  assert.ok(span, 'carrier ' + sel);
+  return span;
+};
+// The carrier is the element right after the select (indices, not elements:
+// a failed equal on fake DOM nodes would render their whole circular tree).
+const follows = (span, select) => {
+  const kids = span.parentNode.children;
+  assert.equal(kids.indexOf(span) - kids.indexOf(select), 1, 'the carrier sits right beside the reference select');
+};
+const assertHiddenRef = span => {
+  assert.equal(span.hidden, true, 'carrier hides without a custom badge');
+  assert.equal(span.getAttribute('data-hb-text'), null);
+  assert.equal(span.getAttribute('data-tier-bundle'), null);
+};
+
+test('bundle reference selects, the group form and bundle terminals carry the Global badge from the draft', async () => {
+  const ax = {text: 'Ax', color: '#2457c5'};
+  const f = await mountEditor({badges: {a: ax}, storedGlobal: {bundles: {a: single(), b: single()}, nodes: {review: {'*': 'a'}}}});
+  const term = refBadge(f.card, '.term.bundle[data-bundle="a"] .tr-ref-badge');
+  assert.equal(term.hidden, false);
+  assertPainted(term, 'a', ax);
+  assertHiddenRef(refBadge(f.card, '.term.bundle[data-bundle="b"] .tr-ref-badge'));
+  selectNode(f.card, 'review');
+  const row = () => f.card.querySelector('[data-tier-inspector] .prow');
+  let span = refBadge(row(), '.tr-ref-badge');
+  assert.equal(span.hidden, false);
+  assertPainted(span, 'a', ax);
+  follows(span, row().querySelector('select'));
+  change(row().querySelector('select'), 'bundle:b');
+  await tick();
+  assertHiddenRef(refBadge(row(), '.tr-ref-badge'));
+  change(row().querySelector('select'), 'harness:codex');
+  await tick();
+  assertHiddenRef(refBadge(row(), '.tr-ref-badge'));
+  change(row().querySelector('select'), 'bundle:b');
+  await tick();
+  // A staged (unsaved) badge edit on b shows beside the reference at once.
+  const d = openBundle(f, 'b');
+  d.querySelector('.bm-badge-swatch[data-color="#1d7348"]').click();
+  change(d.querySelector('.bm-badge-text'), 'Bx');
+  await applyBundle(f);
+  selectNode(f.card, 'review');
+  span = refBadge(row(), '.tr-ref-badge');
+  assert.equal(span.hidden, false);
+  assertPainted(span, 'b', {text: 'Bx', color: '#1d7348'});
+  assert.equal(f.saves.length, 0, 'nothing written before Save');
+  // The new-group form's target select carries the same span.
+  f.card.querySelector('.tr-add-group').click();
+  const form = f.card.querySelector('.grp-form');
+  const target = form.querySelector('.grp-target');
+  const groupSpan = refBadge(form, '.tr-ref-badge');
+  assertHiddenRef(groupSpan);
+  change(target, target.options.find(o => o.textContent === 'a').value);
+  assert.equal(groupSpan.hidden, false);
+  assertPainted(groupSpan, 'a', ax);
+  change(target, '');
+  assertHiddenRef(groupSpan);
+});
+
+test('Project bare rows carry the Global badge of the selected bundle by flat slug', async () => {
+  const ax = {text: 'Ax', color: '#2457c5'};
+  const f = await mountEditor({scope: 'project', badges: {a: ax}, storedGlobal: {bundles: {a: single()}}, storedProject: {bare: {small: 'a'}}});
+  const span = refBadge(f.card, '[data-bare="small"] .tr-ref-badge');
+  assert.equal(span.hidden, false);
+  assertPainted(span, 'a', ax);
+  follows(span, f.card.querySelector('[data-bare="small"] .bsel'));
+  assertHiddenRef(refBadge(f.card, '[data-bare="medium"] .tr-ref-badge'));
+  change(f.card.querySelector('[data-bare="small"] .bsel'), 'codex.small');
+  await tick();
+  assertHiddenRef(refBadge(f.card, '[data-bare="small"] .tr-ref-badge'));
 });
 
 test('without the shared badge module the editor hides and spans keep their harness badge', async () => {

@@ -168,6 +168,19 @@ function assertDefault(c, h, label) {
     await setScope('global');
     assertBadge(await carrier(rowBadge('opus-max')), { h: 'claude', slug: 'opus-max', text: 'OM', ...SUN }, 'matrix after reload');
     if (shots) await matrix.screenshot({ path: shot('badge-matrix-light.png'), animations: 'disabled' });
+    // A native <option> cannot hold a span: the reference select carries one beside it.
+    await card.locator('[data-node=explore]').click();
+    const refSelect = card.locator('[data-tier-inspector] .prow select').first();
+    await refSelect.selectOption('bundle:opus-max');
+    await settle(400); // the edit's preview re-renders the inspector
+    const refBadge = card.locator('[data-tier-inspector] .prow .tr-ref-badge').first();
+    await refBadge.waitFor();
+    assertBadge(await carrier(refBadge), { h: 'claude', slug: 'opus-max', text: 'OM', ...SUN }, 'inspector reference select');
+    if (shots) await card.locator('[data-tier-inspector]').screenshot({ path: shot('badge-ref-select-light.png'), animations: 'disabled' });
+    await card.locator('[data-tier-inspector] .close').click();
+    await card.locator('[data-tier-inspector]').waitFor({ state: 'detached' });
+    await card.locator('.tr-discard').click();
+    await settle(400);
     await openBundle('opus-max');
     assert.equal(await editor.locator('.bm-badge-text').inputValue(), 'OM');
     assert.equal(await editor.locator('.bm-badge-hex').inputValue(), '#f4d03f');

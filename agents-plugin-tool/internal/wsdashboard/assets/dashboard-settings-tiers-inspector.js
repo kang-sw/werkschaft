@@ -8,6 +8,7 @@
 
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
+  const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const RETIRED = "pi";
@@ -79,10 +80,13 @@
     if (!Array.from(target.options).some(function (o) { return o.value === want; })) target.append(option(want, current || want));
     target.value = want;
     size.value = d.size ? d.size : "*";
+    // A native <option> cannot hold a span: the selected bundle's badge sits beside.
+    const badge = TB ? TB.refCarrier() : null;
     function sync() {
       const [kind, name] = target.value.split(":");
       const bundle = kind === "bundle" && M.findBundle(view, name);
       size.disabled = kind === "none" || kind === "inherit" || (kind === "caller" && name === "" && d.kind !== "caller") || (kind === "bundle" && !bundle?.slots);
+      if (badge) TB.syncRef(badge, host.S, kind === "bundle" ? name : "", size.disabled || size.value === "*" ? "" : size.value);
     }
     sync();
     function commit(sizeChanged) {
@@ -105,7 +109,9 @@
     }
     target.addEventListener("change", function () { if (size.disabled) size.value = "*"; commit(); });
     size.addEventListener("change", function () { commit(true); });
-    row.append(target, size);
+    row.append(target);
+    if (badge) row.append(badge);
+    row.append(size);
     const edge = node.edges.find(function (e) { return e.selector === selector && e.dangling; });
     if (edge) {
       row.classList.add("tr-dangling");
@@ -237,8 +243,11 @@
       targetSel.append(bGroup);
     }
     const hint = el("p", "grp-hint");
+    const badge = TB ? TB.refCarrier() : null;
     function syncHint() {
       const v = targetSel.value;
+      const d = v && host.S.view ? M.decode(v, host.S.view) : null;
+      if (badge) TB.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", "");
       if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint");
       else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
     }
@@ -246,7 +255,9 @@
     syncHint();
     const ok = btn("btn pri", tr("js.settings.tier_routing.group.add"));
     ok.type = "submit";
-    mainRow.append(input, targetSel, ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { host.select(null); }), err);
+    mainRow.append(input, targetSel);
+    if (badge) mainRow.append(badge);
+    mainRow.append(ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { host.select(null); }), err);
     form.append(mainRow, hint);
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
