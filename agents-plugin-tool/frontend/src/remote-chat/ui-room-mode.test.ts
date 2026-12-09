@@ -147,6 +147,43 @@ test("display-only messages without a sender label fall back to the session labe
   assert.match(find(m.root, ".rc-msg-row").dataset.meta!, /^Research · /);
 });
 
+test("group agent bubbles show the full session path above the sender line, including display-only room sync", () => {
+  const m = mount("en", { eligible: true });
+  const local: HostRecord = { host_id: "me", host_name: "MacBook", relay_url: "", is_local: true, status: "local", last_seq: 0, updated_at: "" };
+  const wt = { ...contact, host_id: "me", session_reply_id: "wt", session_label: "Worker", workspace_name: "devenv", dir_name: "agent-zesty", branch_name: "impl/x", is_root: false };
+  const d = { contacts: [contact, peer, wt], hosts: [...hosts, local] };
+  const msgs = [
+    message({ event_id: "r", display_only: true, sender_label: "메인", host_id: "pc", session_reply_id: "agent", ts: "2026-12-08T01:00:00Z" }),
+    message({ event_id: "l", display_only: true, sender_label: "메인", host_id: "me", session_reply_id: "wt", ts: "2026-12-08T01:00:01Z" }),
+    message({ event_id: "x", display_only: true, sender_label: "Ghost", host_id: "lab", session_reply_id: "gone", ts: "2026-12-08T01:00:02Z" }),
+    message({ event_id: "n", display_only: true, sender_label: "Nobody", ts: "2026-12-08T01:00:03Z" }),
+    message({ event_id: "h", role: "human", ts: "2026-12-08T01:00:04Z" }),
+  ];
+  m.chat.update(group({ fanout_mode: "daemon" }), msgs, d);
+  const rows = m.root.querySelectorAll(".rc-msg-row");
+  const path = (i: number) => rows[i]!.querySelector(".rc-msg-path");
+  assert.equal(path(0)?.textContent, "Office PC / project / develop");
+  assert.equal(rows[0]!.dataset.path, "Office PC / project / develop");
+  assert.match(rows[0]!.dataset.meta!, /^Research · /);
+  assert.equal(path(1)?.textContent, "MacBook / devenv / impl/x (agent-zesty)");
+  assert.match(rows[1]!.dataset.meta!, /^Worker · /);
+  assert.equal(path(2)?.textContent, "Lab Box");
+  assert.match(rows[2]!.dataset.meta!, /^Ghost · /);
+  assert.equal(path(3), null); assert.equal(rows[3]!.dataset.path, "");
+  assert.equal(path(4), null); assert.match(rows[4]!.dataset.meta!, /^나|^Me|^You/);
+  assert.ok(!rows[0]!.getAttribute("aria-label")!.startsWith("\n"));
+  assert.match(rows[0]!.getAttribute("aria-label")!, /^Office PC \/ project \/ develop\nResearch · /);
+  m.chat.update(group({ fanout_mode: "daemon" }), msgs, d);
+  assert.equal(m.root.querySelectorAll(".rc-msg-path").length, 3);
+});
+
+test("1:1 DM bubbles render no session path line", () => {
+  const m = mount("en", { eligible: true });
+  m.chat.update({ ...room, read_only: false, section: "active" }, [message({ conv_id: "room", host_id: "pc", session_reply_id: "agent" }), message({ event_id: "h", role: "human" })], data);
+  assert.equal(m.root.querySelectorAll(".rc-msg-path").length, 0);
+  assert.equal(find(m.root, ".rc-msg-row").dataset.path, "");
+});
+
 test("gap markers render a localized centered notice with no sender meta", () => {
   for (const [locale, text] of [["en", "Earlier messages are unavailable on this device"], ["ko", "이 기기에서 이전 메시지를 볼 수 없습니다"], ["ja", "このデバイスでは以前のメッセージを表示できません"]] as const) {
     const m = mount(locale, { eligible: true });

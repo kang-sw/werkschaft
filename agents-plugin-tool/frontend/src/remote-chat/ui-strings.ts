@@ -345,6 +345,18 @@ export function memberContext(member: MemberRef, contacts: ContactSession[], hos
   if (!contact) return "";
   return host && !host.is_local ? `${host.host_name} · ${contact.dir_name}${compact ? "" : ` / ${contact.branch_name}`}` : metadata(contact);
 }
+/** Canonical session address: machine / root folder / branch (worktree dir); unknown segments are omitted. */
+export function memberSessionPath(member: MemberRef | undefined, contacts: ContactSession[], hosts: HostRecord[]): string {
+  const contact = memberContact(member, contacts);
+  const host = member ? hosts.find((h) => h.host_id === member.host_id) : undefined;
+  const segments = [host?.host_name?.trim() ?? "", (contact?.workspace_name || contact?.dir_name || "").trim()];
+  if (contact) {
+    const dir = contact.dir_name?.trim() ?? "", workspace = contact.workspace_name?.trim() ?? "", branch = contact.branch_name?.trim() ?? "";
+    if (!contact.is_root && workspace && dir && dir !== workspace) segments.push(branch ? `${branch} (${dir})` : dir);
+    else if (branch) segments.push(branch);
+  }
+  return segments.filter(Boolean).join(" / ");
+}
 export function roomTitle(room: ConversationRecord, contacts: ContactSession[], t: Translate): string {
   return room.conv_kind === "group" ? room.room_title || t("새 단톡방") : memberContact(room.members[0], contacts)?.session_label || room.room_title;
 }
