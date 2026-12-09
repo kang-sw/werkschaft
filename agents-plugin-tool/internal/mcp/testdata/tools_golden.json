@@ -842,6 +842,10 @@
           },
           "type": "array"
         },
+        "fetch_dest": {
+          "description": "Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted.",
+          "type": "string"
+        },
         "job_breakaway": {
           "description": "Windows: allow CREATE_BREAKAWAY_FROM_JOB children.",
           "type": "boolean"

@@ -149,6 +149,8 @@ declare namespace ws {
       sync_excludes?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
+      /** Profile + fetch_paths only: root-relative local directory prefix under the worktree where fetched artifacts are extracted. */
+      fetch_dest?: string;
       /** Claim all lane slots. */
       exclusive?: boolean;
       /** user precedes normal waiters; holders continue. */

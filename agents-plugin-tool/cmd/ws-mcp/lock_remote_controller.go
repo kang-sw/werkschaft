@@ -767,7 +767,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					active.Add(1)
 					go func() {
 						defer active.Done()
-						status := wslockremote.FetchPathsStatus(fetches, router, opts.Remote.Worktree, start.Fetch)
+						status := wslockremote.FetchPathsStatusTo(fetches, router, opts.Remote.Worktree, start.Fetch, opts.Remote.FetchDest)
 						completed <- transferResult{next: wslockremote.ControlFinish, fetch: &status}
 					}()
 				}

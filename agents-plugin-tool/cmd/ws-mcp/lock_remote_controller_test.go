@@ -386,6 +386,9 @@ func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
 			opts.Remote.Fetch = []string{"tree"}
 			opts.Cwd = "tree"
 			for _, code := range []int{0, 23} {
+				if code == 23 {
+					opts.Remote.FetchDest = "copies/nested"
+				}
 				opts.Domain = uuid.NewString()
 				opts.Stdin = strings.NewReader("hello stdin")
 				opts.Payload = []string{f.self, "remote-fixture", "normal", strconv.Itoa(code)}
@@ -409,7 +412,11 @@ func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
 					t.Fatalf("layout=%+v", info)
 				}
 				for name, want := range map[string]string{"result": "artifact", "local-extra": "keep me", "source": "source contents"} {
-					raw, err := os.ReadFile(filepath.Join(f.work, "tree", name))
+					fetchRoot := f.work
+					if name != "local-extra" && opts.Remote.FetchDest != "" {
+						fetchRoot = filepath.Join(fetchRoot, opts.Remote.FetchDest)
+					}
+					raw, err := os.ReadFile(filepath.Join(fetchRoot, "tree", name))
 					if err != nil || string(raw) != want {
 						t.Fatalf("fetch %s=%q: %v", name, raw, err)
 					}
@@ -454,5 +461,14 @@ func TestLockRemoteControllerRejectsBeforeSSH(t *testing.T) {
 				t.Fatalf("SSH invoked: %v", err)
 			}
 		})
+	}
+}
+
+func TestLockRemoteFetchDestValidation(t *testing.T) {
+	for _, dest := range []string{"../bad", "/bad", "copies"} {
+		opts := lockControllerOptions{Remote: lockRemoteOptions{Profile: "builder", FetchDest: dest}}
+		if _, _, err := prepareLockRemote(&opts); err == nil || !strings.Contains(err.Error(), "fetch_dest") {
+			t.Fatalf("%q: %v", dest, err)
+		}
 	}
 }

@@ -30,7 +30,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		if profile, _ := args["profile"].(string); profile == "" {
 			return nil, errors.New("exec.locked: hold requires a remote profile")
 		}
-		for _, field := range []string{"sync_dirs", "sync_excludes", "fetch_paths", "sync_mode", "job_breakaway"} {
+		for _, field := range []string{"sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "sync_mode", "job_breakaway"} {
 			if _, present := args[field]; present {
 				return nil, fmt.Errorf("exec.locked: %s is not permitted in hold mode", field)
 			}
@@ -127,6 +127,10 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			paths[field] = entries
 		}
 	}
+	fetchDest, _ := args["fetch_dest"].(string)
+	if err := wslockremote.ValidateFetchDest(profile, paths["fetch_paths"], fetchDest); err != nil {
+		return nil, err
+	}
 	lane, _ := args["lane"].(string)
 	lane, err = wslock.NormalizeLane(lane)
 	if err != nil {
@@ -176,6 +180,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		Sync:         paths["sync_dirs"],
 		SyncExcludes: paths["sync_excludes"],
 		Fetch:        paths["fetch_paths"],
+		FetchDest:    fetchDest,
 		Exclusive:    exclusive,
 		Priority:     priority,
 		JobBreakaway: jobBreakaway,
