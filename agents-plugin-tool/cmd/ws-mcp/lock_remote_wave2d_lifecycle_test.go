@@ -91,8 +91,18 @@ func wave2dNormalLifecycle(t *testing.T, payload string, maxCPU int) {
 			t.Fatal(m)
 		}
 		p.wait(t, 0)
-		if info, err := os.Lstat(filepath.Join(work, "cache")); err != nil || info.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("link lost: %v %v", info, err)
+		link := filepath.Join(work, "cache")
+		info, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Go reports Windows directory junctions as ModeIrregular.
+		// readRemoteLink requires a symlink on Unix and decodes reparse points on Windows.
+		if got, linked, err := readRemoteLink(link, info); err != nil || !linked || !sameRemoteLinkTarget(got, target) {
+			t.Fatalf("link target=%q linked=%v err=%v; want %q", got, linked, err, target)
+		}
+		if data, err := os.ReadFile(filepath.Join(link, "sentinel")); err != nil || string(data) != "linked data" {
+			t.Fatalf("linked sentinel=%q err=%v", data, err)
 		}
 		if data, err := os.ReadFile(filepath.Join(target, "sentinel")); err != nil || string(data) != "linked data" {
 			t.Fatalf("target=%q err=%v", data, err)
