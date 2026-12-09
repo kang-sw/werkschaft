@@ -227,11 +227,23 @@ func TestWindowsReservedRejectsJunctions(t *testing.T) {
 	t.Cleanup(func() {
 		worktreeReservedPath, worktreeReservedLstat, worktreeRemoveReserved = oldPath, oldLstat, oldRemove
 	})
-	worktreeReservedPath = func(p string) string { return p }
+	worktreeReservedPath = func(p string) string {
+		if runtime.GOOS == "windows" {
+			return toWindowsExtendedPath(p)
+		}
+		return p
+	}
 	for _, mode := range []os.FileMode{os.ModeDir | os.ModeIrregular, os.ModeDir | os.ModeSymlink, os.ModeDir | os.ModeDevice} {
 		for _, scenario := range []string{"ancestor", "nested", "reserved-target", "reserved-subtree"} {
 			t.Run(fmt.Sprintf("%s/%v", scenario, mode), func(t *testing.T) {
 				root := t.TempDir()
+				// Register after TempDir so extended-path removal runs first.
+				// The default TempDir cleanup must never encounter AUX.
+				t.Cleanup(func() {
+					if err := os.RemoveAll(worktreeReservedPath(root)); err != nil {
+						t.Errorf("extended fixture cleanup: %v", err)
+					}
+				})
 				external := filepath.Join(t.TempDir(), "entry.txt")
 				if err := os.WriteFile(external, []byte("external"), 0600); err != nil {
 					t.Fatal(err)
@@ -250,6 +262,7 @@ func TestWindowsReservedRejectsJunctions(t *testing.T) {
 					candidate = "aux/"
 					bad = filepath.Join(root, "aux", "junction")
 				}
+				bad = worktreeReservedPath(bad)
 				if err := os.MkdirAll(bad, 0700); err != nil {
 					t.Fatal(err)
 				}
