@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -466,4 +467,67 @@ func TestCallForwardsOuterSessionKey(t *testing.T) {
 			t.Fatalf("non-session-key tool should not receive session_key: %s", resp)
 		}
 	})
+}
+
+func TestCallChildConnectionDiscoveryIdentity(t *testing.T) {
+	s, parent := doTestServer(t)
+	t.Setenv(envHostedSessionKey, "")
+	t.Setenv(envHostedSession, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "workdir-write")
+	child, err := s.sessions.mint(s.root, roleDelegate, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := s.sessions.mint(s.root, roleLeaf, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, child)
+	for _, tc := range []struct {
+		name, key string
+		visible   bool
+	}{
+		{"connection", "", true}, {"explicit child", child, true},
+		{"explicit leaf", leaf, false}, {"invalid key", "invalid-call-key", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{}
+			if tc.key != "" {
+				args["session_key"] = tc.key
+			}
+			raw := callToolOnce(t, s, 1, "call", args)
+			if callResponseIsError(t, raw) {
+				t.Fatal(raw)
+			}
+			if slices.Contains(strings.Fields(toolText(t, raw)), "git.commit") != tc.visible {
+				t.Fatal(raw)
+			}
+			args["tool"] = "git.commit"
+			raw = callToolOnce(t, s, 1, "call", args)
+			if callResponseIsError(t, raw) == tc.visible {
+				t.Fatal(raw)
+			}
+			if tc.visible && !strings.Contains(toolText(t, raw), "inputSchema") {
+				t.Fatal(raw)
+			}
+		})
+	}
+	// A keyed tool reached through an executing envelope must still demand its key.
+	raw := callToolOnce(t, s, 1, "call", map[string]any{"tool": "todo.list", "arguments": map[string]any{}})
+	if !callResponseIsError(t, raw) || !strings.Contains(toolText(t, raw), "session_key is required") {
+		t.Fatal(raw)
+	}
+	args := map[string]any{}
+	if s.hostedSessionKey() != "" || s.hostedSessionKeyRule("todo.list", args) != "" || len(args) != 0 {
+		t.Fatal("child key granted hosted authority")
+	}
+	t.Setenv(wsagent.EnvAgentSessionKey, "")
+	raw = callToolOnce(t, s, 1, "call", map[string]any{})
+	if callResponseIsError(t, raw) || slices.Contains(strings.Fields(toolText(t, raw)), "git.commit") {
+		t.Fatal(raw)
+	}
+	raw = callToolOnce(t, s, 1, "call", map[string]any{"tool": "git.commit"})
+	if !callResponseIsError(t, raw) {
+		t.Fatal(raw)
+	}
 }
