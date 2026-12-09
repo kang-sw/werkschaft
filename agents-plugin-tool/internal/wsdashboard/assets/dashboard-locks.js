@@ -5,7 +5,12 @@
   //
   // The initial page load and /rail/events "locks" events read GET /api/locks
   // once (coalesced while a read is in flight), which syncs the pill and,
-  // while open, the timeline modal. Nothing polls.
+  // while open, the timeline modal. The lock view itself is never polled.
+  //
+  // Resource telemetry (GET /api/locks/metrics) is the one poll: scope=pill every
+  // 2 s while the page is shown and the modal is closed, scope=modal every 1.5 s
+  // while the modal is open and the page is shown. A 404/503 hides all readouts
+  // silently and backs the poll off; hiding the tab stops it at once.
   //
   // The modal (dashboard-locks-view.js) is built on first open. One 1 s timer
   // patches only live texts ([data-lk-*]) and runs only while the modal is
@@ -213,8 +218,84 @@
   }
   // --- end lk pure helpers
 
+  // --- lk telemetry pure helpers (GET /api/locks/metrics)
+  var LK_GIB = 1073741824, LK_MIB = 1048576, LK_WARM = 75, LK_HOT = 90;
+  function lkNum(n) { return typeof n === "number" && isFinite(n) ? n : null; }
+  // Load tone: calm below 75%, warm from 75%, hot from 90%.
+  function lkTone(pct) { return pct >= LK_HOT ? "hot" : pct >= LK_WARM ? "warm" : ""; }
+  function lkPctTxt(p) { return Math.round(p) + "%"; }
+  function lkFix(v) { return v < 10 ? v.toFixed(1) : String(Math.round(v)); }
+  // Bytes per second scaled to B/KB/MB/GB (1024 steps): {v, i}.
+  function lkScale(bps) {
+    var v = Math.max(0, +bps || 0), i = 0;
+    while (v >= 1024 && i < 3) { v /= 1024; i++; }
+    return { v: v, i: i };
+  }
+  // "R 12.4 · W 4.2 MB/s": both numbers share the unit of the larger one.
+  function lkIoPair(r, w) {
+    var i = lkScale(Math.max(r || 0, w || 0)).i, d = Math.pow(1024, i), f = function (x) { var v = Math.max(0, x || 0) / d; return i === 0 || v >= 100 ? String(Math.round(v)) : v.toFixed(1); };
+    return "R " + f(r) + " · W " + f(w) + " " + ["B", "KB", "MB", "GB"][i] + "/s";
+  }
+  // "10M/s": the compact combined rate on a slot row.
+  function lkRateShort(bps) {
+    var s = lkScale(bps);
+    return (s.i === 0 ? String(Math.round(s.v)) : lkFix(s.v)) + ["B", "K", "M", "G"][s.i] + "/s";
+  }
+  function lkGiB(bytes, total) {
+    var g = (bytes || 0) / LK_GIB;
+    return total && g >= 10 ? String(Math.round(g)) : g.toFixed(1);
+  }
+  // "17.0 / 32G"
+  function lkMemPair(used, total) { return lkGiB(used) + " / " + lkGiB(total, true) + "G"; }
+  function lkSlotMem(bytes) {
+    return (bytes || 0) >= LK_GIB ? ((bytes / LK_GIB).toFixed(1) + "G") : Math.round((bytes || 0) / LK_MIB) + "M";
+  }
+  function lkMemPct(m) {
+    if (!m) return null;
+    var p = lkNum(m.mem_pct);
+    if (p != null) return p;
+    return m.mem_total_bytes > 0 ? (m.mem_used_bytes || 0) / m.mem_total_bytes * 100 : null;
+  }
+  // "CPU 42.5% · RAM 17.0 / 32.0 GiB"
+  function lkMemTip(m) {
+    var c = lkNum(m && m.cpu_pct);
+    return (c != null ? "CPU " + c.toFixed(1) + "% · " : "") + "RAM " + ((m.mem_used_bytes || 0) / LK_GIB).toFixed(1) + " / " + ((m.mem_total_bytes || 0) / LK_GIB).toFixed(1) + " GiB";
+  }
+  function lkIsKo() { return String(document.documentElement.lang || "").toLowerCase().indexOf("ko") === 0; }
+  function lkL(ko, en) { return lkIsKo() ? ko : en; }
+  function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
+  // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
+  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {};
+  function lkSeriesCollect() {
+    if (!lk.open || document.hidden) return;
+    var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
+    Object.keys(hosts).forEach(function (id) {
+      var m = hosts[id], ring = lkSeries[id] || [];
+      if (Array.isArray(m.series)) ring = m.series.slice();
+      else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { return j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
+        var ts = Date.parse(m.sampled_at) || now;
+        if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
+      }
+      lkSeries[id] = ring.filter(function (p) { return p === null || p.ts >= now - LK_SERIES_MS && p.ts <= now; }).slice(-57601);
+    });
+  }
+  function lkSeriesPath(series, key, b, ceiling, area) {
+    var out = "", prev = null, open = false, lastX = 0;
+    function close() { if (open && area) out += " L" + lastX + ",100 Z"; open = false; }
+    series.forEach(function (p) {
+      if (!p || p.ts < b.viewStart || p.ts > b.viewEnd || lkNum(p[key]) == null) { close(); prev = null; return; }
+      if (prev && p.ts - prev.ts > LK_GAP_MS) close();
+      var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
+      out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
+      open = true; lastX = x; prev = p;
+    });
+    close(); return out;
+  }
+  // --- end lk telemetry pure helpers
+
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
+  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -239,8 +320,121 @@
     var v = lk.view, label = lkPillLabel(v && v.summary), lbl = lkTrig.querySelector(".lk-label");
     lkAttr(lkTrig, "data-state", lkPillState(v));
     if (lbl && lbl.textContent !== label) lbl.textContent = label;
-    var tip = lkT("js.lk.title") + " (`) — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading"));
+    var tip = lkT("js.lk.title") + " (`) — " + (v ? (v.error ? lkT("js.lk.fail", v.error) : lkSumText(v.summary)) : lkT("js.lk.loading")), L = lkPillMetrics();
+    if (L) tip += "\n" + lkMemTip(L);
     if (lkTrig.title !== tip) { lkTrig.title = tip; lkTrig.setAttribute("aria-label", tip); }
+    lkTelePill(L);
+  }
+
+  // The local readout of the pill, or null (collector 404/503, unavailable
+  // host): the pill then shows no telemetry at all.
+  function lkPillMetrics() {
+    var m = lk.metrics, L = m && (m.local || m.hosts && m.hosts.local);
+    return L && (L.status || "ok") === "ok" && lkNum(L.cpu_pct) != null ? L : null;
+  }
+  // Built once, hidden until the first good sample: `CPU 42% | MEM 53%`.
+  function lkTeleInit() {
+    if (!lkTrig || lkTrig.querySelector(".lk-tele")) return;
+    var t = lkEl("span", "lk-tele");
+    t.hidden = true;
+    t.setAttribute("aria-hidden", "true");
+    ["cpu", "mem"].forEach(function (k, i) {
+      if (i) t.appendChild(lkEl("i", "lk-tele-sep"));
+      var it = t.appendChild(lkEl("span", "lk-tele-it"));
+      it.setAttribute("data-k", k);
+      it.appendChild(lkEl("span", "lk-tele-lbl", k === "cpu" ? "CPU" : "MEM"));
+      it.appendChild(lkEl("span", "lk-tele-v"));
+    });
+    lkTrig.appendChild(t);
+  }
+  function lkTelePill(L) {
+    var t = lkTrig && lkTrig.querySelector(".lk-tele");
+    if (!t) return;
+    if (t.hidden !== !L) t.hidden = !L;
+    if (!L) return;
+    var vals = { cpu: L.cpu_pct, mem: lkMemPct(L) };
+    ["cpu", "mem"].forEach(function (k) {
+      var it = t.querySelector('[data-k="' + k + '"]'), p = vals[k];
+      if (p == null) { lkSetText(it.lastChild, "—"); lkAttr(it, "data-tone", ""); return; }
+      lkSetText(it.lastChild, lkPctTxt(p));
+      lkAttr(it, "data-tone", lkTone(p));
+    });
+  }
+
+  // Applies a fresh (or cleared) lk.metrics to the pill and, while open, the modal.
+  function lkMetricsApply() {
+    lkTrigSync();
+    var E = lk.E;
+    if (!lk.open || !E) return;
+    lkMetricsPatch();
+  }
+  function lkPlainObject(v) {
+    if (!v || Object.prototype.toString.call(v) !== "[object Object]") return false;
+    var proto = Object.getPrototypeOf(v);
+    return proto === null || Object.getPrototypeOf(proto) === null;
+  }
+  function lkMetricsValid(m) {
+    function numbers(o, keys) { return keys.every(function (k) { return o[k] == null || lkNum(o[k]) != null; }); }
+    function host(h) {
+      if (!lkPlainObject(h) || !numbers(h, ["cpu_pct", "mem_pct", "mem_used_bytes", "mem_total_bytes", "disk_read_bps", "disk_write_bps"])) return false;
+      if (h.slots !== undefined && (!lkPlainObject(h.slots) || !Object.keys(h.slots).every(function (k) {
+        return lkPlainObject(h.slots[k]) && numbers(h.slots[k], ["cpu_pct", "mem_bytes", "io_read_bps", "io_write_bps", "procs"]);
+      }))) return false;
+      if (h.external_active !== undefined && (!Array.isArray(h.external_active) || !h.external_active.every(function (x) { return typeof x === "string" || lkPlainObject(x); }))) return false;
+      var prev = -Infinity;
+      if (h.series !== undefined && (!Array.isArray(h.series) || !h.series.every(function (p) {
+        if (!lkPlainObject(p) || !["ts", "cpu_pct", "mem_pct", "disk_read_bps", "disk_write_bps"].every(function (k) { return lkNum(p[k]) != null; }) || p.ts < prev) return false;
+        prev = p.ts; return true;
+      }))) return false;
+      return true;
+    }
+    return lkPlainObject(m) && (m.local !== undefined || m.hosts !== undefined) &&
+      (m.local === undefined || host(m.local)) &&
+      (m.hosts === undefined || lkPlainObject(m.hosts) && Object.keys(m.hosts).every(function (id) { return host(m.hosts[id]); }));
+  }
+  function lkMetricsWindow(span) {
+    return span <= 900000 ? "15m" : span <= 3600000 ? "1h" : span <= 21600000 ? "6h" : "24h";
+  }
+  // One request at a time; a changed preset queues the latest window behind it.
+  // 404 backs off for 5 min; other failures back off for 15 s, without logging.
+  function lkMetricsLoad(scope) {
+    var win = scope === "modal" ? lkMetricsWindow(lk.span) : "";
+    if (lk.mBusy) { if (scope === "modal" && win !== lk.mWindow) lk.mAgain = true; return; }
+    if (Date.now() < lk.mHold) return;
+    lk.mBusy = true; lk.mWindow = win; lk.mAgain = false;
+    var url = "/api/locks/metrics?scope=" + scope + (win ? "&window=" + win : "");
+    return Promise.resolve().then(function () {
+      return fetch(url, { credentials: "same-origin", cache: "no-store" });
+    }).then(function (r) {
+      if (!r.ok) { var e = new Error(String(r.status)); e.status = r.status; throw e; }
+      return r.json();
+    }).then(function (m) {
+      if (!lkMetricsValid(m)) throw new Error("bad metrics");
+      lk.metrics = m;
+      lkMetricsApply();
+      lk.mHold = 0;
+    }).catch(function (e) {
+      lk.metrics = null;
+      // An obsolete response must not delay the newer preset queued behind it.
+      var superseded = lk.mAgain && lk.open && !document.hidden && lkMetricsWindow(lk.span) !== win;
+      lk.mHold = superseded ? 0 : Date.now() + (e && e.status === 404 ? 300000 : 15000);
+      // Clearing telemetry must also survive a failed DOM application.
+      try { lkMetricsApply(); } catch (x) {}
+    }).then(function () {
+      lk.mBusy = false;
+      var again = lk.mAgain; lk.mAgain = false;
+      if (again && lk.open && !document.hidden) return lkMetricsLoad("modal");
+    });
+  }
+  // Polls only while the page is shown: the pill at 2 s with the modal closed,
+  // the modal scope at 1.5 s with it open. Either stops the moment it is hidden.
+  function lkMetricsSync() {
+    var vis = !document.hidden;
+    var wantP = vis && !!lkTrig && !lk.open, wantM = vis && !!lkTrig && lk.open;
+    if (wantP && !lk.mP) { lk.mP = setInterval(function () { lkMetricsLoad("pill"); }, 2000); lkMetricsLoad("pill"); }
+    else if (!wantP && lk.mP) { clearInterval(lk.mP); lk.mP = 0; }
+    if (wantM && !lk.mM) { lk.mM = setInterval(function () { lkMetricsLoad("modal"); }, 1500); lkMetricsLoad("modal"); }
+    else if (!wantM && lk.mM) { clearInterval(lk.mM); lk.mM = 0; }
   }
 
   function lkOnRailEvent(ev) {
@@ -311,6 +505,7 @@
     lkRender();
     lkLoad();
     lkTimerSync();
+    lkMetricsSync();
     try { lk.E.modal.focus({ preventScroll: true }); } catch (x) {}
   }
   function lkClose(refocus) {
@@ -323,10 +518,11 @@
     lk.E.backdrop.hidden = true;
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();
+    lkMetricsSync();
     if (refocus) lkTrig.focus();
   }
 
-  // The only repeating work: a 1 s text patch while open and shown. Geometry
+  // The modal text timer patches at 1 s while open and shown. Geometry
   // (NOW, bars) is re-laid every 30 ticks unless a hold, a drag or a coast is in progress.
   // A paused view (lk.follow false) keeps its own lk.start through every tick
   // and re-read; only the NOW button or panning back to the live edge resumes.
@@ -364,8 +560,11 @@
   }
 
   if (lkTrig) {
+    lkTeleInit();
     lkTrigSync();
     lkLoad();
+    lkMetricsSync();
+    document.addEventListener("visibilitychange", lkMetricsSync);
     lkTrig.addEventListener("click", function (e) {
       e.preventDefault();
       if (lk.open) lkClose(false); else lkOpen();
