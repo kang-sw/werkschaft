@@ -296,3 +296,10 @@ func TestLocksTimelineShortcutBrowser(t *testing.T) {
 	t.Setenv("WS_LOCKS_SHORTCUT_ONLY", "1")
 	TestLocksTimelineBrowser(t)
 }
+
+// TestLocksTelemetryBrowser exercises the real renderer against optional
+// collector fixtures, including computed visibility on 404 and failed refresh.
+func TestLocksTelemetryBrowser(t *testing.T) {
+	t.Setenv("WS_LOCKS_TELEMETRY_ONLY", "1")
+	TestLocksTimelineBrowser(t)
+}

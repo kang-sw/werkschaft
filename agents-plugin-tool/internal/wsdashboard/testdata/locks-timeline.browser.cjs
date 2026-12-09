@@ -33,28 +33,32 @@ const IDLE = { rev: 1, can_fence: true, summary: { active: 0, remote_active: 0, 
     { id: 'builder', name: 'builder', domain: 'remote', status: 'idle', slots: [{ key: 'heavy', lane: 'heavy' }, { key: 'light', lane: 'light' }] }],
   active: [], queued: [], history: [] };
 
-async function openPage(browser, { theme, vp, idle }) {
+async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
   const context = await browser.newContext({ viewport: VP[vp], colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
-  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: 'en', url: base }]);
+  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: lang, url: base }]);
   await context.addInitScript(() => {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     // Track the modal text timer; metrics cadence is covered by the Node suite.
-    const T = window.__lkTimers = { set: 0, live: new Set() };
+    const T = window.__lkTimers = { set: 0, live: new Set(), metrics: new Map() };
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = function (fn, ms, ...rest) {
       const id = si.call(this, fn, ms, ...rest);
       if (fn && fn.name === 'lkTick') { T.set++; T.live.add(id); }
+      if (fn && String(fn).includes('lkMetricsLoad(')) T.metrics.set(id, fn);
       return id;
     };
-    window.clearInterval = function (id) { T.live.delete(id); return ci.call(this, id); };
+    window.clearInterval = function (id) { T.live.delete(id); T.metrics.delete(id); return ci.call(this, id); };
   });
   const posts = [], reads = [];
   await context.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== base) return route.abort();
     if (idle && url.pathname === '/api/locks' && req.method() === 'GET') return route.fulfill({ json: IDLE, headers: { 'Cache-Control': 'no-store' } });
+    if (metrics && url.pathname === '/api/locks/metrics') {
+      return route.fulfill({ status: metrics.status, json: metrics.payload || {}, headers: { 'Cache-Control': 'no-store' } });
+    }
     return route.continue();
   });
   const page = await context.newPage();
@@ -590,6 +594,86 @@ async function liveRun(browser) {
   } finally { await context.close(); }
 }
 
+// Real production metrics -> modal/SVG/pill path, with route fixtures replacing
+// only the optional collector. Poll callbacks are captured above so transitions
+// wait for rendered state rather than sleeping for a cadence.
+async function telemetryRun(browser, theme) {
+  const metrics = { status: 404 };
+  const { context, page, errors } = await openPage(browser, { theme, vp: 'desktop', idle: true, metrics, lang: 'de' });
+  const pill = page.locator('.lk-tele');
+  const hiddenPill = async () => {
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.lk-tele');
+      return el && el.hidden && getComputedStyle(el).display === 'none';
+    });
+    assert.equal(await pill.isVisible(), false);
+    assert.equal(await pill.locator('.lk-tele-v').allTextContents().then(a => a.join('')), '', 'no stale percentages on failure');
+  };
+  const poll = () => page.evaluate(() => {
+    if (!window.__lkTimers.metrics.size) throw Error('metrics poll not installed');
+    for (const fn of window.__lkTimers.metrics.values()) fn();
+  });
+  try {
+    await hiddenPill(); // Initial 404 on >760px must not render "| CPU MEM".
+    const now = Date.now(), series = Array.from({ length: 17280 }, (_, i) => ({
+      ts: now - 86400000 + i * 5000, cpu_pct: 25 + i % 50, mem_pct: 45 + i % 20,
+      disk_read_bps: (i % 10) * 1048576, disk_write_bps: 1048576,
+    }));
+    metrics.status = 200;
+    metrics.payload = { hosts: {
+      local: { status: 'ok', cpu_pct: 42, mem_pct: 53, mem_used_bytes: 17 * 1073741824,
+        mem_total_bytes: 32 * 1073741824, disk_read_bps: 1048576, disk_write_bps: 2097152,
+        sampled_at: new Date(now).toISOString(), series },
+      builder: { status: 'ok', cpu_pct: 62, mem_pct: 71, series },
+    } };
+    await page.reload(); // New page retries the optional collector after initial-404 backoff.
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '42%');
+    assert.equal(await pill.isVisible(), true);
+    assert.deepEqual(await pill.locator('.lk-tele-v').allTextContents(), ['42%', '53%']);
+    await openModal(page);
+    const host = page.locator('.lk-host-group[data-host="local"]');
+    await page.waitForFunction(() => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu')?.getAttribute('d')?.includes('L'));
+    for (const id of ['local', 'builder']) {
+      const g = page.locator('.lk-host-group[data-host="' + id + '"]');
+      for (const k of ['area', 'cpu', 'mem', 'io']) {
+        const d = await g.locator('.lk-graph-' + k).getAttribute('d');
+        assert.match(d, /M[-\d.]+,[-\d.]+.*L/, id + ' ' + k + ' real SVG');
+        assert.doesNotMatch(d, /NaN|Infinity/);
+        assert.ok((d.match(/[ML]/g) || []).length < 16000, 'full-day history produces bounded vertices');
+      }
+    }
+    assert.equal(await host.locator('.lk-m-cpu .lk-m-v').textContent(), '42%');
+    assert.equal(await host.locator('.lk-m-mem .lk-m-v').textContent(), '53%');
+    assert.equal(await host.locator('.lk-m-mem em').textContent(), 'RAM', 'German telemetry uses the registered locale table');
+    assert.match(await host.locator('.lk-host-tele').getAttribute('title'), /Datenträger/);
+    const oldPath = await host.locator('.lk-graph-cpu').getAttribute('d');
+    await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
+    await page.waitForFunction(old => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu').getAttribute('d') !== old, oldPath);
+    const track = host.locator('.lk-host-graph-track');
+    await track.hover({ position: { x: (await track.boundingBox()).width / 2, y: 20 } });
+    await page.waitForFunction(() => document.querySelector('.lk-graph-tip:not([hidden])')?.textContent.includes('Datenträger'));
+    // A changed successful payload must patch values and curve without a window change.
+    metrics.payload.hosts.local = { ...metrics.payload.hosts.local, cpu_pct: 96, series: series.map(p => ({ ...p, cpu_pct: 96 })) };
+    const secondPath = await host.locator('.lk-graph-cpu').getAttribute('d');
+    await poll();
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '96%');
+    assert.notEqual(await host.locator('.lk-graph-cpu').getAttribute('d'), secondPath);
+    metrics.status = 500;
+    await poll();
+    await hiddenPill();
+    assert.equal(await page.locator('.lk-host-graph-row').first().isVisible(), false);
+    // A successful sample followed specifically by 404 also clears and hides.
+    metrics.status = 200;
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.lk-tele-v')?.textContent === '96%');
+    metrics.status = 404;
+    await poll();
+    await hiddenPill();
+    assert.deepEqual(errors, [], 'telemetry has no page errors');
+    console.log('PASS locks telemetry ' + theme + ': 24h SVG, window switch, hover, localized metrics, pill, initial 404 and success -> 500/404');
+  } finally { await context.close(); }
+}
+
 async function mockupShots(browser) {
   if (!mockup || !shots) return;
   for (const s of ['default', 'timeout-fetch', 'idle', 'mobile']) {
@@ -606,6 +690,11 @@ async function mockupShots(browser) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.WS_LOCKS_TELEMETRY_ONLY) {
+      await telemetryRun(browser, 'dark');
+      await telemetryRun(browser, 'light');
+      return;
+    }
     if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
       const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
       try { assert.deepEqual(errors, [], 'shortcut initialization'); await checkShortcut(page); await checkConversationShortcut(page); assert.deepEqual(errors, []); }

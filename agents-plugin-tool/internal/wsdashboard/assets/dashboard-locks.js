@@ -234,7 +234,7 @@
   // "R 12.4 · W 4.2 MB/s": both numbers share the unit of the larger one.
   function lkIoPair(r, w) {
     var i = lkScale(Math.max(r || 0, w || 0)).i, d = Math.pow(1024, i), f = function (x) { var v = Math.max(0, x || 0) / d; return i === 0 || v >= 100 ? String(Math.round(v)) : v.toFixed(1); };
-    return "R " + f(r) + " · W " + f(w) + " " + ["B", "KB", "MB", "GB"][i] + "/s";
+    return lkT("js.lk.tele.io.pair", f(r), f(w), ["B", "KB", "MB", "GB"][i]);
   }
   // "10M/s": the compact combined rate on a slot row.
   function lkRateShort(bps) {
@@ -256,16 +256,14 @@
     if (p != null) return p;
     return m.mem_total_bytes > 0 ? (m.mem_used_bytes || 0) / m.mem_total_bytes * 100 : null;
   }
-  // "CPU 42.5% · RAM 17.0 / 32.0 GiB"
   function lkMemTip(m) {
     var c = lkNum(m && m.cpu_pct);
-    return (c != null ? "CPU " + c.toFixed(1) + "% · " : "") + "RAM " + ((m.mem_used_bytes || 0) / LK_GIB).toFixed(1) + " / " + ((m.mem_total_bytes || 0) / LK_GIB).toFixed(1) + " GiB";
+    return lkT("js.lk.tele.host.tip", c == null ? "—" : c.toFixed(1) + "%",
+      ((m.mem_used_bytes || 0) / LK_GIB).toFixed(1), ((m.mem_total_bytes || 0) / LK_GIB).toFixed(1));
   }
-  function lkIsKo() { return String(document.documentElement.lang || "").toLowerCase().indexOf("ko") === 0; }
-  function lkL(ko, en) { return lkIsKo() ? ko : en; }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
   // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
-  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {};
+  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkCollectedMetrics = null;
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
     var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
@@ -277,14 +275,104 @@
         if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
       }
       lkSeries[id] = ring.filter(function (p) { return p === null || p.ts >= now - LK_SERIES_MS && p.ts <= now; }).slice(-57601);
+      lkSeriesIndexed(lkSeries[id]);
     });
   }
-  function lkSeriesPath(series, key, b, ceiling, area) {
+  // Build a bounded min/max pyramid once per response, never during gestures.
+  // Buckets retain extrema; a separate ordered edge index retains every gap
+  // boundary, including flat segments that would otherwise lose all vertices.
+  var LK_GRAPH_KEYS = ["cpu_pct", "mem_pct", "io"];
+  function lkSeriesEnvelope(points) {
+    if (points.length <= 2) return points;
+    var keep = [points[0], points[points.length - 1]];
+    LK_GRAPH_KEYS.forEach(function (key) {
+      var lo = null, hi = null;
+      points.forEach(function (p) {
+        if (lkNum(p[key]) == null) return;
+        if (!lo || p[key] < lo[key]) lo = p;
+        if (!hi || p[key] > hi[key]) hi = p;
+      });
+      if (lo) keep.push(lo, hi);
+    });
+    return keep.sort(function (a, b) { return a._lkIndex - b._lkIndex; }).filter(function (p, i, a) { return !i || p !== a[i - 1]; });
+  }
+  function lkSeriesIndexed(series) {
+    var cached = lkSeriesCache.get(series);
+    if (cached) return cached;
+    var points = [], prev = null, segments = { cpu_pct: 0, mem_pct: 0, io: 0 };
+    series.forEach(function (p) {
+      if (!p) { prev = null; return; }
+      var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: points.length, _lkSegments: {} });
+      LK_GRAPH_KEYS.forEach(function (key) {
+        if (!prev || p.ts - prev.ts > LK_GAP_MS || lkNum(prev[key]) == null || lkNum(q[key]) == null) segments[key]++;
+        q._lkSegments[key] = segments[key];
+      });
+      points.push(q); prev = q;
+    });
+    var levels = [points.map(function (p) { return [p]; })], level = levels[0];
+    while (level.length > 1) {
+      var next = [];
+      for (var i = 0; i < level.length; i += 2) next.push(lkSeriesEnvelope(level[i].concat(level[i + 1] || [])));
+      levels.push(next); level = next;
+    }
+    var edges = [];
+    for (var j = 1; j < points.length; j++) {
+      var before = points[j - 1], after = points[j];
+      if (!LK_GRAPH_KEYS.some(function (key) { return before._lkSegments[key] !== after._lkSegments[key]; })) continue;
+      if (edges[edges.length - 1] !== before) edges.push(before);
+      edges.push(after);
+    }
+    cached = { points: points, levels: levels, edges: edges };
+    lkSeriesCache.set(series, cached);
+    return cached;
+  }
+  function lkSeriesLower(points, ts, after) {
+    var lo = 0, hi = points.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >>> 1;
+      if (points[mid].ts < ts || after && points[mid].ts === ts) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  // O(log(samples) + pixels + visible segment boundaries), with one outside
+  // point at each viewport edge. Neither index scans history during gestures.
+  function lkSeriesWindow(series, b, pixels) {
+    var index = lkSeriesIndexed(series), points = index.points, n = points.length;
+    var lo = lkSeriesLower(points, b.viewStart, false), hi = lkSeriesLower(points, b.viewEnd, true);
+    var out = [], size = 1, level = 0, budget = Math.max(1, Math.ceil(pixels));
+    while (size * 2 <= (hi - lo) / budget) { size *= 2; level++; }
+    if (lo) out.push(points[lo - 1]);
+    for (var i = lo; i < hi;) {
+      var step = size, lev = level;
+      while (i % step || i + step > hi) { step /= 2; lev--; }
+      Array.prototype.push.apply(out, index.levels[lev][i / step]);
+      i += step;
+    }
+    if (hi < n) out.push(points[hi]);
+    // Extrema alone can omit an entire constant-valued interval between gaps.
+    // Merge its exact endpoints from the edge index without sorting or scanning
+    // off-screen boundaries. Rendering every interval costs its own endpoints.
+    var edges = index.edges, from = lkSeriesLower(edges, b.viewStart, false), end = lkSeriesLower(edges, b.viewEnd, true);
+    if (from === end) return out;
+    var merged = [], at = 0;
+    while (at < out.length || from < end) {
+      var left = out[at], right = from < end ? edges[from] : null;
+      if (!right || left && left._lkIndex < right._lkIndex) merged.push(out[at++]);
+      else { merged.push(edges[from++]); if (left === right) at++; }
+    }
+    return merged;
+  }
+  function lkSeriesNearest(series, ts) {
+    var points = lkSeriesIndexed(series).points, i = lkSeriesLower(points, ts, false);
+    return i === 0 ? points[0] : i === points.length || ts - points[i - 1].ts <= points[i].ts - ts ? points[i - 1] : points[i];
+  }
+  function lkSeriesPath(series, key, b, ceiling, area, edges) {
     var out = "", prev = null, open = false, lastX = 0;
     function close() { if (open && area) out += " L" + lastX + ",100 Z"; open = false; }
     series.forEach(function (p) {
-      if (!p || p.ts < b.viewStart || p.ts > b.viewEnd || lkNum(p[key]) == null) { close(); prev = null; return; }
-      if (prev && p.ts - prev.ts > LK_GAP_MS) close();
+      if (!p || !edges && (p.ts < b.viewStart || p.ts > b.viewEnd) || lkNum(p[key]) == null) { close(); prev = null; return; }
+      if (prev && (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > LK_GAP_MS)) close();
       var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
       out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
       open = true; lastX = x; prev = p;
@@ -342,7 +430,7 @@
       if (i) t.appendChild(lkEl("i", "lk-tele-sep"));
       var it = t.appendChild(lkEl("span", "lk-tele-it"));
       it.setAttribute("data-k", k);
-      it.appendChild(lkEl("span", "lk-tele-lbl", k === "cpu" ? "CPU" : "MEM"));
+      it.appendChild(lkEl("span", "lk-tele-lbl", lkT(k === "cpu" ? "js.lk.tele.cpu" : "js.lk.tele.mem")));
       it.appendChild(lkEl("span", "lk-tele-v"));
     });
     lkTrig.appendChild(t);
@@ -351,7 +439,13 @@
     var t = lkTrig && lkTrig.querySelector(".lk-tele");
     if (!t) return;
     if (t.hidden !== !L) t.hidden = !L;
-    if (!L) return;
+    if (!L) {
+      ["cpu", "mem"].forEach(function (k) {
+        var it = t.querySelector('[data-k="' + k + '"]');
+        lkSetText(it.lastChild, ""); lkAttr(it, "data-tone", "");
+      });
+      return;
+    }
     var vals = { cpu: L.cpu_pct, mem: lkMemPct(L) };
     ["cpu", "mem"].forEach(function (k) {
       var it = t.querySelector('[data-k="' + k + '"]'), p = vals[k];

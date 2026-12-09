@@ -391,7 +391,7 @@
   function lkMetricsPatch() {
     var E = lk.E;
     if (!E) return;
-    lkSeriesCollect();
+    if (lkCollectedMetrics !== lk.metrics) { lkSeriesCollect(); lkCollectedMetrics = lk.metrics; }
     E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
       var hm = lkHostM(g.getAttribute("data-host"));
       g.querySelector(".lk-host-graph-row").hidden = !hm;
@@ -416,16 +416,16 @@
     el.textContent = "";
     el.setAttribute("data-kind", kind);
     if (kind === "ok") {
-      var cpu = lkMChip(el, "cpu", "CPU"), mem = lkMChip(el, "mem", "MEM");
+      var cpu = lkMChip(el, "cpu", lkT("js.lk.tele.cpu")), mem = lkMChip(el, "mem", lkT("js.lk.tele.mem"));
       lkMBar(cpu);
       mem.insertBefore(lkEl("span", "lk-m-sub"), mem.querySelector(".lk-m-bar") || null);
       lkMBar(mem);
-      lkMChip(el, "io", "IO");
+      lkMChip(el, "io", lkT("js.lk.tele.io"));
       var x = el.appendChild(lkEl("span", "lk-m-ext"));
       x.hidden = true;
     } else if (kind === "connecting") {
       el.appendChild(lkEl("i", "lk-m-pulse"));
-      el.appendChild(lkEl("span", "lk-m-state", lkL("SSH 연결 중…", "Connecting…")));
+      el.appendChild(lkEl("span", "lk-m-state", lkT("js.lk.tele.connecting")));
     } else {
       el.appendChild(lkEl("span", "lk-m-na", "—"));
     }
@@ -438,9 +438,9 @@
     if (el.hidden) el.hidden = false;
     var st = hm.status || "ok", kind = st === "ok" ? "ok" : st === "connecting" ? "connecting" : "na", tip;
     if (el.getAttribute("data-kind") !== kind) lkTeleHostBuild(el, kind);
-    if (kind === "connecting") tip = lkL("SSH 연결 중…", "Connecting over SSH…");
+    if (kind === "connecting") tip = lkT("js.lk.tele.connecting.tip");
     else if (kind === "na") {
-      tip = hm.error || hm.unavailable_reason || st;
+      tip = hm.error || hm.unavailable_reason || lkT(st === "error" ? "js.lk.tele.error" : "js.lk.tele.unavailable");
       lkAttr(el, "data-state", st);
     } else {
       var cpuP = lkNum(hm.cpu_pct), memP = lkMemPct(hm), cc = el.querySelector(".lk-m-cpu"), mc = el.querySelector(".lk-m-mem"), ic = el.querySelector(".lk-m-io");
@@ -455,15 +455,15 @@
       lkSetText(ic.querySelector(".lk-m-v"), dis ? "—" : lkIoPair(hm.disk_read_bps, hm.disk_write_bps));
       var ex = hm.external_active && hm.external_active.length || 0, xe = el.querySelector(".lk-m-ext");
       if (xe.hidden !== !ex) xe.hidden = !ex;
-      if (ex) { lkSetText(xe, "EXT " + ex); xe.title = lkL("외부에서 시작된 원격 락 " + ex + "개", ex + " externally started remote lock(s)"); }
-      tip = lkMemTip(hm) + " (" + (memP == null ? "—" : memP.toFixed(1) + "%") + ")" + (dis ? " · Disk: " + dis : " · Disk " + lkIoPair(hm.disk_read_bps, hm.disk_write_bps)) + (hm.sampled_at ? " · " + lkL("샘플", "sampled") + " " + String(hm.sampled_at).replace(/^.*T/, "").replace(/Z$/, "") : "");
+      if (ex) { lkSetText(xe, lkT("js.lk.tele.external.count", ex)); xe.title = lkT("js.lk.tele.external.count.tip", ex); }
+      tip = lkMemTip(hm) + " (" + (memP == null ? "—" : memP.toFixed(1) + "%") + ") · " + lkT("js.lk.tele.disk", dis || lkIoPair(hm.disk_read_bps, hm.disk_write_bps)) + (hm.sampled_at ? " · " + lkT("js.lk.tele.sampled", String(hm.sampled_at).replace(/^.*T/, "").replace(/Z$/, "")) : "");
     }
     if (el.title !== tip) el.title = tip;
   }
-  var LK_REASON = { access_denied: ["권한 제한", "Restricted"], job_breakaway: ["breakaway", "breakaway"] };
+  var LK_REASON = { access_denied: "js.lk.tele.restricted", job_breakaway: "js.lk.tele.breakaway" };
   function lkReasonTip(r) {
-    if (r === "access_denied") return lkL("관리자 권한으로 실행된 프로세스라 JobObject 메트릭을 읽을 수 없습니다.", "Elevated holder: its JobObject metrics are not readable (access denied).");
-    if (r === "job_breakaway") return lkL("작업이 JobObject에서 분리(breakaway)되어 슬롯 단위 메트릭을 수집할 수 없습니다.", "The job broke away from its JobObject, so per-slot metrics cannot be collected.");
+    if (r === "access_denied") return lkT("js.lk.tele.restricted.tip");
+    if (r === "job_breakaway") return lkT("js.lk.tele.breakaway.tip");
     return r;
   }
   function lkSlotMetric(hm, key, lane, idx) {
@@ -478,7 +478,7 @@
   }
   function lkTeleSlotBuild(el) {
     el.textContent = "";
-    el.appendChild(lkEl("span", "lk-sm-ext", "EXT")).hidden = true;
+    el.appendChild(lkEl("span", "lk-sm-ext", lkT("js.lk.tele.external"))).hidden = true;
     el.appendChild(lkEl("span", "lk-sm lk-sm-cpu")).hidden = true;
     el.appendChild(lkEl("span", "lk-sm lk-sm-mem")).hidden = true;
     el.appendChild(lkEl("span", "lk-sm lk-sm-io")).hidden = true;
@@ -493,7 +493,7 @@
     var q = function (c) { return el.querySelector("." + c); }, ext = lkIsExt(hm, sm, it && it.it, key), reason = sm && (sm.unavailable_reason || (sm.breakaway ? "job_breakaway" : ""));
     var show = function (n, on) { if (n.hidden !== !on) n.hidden = !on; };
     show(q("lk-sm-ext"), ext);
-    q("lk-sm-ext").title = lkL("외부에서 시작된 원격 락", "Started externally on this remote host");
+    q("lk-sm-ext").title = lkT("js.lk.tele.external.tip");
     var cpu = q("lk-sm-cpu"), mem = q("lk-sm-mem"), io = q("lk-sm-io"), pr = q("lk-sm-p"), na = q("lk-sm-na");
     if (!sm) { [cpu, mem, io, pr, na].forEach(function (n) { show(n, false); }); show(el, ext); el.title = ""; return; }
     show(el, true);
@@ -501,7 +501,7 @@
       [cpu, mem, io, pr].forEach(function (n) { show(n, false); });
       show(na, true);
       var rr = LK_REASON[reason];
-      lkSetText(na, "— " + (rr ? lkL(rr[0], rr[1]) : ""));
+      lkSetText(na, "— " + (rr ? lkT(rr) : ""));
       var tip = lkReasonTip(reason);
       if (el.title !== tip) el.title = tip;
       return;
@@ -512,10 +512,10 @@
     lkAttr(cpu, "data-tone", c == null ? "" : lkTone(c));
     lkSetText(mem, lkSlotMem(sm.mem_bytes));
     lkSetText(io, lkRateShort((sm.io_read_bps || 0) + (sm.io_write_bps || 0)));
-    lkSetText(pr, (sm.procs || 0) + "p");
+    lkSetText(pr, lkT("js.lk.tele.procs", sm.procs || 0));
     [cpu, mem, io].forEach(function (n) { show(n, true); });
     show(pr, !!sm.procs);
-    var tip2 = "CPU · Memory · Disk IO: CPU " + (c == null ? "—" : c.toFixed(1) + "%") + " · RAM " + ((sm.mem_bytes || 0) / LK_GIB).toFixed(2) + " GiB · " + lkIoPair(sm.io_read_bps, sm.io_write_bps) + " · " + (sm.procs || 0) + " " + lkL("프로세스", "procs");
+    var tip2 = lkT("js.lk.tele.slot.tip", c == null ? "—" : c.toFixed(1) + "%", ((sm.mem_bytes || 0) / LK_GIB).toFixed(2), lkIoPair(sm.io_read_bps, sm.io_write_bps), sm.procs || 0);
     if (el.title !== tip2) el.title = tip2;
   }
   // --- end telemetry readouts
@@ -539,27 +539,26 @@
       var path = document.createElementNS(svg.namespaceURI, "path");
       path.setAttribute("class", "lk-graph-" + k); if (k === "area") path.style.fill = "url(#" + gradientId + ")"; svg.appendChild(path);
     });
-    if (h.domain === "remote") track.appendChild(lkEl("span", "lk-graph-note", lkL("잡 실행 구간만 수집", "Collected during jobs only")));
+    if (h.domain === "remote") track.appendChild(lkEl("span", "lk-graph-note", lkT("js.lk.tele.jobs.only")));
     var cross = track.appendChild(lkEl("div", "lk-graph-cross")), tip = track.appendChild(lkEl("div", "lk-graph-tip"));
     cross.hidden = tip.hidden = true;
     track.addEventListener("pointermove", function (e) {
       var rect = track.getBoundingClientRect(), frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      var ts = b.viewStart + frac * b.total, series = lkSeries[h.id] || [], nearest = null;
-      series.forEach(function (p) { if (p && (!nearest || Math.abs(p.ts - ts) < Math.abs(nearest.ts - ts))) nearest = p; });
+      var ts = b.viewStart + frac * b.total, nearest = lkSeriesNearest(lkSeries[h.id] || [], ts);
       cross.hidden = tip.hidden = false; cross.style.left = frac * 100 + "%";
-      lkSetText(tip, lkClock(ts, true) + " · " + (nearest && Math.abs(nearest.ts - ts) <= LK_GAP_MS / 2 ? "CPU " + nearest.cpu_pct.toFixed(1) + "% · MEM " + (nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1)) + "% · Disk " + lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps) : lkL("미연결 (잡 없음)", "Disconnected (no job)")));
+      lkSetText(tip, lkClock(ts, true) + " · " + (nearest && Math.abs(nearest.ts - ts) <= LK_GAP_MS / 2 ? lkT("js.lk.tele.hover", nearest.cpu_pct.toFixed(1), nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1), lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps)) : lkT("js.lk.tele.disconnected")));
     });
     track.addEventListener("pointerleave", function () { cross.hidden = tip.hidden = true; });
   }
   function lkGraphPatch(g) {
     var track = g.querySelector(".lk-host-graph-track");
     if (!track) return;
-    var b = track._lkView, series = (lkSeries[g.getAttribute("data-host")] || []).map(function (p) { return p && Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0) }); });
+    var b = track._lkView, series = lkSeriesWindow(lkSeries[g.getAttribute("data-host")] || [], b, lk.tw || 1000);
     var maxIO = 50 * LK_MIB;
     series.forEach(function (p) { if (p && p.ts >= b.viewStart && p.ts <= b.viewEnd) maxIO = Math.max(maxIO, p.io); });
     maxIO = Math.ceil(maxIO / (50 * LK_MIB)) * 50 * LK_MIB;
     ["area", "cpu", "mem", "io"].forEach(function (k) {
-      lkAttr(track.querySelector(".lk-graph-" + k), "d", lkSeriesPath(series, k === "mem" ? "mem_pct" : k === "io" ? "io" : "cpu_pct", b, k === "io" ? maxIO : 100, k === "area"));
+      lkAttr(track.querySelector(".lk-graph-" + k), "d", lkSeriesPath(series, k === "mem" ? "mem_pct" : k === "io" ? "io" : "cpu_pct", b, k === "io" ? maxIO : 100, k === "area", true));
     });
   }
 
