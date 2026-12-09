@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -261,11 +262,12 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	instructions := ""
 	instrBytes := 0
+	def = playbookProfile(def, c.systemPrompt)
+	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	if !attach {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
-		def = playbookProfile(def, c.systemPrompt)
 		var err error
 		catalog := ""
 		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
@@ -275,6 +277,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
 			}
 		}
+		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		if rec.WebResearchOnly {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "")
 		} else {

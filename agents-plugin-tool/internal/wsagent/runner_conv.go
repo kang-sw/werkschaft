@@ -163,6 +163,7 @@ type conv struct {
 	actionNeeded string
 	// Worker permission projection is transient. Explicit selection lives in
 	// permission.json; a legacy-derived value is recomputed at each launch.
+	workerAllowedTools     []string
 	workerPermissionLevel  PermissionLevel
 	workerPermissionSource string
 	// failure and mcpBroken are State.Failure and State.MCPBroken.

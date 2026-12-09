@@ -678,6 +678,49 @@ func TestCodeModeCatalogStatePreamble(t *testing.T) {
 	}
 }
 
+func TestCodeModeCatalogWorkerRestoreProfileParity(t *testing.T) {
+	for _, role := range []string{"delegate", "implementer"} {
+		t.Run(role, func(t *testing.T) {
+			base, parent := doTestServer(t)
+			enableCatalogMode(t, base, parent)
+			keys := NewAgentKeyStore()
+			var key string
+			var err error
+			if role == "delegate" {
+				key, err = keys.MintChild(base.root, parent)
+			} else {
+				key, _, err = keys.MintPlaybookChild(base.root, parent, role)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := append(os.Environ(), envAllowedTools+"=doc,do,git.diff,git.commit", wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly))
+			render := HostedRender{Harness: "claude", Worker: true}
+			launch, err := RenderWorkerToolCatalog(env, base.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(launch, "function diff(") {
+				t.Fatal(launch)
+			}
+			for _, cause := range []string{"compaction", "restart"} {
+				restore, err := RenderHostedRestoreBundle(env, base.root, render, key, cause, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(restore, launch) {
+					t.Fatalf("%s catalog mismatch: %s", cause, restore)
+				}
+				for _, absent := range []string{"function merge(", "function tune(", "function list(", "function remove(", "function index_init(", "function clear(", "function agenda_clear(", "function commit("} {
+					if strings.Contains(restore, absent) {
+						t.Fatalf("%s advertises %s: %s", cause, absent, restore)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 	setupWorkflowManualNoteEnv(t)
 	base, parent := doTestServer(t)

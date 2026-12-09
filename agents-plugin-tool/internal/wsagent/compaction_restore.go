@@ -35,7 +35,13 @@ func (c *conv) renderPendingNote(note string) string {
 	if !rec.Lead {
 		caller = c.r.holderCaller(rec)
 	}
-	bundle, err := c.r.opts.RestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller))
+	var bundle string
+	var err error
+	if !rec.Lead && c.r.opts.WorkerRestoreBundle != nil {
+		bundle, err = c.r.opts.WorkerRestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.workerAllowedTools, c.workerPermissionLevel)
+	} else {
+		bundle, err = c.r.opts.RestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller))
+	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))

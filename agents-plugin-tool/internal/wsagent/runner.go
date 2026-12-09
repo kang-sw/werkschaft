@@ -227,7 +227,9 @@ type Options struct {
 	// direct agent.list projection; the daemon owns the renderer so this
 	// package does not read the ws session store itself. Nil keeps the Phase 1
 	// key-bearing pointer note and disables restart restore.
-	RestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
+	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
+	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel) (string, error)
+	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
 	// commands. The runner reads it once and keeps the list for its
