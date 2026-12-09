@@ -41,6 +41,7 @@ func applyReply(p *problems, work *State, cmd command, topicOf topicResolver, no
 			p.Add("%s: reply literal boundaries could not be read; check raw and CDATA delimiters", cmd.Label())
 			break
 		}
+		body, openings = dedentXMLMarkdown(body, openings)
 		code := replyCodeBytes(body)
 		var safe strings.Builder
 		last := 0

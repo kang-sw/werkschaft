@@ -229,7 +229,7 @@ func TestPanelPatchValidatesFinalPayload(t *testing.T) {
 
 func TestAgentLogIsInlineOnly(t *testing.T) {
 	for _, line := range []string{
-		"", "  ", "first\nsecond", "# heading", "> quote", "- list", "1. list", "---", "    indented code",
+		"", "  ", "first\nsecond", "# heading", "> quote", "- list", "1. list", "---",
 		"```code```\nnext", "![image](shot.png)", "<script>alert(1)</script>", "<b>HTML</b>", "a\n\nparagraph",
 	} {
 		t.Run(fmt.Sprintf("%q", line), func(t *testing.T) {
@@ -237,12 +237,12 @@ func TestAgentLogIsInlineOnly(t *testing.T) {
 		})
 	}
 	for _, line := range []string{
-		"한 줄 **ready** *now* ~~old~~", "[panel](#p1) and {{1}}", "`<script>` and `![image](x)`", "<https://example.com>", "A &amp; B < C",
+		"    indented prose", "한 줄 **ready** *now* ~~old~~", "[panel](#p1) and {{1}}", "`<script>` and `![image](x)`", "<https://example.com>", "A &amp; B < C",
 	} {
 		st := &State{}
 		mustApply(t, st, logXML("t", line))
 		want := []Entry{
-			{ID: "e1", Kind: EntryAgent, Text: strings.Replace(line, "&amp;", "&", 1), At: testNow.Format(time.RFC3339)},
+			{ID: "e1", Kind: EntryAgent, Text: strings.TrimSpace(strings.Replace(line, "&amp;", "&", 1)), At: testNow.Format(time.RFC3339)},
 			{ID: "e2", Kind: EntrySystem, Text: "Topic state: discussing", At: testNow.Format(time.RFC3339), TopicState: json.RawMessage(`{"v":1,"op":"set","value":"discussing"}`)},
 		}
 		if got := entries(t, st, "t"); !reflect.DeepEqual(got, want) {

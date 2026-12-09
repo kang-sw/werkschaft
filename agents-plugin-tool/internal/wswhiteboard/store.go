@@ -71,10 +71,11 @@ var (
 	// block and inline parsers, raw HTML on, tables, strikethrough, task lists, footnotes, math).
 	docParser = goldmark.New(
 		goldmark.WithExtensions(extension.Table, DoubleTildeStrikethrough, extension.TaskList, extension.Footnote),
-		goldmark.WithParserOptions(
-			parser.WithBlockParsers(util.Prioritized(mathBlockParser{}, 750)),
-			parser.WithInlineParsers(util.Prioritized(mathInlineParser{}, 150)),
-		),
+		goldmark.WithParser(parser.NewParser(
+			parser.WithBlockParsers(documentBlockParsers()...),
+			parser.WithInlineParsers(append(parser.DefaultInlineParsers(), util.Prioritized(mathInlineParser{}, 150))...),
+			parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+		)),
 	).Parser()
 )
 
@@ -994,13 +995,18 @@ func readItemFields(p *problems, cmd command) itemFields {
 		f.title = &s
 	}
 	if s, ok := cmd.Single(p, "wb:recommend"); ok {
+		s, _ = dedentXMLMarkdown(s, nil)
 		f.recommend = &s
 	}
 	if s, ok := cmd.Single(p, "wb:why"); ok {
+		s, _ = dedentXMLMarkdown(s, nil)
 		f.why = &s
 	}
 	if options := cmd.FieldsOf("wb:option"); len(options) > 0 {
 		f.hasOptions = true
+		for i := range options {
+			options[i], _ = dedentXMLMarkdown(options[i], nil)
+		}
 		f.options = checkOptions(p, cmd, options)
 	}
 	if links := cmd.FieldsOf("wb:link"); len(links) > 0 {

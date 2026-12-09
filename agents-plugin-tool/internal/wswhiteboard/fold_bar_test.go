@@ -286,7 +286,7 @@ func TestReplyCardMarkup(t *testing.T) {
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	wantAll(t, out, `<div class="wb-reply"><span class="evi lead" title="Reply">L</span><span class="rat"><time class="entry-at"`,
 		`<div class="wb-rabout"><svg class="wb-rqi"`, `<span class="wb-raq">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
-		`<div class="wb-rbody"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
+		`<div class="wb-rbody md"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
 		`<div class="wb-reply wb-noabout">`)
 	wantNone(t, out, `<script>x`, `<b>this`, "오너 질의")
 	if folded := foldedIDs(topicView(t, st, LayoutFull, "a")); len(folded) > 0 && folded[lastReply(t, st).ID] {

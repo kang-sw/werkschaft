@@ -109,7 +109,6 @@ func TestActionProtectedSpans(t *testing.T) {
 	for name, source := range map[string]string{
 		"inline":     "`" + demoAction + "`",
 		"fenced":     "```html\n" + demoAction + "\n```",
-		"indented":   "    " + demoAction,
 		"math":       "$" + demoAction + "$",
 		"block math": "$$\n" + demoAction + "\n$$",
 		"escape":     `\` + demoAction,

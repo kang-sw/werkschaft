@@ -29,7 +29,7 @@ func TestWhiteboardPlaybookStreamGuidanceProductModes(t *testing.T) {
 				"non-empty valid UTF-8", "65,536 B", "before/after `<` escaping", "U+FDD0",
 				"headings, tables, raw/block HTML, images", "nested `<wb:*>`",
 				"non-`<ws:wref>`", "inert tag examples", "Markdown code spans",
-				"fenced/indented code", "escaped/`<wb:raw>`/CDATA literals stay allowed",
+				"fenced code", "escaped/`<wb:raw>`/CDATA literals stay allowed",
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("render missing reply constraint %q", want)

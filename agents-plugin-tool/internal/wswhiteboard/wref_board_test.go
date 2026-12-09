@@ -74,7 +74,7 @@ func TestWrefLiteralSourceIsVisible(t *testing.T) {
 	const token = `<ws:wref q="123"/>`
 	p := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
 	for name, source := range map[string]string{
-		"span": "`" + token + "`", "fence": "```xml\n" + token + "\n```", "indented": "    " + token,
+		"span": "`" + token + "`", "fence": "```xml\n" + token + "\n```",
 		"escaped": "\\" + token, "encoded": `&lt;ws:wref q="123"/&gt;`,
 		"code": "<code>" + token + "</code>", "pre": "<pre>" + token + "</pre>",
 		"paired code": `<pre><code><ws:wref p="3">custom &amp; title</ws:wref></code></pre>`,

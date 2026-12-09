@@ -58,7 +58,7 @@ func TestWrefRenderBoundariesAndTrust(t *testing.T) {
 		targets := TextTargets{References: lookup, HTML: raw}
 		out := string(RenderText("x < y; see <ws:wref q=\"123\"/> after {{123}} {{p3}}", targets))
 		wantAll(t, out, `data-wb-nav="item-123"`, ">(123)</span>", "after {{123}} {{p3}}")
-		for _, source := range []string{"`<ws:wref q=\"123\"/>`", "```xml\n<ws:wref q=\"123\"/>\n```", "    <ws:wref q=\"123\"/>", "\\<ws:wref q=\"123\"/>", `&lt;ws:wref q="123"/&gt;`, `<code><ws:wref q="123"/></code>`, `<pre><ws:wref q="123"/></pre>`, `<code></codebook><ws:wref q="123"/></code>`} {
+		for _, source := range []string{"`<ws:wref q=\"123\"/>`", "```xml\n<ws:wref q=\"123\"/>\n```", "\\<ws:wref q=\"123\"/>", `&lt;ws:wref q="123"/&gt;`, `<code><ws:wref q="123"/></code>`, `<pre><ws:wref q="123"/></pre>`, `<code></codebook><ws:wref q="123"/></code>`} {
 			out := string(RenderText(source, targets))
 			wantNone(t, out, "data-wb-nav")
 		}
