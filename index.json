@@ -525,7 +525,14 @@
       "registered_at": "2026-12-09T00:53:48Z"
     },
     "261209-refactor-lead-playbook-t0-retirement-and-compression": {
-      "registered_at": "2026-12-09T00:29:36Z"
+      "registered_at": "2026-12-09T00:29:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T02:04:25Z"
+      }
     }
   }
 }
