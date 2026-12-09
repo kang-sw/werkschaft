@@ -551,17 +551,7 @@
       }
     },
     "261209-feat-ws-exec-locked-wave2c-sftp-hash-skip-single-file-sync-and-ux": {
-      "registered_at": "2026-12-09T00:53:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T02:43:23Z",
-        "impl": {
-          "branch": "impl/develop/alone-smell-avoid"
-        }
-      }
+      "registered_at": "2026-12-09T00:53:48Z"
     }
   }
 }
