@@ -18,6 +18,13 @@ const (
 	FeatureSyncSftp      = "sync_sftp"
 	FeatureProbe         = "probe"
 	FeaturePrune         = "prune"
+	// FeatureSyncLazyHash: serveSftpPush honors syncMessage.LazyHash, omitting
+	// upfront remote SHA-256 and hashing only controller-named candidates.
+	FeatureSyncLazyHash = "sync_lazy_hash"
+	// FeatureSyncFile: tar_push, sftp_push and rsync_prepare accept a regular
+	// file sync path opened at its parent directory. Controllers require it
+	// before sending start for any regular-file sync entry.
+	FeatureSyncFile = "sync_file"
 )
 
 // HasFeature reports whether a hello advertised token.
