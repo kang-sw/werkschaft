@@ -131,16 +131,26 @@ func (ev ToolEvidence) eventKey() [sha256.Size]byte {
 	return sha256.Sum256([]byte(ev.ID))
 }
 
+func (ev ToolEvidence) parentKey() [sha256.Size]byte {
+	if ev.prepared || ev.rawBounded {
+		return ev.parentIdentity
+	}
+	return sha256.Sum256([]byte(ev.ParentID))
+}
+
 func prepareEvidence(ev ToolEvidence, secrets []string) ToolEvidence {
 	if ev.prepared {
 		return ev
 	}
 	ev.callIdentity, ev.eventIdentity = ev.callKey(), ev.eventKey()
+	ev.parentIdentity = ev.parentKey()
+	ev.Failed = ev.Failed || ev.Status == "failed"
 	if !ev.rawBounded {
 		ev.bodyBytes = len(ev.Body)
 	}
 	var edgeRedacted bool
 	ev.Body, edgeRedacted = evidenceCutEdges(ev.Body, ev.bodyCut, secrets)
+	ev.bodyCut = 0
 	ev.Redacted = ev.Redacted || edgeRedacted
 	fields := []*string{&ev.ID, &ev.CallID, &ev.Tool, &ev.ParentID, &ev.ParentTool}
 	for i, field := range fields {
@@ -153,7 +163,8 @@ func prepareEvidence(ev ToolEvidence, secrets []string) ToolEvidence {
 	} else {
 		// Match call metadata preparation exactly, including media detection after
 		// scrubbing, and keep the same 512-byte encoded argument allowance.
-		clean, _ := transcriptClean(ev.Body, secrets)
+		args := prepareTool(DialogItem{ToolName: ev.Tool, ToolArgs: ev.Body}).ToolArgs
+		clean, _ := transcriptClean(args, secrets)
 		if ev.Binary || transcriptBinary(clean) {
 			clean, ev.Truncated = "[binary/media omitted]", true
 		}

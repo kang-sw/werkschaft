@@ -28,7 +28,7 @@ func TestWerkPooledSummaryUnifiedTranscriptAndSheddingRender(t *testing.T) {
 		},
 		Tools: wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{
 			{Kind: wscompact.ToolEvidenceCall, CallID: "call", Tool: "read_file", Seq: 2, Body: `{}`},
-			{Kind: wscompact.ToolEvidenceResult, CallID: "call", Seq: 3, Body: "oldest tool body"},
+			{Kind: wscompact.ToolEvidenceResult, CallID: "call", Seq: 3, Failed: true, Body: "oldest tool body"},
 		}}, SharedOrder: true,
 	})
 	req := werk.CompactionSummaryRequest{
@@ -63,28 +63,21 @@ func TestWerkPooledSummaryUnifiedTranscriptAndSheddingRender(t *testing.T) {
 	}
 	percents := append([]int{100}, wscompact.ShedPercents...)
 	for i, prompt := range prompts {
-		if strings.Count(prompt, `"transcript":`) != 1 || strings.Contains(prompt, `"recovery":`) || strings.Contains(prompt, "forbidden legacy") || strings.Contains(prompt, "stale.txt") || strings.Contains(prompt, "secret-state") {
+		if strings.Count(prompt, `<transcript format="xml-jsonl">`) != 1 || strings.Contains(prompt, `"transcript":`) || strings.Contains(prompt, `"recovery":`) || strings.Contains(prompt, "forbidden legacy") || strings.Contains(prompt, "stale.txt") || strings.Contains(prompt, "secret-state") {
 			t.Fatalf("invalid unified payload: %s", prompt)
 		}
-		_, raw, ok := strings.Cut(prompt, "\n")
+		raw, stream := summaryPromptParts(t, prompt)
 		var payload struct {
-			Transcript   string                                   `json:"transcript"`
 			State        string                                   `json:"state"`
 			Task         struct{ Ticket, Phase, Playbook string } `json:"task"`
 			PriorSummary *wscompact.SummarySnapshot               `json:"prior_summary"`
 		}
-		if !ok || json.Unmarshal([]byte(raw), &payload) != nil || payload.Transcript != tr.JSONL(percents[i]) || payload.Task.Ticket != "task" || payload.PriorSummary == nil || !strings.Contains(payload.State, "&lt;/session-state&gt;") {
+		if json.Unmarshal([]byte(raw), &payload) != nil || stream != tr.Stream(percents[i]) || payload.Task.Ticket != "task" || payload.PriorSummary == nil || !strings.Contains(payload.State, "&lt;/session-state&gt;") {
 			t.Fatalf("snapshot render changed at %d%%: %s", percents[i], raw)
 		}
 		var kinds []string
-		for _, line := range strings.Split(strings.TrimSpace(payload.Transcript), "\n") {
-			var record struct {
-				Type string `json:"type"`
-			}
-			if err := json.Unmarshal([]byte(line), &record); err != nil {
-				t.Fatal(err)
-			}
-			kinds = append(kinds, record.Type)
+		for _, record := range evidenceRows(t, stream) {
+			kinds = append(kinds, record["type"].(string))
 		}
 		if !reflect.DeepEqual(kinds, []string{"dialog", "tool_call", "tool_result", "dialog"}) {
 			t.Fatalf("journal order changed: %v", kinds)

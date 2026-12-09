@@ -18,6 +18,7 @@ type compactEvidenceRecord struct {
 	Tool      string `json:"tool"`
 	Text      string `json:"text"`
 	Body      string `json:"body"`
+	BodyBytes int    `json:"body_bytes"`
 	Status    string `json:"status"`
 	Omitted   string `json:"omitted"`
 	Orphan    bool   `json:"orphan"`
@@ -25,15 +26,75 @@ type compactEvidenceRecord struct {
 	Redacted  bool   `json:"redacted"`
 }
 
+func compactStreamRows(t *testing.T, text string) []map[string]any {
+	t.Helper()
+	var rows []map[string]any
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		switch line {
+		case "", "<dialog>", "</dialog>", "<tool-calls>", "</tool-calls>":
+			continue
+		}
+		if strings.HasPrefix(line, "{") {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatalf("invalid transcript JSON record: %v: %q", err, line)
+			}
+			rows = append(rows, row)
+			continue
+		}
+		end := ""
+		for _, tag := range []string{"message", "mail", "wake", "command"} {
+			if strings.HasPrefix(line, "<"+tag+" ") || line == "<"+tag+">" {
+				end = "</" + tag + ">"
+				break
+			}
+		}
+		if end == "" && !strings.HasPrefix(line, "→ ") {
+			t.Fatalf("unknown transcript frame: %q", line)
+		}
+		entry := line
+		if end != "" {
+			for i++; i < len(lines); i++ {
+				entry += "\n" + lines[i]
+				if lines[i] == end {
+					break
+				}
+			}
+			if i == len(lines) {
+				t.Fatalf("unclosed dialog entry: %s", entry)
+			}
+		}
+		rows = append(rows, map[string]any{"type": "dialog", "text": entry})
+	}
+	return rows
+}
+
 func compactEvidenceRecords(t *testing.T, text string) []compactEvidenceRecord {
 	t.Helper()
 	var out []compactEvidenceRecord
-	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+	for _, row := range compactStreamRows(t, text) {
+		raw, err := json.Marshal(row)
+		must(t, err)
 		var r compactEvidenceRecord
-		must(t, json.Unmarshal([]byte(line), &r))
+		must(t, json.Unmarshal(raw, &r))
 		out = append(out, r)
 	}
 	return out
+}
+
+func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+	t.Helper()
+	_, rest, ok := strings.Cut(prompt, "\n")
+	if !ok {
+		t.Fatal("missing summary preamble")
+	}
+	snapshot, stream, ok = strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
+	if !ok || !strings.HasSuffix(stream, "</transcript>\n") {
+		t.Fatal("missing raw transcript framing", prompt)
+	}
+	return snapshot, strings.TrimSuffix(stream, "</transcript>\n")
 }
 
 func TestWerkJournalTranscriptOrderAndCorrelation(t *testing.T) {
@@ -50,7 +111,7 @@ func TestWerkJournalTranscriptOrderAndCorrelation(t *testing.T) {
 		archive.observe(raw)
 	}
 	tr := archive.transcript("journal")
-	records := compactEvidenceRecords(t, tr.JSONL(100))
+	records := compactEvidenceRecords(t, tr.Stream(100))
 	wantKinds := []string{"dialog", "tool_call", "tool_call", "tool_result", "dialog", "tool_result", "dialog"}
 	if len(records) != len(wantKinds) {
 		t.Fatalf("records=%+v", records)
@@ -94,14 +155,14 @@ func TestWerkJournalTranscriptNewestCheckpointCut(t *testing.T) {
 	if prior == nil || prior.Sequence != 2 || !archive.hasPostCutDelta() {
 		t.Fatalf("cut/delta changed: %+v", prior)
 	}
-	text := archive.transcript(pointer).JSONL(100)
+	text := archive.transcript(pointer).Stream(100)
 	for _, forbidden := range []string{"old-dialog", "old-output", "prior prose"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("pre-cut leakage: %s", text)
 		}
 	}
 	records := compactEvidenceRecords(t, text)
-	if len(records) != 5 || !records[0].Orphan || records[0].Body != "new orphan output" || records[2].CallID != "fresh" || records[3].Orphan || !strings.Contains(records[4].Text, "current steer") {
+	if len(records) != 5 || !records[0].Orphan || (records[0].Body != "" || records[0].Omitted != "passing") || records[2].CallID != "fresh" || records[3].Orphan || !strings.Contains(records[4].Text, "current steer") {
 		t.Fatalf("replay ordering/correlation changed: %+v", records)
 	}
 }
@@ -115,13 +176,14 @@ func TestWerkJournalTranscriptScrubBeforeTruncationAndCaps(t *testing.T) {
 		id := fmt.Sprint(i)
 		archive.observe(json.RawMessage(callOf(id, "read_file", `{}`)))
 		archive.observe(functionOutputItem(id, body))
+		archive.tools.Add(wscompact.ToolEvidence{Kind: wscompact.ToolEvidenceResult, ID: "diagnostic-" + id, Seq: archive.order + 1, CallID: id, Body: body, Failed: true})
 	}
 	tr := archive.transcript("journal")
 	if tr.ToolBodyBytes() > wscompact.ToolBodyBudgetBytes || tr.ToolBodyBytes() == 0 {
 		t.Fatalf("body budget=%d", tr.ToolBodyBytes())
 	}
 	total, kept, omitted := 0, 0, 0
-	for _, r := range compactEvidenceRecords(t, tr.JSONL(100)) {
+	for _, r := range compactEvidenceRecords(t, tr.Stream(100)) {
 		if r.Type != "tool_result" {
 			continue
 		}
@@ -170,7 +232,7 @@ func TestWerkJournalTranscriptMediaAndSelfExclusion(t *testing.T) {
 	if !archive.hasPostCutDelta() {
 		t.Fatal("orphan output alone must count as a delta")
 	}
-	records := compactEvidenceRecords(t, archive.transcript("journal").JSONL(100))
+	records := compactEvidenceRecords(t, archive.transcript("journal").Stream(100))
 	if len(records) != 3 {
 		t.Fatalf("records=%+v", records)
 	}
@@ -209,11 +271,10 @@ func TestWerkJournalTranscriptPrimaryFallbackIdentity(t *testing.T) {
 				} `json:"content"`
 			}
 			must(t, json.Unmarshal(model.requests()[0].Input[0], &item))
-			var payload struct {
-				Transcript string `json:"transcript"`
-			}
-			must(t, json.Unmarshal([]byte(item.Content[0].Text), &payload))
-			if strings.Contains(item.Content[0].Text, "private-session") || payload.Transcript != captured.Transcript.JSONL(100) || !strings.Contains(payload.Transcript, "useful bounded tool evidence") || strings.Contains(payload.Transcript, "private-session") {
+			raw, stream := summaryPromptParts(t, item.Content[0].Text)
+			var payload map[string]json.RawMessage
+			must(t, json.Unmarshal([]byte(raw), &payload))
+			if strings.Contains(item.Content[0].Text, "private-session") || payload["transcript"] != nil || stream != captured.Transcript.Stream(100) || strings.Contains(stream, "useful bounded tool evidence") || !strings.Contains(stream, `"omitted":"passing"`) || strings.Contains(stream, "private-session") {
 				t.Fatal("primary fallback did not receive identical selected evidence")
 			}
 		})

@@ -83,7 +83,7 @@ func TestCompactionEvidenceDrainTimeoutProceeds(t *testing.T) {
 		t.Fatal(set)
 	}
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{Tools: set})
-	if !strings.Contains(tr.JSONL(100), "capture-drain-timeout") {
+	if !strings.Contains(tr.Stream(100), "capture-drain-timeout") {
 		t.Fatal("summary transcript lost drain status")
 	}
 	cp := wscompact.BuildCheckpoint(wscompact.CheckpointInput{FailedTools: set.Records})

@@ -79,9 +79,25 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 	}
 	requests := model.requests()
 	summary := requests[len(requests)-1]
-	if len(summary.Tools) != 0 || len(summary.Input) != 1 || !bytes.Contains(summary.Input[0], []byte("TOOL-RESULT-SENTINEL")) {
-		t.Fatal("summary call exposed tools or omitted bounded tool evidence")
+	if len(summary.Tools) != 0 || len(summary.Input) != 1 || bytes.Contains(summary.Input[0], []byte("TOOL-RESULT-SENTINEL")) {
+		t.Fatal("summary call exposed tools or passing output")
 	}
+	var summaryItem struct{ Content []struct{ Text string } }
+	must(t, json.Unmarshal(summary.Input[0], &summaryItem))
+	_, stream := summaryPromptParts(t, summaryItem.Content[0].Text)
+	results := 0
+	for _, row := range compactEvidenceRecords(t, stream) {
+		if row.Type == "tool_result" {
+			results++
+			if row.Omitted != "passing" || row.Status != "ok" || row.BodyBytes != len("TOOL-RESULT-SENTINEL") || row.Body != "" {
+				t.Fatal("summary lost passing result skeleton", row)
+			}
+		}
+	}
+	if results != 1 {
+		t.Fatalf("summary result skeletons = %d", results)
+	}
+
 	if strings.Contains(cp.Text, "TOOL-RESULT-SENTINEL") {
 		t.Fatal("tool result escaped the raw archive")
 	}

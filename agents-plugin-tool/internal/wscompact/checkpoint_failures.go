@@ -43,7 +43,9 @@ func writeFailedTools(out *strings.Builder, input []ToolEvidence, secrets []stri
 		if ev.Binary || transcriptBinary(body) {
 			body = "[binary/media omitted]"
 		}
-		body = EscapeFramingCloseTags(Scrub(body, secrets...))
+		raw, cut := rawEvidenceText(body, FailedToolOutputBytes)
+		raw, _ = evidenceCutEdges(raw, cut, secrets)
+		body, _ = transcriptClean(raw, secrets)
 		if len(body) > left && left < len("…") {
 			break // Omit rather than emit a partial UTF-8 truncation marker.
 		}

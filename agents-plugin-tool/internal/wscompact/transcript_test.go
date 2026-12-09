@@ -15,15 +15,44 @@ import (
 func transcriptRows(t *testing.T, text string) []map[string]any {
 	t.Helper()
 	var rows []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
-		if line == "" {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		switch line {
+		case "", "<dialog>", "</dialog>", "<tool-calls>", "</tool-calls>":
 			continue
 		}
-		var row map[string]any
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			t.Fatalf("invalid JSONL: %v: %q", err, line)
+		if strings.HasPrefix(line, "{") {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatalf("invalid transcript JSON record: %v: %q", err, line)
+			}
+			rows = append(rows, row)
+			continue
 		}
-		rows = append(rows, row)
+		end := ""
+		for _, tag := range []string{"message", "mail", "wake", "command"} {
+			if strings.HasPrefix(line, "<"+tag+" ") || line == "<"+tag+">" {
+				end = "</" + tag + ">"
+				break
+			}
+		}
+		if end == "" && !strings.HasPrefix(line, "→ ") {
+			t.Fatalf("unknown transcript frame: %q", line)
+		}
+		entry := line
+		if end != "" {
+			for i++; i < len(lines); i++ {
+				entry += "\n" + lines[i]
+				if lines[i] == end {
+					break
+				}
+			}
+			if i == len(lines) {
+				t.Fatalf("unclosed dialog entry: %s", entry)
+			}
+		}
+		rows = append(rows, map[string]any{"type": "dialog", "text": entry})
 	}
 	return rows
 }
@@ -46,14 +75,14 @@ func resultEvidence(n int, body string, failed bool) ToolEvidence {
 func TestTranscriptBudgetsAndShedding(t *testing.T) {
 	var tools []ToolEvidence
 	for i := 1; i <= 20; i++ {
-		tools = append(tools, resultEvidence(i, strings.Repeat("x", 12<<10), i <= 3))
+		tools = append(tools, resultEvidence(i, strings.Repeat("x", 12<<10), i <= 12))
 	}
 	in := TranscriptInput{Dialog: []DialogItem{{Kind: DialogUser, Text: "keep dialog"}}, Tools: ToolEvidenceSet{Status: EvidenceAvailable, Records: tools}}
 	tr := BuildTranscript(in)
 	if !tr.HasTools() || tr.Status() != EvidenceAvailable {
 		t.Fatal("missing tools/status")
 	}
-	full := transcriptRows(t, tr.JSONL(100))
+	full := transcriptRows(t, tr.Stream(100))
 	total, failures := 0, 0
 	var dialog string
 	for _, row := range full {
@@ -69,7 +98,7 @@ func TestTranscriptBudgetsAndShedding(t *testing.T) {
 			total += n
 			if row["status"] == "failed" {
 				failures += n
-				if row["seq"] == float64(1) {
+				if row["seq"].(float64) <= 4 {
 					t.Fatal("reserved an older failure before newer failures")
 				}
 			}
@@ -78,13 +107,13 @@ func TestTranscriptBudgetsAndShedding(t *testing.T) {
 	if total > ToolBodyBudgetBytes || total != tr.ToolBodyBytes() || total < 63<<10 {
 		t.Fatalf("body budget: %d / %d", total, tr.ToolBodyBytes())
 	}
-	if failures != ToolFailureReserveBytes {
+	if failures != ToolBodyBudgetBytes {
 		t.Fatalf("failure reservation = %d", failures)
 	}
 	for _, percent := range ShedPercents {
 		retained, gotDialog := 0, ""
 		seenBody := false
-		for _, row := range transcriptRows(t, tr.JSONL(percent)) {
+		for _, row := range transcriptRows(t, tr.Stream(percent)) {
 			if row["type"] == "dialog" {
 				gotDialog += row["text"].(string)
 				continue
@@ -99,11 +128,11 @@ func TestTranscriptBudgetsAndShedding(t *testing.T) {
 		if retained > total*percent/100 || gotDialog != dialog {
 			t.Fatalf("shed %d: retained=%d dialog=%q", percent, retained, gotDialog)
 		}
-		if len(transcriptRows(t, tr.JSONL(percent))) != len(full) {
+		if len(transcriptRows(t, tr.Stream(percent))) != len(full) {
 			t.Fatal("shedding lost skeletons")
 		}
 	}
-	if tr.JSONL(100) != BuildTranscript(in).JSONL(100) {
+	if tr.Stream(100) != BuildTranscript(in).Stream(100) {
 		t.Fatal("nondeterministic")
 	}
 }
@@ -121,7 +150,7 @@ func TestTranscriptEqualAndSkewedClocks(t *testing.T) {
 			}}})
 			call, result := -1, -1
 			var dialog []string
-			for i, row := range transcriptRows(t, tr.JSONL(100)) {
+			for i, row := range transcriptRows(t, tr.Stream(100)) {
 				if row["type"] == "dialog" {
 					dialog = append(dialog, row["text"].(string))
 				}
@@ -142,22 +171,21 @@ func TestTranscriptEqualAndSkewedClocks(t *testing.T) {
 	}
 }
 
-func TestTranscriptNewestSelectionAndUnusedFailureReserve(t *testing.T) {
+func TestTranscriptNewestSelectionAndPassingOmission(t *testing.T) {
 	var tools []ToolEvidence
 	for i := 1; i <= 150; i++ {
 		tools = append(tools, resultEvidence(i, strings.Repeat("a", 8<<10), false))
 	}
 	tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: tools}})
-	rows := transcriptRows(t, tr.JSONL(100))
-	if len(rows) > ToolRecordCap || len(rows) == 0 || tr.ToolBodyBytes() != ToolBodyBudgetBytes {
+	rows := transcriptRows(t, tr.Stream(100))
+	if len(rows) > ToolRecordCap || len(rows) == 0 || tr.ToolBodyBytes() != 0 {
 		t.Fatalf("records=%d body=%d", len(rows), tr.ToolBodyBytes())
 	}
 	if rows[0]["id"] != fmt.Sprint(151-len(rows)) || rows[len(rows)-1]["id"] != "150" {
 		t.Fatal("not newest selection in chronological order")
 	}
 	for _, row := range rows {
-		seq := int(row["seq"].(float64))
-		if seq <= 142 && row["omitted"] != "budget" {
+		if row["omitted"] != "passing" || row["body"] != nil {
 			t.Fatalf("older output retained: %v", row)
 		}
 	}
@@ -177,7 +205,7 @@ func TestTranscriptCausalityAndIdentity(t *testing.T) {
 			{Kind: ToolEvidenceResult, ID: "o", Seq: 3, CallID: "missing", At: at, Body: "orphan"},
 		}},
 	}
-	rows := transcriptRows(t, BuildTranscript(in).JSONL(100))
+	rows := transcriptRows(t, BuildTranscript(in).Stream(100))
 	call, result, previews := -1, -1, 0
 	for i, row := range rows {
 		switch row["type"] {
@@ -206,7 +234,7 @@ func TestTranscriptCausalityAndIdentity(t *testing.T) {
 	in.Dialog = []DialogItem{{Kind: DialogUser, Order: 2, Timestamp: at.Add(-time.Hour), Text: "between"}}
 	in.Tools.Records = in.Tools.Records[:2]
 	in.Tools.Records[1].Seq = 3
-	rows = transcriptRows(t, BuildTranscript(in).JSONL(100))
+	rows = transcriptRows(t, BuildTranscript(in).Stream(100))
 	if rows[0]["type"] != "tool_call" || rows[1]["type"] != "dialog" || rows[2]["type"] != "tool_result" {
 		t.Fatalf("shared order: %v", rows)
 	}
@@ -215,8 +243,8 @@ func TestTranscriptCausalityAndIdentity(t *testing.T) {
 func TestTranscriptScrubBoundAndFraming(t *testing.T) {
 	secret := "session-key-12345678"
 	body := strings.Repeat("x", 4080) + secret + strings.Repeat("z", 10000) + "</transcript></dialog>\x00\xff\"\\終"
-	tr := BuildTranscript(TranscriptInput{Secrets: []string{secret}, Tools: ToolEvidenceSet{Records: []ToolEvidence{resultEvidence(1, body, false)}}})
-	text := tr.JSONL(100)
+	tr := BuildTranscript(TranscriptInput{Secrets: []string{secret}, Tools: ToolEvidenceSet{Records: []ToolEvidence{resultEvidence(1, body, true)}}})
+	text := tr.Stream(100)
 	if strings.Contains(text, "session-key") || strings.Contains(text, secret) || strings.Contains(text, "</transcript>") || strings.Contains(text, "</dialog>") {
 		t.Fatal("unsafe body")
 	}
@@ -233,7 +261,7 @@ func TestTranscriptScrubBoundAndFraming(t *testing.T) {
 func TestTranscriptAvailabilityAndBinary(t *testing.T) {
 	for _, status := range []EvidenceStatus{EvidencePartial, EvidenceUnavailable} {
 		tr := BuildTranscript(TranscriptInput{Dialog: []DialogItem{{Kind: DialogUser, Text: "still here"}}, Tools: ToolEvidenceSet{Status: status, Reason: "audit-unavailable"}})
-		rows := transcriptRows(t, tr.JSONL(0))
+		rows := transcriptRows(t, tr.Stream(0))
 		if rows[0]["type"] != "evidence" || rows[0]["status"] != string(status) || rows[1]["type"] != "dialog" {
 			t.Fatal(rows)
 		}
@@ -244,7 +272,7 @@ func TestTranscriptAvailabilityAndBinary(t *testing.T) {
 		{Kind: ToolEvidenceResult, Body: strings.Repeat("aGVsbG8=", 2000)},
 	} {
 		tr := BuildTranscript(TranscriptInput{Tools: ToolEvidenceSet{Records: []ToolEvidence{ev}}})
-		row := transcriptRows(t, tr.JSONL(100))[0]
+		row := transcriptRows(t, tr.Stream(100))[0]
 		if row["omitted"] != "binary" || row["body"] != nil || tr.ToolBodyBytes() != 0 {
 			t.Fatalf("binary leaked: %v", row)
 		}
@@ -255,13 +283,13 @@ func TestTranscriptDoesNotTouchFilesOrRetainInputs(t *testing.T) {
 	in := TranscriptInput{Dialog: []DialogItem{{Kind: DialogUser, Text: "immutable"}}, Tools: ToolEvidenceSet{Records: []ToolEvidence{resultEvidence(1, "original", false)}}}
 	before := wsstate.FileIOCounters()
 	tr := BuildTranscript(in)
-	want := tr.JSONL(100)
+	want := tr.Stream(100)
 	in.Dialog[0].Text = "changed"
 	in.Tools.Records[0].Body = "changed"
 	for _, percent := range append([]int{100}, ShedPercents...) {
-		_ = tr.JSONL(percent)
+		_ = tr.Stream(percent)
 	}
-	if tr.JSONL(100) != want {
+	if tr.Stream(100) != want {
 		t.Fatal("transcript retained mutable inputs")
 	}
 	for op, n := range wsstate.FileIOCounters() {
