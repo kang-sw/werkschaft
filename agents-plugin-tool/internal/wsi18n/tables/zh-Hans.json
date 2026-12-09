@@ -7022,6 +7022,7 @@
   "js.wbmention.context": "所选文本：",
   "js.wbmention.note": "备注：",
   "js.wbmention.remove": "移除此提及",
+  "js.wbonly.off.title": "按住1.5秒关闭仅白板",
   "js.wbsel.aria": "选中文本操作",
   "js.wbsel.memo": "备注",
   "js.wbsel.memo.title": "备注",

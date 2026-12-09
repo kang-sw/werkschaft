@@ -7022,6 +7022,7 @@
   "js.wbmention.context": "Selected text:",
   "js.wbmention.note": "Note:",
   "js.wbmention.remove": "remove this mention",
+  "js.wbonly.off.title": "Hold 1.5s to turn off Whiteboard only",
   "js.wbsel.aria": "Selection actions",
   "js.wbsel.memo": "Memo",
   "js.wbsel.memo.title": "Memo",

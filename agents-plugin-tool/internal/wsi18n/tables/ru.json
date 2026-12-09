@@ -7022,6 +7022,7 @@
   "js.wbmention.context": "Выделенный текст:",
   "js.wbmention.note": "Заметка:",
   "js.wbmention.remove": "удалить это упоминание",
+  "js.wbonly.off.title": "Удерживайте 1,5 с, чтобы отключить Только доска",
   "js.wbsel.aria": "Действия с выделением",
   "js.wbsel.memo": "Заметка",
   "js.wbsel.memo.title": "Заметка",
