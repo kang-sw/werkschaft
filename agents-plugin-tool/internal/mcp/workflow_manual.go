@@ -11,7 +11,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
-	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // freshOnlyStart and freshOnlyEnd are the dedicated mode-gating marker tokens
@@ -213,36 +212,7 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 		sb.WriteString("\n</work-target>\n\n")
 	}
 	sb.WriteString("<direct-children>\n## Direct Children\n")
-	var childBuf strings.Builder
-	if len(children) == 0 {
-		childBuf.WriteString("none\n")
-	} else {
-		view := summarizeAgentChildrenWithLimit(children, 3)
-		for _, child := range view.Active {
-			fmt.Fprintf(&childBuf, "- %s", child.Address)
-			if child.Label != "" {
-				fmt.Fprintf(&childBuf, " (%s)", child.Label)
-			}
-			fmt.Fprintf(&childBuf, ": %s; tier=%s; authority=%s", child.State, child.Tier, child.Authority)
-			if child.LastReport != "" {
-				fmt.Fprintf(&childBuf, "; last=%s", child.LastReport)
-			}
-			if child.Error != "" {
-				fmt.Fprintf(&childBuf, "; error=%s", child.Error)
-			}
-			childBuf.WriteString("\n")
-		}
-		for _, name := range view.RecentInactive {
-			for _, child := range children {
-				if child.Address == name.Address {
-					fmt.Fprintf(&childBuf, "- %s: %s\n", name, child.State)
-					break
-				}
-			}
-		}
-		childBuf.WriteString(view.summary())
-	}
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(childBuf.String()), "\n"))
+	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderRestoreChildren(children)), "\n"))
 	sb.WriteString("\n</direct-children>\n")
 	if mailSection := renderRecentMailRestoreSection(recentRecv, totalRecv); mailSection != "" {
 		sb.WriteString("\n")
@@ -367,33 +337,6 @@ func renderHostedWorkTarget(raw json.RawMessage) string {
 		return fmt.Sprintf("plan: %s\n", target.Label)
 	}
 	return "none recorded\n"
-}
-
-// renderWhiteboardSummaries lists each open topic's latest agent line or panel
-// recap. System events never replace the summary. Legacy recaps reach this
-// path only through first-open conversion into agent entries.
-func renderWhiteboardSummaries(board *wswhiteboard.State) string {
-	res, problems := wswhiteboard.Query(board, nil)
-	if len(problems) > 0 {
-		return ""
-	}
-	var lines strings.Builder
-	for _, t := range res.Topics {
-		if t.Closed || t.LatestSummary == nil {
-			continue
-		}
-		name := t.Stem
-		if name == "" {
-			name = t.Name
-		}
-		// Imported lines may be multi-line; keep continuations indented.
-		// Item references read as the page shows them, (nn).
-		lines.WriteString("- " + name + ": " + strings.ReplaceAll(board.TextRefs(t.LatestSummary.Summary()), "\n", "\n  ") + "\n")
-	}
-	if lines.Len() == 0 {
-		return ""
-	}
-	return "\n### Whiteboard topics\n" + lines.String()
 }
 
 // injectSessionKeyLine finds the first blockquote line containing
