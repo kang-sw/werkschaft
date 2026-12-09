@@ -518,9 +518,6 @@
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
       "registered_at": "2026-12-08T05:49:19Z"
     },
-    "261209-feat-agent-hud-hover-card-rework-and-playbook-meta": {
-      "registered_at": "2026-12-09T07:40:44Z"
-    },
     "261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds": {
       "registered_at": "2026-12-09T09:42:27Z",
       "lease": {
@@ -578,7 +575,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-09T07:12:05Z",
         "impl": {
           "branch": "impl/develop/map-ice-kabob"
