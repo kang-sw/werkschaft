@@ -588,7 +588,13 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					continue
 				}
 				phase = "queued"
-				look := func() string { program, _ := wsexec.LookPath("rsync", opts.Env); return program }
+				look := func() string {
+					program, err := wsexec.LookPath("rsync", opts.Env)
+					if err != nil || !wslockremote.RsyncSupportsProtectedArgs(program) {
+						return ""
+					}
+					return program
+				}
 				if deps.LookRsync != nil {
 					look = deps.LookRsync
 				}

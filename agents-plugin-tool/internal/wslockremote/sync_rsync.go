@@ -19,7 +19,9 @@ var rsyncCapabilities = struct {
 	paths map[string]bool
 }{paths: make(map[string]bool)}
 
-func rsyncSupportsProtectedArgs(program string) bool {
+// RsyncSupportsProtectedArgs probes a resolved client path once per cache entry.
+// Callers resolving against a job environment must pass that resolved path.
+func RsyncSupportsProtectedArgs(program string) bool {
 	resolved, err := exec.LookPath(program)
 	if err != nil {
 		return false
@@ -47,7 +49,7 @@ func rsyncSupportsProtectedArgs(program string) bool {
 // by direct sync. Worker advertisement uses the same capability check.
 func LookRsync() string {
 	p, err := exec.LookPath("rsync")
-	if err != nil || !rsyncSupportsProtectedArgs(p) {
+	if err != nil || !RsyncSupportsProtectedArgs(p) {
 		return ""
 	}
 	return p

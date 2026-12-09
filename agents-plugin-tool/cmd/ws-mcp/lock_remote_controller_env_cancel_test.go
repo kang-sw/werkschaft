@@ -171,7 +171,8 @@ func init() {
 					bad = f
 				}
 				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: bad, Outcome: wslock.OutcomeFail})
-				break
+				// Keep stdin open until the controller rejects the exit frame.
+				// Closing now can make a queued controller write win with EPIPE.
 			}
 		}
 		_ = c.Close()
