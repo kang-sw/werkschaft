@@ -662,3 +662,31 @@ test('Locks clear holds to completion once and cancels every early exit', async 
   h.advance(1500);
   assert.equal(posts, 2, 'pointer completion fires without release');
 });
+
+
+test('sync cancellation suppresses only the canceled pointer gesture', () => {
+  for (const exit of ['inside', 'outside', 'cancel', 'no-click', 'key', 'idle']) {
+    const h = makeHarness(), btn = h.makeEl('button');
+    let hold = true, confirms = 0;
+    const ctrl = h.api.attach(btn, { shouldHold: () => hold, onConfirm: () => confirms++ });
+    if (exit === 'key') h.fire(btn, 'keydown', { key: ' ' });
+    else if (exit !== 'idle') h.fire(btn, 'pointerdown', { pointerId: 1 });
+    hold = false;
+    ctrl.sync();
+    h.advance(200); // Suppression must survive arbitrarily long before release.
+    if (exit === 'key') h.fire(h.window, 'keyup', { key: ' ' });
+    else if (exit === 'cancel') h.fire(h.window, 'pointercancel', { pointerId: 1 });
+    else if (exit !== 'idle') {
+      h.fire(h.window, 'pointerup', { pointerId: 2, clientX: 50, clientY: 20 });
+      h.fire(h.window, 'pointerup', { pointerId: 1, clientX: exit === 'outside' ? 500 : 50, clientY: 20 });
+    }
+    if (exit === 'inside') {
+      h.fire(btn, 'click');
+      assert.equal(confirms, 0, 'trailing browser click is suppressed');
+    }
+    if (exit === 'no-click') h.fire(btn, 'pointerdown', { pointerId: 3 });
+    h.fire(btn, 'click');
+    assert.equal(confirms, 1, exit + ': fresh click is allowed');
+    assert.equal(btn.getAttribute('data-hold-state'), null);
+  }
+});

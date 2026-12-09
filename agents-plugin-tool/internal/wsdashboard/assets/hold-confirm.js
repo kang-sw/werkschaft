@@ -1,6 +1,7 @@
 (function () {
   var DEFAULT_DURATION = 1500;
   var active = null;
+  var cancelledPointer = null;
   var suppressedEl = null;
   var suppressedTimer = 0;
   var lastPointerCancelAt = 0;
@@ -103,6 +104,11 @@
   }
 
   if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", function () {
+      cancelledPointer = null;
+      clearSuppression();
+    }, true);
+
     window.addEventListener("pointermove", function (e) {
       if (!active || active.source !== "pointer") return;
       if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) return;
@@ -113,6 +119,11 @@
     }, true);
 
     window.addEventListener("pointerup", function (e) {
+      if (cancelledPointer && (cancelledPointer.pointerId === undefined || e.pointerId === undefined || e.pointerId === cancelledPointer.pointerId)) {
+        var cancelled = cancelledPointer;
+        cancelledPointer = null;
+        if (cancelled.el.isConnected && isInside(cancelled.el, e.clientX, e.clientY)) suppressClick(cancelled.el);
+      }
       if (!active || active.source !== "pointer") return;
       if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) return;
       var h = active;
@@ -127,6 +138,7 @@
     }, true);
 
     window.addEventListener("pointercancel", function (e) {
+      if (cancelledPointer && (cancelledPointer.pointerId === undefined || e.pointerId === undefined || e.pointerId === cancelledPointer.pointerId)) cancelledPointer = null;
       if (!active || active.source !== "pointer") return;
       if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) return;
       cancelActive(true, "cancel");
@@ -215,12 +227,16 @@
   function attach(el, opts) {
     opts = opts || {};
     function sync() {
-      if (active && active.el === el) cancelActive(false);
+      if (active && active.el === el) {
+        // Keep the gesture until release: its browser click must not undo sync.
+        if (active.source === "pointer") cancelledPointer = active;
+        cancelActive(false);
+      }
       var shouldHold = opts.shouldHold || defaultShouldHold;
       el.setAttribute("data-hold-mode", opts.mode || "bar");
       el.classList.toggle("d-hold-btn", !!shouldHold(el));
     }
-    function onPointerDown(e) { handlePointerDown(el, opts, e); }
+    function onPointerDown(e) { cancelledPointer = null; clearSuppression(); handlePointerDown(el, opts, e); }
     function onPointerLeave() {
       if (active && active.el === el && active.source === "pointer") cancelActive(true, "leave");
     }
@@ -237,6 +253,7 @@
       sync: sync,
       cancel: function () { if (active && active.el === el) cancelActive(false); },
       destroy: function () {
+        if (cancelledPointer && cancelledPointer.el === el) cancelledPointer = null;
         if (active && active.el === el) cancelActive(false);
         el.removeEventListener("pointerdown", onPointerDown);
         el.removeEventListener("pointerleave", onPointerLeave);
