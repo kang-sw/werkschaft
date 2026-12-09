@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestRemoteLinksWindowsJunction(t *testing.T) {
-	work, target := t.TempDir(), t.TempDir()
+	work, target := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 	if err := setupRemoteLinks(work, map[string]string{"cache": target}); err != nil {
 		t.Fatal(err)
 	}

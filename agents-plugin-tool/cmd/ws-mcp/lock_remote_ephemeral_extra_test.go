@@ -2,13 +2,14 @@ package main
 
 import (
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestLockRemoteEphemeralFetchFailure(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "echo", 0)
 	s.SyncMode = "ephemeral"
@@ -19,7 +20,7 @@ func TestLockRemoteEphemeralFetchFailure(t *testing.T) {
 	p.send(t, wslockremote.Control{Type: wslockremote.ControlRun})
 	p.state(t, "fetching")
 	remoteOutput(t, p)
-	dest := filepath.Join(t.TempDir(), "blocked")
+	dest := filepath.Join(wstestutil.CanonicalTempDir(t), "blocked")
 	if err := os.WriteFile(dest, []byte("file"), 0600); err != nil {
 		t.Fatal(err)
 	}

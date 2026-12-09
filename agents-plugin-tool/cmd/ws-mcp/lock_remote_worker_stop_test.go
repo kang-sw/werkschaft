@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -53,7 +54,7 @@ func TestLockRemoteEphemeralCancelAndLoss(t *testing.T) { remoteWorkerCancelAndL
 func remoteWorkerCancelAndLoss(t *testing.T, ephemeral bool) {
 	for _, phase := range []string{"queued", "syncing", "running", "fetching", "disconnect", "keepalive"} {
 		t.Run(phase, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			locks, profile, cache := filepath.Join(root, "locks"), filepath.Join(root, "absent"), filepath.Join(root, "cache")
 			var holder *remoteWorkerProcess
 			if phase == "queued" {
@@ -166,7 +167,7 @@ func remoteWorkerCancelAndLoss(t *testing.T, ephemeral bool) {
 }
 
 func TestRemoteWorkerFenceLiveAttempt(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	locks, profile := filepath.Join(root, "locks"), filepath.Join(root, "absent")
 	holder := startRemoteWorker(t, locks, profile, false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "tree", 0)
@@ -208,7 +209,7 @@ func (o remoteRunWhileOpen) Open(ctx context.Context, kind string, argv []string
 }
 
 func TestRemoteWorkerTransferWindows(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 	remoteRejectedOpen(t, p, "tar_push") // Before start.
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "echo", 0)
@@ -216,7 +217,7 @@ func TestRemoteWorkerTransferWindows(t *testing.T) {
 	p.send(t, s)
 	p.state(t, "syncing")
 	remoteRejectedOpen(t, p, "tar_pull")
-	local := t.TempDir()
+	local := wstestutil.CanonicalTempDir(t)
 	syncTestPut(t, local, "tree/input", "must finish before payload starts")
 	op := remoteRunWhileOpen{remoteProcessOpener{t, p}}
 	if err := wslockremote.PushSync(p.ctx, op, wslockremote.SyncOptions{LocalRoot: local, Dirs: []string{"tree"}, Transport: "tar"}); err != nil {
@@ -230,7 +231,7 @@ func TestRemoteWorkerTransferWindows(t *testing.T) {
 	}
 	p.state(t, "fetching")
 	remoteRejectedOpen(t, p, "tar_push")
-	if err := wslockremote.FetchPaths(p.ctx, remoteProcessOpener{t, p}, t.TempDir(), []string{"tree/result"}); err != nil {
+	if err := wslockremote.FetchPaths(p.ctx, remoteProcessOpener{t, p}, wstestutil.CanonicalTempDir(t), []string{"tree/result"}); err != nil {
 		t.Fatal(err)
 	}
 	p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
@@ -239,7 +240,7 @@ func TestRemoteWorkerTransferWindows(t *testing.T) {
 }
 
 func TestRemoteWorkerSnapshotAbsentDoesNotCreateLane(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "absent")
+	root := filepath.Join(wstestutil.CanonicalTempDir(t), "absent")
 	snapshots := remoteSnapshotRequest(t, root, filepath.Join(root, "absent-profile"), "lane")
 	if len(snapshots["lane"].Attempts) != 0 {
 		t.Fatal(snapshots)

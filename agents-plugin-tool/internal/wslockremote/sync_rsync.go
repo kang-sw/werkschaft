@@ -7,11 +7,49 @@ import (
 	"io"
 	"net"
 	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
 )
 
+// Capability results are bounded and keyed by absolute executable path. A
+// version-only invocation parses -s without opening a transfer or touching files.
+var rsyncCapabilities = struct {
+	sync.Mutex
+	paths map[string]bool
+}{paths: make(map[string]bool)}
+
+// RsyncSupportsProtectedArgs probes a resolved client path once per cache entry.
+// Callers resolving against a job environment must pass that resolved path.
+func RsyncSupportsProtectedArgs(program string) bool {
+	resolved, err := exec.LookPath(program)
+	if err != nil {
+		return false
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return false
+	}
+	rsyncCapabilities.Lock()
+	defer rsyncCapabilities.Unlock()
+	if supported, ok := rsyncCapabilities.paths[resolved]; ok {
+		return supported
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	supported := exec.CommandContext(ctx, resolved, "-s", "--version").Run() == nil
+	if len(rsyncCapabilities.paths) >= 16 {
+		clear(rsyncCapabilities.paths)
+	}
+	rsyncCapabilities.paths[resolved] = supported
+	return supported
+}
+
+// LookRsync returns only a client with the protected-argument support required
+// by direct sync. Worker advertisement uses the same capability check.
 func LookRsync() string {
 	p, err := exec.LookPath("rsync")
-	if err != nil {
+	if err != nil || !RsyncSupportsProtectedArgs(p) {
 		return ""
 	}
 	return p

@@ -292,7 +292,7 @@ func tunnelFixture(t *testing.T) *controllerFixture {
 }
 func TestLockRemoteTunnelControllerAndInspect(t *testing.T) {
 	f := tunnelFixture(t)
-	log := filepath.Join(t.TempDir(), "argv")
+	log := filepath.Join(wstestutil.CanonicalTempDir(t), "argv")
 	f.opts.Env = append(f.opts.Env, "LOCK_TUNNEL_ARGV="+log)
 	controllerPut(t, filepath.Join(f.work, "tree", "input"), "input")
 	f.opts.Remote.Sync = []string{"tree"}
@@ -315,7 +315,7 @@ func TestLockRemoteTunnelDialRetries(t *testing.T) {
 	for _, mode := range []string{"ready", "bind", "permission", "old"} {
 		t.Run(mode, func(t *testing.T) {
 			f := tunnelFixture(t)
-			counter := filepath.Join(t.TempDir(), "forwards")
+			counter := filepath.Join(wstestutil.CanonicalTempDir(t), "forwards")
 			env := append(f.opts.Env, "LOCK_TUNNEL_FORWARDS="+counter)
 			if mode == "bind" || mode == "permission" {
 				env = append(env, "LOCK_TUNNEL_FORWARD_FAIL="+mode)

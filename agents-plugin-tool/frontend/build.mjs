@@ -168,6 +168,7 @@ const inlineGuard = {
 
 const entries = siteTarget ? [path.join(srcDir, "remote-chat.ts")] : entryPoints();
 const options = {
+  absWorkingDir: frontendDir,
   entryPoints: siteTarget ? { app: entries[0] } : entries,
   outdir: outDir,
   outExtension: { ".js": ".mjs" },

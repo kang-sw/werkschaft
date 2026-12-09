@@ -137,7 +137,7 @@ func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([
 	switch profileDriver {
 	case SyncDriverRsync:
 		if localRsync == "" || !hello.HasRsync {
-			return nil, fmt.Errorf("rsync sync driver requires rsync locally and remotely; install rsync or select sftp")
+			return nil, fmt.Errorf("rsync sync driver requires rsync with -s (--protect-args) support locally and remotely; install a compatible rsync or select sftp")
 		}
 		if !v2 {
 			return []SyncDriver{muxSyncDriver(SyncDriverRsync)}, nil

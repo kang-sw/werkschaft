@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 func exerciseRemoteLinks(t *testing.T) {
 	t.Helper()
-	work, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	work, first, second := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 	controllerPut(t, filepath.Join(first, "keep"), "first")
 	controllerPut(t, filepath.Join(second, "keep"), "second")
 	links := map[string]string{"cache": first, "nested/assets": second}
@@ -78,7 +79,7 @@ func exerciseRemoteLinksPrune(t *testing.T) {
 	t.Helper()
 	o := pruneFixture(t)
 	work := pruneDir(t, o, "Projects/p/key__lane", 200*time.Hour, 3)
-	target := t.TempDir()
+	target := wstestutil.CanonicalTempDir(t)
 	controllerPut(t, filepath.Join(target, "keep"), strings.Repeat("x", 1000))
 	if err := setupRemoteLinks(work, map[string]string{"nested/cache": target}); err != nil {
 		t.Fatal(err)

@@ -48,7 +48,7 @@ func probeWindowsPIDsGone(t *testing.T, pids []int) {
 }
 
 func TestProbeWindowsCPUTripEventDriven(t *testing.T) {
-	s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
 	// Real JobObject CPU deltas must drive the breaker. Wait for its exit
@@ -67,7 +67,7 @@ func TestProbeWindowsCPUTripEventDriven(t *testing.T) {
 }
 
 func TestProbeWindowsAccountingFailureFencesTree(t *testing.T) {
-	s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
 	clock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1), fail: true}
@@ -88,7 +88,7 @@ func TestProbeWindowsAccountingFailureFencesTree(t *testing.T) {
 func TestProbeWindowsCancelAndDisconnectFenceTree(t *testing.T) {
 	for _, disconnect := range []bool{false, true} {
 		t.Run(strconv.FormatBool(disconnect), func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "profile"), false)
 			s := remoteStart(t, root, "key", "lane", "hold", 0)
 			s.Mode, s.StdinOpen = wslockremote.ModeProbe, false

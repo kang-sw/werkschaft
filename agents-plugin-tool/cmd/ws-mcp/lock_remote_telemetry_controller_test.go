@@ -75,7 +75,7 @@ func telemetryDaemonEndpoint(t *testing.T, handler http.HandlerFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(wsstate.EnvCacheHome, t.TempDir())
+	t.Setenv(wsstate.EnvCacheHome, wstestutil.CanonicalTempDir(t))
 	dir, err := wsdashboard.Dir("")
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestLockRemoteTelemetryForwarderDropsAndJoins(t *testing.T) {
 }
 
 func TestLockRemoteTelemetryForwarderMissingDaemon(t *testing.T) {
-	t.Setenv(wsstate.EnvCacheHome, t.TempDir())
+	t.Setenv(wsstate.EnvCacheHome, wstestutil.CanonicalTempDir(t))
 	f := newLockRemoteTelemetryForwarder("build")
 	defer f.close()
 	wstestutil.WaitSignal(t, "missing endpoint disables telemetry", f.done)

@@ -22,7 +22,7 @@ import (
 func TestLockRemoteHoldWorkerLifecycle(t *testing.T) {
 	for _, end := range []string{"finish", "cancel", "disconnect"} {
 		t.Run(end, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			locks, profile := filepath.Join(root, "locks"), filepath.Join(root, "absent")
 			p := startRemoteWorker(t, locks, profile, false)
 			s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "normal", 0)
@@ -71,7 +71,7 @@ func holdControl(t *testing.T, c *wslockremote.Conn, kind string) wslockremote.C
 }
 
 func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	nonce, _ := wslockremote.NewNonce()
 	worker, controller := net.Pipe()
 	clock := newControllerTimerClock(time.Unix(20, 0))
@@ -159,7 +159,7 @@ func TestLockRemoteHoldTerminatesLocalTreeBeforeRemoteRelease(t *testing.T) {
 			opts := f.opts
 			opts.Remote.Hold = true
 			opts.Payload = []string{f.self, "remote-fixture", "tree", "0"}
-			opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+			opts.LockRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "local-locks")
 			wantControl := wslockremote.ControlCancel
 			wantCode, wantOutcome := 1, wslock.OutcomeStopped
 			if end == "deadline" {
@@ -238,7 +238,7 @@ func TestLockRemoteHoldEnvAndExit(t *testing.T) {
 	opts.Exclusive, opts.Priority = true, wslock.PriorityUser
 	inherited, _ := wslockremote.AppendHoldContext("", wslockremote.HoldEntry{Profile: "outer", Host: "other", RemoteRoot: "/outer", Lane: "heavy", LeaseID: "outer-lease"})
 	opts.Env = append(opts.Env, wslockremote.HoldContextEnv+"="+inherited)
-	opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+	opts.LockRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "local-locks")
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 23)
 	var env map[string]string
@@ -273,7 +273,7 @@ func TestLockRemoteHoldControllerLeaseEnds(t *testing.T) {
 			opts := f.opts
 			opts.Remote.Hold = true
 			opts.Payload = []string{f.self, "remote-fixture", "tree", "0"}
-			opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+			opts.LockRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "local-locks")
 			if end == "timeout" {
 				opts.Timeout = time.Second
 			}
@@ -340,7 +340,7 @@ func TestLockRemoteHoldFeatureGate(t *testing.T) {
 	f := newControllerFixture(t)
 	opts := f.opts
 	opts.Remote.Hold = true
-	path := filepath.Join(t.TempDir(), "start")
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "start")
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker", "LOCK_CONTROLLER_START="+path)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	a.wait(t, 3)
@@ -401,7 +401,7 @@ func TestLockRemoteHoldNestingBeforeSSH(t *testing.T) {
 	opts.Env = append(os.Environ(), wslockremote.HoldContextEnv+"=bad")
 	opts.Payload = []string{f.self, "remote-fixture", "hold-env", "0"}
 	opts.Stdin = nil
-	opts.LockRoot = filepath.Join(t.TempDir(), "local-locks")
+	opts.LockRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "local-locks")
 	opts.ProfileFile = f.profile
 	out, diagnostic := newControllerCapture(), newControllerCapture()
 	opts.Stdout, opts.Stderr = out, diagnostic

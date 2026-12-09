@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +51,7 @@ func TestLockRemoteSyncV2GateBeforeStart(t *testing.T) {
 				opts.Remote.SyncMode = "ephemeral"
 				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self}})
 			}
-			startFile := filepath.Join(t.TempDir(), "start.json")
+			startFile := filepath.Join(wstestutil.CanonicalTempDir(t), "start.json")
 			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker-no-syncv2", "LOCK_CONTROLLER_START="+startFile)
 			a := f.start(t, opts, lockRemoteControllerDeps{})
 			a.wait(t, 3)

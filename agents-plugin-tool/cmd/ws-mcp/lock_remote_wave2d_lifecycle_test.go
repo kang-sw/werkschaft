@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func (o wave2dSyncTransport) SendControl(m wslockremote.Control) error { return 
 // links even when the sender does not declare link excludes.
 func wave2dNormalLifecycle(t *testing.T, payload string, maxCPU int) {
 	t.Helper()
-	root, target, local := t.TempDir(), t.TempDir(), t.TempDir()
+	root, target, local := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 	controllerPut(t, filepath.Join(target, "sentinel"), "linked data")
 	locks := filepath.Join(root, "locks")
 	t.Setenv("LOCK_CONTROLLER_FAKE_SFTP", "1")

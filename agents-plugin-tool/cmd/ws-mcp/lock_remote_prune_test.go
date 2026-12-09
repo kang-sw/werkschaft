@@ -52,7 +52,7 @@ func TestPruneTTLProtectionAndLinks(t *testing.T) {
 	live := pruneDir(t, o, "Projects/p/held__lane", 200*time.Hour, 40)
 	queued := pruneDir(t, o, "Projects/q/queued__other", 200*time.Hour, 40)
 	common := pruneDir(t, o, "Common/p/cache", 300*time.Hour, 40)
-	outside := t.TempDir()
+	outside := wstestutil.CanonicalTempDir(t)
 	marker := filepath.Join(outside, "keep")
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
@@ -266,7 +266,14 @@ func TestPruneConcurrentAdmissionProtectsWorkspace(t *testing.T) {
 	o.AfterRename = func() { once.Do(func() { close(renamed) }); <-release }
 	done := make(chan error, 1)
 	go func() { done <- remotePrune(o) }()
-	<-renamed
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	select {
+	case <-renamed:
+	case err := <-done:
+		t.Fatalf("prune returned before rename: %v", err)
+	}
 	s := wslockremote.Control{RemoteRoot: o.Root, Project: "p", WorktreeKey: "key", Lane: "lane"}
 	gate, err := remoteWorkspaceAdmission(s)
 	if err != nil {
@@ -283,7 +290,7 @@ func TestPruneConcurrentAdmissionProtectsWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = gate.Close()
-	close(release)
+	unblock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

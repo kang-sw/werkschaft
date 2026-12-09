@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestRemoteGuardNames(t *testing.T) {
 }
 
 func TestRemoteGuardOverride(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	file := filepath.Join(root, "sub", "override")
 	controllerPut(t, file, "enabled")
 	for _, path := range []string{file, "sub/override"} {
@@ -60,7 +61,7 @@ func TestRemoteGuardOverride(t *testing.T) {
 			t.Fatalf("invalid %s: %v %q", path, active, notice)
 		}
 	}
-	target := t.TempDir()
+	target := wstestutil.CanonicalTempDir(t)
 	controllerPut(t, filepath.Join(target, "override"), "enabled")
 	if err := createRemoteLink(filepath.Join(root, "linked"), target); err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestRemoteGuardPruneRoundTripAndSkip(t *testing.T) {
 }
 
 func TestRemoteGuardT0OutcomeHistoryAndWake(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.db")
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "history.db")
 	store, err := wslockhistory.Open(path)
 	if err != nil {
 		t.Fatal(err)

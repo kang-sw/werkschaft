@@ -36,7 +36,7 @@ func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess
 	}
 	lines := make(chan string, 16)
 	p := &remoteWorkerProcess{c: client, ctx: ctx, done: make(chan struct{}), lines: lines}
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	profile := filepath.Join(root, "lanes.json")
 	controllerPut(t, profile, `{"lanes":{"lane":{"max_concurrent":1}}}`)
 	go func() {
@@ -70,7 +70,7 @@ func assertGuardExit(t *testing.T, m wslockremote.Control, reason, outcome strin
 func TestRemoteGuardPreflightAllModes(t *testing.T) {
 	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeProbe, wslockremote.ModeHold} {
 		t.Run(mode, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "absent")
+			root := filepath.Join(wstestutil.CanonicalTempDir(t), "absent")
 			p := directGuardWorker(t, remoteGuardDeps{Lister: fixedGuardLister("APP")})
 			s := remoteStart(t, root, "key", "lane", "hold", 0)
 			s.Mode, s.GuardProcesses, s.StdinOpen = mode, []string{"app.exe"}, false
@@ -97,7 +97,7 @@ func TestRemoteGuardPostQueueRecheck(t *testing.T) {
 				return nil, nil
 			})
 			p := directGuardWorker(t, remoteGuardDeps{Lister: lister})
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			s := remoteStart(t, root, "key", "lane", "hold", 0)
 			s.Mode, s.GuardProcesses, s.StdinOpen = mode, []string{"app.exe"}, false
 			p.send(t, s)
@@ -112,7 +112,7 @@ func TestRemoteGuardPostQueueRecheck(t *testing.T) {
 }
 
 func TestRemoteGuardOverrideBypassesPreflight(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	controllerPut(t, filepath.Join(root, "allow"), "enabled")
 	p := directGuardWorker(t, remoteGuardDeps{Lister: guardListerFunc(func() ([]string, error) { return nil, fmt.Errorf("must not enumerate") })})
 	s := remoteStart(t, root, "key", "lane", "hold", 0)
@@ -134,7 +134,7 @@ func TestRemoteGuardRunInFlightFencesImmediately(t *testing.T) {
 		return nil, nil
 	})
 	p := directGuardWorker(t, remoteGuardDeps{Lister: lister, Clock: clock})
-	s := remoteStart(t, t.TempDir(), "key", "lane", "tree", 0)
+	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "tree", 0)
 	s.GuardProcesses, s.StdinOpen = []string{"app.exe"}, false
 	p.send(t, s)
 	p.state(t, "syncing")
@@ -173,7 +173,7 @@ func TestRemoteGuardProbeInFlightFencesImmediately(t *testing.T) {
 		return nil, nil
 	})
 	cpuClock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
-	s := remoteStart(t, t.TempDir(), "key", "lane", "hold", 0)
+	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 	s.Mode, s.GuardProcesses, s.StdinOpen = wslockremote.ModeProbe, []string{"app.exe"}, false
 	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
 	p := directProbe(t, s, remoteProbeDeps{Guard: remoteGuardDeps{Lister: lister, Clock: clock}, CPUClock: cpuClock, Sampler: func(*remoteProbeTree) (cpubudget.Sampler, error) { return cpuClock, nil }})
@@ -193,7 +193,7 @@ func TestRemoteGuardOutcomeOutranksCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	var diagnostic bytes.Buffer
 	triggered := make(chan string, 1)
 	triggered <- "app.exe"

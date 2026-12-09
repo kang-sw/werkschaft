@@ -45,7 +45,7 @@ func TestLockBootstrapOutputAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	marker := t.TempDir() + "/ready"
+	marker := wstestutil.CanonicalTempDir(t) + "/ready"
 	cmd := exec.CommandContext(ctx, self, "bootstrap-block", marker)
 	r, w, pipeErr := os.Pipe()
 	if pipeErr != nil {
@@ -90,10 +90,10 @@ func TestLockBootstrapStopDuringDownload(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("WS_MCP_RELEASE_BASE_URL", server.URL)
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", wstestutil.CanonicalTempDir(t))
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote}})
 	opts := f.opts
-	opts.Env = append(opts.Env, "LOCK_BOOTSTRAP_HOME="+t.TempDir(), "LOCK_BOOTSTRAP_RELEASE="+version)
+	opts.Env = append(opts.Env, "LOCK_BOOTSTRAP_HOME="+wstestutil.CanonicalTempDir(t), "LOCK_BOOTSTRAP_RELEASE="+version)
 	a := f.start(t, opts, lockRemoteControllerDeps{})
 	wstestutil.WaitSignal(t, "manifest download entered", entered)
 	a.stop <- os.Interrupt
@@ -171,7 +171,7 @@ func TestLockBootstrapFileURLPaths(t *testing.T) {
 			t.Fatalf("%s on %s: %q, want %q", c.raw, c.goos, got, c.want)
 		}
 	}
-	dir := t.TempDir()
+	dir := wstestutil.CanonicalTempDir(t)
 	if e := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("sums"), 0600); e != nil {
 		t.Fatal(e)
 	}

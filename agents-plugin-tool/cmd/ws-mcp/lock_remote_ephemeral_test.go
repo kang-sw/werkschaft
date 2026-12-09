@@ -2,13 +2,14 @@ package main
 
 import (
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestLockRemoteEphemeralConcurrentLayout(t *testing.T) {
-	s := wslockremote.Control{RemoteRoot: t.TempDir(), Project: "p", WorktreeKey: "key", Lane: "lane", SyncMode: "ephemeral"}
+	s := wslockremote.Control{RemoteRoot: wstestutil.CanonicalTempDir(t), Project: "p", WorktreeKey: "key", Lane: "lane", SyncMode: "ephemeral"}
 	common, a, err := remoteLayout(s)
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +21,7 @@ func TestLockRemoteEphemeralConcurrentLayout(t *testing.T) {
 	if a == b || filepath.Dir(a) != filepath.Dir(b) {
 		t.Fatal(a, b)
 	}
-	outside := t.TempDir()
+	outside := wstestutil.CanonicalTempDir(t)
 	marker := filepath.Join(outside, "keep")
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestLockRemoteEphemeralConcurrentLayout(t *testing.T) {
 	}
 }
 func TestLockRemoteEphemeralCancelBeforeRun(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
 	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "echo", 0)
 	s.SyncMode = "ephemeral"

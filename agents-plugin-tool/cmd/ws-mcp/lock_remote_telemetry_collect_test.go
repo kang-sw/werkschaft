@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,7 +120,7 @@ func TestRemoteTelemetryCollectorDeltas(t *testing.T) {
 }
 
 func TestRemoteTelemetryCollectorLaneDegradation(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	host := &telemetryHostFixture{}
 	c := newRemoteTelemetryCollector(root, remoteTelemetryCollectorOptions{Sampler: host})
 	defer c.Close()

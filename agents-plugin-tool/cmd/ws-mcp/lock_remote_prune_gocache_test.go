@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"math"
 	"os"
 	"os/exec"
@@ -49,7 +50,7 @@ func TestRemoteEnvGoCache(t *testing.T) {
 		{"mixed flags", []string{"GOFLAGS=-old"}, map[string]string{"goflags": "-race"}, "managed", "-race -trimpath"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			out := remoteEnv(tc.base, tc.overlay, root, "common", "work")
 			effective := func(key string) string {
 				v := ""
@@ -202,7 +203,7 @@ func TestGoCacheIndependentOfWorkspace(t *testing.T) {
 					t.Fatal(err)
 				}
 				workspace = filepath.Join(o.Root, "saved/p/key__lane")
-				mustSymlink(t, t.TempDir(), filepath.Join(o.Root, "Projects"))
+				mustSymlink(t, wstestutil.CanonicalTempDir(t), filepath.Join(o.Root, "Projects"))
 			}
 			err := remotePrune(o)
 			if mode == "snapshot" && !errors.Is(err, want) {
@@ -232,7 +233,7 @@ func TestGoCacheConfinementAndLinks(t *testing.T) {
 			t.Fatal(p)
 		}
 	}
-	external := filepath.Join(t.TempDir(), "keep")
+	external := filepath.Join(wstestutil.CanonicalTempDir(t), "keep")
 	if err := os.WriteFile(external, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}

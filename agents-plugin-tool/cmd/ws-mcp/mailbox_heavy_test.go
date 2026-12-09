@@ -142,6 +142,12 @@ func TestMailboxWaitListeningMarkerLifecycle(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start mailbox wait: %v", err)
 	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
 
 	deadline := wstestutil.Deadline(t, 2*time.Second)
 	for {

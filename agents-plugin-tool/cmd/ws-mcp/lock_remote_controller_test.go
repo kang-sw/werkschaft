@@ -293,12 +293,12 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	// Profiles reject shell metacharacters, including the tilde in Windows 8.3
 	// TEMP aliases (RUNNER~1). Use the existing paths' canonical spelling.
 	self = wstestutil.CanonicalPath(self)
-	f := &controllerFixture{self: self, root: t.TempDir(), remote: wstestutil.CanonicalTempDir(t), work: t.TempDir(), profile: filepath.Join(t.TempDir(), "lanes.json"), counter: filepath.Join(t.TempDir(), "connections")}
+	f := &controllerFixture{self: self, root: wstestutil.CanonicalTempDir(t), remote: wstestutil.CanonicalTempDir(t), work: wstestutil.CanonicalTempDir(t), profile: filepath.Join(wstestutil.CanonicalTempDir(t), "lanes.json"), counter: filepath.Join(wstestutil.CanonicalTempDir(t), "connections")}
 	// The target-host profile alone owns its notice.
 	if err = os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2,"max_cores":4}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config := t.TempDir()
+	config := wstestutil.CanonicalTempDir(t)
 	t.Setenv(wsconfig.EnvConfigHome, config)
 	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: self, SyncDriver: wslockremote.SyncDriverTar}})
 	f.opts = lockControllerOptions{Lane: "heavy", Domain: uuid.NewString(), Remote: lockRemoteOptions{Profile: "build", Project: "My.Project", Worktree: f.work, SSHProgram: self},
@@ -380,7 +380,7 @@ func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
 	for _, transport := range []string{"tar", "rsync"} {
 		t.Run(transport, func(t *testing.T) {
 			if transport == "rsync" && wslockremote.LookRsync() == "" {
-				t.Skip("rsync unavailable")
+				t.Skip("rsync with -s (--protect-args) support unavailable")
 			}
 			f := newControllerFixture(t)
 			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: transport, SyncExcludes: []string{"local-extra"}}})
