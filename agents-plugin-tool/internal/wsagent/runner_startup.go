@@ -217,7 +217,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	r.nativeDiscardStartup = all
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); r.nativeDiscardStartup = nil; r.grantStartupRecords = nil; r.mu.Unlock() }()
-	r.recoverCapabilityGrants(all)
+	bindingScan := newStartupBindingScan(r, recordsPhase)
+	r.recoverCapabilityGrantsWith(all, bindingScan.canonical)
 	r.resolveSpawnerBackends(all)
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
@@ -241,14 +242,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// A handed-off session is a terminal harness's: nothing here
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
-			r.restoreRetainedReleaseOccupancy(rec)
+			r.restoreRetainedReleaseOccupancy(rec, bindingScan)
 		} else {
 			open = append(open, rec)
-			binding := r.resolveAgentBinding(rec)
+			binding := bindingScan.resolveAgentBinding(rec)
 			bindings[rec.ReplyID] = binding
 			// A checkout removed with its release marker still ends the
 			// binding: the gone path refuses it like a recorded release.
-			if refusal := r.deadBindingRefusal(rec, binding.ended()); refusal != nil {
+			if refusal := bindingScan.deadBindingRefusal(rec, binding.ended()); refusal != nil {
 				dead[rec.ReplyID] = refusal
 			}
 		}

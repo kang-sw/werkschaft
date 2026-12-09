@@ -89,10 +89,10 @@ func (r *Runner) coldParkable(open []Record, dead map[string]*admissionRefusal, 
 // loadParked lists open, quiet record rec at Start with no loop: its mail is
 // watched by the runner's one parked watch and nothing else of it runs.
 func (r *Runner) loadParked(rec Record) {
-	loadedCur, repaired := r.reconcileLoadedSlotProvenance(&rec)
-	if repaired {
-		_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
-	}
+	// Validate the cursor in memory, but keep the durable record until wake.
+	// Repairing every inactive record here makes restore writes scale with history.
+	validated := rec
+	loadedCur, _ := r.reconcileLoadedSlotProvenance(&validated)
 	st := r.parkedState(rec)
 	r.mu.Lock()
 	gen := r.registerParkedLocked(rec)
@@ -250,6 +250,9 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		r.mu.Unlock()
 		if stop != nil {
 			stop()
+		}
+		if _, repaired := r.reconcileLoadedSlotProvenance(&rec); repaired {
+			_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
 		}
 		harnessTarget, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
 		initCur := maxSlotCursor(parkedCur, harnessCur)
