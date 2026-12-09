@@ -94,6 +94,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			v, tail, err = jobs.Tail(owner, execID, bytes)
 		}
 		if err != nil {
+			if errors.Is(err, execjob.ErrExecEvicted) {
+				err = fmt.Errorf("exec job was evicted from retained history (cap %d); its output is no longer retained", execjob.HostedMaxJobs)
+			}
 			return toolTextResponse(id, "", err)
 		}
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
