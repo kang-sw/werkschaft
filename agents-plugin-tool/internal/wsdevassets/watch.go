@@ -87,6 +87,7 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 		timer.Stop()
 		defer timer.Stop()
 		var tick <-chan time.Time
+		nativeEvent := false
 		poll := time.NewTicker(time.Second)
 		defer poll.Stop()
 		reset := func() {
@@ -104,6 +105,7 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 			case <-stop:
 				return
 			case <-events:
+				nativeEvent = true
 				reset()
 			case <-poll.C:
 				if len(polled) != 0 {
@@ -114,9 +116,9 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 				}
 			case <-tick:
 				tick = nil
-				// Native events can arrive after setup without a source edit.
-				// Compare the debounced tree off the request path before
-				// advancing the generation or invalidating compiled assets.
+				// Native file notifications remain authoritative: replacements
+				// and in-place writes can preserve mtime, size and mode. Only
+				// polling changes are gated by the metadata fingerprint.
 				next, links := sourceState(root, roots)
 				polled = links
 				if fullScan {
@@ -124,7 +126,8 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 				}
 				// Keep the polling baseline until the next poll. Re-reading
 				// it here could absorb a target edit after the tree scan.
-				if next != published {
+				if nativeEvent || next != published {
+					nativeEvent = false
 					published = next
 					go changed()
 				}

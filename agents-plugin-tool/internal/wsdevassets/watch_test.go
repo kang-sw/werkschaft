@@ -218,3 +218,45 @@ func TestLiveAssetStateIgnoresDirectoryTimestamps(t *testing.T) {
 		t.Fatal("file deletion did not change the source revision")
 	}
 }
+
+func TestLiveAssetWatcherPreservedMetadataReplacementRefreshesWarmCache(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("preserved-metadata edits require native file notifications")
+	}
+	root := openTree(t)
+	rel := filepath.Join(AssetDirs[0], "page.css")
+	path := filepath.Join(root.Dir(), rel)
+	putSource(t, path, "first")
+	snap := Swap(root)
+	t.Cleanup(func() { Revert() })
+	var cache Cache[string]
+	if got := cachedSource(t, &cache, rel); got != "first" {
+		t.Fatal(got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := sourceState(root, assetPaths(root))
+	// Stage outside the watched asset trees so the replacement is the native
+	// file event. Preserve every field used by the polling fingerprint.
+	replacement := filepath.Join(root.Dir(), "replacement.css")
+	putSource(t, replacement, "other")
+	if err := os.Chmod(replacement, info.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := sourceState(root, assetPaths(root))
+	if after != before {
+		t.Fatal("replacement did not preserve the metadata fingerprint")
+	}
+	wstestutil.WaitSignal(t, "native preserved-metadata replacement published", snap.Changed())
+	if got := cachedSource(t, &cache, rel); got != "other" {
+		t.Fatalf("warm cache retained replaced source: %q", got)
+	}
+}
