@@ -12,6 +12,11 @@ import (
 
 const maxToolImageBytes = 10 << 20
 
+// Match the ws/do collector's bounds across the entire pending model request,
+// including results of concurrently running calls and separate ws/do calls.
+const maxPendingToolImages = 4
+const maxPendingToolImageBytes = 12 << 20
+
 func supportedToolImage(mime string) bool {
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
@@ -82,7 +87,11 @@ func (a *Agent) appendToolResult(callID, text string, images []ToolImage) string
 	var accepted []ToolImage
 	for _, img := range images {
 		history = appendImageNote(history, img.placeholder())
-		if reason := a.toolImageRefusal(img); reason != "" {
+		reason := a.toolImageRefusal(img)
+		if reason == "" && !a.reserveToolImage(img) {
+			reason = "the pending request image budget of 4 images / 12 MiB decoded was exceeded"
+		}
+		if reason != "" {
 			note := img.fallback(reason)
 			history = appendImageNote(history, note)
 			wireText = appendImageNote(wireText, note)
@@ -105,6 +114,21 @@ func (a *Agent) appendToolResult(callID, text string, images []ToolImage) string
 	}
 	a.append(functionOutputItem(callID, history))
 	return history
+}
+
+// Reserve before building data URLs or serializing payloads. Reservation order
+// decides admission; slow tools cannot displace images already admitted by a
+// faster tool. The counters include images whose serialization is in progress.
+func (a *Agent) reserveToolImage(img ToolImage) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	size := img.bytes()
+	if a.toolImageCount >= maxPendingToolImages || size > maxPendingToolImageBytes-a.toolImageBytes {
+		return false
+	}
+	a.toolImageCount++
+	a.toolImageBytes += size
+	return true
 }
 
 func (a *Agent) projectToolImages(req *Request) bool {
@@ -133,7 +157,12 @@ func (a *Agent) projectToolImages(req *Request) bool {
 func (a *Agent) dropToolImages() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropToolImagesLocked()
+}
+
+func (a *Agent) dropToolImagesLocked() {
 	a.toolImages = nil
+	a.toolImageBytes, a.toolImageCount = 0, 0
 }
 
 func (a *Agent) rejectToolImages(err error) bool {
@@ -142,7 +171,9 @@ func (a *Agent) rejectToolImages(err error) bool {
 		return false
 	}
 	detail := strings.ToLower(h.Code + " " + h.Message)
-	if !strings.Contains(detail, "image") && !(strings.Contains(detail, "unsupported") && strings.Contains(detail, "content")) {
+	// A gateway can refuse an image-bearing request's size with an empty or
+	// generic 413 body. Agent.request already guards this path with sentImages.
+	if h.Status != 413 && !strings.Contains(detail, "image") && !(strings.Contains(detail, "unsupported") && strings.Contains(detail, "content")) {
 		return false
 	}
 	// Error bodies can echo the image data. Name the status and a bounded,
@@ -164,6 +195,6 @@ func (a *Agent) rejectToolImages(err error) bool {
 			a.transcript[i] = functionOutputItem(item.CallID, appendImageNote(item.Output, note))
 		}
 	}
-	a.toolImages = nil
+	a.dropToolImagesLocked()
 	return true
 }

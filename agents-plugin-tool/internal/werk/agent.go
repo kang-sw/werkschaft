@@ -237,6 +237,8 @@ type Agent struct {
 	session         string
 	transcript      []json.RawMessage
 	toolImages      map[string]json.RawMessage // RAM-only, for the immediate request and its retries.
+	toolImageBytes  int
+	toolImageCount  int
 	steers          []Steer
 	turn            int
 	journal         turnJournal

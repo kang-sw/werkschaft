@@ -52,19 +52,23 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 		model    string
 		data     string
 		fallback string
-		reject   bool
+		reject   int
 	}{
-		{"openai", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", false},
-		{"openrouter", wscred.ProviderOpenRouter, "", "openai/gpt-5", toolImageData, "", false},
-		{"ollama", "local/desk", "ollama", "vision", toolImageData, "this model route does not accept image tool results", false},
-		{"vllm", "local/desk", "vllm", "vision", toolImageData, "this model route does not accept image tool results", false},
-		{"provider-limit", wscred.ProviderOpenRouter, "", "anthropic/claude", strings.Repeat("eHl6", 1_250_001), "5000000 encoded bytes", false},
-		{"rejected-image", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", true},
+		{"openai", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", 0},
+		{"openrouter", wscred.ProviderOpenRouter, "", "openai/gpt-5", toolImageData, "", 0},
+		{"ollama", "local/desk", "ollama", "vision", toolImageData, "this model route does not accept image tool results", 0},
+		{"vllm", "local/desk", "vllm", "vision", toolImageData, "this model route does not accept image tool results", 0},
+		{"provider-limit", wscred.ProviderOpenRouter, "", "anthropic/claude", strings.Repeat("eHl6", 1_250_001), "5000000 encoded bytes", 0},
+		{"rejected-image", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", 400},
+		{"generic-413", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", 413},
+		{"empty-413", wscred.ProviderOpenAI, "", "gpt-5", toolImageData, "", 413},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Use the same fake MCP handshake and Responses SSE helpers as the
 			// transport tests. The entire durable turn runs synchronously.
+			var toolCalls atomic.Int32
 			rpc := &rpcServer{t: t, onCall: func(w http.ResponseWriter, _ json.RawMessage) {
+				toolCalls.Add(1)
 				result := map[string]any{"content": []map[string]string{
 					{"type": "text", "text": "image metadata"},
 					{"type": "image", "mimeType": "image/png", "data": tc.data},
@@ -75,6 +79,7 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 			mcpServer := httptest.NewServer(http.HandlerFunc(rpc.handler))
 			defer mcpServer.Close()
 			var requests atomic.Int32
+			var a *Agent
 			client := serve(t, func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Input []json.RawMessage `json:"input"`
@@ -85,6 +90,9 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 					return
 				}
 				n := requests.Add(1)
+				if n == 3 && tc.reject != 0 {
+					assertToolImagesReleased(t, a)
+				}
 				if n == 1 {
 					streamOK(w, sse(ev("response.completed", `{"response":{"id":"tool-response","output":[`+callOf("image-call", "exec_shell", `{}`)+`]}}`)))
 					return
@@ -92,11 +100,15 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 				output := imageToolOutput(t, req.Input)
 				if n == 2 && tc.fallback == "" {
 					assertImageWire(t, output, tc.data)
-					if tc.reject {
-						w.WriteHeader(400)
+					if tc.reject != 0 {
+						w.WriteHeader(tc.reject)
 						// Deliberately echo the payload: it must not enter any
 						// log, notice, or fallback along with the provider error.
-						fmt.Fprintf(w, `{"error":{"code":"invalid_request_error","message":"unsupported image: %s"}}`, tc.data)
+						if tc.reject == 400 {
+							fmt.Fprintf(w, `{"error":{"code":"invalid_request_error","message":"unsupported image: %s"}}`, tc.data)
+						} else if tc.name == "generic-413" {
+							io.WriteString(w, "request too large")
+						}
 						return
 					}
 				} else {
@@ -105,8 +117,11 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 						t.Errorf("history/fallback contains an image: %s", output)
 					}
 					want := tc.fallback
-					if tc.reject {
+					if tc.reject != 0 {
 						want = "HTTP 400, invalid_request_error"
+						if tc.reject == 413 {
+							want = "HTTP 413, invalid image content"
+						}
 					} else if want == "" {
 						want = "not retained in history"
 					}
@@ -145,15 +160,19 @@ func TestToolImagesResponsesDurableTransport(t *testing.T) {
 			if a.lastReason != ReasonDone || len(a.toolImages) != 0 {
 				t.Fatalf("turn did not complete/release images: %s", a.lastReason)
 			}
+			assertToolImagesReleased(t, a)
 			// A later request uses only placeholders, even when the image was
 			// accepted and the preceding response completed successfully.
 			must(t, a.runDurableTurn(ctx, ctx, Command{TurnID: "next-turn", Text: "continue"}))
 			wantRequests := int32(3)
-			if tc.reject {
+			if tc.reject != 0 {
 				wantRequests++
 			}
 			if requests.Load() != wantRequests {
 				t.Fatalf("requests=%d, want %d (one image fallback retry)", requests.Load(), wantRequests)
+			}
+			if toolCalls.Load() != 1 {
+				t.Fatalf("image fallback repeated the tool: calls=%d", toolCalls.Load())
 			}
 			wire, err := json.Marshal(lines)
 			must(t, err)

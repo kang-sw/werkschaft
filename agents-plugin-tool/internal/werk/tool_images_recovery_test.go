@@ -43,6 +43,7 @@ func TestToolImagesDurableResumeUsesPlaceholder(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 	must(t, a.runDurableTurn(ctx, ctx, cmd))
+	assertToolImagesReleased(t, a)
 	if len(a.toolImages) != 0 {
 		t.Fatal("cancelled request kept the pending image")
 	}
@@ -93,6 +94,7 @@ func TestToolImagesRetriedUntilAnsweredThenReleased(t *testing.T) {
 	defer a.Close()
 	ctx := context.Background()
 	must(t, a.runDurableTurn(ctx, ctx, Command{TurnID: "retry-image", Text: "inspect"}))
+	assertToolImagesReleased(t, a)
 	if attempts.Load() != 2 || a.lastReason != ReasonDone || len(a.toolImages) != 0 {
 		t.Fatalf("retry/release failed: attempts=%d reason=%s", attempts.Load(), a.lastReason)
 	}
@@ -110,6 +112,7 @@ func TestToolImagesInvalidRequestFallbackOnlyOnce(t *testing.T) {
 	defer a.Close()
 	ctx := context.Background()
 	must(t, a.runDurableTurn(ctx, ctx, Command{TurnID: "reject-image", Text: "inspect"}))
+	assertToolImagesReleased(t, a)
 	if len(model.requests()) != 3 || len(a.toolImages) != 0 {
 		t.Fatalf("repeated an image fallback: requests=%d", len(model.requests()))
 	}
@@ -127,11 +130,38 @@ func TestToolImagesAbortBeforeFollowupReleasesPayload(t *testing.T) {
 	defer a.Close()
 	ctx := context.Background()
 	must(t, a.runDurableTurn(ctx, ctx, Command{TurnID: "abort-image", Text: "inspect"}))
+	assertToolImagesReleased(t, a)
 	if a.lastReason != ReasonAborted || len(a.toolImages) != 0 || len(model.requests()) != 1 {
 		t.Fatal("an aborted tool batch kept an image for a later turn")
 	}
 	// Other invalid requests retain the original failure contract.
 	if a.rejectToolImages(errors.New("image")) || a.rejectToolImages(&HTTPError{Status: 401, Message: "image forbidden"}) {
 		t.Fatal("an unrelated error was treated as an image validation refusal")
+	}
+}
+
+func TestToolImagesRequestFailureReleasesBudget(t *testing.T) {
+	for _, imageBearing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "text-only-413", true: "image-request-401"}[imageBearing], func(t *testing.T) {
+			refusal := failWith(&HTTPError{Status: 413, Message: "request too large"})
+			steps := []func(context.Context, Request, StreamHandler) (*Response, error){refusal}
+			if imageBearing {
+				steps = []func(context.Context, Request, StreamHandler) (*Response, error){
+					reply(callOf("image-call", "fs_read", `{}`)),
+					failWith(&HTTPError{Status: 401, Message: "image forbidden"}),
+				}
+			}
+			model, ws := &scripted{steps: steps}, imageWSTools()
+			a, err := New(Config{Dir: t.TempDir(), Authority: AuthorityFull, Provider: wscred.ProviderOpenAI,
+				Endpoint: model, WS: ws, Out: io.Discard})
+			must(t, err)
+			defer a.Close()
+			ctx := context.Background()
+			must(t, a.runDurableTurn(ctx, ctx, Command{TurnID: "failed-request", Text: "inspect"}))
+			assertToolImagesReleased(t, a)
+			if a.lastReason != ReasonError || len(model.requests()) != len(steps) {
+				t.Fatalf("unrelated refusal retried: reason=%s requests=%d", a.lastReason, len(model.requests()))
+			}
+		})
 	}
 }
