@@ -534,9 +534,6 @@
         }
       }
     },
-    "261209-feat-exec-lock-resource-telemetry-backend": {
-      "registered_at": "2026-12-09T02:09:26Z"
-    },
     "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
       "registered_at": "2026-12-09T08:08:21Z"
     },
@@ -563,7 +560,14 @@
       "registered_at": "2026-12-09T07:40:50Z"
     },
     "261209-feat-w5090-remote-gocache-trimpath-and-prune": {
-      "registered_at": "2026-12-09T07:33:15Z"
+      "registered_at": "2026-12-09T07:33:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T08:35:26Z"
+      }
     },
     "261209-feat-wb-reply-panel-pairing": {
       "registered_at": "2026-12-09T02:45:37Z",
