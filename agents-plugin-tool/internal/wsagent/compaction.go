@@ -428,7 +428,10 @@ func (c *conv) compactUnsupported() string {
 	if (c.rec.Lead && !p.LeadCommand && !c.wsManagedLeadCompaction()) || (!c.rec.Lead && !p.WorkerCommand) {
 		return "native compaction command is unsupported for this role"
 	}
-	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
+	// The catalog describes native commands. WS-managed lead rotation does
+	// not need /compact (Rig Studio disables slash commands entirely).
+	wsLeadRotation := c.rec.CompanionRole != companionRoleBody && c.wsManagedLeadCompaction()
+	if c.caps != nil && !c.caps.Allows(ItemCompaction) && !wsLeadRotation {
 		return "the session catalog reports compaction unsupported"
 	}
 	return ""
