@@ -52,7 +52,9 @@ func cachedLockWakeSender(discover func() (wsdashboard.Endpoint, error), send fu
 	failures := 0
 	return func(ctx context.Context, body wsdashboard.LockWakeBody) {
 		if !valid {
-			if now().Before(next) {
+			// Terminal wakes are the last opportunity to record history and cleanup
+			// proof: allow their bounded send even during discovery backoff.
+			if now().Before(next) && body.Event != "released" && body.Event != "canceled" {
 				return
 			}
 			var err error

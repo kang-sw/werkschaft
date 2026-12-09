@@ -185,3 +185,36 @@ func TestLockWakeReplayAndEndpointRecovery(t *testing.T) {
 		t.Fatalf("terminal deliveries=%d", len(delivered))
 	}
 }
+
+func TestLockWakeTerminalBypassesDiscoveryBackoff(t *testing.T) {
+	for _, event := range []string{"released", "canceled"} {
+		t.Run(event, func(t *testing.T) {
+			now := time.Unix(100, 0)
+			discoveries, deliveries := 0, 0
+			var delivered wsdashboard.LockWakeBody
+			sender := cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
+				discoveries++
+				return wsdashboard.Endpoint{Token: fmt.Sprint(discoveries)}, nil
+			}, func(_ context.Context, ep wsdashboard.Endpoint, body wsdashboard.LockWakeBody) error {
+				deliveries++
+				if ep.Token == "1" {
+					return fmt.Errorf("daemon restarting")
+				}
+				delivered = body
+				return nil
+			}, func() time.Time { return now })
+			sender(context.Background(), wsdashboard.LockWakeBody{Event: "running"})
+			// No clock advance: ordinary replay remains backed off, but the final
+			// cleanup transition must rediscover and deliver before the pump exits.
+			sender(context.Background(), wsdashboard.LockWakeBody{Event: "running"})
+			if discoveries != 1 || deliveries != 1 {
+				t.Fatal(discoveries, deliveries)
+			}
+			terminal := wsdashboard.LockWakeBody{Event: event, Remote: json.RawMessage(`{"cleanup_acknowledged":true}`)}
+			sender(context.Background(), terminal)
+			if discoveries != 2 || deliveries != 2 || delivered.Event != event || string(delivered.Remote) != string(terminal.Remote) {
+				t.Fatalf("discoveries=%d deliveries=%d final=%+v", discoveries, deliveries, delivered)
+			}
+		})
+	}
+}
