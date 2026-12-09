@@ -550,16 +550,48 @@ func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
 		glob = "*"
 	}
-	// filepath.Match treats ! literally in classes; the path compiler uses
-	// Git ignore negation. Spell the leading ! as a rune escape for that compiler.
+	// Translate filepath.Match classes before the Git-ignore compiler sees them:
+	// its RE2 escapes (such as \s) have different meanings inside classes.
 	var pattern strings.Builder
 	for i := 0; i < len(glob); i++ {
-		if glob[i] == 92 && i+1 < len(glob) {
+		if glob[i] == '\\' && filepath.Separator != '\\' && i+1 < len(glob) {
 			pattern.WriteString(glob[i : i+2])
 			i++
-		} else if glob[i] == '[' && i+1 < len(glob) && glob[i+1] == '!' {
-			pattern.WriteString("[\\x{21}")
+		} else if glob[i] == '[' {
+			start := i
 			i++
+			var class strings.Builder
+			class.WriteByte('[')
+			if i < len(glob) && glob[i] == '^' {
+				class.WriteByte('^')
+				i++
+			}
+			for i < len(glob) && glob[i] != ']' {
+				escaped := glob[i] == '\\' && filepath.Separator != '\\'
+				if escaped {
+					i++
+					if i == len(glob) {
+						break
+					}
+				}
+				r, size := utf8.DecodeRuneInString(glob[i:])
+				if r == '-' && !escaped {
+					class.WriteByte('-')
+				} else if r < utf8.RuneSelf {
+					fmt.Fprintf(&class, "\\x%02x", r)
+				} else {
+					class.WriteRune(r)
+				}
+				i += size
+			}
+			if i == len(glob) {
+				return nil, fmt.Errorf("bad glob %q: unclosed character class", glob)
+			}
+			if _, err := filepath.Match(glob[start:i+1], ""); err != nil {
+				return nil, fmt.Errorf("bad glob %q: %w", glob, err)
+			}
+			class.WriteByte(']')
+			pattern.WriteString(class.String())
 		} else {
 			pattern.WriteByte(glob[i])
 		}

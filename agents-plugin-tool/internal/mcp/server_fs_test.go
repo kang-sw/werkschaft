@@ -458,3 +458,47 @@ func TestFSReadCutRemedyReplyBudget(t *testing.T) {
 		t.Fatalf("reply bytes %d: %v %s", len(text), failed, text)
 	}
 }
+
+func TestFSBasenameEscapedClasses(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	names := []string{"server_fs.go", " space.go", "].go"}
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	globs := []string{"[\\s]*.go", "{[\\s]*.go,missing}"}
+	if filepath.Separator != '\\' {
+		globs = append(globs, "[\\]].go")
+	}
+	for _, glob := range globs {
+		matcher, err := fsBasenamePattern(glob)
+		if err != nil {
+			t.Fatalf("%q preflight: %v", glob, err)
+		}
+		want := "server_fs.go"
+		if glob == "[\\]].go" {
+			want = "].go"
+		}
+		for _, name := range names {
+			if got := matcher.MatchString(name); got != (name == want) {
+				t.Fatalf("%q matching %q: %v", glob, name, got)
+			}
+		}
+		for _, tool := range []string{"fs.list", "fs.grep"} {
+			for _, advanced := range []bool{false, true} {
+				args := map[string]any{"path": ".", "glob": glob}
+				if tool == "fs.grep" {
+					args["pattern"] = "needle"
+					if advanced {
+						args["mode"] = "files"
+					}
+				} else if advanced {
+					args["format"] = "json"
+				}
+				text, failed := fx.call(tool, args)
+				if failed || !strings.Contains(text, want) || strings.Contains(text, " space.go") {
+					t.Fatalf("%s %q: %v %s", tool, glob, failed, text)
+				}
+			}
+		}
+	}
+}
