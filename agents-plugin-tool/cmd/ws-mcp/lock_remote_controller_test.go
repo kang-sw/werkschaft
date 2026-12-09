@@ -40,6 +40,11 @@ func init() {
 			if err != nil {
 				os.Exit(94)
 			}
+			// OpenSSH represents Windows drive roots as /C:/; the fake
+			// client writes through native filesystem APIs instead.
+			if runtime.GOOS == "windows" && len(target) >= 4 && target[0] == '/' && target[2] == ':' {
+				target = target[1:]
+			}
 			output, err := os.Create(target)
 			if err != nil {
 				_ = input.Close()
