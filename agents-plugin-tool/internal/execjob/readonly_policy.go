@@ -65,7 +65,7 @@ func ReadOnlyProgramAlias(name string) bool {
 
 var readOnlyGitSubcommands = map[string]bool{
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
-	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "merge-tree": true, "cat-file": true, "describe": true,
+	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
 	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true,
 }
 

@@ -21,7 +21,6 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"git --no-pager log --oneline -n 5",
 		"git version",
 		"git --version",
-		"git merge-tree --write-tree HEAD~1 HEAD",
 		"git log -n 3 2>&1",
 		"git diff --stat HEAD~1 | head -n 20",
 		"git ls-files '*.go' | wc -l",
@@ -69,6 +68,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"echo $(touch x)", "echo `touch x`", "cat <(ls)", "cat >(tee x)", "echo $HOME", `echo "$HOME"`, `echo "$(ls)"`, "echo ${HOME}",
 		"echo hi > x", "echo hi >> x", "echo hi 1>x", "echo hi &> x", "echo hi >&2", "ls 2>x", "cat <<EOF\nhi\nEOF", "cat < x", "cat <<< hi",
 		"FOO=bar git status", "GIT_EXTERNAL_DIFF=x git diff", "(git status)", "{ git status; }", "git status |& cat", "| cat", "git status |",
+		"git merge-tree", "git merge-tree HEAD~1 HEAD", "git merge-tree --write-tree HEAD~1 HEAD",
 		"git -c core.pager=x log", "git -C other status", "git --version log", "git --config-env=a=b log", "git commit -m x", "git push", "git checkout x", "git config x y", "git status --output=x",
 		"git log --output=x", "git diff --output x", "git diff --ext-diff", "git diff --ext", "git log -Ofile", "git grep --open-files-in-pager=x y", "git grep -O y",
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
@@ -365,9 +365,6 @@ func TestWindowsSortRefusal(t *testing.T) {
 
 func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 	for _, argv := range [][]string{
-		{"git", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
-		{"git", "merge-tree", "HEAD~2", "HEAD~1", "HEAD"},
-		{"git", "--no-optional-locks", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
 		{"git", "version"},
 		{"git", "version", "--build-options"},
 		{"git", "--no-pager", "version"},
@@ -379,6 +376,11 @@ func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 	}
 
 	for _, argv := range [][]string{
+		{"git", "merge-tree"},
+		{"git", "merge-tree", "HEAD~1", "HEAD"},
+		{"git", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
+		{"git", "merge-tree", "HEAD~2", "HEAD~1", "HEAD"},
+		{"git", "--no-optional-locks", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
 		{"git", "--version", "log"},
 		{"git", "--version", "--build-options"},
 		{"git", "--no-pager", "--version"},
