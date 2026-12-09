@@ -2906,7 +2906,7 @@ By contrast, the `exec.lock_profiles` config setting only configures SSH remote 
 In `sftp_push` incremental mode, a file whose size and whole-second mtime match the remote copy is skipped without opening or hashing either side:
 
 - **Same size, different mtime:** compared by SHA-256; matching content updates only mtime/mode, while differing content is uploaded. With a worker advertising `sync_lazy_hash`, the remote hashes only the candidate paths named by the controller instead of every file up front (older workers still hash everything up front, which remains accurate but slower).
-- **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always hashed and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
+- **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always re-checked (hashed when sizes match, uploaded otherwise) and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
 - **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push`; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Mux `tar_push` with content checks (`sync_v2` peers and the tar fallback after an `sftp_push` failure) still compares content for equal-size/equal-mtime files.
 
 ## Development Verification
