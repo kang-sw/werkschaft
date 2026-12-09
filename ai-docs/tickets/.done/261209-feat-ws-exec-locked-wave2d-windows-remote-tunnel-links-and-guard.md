@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7bb304ba003df056
 sage-review-completeness-reviewed: 7bb304ba003df056
+completed: 2026-12-09
 ---
 
 # ws/exec.locked Wave 2d: Windows Remote Loopback Tunnel, SFTP Path Normalization, Multi-remote_links, CPU Cap, Declarative Process Guard, and Filtered Fetch
@@ -262,3 +263,21 @@ Build on Phase 1's Windows transport, bootstrap, and profile schema to deliver a
      - `guard_processes` pre-flight `exit 75` (`OutcomeFail` + `GuardReasonBlocked`) across `ModeRun`/`ModeProbe`/`ModeHold`, detached `lock-remote-prune` guard skip, override file bypass, symlinked override rejection, in-flight `exit 76` (`OutcomeFenced` + `GuardReasonTerminated`) termination via injected ticker/lister (zero wall-clock sleeps), and T0 `ParseResult` / `ValidOutcome` / `wslockhistory` round-trip assertions verifying no unknown outcome strings are emitted.
      - `tar_pull` server-side `fetch_excludes`/`fetch_includes` (asserting excluded files are not read/packed) and atomic non-destructive local merge.
    - **Live Windows OpenSSH 9.5p1 acceptance gate** (operator-supervised against an idle Windows remote profile, coordinated with downstream host owner): verify auto-bootstrap of `ws-mcp.exe`, loopback tunnel execution, `remote_links` junction creation + preservation across sync and prune, `max_cpu_count` + `remote_env`, `fetch_paths` with `fetch_excludes` non-destructive local merge, and `guard_processes` `exit 75`/`76` + override bypass. Confirm zero downstream host/project identifiers exist in repository code, tests, or manuals.
+
+### Result (397434ede3) - 2026-12-09
+
+- **Landed (merge `397434ede3` on `develop`):** Wave 2d implementation + Sweep #103 Important 4 & Windows `remote_root` normalization, including delta `a404a1302b` and the `.git`+`.git/` worktree exclude doc note in `ai-docs/manuals/ws-mcp.md`.
+- **Live `InspectTGV_AIDriven` (`strata`) `WJ-IC-` 4-step acceptance (`0.55.5-dev`, `66ea017040`, 2026-12-09):**
+  - 1-time seed (`D:\ws-lock\seeds\inspecttgv`): 8 dirs, 328 files / 5.21 GiB, 5/5 SHA-256 match (870.2s, 6.43 MB/s).
+  - Step 0 (`ws/exec.shell(profile: "wj-ic")`): 2.9s exit 0, `MSYS_NO_PATHCONV=1` propagated, 0 OpenSSH 9.5p1 stdio hangs.
+  - Step 1a (root worktree `remote_links` + delta): Call 1 51.4s exit 0 (62.15 MB, 3,243 files, 8/8 NTFS directory junctions); Call 2 delta 3.8s exit 0, 8/8 junctions intact.
+  - Step 1b (2nd lightweight `dev` worktree cross-worktree zero-copy): local `worktree.acquire` 0 B `_deps` copy + remote 45.9s exit 0 (61.67 MB, 3,170 files, same 8/8 single-seed NTFS junctions shared).
+  - Step 2 (`guard_processes` safety proof with harmless sentinel): pre-flight exit 75 (`guard_blocked`, 1.6s, 0 B stdout) -> normal exit 0 (2.9s) -> 30s in-flight exit 76 (`guard_terminated` / `fenced`, 33s, payload terminated cleanly); cleaned up.
+  - Step 3 (real `strata` Debug x64 build · hardlinks · runtime · incremental rebuild): full build 394.4s exit 0 (0 warnings/0 errors), `fsutil hardlink list` proved BOTH root and `dev` worktrees' `x64\Debug\{afcuda.dll,opencv_world4100d.dll}` are direct NTFS hardlinks to the single seed (3 paths sharing 1 physical copy); `StrataStation.exe --check-graphs .` 6.6s exit 0; `InspectTGV_Oracle.exe --test-suite-exclude=slow` 1,423/1,424 PASS (100% GPU/CUDA pass; sole failure is pre-existing `261014-bug-strata-recipe-rpc-intermittent-status`); 2nd incremental rebuild 34.5s exit 0 (0 NVCC, 4 version-stamp CLs, `x64/` preserved across delete-diff).
+  - Step 4 (minimal 4-file copy-back `fetch_paths` + `fetch_dest`): 42.4s exit 0, exact 4 files (`StrataStation.exe`, `StrataVision.dll`, `StrataCore.dll`, `InspectTGV_Oracle.exe`, 127,297,536 B / ~121.4 MiB, 0 PDBs/runtime DLLs), 4/4 SHA-256 remote match.
+- **Follow-ups noted:** `remote_root` `/` normalization and `.git`+`.git/` worktree exclude doc landed in `397434ede3`; `guard_processes` own-Job-Object exclusion tracked on whiteboard `(3200)`.
+
+
+## Resolution (2026-12-09)
+
+completed
