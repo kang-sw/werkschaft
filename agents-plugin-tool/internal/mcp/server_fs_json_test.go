@@ -273,3 +273,46 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 		t.Fatalf("JSON scan cap: %v %v %s", failed, err, text)
 	}
 }
+
+func TestFSJSONDocumentationAndDoParity(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "a.txt", "needle\n")
+	for _, tool := range []string{"fs.read", "fs.grep", "fs.glob", "fs.list"} {
+		found := false
+		for _, meta := range AllToolCatalogMetadata() {
+			if meta.Name != tool {
+				continue
+			}
+			found = true
+			if meta.ReturnType != "string" || shouldAutoInjectJSONFormat(tool) {
+				t.Fatalf("%s return contract", tool)
+			}
+			for _, param := range meta.Params {
+				if param.Name == "format" && (!strings.Contains(param.Description, "already-parsed JS object") || !strings.Contains(param.Description, "do not call JSON.parse") || !strings.Contains(param.Description, "direct MCP returns JSON-encoded text")) {
+					t.Fatalf("%s documentation: %s", tool, param.Description)
+				}
+			}
+		}
+		if !found {
+			t.Fatal(tool)
+		}
+		args := map[string]any{"session_key": fx.key, "path": ".", "format": "json"}
+		if tool == "fs.read" {
+			args["path"] = "a.txt"
+		}
+		if tool == "fs.glob" {
+			args["pattern"] = "*.txt"
+		}
+		if tool == "fs.grep" {
+			args["pattern"] = "needle"
+		}
+		text, failed := fx.call(tool, args)
+		if failed || !json.Valid([]byte(text)) {
+			t.Fatalf("%s direct JSON: %s", tool, text)
+		}
+		got := fx.s.invokeDoTool(context.Background(), json.RawMessage("1"), nil, fx.key, 1, tool, args, wsdo.CallRequest{Step: 1, PauseTimer: func() {}, ResumeTimer: func() {}}, nil)
+		if _, ok := got.Value.(map[string]any); got.Err != nil || !ok {
+			t.Fatalf("%s do JSON: %+v", tool, got)
+		}
+	}
+}
