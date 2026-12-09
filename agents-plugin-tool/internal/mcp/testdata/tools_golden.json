@@ -1086,7 +1086,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "File-name glob (for example *.go); filters basenames only.",
+          "description": "Basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "limit": {
@@ -1194,7 +1194,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional name pattern (for example *.md) an entry's name must match.",
+          "description": "Optional basename glob; supports single-level {a,b} alternation.",
           "type": "string"
         },
         "path": {

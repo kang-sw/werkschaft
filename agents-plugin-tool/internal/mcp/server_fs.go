@@ -109,7 +109,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
-		if _, err := filepath.Match(glob, ""); err != nil {
+		if _, err := fsBasenamePattern(glob); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: bad glob %q: %v", name, glob, err))
 		}
 	}
@@ -495,6 +495,8 @@ func fsRead(path string, offset, limit int) (string, error) {
 	var out fsBudget
 	lineNo, shown, scanned := 0, 0, int64(0)
 	more, cutByBudget := false, false
+	cutLine := false
+	const cutRemedy = `[use format: "json" with max_bytes for full lines without the 512-byte cut]` + "\n"
 	for {
 		line, err := reader.ReadString('\n')
 		if line == "" && err != nil {
@@ -509,11 +511,17 @@ func fsRead(path string, offset, limit int) (string, error) {
 			more = true
 			break
 		}
-		text := fsCutLine(strings.TrimRight(line, "\r\n"))
-		if !out.add(fmt.Sprintf("%d\t%s", lineNo, text), fsTruncNote) {
+		raw := strings.TrimRight(line, "\r\n")
+		text := fsCutLine(raw)
+		reserve := fsTruncNote
+		if cutLine || len(raw) > fsLineBytes {
+			reserve += len(cutRemedy)
+		}
+		if !out.add(fmt.Sprintf("%d\t%s", lineNo, text), reserve) {
 			more, cutByBudget = true, true
 			break
 		}
+		cutLine = cutLine || len(raw) > fsLineBytes
 		shown++
 		if err != nil {
 			break
@@ -530,16 +538,36 @@ func fsRead(path string, offset, limit int) (string, error) {
 	case scanCapped:
 		fmt.Fprintf(&out.b, "[stopped after reading %s of the file; lines beyond it are not reachable with fs.read]\n", fsSize(fsReadScanBytes))
 	}
+	if cutLine {
+		out.b.WriteString(cutRemedy)
+	}
 	return out.b.String(), nil
 }
 
-// fsGlobMatch reports whether name passes glob; an empty glob passes all.
-func fsGlobMatch(glob, name string) bool {
+// fsBasenamePattern compiles once per scan; an empty glob passes every name.
+func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
-		return true
+		glob = "*"
 	}
-	ok, _ := filepath.Match(glob, name)
-	return ok
+	// filepath.Match treats ! literally in classes; the path compiler uses
+	// Git ignore negation. Spell the leading ! as a rune escape for that compiler.
+	var pattern strings.Builder
+	for i := 0; i < len(glob); i++ {
+		if glob[i] == 92 && i+1 < len(glob) {
+			pattern.WriteString(glob[i : i+2])
+			i++
+		} else if glob[i] == '[' && i+1 < len(glob) && glob[i+1] == '!' {
+			pattern.WriteString("[\\x{21}")
+			i++
+		} else {
+			pattern.WriteByte(glob[i])
+		}
+	}
+	re, err := fsPathPattern(pattern.String(), true)
+	if err != nil {
+		return nil, fmt.Errorf("bad glob %q: %w", glob, err)
+	}
+	return re, nil
 }
 
 // fsDisplayPath is path as a reply names it: relative to root when beneath
@@ -557,6 +585,11 @@ func fsDisplayPath(root, path string) string {
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
 func fsGrep(root, path, pattern, glob string) (string, error) {
+	matcher, globErr := fsBasenamePattern(glob)
+	if globErr != nil {
+		return "", globErr
+	}
+
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
@@ -661,7 +694,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		}
 	} else {
 		walkErr := fsWalk(path, protection, func(p string, d fs.DirEntry) error {
-			if !d.Type().IsRegular() || !fsGlobMatch(glob, d.Name()) {
+			if !d.Type().IsRegular() || !matcher.MatchString(d.Name()) {
 				return nil
 			}
 			fi, err := d.Info()
@@ -821,6 +854,11 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 // fsList lists directory path's entries whose name passes glob, sorted,
 // with a trailing slash on directories.
 func fsList(path, glob string) (string, error) {
+	matcher, globErr := fsBasenamePattern(glob)
+	if globErr != nil {
+		return "", globErr
+	}
+
 	protection := wsdashboard.NewProviderCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
@@ -852,7 +890,7 @@ func fsList(path, glob string) (string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !fsGlobMatch(glob, e.Name()) || protection.DeniesName(filepath.Join(path, e.Name())) {
+		if !matcher.MatchString(e.Name()) || protection.DeniesName(filepath.Join(path, e.Name())) {
 			continue
 		}
 		name := e.Name()
@@ -891,6 +929,11 @@ func fsList(path, glob string) (string, error) {
 // fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
 // supplies Lstat metadata, so a symlink's size describes the link itself.
 func fsListJSON(path, glob string) (string, error) {
+	matcher, globErr := fsBasenamePattern(glob)
+	if globErr != nil {
+		return "", globErr
+	}
+
 	protection := wsdashboard.NewProviderCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
@@ -933,7 +976,7 @@ func fsListJSON(path, glob string) (string, error) {
 		result.Truncated = len(more) > 0
 	}
 	for _, e := range entries {
-		if !fsGlobMatch(glob, e.Name()) || protection.DeniesName(filepath.Join(path, e.Name())) {
+		if !matcher.MatchString(e.Name()) || protection.DeniesName(filepath.Join(path, e.Name())) {
 			continue
 		}
 		item := entry{Name: e.Name(), IsDir: e.IsDir(), IsSymlink: e.Type()&fs.ModeSymlink != 0}
@@ -1103,6 +1146,11 @@ type fsGrepResult struct {
 }
 
 func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
+	matcher, globErr := fsBasenamePattern(glob)
+	if globErr != nil {
+		return "", globErr
+	}
+
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
@@ -1286,7 +1334,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		}
 	} else {
 		err = fsWalk(path, protection, func(p string, d fs.DirEntry) error {
-			if !d.Type().IsRegular() || !fsGlobMatch(glob, d.Name()) {
+			if !d.Type().IsRegular() || !matcher.MatchString(d.Name()) {
 				return nil
 			}
 			info, err := d.Info()
