@@ -545,7 +545,14 @@
       }
     },
     "261209-feat-file-explorer-details-sort-and-date-grouping": {
-      "registered_at": "2026-12-09T05:57:38Z"
+      "registered_at": "2026-12-09T05:57:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T06:18:12Z"
+      }
     },
     "261209-feat-wb-reply-panel-pairing": {
       "registered_at": "2026-12-09T02:45:37Z",
