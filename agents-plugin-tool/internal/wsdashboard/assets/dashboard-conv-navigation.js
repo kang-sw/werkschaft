@@ -26,6 +26,8 @@
     if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
         typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
     var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false;
+    // opts.quiet (a re: chip) keeps the board panel closed, as the board's own chip does.
+    var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     if (grid && !tabShown("board")) setTab("board");
     function result(topic, exact) { if (epoch === effectJumpEpoch && done) done(topic, exact); }
@@ -58,7 +60,7 @@
         var target = topic, loaded = false;
         if (id !== topicID) {
           var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
-          if (window.wbHistory && window.wbHistory.loadTarget) target = window.wbHistory.loadTarget(topic, id, unfold) || (alternate !== id && window.wbHistory.loadTarget(topic, alternate, unfold));
+          if (window.wbHistory && window.wbHistory.loadTarget) target = window.wbHistory.loadTarget(topic, id, unfold, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(topic, alternate, unfold, false, lopts));
           else target = /^item-/.test(id) ? topic.querySelector('[id="' + id + '"]') : null;
           loaded = !!target && !!(window.wbHistory && window.wbHistory.loadTarget);
           if (!target && alternate !== id) target = topic.querySelector('[id="' + alternate + '"]');
@@ -76,7 +78,7 @@
         if (unfold) unfold(target);
         // A target on a docked page not shown (or, in the narrow view, on
         // the Main Board while a docked page shows) has its page shown first.
-        for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
+        for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
         if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
         else if (!loaded && cards && cards.activate) cards.activate(target);
         // loadTarget owns lazy-history positioning, including version folds.
@@ -108,11 +110,11 @@
     }
     step();
   }
-  function effectJumpTo(card, id) {
+  function effectJumpTo(card, id, opts) {
     effectJump(card.getAttribute("data-wb-topic"), id, function (found, exact) {
       var status = card.querySelector(".wbupdate-status");
       if (status) status.textContent = !found ? wsT("js.whiteboard.jump.missing") : !exact ? wsT("js.whiteboard.jump.elementmissing") : "";
-    });
+    }, opts);
   }
   function effectJumpClick(e) {
     var t = e.target, box = entriesBox();
@@ -128,8 +130,22 @@
     var row = t.closest("[data-wb-element]");
     if (row && card.contains && !card.contains(row)) row = null;
     var id = link ? link.getAttribute("data-wb-jump") : row ? row.getAttribute("data-wb-element") : card.getAttribute("data-wb-topic");
-    effectJumpTo(card, id);
+    effectJumpTo(card, id, link && link.hasAttribute("data-wb-quiet") ? { quiet: true } : undefined);
   }
+  // The paired card's bar folds only the faded preview; the reply band stays.
+  function pairToggleClick(e) {
+    var t = e.target, box = entriesBox();
+    var bar = t && t.closest && t.closest("button.wbupdate-pair-bar");
+    var pair = bar && bar.closest(".wbupdate-pair");
+    if (!pair || !box || !box.contains(pair) || e.button !== 0) return;
+    e.preventDefault();
+    var open = bar.getAttribute("aria-expanded") !== "true";
+    var tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null;
+    bar.setAttribute("aria-expanded", open ? "true" : "false");
+    pair.toggleAttribute("data-open", open);
+    if (tok) ConvoScroll.restoreAnchor(tok, true);
+  }
+  doc.addEventListener("click", pairToggleClick);
   function effectJumpKey(e) {
     if ((e.key !== "Enter" && e.key !== " ") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, box = entriesBox();

@@ -9,7 +9,7 @@ func TestConversationPresentationValidatedBoardNavigation(t *testing.T) {
 
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "effectTopic", "effectJump", "effectJumpTo", "effectJumpClick", "effectJumpKey")
 	runNode(t, "conversation effect navigation", `
-var bad=[],effectJumpEpoch=0,topics=[],more=null,loads=[],scrolls=[],focused=[],reveals=[],results=[],tabs=[],pendingReveal=null,closedLoads=0,flashes=[],timers=[];
+var bad=[],effectJumpEpoch=0,topics=[],more=null,loads=[],lopts=[],scrolls=[],focused=[],reveals=[],results=[],tabs=[],pendingReveal=null,closedLoads=0,flashes=[],timers=[];
 function setTimeout(fn){timers.push(fn);}
 function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(label+': '+JSON.stringify(got)+' != '+JSON.stringify(want));}
 var doc={body:{classList:{contains:function(){return false;}}}},tkApi=null,grid={},root={getAttribute:function(){return '0';}};
@@ -27,7 +27,7 @@ var a=topic('topic-6161'),b=topic('topic-6262');
 var e=node('e7',a,true),p=node('p4',a,true),item=node('item-42',a);a.targets={'e7':e,'p4':p,'item-42':item};
 var selectionCollapsed=true;
 var window={WsCards:{unfoldTopic:function(n){reveals.push(n.id);},revealTopic:function(n,done){if(pendingReveal===true)pendingReveal=done;else done();}},
- wbHistory:{loadTarget:function(topic,id,before){loads.push([topic.id,id]);var n=topic.targets[id];if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed};}};
+ wbHistory:{loadTarget:function(topic,id,before,fetched,opts){loads.push([topic.id,id]);lopts.push(opts||null);var n=topic.targets[id];if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed};}};
 function loadClosed(btn){closedLoads++;if(btn.load)btn.load();return Promise.resolve(true);}
 function done(topic,exact){results.push([topic,exact]);}
 var status={textContent:''},card={getAttribute:function(){return 'topic-6161';},querySelector:function(){return status;},contains:function(n){return !n||n.inCard!==false;}},link=null,row=null,interactive=false;
@@ -71,10 +71,15 @@ function keydown(k){return {target:target(),key:k,preventDefault:function(){this
  pendingReveal=null;effectJump(b.id,b.id,done);before=focused.length;old();
  check('superseded restore cannot steal focus',focused.length,before);
  // Native link clicks (including Enter-generated clicks) share this path.
- link={getAttribute:function(){return 'e7';}};var ev=click();effectJumpClick(ev);
+ link={getAttribute:function(){return 'e7';},hasAttribute:function(){return false;}};var ev=click();effectJumpClick(ev);
  check('native keyboard link reaches exact element',[ev.prevented,status.textContent,focused[focused.length-1]],[true,'',['e7',true]]);
- link={getAttribute:function(){return 'p999';}};effectJumpClick(click());
+ link={getAttribute:function(){return 'p999';},hasAttribute:function(){return false;}};effectJumpClick(click());
  check('exact failure is disclosed, not called reached',status.textContent,'js.whiteboard.jump.elementmissing');
+ // A re: chip (data-wb-quiet) asks the board owner for a quiet load; a plain link never does.
+ lopts.length=0;link={getAttribute:function(){return 'e7';},hasAttribute:function(n){return n==='data-wb-quiet';}};effectJumpClick(click());
+ check('re: chip loads quietly',lopts,[{quiet:true}]);
+ lopts.length=0;link={getAttribute:function(){return 'e7';},hasAttribute:function(){return false;}};effectJumpClick(click());
+ check('plain jump link loads without quiet',lopts,[null]);
  link=null;row={getAttribute:function(){return 'e7';},closest:function(s){return s==='.wbupdate-topic[data-wb-topic]'?card:null;}};effectJumpClick(click());
  check('individual log-row click targets log',focused[focused.length-1],['e7',true]);
  var k=keydown('Enter');effectJumpKey(k);check('log-row Enter targets log',[k.prevented,focused[focused.length-1]],[true,['e7',true]]);

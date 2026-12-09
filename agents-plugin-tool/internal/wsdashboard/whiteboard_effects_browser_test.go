@@ -359,6 +359,109 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 	}
 }
 
+// The paired reply card (Option B) and the "re:" chips on the production
+// saved-chat page, in Dark and Light: bar, band and preview geometry, the
+// aria-expanded fold, resolved/pending chips, quiet chip navigation.
+func TestWhiteboardReplyPairBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	}
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	artifacts := os.Getenv("WS_WHITEBOARD_EFFECTS_ARTIFACTS")
+	if artifacts == "" {
+		artifacts = t.TempDir()
+	}
+	if !filepath.IsAbs(artifacts) {
+		t.Fatal("WS_WHITEBOARD_EFFECTS_ARTIFACTS must be absolute")
+	}
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := &wswhiteboard.State{}
+	now := time.Now()
+	// Update A writes the notes panel; update B (the card under test) writes
+	// analysis v1 with a first reply (merges), a second reply to it, and a
+	// later-turn reply to the notes panel (both stay standalone with a chip).
+	if _, problems := wswhiteboard.Apply(state, `<wb:topic name="pair" label="Pair"><wb:log>start</wb:log><wb:panel name="notes" recap="Notes recap">`+"### Notes\n\n- notes-body-marker\n"+`</wb:panel></wb:topic>`, wswhiteboard.Env{Now: now}); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	body := "PAIRED-REPLY **first** answer " + strings.Repeat("with enough prose to wrap on a narrow pane. ", 4)
+	out, problems := wswhiteboard.Apply(state, `<wb:topic name="pair"><wb:panel name="analysis" recap="Analysis v1">`+"### Analysis\n\n- step one\n- step two\n- analysis-v1-marker\n\n"+strings.Repeat("Preview prose that is long enough to be clipped at four lines. ", 12)+`</wb:panel>`+
+		`<wb:reply panel="analysis" about="Why pair the panel and the reply?">`+body+`</wb:reply>`+
+		`<wb:reply panel="analysis">SECOND-REPLY to the same version.</wb:reply>`+
+		`<wb:reply panel="notes">LATER-REPLY to the earlier notes.</wb:reply></wb:topic>`, wswhiteboard.Env{Now: now.Add(time.Minute)})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	entry, ok := wslive.NewWhiteboardEffects(out.Effects)
+	if !ok {
+		t.Fatal("pair effects fixture was rejected")
+	}
+	// A reply to a stem no panel has taken keeps its inert pending chip; Apply
+	// would flag the dangling selector, so commit that effect by hand.
+	ghost := replyEffect("e90", "PENDING-REPLY waits for its panel.", "")
+	ghost.Topic, ghost.ForPanel = "pair", "ghost"
+	pending, ok := wslive.NewWhiteboardEffects([]wswhiteboard.Effect{ghost})
+	if !ok {
+		t.Fatal("pending effects fixture was rejected")
+	}
+	ids := map[string]string{}
+	for _, topic := range state.Topics {
+		for _, e := range topic.Entries {
+			switch {
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "notes-body-marker"):
+				ids["notes"] = e.ID
+			case e.Kind == wswhiteboard.EntryPanel && strings.Contains(e.Text, "analysis-v1-marker"):
+				ids["v1"] = e.ID
+			}
+		}
+	}
+	if ids["notes"] == "" || ids["v1"] == "" {
+		t.Fatalf("fixture entry ids not found: %v", ids)
+	}
+	idJSON, err := json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
+	register(t, f.dir, "boardsession", f.project, time.Now())
+	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: 1, Board: board})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), []wslive.RingEntry{entry, pending}); err != nil {
+		t.Fatal(err)
+	}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+	})
+	f.base = endpointURL(f.d.Endpoint(), "")
+	waitFor(t, "pair session to be indexed", func() bool {
+		_, ok := f.d.Index().Session("boardsession")
+		return ok
+	})
+	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `class="wbupdate-pair"`) != 1 || strings.Count(page, `<div class="wbupdate-reply"`) != 4 {
+		_ = os.WriteFile(filepath.Join(artifacts, "pair-preflight.html"), []byte(page), 0o600)
+		t.Fatalf("pair browser preflight: status=%d, want one pair card and four reply blocks (see pair-preflight.html)", code)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/whiteboard-reply-pair-browser.cjs", f.base, artifacts, string(idJSON))
+	cmd.WaitDelay = 5 * time.Second
+	output, err := cmd.CombinedOutput()
+	t.Log(string(output))
+	if writeErr := os.WriteFile(filepath.Join(artifacts, "reply-pair-browser.log"), output, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if err != nil {
+		t.Fatalf("reply pair Chromium acceptance: %v", err)
+	}
+}
+
 // Chat projection of committed wb:reply entries (R1-a) on the production
 // saved-chat page: rails, placement, clamp/expander, cut marker, jump and the
 // clamp module's DOM/layout budget, in Dark and Light.
