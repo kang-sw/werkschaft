@@ -583,6 +583,9 @@
         }
       }
     },
+    "261209-feat-worktree-acquire-lock-split-and-diagnostics": {
+      "registered_at": "2026-12-09T06:34:57Z"
+    },
     "261209-feat-ws-exec-locked-wave2d-windows-remote-tunnel-links-and-guard": {
       "registered_at": "2026-12-09T05:24:47Z",
       "lease": {
