@@ -42,10 +42,10 @@ func TestLeadStartStateAcknowledgesOnlyAcceptedRetry(t *testing.T) {
 		second = h.record(id).HolderID
 		return second != "" && slices.Equal(h.userInputs(second), []string{"## Session State\n\nRead 2\n\n" + h.envelope("one")})
 	})
-	// Synchronize with the loop after Send acceptance, then exercise a duplicate
-	// clear to prove its receipt cannot execute twice.
+	// Synchronize with the loop after Send acceptance without acknowledging
+	// the receipt ourselves: production must have delivered it.
 	c := h.runner.conv(id)
-	c.do(func() { c.clearPendingNote() })
+	c.do(func() {})
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.Equal(delivered, []int{2}) || len(calls) != 2 {
@@ -128,7 +128,6 @@ func TestLeadStartStateDurableRetryCommitsAfterSubmit(t *testing.T) {
 			if got := fp.nextSend(t); !strings.Contains(got.Text, "CURRENT START STATE") {
 				t.Fatalf("retry lost start state: %s", got.Text)
 			}
-			c.acceptPendingNote()
 			if commits != 1 {
 				t.Fatalf("successful durable retry committed %d times", commits)
 			}

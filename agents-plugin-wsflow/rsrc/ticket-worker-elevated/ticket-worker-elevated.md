@@ -56,6 +56,7 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    Prefer `{{.McpNamespace}}/agent.spawn_playbook` when advertised, with
    `authority: "workdir-write"`. On a capability miss, use the render fallback.
    <!-- ws:hosted-only:end -->
+   Allowed child authority values are `read-only`, `workdir-write`, and `full`.
    Render fallback: render via
    `{{.McpNamespace}}/playbook.render(name: "<playbook>", session_key: <your key>)`
    and spawn via {{.SpawnIdiom}} using the returned path and tier (and returned

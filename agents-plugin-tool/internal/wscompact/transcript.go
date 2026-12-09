@@ -146,7 +146,8 @@ func (t *Transcript) Stream(retainPercent int) string {
 		r := &records[i]
 		if !resolved[i] {
 			visiting[i] = true
-			if parent, ok := bySource[r.parentSource]; r.parentSource >= 0 && ok && retainsBody(parent) {
+			if parent, ok := bySource[r.parentSource]; r.parentSource >= 0 && ok && retainsBody(parent) &&
+				(!records[parent].Truncated || (r.Body != "" && strings.Contains(records[parent].Body, r.Body))) {
 				r.Body, r.Omitted = "", "parent"
 			}
 			visiting[i], resolved[i] = false, true
