@@ -234,3 +234,63 @@ func TestDeleteIdleWorktreeWedgedLoop(t *testing.T) {
 		t.Fatal("delete did not time out")
 	}
 }
+
+func TestWaitForWorktreeCloseCompletionTimeout(t *testing.T) {
+	requests := make(chan func())
+	accepted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	receiverDone := make(chan struct{})
+	go func() {
+		defer close(receiverDone)
+		closeFn := <-requests
+		close(accepted)
+		<-release
+		closeFn()
+	}()
+
+	timerC := make(chan time.Time, 1)
+	timerStopped := make(chan struct{}, 1)
+	closeRan := make(chan struct{}, 1)
+	timer := func(time.Duration) (<-chan time.Time, func()) {
+		return timerC, func() { timerStopped <- struct{}{} }
+	}
+	waitDone := make(chan struct{})
+	waitResult := make(chan struct {
+		accepted, timedOut bool
+		err                error
+	}, 1)
+	go func() {
+		gotAccepted, timedOut, err := waitForWorktreeClose(requests, make(chan struct{}), timer, func() error {
+			closeRan <- struct{}{}
+			return nil
+		})
+		waitResult <- struct {
+			accepted, timedOut bool
+			err                error
+		}{gotAccepted, timedOut, err}
+		close(waitDone)
+	}()
+
+	wstestutil.WaitSignal(t, "close request accepted", accepted)
+	timerC <- time.Time{}
+	wstestutil.WaitSignal(t, "completion timeout returned", waitDone)
+	unblock()
+	wstestutil.WaitSignal(t, "request receiver joined", receiverDone)
+	result := <-waitResult
+	if !result.accepted || !result.timedOut || !errors.Is(result.err, context.DeadlineExceeded) {
+		t.Fatalf("completion wait = accepted %v timedOut %v err %v", result.accepted, result.timedOut, result.err)
+	}
+	select {
+	case <-closeRan:
+	default:
+		t.Fatal("late close completion did not run")
+	}
+	select {
+	case <-timerStopped:
+	default:
+		t.Fatal("completion timeout did not stop its timer")
+	}
+}

@@ -57,7 +57,11 @@ func TestOverlayBrokerModuleDevRoot(t *testing.T) {
 	}
 }
 
-func TestOverlayBrokerBrowser(t *testing.T) {
+func TestOverlayBrokerBrowser(t *testing.T) { testOverlayBrokerBrowser(t, false) }
+
+func TestOverlayBrokerPairedBrowser(t *testing.T) { testOverlayBrokerBrowser(t, true) }
+
+func testOverlayBrokerBrowser(t *testing.T, paired bool) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}
@@ -76,6 +80,9 @@ func TestOverlayBrokerBrowser(t *testing.T) {
 	st := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{Name: "Overlay", Body: "Broker regression", Entries: []wswhiteboard.Entry{
 		{ID: "e1", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Live panel", Text: view},
 	}}}}
+	if paired {
+		st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: "e3", Seq: 1, Kind: wswhiteboard.EntryAgent, Role: wswhiteboard.EntryRoleReply, ForPanel: "p1", ForEntry: "e1", Text: "Paired summary"})
+	}
 	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "livesession"}))
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +97,9 @@ func TestOverlayBrokerBrowser(t *testing.T) {
 	// through the normal stream/morph path while the top modal remains open.
 	st.Seq = 2
 	st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: "e2", Seq: 2, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Replaced panel", Text: strings.ReplaceAll(view, "Hello", "AppendedVersion")})
+	if paired {
+		st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: "e4", Seq: 2, Kind: wswhiteboard.EntryAgent, Role: wswhiteboard.EntryRoleReply, ForPanel: "p1", ForEntry: "e2", Text: "Updated paired summary"})
+	}
 	next, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "livesession"}))
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +112,11 @@ func TestOverlayBrokerBrowser(t *testing.T) {
 	defer updates.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/overlay-broker.browser.cjs", f.base, updates.URL).CombinedOutput()
+	script := "testdata/overlay-broker.browser.cjs"
+	if paired {
+		script = "testdata/overlay-broker-paired.browser.cjs"
+	}
+	out, err := exec.CommandContext(ctx, "node", script, f.base, updates.URL).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("overlay broker Chromium: %v", err)

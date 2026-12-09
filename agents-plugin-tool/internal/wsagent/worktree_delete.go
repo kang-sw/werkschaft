@@ -113,37 +113,48 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		if c.closedOrParked.Load() {
 			continue
 		}
-		result := make(chan error, 1)
-		timer := time.NewTimer(5 * time.Second)
-		closeConv := func() {
-			defer c.syncLoopBusy()
-			var closeErr error
-
-			if !c.closed && !c.rec.handedOff() {
-				closeErr = c.closeDeadBinding(checkoutReleasedRefusal(target))
-			}
-			result <- closeErr
-		}
 		// The loop may be publishing a notification. Neither admission to it
 		// nor closure completion may hold the delete request indefinitely.
-		select {
-		case c.reqs <- closeConv:
-		case <-c.done:
-			timer.Stop()
-			continue
-		case <-timer.C:
-			return false, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+		accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
+			defer c.syncLoopBusy()
+			if !c.closed && !c.rec.handedOff() {
+				return c.closeDeadBinding(checkoutReleasedRefusal(target))
+			}
+			return nil
+		})
+		if timedOut {
+			return false, closeErr
 		}
-		var closeErr error
-		select {
-		case closeErr = <-result:
-			timer.Stop()
-		case <-timer.C:
-			return false, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+		if !accepted {
+			continue
 		}
 		if closeErr != nil {
 			fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
 		}
 	}
 	return false, nil
+}
+
+// waitForWorktreeClose bounds both admission to a conversation loop and the
+// completion report from the accepted close request. The timer is shared so a
+// request accepted near the deadline cannot receive a fresh completion budget.
+func waitForWorktreeClose(reqs chan<- func(), done <-chan struct{}, timer func(time.Duration) (<-chan time.Time, func()), closeFn func() error) (accepted, timedOut bool, closeErr error) {
+	result := make(chan error, 1)
+	closeConv := func() { result <- closeFn() }
+	timerC, stopTimer := timer(5 * time.Second)
+	defer stopTimer()
+	select {
+	case reqs <- closeConv:
+		accepted = true
+	case <-done:
+		return false, false, nil
+	case <-timerC:
+		return false, true, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+	}
+	select {
+	case closeErr = <-result:
+		return true, false, closeErr
+	case <-timerC:
+		return true, true, fmt.Errorf("close deleted worktree session: %w", context.DeadlineExceeded)
+	}
 }

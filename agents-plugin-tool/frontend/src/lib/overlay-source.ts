@@ -8,7 +8,7 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
   const initial = make(frame);
   if (!initial) return null;
   let source = frame, requestId = message.requestId;
-  const panel = frame.closest("details.entry-panel"), topic = frame.closest("section.topic"), entry = frame.closest("[data-panel]");
+  const panel = frame.closest(".entry-panel"), topic = frame.closest("section.topic"), entry = frame.closest("[data-panel]");
   const key = panel?.getAttribute("data-key") || "";
   const cardBody = frame.closest('.bcard[data-kind="panel"] .doc-body.panel-card-doc');
   const identity = cardBody ? { card: cardBody.closest(".bcard")!.getAttribute("data-card"),
@@ -23,7 +23,7 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
   let handle: Handle, active = true;
   let last = source.getAttribute("srcdoc");
   const observer = new MutationObserver(() => {
-    const current = source.closest("details.entry-panel");
+    const current = source.closest(".entry-panel");
     if (source.isConnected && (!identity || "card" in identity || identity.history || current && !current.getAttribute("data-key")?.endsWith(":history"))) {
       if (last !== source.getAttribute("srcdoc")) {
         const next = make(source); if (next) { last = source.getAttribute("srcdoc"); handle.replace(next); }
@@ -39,7 +39,7 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
       if (!replacement) return;
     } else if (identity) for (const sec of win.document.querySelectorAll("section.topic")) {
       if (sec.getAttribute("data-topic") !== identity.topic) continue;
-      for (const p of sec.querySelectorAll("details.entry-panel")) {
+      for (const p of sec.querySelectorAll(".entry-panel")) {
         const k = p.getAttribute("data-key") || "";
         if (p.closest("[data-panel]")?.getAttribute("data-panel") !== identity.panel ||
           (identity.history ? k !== identity.history : k.endsWith(":history"))) continue;

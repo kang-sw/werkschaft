@@ -493,6 +493,14 @@
     // A target in a stub's body jumps once the stubs fill.
     var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
     if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts); }); return true; }
+    if (!target && !isTopic) {
+      var more = boardQ("button.closed-more[data-closed-next]")[0];
+      var pending = more && !more.disabled && loadClosed(more);
+      if (pending && pending.then) {
+        pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts); });
+        return true;
+      }
+    }
     if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
     if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
     function reveal() {
