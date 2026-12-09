@@ -65,7 +65,9 @@ type StartSpec struct {
 	SessionFile string
 	// Instructions is the composed instruction file to append to the
 	// harness's own system prompt; empty appends none.
-	Instructions string
+	Instructions      string
+	instructionsBytes int
+	onInjectedPrompt  func(int)
 	// Ephemeral launches a lightweight non-persistent process without session
 	// directory, holder, audit, or ws-MCP plumbing (for EphemeralPool).
 	Ephemeral bool
@@ -406,6 +408,16 @@ func (c processControls) setPermissionMode(mode string) error {
 // ErrUnsupported is a Process's answer to a control it has no in-stream
 // form of.
 var ErrUnsupported = errors.New("not supported in-stream")
+
+type injectedPromptSizer interface {
+	injectedPromptBytes() int
+}
+
+func reportInjectedPrompt(spec StartSpec, n int) {
+	if spec.onInjectedPrompt != nil {
+		spec.onInjectedPrompt(n)
+	}
+}
 
 // ApprovalRequest is a tool permission prompt a lead's harness waits on
 // (claude's can_use_tool control request). Field names are the record's

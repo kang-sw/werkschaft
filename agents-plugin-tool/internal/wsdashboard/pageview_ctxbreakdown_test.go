@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // A session whose ring is pinned but not loaded yet (idle after a daemon
@@ -227,16 +228,16 @@ func TestApproxTokensAndPctText(t *testing.T) {
 }
 
 func TestWithCtxBreakdownCopyOnWrite(t *testing.T) {
-	if withCtxBreakdown(nil, t.TempDir()) != nil {
+	if withCtxBreakdown(nil, t.TempDir(), 0) != nil {
 		t.Fatal("nil snapshot passes through")
 	}
 	bare := &wslive.Snapshot{}
-	if withCtxBreakdown(bare, t.TempDir()) != bare {
+	if withCtxBreakdown(bare, t.TempDir(), 0) != bare {
 		t.Fatal("a snapshot without context usage passes through")
 	}
 	tok := int64(1000)
 	orig := &wslive.Snapshot{Usage: &wslive.Usage{Context: &wslive.UsageContext{Tokens: &tok}}}
-	got := withCtxBreakdown(orig, t.TempDir())
+	got := withCtxBreakdown(orig, t.TempDir(), 0)
 	if got == orig || got.Usage == orig.Usage || got.Usage.Context == orig.Usage.Context {
 		t.Fatal("the shared snapshot must be copied, not mutated")
 	}
@@ -245,5 +246,60 @@ func TestWithCtxBreakdownCopyOnWrite(t *testing.T) {
 	}
 	if b := got.Usage.Context.Breakdown; b == nil || b.HasData {
 		t.Fatalf("an untracked ring attaches an empty breakdown: %+v", b)
+	}
+}
+
+func TestWithCtxBreakdownPromptSurvivesCompaction(t *testing.T) {
+	dir := t.TempDir()
+	unpin := wslive.PinRing(dir)
+	defer func() { _ = unpin() }()
+	if _, err := wslive.ReadRing(dir); err != nil {
+		t.Fatal(err)
+	}
+	total := int64(1000)
+	snap := &wslive.Snapshot{Usage: &wslive.Usage{Context: &wslive.UsageContext{Tokens: &total}}}
+	if err := wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingReply, Text: strings.Repeat("x", 400)}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, compact := range []bool{false, true} {
+		if compact {
+			if err := wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingCompact}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tc := range []struct {
+			bytes        int
+			prompt, base int64
+		}{{0, 0, 1000}, {400, 100, 900}, {8000, 1000, 0}} {
+			before := wsstate.FileIOCounters()["file_io_total"]
+			b := withCtxBreakdown(snap, dir, tc.bytes).Usage.Context.Breakdown
+			if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+				t.Fatalf("render added %d file operations", delta)
+			}
+			if !compact {
+				tc.base = max(tc.base-100, 0)
+				tc.prompt = min(tc.prompt, 900)
+			}
+			if compact && b.Agent != 0 {
+				t.Fatalf("ring categories survived compaction: %+v", b)
+			}
+			if b.WSPrompt != tc.prompt || b.Base != tc.base {
+				t.Fatalf("compact=%v bytes=%d: %+v", compact, tc.bytes, b)
+			}
+			v := ctxBreakdownView(b)
+			if tc.bytes == 0 {
+				continue
+			}
+			if !v.Available || v.Rows[0].Key != "ws_prompt" || v.Rows[1].Key != "base" {
+				t.Fatalf("order: %+v", v)
+			}
+		}
+	}
+	// Launch metadata alone works without any instruction or ring files.
+	if b := withCtxBreakdown(snap, "", 400).Usage.Context.Breakdown; b.WSPrompt != 100 {
+		t.Fatalf("resident render: %+v", b)
+	}
+	if v := ctxBreakdownView(&wslive.ContextBreakdown{HasData: true, Base: 100}); v.Rows[0].Key != "base" {
+		t.Fatalf("zero prompt visible: %+v", v)
 	}
 }

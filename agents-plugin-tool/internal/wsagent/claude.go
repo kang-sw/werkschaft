@@ -7,6 +7,7 @@ import (
 	"github.com/kang-sw/devenv/internal/claudeagents"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -690,11 +691,13 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 	// Read before the start, which fills the holder id for a spawn too.
 	attach := spec.Holder != nil && spec.Holder.id != ""
 	var args []string
+	var promptBytes int
 	if !attach {
 		args, err = claudeArgs(spec)
 		if err != nil {
 			return nil, err
 		}
+		promptBytes = claudeInjectedPromptBytes(spec)
 	}
 	// A rejoin attaches to an already-running process; startChild
 	// ignores this command. Its launch-time settings and bundle may have
@@ -741,5 +744,25 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		// the list it had.
 		p.send(claudeProtocol{}.requestLine(claudeCommandsAsk, map[string]any{"subtype": "initialize"}))
 	}
-	return claudeProcess{streamProcess: p, lead: spec.Lead != nil, ephemeral: spec.Ephemeral}, nil
+	if !attach {
+		reportInjectedPrompt(spec, promptBytes)
+	}
+	return claudeProcess{streamProcess: p, lead: spec.Lead != nil, ephemeral: spec.Ephemeral, promptBytes: promptBytes}, nil
+}
+
+func claudeInjectedPromptBytes(spec StartSpec) int {
+	n := 0
+	if spec.Instructions != "" {
+		if spec.instructionsBytes > 0 {
+			n += spec.instructionsBytes
+		} else if info, err := os.Stat(spec.Instructions); err == nil && !info.IsDir() {
+			n += int(info.Size())
+		}
+	}
+	if spec.Ephemeral || spec.WebResearchOnly {
+		if sp := strings.TrimSpace(spec.SystemPrompt); sp != "" {
+			n += len(sp)
+		}
+	}
+	return n
 }
