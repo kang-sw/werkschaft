@@ -166,3 +166,37 @@ func TestTranscriptParentShedBeforeInner(t *testing.T) {
 		}
 	}
 }
+
+// Parent suppression must use the body that survives both selection and shedding.
+func TestTranscriptTruncatedParentDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		truncated  bool
+		retain     int
+		suppressed bool
+	}{
+		{"complete", "outer failure", false, 100, true},
+		{"truncated missing", "outer failure", true, 100, false},
+		{"truncated retained", "outer inner diagnostic failure", true, 100, true},
+		{"partially shed", strings.Repeat("x", 100), false, 50, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &Transcript{records: []transcriptRecord{
+				{Type: "tool_result", ID: "outer", Status: "failed", Body: tc.body, Truncated: tc.truncated, source: 0, parentSource: -1},
+				{Type: "tool_result", ID: "inner", Status: "failed", Body: "inner diagnostic", source: 1, parentSource: 0},
+			}}
+			for _, r := range tr.records {
+				tr.bodyBytes += encodedTextBytes(r.Body)
+			}
+			rows := transcriptRows(t, tr.Stream(tc.retain))
+			inner := rows[len(rows)-1]
+			if tc.suppressed {
+				if inner["omitted"] != "parent" {
+					t.Fatal(inner)
+				}
+			} else if inner["body"] != "inner diagnostic" || inner["omitted"] == "parent" {
+				t.Fatal(inner)
+			}
+		})
+	}
+}

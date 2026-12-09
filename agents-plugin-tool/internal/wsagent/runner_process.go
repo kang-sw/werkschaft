@@ -278,7 +278,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
 			}
 		}
+		c.mu.Lock()
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
+		c.mu.Unlock()
 		if rec.WebResearchOnly {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "")
 		} else {

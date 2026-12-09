@@ -183,6 +183,7 @@ func TestLegacyOwnBucketBackendAgreesAcrossConfigSurfaces(t *testing.T) {
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	if got := resolveAgent(t, f, 1, "large", "claude"); got.Backend != "claude" || got.Model != "opus" {
 		t.Fatalf("config.resolve_agent = %+v", got)
 	}
