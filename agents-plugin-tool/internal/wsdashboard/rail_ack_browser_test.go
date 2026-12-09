@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,7 +21,9 @@ func TestRailAckRollupBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
-	_, root := worktreeRepo(t)
+	base, root := worktreeRepo(t)
+	linked := filepath.Join(base, "ack-work")
+	gitRun(t, root, "worktree", "add", "-q", "-b", "ack-work", linked)
 	dir := t.TempDir()
 	src := newPageFake()
 	now := time.Now()
@@ -34,9 +37,11 @@ func TestRailAckRollupBrowser(t *testing.T) {
 		src.set(id, SessionData{HasBoard: true, CountPolicy: state.OpenAskCountExcluding(held), OpenAskIDs: state.OpenAskIDs(), CountUnheldAcks: state.OpenAckCountExcluding(held), OpenAckIDs: state.OpenAckIDsExcluding(held), Fingerprint: fingerprint})
 	}
 	for _, id := range []string{"ackfirst", "acksecond"} {
-		register(t, dir, id, root, now)
+		register(t, dir, id, linked, now)
 		src.setPage(id, PageContent{HasBoard: true, Board: boardRegions(t, "ack rollup")})
 	}
+	register(t, dir, "ackhost", root, now)
+	src.setPage("ackhost", PageContent{HasBoard: true, Board: boardRegions(t, "host")})
 	set("ackfirst", first, []int{3}, "first")
 	set("acksecond", second, nil, "second")
 	d := startIndexedDaemon(t, dir, src, time.Hour, withWorkspaces(t), func(o *DaemonOptions) {
@@ -49,13 +54,16 @@ func TestRailAckRollupBrowser(t *testing.T) {
 	if _, err := d.workspaces.add(root, false); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.recordUserWorktree(root, linked, "ack-work"); err != nil {
+		t.Fatal(err)
+	}
 	d.Index().Refresh()
 	release := d.rail.watch()
 	defer release()
 	waitFor(t, "ack rollup root indexed", func() bool {
 		for _, ws := range d.railView(d.pages()).Workspaces {
 			for _, wt := range ws.AdmittedWorktrees() {
-				if samePath(wt.Path, root) && len(wt.Sessions) == 2 {
+				if samePath(wt.Path, linked) && len(wt.Sessions) == 2 {
 					return true
 				}
 			}
