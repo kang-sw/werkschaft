@@ -288,7 +288,7 @@ func TestFSJSONDocumentationAndDoParity(t *testing.T) {
 				t.Fatalf("%s return contract", tool)
 			}
 			for _, param := range meta.Params {
-				if param.Name == "format" && (!strings.Contains(param.Description, "already-parsed JS object") || !strings.Contains(param.Description, "do not call JSON.parse") || !strings.Contains(param.Description, "direct MCP returns JSON-encoded text")) {
+				if param.Name == "format" && (!strings.Contains(param.Description, "Direct MCP: JSON text; ws/do: object.")) {
 					t.Fatalf("%s documentation: %s", tool, param.Description)
 				}
 			}
