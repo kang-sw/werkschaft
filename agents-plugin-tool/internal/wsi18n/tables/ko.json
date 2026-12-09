@@ -2304,7 +2304,7 @@
   "js.monitors.one": "모니터 {0}개",
   "js.monitors.other": "모니터 {0}개",
   "js.motion.off": "모션 끄기",
-  "js.motion.off.title": "Extra Motion 끄기 (좌하단 설정에서 다시 켤 수 있음)",
+  "js.motion.off.title": "1초간 길게 눌러 Extra Motion 끄기 (좌하단 설정에서 다시 켤 수 있음)",
   "js.notes.clone": "클론",
   "js.notes.empty": "노트 없음",
   "js.notes.error": "노트를 불러오지 못했습니다. 새로고침하여 다시 시도하세요.",

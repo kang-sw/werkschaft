@@ -2304,7 +2304,7 @@
   "js.monitors.one": "{0} monitor",
   "js.monitors.other": "{0} monitors",
   "js.motion.off": "Turn off motion",
-  "js.motion.off.title": "Turn off Extra Motion (re-enable in Settings)",
+  "js.motion.off.title": "Hold 1s to turn off Extra Motion (re-enable in Settings)",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",

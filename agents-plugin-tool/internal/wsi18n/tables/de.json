@@ -2304,7 +2304,7 @@
   "js.monitors.one": "{0} Monitor",
   "js.monitors.other": "{0} Monitore",
   "js.motion.off": "Motion aus",
-  "js.motion.off.title": "Extra Motion ausschalten (in den Einstellungen wieder aktivierbar)",
+  "js.motion.off.title": "Extra Motion ausschalten: 1 Sekunde gedrückt halten (in den Einstellungen wieder aktivierbar)",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",

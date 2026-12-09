@@ -2304,7 +2304,7 @@
   "js.monitors.one": "{0} 個監視器",
   "js.monitors.other": "{0} 個監視器",
   "js.motion.off": "關閉動效",
-  "js.motion.off.title": "關閉 Extra Motion（可在設定中重新開啟）",
+  "js.motion.off.title": "長按 1 秒關閉 Extra Motion（可在設定中重新開啟）",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",

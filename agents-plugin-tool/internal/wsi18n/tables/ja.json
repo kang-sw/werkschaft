@@ -2304,7 +2304,7 @@
   "js.monitors.one": "モニター {0} 件",
   "js.monitors.other": "モニター {0} 件",
   "js.motion.off": "モーションをオフ",
-  "js.motion.off.title": "Extra Motion をオフにする（設定から再びオンにできます）",
+  "js.motion.off.title": "Extra Motion をオフにするには 1 秒長押し（設定から再びオンにできます）",
   "js.notes.clone": "Clone",
   "js.notes.empty": "No notes",
   "js.notes.error": "Could not load notes. Refresh to retry.",
