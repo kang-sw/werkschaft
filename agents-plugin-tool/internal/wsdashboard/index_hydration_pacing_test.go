@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,8 +183,33 @@ func TestIndexHydrationMetadataWalksDoNotPromote(t *testing.T) {
 	f := startPageFixture(t)
 	x := f.d.index
 	x.Settle()
-	// Install pending rows after Loaded to exercise notification/list expansion,
-	// not merely the pre-readiness promotion guard.
+	// Hold a real worker after Loaded, so metadata promotion cannot be hidden
+	// by the idle-worker guard. The step runs outside the row lane.
+	installPending := func(id string) {
+		t.Helper()
+		reg := register(t, f.dir, id, f.project, time.Now().Add(-time.Hour))
+		sweep := &RefreshSweep{initial: true, sequences: x.snapshotRegistrations()}
+		x.refreshListed(reg, wsstate.DirStamp{}, true, false, sweep)
+		if !x.hydrationPending(id) {
+			t.Fatalf("%s not pending", id)
+		}
+	}
+	installPending("metahold")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	x.hydrationStep = func(_ string, stop <-chan struct{}) bool {
+		close(entered)
+		select {
+		case <-release:
+			return true
+		case <-stop:
+			return false
+		}
+	}
+	x.startHydration([]string{"metahold"})
+	wstestutil.WaitSignal(t, "hydration worker held before row read", entered)
 	for _, id := range []string{"metacolda", "metacoldb"} {
 		reg := register(t, f.dir, id, f.project, time.Now().Add(-time.Hour))
 		reg.Hosted = true
@@ -215,7 +241,23 @@ func TestIndexHydrationMetadataWalksDoNotPromote(t *testing.T) {
 	// Periodic refresh still reads cold evidence as before, without changing
 	// these empty rows or treating metadata callbacks as priority demand.
 	x.Refresh()
-	x.Settle()
 	f.d.railBaseView(f.d.pages())
+	assertNoPromotion()
+	// Reinstall a pending row after periodic refresh, which deliberately reads
+	// cold evidence. Direct row demand must promote with the same worker held.
+	installPending("metacolda")
+	x.Session("metacolda")
+	x.lanesMu.Lock()
+	promoted := x.hydrationActive && x.hydrationPriority["metacolda"] && len(x.hydrationWake) == 1
+	x.lanesMu.Unlock()
+	if !promoted {
+		t.Fatal("direct demand did not promote pending row with worker active")
+	}
+	unblock()
+	x.Settle()
+	assertNoPromotion()
+	// The finite worker has exited; further pending lookups must retain no work.
+	installPending("metacoldidle")
+	x.Session("metacoldidle")
 	assertNoPromotion()
 }

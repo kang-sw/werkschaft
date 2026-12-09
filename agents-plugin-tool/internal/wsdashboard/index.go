@@ -253,6 +253,7 @@ type Index struct {
 	registrationList   func(string, func(string, error), func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error)
 	// Hydration work is admitted once, after the initial whole-registry barrier.
 	// Priorities use lanesMu; the instance-local step seam runs without locks.
+	hydrationActive   bool // guarded by lanesMu
 	hydrationPriority map[string]bool
 	hydrationWake     chan struct{} // buffered promotion signal; initialized once
 	hydrationStep     func(string, <-chan struct{}) bool

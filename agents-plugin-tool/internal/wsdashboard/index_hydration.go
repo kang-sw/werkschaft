@@ -92,14 +92,20 @@ func (x *Index) startHydration(ids []string) {
 	}
 	x.lanesMu.Lock()
 	defer x.lanesMu.Unlock()
-	if x.closing || x.closed {
+	if x.closing || x.closed || x.hydrationActive {
 		return
 	}
+	x.hydrationActive = true
 	x.inflight++
 	go func() {
 		defer func() {
 			x.lanesMu.Lock()
+			x.hydrationActive = false
 			x.hydrationPriority = nil
+			select {
+			case <-x.hydrationWake:
+			default:
+			}
 			x.inflight--
 			x.idle.Broadcast()
 			x.lanesMu.Unlock()
@@ -206,7 +212,7 @@ func (x *Index) prioritizeHydration(id string) {
 	}
 	x.lanesMu.Lock()
 	defer x.lanesMu.Unlock()
-	if x.closing || x.closed {
+	if x.closing || x.closed || !x.hydrationActive {
 		return
 	}
 	if x.hydrationPriority == nil {
