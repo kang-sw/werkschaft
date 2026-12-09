@@ -949,3 +949,51 @@ test('T0: a pre-change stream client ignores the locks event', () => {
   run({ events: preEvents }, { event: 'execjobs', data: 1 }, () => {});
   assert.deepEqual(calls, [['execjobs', 1]]);
 });
+
+test('physical backtick guards and shell/frame toggle routing', () => {
+  class Element { closest() { return this.editable; } }
+  let listener, posts = 0, opens = 0, closes = 0;
+  const c = vm.createContext({
+    Element, document: {activeElement: null, querySelector: () => null},
+    window: {addEventListener: (type, fn) => { listener = fn; }},
+    framed: false, lkTrig: {}, lk: {open:false},
+    lkOpen: () => { opens++; c.lk.open = true; },
+    lkClose: refocus => { assert.equal(refocus, true); closes++; c.lk.open = false; },
+    shPost: (kind, msg) => { assert.equal(kind, 'key'); assert.equal(msg.key, 'locks'); posts++; }
+  });
+  vm.runInContext(modelSrc.slice(modelSrc.indexOf('  // Match physical backtick')), c);
+  const fire = opts => listener({code:'Backquote', target:new Element(), preventDefault(){}, stopImmediatePropagation(){}, ...opts});
+  for (const key of ['`', '₩']) { fire({key}); fire({key}); }
+  assert.equal(opens, 2); assert.equal(closes, 2);
+  for (const flag of ['ctrlKey','altKey','metaKey','shiftKey','defaultPrevented','repeat','isComposing']) fire({[flag]:true});
+  fire({keyCode:229});
+  const target = new Element(); target.editable = true; fire({target});
+  c.document.activeElement = target; fire({target:{}});
+  assert.equal(opens, 2);
+  c.lkTrig = null; fire({}); assert.equal(opens, 2);
+  c.framed = true; fire({}); assert.equal(posts, 1);
+});
+
+test('Settings and sandbox doc frames forward only unclaimed bare backtick', () => {
+  for (const [file, docName] of [
+    [path.join(assets, 'dashboard-settings.js'), 'document'],
+    [path.join(assets, '..', '..', 'wswhiteboard', 'assets', 'doc-frame.js'), 'd']
+  ]) {
+    const source = fs.readFileSync(file, 'utf8');
+    const start = source.indexOf('    if (e.code !== "Backquote" || e.ctrlKey');
+    const end = source.indexOf('\n  });', start);
+    assert.ok(start > 0 && end > start);
+    let posts = 0;
+    class Element { closest(){ return this.editable; } }
+    const doc = {activeElement:null};
+    const c = vm.createContext({Element, [docName]:doc, send:(kind,m) => {assert.equal(m.key,'locks');posts++;}, post:m => {assert.equal(m.wbDoc,'locks');posts++;}});
+    vm.runInContext('function handle(e) {\n' + source.slice(start,end) + '\n}', c);
+    const fire = opts => c.handle({code:'Backquote', target:new Element(), preventDefault(){}, ...opts});
+    fire({key:'`'}); fire({key:'₩'}); assert.equal(posts,2);
+    for (const flag of ['ctrlKey','altKey','metaKey','shiftKey','defaultPrevented','repeat','isComposing']) fire({[flag]:true});
+    fire({keyCode:229});
+    const el = new Element(); el.editable = true; fire({target:el});
+    doc.activeElement = el; fire({target:{}});
+    assert.equal(posts,2);
+  }
+});

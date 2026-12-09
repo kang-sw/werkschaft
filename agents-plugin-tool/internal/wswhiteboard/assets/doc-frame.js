@@ -491,6 +491,14 @@
   }
   d.addEventListener("click", activateWsAct);
   d.addEventListener("keydown", activateWsAct);
+  d.addEventListener("keydown", function (e) {
+    if (e.code !== "Backquote" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+        e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
+    var el = e.target instanceof Element ? e.target : d.activeElement;
+    if (el && (el.isContentEditable || (el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm, .tm-host')))) return;
+    e.preventDefault();
+    post({ wbDoc: "locks" });
+  });
   // Ctrl+` (the host's rail key, same test): a key pressed in this frame
   // reaches only this document, so the frame hands it to the host
   // ({wbDoc: "rail"}), which decides whether the rail toggles.

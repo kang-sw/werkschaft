@@ -163,6 +163,33 @@ async function checkWindows(page, tag) {
   await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
 }
 
+async function checkShortcut(page) {
+  await page.evaluate(() => {
+    const fire = (target, opts = {}) => {
+      const e = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, code: 'Backquote', key: '`', ...opts});
+      if (opts.prevented) e.preventDefault();
+      target.dispatchEvent(e);
+    };
+    const open = () => !!document.querySelector('#lk-backdrop:not([hidden])');
+    for (const key of ['`', '₩']) {
+      fire(document.body, {key}); if (!open()) throw Error('shortcut open ' + key + ' blockers=' + [...document.querySelectorAll('#sh-modal:not([hidden]), .cq-back:not([hidden]), dialog[open]')].map(e => e.outerHTML.slice(0,200)));
+      fire(document.querySelector('#lk-modal'), {key}); if (open()) throw Error('shortcut close ' + key);
+    }
+    for (const opts of [{shiftKey:true}, {altKey:true}, {metaKey:true}, {isComposing:true}, {keyCode:229}, {repeat:true}, {prevented:true}]) {
+      fire(document.body, opts); if (open()) throw Error('guard ' + JSON.stringify(opts));
+    }
+    for (const html of ['<input>', '<textarea></textarea>', '<select></select>', '<div contenteditable="true"><span></span></div>', '<div class="xterm"><span></span></div>', '<div class="tm-host"><span></span></div>']) {
+      const host = document.createElement('div'); host.innerHTML = html; document.body.append(host);
+      fire(host.querySelector('span') || host.firstChild); host.remove();
+      if (open()) throw Error('editable guard ' + html);
+    }
+    fire(document.body);
+    fire(document.querySelector('#lk-search'));
+    if (!open()) throw Error('search must keep modal open');
+    fire(document.querySelector('#lk-modal'));
+  });
+}
+
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
@@ -170,6 +197,7 @@ async function staticRun(browser, theme, vp) {
     await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
     await checkPlacement(page, vp, tag);
+    await checkShortcut(page);
     await openModal(page);
     await checkModalFit(page, vp, tag);
     await checkWindows(page, tag);
@@ -530,6 +558,13 @@ async function mockupShots(browser) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.WS_LOCKS_SHORTCUT_ONLY) {
+      const {context, page, errors} = await openPage(browser, {theme:'dark', vp:'desktop', idle:true});
+      try { await checkShortcut(page); assert.deepEqual(errors, []); }
+      finally { await context.close(); }
+      console.log('PASS locks bare Backquote shortcut: EN/Korean, modifiers, IME, repeat, prevented, editable/terminal/search guards');
+      return;
+    }
     await staticRun(browser, 'light', 'desktop');
     await staticRun(browser, 'dark', 'mobile');
     await staticRun(browser, 'light', 'mobile');
