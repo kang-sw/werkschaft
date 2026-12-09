@@ -112,8 +112,8 @@ func mappedKind(kind, raw string) string {
 	}
 	return mapped(raw)
 }
-func callContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 30*time.Second)
+func (h *Hub) callContext() (context.Context, context.CancelFunc) {
+	return h.scanContext(30 * time.Second)
 }
 func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
 	if budget <= 0 {
@@ -337,7 +337,7 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 	if stopping {
 		return "", wsholder.ErrStopping
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	g, err := h.ensureManager(ctx, manager, kind)
 	if err != nil {
@@ -478,7 +478,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	}
 	e.transportMu.Lock()
 	defer e.transportMu.Unlock()
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	submitted = true
 	st, err := c.Spawn(ctx, request)

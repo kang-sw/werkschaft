@@ -73,15 +73,15 @@ func TestSuccessorLockWaitAndDefaultStartWaitBudgets(t *testing.T) {
 	if DefaultLockWait != 5*time.Second {
 		t.Fatalf("DefaultLockWait = %s, want 5s (proxy drain budgets depend on it)", DefaultLockWait)
 	}
-	if SuccessorLockWait != 30*time.Second {
-		t.Fatalf("SuccessorLockWait = %s, want 30s", SuccessorLockWait)
+	if SuccessorLockWait != 75*time.Second {
+		t.Fatalf("SuccessorLockWait = %s, want 75s", SuccessorLockWait)
 	}
-	if DefaultStartWait < 45*time.Second {
-		t.Fatalf("DefaultStartWait = %s, want >= 45s", DefaultStartWait)
+	if DefaultStartWait < 90*time.Second {
+		t.Fatalf("DefaultStartWait = %s, want >= 90s", DefaultStartWait)
 	}
 
 	got := appendLockWaitIfMissing([]string{"dashboard", "--port", "0"}, SuccessorLockWait.String())
-	want := []string{"dashboard", "--port", "0", "--lock-wait", "30s"}
+	want := []string{"dashboard", "--port", "0", "--lock-wait", "75s"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("appendLockWaitIfMissing = %v, want %v", got, want)
 	}

@@ -428,7 +428,7 @@ func (h *Hub) resync(e *entry) {
 		from = e.replay.from
 	}
 	h.mu.Unlock()
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	attachFn := h.attachForResync
 	var err error
 	if attachFn != nil {
@@ -572,7 +572,7 @@ func (h *Hub) persistExit(e *entry) error {
 		return wsholder.ErrDetached
 	}
 	if st.StartedAt == "" {
-		ctx, cancel := callContext()
+		ctx, cancel := h.callContext()
 		current, err := c.Status(ctx, e.raw)
 		cancel()
 		if err != nil {
@@ -594,7 +594,7 @@ func (h *Hub) persistExit(e *entry) error {
 		err = h.opts.OnExit(desc, durable)
 	}
 	if err == nil {
-		ctx, cancel := callContext()
+		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
 		cancel()
 	}

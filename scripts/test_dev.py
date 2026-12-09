@@ -667,8 +667,8 @@ class DevLifecycleTest(unittest.TestCase):
         self.stage.assert_called_once()  # Dev staging only, no contender staging.
         self.assert_gate_released()
 
-    def test_start_timeout_budget_is_180_seconds(self):
-        self.assertEqual(dev.START_TIMEOUT_SECONDS, 180.0)
+    def test_start_timeout_budget_is_300_seconds(self):
+        self.assertEqual(dev.START_TIMEOUT_SECONDS, 300.0)
 
     def test_staged_reuses_existing_binary_without_building_or_staging(self):
         self.binary.write_bytes(b"staged-binary")

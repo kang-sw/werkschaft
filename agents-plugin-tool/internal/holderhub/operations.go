@@ -99,7 +99,7 @@ func (h *Hub) Input(id string, data []byte, eof bool) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	write := func(chunk []byte, eof bool) error {
 		return h.withEpoch(e, c, epoch, func(current uint64) error {
@@ -130,7 +130,7 @@ func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
 	if err != nil {
 		return wsholder.AttachInfo{}, err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	st, err := c.Status(ctx, e.raw)
 	if err != nil {
@@ -164,7 +164,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	// Serialize with attach/resync on transportMu and record a fence-bounded
 	// replay barrier:
@@ -269,7 +269,7 @@ func (h *Hub) CaptureNote(id, text string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	captured, err := c.CaptureNote(ctx, e.raw, text)
 	return captured, consumerError(id, c, err)
@@ -296,7 +296,7 @@ func (h *Hub) Stop(id string) error {
 		h.mu.Unlock()
 		return nil
 	} // No owned process; the remote reservation expires.
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
 		return h.stopError(id, e, c, err)
@@ -322,7 +322,7 @@ func (h *Hub) RequestStop(id string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	return consumerError(id, c, h.withEpoch(e, c, epoch, func(current uint64) error { return c.RequestStop(ctx, e.raw, current) }))
 }
@@ -428,7 +428,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		h.mu.Lock()
 		c := g.client
 		h.mu.Unlock()
-		ctx, cancel := callContext()
+		ctx, cancel := h.callContext()
 		err := finalInventory(ctx, c)
 		cancel()
 		if err != nil {
@@ -442,7 +442,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		h.mu.Lock()
 		c := g.client
 		h.mu.Unlock()
-		ctx, cancel := callContext()
+		ctx, cancel := h.callContext()
 		stopped, err := c.Shutdown(ctx, core.ShutdownOptions{})
 		cancel()
 		if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) > 0) {
@@ -536,7 +536,7 @@ func (h *Hub) Resize(id string, rows, cols int) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Resize(ctx, e.raw, current, rows, cols) })
 	return consumerError(id, c, err)
@@ -556,7 +556,7 @@ func (h *Hub) replayPTY(id string, from uint64) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.callContext()
 	defer cancel()
 	e.transportMu.Lock()
 	f, err := c.Attach(ctx, e.raw, from)

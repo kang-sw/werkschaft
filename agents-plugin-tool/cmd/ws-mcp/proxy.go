@@ -623,7 +623,11 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if err != nil {
 		fatal("daemon-start", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*wsdashboard.DefaultStartWait+*startWait)
+	effectiveStartWait := *startWait
+	if effectiveStartWait <= 0 {
+		effectiveStartWait = wsdashboard.DefaultStartWait
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*wsdashboard.DefaultStartWait+effectiveStartWait)
 	defer cancel()
 	lan := daemonStartLAN(server.DashboardApplies(), settings.LAN,
 		func() (bool, bool) {

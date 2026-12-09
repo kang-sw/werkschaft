@@ -965,7 +965,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		if strict {
 			return wsdashboard.SpawnDetachedStrict(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
 		}
-		return wsdashboard.SpawnDetached(exe, args, dir)
+		return wsdashboard.SpawnDetached(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
 	}
 	prepare := func(args []string) (func(bool) error, error) {
 		exe, err := candidate()
