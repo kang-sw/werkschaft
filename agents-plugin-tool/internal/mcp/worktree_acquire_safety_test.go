@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -87,7 +86,7 @@ func TestWorktreeAcquireGateHook(t *testing.T) {
 	}
 }
 
-func TestWorktreeAcquireSlowHookRetainsLock(t *testing.T) {
+func TestWorktreeAcquireSlowHookRetainsReservation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
@@ -103,20 +102,30 @@ func TestWorktreeAcquireSlowHookRetainsLock(t *testing.T) {
 		err error
 	}
 	done := make(chan outcome, 1)
-	t.Cleanup(func() { _ = os.WriteFile(gate+".resume", nil, 0o600) })
+	settled := false
+	t.Cleanup(func() {
+		_ = os.WriteFile(gate+".resume", nil, 0o600)
+		if !settled {
+			<-done
+		}
+	})
 	go func() {
 		acq, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/slow", profile, pool, parent)
 		done <- outcome{acq, err}
 	}()
 	waitAcquireGate(t, gate+".held")
-	// Wait out the entire normal contention budget while a real hook still
-	// runs, then show that the holder can finish and publish its own lease.
-	_, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/waiter", profile, pool, parent)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("slow hook waiter must time out: %v", err)
+	// The hook's held event proves Phase B is active. Another profile without
+	// the blocking hook must finish while the first worktree remains reserved.
+	healthy := profile
+	healthy.Definition.Hooks = nil
+	waiter, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/waiter", healthy, pool, parent)
+	if err != nil {
+		t.Fatalf("slow hook blocked unrelated acquire: %v", err)
 	}
+	assertAcquiredLease(t, s, waiter, "impl/test/waiter", parent)
 	select {
 	case res := <-done:
+		settled = true
 		t.Fatalf("holder ended before its hook was released: %+v", res)
 	default:
 	}
@@ -124,6 +133,7 @@ func TestWorktreeAcquireSlowHookRetainsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := <-done
+	settled = true
 	if res.err != nil {
 		t.Fatal(res.err)
 	}
