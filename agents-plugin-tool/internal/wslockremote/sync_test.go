@@ -56,6 +56,15 @@ func newSyncFixture(t *testing.T, root string, policies ...string) *syncFixture 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newWorkspaceFixture(t, Workspace{Root: root, SymlinkPolicy: policy})
+}
+
+func newWorkspaceFixture(t *testing.T, w Workspace) *syncFixture {
+	t.Helper()
+	var err error
+	if w.SymlinkPolicy, err = symlinkPolicy([]string{w.SymlinkPolicy}); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
 	a, b := net.Pipe()
 	n, err := NewNonce()
@@ -81,7 +90,7 @@ func newSyncFixture(t *testing.T, root string, policies ...string) *syncFixture 
 			jobs.Add(1)
 			go func(req Control) {
 				defer jobs.Done()
-				if err := (Workspace{Root: root, SymlinkPolicy: policy}).ServeOpen(ctx, f.worker.Channel(req.Channel), req); err != nil {
+				if err := w.ServeOpen(ctx, f.worker.Channel(req.Channel), req); err != nil {
 					f.errors <- err
 				}
 			}(req)

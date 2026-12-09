@@ -924,3 +924,62 @@ func TestSftpFileToDirectoryReplacementPreflight(t *testing.T) {
 		})
 	}
 }
+
+func TestSftpAndDirectRsyncRemoteLinkExcludesQuotaAndSubdir(t *testing.T) {
+	maxUserExcludes := make([]string, 128)
+	for i := range maxUserExcludes {
+		maxUserExcludes[i] = fmt.Sprintf("ignored-%03d", i)
+	}
+	rsync, log := fakeSyncClients(t)
+
+	for _, tc := range []struct {
+		name   string
+		driver SyncDriver
+		dir    string
+		wantEx string
+	}{
+		{name: "sftp root with 128 excludes", driver: sftpSyncDriver{}, dir: ".", wantEx: ""},
+		{name: "sftp subdir projection", driver: sftpSyncDriver{}, dir: "deps", wantEx: ""},
+		{name: "direct rsync subdir with 128 excludes", driver: directRsyncDriver{}, dir: "deps", wantEx: "--exclude=/sdk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, remote, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			putSync(t, local, "deps/app.txt", "sync-body")
+			if tc.wantEx == "" {
+				putSync(t, local, "deps/sdk/local-skip", "skip")
+			}
+			putSync(t, local, "ignored-000", "skip-user")
+			putSync(t, outside, "host-sdk.dat", "keep")
+			mustSync(t, os.MkdirAll(filepath.Join(remote, "deps"), 0755))
+			mustSync(t, os.Symlink(outside, filepath.Join(remote, "deps/sdk")))
+
+			f := newWorkspaceFixture(t, Workspace{Root: remote, RemoteLinkRoots: []string{"deps/sdk"}})
+			plan := SyncPlan{
+				LocalRoot:       local,
+				RemoteWorkdir:   remote,
+				Dirs:            []string{tc.dir},
+				Excludes:        maxUserExcludes,
+				RemoteLinkRoots: []string{"deps/sdk"},
+				LocalRsync:      rsync,
+				Transport:       f,
+				Profile:         Profile{Host: "host"},
+			}
+			mustSync(t, tc.driver.Push(f.ctx, plan))
+			calls := takeClientCalls(t, log)
+			if tc.wantEx != "" {
+				if len(calls) != 1 || !strings.Contains(strings.Join(calls[0], " "), tc.wantEx) {
+					t.Fatalf("expected %s in rsync argv, got calls=%v", tc.wantEx, calls)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(remote, "deps/app.txt")); err != nil {
+				t.Fatalf("expected deps/app.txt: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(outside, "local-skip")); !os.IsNotExist(err) {
+				t.Fatalf("local-skip uploaded into link target: %v", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(outside, "host-sdk.dat")); err != nil || string(got) != "keep" {
+				t.Fatalf("link target disturbed: %q err=%v", got, err)
+			}
+		})
+	}
+}

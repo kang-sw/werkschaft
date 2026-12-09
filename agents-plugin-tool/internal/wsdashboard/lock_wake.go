@@ -15,6 +15,8 @@ const LockWakePath = "/locks/wake"
 
 // LockWakeBody describes a controller transition for the daemon's transient view.
 type LockWakeBody struct {
+	GuardReason  string              `json:"guard_reason,omitempty"`
+	GuardProcess string              `json:"guard_process,omitempty"`
 	Domain       string              `json:"domain"`
 	Lane         string              `json:"lane"`
 	Event        string              `json:"event"`

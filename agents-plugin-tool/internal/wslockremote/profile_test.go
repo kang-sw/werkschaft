@@ -2,6 +2,7 @@ package wslockremote
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -280,5 +281,280 @@ func TestWave2bProfileEffectiveDefaultsAndOverrides(t *testing.T) {
 	}
 	if percent, window := (Profile{ProbeCPUWindowSec: 30}).EffectiveProbeCPU(); percent != DefaultProbeCPUPercent || window != 30 {
 		t.Fatalf("partial probe CPU override = %d%%/%ds", percent, window)
+	}
+}
+
+func TestWave2dProfileFields(t *testing.T) {
+	valid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"control_transport empty", map[string]any{"control_transport": ""}},
+		{"control_transport stdio", map[string]any{"control_transport": ControlTransportStdio}},
+		{"control_transport tunnel", map[string]any{"control_transport": ControlTransportTunnel}},
+		{"remote_links posix and windows", map[string]any{"remote_links": map[string]string{
+			"deps/sdk":        `C:\Program Files (x86)\SDK`,
+			"vcpkg_installed": "E:/cache/vcpkg",
+			"opt_cache":       "/opt/sdk/cache",
+			"utf8_cache":      "/opt/캐시/sdk",
+		}}},
+		{"remote_env valid", map[string]any{"remote_env": map[string]string{
+			"CC":       "cl.exe",
+			"EMPTY_OK": "",
+			"LARGE":    strings.Repeat("x", 40000),
+		}}},
+		{"max_cpu_count zero", map[string]any{"max_cpu_count": 0}},
+		{"max_cpu_count positive", map[string]any{"max_cpu_count": 28}},
+		{"guard_processes valid", map[string]any{"guard_processes": []string{"render.exe", "My App.exe"}}},
+		{"guard_override_file relative", map[string]any{"guard_override_file": ".ws-guard-override"}},
+		{"guard_override_file nested relative", map[string]any{"guard_override_file": "state/override.flag"}},
+		{"guard_override_file posix abs", map[string]any{"guard_override_file": "/var/run/ws-override"}},
+		{"guard_override_file windows abs", map[string]any{"guard_override_file": `C:\ProgramData\ws\override.flag`}},
+		{"fetch_excludes valid", map[string]any{"fetch_excludes": []string{"*.pdb", "*.lib", "build/*.ilk"}}},
+		{"fetch_includes valid", map[string]any{"fetch_includes": []string{"bin/*.exe", "out/"}}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := wave2bProfileJSON(tc.fields)
+			if _, err := ParseProfiles(raw); err != nil {
+				t.Fatalf("lenient read rejected %s: %v", raw, err)
+			}
+			if err := ValidateProfilesJSON(raw); err != nil {
+				t.Fatalf("strict read rejected %s: %v", raw, err)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"control_transport bogus", map[string]any{"control_transport": "http"}},
+		{"control_transport type", map[string]any{"control_transport": 1}},
+		{"control_transport null", map[string]any{"control_transport": nil}},
+		{"remote_links null", map[string]any{"remote_links": nil}},
+		{"remote_links null value", map[string]any{"remote_links": map[string]any{"deps": nil}}},
+		{"remote_links abs key", map[string]any{"remote_links": map[string]string{"/deps": "/opt/deps"}}},
+		{"remote_links traversal key", map[string]any{"remote_links": map[string]string{"../deps": "/opt/deps"}}},
+		{"remote_links dot key", map[string]any{"remote_links": map[string]string{".": "/opt/deps"}}},
+		{"remote_links reserved key", map[string]any{"remote_links": map[string]string{".ws-staging/x": "/opt/deps"}}},
+		{"remote_links duplicate normalized key", map[string]any{"remote_links": map[string]string{"deps": "/a", "./deps": "/b"}}},
+		{"remote_links overlapping keys", map[string]any{"remote_links": map[string]string{"deps": "/a", "deps/sub": "/b"}}},
+		{"remote_links overlapping keys non-adjacent sort", map[string]any{"remote_links": map[string]string{"deps": "/a", "deps-other": "/b", "deps/sub": "/c"}}},
+		{"remote_links relative target", map[string]any{"remote_links": map[string]string{"deps": "relative/path"}}},
+		{"remote_links unc backslash target", map[string]any{"remote_links": map[string]string{"deps": `\\server\share\sdk`}}},
+		{"remote_links unc slash target", map[string]any{"remote_links": map[string]string{"deps": "//server/share/sdk"}}},
+		{"remote_links drive relative target", map[string]any{"remote_links": map[string]string{"deps": "C:relative"}}},
+		{"remote_links traversal target", map[string]any{"remote_links": map[string]string{"deps": "/opt/../etc"}}},
+		{"remote_links control char target", map[string]any{"remote_links": map[string]string{"deps": "/opt/a\nb"}}},
+		{"remote_links over 64 quota", func() map[string]any {
+			m := make(map[string]string, 65)
+			for i := 0; i < 65; i++ {
+				m[fmt.Sprintf("link-%02d", i)] = "/opt/sdk"
+			}
+			return map[string]any{"remote_links": m}
+		}()},
+		{"remote_env null", map[string]any{"remote_env": nil}},
+		{"remote_env null value", map[string]any{"remote_env": map[string]any{"FOO": nil}}},
+		{"remote_env empty key", map[string]any{"remote_env": map[string]string{"": "1"}}},
+		{"remote_env equals key", map[string]any{"remote_env": map[string]string{"A=B": "1"}}},
+		{"remote_env newline key", map[string]any{"remote_env": map[string]string{"A\nB": "1"}}},
+		{"remote_env cr key", map[string]any{"remote_env": map[string]string{"A\rB": "1"}}},
+		{"remote_env nul key", map[string]any{"remote_env": map[string]string{"A\x00B": "1"}}},
+		{"remote_env nul value", map[string]any{"remote_env": map[string]string{"A": "x\x00y"}}},
+		{"max_cpu_count negative", map[string]any{"max_cpu_count": -1}},
+		{"max_cpu_count float", map[string]any{"max_cpu_count": 1.5}},
+		{"max_cpu_count null", map[string]any{"max_cpu_count": nil}},
+		{"guard_processes null", map[string]any{"guard_processes": nil}},
+		{"guard_processes empty entry", map[string]any{"guard_processes": []string{""}}},
+		{"guard_processes untrimmed leading", map[string]any{"guard_processes": []string{" app.exe"}}},
+		{"guard_processes untrimmed trailing", map[string]any{"guard_processes": []string{"app.exe "}}},
+		{"guard_processes slash", map[string]any{"guard_processes": []string{"bin/app.exe"}}},
+		{"guard_processes backslash", map[string]any{"guard_processes": []string{`bin\app.exe`}}},
+		{"guard_processes control char", map[string]any{"guard_processes": []string{"app\n.exe"}}},
+		{"guard_override_file null", map[string]any{"guard_override_file": nil}},
+		{"guard_override_file whitespace", map[string]any{"guard_override_file": "   "}},
+		{"guard_override_file dot", map[string]any{"guard_override_file": "."}},
+		{"guard_override_file traversal relative", map[string]any{"guard_override_file": "../override"}},
+		{"guard_override_file traversal nested", map[string]any{"guard_override_file": "dir/../override"}},
+		{"guard_override_file traversal windows", map[string]any{"guard_override_file": `C:\dir\..\override`}},
+		{"guard_override_file unc", map[string]any{"guard_override_file": `\\server\share\flag`}},
+		{"guard_override_file root backslash", map[string]any{"guard_override_file": `\flag`}},
+		{"guard_override_file drive relative", map[string]any{"guard_override_file": "C:flag"}},
+		{"guard_override_file control char", map[string]any{"guard_override_file": "flag\n"}},
+		{"fetch_excludes null", map[string]any{"fetch_excludes": nil}},
+		{"fetch_excludes empty", map[string]any{"fetch_excludes": []string{""}}},
+		{"fetch_excludes untrimmed", map[string]any{"fetch_excludes": []string{" *.pdb"}}},
+		{"fetch_excludes bad glob", map[string]any{"fetch_excludes": []string{"[unclosed"}}},
+		{"fetch_excludes control char", map[string]any{"fetch_excludes": []string{"*.pdb\n"}}},
+		{"fetch_includes null", map[string]any{"fetch_includes": nil}},
+		{"fetch_includes empty", map[string]any{"fetch_includes": []string{""}}},
+		{"fetch_includes untrimmed", map[string]any{"fetch_includes": []string{"*.exe "}}},
+		{"fetch_includes bad glob", map[string]any{"fetch_includes": []string{"[unclosed"}}},
+		{"fetch_includes control char", map[string]any{"fetch_includes": []string{"*.exe\r"}}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWave2bProfileRejected(t, tc.fields)
+		})
+	}
+}
+
+func TestWave2dProfileCompatibilityAndUnknownFields(t *testing.T) {
+	raw := wave2bProfileJSON(map[string]any{
+		"control_transport":   ControlTransportTunnel,
+		"remote_links":        map[string]string{"deps": `C:\SDK`},
+		"remote_env":          map[string]string{"CC": "cl.exe"},
+		"max_cpu_count":       28,
+		"guard_processes":     []string{"render.exe"},
+		"guard_override_file": ".ws-override",
+		"fetch_excludes":      []string{"*.pdb"},
+		"fetch_includes":      []string{"*.exe"},
+		"future_wave3_field":  map[string]any{"enabled": true},
+	})
+	profiles, err := ParseProfiles(raw)
+	if err != nil {
+		t.Fatalf("lenient read rejected unknown field: %v", err)
+	}
+	p := profiles["build"]
+	if p.ControlTransport != ControlTransportTunnel || p.MaxCPUCount != 28 || p.RemoteLinks["deps"] != `C:\SDK` || p.RemoteEnv["CC"] != "cl.exe" {
+		t.Fatalf("lenient read lost Wave 2d fields: %+v", p)
+	}
+	if err := ValidateProfilesJSON(raw); err == nil {
+		t.Fatal("strict write accepted unknown field")
+	}
+
+	// Simulate an older binary's lenient Profile struct decoding a Wave 2d JSON blob.
+	validRaw := wave2bProfileJSON(map[string]any{
+		"control_transport":   ControlTransportTunnel,
+		"remote_links":        map[string]string{"deps": `C:\SDK`},
+		"remote_env":          map[string]string{"CC": "cl.exe"},
+		"max_cpu_count":       28,
+		"guard_processes":     []string{"render.exe"},
+		"guard_override_file": ".ws-override",
+		"fetch_excludes":      []string{"*.pdb"},
+		"fetch_includes":      []string{"*.exe"},
+	})
+	if err := ValidateProfilesJSON(validRaw); err != nil {
+		t.Fatalf("ValidateProfilesJSON rejected valid Wave 2d profile: %v", err)
+	}
+	var oldDecoder map[string]struct {
+		Host       string `json:"host"`
+		RemoteRoot string `json:"remote_root"`
+	}
+	if err := json.Unmarshal([]byte(validRaw), &oldDecoder); err != nil {
+		t.Fatalf("old decoder failed on Wave 2d JSON: %v", err)
+	}
+	if oldDecoder["build"].Host != "build-host" || oldDecoder["build"].RemoteRoot != "/srv/build" {
+		t.Fatalf("old decoder lost base fields: %+v", oldDecoder["build"])
+	}
+}
+
+func TestProfileEffectiveControlTransport(t *testing.T) {
+	cases := []struct {
+		name     string
+		p        Profile
+		cachedOS string
+		want     string
+	}{
+		{"windows_os_hint_auto_tunnel", Profile{OSHint: "windows"}, "", ControlTransportTunnel},
+		{"windows_cached_os_auto_tunnel", Profile{}, "windows", ControlTransportTunnel},
+		{"linux_os_hint_auto_stdio", Profile{OSHint: "linux"}, "", ControlTransportStdio},
+		{"empty_hint_and_cache_auto_stdio", Profile{}, "", ControlTransportStdio},
+		{"explicit_stdio_overrides_windows", Profile{OSHint: "windows", ControlTransport: ControlTransportStdio}, "windows", ControlTransportStdio},
+		{"explicit_tunnel_overrides_linux", Profile{OSHint: "linux", ControlTransport: ControlTransportTunnel}, "linux", ControlTransportTunnel},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.p.EffectiveControlTransport(tc.cachedOS); got != tc.want {
+				t.Fatalf("EffectiveControlTransport(%q) = %q, want %q", tc.cachedOS, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoteLinkHelpers(t *testing.T) {
+	if roots := RemoteLinkRoots(nil); roots != nil {
+		t.Fatalf("empty RemoteLinkRoots = %v, want nil", roots)
+	}
+	if ex, err := RemoteLinkExcludesForSync(nil, "."); err != nil || ex != nil {
+		t.Fatalf("empty RemoteLinkExcludesForSync = (%v, %v)", ex, err)
+	}
+	if _, err := RemoteLinkExcludesForSync(nil, ""); err == nil {
+		t.Fatal("RemoteLinkExcludesForSync accepted empty syncDir")
+	}
+
+	links := map[string]string{
+		"./vcpkg_installed/": `E:\vcpkg`,
+		"deps/sdk":           `C:\Program Files (x86)\SDK`,
+	}
+	roots := RemoteLinkRoots(links)
+	wantRoots := []string{"deps/sdk", "vcpkg_installed"}
+	if !reflect.DeepEqual(roots, wantRoots) {
+		t.Fatalf("RemoteLinkRoots = %v, want %v", roots, wantRoots)
+	}
+
+	excludes, err := RemoteLinkExcludesForSync(roots, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExcludes := []string{"/deps/sdk", "/vcpkg_installed"}
+	if !reflect.DeepEqual(excludes, wantExcludes) {
+		t.Fatalf("RemoteLinkExcludesForSync = %v, want %v", excludes, wantExcludes)
+	}
+	if err := ValidateExcludes(excludes); err != nil {
+		t.Fatalf("ValidateExcludes(%v) failed: %v", excludes, err)
+	}
+	// Verify anchored patterns match link roots (even when Windows NTFS junctions report dir=false)
+	// and do not match sibling or nested same-basename paths.
+	if !excluded("deps/sdk", false, excludes) || !excluded("deps/sdk/include/foo.h", false, excludes) {
+		t.Fatal("excluded() missed linked path or child")
+	}
+	if excluded("deps/sdk2", true, excludes) || excluded("other/deps/sdk", true, excludes) {
+		t.Fatal("excluded() over-matched unrelated path")
+	}
+
+	subExcludes, err := RemoteLinkExcludesForSync(roots, "deps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(subExcludes, []string{"/sdk"}) {
+		t.Fatalf("RemoteLinkExcludesForSync(roots, deps) = %v, want [/sdk]", subExcludes)
+	}
+	if _, err := RemoteLinkExcludesForSync(roots, "deps/sdk"); err == nil {
+		t.Fatal("RemoteLinkExcludesForSync accepted syncDir == link root")
+	}
+	if _, err := RemoteLinkExcludesForSync(roots, "deps/sdk/sub"); err == nil {
+		t.Fatal("RemoteLinkExcludesForSync accepted syncDir inside link root")
+	}
+
+	if err := ValidateFetchPatterns([]string{"*.pdb", "out/"}, "fetch_excludes"); err != nil {
+		t.Fatalf("ValidateFetchPatterns valid rejected: %v", err)
+	}
+	if err := ValidateFetchPatterns([]string{"[unclosed"}, "fetch_includes"); err == nil || !strings.Contains(err.Error(), "fetch_includes") {
+		t.Fatalf("ValidateFetchPatterns invalid = %v, want error naming fetch_includes", err)
+	}
+
+	if err := ValidateHostAbsPath("/opt/sdk:v1"); err != nil {
+		t.Fatalf("ValidateHostAbsPath rejected valid POSIX path with colon: %v", err)
+	}
+	if err := ValidateHostAbsPath(strings.Repeat("a", 4096)); err == nil {
+		t.Fatal("ValidateHostAbsPath accepted relative path")
+	}
+	if err := ValidateHostAbsPath("/" + strings.Repeat("a", 4096)); err == nil {
+		t.Fatal("ValidateHostAbsPath accepted >4096 path")
+	}
+	normLinks, err := ValidateRemoteLinks(map[string]string{"./deps/sdk/": `C:\SDK`})
+	if err != nil || normLinks["deps/sdk"] != `C:\SDK` {
+		t.Fatalf("ValidateRemoteLinks = (%v, %v)", normLinks, err)
+	}
+	if err := ValidateRemoteEnv(map[string]string{"OK": strings.Repeat("v", 40000)}); err != nil {
+		t.Fatalf("ValidateRemoteEnv rejected large value: %v", err)
+	}
+	if err := ValidateGuardProcesses([]string{"render.exe"}); err != nil {
+		t.Fatalf("ValidateGuardProcesses rejected valid entry: %v", err)
+	}
+	if err := ValidateGuardOverrideFile(`state\override.flag`); err != nil {
+		t.Fatalf("ValidateGuardOverrideFile rejected relative backslash path: %v", err)
 	}
 }

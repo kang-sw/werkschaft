@@ -25,6 +25,20 @@ const (
 	// file sync path opened at its parent directory. Controllers require it
 	// before sending start for any regular-file sync entry.
 	FeatureSyncFile = "sync_file"
+	// FeatureRemoteLinks: worker honors Control.RemoteLinks in prepare().
+	FeatureRemoteLinks = "remote_links"
+	// FeatureMaxCPU: worker enforces Control.MaxCPUCount via Job Object affinity (Windows only).
+	FeatureMaxCPU = "max_cpu_count"
+	// FeatureGuard: worker enforces Control.GuardProcesses / GuardOverrideFile.
+	FeatureGuard = "guard_processes"
+	// FeatureFetchFilter: serveTarPull honors ControlOpen Excludes and Includes.
+	FeatureFetchFilter = "fetch_filter"
+)
+
+// Control transports selectable through Profile.ControlTransport.
+const (
+	ControlTransportStdio  = "stdio"
+	ControlTransportTunnel = "tunnel"
 )
 
 // HasFeature reports whether a hello advertised token.
@@ -149,4 +163,13 @@ type Control struct {
 	ElapsedMs         int64   `json:"elapsed_ms,omitempty"`           // exit (probe trip)
 	PruneTTLHours     int     `json:"prune_ttl_hours,omitempty"`      // start
 	PruneMaxBytes     int64   `json:"prune_max_bytes,omitempty"`      // start
+
+	// Wave 2d additive fields (T0; older peers ignore them).
+	RemoteLinks       map[string]string `json:"remote_links,omitempty"`        // start; gated by FeatureRemoteLinks
+	MaxCPUCount       int               `json:"max_cpu_count,omitempty"`       // start; gated by FeatureMaxCPU
+	GuardProcesses    []string          `json:"guard_processes,omitempty"`     // start; gated by FeatureGuard
+	GuardOverrideFile string            `json:"guard_override_file,omitempty"` // start; gated by FeatureGuard
+	Includes          []string          `json:"includes,omitempty"`            // open (tar_pull); gated by FeatureFetchFilter
+	GuardReason       string            `json:"guard_reason,omitempty"`        // state/exit/notice; machine-readable guard cause
+	GuardProcess      string            `json:"guard_process,omitempty"`       // state/exit/notice; matched guard process name
 }

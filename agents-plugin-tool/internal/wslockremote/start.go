@@ -116,6 +116,22 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("invalid environment override")
 		}
 	}
+	if s.MaxCPUCount < 0 {
+		return fmt.Errorf("invalid max_cpu_count")
+	}
+	if len(s.RemoteLinks) > 0 {
+		normalized, err := ValidateRemoteLinks(s.RemoteLinks)
+		if err != nil {
+			return err
+		}
+		s.RemoteLinks = normalized
+	}
+	if err := ValidateGuardProcesses(s.GuardProcesses); err != nil {
+		return err
+	}
+	if err := ValidateGuardOverrideFile(s.GuardOverrideFile); err != nil {
+		return err
+	}
 	return validateExcludes(s.Excludes)
 }
 

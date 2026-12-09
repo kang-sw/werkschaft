@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"math/bits"
 	"os"
 	"os/exec"
 	"strconv"
@@ -174,6 +175,155 @@ func TestWindowsJobLimitsFallbackLadder(t *testing.T) {
 		}
 		if len(notices) != 1 || notices[0] != jobBreakawayNotice {
 			t.Fatalf("notices=%v, want [%q]", notices, jobBreakawayNotice)
+		}
+	})
+
+	t.Run("max_cpu_count_narrows_hybrid_and_non_contiguous_p_cores", func(t *testing.T) {
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAuto, MaxCPUCount: 4},
+			func() (uintptr, bool, string) { return 0xFF00, true, "" },
+			func() (uintptr, error) {
+				t.Fatal("baseMaskFn must not be called when P-core mask is active")
+				return 0, nil
+			},
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if err != nil || len(notices) != 0 || len(seen) != 1 {
+			t.Fatalf("notices=%v err=%v calls=%d", notices, err, len(seen))
+		}
+		b := seen[0].BasicLimitInformation
+		if b.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 || b.Affinity != 0x0F00 {
+			t.Fatalf("got flags=0x%x aff=0x%x, want AFFINITY=0x0f00", b.LimitFlags, b.Affinity)
+		}
+	})
+
+	t.Run("max_cpu_count_applies_on_homogeneous_cpu", func(t *testing.T) {
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAuto, MaxCPUCount: 6},
+			homoDetect,
+			func() (uintptr, error) { return 0xFFFF, nil },
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if err != nil || len(notices) != 0 || len(seen) != 1 {
+			t.Fatalf("notices=%v err=%v calls=%d", notices, err, len(seen))
+		}
+		b := seen[0].BasicLimitInformation
+		if b.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 || b.Affinity != 0x003F {
+			t.Fatalf("got flags=0x%x aff=0x%x, want AFFINITY=0x003f", b.LimitFlags, b.Affinity)
+		}
+	})
+
+	t.Run("max_cpu_count_applies_with_cpu_affinity_all", func(t *testing.T) {
+		detectCalled := false
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: 28},
+			func() (uintptr, bool, string) {
+				detectCalled = true
+				return 0x0FFF, true, ""
+			},
+			func() (uintptr, error) { return 0xFFFFFFFF, nil },
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if detectCalled || err != nil || len(notices) != 0 || len(seen) != 1 {
+			t.Fatalf("detectCalled=%v notices=%v err=%v calls=%d", detectCalled, notices, err, len(seen))
+		}
+		b := seen[0].BasicLimitInformation
+		if b.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 || b.Affinity != 0x0FFFFFFF {
+			t.Fatalf("got flags=0x%x aff=0x%x, want AFFINITY=0x0fffffff", b.LimitFlags, b.Affinity)
+		}
+	})
+
+	t.Run("max_cpu_count_clamps_on_64_cpu_group", func(t *testing.T) {
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: 80},
+			homoDetect,
+			func() (uintptr, error) { return ^uintptr(0), nil },
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if err != nil || len(notices) != 0 || len(seen) != 1 {
+			t.Fatalf("notices=%v err=%v calls=%d", notices, err, len(seen))
+		}
+		if seen[0].BasicLimitInformation.Affinity != ^uintptr(0) {
+			t.Fatalf("aff=0x%x, want full group mask", seen[0].BasicLimitInformation.Affinity)
+		}
+	})
+
+	t.Run("max_cpu_count_fails_open_when_base_affinity_unavailable", func(t *testing.T) {
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: 4},
+			homoDetect,
+			func() (uintptr, error) { return 0, errors.New("multi-group process affinity mask unavailable") },
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if err != nil || len(seen) != 1 || len(notices) != 1 || !strings.Contains(notices[0], "max_cpu_count=4 affinity unavailable") {
+			t.Fatalf("notices=%v err=%v calls=%d", notices, err, len(seen))
+		}
+		if seen[0].BasicLimitInformation.LimitFlags != uint32(windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS) {
+			t.Fatalf("unexpected flags: 0x%x", seen[0].BasicLimitInformation.LimitFlags)
+		}
+	})
+
+	t.Run("max_cpu_count_os_affinity_rejection_fails_open", func(t *testing.T) {
+		var flags []uint32
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: 4},
+			homoDetect,
+			func() (uintptr, error) { return 0xFF, nil },
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				flags = append(flags, info.BasicLimitInformation.LimitFlags)
+				if info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY != 0 {
+					return windows.ERROR_ACCESS_DENIED
+				}
+				return nil
+			},
+		)
+		if err != nil || len(flags) != 2 || len(notices) != 1 || !strings.Contains(notices[0], "affinity limit failed") {
+			t.Fatalf("flags=%x notices=%v err=%v", flags, notices, err)
+		}
+		if flags[1] != uint32(windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS) {
+			t.Fatalf("step 2 flags=0x%x", flags[1])
+		}
+	})
+
+	t.Run("non_positive_max_cpu_count_preserves_existing_behavior_without_notice", func(t *testing.T) {
+		var seen []windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		notices, err := applyJobLimitsWithBaseMask(
+			StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: -2},
+			homoDetect,
+			func() (uintptr, error) {
+				t.Fatal("baseMaskFn must not be called when MaxCPUCount <= 0")
+				return 0xFF, nil
+			},
+			func(info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+				seen = append(seen, info)
+				return nil
+			},
+		)
+		if err != nil || len(seen) != 1 || len(notices) != 0 {
+			t.Fatalf("notices=%v err=%v calls=%d", notices, err, len(seen))
+		}
+		if seen[0].BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY != 0 {
+			t.Fatalf("affinity unexpectedly set: 0x%x", seen[0].BasicLimitInformation.LimitFlags)
 		}
 	})
 }
@@ -388,6 +538,32 @@ func TestWindowsDomainQoSAndEcoQoSGrandchild(t *testing.T) {
 		for _, n := range notices {
 			if strings.Contains(strings.ToLower(n), "affinity") {
 				t.Fatalf("unexpected affinity notice under cpu_affinity=all: %v", notices)
+			}
+		}
+	})
+
+	t.Run("max_cpu_count_applies_real_job_affinity", func(t *testing.T) {
+		id := uuid.NewString()
+		job, notices, err := createNamedJobWithOptions(id, StartDomainOptions{CPUAffinity: CPUAffinityAll, MaxCPUCount: 1})
+		if err != nil {
+			t.Fatalf("createNamedJobWithOptions failed: %v", err)
+		}
+		defer windows.CloseHandle(job)
+		var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		if err := windows.QueryInformationJobObject(
+			job,
+			windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&limits)),
+			uint32(unsafe.Sizeof(limits)),
+			nil,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(notices, "; "), "affinity") {
+			if limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 ||
+				bits.OnesCount64(uint64(limits.BasicLimitInformation.Affinity)) != 1 {
+				t.Fatalf("unexpected job limits: flags=0x%x aff=0x%x notices=%v",
+					limits.BasicLimitInformation.LimitFlags, limits.BasicLimitInformation.Affinity, notices)
 			}
 		}
 	})

@@ -145,3 +145,39 @@ func TestPCoreCpuSetParser(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectFirstNBitsAndCapAffinityMask(t *testing.T) {
+	cases := []struct {
+		name string
+		base uint64
+		n    int
+		want uint64
+	}{
+		{"contiguous_subset", 0x0FFF, 4, 0x000F},
+		{"contiguous_exact", 0x0FFF, 12, 0x0FFF},
+		{"contiguous_clamped", 0x0FFF, 20, 0x0FFF},
+		{"non_contiguous_upper_bits", 0xFF00, 4, 0x0F00},
+		{"sparse_bits", 0b10100101, 3, 0b00100101},
+		{"full_64bit_capped", ^uint64(0), 28, 0x0FFFFFFF},
+		{"full_64bit_exceeds_group", ^uint64(0), 128, ^uint64(0)},
+		{"zero_n", 0x0FFF, 0, 0},
+		{"negative_n", 0x0FFF, -3, 0},
+		{"zero_base", 0, 4, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := selectFirstNBits(tc.base, tc.n); got != tc.want {
+				t.Fatalf("selectFirstNBits(0x%x, %d) = 0x%x, want 0x%x", tc.base, tc.n, got, tc.want)
+			}
+		})
+	}
+	if got := capAffinityMask(0xFF00, 0); got != 0xFF00 {
+		t.Fatalf("capAffinityMask(0xFF00, 0) = 0x%x, want 0xFF00", got)
+	}
+	if got := capAffinityMask(0xFF00, -1); got != 0xFF00 {
+		t.Fatalf("capAffinityMask(0xFF00, -1) = 0x%x, want 0xFF00", got)
+	}
+	if got := capAffinityMask(0xFF00, 4); got != 0x0F00 {
+		t.Fatalf("capAffinityMask(0xFF00, 4) = 0x%x, want 0x0F00", got)
+	}
+}
