@@ -169,6 +169,11 @@ func init() {
 					body, _ := json.Marshal(start)
 					_ = os.WriteFile(path, body, 0600)
 				}
+				if mode == "telemetry" {
+					remoteTelemetryProtocolFixture(c, start)
+					_ = c.Close()
+					os.Exit(0)
+				}
 				if mode == "old-worker-no-wave2a" {
 					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
 					<-c.Controls()

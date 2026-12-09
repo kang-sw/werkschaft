@@ -32,6 +32,7 @@ type lockRemoteControllerDeps struct {
 	Started         func(*exec.Cmd)
 	SendControl     func(*wslockremote.Conn, wslockremote.Control) error
 	Wakes           func(lockControllerOptions) *lockWakes
+	Telemetry       func(string) *lockRemoteTelemetryForwarder
 	CacheMiss       *bool
 	Outcome         *string
 	FetchStatus     *wslock.FetchStatus
@@ -279,6 +280,15 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		wakes = newLockWakes(opts, "")
 	}
 	defer wakes.close()
+	var telemetry *lockRemoteTelemetryForwarder
+	if remoteTelemetryRun(start) {
+		telemetryFactory := deps.Telemetry
+		if telemetryFactory == nil {
+			telemetryFactory = newLockRemoteTelemetryForwarder
+		}
+		telemetry = telemetryFactory(opts.Remote.Profile)
+		defer telemetry.close()
+	}
 	router := wslockremote.NewOpenRouter(c)
 	// Continuously drain both output channels, even while sync/fetch is active.
 	// Read can return bytes with a connection error; retain all buffered bytes.
@@ -617,6 +627,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
+				if remoteTelemetryRun(start) {
+					start.Features = append(start.Features, wslockremote.FeatureTelemetry)
+				}
 				if start.SymlinkPolicy != wslockremote.SymlinkPreserve && start.Transport == wslockremote.SyncDriverRsync &&
 					(!wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncV2) || !wslockremote.HasFeature(m.Features, wslockremote.FeatureSyncSftp)) {
 					// Legacy rsync bypasses worker policy checks. Tar enforces the
@@ -806,6 +819,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				wakes.result(remoteOutcome, int(native), "")
 				wakes.remote("released", m)
 				return portable
+			case wslockremote.ControlTelemetry:
+				if telemetry != nil {
+					telemetry.offer(m.Telemetry)
+				}
 			default:
 				return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote control %q", m.Type))
 			}
