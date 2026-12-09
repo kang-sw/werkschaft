@@ -430,7 +430,7 @@ declare namespace ws {
 declare namespace ws {
   namespace path {
     /**
-     * Generate worktree-scoped writable paths for workflow artifacts. A cache artifact (review, report, prompt) is writable through path.write only under the session key that generated it, so do not generate one for a child agent to write; each agent generates its own and returns the path.
+     * Generate worktree-scoped writable paths for workflow artifacts. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) are writable through path.write only by the generating session; each agent generates its own and returns the path.
      * @tier 2
      * @brief Generate worktree-scoped writable paths for workflow artifacts.
      */
