@@ -583,7 +583,14 @@
       }
     },
     "261209-feat-universal-fs-cutover-and-lead-delegation-gate": {
-      "registered_at": "2026-12-09T09:00:53Z"
+      "registered_at": "2026-12-09T09:00:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-09T11:27:52Z"
+      }
     },
     "261209-feat-wb-reply-panel-pairing": {
       "registered_at": "2026-12-09T02:45:37Z",
@@ -596,16 +603,6 @@
         "impl": {
           "branch": "impl/develop/afar-audio-palm"
         }
-      }
-    },
-    "261209-feat-werkschaft-native-auto-permission-mode": {
-      "registered_at": "2026-12-09T05:36:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-09T09:30:12Z"
       }
     },
     "261209-feat-ws-exec-locked-wave2d-windows-remote-tunnel-links-and-guard": {
