@@ -773,7 +773,8 @@ func TestCodexModelProbeSingleFlightAndCancellation(t *testing.T) {
 func TestCodexModelProbeTimeout(t *testing.T) {
 	clearCodexSessionChoices("")
 	prevTimeout := codexModelProbeTimeout
-	codexModelProbeTimeout = 120 * time.Millisecond
+	// Include race-instrumented child startup in the CI-aware failure budget.
+	codexModelProbeTimeout = time.Until(wstestutil.Deadline(t, 0))
 	t.Cleanup(func() {
 		codexModelProbeTimeout = prevTimeout
 		clearCodexSessionChoices("")
