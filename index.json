@@ -578,6 +578,9 @@
     "261210-feat-call-user-command-exec-nudge": {
       "registered_at": "2026-12-10T08:37:27Z"
     },
+    "261210-feat-card-scroll-lru-and-indexeddb-persistence": {
+      "registered_at": "2026-12-10T09:32:24Z"
+    },
     "261210-feat-daemon-self-cpu-io-inmemory-ring": {
       "registered_at": "2026-12-10T07:21:18Z",
       "lease": {
@@ -642,34 +645,8 @@
         }
       }
     },
-    "261210-feat-ws-cross-harness-werk-durable-switch": {
-      "registered_at": "2026-12-10T04:29:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T05:59:24Z",
-        "impl": {
-          "branch": "impl/develop/elk-viral-thank"
-        }
-      }
-    },
     "261210-feat-ws-whiteboard-explore-subagent-tool": {
       "registered_at": "2026-12-10T06:11:15Z"
-    },
-    "261210-feat-wsflow-guide-readonly-agent": {
-      "registered_at": "2026-12-10T04:53:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T05:59:23Z",
-        "impl": {
-          "branch": "impl/develop/lard-fable-aloe"
-        }
-      }
     },
     "261210-refactor-wsagent-race-timeout-and-acp-recovery-stability": {
       "registered_at": "2026-12-10T03:19:21Z",
