@@ -105,3 +105,12 @@ test('injected child normalizes capabilities, LRU-bounds targets, and rejects no
   listeners.wheel();document.readyState='complete';listeners.load();flush();
   assert.ok(messages.some(m=>m.wsPreviewRestoreCancel));assert.ok(!messages.some(m=>m.wsPreviewRestoreDone));
 });
+
+test('detached frame release cannot unbind its remounted replacement',()=>{
+ const {c}=runtime(),card={kind:'panel'},old={},live={};
+ c.frameBind(card,old);c.frameRestore(card,{y:420});c.frameBind(card,live);
+ c.frameUnbind(card,old);
+ assert.equal(c.scrollFrames.size,1);assert.ok(c.scrollFrames.has(live));
+ c.frameUnbind(card,live);assert.equal(c.scrollFrames.size,0);
+ assert.equal(c.frameState(card).y,420);
+});
