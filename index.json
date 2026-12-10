@@ -583,19 +583,6 @@
         }
       }
     },
-    "261209-refactor-go-test-throughput-browser-and-git-split": {
-      "registered_at": "2026-12-09T13:29:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T08:07:41Z",
-        "impl": {
-          "branch": "impl/develop/mom-quilt-dash"
-        }
-      }
-    },
     "261210-bug-audit-raw-cap-stall-storm-and-ring-thrash": {
       "registered_at": "2026-12-10T07:27:24Z"
     },
@@ -666,17 +653,7 @@
       "registered_at": "2026-12-10T08:05:13Z"
     },
     "261210-feat-whiteboard-query-open-default-pagination-and-cap": {
-      "registered_at": "2026-12-10T05:50:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T06:46:01Z",
-        "impl": {
-          "branch": "impl/develop/jiffy-vibes-rack"
-        }
-      }
+      "registered_at": "2026-12-10T05:50:31Z"
     },
     "261210-feat-ws-whiteboard-explore-subagent-tool": {
       "registered_at": "2026-12-10T06:11:15Z"
