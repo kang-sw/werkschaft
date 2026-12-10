@@ -20,7 +20,9 @@ import (
 // carries an exact AddedTokens calibrates the entries since the previous
 // turn: their estimates are scaled to sum to it (within ctxScaleMin..Max; a
 // turn above the max keeps the raw estimate, the rest being thinking, a
-// restore prompt, or other unattributed context left in Base).
+// native/harness restore overhead, reasoning, or other unrecorded context
+// left in Base). Ws-managed carryover is attributed separately to Compaction
+// through CompactionBytes.
 // Without AddedTokens an entry counts (bytes+2)/4 tokens. A received mail line
 // and the mail wake that delivered it carry one body: they count once.
 
@@ -38,9 +40,10 @@ const (
 // ctxScaleMax is the densest believable token-per-estimate ratio: dense JSON,
 // code, and CJK text run about 1-3x the bytes/4 estimate. A turn whose added
 // tokens exceed est*ctxScaleMax carried context no entry recorded (the
-// <ws-restore> prompt of the first turn after a compaction, a long reasoning
-// block): its calibration is untrustworthy, so the entries keep their raw
-// estimate and the excess stays in Base rather than inflating them.
+// native/harness restore overhead or a long reasoning block): its calibration
+// is untrustworthy, so entries keep their raw estimate. Ws-managed carryover
+// is attributed to Compaction via CompactionBytes; unrecorded excess stays
+// in Base rather than inflating the categories.
 //
 // ctxPairScan bounds how far back a mail wake looks for the received-mail line
 // of the same delivery (Drain writes the line just before the wake).
@@ -87,11 +90,13 @@ type ctxItem struct {
 }
 
 type ctxAcc struct {
-	mu    sync.Mutex
-	floor string    // newest landed compaction's name; older entries are ignored
-	items []ctxItem // ascending by name, the active window only
-	raw   [ctxCatN]int64
-	tok   [ctxCatN]float64
+	compactionBytes int64
+	compactionName  string // latest carryover update; duplicate folds cannot roll it back
+	mu              sync.Mutex
+	floor           string    // newest landed compaction's name; older entries are ignored
+	items           []ctxItem // ascending by name, the active window only
+	raw             [ctxCatN]int64
+	tok             [ctxCatN]float64
 }
 
 var (
@@ -183,8 +188,14 @@ func (a *ctxAcc) fold(rec RingRecord) {
 	if e.Kind == RingCompact {
 		if !e.CompactFailed {
 			a.reset(rec.Name)
+			a.compactionBytes = max(e.CompactionBytes, 0)
+			a.compactionName = rec.Name
 		}
 		return
+	}
+	if e.CompactionBytes > 0 && rec.Name > a.compactionName {
+		a.compactionBytes = e.CompactionBytes
+		a.compactionName = rec.Name
 	}
 	it := ctxItem{name: rec.Name, turn: e.Kind == RingTurn}
 	if !it.turn {
@@ -352,8 +363,9 @@ func (a *ctxAcc) breakdown(total int64) *ContextBreakdown {
 		tok[c] = a.tok[c]
 		sum += tok[c]
 	}
+	compactionBytes := a.compactionBytes
 	a.mu.Unlock()
-	b := &ContextBreakdown{HasData: raw > 0}
+	b := &ContextBreakdown{HasData: raw > 0 || compactionBytes > 0}
 	if !b.HasData {
 		return b
 	}
@@ -381,8 +393,10 @@ func (a *ctxAcc) breakdown(total int64) *ContextBreakdown {
 		used = total
 	}
 	b.WS, b.File, b.Exec, b.Agent, b.Mailbox, b.Other = out[ctxWS], out[ctxFile], out[ctxExec], out[ctxAgent], out[ctxMailbox], out[ctxOther]
-	if total > used {
-		b.Base = total - used
+	b.Compaction = (compactionBytes + 2) / 4
+	if total > 0 {
+		b.Compaction = min(b.Compaction, max(total-used, 0))
+		b.Base = max(total-used-b.Compaction, 0)
 	}
 	return b
 }
