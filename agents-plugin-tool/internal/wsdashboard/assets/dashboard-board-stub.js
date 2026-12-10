@@ -340,13 +340,26 @@
     pending.then(function () { if (st.wait === pending) st.wait = null; });
     return pending;
   }
+  // Explicit search drains distinct candidates; idle prefetch remains bounded.
+  function boardStubSearch() {
+    var attempt = {}, st = stubSession(), gen = st.gen, total = 0;
+    function drain() {
+      if (!stubCurrent(st, gen)) return Promise.resolve(total);
+      var pending = boardStubWait(attempt);
+      if (!pending) return Promise.resolve(total);
+      return pending.then(function (n) {
+        total += n || 0;
+        return n ? drain() : total;
+      });
+    }
+    return drain();
+  }
   if (window.WsBoardVirtual) {
     var stubLazySearch = window.WsBoardVirtual.hydrateLazySearch;
     // Search reads collapsed bodies (searchRoots): stubs fill first.
     window.WsBoardVirtual.hydrateLazySearch = function () {
-      if (!boardStubs().length) return stubLazySearch();
-      return boardStubWait().then(function (n) {
-        return stubLazySearch().then(function (m) { return (n || 0) + (m || 0); });
+      return boardStubSearch().then(function (n) {
+        return stubLazySearch().then(function (m) { return n + (m || 0); });
       });
     };
     window.WsBoardVirtual.loadStubs = boardStubLoadAll;
