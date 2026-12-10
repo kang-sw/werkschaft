@@ -38,6 +38,8 @@ func newFileWatchHarness(t *testing.T) *fileWatchHarness {
 		return func() { x.stops.Add(1) }, nil
 	}
 	x.h.lstat = func(path string) (os.FileInfo, error) {
+		x.h.mu.Lock()
+		defer x.h.mu.Unlock()
 		x.stats = append(x.stats, path)
 		present := x.exists
 		if path == filepath.Dir("file") {
@@ -264,5 +266,195 @@ func TestFileWatchConcurrentSubscribers(t *testing.T) {
 	hold()
 	if x.starts.Load() != 1 || x.stops.Load() != 1 {
 		t.Fatalf("starts=%d stops=%d", x.starts.Load(), x.stops.Load())
+	}
+}
+
+// A scanner-delayed start must reserve capacity without serializing other paths.
+func TestFileWatchBlockedStart(t *testing.T) {
+	h := newFileWatchHub()
+	h.maxPaths = 2
+	entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(unblock) })
+	h.start = func(path string, changed, failed func()) (func(), error) {
+		if path == "slow" {
+			close(entered)
+			<-unblock
+			return nil, os.ErrPermission
+		}
+		return func() {}, nil
+	}
+	go func() {
+		defer close(finished)
+		_, _, err := h.subscribe("slow")
+		if err != os.ErrPermission {
+			t.Errorf("start error: %v", err)
+		}
+	}()
+	wstestutil.WaitSignal(t, "start entered", entered)
+	waiterDone := make(chan struct{})
+	go func() {
+		defer close(waiterDone)
+		_, _, err := h.subscribe("slow")
+		if err != os.ErrPermission {
+			t.Errorf("shared start error: %v", err)
+		}
+	}()
+	wstestutil.Wait(t, "second subscriber reserved", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.entries["slow"].subscribers) == 2, "waiting for shared reservation"
+	})
+	fast, release, err := h.subscribe("fast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.subscribe("third"); err != errFileWatchCap {
+		t.Fatalf("in-flight cap: %v", err)
+	}
+	h.lstat = func(string) (os.FileInfo, error) { return nil, nil }
+	h.mu.Lock()
+	e := h.entries["fast"]
+	pending := &fileWatchPending{}
+	e.debounce = pending
+	h.mu.Unlock()
+	h.burst(e, pending)
+	wstestutil.WaitSignal(t, "change during other start", fast.change)
+
+	release()
+	once.Do(func() { close(unblock) })
+	wstestutil.WaitSignal(t, "failed start returned", finished)
+	wstestutil.WaitSignal(t, "shared start returned", waiterDone)
+	h.mu.Lock()
+	n := len(h.entries)
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("rollback left %d entries", n)
+	}
+}
+
+func TestFileWatchBlockedStat(t *testing.T) {
+	for _, boundary := range []string{"burst", "expire", "failed"} {
+		t.Run(boundary, func(t *testing.T) {
+			h := newFileWatchHub()
+			clock := newFakeGuideClock()
+			h.clock = fileWatchTestClock{clock}
+			h.start = func(string, func(), func()) (func(), error) { return func() {}, nil }
+			entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			defer once.Do(func() { close(unblock) })
+			h.lstat = func(path string) (os.FileInfo, error) {
+				if path == "slow" || path == "." {
+					close(entered)
+					<-unblock
+				}
+				return nil, nil
+			}
+			slow, release, err := h.subscribe("slow")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			h.mu.Lock()
+			e := h.entries["slow"]
+			pending := &fileWatchPending{}
+			pending.timer = clock.AfterFunc(time.Hour, func() {})
+			if boundary == "expire" {
+				e.grace = pending
+			} else {
+				e.debounce = pending
+			}
+			h.mu.Unlock()
+			go func() {
+				defer close(finished)
+				switch boundary {
+				case "burst":
+					h.burst(e, pending)
+				case "expire":
+					h.expire(e, pending)
+				case "failed":
+					fileWatchSignal(e.failed)
+					<-e.done
+				}
+			}()
+			wstestutil.WaitSignal(t, "stat entered", entered)
+			fast, fastRelease, err := h.subscribe("fast")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fastRelease()
+			h.mu.Lock()
+			f := h.entries["fast"]
+			fp := &fileWatchPending{timer: clock.AfterFunc(time.Hour, func() {})}
+			f.debounce = fp
+			h.mu.Unlock()
+			h.burst(f, fp)
+			wstestutil.WaitSignal(t, "unrelated change", fast.change)
+			fastRelease()
+			release()
+			once.Do(func() { close(unblock) })
+			wstestutil.WaitSignal(t, "stat finished", finished)
+			assertFileWatchQuiet(t, slow)
+		})
+	}
+}
+
+func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
+	for _, expiry := range []bool{false, true} {
+		t.Run(fmt.Sprint(expiry), func(t *testing.T) {
+			h := newFileWatchHub()
+			clock := newFakeGuideClock()
+			h.clock = fileWatchTestClock{clock}
+			h.start = func(string, func(), func()) (func(), error) { return func() {}, nil }
+			entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			defer once.Do(func() { close(unblock) })
+			var stats atomic.Int32
+			h.lstat = func(string) (os.FileInfo, error) {
+				if stats.Add(1) == 1 {
+					close(entered)
+					<-unblock
+					return nil, os.ErrNotExist
+				}
+				return nil, nil
+			}
+			sub, release, err := h.subscribe("file")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			h.mu.Lock()
+			e := h.entries["file"]
+			pending := &fileWatchPending{timer: clock.AfterFunc(time.Hour, func() {})}
+			if expiry {
+				e.grace = pending
+			} else {
+				e.debounce = pending
+			}
+			h.mu.Unlock()
+			go func() {
+				defer close(finished)
+				if expiry {
+					h.expire(e, pending)
+				} else {
+					h.burst(e, pending)
+				}
+			}()
+			wstestutil.WaitSignal(t, "old observation entered", entered)
+			e.generation.Add(1)
+			fileWatchSignal(e.changed)
+			wstestutil.Wait(t, "new event consumed", func() (bool, string) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				return len(e.changed) == 0 && e.debounce != nil, "waiting for new event"
+			})
+			once.Do(func() { close(unblock) })
+			wstestutil.WaitSignal(t, "old observation discarded", finished)
+			assertFileWatchQuiet(t, sub)
+			clock.Advance(h.debounce)
+			wstestutil.WaitSignal(t, "fresh observation change", sub.change)
+			clock.Advance(h.grace)
+			assertFileWatchQuiet(t, sub)
+		})
 	}
 }

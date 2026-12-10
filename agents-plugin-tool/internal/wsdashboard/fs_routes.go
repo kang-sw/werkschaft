@@ -748,8 +748,16 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 	case "text":
 		a.HighlightedLines = fsHighlightedLines(rel, data)
 	}
-	a.Watchable = fileWatchSupported() && fileWatchViewer(r) && watchableKind(a.Kind) && previewFileContained(root, rel, real)
-	_, a.ReadonlyReason = previewEditMetadataPolicy(r, deny, root, rel, real, a.Kind, a.Source, info, a.ReasonCode == "binary")
+	checkedContainment, isContained := false, false
+	contained := func() bool {
+		if !checkedContainment {
+			isContained = previewFileContained(root, rel, real)
+			checkedContainment = true
+		}
+		return isContained
+	}
+	a.Watchable = fileWatchSupported() && fileWatchViewer(r) && watchableKind(a.Kind) && contained()
+	_, a.ReadonlyReason = previewEditMetadataPolicy(r, deny, root, rel, real, a.Kind, a.Source, info, a.ReasonCode == "binary", contained)
 	a.Editable = a.ReadonlyReason == ""
 	writeFSJSON(w, !session, a)
 }

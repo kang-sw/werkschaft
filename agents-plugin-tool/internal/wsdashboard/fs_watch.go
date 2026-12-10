@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Live file tracking for preview cards: GET /s/<reply-id>/fs/watch?path=<p>
@@ -63,6 +65,7 @@ func previewFileContained(root, rel, real string) bool {
 	if _, ok := relativeInside(root, rel); !ok || real == "" {
 		return false
 	}
+	wsstate.CountFileIO("preview_containment_root")
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return false

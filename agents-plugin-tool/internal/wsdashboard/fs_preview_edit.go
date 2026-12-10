@@ -84,14 +84,14 @@ func previewEditKind(rel string) string {
 // or constructing the startup guard. Preview callers reuse their existing
 // stat and binary verdict; no file content is read here.
 func previewEditPolicy(r *http.Request, deny *denySet, root, rel, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
-	return previewEditPolicyWithReal(r, deny, root, rel, "", kind, source, info, binary)
+	return previewEditPolicyWithReal(r, deny, root, rel, "", kind, source, info, binary, nil)
 }
 
-func previewEditMetadataPolicy(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
-	return previewEditPolicyWithReal(r, deny, root, rel, real, kind, source, info, binary)
+func previewEditMetadataPolicy(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool, contained func() bool) (string, string) {
+	return previewEditPolicyWithReal(r, deny, root, rel, real, kind, source, info, binary, contained)
 }
 
-func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
+func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool, contained func() bool) (string, string) {
 	if !localViewer(r) {
 		return "", "remote_viewer"
 	}
@@ -138,7 +138,7 @@ func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, 
 		}
 		// Local viewing permits outside and final-symlink reads. Editing does
 		// not, so retain these checks even though the handle is securely open.
-		if !previewFileContained(root, rel, real) {
+		if !contained() {
 			return "", "symlink_escape"
 		}
 		entry, err := os.Lstat(full)

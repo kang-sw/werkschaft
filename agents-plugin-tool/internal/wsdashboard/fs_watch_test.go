@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -325,4 +326,19 @@ func TestFSWatchAtomicSaveAndDelete(t *testing.T) {
 		defer h.mu.Unlock()
 		return len(h.entries) == 0, fmt.Sprintf("entries=%d", len(h.entries))
 	})
+}
+
+func TestFSPreviewSingleContainmentResolution(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, _ := fsViewers(t, f)
+	writeFile(t, filepath.Join(f.project, "notes.txt"), "editable text")
+	before := wsstate.FileIOCounters()["file_io_preview_containment_root"]
+	code, a := fsPreview(t, f, local, "path=notes.txt")
+	after := wsstate.FileIOCounters()["file_io_preview_containment_root"]
+	if code != 200 || !a.Editable || a.Watchable != fileWatchSupported() {
+		t.Fatalf("preview: %d %+v", code, a)
+	}
+	if after-before != 1 {
+		t.Fatalf("root resolutions=%d, want 1", after-before)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdirwatch"
@@ -29,7 +30,11 @@ type fileWatchSubscription struct {
 	end    chan string
 }
 type fileWatchEntry struct {
-	path                  string
+	path string
+	// ready publishes a single startup result to all subscribers of this reservation.
+	ready                 chan struct{}
+	startErr              error
+	generation            atomic.Uint64
 	subscribers           map[*fileWatchSubscription]bool
 	changed, failed, done chan struct{}
 	stop                  func()
@@ -74,6 +79,7 @@ func fileWatchSignal(ch chan struct{}) {
 }
 
 func (h *fileWatchHub) subscribe(path string) (*fileWatchSubscription, func(), error) {
+	sub := &fileWatchSubscription{change: make(chan struct{}, 1), end: make(chan string, 1)}
 	h.mu.Lock()
 	e := h.entries[path]
 	if e == nil {
@@ -83,20 +89,33 @@ func (h *fileWatchHub) subscribe(path string) (*fileWatchSubscription, func(), e
 		}
 		e = &fileWatchEntry{
 			path: path, subscribers: make(map[*fileWatchSubscription]bool),
-			changed: make(chan struct{}, 1), failed: make(chan struct{}, 1), done: make(chan struct{}),
+			ready: make(chan struct{}), changed: make(chan struct{}, 1), failed: make(chan struct{}, 1), done: make(chan struct{}),
 		}
-		stop, err := h.start(path, func() { fileWatchSignal(e.changed) }, func() { fileWatchSignal(e.failed) })
+		h.entries[path] = e
+		e.subscribers[sub] = true
+		h.mu.Unlock()
+		stop, err := h.start(path, func() { e.generation.Add(1); fileWatchSignal(e.changed) }, func() { e.generation.Add(1); fileWatchSignal(e.failed) })
+		h.mu.Lock()
+		e.startErr = err
+		close(e.ready)
 		if err != nil {
+			delete(h.entries, path)
 			h.mu.Unlock()
 			return nil, nil, err
 		}
 		var stopOnce sync.Once
 		e.stop = func() { stopOnce.Do(stop) }
-		h.entries[path] = e
 		go h.run(e)
+	} else {
+		e.subscribers[sub] = true
+		h.mu.Unlock()
+		<-e.ready
+		h.mu.Lock()
+		if e.startErr != nil {
+			h.mu.Unlock()
+			return nil, nil, e.startErr
+		}
 	}
-	sub := &fileWatchSubscription{change: make(chan struct{}, 1), end: make(chan string, 1)}
-	e.subscribers[sub] = true
 	h.mu.Unlock()
 	var releaseOnce sync.Once
 	release := func() {
@@ -133,7 +152,19 @@ func (h *fileWatchHub) run(e *fileWatchEntry) {
 		case <-e.failed:
 			h.mu.Lock()
 			if h.entries[e.path] == e {
+				generation := e.generation.Load()
+				h.mu.Unlock()
 				_, err := h.stat(filepath.Dir(e.path))
+				h.mu.Lock()
+				if h.entries[e.path] != e {
+					h.mu.Unlock()
+					return
+				}
+				if e.generation.Load() != generation {
+					h.mu.Unlock()
+					fileWatchSignal(e.failed)
+					continue
+				}
 				reason := fileWatchEndFailed
 				if os.IsNotExist(err) {
 					reason = fileWatchEndDeleted
@@ -158,8 +189,18 @@ func (h *fileWatchHub) burst(e *fileWatchEntry, pending *fileWatchPending) {
 	if h.entries[e.path] != e || e.debounce != pending {
 		return
 	}
-	e.debounce = nil
+	generation := e.generation.Load()
+	h.mu.Unlock()
 	_, err := h.stat(e.path)
+	h.mu.Lock()
+	if h.entries[e.path] != e || e.debounce != pending {
+		return
+	}
+	if e.generation.Load() != generation {
+		pending.timer = h.clock.AfterFunc(h.debounce, func() { h.burst(e, pending) })
+		return
+	}
+	e.debounce = nil
 	switch {
 	case err == nil:
 		h.cancel(&e.grace)
@@ -181,8 +222,18 @@ func (h *fileWatchHub) expire(e *fileWatchEntry, pending *fileWatchPending) {
 	if h.entries[e.path] != e || e.grace != pending {
 		return
 	}
-	e.grace = nil
+	generation := e.generation.Load()
+	h.mu.Unlock()
 	_, err := h.stat(e.path)
+	h.mu.Lock()
+	if h.entries[e.path] != e || e.grace != pending {
+		return
+	}
+	if e.generation.Load() != generation {
+		pending.timer = h.clock.AfterFunc(h.debounce, func() { h.expire(e, pending) })
+		return
+	}
+	e.grace = nil
 	switch {
 	case err == nil:
 		// A recreate may already have queued another debounce. This observation
