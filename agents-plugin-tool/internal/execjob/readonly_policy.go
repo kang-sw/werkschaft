@@ -195,7 +195,7 @@ func windowsWordRefusal(words []string) error {
 			return refuse("word %q: a single quote or control character (such as a line break) is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
 		}
 		if strings.Contains(w, `"`) {
-			return refuse("word %q: a double quote is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
+			return refuse(`word %q: a literal double quote is refused on Windows: the MSYS runtime re-parses the rebuilt command line, which reads \" as an argument boundary and ignores backslash escapes, so a script-level \" escape cannot carry the quote through; rework the command to avoid the quote character`, w)
 		}
 		// Python quotes a word with whitespace (or an empty one) and doubles
 		// its trailing backslashes; MSYS keeps them doubled.
@@ -537,7 +537,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 				buf.WriteRune(c)
 			}
 			if !closed {
-				return nil, refuse("unterminated double quote")
+				return nil, refuse(`unterminated double quote (a backslash-escaped \" inside double quotes is a literal quote and cannot close the string; end it with an unescaped " or avoid the quote character)`)
 			}
 			start = false
 			continue

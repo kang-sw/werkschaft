@@ -324,6 +324,18 @@ func TestWindowsWordRefusal(t *testing.T) {
 			t.Errorf("%q refused: %v", w, err)
 		}
 	}
+	// The double-quote refusal must name the MSYS re-parse and explain why
+	// a script-level \" escape cannot carry a quote through, instead of
+	// leaving the caller to guess at an unrelated syntax cause.
+	err := windowsWordRefusal([]string{"echo", `a"b`})
+	if err == nil {
+		t.Fatal(`a"b passed`)
+	}
+	for _, want := range []string{"literal double quote", "MSYS runtime", "argument boundary", `\" escape cannot carry the quote through`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("double-quote refusal %q missing %q", err, want)
+		}
+	}
 	if goruntime.GOOS != "windows" {
 		return
 	}
@@ -339,6 +351,16 @@ func TestWindowsWordRefusal(t *testing.T) {
 		if _, err := readOnlyLine(t, line); err == nil {
 			t.Errorf("%s passed", line)
 		}
+	}
+}
+
+func TestReadOnlyQuoteRefusalWording(t *testing.T) {
+	// An escaped quote inside a double-quoted string is a literal quote,
+	// not a terminator; the refusal must say so instead of leaving the
+	// caller to guess why balanced-looking quoting failed.
+	_, err := parseReadOnlyLine(`echo "abc\"`)
+	if err == nil || !strings.Contains(err.Error(), "unterminated double quote") || !strings.Contains(err.Error(), "literal quote") {
+		t.Errorf("parse of an escaped closing quote = %v, want the clarified unterminated-double-quote refusal", err)
 	}
 }
 

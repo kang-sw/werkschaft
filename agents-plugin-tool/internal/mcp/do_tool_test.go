@@ -106,6 +106,66 @@ return [typeof a, typeof b, typeof c, typeof d, typeof e, d.canonical_name];`)
 	}
 }
 
+// A full-mode diff of a large file used to return a result whose JSON
+// encoding exceeded ws/do's 49152-byte formatted-response limit; the
+// byte-sliced reply was unparseable. The tool surface now caps the output
+// before encoding and reports the bound additively.
+func TestDoGitDiffLargeOutputStaysValidJSON(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	initGit(t, root)
+	s := newCallTestServer(root)
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stage a first version, then rewrite it: the unstaged diff (index vs
+	// worktree) exceeds 64 KiB of dense-but-realistic content - quotes,
+	// backslashes and line breaks throughout.
+	var before, after strings.Builder
+	for i := 0; i < 900; i++ {
+		fmt.Fprintf(&before, "const value_%04d = \"payload %04d with \\\"quoted\\\" words and a backslash \\\\ end\";\n", i, i)
+		fmt.Fprintf(&after, "const value_%04d = \"revised payload %04d with \\\"quoted\\\" words and a backslash \\\\ end\";\n", i, i)
+	}
+	mustWrite(t, root, "big.txt", before.String())
+	runGit(t, root, "add", "big.txt")
+	mustWrite(t, root, "big.txt", after.String())
+
+	resp := runDo(t, s, key, `const r = ws.git.diff({mode:"full", paths:["big.txt"]});
+return r;`)
+	// doValue fails when the formatted reply is not complete JSON: the
+	// regression this test pins is a byte-sliced result.
+	value, ok := doValue(t, resp).(map[string]any)
+	if !ok {
+		t.Fatalf("git.diff result = %T, want object", doValue(t, resp))
+	}
+	if value["truncated"] != true {
+		t.Errorf("truncated = %v, want true", value["truncated"])
+	}
+	if outputBytes, ok := value["output_bytes"].(float64); !ok || outputBytes <= 32768 {
+		t.Errorf("output_bytes = %v, want > 32768", value["output_bytes"])
+	}
+	output, ok := value["output"].(string)
+	if !ok || len(output) > 32768 {
+		t.Errorf("output = %T of %d bytes, want a string of at most 32768 bytes", value["output"], len(output))
+	}
+	if !strings.Contains(output, "... [truncated: showing ") {
+		t.Error("output lacks the truncation notice")
+	}
+
+	// The text branch of the handler is bounded the same way.
+	parts, ok := doValue(t, runDo(t, s, key, `const t = ws.git.diff({mode:"full", format:"text", paths:["big.txt"]});
+return [typeof t, t.length, t.includes("[truncated:")];`)).([]any)
+	if !ok || len(parts) != 3 || parts[0] != "string" || parts[2] != true {
+		t.Fatalf("text diff = %v, want [string, length, true]", parts)
+	}
+	if length, ok := parts[1].(float64); !ok || length > 32768 {
+		t.Fatalf("text diff length = %v, want at most 32768", parts[1])
+	}
+}
+
 func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 	s, key := doTestServer(t)
 	var mutations atomic.Int32

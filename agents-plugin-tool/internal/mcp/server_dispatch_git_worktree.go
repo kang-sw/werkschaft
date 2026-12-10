@@ -52,6 +52,12 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 	rangeValue, _ := args["range"].(string)
 	mode, _ := args["mode"].(string)
 	result, err := s.gitClient().Diff(context.Background(), root, wsgit.DiffOptions{Range: rangeValue, Mode: mode, Paths: stringList(args["paths"])})
+	if err == nil {
+		// Bound the output before encoding: ws/do byte-slices its formatted
+		// response, and a sliced result is unparseable. The truncated fields
+		// point the caller at paths or mode="stat".
+		result.Output, result.Truncated, result.OutputBytes = wsgit.TruncateDiffOutput(result.Output)
+	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
