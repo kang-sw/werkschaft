@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { resolveVersion } = require('../../scripts/resolve-release-version.cjs');
 
-test('published assets and Windows smoke share explicit, exact-tag and development resolution', t => {
+test('published assets resolve explicit, exact-tag and development versions in one place', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-version-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const tool = path.join(root, 'agents-plugin-tool');
@@ -33,7 +33,10 @@ test('published assets and Windows smoke share explicit, exact-tag and developme
   const shell = fs.readFileSync(path.join(__dirname, '../../scripts/build-release-assets.sh'), 'utf8');
   const workflow = fs.readFileSync(path.join(__dirname, '../../../.github/workflows/ws-mcp-release.yml'), 'utf8');
   assert.match(shell, /version=\$\(node "\$script_dir\/resolve-release-version\.cjs" "\$\{1:-\}"\)/);
-  assert.match(workflow, /\$buildVersion = node scripts\/resolve-release-version\.cjs "\$versionInput"/);
+  // Windows smoke runs the built release asset, so the release workflow passes the
+  // requested version to the build script and never resolves one of its own.
+  assert.match(workflow, /scripts\/build-release-assets\.sh "\$DISPATCH_VERSION"/);
+  assert.doesNotMatch(workflow, /resolve-release-version\.cjs/);
 });
 
 test('native speech build enforces the lockfile in release and debug plans', () => {
