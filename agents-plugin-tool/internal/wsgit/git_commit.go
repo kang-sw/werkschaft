@@ -214,6 +214,12 @@ func currentBranch(ctx context.Context, runner Runner, root string) (string, err
 	return strings.TrimSpace(string(out)), nil
 }
 
+// CurrentBranch resolves the short name of the branch HEAD points at. It
+// returns an empty name without an error for a detached HEAD.
+func CurrentBranch(ctx context.Context, runner Runner, root string) (string, error) {
+	return currentBranch(ctx, runner, root)
+}
+
 // implBranchParent returns the parent (merge root) segment of an
 // "impl/<parent>/<stem>" branch, or "" for a rootless "impl/<stem>" or a
 // non-impl branch. It is the wsgit-local twin of internal/mcp's

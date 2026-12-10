@@ -449,6 +449,12 @@ func TestAgentWSToolsIncludeReviewLedgerToolsUnderReadOnlyGate(t *testing.T) {
 		t.Helper()
 		root := t.TempDir()
 		initGit(t, root)
+		// review.stamp is intentionally restricted to the configured track;
+		// make this generic worker-tools fixture explicit about the branch it
+		// initialized so the permission test remains focused on tool exposure.
+		if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# AGENTS.md\n\n## Workflow\n\n### Review Policy\nreview-track: "+headBranch(t, root)+"\n"), 0o644); err != nil {
+			t.Fatalf("write review-track fixture policy: %v", err)
+		}
 		env := append(os.Environ(),
 			envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
 			wsagent.EnvPermissionLevel+"="+string(level),
