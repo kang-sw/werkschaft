@@ -3,10 +3,12 @@ package wsdashboard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
@@ -24,6 +26,7 @@ func alertSameRoot(a, b string) bool {
 func (d *Daemon) prepareAlertCommand(a UserAlert) (UserAlert, error) {
 	a.OpenGen = 0
 	a.WorktreeRoot = ""
+	a.DispatchedDaemonEpoch, a.DispatchedCompactionCount = "", -1
 	if a.Command == nil {
 		return a, nil
 	}
@@ -60,7 +63,115 @@ func (d *Daemon) prepareAlertCommand(a UserAlert) (UserAlert, error) {
 	a.Command = &c
 	a.OpenGen = gen
 	a.WorktreeRoot = root
+	// The compaction window the lead asked in; a non-resident lead has none
+	// and its run's notice repeats the request (fail-open).
+	a.DispatchedDaemonEpoch = d.composer.daemonEpoch()
+	if r, ok := (*p).(ComposerCompactionReader); ok {
+		if n, ok := r.CompactionCount(a.ReplyID); ok {
+			a.DispatchedCompactionCount = n
+		}
+	}
 	return a, nil
+}
+
+// alertSameWindow is the compaction-window rule, evaluated at delivery: the
+// lead is still in the window alert e was dispatched in only when both
+// snapshots are valid, this daemon instance dispatched it, and the lead's
+// resident compaction count is unchanged in either direction. Everything
+// else (a compaction, a daemon restart, a parked or closed lead, a legacy
+// row, a service without the reader) fails open.
+func (d *Daemon) alertSameWindow(e wsalerthistory.Entry) bool {
+	if e.DispatchedCompactionCount < 0 || e.DispatchedDaemonEpoch == "" || e.DispatchedDaemonEpoch != d.composer.daemonEpoch() {
+		return false
+	}
+	p := d.composer.svc.Load()
+	if p == nil {
+		return false
+	}
+	r, ok := (*p).(ComposerCompactionReader)
+	if !ok {
+		return false
+	}
+	n, ok := r.CompactionCount(e.ReplyID)
+	return ok && n == e.DispatchedCompactionCount
+}
+
+// The bounds of an original request repeated in a command run's notice.
+const (
+	alertNudgeTitleMax   = 512
+	alertNudgeMessageMax = 4096
+)
+
+// alertCut is text cut to max bytes on a rune boundary, marked.
+func alertCut(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s …[cut at %d of %d bytes]", text[:cut], cut, len(text))
+}
+
+// alertCommandNudge frames result, the completion text of the command run of
+// call_user alert e, for the lead: a daemon notice naming the alert whose
+// command the user ran and, outside the dispatch's compaction window
+// (sameWindow false), the original request's title and message, bounded.
+func alertCommandNudge(e wsalerthistory.Entry, sameWindow bool, result string) string {
+	var b strings.Builder
+	b.WriteString("[ws call_user] The user ran the command attached to your call_user alert " + e.AlertID)
+	if e.Command != nil && e.Command.Label != "" {
+		b.WriteString(" (label: " + e.Command.Label + ")")
+	}
+	b.WriteString("; its result follows.\n")
+	if !sameWindow {
+		title, message := strings.TrimSpace(e.Title), strings.TrimSpace(e.Message)
+		if title != "" || message != "" {
+			b.WriteString("Your original request, repeated because your context may have changed since you sent it:\n")
+			if title != "" {
+				b.WriteString("title: " + alertCut(title, alertNudgeTitleMax) + "\n")
+			}
+			if message != "" {
+				b.WriteString("message: " + alertCut(message, alertNudgeMessageMax) + "\n")
+			}
+		}
+	}
+	b.WriteString("\n")
+	b.WriteString(result)
+	return b.String()
+}
+
+// alertWakeText is the wake text of alert alertID's run that ended inside its
+// window: result framed by the alert's nudge, the window evaluated now. An
+// alert no longer in history (cleared, retention) still names its id.
+func (d *Daemon) alertWakeText(alertID, result string) string {
+	e := wsalerthistory.Entry{AlertID: alertID}
+	if h := d.alertHistory.Load(); h != nil {
+		if found, ok := h.Lookup(alertID); ok {
+			e = found
+		}
+	}
+	return alertCommandNudge(e, d.alertSameWindow(e), result)
+}
+
+// AlertExecNotice is the completion notice text of exec job execID owned by
+// replyID: framed by the call_user nudge when the job is a converted call_user
+// command run (its id was published to alert history at conversion), and text
+// unchanged otherwise (an ordinary exec job, a standing user command, or a run
+// whose RAM-only conversion id did not survive a daemon restart). It reads the
+// history's published snapshot and the runner's memory only: it sits on every
+// exec completion notice's path.
+func (d *Daemon) AlertExecNotice(replyID, execID, text string) string {
+	h := d.alertHistory.Load()
+	if h == nil {
+		return text
+	}
+	e, ok := h.CommandByExec(execID)
+	if !ok || e.ReplyID != replyID {
+		return text
+	}
+	return alertCommandNudge(e, d.alertSameWindow(e), text)
 }
 
 // commandAvailable is a RAM-only generation/root check for history/replay.

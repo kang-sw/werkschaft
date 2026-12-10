@@ -83,6 +83,48 @@ type ComposerLaunch struct {
 	Line string
 	// Window is the wait before conversion.
 	Window time.Duration
+	// OnConvert, when set (a call_user command run only), is called with the
+	// job's id when the run converts to async, from the service's conversion
+	// callback before its async receipt and before the job can owe its
+	// completion notice, so the notice's enrichment already finds the id.
+	// It must not block on the launch's caller and reports nothing back: a
+	// failed publication is the hook's own to log and never refuses the
+	// conversion receipt.
+	OnConvert func(execID string)
+}
+
+// ComposerCompactionReader is an optional ComposerExecService reader of the
+// lead's compaction count from the runner's resident memory; ok is false when
+// the lead is not resident (parked or closed), which reads as outside any
+// compaction window.
+type ComposerCompactionReader interface {
+	CompactionCount(replyID string) (count int, ok bool)
+}
+
+// ComposerWake is the outcome of a completion wake admission (the runner's
+// AdmitCompletion outcomes).
+type ComposerWake int
+
+const (
+	// ComposerWakeAccepted: the notice was admitted and wakes (or steers) the lead.
+	ComposerWakeAccepted ComposerWake = iota
+	// ComposerWakeDuplicate: the event id was admitted before; nothing more to do.
+	ComposerWakeDuplicate
+	// ComposerWakeSuppressed: the lead is closed or reopened since gen; the
+	// notice is dropped for good.
+	ComposerWakeSuppressed
+	// ComposerWakeDeferred: the lead is handed off and may come back; try the
+	// same event id again later.
+	ComposerWakeDeferred
+)
+
+// ComposerWaker is an optional ComposerExecService seam that admits a
+// call_user command run's completion as a trusted exec notice (eventID is
+// daemon-minted, "exec:<execID>:alert-exit"), waking an idle or parked open
+// lead of open generation gen once. A service without it leaves such a run on
+// the passive receipt.
+type ComposerWaker interface {
+	Wake(replyID string, gen uint64, eventID, text string) (ComposerWake, error)
 }
 
 // ComposerJob is a composer run's job as the card and the receipt read it.
@@ -222,6 +264,14 @@ func (c *composerExec) token() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.tokenLocked()
+}
+
+// daemonEpoch is this daemon instance's random epoch (fixed once ensure ran).
+func (c *composerExec) daemonEpoch() string {
+	c.ensure()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.epoch
 }
 
 // currentLocked reports whether token still proves a fresh submission was made

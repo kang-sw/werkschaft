@@ -88,6 +88,7 @@ func (d *Daemon) recordDispatchedAlert(alert UserAlert, result AlertDispatchResu
 	}
 	entry := wsalerthistory.Entry{
 		Command: alert.Command, OpenGen: alert.OpenGen, WorktreeRoot: alert.WorktreeRoot,
+		DispatchedDaemonEpoch: alert.DispatchedDaemonEpoch, DispatchedCompactionCount: alert.DispatchedCompactionCount,
 		AlertID: result.AlertID, Kind: wsalerthistory.KindCallUser, Urgency: result.Urgency,
 		ReplyID: alert.ReplyID, SessionLabel: alert.SessionLabel, Worktree: alert.Worktree,
 		Branch: alert.Branch, Topic: alert.Topic, Title: alert.Title, Message: alert.Message,
