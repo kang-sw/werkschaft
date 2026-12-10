@@ -79,6 +79,19 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
 	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	if err == nil {
+		shas := make([]string, 0, len(result.Commits))
+		for _, c := range result.Commits {
+			shas = append(shas, c.Hash)
+		}
+		rows := s.lookupCommitProvenance(context.Background(), root, shas)
+		for i := range result.Commits {
+			if p, ok := rows[result.Commits[i].Hash]; ok {
+				result.Commits[i].Provenance = &p
+			}
+		}
+	}
+
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
@@ -124,6 +137,28 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	var shas []string
+	seen := map[string]bool{}
+	for _, th := range result.Threads {
+		for _, r := range th.Records {
+			if r.Kind == "commit" && !seen[r.Hash] {
+				seen[r.Hash] = true
+				shas = append(shas, r.Hash)
+			}
+		}
+	}
+	rows := s.lookupCommitProvenance(context.Background(), root, shas)
+	for ti := range result.Threads {
+		for ri := range result.Threads[ti].Records {
+			r := &result.Threads[ti].Records[ri]
+			if r.Kind == "commit" {
+				if p, ok := rows[r.Hash]; ok {
+					r.Provenance = &p
+				}
+			}
+		}
+	}
+
 	if wantsJSON(args) {
 		return toolTextResponse(id, wsrationale.FormatJSONBounded(result, 32767)+"\n", nil)
 	}

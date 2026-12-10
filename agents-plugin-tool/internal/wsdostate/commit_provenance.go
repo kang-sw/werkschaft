@@ -25,7 +25,7 @@ func busyTimeoutPragma(d time.Duration) string {
 }
 
 // RecordCommitProvenance makes one attempt without the ordinary write retry loop.
-func (s *Store) RecordCommitProvenance(ctx context.Context, commitSHA string, p wsprovenance.Commit) (err error) {
+func (s *Store) RecordCommitProvenance(ctx context.Context, commitSHA string, p wsprovenance.Provenance) (err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
@@ -63,8 +63,8 @@ func (r *DoStateStores) GetOrOpenBounded(ctx context.Context, projectDir string)
 }
 
 // LookupCommitProvenance batches indexed reads, tolerating pre-provenance stores.
-func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[string]wsprovenance.Commit, error) {
-	out := make(map[string]wsprovenance.Commit)
+func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[string]wsprovenance.Provenance, error) {
+	out := make(map[string]wsprovenance.Provenance)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
@@ -83,13 +83,13 @@ func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[
 		rows, err := s.db.QueryContext(ctx, "SELECT "+commitProvenanceColumns+" FROM commit_provenance WHERE commit_sha IN ("+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+")", batch...)
 		if err != nil {
 			if strings.Contains(err.Error(), "no such table: commit_provenance") {
-				return map[string]wsprovenance.Commit{}, nil
+				return map[string]wsprovenance.Provenance{}, nil
 			}
 			return nil, err
 		}
 		for rows.Next() {
 			var sha string
-			var p wsprovenance.Commit
+			var p wsprovenance.Provenance
 			if err := rows.Scan(&sha, &p.Harness, &p.Model, &p.Provider, &p.Effort, &p.Tier, &p.Playbook, &p.WT, &p.ReplyID, &p.Branch, &p.Kind, &p.CreatedAt); err != nil {
 				rows.Close()
 				return nil, err
@@ -106,8 +106,8 @@ func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[
 }
 
 // ReadCommitProvenance never creates or migrates a store.
-func ReadCommitProvenance(ctx context.Context, registry *DoStateStores, projectDir string, shas []string) (map[string]wsprovenance.Commit, error) {
-	empty := make(map[string]wsprovenance.Commit)
+func ReadCommitProvenance(ctx context.Context, registry *DoStateStores, projectDir string, shas []string) (map[string]wsprovenance.Provenance, error) {
+	empty := make(map[string]wsprovenance.Provenance)
 	if len(shas) == 0 {
 		return empty, nil
 	}

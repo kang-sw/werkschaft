@@ -23,11 +23,11 @@ const (
 // TrailerToken is the Git trailer token the optional stamp uses.
 const TrailerToken = "WS-Agent"
 
-// Commit is one commit's agent provenance: the local store row (keyed by
+// Provenance is one commit's agent provenance: the local store row (keyed by
 // commit SHA, which is not a field here) and the additive "provenance"
 // response object of git.log, rationale.query, and the dashboard Git drawer.
 // Every field is a string and is omitted when empty.
-type Commit struct {
+type Provenance struct {
 	// Harness is the caller's backend (the agent record's Backend).
 	Harness  string `json:"harness,omitempty"`
 	Model    string `json:"model,omitempty"`
@@ -57,7 +57,7 @@ type Commit struct {
 // reply ID, branch, kind, and time are never written. Whitespace and control
 // characters inside a value become "_" so the line stays one space-separated
 // key=value list. It returns "" when no trailer field has a value.
-func (c Commit) Trailer() string {
+func (c Provenance) Trailer() string {
 	pairs := [...]struct{ key, value string }{
 		{"harness", c.Harness},
 		{"model", c.Model},

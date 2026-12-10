@@ -16,9 +16,9 @@ import (
 // Statement lock waits also use wsdostate.CommitProvenanceBusyTimeout.
 const commitProvenanceDeadline = 300 * time.Millisecond
 
-func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Commit {
+func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Provenance {
 	rec, found, _ := s.lookupAgentRecord(key)
-	p := wsprovenance.Commit{}
+	p := wsprovenance.Provenance{}
 	if found {
 		p.Harness = rec.Backend
 		p.Model = rec.Model
@@ -41,7 +41,7 @@ func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Commit 
 
 // recordCommitProvenance runs only after Git has succeeded and supplied a SHA.
 // A failed single attempt never changes the Git tool's result.
-func (s *Server) recordCommitProvenance(root, sha string, p wsprovenance.Commit) {
+func (s *Server) recordCommitProvenance(root, sha string, p wsprovenance.Provenance) {
 	p.CreatedAt = s.sessions.clock().UTC().Format(time.RFC3339)
 	ctx, cancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
 	defer cancel()

@@ -6,7 +6,7 @@ import (
 )
 
 func TestTrailerFixedOrderAndOmission(t *testing.T) {
-	full := Commit{
+	full := Provenance{
 		Harness: "claude", Model: "opus", Provider: "anthropic", Effort: "high", Tier: "large",
 		Playbook: "delegate-implementer", WT: "0123abcd", ReplyID: "r-secret", Branch: "impl/x",
 		Kind: KindCommit, CreatedAt: "2026-12-10T00:00:00Z",
@@ -15,28 +15,28 @@ func TestTrailerFixedOrderAndOmission(t *testing.T) {
 	if got := full.Trailer(); got != want {
 		t.Fatalf("Trailer() = %q, want %q", got, want)
 	}
-	partial := Commit{Model: "gpt", WT: "deadbeef", ReplyID: "r-secret", Branch: "main"}
+	partial := Provenance{Model: "gpt", WT: "deadbeef", ReplyID: "r-secret", Branch: "main"}
 	if got, want := partial.Trailer(), "WS-Agent: model=gpt wt=deadbeef"; got != want {
 		t.Fatalf("partial Trailer() = %q, want %q", got, want)
 	}
 }
 
 func TestTrailerEmptyWhenNoTrailerField(t *testing.T) {
-	c := Commit{Provider: "anthropic", ReplyID: "r", Branch: "b", Kind: KindMerge, CreatedAt: "t", Model: "  "}
+	c := Provenance{Provider: "anthropic", ReplyID: "r", Branch: "b", Kind: KindMerge, CreatedAt: "t", Model: "  "}
 	if got := c.Trailer(); got != "" {
 		t.Fatalf("Trailer() = %q, want empty", got)
 	}
 }
 
 func TestTrailerSanitizesValues(t *testing.T) {
-	c := Commit{Model: "a b\tc\nd"}
+	c := Provenance{Model: "a b\tc\nd"}
 	if got, want := c.Trailer(), "WS-Agent: model=a_b_c_d"; got != want {
 		t.Fatalf("Trailer() = %q, want %q", got, want)
 	}
 }
 
 func TestCommitJSONOmitsEmpty(t *testing.T) {
-	raw, err := json.Marshal(Commit{Harness: "codex", Kind: KindCommit})
+	raw, err := json.Marshal(Provenance{Harness: "codex", Kind: KindCommit})
 	if err != nil {
 		t.Fatal(err)
 	}

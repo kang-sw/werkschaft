@@ -29,7 +29,7 @@ type commitProvenanceFixture struct {
 	key  string
 	dir  string
 	diag *bytes.Buffer
-	want wsprovenance.Commit
+	want wsprovenance.Provenance
 }
 
 func newCommitProvenanceFixture(t *testing.T, root string) *commitProvenanceFixture {
@@ -62,7 +62,7 @@ func newCommitProvenanceFixture(t *testing.T, root string) *commitProvenanceFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &commitProvenanceFixture{s: s, root: root, key: key, dir: dir, diag: diag, want: wsprovenance.Commit{
+	return &commitProvenanceFixture{s: s, root: root, key: key, dir: dir, diag: diag, want: wsprovenance.Provenance{
 		Harness: rec.Backend, Model: rec.Model, Provider: rec.Provider,
 		Effort: rec.Effort, Tier: rec.Tier, Playbook: rec.Playbook,
 		ReplyID: rec.ReplyID, WT: wt, CreatedAt: now.UTC().Format(time.RFC3339),
@@ -134,7 +134,7 @@ func provenanceTestDB(t *testing.T, dir string) *sql.DB {
 	return db
 }
 
-func (f *commitProvenanceFixture) rows(t *testing.T, shas ...string) map[string]wsprovenance.Commit {
+func (f *commitProvenanceFixture) rows(t *testing.T, shas ...string) map[string]wsprovenance.Provenance {
 	t.Helper()
 	got, err := wsdostate.ReadCommitProvenance(context.Background(), f.s.doStateStores(), f.dir, shas)
 	if err != nil {

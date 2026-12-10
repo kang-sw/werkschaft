@@ -28,7 +28,7 @@ func TestCommitProvenanceMigrationAndLookup(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := provenanceStore(t, dir)
-	p := wsprovenance.Commit{Harness: "codex", Model: "first", Provider: "p", Effort: "high", Tier: "small", Playbook: "implementer", WT: "wt", ReplyID: "reply", Branch: "branch", Kind: "commit", CreatedAt: "now"}
+	p := wsprovenance.Provenance{Harness: "codex", Model: "first", Provider: "p", Effort: "high", Tier: "small", Playbook: "implementer", WT: "wt", ReplyID: "reply", Branch: "branch", Kind: "commit", CreatedAt: "now"}
 	for _, model := range []string{"first", "latest"} {
 		p.Model = model
 		if err := s.RecordCommitProvenance(ctx, "sha", p); err != nil {
@@ -90,7 +90,7 @@ func TestReadCommitProvenanceNoCreationAndReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordCommitProvenance(ctx, "sha", wsprovenance.Commit{Model: "held"}); err != nil {
+	if err = s.RecordCommitProvenance(ctx, "sha", wsprovenance.Provenance{Model: "held"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ReadCommitProvenance(ctx, r, dir, []string{"sha"})
@@ -141,7 +141,7 @@ func TestCommitProvenanceBoundedContention(t *testing.T) {
 	dir := t.TempDir()
 	s := provenanceStore(t, dir)
 	release := holdProvenanceWriter(t, s.Path())
-	err := boundedProvenanceCall(t, release, func() error { return s.RecordCommitProvenance(ctx, "blocked", wsprovenance.Commit{}) })
+	err := boundedProvenanceCall(t, release, func() error { return s.RecordCommitProvenance(ctx, "blocked", wsprovenance.Provenance{}) })
 	if err == nil || !isSQLiteBusyOrLocked(err) {
 		t.Fatalf("want busy: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestCommitProvenanceBoundedOpen(t *testing.T) {
 func TestCommitProvenanceRejectedWrites(t *testing.T) {
 	ctx := context.Background()
 	s := provenanceStore(t, t.TempDir())
-	if err := s.RecordCommitProvenance(ctx, "", wsprovenance.Commit{}); err == nil {
+	if err := s.RecordCommitProvenance(ctx, "", wsprovenance.Provenance{}); err == nil {
 		t.Fatal("empty SHA accepted")
 	}
 	ro, err := OpenReadOnly(s.Dir())
@@ -197,11 +197,11 @@ func TestCommitProvenanceRejectedWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ro.Close()
-	if err = ro.RecordCommitProvenance(ctx, "sha", wsprovenance.Commit{}); !errors.Is(err, ErrReadOnly) {
+	if err = ro.RecordCommitProvenance(ctx, "sha", wsprovenance.Provenance{}); !errors.Is(err, ErrReadOnly) {
 		t.Fatal(err)
 	}
 	s.Close()
-	if err = s.RecordCommitProvenance(ctx, "sha", wsprovenance.Commit{}); !errors.Is(err, ErrClosed) {
+	if err = s.RecordCommitProvenance(ctx, "sha", wsprovenance.Provenance{}); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 }
