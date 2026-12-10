@@ -584,6 +584,9 @@
         }
       }
     },
+    "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
+      "registered_at": "2026-12-10T10:46:16Z"
+    },
     "261210-feat-electron-ctrl-r-card-routing": {
       "registered_at": "2026-12-10T09:34:18Z"
     },
