@@ -1216,20 +1216,45 @@
   // optimistic layout and time formatting never become the delta baseline).
   // The server sends a full region whenever these inter-row slots change.
   var ROW_SLOT = "<!--ws-rail-row-->";
+  function withoutHover(n) {
+    n = n.cloneNode(true);
+    var src = n.querySelector(":scope > template.shp-source");
+    if (src) src.remove();
+    var ract = n.querySelector(".s1 > .drtail > .ract");
+    if (ract && ract.children.length === 0) {
+      ract.textContent = "";
+      ract.removeAttribute("data-act");
+    }
+    return n.outerHTML;
+  }
+  function rowRecord(n) {
+    var title = n.querySelector(".rl .rid") || n.querySelector(".rid");
+    // Derived caches only: html remains authoritative for hashes/order/HTML.
+    // node is pristine and single-use; bare never reads client-mutated DOM.
+    return { html: n.outerHTML, asks: n.getAttribute("data-asks"), node: n, bare: withoutHover(n), meta: {
+      rid: n.getAttribute("data-rid"), inactive: n.matches(".ended, .stopped, .archived"),
+      ended: n.matches(".ended, .stopped"), ap: n.hasAttribute("data-ap"),
+      busy: n.getAttribute("data-busy") === "1", top: !n.hasAttribute("data-g"),
+      active: n.getAttribute("data-active") === "1", kap: !!n.querySelector(".kap"),
+      err: !!n.querySelector(".hb.err"), title: title ? title.textContent : ""
+    } };
+  }
   function rowInputFull(html, doc) {
     if (typeof html !== "string" || html.indexOf(ROW_SLOT) >= 0) return null;
-    var box = doc.createElement("div"), rows = Object.create(null), order = [];
+    var box = doc.createElement("div"), rows = Object.create(null), order = [], slots = [];
     box.innerHTML = html;
     var nodes = Array.prototype.slice.call(box.querySelectorAll(".rs[data-rid]"));
     if (nodes.some(function (n) {
       var id = n.getAttribute("data-rid");
       if (!id || rows[id] || n.parentElement.closest(".rs")) return true;
-      rows[id] = { html: n.outerHTML, asks: n.getAttribute("data-asks") }; order.push(id);
+      rows[id] = rowRecord(n); order.push(id);
+      var parent = n.closest(".rkids");
+      slots.push({ parent: parent ? parent.getAttribute("data-parent") : null });
       return false;
     })) return null;
     var parsed = box.cloneNode(true);
     nodes.forEach(function (n) { n.replaceWith(doc.createComment("ws-rail-row")); });
-    return { shell: box.innerHTML.split(ROW_SLOT), order: order, rows: rows, parsed: parsed };
+    return { shell: box.innerHTML.split(ROW_SLOT), slots: slots, order: order, rows: rows, parsed: parsed };
   }
   function rowNode(html, id, doc) {
     if (typeof html !== "string") return null;
@@ -1245,7 +1270,7 @@
       if (!r || typeof r.key !== "string" || !r.key || typeof r.hash !== "string" || changed[r.key]) return true;
       var n = rowNode(r.html, r.key, doc);
       if (!n) return true;
-      changed[r.key] = true; rows[r.key] = { html: n.outerHTML, asks: n.getAttribute("data-asks") };
+      changed[r.key] = true; rows[r.key] = rowRecord(n);
       return false;
     })) return null;
     if (ev.order.some(function (id) {
@@ -1254,7 +1279,16 @@
     }) || Object.keys(changed).some(function (id) { return !seen[id]; })) return null;
     var kept = Object.create(null);
     ev.order.forEach(function (id) { kept[id] = rows[id]; });
-    return { shell: base.shell, order: ev.order.slice(), rows: kept };
+    return { shell: base.shell, slots: base.slots, order: ev.order.slice(), rows: kept };
+  }
+  // Snapshot for companion observation: row facts in rail order, raw title
+  // text and asks, with parent resolved by shell slot (not by row identity).
+  // ended includes stopped; inactive also includes archived.
+  function rowInputSignals(input) {
+    if (!input || typeof input === "string") return null;
+    return { rows: input.order.map(function (id, i) {
+      return Object.assign({}, input.rows[id].meta, { asks: input.rows[id].asks, parent: input.slots[i].parent });
+    }) };
   }
   function rowInputAttentionRows(input) {
     if (!input || typeof input === "string" || !Array.isArray(input.order) || !input.rows) return null;
@@ -1274,7 +1308,7 @@
     if (typeof input === "string") return input;
     return input.order.map(function (id, i) { return input.shell[i] + input.rows[id].html; }).join("") + input.shell[input.order.length];
   }
-  // Validate everything before mutating. Only changed rows are parsed; an
+  // Validate everything before mutating. Changed rows reuse pristine nodes; an
   // unchanged row and a hover-only or .ract-stage-only row keep their nodes
   // and running spinners. Return null for the existing full swap, false for
   // in-place-only/no-op, true when visible markup changed and client marks
@@ -1285,17 +1319,6 @@
     Array.prototype.forEach.call(root.querySelectorAll(".rs[data-rid]"), function (n) { live[n.getAttribute("data-rid")] = n; });
     if (Object.keys(live).length !== previous.order.length || previous.order.some(function (id) { return !live[id]; })) return null;
     var reordered = previous.order.some(function (id, i) { return id !== next.order[i]; }), visible = reordered;
-    function withoutHover(n) {
-      n = n.cloneNode(true);
-      var src = n.querySelector(":scope > template.shp-source");
-      if (src) src.remove();
-      var ract = n.querySelector(".s1 > .drtail > .ract");
-      if (ract && ract.children.length === 0) {
-        ract.textContent = "";
-        ract.removeAttribute("data-act");
-      }
-      return n.outerHTML;
-    }
     function ractAttrsOk(el) {
       for (var i = 0; i < el.attributes.length; i++) {
         var name = el.attributes[i].name;
@@ -1307,16 +1330,16 @@
       var old = previous.rows[id], value = next.rows[id];
       if (!old || !live[id]) return true;
       if (old.html === value.html) return false;
-      var a = rowNode(old.html, id, doc), b = rowNode(value.html, id, doc);
-      if (!a || !b) return true;
+      var b = value.node || rowNode(value.html, id, doc);
+      if (!b) return true;
       var source = b.querySelector(":scope > template.shp-source"), oldSource = live[id].querySelector(":scope > template.shp-source");
       var bRact = b.querySelector(".s1 > .drtail > .ract"), oldRact = live[id].querySelector(".s1 > .drtail > .ract");
       var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0 && ractAttrsOk(oldRact) && ractAttrsOk(bRact));
-      if (source && oldSource && ractOk && withoutHover(a) === withoutHover(b)) {
-        if (oldSource.outerHTML !== source.outerHTML) updates.push({ old: oldSource, node: source });
+      if (source && oldSource && ractOk && old.bare === value.bare) {
+        if (oldSource.outerHTML !== source.outerHTML) updates.push({ old: oldSource, node: source, record: value });
         if (bRact) updates.push({ ract: oldRact, act: bRact.getAttribute("data-act"), text: bRact.textContent });
       } else {
-        updates.push({ old: live[id], node: b, id: id });
+        updates.push({ old: live[id], node: b, id: id, record: value });
         visible = true;
       }
       return false;
@@ -1330,6 +1353,7 @@
         if (u.ract.textContent !== u.text) u.ract.textContent = u.text;
         return;
       }
+      u.record.node = null;
       u.old.replaceWith(u.node);
       if (u.id) live[u.id] = u.node;
     });
@@ -1679,6 +1703,7 @@
     rowInputPatch: rowInputPatch,
     rowInputHTML: rowInputHTML,
     rowInputAttentionRows: rowInputAttentionRows,
+    rowInputSignals: rowInputSignals,
     mergeRows: mergeRows,
     hover: hover,
     hoverPlace: hoverPlace,

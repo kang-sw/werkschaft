@@ -2,6 +2,11 @@ package wsdashboard
 
 import "testing"
 
+func TestRailRowsStructuredSignalsAndNodeCache(t *testing.T) {
+	runNodeTestSuite(t, "frontend-rail-row-signals.test.js")
+	runNodeTestSuite(t, "testdata/rail-hold-dot.test.cjs")
+}
+
 // Real dispatch/reconnect/hidden-region code, with a small typed input stub.
 // Chromium exercises the real input parser and keyed DOM merger separately.
 func TestRailRowsClientRecovery(t *testing.T) {

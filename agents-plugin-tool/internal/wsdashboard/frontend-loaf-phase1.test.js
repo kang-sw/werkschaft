@@ -227,6 +227,7 @@ test("real stream handlers patch every baseline and observe every ask while only
       rowInputFull:html=>({rows:[html],parsed:{rows:[html]}}),
       rowInputPatch(base,ev){return {rows:base.rows.concat(ev.rows)};},
       rowInputAttentionRows:input=>input.rows,
+      rowInputSignals:input=>({rows:input.rows}),
       mergeRows(_el,_old,next){merges.push(next.rows.slice());return true;},
       rowInputHTML:input=>JSON.stringify(input.rows)
     },

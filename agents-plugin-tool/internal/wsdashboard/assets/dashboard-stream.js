@@ -1136,14 +1136,15 @@
       // or during a drag. Cold loads and long disconnects (> 60s) baseline
       // silently; short reconnects compare against pre-disconnect seen asks.
       var railBaseline = ev.name === "rail" && railFirst && (!railBaselined || (railDisconnectedAt !== null && Date.now() - railDisconnectedAt > RAIL_RECONNECT_GRACE_MS));
-      var needCompanionRail = !!(shell && window.WsCompanion && window.WsCompanion.observeRail && (!window.WsCompanion.hasRailObserver || window.WsCompanion.hasRailObserver()));
-      var fastRailRows = ev.name === "rail" && railAttention && !railBaseline && !needCompanionRail && !pageHidden() && WsRail && WsRail.rowInputAttentionRows
+      var fastRailRows = ev.name === "rail" && WsRail && WsRail.rowInputAttentionRows
         ? WsRail.rowInputAttentionRows(ev.html)
         : null;
-      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
-      if (fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
-      else if (railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
-      if (railFrag && shell) window.WsCompanion?.observeRail?.(railFrag, rid, railBaseline);
+      // Only notification scans need the full DOM. Reuse the full region's
+      // parse; a resumed delta baseline or hidden delta needs at most one.
+      var railFrag = ev.name === "rail" && (!fastRailRows || railBaseline || pageHidden()) ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
+      if (railAttention && fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
+      else if (railAttention && railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
+      if (ev.name === "rail" && shell) window.WsCompanion?.observeRail?.(fastRailRows ? WsRail.rowInputSignals(ev.html) : railFrag, rid, railBaseline);
       if (railFrag && railBaseline) apScan(railFrag, "rail", true);
       if (ev.name === "rail") { railFirst = false; railBaselined = true; railDisconnectedAt = null; }
       // A hidden tab keeps only each region's newest update and applies none;
