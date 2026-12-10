@@ -574,7 +574,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T09:41:22Z"
+        "touched_at": "2026-12-10T09:42:58Z",
+        "impl": {
+          "branch": "impl/develop/tug-oaf-traps"
+        }
       }
     },
     "261209-refactor-go-test-throughput-browser-and-git-split": {
