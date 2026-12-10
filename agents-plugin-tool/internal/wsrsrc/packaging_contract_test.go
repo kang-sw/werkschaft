@@ -45,7 +45,7 @@ func TestDesktopPackagingMatrixAndLaunchContract(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(read("ws-mcp-ci.yml"), "os: [macos-latest, windows-latest, ubuntu-latest]") {
+	if !strings.Contains(read("ws-mcp-ci.yml"), "os: [macos-15-intel, windows-latest, ubuntu-latest]") {
 		t.Fatal("shell tests must run on every desktop target")
 	}
 }
