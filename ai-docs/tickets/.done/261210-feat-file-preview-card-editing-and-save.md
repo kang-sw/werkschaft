@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8d9aec47785c6866
 sage-review-completeness-reviewed: 8d9aec47785c6866
+completed: 2026-12-10
 ---
 
 # File Preview Card Editing and Safe Save Mechanism (Text & Markdown)
@@ -213,3 +214,50 @@ Deliver end-to-end editing and safe saving for text/code and Markdown file previ
 - **Browser / Playwright verification (`w5090`):**
   - End-to-end Playwright tests covering: default View-Only Eye blue pressed state; typing while locked triggers red flash + `"보기 전용 모드입니다 · 눌러서 해제하기"` tooltip; clicking Eye unlocks Edit mode; editing + `Ctrl+S` saves to disk; Markdown `편집 | 미리보기` toggle; external disk edit -> `409 Conflict` banner (`reload` / `force` / `keep`); unsaved guard on Eye re-lock, Reload, Close, temporary slot replacement, same-file `WsPreview.open` re-click, promote-to-global, and Global Gallery close button; a dirty card followed by a rail session switch keeps the edit or shows the native leave prompt; deleted-file `409` with `missing: true` and `force` recreation; explorer pane shows no Eye button; Global Gallery (`host0`) edit & save; read-only `/fs/outside` card has disabled Eye with reason tooltip; a preview response without `editable` (old daemon) or a `404` from `/fs/source` keeps the card read-only without errors.
   - **Visual mockup comparison (required per checklist):** Capture screenshots of the implemented card states (View-Only locked with Eye blue pressed, red flash + tooltip on keypress, Edit mode text & Markdown preview toggle, 409 conflict banner, 360 px narrow width) and compare side-by-side against `ai-docs/assets/mockups/261210/text-card-editing/index.html` to verify visual/layout fidelity.
+
+### Result (69c984888e) - 2026-12-10
+
+Implemented T0-additive text and Markdown file preview card editing, View-Only Eye lock toggle, unsaved-change lifecycle guards, and atomic safe-save endpoints across `ed650f9176..69c984888e` on `impl/develop/koala-lure-grip`:
+
+- **Backend (`fef4741562`, `65a715688f`):** Added `fs_preview_edit.go` and `fs_preview_edit_test.go` and wired `page_routes.go`, `fs_routes.go`, `fs_outside.go`, and `fs_write_guard.go`.
+  - Additive `editable` and `readonly_reason` fields (11 enumerated codes) on `GET /s/<rid>/fs/preview` (with `/fs/outside`, attachments, `.git`, sensitive/startup guards, symlink escapes, binary/NUL/invalid UTF-8, `> 2 MiB`, `0o444` read-only permissions, `source: true` / HTML / SVG, and remote viewers marked non-editable). Reuses resolved preview path and deny identities with a bounded 16-entry env-keyed cache for static startup-guard inputs; local previews retain one root resolution and final `Lstat` because read opening permits symlink/outside reads that editing rejects.
+  - `GET /s/<rid>/fs/source` (lazy raw text fetch with UTF-8 BOM stripped, CRLF normalized to LF, disk-byte `sha256`, `mtime_ns`, `size`, `eol`, `has_bom`).
+  - `POST /s/<rid>/fs/save` gated by scoped `fsWritePreview` (real sessions + Global Gallery `host0` with validated explicit root; `fsWriteSession` unchanged), 16 MiB body cap, 2 MiB normalized output cap, UTF-8/NUL validation, BOM and dominant EOL derived from current on-disk bytes (tie -> LF), zero-write byte-identical no-op save, `409 Conflict` carrying `{error:"conflict", sha256, mtime_ns, size}` (plus `missing: true` when deleted, recreatable via `force: true` in an existing contained parent), single retry on concurrent replacement during `force: true`, and mode-preserving sibling temp-file replacement via `wsstate.AtomicReplaceFile`.
+  - `POST /s/<rid>/fs/preview-markdown` returning `{html}` via `wswhiteboard.RenderText` without disk reads/writes, preserving session vs. alternate-root link targets.
+- **Frontend, CSS, and i18n (`73c8674caa`, `41e81390c6`, `735a7ee14a`, `69c984888e`):**
+  - Card-only editing chrome matching `ai-docs/assets/mockups/261210/text-card-editing/index.html` (`WsPreview.createPane` stays read-only): session-memory default-locked blue Eye button, disabled state with explicit reason tooltip when non-editable, focusable locked `.bc-body` with 900 ms `.is-denied-flash` and anchored clickable popover, `.bc-edbar` sub-toolbar (Markdown `편집 | 미리보기` draft preview with `.pv-draft-note`, text badge, revert, save `Ctrl+S`), `.pv-state-pill`, inline guard/conflict/error banners, monospace `.pv-editor`, `.pv-foot` strip (shown after `/fs/source` loads), `@container preview-card` narrow 360 px header/sub-bar compaction, local `ws.preview.answers` refresh after save, and T0 old-daemon read-only degradation.
+  - Async `closing(card, opener)` veto wired across Eye re-lock, Reload, Close (with re-entrancy guard), temporary preview slot replacement, same-file `WsPreview.open`, promote-to-global (before `postGlobalPanels`), bulk `unpinCloses`, Global Gallery `removeGlobalPanel`, `demoteGlobalToSession` (awaiting matching session card's same-file guard), Global Gallery SSE refresh protection and remote-removal retention, `holdsDraft()`, `wsPrepareSessionLeave` / `wsFinishSessionLeave` (`allowUnload`), and native `beforeunload`.
+  - Added 55 `js.preview.edit.*` literal keys across all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/` (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`).
+  - Split classic preview JS and editing stylesheet in `69c984888e` to satisfy repository asset/collision guards: restored `dashboard-board.css` byte-for-byte to `ed650f9176` (50,066 B), scoped `.ghost` to `.pv-ghost`, moved editing styles to `dashboard-preview-edit.css` (14,827 B), and partitioned preview JS via existing separator-free assembly (`pages.go`, `pages_script_map.go`, `asset_source_test.go`, `testdata/asset-source.cjs`) into `preview.js` (31,563 B), `preview-edit-ui.js` (24,659 B), and `preview-edit.js` (33,998 B), all `< 40,960` B with LF-only endings. Updated whole-script loaders (`preview_outside_test.go`, `webcard_entry_test.go`, `testdata/link-folder-preview.test.cjs`) and supplied `resetEditState`/`isCardEditing` stubs in `testdata/gallery-view-state.test.cjs`.
+- **Browser tests (`b57c39a6d7`, `735a7ee14a`):** Added `preview_edit_browser_test.go` (untagged to match `gallery_browser_test.go` since `261209-refactor-go-test-throughput-browser-and-git-split` is not on this base) with 22 subtests covering locked feedback, save/revert/cache, Markdown draft preview, 409 conflicts, deleted-file recreation, all guard lifecycle paths, async reload/refresh/close-save/demote race regressions, Global Gallery SSE, session leave, explorer pane exclusion, outside read-only, old-daemon fallback, and 360 px narrow layout; allowlisted `WS_PREVIEW_EDIT_SHOT_DIR` in `fixture_env_test.go`.
+- **Lite review disposition (one pass; 0 Critical, 7 Important, 0 Minor — all resolved):**
+  - Performance (`d3703c1c-01-findings.md`): P1 (redundant preview path/guard work) and P2 (disk-free Markdown preview root handling) fixed in `65a715688f`; P3 (single-pass UTF-16 footer metrics with large-draft coalescing) fixed in `735a7ee14a`.
+  - Correctness (`94e05046-01-findings.md`): C1 (intervening input superseding reload), C2 (unlock invalidating stale cached-preview continuation), C3 (single-owner once-only guard resolver during save/conflict retry), and C4 (`demoteGlobalToSession` awaiting target session card same-file guard) fixed with 8 deterministic browser regression subtests in `735a7ee14a`.
+
+#### Decisions
+- `POST /s/<rid>/fs/preview-markdown` uses disk-free lexical root validation: a nonexistent clean absolute `root` on `host0` returns `200 OK` with empty non-session `TextTargets{}` and zero disk touches, while missing/empty/relative `root` returns `400` and `fs/source` + `fs/save` keep fresh `validateBrowseRoot` checks (`65a715688f`).
+- `.pv-foot` remains hidden while view-only until `/fs/source` loads, avoiding fabricated EOL/BOM/byte values and keeping compact locked card height (`73c8674caa`).
+- Session-root cards without an explicit `card.data.root` omit `root` on `/fs/save` and `/fs/preview-markdown` so symlinked session roots retain session-root Markdown link targeting; `host0` and explicit-root cards always send `root` (`73c8674caa`).
+- On Linux filesystems where `os.Rename` replaces `0o444` files inside writable directories, `fsWritePreview` rejects `info.Mode().Perm()&0o222 == 0` with `403 readonly_fs` before creating any temp file (`fef4741562`).
+
+#### Verification
+- Backend targeted `-race` (`w5090`, `lite`, on `65a715688f`, unchanged by later frontend/packaging commits): `env -u WS_MCP_NAMESPACE go test -race -count=1 -v -run 'TestFSPreview|TestFSSource|TestFSSave|TestFSWritePreview|TestFSLocalBrowse|TestFSOutside|TestFSWrite' ./internal/wsdashboard` — PASS (24.271s; 0 warnings; pre-existing ext4 NFC/NFD skip `TestFSWriteRefusesDeniedAliases`).
+- `go test -race -count=1 ./internal/wsi18n` (`w5090`, on `735a7ee14a`, locale tables unchanged in `69c984888e`) — PASS (100.935s; 0 warnings); `go test ./internal/wsi18n` on `69c984888e` — PASS (9.084s).
+- `TestTestwaitRatchet` (`w5090`, on `735a7ee14a`, `preview_edit_browser_test.go` unchanged in `69c984888e`) — PASS (2.001s; 0 warnings).
+- Final packaging commit `69c984888e`:
+  - Local Node asset/harness suite: PASS (23 passed, 455.4374 ms; 0 skips, 0 warnings); assembled `vm.Script`, LF-only/size `< 40,960` B checks, `dashboard-board.css` base equality with `ed650f9176`, reverse JS partition check, and `git diff --check` — PASS.
+  - `w5090` Linux `go vet`: PASS (24.296s); `GOOS=windows go vet`: PASS (22.116s).
+  - `w5090` targeted asset/CSS/harness/contract tests (incl. CSS class collision & `TestDevLiveSourceCLIStatusAuthentication` with `scripts` synced): PASS (75 passed, 4.237s; 0 skips, 0 warnings).
+  - `w5090` `TestPreviewEditBrowser`: PASS (23 pass events incl. all 22 subtests, 70.283s; 0 skips, 0 warnings).
+  - `w5090` `go test -race -count=1 -short -skip 'Browser' ./internal/wsdashboard`: 4,521 passed, 1,472 skipped, 4 failed events (409.817s; 0 warnings) — unrelated `TestCommandModalFileOpBudget` (missing generated workflow package assets) and `TestWorktreeDeleteThroughRunnerHolderCensus/{dead,live_unauthenticated}` (remote 1,024 FD limit). Focused `-race` rerun of both failed families after `generate-package-assets.py` and `ulimit -n 65536`: PASS (8.174s; 0 skips, 0 warnings). Full race-short suite was not rerun end-to-end after environment setup.
+- Side-by-side visual comparison against `ai-docs/assets/mockups/261210/text-card-editing/index.html` (captured post-`41e81390c6`; `69c984888e` preserved identical CSS rules and only renamed `.ghost` -> `.pv-ghost`):
+  - `compared live-view-locked.png vs mockup-view-locked.png: match` (live card intentionally retains transient slot chrome and hides `.pv-foot` until unlocked).
+  - `compared live-denied-flash.png vs mockup-denied-flash.png: match`
+  - `compared live-edit-text.png vs mockup-edit-text.png: match`
+  - `compared live-edit-md-preview.png vs mockup-edit-md-preview.png: match`
+  - `compared live-conflict-409.png vs mockup-conflict-409.png: match`
+  - `compared live-narrow-360.png vs mockup-narrow-360.png: match`
+- Notes on omitted/pre-existing items:
+  - Non-`-short` `./internal/wsdashboard` `-race` timed out at 1200.288s on `735a7ee14a` inside unrelated `TestInsightsPacingFlushAndCancellation/false` (`wsmeta.Open` SQLite migration).
+  - Standalone `testdata/css-layers.test.cjs` passed file size ceilings (including restored `dashboard-board.css`), with two verified pre-existing unrelated failures (voice `will-change` expected 2 vs. actual 0; global `:has()` count 82 vs. 58).
+  - Native Windows runtime acceptance was not executed (routine Go tests run on `w5090` per AhnLab V3 policy).
