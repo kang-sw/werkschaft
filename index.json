@@ -554,7 +554,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T08:05:20Z"
+        "touched_at": "2026-12-10T08:07:41Z",
+        "impl": {
+          "branch": "impl/develop/mom-quilt-dash"
+        }
       }
     },
     "261210-bug-audit-raw-cap-stall-storm-and-ring-thrash": {
