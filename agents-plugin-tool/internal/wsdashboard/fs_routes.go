@@ -135,6 +135,9 @@ type fsPreviewAnswer struct {
 	ReasonCode string `json:"reason_code,omitempty"`
 	// HighlightedLines is optional, bounded by highlightLines' 256 KiB cap.
 	HighlightedLines [][]GitPiece `json:"highlighted_lines,omitempty"`
+	// Watchable marks a target the watch route would admit for this viewer
+	// (fs_watch.go); absent on older daemons, so a client stays click-only.
+	Watchable bool `json:"watchable,omitempty"`
 }
 
 // videoTypes are the video containers the raw route streams, by extension.
@@ -492,6 +495,8 @@ func (d *Daemon) handleFSRoutes(w http.ResponseWriter, r *http.Request, replyID,
 		d.handleFSList(w, r, replyID)
 	case sub == "source":
 		d.handleFSSource(w, r, replyID)
+	case sub == "watch":
+		d.handleFSWatch(w, r, replyID)
 	case sub == "preview":
 		d.handleFSPreview(w, r, replyID)
 	case sub == "raw":
@@ -724,12 +729,49 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 		return
 	}
 	defer f.Close()
+	a, session, data, ok := d.classifyFSPreview(r, replyID, root, path, rel, f, info, session)
+	if !ok {
+		fsNotFound(w)
+		return
+	}
+	switch a.Kind {
+	case "frame":
+		a.Frame, a.TTL = d.fsCapabilityURL(replyID, root, rel), int(fsCapabilityTTL/time.Second)
+	case "markdown":
+		targets := wswhiteboard.TextTargets{}
+		if session {
+			targets = fileViewTargets(root, replyID, filepath.Dir(rel))
+		}
+		a.HTML = string(wswhiteboard.RenderText(string(data), targets))
+	case "diff":
+		a.Diff = patchDiffs(data)
+	case "text":
+		a.HighlightedLines = fsHighlightedLines(rel, data)
+	}
+	checkedContainment, isContained := false, false
+	contained := func() bool {
+		if !checkedContainment {
+			isContained = previewFileContained(root, rel, real)
+			checkedContainment = true
+		}
+		return isContained
+	}
+	a.Watchable = fileWatchSupported() && fileWatchViewer(r) && watchableKind(a.Kind) && contained()
+	_, a.ReadonlyReason = previewEditMetadataPolicy(r, deny, root, rel, real, a.Kind, a.Source, info, a.ReasonCode == "binary", contained)
+	a.Editable = a.ReadonlyReason == ""
+	writeFSJSON(w, !session, a)
+}
+
+// classifyFSPreview is shared by preview rendering and watch admission. It
+// preserves media precedence, plain-source requests, and session frame policy.
+func (d *Daemon) classifyFSPreview(r *http.Request, replyID, root, path, rel string, f *os.File, info os.FileInfo, session bool) (fsPreviewAnswer, bool, []byte, bool) {
 	session = session && ownRootFile(root, path)
 	outside := ""
 	if !session {
 		outside = root
 	}
 	a := fsPreviewAnswer{Rel: filepath.ToSlash(rel), Abs: resolveAgainst(root, rel), Size: info.Size()}
+	var data []byte
 	lang, _ := requestLang(r)
 	_, image := imageType(rel)
 	_, video := videoType(rel)
@@ -741,7 +783,6 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 	switch {
 	case framed && session && !plain && !framedDenied(r, root, rel):
 		a.Kind = "frame"
-		a.Frame, a.TTL = d.fsCapabilityURL(replyID, root, rel), int(fsCapabilityTTL/time.Second)
 	case image && !framed:
 		a.Kind, a.Src = "image", fsURL(replyID, "raw", rel, outside)
 	case video:
@@ -753,11 +794,11 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 	case info.Size() > fileViewMax:
 		a.Kind, a.Reason = "none", wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
 	default:
-		data, err := io.ReadAll(io.LimitReader(f, fileViewMax+1))
+		var err error
+		data, err = io.ReadAll(io.LimitReader(f, fileViewMax+1))
 		switch {
 		case err != nil:
-			fsNotFound(w)
-			return
+			return fsPreviewAnswer{}, session, nil, false
 		case len(data) > fileViewMax:
 			a.Kind, a.Reason = "none", wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
 		case !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0:
@@ -774,26 +815,14 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 				a.Kind, a.Text, a.Source = "text", string(data), true
 			case ext == ".md" || ext == ".markdown":
 				a.Kind = "markdown"
-				// A link or image resolves through the session's routes, so
-				// under another root it stays path text.
-				targets := wswhiteboard.TextTargets{}
-				if session {
-					targets = fileViewTargets(root, replyID, filepath.Dir(rel))
-				}
-				a.HTML = string(wswhiteboard.RenderText(string(data), targets))
 			case ext == ".diff" || ext == ".patch":
-				a.Kind, a.Diff = "diff", patchDiffs(data)
+				a.Kind = "diff"
 			default:
 				a.Kind, a.Text = "text", string(data)
 			}
-			if a.Kind == "text" {
-				a.HighlightedLines = fsHighlightedLines(rel, data)
-			}
 		}
 	}
-	_, a.ReadonlyReason = previewEditMetadataPolicy(r, deny, root, rel, real, a.Kind, a.Source, info, a.ReasonCode == "binary")
-	a.Editable = a.ReadonlyReason == ""
-	writeFSJSON(w, !session, a)
+	return a, session, data, true
 }
 
 // fsHighlightedLines uses the diff lexer and token classes, but keeps source

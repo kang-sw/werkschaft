@@ -176,6 +176,7 @@
   function unlockEditing(card) {
     var st = card && card._pvEdit;
     if (!st || !st.editable || !st.viewOnly || st.loadingSource) return;
+    stopTracking(card, "edit");
     hideEyePopover(st);
     var scrollSnap = captureScrollRatio(card.body);
     card.turn = (card.turn || 0) + 1;
@@ -544,6 +545,7 @@
     card.body.textContent = "";
   }
   function stop(card) {
+    stopTracking(card, "close");
     clearTimeout(card._previewZoomTimer); card._previewZoomTimer = null;
     card._previewClosed = true;
     card.turn = (card.turn || 0) + 1;

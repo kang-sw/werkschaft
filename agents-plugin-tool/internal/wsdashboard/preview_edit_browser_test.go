@@ -155,8 +155,11 @@ async function chooseGuard(c, action) {
   await guard(c).waitFor({ state: 'hidden' });
 }
 async function reload(c) {
-  // Match the real icon action, not an implementation-only reload helper.
-  await c.getByTitle(await page.evaluate(() => wsT('js.preview.reload')), { exact: true }).click();
+  // Match the real icon action, not an implementation-only reload helper. A
+  // trackable card keeps one persistent Refresh node whose title names the hold.
+  const refresh = c.locator('.bc-acts [data-pv-refresh]');
+  if (await refresh.count()) await refresh.click();
+  else await c.getByTitle(await page.evaluate(() => wsT('js.preview.reload')), { exact: true }).click();
 }
 async function close(c) {
   await c.locator('.bc-close').click();
