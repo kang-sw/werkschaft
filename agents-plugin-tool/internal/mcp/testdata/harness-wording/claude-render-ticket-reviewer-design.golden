@@ -97,7 +97,7 @@ confirmed decision changes them; report unexplained contract conflicts as
    `blocked-by:` edge (`<stem>` or `<stem>#<phaseN>`), strip any
    `#<phaseN>` suffix and resolve the bare stem via
    `ws/tickets.query(ticket_stem: "<stem>", format: "json")`.
-   A bare edge lands when `status == "done"`; a phase-scoped edge also lands
+   A bare edge lands when `status == ".done"`; a phase-scoped edge also lands
    when the named `phases[]` entry has `result_present: true`. For an
    unlanded prerequisite, emit one advisory `minor` (`resolution: autonomous`)
    naming the stem — never raises the verdict, and never triggered by soft
