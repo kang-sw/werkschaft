@@ -603,6 +603,124 @@ frames exist to evict; rail hover templates are absent until needed;
 `#r-entries` <= 150 whenever pinned, and unbounded-but-stable while the user
 reads history.
 
+### Result (b077bd7652) - 2026-12-11
+
+Landed in `cc368d61da`..`b077bd7652` on top of Phase 2. The range includes
+review repairs and the fixture repairs listed below.
+
+- **`virtualStore` LRU** (`cc368d61da`, `d344e3965f`, `923875c17f`):
+  - At most 20 topic records are kept. An evicted topic's scalar view state
+    moves to the `virtualEvictedMeta` side map and its key leaves
+    `virtualStore`, so stub routing still re-hydrates it through
+    `/board/topics`.
+  - Idle stub prefetch skips evicted bodies, which prevents fetch/evict
+    churn.
+  - A jump is user demand. It walks distinct untried evicted topics across
+    64-topic batches until it finds the destination. Reclaim waits until the
+    target hydrates, then the bound returns to 20. Only after every
+    candidate has been tried does the jump fall back to closed-page loading.
+- **Palette search** (`0dc084dc5d`): while the command palette is open,
+  LRU eviction is suspended (a soft cap, so stubs fill as at base). Closing
+  the palette reclaims to <= 20. `executeBoardPick` keeps the suspension
+  until the pick hydrates.
+- **Doc-frame soft cap** (`47ae9fd4a0`):
+  - New `assets/dashboard-frame-cap.js` (6,276 B) is called through thin
+    `mountFrame` / `unmountFrame` hooks; `dashboard-frames.js` shrank by
+    16 B.
+  - Non-protected frames are evicted least-recently-visible first. If
+    protected frames alone exceed 12, the cap is allowed to overflow, and
+    it reclaims when a frame leaves the protected set.
+  - A cap-evicted placeholder stays blocked until a real band or viewport
+    entry, so it does not remount and get evicted again in a loop.
+  - The page MutationObserver is reused across session boots.
+  - The conversation FAR band is now `3 * h`; the stale "eight" comment is
+    corrected.
+- **Rail hover and fold sources** (`1de610aa36`..`6907cb4794`,
+  `7b2f4e3e88`):
+  - Live rail rows carry no `.rended` / `.shp-source` subtrees.
+  - Cold sources are kept as per-owner string records with keyed fold
+    slots, in the new `assets/rail-sources.js` (14,466 B). `rail.js` went
+    from 86,739 B to 75,016 B.
+  - Deltas update cold strings without building DOM. Hover, focus, fold
+    open or `WsRail.foldSource` parse the current content once.
+  - Canonical HTML, pristine `bare` comparisons, single-use nodes and the
+    identity of an already-built template are unchanged.
+- **Entry window** (`0e583865d8`): the FOLLOW transition, from
+  `ConvoScroll`'s single scroll writer, trims `#r-entries` to <= 150
+  before pinning, and calls `histReset` only when entries were dropped.
+  Nothing is evicted while unpinned.
+- **Decisions:**
+  - **Palette search suspends eviction (`0dc084dc5d`):** without it, a
+    palette search over more than 20 virtualized topics lost coverage,
+    because search hydration filled stubs and that evicted other topics.
+    Suspending eviction matches the frame cap's protected overflow and the
+    Decision (2931) soft cap. The regression was proven failing before the
+    fix.
+  - **Rig Studio reconciliation race (`e45adb659e`):**
+    - `TestCompanionRigStudioLayoutBrowser` passed 7/7 at base and failed
+      about 4/5 from `bae082304b` on.
+    - The stale-revision 409 came from the Studio parent's first SSE-open
+      `reconcilePackManifest`. It opens every clip one after another, while
+      readiness covered only the selected item, so the fixture's pack PUT
+      raced the remaining reads.
+    - No branch-changed asset loads in the Studio parent, so this was a
+      race that already existed; the branch only changed timing.
+    - Fix: the boot passes its loaded revision. The first open checks it
+      against the catalog and reuses the snapshot when it is unchanged.
+      Revision gaps, reconnects and manual `author.pack()` still reconcile
+      fully.
+  - **Fixture semantics:**
+    - Board, rail and session-swap fixtures now request lazy sources or
+      evicted topics explicitly, and stop waiting for a full-hydration state
+      the 20-topic cap makes unreachable.
+    - Each adapted fixture keeps its user-visible assertions and adds
+      bound and demand checks. Examples: the archive popup shows archived
+      rows; `virtualStore` stays <= 20; an evicted topic comes back through
+      a real jump.
+    - The file-card fixture's acknowledgement wait was strengthened. The
+      fold-before-final-nested-telemetry race reproduced 4/5 with the
+      starting commit's runtime served, without the frame-cap or
+      stream-input symbols.
+  - **Baseline method:** `go test -overlay` does not reach browser
+    fixtures that read assets from disk. Regressions were therefore
+    classified against a full package + Chromium run of `f867e57e95` in a
+    pooled checkout.
+- **Verification** (local Home Mac; env stripped; `w5090` skipped because it
+  is unreachable from this host):
+  - Full package with Chromium at `7b2f4e3e88` (78 min):
+    - Results: 3,581 top-level passed, 149 failed, 10 skipped. Base was
+      3,586 / 133 / 10.
+    - `go vet` clean.
+    - Two base failures now pass: `TestBoardPanelFullscreenMermaidBrowser`
+      and `TestBoardScrollStabilityBrowser`.
+    - All 18 head-only failures were harness gaps or fixture races. They
+      were fixed in `b077bd7652`, which changes no production code.
+  - After `b077bd7652`:
+    - The 16 Node-level tests passed (27 including subtests).
+    - Chromium `FileCardScroll|SessionSwapLoaf` passed 4/4, and
+      `TestFileCardScrollBrowser` passed 5/5 in isolation.
+    - The full package without browsers passed 3,426 top-level tests, with
+      313 skipped. Its one failure, `TestCommandModalFileOpBudget`, is the
+      known base environment failure (missing
+      `generated/inventory.json`).
+  - Local Mac `go test -race` (`Asset|Pages|Script|Stream|KeyedRows|RowResume|Delta2|SSE`):
+    207 top-level passed, 4 skipped, 0 failed, no data races (at
+    `b077bd7652`).
+  - Frame scroll preservation re-run, as the related file-card ticket
+    requires. In the full run, `TestCardScrollHelpers`, `TestBoardFrame*`
+    (6), `TestBoardPanelFrameReuseBrowser` and `TestFileCardThreeState*` all
+    passed. `TestFileCardScrollBrowser` passed 5/5 after `b077bd7652`.
+  - Frontend (`e45adb659e`): `npm run verify` passed 2,866 tests with 3
+    skipped; TypeScript was clean.
+  - Warnings: 0.
+- **Review (lite):** `code-review-lite` and
+  `code-review-performance:medium` each reported one Important finding.
+  Both were fixed once; lite allows no re-review.
+  - A jump stopped after one evicted batch, and a just-fetched destination
+    could be re-evicted: fixed in `923875c17f`.
+  - Cold rail sources were still held as detached DOM: fixed in
+    `7b2f4e3e88`.
+
 ## Verification
 
 - **Node unit tests (local, fast):**
