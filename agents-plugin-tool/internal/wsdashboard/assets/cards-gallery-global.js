@@ -654,18 +654,22 @@
         card._promoting = false;
         delete promotingCards[pKey];
         applyGlobalSnapshot(res, false);
-        if (!card.disposed) {
-          card.close();
-        } else if (opt && opt.key === srcKey) {
-          var live = null;
-          for (var i = 0; i < cards.length; i++) if (cards[i].id === srcId) { live = cards[i]; break; }
-          if (live) live.close();
-          else removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
-        } else {
-          removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
-        }
-        if (opt === srcOpt && res && res.panel && res.panel.id) showGlobal(res.panel.id);
-        return true;
+        return Promise.resolve(!card.disposed && card.k && typeof card.k.closing === "function"
+          ? card.k.closing(card) : true).then(function (go) {
+          if (go === false || go === "pending") return false;
+          if (!card.disposed) {
+            card.close();
+          } else if (opt && opt.key === srcKey) {
+            var live = null;
+            for (var i = 0; i < cards.length; i++) if (cards[i].id === srcId) { live = cards[i]; break; }
+            if (live) live.close();
+            else removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+          } else {
+            removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+          }
+          if (opt === srcOpt && res && res.panel && res.panel.id) showGlobal(res.panel.id);
+          return true;
+        });
       }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
     }, function () {
       card._promoting = false;
