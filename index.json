@@ -543,7 +543,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T17:44:11Z"
+        "touched_at": "2026-12-10T17:44:27Z",
+        "impl": {
+          "branch": "impl/develop/plot-duh-yarn"
+        }
       }
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
