@@ -51,6 +51,11 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"git log --oneline -n 6 -SshouldAutoInjectJSONFormat -- README.md",
 		"git log -GFOO -- README.md",
 		"git diff -SshouldAutoInjectJSONFormat -- README.md",
+		"git tag",
+		"git tag -l",
+		"git tag --list",
+		"git tag -l 'v0.55.*'",
+		"git tag --list --sort=-creatordate 'v*'",
 		"jq . file.json",
 		"sha256sum README.md",
 		"sha256sum -b README.md | cut -d' ' -f1",
@@ -95,6 +100,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"FOO=bar git status", "GIT_EXTERNAL_DIFF=x git diff", "(git status)", "{ git status; }", "git status |& cat", "| cat", "git status |",
 		"git merge-tree", "git merge-tree HEAD~1 HEAD", "git merge-tree --write-tree HEAD~1 HEAD",
 		"git -c core.pager=x log", "git -C other status", "git --version log", "git --config-env=a=b log", "git commit -m x", "git push", "git checkout x", "git config x y", "git status --output=x",
+		"git tag v1.0", "git tag -d v1.0", "git tag -a v1.0 -m msg", "git tag -f v1.0", "git tag -l -d v1.0", "git tag -v v1.0", "git tag --verify v1.0",
 		"git log --output=x", "git diff --output x", "git diff --ext-diff", "git diff --ext", "git log -Ofile", "git grep --open-files-in-pager=x y", "git grep -O y",
 		"git log -O orderfile", "git log -Oorderfile", "git diff -Oorderfile", "git log -pOorderfile", "git grep -GFOO",
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
@@ -507,6 +513,45 @@ func TestReadOnlyGitPickaxeAttachedValues(t *testing.T) {
 		{"git", "diff", "-Oorderfile"},
 		{"git", "log", "-pOorderfile"},
 		{"git", "grep", "-GFOO"},
+	} {
+		err := checkReadOnlyArgv(argv)
+		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+			t.Errorf("%q: got %v, want a read-only refusal", argv, err)
+		}
+	}
+}
+
+func TestReadOnlyGitTagPolicy(t *testing.T) {
+	for _, argv := range [][]string{
+		{"git", "tag"},
+		{"git", "tag", "-l"},
+		{"git", "tag", "--list"},
+		{"git", "tag", "-l", "v0.55.*"},
+		{"git", "tag", "--list", "--sort=-creatordate", "v*"},
+		{"git", "tag", "--list", "-n"},
+		{"git", "tag", "--list", "--points-at", "HEAD"},
+		{"git", "tag", "--list", "--contains", "HEAD"},
+		{"git", "tag", "--list", "--no-contains", "HEAD"},
+		{"git", "tag", "--list", "--merged", "HEAD", "--no-merged", "HEAD"},
+		{"git", "tag", "--list", "--format=%(refname:short)"},
+	} {
+		if err := checkReadOnlyArgv(argv); err != nil {
+			t.Errorf("%q refused: %v", argv, err)
+		}
+	}
+	for _, argv := range [][]string{
+		{"git", "tag", "v1.0"},
+		{"git", "tag", "-d", "v1.0"},
+		{"git", "tag", "-a", "v1.0", "-m", "msg"},
+		{"git", "tag", "-f", "v1.0"},
+		{"git", "tag", "-l", "-d", "v1.0"},
+		{"git", "tag", "-v", "v1.0"},
+		{"git", "tag", "--verify", "v1.0"},
+		{"git", "tag", "--list", "--file=tags"},
+		{"git", "tag", "--list", "--sort=signature"},
+		{"git", "tag", "--list", "--unknown"},
+		{"git", "tag", "--sort"},
+		{"git", "tag", "--format"},
 	} {
 		err := checkReadOnlyArgv(argv)
 		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
