@@ -30,6 +30,29 @@ var holderBuild struct {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_FORWARD_READY") != "" {
+		conn, err := net.Dial("tcp4", os.Getenv("HOLDER_FORWARD_READY"))
+		if err != nil {
+			os.Exit(3)
+		}
+		var forwarded Record
+		if err := json.NewDecoder(conn).Decode(&forwarded); err != nil {
+			os.Exit(4)
+		}
+		identity, err := queryProcessIdentity(os.Getpid())
+		if err != nil {
+			os.Exit(5)
+		}
+		self := forwarded
+		self.PID, self.StartedAt, self.StartTicks = os.Getpid(), identity.started.UTC().Format(time.RFC3339Nano), identity.ticks
+		_ = json.NewEncoder(conn).Encode(self)
+		_ = json.NewEncoder(os.Stdout).Encode(forwarded)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = conn.Write([]byte{1}) // Control EOF reached; deliberately hold process exit.
+		var release [1]byte
+		_, _ = conn.Read(release[:])
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_STARTUP_STALL") != "" {
 		conn, err := net.Dial("tcp4", os.Getenv("HOLDER_STARTUP_STALL"))
 		if err != nil {
