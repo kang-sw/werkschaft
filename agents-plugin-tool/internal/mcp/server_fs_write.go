@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type FileWriteSession = wsfs.FileWriteSession
@@ -31,12 +32,12 @@ func (s *Server) fileWriteToolsForRole(entry sessionEntry) bool {
 		return !s.readOnlyAuthority()
 	}
 	binding := s.fileWrites
-	if s.conversation == "" || binding == nil || s.readOnlyAuthority() {
+	if s.conversation == "" || binding == nil {
 		return false
 	}
 	authority := binding.AuthorityForCall()
-	if authority != wsfs.AuthorityFull &&
-		(authority != wsfs.AuthorityWorkdirWrite || !filepath.IsAbs(binding.Root)) {
+	if !s.scratchWritesAdmitted() && (s.readOnlyAuthority() ||
+		(authority != wsfs.AuthorityFull && (authority != wsfs.AuthorityWorkdirWrite || !filepath.IsAbs(binding.Root)))) {
 		return false
 	}
 	backend := s.execCutover
@@ -44,6 +45,14 @@ func (s *Server) fileWriteToolsForRole(entry sessionEntry) bool {
 		backend = s.agentAdmissionBackend()
 	}
 	return s.lifecycleOf(backend).FileWriteTools
+}
+
+// scratchWritesAdmitted uses the live call authority, including revocation.
+func (s *Server) scratchWritesAdmitted() bool {
+	binding := s.fileWrites
+	return s.conversation != "" && binding != nil &&
+		binding.AuthorityForCall() == wsfs.AuthorityReadOnly &&
+		binding.Scratch.WriteRoot(wsfs.AuthorityReadOnly) != ""
 }
 
 func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any, opts dispatchOptions) response {
@@ -97,6 +106,17 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		defer release()
 		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
 		files.ExtraWriteRoots = binding.CurrentGrants().WriteRoots
+		if !rigStudio {
+			files.ScratchWriteRoot = binding.Scratch.WriteRoot(call.Authority)
+			files.ScratchBase = binding.Scratch.CacheRoot
+			if binding.Scratch.Enabled() {
+				files.Written = func(target string, delta int64) {
+					if root, ok := wsstate.ScratchRootReplyIDOf(binding.Scratch.CacheRoot, target); ok {
+						wsstate.AddScratchOccupancy(root, delta)
+					}
+				}
+			}
+		}
 		if binding.Record != nil {
 			files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
 				call.Intent = intent
