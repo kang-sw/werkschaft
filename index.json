@@ -536,9 +536,6 @@
         }
       }
     },
-    "261210-feat-daemon-self-cpu-io-inmemory-ring": {
-      "registered_at": "2026-12-10T07:21:18Z"
-    },
     "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
       "registered_at": "2026-12-10T10:46:16Z"
     },
