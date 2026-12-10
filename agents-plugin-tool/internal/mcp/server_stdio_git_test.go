@@ -124,10 +124,11 @@ func TestServeStdioGitStatusJSONNudge(t *testing.T) {
 		if result.ImplTicket == nil || result.ImplTicket.State != "missing" {
 			t.Fatalf("impl ticket = %#v, want missing", result.ImplTicket)
 		}
-		if result.Nudge != implTicketMissingNudge {
-			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketMissingNudge)
+		wantNudge := "current branch is impl/* but no active ticket matches; inspect before selecting another ticket"
+		if result.Nudge != wantNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, wantNudge)
 		}
-		wantText := "nudge: " + implTicketMissingNudge + "\n"
+		wantText := "nudge: " + wantNudge + "\n"
 		if !strings.HasSuffix(text, wantText) {
 			t.Fatalf("text status missing exact nudge %q: %s", wantText, text)
 		}
@@ -155,10 +156,11 @@ func TestServeStdioGitStatusJSONNudge(t *testing.T) {
 		if result.ImplTicket == nil || result.ImplTicket.State != "ambiguous" {
 			t.Fatalf("impl ticket = %#v, want ambiguous", result.ImplTicket)
 		}
-		if result.Nudge != implTicketAmbiguousNudge {
-			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketAmbiguousNudge)
+		wantNudge := "current branch is impl/* but multiple active tickets match; inspect before selecting another ticket"
+		if result.Nudge != wantNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, wantNudge)
 		}
-		wantText := "nudge: " + implTicketAmbiguousNudge + "\n"
+		wantText := "nudge: " + wantNudge + "\n"
 		if !strings.HasSuffix(text, wantText) {
 			t.Fatalf("text status missing exact nudge %q: %s", wantText, text)
 		}
