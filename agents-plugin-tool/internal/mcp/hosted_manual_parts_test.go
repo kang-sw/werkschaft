@@ -23,6 +23,7 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	render := HostedRender{Harness: "claude", PlaybookCommands: true}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	baseline, err := RenderLeadManualParts(os.Environ(), root, render, key)
 	if err != nil {
 		t.Fatal(err)
@@ -41,14 +42,17 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 	}
 	check := func(wants ...string) {
 		t.Helper()
+		t.Cleanup(func() { drainMCPBackground(t) })
 		parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { drainMCPBackground(t) })
 		manual, err := RenderLeadManual(os.Environ(), root, render, key)
 		if err != nil || manual != baseline.Static || parts.Static != baseline.Static {
 			t.Fatalf("hosted static manual changed: %v", err)
 		}
+		t.Cleanup(func() { drainMCPBackground(t) })
 		standaloneServer, release, err := hostedRenderServer(os.Environ(), root, render, key, true)
 		if err != nil {
 			t.Fatal(err)
@@ -70,6 +74,7 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 		}
 		texts := []string{parts.Volatile, first.Text}
 		for _, cause := range []string{"compaction", "restart"} {
+			t.Cleanup(func() { drainMCPBackground(t) })
 			bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -120,9 +125,11 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 			t.Fatalf("cleanup slot consumed during render: %v", err)
 		}
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	if _, err := RenderLeadManual(os.Environ(), root, render, key); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +141,7 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 	}
 	assertNotConsumed()
 	for _, cause := range []string{"compaction", "restart"} {
+		t.Cleanup(func() { drainMCPBackground(t) })
 		bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -196,6 +204,7 @@ func TestHostedRestoreStandingContextIsLeadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cause := range []string{"compaction", "restart"} {
+		t.Cleanup(func() { drainMCPBackground(t) })
 		bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -210,6 +219,7 @@ func TestHostedRestoreStandingContextIsLeadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			worker, err := RenderHostedRestoreBundle(os.Environ(), root, render, child, cause, nil)
 			if err != nil {
 				t.Fatal(err)

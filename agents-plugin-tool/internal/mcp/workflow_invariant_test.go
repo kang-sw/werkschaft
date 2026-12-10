@@ -31,6 +31,7 @@ func TestWorkflowManualSessionInvariant(t *testing.T) {
 				t.Fatal(err)
 			}
 			render := HostedRender{Harness: "claude", PlaybookCommands: commands}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			s, release, err := hostedRenderServer(os.Environ(), root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -42,6 +43,7 @@ func TestWorkflowManualSessionInvariant(t *testing.T) {
 				"playbook.read":   connectionRead(t, s, key, workflowManualPlaybookName),
 				"playbook.render": body,
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			manual, err := RenderLeadManual(os.Environ(), root, render, key)
 			if err != nil {
 				t.Fatal(err)

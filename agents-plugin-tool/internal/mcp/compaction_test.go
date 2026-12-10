@@ -477,6 +477,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 	}
 
 	// RenderHostedRestoreBundle reads the updated agenda.
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundle, err := RenderHostedRestoreBundle(os.Environ(), root, HostedRender{Harness: wsagent.BackendClaude}, key, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle: %v", err)

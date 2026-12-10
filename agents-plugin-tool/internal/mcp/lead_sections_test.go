@@ -36,6 +36,7 @@ func corePlaybookInstalledSection(t *testing.T, mode string) {
 	if resp := callToolWithKey(t, s, 1, f.hosted, "config.tune", map[string]any{"key": "workflow.whiteboard_enabled", "value": mode}); isToolError(resp) {
 		t.Fatal(resp)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	manual, err := RenderLeadManual(os.Environ(), f.root, HostedRender{Harness: "claude", PlaybookCommands: true}, f.hosted)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,7 @@ func corePlaybookInstalledSection(t *testing.T, mode string) {
 			}
 			// The dashboard renderer returns a body for the runner's own
 			// installed-section check, never an untyped pointer sentinel.
+			t.Cleanup(func() { drainMCPBackground(t) })
 			full, err := RenderLeadPlaybook(os.Environ(), f.root, HostedRender{Harness: "claude", PlaybookCommands: true, Records: reader}, f.hosted, name)
 			if err != nil {
 				t.Fatal(err)

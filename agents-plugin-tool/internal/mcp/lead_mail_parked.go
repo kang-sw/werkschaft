@@ -1,6 +1,9 @@
 package mcp
 
 import (
+	"bytes"
+	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -13,6 +16,7 @@ const parkedMailBackstop = 5 * time.Minute
 // wake. It owns no goroutine and writes no file (no listening marker).
 type parkedMailWatch struct {
 	key, root string
+	firing    chan struct{} // guarded by LeadMailbox.pmu
 	changed   func()
 	peek      func() (wsmailbox.WaitResult, error)
 }
@@ -20,7 +24,10 @@ type parkedMailWatch struct {
 // WatchParked calls changed once when the mailbox of key holds mail (also at
 // once when it already does), until stop is called. Every parked key shares
 // one goroutine, which wakes on the mailbox hub and on a slow backstop and
-// peeks each key's queues in memory.
+// peeks each key's queues in memory. Stop prevents future calls and waits for
+// an in-flight changed call to return. A stop called on the scan goroutine
+// (including from changed itself) does not wait for that call. If goroutine
+// identity cannot be parsed, stop also skips waiting to avoid a deadlock.
 func (m *LeadMailbox) WatchParked(root, key string, changed func()) (stop func()) {
 	w := &parkedMailWatch{key: key, root: root, changed: changed}
 	m.pmu.Lock()
@@ -43,6 +50,13 @@ func (m *LeadMailbox) WatchParked(root, key string, changed func()) (stop func()
 		m.pmu.Lock()
 		delete(m.parkedW, w)
 		empty := len(m.parkedW) == 0
+		firing := w.firing
+		wait := false
+		if firing != nil {
+			id := currentGoroutineID()
+			// Unknown identity must favor re-entry safety over waiting.
+			wait = id != 0 && id != m.pScanG
+		}
 		m.pmu.Unlock()
 		if empty {
 			select {
@@ -50,10 +64,39 @@ func (m *LeadMailbox) WatchParked(root, key string, changed func()) (stop func()
 			default:
 			}
 		}
+		if wait {
+			if m.parkedStopWaitHook != nil {
+				m.parkedStopWaitHook()
+			}
+			<-firing
+		}
 	}
 }
 
+// currentGoroutineID reads only the runtime stack header; Go exposes no public
+// goroutine identity API. Zero signals an unknown header and disables waiting.
+func currentGoroutineID() uint64 {
+	var buf [64]byte
+	header := buf[:runtime.Stack(buf[:], false)]
+	header, ok := bytes.CutPrefix(header, []byte("goroutine "))
+	if !ok {
+		return 0
+	}
+	end := bytes.IndexByte(header, ' ')
+	if end < 0 {
+		return 0
+	}
+	id, err := strconv.ParseUint(string(header[:end]), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
 func (m *LeadMailbox) parkedLoop() {
+	m.pmu.Lock()
+	m.pScanG = currentGoroutineID()
+	m.pmu.Unlock()
 	sub := m.wake.Subscribe()
 	defer sub.Close()
 	tick := time.NewTicker(parkedMailBackstop)
@@ -62,6 +105,7 @@ func (m *LeadMailbox) parkedLoop() {
 		m.pmu.Lock()
 		if len(m.parkedW) == 0 {
 			m.pRunning = false
+			m.pScanG = 0
 			m.pmu.Unlock()
 			return
 		}
@@ -70,6 +114,7 @@ func (m *LeadMailbox) parkedLoop() {
 		m.pmu.Lock()
 		if len(m.parkedW) == 0 {
 			m.pRunning = false
+			m.pScanG = 0
 			m.pmu.Unlock()
 			return
 		}
@@ -106,9 +151,16 @@ func (m *LeadMailbox) scanParked() {
 		m.pmu.Lock()
 		_, live := m.parkedW[w]
 		delete(m.parkedW, w)
+		if live {
+			w.firing = make(chan struct{})
+		}
 		m.pmu.Unlock()
 		if live {
 			w.changed()
+			m.pmu.Lock()
+			close(w.firing)
+			w.firing = nil
+			m.pmu.Unlock()
 		}
 	}
 }

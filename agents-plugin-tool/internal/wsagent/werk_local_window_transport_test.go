@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -144,4 +146,84 @@ func TestWerkLocalWindowProviderIsolation(t *testing.T) {
 	if (WerkBackend{}).providerContextWindow("local/fixture", "m") != 0 {
 		t.Fatal("zero backend returned a window")
 	}
+}
+
+func TestWerkLocalWindowCloseDrains(t *testing.T) {
+	t.Parallel()
+	for _, runnerClose := range []bool{false, true} {
+		name := "cache"
+		if runnerClose {
+			name = "runner"
+		}
+		t.Run(name, func(t *testing.T) {
+			entered, ended, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var requests atomic.Int32
+			b, provider := localWindowBackend(t, "vllm", func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				close(entered)
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				close(ended)
+			})
+			// Register the handler release before any assertion can fail.
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(unblock)
+			// HTTP cancellation may return before the server observes it. Acknowledge
+			// that observation in the transport so the round has a positive end barrier.
+			b.httpClient = &http.Client{Transport: localWindowRoundTripper(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				select {
+				case <-ended:
+				case <-release:
+				}
+				return resp, err
+			})}
+			shutdown := b.localWindows.close
+			if runnerClose {
+				runner := NewRunner(Options{Backends: map[string]BackendRegistration{
+					BackendWerk: {Backend: b},
+				}})
+				shutdown = runner.Close
+			}
+			t.Cleanup(func() { unblock(); shutdown() })
+			key := localKey(provider, "m")
+			b.localWindows.publish(key, localWindowEntry{window: 4096})
+			if got := b.localContextWindow(string(provider.ID), "m"); got != 4096 {
+				t.Fatalf("cached window = %d", got)
+			}
+			wstestutil.WaitSignal(t, "probe HTTP entered", entered)
+			done := b.localWindows.completion(key)
+			closed := make(chan struct{})
+			go func() { shutdown(); close(closed) }()
+			wstestutil.WaitSignal(t, "shutdown joined probe", closed)
+			select {
+			case <-done:
+			default:
+				t.Fatal("shutdown returned before round completion")
+			}
+			select {
+			case <-ended:
+			default:
+				t.Fatal("shutdown returned before HTTP handler ended")
+			}
+			count := requests.Load()
+			// Make the entry stale synchronously after the joined shutdown.
+			b.localWindows.publish(key, localWindowEntry{window: 8192, rank: 100})
+			if got := b.localContextWindow(string(provider.ID), "m"); got != 8192 {
+				t.Fatalf("closed cached window = %d", got)
+			}
+			if _, start := b.localWindows.lookup(localKey(provider, "unseen"), time.Now()); start {
+				t.Fatal("closed cache admitted an unseen key")
+			}
+			if b.localWindows.completion(key) != done || requests.Load() != count {
+				t.Fatal("closed cache started another probe")
+			}
+			shutdown() // The permanent fence also permits repeated closes.
+		})
+	}
+	var absent *localWindowCache
+	absent.close()
 }

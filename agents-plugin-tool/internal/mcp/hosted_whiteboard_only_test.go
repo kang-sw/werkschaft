@@ -27,6 +27,7 @@ func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
 			}
 			check := func(want bool) {
 				t.Helper()
+				t.Cleanup(func() { drainMCPBackground(t) })
 				parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
 				if err != nil {
 					t.Fatal(err)
@@ -34,6 +35,7 @@ func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
 				if got := strings.Contains(parts.Static, "### Whiteboard\n"); got != want {
 					t.Fatalf("launch whiteboard = %v, want %v", got, want)
 				}
+				t.Cleanup(func() { drainMCPBackground(t) })
 				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, "compaction", nil)
 				if err != nil {
 					t.Fatal(err)

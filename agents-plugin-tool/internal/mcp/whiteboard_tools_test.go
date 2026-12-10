@@ -34,6 +34,7 @@ func newTestBoardOwner(t *testing.T, root, version string) *Server {
 			t.Errorf("close boards: %v", err)
 		}
 	})
+	t.Cleanup(func() { drainMCPBackground(t) })
 	return NewServerWithOptions(ServerOptions{Root: root, Version: version, BoardOwner: true, Boards: boards})
 }
 
@@ -70,6 +71,7 @@ func newWhiteboardFixture(t *testing.T) *whiteboardFixture {
 	// another harness's server.
 	s.sessionHarness = "claude"
 	key, loginRoot := parseLoginResponse(t, callLogin(t, s, 910000, root, nil))
+	t.Cleanup(func() { drainMCPBackground(t) })
 	return &whiteboardFixture{s: s, key: key, root: loginRoot, id: 1}
 }
 

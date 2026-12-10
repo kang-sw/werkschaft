@@ -258,7 +258,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			// may write the exit copy at this job's id's path, so the job
 			// stays pinned until that holder is confirmed gone.
 			view, failed := h.failStart(j, "", fmt.Errorf("start the job's holder: %w", err))
-			go h.retireHolder(j, holder)
+			h.goBackground(func() { h.retireHolder(j, holder) })
 			return view, failed
 		}
 		h.mu.Lock()
@@ -272,7 +272,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		// process never starts, and the job stays pinned until its holder
 		// is gone.
 		h.mu.Unlock()
-		go h.retireHolder(j, holder)
+		h.goBackground(func() { h.retireHolder(j, holder) })
 		return h.view(j, OutcomeDone), errClosedBeforeStart
 	}
 	// The job records its holder now: its end and stop handle that holder.
@@ -608,7 +608,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		}
 		h.mu.Unlock()
 		if holder != "" {
-			go h.stopHolder(holder)
+			h.goBackground(func() { h.stopHolder(holder) })
 		}
 		return h.view(j, OutcomeDone), cause
 	}
