@@ -513,19 +513,6 @@
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
     },
-    "261210-feat-preview-card-region-capture-and-dom-lineage": {
-      "registered_at": "2026-12-10T06:27:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T17:44:40Z",
-        "impl": {
-          "branch": "impl/develop/thud-pound-carat"
-        }
-      }
-    },
     "261210-feat-ws-whiteboard-partial-csr-hybrid": {
       "registered_at": "2026-12-10T14:41:30Z",
       "lease": {
