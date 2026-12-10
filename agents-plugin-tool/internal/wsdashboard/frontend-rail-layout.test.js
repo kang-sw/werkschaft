@@ -39,12 +39,17 @@ for (const merge of [true, false, null, 'string']) test('rail swap captures only
     railMarks() { counts.marked++; }, syncSpinnerPhases() {}, fmtTimes() {}, apScan() {}, restoreOpen() {}, sweepOutImgs() {},
     boardReturnTimer: 0, boardPending: {}, live: false, TAB: {}, TL_REGIONS: {} };
   vm.createContext(c); vm.runInContext(fn('dashboard-board.js', 'prepareSwap'), c);
-  const apply = c.prepareSwap('rail', 'new', merge === 'string' ? 'rows' : {});
+  const input = { rows: { a: { node: {} } }, parsed: { nodeType: 1, childNodes: [] } };
+  const apply = c.prepareSwap('rail', 'new', merge === 'string' ? 'rows' : input);
   assert.equal(counts.panes, 0); assert.equal(counts.page, 1); assert.equal(counts.rail, 1);
   apply();
   assert.equal(counts.restored, merge === null || merge === 'string' ? 1 : 0);
   assert.equal(counts.marked, merge === false ? 0 : 1);
   assert.equal(counts.companion, merge === false ? 0 : 1);
+  if (merge === null) {
+    assert.equal(input.parsed, null, "full installation consumes the parsed snapshot");
+    assert.equal(input.rows.a.node, null, "full installation releases unused row scratch DOM");
+  }
 });
 
 function focusWorld() {

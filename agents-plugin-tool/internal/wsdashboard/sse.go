@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -594,26 +595,37 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
-	held := parseHeld(r.URL.Query().Get("h"))
+	query := r.URL.Query()
+	held := parseHeld(query.Get("h"))
+	resumeRequested := query.Has("rowresume")
+	resumeNames := strings.Split(query.Get("rowresume"), ",")
+	resumed := []string{}
+	delta2 := query.Get("rowdelta") == "2"
 	var topics *boardTopicState
 	if r.URL.Query().Get("topics") == "1" && only.has(regionBoard) && src.key.replyID != "" {
 		topics = &boardTopicState{}
 	}
 	var rail *keyedRowState
-	if r.URL.Query().Get("railrows") == "1" && only.has(regionRail) {
+	if query.Get("railrows") == "1" && only.has(regionRail) {
 		rail = &keyedRowState{name: regionRail}
 	}
 	var tree *keyedRowState
-	if r.URL.Query().Get("treerows") == "1" && only.has(regionTree) && src.key.replyID != "" {
-		tree = &keyedRowState{name: regionTree}
+	if query.Get("treerows") == "1" && only.has(regionTree) && src.key.replyID != "" {
+		tree = &keyedRowState{name: regionTree, delta2: delta2}
 	}
 	var entries *keyedRowState
-	if r.URL.Query().Get("entryrows") == "1" && only.has(regionEntries) && src.key.replyID != "" {
-		entries = &keyedRowState{name: regionEntries}
+	if query.Get("entryrows") == "1" && only.has(regionEntries) && src.key.replyID != "" {
+		entries = &keyedRowState{name: regionEntries, delta2: delta2}
 	}
 	var panels *keyedRowState
-	if r.URL.Query().Get("panelrows") == "1" && only.has(regionPanels) && src.key.replyID != "" {
+	if query.Get("panelrows") == "1" && only.has(regionPanels) && src.key.replyID != "" {
 		panels = &keyedRowState{name: regionPanels}
+	}
+	rowStates := []*keyedRowState{rail, tree, entries, panels}
+	for _, state := range rowStates {
+		if state != nil && slices.Contains(resumeNames, state.name) {
+			state.resume, state.resumed = true, &resumed
+		}
 	}
 	var parts []sidePart
 	if side != nil {
@@ -976,6 +988,19 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			}
 		}
+		for _, state := range rowStates {
+			if state != nil {
+				state.resume, state.resumed = false, nil
+			}
+		}
+		if resumeRequested {
+			payload, _ := json.Marshal(struct {
+				Regions []string `json:"regions"`
+			}{Regions: resumed})
+			if sink.event("resumed", payload) != nil || sink.flush() != nil {
+				return
+			}
+		}
 		// sideWake is the side page's wake channel; nil (never ready)
 		// without one.
 		var sideWake <-chan struct{}
@@ -1187,6 +1212,13 @@ func (d *Daemon) sendRegions(sink streamSink, regions regionSet, held map[string
 				row = candidate
 				break
 			}
+		}
+		if row.state != nil && !row.state.initialized && row.state.resume && held[name] == region.Hash {
+			row.state.previous, row.state.initialized = row.next, true
+			if row.state.resumed != nil {
+				*row.state.resumed = append(*row.state.resumed, name)
+			}
+			continue
 		}
 		if held[name] == region.Hash && !(row.state != nil && !row.state.initialized) {
 			if isBoard {

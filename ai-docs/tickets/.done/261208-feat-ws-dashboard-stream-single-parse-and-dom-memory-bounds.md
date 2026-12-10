@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3fff261484d0ece7
 sage-review-completeness-reviewed: 3fff261484d0ece7
+completed: 2026-12-11
 ---
 
 # Dashboard Stream Single Parse and DOM/Native Memory Bounds
@@ -333,6 +334,62 @@ Acceptance: one full region per frame costs one parse; a full region plus a
 same-frame delta for that region costs one parse and no reconnect;
 companion rail observation costs no full-rail parse per `rail-rows` delta.
 
+### Result (1916a53af8) - 2026-12-10
+
+Landed in `bae082304b` (rail) and `1916a53af8` (regions).
+
+- **Rail:** `rowInputFull` / `rowInputPatch` now record non-canonical per-row
+  `meta`, a pristine `bare` hover-stripped serialization, and a single-use
+  parsed `node`. Parent context is stored per shell slot, so reorder deltas
+  resolve it by order index. `WsRail.rowInputSignals(input)` feeds
+  `WsCompanion.observeRail` and `railAttention.observe` with structured rows.
+  As a result, a visible `rail-rows` delta with a mounted companion observer
+  costs 0 full-rail parses. `mergeRows` uses the cached `bare` and `node`
+  values, consumes a node when it is inserted, and falls back to
+  `rowNode(html)` once the node is gone. `rowInputHTML`, the full-swap clone
+  and server shapes are unchanged.
+- **Regions:** a new `assets/dashboard-stream-input.js` (3,654 B) holds the
+  module-scope `streamBaselines`, a hash-tagged lazy holder per region.
+  `onRegion` stores raw payloads, and the keyed input is built at most once,
+  by whichever reader comes first: a `*-rows` / `board-topics` delta, the rAF
+  apply, the hidden-tab `tlHold` count (on a scratch clone) or a
+  `companionRelay` scan. Tree, entries and panels install whole regions by
+  filling the parsed shell's slots with the parsed row nodes. Consumed nodes
+  are cleared and later rebuilt from the canonical strings. There is no
+  `*InputHTML` re-serialize/re-parse round trip. Board keeps its established
+  node-canonical staging representation, made lazy and parsed once.
+  `dashboard-stream.js` shrank by 39 B net.
+- **Decisions:**
+  - Hidden-page notification scans (`apScan` -> `apRows`, `railNotices.read`)
+    of a rail delta keep one parse. They need approval args, workspace labels
+    and previews from the DOM, and they are not the companion path.
+  - Hidden readers may trigger the lazy build. The invariant is at most one
+    parse, not which reader triggers it, so hidden-tab title timing is
+    unchanged.
+  - Board was not converted to string-canonical form; doing so would reach
+    into the drag/editing staging invariants.
+- **Verification** (local Home Mac; env stripped of `WS_*` / `WERKSCHAFT_*`,
+  with `WS_TEST_EMBEDDED_PACKAGES=1`):
+  - `go test ./internal/wsdashboard/ -run 'Rows|Keyed|Stream|Visibility|Board|Conversation|Entries|Panel|Tree'`:
+    380 passed, 59 opt-in skips, 0 failed.
+  - `-run 'Rail|Companion|KeyedRows|Stream'`: 656 passed.
+  - New parse-count tests: `TestStreamKeyedRegionSingleParse` (18 subtests)
+    and `frontend-rail-row-signals.test.js`, plus Node rail/companion tests
+    60/60 and companion/viewport tests 48/48.
+  - Chromium (`WS_PLAYWRIGHT_MODULE`): `TestRail` 137 passed with 7 failures,
+    and the region selectors 83 passed with 5 failures. Every one of those 12
+    failures also fails, with identical assertions, when the tests are re-run
+    against the starting commit `f867e57e95`'s assets through a Go overlay:
+    - `TestRail{FolderDrop,LifecycleDrag,Navigation,RowMeta,SessionRow,WorktreeFold,WsbarGearLayout}Browser`
+    - `TestConversationRowGrammarBrowser`, `TestConversationScrollBrowser`,
+      `TestEntryRowsMissingBaselineBrowser`, `TestPanelRowsBrowser`
+      (retired `#drsheet`), `TestConversationLiveCallGraftBrowser`
+  - The full-package baseline at `f867e57e95` takes about 720 s. Its only
+    failure is `TestCommandModalFileOpBudget` (embedded package
+    inventory missing, an environment issue).
+  - Review (lite): `code-review-lite` and `code-review-performance:medium`
+    were both clean.
+
 ### Phase 2: Reconnect hash match and incremental keyed-row deltas (Go + JS, T0, P1)
 
 Implements Decision (2917). Depends on Phase 1: the new delta events are
@@ -395,6 +452,76 @@ consumed by Phase 1's single-parse rAF apply path.
 Out of scope: `convlive` wire changes. Its identical-hash skip already
 exists on both ends; an append-only `convlive` delta for streaming ticks is
 not part of this ticket.
+
+### Result (30558e59f9) - 2026-12-10
+
+Landed in `2d8998d6b3` (server), `81e314a4bc` (client) and `30558e59f9`
+(review repair).
+
+- **Server** (`keyed_rows.go`, `sse.go`): `rowdelta=2` turns on membership
+  deltas for tree and entries. `rowresume=<regions>` is honored per region
+  only when that region's `*rows=1` opt-in is active. While a state is
+  uninitialized and its held hash matches, the full region is skipped and
+  `previous = next` is adopted. After the initial main and side pass the
+  server emits one `resumed {"regions":[...]}` in send order, and only when
+  `rowresume` was sent. Membership deltas keep the event names
+  `tree-rows` / `entry-rows` and carry `{hash, order, rows: new or changed
+  rows only, shell?: only when changed, parents: always for tree}`. Tree
+  `parents` is an optional slice pointer, so an empty tree encodes `[]`.
+  Legacy-eligible updates keep exactly `{hash, order, rows}`. A nil baseline
+  sends a full region. Connections without the params are byte-identical to
+  before. A T0 scenario row was added to
+  `ai-docs/manuals/release-compatibility.md`.
+- **Client** (`dashboard-stream.js`, `dashboard-stream-input.js`,
+  `dashboard-conversation.js`):
+  - `rowdelta=2` is sent on every connect.
+  - On a reconnect, `rowresume` lists only regions whose retained canonical
+    baseline hash equals `held()`. A failed patch, or a hidden input that
+    disagrees with its baseline, removes that region from resume
+    eligibility.
+  - `resumed` settles the listed regions with no parse or rebuild; for
+    `panels` it calls `companionSettled`.
+  - Tree membership deltas validate slot topology and reconnect on any
+    inconsistency. When the structure changes, they fall back to Phase 1's
+    node-filling install.
+  - Entries membership deltas merge only new or changed rows and keep
+    loaded history. A window disjoint from the displayed one (the same key
+    rule as `gapped`) resets the box and the history cursor and installs
+    the newest window from cached rows, with no full-region parse
+    (`30558e59f9`).
+- **Decisions:**
+  - **`.thead` counters:** commit `99f70c0f12` (2026-12-05) made the
+    r-entries `.thead` static (no counters), so the planned decoupling was
+    already satisfied and no thead wire field was added.
+  - **Tree reinstall cost (accepted, per the performance review):** a tree
+    delta that changes structure still installs the whole tree from the
+    new input and may re-parse unchanged rows whose cached nodes were
+    already consumed. The wire saving does not extend to a changed-rows-only
+    DOM install for topology changes.
+- **Verification** (local Home Mac; env stripped; `w5090` skipped because it
+  is unreachable from this host):
+  - Server:
+    - Focused `TestKeyedRowsDelta2|TestRowResume|TestEntryRowsShellInvariant`:
+      6 top-level tests (25 including subtests) passed.
+    - `-run 'Rows|Keyed|Stream|SSE|Resume'`: 147 passed.
+    - `go vet ./internal/wsdashboard/`: clean.
+    - Local Mac `go test -race ... -run 'Rows|Keyed|Stream|Resume'`: 125
+      passed, no races.
+  - Client: `-run 'Rows|Keyed|Stream|Visibility|Resume|Conversation|Entries|Panel|Tree|Rail|Companion'`:
+    1,897 passed, 89 skipped, 0 failed.
+  - Chromium `TestTreeRowsBrowser|TestEntryRows|TestPanelRows|TestConversation|TestRail`:
+    414 passed; the 12 failures are the pre-existing set from Phase 1.
+  - Repair (`30558e59f9`):
+    - `-run 'TestEntryRows|TestRowResumeClient|TestStreamKeyedRegionSingleParse|Entries'`:
+      58 passed.
+    - Chromium `TestEntryRows|TestConversation`: 152 passed, 4 pre-existing
+      failures. `TestEntryRowsBrowser` proves that all 55 appended entries
+      are reachable and that Older paging is restored.
+  - Review (lite):
+    - `code-review-performance:medium` was clean.
+    - `code-review-lite` had one Important finding: the disjoint entries
+      membership delta bypassed gap recovery, and the browser test had been
+      weakened. Both were fixed in `30558e59f9` (lite allows no re-review).
 
 ### Phase 3: Bound retained DOM and frames (JS only, P1)
 
@@ -477,6 +604,124 @@ frames exist to evict; rail hover templates are absent until needed;
 `#r-entries` <= 150 whenever pinned, and unbounded-but-stable while the user
 reads history.
 
+### Result (b077bd7652) - 2026-12-11
+
+Landed in `cc368d61da`..`b077bd7652` on top of Phase 2. The range includes
+review repairs and the fixture repairs listed below.
+
+- **`virtualStore` LRU** (`cc368d61da`, `d344e3965f`, `923875c17f`):
+  - At most 20 topic records are kept. An evicted topic's scalar view state
+    moves to the `virtualEvictedMeta` side map and its key leaves
+    `virtualStore`, so stub routing still re-hydrates it through
+    `/board/topics`.
+  - Idle stub prefetch skips evicted bodies, which prevents fetch/evict
+    churn.
+  - A jump is user demand. It walks distinct untried evicted topics across
+    64-topic batches until it finds the destination. Reclaim waits until the
+    target hydrates, then the bound returns to 20. Only after every
+    candidate has been tried does the jump fall back to closed-page loading.
+- **Palette search** (`0dc084dc5d`): while the command palette is open,
+  LRU eviction is suspended (a soft cap, so stubs fill as at base). Closing
+  the palette reclaims to <= 20. `executeBoardPick` keeps the suspension
+  until the pick hydrates.
+- **Doc-frame soft cap** (`47ae9fd4a0`):
+  - New `assets/dashboard-frame-cap.js` (6,276 B) is called through thin
+    `mountFrame` / `unmountFrame` hooks; `dashboard-frames.js` shrank by
+    16 B.
+  - Non-protected frames are evicted least-recently-visible first. If
+    protected frames alone exceed 12, the cap is allowed to overflow, and
+    it reclaims when a frame leaves the protected set.
+  - A cap-evicted placeholder stays blocked until a real band or viewport
+    entry, so it does not remount and get evicted again in a loop.
+  - The page MutationObserver is reused across session boots.
+  - The conversation FAR band is now `3 * h`; the stale "eight" comment is
+    corrected.
+- **Rail hover and fold sources** (`1de610aa36`..`6907cb4794`,
+  `7b2f4e3e88`):
+  - Live rail rows carry no `.rended` / `.shp-source` subtrees.
+  - Cold sources are kept as per-owner string records with keyed fold
+    slots, in the new `assets/rail-sources.js` (14,466 B). `rail.js` went
+    from 86,739 B to 75,016 B.
+  - Deltas update cold strings without building DOM. Hover, focus, fold
+    open or `WsRail.foldSource` parse the current content once.
+  - Canonical HTML, pristine `bare` comparisons, single-use nodes and the
+    identity of an already-built template are unchanged.
+- **Entry window** (`0e583865d8`): the FOLLOW transition, from
+  `ConvoScroll`'s single scroll writer, trims `#r-entries` to <= 150
+  before pinning, and calls `histReset` only when entries were dropped.
+  Nothing is evicted while unpinned.
+- **Decisions:**
+  - **Palette search suspends eviction (`0dc084dc5d`):** without it, a
+    palette search over more than 20 virtualized topics lost coverage,
+    because search hydration filled stubs and that evicted other topics.
+    Suspending eviction matches the frame cap's protected overflow and the
+    Decision (2931) soft cap. The regression was proven failing before the
+    fix.
+  - **Rig Studio reconciliation race (`e45adb659e`):**
+    - `TestCompanionRigStudioLayoutBrowser` passed 7/7 at base and failed
+      about 4/5 from `bae082304b` on.
+    - The stale-revision 409 came from the Studio parent's first SSE-open
+      `reconcilePackManifest`. It opens every clip one after another, while
+      readiness covered only the selected item, so the fixture's pack PUT
+      raced the remaining reads.
+    - No branch-changed asset loads in the Studio parent, so this was a
+      race that already existed; the branch only changed timing.
+    - Fix: the boot passes its loaded revision. The first open checks it
+      against the catalog and reuses the snapshot when it is unchanged.
+      Revision gaps, reconnects and manual `author.pack()` still reconcile
+      fully.
+  - **Fixture semantics:**
+    - Board, rail and session-swap fixtures now request lazy sources or
+      evicted topics explicitly, and stop waiting for a full-hydration state
+      the 20-topic cap makes unreachable.
+    - Each adapted fixture keeps its user-visible assertions and adds
+      bound and demand checks. Examples: the archive popup shows archived
+      rows; `virtualStore` stays <= 20; an evicted topic comes back through
+      a real jump.
+    - The file-card fixture's acknowledgement wait was strengthened. The
+      fold-before-final-nested-telemetry race reproduced 4/5 with the
+      starting commit's runtime served, without the frame-cap or
+      stream-input symbols.
+  - **Baseline method:** `go test -overlay` does not reach browser
+    fixtures that read assets from disk. Regressions were therefore
+    classified against a full package + Chromium run of `f867e57e95` in a
+    pooled checkout.
+- **Verification** (local Home Mac; env stripped; `w5090` skipped because it
+  is unreachable from this host):
+  - Full package with Chromium at `7b2f4e3e88` (78 min):
+    - Results: 3,581 top-level passed, 149 failed, 10 skipped. Base was
+      3,586 / 133 / 10.
+    - `go vet` clean.
+    - Two base failures now pass: `TestBoardPanelFullscreenMermaidBrowser`
+      and `TestBoardScrollStabilityBrowser`.
+    - All 18 head-only failures were harness gaps or fixture races. They
+      were fixed in `b077bd7652`, which changes no production code.
+  - After `b077bd7652`:
+    - The 16 Node-level tests passed (27 including subtests).
+    - Chromium `FileCardScroll|SessionSwapLoaf` passed 4/4, and
+      `TestFileCardScrollBrowser` passed 5/5 in isolation.
+    - The full package without browsers passed 3,426 top-level tests, with
+      313 skipped. Its one failure, `TestCommandModalFileOpBudget`, is the
+      known base environment failure (missing
+      `generated/inventory.json`).
+  - Local Mac `go test -race` (`Asset|Pages|Script|Stream|KeyedRows|RowResume|Delta2|SSE`):
+    207 top-level passed, 4 skipped, 0 failed, no data races (at
+    `b077bd7652`).
+  - Frame scroll preservation re-run, as the related file-card ticket
+    requires. In the full run, `TestCardScrollHelpers`, `TestBoardFrame*`
+    (6), `TestBoardPanelFrameReuseBrowser` and `TestFileCardThreeState*` all
+    passed. `TestFileCardScrollBrowser` passed 5/5 after `b077bd7652`.
+  - Frontend (`e45adb659e`): `npm run verify` passed 2,866 tests with 3
+    skipped; TypeScript was clean.
+  - Warnings: 0.
+- **Review (lite):** `code-review-lite` and
+  `code-review-performance:medium` each reported one Important finding.
+  Both were fixed once; lite allows no re-review.
+  - A jump stopped after one evicted batch, and a just-fetched destination
+    could be re-evicted: fixed in `923875c17f`.
+  - Cold rail sources were still held as detached DOM: fixed in
+    `7b2f4e3e88`.
+
 ## Verification
 
 - **Node unit tests (local, fast):**
@@ -547,3 +792,8 @@ reads history.
   and scroll stability across entry paging, topic re-hydration, and frame
   remounts. Re-run the frame scroll tests of
   `261208-feat-ws-dashboard-file-card-scroll-preservation` if it has landed.
+
+
+## Resolution (2026-12-11)
+
+All three phases landed on impl/develop/avoid-diner-crave: single-parse rail/regions, rowresume/rowdelta=2 reconnect deltas, and bounded virtualStore/doc-frame/rail-source/entry-window retention.

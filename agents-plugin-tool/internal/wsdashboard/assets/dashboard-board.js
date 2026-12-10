@@ -69,7 +69,7 @@
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
     var board = name === "board";
     if (board && boardReturnTimer) still = true;
-    if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
+    if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
     var stageJank = board && typeof WsJank !== "undefined" && WsJank ? WsJank : null;
     var stages = stageJank ? Object.create(null) : null, stagePhase = null, stageTick = 0;
@@ -97,7 +97,8 @@
     if (board) {
       if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
-      var canonical = typeof html === "string" ? boardInputFull(html) : html;
+      html = streamInputResolve(name, hash, html);
+      var canonical = typeof html === "string" ? null : html;
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
@@ -145,7 +146,11 @@
             if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(railTop); railRefocus(railFoc); apScan(el, "rail"); window.WsCompanion?.railRowsChanged?.(); }
             return;
           }
-          html = html.parsed ? html.parsed.cloneNode(true) : WsRail.rowInputHTML(html);
+          var railInput = html;
+          html = railInput.parsed || WsRail.rowInputHTML(railInput);
+          // Installation consumes all scratch DOM; canonical strings survive.
+          railInput.parsed = null;
+          Object.keys(railInput.rows).forEach(function (id) { railInput.rows[id].node = null; });
           railHoverUpdates = null;
         }
         if (name === "rail" && railHoverUpdates && railHoverUpdates(html)) {
@@ -163,27 +168,30 @@
         try {
           if (convoRegion) convoSwapping++;
           try {
+            if (/^(tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html);
             if (name === "entries") {
-              var entryNext = typeof html === "string" ? entryInputFull(html) : html;
+              var entryNext = typeof html === "string" ? null : html;
               mergeEntriesRegion(el, entryNext || html, pin, entryRendered);
               entryRendered = entryNext;
               if (typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
             }
             else if (name === "tree") {
-              var treeNext = typeof html === "string" ? treeInputFull(html) : html;
+              var treeNext = typeof html === "string" ? null : html;
               ins = treeNext && mergeTreeRows(el, treeRendered, treeNext);
               treeRendered = treeNext;
               if (!ins) {
-                el.innerHTML = treeNext ? treeInputHTML(treeNext) : html;
+                if (treeNext) el.replaceChildren.apply(el, Array.from(keyedInputNodes(treeNext, "ws-tree-row-", treeRowNode).childNodes));
+                else el.innerHTML = html;
                 restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
               } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
             }
             else if (name === "panels") {
-              var panelNext = typeof html === "string" ? panelInputFull(html) : html;
+              var panelNext = typeof html === "string" ? null : html;
               ins = panelNext && mergePanelRows(el, panelRendered, panelNext);
               panelRendered = panelNext;
               if (!ins) {
-                el.innerHTML = panelNext ? panelInputHTML(panelNext) : html;
+                if (panelNext) el.replaceChildren.apply(el, Array.from(keyedInputNodes(panelNext, "ws-panel-row-", panelRowNode).childNodes));
+                else el.innerHTML = html;
                 restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
               } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
             }
@@ -254,6 +262,7 @@
           } finally {
             if (convoRegion) convoSwapping--;
           }
+          if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html);
           syncSpinnerPhases(el);
           el.setAttribute("data-h", hash);
           if (board) {

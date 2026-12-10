@@ -99,6 +99,8 @@ function framesCtx(opts = {}) {
     posted: [],
   });
   const ctx = {
+    // This fixture isolates band dispatch; the cap permits every mount.
+    frameCapBand() {},
     posts, bands, mounted, shHidden: false, topicNear: {},
     mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(), clearTimeout() {}, cancelAnimationFrame() {},
     frameInOverviewPreview: () => false,

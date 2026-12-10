@@ -110,6 +110,10 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await page.evaluate(()=>{WsBoardAnchor.select(document.getElementById('topic-2'),{smooth:false});});
       await settled(page);
       await reading(page,'#read-2');
+      // The LRU may have evicted these full topics before navigation. Release
+      // the route gate and await their ordinary on-demand hydration.
+      await page.evaluate(()=>window.__stubOpen());
+      await page.waitForFunction(()=>document.querySelector('#topic-3 .before') && document.querySelector('#topic-4 .before'));
       await grow(page,'#topic-3','grow-3',240);await grow(page,'#topic-4','grow-4',240);
       await settled(page);
 
@@ -134,7 +138,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await idle(page,30);
       const up=await page.evaluate(()=>({stubs:document.querySelectorAll('[data-wb-stub]').length,fetches:window.__stubFetches,f9:!!__probe.f9&&parseFloat(__probe.f9.style.height)}));
       await page.evaluate(()=>{__probe.hook=null;});
-      assert.equal(up.stubs,0,'stubs filled while scrolling '+JSON.stringify(up));
+      assert.ok(up.stubs <= 10,'far LRU victims may remain stubs '+JSON.stringify(up));
       assert.equal(up.f9,260,'topic-9 frame resized above the line');
       await clean(page,'2 scroll up / hydrate / stub fill / frame',100);
 
@@ -316,3 +320,24 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     } finally {await browser.close();}
   });
 }
+
+test('LRU topic bodies stay bounded and evicted stubs re-enter without idle refetch churn', async () => {
+  const {page,browser} = await open({width:1440,height:900},40,{stubs:[]});
+  try {
+    await page.evaluate(()=>window.__stubOpen());
+    await settled(page);
+    const victim = await page.evaluate(()=>{
+      const node=document.querySelector('section.topic[data-wb-stub]');
+      return {id:node && node.id, count:WsBoardVirtual.collapsedCount()};
+    });
+    assert.ok(victim.id, 'a far body was evicted');
+    assert.ok(victim.count <= 20);
+    await page.evaluate(id=>WsBoardAnchor.select(document.getElementById(id),{smooth:false}),victim.id);
+    await page.waitForFunction(id=>!!document.querySelector('#'+id+':not([data-wb-virtual]):not([data-wb-stub]) .before'),victim.id);
+    await settled(page);
+    const fetches=await page.evaluate(()=>window.__stubFetches);
+    await settled(page);
+    assert.equal(await page.evaluate(()=>window.__stubFetches),fetches,'idle time does not re-fetch LRU victims');
+    assert.ok(await page.evaluate(()=>WsBoardVirtual.collapsedCount() <= 20));
+  } finally {await browser.close();}
+});

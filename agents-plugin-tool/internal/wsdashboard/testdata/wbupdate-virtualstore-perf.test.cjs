@@ -537,7 +537,7 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     boardReturnApply() {},
     boardApplied() {},
   });
-  vm.runInContext(convFns + '\n' + swapFn, ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-stream-input.js') + '\n' + convFns + '\n' + swapFn, ctx);
 
   // Outside batch: synchronous calls run immediately.
   ctx.syncWbUpdateItems();
@@ -756,7 +756,7 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
     convMotionSync() {},
     syncChead() {},
   });
-  vm.runInContext([paneShownFn, tabShownFn, convoVisFn, queueDotFns, swapFn].join('\n'), ctx);
+  vm.runInContext([readAssetSource('wsdashboard', 'dashboard-stream-input.js'), paneShownFn, tabShownFn, convoVisFn, queueDotFns, swapFn].join('\n'), ctx);
 
   allNodes.forEach(n => n.resetCounters());
   ctx.swap('board', 'hb1', '<div></div>', false);

@@ -25,6 +25,8 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = trackerScriptFiles
 	case "usage.css":
 		files = usageStyleFiles
+	case "rail.js":
+		files = railScriptFiles
 	case "usage.js":
 		files = usageScriptFiles
 	case "cards.js":

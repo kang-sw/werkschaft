@@ -31,6 +31,7 @@ function makeEl(tag, attrs = {}, children = []) {
     open: false,
     scrollTop: 0,
     style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
+    get textContent() { return (map.get('data-fixture-text') || '') + el.children.map(c => c.textContent).join(''); },
     get attributes() { return Array.from(map.entries(), ([name, value]) => ({ name, value: String(value) })); },
     get children() { return this.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return this.childNodes[0] || null; },
@@ -62,12 +63,21 @@ function makeEl(tag, attrs = {}, children = []) {
       if (sel.includes('.tophead') && el.classList.contains('tophead')) return true;
       return false;
     },
-    closest() { return null; },
+    closest(sel) {
+      if (sel !== '.wb-entry') return null;
+      for (let n = el; n; n = n.parentNode) if (n.classList.contains('wb-entry')) return n;
+      return null;
+    },
     querySelector(sel) {
       if (sel === ':scope > .tophead') return el.children.find(c => c.classList.contains('tophead')) || null;
       return el.querySelectorAll(sel)[0] || null;
     },
     querySelectorAll(sel) {
+      if (sel.startsWith(':scope > ')) {
+        let nodes = [el];
+        for (const part of sel.slice(9).split(' > ')) nodes = nodes.flatMap(n => n.children.filter(c => c.classList.contains(part.slice(1))));
+        return nodes;
+      }
       const out = [];
       const topic = /^section\.topic\[data-topic="([^"]*)"\]$/.exec(sel);
       (function walk(node) {
@@ -77,6 +87,8 @@ function makeEl(tag, attrs = {}, children = []) {
           if (topic) hit = isTopic && c.getAttribute('data-topic') === topic[1];
           else if (sel === 'section.topic[data-wb-stub]') hit = isTopic && c.hasAttribute('data-wb-stub');
           else if (sel === 'section.topic[data-topic]') hit = isTopic && c.hasAttribute('data-topic');
+          else if (/^\.[\w-]+$/.test(sel)) hit = c.classList.contains(sel.slice(1));
+          else if (sel === 'article.wb-entry') hit = c.tagName === 'ARTICLE' && c.classList.contains('wb-entry');
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel.startsWith('#')) hit = c.id === sel.slice(1);
           if (hit) out.push(c);
@@ -120,7 +132,24 @@ async function flush() {
 // world serves a board of names: the first `whole` drawn in full, the rest
 // as stubs; the fetch answers each stub's full section from `server`.
 function world(names, whole, opts = {}) {
-  const nodes = names.map((n, i) => (i < whole ? fullTopic(n) : stubTopic(n)));
+  function paletteTerms(n) {
+    if (opts.entryIds) {
+      const item = n.querySelector('#item-' + n.getAttribute('data-topic'));
+      if (item) item.id = 'e' + (Number(n.getAttribute('data-topic')) + 1);
+    }
+    if (!opts.paletteTerms) return n;
+    const name = n.getAttribute('data-topic'), doc = n.querySelector('.tdoc');
+    if (doc) {
+      doc.appendChild(makeEl('div', {class:'doc-body', 'data-fixture-text': `body-${name}`}));
+      n.appendChild(makeEl('div', {class:'topic-stream'}, [
+        makeEl('article', {class:'wb-entry', id:`entry-${name}`}, [
+          makeEl('div', {class:'entry-text', 'data-fixture-text': `entry-${name}`}),
+        ]),
+      ]));
+    }
+    return n;
+  }
+  const nodes = names.map((n, i) => (i < whole ? paletteTerms(fullTopic(n)) : stubTopic(n)));
   // opts.docked: stubs the board placed outside its region (a docked card).
   const docked = (opts.docked || []).map(n => stubTopic(n));
   const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
@@ -162,7 +191,7 @@ function world(names, whole, opts = {}) {
       const names = new URL(url, 'http://x').searchParams.getAll('name');
       const topics = names.filter(n => n in server).map(n => {
         const html = `<section data-topic="${n}" data-th="${server[n]}">`;
-        parsed.set(html, fullTopic(n, server[n]));
+        parsed.set(html, paletteTerms(fullTopic(n, server[n])));
         return { name: n, hash: server[n], html };
       });
       return Promise.resolve({ ok: !fail, status: fail ? 503 : 200, json: () => Promise.resolve({ topics }) });
@@ -494,13 +523,13 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
     w.runFrame();
     perSlice.push(before - stubsLeft(w));
   }
-  assert.equal(stubsLeft(w), 0, 'every stub filled once the queue drains');
+  assert.ok(w.ctx.virtualStore.size <= 20, 'far bodies obey the LRU cap');
   assert.ok(perSlice.length > 3, `the queue spans frames (${perSlice.join(',')})`);
   assert.ok(perSlice.every(n => n >= 0 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
   assert.ok(reconciles() - r0 <= 1, `far fills reconcile once at the end, not per slice (${reconciles() - r0})`);
   assert.equal(w.calls.parsed.length, 36, 'each body parsed once');
   assert.ok(perSlice.length >= 33 / 3, 'nothing filled twice or skipped');
-  for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || !collapsed(n), true);
+  for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || stub(n) || !collapsed(n), true);
 });
 
 test('a queued stub scrolled near or asked for installs at once without waiting for its slice', async () => {
@@ -518,8 +547,8 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
   // A jump flushes the whole queue: every body is in place when it resolves.
   const left = stubsLeft(w);
   assert.equal(await w.ctx.boardStubWait(), left);
-  assert.equal(stubsLeft(w), 0);
-  assert.equal(w.ctx.boardStubWait(), null);
+  assert.ok(w.ctx.virtualStore.size <= 20);
+  // Evicted stubs may need another demand fetch after the original queue drains.
   w.runFrame(); // the stale frame finds nothing to do
   assert.equal(w.calls.parsed.length, 36);
 });
@@ -533,7 +562,7 @@ test('search flushes queued stubs so their bodies are searchable', async () => {
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a queued stub has no body to search');
   const n = await w.ctx.WsBoardVirtual.hydrateLazySearch();
   assert.ok(n > 0);
-  assert.equal(stubsLeft(w), 0);
+  assert.ok(w.ctx.virtualStore.size <= 20);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
   assert.equal(w.calls.fetches.length, 1);
 });
@@ -552,7 +581,8 @@ test('a stream update to a queued stub wins over its stale queued body', async (
   w.nodes[32].setAttribute('data-th', 'v2');
   while (w.calls.frames.length) w.runFrame();
   assert.equal(w.ctx.WsBoardVirtual.hasStashed('t31'), false, 'no stale body stashed for the replaced topic');
-  assert.equal(revOf(w, w.nodes[30]), 'v2', 'the stashed stream revision mounts, not the queued v1');
+  assert.equal(w.nodes[30].getAttribute('data-th'), 'v2', 'the stream revision wins even if its body is evicted');
+  assert.equal(w.ctx.virtualEvictedMeta.get('t30')?.hash || revOf(w, w.nodes[30]), 'v2');
   assert.equal(revOf(w, fresh), 'v2', 'the replaced topic is left alone');
   assert.equal(stub(w.nodes[32]), true, 'a newer head waits for the stream');
   assert.ok(!w.calls.parsed.includes('t31') && !w.calls.parsed.includes('t32'), 'stale bodies are not even parsed');
@@ -807,4 +837,124 @@ test('yielded settle refreshes an anchor batch expired by the viewport frame bou
   w.runFrame();
   assert.equal(hydrations, 4);
   assert.equal(depth, 0, 'fresh batch closes even when the older token is inert');
+});
+
+test('evicted metadata survives the real topics fetch and install; idle loading skips evicted bodies', async () => {
+  const w = world(names, 8);
+  const meta = {hash:'v1', scrollTop:123, answers:{draft:'text'}, openDetails:[], frameH:{doc:'320px'}, history:[]};
+  w.ctx.virtualEvictedMeta.set('t9', meta);
+  await w.ctx.boardStubLoadAll();
+  await flush();
+  assert.equal(w.calls.fetches.some(url => new URL(url, 'http://x').searchParams.getAll('name').includes('t9')), false);
+  let answers, heights;
+  w.ctx.writeAnswers = (_, value) => { answers = value; };
+  w.ctx.setFrameHeights = (_, value) => { heights = value; };
+  w.ctx.virtualHydrate(w.nodes[9]);
+  await flush();
+  assert.equal(w.ctx.virtualEvictedMeta.has('t9'), false);
+  assert.equal(w.nodes[9].scrollTop, 123);
+  assert.deepEqual(answers, meta.answers);
+  assert.deepEqual(heights, meta.frameH);
+  assert.equal(stub(w.nodes[9]), false, 'far topic may collapse again after restoring');
+});
+
+for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,false]]) test('chained jump searches distinct evicted batches: ' + destination + '/' + entryIds, async () => {
+  const all = Array.from({length:65}, (_, i) => String(i));
+  const w = world(all, 0, {entryIds}), c = w.ctx;
+  for (const n of w.nodes) c.virtualEvictedMeta.set(c.topicKey(n), {hash:'v1'});
+  let landed = null, fallback = 0;
+  c.doc.body = {classList:{contains:() => false}};
+  c.grid = null; c.tkApi = null;
+  c.boardBoxes = () => [w.board];
+  c.boardQ = () => [{disabled:false}];
+  c.loadClosed = () => { fallback++; return null; };
+  c.inBoard = n => !!n && w.board.contains(n);
+  c.WsBoardScroll = null;
+  c.WsCards.unfoldTopic = target => { landed = target.id; };
+  c.wbHistory.loadTarget = (owner, id) => {
+    const target = owner.querySelector('#' + id);
+    if (target) target.scrollIntoView = () => { landed = id; };
+    return target;
+  };
+  // Use the real jump, stub fetch, paced install, target hydration and LRU.
+  const source = readAssetSource('wsdashboard', 'dashboard.js');
+  vm.runInContext(func(source, 'cancelBoardJump') + func(source, 'boardJump'), c);
+  const id = entryIds ? 'e' + (destination + 1) : 'item-' + destination;
+  c.boardJump(id);
+  await flush();
+  assert.equal(landed, destination === 999 ? null : id);
+  assert.equal(fallback, destination === 999 ? 1 : 0);
+  const requested = w.calls.fetches.flatMap(url => new URL(url, 'http://x').searchParams.getAll('name'));
+  assert.equal(new Set(requested).size, requested.length, 'no candidate fetched twice');
+  assert.equal(requested.length, destination === 0 ? 64 : 65);
+  assert.ok(c.virtualStore.size <= 20, 'reclaim after landing or exhaustion');
+  assert.equal(c.boardJump.attempt.stubPending, 0);
+});
+
+test('palette hydration keeps body and entry rows for more than twenty collapsed topics', async () => {
+  const all = Array.from({length: 36}, (_, i) => `palette${i}`);
+  const w = world(all, 26, {paletteTerms:true}), c = w.ctx;
+  for (const n of w.nodes.slice(0, 26)) c.virtualCollapse(n);
+  assert.ok(c.virtualEvictedMeta.has('palette3'), 'selected hit starts LRU-evicted');
+  assert.ok(stub(w.nodes[35]), 'fixture also includes server stubs');
+  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+  c.boardQ = s => w.board.querySelectorAll(s);
+  c.q = (s, root) => root ? root.querySelectorAll(s) : [];
+  c.framed = false;
+  c.root = w.board;
+  c.wbHistoryFetch = true;
+  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
+  c.WsBoardPaletteBridge.beginSearch?.();
+  c.WsBoardPaletteBridge.beginSearch?.();
+  const rows = await c.WsBoardPaletteBridge.hydrate();
+  for (const name of all) {
+    assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
+    assert.ok(rows.some(r => r.kind === 'board-entry' && r.title === `entry-${name}`), `entry row ${name}`);
+  }
+  assert.ok(c.virtualStore.size > 20);
+  // The modal restores focus before picking, but must keep the detached hit
+  // until palettePick hydrates it; reclaiming first would turn it into a stub.
+  const modal = fs.readFileSync(path.join(__dirname, '../../../frontend/src/command-modal.ts'), 'utf8');
+  vm.runInContext(func(modal, 'executeBoardPick').replace('row: BoardIndexRow', 'row').replace('): void', ')'), c);
+  const selected = rows.find(r => r.kind === 'board-entry' && r.topic === 'palette3');
+  assert.ok(c.virtualEvictedMeta.has('palette3') === false);
+  assert.ok(collapsed(w.nodes[3]));
+  c.paletteSearchBridge = c.WsBoardPaletteBridge;
+  c.activeSessionWin = c;
+  let closed = false, landed = null;
+  c.close = () => { closed = true; c.paletteSearchBridge?.endSearch(); };
+  c.WsCards.unfoldTopic = () => {};
+  c.WsBoardAnchor = {hydrate:c.virtualHydrate};
+  c.live = false;
+  c.wbHistory.loadTarget = (owner, id, prepare) => {
+    assert.equal(closed, true, 'modal restores focus before navigation');
+    const hit = owner.querySelector(`#${id}`);
+    if (hit) { prepare(); hit.focus = () => { landed = id; }; }
+    return hit;
+  };
+  c.executeBoardPick(selected);
+  assert.equal(landed, selected.entry, 'real palettePick lands on the formerly evicted entry');
+  assert.ok(c.virtualStore.size <= 20, 'pick releases suspension after hydration');
+  c.WsBoardPaletteBridge.endSearch();
+  c.WsBoardPaletteBridge.endSearch();
+  assert.ok(c.virtualStore.size <= 20);
+  const before = w.calls.fetches.length;
+  w.runTimers(); await flush();
+  await c.boardStubLoadAll(); await flush();
+  assert.equal(w.calls.fetches.length, before, 'idle prefetch never reloads evictions');
+  const evicted = w.nodes.find(n => stub(n));
+  assert.ok(evicted);
+  c.virtualHydrate(evicted);
+  await flush();
+  const name = evicted.getAttribute('data-topic');
+  c.WsBoardVirtual.hydrateForTarget(`entry-${name}`);
+  assert.ok(w.board.querySelector(`#entry-${name}`), 'jump target lands after demand fetch, even if reconciliation collapsed it again');
+  c.WsBoardVirtual.beginSearch();
+  c.virtualReset();
+  for (const n of w.nodes) {
+    n.removeAttribute('data-wb-virtual');
+    if (n.children.length === 1) n.appendChild(makeEl('div'));
+    c.virtualCollapse(n);
+  }
+  assert.ok(c.virtualStore.size <= 20, 'reset ends search suspension');
 });
