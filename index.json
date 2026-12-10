@@ -474,7 +474,14 @@
       }
     },
     "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
-      "registered_at": "2026-12-09T08:08:21Z"
+      "registered_at": "2026-12-09T08:08:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T17:41:02Z"
+      }
     },
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
       "registered_at": "2026-12-09T08:08:26Z"
