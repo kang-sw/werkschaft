@@ -245,14 +245,7 @@
       "registered_at": "2026-11-16T12:45:37Z"
     },
     "261116-feat-orchestration-profile-foundation": {
-      "registered_at": "2026-11-16T13:10:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-10T10:35:50Z"
-      }
+      "registered_at": "2026-11-16T13:10:04Z"
     },
     "261116-feat-ws-dashboard-generalized-mentions": {
       "registered_at": "2026-11-16T13:07:35Z"
