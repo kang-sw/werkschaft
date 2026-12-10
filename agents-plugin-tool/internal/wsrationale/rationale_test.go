@@ -21,6 +21,7 @@ func initRepo(t *testing.T) string {
 	root := t.TempDir()
 	runGit(t, root, "init")
 	runGit(t, root, "config", "core.autocrlf", "false")
+	runGit(t, root, "config", "core.longpaths", "true")
 	runGit(t, root, "config", "user.email", "test@example.com")
 	runGit(t, root, "config", "user.name", "Test User")
 	return root

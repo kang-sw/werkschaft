@@ -816,7 +816,9 @@ func TestServeStdioPingPreservesIDsAndIsNotAdvertised(t *testing.T) {
 	}, "\n")
 
 	var out bytes.Buffer
-	if err := NewServer(t.TempDir(), "test").ServeStdio(context.Background(), strings.NewReader(input), &out); err != nil {
+	server := NewServer(t.TempDir(), "test")
+	t.Cleanup(server.Close)
+	if err := server.ServeStdio(context.Background(), strings.NewReader(input), &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 

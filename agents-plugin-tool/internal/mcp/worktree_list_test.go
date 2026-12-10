@@ -20,6 +20,7 @@ func worktreeListServer(t *testing.T) (s *Server, root, base, leadKey string) {
 	root, base = worktreeFixture(t)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s = NewServer(root, "test")
+	t.Cleanup(s.Close)
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)

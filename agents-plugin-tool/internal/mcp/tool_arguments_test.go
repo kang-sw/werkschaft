@@ -14,6 +14,7 @@ func newPrecheckServer(t *testing.T) (*Server, string) {
 	initGit(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	return server, key
 }
