@@ -1,7 +1,7 @@
 import { discoverHumanoidBones } from "./bone-gizmo.ts";
 import type { NormalizedHumanoid } from "./bone-gizmo.ts";
-import type { BaselineSource } from "./fk-baseline.ts";
-import { FINGERS, fingerBones } from "./fk-baseline.ts";
+import type { BaselineSource, Side, HandRest, Finger, FingerRest } from "./fk-baseline.ts";
+import { FINGERS, fingerBones, deriveHandRest } from "./fk-baseline.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 
 interface Quaternion {
@@ -17,6 +17,7 @@ export interface LimbNode {
   getWorldQuaternion?(target: Quaternion): Quaternion;
 }
 const offsets = new WeakMap<object, Readonly<Record<string, Vec3>>>();
+const rests = new WeakMap<object, NonNullable<BaselineSource["rest"]>>();
 function worldRotation(node: LimbNode): Quat {
   return node.getWorldQuaternion!(node.quaternion.clone!()).toArray() as unknown as Quat;
 }
@@ -33,7 +34,29 @@ export function limbBaseline(humanoid: NormalizedHumanoid<LimbNode>, vrm0 = fals
     tipOffsets = Object.freeze(cached);
     offsets.set(humanoid, tipOffsets);
   }
-  return { vrm0, tipOffsets, bone(name) {
+  let rest = rests.get(humanoid);
+  if (!rest) {
+    const cached: Partial<Record<Side, HandRest>> = {};
+    const vector = (node: LimbNode): Vec3 | undefined => node.position && [node.position.x, node.position.y, node.position.z];
+    for (const side of ["left", "right"] as const) {
+      const hand = nodes.get(side + "Hand"), knuckles: Vec3[] = [];
+      const fingers: Partial<Record<Finger, FingerRest>> = {};
+      let direct = !!hand;
+      for (const finger of FINGERS) {
+        const [a, b, c] = fingerBones(side, finger);
+        const root = nodes.get(a), middle = nodes.get(b), distal = nodes.get(c);
+        if ((root && root.parent !== hand) || (middle && middle.parent !== root) || (distal && distal.parent !== middle)) direct = false;
+        const rp = root && vector(root), mp = middle && vector(middle), dp = distal && vector(distal);
+        if (finger !== "thumb" && rp) knuckles.push(rp);
+        if (root && mp && dp && tipOffsets[c]) fingers[finger] = { segments: [mp, dp, tipOffsets[c]!] };
+      }
+      const value = direct ? deriveHandRest(side, knuckles, fingers) : undefined;
+      if (value) cached[side] = value;
+    }
+    rest = Object.freeze(cached);
+    rests.set(humanoid, rest);
+  }
+  return { vrm0, tipOffsets, rest, bone(name) {
     const node = nodes.get(name);
     if (!node?.matrixWorld || !node.getWorldQuaternion || !node.quaternion.clone) return;
     node.updateWorldMatrix?.(true, false);

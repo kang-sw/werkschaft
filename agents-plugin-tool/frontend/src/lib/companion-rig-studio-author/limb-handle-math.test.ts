@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rotate, sub } from "../companion-clip-v2/math.ts";
+import { multiply, rotate, sub } from "../companion-clip-v2/math.ts";
 import type { Vec3 } from "../companion-clip-v2/math.ts";
 import { axisAngle, cross, dot, length } from "./ik-geometry.ts";
 import {
   EXTENSION_FACTOR, beginDrag, bendDirection, dragLock, dragPosition, extensionHandle, limbDisclosure,
-  palmCrossbar, palmRoll, palmStem, palmTilt, ringAngle, swivelBasis, unwrapAngle, worldPerPixel,
+  palmCrossbar, palmRoll, palmTilt, rollAxis, ringAngle, ringMode, swivelBasis, unwrapAngle, worldPerPixel,
 } from "./limb-handle-math.ts";
 import type { LimbHandle } from "./limb-transaction.ts";
 
@@ -45,6 +45,19 @@ test("ring angle sign matches the solver's +angle rotation about the shoulder–
   const ray = { origin: [point[0] - 1, point[1], point[2]] as Vec3, direction: [1, 0, 0] as Vec3 };
   assert.ok(Math.abs(ringAngle(b, ray, [1, 0, 0])! - .4) < 1e-9);
   assert.ok(Math.abs(unwrapAngle(3.1, -3.1) - (2 * Math.PI - 3.1)) < 1e-12);
+});
+
+test("a locked ring mode skips rays past grazing instead of flipping by pi", () => {
+  const b = { center: [0, 0, 0] as Vec3, axis: [1, 0, 0] as Vec3, u: [0, 1, 0] as Vec3, v: [0, 0, 1] as Vec3 };
+  const ray = (x: number) => ({ origin: [1, 1, 1] as Vec3, direction: [x, 0, -1] as Vec3 });
+  const mode = ringMode(b, ray(-.08));
+  assert.deepEqual(mode, { plane: "ring", facing: -1 });
+  const before = ringAngle(b, ray(-1e-5), [0, 0, -1], mode);
+  assert.ok(before !== undefined && Number.isFinite(before));
+  assert.equal(ringAngle(b, ray(1e-5), [0, 0, -1], mode), undefined);
+  assert.equal(ringAngle(b, ray(.08), [0, 0, -1], mode), undefined);
+  assert.deepEqual(ringMode(b, ray(.01)), { plane: "screen" });
+  assert.ok(ringAngle(b, ray(1e-5), [0, 0, -1], ringMode(b, ray(.01))) !== undefined, "screen mode never drops a sample");
 });
 
 test("drag locks follow the Blender convention and constrain the delta", () => {
@@ -89,15 +102,31 @@ test("focus-driven disclosure: focused limb full, the other a dot, fingertips on
     { arm: "hidden", tips: false });
 });
 
-test("palm tilt swings the stem onto the knob; roll twists about the forearm", () => {
-  const start = axisAngle([0, 0, 1], .2), pivot: Vec3 = [0, 0, 0];
-  const stem = palmStem(start), knob0 = stem, target: Vec3 = [.3, .9, .1];
-  const tilted = palmTilt(start, pivot, knob0, target);
-  const t = palmStem(tilted), unitTarget = target.map(v => v / length(target)) as unknown as Vec3;
-  near(t, unitTarget, 1e-9);
-  const rolled = palmRoll(start, [1, 0, 0], .5);
-  near(palmCrossbar(rolled), rotate(palmCrossbar(start), axisAngle([1, 0, 0], .5)), 1e-9);
-  near(palmTilt(start, pivot, knob0, knob0), start, 1e-9);
+test("head-on trackball has independent axes, exact rest and continuous pivot crossing", () => {
+  const start = axisAngle([0, 0, 1], .2);
+  for (const f of [[1, 0, 0], [-1, 0, 0]] as Vec3[]) {
+    const inverse = [-start[0], -start[1], -start[2], start[3]] as const;
+    const horizontal = multiply(palmTilt(start, [0, 0, .2], f, 1), inverse);
+    const vertical = multiply(palmTilt(start, [0, .2, 0], f, 1), inverse);
+    assert.ok(length(cross(horizontal.slice(0, 3) as unknown as Vec3, vertical.slice(0, 3) as unknown as Vec3)) > .009);
+    assert.ok(Math.abs(horizontal[0]) < 1e-9 && Math.abs(vertical[0]) < 1e-9);
+    assert.deepEqual(palmTilt(start, [0, 0, 0], f, 1), start);
+    let previous = start;
+    for (let i = 0; i <= 400; i++) {
+      const q = palmTilt(start, [0, -i / 100, 0], f, 1);
+      const cosine = Math.min(1, Math.abs(q.reduce((sum, v, j) => sum + v * previous[j]!, 0)));
+      assert.ok(2 * Math.acos(cosine) <= .010001);
+      const relative = multiply(q, inverse);
+      assert.ok(2 * Math.acos(Math.min(1, Math.abs(relative[3]))) <= Math.PI);
+      previous = q;
+    }
+  }
+  for (const delta of [[NaN, 0, 0], [0, Infinity, 0]] as Vec3[]) assert.deepEqual(palmTilt(start, delta, [1, 0, 0], 1), start);
+  assert.deepEqual(palmTilt(start, [0, 1, 0], [1, 0, 0], 0), start);
+  near(rollAxis([1, 0, 0], [0, 0, 0], [2, 1, 0], [0, 1, 0]), [1, 0, 0]);
+  near(rollAxis([0, 0, 0], undefined, [0, 0, 2], [0, 1, 0]), [0, 0, 1]);
+  near(rollAxis([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 1, 0]), [0, 1, 0]);
   allFinite(palmRoll(start, [0, 0, 0], NaN));
-  assert.ok(Math.abs(length(cross(palmStem(start), palmCrossbar(start))) - 1) < 1e-9);
+  const rolled = palmRoll(start, [1, 0, 0], .5);
+  near(palmCrossbar(rolled), rotate(palmCrossbar(start), axisAngle([1, 0, 0], .5)));
 });
