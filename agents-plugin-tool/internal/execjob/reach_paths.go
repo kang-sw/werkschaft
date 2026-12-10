@@ -1,6 +1,9 @@
 package execjob
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+)
 
 // ResolveWorkingDirRoots resolves existing paths canonically inside root or
 // an extra root. Extra-root paths must exist.
@@ -13,7 +16,7 @@ func ResolveWorkingDirRoots(root string, extra []string, wd string) (string, err
 	if !filepath.IsAbs(wd) {
 		wd = filepath.Join(root, wd)
 	}
-	real, resolveErr := filepath.EvalSymlinks(filepath.Clean(wd))
+	real, resolveErr := resolvePath(filepath.Clean(wd))
 	if resolveErr == nil {
 		for _, candidate := range extra {
 			if within(canonicalWorkingPath(candidate), real) {
@@ -37,12 +40,20 @@ func withinLaunchRoots(root, cwd string, extra []string) bool {
 	return false
 }
 
-// canonicalWorkingPath resolves existing aliases on both sides of containment.
-// Missing paths keep their lexical behavior; launch admission requires existence.
+// canonicalWorkingPath uses the same directory identity as hosted admission,
+// including Windows junctions. Missing leaves retain their names beneath the
+// resolved existing ancestor so an outward alias cannot hide behind a missing child.
 func canonicalWorkingPath(path string) string {
 	path = filepath.Clean(path)
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	real, err := resolvePath(path)
+	if err == nil {
 		return real
+	}
+	if os.IsNotExist(err) {
+		parent := filepath.Dir(path)
+		if parent != path {
+			return filepath.Join(canonicalWorkingPath(parent), filepath.Base(path))
+		}
 	}
 	return path
 }

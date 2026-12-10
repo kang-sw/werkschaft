@@ -55,3 +55,49 @@ func TestWorkingDirCanonicalAliases(t *testing.T) {
 		t.Fatalf("missing: %q, %v", got, err)
 	}
 }
+
+func TestRemoteWorkingDirCanonicalAliases(t *testing.T) {
+	base := wstestutil.CanonicalTempDir(t)
+	root := filepath.Join(base, "root")
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	pointAlias(t, alias, root)
+	h := &Hosted{opts: HostedOptions{LockBinary: "ws-mcp"}}
+	for _, cwd := range []string{"", "sub"} {
+		resolved, err := ResolveWorkingDir(alias, cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := HostedLaunch{Root: alias, Cwd: resolved, Probe: &ProbeSpec{Profile: "builder"}}
+		spec := LockSpec{Profile: "builder", TimeoutSet: true}
+		if err := prepareRemoteLock(&req, &spec); err != nil || spec.RemoteCwd != cwd {
+			t.Fatalf("lock cwd %q: %+v, %v", cwd, spec, err)
+		}
+		if err := h.prepareProbe(&req); err != nil || req.Probe.RemoteCwd != cwd {
+			t.Fatalf("probe cwd %q: %+v, %v", cwd, req.Probe, err)
+		}
+	}
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(outside, 0755); err != nil {
+		t.Fatal(err)
+	}
+	pointAlias(t, filepath.Join(root, "outward"), outside)
+	for _, cwd := range []string{outside, filepath.Join(root, "outward", "missing", "child")} {
+		if _, err := ResolveWorkingDir(alias, cwd); err == nil {
+			t.Fatalf("resolver accepted %q", cwd)
+		}
+		req := HostedLaunch{Root: alias, Cwd: cwd, Probe: &ProbeSpec{Profile: "builder"}}
+		spec := LockSpec{Profile: "builder", TimeoutSet: true}
+		if err := prepareRemoteLock(&req, &spec); err == nil {
+			t.Fatalf("lock accepted %q", cwd)
+		}
+		if err := h.prepareProbe(&req); err == nil {
+			t.Fatalf("probe accepted %q", cwd)
+		}
+		if _, err := ResolveWorkingDirRoots(alias, []string{root}, cwd); err == nil {
+			t.Fatalf("grant accepted %q", cwd)
+		}
+	}
+}
