@@ -480,7 +480,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T17:41:02Z"
+        "touched_at": "2026-12-10T17:41:19Z",
+        "impl": {
+          "branch": "impl/develop/strut-spout-diner"
+        }
       }
     },
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
