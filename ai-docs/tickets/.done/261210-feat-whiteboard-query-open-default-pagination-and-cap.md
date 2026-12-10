@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e62b652b468ffaff
 sage-review-design-reviewed: e62b652b468ffaff
+completed: 2026-12-10
 ---
 
 # whiteboard.query open-only topic default, item pagination, and 16 KiB output cap
