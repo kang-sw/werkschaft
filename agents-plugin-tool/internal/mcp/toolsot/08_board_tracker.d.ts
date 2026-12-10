@@ -48,9 +48,16 @@ declare namespace ws {
       entry?: string;
       id?: int;
       ids?: Array<int>;
+      /** Topic items default open; explicit status wins. IDs and standalone text are unfiltered; items:/omitted: count settled items. */
       status?: string | Array<string>;
       depth?: "topics" | "items" | "summary" | "full";
       fields?: Array<string>;
+      /** Ascending-ID item page; default 0. Follow next: offset. */
+      offset?: int;
+      /** Item page size: default 20, max 100. */
+      limit?: int;
+      /** Non-direct output cap including footer: default 16384, range 1024..65536 bytes. Panel/entry reads are verbatim and uncapped. */
+      max_bytes?: int;
     }): string;
   }
 }

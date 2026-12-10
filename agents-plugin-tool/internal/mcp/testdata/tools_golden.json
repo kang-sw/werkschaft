@@ -2858,6 +2858,18 @@
         "last": {
           "type": "integer"
         },
+        "limit": {
+          "description": "Item page size: default 20, max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Non-direct output cap including footer: default 16384, range 1024..65536 bytes. Panel/entry reads are verbatim and uncapped.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Ascending-ID item page; default 0. Follow next: offset.",
+          "type": "integer"
+        },
         "panel": {
           "type": "string"
         },
@@ -2883,7 +2895,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "Topic items default open; explicit status wins. IDs and standalone text are unfiltered; items:/omitted: count settled items."
         },
         "text": {
           "type": "string"
@@ -5747,7 +5760,7 @@
           "type": "string"
         },
         "payload": {
-          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.",
+          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.",
           "type": "object"
         },
         "session_id": {
