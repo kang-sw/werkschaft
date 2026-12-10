@@ -241,3 +241,29 @@ test("fold demand restores ended rows and keyed deltas can update detached fold 
   assert.equal(fold.querySelector(".rid").textContent, "New B");
   assert.equal(fold.querySelector(".shp-source"), null);
 });
+
+test("reload and full lifecycle installs bind fold sources to current worktree owners", () => {
+  const { doc, R } = world();
+  const markup = (kind, label) => '<div class="rws"><div class="wsbody"><div class="rwt"><div class="rsessions">' +
+    row("a") + (kind ? '<div class="rended" data-k="' + kind + '"><div class="rsessions">' : '') +
+    row("b", "", "", label, kind === "arch" ? "archived" : kind ? "ended" : "") +
+    (kind ? '</div></div>' : '') + '</div></div></div></div>';
+  function install(raw) {
+    const input = R.rowInputFull(raw, doc), root = parse(doc, R.rowInputHTML(input));
+    R.hoverUpdates(root);
+    assert.equal(root.querySelector(".rended"), null);
+    assert.equal(root.querySelector(".shp-source"), null);
+    return {input, root, group: root.querySelector(".rwt")};
+  }
+  const first = install(markup("arch", "Before reload"));
+  const reload = install(markup("arch", "After reload"));
+  assert.equal(R.foldSource(reload.group, "arch").querySelector(".rid").textContent, "After reload");
+  assert.equal(first.root.querySelector(".rended"), null, "reload demand cannot restore an old owner");
+  const deleted = install(markup("del", "Deleted"));
+  assert.equal(R.mergeRows(reload.root, reload.input, deleted.input), null, "lifecycle shell changes require canonical full install");
+  assert.equal(R.foldSource(deleted.group, "arch"), null);
+  assert.equal(R.foldSource(deleted.group, "del").querySelector(".rid").textContent, "Deleted");
+  const live = install(markup("", "Restored"));
+  assert.equal(R.foldSource(live.group, "del"), null);
+  assert.equal(live.root.querySelectorAll(".rs").length, 2);
+});

@@ -12,6 +12,10 @@ const row = (id) => `#r-rail .rs[data-rid="${id}"]`;
 // where reports which list a row sits in: "live", "arch", "del", or "".
 async function where(page, id) {
   return page.evaluate((id) => {
+    for (const group of document.querySelectorAll('#r-rail .wsbody, #r-rail .rwt')) {
+      window.WsRail.foldSource(group, 'arch');
+      window.WsRail.foldSource(group, 'del');
+    }
     const r = document.querySelector('#r-rail .rs[data-rid="' + id + '"]');
     if (!r) return '';
     const fold = r.closest('.rended');
@@ -145,6 +149,9 @@ async function behaviour(browser) {
     await holdAction(page, archItem, 1650);
     await until(page, 'reviewer archived', async () => (await where(page, 'reviewer')) === 'arch');
     assert.equal(await page.locator(`${DEVENV} .rfh[data-k="arch"]`).getAttribute("data-count"), '4', 'the archived count');
+    await half(page, 'arch');
+    await page.locator(POP + ' .rs[data-rid="reviewer"]').waitFor({state: 'visible'});
+    await half(page, 'arch');
     // It persists across a reload (the daemon's sidecar, not page state).
     await page.reload();
     await showRail(page);

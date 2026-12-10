@@ -42,7 +42,9 @@ const [base, updates] = process.argv.slice(2);
       }
       throw new Error('tabFocus did not reach target');
     }
+    assert.equal(await row.locator('.shp-source').count(), 0, 'initial hover source stays lazy');
     await update(); // establish the child/ask fixture before recording row identity
+    assert.equal(await row.locator('.shp-source').count(), 0, 'unhovered delta does not materialize its source');
     await row.locator('.rl').focus();
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.evaluate(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; }), true, 'programmatic focus alone must not open hover card');
@@ -76,7 +78,8 @@ const [base, updates] = process.argv.slice(2);
       const { at } = await (await fetch(updates + query)).json();
       await page.waitForFunction(at => {
         const applied = document.querySelector('#r-rail').getAttribute('data-h');
-        return window.railWire.some(m => m.data.hash === applied && JSON.stringify(m.data).includes(at));
+        return window.railWire.some(m => m.data.hash === applied &&
+          (m.data.html?.includes(at) || m.data.rows?.some(r => r.html.includes(at))));
       }, at);
       return at;
     }
