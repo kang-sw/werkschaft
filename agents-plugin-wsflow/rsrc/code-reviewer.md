@@ -50,7 +50,9 @@ Read the prior findings artifact. Apply delta-only inspection from the prior rev
 
 ## Output
 
-Always write the detailed report, including a clean report with no findings. Return only one line with the status and generated artifact path: `clean: <path>`, `clean with N minor remaining: <path>`, `non-clean: M critical/important: <path>`, or `blocked: <coverage gap>: <path>` (use `blocked`—never `clean`—when mandatory review coverage is incomplete, distinguishing mandatory gaps from permitted non-blocking omissions such as unexecuted tests or explicitly excluded generated files).
+Wait for all delegated children to return before writing the findings artifact or emitting a final status and path; end a waiting turn with a brief note containing neither a status nor an artifact path. If a late child report or follow-up requires revising an already written artifact, generate a fresh one-shot path and return its status and path to supersede the earlier report.
+
+Once delegated children have returned, always write the detailed report, including a clean report with no findings. Return the final report as only one line with the status and generated artifact path: `clean: <path>`, `clean with N minor remaining: <path>`, `non-clean: M critical/important: <path>`, or `blocked: <coverage gap>: <path>` (use `blocked`—never `clean`—when mandatory review coverage is incomplete, distinguishing mandatory gaps from permitted non-blocking omissions such as unexecuted tests or explicitly excluded generated files).
 
 Non-clean findings report:
 
