@@ -2,6 +2,7 @@
 title: "유저 커맨드 다단계 steps · 단계별 exec.locked · 단일 wsholder 파이프라인 러너"
 related:
   261208-feat-ws-exec-locked-wave2b-remote-hold-sync-probe-and-prune: "prerequisite for the `mode`/`sync_mode` step lock options only (Wave 2b Phase 1 `mode: hold`, Phase 2 `sync_mode`); every other step lock option exists on develop today"
+dropped: 2026-12-10
 ---
 
 # User Commands: Multi-Step `steps` with Per-Step `exec.locked` and a Single `wsholder` Pipeline Runner
@@ -180,3 +181,8 @@ Builds and tests run on the remote build host per the worker notes (targeted pac
 - **Integration:** composer run of a two-step `[locked, unlocked]` command over the 10s window (passive receipt) and beyond it (single completion wake); daemon reload mid-pipeline; Windows detached-process and `job_breakaway` cases from Phase 1.
 - **UI:** live-ui-workflow loop; side-by-side comparison of result captures against `ai-docs/assets/mockups/261208/user-command-locked-steps/index.html` Tabs 1–3; dashboard asset tests for row chips, preview, drawer promotion/revert, and alert rail states; `wsi18n` locale parity.
 - **Compatibility:** old-binary simulations for both stores per `(2950)`; single-line callers and rows unchanged.
+
+
+## Resolution (2026-12-10)
+
+Owner (3257)=a (2026-12-10): direct "$WS_MCP_BIN" lock invocation inside user command scripts (enabled via WS_MCP_BIN in 1edda25c2d) already covers practical locking needs without adding a separate steps[] pipeline runner.
