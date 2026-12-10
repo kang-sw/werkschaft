@@ -286,7 +286,9 @@ var claudeNativeCoordinationTools = []string{"ListAgents", "SendMessage", "TeamC
 // it. AskUserQuestion keeps its runtime denial as defense-in-depth for
 // older CLI builds (claude_control_events.go). The probed CLI tolerates
 // disallowed names it does not have (claudeNativeProcessTools).
-var claudeNativeRedundantTools = []string{"Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "CronCreate", "CronDelete", "CronList", "PushNotification", "RemoteTrigger"}
+// NotebookEdit also goes through ws filesystem tooling. WebSearch and
+// WebFetch remain available for web research.
+var claudeNativeRedundantTools = []string{"Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "CronCreate", "CronDelete", "CronList", "PushNotification", "RemoteTrigger", "NotebookEdit"}
 
 // claudeNativeFSTools are removed together, including the search tools Claude
 // lists once Bash is removed. Unknown MultiEdit is accepted by the probed CLI.

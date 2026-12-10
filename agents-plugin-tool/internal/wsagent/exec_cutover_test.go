@@ -84,14 +84,14 @@ func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,EnterWorktree,ExitWorktree" {
+	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,EnterWorktree,ExitWorktree" {
 		t.Fatalf("a lead outside the cutover removes %q", got)
 	}
 	lead.ExecCutover = true
 	if args, err = claudeArgs(lead); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,Bash,PowerShell,Monitor,TaskStop,BashOutput,KillShell,EnterWorktree,ExitWorktree" {
+	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,Bash,PowerShell,Monitor,TaskStop,BashOutput,KillShell,EnterWorktree,ExitWorktree" {
 		t.Fatalf("a cutover lead removes %q", got)
 	}
 

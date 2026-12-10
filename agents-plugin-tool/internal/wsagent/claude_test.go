@@ -170,8 +170,8 @@ func TestClaudeArgsAgentWorkerRemovesSubagents(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, ok := flagValue(args, "--disallowedTools"); !ok || got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,Skill" {
-				t.Fatalf("--disallowedTools = %q (present %v), want Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,Skill: %v", got, ok, args)
+			if got, ok := flagValue(args, "--disallowedTools"); !ok || got != "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,Skill" {
+				t.Fatalf("--disallowedTools = %q (present %v), want Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,Skill: %v", got, ok, args)
 			}
 			if got, _ := flagValue(args, "--tools"); got != strings.Join(tools, ",") {
 				t.Fatalf("--tools = %q, want the profile's %v", got, tools)
@@ -899,5 +899,45 @@ func TestClaudeEphemeralPartialMessagesKeepReply(t *testing.T) {
 				t.Fatalf("reply=%q error=%v", reply, err)
 			}
 		})
+	}
+}
+
+// Hosted launches block notebook editing while preserving native web research.
+func TestClaudeNotebookEditRemovalKeepsWebResearch(t *testing.T) {
+	for _, lead := range []bool{false, true} {
+		for _, fs := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lead=%v/fs=%v", lead, fs), func(t *testing.T) {
+				spec := StartSpec{Root: t.TempDir(), Dir: t.TempDir(),
+					Env:             []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()},
+					RemoveSubagents: true, FSCutover: fs,
+					Profile: Profile{Backend: BackendClaude, Tools: []string{"NotebookEdit", "WebSearch", "WebFetch"}},
+					WSMCP:   &MCPCommand{Command: "/bin/ws-mcp"}}
+				if lead {
+					spec.Lead = &LeadSpec{}
+					spec.Profile.Lead = true
+				}
+				args, err := claudeArgs(spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				removed, _ := flagValue(args, "--disallowedTools")
+				names := strings.Split(removed, ",")
+				if !slices.Contains(names, "NotebookEdit") {
+					t.Fatalf("--disallowedTools = %q must block NotebookEdit", removed)
+				}
+				tools, _ := flagValue(args, "--tools")
+				for _, name := range []string{"WebSearch", "WebFetch"} {
+					if slices.Contains(names, name) {
+						t.Fatalf("--disallowedTools = %q must preserve %s", removed, name)
+					}
+					if !lead && !slices.Contains(strings.Split(tools, ","), name) {
+						t.Fatalf("--tools = %q must retain %s", tools, name)
+					}
+				}
+				if fs && !lead && slices.Contains(strings.Split(tools, ","), "NotebookEdit") {
+					t.Fatalf("--tools = %q must strip NotebookEdit", tools)
+				}
+			})
+		}
 	}
 }
