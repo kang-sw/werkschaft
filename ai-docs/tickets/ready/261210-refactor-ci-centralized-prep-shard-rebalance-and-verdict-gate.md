@@ -119,3 +119,22 @@ Static workflow analysis (`develop @ 397cfaca0f`) combined with measurements fro
    - Run `go vet ./internal/wsrsrc` (Linux and `GOOS=windows`) and `go test -race -count=1 ./internal/wsrsrc` on `w5090` — all CI/release contract tests PASS.
    - Verify package-coverage accounting proves zero packages dropped across all Linux and Windows shards before and after rebalancing.
    - Verify the prep artifact's file list matches prep's generated output, and compare `go test -v` skip counts before and after on at least one Linux and one Windows shard (e.g., via a `workflow_dispatch` run on the branch) to prove no new skips.
+
+### Result (58953a0f0) - 2026-12-10
+
+Landed on `impl/develop/sedan-diner-claim` (`fd4dac40b..58953a0f0`):
+
+- **Prep artifact:** `ws-mcp-ci.yml` gains a Linux `prep` job (frontend build + `npm run --prefix frontend verify`, generator + `--check` + `test_generate_package_assets.py`) uploading `ws-mcp-ci-generated-assets` (both generated trees, hidden files included). `test`, `lite`, and both long jobs need `prep`, download the artifact, keep setup-node 24 without npm, and set `CI_TEST_SHARD_PREPARED_ASSETS=1`; `ci-test-shard.sh` skips its refresh only under that flag (fails if prepared assets are missing) and standalone runs still regenerate and check.
+- **Rebalance (18 shards, 26 jobs incl. prep + verdict):** Ubuntu `mcp+wsagent+rest` (new joined selector), `ws-mcp`, `wsdashboard` 2-way; Windows `mcp`/`wsdashboard` 4-way, `ws-mcp`/`wsagent`/`rest` 2-way with re-pinned rest heavies. `windows_shard` options updated. Both limits kept.
+- **Verdict:** `ws-mcp CI verdict` (`if: always()`, needs every job) fails on failure, cancellation, unexpected skips, or a non-full matrix (`test-matrix` output `full`); jq reads strip CR so the script is portable. The release gate checks only the verdict.
+- **Release:** `windows-smoke` downloads `ws-mcp-assets`, verifies `SHA256SUMS`, and smoke-runs the built exe (no rebuild); new `publish` job (`needs: [build, windows-smoke]`, route `if:` kept); `tauri-desktop` needs `windows-smoke`.
+- **Tests/docs:** `ci_contract_test.go` covers matrix/coverage, prep wiring, flag vs default refresh, verdict combinations incl. partial dispatch, release predicate, publish/smoke/feed contracts; stale contracts updated in `packaging_contract_test.go`, `desktop/scripts/release-version.test.cjs`, `scripts/test_bump_ws_version.py`. Docs: `ai-docs/manuals/ws-mcp.md`, `ai-docs/ship/ws.md`.
+
+Verification:
+- `yaml.safe_load` both workflows OK; `bash -n` OK; `go vet ./internal/wsrsrc` (linux + `GOOS=windows`) OK; `go test -race -count=1 ./internal/wsrsrc` PASS on w5090; after the CR fix `go test ./internal/wsrsrc` PASS and `TestCIVerdict|TestCIRelease` PASS under a CRLF jq shim; `test_*version.py` 24 OK (with jq + marketplace synced); desktop `release-version.test.cjs` 2/2.
+- Coverage: `ci-test-shard.sh verify` 97 total / 95 default / 2 long before and after (full and lite); rest 2-way 46/45, no gaps or duplicates; joined selector lists 87 packages.
+- Artifact: simulated prep list = baseline generated set (145 files incl. `wsflow/.claude-plugin/plugin.json`); live prep uploaded 1.3 MB incl. `inventory.json` and the hidden plugin manifest.
+- Skips (Linux `wsdashboard 0 2 -v`, w5090): old per-shard build vs fresh tree with only the artifact + flag → identical PASS/SKIP/FAIL sets (3558/173/1; the 1 is pre-existing `TestTrackerRegistrationFrontend`).
+- Live `workflow_dispatch` run 48495123756 (branch pushed temporarily, then deleted): prep 94 s; Go-step maxima Ubuntu joined 756 s, Windows `mcp-3` 648 s (all Windows ≤ 648 s, rest 358/512 s); wall ≈ 14.7 min. Windows shards consumed the artifact and passed `WS_REQUIRE_FRONTEND_BUILD=1` dashboard tests. The verdict correctly failed and itemized the failed jobs, accepting long-job skips as not requested. Failures it surfaced were the stale release-version contracts (fixed in `07a2e1c25`), the Windows CRLF jq issue (fixed in `58953a0f0`), and pre-existing `TestToolCatalogTiersAndBudget` (catalog 30025 > 30000 bytes; also fails at the base commit, out of scope).
+
+Decisions: no test-level split for `wsauditstore` (live rest buckets 358/512 s); Windows `mcp`/`wsdashboard` stay 4-way; per-test Windows skip counts are not observable in non-verbose CI logs, so Windows skip parity rests on the identical mechanism (asset presence under `WS_REQUIRE_FRONTEND_BUILD=1`, no Go test needs frontend `node_modules` except a Playwright-gated test CI never runs) plus green Windows dashboard shards.
