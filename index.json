@@ -575,6 +575,9 @@
     "261210-bug-test-nondeterminism-immediate-cache-and-shutdown-joins": {
       "registered_at": "2026-12-10T05:24:41Z"
     },
+    "261210-feat-call-user-command-exec-nudge": {
+      "registered_at": "2026-12-10T08:37:27Z"
+    },
     "261210-feat-daemon-self-cpu-io-inmemory-ring": {
       "registered_at": "2026-12-10T07:21:18Z",
       "lease": {
