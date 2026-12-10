@@ -5263,6 +5263,7 @@
   "js.tiers.playbook.ticket-worker.description": "Implement and verify the earliest unfinished ticket phase.",
   "js.tiers.playbook.worker-supervisor-alert.description": "Review a flagged worker turn and assess whether intervention is warranted.",
   "js.tiers.playbook.worker-supervisor-triage.description": "Triage a long-running worker turn for signs of stalled or repeated work.",
+  "js.tiers.playbook.wsflow-guide.description": "Отвечать на вопросы об установке, настройке и возможностях, используя документацию только для чтения и определение конфигурации в реальном времени.",
   "js.tk.act.accept": "Принять",
   "js.tk.act.approve": "Одобрить запрос на взятие от {0}",
   "js.tk.act.assign": "Назначить...",
