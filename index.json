@@ -520,19 +520,6 @@
     "261210-chore-wave2-residual-playbook-cleanup-and-aux-audit": {
       "registered_at": "2026-12-10T10:46:20Z"
     },
-    "261210-feat-auth-slots-login-ux-rework": {
-      "registered_at": "2026-12-10T10:15:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T11:26:12Z",
-        "impl": {
-          "branch": "impl/develop/yard-ogle-froth"
-        }
-      }
-    },
     "261210-feat-cached-active-implementation-conventions-injection": {
       "registered_at": "2026-12-10T10:46:12Z"
     },
