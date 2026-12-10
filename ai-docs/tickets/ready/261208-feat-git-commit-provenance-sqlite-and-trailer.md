@@ -427,6 +427,38 @@ Depends on Phase 1 (provenance assembly helper).
 
 Deferred: read/query surfaces (Phase 3).
 
+### Result (3e40de6ecf) - 2026-12-10
+
+- Landed `db4e461814..3e40de6ecf`: config key `git.commit_provenance`
+  (`off` | `commit` | `all`, builtin default `off`, project and global
+  scope, workflow/portable) across `wsconfig`, the registry lookup, tuning
+  catalog, transfer portability and audit test, settings catalog, and all 11
+  `wsi18n` tables, plus `commitProvenanceMode` (invalid or unresolvable ->
+  `off`, never fails a commit); this repository's `.ws-workflow/config.json`
+  overrides it to `commit`. `wsgit.CommitOptions.Trailers` renders
+  caller-supplied trailer lines as one final paragraph after all sections
+  (byte-identical message without trailers; `git interpret-trailers --parse`
+  recognizes the line). `ws/git.commit` stamps `WS-Agent:` under `commit`
+  and `all`; `ws/git.merge` stamps under `all` on both the `--no-ff` and
+  `linear_docs` paths; SQLite rows are recorded in every mode.
+  `wsrationale` strips a trailing trailer paragraph from commit bodies only
+  (`commitRecords`, `commitFollowups`); `collectSections` and ticket parsing
+  are unchanged.
+- Decisions: the strip requires every line of the final paragraph to be a
+  trailer or continuation (prose or list content is never cut); review fix
+  `3e40de6ecf` adopts Git's separator grammar (`Key:value`, tab, whitespace
+  before `:`) and deliberately keeps a final bare-URL paragraph (`token:`
+  followed by `//`) as rationale.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` wsgit/wsrationale/wsconfig/wsconfigservice/wsi18n/mcp/
+  wsdashboard pass; `go test -count=1` wsgit, wsrationale, wsconfig,
+  wsconfigservice, wsi18n, wsprovenance pass; `go test -count=1 -run
+  'Provenance|GitCommit|GitMerge|ImplMerge|Rationale|Followups|Config|Catalog|Settings|Transfer|Tuning'`
+  mcp (120 s) and wsdashboard pass; `go test -race -count=1 -run Provenance
+  ./internal/mcp/` pass (leaf run). Warnings: 0. Review (lite +
+  performance): performance clean; one Important (trailer separator
+  grammar) fixed.
+
 ### Phase 3: Provenance read enrichment (`ws/git.log`, `ws/rationale.query`, dashboard Git drawer)
 
 Depends on Phase 1 (batch lookup).
