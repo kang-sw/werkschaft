@@ -44,6 +44,21 @@ type Files struct {
 	// granted this session write access to; workdir-write accepts a target
 	// whose resolved path lies inside any of them, compared as stored.
 	ExtraWriteRoots []string
+	// ScratchWriteRoot is the session scratchpad write boundary the daemon
+	// chose for this call from its admitted authority
+	// (ScratchBinding.WriteRoot); "" is none. It is built lexically under
+	// ScratchBase and compared as stored, never re-resolved. A read-only
+	// session may write strictly inside it and nowhere else; workdir-write
+	// accepts it beside Root and ExtraWriteRoots. Any existing component of
+	// it below ScratchBase that is a link or other reparse point refuses the
+	// write.
+	ScratchWriteRoot string
+	// ScratchBase is the canonical cache root ScratchWriteRoot was built
+	// under; a ScratchWriteRoot not inside it is ignored.
+	ScratchBase string
+	// Written, when set, receives each committed mutation's canonical target
+	// and net byte delta (new size minus prior size, prior absent as zero).
+	Written func(target string, delta int64)
 	// Protection gives the caller a fresh path and handle policy for each
 	// inspection and again immediately before mutation.
 	Protection func() FileProtection

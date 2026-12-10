@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // FileCallOuter identifies the outer ws/do invocation of an inner file call.
@@ -57,6 +59,67 @@ type FileWriteSession struct {
 	// Grants returns the session's current parent-granted reach, read from
 	// daemon memory only; nil is none.
 	Grants func() CapabilityGrants
+	// Scratch is the session's scratchpad identity, set by the daemon from
+	// the verified hosted binding (never from agent.grant). The zero value
+	// is no scratchpad.
+	Scratch ScratchBinding
+}
+
+// ScratchBinding names one hosted session's place in the session-shared
+// scratchpad <CacheRoot>/scratch/<RootReplyID>/ (wsstate scratch.go).
+// CacheRoot is canonical; RootReplyID is the session tree's top-level
+// reply-id and ReplyID this session's own, both non-secret reply-ids. It
+// is fixed for the binding's lifetime; the write boundary it yields follows
+// each call's admitted authority (WriteRoot).
+type ScratchBinding struct {
+	CacheRoot   string
+	RootReplyID string
+	ReplyID     string
+}
+
+// Enabled reports whether b names a usable scratchpad: an absolute cache
+// root and valid reply-id segments.
+func (b ScratchBinding) Enabled() bool {
+	return filepath.IsAbs(b.CacheRoot) && wsstate.ValidScratchSegment(b.RootReplyID) && wsstate.ValidScratchSegment(b.ReplyID)
+}
+
+// SessionDir is the tree's shared scratchpad, "" when b is not Enabled.
+func (b ScratchBinding) SessionDir() string {
+	if !b.Enabled() {
+		return ""
+	}
+	dir, err := wsstate.SessionScratchDir(b.CacheRoot, b.RootReplyID)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// ChildDir is this session's own folder under the tree's scratchpad, ""
+// when b is not Enabled.
+func (b ScratchBinding) ChildDir() string {
+	if !b.Enabled() {
+		return ""
+	}
+	dir, err := wsstate.ChildScratchDir(b.CacheRoot, b.RootReplyID, b.ReplyID)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// WriteRoot is the scratch write boundary for one call admitted at level:
+// a read-only call writes only its own ChildDir, a workdir-write or full
+// call the whole SessionDir, and any other level (revoked, unknown)
+// nothing.
+func (b ScratchBinding) WriteRoot(level Authority) string {
+	switch level {
+	case AuthorityReadOnly:
+		return b.ChildDir()
+	case AuthorityWorkdirWrite, AuthorityFull:
+		return b.SessionDir()
+	}
+	return ""
 }
 
 // CapabilityGrants is a session's live parent-granted reach. Roots are
