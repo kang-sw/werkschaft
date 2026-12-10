@@ -3,11 +3,13 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 )
@@ -304,5 +306,56 @@ func TestUserCommandListAndSchemaBudget(t *testing.T) {
 		if text, bad := f.call(listUserCommandsTool, nil); !bad {
 			t.Fatalf("unauthorized list: %q", text)
 		}
+	}
+}
+
+func TestUserCommandListPayloadBudget(t *testing.T) {
+	f := newUserCommandFixture(t)
+	for i := 0; i < 8; i++ {
+		_, _, err := f.host.Register("lead", wsusercmd.Input{ID: fmt.Sprintf("card%d", i), Label: "Card", Line: strings.Repeat("x", wsusercmd.MaxLine), Prompt: strings.Repeat("p", wsusercmd.MaxPrompt)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, _ := f.host.Commands("lead")
+	raw, _ := json.Marshal(all)
+	if len(raw) <= 49152 {
+		t.Fatal("fixture must exceed ws/do cap")
+	}
+	text, bad := f.call(listUserCommandsTool, map[string]any{"format": "json"})
+	var result truncatedUserCommands
+	if bad || json.Unmarshal([]byte(text), &result) != nil {
+		t.Fatalf("invalid response: %v", bad)
+	}
+	encoded, _ := json.Marshal(result)
+	if len(encoded) > userCommandsJSONBudget || !result.Truncated || result.TotalCount != len(all) || result.ReturnedCount != len(result.Commands) || result.ReturnedCount == 0 || result.ReturnedCount >= len(all) {
+		t.Fatalf("incorrect bounded result: %d bytes, %d/%d", len(encoded), result.ReturnedCount, result.TotalCount)
+	}
+	for i, card := range result.Commands {
+		if card != all[i] {
+			t.Fatalf("card %d changed or reordered", i)
+		}
+	}
+	response := runDo(t, f.s, f.key, `return ws.session.list_user_commands();`)
+	value, ok := doValue(t, response).(map[string]any)
+	if !ok || value["truncated"] != true || value["total_count"] != float64(len(all)) || len(doResponseText(response)) >= 49152 {
+		t.Fatal("ws/do did not return a complete bounded object")
+	}
+	text, bad = f.call(listUserCommandsTool, nil)
+	encoded, _ = json.Marshal(text)
+	if bad || len(encoded) > userCommandsJSONBudget || !strings.Contains(text, "[truncated:") {
+		t.Fatal("text output unbounded")
+	}
+}
+
+func TestUserCommandListEscapedFirstPreview(t *testing.T) {
+	commands := []wsusercmd.Command{{ID: "dense", Line: strings.Repeat("\x01\u754c", 10000)}}
+	result, ok := boundedUserCommands(commands).(truncatedUserCommands)
+	if !ok || !result.Truncated || result.ReturnedCount != 1 {
+		t.Fatal("missing first preview")
+	}
+	raw, _ := json.Marshal(result)
+	if len(raw) > userCommandsJSONBudget || !utf8.ValidString(result.Commands[0].Line) || !strings.HasPrefix(commands[0].Line, result.Commands[0].Line) {
+		t.Fatal("invalid preview")
 	}
 }
