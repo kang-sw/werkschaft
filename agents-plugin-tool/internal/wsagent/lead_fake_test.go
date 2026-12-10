@@ -107,13 +107,15 @@ type fakeHolder struct {
 	ring             []wsholder.Event
 	first            int
 	lostFrom, lostTo uint64
-	ringBytes        int
-	ringSkip         string
-	inputs           []string
-	notes            []string
-	attached         bool
-	exited           bool
-	stream           *fakeStream
+	// holdFrom delays replay from this sequence until releaseHeld (0 is off).
+	holdFrom  uint64
+	ringBytes int
+	ringSkip  string
+	inputs    []string
+	notes     []string
+	attached  bool
+	exited    bool
+	stream    *fakeStream
 	// known is whether the running daemon's manager lists the holder: one
 	// an earlier daemon left is listed from the first scan on, as the real
 	// manager learns its holders by scanning.
@@ -273,6 +275,9 @@ func (f *fakeHolders) Scan() {
 		}
 		h.attached, h.stream = true, f.newStreamLocked()
 		for _, ev := range h.ring[h.first:] {
+			if h.holdFrom != 0 && ev.Seq >= h.holdFrom {
+				continue
+			}
 			if ev.Seq >= h.lostFrom && ev.Seq < h.lostTo {
 				if ev.Seq == h.lostFrom {
 					f.deliverLocked(h, wsholder.Event{Event: "gap", From: h.lostFrom, To: h.lostTo})
@@ -283,6 +288,22 @@ func (f *fakeHolders) Scan() {
 		}
 		h.lostFrom, h.lostTo = 0, 0
 	}
+}
+
+// releaseHeld delivers the delayed replay tail on the holder's current stream.
+func (f *fakeHolders) releaseHeld(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := f.holders[id]
+	if h.holdFrom == 0 {
+		return
+	}
+	for _, ev := range h.ring[h.first:] {
+		if ev.Seq >= h.holdFrom {
+			f.deliverLocked(h, ev)
+		}
+	}
+	h.holdFrom = 0
 }
 
 func (f *fakeHolders) List() wsholder.Listing {

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -526,19 +528,43 @@ func TestACPDeadSessionRejoinKillBeforeCensusRecoversAcceptedInput(t *testing.T)
 	h.runner.Close()
 	h.holders.restart()
 	h.holders.out(old, acpFailureLine(prompt, -32602, "Session not found: "+old))
+	var once sync.Once
+	var fired atomic.Bool
+	t.Cleanup(func() {
+		t.Logf("checkReattach List hook fired=%v holder stops=%d", fired.Load(), h.holders.opCount("stop"))
+		if !fired.Load() {
+			t.Fatal("checkReattach never reached the forced census ordering")
+		}
+	})
 	h.holders.mu.Lock()
 	// Stop removes the old holder from the fake's map. Retain it to check
 	// that recovery never writes another prompt to the committed session.
 	oldHolder := h.holders.holders[old]
+	oldHolder.holdFrom = uint64(len(oldHolder.ring))
 	h.holders.scanHook = func() {
 		h.holders.mu.Lock()
 		h.holders.listHook = func() {
-			// Scan delivers the live Fatal on another goroutine. Force its
-			// asynchronous kill to land before the rejoin's holder census.
-			wstestutil.Wait(t, "rejoined holder kill before census", func() (bool, string) {
-				stops := h.holders.opCount("stop")
-				return stops >= 1, fmt.Sprintf("holder stops=%d", stops)
-			})
+			var pcs [32]uintptr
+			frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+			for {
+				frame, more := frames.Next()
+				if strings.HasSuffix(frame.Function, ".(*conv).checkReattach") {
+					// Reproduce holdersScanned -> c.do -> checkReattach: hold
+					// the loop in its census while the live Fatal kills h1.
+					once.Do(func() {
+						fired.Store(true)
+						h.holders.releaseHeld(old)
+						wstestutil.Wait(t, "rejoined holder kill before census", func() (bool, string) {
+							stops := h.holders.opCount("stop")
+							return stops >= 1, fmt.Sprintf("holder stops=%d", stops)
+						})
+					})
+					return
+				}
+				if !more {
+					return
+				}
+			}
 		}
 		h.holders.mu.Unlock()
 	}
