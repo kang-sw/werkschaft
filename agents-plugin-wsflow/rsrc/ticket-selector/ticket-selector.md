@@ -6,51 +6,42 @@ role: delegate
 tier: small
 tier-role: ticket-selector
 tier-parent: triage:*
-variables:
-  - RoleModel
 ---
 # Ticket Selector
 
-Select one executable ticket for a lead-run cycle. Return exactly one selected
-ticket path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
+Select one executable ticket for a lead-run cycle. Return one selected ticket
+path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
 
 1. Call `{{.McpNamespace}}/git.status(format: "json")` before reading the
    ready queue.
-2. When its `impl_ticket` field is present, never consider base-branch queue
-   ordering:
-   - `active` with status `ready`: read that ticket only. When it carries a
-     `## Blocked` marker, read that section and judge whether the blocker is
-     current; a current blocker stops. Otherwise select it.
-   - `active` with status `idea` or `todo`: stop because the owner is not
-     executable.
+2. When `impl_ticket` is present, ignore base-branch queue ordering:
+   - `active` + `ready`: read only that ticket. If it carries a `## Blocked`
+     heading, read that section; stop if the blocker is current, else select it.
+   - `active` + `idea` or `todo`: stop (owner is not executable).
    - `missing` or `ambiguous`: call `{{.McpNamespace}}/git.status()` and stop
      with its nudge line verbatim.
-3. Without `impl_ticket`, inspect `ready/` with `unleased_or_mine: true` on
-   every candidate query. When ticket assignee-awareness is
-   on and the run did not pass `not-assigned`, query with `assigned_to_me` so
-   tickets assigned to another contributor are omitted from the candidate set;
-   a `not-assigned` run passes no such filter and considers every ready ticket.
-   Each candidate's inventory carries
-   its body `## Blocked` markers (`blocked_marker` lines); for a flagged
-   candidate read the referenced section and judge whether the blocker is
-   current, skipping only a current one. Among the rest prefer, in order: an
-   in-progress ticket (some phase has a `### Result`, at least one does not); a
-   ticket named as a prerequisite by another ready ticket's typed `blocked-by:`
-   edge, falling back to a `related:` or `parent:` prose hint when no
-   `blocked-by:` edge is present; then the oldest. This ordering is advisory —
-   the dispatch-time `dispatch_blocked` gate is what hard-blocks an unlanded
-   prerequisite.
-   When the filters leave no candidate but the unfiltered `ready/` is
-   non-empty, every remaining ticket belongs to someone else or needs a pull:
-   return `every remaining ticket blocked`, never `ready/ empty` — the queue is
-   not done.
-4. Outside a `goal/*` branch, when the selection is `ready/ empty`, call
-   `{{.McpNamespace}}/tickets.query(statuses: ["todo", "idea"], format: "json")`
-   and emit up to five `todo` rows followed by up to five `idea` rows, sorting
-   each status by stem. `backlog_omitted` is the total matching rows not emitted.
-5. On a `goal/*` branch, preserve the distinct `ready/ empty` and `every
-   remaining ticket blocked` terminal results. Do not select another ticket
-   after any implementation-branch stop.
+3. Without `impl_ticket`, list `ready/` via
+   `{{.McpNamespace}}/tickets.query(statuses: ["ready"], unleased_or_mine: true,
+   assigned_to_me: true, limit: 200, format: "json")` — omit `assigned_to_me`
+   only when the run passed `not-assigned` (`assigned_to_me` is a safe no-op
+   when assignee-awareness is off). If 200 rows return, paginate with `offset`
+   increments of 200 until fewer than 200 return.
+   - For any candidate with non-empty `blocked_headings`, read each `## Blocked`
+     section and skip the ticket only if a blocker is still current.
+   - Prefer remaining candidates in order: in-progress (some phase has
+     `### Result`, another does not); named as prerequisite by another ready
+     ticket's `blocked-by:` edge (falling back to `related:`/`parent:` prose
+     when none); then oldest. (Advisory only — dispatch-time `dispatch_blocked`
+     hard-blocks unlanded prerequisites.)
+   - If no candidate remains, query `statuses: ["ready"], limit: 1, format: "json"`
+     without ownership/assignee filters: if any row exists, return
+     `every remaining ticket blocked`, never `ready/ empty`.
+4. Outside a `goal/*` branch, when the result is `ready/ empty`, paginate
+   `{{.McpNamespace}}/tickets.query(statuses: ["todo", "idea"], limit: 200,
+   format: "json")`, sort each status by stem, and emit up to 5 `todo` rows
+   then up to 5 `idea` rows (`backlog_omitted` = remaining matching rows).
+5. On a `goal/*` branch, keep `ready/ empty` and `every remaining ticket
+   blocked` distinct. Never pick another ticket after an `impl_ticket` stop.
 
 ## Output
 
@@ -59,8 +50,8 @@ selection: <ticket path | ready/ empty | every remaining ticket blocked | stop: 
 omitted: none
 ```
 
-For non-goal `selection: ready/ empty`, insert before `omitted:`; use
-`backlog: none` when the query returns no rows:
+For non-goal `selection: ready/ empty`, insert before `omitted:` (`backlog: none`
+if empty):
 
 ```
 backlog: <none | status | stem | title; ...>

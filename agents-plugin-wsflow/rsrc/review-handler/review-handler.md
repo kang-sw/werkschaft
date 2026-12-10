@@ -34,7 +34,8 @@ the explicit render fallback below (surface other errors without retrying).
 
 For native delegation or the hosted fallback, use
 `{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` and launch
-with its path and tier through {{.SpawnIdiom}}. A native prompt starts with
+with its path and tier through {{.SpawnIdiom}} (passing
+system_prompt_path: <rendered-path> and authority: "read-only" on hosted fallback). A native prompt starts with
 `Read <rendered-path> as your system prompt.`
 
 - A reviewer spawn refused as above your tier → report `blocked`, naming the tier needed. Never downgrade the reviewer; this also covers a tier routing that maps a reviewer role above you.

@@ -37,11 +37,11 @@ commits them).
   stylesheets into the mockup folder. Preserve layout/viewport proportions and
   untouched surrounding chrome, layering only the proposed delta to avoid visual
   drift. If source, CSS, or token paths are missing or incomplete, first spawn
-  {{.ExploreAgent}} (read-only) to locate the exact UI files, stylesheets,
+  {{.ExploreAgent}} with authority: "read-only" to locate the exact UI files, stylesheets,
   tokens, and viewport layout before authoring, and read them directly as ground
   truth.
 - **`Base: greenfield`:** skip existing-surface lookup, but still read cited
-  style guides and design-token files; spawn {{.ExploreAgent}} read-only if you
+  style guides and design-token files; spawn {{.ExploreAgent}} with authority: "read-only" if you
   need broader backend API inspection.
 
 ## Folder & Bundle Rules
