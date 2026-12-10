@@ -5,7 +5,7 @@ import type { Vec3 } from "../companion-clip-v2/math.ts";
 import { axisAngle, cross, dot, length } from "./ik-geometry.ts";
 import {
   EXTENSION_FACTOR, beginDrag, bendDirection, dragLock, dragPosition, extensionHandle, limbDisclosure,
-  palmCrossbar, palmRoll, palmTilt, rollAxis, ringAngle, swivelBasis, unwrapAngle, worldPerPixel,
+  palmCrossbar, palmRoll, palmTilt, rollAxis, ringAngle, ringMode, swivelBasis, unwrapAngle, worldPerPixel,
 } from "./limb-handle-math.ts";
 import type { LimbHandle } from "./limb-transaction.ts";
 
@@ -45,6 +45,19 @@ test("ring angle sign matches the solver's +angle rotation about the shoulder–
   const ray = { origin: [point[0] - 1, point[1], point[2]] as Vec3, direction: [1, 0, 0] as Vec3 };
   assert.ok(Math.abs(ringAngle(b, ray, [1, 0, 0])! - .4) < 1e-9);
   assert.ok(Math.abs(unwrapAngle(3.1, -3.1) - (2 * Math.PI - 3.1)) < 1e-12);
+});
+
+test("a locked ring mode skips rays past grazing instead of flipping by pi", () => {
+  const b = { center: [0, 0, 0] as Vec3, axis: [1, 0, 0] as Vec3, u: [0, 1, 0] as Vec3, v: [0, 0, 1] as Vec3 };
+  const ray = (x: number) => ({ origin: [1, 1, 1] as Vec3, direction: [x, 0, -1] as Vec3 });
+  const mode = ringMode(b, ray(-.08));
+  assert.deepEqual(mode, { plane: "ring", facing: -1 });
+  const before = ringAngle(b, ray(-1e-5), [0, 0, -1], mode);
+  assert.ok(before !== undefined && Number.isFinite(before));
+  assert.equal(ringAngle(b, ray(1e-5), [0, 0, -1], mode), undefined);
+  assert.equal(ringAngle(b, ray(.08), [0, 0, -1], mode), undefined);
+  assert.deepEqual(ringMode(b, ray(.01)), { plane: "screen" });
+  assert.ok(ringAngle(b, ray(1e-5), [0, 0, -1], ringMode(b, ray(.01))) !== undefined, "screen mode never drops a sample");
 });
 
 test("drag locks follow the Blender convention and constrain the delta", () => {

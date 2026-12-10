@@ -294,6 +294,28 @@ for (const hand of ["left", "right"] as const) for (const part of ["roll", "swiv
       else near(targets[i]!.rotation!, targets[i - 1]!.rotation!, .01);
     }
   });
+  test("locked ring projection holds through exact grazing incidence " + hand + part, () => {
+    const { view, calls, set } = setup();
+    set(hand, hand, false); view!.refresh();
+    const x = (hand === "left" ? 1 : -1) * (part === "roll" ? .7 : .45);
+    const z = part === "roll" ? 0 : -.05;
+    // The origin sits off the ring plane, so rays past grazing would hit it from the far side.
+    const ray = (cos: number) => raycaster([x * 1.4, 1.6, z + .1], [cos, 0, -Math.sqrt(1 - cos * cos)]);
+    const id = `${part === "roll" ? "palm" : "swivel"}:${hand}` as LimbHandleId;
+    const start = hand === "left" ? .3 : -.3;
+    view!.press(pickOf(id, part, hand), ray(start), camera([0, 0, -1]));
+    // Sweep through ray.axis = 0 (cos ~ 0 for swivel, ~ +-.196 for the tilted roll axis) and back,
+    // so both crossing directions are chained in one gesture.
+    const step = Math.sign(start) * .0005;
+    const sweep = [...Array.from({ length: 1201 }, (_, i) => start - i * step), ...Array.from({ length: 1200 }, (_, i) => -start + (i + 1) * step)];
+    for (const cos of sweep) view!.drag(ray(cos), view!.lock(null, false), 10);
+    const targets = moves(calls);
+    assert.ok(targets.length > 20 && targets.length < sweep.length, "rays past grazing are held, not projected through infinity");
+    for (let i = 1; i < targets.length; i++) {
+      if (part === "swivel") assert.ok(Math.abs(targets[i]!.angle! - targets[i - 1]!.angle!) < .1, String(i));
+      else near(targets[i]!.rotation!, targets[i - 1]!.rotation!, .1);
+    }
+  });
 }
 
 for (const hand of ["left", "right"] as const) test("roll uses wrist minus elbow with an offset MCP " + hand, () => {

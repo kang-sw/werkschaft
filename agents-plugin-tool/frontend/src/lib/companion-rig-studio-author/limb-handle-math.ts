@@ -58,15 +58,20 @@ export function rayPlane(ray: Ray, point: Vec3, normal: Vec3, minCos = 1e-6): Ve
   return finite(hit) ? hit : undefined;
 }
 
-/** Projection mode for one ring gesture, chosen once at press. */
-export type RingMode = "ring" | "screen";
+/** Projection for one ring gesture, chosen once at press: the ring plane seen from the side
+ * the press ray faced, or the screen plane when the press was near grazing. */
+export type RingMode = { readonly plane: "ring"; readonly facing: 1 | -1 } | { readonly plane: "screen" };
 export function ringMode(basis: SwivelBasis, ray: Ray): RingMode {
-  return Math.abs(dot(unit(ray.direction), basis.axis)) >= .05 ? "ring" : "screen";
+  const facing = dot(unit(ray.direction), basis.axis);
+  return Math.abs(facing) >= .05 ? { plane: "ring", facing: facing > 0 ? 1 : -1 } : { plane: "screen" };
 }
 
 /** Signed pointer angle in a fixed projection; never switch planes during a gesture. */
 export function ringAngle(basis: SwivelBasis, ray: Ray, forward: Vec3, mode: RingMode = ringMode(basis, ray)): number | undefined {
-  const hit = rayPlane(ray, basis.center, mode === "ring" ? basis.axis : unit(forward, [0, 0, -1]));
+  // A ray past grazing incidence meets the ring plane from the other side, where the hit
+  // jumps through infinity and the angle flips by pi; skipping it holds the last angle.
+  if (mode.plane === "ring" && dot(unit(ray.direction), basis.axis) * mode.facing <= 0) return;
+  const hit = rayPlane(ray, basis.center, mode.plane === "ring" ? basis.axis : unit(forward, [0, 0, -1]));
   if (!hit) return;
   const rel = sub(hit, basis.center), flat = sub(rel, scale(basis.axis, dot(rel, basis.axis)));
   if (length(flat) < 1e-9) return;
