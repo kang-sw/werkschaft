@@ -15,17 +15,32 @@ func newDispatchTestAgent(t *testing.T) *Agent {
 }
 
 func TestUnknownDottedWSToolIsSteeredToDo(t *testing.T) {
-	a := newDispatchTestAgent(t)
-	out, failed := a.invoke(context.Background(), map[string]toolEntry{"do": {ws: "do"}},
-		functionCall{CallID: "c1", Name: "ws.tickets_query", Arguments: `{}`})
-	if !failed {
-		t.Errorf("failed = false, want true")
-	}
-	if !strings.Contains(out.Text, "Error: unknown tool ws.tickets_query") {
-		t.Errorf("text = %q, want the unknown-tool prefix preserved", out.Text)
-	}
-	if !strings.Contains(out.Text, "inside the do tool's code parameter instead") {
-		t.Errorf("text = %q, want the steering hint naming the do tool", out.Text)
+	// The do tool may be registered under several model-facing spellings; the
+	// hint must preserve the T0 unknown-tool prefix at byte 0 and name whichever
+	// spelling is actually registered.
+	for _, tc := range []struct {
+		name   string
+		wsName string // daemon-side name (toolEntry.ws)
+		key    string // model-facing map key
+	}{
+		{name: "plain", wsName: "do", key: "do"},
+		{name: "sanitized", wsName: "ws.do", key: "ws_do"},
+		{name: "mcp_namespaced", wsName: "mcp__ws__do", key: "mcp__ws__do"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newDispatchTestAgent(t)
+			out, failed := a.invoke(context.Background(), map[string]toolEntry{tc.key: {ws: tc.wsName}},
+				functionCall{CallID: "c1", Name: "ws.tickets_query", Arguments: `{}`})
+			if !failed {
+				t.Errorf("failed = false, want true")
+			}
+			if !strings.HasPrefix(out.Text, "Error: unknown tool ws.tickets_query") {
+				t.Errorf("text = %q, want the T0 unknown-tool prefix preserved at byte 0", out.Text)
+			}
+			if want := "inside the " + tc.key + " tool's code parameter instead"; !strings.Contains(out.Text, want) {
+				t.Errorf("text = %q, want the steering hint naming %q", out.Text, tc.key)
+			}
+		})
 	}
 }
 
