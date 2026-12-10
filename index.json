@@ -520,7 +520,14 @@
       "registered_at": "2026-12-08T02:38:33Z"
     },
     "261208-feat-ws-dashboard-stream-single-parse-and-dom-memory-bounds": {
-      "registered_at": "2026-12-08T05:49:19Z"
+      "registered_at": "2026-12-08T05:49:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T08:05:36Z"
+      }
     },
     "261209-feat-context-bar-compaction-segment": {
       "registered_at": "2026-12-09T11:08:00Z"
