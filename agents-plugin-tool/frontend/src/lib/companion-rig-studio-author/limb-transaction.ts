@@ -1,3 +1,4 @@
+import { fingerIKAvailable } from "./finger-ik.ts";
 import { add, inverse, multiply, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -127,7 +128,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       for (const finger of FINGERS) {
         const names = fingerBones(side, finger), distal = b.bones[names[2]], offset = b.tipOffsets[names[2]];
         const retarget = finger === "index" && owner?.tip === "index";
-        const available = !!hand && names.every(name => !!b.bones[name]) && !!offset;
+        const available = fingerIKAvailable(b, side, finger);
         out.push({ id: `tip:${side}:${finger}`, kind: "fingertip", side, finger,
           position: retarget && sample ? sample.point : distal && offset
             ? add(distal.worldPosition, rotate(offset, distal.worldRotation)) : hand?.worldPosition ?? [0, 0, 0],

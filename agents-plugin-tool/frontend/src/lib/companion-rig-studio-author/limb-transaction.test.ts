@@ -220,3 +220,19 @@ test("mixed own-cue retarget survives opposite transient arm conversion exactly"
     nearPose(pose, f.playbackPose(doc));
   }
 });
+
+test("fingertip availability rejects missing and degenerate anatomical rest frames", async () => {
+  const f = await limbFixture(), original = f.S.stage!.getAuthorLimbContext!;
+  f.limbs.setFingers(true); f.limbs.handFocus("left");
+  for (const fingers of [{}, { index: { segments: [[0, 1, 0], [1, 0, 0], [1, 0, 0]] as const } }]) {
+    f.S.stage!.getAuthorLimbContext = () => {
+      const context = original()!;
+      return { ...context, baseline: { ...context.baseline, rest: {
+        left: { handedness: 1, palmNormal: [0, 1, 0], across: [0, 0, 1], fingers },
+      } } };
+    };
+    const handle = f.limbs.state().handles.find(h => h.id === "tip:left:index")!;
+    assert.equal(handle.available, false);
+    assert.equal(f.limbs.begin(handle.id), false);
+  }
+});
