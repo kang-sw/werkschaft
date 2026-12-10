@@ -26,6 +26,10 @@ func TestUnknownDottedWSToolIsSteeredToDo(t *testing.T) {
 		{name: "plain", wsName: "do", key: "do"},
 		{name: "sanitized", wsName: "ws.do", key: "ws_do"},
 		{name: "mcp_namespaced", wsName: "mcp__ws__do", key: "mcp__ws__do"},
+		// Raw daemon-side spellings; the registered key is deliberately not a
+		// do spelling itself, so the match must come from the daemon-side name.
+		{name: "slash_raw", wsName: "ws/do", key: "slash_tool"},
+		{name: "underscore_raw", wsName: "ws_do", key: "underscore_tool"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newDispatchTestAgent(t)
