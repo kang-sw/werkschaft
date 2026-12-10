@@ -22,6 +22,7 @@ import {
   type TranslateFn,
 } from "./lib/alert-history-model.ts";
 import { createHistorySync, type LoadResult } from "./lib/alert-history-sync.ts";
+import { readAlertSoundEnabled, subscribeAlertSoundEnabled, writeAlertSoundEnabled } from "./lib/user-alert-sound-pref.ts";
 
 export type AlertHistoryMountOptions = {
   doc?: Document;
@@ -49,6 +50,10 @@ function defaultTranslate(key: string, ...args: string[]): string {
   if (typeof hostT === "function") return hostT(key, ...args);
   return key.replace(/\{(\d+)\}/g, (m, i: string) => args[Number(i)] ?? m);
 }
+
+const SOUND_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false"';
+const SOUND_ICON_ON = SOUND_SVG + ' class="ah-snd-on"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const SOUND_ICON_OFF = SOUND_SVG + ' class="ah-snd-off"><path d="M16.5 12A4.5 4.5 0 0 0 14 8v2.2l2.5 2.5V12zM19 12a6.9 6.9 0 0 1-.9 3.4l1.5 1.5A8.9 8.9 0 0 0 21 12a9 9 0 0 0-7-8.8v2.1a7 7 0 0 1 5 6.7zM4.3 3 3 4.3 7.7 9H3v6h4l5 4v-6.7l4.3 4.3c-.7.5-1.4.9-2.3 1.2v2.1a9 9 0 0 0 3.7-1.8l2 2 1.3-1.3L4.3 3zM12 5 9.9 6.6 12 8.7V5z"/></svg>';
 
 const PREVIEW_MAX = 240;
 const clip = (s: string): string => (s.length > PREVIEW_MAX ? s.slice(0, PREVIEW_MAX - 1) + "…" : s);
@@ -107,6 +112,19 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     setAttr(btn, "title", label);
     setAttr(btn, "aria-label", label);
   };
+
+  // --- sound mute (browser-local) ----------------------------------------
+  let soundBtn: HTMLButtonElement | null = null;
+  const syncSound = (): void => {
+    if (!soundBtn) return;
+    const on = readAlertSoundEnabled();
+    const label = t(on ? "js.alerthist.sound.on" : "js.alerthist.sound.off");
+    setAttr(soundBtn, "aria-pressed", String(!on));
+    setAttr(soundBtn, "aria-label", label);
+    setAttr(soundBtn, "title", label);
+    setAttr(soundBtn, "data-muted", on ? "0" : "1");
+  };
+  const unsubSound = subscribeAlertSoundEnabled(() => syncSound(), win);
 
   // --- requests ------------------------------------------------------------
   const request = async (url: string, method: string, body?: unknown): Promise<LoadResult> => {
@@ -180,7 +198,16 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     const readAll = el("button", "ah-act", t("js.alerthist.read_all"));
     readAll.type = "button";
     readAll.id = "ah-readall";
-    row1.append(el("span", "ah-title", t("js.alerthist.title")), unread, armed, el("span", "ah-sp"), readAll);
+    const mute = el("button", "ah-mute");
+    mute.type = "button";
+    mute.id = "ah-mute";
+    mute.innerHTML = SOUND_ICON_ON + SOUND_ICON_OFF;
+    soundBtn = mute;
+    syncSound();
+    mute.addEventListener("click", () => {
+      writeAlertSoundEnabled(!readAlertSoundEnabled());
+    });
+    row1.append(el("span", "ah-title", t("js.alerthist.title")), unread, armed, el("span", "ah-sp"), mute, readAll);
     const filters = el("div", "ah-filters");
     filters.setAttribute("role", "group");
     filters.setAttribute("aria-label", t("js.alerthist.filters"));
@@ -500,10 +527,11 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
       destroyed = true;
       close(false);
       sync.stop();
+      unsubSound();
       btn.removeEventListener("click", onBtnClick);
       hold?.destroy();
       pop?.remove();
-      pop = list = empty = status = null;
+      pop = list = empty = status = soundBtn = null;
       rows.clear();
     },
   };

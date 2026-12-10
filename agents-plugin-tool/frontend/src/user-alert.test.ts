@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   ALARM_AUTO_STOP_MS,
   ALARM_CADENCE_INTERVAL_MS,
+  ALERT_SOUND_PREF_KEY,
   CALL_USER_TAG_PREFIX,
   CLAIM_SETTLE_MS,
   PLAYED_TTL_MS,
@@ -16,6 +17,9 @@ import {
   formatTopicHash,
   mountUserAlerts,
   parseTopicHash,
+  readAlertSoundEnabled,
+  subscribeAlertSoundEnabled,
+  writeAlertSoundEnabled,
   type AudioContextLike,
   type AudioGainNodeLike,
   type AudioOscillatorNodeLike,
@@ -493,7 +497,45 @@ describe("createAlertSynthesizer", () => {
     synth.dispose();
   });
 
-  it("plays a distinct repeating 3-tone alarm every 4.5s and auto-stops after 120s", () => {
+  it("plays exactly 3 alarm bursts (t=0, 4.5s, 9s) then stops with no pending timers", () => {
+    const clock = new FakeClock();
+    const audio = new FakeAudioContext("running");
+    const synth = createAlertSynthesizer({ createAudioContext: () => audio, timers: clock });
+
+    assert.equal(synth.playAlarm("cap"), true);
+    assert.equal(audio.oscillators.length, 3);
+    clock.advance(ALARM_CADENCE_INTERVAL_MS);
+    assert.equal(audio.oscillators.length, 6);
+    assert.equal(synth.isAlarmPlaying("cap"), true);
+    clock.advance(ALARM_CADENCE_INTERVAL_MS);
+    assert.equal(audio.oscillators.length, 9);
+    assert.equal(synth.isAlarmPlaying("cap"), false);
+    assert.equal(clock.pendingCount(), 0);
+    clock.advance(ALARM_CADENCE_INTERVAL_MS * 10);
+    assert.equal(audio.oscillators.length, 9);
+    synth.dispose();
+  });
+
+  it("honors a custom alarmMaxBursts option", () => {
+    const clock = new FakeClock();
+    const audio = new FakeAudioContext("running");
+    const synth = createAlertSynthesizer({ createAudioContext: () => audio, timers: clock, alarmMaxBursts: 1 });
+    assert.equal(synth.playAlarm("one"), true);
+    assert.equal(audio.oscillators.length, 3);
+    assert.equal(synth.isAlarmPlaying("one"), false);
+    assert.equal(clock.pendingCount(), 0);
+
+    const audio5 = new FakeAudioContext("running");
+    const synth5 = createAlertSynthesizer({ createAudioContext: () => audio5, timers: clock, alarmMaxBursts: 5 });
+    synth5.playAlarm("five");
+    clock.advance(ALARM_CADENCE_INTERVAL_MS * 10);
+    assert.equal(audio5.oscillators.length, 15);
+    assert.equal(clock.pendingCount(), 0);
+    synth.dispose();
+    synth5.dispose();
+  });
+
+  it("plays a distinct repeating 3-tone alarm every 4.5s (capped) and keeps the 120s guard", () => {
     const clock = new FakeClock();
     const audio = new FakeAudioContext("running");
     const synth = createAlertSynthesizer({
@@ -1530,4 +1572,86 @@ describe("mounted relative alert times", () => {
       doc.events.dispatchEvent(new Event("visibilitychange"));
     });
   }
+});
+
+describe("browser-local alert sound preference", () => {
+  function setup(storage = new FakeStorage()) {
+    const clock = new FakeClock();
+    const audio = new FakeAudioContext("running");
+    const target = new EventTarget();
+    const ctl = createUserAlertController({
+      tabId: "tab-sound",
+      now: clock.now,
+      timers: clock,
+      locks: null,
+      storage: null,
+      createChannel: () => null,
+      addStorageListener: () => () => {},
+      isDocumentHidden: () => false,
+      isDocumentFocused: () => true,
+      synthesizer: createAlertSynthesizer({ createAudioContext: () => audio, timers: clock }),
+      soundEnabled: () => readAlertSoundEnabled(storage),
+      subscribeSoundEnabled: (cb) => subscribeAlertSoundEnabled(cb, target, storage),
+      fetchImpl: null,
+    });
+    return { clock, audio, target, storage, ctl };
+  }
+
+  it("defaults to ON when unset or storage throws", () => {
+    assert.equal(readAlertSoundEnabled(new FakeStorage()), true);
+    assert.equal(readAlertSoundEnabled(null), true);
+    const throwing = { getItem: () => { throw new Error("denied"); }, setItem: () => {} };
+    assert.equal(readAlertSoundEnabled(throwing), true);
+  });
+
+  it("muted preference suppresses alarm and normal sound but keeps the visual alert", async () => {
+    const { audio, storage, target, ctl } = setup();
+    writeAlertSoundEnabled(false, storage, target);
+    assert.equal(storage.getItem(ALERT_SOUND_PREF_KEY), "0");
+    await ctl.receiveAlert(sampleAlert({ alert_id: "m-alarm", urgency: "alarm" }));
+    await ctl.receiveAlert(sampleAlert({ alert_id: "m-normal", urgency: "normal" }));
+    assert.equal(audio.oscillators.length, 0);
+    assert.equal(ctl.getActiveAlerts().length, 2);
+    ctl.dispose();
+  });
+
+  it("plays both urgencies when sound is ON", async () => {
+    const { audio, ctl } = setup();
+    await ctl.receiveAlert(sampleAlert({ alert_id: "o-normal", urgency: "normal" }));
+    assert.equal(audio.oscillators.length, 2);
+    await ctl.receiveAlert(sampleAlert({ alert_id: "o-alarm", urgency: "alarm" }));
+    assert.equal(audio.oscillators.length, 5);
+    ctl.dispose();
+  });
+
+  it("muting mid-alarm stops further bursts immediately (same-tab event)", async () => {
+    const { clock, audio, storage, target, ctl } = setup();
+    await ctl.receiveAlert(sampleAlert({ alert_id: "mid", urgency: "alarm" }));
+    assert.equal(audio.oscillators.length, 3);
+    writeAlertSoundEnabled(false, storage, target);
+    clock.advance(ALARM_CADENCE_INTERVAL_MS * 3);
+    assert.equal(audio.oscillators.length, 3);
+    assert.equal(clock.pendingCount(), 0);
+    ctl.dispose();
+  });
+
+  it("cross-tab storage event syncs subscribers and stops an active alarm", async () => {
+    const { clock, audio, storage, target, ctl } = setup();
+    const seen: boolean[] = [];
+    const unsub = subscribeAlertSoundEnabled((v) => seen.push(v), target, storage);
+    await ctl.receiveAlert(sampleAlert({ alert_id: "xtab", urgency: "alarm" }));
+    // Another tab wrote the value: only a native `storage` event reaches this tab.
+    storage.setItem(ALERT_SOUND_PREF_KEY, "0");
+    target.dispatchEvent(Object.assign(new Event("storage"), { key: ALERT_SOUND_PREF_KEY }));
+    assert.deepEqual(seen, [false]);
+    clock.advance(ALARM_CADENCE_INTERVAL_MS * 3);
+    assert.equal(audio.oscillators.length, 3);
+    // Unrelated keys are ignored; unsubscribe detaches.
+    target.dispatchEvent(Object.assign(new Event("storage"), { key: "other" }));
+    assert.deepEqual(seen, [false]);
+    unsub();
+    writeAlertSoundEnabled(true, storage, target);
+    assert.deepEqual(seen, [false]);
+    ctl.dispose();
+  });
 });
