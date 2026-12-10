@@ -552,6 +552,9 @@
         }
       }
     },
+    "261211-bug-sweep127-review-findings": {
+      "registered_at": "2026-12-10T20:57:23Z"
+    },
     "261211-feat-daemon-shutdown-caller-version-guard": {
       "registered_at": "2026-12-10T18:19:02Z"
     }
