@@ -24,8 +24,8 @@ import (
 
 const (
 	StoreName  = "exec-lock-history.db"
-	MaxEntries = 2000
-	Retention  = 48 * time.Hour
+	MaxEntries = 10000
+	Retention  = 7 * 24 * time.Hour
 )
 
 var ErrStoreClosed = errors.New("execution history store is closed")
@@ -55,6 +55,8 @@ type Entry struct {
 	FetchPaths    []string            `json:"fetch_paths"`
 	FetchStatus   *wslock.FetchStatus `json:"fetch_status"`
 	Reason        string              `json:"reason,omitempty"`
+	Tier          string              `json:"tier,omitempty"`
+	BaseCapacity  int                 `json:"base_capacity,omitempty"`
 	Capacity      int                 `json:"capacity,omitempty"`
 	SlotIndex     *int                `json:"slot_index,omitempty"`
 	Slots         []int               `json:"slots,omitempty"`
@@ -116,13 +118,47 @@ func Open(path string, opts ...Option) (*Store, error) {
 	}
 	if version == 0 {
 		if err = s.transaction(func(tx *sql.Tx) error {
-			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL); PRAGMA user_version=1")
+			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL, tier TEXT NOT NULL DEFAULT '', base_capacity INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1")
 			return e
 		}); err != nil {
 			return fail(err)
 		}
 	}
-	rows, err := db.Query("SELECT entry,release_timing FROM lock_history ORDER BY finished_at,attempt_id")
+	// Keep schema 1: older writers name their columns and preserve these additions.
+	if err = s.transaction(func(tx *sql.Tx) error {
+		rows, err := tx.Query("PRAGMA table_info(lock_history)")
+		if err != nil {
+			return err
+		}
+		columns := make(map[string]bool)
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, kind string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			columns[name] = true
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, column := range []struct{ name, definition string }{
+			{"tier", "TEXT NOT NULL DEFAULT ''"},
+			{"base_capacity", "INTEGER NOT NULL DEFAULT 0"},
+		} {
+			if !columns[column.name] {
+				if _, err := tx.Exec("ALTER TABLE lock_history ADD COLUMN " + column.name + " " + column.definition); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	rows, err := db.Query("SELECT entry,release_timing,tier,base_capacity FROM lock_history ORDER BY finished_at,attempt_id")
 	if err != nil {
 		return fail(err)
 	}
@@ -130,12 +166,20 @@ func Open(path string, opts ...Option) (*Store, error) {
 		var raw string
 		var e Entry
 		var release bool
-		if err = rows.Scan(&raw, &release); err == nil {
+		var tier string
+		var baseCapacity int
+		if err = rows.Scan(&raw, &release, &tier, &baseCapacity); err == nil {
 			err = json.Unmarshal([]byte(raw), &e)
 		}
 		if err != nil {
 			_ = rows.Close()
 			return fail(err)
+		}
+		if tier != "" {
+			e.Tier = tier
+		}
+		if baseCapacity > 0 {
+			e.BaseCapacity = baseCapacity
 		}
 		e.ReleaseTiming = release
 		s.entries = append(s.entries, e)
@@ -318,6 +362,12 @@ func merge(old, next Entry) Entry {
 		out.Slots = next.Slots
 	}
 	out.Exclusive = out.Exclusive || next.Exclusive
+	if next.Tier != "" {
+		out.Tier = next.Tier
+	}
+	if next.BaseCapacity > 0 {
+		out.BaseCapacity = next.BaseCapacity
+	}
 	out.JobBreakaway = out.JobBreakaway || next.JobBreakaway
 	if next.Priority == wslock.PriorityUser || out.Priority == "" && next.Priority != "" {
 		out.Priority = next.Priority
@@ -440,7 +490,9 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 		return next[i].AttemptID < next[j].AttemptID
 	})
 	next, dropped := prune(next, s.clock())
-	if len(next) == 0 && len(s.entries) == 0 || reflect.DeepEqual(next, s.entries) {
+	// Only a newly inserted row pruned by itself can leave the store unchanged.
+	// Updating an existing row that is then pruned must commit its deletion.
+	if found < 0 && len(dropped) == 1 && dropped[0].AttemptID == e.AttemptID {
 		return clone(e), false, nil
 	}
 	raw, err := json.Marshal(e)
@@ -448,7 +500,7 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 		return e, false, err
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry) VALUES(?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw)); err != nil {
+		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry,tier,base_capacity) VALUES(?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry,tier=excluded.tier,base_capacity=excluded.base_capacity", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw), e.Tier, e.BaseCapacity); err != nil {
 			return err
 		}
 		return deleteEntries(tx, dropped)
@@ -479,27 +531,6 @@ func deleteEntries(tx *sql.Tx, dropped []Entry) error {
 		}
 	}
 	return nil
-}
-func (s *Store) Clear() (int, error) {
-	s.mu.Lock()
-	changed := false
-	defer func() { s.finish(changed) }()
-	if s.closed {
-		return 0, ErrStoreClosed
-	}
-	n := len(s.entries)
-	if n == 0 {
-		return 0, nil
-	}
-	if err := s.transaction(func(tx *sql.Tx) error { _, err := tx.Exec("DELETE FROM lock_history"); return err }); err != nil {
-		return 0, err
-	}
-	s.entries = nil
-	s.revision++
-	s.ops.Add(1)
-	s.publish()
-	changed = true
-	return n, nil
 }
 func (s *Store) Close() error {
 	s.mu.Lock()

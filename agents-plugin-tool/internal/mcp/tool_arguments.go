@@ -161,6 +161,10 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			if argument == "tier_override" && name == "playbook.render" {
 				continue
 			}
+			// Legacy MCP lane selection is accepted but always uses the default pool.
+			if name == "exec.locked" && argument == "lane" {
+				continue
+			}
 			unknown = append(unknown, argument)
 		}
 		sort.Strings(unknown)

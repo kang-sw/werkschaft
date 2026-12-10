@@ -45,6 +45,7 @@ func (h *leadHarness) controlSubtypes(holder string) []string {
 // reconnected with the mcp_reconnect control and checked with mcp_status;
 // when it is back, nothing restarts and the session shows nothing broken.
 func TestLeadMCPReconnectsInStream(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	h.holders.setControl("mcp_status", "", mcpStatusBody(MCPConnected))
 	id, holder := h.runLead("one")
@@ -74,6 +75,7 @@ func TestLeadMCPReconnectsInStream(t *testing.T) {
 // background task runs the process keeps running, and it restarts on the
 // same backend session at the first idle point with the list empty.
 func TestLeadMCPRestartsAtTheFirstIdlePoint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, refuse, status string }{
 		{name: "error answer", refuse: "Failed to reconnect to " + wsServer, status: MCPFailed},
 		{name: "still failed", status: MCPFailed},
@@ -117,6 +119,7 @@ func TestLeadMCPRestartsAtTheFirstIdlePoint(t *testing.T) {
 // connected again before the task list empties, the empty list restarts
 // nothing.
 func TestLeadMCPServerBackRestartsNothing(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	h.holders.setControl("mcp_reconnect", "Failed to reconnect", "")
 	id, holder := h.runLead("one")
@@ -145,6 +148,7 @@ func TestLeadMCPServerBackRestartsNothing(t *testing.T) {
 // a restart from this machine starts a new process on the same session,
 // which a viewer on another device cannot do.
 func TestLeadMCPRestartsOnceForAServerThatNeverConnects(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	var local, own bool
 	h.opts.Trusted = func(*http.Request) (bool, bool) { return local, own }
@@ -180,6 +184,7 @@ func TestLeadMCPRestartsOnceForAServerThatNeverConnects(t *testing.T) {
 // failure state, in its state and its snapshot, until a turn ends with no
 // failure; a retry shows until the turn's output resumes.
 func TestLeadFailureState(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	retry := jsonLine(map[string]any{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10, "error_status": 529, "error": "overloaded"})

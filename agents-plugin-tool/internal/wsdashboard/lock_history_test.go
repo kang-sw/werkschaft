@@ -76,7 +76,7 @@ func TestLockHistoryWakeCompatibilityAndRevision(t *testing.T) {
 func fmtLockWake(id, event, extra string) string {
 	return `{"domain":"` + id + `","lane":"heavy","event":"` + event + `"` + extra + `}`
 }
-func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
+func TestLockTimelineHostsSlotsAndReadBudget(t *testing.T) {
 	d, p, h, root := lockHistoryFixture(t)
 	_, _ = publishDashboardHolder(t, root, "heavy")
 	d.SetLockProfiles([]string{"builder", "idle-builder"})
@@ -109,7 +109,7 @@ func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
 	if v.Hosts[0].ID != "local" || v.Hosts[1].ID != "builder" || v.Hosts[1].Status != "connected" || v.Hosts[2].Status != "idle" {
 		t.Fatal(v.Hosts)
 	}
-	if len(v.Hosts[0].Slots) != 2 || v.Hosts[0].Slots[0].Key != "default" || v.Hosts[0].Slots[1].Key != "heavy" || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
+	if len(v.Hosts[0].Slots) != 3 || v.Hosts[0].Slots[0].Key != "default" || v.Hosts[0].Slots[1].Key != "heavy" || len(v.Hosts[1].Slots) != 2 || v.Hosts[1].Slots[0].Key != "archive-lane" {
 		t.Fatal(v.Hosts)
 	}
 	_, _ = p.State()
@@ -124,31 +124,14 @@ func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
 		t.Fatal("read budget", ops, h.Ops(), rootBefore, rootAfter, laneBefore, laneAfter)
 	}
 	t.Logf("10 cached GETs: history ops=0, root listings=%d, lane listings=%d, opens=0, reads=0; liveness stats=%d (wrapper counts, no scanner-latency claim)", rootAfter-rootBefore, laneAfter.Listings-laneBefore.Listings, laneAfter.Stats-laneBefore.Stats)
-	// All guards apply to history clear too.
-	if w := lockRequest(d, http.MethodPost, "/api/locks/history/clear", "{}", "127.0.0.1:12", ""); w.Code != 403 {
-		t.Fatal(w.Code)
-	}
-	for _, body := range []string{"null", "[]", `{"unexpected":true}`, "{} {}"} {
-		if w := lockRequest(d, http.MethodPost, "/api/locks/history/clear", body, "127.0.0.1:12", "http://127.0.0.1"); w.Code != 400 {
-			t.Fatal(body, w.Code)
+	// Unknown actions are refused before parsing a lock action body.
+	for _, body := range []string{"{}", "null", `{"unexpected":true}`} {
+		w := lockRequest(d, http.MethodPost, "/api/locks/history/clear", body, "127.0.0.1:12", "http://127.0.0.1")
+		if w.Code != http.StatusNotFound || h.Ops() != ops || p.Revision() != rev {
+			t.Fatalf("removed clear route: %d %s", w.Code, w.Body)
 		}
 	}
-	before, watch := p.Watch()
-	ops = h.Ops()
-	w := lockRequest(d, http.MethodPost, "/api/locks/history/clear", "{}", "127.0.0.1:12", "http://127.0.0.1")
-	if w.Code != 204 || h.Ops() != ops+1 {
-		t.Fatal(w.Code, h.Ops(), ops)
-	}
-	wstestutil.WaitSignal(t, "clear revision", watch)
-	v = get()
-	if v.Revision <= before.Revision || len(v.Active) != 1 || len(v.Queued) != 1 || len(v.History) != 0 {
-		t.Fatal(v)
-	}
-	rev = p.Revision()
-	w = lockRequest(d, http.MethodPost, "/api/locks/history/clear", "", "127.0.0.1:12", "http://127.0.0.1")
-	if w.Code != 204 || h.Ops() != ops+1 || p.Revision() != rev {
-		t.Fatal("empty clear committed", w.Code)
-	}
+
 }
 func TestLockProfilesGlobalReloadHostsInRAM(t *testing.T) {
 	d, p, _, _ := lockHistoryFixture(t)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestTurnInputWhiteboardDirectiveRidesTheAmbientBlockOnce(t *testing.T) {
+	t.Parallel()
 	block := ambientBlock(WorkflowLanguageInstruction("Korean"))
 	lead := &conv{rec: Record{Lead: true, Backend: BackendClaude}, ambient: block}
 
@@ -37,6 +38,7 @@ func TestTurnInputWhiteboardDirectiveRidesTheAmbientBlockOnce(t *testing.T) {
 }
 
 func TestSteerWithDirectiveUnionsFlaggedRecords(t *testing.T) {
+	t.Parallel()
 	lead := &conv{rec: Record{Lead: true}}
 	plain := wsinbox.Record{}
 	flagged := wsinbox.Record{Entry: wsinbox.Entry{WhiteboardFirst: true}}
@@ -55,6 +57,7 @@ func TestSteerWithDirectiveUnionsFlaggedRecords(t *testing.T) {
 }
 
 func TestAmbientWithDirectiveFallsBackToASecondBlock(t *testing.T) {
+	t.Parallel()
 	got := ambientWithDirective("custom ambient", whiteboardFirstDirective)
 	if !strings.HasPrefix(got, "custom ambient\n\n<"+ambientBlockName+">") || strings.Count(got, whiteboardFirstDirective) != 1 {
 		t.Fatalf("ambientWithDirective = %q", got)
@@ -62,6 +65,7 @@ func TestAmbientWithDirectiveFallsBackToASecondBlock(t *testing.T) {
 }
 
 func TestDirectedSteerRequeuesWithoutTheDirective(t *testing.T) {
+	t.Parallel()
 	lead := &conv{rec: Record{Lead: true}}
 	flagged := []wsinbox.Record{{Entry: wsinbox.Entry{WhiteboardFirst: true}}}
 	steer := lead.directedSteer("steer text", flagged, 3)

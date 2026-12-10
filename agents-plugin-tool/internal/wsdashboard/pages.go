@@ -25,7 +25,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -271,7 +271,9 @@ var dashboardStyleFiles = []string{
 	"dashboard-conv-motion.css",
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
+	"dashboard-preview-edit.css",
 	"dashboard-webcard-native.css",
+	"dashboard-preview-track.css",
 	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
@@ -283,6 +285,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
 	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",
@@ -392,6 +395,13 @@ var cardsScriptFiles = []string{
 	"cards-sheet.js",
 	"cards-drag.js",
 	"cards-convo.js", "cards-convo-strip.js", "cards-mount.js",
+}
+
+var previewScriptFiles = []string{
+	"preview.js",
+	"preview-edit-ui.js",
+	"preview-track.js",
+	"preview-edit.js",
 }
 
 var filesScriptFiles = []string{
@@ -583,6 +593,10 @@ type pageAssetsData struct {
 	PreviewScript  template.JS
 	PanelScript    template.JS
 	FilesScript    template.JS
+
+	// CardScrollStoreScript installs the owner in the shell head before frames.
+	CardScrollStoreScript template.JS
+
 	// TerminalScript is the terminal card kind (terminal.js,
 	// window.WsTerm), which only a page that offers terminals carries
 	// (sessionPageData.Terminal).
@@ -678,7 +692,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -802,9 +816,16 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{cardScrollStoreModule, "gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
+	}
+	var cardScrollStoreScript string
+	for _, part := range cardsLeadParts {
+		if part.file == cardScrollStoreModule {
+			cardScrollStoreScript = part.content
+			break
+		}
 	}
 	cardsFragParts, cardsFragJoined, cfErr := readNamedScriptParts(read, cardsScriptFiles, "")
 	if cfErr != nil {
@@ -846,6 +867,8 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
 		tierRoutingScript: string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
 		data: pageAssetsData{
+			CardScrollStoreScript: template.JS(cardScrollStoreScript),
+
 			CSS:                 template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:              template.JS(script),
 			InlineScript:        template.JS(normalizeInlineScript(script)),

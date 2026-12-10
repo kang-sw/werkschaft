@@ -9,6 +9,7 @@ import (
 )
 
 func TestAgentChildManualsUseCheckout(t *testing.T) {
+	t.Parallel()
 	for _, present := range []bool{false, true} {
 		name := "absent"
 		if present {

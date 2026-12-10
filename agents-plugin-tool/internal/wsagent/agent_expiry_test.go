@@ -57,6 +57,7 @@ func (h *harness) card() string {
 }
 
 func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	a, b := settledPair(t, h)
 	card := h.card()
@@ -111,6 +112,7 @@ func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
 }
 
 func TestChildWaitingExpiryRestartsOnActivity(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
 	ap.reply("done")
@@ -142,6 +144,7 @@ func TestChildWaitingExpiryRestartsOnActivity(t *testing.T) {
 
 // An expiring child with an awake descendant is kept.
 func TestChildWaitingWithAnAwakeDescendantIsKept(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "medium", Authority: "workdir-write"})
 	ap.reply("done")
@@ -165,6 +168,7 @@ func TestChildWaitingWithAnAwakeDescendantIsKept(t *testing.T) {
 }
 
 func TestDaemonStartDeletesAnExpiredSubtreeWithoutALoop(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	a, b := settledPair(t, h)
 	card := h.card()
@@ -242,6 +246,7 @@ func (h expiryStartupHost) OpenHostedSlot(dir string) (wsdashboard.HostedSlot, b
 }
 
 func TestHeartbeatExpiryWaitsForStartupRegistration(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	h.runner.Close()
 	writeExpiryBridge(h, clk, 3*day, time.Hour, false)
@@ -287,6 +292,7 @@ func TestHeartbeatExpiryWaitsForStartupRegistration(t *testing.T) {
 }
 
 func TestExpiredAtStartKeepsAncestorAcrossClosedBridge(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		leafAge  time.Duration
@@ -333,6 +339,7 @@ func TestExpiredAtStartKeepsAncestorAcrossClosedBridge(t *testing.T) {
 }
 
 func TestHeartbeatExpiryKeepsAncestorAcrossClosedBridge(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		hasLeaf bool
@@ -404,6 +411,7 @@ func TestHeartbeatExpiryKeepsAncestorAcrossClosedBridge(t *testing.T) {
 }
 
 func TestHeartbeatExpiryRechecksTreeAfterCheckoutRelease(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	h.runner.Close()
 	worktree := releaseTestWorktree(t, h.root)
@@ -489,6 +497,7 @@ func TestExpiredAtStartPicksQuietExpiredSubtrees(t *testing.T) {
 }
 
 func TestChildWaitingExpiryReadsItsConfig(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	if got := NewRunner(Options{Config: cfg}).childWaitingExpiry(); got != DefaultChildWaitingDays*day {
 		t.Fatalf("the default expiry = %v", got)
@@ -509,6 +518,7 @@ func TestChildWaitingExpiryReadsItsConfig(t *testing.T) {
 // fails with a non-errClosed error, expire resets c.expiring so a later
 // heartbeat retries and retires the expired child.
 func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	var logBuf logBuffer
 	h, _ := agentHarness(t, func(o *Options) {

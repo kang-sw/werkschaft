@@ -24,6 +24,8 @@ type CommitOptions struct {
 	Followups []Followup `json:"followups,omitempty"`
 	// Resolves are follow-up ids written under "## Resolves".
 	Resolves []string `json:"resolves,omitempty"`
+	// Trailers are caller-rendered Git trailer lines, appended as the final paragraph.
+	Trailers []string `json:"-"`
 	// ExpectedBranch is the branch the caller believes it is checked out on.
 	// Commit resolves the actual current branch and refuses (no mutation) when
 	// they disagree or when HEAD is detached — the guard against a parallel
@@ -212,6 +214,12 @@ func currentBranch(ctx context.Context, runner Runner, root string) (string, err
 	return strings.TrimSpace(string(out)), nil
 }
 
+// CurrentBranch resolves the short name of the branch HEAD points at. It
+// returns an empty name without an error for a detached HEAD.
+func CurrentBranch(ctx context.Context, runner Runner, root string) (string, error) {
+	return currentBranch(ctx, runner, root)
+}
+
 // implBranchParent returns the parent (merge root) segment of an
 // "impl/<parent>/<stem>" branch, or "" for a rootless "impl/<stem>" or a
 // non-impl branch. It is the wsgit-local twin of internal/mcp's
@@ -305,7 +313,11 @@ func CommitMessage(opts CommitOptions) string {
 	}
 	writeCommitSection(&b, FollowupsHeading, followupLines)
 	writeCommitSection(&b, ResolvesHeading, opts.Resolves)
-	return strings.TrimRight(b.String(), "\n")
+	message := strings.TrimRight(b.String(), "\n")
+	if trailers := trimStrings(opts.Trailers); len(trailers) > 0 {
+		message += "\n\n" + strings.Join(trailers, "\n")
+	}
+	return message
 }
 
 func writeCommitSection(b *strings.Builder, heading string, values []string) {

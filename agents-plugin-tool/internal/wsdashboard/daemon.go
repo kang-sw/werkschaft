@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
@@ -157,6 +158,11 @@ type DaemonOptions struct {
 	// before its session is checked, since the nudge's sender may have
 	// written mail any waiter watches. Nil wakes none.
 	MailWake MailWaker
+	// CommitProvenance answers one batch lookup of commit provenance rows
+	// for the Git drawer's log page (root is the session root, oids the page's
+	// commits). It must not create state and may return nil. Nil disables the
+	// badge.
+	CommitProvenance func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance
 	// Harnesses declares how each registered harness differs on dashboard
 	// surfaces (harness_traits.go), by harness name. Nil registers none, so
 	// no harness has special behavior and the HUD names none.
@@ -285,8 +291,8 @@ type DaemonOptions struct {
 	slotLoginCmd func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	// slotSignInTimeout overrides the slot login timeout in tests.
 	slotSignInTimeout time.Duration
-	// harnessAuthCmd replaces the single-account harness auth CLI binary/args in tests.
-	harnessAuthCmd func(harness string) (string, []string, error)
+	// harnessAuthCmd replaces the default-account harness auth CLI binary/args per login mode in tests.
+	harnessAuthCmd func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	// harnessAuthTimeout overrides the single-account harness auth timeout in tests.
 	harnessAuthTimeout time.Duration
 	// piLoginTimeout overrides the max ephemeral Pi PTY login timeout in tests.
@@ -330,6 +336,9 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	fileWatchOnce sync.Once
+	fileWatches   *fileWatchHub
+
 	liveAssetWatcher wsdevassets.WatchOwner
 	liveAssetsMu     sync.Mutex
 
@@ -538,7 +547,7 @@ type Daemon struct {
 	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)
 	slotSignInTimeout         time.Duration
 	harnessAuth               harnessAuthManager
-	harnessAuthCmd            func(harness string) (string, []string, error)
+	harnessAuthCmd            func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	harnessAuthTimeout        time.Duration
 	piRuntime                 *wspiruntime.Manager
 	onPiRuntimeChanged        func()
@@ -573,6 +582,8 @@ type Daemon struct {
 	broker *broker
 	// mailWake is DaemonOptions.MailWake, nil without one.
 	mailWake MailWaker
+	// commitProvenance is DaemonOptions.CommitProvenance, nil when off.
+	commitProvenance func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance
 	// stats counts the live-update work (stream_stats.go).
 	stats *streamStats
 	// cache holds the renders open streams share (stream_cache.go);
@@ -594,19 +605,23 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD          atomic.Pointer[ExecJobsService]
-	execRev          atomic.Int64
-	lockService      atomic.Pointer[LockService]
-	lockServiceMu    sync.Mutex
-	lockServiceCh    chan struct{}
-	lockHistory      atomic.Pointer[wslockhistory.Store]
-	lockHistoryMu    sync.Mutex
-	lockProfiles     atomic.Pointer[[]string]
-	lockTransferTune lockTransferTuneState
-	localLockLanes   localLockLaneCache
-	lockHistoryLanes lockHistoryLaneCache
-	trackerData      atomic.Int64
-	trackerAnswers   trackerAnswers
+	execHUD              atomic.Pointer[ExecJobsService]
+	execRev              atomic.Int64
+	lockService          atomic.Pointer[LockService]
+	lockServiceMu        sync.Mutex
+	lockServiceCh        chan struct{}
+	lockHistory          atomic.Pointer[wslockhistory.Store]
+	lockHistoryOpenMu    sync.Mutex
+	lockHistoryOpen      func() (*wslockhistory.Store, error)
+	lockHistoryAttempted bool
+	lockHistoryClosed    bool
+	lockHistoryMu        sync.Mutex
+	lockProfiles         atomic.Pointer[[]string]
+	lockTransferTune     lockTransferTuneState
+	localLockLanes       localLockLaneCache
+	lockHistoryLanes     lockHistoryLaneCache
+	trackerData          atomic.Int64
+	trackerAnswers       trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries
@@ -747,6 +762,7 @@ type Daemon struct {
 	holderTrace holderTrace
 	// lockMetrics owns local host handles, history, and the joined sampler loop.
 	lockMetrics *lockMetricsManager
+	selfMetrics *selfMetricsManager
 	// terminals are the shells on holder PTYs the session pages show, nil
 	// unless the holder manager can host them (terminals.go); shell picks a
 	// new one's shell.

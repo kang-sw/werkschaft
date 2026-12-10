@@ -433,3 +433,23 @@
 .rsa-capture-preview p{font-size:13px;color:var(--wb-muted-fg)}
 .rsa-capture-preview img{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;margin:12px 0;border-radius:8px}
 .rsa-capture-preview a{display:inline-block;background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card))}
+
+/* Timeline S range (timeline-range-controller.ts): pointer-transparent overlay on both timelines.
+ * Classic: a #track child before #lane, mirroring the lane inset. Wave2: a #w2Area child after #w2Lanes
+ * at z-index 1, so it paints above lane spans and below diamonds, the sticky ruler and the playhead. */
+.rsa-range { position: absolute; top: 0; bottom: 0; pointer-events: none; --rsa-range-pin: color-mix(in srgb, var(--wb-fg) 62%, transparent); }
+.rsa-range[hidden] { display: none; }
+.rsa-range[data-surface="classic"] { left: var(--rs-track-inset, 0px); right: var(--rs-track-inset, 0px); }
+.rsa-range[data-surface="wave2"] { left: 8px; right: 8px; z-index: 1; }
+.rsa-range * { pointer-events: none; }
+.rsa-range-span { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; transform-origin: left center; will-change: transform; contain: layout paint style; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); }
+.rsa-range[data-state="range-confirmed"] .rsa-range-span { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); }
+.rsa-range-pin { position: absolute; top: 0; bottom: 0; width: 1.5px; margin-left: -.75px; background: var(--rsa-range-pin); }
+/* A bottom tab keeps pins distinct from the playhead's accent top cap. */
+.rsa-range-pin::after { content: ""; position: absolute; bottom: 0; left: -2.25px; width: 6px; height: 6px; border-radius: 3px 3px 0 0; background: var(--rsa-range-pin); }
+.rsa-range:not([data-state="range-confirmed"]) .rsa-range-pin[data-pin="end"],
+.rsa-range:not([data-state="range-confirmed"]) .rsa-range-hint { display: none; }
+.rsa-range-hint { position: absolute; top: 1px; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: var(--wb-tint); color: var(--wb-muted-fg); font: 600 9px/1.3 var(--wb-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rsa-range[data-surface="wave2"] .rsa-range-hint { top: calc(var(--rh) + 2px); }
+.rsa-range[data-busy="true"] .rsa-range-hint { color: var(--wb-fg); }
+.rsa-range[data-busy="true"] .rsa-range-span { opacity: .6; }

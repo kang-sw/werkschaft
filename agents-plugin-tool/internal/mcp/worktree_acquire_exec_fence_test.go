@@ -283,14 +283,17 @@ func TestWorktreeAcquireFenceMatchesJobsThroughSymlinkAlias(t *testing.T) {
 		return err == nil && got.Terminal()
 	})
 
-	resp, err := execjob.Launch(execjob.LaunchOptions{Root: root, WorkingDir: "alias", Cmd: "sleep", Args: []string{"30"}})
+	// The legacy API has no ExtraRoots grant. Treat the symlink alias itself
+	// as the job root, which models a symlinked checkout root while keeping
+	// resolveWorkingDir's outward-symlink guard intact.
+	resp, err := execjob.Launch(execjob.LaunchOptions{Root: alias, Cmd: "sleep", Args: []string{"30"}})
 	if err != nil {
 		t.Fatalf("legacy launch: %v", err)
 	}
 	if got := acquireForTest(t, s, 5, leadA, base, "impl/test/alias-c"); got.Path == candidate {
 		t.Fatalf("acquire reused %s while a legacy job runs there through %s", candidate, alias)
 	}
-	_, _ = execjob.Abort(root, resp.ExecKey)
+	_, _ = execjob.Abort(alias, resp.ExecKey)
 	pollUntil(t, "legacy job to end", func() bool {
 		unfence, err := execjob.FenceLegacyRoot(candidate)
 		if err != nil {
@@ -309,9 +312,9 @@ func TestWorktreeAcquireFenceMatchesJobsThroughSymlinkAlias(t *testing.T) {
 		}); err == nil || !strings.Contains(err.Error(), "being acquired") {
 			t.Errorf("a hosted launch through %s into the claimed candidate = %v, want the fence's refusal", alias, err)
 		}
-		if resp, err := execjob.Launch(execjob.LaunchOptions{Root: root, WorkingDir: "alias", Cmd: "true"}); err == nil || !strings.Contains(err.Error(), "being acquired") {
+		if resp, err := execjob.Launch(execjob.LaunchOptions{Root: alias, Cmd: "true"}); err == nil || !strings.Contains(err.Error(), "being acquired") {
 			if err == nil {
-				_, _ = execjob.ResultWithTimeout(root, resp.ExecKey, 10*time.Second)
+				_, _ = execjob.ResultWithTimeout(alias, resp.ExecKey, 10*time.Second)
 			}
 			t.Errorf("a legacy launch through %s into the claimed candidate = %v, want the fence's refusal", alias, err)
 		}

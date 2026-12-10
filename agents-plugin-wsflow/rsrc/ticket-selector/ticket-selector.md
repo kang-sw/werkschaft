@@ -36,7 +36,11 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
    - Prefer remaining candidates in order: in-progress (`result_present` is
      true and `unresolved_phases` is non-empty); named as prerequisite by
      another ready ticket's `blocked_by` edge (falling back to `related`/
-     `parent` prose when none); then oldest.
+     `parent` prose when none); then oldest. Both `result_present` and
+     `unresolved_phases` reflect only the ticket file in the local board
+     checkout; they do not inspect `### Result` entries that exist only on an
+     unmerged `impl/*` branch, so an in-progress ticket whose latest phase
+     result is still unmerged reads as not yet started there.
    - Before returning the top-ranked candidate, point-resolve via
      `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>", format: "json")`.
      Skip it if `dispatch_blocked` is present and try the next ranked

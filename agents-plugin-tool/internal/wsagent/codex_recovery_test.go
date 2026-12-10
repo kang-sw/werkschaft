@@ -14,6 +14,7 @@ import (
 // mapper must use the durable native identity, not text equality, to avoid
 // repeating it while still recovering a different turn with identical text.
 func TestCodexLeadSyntheticGapDoesNotRepeatPersistedReply(t *testing.T) {
+	t.Parallel()
 	for _, missedTurn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("new-turn-same-text-%t", missedTurn), func(t *testing.T) {
 			h, fake := newCodexLeadHarness(t)

@@ -122,3 +122,16 @@ test('Studio 4-View captions render a four-tile card in compositor order; malfor
 test('edited source remains LF and below 40 KiB', () => {
   assert.ok(Buffer.byteLength(source) < 40960); assert.ok(!source.includes('\r'));
 });
+
+test('range attachment port reports acceptance after staging or capacity rejection', () => {
+  for (const shared of [0, 7, 8]) {
+    const h = fixture({ shared }), replies = [];
+    h.message({ url }, { ports: [{ postMessage: accepted => {
+      replies.push(accepted);
+      assert.equal(h.ctx.imgs.length, accepted ? 1 : 0);
+      assert.equal(h.drafts, accepted ? 1 : 0);
+    } }] });
+    assert.deepEqual(replies, [shared < 8]);
+    assert.equal(h.sends, 0);
+  }
+});

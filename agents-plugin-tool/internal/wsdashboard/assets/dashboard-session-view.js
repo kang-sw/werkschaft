@@ -59,7 +59,7 @@
   function saveSessionView() {
     if (shell || !sessionViewReady) return;
     if (window.WsCards && window.WsCards.snapshotView) window.WsCards.snapshotView();
-    try { if (window.WsCards && window.WsCards.exportViewState) window.sessionStorage.setItem("ws.dashboard.card-scroll.v1", JSON.stringify(window.WsCards.exportViewState())); } catch (e) { /* optional tab-local reading state */ }
+    if (window.WsCardScrollStore) window.WsCardScrollStore.flush();
     boardOffsetSave();
     boardReadingSave();
     var panes = {};
@@ -177,5 +177,8 @@
       sessionViewReady = true;
     });
   }
-  if (!shell) window.addEventListener("pagehide", saveSessionView);
+  if (!shell) {
+    window.addEventListener("pagehide", saveSessionView);
+    doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "hidden") saveSessionView(); });
+  }
   if (framed) window.wsSaveSessionView = saveSessionView;

@@ -41,6 +41,7 @@ func policyRunner(backends map[string]BackendRegistration) *Runner {
 // parity change shows as a table edit. A backend that declares nothing keeps
 // the zero policy.
 func TestBuiltinBackendPolicyTable(t *testing.T) {
+	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	for _, tc := range []struct {
 		backend   string
@@ -59,7 +60,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},
 		{backend: BackendCodex, live: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true},
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "danger-full-access"},
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
@@ -93,6 +94,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 // TestBuiltinRegistrationPolicyIsNotShared: the floor's policy maps are
 // copied on every read, so a caller cannot edit a built-in's behavior.
 func TestBuiltinRegistrationPolicyIsNotShared(t *testing.T) {
+	t.Parallel()
 	first := BuiltinBackendRegistrations()
 	first[BackendClaude].Permission.NativeModes[PermissionFull] = "mutated"
 	first[BackendClaude].Permission.LegacyModes["plan"] = PermissionFull
@@ -112,6 +114,7 @@ func TestBuiltinRegistrationPolicyIsNotShared(t *testing.T) {
 // gets the behavior it declares, and a built-in name carries none that its
 // registration does not declare.
 func TestRegisteredPolicyDrivesCommonCode(t *testing.T) {
+	t.Parallel()
 	fixture := &policyBackend{resume: "fixture --resume"}
 	runner := policyRunner(map[string]BackendRegistration{
 		"fixture": {
@@ -198,6 +201,7 @@ func TestRegisteredPolicyDrivesCommonCode(t *testing.T) {
 // TestNativeModeAdmission: a backend reserves a native mode to the user
 // through nativeModeAdmitter; agy keeps its bypass rule and ignores the rest.
 func TestNativeModeAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := &policyBackend{}
 	for _, tc := range []struct {
 		name    string
@@ -231,6 +235,7 @@ func TestNativeModeAdmission(t *testing.T) {
 // TestTerminalSessionAdoption: what a takeover carries over is the backend's
 // own rule, table-driven across the built-in terminal backends.
 func TestTerminalSessionAdoption(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		backend string
 		want    Record
@@ -263,8 +268,9 @@ func builtinLifecycle(backend string) LifecyclePolicy {
 // literal expectations; wsdashboard's own fixture (testHarnessTraits) mirrors
 // these because that package cannot import this one.
 func TestBuiltinDashboardTraits(t *testing.T) {
+	t.Parallel()
 	want := wsdashboard.HarnessTraitSet{
-		BackendClaude: {PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
+		BackendClaude: {PreserveDefaultLoginEnv: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
 		BackendCodex:  {SeparateFiveHourHistory: true, ReplayClientName: "codex"},
 		BackendAgy:    {ReplayClientName: "agy"},
 		BackendWerk:   {ReplayClientName: "ws-werk"},
@@ -296,6 +302,7 @@ func TestBuiltinDashboardTraits(t *testing.T) {
 
 // TestBuiltinConnectionPolicy pins every built-in's connection declaration.
 func TestBuiltinConnectionPolicy(t *testing.T) {
+	t.Parallel()
 	type conn struct {
 		named        bool
 		bridge       string
@@ -333,6 +340,7 @@ func TestBuiltinConnectionPolicy(t *testing.T) {
 // mailbox tools), reading the snapshot first and the resolver only for a
 // non-lead record that has none.
 func TestDelegatesThroughDaemon(t *testing.T) {
+	t.Parallel()
 	claude := BuiltinConnection(BackendClaude).DelegatesThroughDaemon
 	if !claude(Record{Backend: BackendClaude, Lead: true}, nil) || !claude(Record{Backend: BackendClaude, Profile: AgentWorkerProfile(BackendClaude)}, nil) {
 		t.Error("a hosted Claude lead or agent.spawn child keeps no native subagent tool")
@@ -348,6 +356,7 @@ func TestDelegatesThroughDaemon(t *testing.T) {
 // from the harness name come from the registration, so a fixture backend under
 // any name gets them and a built-in name registered without them gets none.
 func TestResidualPolicyDrivesCommonCode(t *testing.T) {
+	t.Parallel()
 	runner := policyRunner(map[string]BackendRegistration{
 		"fixture": {Backend: &policyBackend{}, Lifecycle: LifecyclePolicy{
 			NoWorkerCompactionSteer: true, WorkerSessionState: true, ExecReadTools: true,
@@ -385,6 +394,7 @@ func TestResidualPolicyDrivesCommonCode(t *testing.T) {
 // TestBuiltinResidualPolicyInterfaces pins which built-in declares the
 // extension-bridge compaction and the audit adapter, with literal expectations.
 func TestBuiltinResidualPolicyInterfaces(t *testing.T) {
+	t.Parallel()
 	if h, a := (&claudeMapper{}).newAudit("s"); h != BackendClaude || a == nil {
 		t.Errorf("claude audit = %q %v", h, a)
 	}
@@ -397,6 +407,7 @@ func TestBuiltinResidualPolicyInterfaces(t *testing.T) {
 // view relies on for its default harness (its first entry, which was a Claude
 // preference before the view stopped naming a harness).
 func TestTierHarnessesLeadWithClaude(t *testing.T) {
+	t.Parallel()
 	if got := TierHarnesses(); len(got) == 0 || got[0] != BackendClaude {
 		t.Fatalf("TierHarnesses = %v, want %s first", got, BackendClaude)
 	}
@@ -409,6 +420,7 @@ func TestTierHarnessesLeadWithClaude(t *testing.T) {
 // retired Pi, every built-in and registered extra, while TierHarnesses (graph
 // validation) still names Pi so stored pi.* routes keep loading.
 func TestTierSelectableHarnessesOmitRetiredPi(t *testing.T) {
+	t.Parallel()
 	got := TierSelectableHarnesses(map[string]BackendRegistration{"extension": {}})
 	if slices.Contains(got, BackendPi) || !slices.Contains(got, BackendPiRPC) || !slices.Contains(got, "extension") || got[0] != BackendClaude {
 		t.Fatalf("TierSelectableHarnesses = %v, want built-ins and extension without %s", got, BackendPi)
@@ -426,6 +438,7 @@ func TestTierSelectableHarnessesOmitRetiredPi(t *testing.T) {
 // TestRunnerPolicyAccessorsMatchTheRegistryCopy pins the per-name accessors to
 // the full registry copy they stand in for on hot paths.
 func TestRunnerPolicyAccessorsMatchTheRegistryCopy(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Backends: BuiltinBackendRegistrations()}}
 	for name, reg := range r.BackendRegistrations() {
 		life, ok := r.BackendLifecycle(name)

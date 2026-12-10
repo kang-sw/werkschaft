@@ -3,7 +3,6 @@ package wsdashboard
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -11,17 +10,6 @@ import (
 
 	"golang.org/x/net/html"
 )
-
-func TestDesktopTitlebarUpdates(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node unavailable")
-	}
-	out, err := exec.Command(node, "testdata/titlebar.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("titlebar updates: %v: %s", err, out)
-	}
-}
 
 func TestDesktopTitlebarFallbackTemplates(t *testing.T) {
 	for _, name := range []string{"login-gate", "companion-rig-studio"} {

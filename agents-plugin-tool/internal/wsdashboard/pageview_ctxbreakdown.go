@@ -26,7 +26,7 @@ const (
 
 // ctxSliceKeys order the bar, donut and legend; the injected prompt precedes
 // gray base. Prompt and other slices appear only when they have tokens.
-var ctxSliceKeys = []string{"ws_prompt", "base", "ws", "file", "exec", "agent", "mailbox", "other"}
+var ctxSliceKeys = []string{"ws_prompt", "compaction", "base", "ws", "file", "exec", "agent", "mailbox", "other"}
 
 // CtxBreakdownView is the popover's chart: Available is false without byte
 // telemetry, so only the numeric summary and a note show.
@@ -51,7 +51,7 @@ func ctxBreakdownView(b *wslive.ContextBreakdown) *CtxBreakdownView {
 		return nil
 	}
 	v := &CtxBreakdownView{}
-	vals := map[string]int64{"ws_prompt": b.WSPrompt, "ws": b.WS, "file": b.File, "exec": b.Exec, "agent": b.Agent, "mailbox": b.Mailbox, "other": b.Other, "base": b.Base}
+	vals := map[string]int64{"ws_prompt": b.WSPrompt, "compaction": b.Compaction, "ws": b.WS, "file": b.File, "exec": b.Exec, "agent": b.Agent, "mailbox": b.Mailbox, "other": b.Other, "base": b.Base}
 	for _, k := range ctxSliceKeys {
 		v.Total += max(vals[k], 0)
 	}
@@ -60,7 +60,7 @@ func ctxBreakdownView(b *wslive.ContextBreakdown) *CtxBreakdownView {
 	}
 	v.Available = true
 	for _, k := range ctxSliceKeys {
-		if (k == "other" || k == "ws_prompt") && vals[k] <= 0 {
+		if (k == "other" || k == "ws_prompt" || k == "compaction") && vals[k] <= 0 {
 			continue
 		}
 		v.Rows = append(v.Rows, CtxRow{Key: k, Tokens: max(vals[k], 0)})
@@ -157,6 +157,8 @@ func ctxCategoryLabel(lang, key string) string {
 	switch key {
 	case "ws_prompt":
 		return wsi18n.T(lang, "band.ctx.bd.ws_prompt")
+	case "compaction":
+		return wsi18n.T(lang, "band.ctx.bd.compaction")
 	case "ws":
 		return wsi18n.T(lang, "band.ctx.bd.ws")
 	case "file":
@@ -256,6 +258,24 @@ func pctText(tokens int64, pct int) string {
 	return strconv.Itoa(pct) + "%"
 }
 
+// clampCtxBreakdown fits the injected prompt and the compaction carryover into
+// the remainder the ring categories leave: ws_prompt is capped first, then
+// compaction, and base takes what is left (never negative). Unknown tokens keep
+// the reported figures.
+func clampCtxBreakdown(b *wslive.ContextBreakdown, tokens *int64, injectedPromptBytes int) {
+	if tokens != nil && *tokens > 0 {
+		used := b.WS + b.File + b.Exec + b.Agent + b.Mailbox + b.Other
+		rem := max(*tokens-used, 0)
+		b.WSPrompt = 0
+		if injectedPromptBytes > 0 {
+			b.WSPrompt = min((int64(injectedPromptBytes)+2)/4, rem)
+		}
+		b.Compaction = max(min(b.Compaction, rem-b.WSPrompt), 0)
+		b.Base = rem - b.WSPrompt - b.Compaction
+	}
+	b.HasData = b.HasData || b.WSPrompt > 0 || b.Compaction > 0
+}
+
 // withCtxBreakdown is snap with the daemon's active-window breakdown attached
 // to its context usage. The snapshot may be shared and cached, so the change
 // is made on copies. A ring with no tracked window (an external adapter's)
@@ -268,15 +288,7 @@ func withCtxBreakdown(snap *wslive.Snapshot, ringDir string, injectedPromptBytes
 	if b == nil {
 		b = &wslive.ContextBreakdown{}
 	}
-	if snap.Usage.Context.Tokens != nil && *snap.Usage.Context.Tokens > 0 {
-		used := b.WS + b.File + b.Exec + b.Agent + b.Mailbox + b.Other
-		rem := max(*snap.Usage.Context.Tokens-used, 0)
-		if injectedPromptBytes > 0 {
-			b.WSPrompt = min((int64(injectedPromptBytes)+2)/4, rem)
-		}
-		b.Base = rem - b.WSPrompt
-		b.HasData = b.HasData || b.WSPrompt > 0
-	}
+	clampCtxBreakdown(b, snap.Usage.Context.Tokens, injectedPromptBytes)
 	s, u, c := *snap, *snap.Usage, *snap.Usage.Context
 	c.Breakdown = b
 	u.Context = &c

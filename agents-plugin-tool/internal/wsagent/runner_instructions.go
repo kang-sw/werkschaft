@@ -24,11 +24,11 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // manuals summary index when present (also omitted under
 // PlaybookNoRepoContextMarker). It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
-	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, toolCatalog...)
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", toolCatalog...)
 	return path, err
 }
 
-func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, int, error) {
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch string, toolCatalog ...string) (string, int, error) {
 	if rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
 		data := []byte(strings.TrimSpace(system) + "\n")
@@ -84,6 +84,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
 		parts = append(parts, hostedAsyncWaitGuidance)
 	}
+	if scratch != "" {
+		parts = append(parts, scratch)
+	}
 	for _, catalog := range toolCatalog {
 		if text := strings.TrimSpace(catalog); text != "" {
 			parts = append(parts, text)
@@ -126,11 +129,11 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 // prompt says what a `/lead-*` reference is, and the manual it carries is
 // the only copy it is told to read.
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
-	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands)
+	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands, "")
 	return path, err
 }
 
-func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool) (string, int, error) {
+func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string) (string, int, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
 	text := hostedLeadCronGuidance + " "
@@ -173,6 +176,9 @@ Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>,
 Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.`
 			}
 		}
+	}
+	if scratch != "" {
+		text += "\n\n" + scratch
 	}
 	path := filepath.Join(dir, "instructions.md")
 	data := []byte(text + "\n")

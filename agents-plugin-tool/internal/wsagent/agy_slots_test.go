@@ -25,6 +25,7 @@ func envValues(env []string, name string, fold bool) []string {
 }
 
 func TestAgyLaunchArgsDefaultVsNamedSlot(t *testing.T) {
+	t.Parallel()
 	pre := []string{"node", "agy.js"}
 	home := filepath.Join(t.TempDir(), "slot")
 
@@ -48,6 +49,7 @@ func TestAgyLaunchArgsDefaultVsNamedSlot(t *testing.T) {
 }
 
 func TestAgyEnvDefaultVsNamedSlot(t *testing.T) {
+	t.Parallel()
 	base := []string{"PATH=/bin", "HOME=/home/u", "USERPROFILE=/home/u", "Agy_Cli_Force_File_Token_Storage=0"}
 
 	def := agyEnv(StartSpec{Env: base})
@@ -82,6 +84,7 @@ func TestAgyEnvDefaultVsNamedSlot(t *testing.T) {
 }
 
 func TestAgyApplySlotEnvWindowsCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	env := []string{"Path=C:\\bin", "agy_cli_force_file_token_storage=0", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=false"}
 	got := agyApplySlotEnv(env, `C:\slots\work`, true)
 	if vals := envValues(got, agyFileTokenStorageEnv, true); !slices.Equal(vals, []string{"1"}) {
@@ -101,6 +104,7 @@ func TestAgyApplySlotEnvWindowsCaseInsensitive(t *testing.T) {
 }
 
 func TestAgyStallLogDirFollowsSlot(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	slotHome := filepath.Join(tmp, "slots", "agy", "work")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(tmp, wscred.AccountSlotsFileName))
@@ -139,6 +143,7 @@ func TestAgyStallLogDirFollowsSlot(t *testing.T) {
 }
 
 func TestAgyLaunchArgsStripsWindowsExtendedPrefix(t *testing.T) {
+	t.Parallel()
 	args := agyLaunchArgs([]string{"agy"}, StartSpec{
 		AccountConfigDir: `\\?\C:\Users\me\.cache\ws\dashboard\slots\agy\work`,
 	})
@@ -232,6 +237,7 @@ func checkAgySlotFixture(t *testing.T, home string, files map[string]string) {
 }
 
 func TestAgyEphemeralSlotAuthSeedIsolation(t *testing.T) {
+	t.Parallel()
 	home, files := agySlotFixture(t)
 	state := t.TempDir()
 	spec := StartSpec{Ephemeral: true, AccountConfigDir: home, ephemeralStateDir: state}
@@ -284,6 +290,7 @@ func TestAgyEphemeralSlotAuthSeedIsolation(t *testing.T) {
 }
 
 func TestAgyEphemeralSlotAuthSeedGuards(t *testing.T) {
+	t.Parallel()
 	home, files := agySlotFixture(t)
 	for _, spec := range []StartSpec{
 		{AccountConfigDir: home},

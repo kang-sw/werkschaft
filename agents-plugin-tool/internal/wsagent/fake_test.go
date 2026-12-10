@@ -429,7 +429,8 @@ type harness struct {
 // suiteBackend is the backend the runner suite's profiles name and the fake
 // is registered under; TestRunnerSuiteOnPi runs the suite again with pi.
 // A profile written with "backend":"@other" names the backend left
-// unregistered. Tests in this package never run in parallel.
+// unregistered. Tests that change this default run serially; parallel tests
+// read it after serial tests and their cleanup finish.
 var suiteBackend = BackendClaude
 
 func otherBackend() string {

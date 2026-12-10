@@ -39,6 +39,7 @@ func catalogTurn(uuid, version string, commands []string) []string {
 // it and the offered list drops it; a daemon that rejoins the process
 // rebuilds the capabilities from the held stream.
 func TestLeadCapabilitiesFromItsInit(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
@@ -97,6 +98,7 @@ func TestLeadCapabilitiesFromItsInit(t *testing.T) {
 // gave before its version was known loses the commands of items the
 // resolved profile grades unsupported.
 func TestLeadOffersNoCommandOfAnUnsupportedItem(t *testing.T) {
+	t.Parallel()
 	h := newCatalogLeadHarness(t, &HarnessProfile{Oldest: "2.1.322", Newest: "2.1.326", Entries: []CapabilityEntry{
 		{Item: ItemCompaction, Grade: GradeUnsupported},
 	}})
@@ -119,6 +121,7 @@ func TestLeadOffersNoCommandOfAnUnsupportedItem(t *testing.T) {
 // profile (Pi today) shows no capabilities, demotes nothing and hides no
 // command, whatever version its process reports.
 func TestProfilelessBackendStaysHandleOnly(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	if h.opts.Backends[BackendClaude].Catalog != nil || h.opts.Backends[BackendPi].Catalog != nil {
 		t.Fatal("the harness registers no profile")

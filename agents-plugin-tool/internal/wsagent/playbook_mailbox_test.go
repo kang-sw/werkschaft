@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		for _, disabled := range []bool{false, true} {
 			name := backend + "/interactive"
@@ -75,6 +76,7 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 }
 
 func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		t.Run(backend, func(t *testing.T) {
 			original := builtinProfile(t, AgentWorkerProfile(backend))
@@ -113,6 +115,7 @@ func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
 }
 
 func TestHostedAsyncWaitGuidanceDeduplicatesWrappedProtocol(t *testing.T) {
+	t.Parallel()
 	system := strings.ReplaceAll(hostedAsyncWaitGuidance, " job or child", " job or\nchild")
 	rec := Record{Parent: &ParentRef{ReplyID: "parent"}}
 	path, err := composeInstructions(t.TempDir(), rec, Profile{}, PermissionReadOnly, system, "", "")
@@ -129,6 +132,7 @@ func TestHostedAsyncWaitGuidanceDeduplicatesWrappedProtocol(t *testing.T) {
 }
 
 func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: t.TempDir(), WSKey: "child", Parent: &ParentRef{ReplyID: "parent", Kind: ParentLead}}
 	baseSteer := "Never use the native `Agent` tool. " + hostedSpawnSteer
 

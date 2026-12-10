@@ -175,18 +175,6 @@ func TestMemoRouteCapsTrimmedTextAtEightThousandBytes(t *testing.T) {
 	}
 }
 
-func TestMemoScript(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	harness, err := os.ReadFile("testdata/memo_test.cjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runNode(t, "memo panel", string(harness))
-}
-
 func TestGlobalMemoSSEBroadcastAndFallbackMigration(t *testing.T) {
 	// 1. File-fallback mode (meta == nil): 1-time idempotent merge from legacy
 	// <dir>/memos/*.json into <dir>/global-memos.json without deleting legacy files.

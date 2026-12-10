@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain selects the canonical dev checkout independently of legacy caller
@@ -76,7 +77,14 @@ func runTestMain(m *testing.M) int {
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
 	defer cleanupTestTemplates()
-	return m.Run()
+	code := m.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if sweeps, renders := DrainBackground(ctx); sweeps != 0 || renders != 0 {
+		fmt.Fprintf(os.Stderr, "TestMain: background drain expired: sweeps=%d renders=%d\n", sweeps, renders)
+		return 1
+	}
+	return code
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
@@ -433,11 +441,12 @@ func TestKeyedScopeGatesRestrictedTools(t *testing.T) {
 	if !strings.Contains(deniedTier, "tool not available") {
 		t.Fatalf("leaf key not rejected for config.tune: %s", deniedTier)
 	}
-	deniedShow := callToolOnce(t, server, 4, "config.list", map[string]any{
+	allowedShow := callToolOnce(t, server, 4, "config.list", map[string]any{
 		"session_key": leafKey,
 	})
-	if !strings.Contains(deniedShow, "tool not available") {
-		t.Fatalf("leaf key not rejected for config.list: %s", deniedShow)
+	var listed response
+	if err := json.Unmarshal([]byte(allowedShow), &listed); err != nil || listed.Error != nil || toolIsError(t, allowedShow) {
+		t.Fatalf("leaf config.list read: %s", allowedShow)
 	}
 
 	// Read-only runtime/cache discovery is permitted for a leaf scope.
@@ -463,7 +472,7 @@ func TestKeyedScopeGatesRestrictedTools(t *testing.T) {
 func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_MCP_ALLOWED_TOOLS", "runtime.read,config.list")
+	t.Setenv("WS_MCP_ALLOWED_TOOLS", "runtime.read,config.tune")
 
 	server := NewServer(root, "test")
 	ordinaryToolInventory(t, server)
@@ -486,13 +495,13 @@ func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 		t.Fatalf("allowlist+leaf wrongly rejected runtime.read: %s", allowedInfo)
 	}
 
-	// config.list is allowlisted but DENIED by the leaf scope. The keyed gate
+	// config.tune is allowlisted but DENIED by the leaf scope. The keyed gate
 	// must still reject it — the allowlist cannot regain it.
-	deniedShow := callToolOnce(t, server, 4, "config.list", map[string]any{
+	deniedShow := callToolOnce(t, server, 4, "config.tune", map[string]any{
 		"session_key": leafKey,
 	})
 	if !strings.Contains(deniedShow, "tool not available") {
-		t.Fatalf("allowlist let leaf-denied config.list through: %s", deniedShow)
+		t.Fatalf("allowlist let leaf-denied config.tune through: %s", deniedShow)
 	}
 }
 

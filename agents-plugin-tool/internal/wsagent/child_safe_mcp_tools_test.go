@@ -33,6 +33,7 @@ var testMutatingAndExcludedWSTools = []string{
 }
 
 func TestChildSafeWSToolsAllowlist(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, name := range ChildSafeWSTools {
 		if !wsToolPattern.MatchString(name) {
@@ -49,7 +50,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 	for _, want := range []string{
 		"fs.read", "fs.grep", "fs.list", "fs.glob",
 		"doc", "path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
-		"config.resolve_agent", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
+		"config.resolve_agent", "config.get", "config.list", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
 		"git.status", "git.merge_base", "git.merge_plan", "api.list", "project_tree", "runtime.read", "compact",
 		"review.marker", "agent.spawn_playbook",
 		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.recipients", "todo.list", "todo.read", "todo.add",
@@ -67,6 +68,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 }
 
 func TestCodexChildSafeMCPToolsConfig(t *testing.T) {
+	t.Parallel()
 	workerProfile := builtinProfile(t, AgentWorkerProfile(BackendCodex))
 	for _, level := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 		t.Run(string(level), func(t *testing.T) {
@@ -144,6 +146,7 @@ func TestCodexChildSafeMCPToolsConfig(t *testing.T) {
 }
 
 func TestClaudeChildSafeMCPToolsArgs(t *testing.T) {
+	t.Parallel()
 	workerProfile := builtinProfile(t, AgentWorkerProfile(BackendClaude))
 
 	t.Run("read-only", func(t *testing.T) {
@@ -224,11 +227,73 @@ func TestClaudeChildSafeMCPToolsArgs(t *testing.T) {
 	})
 }
 
+func TestReadOnlyScratchMCPApprovals(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, backend := range []string{BackendClaude, BackendCodex} {
+			t.Run(backend+map[bool]string{false: "-without-scratch", true: "-with-scratch"}[enabled], func(t *testing.T) {
+				spec := StartSpec{
+					Profile:         builtinProfile(t, AgentWorkerProfile(backend)),
+					PermissionLevel: PermissionReadOnly,
+					WSMCP:           &MCPCommand{Command: "/unused"},
+					MCPSession:      &MCPSession{URL: "http://127.0.0.1:9999/mcp/session"},
+					ScratchWrites:   enabled,
+				}
+				want := len(ChildSafeWSTools)
+				if enabled {
+					want += 2
+				}
+				if backend == BackendClaude {
+					rules := claudeAllowedRules(spec)
+					if len(rules) != len(spec.Profile.Tools)+want {
+						t.Fatalf("rules=%v", rules)
+					}
+					for _, name := range []string{"fs.edit", "fs.write"} {
+						if slices.Contains(rules, claudeMCPToolName(ReservedMCPServer, name)) != enabled {
+							t.Fatalf("scratch=%v rules=%v", enabled, rules)
+						}
+					}
+				} else {
+					ws := codexThreadConfigWithDisabledMCP(spec, nil)["mcp_servers"].(map[string]any)["ws"].(map[string]any)
+					tools := ws["tools"].(map[string]any)
+					if len(tools) != want {
+						t.Fatalf("tools=%v", tools)
+					}
+					for _, name := range []string{"fs.edit", "fs.write"} {
+						entry, exists := tools[name]
+						if exists != enabled {
+							t.Fatalf("scratch=%v tools=%v", enabled, tools)
+						}
+						if exists && entry.(map[string]any)["approval_mode"] != "approve" {
+							t.Fatal(entry)
+						}
+					}
+				}
+			})
+		}
+	}
+	t.Run("profile-intersection", func(t *testing.T) {
+		spec := StartSpec{
+			Profile:         Profile{WSTools: []string{"fs.read", "fs.edit"}},
+			PermissionLevel: PermissionReadOnly,
+			WSMCP:           &MCPCommand{}, MCPSession: &MCPSession{URL: "http://127.0.0.1:9999/mcp/session"},
+			ScratchWrites: true,
+		}
+		if rules := claudeAllowedRules(spec); slices.Contains(rules, claudeMCPToolName(ReservedMCPServer, "fs.write")) {
+			t.Fatal(rules)
+		}
+		tools := codexThreadConfig(spec)["mcp_servers"].(map[string]any)["ws"].(map[string]any)["tools"].(map[string]any)
+		if _, exists := tools["fs.write"]; exists {
+			t.Fatal(tools)
+		}
+	})
+}
+
 // TestReadOnlyChildrenMaySpawnPlaybookOnly: a read-only Claude or Codex child
 // is admitted agent.spawn_playbook (its authority is capped at read-only by the
 // spawn gate) while every write, commit, ticket, worktree, and raw-spawn tool
 // stays excluded.
 func TestReadOnlyChildrenMaySpawnPlaybookOnly(t *testing.T) {
+	t.Parallel()
 	const tool = "agent.spawn_playbook"
 	claudeSpec := StartSpec{
 		Root:            "/work",
@@ -269,6 +334,7 @@ func TestReadOnlyChildrenMaySpawnPlaybookOnly(t *testing.T) {
 }
 
 func TestCodexThreadConfigJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	cfg := codexThreadConfig(StartSpec{
 		Root:            "/work",
 		Profile:         builtinProfile(t, AgentWorkerProfile(BackendCodex)),
@@ -302,6 +368,7 @@ func TestCodexThreadConfigJSONRoundTrip(t *testing.T) {
 // tickets.sage_gate and tickets.sage_stamp, so every agent.spawn child lists
 // them; the pi worker, mini-lead, and child-safe loadouts never do.
 func TestAgentWSToolsListSageGateAndStamp(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"tickets.sage_gate", "tickets.sage_stamp"} {
 		if !slices.Contains(AgentWSTools, name) {
 			t.Errorf("AgentWSTools lacks %s", name)

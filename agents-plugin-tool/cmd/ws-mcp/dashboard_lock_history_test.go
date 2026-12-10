@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -32,11 +33,8 @@ func TestHostedLockedFenceRouteHistory(t *testing.T) {
 	link.locks.Store(f.projection)
 	link.hosted.Store(f.h)
 	d.SetLockService(link)
-	history := openLockHistory(filepath.Join(f.root, "history"), d, io.Discard)
-	if history == nil {
-		t.Fatal("history unavailable")
-	}
-	defer history.Close()
+	registerLockHistory(filepath.Join(f.root, "history"), d)
+	defer d.CloseLockHistory()
 	f.lockFinished = d.RecordLockFinished
 	first := f.launch(t, "stdin", "", "build")
 	f.entered(t, first.ID)
@@ -61,10 +59,22 @@ func TestHostedLockedFenceRouteHistory(t *testing.T) {
 	if response.Code != 204 {
 		t.Fatal(response.Code, response.Body.String())
 	}
+	historyRows := func() []wslockhistory.Entry {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/locks", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		w := httptest.NewRecorder()
+		d.Handler().ServeHTTP(w, req)
+		var view struct{ History []wslockhistory.Entry }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
+			t.Fatalf("history: %d %s", w.Code, w.Body)
+		}
+		return view.History
+	}
 	var finished execjob.HostedView
 	wstestutil.Wait(t, "operator fence terminal view and history", func() (bool, string) {
 		finished, err = f.h.Get("lead", first.ID)
-		rows := history.Snapshot().Entries
+		rows := historyRows()
 		return err == nil && finished.Terminal() && finished.LockOutcome == wslock.OutcomeFenced && len(rows) == 1 && rows[0].Outcome == wslock.OutcomeFenced, fmt.Sprintf("view=%+v rows=%+v err=%v", finished, rows, err)
 	})
 	// The real controller's release wake, when delivered twice, still merges with
@@ -80,7 +90,7 @@ func TestHostedLockedFenceRouteHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows := history.Snapshot().Entries
+	rows := historyRows()
 	if len(rows) != 1 || rows[0].Outcome != "fenced" || rows[0].StartedAt != finished.StartedAt+1 {
 		t.Fatal(rows)
 	}

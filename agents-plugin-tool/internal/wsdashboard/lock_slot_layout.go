@@ -20,7 +20,7 @@ type lockHistoryLaneCache struct {
 }
 
 func (d *Daemon) lockHistoryLaneCapacities() map[string]map[string]int {
-	h := d.lockHistory.Load()
+	h := d.lockHistoryStore()
 	c := &d.lockHistoryLanes
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -59,7 +59,7 @@ func (c *lockHistoryLaneCache) reduce(h *wslockhistory.Store, snapshot wslockhis
 }
 
 func (d *Daemon) lockHistorySnapshot() (wslockhistory.Snapshot, map[string]map[string]int) {
-	h := d.lockHistory.Load()
+	h := d.lockHistoryStore()
 	if h == nil {
 		return wslockhistory.Snapshot{}, nil
 	}
@@ -84,11 +84,13 @@ func (d *Daemon) cachedLocalLockLanes() map[string]int {
 }
 
 type lockSlotLayout struct {
-	capacities map[string]map[string]int
+	localCurrent map[string]int
+	bases        map[string]map[string]int
+	capacities   map[string]map[string]int
 }
 
 func newLockSlotLayout() *lockSlotLayout {
-	return &lockSlotLayout{capacities: map[string]map[string]int{}}
+	return &lockSlotLayout{bases: map[string]map[string]int{}, capacities: map[string]map[string]int{}}
 }
 func (l *lockSlotLayout) noteLane(host, lane string, capacity int) {
 	if lane == "" {
@@ -129,13 +131,6 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 	for lane, capacity := range configured {
 		layout.noteLane(lockMetricsLocalHost, lane, capacity)
 	}
-	liveLocal := map[string]bool{}
-	noteLocal := func(lane string) {
-		liveLocal[lane] = true
-		if norm, err := wslock.NormalizeLane(lane); err == nil {
-			liveLocal[norm] = true
-		}
-	}
 	active := []lockTimelineItem{}
 	item := func(host, id, lane, state string, capacity, slot int, slots []int, exclusive, breakaway bool) lockTimelineItem {
 		a := lockTimelineItem{HostID: host, AttemptID: id, Lane: lane, Slot: lane, State: state,
@@ -159,16 +154,15 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 	}
 	for _, lane := range s.Lanes {
 		layout.noteLane(lockMetricsLocalHost, lane.Name, lane.Capacity)
-		noteLocal(lane.Name)
 		for _, raw := range lane.Holders {
-			noteLocal(raw.Lane)
+			layout.noteBase(lockMetricsLocalHost, raw.Lane, raw.BaseCapacity)
 			a := item(lockMetricsLocalHost, raw.Domain, raw.Lane, "running", raw.Capacity, raw.Slot, raw.Slots, raw.Exclusive, raw.JobBreakaway)
+			a.Tier = raw.Tier
 			if raw.Liveness != wslock.Dead {
 				active = append(active, a)
 			}
 		}
 		for _, raw := range lane.Waiters {
-			noteLocal(raw.Lane)
 			layout.noteLane(lockMetricsLocalHost, raw.Lane, raw.Capacity)
 		}
 	}
@@ -182,28 +176,41 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 			for lane, raw := range snapshots {
 				if wslock.ValidateLane(lane) == nil {
 					var snapshot struct {
-						Capacity int `json:"capacity"`
+						Capacity     int `json:"capacity"`
+						BaseCapacity int `json:"base_capacity,omitempty"`
 					}
 					_ = json.Unmarshal(raw, &snapshot)
 					layout.noteLane(host, lane, snapshot.Capacity)
+					layout.noteBase(host, lane, snapshot.BaseCapacity)
 				}
 			}
 		}
 		for _, raw := range remote.Attempts {
+			if layout.bases[host][raw.Lane] == 0 {
+				layout.noteBase(host, raw.Lane, raw.BaseCapacity)
+			}
 			a := item(host, raw.Domain, raw.Lane, raw.State, raw.Capacity, raw.Slot, raw.Slots, raw.Exclusive, raw.JobBreakaway)
+			a.Tier = raw.Tier
 			if raw.State != "queued" {
 				active = append(active, a)
 			}
 		}
 	}
+	// Capture current local sources before retained history expands the layout.
+	// assignLockSlots also expands for concurrently active holders lacking indices.
+	activeCount := map[string]int{}
+	for _, a := range active {
+		if a.HostID == lockMetricsLocalHost {
+			activeCount[a.Lane]++
+			layout.noteLane(a.HostID, a.Lane, activeCount[a.Lane])
+		}
+	}
+	layout.localCurrent = map[string]int{}
+	for lane, capacity := range layout.capacities[lockMetricsLocalHost] {
+		layout.localCurrent[lane] = capacity
+	}
 	for host, lanes := range history {
 		for lane, capacity := range lanes {
-			if host == lockMetricsLocalHost {
-				norm, err := wslock.NormalizeLane(lane)
-				if !liveLocal[lane] && configured[lane] == 0 && (err != nil || !liveLocal[norm] && configured[norm] == 0) {
-					continue
-				}
-			}
 			layout.noteLane(host, lane, capacity)
 		}
 	}
@@ -290,4 +297,26 @@ func assignLockSlots(active []lockTimelineItem, layout *lockSlotLayout) {
 		}
 		markUsed(a.HostID, a.Lane, idx)
 	}
+}
+
+func (l *lockSlotLayout) noteBase(host, lane string, base int) {
+	if base <= 0 {
+		return
+	}
+	if host == "" {
+		host = lockMetricsLocalHost
+	}
+	if l.bases[host] == nil {
+		l.bases[host] = map[string]int{}
+	}
+	l.bases[host][lane] = base
+}
+
+// A retained spelling may predate lane normalization.
+func (l *lockSlotLayout) localBaseline(lane string) int {
+	capacity := l.localCurrent[lane]
+	if norm, err := wslock.NormalizeLane(lane); err == nil {
+		capacity = max(capacity, l.localCurrent[norm])
+	}
+	return capacity
 }

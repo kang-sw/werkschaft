@@ -101,15 +101,17 @@ func TestCompanionPackClipV2ValidationIKPin(t *testing.T) {
 }
 
 func TestCompanionClipV2AdditiveReflex(t *testing.T) {
- for _, step := range []string{
-  `["reflex","blink","off"]`, `["ik","hand_r",["pin"]]`,
-  `["prop","phone",["detach"]]`, `["look","camera"]`,
- } {
-  _, err := validateCompanionClipV2([]byte(`{"schema":"ws-companion-clip/v2","key":"test","blend":"add","steps":[`+step+`]}`), "")
-  if strings.Contains(step, "reflex") {
-   if err != nil { t.Fatal(err) }
-  } else if err == nil || !strings.Contains(err.Error(), "forbidden with blend add") {
-   t.Fatalf("step %s: error %v", step, err)
-  }
- }
+	for _, step := range []string{
+		`["reflex","blink","off"]`, `["ik","hand_r",["pin"]]`,
+		`["prop","phone",["detach"]]`, `["look","camera"]`,
+	} {
+		_, err := validateCompanionClipV2([]byte(`{"schema":"ws-companion-clip/v2","key":"test","blend":"add","steps":[`+step+`]}`), "")
+		if strings.Contains(step, "reflex") {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "forbidden with blend add") {
+			t.Fatalf("step %s: error %v", step, err)
+		}
+	}
 }

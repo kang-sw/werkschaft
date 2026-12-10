@@ -10,7 +10,11 @@ func (s *Store) scheduleRetention() {
 	s.mu.Lock()
 	over := s.total > s.limits.TotalBytes
 	s.mu.Unlock()
-	if (over || s.segments.rawSize() > s.limits.EffectiveRawBytes()) && !s.retentionStalled() {
+	rawOver := s.segments.rawSize() > s.limits.EffectiveRawBytes()
+	if !rawOver {
+		s.rawCapReported = false // the RAW cap episode ended
+	}
+	if (over || rawOver) && !s.retentionStalled() {
 		s.retentionPending = true
 	}
 }
@@ -40,10 +44,9 @@ func (s *Store) retentionPass() {
 	if !s.inventoryReady || !s.retentionStarted {
 		return
 	}
-	wasStalled := s.retentionStalled()
 	s.retentionStall = nil
 	s.retentionPending = false
-	s.retentionPasses++
+	s.retentionPasses.Add(1)
 	progress := false
 	s.mu.Lock()
 	infos := make([]*sessionInfo, 0, len(s.sessions))
@@ -135,12 +138,20 @@ func (s *Store) retentionPass() {
 			}
 		}
 	}
-	if raw := s.segments.rawSize(); raw > s.limits.EffectiveRawBytes() && !wasStalled {
-		s.logf("RAW cap: %d bytes remain above the %d-byte target; protected or unavailable segments are kept", raw, s.limits.EffectiveRawBytes())
+	// One line per episode: a continuous span above target. Rearms, sweeps
+	// and backoff passes that leave RAW above target do not repeat it.
+	if raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes(); raw <= target {
+		s.rawCapReported = false
+	} else if !s.rawCapReported {
+		s.rawCapReported = true
+		s.logf("RAW cap: %d excess bytes (%d total vs %d target); protected or unavailable segments are kept", raw-target, raw, target)
 	}
 	s.mu.Lock()
 	total := s.total
 	s.mu.Unlock()
+	for _, info := range infos {
+		s.refreshCandidateFloor(info)
+	}
 	if !progress && total <= s.limits.TotalBytes && s.segments.rawSize() > s.limits.EffectiveRawBytes() {
 		s.stallRetention(states)
 	}

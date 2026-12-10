@@ -326,6 +326,7 @@ var (
 )
 
 func TestAgyStallCutoffAfterPromptWithNoMainHeader(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog(agyGlogHeader(r.boundary.Add(-10*time.Second), 9))
 	r.fireSilence(stallTimeout)
@@ -346,6 +347,7 @@ func TestAgyStallCutoffAfterPromptWithNoMainHeader(t *testing.T) {
 // firing that raced the completion does not cut, though the log shows no
 // header since.
 func TestAgyStallCutoffToolCompletionSuppressesTheCut(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.out(agyToolStartLine)
 	r.until("the pending tool call", func(c *conv) bool { return c.modelWaitPending == 1 })
@@ -364,6 +366,7 @@ func TestAgyStallCutoffToolCompletionSuppressesTheCut(t *testing.T) {
 // header, logged outside the skew window before the late receipt: no
 // boundary from the receipt, so no cut.
 func TestAgyStallCutoffLateDeliveredToolCompletionNeverCuts(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.out(agyToolStartLine)
 	r.until("the pending tool call", func(c *conv) bool { return c.modelWaitPending == 1 })
@@ -400,6 +403,7 @@ func (r *stallRig) expectNoBoundaryNoCut(what string) {
 // The first request of a process: a monitor header verifies the format,
 // but until the log shows a main header no firing cuts.
 func TestAgyStallCutoffMonitorHeaderAloneNeverCuts(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.monitorOnlyLog()
 	r.fireSilence(stallTimeout)
@@ -467,6 +471,7 @@ func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 }
 
 func TestAgyStallCutoffMainHeaderReArmsWithoutRetry(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog(agyGlogHeader(r.boundary.Add(5*time.Second), 9))
 	before := r.silenceTimers()
@@ -485,6 +490,7 @@ func TestAgyStallCutoffMainHeaderReArmsWithoutRetry(t *testing.T) {
 // The long tool-call generation the owner protected: headers, then agent
 // text, then silence longer than the timeout.
 func TestAgyStallCutoffContentAfterBoundaryNeverCuts(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog(agyGlogHeader(r.boundary.Add(2*time.Second), 9))
 	r.clock.advance(3 * time.Second)
@@ -509,6 +515,7 @@ func TestAgyStallCutoffContentAfterBoundaryNeverCuts(t *testing.T) {
 // An automatic continue starts a fresh window: the earlier request's header
 // does not count, and silence with no new header cuts.
 func TestAgyStallCutoffContinueStartsAFreshWindow(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	// The first attempt had headers, then failed in band; agy's failure
 	// line takes the unchanged in-band path with its 11-minute drain.
@@ -541,6 +548,7 @@ func TestAgyStallCutoffContinueStartsAFreshWindow(t *testing.T) {
 }
 
 func TestAgyStallCutoffSteerKeepsTheBoundaryAndItsHeader(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog(agyGlogHeader(r.boundary.Add(5*time.Second), 9))
 	r.clock.advance(30 * time.Second)
@@ -561,6 +569,7 @@ func TestAgyStallCutoffSteerKeepsTheBoundaryAndItsHeader(t *testing.T) {
 // Neither request has headers: a steer one second before the original
 // deadline restarts the timer, so the cut comes one full timeout later.
 func TestAgyStallCutoffSteerNearTheDeadlineRestartsTheTimer(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog()
 	r.advanceSilence(stallTimeout-time.Second, 0)
@@ -576,6 +585,7 @@ func TestAgyStallCutoffSteerNearTheDeadlineRestartsTheTimer(t *testing.T) {
 // A mail steered into the running turn restarts the timer as an inbox
 // steer does.
 func TestAgyStallCutoffMailSteerRestartsTheTimer(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog()
 	r.advanceSilence(stallTimeout-time.Second, 0)
@@ -627,6 +637,7 @@ func (r *stallRig) expectSteerRestart(before int) {
 // A background command that outlived an earlier turn completes during the
 // next one: it is not a pending call of this turn, so the boundary stays.
 func TestAgyStallCutoffBackgroundCompletionKeepsTheBoundary(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.out(agyBgStartLine, agyTextLine, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"`+agyPromptIDs(r.h, r.holder)[0]+`"}`)
 	eventually(t, "idle with a background task", func() bool {
@@ -647,6 +658,7 @@ func TestAgyStallCutoffBackgroundCompletionKeepsTheBoundary(t *testing.T) {
 }
 
 func TestAgyStallCutoffUnknownLogDoesNotCut(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.fireSilence(stallTimeout)
 	r.fireSilence(stallTimeout)
@@ -662,6 +674,7 @@ func TestAgyStallCutoffUnknownLogDoesNotCut(t *testing.T) {
 }
 
 func TestAgyStallCutoffPendingToolAndApprovalPause(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.baseLog()
 	if !r.armed() {
@@ -681,6 +694,7 @@ func TestAgyStallCutoffPendingToolAndApprovalPause(t *testing.T) {
 }
 
 func TestAgyStallCutoffOffKeepsFallback(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
 	r.baseLog()
 	if r.silenceTimers() != 0 || r.armed() {
@@ -693,6 +707,7 @@ func TestAgyStallCutoffOffKeepsFallback(t *testing.T) {
 }
 
 func TestAgyStallCutoffZeroTimeoutNeverArms(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 0, 3, map[string]string{wsconfig.ItemAgyStallLogCheck: "true"})
 	r.baseLog()
 	r.timers.mu.Lock()
@@ -710,6 +725,7 @@ func TestAgyStallCutoffZeroTimeoutNeverArms(t *testing.T) {
 }
 
 func TestAgyFrameTraceOnAddsGODEBUGCaptureAndCutoffMarker(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, map[string]string{wsconfig.ItemAgyHTTP2FrameTrace: "true"})
 	want := filepath.Join(wsdashboard.SessionDir(r.h.dir, r.id), AgyFrameLogName)
 	r.h.holders.mu.Lock()
@@ -742,6 +758,7 @@ func TestAgyFrameTraceOnAddsGODEBUGCaptureAndCutoffMarker(t *testing.T) {
 // current setting: a process spawned without a capture gets none after the
 // knob turns on, and one spawned with it keeps it after the knob turns off.
 func TestAgyFrameTraceMarkerFollowsTheRunningHolder(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	resolver := wsconfig.NewResolver(r.h.opts.Config, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemAgyHTTP2FrameTrace, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -781,6 +798,7 @@ func TestAgyFrameTraceMarkerFollowsTheRunningHolder(t *testing.T) {
 // went out, and while the holder holds it the conversation's loop still
 // answers; the note lands once the holder answers.
 func TestAgyFrameTraceMarkerNeverDelaysTheInterrupt(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, map[string]string{wsconfig.ItemAgyHTTP2FrameTrace: "true"})
 	release := make(chan struct{})
 	var once sync.Once
@@ -825,6 +843,7 @@ func TestAgyFrameTraceMarkerNeverDelaysTheInterrupt(t *testing.T) {
 }
 
 func TestAgyFrameTraceOffAddsNeither(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 3, nil)
 	r.h.holders.mu.Lock()
 	spec := r.h.holders.holders[r.holder].spec
@@ -838,6 +857,7 @@ func TestAgyFrameTraceOffAddsNeither(t *testing.T) {
 }
 
 func TestWithGODEBUGAppendsToExistingSettings(t *testing.T) {
+	t.Parallel()
 	if got := withGODEBUG([]string{"A=1"}, "http2debug=2"); !slices.Equal(got, []string{"A=1", "GODEBUG=http2debug=2"}) {
 		t.Fatalf("fresh = %q", got)
 	}

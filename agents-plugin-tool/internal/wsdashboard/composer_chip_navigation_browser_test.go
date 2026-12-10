@@ -1,0 +1,57 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"regexp"
+	"testing"
+)
+
+func TestComposerMentionBodyNavigatesAndOnlyRemoveDeletes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	js := string(mustAsset(t, "dashboard.js"))
+	click := regexp.MustCompile(`(?s)  // --- clicks: delegated.*?\n  doc.addEventListener\("click", function \(e\) \{.*?\n  \}\);`).FindString(js)
+	if click == "" {
+		t.Fatal("missing delegated chip actions")
+	}
+	runNode(t, "composer mention navigation", `
+var bad=[],jumps=[],handler,ibadge=null,gmenu=null,live=false;
+function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(label+': '+JSON.stringify(got));}
+function El(tag){this.tagName=tag.toUpperCase();this.children=[];this.attrs={};this.events={};this.className='';}
+El.prototype.setAttribute=function(k,v){this.attrs[k]=String(v);};
+El.prototype.getAttribute=function(k){return this.attrs[k]||null;};
+El.prototype.appendChild=function(n){n.parentNode=this;this.children.push(n);return n;};
+El.prototype.addEventListener=function(k,fn){this.events[k]=fn;};
+El.prototype.hasAttribute=function(k){return k in this.attrs;};
+El.prototype.contains=function(el){for(var n=el;n;n=n.parentNode)if(n===this)return true;return false;};
+El.prototype.closest=function(s){var sels=s.split(',').map(function(x){return x.trim();});for(var n=this;n;n=n.parentNode){for(var sel of sels){var m=/^\[([^\]]+)\]$/.exec(sel);if(m&&m[1] in n.attrs)return n;if(sel[0]==='.'&&n.className.split(' ').includes(sel.slice(1)))return n;if(sel.toUpperCase()===n.tagName)return n;}}return null;};
+El.prototype.click=function(){if(this.events.click)this.events.click();var e={type:'click',button:0,target:this,preventDefault:function(){this.defaultPrevented=true;}};conversationBoardActivate(e);handler(e);};
+Object.defineProperty(El.prototype,'textContent',{get:function(){return this._text||'';},set:function(v){this._text=v;this.children=[];}});
+var doc={createElement:function(t){return new El(t);},createTextNode:function(t){var n=new El('#text');n.textContent=t;return n;},addEventListener:function(k,fn){handler=fn;}};
+var cimgs=null,closeRequests=[],bselections=[];
+var cchips=new El('div'),bmentions=[{topic:'plan',id:'07',text:'one\n two'},{topic:'계획 "<&',id:'3',entry:'e8',text:'old version'},{topic:'plan',text:'topic only'}],wpicks=[],wconsoles=[],voiceInput=false;
+function chipList(){return [];}function topicNotes(){return [];}function topicNoteEntries(){return [];}function inBoard(){return false;}function wsT(k){return k;}
+function inlineEditor(){return null;}
+var window={getSelection:function(){return {isCollapsed:true};}};
+function entriesBox(){return null;}function region(){return null;}
+function effectJump(topic,id){jumps.push([topic,id]);}
+`+dashboardFuncs(t, "canInlineVoicePin", "syncVoicePin", "wbTopicTarget", "mentionNav", "applyChipNav", "renderChips", "renderSelectionChips", "conversationBoardActivate", "pendingComposerNav", "isSelectionPendingNav")+click+`
+var original=JSON.stringify(bmentions);renderChips();
+var chip=cchips.children[0],open=chip.children[0],remove=chip.children[1];
+check('separate native buttons preserve keyboard activation',[open.tagName,open.type,remove.tagName,remove.type],['BUTTON','button','BUTTON','button']);
+check('only small remove carries deletion action',[open.getAttribute('data-unmchip'),remove.getAttribute('data-unmchip'),remove.textContent],[null,'0','×']);
+check('full excerpt stays title, compact text stays visible',[chip.title,open.children[1].textContent],['one\n two','one two']);
+open.click();cchips.children[1].children[0].click();cchips.children[2].children[0].click();
+check('body routes item, immutable entry first, and topic through existing ID-chip path',jumps,[['topic-706c616e','item-7'],['topic-eab384ed9a8d20223c26','e8'],['topic-706c616e','topic-706c616e']]);
+check('navigation never mutates held mention payloads',JSON.stringify(bmentions),original);
+// Delegation also sees clicks on the body's child text, never a remove.
+handler({target:open.children[0]});check('body descendants cannot delete',bmentions.length,3);
+remove.click();check('only × removes one mention in order',bmentions.map(function(m){return m.text;}),['old version','topic only']);
+check('removal does not navigate',jumps.length,3);
+check('remove index follows repaint',cchips.children[0].children[1].getAttribute('data-unmchip'),'0');
+process.stdout.write(bad.join('\n'));
+`)
+}

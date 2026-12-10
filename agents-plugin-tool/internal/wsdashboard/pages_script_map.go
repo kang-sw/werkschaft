@@ -31,6 +31,8 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = usageScriptFiles
 	case "cards.js":
 		files = cardsScriptFiles
+	case "preview.js":
+		files = previewScriptFiles
 	case "files.js":
 		files = filesScriptFiles
 	case "dashboard-companion.js":

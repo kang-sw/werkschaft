@@ -10,6 +10,7 @@ import (
 // lookup: each asked id the child index holds answers its parent's reply
 // id, whichever parent kind; an unknown id is absent.
 func TestAgentParentsReadsTheLiveChildIndex(t *testing.T) {
+	t.Parallel()
 	r := &Runner{childrenIndex: map[ParentRef]map[string]bool{
 		{Kind: ParentLead, ReplyID: "lead1"}:         {"w1": true, "w2": true},
 		{Kind: ParentConversation, ReplyID: "conv9"}: {"w3": true},
@@ -27,6 +28,7 @@ func TestAgentParentsReadsTheLiveChildIndex(t *testing.T) {
 // parent's reply id is omitted when empty, and an older descriptor without
 // it reads as before.
 func TestHolderSessionParentIsAdditive(t *testing.T) {
+	t.Parallel()
 	b, _ := json.Marshal(holderSession{Kind: holderKindAgentWorker, ReplyID: "w1"})
 	if string(b) != `{"kind":"agent-worker","reply_id":"w1"}` {
 		t.Fatalf("descriptor without a parent = %s", b)

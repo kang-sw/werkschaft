@@ -205,9 +205,9 @@ func TestSplitFramedPage(t *testing.T) {
 		t.Errorf("boot %+v", out.Boot)
 	}
 	want := map[string]string{
-		"wpsession":      `<span class="wp-session-chip" id="wpsession"><b>x</b><br>y</span>`,
+		"wpsession":        `<span class="wp-session-chip" id="wpsession"><b>x</b><br>y</span>`,
 		"composer-harness": `<div class="harness-trigger" id="composer-harness"><div><input id="z"></div></div>`,
-		"wbonly":         `<button id="wbonly" aria-pressed="false">w</button>`,
+		"wbonly":           `<button id="wbonly" aria-pressed="false">w</button>`,
 	}
 	for id, s := range want {
 		if out.Slots[id] != s {

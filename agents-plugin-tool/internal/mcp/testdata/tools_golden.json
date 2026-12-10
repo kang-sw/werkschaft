@@ -75,7 +75,7 @@
     "inputSchema": {
       "properties": {
         "agenda_updates": {
-          "description": "Self-only map: key -\u003e null (clear) or {value, merge?} (wrap plain values in {value: ...}).",
+          "description": "Self-only map: key -\u003e null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).",
           "type": "object"
         },
         "format": {
@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
+    "description": "Heavy jobs; fast: exec.shell/run. Defaults: run/local; profile=SSH. hold: remote/local. sync_mode: profile-only. Paths=root-relative; fetch_dest needs fetch_paths; sync_excludes=globs. timeout_sec=0..604800 (0 off); exclusive=all slots when needed; priority=user jumps waiters; job_breakaway=Windows; cmd=shell; exe=direct.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -843,9 +843,6 @@
         },
         "job_breakaway": {
           "type": "boolean"
-        },
-        "lane": {
-          "type": "string"
         },
         "max_bytes": {
           "type": "number"
@@ -1084,7 +1081,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Basename glob; supports single-level {a,b} alternation.",
+          "description": "Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go).",
           "type": "string"
         },
         "limit": {
@@ -1192,7 +1189,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional basename glob; supports single-level {a,b} alternation.",
+          "description": "Optional basename glob; supports {a,b}, comma lists, and !negation.",
           "type": "string"
         },
         "path": {
@@ -2858,6 +2855,18 @@
         "last": {
           "type": "integer"
         },
+        "limit": {
+          "description": "Default 20, max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Default 16384 (1024..65536); panel/entry uncapped.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Item page start; default 0.",
+          "type": "integer"
+        },
         "panel": {
           "type": "string"
         },
@@ -2883,7 +2892,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "Topic items default open."
         },
         "text": {
           "type": "string"
@@ -4235,7 +4245,7 @@
           "type": "string"
         },
         "command": {
-          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once.",
+          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
           "properties": {
             "cwd": {
               "type": "string"
@@ -5747,7 +5757,7 @@
           "type": "string"
         },
         "payload": {
-          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.",
+          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.",
           "type": "object"
         },
         "session_id": {

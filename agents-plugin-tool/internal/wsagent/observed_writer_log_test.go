@@ -77,6 +77,7 @@ func TestObservedLiveWriterBurstUsesHeldLogAndCloses(t *testing.T) {
 }
 
 func TestObservedLiveWriterSeedRequiresCompleteSegments(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []string{"", wslive.ObservedLogName, wslive.ObservedLogPreviousName} {
 		t.Run("unreadable_"+broken, func(t *testing.T) {
 			dir := t.TempDir()

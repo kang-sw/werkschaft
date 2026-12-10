@@ -13,6 +13,7 @@ function readAssetSource(pkg, name) {
     'wsdashboard/usage.css': ['pages.go', 'usageStyleFiles'],
     'wsdashboard/usage.js': ['pages.go', 'usageScriptFiles'],
     'wsdashboard/cards.js': ['pages.go', 'cardsScriptFiles'],
+    'wsdashboard/preview.js': ['pages.go', 'previewScriptFiles'],
     'wsdashboard/files.js': ['pages.go', 'filesScriptFiles'],
     'wswhiteboard/page.css': ['render_assets.go', 'pageStyleFiles'],
     'wswhiteboard/stream.js': ['render_assets.go', 'pageStreamFiles'],

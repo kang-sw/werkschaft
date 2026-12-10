@@ -870,3 +870,44 @@ func TestPollPrunesExpiredSessionsOnTheHourlyTick(t *testing.T) {
 		t.Fatalf("default prune tick = %v", sessionPruneEveryDefault)
 	}
 }
+
+func TestRunCacheGCScratchRegistryLiveness(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		ended, stale, corrupt, keep bool
+	}{
+		{"live", false, false, false, true},
+		{"ended", true, false, false, false},
+		{"stopped", false, true, false, false},
+		{"corrupt", false, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			state := filepath.Join(root, dirName)
+			id := "scratchsession"
+			wsstate.ForgetScratchOccupancy(id)
+			t.Cleanup(func() { wsstate.ForgetScratchOccupancy(id) })
+			path := filepath.Join(wsstate.ScratchRootDir(root), id)
+			gcFile(t, filepath.Join(path, "data"), "hello", gcDays(8))
+			gcTouch(t, path, gcDays(8))
+			reg := Registration{ReplyID: id, Project: "/elsewhere", HeartbeatAt: stampFor(gcTestNow)}
+			if tc.stale {
+				reg.HeartbeatAt = stampFor(gcTestNow.Add(-gcDays(1)))
+			}
+			if tc.ended {
+				reg.EndedAt = stampFor(gcTestNow)
+			}
+			if err := WriteRegistration(state, reg); err != nil {
+				t.Fatal(err)
+			}
+			if tc.corrupt {
+				gcFile(t, filepath.Join(SessionDir(state, "broken"), registrationFileName), "{bad", 0)
+			}
+			d := &Daemon{dir: state, stop: make(chan struct{})}
+			d.runCacheGC(gcTestConfig())
+			if got := gcPresent(path); got != tc.keep {
+				t.Fatalf("present=%v want %v", got, tc.keep)
+			}
+		})
+	}
+}

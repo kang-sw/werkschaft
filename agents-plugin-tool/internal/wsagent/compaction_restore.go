@@ -5,12 +5,14 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // renderPendingNote resolves the marker at the last possible point before a
 // send. The marker stays in compactNote until that send succeeds, so a failed
 // send retries with newly read state.
-func (c *conv) renderPendingNote(note string) string {
+func (c *conv) renderPendingNote(note string) (rendered string) {
+	defer func() { c.measurePendingCompactionNote(note, rendered) }()
 	c.pendingNoteDelivered = nil
 	if tail, ok := strings.CutPrefix(note, leadStartStateMarker); ok {
 		rec := c.record()
@@ -29,6 +31,9 @@ func (c *conv) renderPendingNote(note string) string {
 	case strings.HasPrefix(note, restartRestoreMarker):
 		cause, tail = RestoreRestart, strings.TrimPrefix(note, restartRestoreMarker)
 	default:
+		if strings.HasPrefix(note, "<ws-restore cause=\"compaction\"") {
+			return new(wscompact.MailProjection).Project(note)
+		}
 		return note
 	}
 	rec := c.record()
@@ -51,6 +56,12 @@ func (c *conv) renderPendingNote(note string) string {
 	}
 	if cause == RestoreCompaction && c.installedCatalogHash != "" {
 		bundle = wscompact.DedupToolCatalog(bundle, c.installedCatalogHash)
+	}
+	if cause == RestoreCompaction && c.scratchWrites {
+		scratch := c.r.scratchBinding(rec)
+		if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); scratch.Enabled() && ok && n > wsstate.ScratchWarnBytes {
+			bundle = insertBeforeRestoreClose(bundle, fmt.Sprintf("Scratchpad `%s` uses approximately %.1f GiB; remove files no longer needed.", scratch.SessionDir(), float64(n)/(1<<30)))
+		}
 	}
 	bundle = insertBeforeRestoreClose(bundle, c.r.CollectionRestoreState(rec.ReplyID))
 	if c.installedWhiteboardGuidance {

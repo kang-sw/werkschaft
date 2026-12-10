@@ -11,6 +11,7 @@ import (
 )
 
 func TestIsRecordMiss(t *testing.T) {
+	t.Parallel()
 	yes := func() bool { return true }
 	no := func() bool { return false }
 	boom := func() bool { t.Fatal("dirExists must not run"); return false }
@@ -33,6 +34,7 @@ func neverTransient(error) bool { return false }
 // A read that misses once while the session dir exists succeeds once the
 // record is published inside the budget.
 func TestReadRecordRetryingMissThenPublish(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	missed := make(chan struct{})
 	published := make(chan struct{})
@@ -60,6 +62,7 @@ func TestReadRecordRetryingMissThenPublish(t *testing.T) {
 
 // A record that is never written reads not-found within the miss budget.
 func TestReadRecordRetryingPersistentMissBounded(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	start := time.Now()
 	_, err := readRecordRetrying(dir, wsstate.ReadFileOnce, neverTransient, nil)

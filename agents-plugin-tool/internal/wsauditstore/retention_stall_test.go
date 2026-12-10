@@ -32,7 +32,7 @@ func stalledRetentionFixture(t *testing.T) (*Store, *fakeClock, *syncBuffer) {
 func retentionPassCount(t *testing.T, s *Store) uint64 {
 	t.Helper()
 	var n uint64
-	windowWriter(t, s, func() error { n = s.retentionPasses; return nil })
+	windowWriter(t, s, func() error { n = s.retentionPasses.Load(); return nil })
 	return n
 }
 
@@ -158,7 +158,8 @@ func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
 				windowWriter(t, s, func() error { s.limits.Retention += time.Hour; return nil })
 				flush(t, s)
 			} else {
-				// An inventory change in another session reopens the stall.
+				// An unsealed-only new session and its deletion both have zero
+				// freeze candidates, so each can re-latch without a full pass.
 				mustAppend(t, s, sourced("other", 1, wsaudit.KindToolResult))
 				flush(t, s)
 				start = retentionPassCount(t, s)
@@ -167,7 +168,11 @@ func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
 				}
 				flush(t, s)
 			}
-			assertRetentionPassDelta(t, s, start, 1)
+			want := uint64(1)
+			if trigger == "delete" {
+				want = 0
+			}
+			assertRetentionPassDelta(t, s, start, want)
 		})
 	}
 }
@@ -194,6 +199,18 @@ func TestRetentionStallAgeDeadlineFromFakeClock(t *testing.T) {
 		return nil
 	})
 	clock.Advance(due.Sub(clock.Now()) - time.Nanosecond)
+	flush(t, s) // the jump crosses the safety backoff, but not the age deadline
+	assertRetentionPassDelta(t, s, start, 1)
+	if raw, zip := retentionHasSeq(s, "past", 1); raw || !zip {
+		t.Fatal("backoff evicted the archive at exact age equality")
+	}
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(due) {
+			return fmt.Errorf("backoff did not re-latch the same age deadline")
+		}
+		return nil
+	})
+	start = retentionPassCount(t, s)
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 0) // exact age equality is retained
 	clock.Advance(time.Nanosecond)
@@ -212,7 +229,8 @@ func TestRetentionStallLateClosedAppendRearms(t *testing.T) {
 		return nil
 	})
 	mustAppend(t, s, sourced("closed", 1, wsaudit.KindToolResult))
-	flush(t, s) // inventory change seals and freezes closed's data
+	flush(t, s)
+	retentionRun(t, s) // discover closed lifecycle; an unsealed-only addition can fast re-latch
 	mustAppend(t, s, sourced("parked", 15, wsaudit.KindToolResult))
 	flush(t, s) // latch the remaining protected excess
 	start := retentionPassCount(t, s)
@@ -238,6 +256,7 @@ func TestRetentionStallAppendsDoNotProbeColdSessions(t *testing.T) {
 	for n := 0; n < 3; n++ {
 		mustAppend(t, s, sourced(fmt.Sprintf("closed-%d", n), 1, wsaudit.KindToolResult))
 		flush(t, s)
+		retentionRun(t, s) // discover each closed session before testing cached cold metadata
 	}
 	mustAppend(t, s, sourced("parked", 15, wsaudit.KindToolResult))
 	flush(t, s) // cache the final inventory after the last freeze, then stall

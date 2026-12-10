@@ -10,6 +10,7 @@ import (
 )
 
 func TestClaudeRateLimitObservationTimeSurvivesOtherStatuses(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	m.now = func() time.Time { return time.UnixMilli(1_234) }
 	line := `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.4,"resetsAt":2000000000}}}}`
@@ -23,6 +24,7 @@ func TestClaudeRateLimitObservationTimeSurvivesOtherStatuses(t *testing.T) {
 }
 
 func TestClaudeRateLimitHolderReplayPreservesObservation(t *testing.T) {
+	t.Parallel()
 	spec := leadSpec()
 	spec.restoredUsage = &wslive.Usage{
 		LimitsAsOf: 1_000,
@@ -102,6 +104,7 @@ func contextOf(t *testing.T, what string, evs []Event) wslive.UsageContext {
 // (a message split over lines), a subagent's message, and an alert's do
 // not. A profile conversation's (worker's) message reports the same way.
 func TestClaudeLeadContextPerModelCall(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	if c := contextOf(t, "first call", m.mapLine(usageLine(1200, ""), nopReplies{})); *c.Tokens != 1200 {
 		t.Fatalf("tokens = %d, want 1200", *c.Tokens)
@@ -141,6 +144,7 @@ func TestClaudeLeadContextPerModelCall(t *testing.T) {
 // is refused, the window is the result's. A model change asks again and
 // falls back until answered.
 func TestClaudeLeadCompactionWindow(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	replies := &recordedReplies{}
 	feed := func(line string) []Event { return m.mapLine([]byte(line), replies) }

@@ -114,7 +114,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.
+     * Heavy jobs; fast: exec.shell/run. Defaults: run/local; profile=SSH. hold: remote/local. sync_mode: profile-only. Paths=root-relative; fetch_dest needs fetch_paths; sync_excludes=globs. timeout_sec=0..604800 (0 off); exclusive=all slots when needed; priority=user jumps waiters; job_breakaway=Windows; cmd=shell; exe=direct.
      * @tier 0
      * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
@@ -132,7 +132,6 @@ declare namespace ws {
       stdin_open?: boolean;
       async?: boolean;
       max_bytes?: number;
-      lane?: string;
       profile?: string | null;
       timeout_sec?: number;
       eta?: string;
@@ -301,7 +300,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Basename glob; supports single-level {a,b} alternation. */
+      /** Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go). */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";
@@ -370,7 +369,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional basename glob; supports single-level {a,b} alternation.
+       * Optional basename glob; supports {a,b}, comma lists, and !negation.
        */
       glob?: string;
       /**

@@ -234,7 +234,15 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		}
 	}
 
-	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
+	var guideVars map[string]string
+	if strings.Contains(pb.Body, "{{.GuideTopics}}") || strings.Contains(pb.Body, "{{.GuideIndex}}") {
+		topics, err := wsrsrc.GuideTopics(rsrcRoot)
+		if err != nil {
+			return "", "", err
+		}
+		guideVars = wsrsrc.GuideVars(topics)
+	}
+	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace(), guideVars)
 	if err != nil {
 		return "", "", err
 	}
@@ -268,6 +276,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			if strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == subleadPlaybookRole {
 				if err := s.sessions.writeSubleadMarker(childKey, name); err != nil {
 					return "", "", fmt.Errorf("mark sub-lead session key: %w", err)
+				}
+			}
+			if strings.ToLower(strings.TrimSpace(pb.Meta.Role)) != subleadPlaybookRole {
+				if err := s.sessions.writePlaybookMarker(childKey, name); err != nil {
+					s.debugEvent("playbook_marker_write_failed", map[string]any{"error": err.Error()})
 				}
 			}
 			// Splice a clearly-delimited credential block into the body so the

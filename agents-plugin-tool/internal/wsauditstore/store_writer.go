@@ -132,6 +132,7 @@ func (s *Store) handle(j job) {
 		s.touch(j.session, j.at)
 	case jobDelete:
 		res.err = s.deleteSession(j.session)
+		s.scheduleRetention() // Decision (3383): sample the episode at the RAW-decrease boundary.
 	case jobLoad:
 		var info *sessionInfo
 		info, res.err = s.info(wsaudit.NormalizeID(j.session), false)
@@ -167,6 +168,10 @@ func (s *Store) handle(j job) {
 		if j.fn != nil {
 			j.fn()
 		}
+	case jobFlushRead:
+		// Read visibility only: the batch boundary still services retention
+		// after this reply, never ahead of it.
+		s.flushPending()
 	}
 	if j.reply != nil {
 		j.reply <- res
@@ -204,22 +209,28 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		end()
 		return nil, err
 	}
+	// A completed recovery reloads the ring, pre-existing or newly created;
+	// cold-view replays (coldRead/replayCold) do not pass here and do not count.
+	s.ringReloads.Add(1)
 	s.restoreHistory(info, r, r.segs)
 	if r.readOnly != nil {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
 	info.markScanned()
-	s.segments.syncRaw(info.dir, session, r.segs)
+	// A reload re-identifies the live tail; it does not rearm a stall.
+	s.segments.syncRawFloor(info.dir, session, r.segs, s.candidateFloor(info))
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
 	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
 	info.history.Store(r.historySnapshot())
 	info.historyKnown.Store(true)
-	if seq, known := info.window(); !known || seq != r.windowSeq {
-		s.rearmRetention()
-	}
+	seq, known := info.window()
 	info.setWindow(r.windowSeq)
+	s.refreshCandidateFloor(info)
+	if !known || seq != r.windowSeq {
+		s.candidateRearm()
+	}
 	info.view.Store(r)
 	info.session = session
 	info.mu.Unlock()
@@ -335,7 +346,9 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 		info.tailWritten = s.opts.Now()
 	}
 	s.noteEvictErr(info)
-	s.segments.syncRaw(info.dir, info.session, r.segs)
+	// A live session's own rotation seals segments inside its protected
+	// window: it must not clear a soft-excess stall.
+	s.segments.syncRawFloor(info.dir, info.session, r.segs, s.candidateFloor(info))
 	s.mu.Lock()
 	s.total += r.bytes - info.bytes
 	info.bytes = r.bytes

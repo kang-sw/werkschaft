@@ -220,7 +220,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
 
   // 4. Slot sign-in polling settling to succeeded invalidates choices.
   routes["slots/sign-in/start"] = () => ({ state: "waiting", harness: "codex", slot_id: "team", attempt: "s1", mode: "browser" });
-  byText("js.settings.account.slot_sign_in_browser").click();
+  byText("js.settings.account.slot_add_account").click();
   await tick();
   routes["slots/sign-in/status"] = () => ({ state: "succeeded", harness: "codex", slot_id: "team", attempt: "s1" });
   assert.ok(timers.length >= 1);

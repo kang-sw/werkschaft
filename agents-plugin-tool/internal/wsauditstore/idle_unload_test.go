@@ -146,7 +146,7 @@ func TestIdlePeriodicTickerUnloadsIdleRings(t *testing.T) {
 func TestIdleLRUCeilingEvictsOldestUnpinnedWithinTTL(t *testing.T) {
 	root := tempRoot(t)
 	clock := &fakeClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
-	// Default MaxLoadedRings is 64 and DefaultIdleTTL is 15m.
+	// Exercise DefaultMaxLoadedRings within DefaultIdleTTL (15m).
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
 		o.IdleCheckInterval = -1
@@ -154,7 +154,7 @@ func TestIdleLRUCeilingEvictsOldestUnpinnedWithinTTL(t *testing.T) {
 
 	const total = DefaultMaxLoadedRings + 6
 	for i := 0; i < total; i++ {
-		clock.Advance(time.Second) // all within ~70s, well under 15m TTL
+		clock.Advance(time.Second) // all within total seconds, well under 15m TTL
 		mustAppend(t, s, sourced(fmt.Sprintf("s%03d", i), 1, wsaudit.KindToolCall))
 		flush(t, s)
 	}
@@ -164,7 +164,7 @@ func TestIdleLRUCeilingEvictsOldestUnpinnedWithinTTL(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		name := fmt.Sprintf("s%03d", i)
 		if isRingLoaded(t, s, name) {
-			t.Fatalf("oldest unpinned ring %s was not evicted by 64-ring LRU ceiling", name)
+			t.Fatalf("oldest unpinned ring %s was not evicted by %d-ring LRU ceiling", name, DefaultMaxLoadedRings)
 		}
 	}
 	for i := 6; i < total; i++ {

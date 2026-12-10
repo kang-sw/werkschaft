@@ -1136,9 +1136,9 @@ func (a *Agent) instructions() string {
 	authority := a.Authority()
 	switch authority {
 	case AuthorityReadOnly:
-		b.WriteString("Your authority is read-only: you may read and search files but not edit or write them. ")
+		b.WriteString("Your authority is read-only: read and search files; use ws file writes only in a writable scratch folder identified in your session instructions. ")
 	case AuthorityWorkdirWrite:
-		b.WriteString("Your authority is workdir-write: you may edit and write files inside your worktree only. ")
+		b.WriteString("Your authority is workdir-write: you may edit and write files inside your worktree and the shared scratchpad identified in your session instructions. ")
 	case AuthorityFull:
 		b.WriteString("Your authority is full. ")
 	}

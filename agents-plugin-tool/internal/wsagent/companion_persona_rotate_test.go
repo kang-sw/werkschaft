@@ -67,6 +67,7 @@ func readStartInstructions(t *testing.T, spec StartSpec) string {
 }
 
 func TestCompanionBrainPersonaRefreshAndRotateIdle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	runner, b, id := newBrainRotateTestRunner(t, root, BackendClaude, src)
@@ -157,6 +158,7 @@ func TestCompanionBrainPersonaRefreshAndRotateIdle(t *testing.T) {
 }
 
 func TestCompanionBrainPersonaRefreshAndRotateMidTurnAndCoalesce(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	runner, b, id := newBrainRotateTestRunner(t, root, BackendClaude, src)
@@ -227,6 +229,7 @@ func TestCompanionBrainPersonaRefreshAndRotateMidTurnAndCoalesce(t *testing.T) {
 }
 
 func TestCompanionBrainPersonaRefreshWhileAsleepAndFingerprintNoOp(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	runner, b, id := newBrainRotateTestRunner(t, root, BackendClaude, src)
@@ -349,6 +352,7 @@ func (p *fakeDurableBrainProc) Close() error {
 }
 
 func TestCompanionBrainPersonaRefreshWerkDurableBackend(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	fb := &fakeDurableBrainBackend{}

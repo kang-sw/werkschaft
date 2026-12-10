@@ -613,58 +613,6 @@ test('radial hold ::before fills inherit button border-radius without scale(>1) 
 });
 
 
-test('Locks clear holds to completion once and cancels every early exit', async () => {
-  const h = makeHarness(), btn = h.makeEl('button');
-  const src = readAssetSource('wsdashboard', 'dashboard-locks.js');
-  const start = src.indexOf('  var lkClearing =');
-  const end = src.indexOf('  function lkBanner', start);
-  let posts = 0, resolve;
-  Object.assign(h.ctx, {
-    lk: { open: true, E: { clear: btn } },
-    lkPost: () => { posts++; return new Promise(r => { resolve = r; }); },
-    lkDone: () => {}
-  });
-  vm.runInContext(src.slice(start, end), h.ctx);
-  h.ctx.lkBindClear(btn);
-  h.fire(btn, 'click');
-  assert.equal(posts, 0);
-  for (const exit of ['pointerup', 'pointercancel', 'pointerleave', 'blur', 'close']) {
-    h.fire(btn, 'pointerdown', { button: 0, pointerId: 1 });
-    h.advance(1499);
-    if (exit === 'close') {
-      h.ctx.lk.open = false;
-      h.ctx.lkClearHold.cancel();
-    } else h.fire(exit === 'pointerleave' ? btn : h.window, exit, { pointerId: 1, clientX: 50, clientY: 20 });
-    h.advance(1500);
-    assert.equal(posts, 0, exit);
-    assert.equal(btn.getAttribute('data-hold-state'), null);
-    h.ctx.lk.open = true;
-  }
-  for (const key of [' ', 'Enter']) {
-    h.fire(btn, 'keydown', { key });
-    h.advance(1499);
-    h.fire(h.window, 'keyup', { key });
-    h.advance(1);
-    assert.equal(posts, 0);
-  }
-  h.fire(btn, 'keydown', { key: 'Enter' });
-  h.advance(1000);
-  h.fire(btn, 'keydown', { key: 'Enter', repeat: true });
-  h.advance(500);
-  assert.equal(posts, 1);
-  h.fire(h.window, 'keyup', { key: 'Enter' });
-  h.fire(btn, 'click');
-  h.ctx.lkClearHistory();
-  assert.equal(posts, 1, 'pending request cannot duplicate');
-  resolve({ ok: true });
-  await Promise.resolve();
-  btn.disabled = false;
-  h.fire(btn, 'pointerdown', { button: 0, pointerId: 2 });
-  h.advance(1500);
-  assert.equal(posts, 2, 'pointer completion fires without release');
-});
-
-
 test('sync cancellation suppresses only the canceled pointer gesture', () => {
   for (const exit of ['inside', 'outside', 'cancel', 'no-click', 'key', 'idle']) {
     const h = makeHarness(), btn = h.makeEl('button');

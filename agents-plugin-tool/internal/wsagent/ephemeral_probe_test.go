@@ -24,6 +24,7 @@ import (
 //     attempted shell command prompt does not stall on ACP permission
 //   - werk: zero disk files created when Config.Ephemeral is true
 func TestEphemeralPoolRealCLIProbe(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("WS_EPHEMERAL_PROBE") != "1" {
 		t.Skip("set WS_EPHEMERAL_PROBE=1 to run real-CLI ephemeral isolation probes")
 	}

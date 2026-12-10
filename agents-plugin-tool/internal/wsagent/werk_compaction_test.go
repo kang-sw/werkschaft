@@ -30,6 +30,7 @@ func (s unavailableCutSink) AppendCheckpoint(context.Context, wsaudit.SourceID, 
 }
 
 func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"committed", "failed summary", "missing audit cut"} {
 		t.Run(mode, func(t *testing.T) {
 			started, allow := make(chan struct{}), make(chan struct{})
@@ -178,6 +179,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 }
 
 func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		window int
@@ -248,6 +250,7 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 }
 
 func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	continuation := make(chan werk.Request, 1)

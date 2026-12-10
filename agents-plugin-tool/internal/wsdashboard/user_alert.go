@@ -18,19 +18,24 @@ type UserAlert struct {
 	Command      *wsalerthistory.Command `json:"command,omitempty"`
 	OpenGen      uint64                  `json:"-"`
 	WorktreeRoot string                  `json:"-"`
-	AlertID      string                  `json:"alert_id"`
-	ReplyID      string                  `json:"reply_id"`
-	Title        string                  `json:"title"`
-	Message      string                  `json:"message"`
-	Urgency      string                  `json:"urgency"`
-	Topic        string                  `json:"topic"`
-	AlarmID      string                  `json:"alarm_id"`
-	CreatedAt    string                  `json:"created_at"`
-	Workspace    string                  `json:"workspace,omitempty"`
-	Worktree     string                  `json:"worktree,omitempty"`
-	Branch       string                  `json:"branch,omitempty"`
-	SessionLabel string                  `json:"session_label,omitempty"`
-	Harness      string                  `json:"harness,omitempty"`
+	// DispatchedDaemonEpoch and DispatchedCompactionCount are a command
+	// alert's dispatch-time compaction window, set by prepareAlertCommand
+	// only (never from a sender).
+	DispatchedDaemonEpoch     string `json:"-"`
+	DispatchedCompactionCount int    `json:"-"`
+	AlertID                   string `json:"alert_id"`
+	ReplyID                   string `json:"reply_id"`
+	Title                     string `json:"title"`
+	Message                   string `json:"message"`
+	Urgency                   string `json:"urgency"`
+	Topic                     string `json:"topic"`
+	AlarmID                   string `json:"alarm_id"`
+	CreatedAt                 string `json:"created_at"`
+	Workspace                 string `json:"workspace,omitempty"`
+	Worktree                  string `json:"worktree,omitempty"`
+	Branch                    string `json:"branch,omitempty"`
+	SessionLabel              string `json:"session_label,omitempty"`
+	Harness                   string `json:"harness,omitempty"`
 }
 
 type AlertDelivery struct {

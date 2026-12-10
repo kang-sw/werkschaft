@@ -29,10 +29,51 @@ async function hasPos(f,id,y=180,x=30){await f.waitForFunction(({id,y,x})=>{cons
 async function child(f,id){const h=await f.locator('.bcard[data-card="'+id+'"] iframe').elementHandle();assert.ok(h);const fr=await h.contentFrame();await fr.waitForFunction(()=>document.readyState==='complete');return fr;}
 async function setFrame(fr){await fr.evaluate(()=>{window.scrollTo(70,420);document.querySelectorAll('.inner').forEach((el,i)=>{el.scrollTop=100+i;el.scrollLeft=20+i;el.dispatchEvent(new Event('scroll',{bubbles:false}));});});}
 async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}catch(e){console.error("Frame scroll diagnostic",await fr.evaluate(()=>({x:scrollX,y:scrollY,inner:[...document.querySelectorAll(".inner")].map(n=>n.scrollTop),ready:document.readyState})));throw e;}}
+// Page.evaluate has no default timeout for returned promises. Bound asynchronous
+// store probes so callback failures cannot consume the whole Go fixture budget.
+async function bounded(promise,label){
+  let timer;
+  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label+' exceeded 20s')),20000);})]);}
+  finally{clearTimeout(timer);}
+}
+// Diagnostic connections bypass the owner-open counter and close after reading.
+async function persisted(tab){return bounded(tab.evaluate(async()=>{
+  await WsCardScrollStore.ready();await WsCardScrollStore.flush();
+  return new Promise((resolve,reject)=>{
+    const req=__scrollNativeOpen('ws.dashboard.card-scroll',1);
+    req.onblocked=()=>reject(new Error('card scroll IDB inspection blocked'));
+    req.onerror=()=>reject(req.error);req.onsuccess=()=>{
+      const db=req.result,tx=db.transaction('entries','readonly'),all=tx.objectStore('entries').getAll();
+      tx.oncomplete=()=>{try{resolve(Object.fromEntries(all.result.map(r=>[r.key,r.v])));}catch(e){reject(e);}finally{db.close();}};
+      tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+  });
+}),'card scroll IDB inspection');}
+async function cardKeys(f,id){return f.evaluate(id=>{
+  const c=WsCards.list().find(c=>c.id===id),prefix=WsCardScrollStore.scope('livesession');
+  return {card:prefix+'c:'+id,file:prefix+'f:'+WsPreview.targetKey(c.data)};
+},id);}
+async function closeCard(f,id){
+  await f.evaluate(id=>WsCards.list().find(c=>c.id===id).close(),id);
+  await f.waitForFunction(id=>!WsCards.list().some(c=>c.id===id),id);
+}
+async function openFile(f,path,options={}){
+  const id=await f.evaluate(({path,options})=>WsPreview.open(path,options).id,{path,options});
+  await cardReady(f,id);await f.waitForFunction(id=>WsCards.viewLive(WsCards.list().find(c=>c.id===id).body),id);
+  return id;
+}
 (async()=>{
  const browser=await chromium.launch({headless:true});let checks=0;
  try{
   const ctx=await browser.newContext({viewport:{width:2560,height:1000},reducedMotion:'reduce'});
+  ctx.setDefaultTimeout(30000);
+  await ctx.addInitScript(()=>{
+   window.__scrollOpens=0;
+   try{
+    window.__scrollNativeOpen=indexedDB.open.bind(indexedDB);
+    indexedDB.open=function(name,...args){if(name==='ws.dashboard.card-scroll')__scrollOpens++;return __scrollNativeOpen(name,...args);};
+   }catch{/* opaque preview frames have no IndexedDB access */}
+  });
   await ctx.addInitScript(record=>{try{void localStorage;}catch{return;}
    for(const id of ['livesession','livepeer'])if(!localStorage.getItem('ws.dashboard.cards.'+id))localStorage.setItem('ws.dashboard.cards.'+id,JSON.stringify(id==='livesession'?record:{cards:[],topics:[]}));
    if(!localStorage.getItem('ws.dashboard.bgal.cursor'))localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
@@ -97,7 +138,7 @@ async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-42
   await f.evaluate(()=>wsSaveSessionView());
   await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=220;b.dispatchEvent(new Event('scroll'));});
   await f.evaluate(()=>wsSaveSessionView());
-  assert.equal(await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')).sessions.livesession.cards['c:xp'].inlinePreview.scrollTop),220,'second live snapshot captures the later position');checks++;
+  assert.equal(await f.evaluate(()=>JSON.parse(top.WsCardScrollStore.get(top.WsCardScrollStore.scope('livesession')+'c:xp')).inlinePreview.scrollTop),220,'second live snapshot captures the later position');checks++;
   await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=180;b.dispatchEvent(new Event('scroll'));});
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'xp');
   assert.equal(await f.evaluate(()=>WsCards.getMockupZoom('teardown-probe')),1.5);
@@ -108,13 +149,23 @@ async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-42
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('other.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='other.txt'&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===0);checks++;
+  await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt',{}));
+  await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
+  console.log('PASS (3) explorer inline preview A -> B -> A restores A');
   console.log('PASS explorer SPA reading state and different-file reset');
-  await show(f,'p4');await cardReady(f,'p4');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);
+  console.log('STAGE HTML show');await show(f,'p4');await cardReady(f,'p4');console.log('STAGE HTML ready');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);console.log('STAGE HTML scroll');
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
   await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});
   await cardReady(f,'p4');await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'p4');await cardReady(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
+  const mediaRecords=await persisted(tab);
+  for(let i=0;i<5;i++){
+   const keys=await cardKeys(f,'p'+i),entry=mediaRecords[keys.card];
+   assert.ok(entry,'media card '+i+' has an IndexedDB record');
+   if(i===4)assert.equal(entry.frame.y,420);else assert.equal(entry.y,180);
+  }
+  checks++;console.log('PASS (1) text, markdown, image and HTML swap/F5 have durable IDB records');
   console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
   // Keep an iframe load open at a fixture boundary, then snapshot while pending.
   const imageSeen=holdNextImage();
@@ -227,12 +278,18 @@ async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-42
    if(isFrame){
     const doc=await child(f,id);
     await doc.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));scrollTo(0,0);document.querySelectorAll('.inner').forEach(el=>{el.scrollTop=0;el.scrollLeft=0;el.dispatchEvent(new Event('scroll'));});dispatchEvent(new Event('scroll'));});
-    await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),s=c._previewFrameScroll||c._panelFrameScroll;return s&&s.x===0&&s.y===0&&!s.targets.length;},id);
+    try {
+     await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),s=c._previewFrameScroll||c._panelFrameScroll;return s&&s.x===0&&s.y===0&&!s.targets.length;},id);
+    } catch(error) {
+     console.error('FRAME RESET '+JSON.stringify(await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);return {id,kind:c.kind,input:c._viewInput,preview:c._previewFrameScroll,panel:c._panelFrameScroll,previewPending:c._previewFramePending,panelPending:c._panelFramePending};},id)));
+     console.error('FRAME POSITION '+JSON.stringify(await doc.evaluate(()=>({x:scrollX,y:scrollY,targets:[...document.querySelectorAll('.inner')].map(el=>[el.scrollLeft,el.scrollTop])}))));
+     throw error;
+    }
    }
    await hasPos(f,id,0,0);
   }
   await f.evaluate(()=>{WsCards.showGlobal('global');const b=document.querySelector('[data-global-card="global"] .bc-body');b.dispatchEvent(new WheelEvent('wheel'));b.scrollTop=0;b.scrollLeft=0;b.dispatchEvent(new Event('scroll'));wsSaveSessionView();});
-  const cleared=await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')));
+  const cleared=await f.evaluate(()=>WsCards.exportViewState());
   assert.equal(cleared.sessions.livesession,undefined);assert.deepEqual(cleared.global.cards,{});checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
   for(const id of resetIds){await showCard(id);if(await f.evaluate(id=>WsCards.list().find(c=>c.id===id).kind==='preview',id))await cardReady(f,id);await hasPos(f,id,0,0);
@@ -242,6 +299,79 @@ async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-42
   }
   await f.evaluate(()=>WsCards.showGlobal('global'));
   await f.waitForFunction(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return b&&b.firstElementChild&&b.scrollTop===0&&b.scrollLeft===0;});checks++;
-  assert.deepEqual(errors,[]);console.log('PASS global F5 and real default scroll clearing survives F5');console.log('CHECKS '+checks+' FAIL 0 SKIP 0');
+  console.log('PASS global F5 and real default scroll clearing survives F5');
+  // More than the retired 32-card memo limit must survive an actual new realm.
+  const seeded=await f.evaluate(()=>{
+   const s=WsCardScrollStore,p=s.scope('livesession'),keys=[];
+   for(let i=0;i<48;i++){const key=p+'c:capacity-'+i;keys.push(key);s.set(key,JSON.stringify({x:i,y:200+i,k:'capacity-'+i}));}
+   return keys;
+  });
+  let disk=await persisted(tab);for(const [i,key] of seeded.entries())assert.equal(disk[key].y,200+i);
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
+  await bounded(tab.evaluate(()=>WsCardScrollStore.ready()),'card scroll hydration');
+  assert.deepEqual(await f.evaluate(keys=>keys.map(k=>JSON.parse(WsCardScrollStore.get(k)).y),seeded),seeded.map((_,i)=>200+i));
+  checks++;console.log('PASS (1) 48 card entries persist through IndexedDB and F5');
+
+  let a=await openFile(f,'accept-a.txt',{keep:true});
+  const b=await f.evaluate(()=>{const c=WsCards.open('preview',{path:'accept-a.txt'});c.show();return c.id;});
+  await cardReady(f,b);await hasPos(f,b,0,0);
+  await pos(f,a,240,40);await pos(f,b,360,60);await hasPos(f,a,240,40);await hasPos(f,b,360,60);
+  await f.evaluate(()=>wsSaveSessionView());
+  const ak=await cardKeys(f,a),bk=await cardKeys(f,b);disk=await persisted(tab);
+  assert.equal(disk[ak.card].y,240);assert.equal(disk[bk.card].y,360);
+  checks++;console.log('PASS (4) simultaneously open same-file cards keep independent positions');
+  await closeCard(f,b);await closeCard(f,a);
+  // Remove the prior pair's fixture history before creating pristine siblings.
+  // All deletion assertions below exercise production lifecycle hooks.
+  await f.evaluate(key=>WsCardScrollStore.delete(key),ak.file);
+  a=await openFile(f,'accept-a.txt',{keep:true});
+  const untouched=await f.evaluate(()=>{const c=WsCards.open('preview',{path:'accept-a.txt'});c.show();return c.id;});
+  await cardReady(f,untouched);await hasPos(f,untouched,0,0);
+  await pos(f,a,240,40);await f.evaluate(()=>wsSaveSessionView());
+  const closed=await cardKeys(f,a);await closeCard(f,a);
+  assert.equal(await f.evaluate(k=>WsCardScrollStore.has(k),closed.card),false);
+  disk=await persisted(tab);assert.equal(disk[closed.card],undefined);assert.equal(disk[closed.file].y,240);
+  await closeCard(f,untouched);disk=await persisted(tab);assert.equal(disk[closed.file].y,240);
+  checks++;console.log('PASS (8) untouched top sibling leaves closed sibling file fallback intact');
+  a=await openFile(f,'accept-a.txt');assert.notEqual('s:livesession:c:'+a,closed.card);await hasPos(f,a,240,40);
+  checks++;console.log('PASS (2) close deletes dead card in RAM/IDB and reopen restores file fallback');
+
+  const slot=a;
+  assert.equal(await openFile(f,'accept-b.txt'),slot,'B reuses floating preview slot');await hasPos(f,slot,0,0);
+  await pos(f,slot,320,20);
+  assert.equal(await openFile(f,'accept-a.txt'),slot,'A reuses floating preview slot');await hasPos(f,slot,240,40);
+  checks++;console.log('PASS (3) WsPreview.open slot A -> B -> A restores A');
+  await openFile(f,'accept-a.txt',{line:100});
+  await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),mark=c.body.querySelector('.pv-mark');return mark&&c.body.scrollTop>1000&&Math.abs(c.body.scrollTop-(parseFloat(mark.style.top)-Math.round(c.body.clientHeight/3)))<2;},slot);
+  checks++;console.log('PASS (5) explicit #L100 jumps over cached scroll');
+  await openFile(f,'accept-a.txt');await pos(f,slot,240,40);await f.evaluate(()=>wsSaveSessionView());
+  const reset=await cardKeys(f,slot);
+  await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);c.body.dispatchEvent(new WheelEvent('wheel'));c.body.scrollTo(0,0);c.body.dispatchEvent(new Event('scroll'));wsSaveSessionView();},slot);
+  assert.deepEqual(await f.evaluate(keys=>keys.map(k=>WsCardScrollStore.has(k)),[reset.card,reset.file]),[false,false]);
+  disk=await persisted(tab);assert.equal(disk[reset.card],undefined);assert.equal(disk[reset.file],undefined);
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
+  await f.evaluate(id=>WsCards.list().find(c=>c.id===id).show(),slot);await cardReady(f,slot);await hasPos(f,slot,0,0);
+  await closeCard(f,slot);a=await openFile(f,'accept-a.txt');await hasPos(f,a,0,0);
+  disk=await persisted(tab);assert.equal(disk[reset.card],undefined);assert.equal(disk[reset.file],undefined);
+  checks++;console.log('PASS (6) explicit top reset deletes card/file keys and survives F5 and reopen');
+
+  // SysOpen embeds the store in the head and again in CardsScript. Count only
+  // owner opens, not the short-lived diagnostic connections in persisted().
+  assert.equal(await tab.evaluate(()=>document.documentElement.dataset.sysopen),'1');
+  assert.equal(await tab.evaluate(()=>Array.from(document.scripts).filter(s=>s.textContent.includes('ws.dashboard.card-scroll')).length),2);
+  assert.equal(await tab.evaluate(()=>__scrollOpens),1);
+  assert.deepEqual(await f.evaluate(()=>[WsCardScrollStore===top.WsCardScrollStore,__scrollOpens]),[true,0]);
+  await pos(f,a,260,40);await f.evaluate(()=>wsSaveSessionView());const evictedKeys=await cardKeys(f,a);
+  // Dispose the real session realm while retaining its shell, as a host cache
+  // eviction does. Clone its src into a fresh realm rather than reusing globals.
+  await tab.evaluate(()=>{window.__scrollOwner=WsCardScrollStore;const old=document.querySelector('iframe.sframe.on');const next=old.cloneNode();old.replaceWith(next);});
+  await tab.waitForFunction(()=>document.querySelector('iframe.sframe.on').contentWindow.WsCards?.bound());
+  assert.equal(f.isDetached(),true,'old session realm was evicted');
+  f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
+  await f.evaluate(id=>WsCards.list().find(c=>c.id===id).show(),a);await cardReady(f,a);await hasPos(f,a,260,40);
+  assert.deepEqual(await f.evaluate(()=>[WsCardScrollStore===top.__scrollOwner,__scrollOpens]),[true,0]);
+  assert.equal(await tab.evaluate(()=>__scrollOpens),1);disk=await persisted(tab);assert.equal(disk[evictedKeys.card].y,260);
+  checks++;console.log('PASS (7) SysOpen duplicate evaluation owns one IDB connection; frame eviction retains shell state');
+  assert.deepEqual(errors,[]);console.log('CHECKS '+checks+' FAIL 0 SKIP 0');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

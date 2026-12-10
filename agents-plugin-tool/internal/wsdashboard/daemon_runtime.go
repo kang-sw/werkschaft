@@ -404,6 +404,10 @@ func (d *Daemon) Close() {
 			<-d.lockMetrics.done
 			d.lockMetrics.close()
 		}
+		if d.selfMetrics != nil {
+			<-d.selfMetrics.done
+			d.selfMetrics.close()
+		}
 		if d.leadNudges != nil {
 			d.leadNudges.Close()
 		}

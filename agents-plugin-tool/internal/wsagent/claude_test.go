@@ -37,6 +37,7 @@ func flagValue(args []string, flag string) (string, bool) {
 }
 
 func TestClaudeArgsAllOffByDefault(t *testing.T) {
+	t.Parallel()
 	args, err := claudeArgs(claudeSpec(t, `{"backend":"claude"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func TestClaudeArgsAllOffByDefault(t *testing.T) {
 }
 
 func TestClaudeArgsFromProfile(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read","Bash(git status)","Bash(git log *)"],
 		"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"docs-mcp"}},
 		"plugins":["plug"],"skills":true}`)
@@ -125,6 +127,7 @@ func TestClaudeArgsFromProfile(t *testing.T) {
 // dontAsk allowlist beside its ws tools, so a subagent it spawns inherits
 // the same limit. Its runs keep the tool: nothing disallows it.
 func TestClaudeArgsBuiltinSupportProfile(t *testing.T) {
+	t.Parallel()
 	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+SupportProfileClaude])
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +159,7 @@ func TestClaudeArgsBuiltinSupportProfile(t *testing.T) {
 // value ahead of the allowlist that takes every argument after it, whatever
 // its profile lists in --tools.
 func TestClaudeArgsAgentWorkerRemovesSubagents(t *testing.T) {
+	t.Parallel()
 	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+AgentWorkerProfile(BackendClaude)])
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +195,7 @@ func TestClaudeArgsAgentWorkerRemovesSubagents(t *testing.T) {
 // worker profile's --tools never lists them, and a session that keeps the
 // subagent tool (the tracker support profile) keeps them too.
 func TestClaudeArgsRemovesNativeCoordinationTools(t *testing.T) {
+	t.Parallel()
 	for _, name := range claudeNativeCoordinationTools {
 		for _, tool := range AgentClaudeTools {
 			if ToolBase(tool) == name {
@@ -256,6 +261,7 @@ func TestClaudeArgsRemovesNativeCoordinationTools(t *testing.T) {
 // worker profile's --tools never lists them, and a session that keeps the
 // subagent tool (the tracker support profile) keeps them too.
 func TestClaudeArgsRemovesNativeRedundantTools(t *testing.T) {
+	t.Parallel()
 	for _, name := range claudeNativeRedundantTools {
 		for _, tool := range AgentClaudeTools {
 			if ToolBase(tool) == name {
@@ -318,6 +324,7 @@ func TestClaudeArgsRemovesNativeRedundantTools(t *testing.T) {
 }
 
 func TestHarnessEnvDropsParentSession(t *testing.T) {
+	t.Parallel()
 	env := []string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_PLUGIN_DIRS=/x", "CLAUDE_CODE_SESSION_ID=s", "CLAUDE_CONFIG_DIR=/cfg", "CLAUDE_CODE_OAUTH_TOKEN=t", "WS_MAILBOX=lead@machine", "WS_MAILBOX_AUTO=1", "HOME=/h"}
 	got := claudeEnv(env)
 	want := []string{"PATH=/bin", "CLAUDE_CONFIG_DIR=/cfg", "CLAUDE_CODE_OAUTH_TOKEN=t", "HOME=/h"}
@@ -359,6 +366,7 @@ func TestClaudeLeadStartRefusesPluginResolutionErrors(t *testing.T) {
 }
 
 func TestCheckClaudeInit(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read","Bash(git status)"],"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"d"}},"plugins":["plug"]}`)
 	spec.WSMCP = &MCPCommand{Command: "ws-mcp"}
 	ok := claudeInit{
@@ -457,6 +465,7 @@ func replayClaude(t *testing.T, fixture string, spec StartSpec) (*wslive.State, 
 }
 
 func TestClaudeMapperToolTurn(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
 	st, ring, events := replayClaude(t, "claude-tool-turn.jsonl", spec)
 	var sessionID string
@@ -522,6 +531,7 @@ func TestClaudeMapperToolTurn(t *testing.T) {
 }
 
 func TestClaudeMapperInterruptIsNoError(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Bash(sleep *)"]}`)
 	_, ring, events := replayClaude(t, "claude-interrupt-turn.jsonl", spec)
 	ended := false
@@ -543,6 +553,7 @@ func TestClaudeMapperInterruptIsNoError(t *testing.T) {
 }
 
 func TestClaudeMapperRefusesUnlistedPlugin(t *testing.T) {
+	t.Parallel()
 	// Recorded with a parent session's inline plugin directory leaking in
 	// through the environment, before the child environment was scrubbed.
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
@@ -553,6 +564,7 @@ func TestClaudeMapperRefusesUnlistedPlugin(t *testing.T) {
 }
 
 func TestClaudeMapperTurnError(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(claudeSpec(t, `{"backend":"claude"}`))
 	evs := m.mapLine([]byte(`{"type":"result","subtype":"success","is_error":true,"result":"You're out of extra usage"}`), nopReplies{})
 	end := evs[len(evs)-1]
@@ -668,6 +680,7 @@ for line in sys.stdin:
 // error answer maps (an unsupported one to ErrUnsupported, which makes the
 // runner restart).
 func TestClaudeProcessControls(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -734,6 +747,7 @@ func TestClaudeProcessControls(t *testing.T) {
 // subagent's own lines (parent_tool_use_id set) stay out of the lead's
 // reply. Recorded with Claude 2.1.319, --tools Agent.
 func TestClaudeMapperSubagentTask(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Agent"]}`)
 	st, ring, events := replayClaude(t, "claude-subagent-turn.jsonl", spec)
 	var states []string
@@ -764,6 +778,7 @@ func TestClaudeMapperSubagentTask(t *testing.T) {
 // non-agent task, and a second end are dropped, so no finished agent appears
 // from nothing; a killed task ends failed.
 func TestClaudeMapperSubagentTaskEndsOnce(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(claudeSpec(t, `{"backend":"claude","tools":["Agent"]}`))
 	lines := []string{
 		`{"type":"system","subtype":"task_notification","task_id":"ghost","status":"completed"}`,
@@ -789,6 +804,7 @@ func TestClaudeMapperSubagentTaskEndsOnce(t *testing.T) {
 // TestLiveWriterEndAgents: a process gone ends its running subagents failed
 // and leaves finished ones as they were.
 func TestLiveWriterEndAgents(t *testing.T) {
+	t.Parallel()
 	w := newLiveWriter(t.TempDir(), "end-test-key", "claude", time.Now, io.Discard)
 	w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: "a", Status: wslive.StatusRunning})
 	w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: "b", Status: wslive.StatusRunning})
@@ -810,6 +826,7 @@ func TestLiveWriterEndAgents(t *testing.T) {
 // that bundle's plugin server, either package's. A worker never has a
 // plugin server.
 func TestClaudeMapperReadsResultsUnderTheAttachedServer(t *testing.T) {
+	t.Parallel()
 	worker := newClaudeMapper(claudeSpec(t, `{"backend":"claude"}`))
 	lead := newClaudeMapper(leadSpec())
 	for name, want := range map[string][2]string{
@@ -843,6 +860,7 @@ func TestClaudeMapperReadsResultsUnderTheAttachedServer(t *testing.T) {
 // daemon's agent runner, which outlives the process that wrote the snapshot, so
 // the process's end does not fail it.
 func TestLiveWriterEndAgentsLeavesPiChildRows(t *testing.T) {
+	t.Parallel()
 	w := newLiveWriter(t.TempDir(), "end-pi-key", "claude", time.Now, io.Discard)
 	w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: "native", Status: wslive.StatusRunning})
 	w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: "pi:child", AgentKind: wslive.AgentKindPi, Status: wslive.StatusRunning})
@@ -857,6 +875,7 @@ func TestLiveWriterEndAgentsLeavesPiChildRows(t *testing.T) {
 }
 
 func TestClaudeEphemeralPartialMessagesKeepReply(t *testing.T) {
+	t.Parallel()
 	spec := StartSpec{Ephemeral: true}
 	if args := claudeEphemeralArgs(spec); !slices.Contains(args, "--include-partial-messages") {
 		t.Fatalf("ephemeral args lack partial messages: %v", args)
@@ -904,6 +923,7 @@ func TestClaudeEphemeralPartialMessagesKeepReply(t *testing.T) {
 
 // Hosted launches block notebook editing while preserving native web research.
 func TestClaudeNotebookEditRemovalKeepsWebResearch(t *testing.T) {
+	t.Parallel()
 	for _, lead := range []bool{false, true} {
 		for _, fs := range []bool{false, true} {
 			t.Run(fmt.Sprintf("lead=%v/fs=%v", lead, fs), func(t *testing.T) {

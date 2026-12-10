@@ -523,6 +523,7 @@ func TestCodeModeWorkerConnectionSessionAndRepoScopes(t *testing.T) {
 						t.Fatal(seen)
 					}
 					render := HostedRender{Harness: harness, ToolNameScheme: reg.ToolNameScheme}
+					t.Cleanup(func() { drainMCPBackground(t) })
 					block, err := RenderWorkerToolCatalog(os.Environ(), base.root, render, key)
 					if err != nil {
 						t.Fatal(err)
@@ -533,6 +534,7 @@ func TestCodeModeWorkerConnectionSessionAndRepoScopes(t *testing.T) {
 					if got != block || len(hash) != 12 || len(surface) != 12 {
 						t.Fatalf("prompt/live catalog mismatch:\n%s\n%s", block, got)
 					}
+					t.Cleanup(func() { drainMCPBackground(t) })
 					rendered, release, err := hostedRenderServer(os.Environ(), base.root, render, key)
 					if err != nil {
 						t.Fatal(err)

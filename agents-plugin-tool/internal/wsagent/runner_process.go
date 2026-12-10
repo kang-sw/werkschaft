@@ -264,36 +264,14 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		hash := readInstalledCatalogHash(c.dir)
 		c.setStatus(func() { c.installedCatalogHash = hash })
 	}
-	instructions := ""
-	instrBytes := 0
-	def = playbookProfile(def, c.systemPrompt)
-	c.workerAllowedTools = append([]string(nil), def.WSTools...)
-	c.workerForwards = mayHoldToken(rec, def)
 	if !attach {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
-		var err error
-		catalog := ""
-		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
-			var catalogErr error
-			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
-			if catalogErr != nil {
-				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
-			}
-		}
-		c.mu.Lock()
-		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
-		c.mu.Unlock()
-		if rec.WebResearchOnly {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "")
-		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
-		}
-		if err != nil {
-			return err
-		}
 	}
+	def = playbookProfile(def, c.systemPrompt)
+	c.workerAllowedTools = append([]string(nil), def.WSTools...)
+	c.workerForwards = mayHoldToken(rec, def)
 	strategy := ApprovalStrategyManual
 	if !attach {
 		strategy = c.r.derivedChildApprovalStrategy(rec, def, level)
@@ -301,22 +279,22 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
-		ApprovalStrategy:  strategy,
-		WebResearchOnly:   rec.WebResearchOnly,
-		DaemonVersion:     c.r.opts.DaemonVersion,
-		Root:              rec.Root,
-		Dir:               c.dir,
-		Profile:           def,
-		Model:             rec.Model,
-		Provider:          rec.Provider,
-		Effort:            rec.Effort,
-		AccountSlotID:     c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir:  c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
-		SessionID:         rec.SessionID,
-		SessionFile:       rec.SessionFile,
-		Cwd:               rec.Cwd,
-		Instructions:      instructions,
-		instructionsBytes: instrBytes,
+		lookPath:         c.r.lookPathFn(),
+		binaryResolver:   c.r.harnessResolver(),
+		ApprovalStrategy: strategy,
+		WebResearchOnly:  rec.WebResearchOnly,
+		DaemonVersion:    c.r.opts.DaemonVersion,
+		Root:             rec.Root,
+		Dir:              c.dir,
+		Profile:          def,
+		Model:            rec.Model,
+		Provider:         rec.Provider,
+		Effort:           rec.Effort,
+		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		SessionID:        rec.SessionID,
+		SessionFile:      rec.SessionFile,
+		Cwd:              rec.Cwd,
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,
@@ -333,7 +311,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		spec.Root, spec.Cwd = rec.Cwd, rec.Cwd
 	}
 	if !durable {
-		spec.Env = environ()
+		spec.Env = c.r.environ()
 	}
 	if !refused {
 		// Claude compacts by itself mid-turn at or before the hard point
@@ -417,7 +395,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// do not register a bearer before checkReattach validates ownership.
 		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) { c.workerMCPEnv = env }}
 	}
-	if !durable && !attach && spec.MCPSession != nil {
+	if !attach && spec.MCPSession != nil {
 		// Backends may publish Started during Start, before returning a process.
 		c.bindMCPFileWrites(spec.MCPSession, rec, level)
 	}
@@ -435,6 +413,33 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
 		c.decideFSCutover(rec, def, &spec, level)
+	}
+	c.decideScratchWrites(rec, def, &spec, level)
+	if !attach {
+		instructions := ""
+		instrBytes := 0
+		var err error
+		catalog := ""
+		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
+			var catalogErr error
+			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
+			if catalogErr != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
+			}
+		}
+		c.mu.Lock()
+		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
+		c.mu.Unlock()
+		if rec.WebResearchOnly {
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "")
+		} else {
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), catalog)
+		}
+		if err != nil {
+			c.r.revokeToken(rec.ReplyID)
+			return err
+		}
+		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
 	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
 		// Workers already use exact, profile-authorized canonical ws tool names.
@@ -524,7 +529,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// WS_* entries, and the caller-env resolver refuses to fall back to
 		// the daemon's PATH. durableEnv strips inherited session/harness vars,
 		// and mcpHello strips the session URL and token.
-		spec.MCPSession.Started(durableEnv(environ()), 0)
+		spec.MCPSession.Started(durableEnv(c.r.environ()), 0)
 	}
 	if !attach {
 		c.steerSeq, c.steerAnswers = 0, 0

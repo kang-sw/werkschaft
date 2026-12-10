@@ -62,6 +62,7 @@ func (h *harness) spawnBinding(caller AgentCaller, tier string) spawnBinding {
 // With no user config every role tier launches exactly as the bare size
 // does on the caller's harness.
 func TestAgentSpawnDefaultRoleChainMatchesTheBareSize(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	lead := h.leadCaller()
 	for _, size := range []string{"small", "medium", "large"} {
@@ -79,6 +80,7 @@ func TestAgentSpawnDefaultRoleChainMatchesTheBareSize(t *testing.T) {
 // report the bare size's config fallback for both, but agent.spawn never
 // launches another harness's slot.
 func TestAgentSpawnRefusesAnUnsetCallerSlotForBareAndRoleTiers(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	pi := LeadCaller(leadParent.ReplyID, h.root, BackendWerk, h.config.Config)
 	if got := h.spawnBinding(pi, "small"); got.Backend != BackendWerk {
@@ -96,6 +98,7 @@ func TestAgentSpawnRefusesAnUnsetCallerSlotForBareAndRoleTiers(t *testing.T) {
 }
 
 func TestAgentSpawnRoutesRoleTiersAndBundles(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	setTierRouting(t, h.config.Config, `{
 		"nodes":{"review":{"*":"codex.*","medium":"discussion"},"implement":{"large":"claude.small"}},
@@ -149,6 +152,7 @@ func TestAgentSpawnRoutesRoleTiersAndBundles(t *testing.T) {
 }
 
 func TestAgentSpawnRoutedTierCeilings(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	setTierRouting(t, h.config.Config, `{
 		"nodes":{"review":{"*":"discussion"}},
@@ -182,6 +186,7 @@ func TestAgentSpawnRoutedTierCeilings(t *testing.T) {
 }
 
 func TestAgentSpawnReviewHandlerReviewerTierAdmission(t *testing.T) {
+	t.Parallel()
 	h := routingHarnessWithRoles(t, []wsconfig.TierRole{
 		{Name: "review-handler", Parent: "orchestrate:*", Size: "large"},
 		{Name: "code-review-correctness", Parent: "review:*", Size: "large"},
@@ -204,6 +209,7 @@ func TestAgentSpawnReviewHandlerReviewerTierAdmission(t *testing.T) {
 }
 
 func TestAgentSpawnRoutingKeepsLegacyAliasPrecedenceAndRefusesAnInvalidGraph(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	setTierAliases(t, h.config.Config, "ticket-worker:large=werk.large implement:small=werk.small")
 	setTierRouting(t, h.config.Config, `{"nodes":{"implement":{"*":"claude.xlarge"}}}`)
@@ -227,6 +233,7 @@ func TestAgentSpawnRoutingKeepsLegacyAliasPrecedenceAndRefusesAnInvalidGraph(t *
 }
 
 func TestAgentTiersRoutingSection(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	setTierAliases(t, h.config.Config, "discussion=werk.small")
 	setTierRouting(t, h.config.Config, `{
@@ -312,6 +319,7 @@ func legacyResolveTokenB1d236bc2(aliases map[string]string, callerHarness, tier 
 // without an alias it is refused before creation and agent.tiers has no
 // routing section; with an exact alias both versions launch one binding.
 func TestRoleTierAgainstThePreFeatureResolver(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	lead := h.leadCaller()
 	const role = "ticket-worker:large"
@@ -371,6 +379,7 @@ func shippedRoutingHarness(t *testing.T) (*harness, []wsrsrc.PlaybookTierRole) {
 // the bare size on the caller's harness; a group mapping moves only that
 // group's playbooks and a role mapping only its own.
 func TestShippedPlaybookRecommendationsSpawnWithAndWithoutAMapping(t *testing.T) {
+	t.Parallel()
 	h, declared := shippedRoutingHarness(t)
 	lead := h.leadCaller()
 	// A role-free tier binds the same however the role nodes map, so each
@@ -443,6 +452,7 @@ func TestShippedPlaybookRecommendationsSpawnWithAndWithoutAMapping(t *testing.T)
 }
 
 func TestAgentSpawnWerkRoutingAndBundleProvider(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	werkReg := h.runner.opts.Backends[BackendWerk]
 	werkReg.Backend = providerGatedFakeBackend{
@@ -506,6 +516,7 @@ func TestAgentSpawnWerkRoutingAndBundleProvider(t *testing.T) {
 }
 
 func TestAgentSpawnPlaybookRoutingAndFreshReaderExplicitRender(t *testing.T) {
+	t.Parallel()
 	t.Run("agent_spawn_playbook_routing", func(t *testing.T) {
 		h, declared := shippedRoutingHarness(t)
 		h.runner.opts.Keys = webResearchKeys{h.keys}

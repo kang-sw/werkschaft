@@ -52,10 +52,12 @@ func mustTune(t *testing.T, s *Server, id int, key string, args map[string]any) 
 // hosted playbook command (RenderLeadPlaybook), and the playbook.read tool.
 func leadManualRenders(t *testing.T, s *Server, root, key string, id int) (manual, hosted, read string) {
 	t.Helper()
+	t.Cleanup(func() { drainMCPBackground(t) })
 	manual, err := RenderLeadManual(os.Environ(), root, HostedRender{}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	hosted, err = RenderLeadPlaybook(os.Environ(), root, HostedRender{}, key, workflowManualPlaybookName)
 	if err != nil {
 		t.Fatal(err)

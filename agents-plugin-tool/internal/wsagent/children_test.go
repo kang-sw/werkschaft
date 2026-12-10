@@ -22,13 +22,14 @@ const customWorkerProfile = `{"backend":"claude","tools":["Read","Edit"],"ws_too
 
 func childHarness(t *testing.T) (*harness, *reports) {
 	t.Helper()
-	setLookPath(t, func(file string) (string, error) { return file, nil })
 	h := newHarness(t, map[string]string{
 		"chat":              chatProfile,
 		"custom-worker":     customWorkerProfile,
 		"permission-worker": permissionWorkerProfile,
 		"piw":               `{"backend":"claude","model":"haiku","ws_tools":["pi.spawn","pi.list"]}`,
 	})
+	h.config.lookPath = func(file string) (string, error) { return file, nil }
+	h.config.binaryResolver = stubHarnessResolver(h.config.lookPath)
 	got := &reports{}
 	h.config.Report = got.add
 	h.config.Backends[BackendWerk] = BackendRegistration{Backend: h.backend, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendWerk)}
@@ -262,6 +263,7 @@ func TestChildReportIsSteeredIntoTheRunningParentTurn(t *testing.T) {
 }
 
 func TestHostedLeadClaimedChildMailIsOneSteerOrLaterTurn(t *testing.T) {
+	t.Parallel()
 	for _, active := range []bool{true, false} {
 		name := "later turn"
 		if active {

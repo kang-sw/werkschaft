@@ -263,7 +263,23 @@ func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpda
 		}
 		obj, ok := entry.(map[string]any)
 		if !ok {
-			problems = append(problems, fmt.Sprintf("[%q] must be null or {value, merge?} (wrap plain values in {\"value\": ...})", trimmed))
+			encoded, err := json.Marshal(entry)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("[%q] is not JSON-encodable: %v", trimmed, err))
+				continue
+			}
+			ops = append(ops, agendaUpdateOp{key: trimmed, value: encoded})
+			continue
+		}
+		_, hasValue := obj["value"]
+		_, hasMerge := obj["merge"]
+		if !hasValue && !hasMerge {
+			encoded, err := json.Marshal(obj)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("[%q] is not JSON-encodable: %v", trimmed, err))
+				continue
+			}
+			ops = append(ops, agendaUpdateOp{key: trimmed, value: encoded})
 			continue
 		}
 		bad := false

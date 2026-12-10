@@ -70,6 +70,7 @@ func htmlHeadPreview(page string) string {
 }
 
 func TestHostedLeadStaysLiveInDaemonWhileLoopBlockedPastStaleWindow(t *testing.T) {
+	t.Parallel()
 	// Place the runner's clock 150s behind wall-clock time so snapshots written
 	// by the runner carry UpdatedAt older than wslive's 90s stale threshold
 	// relative to the daemon's real clock.
@@ -142,6 +143,7 @@ func TestHostedLeadStaysLiveInDaemonWhileLoopBlockedPastStaleWindow(t *testing.T
 }
 
 func TestHostedWorkerStaysLiveInDaemonWhileLoopBlockedPastStaleWindow(t *testing.T) {
+	t.Parallel()
 	clk := newLockSeamClock(time.Now().Add(-150 * time.Second))
 	h, _ := agentHarness(t, func(o *Options) {
 		o.Now = clk.now

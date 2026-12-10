@@ -260,6 +260,7 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 }
 
 func TestAgyWorkerEffortMechanisms(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}

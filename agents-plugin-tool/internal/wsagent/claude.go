@@ -546,6 +546,9 @@ func claudeAllowedRules(spec StartSpec) []string {
 		wsTools := spec.Profile.WSTools
 		if spec.PermissionLevel == PermissionReadOnly {
 			wsTools = childSafeWSToolsFor(spec.Profile)
+			if spec.ScratchWrites {
+				wsTools = append(wsTools, cutoverToolsFor(spec.Profile, []string{"fs.write", "fs.edit"})...)
+			}
 			if spec.ExecCutover {
 				// The exec tools replace the removed shell at every authority.
 				wsTools = append(wsTools, cutoverToolsFor(spec.Profile, ExecWSTools)...)
@@ -789,7 +792,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		spec.audit = nil
 		spec.Profile = Profile{}
 	}
-	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "claude")
+	command, pre, resolvedBinary, err := registeredHarnessCommandFor(b.Command, "claude", spec.lookPath, spec.binaryResolver)
 	if err != nil {
 		return nil, fmt.Errorf("claude backend: %w", err)
 	}
@@ -829,7 +832,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		}
 	}
 	cmd.Env = mcpSessionEnv(cmd.Env, spec.MCPSession)
-	cmd.Env = harnessBinaryEnvironment(cmd.Env, resolvedBinary)
+	cmd.Env = harnessBinaryEnvironmentFor(cmd.Env, resolvedBinary, spec.binaryResolver)
 	p, err := startChild(spec, cmd, newClaudeMapper(spec), claudeProtocol{})
 	if err != nil {
 		return nil, err

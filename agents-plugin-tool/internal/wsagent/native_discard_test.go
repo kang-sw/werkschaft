@@ -16,6 +16,7 @@ import (
 )
 
 func TestNativeDiscardMarker(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		discard, close string
 		want           bool
@@ -43,6 +44,7 @@ func TestNativeDiscardMarker(t *testing.T) {
 }
 
 func TestNativeDiscardStamp(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		for _, cold := range []bool{false, true} {
 			t.Run(fmt.Sprintf("sqlite=%v/cold=%v", sqlite, cold), func(t *testing.T) {
@@ -155,6 +157,7 @@ func TestNativeDiscardStamp(t *testing.T) {
 }
 
 func TestReopenNativeDiscard(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"resident", "cold", "restart", "stale", "normal"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newLeadHarness(t).start()

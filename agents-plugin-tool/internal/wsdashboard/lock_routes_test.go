@@ -82,7 +82,7 @@ func TestLockRoutesGuardsBodiesAndFenceErrors(t *testing.T) {
 	d.SetLockService(svc)
 	id := "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 	valid := lockActionJSON(id, "")
-	for _, path := range []string{"/api/locks", "/api/locks/fence", "/api/locks/cancel", "/api/locks/history/clear"} {
+	for _, path := range []string{"/api/locks", "/api/locks/fence", "/api/locks/cancel"} {
 		method := http.MethodPost
 		if path == "/api/locks" {
 			method = http.MethodGet

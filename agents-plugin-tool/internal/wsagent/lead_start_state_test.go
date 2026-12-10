@@ -15,6 +15,7 @@ import (
 )
 
 func TestLeadStartStateAcknowledgesOnlyAcceptedRetry(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	var mu sync.Mutex
 	var calls [][3]string
@@ -59,6 +60,7 @@ func TestLeadStartStateAcknowledgesOnlyAcceptedRetry(t *testing.T) {
 }
 
 func TestLeadStartStateRetriesReplacePendingReceipt(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, _ := h.runLead("initial")
 	c := h.runner.conv(id)
@@ -83,6 +85,7 @@ func TestLeadStartStateRetriesReplacePendingReceipt(t *testing.T) {
 }
 
 func TestLeadStartStateDurableRetryCommitsAfterSubmit(t *testing.T) {
+	t.Parallel()
 	for _, continuation := range []bool{false, true} {
 		t.Run(fmt.Sprint("continuation=", continuation), func(t *testing.T) {
 			dir := t.TempDir()

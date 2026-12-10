@@ -21,9 +21,9 @@ import (
 )
 
 type transitionRecorder struct {
-	mu     sync.Mutex
-	byID   map[string][]EphemeralCallStatus
-	order  []string
+	mu    sync.Mutex
+	byID  map[string][]EphemeralCallStatus
+	order []string
 }
 
 func newTransitionRecorder(log *EphemeralCallLog) *transitionRecorder {
@@ -57,6 +57,7 @@ func (r *transitionRecorder) latestID() string {
 }
 
 func TestEphemeralCallLogLifecyclePathsAndSequences(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var tick atomic.Int64
 	clock := func() time.Time {
@@ -311,6 +312,7 @@ func TestEphemeralCallLogLifecyclePathsAndSequences(t *testing.T) {
 }
 
 func TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff(t *testing.T) {
+	t.Parallel()
 	t.Run("companion equal deadline and timeout -> timed_out/timeout immediately", func(t *testing.T) {
 		cleanupGate := make(chan struct{})
 		defer close(cleanupGate)
@@ -587,6 +589,7 @@ func TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff(t *testing.
 }
 
 func TestEphemeralCallLogActiveDetailOnDemandRedactAndCap(t *testing.T) {
+	t.Parallel()
 	inTurn := make(chan struct{}, 1)
 	releaseTurn := make(chan struct{})
 	fb := &fakeEphemeralBackend{
@@ -656,6 +659,7 @@ func TestEphemeralCallLogActiveDetailOnDemandRedactAndCap(t *testing.T) {
 }
 
 func TestEphemeralCallLogRedactionBeforeTruncationAndRuneBoundaries(t *testing.T) {
+	t.Parallel()
 	// Place a secret straddling byte 32768 (the 32 KiB head/tail cut boundary)
 	// and surround it with multi-byte Korean runes so capping cannot split runes.
 	secret := "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
@@ -686,6 +690,7 @@ func TestEphemeralCallLogRedactionBeforeTruncationAndRuneBoundaries(t *testing.T
 }
 
 func TestEphemeralCallLogRingEvictionAndActiveSafety(t *testing.T) {
+	t.Parallel()
 	log := NewEphemeralCallLog(50, DefaultEphemeralLogMaxBodyBytes, time.Now)
 
 	// Keep 2 active calls while recording 60 completed calls.
@@ -767,6 +772,7 @@ func TestEphemeralCallLogRingEvictionAndActiveSafety(t *testing.T) {
 }
 
 func TestEphemeralCallLogZeroFileTouches(t *testing.T) {
+	t.Parallel()
 	// Static guarantee: ephemeral_log.go imports no filesystem or disk-I/O packages.
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "ephemeral_log.go", nil, parser.ImportsOnly)
@@ -774,12 +780,12 @@ func TestEphemeralCallLogZeroFileTouches(t *testing.T) {
 		t.Fatalf("parse ephemeral_log.go imports: %v", err)
 	}
 	forbidden := map[string]bool{
-		"os":                                       true,
-		"io":                                       true,
-		"io/fs":                                    true,
-		"bufio":                                    true,
-		"path/filepath":                            true,
-		"syscall":                                  true,
+		"os":            true,
+		"io":            true,
+		"io/fs":         true,
+		"bufio":         true,
+		"path/filepath": true,
+		"syscall":       true,
 		"github.com/kang-sw/devenv/internal/wsauditstore": true,
 	}
 	for _, imp := range file.Imports {

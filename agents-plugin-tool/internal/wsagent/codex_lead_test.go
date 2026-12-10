@@ -167,6 +167,7 @@ func codexSandboxKind(mode string) string {
 }
 
 func TestPermissionCodexLeadPerRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		level   PermissionLevel
 		sandbox string
@@ -368,6 +369,7 @@ func codexApplied(t *testing.T, h *leadHarness, id, holder string) {
 const codexSyntheticEndpoint = "http://127.0.0.1:1"
 
 func TestCodexLeadSteerReturnsRefusal(t *testing.T) {
+	t.Parallel()
 	h, f := newCodexLeadHarness(t)
 	h.startAt(codexSyntheticEndpoint)
 	id := h.lead(BackendCodex, LeadOptions{}).ID
@@ -398,6 +400,10 @@ func TestCodexLeadSteerReturnsRefusal(t *testing.T) {
 
 func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	h, f := newCodexLeadHarness(t)
+	// This test explicitly exercises the package environment override.
+	h.opts.environ = nil
+	previousEnviron := environ
+	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string {
 		return append(slices.Clone(leadDaemonEnv), "CODEX_HOME=/synthetic/account", "CODEX_THREAD_ID=parent", "CODEX_API_KEY=parent-secret", "PI_SESSION_ID=parent", "ORCA_SESSION_KEY=parent", "KEEP_ME=yes")
 	}
@@ -523,6 +529,7 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 }
 
 func TestCodexLeadSyntheticReattachMidTurn(t *testing.T) {
+	t.Parallel()
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending-approval-%t", pending), func(t *testing.T) {
 			h, f := newCodexLeadHarness(t)
@@ -595,6 +602,7 @@ func TestCodexLeadSyntheticReattachMidTurn(t *testing.T) {
 }
 
 func TestCodexLeadSyntheticReplayGapOrdersRecoveryBeforeFollowUps(t *testing.T) {
+	t.Parallel()
 	for _, loss := range []string{"wrapped", "gap during replay"} {
 		for _, active := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/active-%t", loss, active), func(t *testing.T) {
@@ -664,6 +672,7 @@ func TestCodexLeadSyntheticReplayGapOrdersRecoveryBeforeFollowUps(t *testing.T) 
 }
 
 func TestCodexEnvSyntheticScrubsParentWSIdentity(t *testing.T) {
+	t.Parallel()
 	// A daemon may have been launched from Pi. That launcher's ws-side
 	// identity is no more this new Codex lead's than WS_MAILBOX is.
 	for _, value := range codexEnv(StartSpec{Env: slices.Clone(leadDaemonEnv), Lead: &LeadSpec{}}) {
@@ -674,6 +683,7 @@ func TestCodexEnvSyntheticScrubsParentWSIdentity(t *testing.T) {
 }
 
 func TestCodexLeadSyntheticEOFSettlesPendingTurn(t *testing.T) {
+	t.Parallel()
 	for _, code := range []int{0, 17} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			h, f := newCodexLeadHarness(t)
@@ -704,6 +714,7 @@ func TestCodexLeadSyntheticEOFSettlesPendingTurn(t *testing.T) {
 }
 
 func TestCodexLeadSyntheticRequiredMCPFailure(t *testing.T) {
+	t.Parallel()
 	h, f := newCodexLeadHarness(t)
 	f.openError = "required MCP servers failed to initialize: ws: HTTP 401"
 	h.startAt(codexSyntheticEndpoint)
@@ -735,6 +746,7 @@ func TestCodexLeadSyntheticRequiredMCPFailure(t *testing.T) {
 }
 
 func TestCodexLeadSyntheticAdmissionFailures(t *testing.T) {
+	t.Parallel()
 	if _, err := (CodexBackend{}).Start(context.Background(), StartSpec{Lead: &LeadSpec{}}); err == nil || !strings.Contains(err.Error(), "requires a session holder") {
 		t.Fatalf("holderless lead start: %v", err)
 	}

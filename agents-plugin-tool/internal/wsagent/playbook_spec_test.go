@@ -6,6 +6,7 @@ import (
 )
 
 func TestParsePlaybookSpec(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		spec string
 		want PlaybookSpec
@@ -39,6 +40,7 @@ func TestParsePlaybookSpec(t *testing.T) {
 }
 
 func TestPlaybookSpawnRequestValidateCarriesGroup(t *testing.T) {
+	t.Parallel()
 	req := AgentPlaybookSpawnRequest{Playbook: "ticket-worker:design:large", Prompt: "go"}
 	ref, err := req.Validate()
 	if err != nil || ref != (AgentPlaybookRef{Stem: "ticket-worker", Group: "design", Size: "large"}) {

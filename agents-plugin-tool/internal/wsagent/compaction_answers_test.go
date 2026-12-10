@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompactionAnswersNextTurn(t *testing.T) {
+	t.Parallel()
 	for _, resume := range []bool{false, true} {
 		for _, when := range []string{"before-idle", "during-compact", "before-dispatch", "requeued"} {
 			for _, structured := range []bool{false, true} {
@@ -83,6 +84,7 @@ type refusedAnswerSteer struct{ Process }
 func (p refusedAnswerSteer) Steer(string) error { return errors.New("answer steer refused") }
 
 func TestFailedAnswerSteerRemainsQueued(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, _ := h.runLead("one")
 	c := h.runner.conv(id)

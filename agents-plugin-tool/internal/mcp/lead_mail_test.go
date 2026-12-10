@@ -1,9 +1,13 @@
 package mcp
 
 import (
+	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -363,20 +367,11 @@ func TestWatchParkedExitsLoopWhenEmptyOnStopAndAfterFire(t *testing.T) {
 
 	waitStopped := func(label string) {
 		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for {
+		wstestutil.Wait(t, label, func() (bool, string) {
 			mail.pmu.Lock()
-			running := mail.pRunning
-			n := len(mail.parkedW)
-			mail.pmu.Unlock()
-			if !running && n == 0 {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: parkedLoop still running (pRunning=%v watches=%d)", label, running, n)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			defer mail.pmu.Unlock()
+			return !mail.pRunning && len(mail.parkedW) == 0, fmt.Sprintf("running=%v watches=%d", mail.pRunning, len(mail.parkedW))
+		})
 	}
 
 	// 1. Removing the last watch via stop() must wake and exit parkedLoop promptly.
@@ -399,10 +394,111 @@ func TestWatchParkedExitsLoopWhenEmptyOnStopAndAfterFire(t *testing.T) {
 		default:
 		}
 	})
-	select {
-	case <-fired:
-	case <-time.After(3 * time.Second):
-		t.Fatal("WatchParked did not fire for queued mail")
-	}
+	wstestutil.WaitSignal(t, "parked callback", fired)
 	waitStopped("after one-shot fire without stop()")
+}
+
+// parkedFenceMailbox holds loop startup until the test has installed barriers.
+func parkedFenceMailbox(t *testing.T) (*LeadMailbox, string, string) {
+	t.Helper()
+	setupMailboxTestEnv(t)
+	dir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	initGit(t, root)
+	key, err := NewAgentKeyStore().MintLead(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := NewLeadMailbox(dir)
+	mail.wake = &wswake.Hub{}
+	mail.pRunning = true
+	t.Cleanup(func() {
+		wstestutil.Wait(t, "parked loop exit", func() (bool, string) {
+			mail.pmu.Lock()
+			defer mail.pmu.Unlock()
+			return !mail.pRunning, fmt.Sprintf("running=%v", mail.pRunning)
+		})
+		mail.server.Close()
+	})
+	return mail, root, key
+}
+
+func queueParkedFenceMail(t *testing.T, mail *LeadMailbox, key string) {
+	t.Helper()
+	if err := mail.server.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
+		store.Queues = wsmailbox.AppendQueue(store.Queues, wsmailbox.ReplyID(key), wsmailbox.Envelope{Content: "wake parked"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWatchParkedStopWaitsForFire(t *testing.T) {
+	mail, root, key := parkedFenceMailbox(t)
+	queueParkedFenceMail(t, mail, key)
+	entered, release, waiting, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	var returned, observed atomic.Bool
+	var waitOnce sync.Once
+	mail.parkedStopWaitHook = func() { waitOnce.Do(func() { close(waiting) }) }
+	stop := mail.WatchParked(root, key, func() {
+		close(entered)
+		<-release
+		returned.Store(true)
+	})
+	t.Cleanup(func() { unblock(); stop() })
+	go mail.parkedLoop()
+	wstestutil.WaitSignal(t, "callback entered", entered)
+	go func() { stop(); observed.Store(returned.Load()); close(stopped) }()
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "stop joined", stopped) })
+	wstestutil.WaitSignal(t, "stop waiting on callback", waiting)
+	unblock()
+	wstestutil.WaitSignal(t, "stop returned", stopped)
+	if !observed.Load() {
+		t.Fatal("stop returned before callback returned")
+	}
+}
+
+func TestWatchParkedStopReentrant(t *testing.T) {
+	mail, root, key := parkedFenceMailbox(t)
+	queueParkedFenceMail(t, mail, key)
+	done := make(chan struct{})
+	var stop func()
+	stop = mail.WatchParked(root, key, func() { stop(); close(done) })
+	t.Cleanup(stop)
+	go mail.parkedLoop()
+	wstestutil.WaitSignal(t, "reentrant stop completed", done)
+}
+
+func TestWatchParkedStopDuringPeekPreventsFire(t *testing.T) {
+	mail, root, key := parkedFenceMailbox(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	var fired atomic.Bool
+	stop := mail.WatchParked(root, key, func() { fired.Store(true) })
+	for w := range mail.parkedW {
+		w.peek = func() (wsmailbox.WaitResult, error) {
+			close(entered)
+			<-release
+			return wsmailbox.WaitResult{Board: 1}, nil
+		}
+	}
+	t.Cleanup(func() { unblock(); stop() })
+	go mail.parkedLoop()
+	wstestutil.WaitSignal(t, "peek entered", entered)
+	stop()
+	unblock()
+	wstestutil.Wait(t, "loop exited after stopped peek", func() (bool, string) {
+		mail.pmu.Lock()
+		defer mail.pmu.Unlock()
+		return !mail.pRunning, fmt.Sprintf("running=%v", mail.pRunning)
+	})
+	if fired.Load() {
+		t.Fatal("stopped watch fired")
+	}
 }

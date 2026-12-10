@@ -49,11 +49,12 @@ func claudeConnectionPolicy() ConnectionPolicy {
 // initialize presents the CLI's client name.
 func claudeDashboardTraits() wsdashboard.HarnessTraits {
 	return wsdashboard.HarnessTraits{
-		Tier:               &wsdashboard.HUDTierPolicy{ModelsMatch: claudeTierModelsMatch},
-		PushesClaudeUsage:  true,
-		UntaggedRowsNative: true,
-		TerminalTakeover:   true,
-		ReplayClientName:   "claude-code",
+		PreserveDefaultLoginEnv: true,
+		Tier:                    &wsdashboard.HUDTierPolicy{ModelsMatch: claudeTierModelsMatch},
+		PushesClaudeUsage:       true,
+		UntaggedRowsNative:      true,
+		TerminalTakeover:        true,
+		ReplayClientName:        "claude-code",
 	}
 }
 

@@ -2,6 +2,7 @@ package wslockhistory
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -19,7 +20,7 @@ func entry(now time.Time) Entry {
 	return Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "build", ExitCode: &code,
 		Command: "build", StartedAt: now.Add(-time.Minute).UnixMilli(), FinishedAt: now.UnixMilli()}
 }
-func TestStoreCommitMergeReopenClear(t *testing.T) {
+func TestStoreCommitMergeReopen(t *testing.T) {
 	now := time.Now()
 	path := filepath.Join(t.TempDir(), StoreName)
 	var calls atomic.Int64
@@ -83,26 +84,7 @@ func TestStoreCommitMergeReopenClear(t *testing.T) {
 	if got := s.Snapshot().Entries; len(got) != 1 || !reflect.DeepEqual(got[0], merged) {
 		t.Fatal(got, merged)
 	}
-	before = s.Ops()
-	n, err := s.Clear()
-	if err != nil || n != 1 || s.Ops() != before+1 {
-		t.Fatal(n, err)
-	}
-	n, err = s.Clear()
-	if err != nil || n != 0 || s.Ops() != before+1 {
-		t.Fatal("empty clear committed", n, err)
-	}
-	if err = s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	if len(reopened.Snapshot().Entries) != 0 {
-		t.Fatal("clear not durable")
-	}
+
 }
 func TestStoreWakeFirstAndTimingProvenance(t *testing.T) {
 	now := time.Now()
@@ -378,5 +360,152 @@ func TestExternalHistoryMergeAttribution(t *testing.T) {
 		if got.External || got.Owner != "lead" || got.PID != 42 || got.Outcome != wslock.OutcomePass {
 			t.Fatal(got)
 		}
+	}
+}
+
+// This is the column list and upsert used by baseline 3ead9f959.
+const baselineHistoryUpsert = "INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry) VALUES(?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry"
+
+func TestStoreElasticMetadataSurvivesBaselineWriter(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	path := filepath.Join(t.TempDir(), StoreName)
+	clock := WithClock(func() time.Time { return now })
+	s, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entry(now)
+	e.Tier, e.BaseCapacity = "elastic", 2
+	if _, _, err := s.Record(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e.Tier, e.BaseCapacity = "", 0
+	e.Owner, e.ReleaseTiming = "baseline enrichment", true
+	second := entry(now.Add(time.Second))
+	for _, legacy := range []Entry{e, second} {
+		raw, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(baselineHistoryUpsert, legacy.AttemptID, legacy.FinishedAt, legacy.ReleaseTiming, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got := s.Snapshot().Entries
+	if len(got) != 2 {
+		t.Fatal(got)
+	}
+	if got[1].AttemptID != e.AttemptID || got[1].Tier != "elastic" || got[1].BaseCapacity != 2 || got[1].Owner != e.Owner || !got[1].ReleaseTiming {
+		t.Fatal(got[1])
+	}
+	if got[0].AttemptID != second.AttemptID || got[0].Tier != "" || got[0].BaseCapacity != 0 {
+		t.Fatal(got[0])
+	}
+}
+
+func TestStoreMigratesBaselineSchemaInPlace(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	path := filepath.Join(t.TempDir(), StoreName)
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL); PRAGMA user_version=1"); err != nil {
+		t.Fatal(err)
+	}
+	e := entry(now)
+	raw, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(baselineHistoryUpsert, e.AttemptID, e.FinishedAt, false, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		s, err := Open(path, WithClock(func() time.Time { return now }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version int
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+			t.Fatal(version, err)
+		}
+		got := s.Snapshot().Entries
+		if len(got) != 1 || !reflect.DeepEqual(got[0], clone(e)) {
+			t.Fatal(got, e)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStorePrunedNewInputNoopAndExistingDeletion(t *testing.T) {
+	now := time.Now()
+	s, err := Open(filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	kept := entry(now)
+	if _, _, err := s.Record(kept); err != nil {
+		t.Fatal(err)
+	}
+	before, rev := s.Ops(), s.Revision()
+	old := entry(now.Add(-Retention - time.Millisecond))
+	if _, changed, err := s.Record(old); err != nil || changed || s.Ops() != before || s.Revision() != rev {
+		t.Fatal("pruning only new input must not commit", changed, err, s.Ops())
+	}
+	update := kept
+	update.ReleaseTiming = true
+	update.FinishedAt = old.FinishedAt
+	if _, changed, err := s.Record(update); err != nil || !changed || s.Ops() != before+1 || len(s.Snapshot().Entries) != 0 {
+		t.Fatal("updating then pruning an existing row must delete", changed, err, s.Ops())
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM lock_history").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestStoreSevenDayBoundary(t *testing.T) {
+	if Retention != 7*24*time.Hour || MaxEntries != 10000 {
+		t.Fatal(Retention, MaxEntries)
+	}
+	now := time.Now()
+	s, err := Open(filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cutoff := entry(now.Add(-7 * 24 * time.Hour))
+	for _, e := range []Entry{entry(now.Add(-3 * 24 * time.Hour)), cutoff, entry(now.Add(-7*24*time.Hour - time.Millisecond))} {
+		if _, _, err := s.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := s.Snapshot().Entries
+	if len(rows) != 2 || rows[1].AttemptID != cutoff.AttemptID {
+		t.Fatal(rows)
 	}
 }

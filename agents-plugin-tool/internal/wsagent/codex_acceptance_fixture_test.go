@@ -12,6 +12,7 @@ import (
 // 2026-11-18. This is the real adapter/Runner/Python-holder wire with a
 // read-only loopback MCP stand-in, not a synthetic app-server transcript.
 func TestCodexMapperRecordedHostedAcceptance(t *testing.T) {
+	t.Parallel()
 	r := feedCodexFixture(t, "codex-0.160.0-hosted-lead.jsonl")
 	starts, ends, compactStarts, compactEnds := 0, 0, 0, 0
 	for _, event := range r.events {

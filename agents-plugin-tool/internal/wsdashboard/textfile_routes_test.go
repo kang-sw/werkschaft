@@ -420,10 +420,3 @@ func TestTextFileSSRHeldAndDeliveredParityAndSecurity(t *testing.T) {
 		}
 	}
 }
-
-func TestTextFileComposerClientSuite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-	runNodeTestSuite(t, "testdata/textfiles.test.cjs")
-}

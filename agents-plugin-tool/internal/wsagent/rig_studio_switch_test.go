@@ -6,6 +6,7 @@ import (
 )
 
 func TestRigStudioSwitchRetainsPermissionPolicy(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{CompanionRole: companionRoleRigStudio})
 	env.sendAndSettle(st.ID, "retain this history", env.claude, "studio-native")
@@ -27,6 +28,7 @@ func TestRigStudioSwitchRetainsPermissionPolicy(t *testing.T) {
 }
 
 func TestRigStudioRepairsLegacyModeAndReopensSwitchedHarness(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{CompanionRole: companionRoleRigStudio})
 	env.sendAndSettle(st.ID, "history before switch", env.claude, "studio-native")

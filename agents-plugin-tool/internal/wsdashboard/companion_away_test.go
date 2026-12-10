@@ -15,16 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// TestCompanionAlertAwayNodeSuite runs the rail alert pill, permission
-// posture, and browser away-detector Node suite under go test.
-func TestCompanionAlertAwayNodeSuite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/companion-alert-away.test.cjs")
-}
-
 // awayFixture is an agent-mode daemon on a fixed, settable clock whose fake
 // pool hands each prompt to calls and answers with reply (or fails with err).
 type awayFixture struct {
@@ -361,12 +351,12 @@ func TestCompanionClickOnlyGesturesNeverDirected(t *testing.T) {
 	if !slices.Contains(allowed["gesture"], "bow_deep") || !slices.Contains(allowed["gesture"], "cup_hands") {
 		t.Fatalf("allowed gestures lost directable ids: %v", allowed["gesture"])
 	}
-	if cmd, ok := parseCompanionReply(`{"gesture":"knock_startle","quip":"hi"}`, allowed); ok && cmd.Gesture == "knock_startle" {
+	if cmd, outcome := parseCompanionDirectorReply(`{"gesture":"knock_startle","quip":"hi"}`, allowed, nil); outcome == companionDirectorCommand && cmd.Gesture == "knock_startle" {
 		t.Fatal("a reply naming knock_startle kept the gesture")
 	}
 	catalog.Actions = append(catalog.Actions, CompanionAction{Key: "knock_startle", Description: "glass knock"})
-	prompt := companionPromptWithCatalog(companionTriggerTurnEnd, nil, "en", allowed, catalog, "digest")
-	_, custom, ok := strings.Cut(prompt, "Custom actions")
+	prompt := companionDirectorPrompt(companionTriggerTurnEnd, nil, "en", allowed, companionDirectorTestCatalog(catalog), "", "digest")
+	_, custom, ok := strings.Cut(prompt, "Legacy gestures:")
 	if !ok {
 		t.Fatalf("no custom actions section:\n%s", prompt)
 	}

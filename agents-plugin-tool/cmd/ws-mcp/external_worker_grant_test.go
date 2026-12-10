@@ -26,6 +26,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -209,6 +210,7 @@ type externalLeadFSProcess struct {
 func (p *externalLeadFSProcess) HolderInfo() (string, int, bool) {
 	return "external-lead-fixture", p.pid, true
 }
+func (*externalLeadFSProcess) HolderKilled() bool         { return false }
 func (*externalLeadFSProcess) ReplayUntil(uint64, uint64) {}
 func (*externalLeadFSProcess) StopError() error           { return nil }
 func (*externalLeadFSProcess) Detach() bool               { return true }
@@ -570,12 +572,29 @@ func outsideReadProbe(t *testing.T) (outside, exe string, args []string, shellCm
 	return outside, "git", []string{"status", "--short"}, "git status --short", "probe.txt"
 }
 
-func assertFSWriteToolsUnavailable(t *testing.T, client *externalWorkerMCPClient, tools []string, workerKey, root string) {
+// assertReadOnlyWritesConfinedToScratch verifies the scratch-confined write
+// contract of a read-only external worker: fs.write/fs.edit are listed iff
+// the binding's read-only scratch WriteRoot is non-empty; worktree writes
+// stay refused without leaving files; admitted writes land only strictly
+// inside the session's own scratch child dir, never into the shared session
+// scratch dir or the worktree.
+func assertReadOnlyWritesConfinedToScratch(t *testing.T, client *externalWorkerMCPClient, tools []string, workerKey, root string, binding *wsfs.FileWriteSession) {
 	t.Helper()
-	for _, forbidden := range []string{"fs.write", "fs.edit"} {
-		if slices.Contains(tools, forbidden) {
-			t.Fatalf("external worker tools/list unexpectedly exposed %s: %v", forbidden, tools)
+	if binding == nil {
+		t.Fatal("read-only worker has no file-write binding")
+	}
+	writeRoot := binding.Scratch.WriteRoot(wsfs.AuthorityReadOnly)
+	for _, tool := range []string{"fs.write", "fs.edit"} {
+		if listed, want := slices.Contains(tools, tool), writeRoot != ""; listed != want {
+			t.Fatalf("read-only worker tools/list %s = %v, want %v (scratch WriteRoot %q): %v", tool, listed, want, writeRoot, tools)
 		}
+	}
+	if writeRoot == "" {
+		t.Fatal("read-only worker scratch WriteRoot empty: scratch-confined listing not exercised")
+	}
+	sessionDir := binding.Scratch.SessionDir()
+	if sessionDir == "" {
+		t.Fatal("read-only worker scratch SessionDir empty")
 	}
 	target := filepath.Join(root, "should-not-write.txt")
 	if reply := client.callTool("fs.write", map[string]any{
@@ -595,6 +614,28 @@ func assertFSWriteToolsUnavailable(t *testing.T, client *externalWorkerMCPClient
 	}); !reply.IsError {
 		t.Fatalf("external worker fs.edit unexpectedly succeeded: %+v", reply)
 	}
+	probe := filepath.Join(writeRoot, "probe.txt")
+	if reply := client.callTool("fs.write", map[string]any{
+		"session_key": workerKey,
+		"path":        probe,
+		"content":     "scratch-confined",
+	}); reply.IsError {
+		t.Fatalf("scratch child-dir write unexpectedly refused: %+v", reply)
+	}
+	if data, err := os.ReadFile(probe); err != nil || string(data) != "scratch-confined" {
+		t.Fatalf("scratch probe = %q, %v", data, err)
+	}
+	sibling := filepath.Join(sessionDir, "sibling.txt")
+	if reply := client.callTool("fs.write", map[string]any{
+		"session_key": workerKey,
+		"path":        sibling,
+		"content":     "sibling",
+	}); !reply.IsError {
+		t.Fatalf("sibling scratch-dir write unexpectedly succeeded: %+v", reply)
+	}
+	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("refused sibling scratch write left file behind: %v", err)
+	}
 }
 
 // TestExternalWorkerHTTPMCPLiveGrantsAndRevoke verifies the full production path
@@ -606,7 +647,8 @@ func assertFSWriteToolsUnavailable(t *testing.T, client *externalWorkerMCPClient
 //     agent.revoke transitions for both extra_commands (sw_vers on macOS,
 //     portable command elsewhere) and extra_paths read/cwd reach across both
 //     exec.run and exec.shell;
-//   - read-only workers cannot list or execute fs.write or fs.edit.
+//   - read-only workers list fs.write/fs.edit confined to their own scratch
+//     child dir; worktree writes stay refused.
 func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 	probeCmd := grantableProbeCommand(t)
 	outside, readExe, readArgs, readShell, readWant := outsideReadProbe(t)
@@ -673,7 +715,7 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 			t.Fatalf("cutover external worker tools/list missing %s: %v", want, tools)
 		}
 	}
-	assertFSWriteToolsUnavailable(t, client, tools, workerKey, fx.root)
+	assertReadOnlyWritesConfinedToScratch(t, client, tools, workerKey, fx.root, resolvedHello.FileWrites)
 
 	runProbe := func() externalMCPToolReply {
 		return client.callTool("exec.run", map[string]any{
@@ -797,8 +839,10 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 //     backend handshake, sees live extra_paths grants on its proxy MCP session,
 //     and admits fs.write/fs.edit without durable recorders.
 //  2. A read-only external Codex worker without exec cutover keeps
-//     fs.read/fs.grep/fs.list (and fs.write/fs.edit) hidden and refused,
-//     preserving no-cutover external discovery parity.
+//     fs.read/fs.grep/fs.list hidden and refused, while fs.write/fs.edit
+//     stay listed but confined to the session scratch child dir and
+//     worktree writes remain refused, preserving no-cutover external
+//     discovery parity.
 func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 	t.Run("workdir-write_admits_fs_write_with_startup_authority", func(t *testing.T) {
 		outside, readExe, readArgs, _, readWant := outsideReadProbe(t)
@@ -938,7 +982,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		}
 	})
 
-	t.Run("no_cutover_codex_hides_fs_read_and_fs_write", func(t *testing.T) {
+	t.Run("no_cutover_codex_hides_fs_read_and_confines_fs_write", func(t *testing.T) {
 		handshakeHelloCh := make(chan wsdashboard.ProxyHello, 1)
 		var fx *externalGrantFixture
 		fx = newExternalGrantFixture(t, wsagent.BackendCodex, false, func(spec wsagent.StartSpec) {
@@ -977,7 +1021,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		client := newExternalWorkerMCPClient(t, fx.mcpURL(), spec.MCPSession.Token)
 		client.initialize()
 		tools := client.listTools()
-		for _, hidden := range []string{"fs.read", "fs.grep", "fs.list", "fs.write", "fs.edit"} {
+		for _, hidden := range []string{"fs.read", "fs.grep", "fs.list"} {
 			if slices.Contains(tools, hidden) {
 				t.Fatalf("no-cutover external codex tools/list unexpectedly exposed %s: %v", hidden, tools)
 			}
@@ -988,7 +1032,11 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		}); !reply.IsError {
 			t.Fatalf("no-cutover external codex fs.read unexpectedly succeeded: %+v", reply)
 		}
-		assertFSWriteToolsUnavailable(t, client, tools, workerKey, fx.root)
+		resolved, _, ok := fx.runner.ResolveMCPToken(spec.MCPSession.Token)
+		if !ok {
+			t.Fatal("ResolveMCPToken failed after Start")
+		}
+		assertReadOnlyWritesConfinedToScratch(t, client, tools, workerKey, fx.root, resolved.FileWrites)
 	})
 
 	t.Run("pending_mid_turn_elevation_keeps_running_read_only_immutable", func(t *testing.T) {
@@ -1047,7 +1095,11 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		}); !reply.IsError || !strings.Contains(reply.Text, "permission denied") {
 			t.Fatalf("mid-turn pending elevation bypassed read-only git.commit: %+v", reply)
 		}
-		assertFSWriteToolsUnavailable(t, client, client.listTools(), workerKey, fx.root)
+		resolved, _, ok := fx.runner.ResolveMCPToken(spec.MCPSession.Token)
+		if !ok {
+			t.Fatal("ResolveMCPToken failed after Start")
+		}
+		assertReadOnlyWritesConfinedToScratch(t, client, client.listTools(), workerKey, fx.root, resolved.FileWrites)
 	})
 
 	t.Run("missing_pid_grants_only_proxy_refused", func(t *testing.T) {

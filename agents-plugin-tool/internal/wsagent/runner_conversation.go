@@ -51,6 +51,7 @@ func (r *Runner) Close() {
 	for _, reg := range r.opts.Backends {
 		if b, ok := reg.Backend.(WerkBackend); ok {
 			b.efforts.close()
+			b.localWindows.close()
 		}
 	}
 	r.mu.Lock()

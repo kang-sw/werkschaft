@@ -15,12 +15,12 @@ import (
 func TestAgentRecordResidentOverviewFields(t *testing.T) {
 	at := time.Date(2026, 12, 5, 1, 2, 3, 0, time.UTC)
 	rec := Record{ReplyID: "worker", WSKey: "never-serialize", Root: "/root", Cwd: "/worktree", CreatedAt: at.Format(time.RFC3339), LastActiveAt: at.Add(time.Minute).Format(time.RFC3339),
-		InjectedPromptBytes: 4321,
-		ActiveMs:            1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
+		InjectedPromptBytes: 4321, Provider: "provider-test",
+		ActiveMs: 1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
 	r := &Runner{closed: map[string]Record{"worker": rec}}
 	before := wsstate.FileIOCounters()["file_io_total"]
 	snap, ok := r.AgentRecord("worker")
-	if !ok || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.InjectedPromptBytes != 4321 || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
+	if !ok || snap.Provider != rec.Provider || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.InjectedPromptBytes != 4321 || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
 		t.Fatalf("snapshot=%+v", snap)
 	}
 	if _, ok := r.AgentRecord("missing"); ok {
@@ -59,6 +59,7 @@ func TestAgentRecordResidentOverviewFields(t *testing.T) {
 }
 
 func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
+	t.Parallel()
 	fence := "2026-12-05T01:00:00Z"
 	ended := "2026-12-05T01:05:00Z"
 	r := &Runner{
@@ -227,6 +228,7 @@ func TestAgentRecordColdClosedSummaryPreservesInjectedPromptBytes(t *testing.T) 
 }
 
 func TestRunnerReleasesStartupMetaSnapshotAfterStart(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, _ := openCutoverTestMeta(t, h.dir)
 	snap, err := store.Load(context.Background())

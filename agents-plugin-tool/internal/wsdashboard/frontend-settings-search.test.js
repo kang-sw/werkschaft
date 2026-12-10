@@ -572,6 +572,7 @@ assert.ok(baseCSS > 0 && searchCSS > baseCSS, "search CSS must load after dashbo
 });
 test("in-section .sgroup-head headers render for multi-subgroup sections and omit single-subgroup sections", async () => {
 const h = await mountSettings();
+h.clickSection("workflow");
 // workflow: basic, whiteboard
 assert.deepEqual(
 h.content.querySelectorAll(".subgroup-block").map(n => n.dataset.subgroup),
@@ -656,7 +657,7 @@ h.typeSearch("compaction");
 const secs = h.content.querySelectorAll(".search-sec").map(s => s.dataset.searchSection);
 assert.ok(secs.includes("compaction"), "matches compaction section");
 assert.ok(secs.includes("adapters:claude"), "matches claude adapter compaction subgroup");
-assert.ok(secs.indexOf("compaction") < secs.indexOf("adapters:claude"), "results preserve 5-group nav order");
+assert.ok(secs.indexOf("compaction") < secs.indexOf("adapters:claude"), "results preserve six-group nav order");
 assert.ok(h.content.querySelectorAll("mark.qhit").length > 0, "highlights matched query tokens");
 // Left-rail match-count sync
 const cmpNav = h.sectionsNav.querySelector("[data-settings-section='compaction']");

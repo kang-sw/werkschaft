@@ -1,3 +1,5 @@
+//go:build browser
+
 package wsdashboard
 
 import (
@@ -5,9 +7,8 @@ import (
 	"testing"
 )
 
-// TestNotificationSelectionAndDelivery runs the rail's notification
-// selection (finishes at full idle, new questions) and the shell page's
-// delivery (Werkschaft native first, then the browser's or a toast) in node.
+// TestNotificationSelectionAndDelivery verifies routine update suppression and
+// approval delivery (native first, then browser or toast) in node.
 func TestNotificationSelectionAndDelivery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

@@ -10,6 +10,7 @@ type LeadStartState struct {
 // acceptPendingNote acknowledges only the latest render, once. The loop owns
 // this callback; clear it before invocation so duplicate acceptance is harmless.
 func (c *conv) acceptPendingNote() {
+	c.acceptPendingCompactionNote()
 	delivered := c.pendingNoteDelivered
 	c.pendingNoteDelivered = nil
 	if delivered != nil {
@@ -20,4 +21,5 @@ func (c *conv) acceptPendingNote() {
 func (c *conv) clearPendingNote() {
 	c.acceptPendingNote()
 	c.compactNote = ""
+	c.compactNoteStatic = ""
 }

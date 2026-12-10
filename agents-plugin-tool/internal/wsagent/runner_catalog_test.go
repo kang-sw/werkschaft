@@ -8,6 +8,7 @@ import (
 )
 
 func TestInstalledCatalogHashSnapshot(t *testing.T) {
+	t.Parallel()
 	const replyID = "resident"
 	c := &conv{reqs: make(chan func()), done: make(chan struct{})}
 	r := &Runner{convs: map[string]*conv{replyID: c}, parked: map[string]bool{"parked": true}}
@@ -58,6 +59,7 @@ func TestInstalledCatalogHashSnapshot(t *testing.T) {
 }
 
 func TestInstalledCatalogHashConcurrentPublication(t *testing.T) {
+	t.Parallel()
 	const replyID = "resident"
 	c := &conv{}
 	r := &Runner{convs: map[string]*conv{replyID: c}}

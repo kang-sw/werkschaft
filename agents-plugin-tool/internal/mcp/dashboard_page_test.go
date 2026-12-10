@@ -42,6 +42,7 @@ func dashboardPageSource(t *testing.T, now *time.Time, boards ...*WhiteboardStor
 	if now != nil {
 		src.now = func() time.Time { return *now }
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	return src
 }
 

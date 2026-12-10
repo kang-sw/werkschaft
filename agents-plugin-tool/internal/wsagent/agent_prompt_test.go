@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"), "explore", "codex", "", nil)
 	if err != nil {
@@ -42,6 +43,11 @@ func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 	want := playbook.Body + "\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
+	scratch := h.runner.scratchBinding(h.record(a))
+	if !h.backend.start(0).ScratchWrites {
+		t.Fatal("fixture must have a scratch write surface")
+	}
+	want += "\nShared session scratchpad `" + scratch.SessionDir() + "` is read-only for you; your writable folder is `" + scratch.ChildDir() + "` via ws/fs.write / ws/fs.edit, created on first write; deleted after 7 days idle.\n"
 	if text != want {
 		t.Fatalf("the rendered playbook body was not delivered exactly: %q, want %q", text, want)
 	}
@@ -57,6 +63,7 @@ func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 // direct parent reply address, as before the lead manual: the daemon's lead
 // manual render is never called for it and none of its text reaches the child.
 func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
+	t.Parallel()
 	manual := &leadManualRender{text: "# Lead workflow manual sentinel"}
 	h, _ := agentHarness(t, func(o *Options) { o.LeadManual = manual.render })
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "go", Tier: "small", Authority: "read-only", SystemPrompt: "You are the cache probe."})
@@ -64,6 +71,11 @@ func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
 	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
+	scratch := h.runner.scratchBinding(h.record(a))
+	if !h.backend.start(0).ScratchWrites {
+		t.Fatal("fixture must have a scratch write surface")
+	}
+	want += "\nShared session scratchpad `" + scratch.SessionDir() + "` is read-only for you; your writable folder is `" + scratch.ChildDir() + "` via ws/fs.write / ws/fs.edit, created on first write; deleted after 7 days idle.\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
 	}
@@ -73,6 +85,7 @@ func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
 }
 
 func TestAgentSpawnCapsAuthorityAndTier(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	_, err := h.runner.AgentSpawn(lead, AgentSpawnRequest{Prompt: "x", Tier: "small"})
@@ -111,6 +124,7 @@ func TestAgentSpawnCapsAuthorityAndTier(t *testing.T) {
 }
 
 func TestAgentChildGetsATokenAndItsAuthority(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	for i, tc := range []struct {
@@ -139,6 +153,7 @@ func TestAgentChildGetsATokenAndItsAuthority(t *testing.T) {
 }
 
 func TestSpawnedWorkerContextNamesDirectParentReturnAddress(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
@@ -167,6 +182,7 @@ func TestSpawnedWorkerContextNamesDirectParentReturnAddress(t *testing.T) {
 }
 
 func TestSpawnedWorkerKeyIsMintedForExplicitWorktree(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	for _, args := range [][]string{
 		{"init"},
@@ -205,6 +221,7 @@ func TestSpawnedWorkerKeyIsMintedForExplicitWorktree(t *testing.T) {
 // The child's explicit level survives a daemon restart, and its next start
 // is admitted and carries it again.
 func TestAgentChildLevelSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	r, rp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
@@ -227,6 +244,7 @@ func TestAgentChildLevelSurvivesARestart(t *testing.T) {
 // A child whose conversation parent's record is gone after a restart is
 // refused at its next start: no guessed ceiling.
 func TestAgentChildOfAGoneParentIsRefusedAtItsNextStart(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)

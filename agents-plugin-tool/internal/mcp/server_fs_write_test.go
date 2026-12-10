@@ -569,3 +569,177 @@ func TestExternalLeadWriteHoldsPerCallAuthorityThroughApply(t *testing.T) {
 		t.Fatalf("lowered lead wrote: %s", text)
 	}
 }
+
+func TestScratchFileWriteSurfaceAndBoundaries(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "child", "codex"
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "scratchtest", ReplyID: "own"}
+	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
+	wsstate.ForgetScratchOccupancy("scratchtest")
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("scratchtest") })
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fs.write", "fs.edit"} {
+		assertDocVisibility(t, s, key, name, true)
+		if !slices.Contains(listedNames(s), s.connectionDescriptor().aliases.advertised(name)) {
+			t.Fatal("not listed", name)
+		}
+	}
+	call := func(name, path string, inner bool, wantFail bool) {
+		t.Helper()
+		args := map[string]any{"path": path, "session_key": key}
+		if name == "fs.write" {
+			args["content"] = "abcd"
+		} else {
+			args["edits"] = []map[string]string{{"oldText": "abcd", "newText": "a"}}
+		}
+		var raw string
+		if inner {
+			encoded, _ := json.Marshal(args)
+			raw = callToolOnce(t, s, 1, "do", map[string]any{"session_key": key, "code": "return await ws." + name + "(" + string(encoded) + ");"})
+		} else {
+			raw = callToolOnce(t, s, 1, name, args)
+		}
+		if failed := callResponseIsError(t, raw); failed != wantFail {
+			t.Fatalf("%s inner=%v fail=%v want=%v: %s", path, inner, failed, wantFail, raw)
+		}
+	}
+	for _, inner := range []bool{false, true} {
+		own := filepath.Join(scratch.ChildDir(), fmt.Sprintf("file%v", inner))
+		call("fs.write", own, inner, false)
+		call("fs.edit", own, inner, false)
+		for _, path := range []string{filepath.Join(s.root, "forbidden"), filepath.Join(scratch.SessionDir(), "x"), filepath.Join(scratch.SessionDir(), "agents", "other", "x"), filepath.Join(scratch.ChildDir(), "..", "escape")} {
+			call("fs.write", path, inner, true)
+			call("fs.edit", path, inner, true)
+		}
+	}
+	if n, _ := wsstate.ScratchOccupancy("scratchtest"); n != 2 {
+		t.Fatalf("occupancy=%d", n)
+	}
+	wsstate.SetScratchOccupancy("scratchtest", wsstate.ScratchWarnBytes)
+	call("fs.write", filepath.Join(scratch.ChildDir(), "threshold"), false, false)
+	if n, _ := wsstate.ScratchOccupancy("scratchtest"); n <= wsstate.ScratchWarnBytes {
+		t.Fatal(n)
+	}
+	t.Run("links", func(t *testing.T) {
+		link := filepath.Join(scratch.ChildDir(), "link")
+		if err := os.Symlink(s.root, link); err != nil {
+			t.Skip(err)
+		}
+		call("fs.write", filepath.Join(link, "escaped"), false, true)
+		if err := os.RemoveAll(scratch.ChildDir()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(s.root, scratch.ChildDir()); err != nil {
+			t.Fatal(err)
+		}
+		call("fs.write", filepath.Join(scratch.ChildDir(), "escaped"), false, true)
+		if _, err := os.Stat(filepath.Join(s.root, "escaped")); !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestScratchFileWriteLowering(t *testing.T) {
+	setupMailboxTestEnv(t)
+	level := wsfs.AuthorityWorkdirWrite
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "loweringtest", ReplyID: "own"}
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("loweringtest") })
+	root := t.TempDir()
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{}, Conversation: "child", ExecCutover: wsagent.BackendWerk, FileWrites: &FileWriteSession{Root: root, Authority: level, LiveAuthority: true, CurrentAuthority: func() wsfs.Authority { return level }, Scratch: scratch}})
+	defer s.Close()
+	write := func(path string, wantFail bool) {
+		t.Helper()
+		text, failed := rawCorrelatedToolCall(t, s, "fs.write", "write", map[string]any{"path": path, "content": "x"})
+		if failed != wantFail {
+			t.Fatalf("%s: %v %s", path, failed, text)
+		}
+	}
+	write(filepath.Join(scratch.SessionDir(), "a"), false)
+	write(filepath.Join(root, "worktree"), false)
+	for _, path := range []string{filepath.Join(scratch.CacheRoot, "scratch", "other", "x"), filepath.Join(scratch.CacheRoot, "proj", "x"), filepath.Join(t.TempDir(), "outside")} {
+		write(path, true)
+	}
+	level = wsfs.AuthorityReadOnly
+	write(filepath.Join(scratch.SessionDir(), "b"), true)
+	write(filepath.Join(scratch.ChildDir(), "c"), false)
+}
+
+func TestScratchFileWriteNarrowedSurface(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	t.Setenv(envAllowedTools, "doc,do,fs.read")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "child", "codex"
+	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "narrowtest", ReplyID: "own"}}
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fs.write", "fs.edit"} {
+		assertDocVisibility(t, s, key, name, false)
+		if slices.Contains(listedNames(s), s.connectionDescriptor().aliases.advertised(name)) {
+			t.Fatal("listed", name)
+		}
+		raw := callToolOnce(t, s, 1, name, map[string]any{"path": filepath.Join(s.fileWrites.Scratch.ChildDir(), "file"), "content": "x", "session_key": key})
+		if !callResponseIsError(t, raw) {
+			t.Fatal(raw)
+		}
+	}
+	s.conversation = ""
+	if s.fileWriteTools() {
+		t.Fatal("unhosted scratch admitted")
+	}
+}
+
+func TestScratchNoReadOnlyLeadWrites(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	s := newCallTestServer(t.TempDir())
+	defer s.Close()
+	s.conversation, s.execCutover = "lead", "codex"
+	b := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "excludedlead", ReplyID: "own", NoReadOnlyWrites: true}
+	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: b}
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("excludedlead") })
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fs.write", "fs.edit"} {
+		assertDocVisibility(t, s, key, name, false)
+		if slices.Contains(listedNames(s), s.connectionDescriptor().aliases.advertised(name)) {
+			t.Fatal("listed", name)
+		}
+		for _, inner := range []bool{false, true} {
+			args := map[string]any{"path": filepath.Join(b.ChildDir(), "file"), "content": "x", "session_key": key}
+			if name == "fs.edit" {
+				delete(args, "content")
+				args["edits"] = []map[string]string{{"oldText": "x", "newText": "y"}}
+			}
+			var raw string
+			if inner {
+				encoded, _ := json.Marshal(args)
+				raw = callToolOnce(t, s, 1, "do", map[string]any{"session_key": key, "code": "return await ws." + name + "(" + string(encoded) + ");"})
+			} else {
+				raw = callToolOnce(t, s, 1, name, args)
+			}
+			if !callResponseIsError(t, raw) {
+				t.Fatal(raw)
+			}
+		}
+	}
+	s.fileWrites.Authority = wsfs.AuthorityWorkdirWrite
+	t.Setenv(wsagent.EnvPermissionLevel, "workdir-write")
+	text, failed := rawCorrelatedToolCall(t, s, "fs.write", "write", map[string]any{"path": filepath.Join(b.SessionDir(), "allowed"), "content": "x"})
+	if failed {
+		t.Fatal(text)
+	}
+}

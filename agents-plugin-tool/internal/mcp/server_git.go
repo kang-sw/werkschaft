@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -183,6 +184,9 @@ func formatGitLog(result wsgit.LogResult) string {
 		}
 		if commit.Date != "" {
 			fmt.Fprintf(&b, "date: %s\n", commit.Date)
+		}
+		if commit.Provenance != nil {
+			fmt.Fprintf(&b, "provenance: %s\n", wsrationale.CompactProvenance(*commit.Provenance))
 		}
 		if strings.TrimSpace(commit.Body) != "" {
 			b.WriteString("\n")

@@ -273,10 +273,12 @@ func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
 
 // bindMCPFileWrites runs before an external backend can publish Started.
 func (c *conv) bindMCPFileWrites(session *MCPSession, rec Record, level PermissionLevel) {
+	scratch := c.r.scratchBinding(rec)
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	if t := c.r.mcpTokens[session.Token]; t != nil && t.id == rec.ReplyID {
 		files := c.mcpFileWrites(t, rec)
+		files.Scratch = scratch
 		files.Root, files.Cwd, files.Authority = rec.Root, rec.workDir(), wsfs.Authority(level)
 		t.fileWrites = files
 	}
@@ -288,6 +290,7 @@ func (c *conv) bindExternalLeadMCP(session *MCPSession, rec Record) {
 	if rec.CompanionRole == companionRoleRigStudio {
 		return
 	}
+	scratch := c.r.scratchBinding(rec)
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	t := c.r.mcpTokens[session.Token]
@@ -295,6 +298,7 @@ func (c *conv) bindExternalLeadMCP(session *MCPSession, rec Record) {
 		return
 	}
 	files := c.mcpFileWrites(t, rec)
+	files.Scratch = scratch
 	files.Root, files.Cwd = rec.Root, rec.workDir()
 	admission := &c.r.permissionSlot(rec.ReplyID, c.dir).admission
 	files.PerCallAuthority = func(hold bool) (wsfs.Authority, func()) {
@@ -330,6 +334,7 @@ func (c *conv) bindExternalLeadMCP(session *MCPSession, rec Record) {
 // becomes ready. The connection may outlive its admission, so each call
 // checks the token and the stored permission again.
 func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, level PermissionLevel) {
+	scratch := c.r.scratchBinding(rec)
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	t := c.r.mcpTokens[session.Token]
@@ -369,6 +374,7 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 	slot.grantLaunchLevel = level
 	slot.mu.Unlock()
 	files := c.mcpFileWrites(t, rec)
+	files.Scratch = scratch
 	files.Root, files.Cwd, files.Authority = rec.Root, rec.workDir(), wsfs.Authority(level)
 	files.CurrentAuthority, files.LiveAuthority = authority, rec.Lead && liveModes
 	files.HoldAuthority = func() func() {

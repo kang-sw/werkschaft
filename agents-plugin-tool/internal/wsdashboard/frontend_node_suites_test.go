@@ -1,3 +1,5 @@
+//go:build browser
+
 package wsdashboard
 
 import "testing"
@@ -89,6 +91,11 @@ func TestFrontendCompanionAuthorityContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-host-authority.test.js")
 	runNodeTestSuite(t, "frontend-companion-default-conductor.test.js")
 	runNodeTestSuite(t, "frontend-companion-rig-studio-breakout.test.js")
+}
+
+func TestFrontendCompanionDirectorContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-director.test.js")
+	runNodeTestSuite(t, "frontend-companion-cues.test.js")
 }
 
 func TestFrontendLinkFolderPreviewContracts(t *testing.T) {

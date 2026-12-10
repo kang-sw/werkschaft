@@ -902,16 +902,17 @@ type windowsDomain struct {
 	// IOCP watcher on owned domains (nil on peer domains opened via openDomain).
 	notices chan string
 
-	mu           sync.Mutex
-	job          windows.Handle
-	proc         windows.Handle
-	watcher      *jobEcoQoSWatcher
-	ecoQoSNotice string
-	jobGone      bool
-	jobErr       error
-	procDead     bool
-	procUnknown  bool
-	closed       bool
+	mu               sync.Mutex
+	job              windows.Handle
+	proc             windows.Handle
+	watcher          *jobEcoQoSWatcher
+	ecoQoSNotice     string
+	elasticQoSNotice string
+	jobGone          bool
+	jobErr           error
+	procDead         bool
+	procUnknown      bool
+	closed           bool
 }
 
 // Notices returns the domain's asynchronous notice channel (nil for peer
@@ -930,6 +931,27 @@ func (d *windowsDomain) recordEcoQoSNotice(msg string) {
 		return
 	}
 	d.ecoQoSNotice = msg
+	notices := d.notices
+	d.mu.Unlock()
+	if notices != nil {
+		select {
+		case notices <- msg:
+		default:
+		}
+	}
+}
+
+// Kept separate from EcoQoS deduplication so either control can report a failure.
+func (d *windowsDomain) recordElasticQoSNotice(msg string) {
+	if msg == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.elasticQoSNotice != "" {
+		d.mu.Unlock()
+		return
+	}
+	d.elasticQoSNotice = msg
 	notices := d.notices
 	d.mu.Unlock()
 	if notices != nil {
@@ -977,7 +999,7 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, opts StartDomainOptions) (
 
 	d := &windowsDomain{
 		job:     job,
-		notices: make(chan string, 1),
+		notices: make(chan string, 2),
 	}
 	ecoQoSSupported := true
 	if findErr := procSetProcessInformation.Find(); findErr != nil {

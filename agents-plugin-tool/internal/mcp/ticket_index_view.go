@@ -182,6 +182,71 @@ func annotateOwnership(v *ownershipView, tickets []wsdoc.TicketInfo) {
 	}
 }
 
+// ticketOwnerships collects the non-nil ownership records of tickets, in
+// order, for annotateImplBranchStaleness.
+func ticketOwnerships(tickets []wsdoc.TicketInfo) []*wsdoc.TicketOwnership {
+	var owners []*wsdoc.TicketOwnership
+	for i := range tickets {
+		if tickets[i].Ownership != nil {
+			owners = append(owners, tickets[i].Ownership)
+		}
+	}
+	return owners
+}
+
+// annotateImplBranchStaleness is tickets.query's display-time staleness check
+// (never git.status's: that path stays on the cached index with no ref scan).
+// It sets ImplBranchExists and LeaseStale on every owner whose Level is self
+// or local and whose ImplBranch is non-empty; remote, unowned, and unknown
+// owners keep both nil, since an impl branch normally exists only in its
+// holder's clone.
+//
+// Contract:
+//   - No eligible owner: return without running any git subprocess.
+//   - Otherwise run exactly one local-only ref query through runner at root
+//     (git for-each-ref over refs/heads/<b> and refs/remotes/origin/<b> for
+//     the distinct eligible branches; never a network command).
+//   - exists = refs/heads/<b> or refs/remotes/origin/<b> is present (exact
+//     ref match); ImplBranchExists = &exists, LeaseStale = &!exists.
+//   - A failed query leaves every owner's fields nil and reports nothing.
+func annotateImplBranchStaleness(ctx context.Context, runner wsgit.Runner, root string, owners ...*wsdoc.TicketOwnership) {
+	branches := map[string]bool{}
+	for _, o := range owners {
+		if o == nil {
+			continue
+		}
+		o.ImplBranchExists, o.LeaseStale = nil, nil
+		if (o.Level == wsdoc.OwnershipSelf || o.Level == wsdoc.OwnershipLocal) && o.ImplBranch != "" {
+			branches[o.ImplBranch] = true
+		}
+	}
+	if len(branches) == 0 {
+		return
+	}
+	var patterns []string
+	for branch := range branches {
+		patterns = append(patterns, "refs/heads/"+branch, "refs/remotes/origin/"+branch)
+	}
+	sort.Strings(patterns)
+	args := append([]string{"for-each-ref", "--format=%(refname)"}, patterns...)
+	out, err := runner.RunGit(ctx, root, args...)
+	if err != nil {
+		return
+	}
+	refs := map[string]bool{}
+	for _, ref := range strings.Split(string(out), "\n") {
+		refs[strings.TrimSpace(ref)] = true
+	}
+	for _, o := range owners {
+		if o == nil || (o.Level != wsdoc.OwnershipSelf && o.Level != wsdoc.OwnershipLocal) || o.ImplBranch == "" {
+			continue
+		}
+		exists := refs["refs/heads/"+o.ImplBranch] || refs["refs/remotes/origin/"+o.ImplBranch]
+		stale := !exists
+		o.ImplBranchExists, o.LeaseStale = &exists, &stale
+	}
+}
+
 // ownershipLine renders one ticket's ownership for compact text; "" for the
 // quiet case (unowned, fresh, not closed on origin).
 func ownershipLine(o *wsdoc.TicketOwnership) string {
@@ -209,6 +274,9 @@ func ownershipLine(o *wsdoc.TicketOwnership) string {
 		}
 		if o.ImplBranch != "" {
 			parts = append(parts, "impl "+o.ImplBranch)
+		}
+		if o.LeaseStale != nil && *o.LeaseStale {
+			parts = append(parts, "stale: impl branch missing locally")
 		}
 		parts = append(parts, "since "+o.TouchedAt)
 		if o.Provisional {

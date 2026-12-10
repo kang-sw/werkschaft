@@ -62,12 +62,17 @@ type localWindowRound struct {
 // network operation is touched while holding mu.
 type localWindowCache struct {
 	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closed  bool
 	entries map[localWindowKey]localWindowEntry
 	rounds  map[localWindowKey]localWindowRound
 }
 
 func newLocalWindowCache() *localWindowCache {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &localWindowCache{
+		ctx: ctx, cancel: cancel,
 		entries: make(map[localWindowKey]localWindowEntry),
 		rounds:  make(map[localWindowKey]localWindowRound),
 	}
@@ -77,11 +82,31 @@ func (c *localWindowCache) lookup(key localWindowKey, now time.Time) (int64, boo
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry := c.entries[key]
-	if entry.stale(now) && !c.rounds[key].probing {
+	if !c.closed && entry.stale(now) && !c.rounds[key].probing {
 		c.rounds[key] = localWindowRound{done: make(chan struct{}), probing: true}
 		return entry.window, true
 	}
 	return entry.window, false
+}
+
+// close permanently fences new rounds and joins publication by admitted probes.
+func (c *localWindowCache) close() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.closed = true
+	c.cancel()
+	var pending []<-chan struct{}
+	for _, round := range c.rounds {
+		if round.probing {
+			pending = append(pending, round.done)
+		}
+	}
+	c.mu.Unlock()
+	for _, done := range pending {
+		<-done
+	}
 }
 
 func (c *localWindowCache) publish(key localWindowKey, entry localWindowEntry) {
@@ -125,7 +150,7 @@ func (b WerkBackend) localContextWindow(id, model string) int64 {
 		if start {
 			go func() {
 				defer b.localWindows.finish(key)
-				ctx, cancel := context.WithTimeout(context.Background(), werkLocalProbeTimeout)
+				ctx, cancel := context.WithTimeout(b.localWindows.ctx, werkLocalProbeTimeout)
 				defer cancel()
 				entry := b.probeLocalWindow(ctx, provider, model)
 				entry.resolved = time.Now()
