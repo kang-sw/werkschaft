@@ -1,0 +1,112 @@
+/* Session telemetry modal (frontend/src/lib/session-usage-modal.ts): a
+   body-level dialog over a dimmed backdrop, outside #r-ctx so SSE swaps keep
+   it. The harness -> model table, price note, and checkboxes are View D's
+   (usage-token-view-d.js) and keep their usage-token-views.css rules; this
+   file sizes the dialog, its header, KPI ribbon, and note bar as the
+   context-bar telemetry mockup does, on the borderless tonal surfaces of
+   dashboard-style.md. */
+.ssu-back {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 70);
+  display: grid;
+  place-items: center;
+  background: rgb(6 7 9 / .55);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .16s, visibility .16s;
+}
+.ssu-back.open { opacity: 1; visibility: visible; }
+.usage-pop.ssu-pop {
+  --tm-cr: var(--m1);
+  --tm-cw: var(--m3);
+  --tm-in: var(--m2);
+  --tm-out: var(--m0);
+  --up-tv-well: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card));
+  --up-tv-soft: color-mix(in srgb, var(--wb-muted) 25%, var(--wb-card));
+  height: auto;
+  max-height: min(620px, calc(100dvh - 84px));
+  border-radius: 12px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  transform: translateY(8px) scale(.99);
+  transition: transform .3s cubic-bezier(.22, 1, .36, 1);
+}
+.ssu-back.open .ssu-pop { transform: none; }
+
+.ssu-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 12px 9px 16px;
+  background: color-mix(in srgb, var(--wb-muted) 38%, var(--wb-card));
+}
+.ssu-title { margin: 0; font-size: 14px; font-weight: 800; color: var(--wb-fg); }
+.ssu-pop .up-tv-pill { padding: 2px 7px; font-size: 10.5px; white-space: nowrap; }
+.ssu-pop .up-tv-pill.cur { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); color: var(--wb-primary); }
+.ssu-sync { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; }
+.ssu-sync i { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); }
+.ssu-sync.is-busy i { background: var(--wb-primary); }
+.ssu-spacer { margin-left: auto; }
+.ssu-pop .up-tv-control { padding: 3px 8px; }
+.ssu-ibtn {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 13px/1 var(--wb-sans, sans-serif);
+  cursor: pointer;
+}
+.ssu-ibtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.ssu-pop :focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+
+.ssu-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 9px 14px 12px; }
+.ssu-status { margin: 0; padding: 28px 12px; text-align: center; font-size: 12.5px; color: var(--wb-muted-fg); }
+.ssu-back[data-state="unavailable"] .ssu-status,
+.ssu-back[data-state="error"] .ssu-status { color: var(--wb-warn-ink, var(--wb-warn)); }
+.ssu-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 7px; }
+
+.ssu-pop .up-tv-d-ribbon { flex: none; flex-wrap: nowrap; gap: 8px 12px; padding: 6px; border-radius: 9px; }
+.ssu-kpis { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.55fr); gap: 4px; }
+.ssu-kpi { min-width: 0; padding: 5px 9px; border-radius: 7px; }
+.ssu-kpi > span { display: block; font-size: 10px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssu-kpi > b { display: block; font: 800 14px/1.25 var(--wb-mono, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ssu-kpi-usd { background: color-mix(in srgb, var(--wb-ok) 12%, var(--up-tv-soft)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 28%, transparent); }
+.ssu-kpi-usd > b { font-size: 15px; }
+.ssu-kpi-usd .d-price-value { color: var(--wb-ok); }
+.ssu-kpi-usd small { margin-left: 5px; font: 600 9.5px var(--wb-sans, sans-serif); color: var(--wb-muted-fg); }
+.ssu-pop .up-tv-d-spark { flex: none; flex-direction: column; align-items: flex-end; gap: 3px; padding-right: 6px; color: var(--wb-muted-fg); white-space: nowrap; }
+.ssu-pop .up-tv-d-bars { height: 24px; gap: 2px; align-items: flex-end; }
+.ssu-pop .up-tv-d-bar { width: 5px; }
+
+.ssu-notebar { flex: none; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.ssu-note-host { min-width: 0; flex: 1 1 360px; }
+.ssu-pop .d-price-note { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; padding: 0 2px; line-height: 1.35; }
+.ssu-pop .d-price-source { margin-inline-start: 0; color: var(--wb-fg); font-weight: 700; }
+.ssu-table-host { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ssu-pop .up-tv-d-table-wrap { flex: 0 1 auto; }
+.ssu-pop .up-tv-table th, .ssu-pop .up-tv-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.ssu-pop .up-tv-d-table th:first-child { width: 22%; }
+.ssu-pop .up-tv-d-model td:first-child { padding-inline-start: 28px; color: var(--wb-muted-fg); }
+
+@container usage-pop (max-width: 880px) {
+  .ssu-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ssu-kpi-usd { grid-column: span 2; }
+}
+@container usage-pop (max-width: 560px) {
+  .ssu-pop .up-tv-d-ribbon { flex-wrap: wrap; }
+  .ssu-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ssu-pop .up-tv-d-spark { align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ssu-back, .ssu-pop { transition: none; }
+  .ssu-pop { transform: none; }
+}
