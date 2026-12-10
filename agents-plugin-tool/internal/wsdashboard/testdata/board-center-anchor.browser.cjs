@@ -320,3 +320,24 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     } finally {await browser.close();}
   });
 }
+
+test('LRU topic bodies stay bounded and evicted stubs re-enter without idle refetch churn', async () => {
+  const {page,browser} = await open({width:1440,height:900},40,{stubs:[]});
+  try {
+    await page.evaluate(()=>window.__stubOpen());
+    await settled(page);
+    const victim = await page.evaluate(()=>{
+      const node=document.querySelector('section.topic[data-wb-stub]');
+      return {id:node && node.id, count:WsBoardVirtual.collapsedCount()};
+    });
+    assert.ok(victim.id, 'a far body was evicted');
+    assert.ok(victim.count <= 20);
+    await page.evaluate(id=>WsBoardAnchor.select(document.getElementById(id),{smooth:false}),victim.id);
+    await page.waitForFunction(id=>!!document.querySelector('#'+id+':not([data-wb-virtual]):not([data-wb-stub]) .before'),victim.id);
+    await settled(page);
+    const fetches=await page.evaluate(()=>window.__stubFetches);
+    await settled(page);
+    assert.equal(await page.evaluate(()=>window.__stubFetches),fetches,'idle time does not re-fetch LRU victims');
+    assert.ok(await page.evaluate(()=>WsBoardVirtual.collapsedCount() <= 20));
+  } finally {await browser.close();}
+});
