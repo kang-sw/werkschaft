@@ -899,3 +899,8 @@ func (w *liveWriter) endAgents() {
 		}
 	}
 }
+
+// topLevelInteractiveLead is the outside-write identity gate from decision (2674)=a.
+func (rec Record) topLevelInteractiveLead() bool {
+	return rec.Lead && rec.Parent == nil && rec.CompanionRole == ""
+}

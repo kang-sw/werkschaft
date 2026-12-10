@@ -301,6 +301,9 @@ func (c *conv) bindExternalLeadMCP(session *MCPSession, rec Record) {
 	files.Scratch = scratch
 	files.Root, files.Cwd = rec.Root, rec.workDir()
 	admission := &c.r.permissionSlot(rec.ReplyID, c.dir).admission
+	if rec.topLevelInteractiveLead() {
+		files.ApproveOutside = c.approveOutsideWrite
+	}
 	files.PerCallAuthority = func(hold bool) (wsfs.Authority, func()) {
 		release := func() {}
 		if hold {
@@ -383,6 +386,13 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 	}
 	if approver, ok := proc.(fileCallApprover); ok {
 		files.Approve = approver.approveFileCall
+	}
+	if approver, ok := proc.(outsideFileCallApprover); ok && rec.topLevelInteractiveLead() {
+		files.ApproveOutside = func(ctx context.Context, call wsfs.FileCall, target string) error {
+			return approver.approveOutsideFileCall(ctx, call, func(ctx context.Context) error {
+				return c.approveOutsideWrite(ctx, call, target)
+			})
+		}
 	}
 	if recorder, ok := proc.(fileCallRecorder); ok && c.r.lifecycle(rec.Backend).FileWriteTools {
 		files.Record = func(ctx context.Context, call wsfs.FileCall) error {

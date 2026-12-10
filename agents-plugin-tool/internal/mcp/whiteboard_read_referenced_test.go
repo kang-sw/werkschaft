@@ -417,3 +417,17 @@ func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
 		t.Fatal(doResponseText(resp))
 	}
 }
+
+func TestWhiteboardReadReferencedDotPrefix(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	key := mintBoardExplorer(t, f)
+	mustWrite(t, f.root, "docs/design.md", "design content")
+	seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: "`./docs/design.md:12`"}}})
+	for _, path := range []string{"./docs/design.md", "docs/design.md"} {
+		res := referencedCall(t, f, key, map[string]any{"path": path})
+		if responseIsError(res) || !strings.Contains(doResponseText(res), "design content") {
+			t.Fatal(doResponseText(res))
+		}
+	}
+}

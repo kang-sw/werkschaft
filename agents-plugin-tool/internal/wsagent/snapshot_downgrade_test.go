@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,22 +28,21 @@ var (
 // 1037-1064: a running row gets no end, so it is skipped), and writes the
 // snapshot through its fixed structs (wsagent/record.go 625-665), which
 // carry none of the members added since.
-func rewriteAsV0510(t *testing.T, path string) {
-	t.Helper()
+func rewriteAsV0510(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &members); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	for _, name := range snapshotMembersAfter051 {
 		delete(members, name)
 	}
 	var rows []map[string]json.RawMessage
 	if err := json.Unmarshal(members["agents"], &rows); err != nil && members["agents"] != nil {
-		t.Fatal(err)
+		return err
 	}
 	kept := []map[string]json.RawMessage{}
 	for _, row := range rows {
@@ -57,14 +57,12 @@ func rewriteAsV0510(t *testing.T, path string) {
 		kept = append(kept, row)
 	}
 	if members["agents"], err = json.Marshal(kept); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if raw, err = json.Marshal(members); err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return os.WriteFile(path, raw, 0o644)
 }
 
 // TestNativeRosterSurvivesAnOldSnapshotRewrite: a current daemon leaves a
@@ -85,6 +83,7 @@ func TestNativeRosterSurvivesAnOldSnapshotRewrite(t *testing.T) {
 			c, holder := agyReplayConv(t)
 			running, launched, evicted := wslive.NativeAgyPrefix+"running", wslive.NativeAgyPrefix+"launched", wslive.NativeAgyPrefix+"evicted"
 			path := wslive.SnapshotPath(c.live.dir)
+			var rewriteErr, callbackErr error
 			c.do(func() {
 				c.mu.Lock()
 				c.rec.HolderID = holder
@@ -93,7 +92,10 @@ func TestNativeRosterSurvivesAnOldSnapshotRewrite(t *testing.T) {
 				c.live.applyRAM(*nativeRowEvent(running, "research", wslive.StatusRunning).Live)
 				c.live.forceSnapshot()
 				if oldWriter {
-					rewriteAsV0510(t, path)
+					rewriteErr = rewriteAsV0510(path)
+					if rewriteErr != nil {
+						return
+					}
 				}
 
 				// The next daemon: a fresh writer over the same directory.
@@ -112,17 +114,26 @@ func TestNativeRosterSurvivesAnOldSnapshotRewrite(t *testing.T) {
 				for _, id := range []string{running, launched} {
 					a, ok := snapAgent(snap, id)
 					if !ok || a.Status != wslive.StatusDone || !a.EndUnknown || a.EndedAt < before || a.EndedAt > end {
-						t.Errorf("row %s = %+v (present %v), want end-unknown at the replay end (%d..%d)", id, a, ok, before, end)
+						callbackErr = fmt.Errorf("row %s = %+v (present %v), want end-unknown at the replay end (%d..%d)", id, a, ok, before, end)
+						break
 					}
 				}
 				// A covered start the file does not list: dropped as evicted
 				// while a current writer's coverage says so; with an older
 				// writer's rewrite in between it says nothing, so the row is
 				// rebuilt from the retained records.
-				if a, ok := snapAgent(snap, evicted); ok != oldWriter {
-					t.Errorf("covered unlisted row = %+v (present %v), want present %v", a, ok, oldWriter)
+				if callbackErr == nil {
+					if a, ok := snapAgent(snap, evicted); ok != oldWriter {
+						callbackErr = fmt.Errorf("covered unlisted row = %+v (present %v), want present %v", a, ok, oldWriter)
+					}
 				}
 			})
+			if rewriteErr != nil {
+				t.Fatal(rewriteErr)
+			}
+			if callbackErr != nil {
+				t.Error(callbackErr)
+			}
 		})
 	}
 }
@@ -133,13 +144,17 @@ func TestNativeRosterSurvivesAnOldSnapshotRewrite(t *testing.T) {
 func TestNativeRosterRebuildStaysBoundedAfterAnOldRewrite(t *testing.T) {
 	c, holder := agyReplayConv(t)
 	path := wslive.SnapshotPath(c.live.dir)
+	var rewriteErr, callbackErr error
 	c.do(func() {
 		c.mu.Lock()
 		c.rec.HolderID = holder
 		c.mu.Unlock()
 		c.seq = 40
 		c.live.forceSnapshot()
-		rewriteAsV0510(t, path)
+		rewriteErr = rewriteAsV0510(path)
+		if rewriteErr != nil {
+			return
+		}
 		fresh := newLiveWriter(c.live.dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard)
 		c.live.st, c.live.restored, c.live.extraDisk = fresh.st, fresh.restored, fresh.extraDisk
 		c.replaying = true
@@ -157,9 +172,15 @@ func TestNativeRosterRebuildStaysBoundedAfterAnOldRewrite(t *testing.T) {
 			}
 		}
 		if finished != wslive.FinishedAgentCap {
-			t.Errorf("finished rows after the rebuild = %d, want the cap %d", finished, wslive.FinishedAgentCap)
+			callbackErr = fmt.Errorf("finished rows after the rebuild = %d, want the cap %d", finished, wslive.FinishedAgentCap)
 		}
 	})
+	if rewriteErr != nil {
+		t.Fatal(rewriteErr)
+	}
+	if callbackErr != nil {
+		t.Error(callbackErr)
+	}
 }
 
 // TestSnapshotExtraMarksCoverageOnce: a writer that records holder coverage
@@ -170,12 +191,16 @@ func TestNativeRosterRebuildStaysBoundedAfterAnOldRewrite(t *testing.T) {
 func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 	c, holder := agyReplayConv(t)
 	var (
-		writes  []string
-		dir     string
-		wsKey   string
-		backend string
-		now     func() time.Time
-		rmErr   error
+		writes                     []string
+		dir                        string
+		wsKey                      string
+		backend                    string
+		now                        func() time.Time
+		rmErr                      error
+		rewriteErr, removeExtraErr error
+		afterRewrite, legacy       restoredAgyNative
+		extra                      wslive.SnapshotExtra
+		extraFound                 bool
 	)
 	c.do(func() {
 		c.mu.Lock()
@@ -193,27 +218,39 @@ func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 		c.live.forceSnapshot()
 		c.live.forceSnapshot()
 		dir, wsKey, backend, now = c.live.dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now
-		rewriteAsV0510(t, wslive.SnapshotPath(dir))
-		if r := newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored(); !r.erased || !r.readable {
-			t.Fatalf("after an old rewrite restored = %+v, want erased", r)
+		rewriteErr = rewriteAsV0510(wslive.SnapshotPath(dir))
+		if rewriteErr != nil {
+			return
 		}
+		afterRewrite = newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored()
+		extra, extraFound = wslive.ReadSnapshotExtra(dir)
+		removeExtraErr = os.Remove(wslive.SnapshotExtraPath(dir))
+		if removeExtraErr != nil {
+			return
+		}
+		legacy = newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored()
 	})
 	if rmErr != nil {
 		t.Error(rmErr)
+	}
+	if rewriteErr != nil {
+		t.Fatal(rewriteErr)
+	}
+	if !afterRewrite.erased || !afterRewrite.readable {
+		t.Fatalf("after an old rewrite restored = %+v, want erased", afterRewrite)
 	}
 	want := []string{wslive.SnapshotExtraName, wslive.SnapshotName, wslive.SnapshotName}
 	if !slices.Equal(writes, want) {
 		t.Fatalf("writes = %v, want %v", writes, want)
 	}
-	if extra, found := wslive.ReadSnapshotExtra(dir); !found || !extra.Coverage {
-		t.Fatalf("extra file = %+v (found %v), want coverage", extra, found)
+	if !extraFound || !extra.Coverage {
+		t.Fatalf("extra file = %+v (found %v), want coverage", extra, extraFound)
 	}
-	if err := os.Remove(wslive.SnapshotExtraPath(dir)); err != nil {
-		t.Fatal(err)
+	if removeExtraErr != nil {
+		t.Fatal(removeExtraErr)
 	}
-	r := newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored()
-	if r.erased || !r.evicted(wslive.NativeAgyPrefix+"x", holder, 1) {
-		t.Fatalf("a legacy file with no extra file restored = %+v, want the legacy eviction", r)
+	if legacy.erased || !legacy.evicted(wslive.NativeAgyPrefix+"x", holder, 1) {
+		t.Fatalf("a legacy file with no extra file restored = %+v, want the legacy eviction", legacy)
 	}
 }
 
@@ -236,6 +273,7 @@ func TestFinishedRowScaleSurvivesAnOldSnapshotRewrite(t *testing.T) {
 			scale := &wslive.UsageCompaction{Soft: 150_000, Hard: 180_000, Milestones: []int64{120_000}, AdvisoryEnabled: true}
 			window, tokens := float64(200_000), float64(90_000)
 			failed, done, live := "pi:failed-child", "pi:done-child", "pi:live-child"
+			var rewriteErr, callbackErr error
 			c.do(func() {
 				for _, id := range []string{failed, done, live} {
 					c.live.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: id, AgentKind: wslive.AgentKindPi, Label: id, Status: wslive.StatusRunning,
@@ -245,27 +283,44 @@ func TestFinishedRowScaleSurvivesAnOldSnapshotRewrite(t *testing.T) {
 				c.live.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: done, AgentKind: wslive.AgentKindPi, Status: wslive.StatusDone, Compactions: 2, CompactOrigin: wslive.CompactOriginAuto})
 				c.live.forceSnapshot()
 				if oldWriter {
-					rewriteAsV0510(t, path)
+					rewriteErr = rewriteAsV0510(path)
+					if rewriteErr != nil {
+						return
+					}
 				}
 				fresh := newLiveWriter(c.live.dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard)
 				snap := fresh.st.Snapshot(c.r.opts.Now().UnixMilli())
 				for _, id := range []string{failed, done} {
 					a, ok := snapAgent(snap, id)
 					if !ok {
-						t.Errorf("finished row %s was not restored", id)
+						if callbackErr == nil {
+							callbackErr = fmt.Errorf("finished row %s was not restored", id)
+						}
 						continue
 					}
 					if a.ContextTokens != 90_000 || a.ContextWindow != 200_000 || !reflect.DeepEqual(a.ContextCompaction, scale) || a.Compactions != 2 || a.CompactOrigin != wslive.CompactOriginAuto {
-						t.Errorf("finished row %s = tokens %d window %d compaction %+v compactions %d/%q, want its scale kept", id, a.ContextTokens, a.ContextWindow, a.ContextCompaction, a.Compactions, a.CompactOrigin)
+						if callbackErr == nil {
+							callbackErr = fmt.Errorf("finished row %s = tokens %d window %d compaction %+v compactions %d/%q, want its scale kept", id, a.ContextTokens, a.ContextWindow, a.ContextCompaction, a.Compactions, a.CompactOrigin)
+						}
 					}
 				}
 				if _, ok := snapAgent(snap, live); ok {
-					t.Error("a running row was seeded; no end would come for it")
+					if callbackErr == nil {
+						callbackErr = fmt.Errorf("a running row was seeded; no end would come for it")
+					}
 				}
 				if extra, _ := wslive.ReadSnapshotExtra(c.live.dir); len(extra.Agents) != 2 || extra.Agents[live].ContextWindow != 0 {
-					t.Errorf("extra file scales = %+v, want the two finished rows only", extra.Agents)
+					if callbackErr == nil {
+						callbackErr = fmt.Errorf("extra file scales = %+v, want the two finished rows only", extra.Agents)
+					}
 				}
 			})
+			if rewriteErr != nil {
+				t.Fatal(rewriteErr)
+			}
+			if callbackErr != nil {
+				t.Error(callbackErr)
+			}
 		})
 	}
 }
@@ -277,6 +332,7 @@ func TestSnapshotExtraScaleWritesOnlyOnFinishedChange(t *testing.T) {
 	c, _ := agyReplayConv(t)
 	window, tokens, more := float64(200_000), float64(1_000), float64(2_000)
 	id := "pi:cadence"
+	var callbackErr error
 	c.do(func() {
 		c.live.forceSnapshot() // settle the coverage mark
 		extraWrites := 0
@@ -295,13 +351,16 @@ func TestSnapshotExtraScaleWritesOnlyOnFinishedChange(t *testing.T) {
 		agent(wslive.StatusRunning, &tokens)
 		agent(wslive.StatusRunning, &more)
 		if extraWrites != 0 {
-			t.Errorf("a running row wrote the extra file %d times", extraWrites)
+			callbackErr = fmt.Errorf("a running row wrote the extra file %d times", extraWrites)
 		}
 		agent(wslive.StatusDone, &more)
 		agent(wslive.StatusDone, &more)
 		c.live.forceSnapshot()
 		if extraWrites != 1 {
-			t.Errorf("extra file writes after the finish = %d, want 1", extraWrites)
+			callbackErr = fmt.Errorf("extra file writes after the finish = %d, want 1", extraWrites)
 		}
 	})
+	if callbackErr != nil {
+		t.Error(callbackErr)
+	}
 }

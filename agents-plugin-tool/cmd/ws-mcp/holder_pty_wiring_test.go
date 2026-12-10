@@ -46,7 +46,9 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spawn := wsholder.SpawnSpec{Argv: []string{exe, "-test.run=^TestHolderPTYWiringChild$", "--", "--holder-pty-wiring-child"}, Env: map[string]string{"SYSTEMROOT": os.Getenv("SYSTEMROOT"), "PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME"), "GOCACHE": os.Getenv("GOCACHE"), "GOMODCACHE": os.Getenv("GOMODCACHE")}, Mode: "pty", Rows: 31, Cols: 97}
+	// The child runs TestMain, which needs a writable Windows temp directory.
+	// Raw holder launches use exactly this environment; no TEMP/TMP is inherited.
+	spawn := wsholder.SpawnSpec{Argv: []string{exe, "-test.run=^TestHolderPTYWiringChild$", "--", "--holder-pty-wiring-child"}, Env: map[string]string{"TEMP": os.TempDir(), "TMP": os.TempDir(), "SYSTEMROOT": os.Getenv("SYSTEMROOT"), "PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME"), "GOCACHE": os.Getenv("GOCACHE"), "GOMODCACHE": os.Getenv("GOMODCACHE")}, Mode: "pty", Rows: 31, Cols: 97}
 	ids := []string{}
 	pids := map[string]int{}
 	for _, kind := range []string{"terminal", "pi-login"} {

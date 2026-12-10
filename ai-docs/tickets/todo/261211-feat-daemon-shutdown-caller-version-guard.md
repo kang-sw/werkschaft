@@ -20,6 +20,16 @@ In downstream user environments where stale plugin caches or older binaries can 
 ## Decisions
 
 - `(3016)` Post-`v0.55.6` follow-up scope: track a server-side caller-version / intent guard on `POST /shutdown` in `todo/` with an explicit `ai-docs/manuals/release-compatibility.md` T0–T3 compatibility tier evaluation before implementation.
+- `(3017)` **Compatibility tier & two-phase rollout (`T0` in `0.55.x`, `T3` deferred to `track/0.56`):**
+  - **Phase 1 (`0.55.x` patch — T0 transparent):** All Go (`client.go`, `ensure.go`) and Electron (`daemon-endpoint.cjs`, `shell-updater.cjs`) callers emit `X-WS-Caller-Version` and `X-WS-Shutdown-Intent` on `POST /shutdown`. `handleShutdown` (`daemon_http.go:278-300`) enforces caller-version validation whenever `X-WS-Caller-Version` is present, and logs a warning (without rejecting) for headerless legacy requests.
+    - *Source-backed directional T0 verdict:* Newer client (`0.55.7+`) → older server (`0.55.6`, `daemon_http.go:278-300`) reads no body and ignores unknown HTTP headers (T0). Older client (`0.51.x`, `0.55.0`–`0.55.6`, `client.go:51-68`, `daemon-endpoint.cjs:259-266`) → newer server (`0.55.7+`) sends no headers and is warned-and-allowed during Phase 1 (T0).
+  - **Phase 2 (`track/0.56` minor bump — T3 old-version boundary, tracked separately on `track/0.56`):** Reject headerless `POST /shutdown` requests outright once `0.55.x` clients have rolled out header emission.
+  - Rejected: Single-phase `track/0.56`-only rollout (delays caller header emission) and immediate headerless rejection in a `0.55.x` patch (breaks existing `0.55.0`–`0.55.6` callers without a minor bump).
+- `(3018)` **Explicit `--replace` / manual downgrade escape hatch:** Allow a lower-version caller to shut down a newer daemon only when an explicit manual/force-replace intent (`X-WS-Shutdown-Intent: force-replace` or `manual`) is sent by an explicit user `--replace` / reinstall flow; automated intents (`upgrade`, `pre-update-drain`) or omitted intent (when `X-WS-Caller-Version` is present) strictly enforce `caller_version >= running_version`.
+  - Rejected: Unconditional `caller_version >= running_version` enforcement with no explicit `--replace` escape hatch.
+- `(3019)` **Wire protocol:** Transmit caller metadata via HTTP headers (`X-WS-Caller-Version`, `X-WS-Shutdown-Intent`) and return `409 Conflict` with a structured JSON error body on version-policy rejection.
+  - Rejected: JSON request body / `401 Unauthorized` — `0.55.6` servers (`daemon_http.go:278-300`) never parse a body and ignore extra headers (preserving strict T0 compatibility), and `409 Conflict` separates version-policy rejection from bearer authentication failure (`401`).
+- `(3020)` **Surface boundary:** Limit scope strictly to `POST /shutdown` and its Go (`client.go:51-68`, `ensure.go:241-247,312-319`) and Electron (`daemon-endpoint.cjs:259-266`, `shell-updater.cjs:307-317`) callers; exclude `/shutdown/all` (`daemon-endpoint.cjs:268-278`, `close.cjs:267-273`, Desktop Full Quit) and launcher socket shutdowns (`ws-mcp-launcher.py:1467-1475`).
 
 ## Constraints
 
@@ -28,36 +38,9 @@ In downstream user environments where stale plugin caches or older binaries can 
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/performance.md`
   - `ai-docs/manuals/testing.md`
-- **Cross-version surface evidence:**
-  - Newer client → `0.55.6` server: `daemon_http.go:278-300` reads no body and ignores unknown headers, so additive headers are T0 in this direction.
-  - Older client (`0.51.x`, `0.55.0`–`0.55.6`) → newer server: rejecting headerless `POST /shutdown` blocks older binaries from invoking that surface (`client.go:51-68`, `daemon-endpoint.cjs:259-266`), which is a **T3 old-version boundary** requiring a minor bump (`track/0.56`) and owner approval unless split into a two-phase T0→T3 rollout (see `(3017)`).
+- **Out of scope (deferred):** Strict rejection of headerless `POST /shutdown` requests is a **T3** minor-bump boundary (`(3017)`) and is isolated to a separate `track/0.56` ticket/branch, not this `0.55.x` patch ticket.
 - Keep existing auth invariants intact: browser cookies (`localhost_auth.go:93-110`) and LAN tokens (`access.go:312-316`, `access_test.go:399-415`) must remain insufficient for `/shutdown`.
-- Keep `/shutdown/all` (Desktop Full Quit) unaffected by automated upgrade/replace version gating.
-
-## Open Decision Queue
-
-Last ID: (3020)
-
-- (3017) [open] [policy] Compatibility tier & rollout strategy for `POST /shutdown` caller-version guard
-  - Context: Blocking the real incident vector (ancient `0.51.0-dev` sending headerless `POST /shutdown`) requires rejecting requests without a caller version, which also rejects headerless `0.55.0`–`0.55.6` callers (a T3 surface boundary under `release-compatibility.md`).
-  - Options:
-    - a) Two-phase rollout: Phase 1 in `0.55.x` patch (**T0**) adds `X-WS-Caller-Version` + `X-WS-Shutdown-Intent` to all Go/Electron callers, enforces version checks only when `X-WS-Caller-Version` is present, and logs a warning on headerless legacy requests; Phase 2 on `track/0.56` minor bump (**T3**) rejects headerless `POST /shutdown` requests outright.
-    - b) Single-phase minor boundary: isolate both header emission and strict rejection (missing or older caller version) on `track/0.56` (**T3**).
-    - c) Immediate headerless rejection in a `0.55.x` patch (explicit owner exception overriding standard T3 minor-bump isolation; blocks older `0.55.0`–`0.55.6` `--replace` / direct `/shutdown` callers).
-  - Recommendation: a — preserves patch compatibility for `0.55.x` while preparing every `0.55.7+` caller ahead of the `0.56` T3 enforcement boundary.
-
-- (3018) [open] [policy] Explicit `--replace` / manual downgrade escape hatch on `POST /shutdown`
-  - Context: `ensure.go:145-149` already distinguishes `StartIntentUpgrade` from `StartIntentReplace`, and Desktop Full Quit uses `/shutdown/all` (`close.cjs:267-273`).
-  - Options:
-    - a) Allow explicit downgrade override only when an explicit manual/force-replace intent (e.g., `X-WS-Shutdown-Intent: force-replace` or `manual`) is sent by an explicit user `--replace` / reinstall flow, while automated `upgrade`, `pre-update-drain`, or omitted intent strictly enforces `caller_version >= running_version`.
-    - b) Enforce `caller_version >= running_version` unconditionally on `/shutdown` (downgrades must use `/shutdown/all` or manual stop).
-  - Recommendation: a — blocks accidental automated downgrades completely while preserving explicit developer/operator `--replace` workflows.
-
-- (3019) [open] [technical] Use HTTP headers (`X-WS-Caller-Version`, `X-WS-Shutdown-Intent`) + `409 Conflict` JSON error over JSON body / `401 Unauthorized`
-  - HTTP headers (`X-WS-Caller-Version`, `X-WS-Shutdown-Intent`) + `409 Conflict` JSON response over JSON body / `401` — `0.55.6` servers (`daemon_http.go:278-300`) never parse a body and ignore extra headers (strict T0 forward compatibility), and `409 Conflict` cleanly distinguishes version-policy rejection from bearer authentication failure (`401`).
-
-- (3020) [open] [announced] Limit scope to `POST /shutdown` and its Go/Electron callers; exclude `/shutdown/all` and launcher socket shutdowns
-  - Citation: `daemon_http.go:278-300`, `client.go:51-68`, `ensure.go:241-247,312-319`, `daemon-endpoint.cjs:259-278`, `shell-updater.cjs:307-317`, `close.cjs:267-273`, `ws-mcp-launcher.py:1467-1475`.
+- Keep `/shutdown/all` (Desktop Full Quit) and launcher socket shutdowns unaffected by automated upgrade/replace version gating.
 
 ## Prior Art
 
@@ -67,16 +50,18 @@ Last ID: (3020)
 
 ## Phases
 
-### Phase 1: Enforce caller-version and intent contract on POST /shutdown
+### Phase 1: Emit caller-version/intent headers and enforce T0 guard on POST /shutdown (`0.55.x`)
 
-Scope is finalized after `(3017)`–`(3020)` settle:
-- Transmit caller version and shutdown intent from Go (`client.go`, `ensure.go`) and Electron (`daemon-endpoint.cjs`, `shell-updater.cjs`) callers on `POST /shutdown`.
-- Validate caller version and intent in `daemon_http.go` (`handleShutdown`) against the running daemon's version using `CompareVersions`, per the settled rollout tier (`(3017)`) and escape-hatch policy (`(3018)`).
-- Return a structured error response and audit/log diagnostic when a shutdown request is rejected (or warned during a Phase-1 T0 observation window).
-- Record the settled compatibility tier verdict in `## Decisions` with exact source-line citations before `ready/` promotion.
+- Transmit `X-WS-Caller-Version` and `X-WS-Shutdown-Intent` from Go (`client.go`, `ensure.go`) and Electron (`daemon-endpoint.cjs`, `shell-updater.cjs`) callers on `POST /shutdown`:
+  - Automated upgrade / pre-update drain paths send `upgrade` / `pre-update-drain`.
+  - Explicit `--replace` / manual reinstall paths send `force-replace` or `manual`.
+- Validate `X-WS-Caller-Version` and `X-WS-Shutdown-Intent` in `daemon_http.go` (`handleShutdown`) against the running daemon's version using `CompareVersions`:
+  - When `X-WS-Caller-Version` is present and intent is not an explicit override (`force-replace` / `manual`), reject `caller_version < running_version` with `409 Conflict` JSON error (`running_version`, `caller_version`, `intent`, error code/message) and keep the daemon healthy and serving.
+  - When `X-WS-Caller-Version` is absent (headerless legacy caller), log a structured warning (identifying the legacy headerless `/shutdown` call) and permit shutdown during this `0.55.x` T0 observation phase.
+  - When intent is `force-replace` or `manual`, permit shutdown regardless of version ordering and log the explicit override.
 - Add Go and Electron unit/integration tests covering:
   - Newer/equal caller version accepted (`202`).
-  - Older caller version rejected under automated intent (`409` or settled status) while daemon remains healthy and serving.
-  - Headerless legacy caller behavior matching `(3017)`.
-  - Explicit `--replace` / override behavior matching `(3018)`.
+  - Older caller version rejected under automated/omitted intent (`409 Conflict` JSON) while daemon remains healthy and serving.
+  - Headerless legacy caller logged as warning and allowed (`202`) per `0.55.x` T0 phase.
+  - Explicit `force-replace` / `manual` override accepted (`202`) even when `caller_version < running_version`.
   - Auth invariants preserved (`401` on invalid/missing bearer, LAN token rejected, `/shutdown/all` unaffected).

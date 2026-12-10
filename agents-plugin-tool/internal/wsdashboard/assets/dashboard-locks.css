@@ -2043,8 +2043,12 @@
 .lk-slot-name, .lk-slot-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lk-slot-name { flex-shrink: 0; font-size: 10.5px; }
 .lk-slot-sub { padding-left: 0; font-size: 9px; }
-.lk-slot-cap { margin-left: 2px; padding: 0; font-size: 8px; }
+.lk-slot-cap { margin: 0; padding: 0; font-size: 9px; }
+.lk-slot-capline { height: 14px; flex: none; padding-left: 11px; display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
+.lk-slot-top > .lk-badge.is-elastic { padding: 1px 4px; font-size: 8.5px; }
 .lk-slot-label::after { content: ""; height: 14px; flex: none; }
+.lk-slot-label:has(.lk-slot-capline)::after { display: none; }
+.lk-slot-label:has(.lk-slot-m:not([hidden])) .lk-slot-capline { display: none; }
 .lk-slot-label:has(.lk-slot-m:not([hidden]))::after { display: none; }
 .lk-slot-m { height: 14px; font-size: 10.5px; overflow: hidden; gap: 2px; }
 .lk-slot-m > span { flex-shrink: 0; white-space: nowrap; }

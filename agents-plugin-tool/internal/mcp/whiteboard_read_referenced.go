@@ -104,7 +104,7 @@ func boardReferencesPath(state *wswhiteboard.State, root, path string, env []str
 	}
 	relative = filepath.ToSlash(relative)
 	absolute := filepath.ToSlash(path)
-	candidates := []string{relative, absolute}
+	candidates := []string{relative, absolute, "./" + relative}
 	if state.AnyString(func(text string) bool { return boardContainsReference(text, candidates) }) {
 		return true
 	}
@@ -154,23 +154,7 @@ func (s *Server) handleExplorerQuery(id json.RawMessage, args map[string]any, bo
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	payload, explicit := args["payload"]
-	if !explicit {
-		flat := map[string]any{}
-		for _, field := range []string{"topic", "text", "body", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields", "offset", "limit", "max_bytes"} {
-			if value, present := args[field]; present {
-				flat[field] = value
-			}
-		}
-		if len(flat) > 0 {
-			payload = flat
-		}
-	}
-	result, problems := wswhiteboard.Query(rec.Whiteboard, payload)
-	if len(problems) > 0 {
-		return toolErrorTextResponse(id, s.whiteboardRefusal("whiteboard.query", problems))
-	}
-	return toolTextResponse(id, wswhiteboard.FormatQuery(result), nil)
+	return s.whiteboardQueryResponse(id, args, rec, board.boardKey, board)
 }
 
 // Pin before canonicalizing, then open relative to the pinned root with the
