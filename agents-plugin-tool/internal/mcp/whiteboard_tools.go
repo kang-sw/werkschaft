@@ -599,13 +599,21 @@ func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
 	return live, true
 }
 
-// whiteboardEnabled reads the knob that adds the whiteboard section to the
+// whiteboardEnabled includes board instructions for hosted WhiteboardOnly
+// top-level leads, then reads the knob that adds the whiteboard section to the
 // workflow manual and the knob-on variant of lead-ticket,
 // for this server's session harness. resolver carries the reader's scopes:
 // the lead's session resolver, or a root-anchored one for a bootstrap render
 // that has no session yet; it must be built with builtinConfigDefaults so the
 // bare key's builtin applies.
 func (s *Server) whiteboardEnabled(resolver *wsconfig.Resolver, sessionKey string) (bool, error) {
+	if s.recordReader != nil && sessionKey != "" {
+		if entry, found := s.lookupSession(sessionKey); found && entry.isTopLevelLead() {
+			if rec, ok := s.recordReader.RecordByReplyID(wsmailbox.ReplyID(sessionKey)); ok && rec.Lead && rec.Parent == nil && rec.WhiteboardOnly {
+				return true, nil
+			}
+		}
+	}
 	return s.bucketedKnobOn(resolver, sessionKey, wsconfig.ItemWorkflowWhiteboardEnabled)
 }
 

@@ -467,11 +467,9 @@ test("Chapter 2 workflow controls and one-time browser-locale auto-seed preserve
   assert.equal(q(alreadySet, '[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').getAttribute("aria-checked"), "true", "unset preference defaults to on");
   q(alreadySet, '[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="off"]').click();
   await flush();
-  q(alreadySet, '[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="off"]').click();
-  await flush();
-  assert.deepEqual(sets(alreadySet).slice(-2), [
-    { scope: "global", key: "workflow.prefer_subagent", value: "off" },
-    { scope: "global", key: "workflow.whiteboard_enabled", value: "off", selectors: { harness: "*" } }
+  assert.equal(q(alreadySet, '[data-wob-config="workflow.whiteboard_enabled"]'), null);
+  assert.deepEqual(sets(alreadySet).slice(-1), [
+    { scope: "global", key: "workflow.prefer_subagent", value: "off" }
   ]);
 });
 
