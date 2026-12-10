@@ -12,6 +12,29 @@ import (
 	"testing"
 )
 
+// envRegenReturnShapeBaseline rewrites the return-shape baseline from the
+// current catalog and doc surfaces.
+const envRegenReturnShapeBaseline = "WS_REGEN_RETURN_SHAPE_BASELINE"
+
+const returnShapeBaselineFixture = "testdata/return-shapes/baseline.json"
+
+const convBoardFixture = "testdata/return-shapes/conv-board.txt"
+
+// regenReturnShapeBaselineHint is the exact regeneration command appended to
+// baseline mismatch failures. The baseline pins historical surfaces, so only
+// regenerate after verifying the schema/doc diff is intentional; the failure
+// messages carry that caution as prose outside the command.
+const regenReturnShapeBaselineHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocReturnShapePreservesExistingSurfaces$'"
+
+// regenConvBoardHint is the exact regeneration command appended to the board
+// detail mismatch failure; the intentional-review caution stays in the message
+// prose, keeping the constant a copy-pasteable shell command.
+const regenConvBoardHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocBoardReturnShapeFlattening$'"
+
+// mailboxSendAttachmentDoc is the T0 guidance that attachments later added
+// after mailbox.send's pinned description.
+const mailboxSendAttachmentDoc = ` Remote sends attach local files with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.`
+
 // Captured from the exact implementation base before ReturnShape was added.
 // The do entry and brief hash include its later optional trace argument.
 // The daemon.ui hashes also include its additive scenery settings section.
@@ -26,20 +49,31 @@ type returnDocBaseline struct {
 }
 
 func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
-	data, err := os.ReadFile("testdata/return-shapes/baseline.json")
+	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+	if os.Getenv(envRegenReturnShapeBaseline) == "1" {
+		raw, err := json.MarshalIndent(liveReturnDocBaseline(t, hash), "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(returnShapeBaselineFixture, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("regenerated %s from the live catalog and doc surfaces", returnShapeBaselineFixture)
+		return
+	}
+	data, err := os.ReadFile(returnShapeBaselineFixture)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v (regenerate with %s after verifying the schema/doc diff is intentional)", err, regenReturnShapeBaselineHint)
 	}
 	var baseline returnDocBaseline
 	if err := json.Unmarshal(data, &baseline); err != nil {
 		t.Fatal(err)
 	}
-	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 	if got := hash(RenderBriefCatalog(tools(), BriefCatalogOptions{})); got != baseline.Brief {
-		t.Errorf("brief catalog differs from the pre-shape baseline: got %s, want %s", got, baseline.Brief)
+		t.Errorf("brief catalog differs from the pre-shape baseline: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", got, baseline.Brief, regenReturnShapeBaselineHint)
 	}
 	if len(baseline.Returns) != len(toolCatalog) {
-		t.Fatal("baseline tool inventory changed")
+		t.Fatalf("baseline tool inventory changed\nregenerate with %s after verifying the schema/doc diff is intentional", regenReturnShapeBaselineHint)
 	}
 	shaped := 0
 	for _, tool := range tools() {
@@ -48,14 +82,13 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Fatal(tool["name"])
 		}
 		if detail.ReturnType != baseline.Returns[detail.Name] {
-			t.Errorf("%s ReturnType changed", detail.Name)
+			t.Errorf("%s ReturnType changed\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, regenReturnShapeBaselineHint)
 		}
 		if detail.Name == "mailbox.send" {
 			// Attachments later added T0 guidance after the pinned description;
 			// check that exact addition while retaining the original byte checks.
-			const attachmentDoc = ` Remote sends attach local files with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.`
 			var added bool
-			detail.Description, added = strings.CutSuffix(detail.Description, attachmentDoc)
+			detail.Description, added = strings.CutSuffix(detail.Description, mailboxSendAttachmentDoc)
 			if !added {
 				t.Fatal("mailbox.send attachment guidance changed")
 			}
@@ -73,7 +106,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			delete(payload, "returns")
 		}
 		if got := hash(catalogLiteral(payload)); got != baseline.JSON[detail.Name] {
-			t.Errorf("%s pre-existing JSON fields changed: got %s, want %s", detail.Name, got, baseline.JSON[detail.Name])
+			t.Errorf("%s pre-existing JSON fields changed: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, got, baseline.JSON[detail.Name], regenReturnShapeBaselineHint)
 		}
 		text := formatDocDetail(detail)
 		before, section, has := strings.Cut(text, "\n\nReturns")
@@ -91,7 +124,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s unexpected Returns section", detail.Name)
 		}
 		if got := hash(before); got != baseline.Text[detail.Name] {
-			t.Errorf("%s pre-existing text changed: got %s, want %s", detail.Name, got, baseline.Text[detail.Name])
+			t.Errorf("%s pre-existing text changed: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, got, baseline.Text[detail.Name], regenReturnShapeBaselineHint)
 		}
 		// This is the same predicate ws/do uses; ReturnShape must never decide it.
 		meta, _ := ToolCatalogMetadata(detail.CanonicalName)
@@ -103,6 +136,42 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 	if shaped != 89 {
 		t.Fatalf("shaped tools=%d want 89", shaped)
 	}
+}
+
+// liveReturnDocBaseline rebuilds the pinned baseline from the current catalog
+// and doc surfaces, using the same helpers the parity test compares with.
+func liveReturnDocBaseline(t *testing.T, hash func(string) string) returnDocBaseline {
+	t.Helper()
+	baseline := returnDocBaseline{
+		Brief:   hash(RenderBriefCatalog(tools(), BriefCatalogOptions{})),
+		JSON:    map[string]string{},
+		Text:    map[string]string{},
+		Returns: map[string]string{},
+	}
+	for _, tool := range tools() {
+		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
+		if !ok {
+			t.Fatal(tool["name"])
+		}
+		baseline.Returns[detail.Name] = detail.ReturnType
+		if detail.Name == "mailbox.send" {
+			// The baseline predates the attachment guidance; cut the exact
+			// addition so the rebuilt hashes keep the original byte checks.
+			var added bool
+			detail.Description, added = strings.CutSuffix(detail.Description, mailboxSendAttachmentDoc)
+			if !added {
+				t.Fatal("mailbox.send attachment guidance changed")
+			}
+		}
+		payload := docDetailPayload(detail)
+		if detail.ReturnShape != "" {
+			delete(payload, "returns")
+		}
+		baseline.JSON[detail.Name] = hash(catalogLiteral(payload))
+		before, _, _ := strings.Cut(formatDocDetail(detail), "\n\nReturns")
+		baseline.Text[detail.Name] = hash(before)
+	}
+	return baseline
 }
 
 func TestDocReturnShapeBindings(t *testing.T) {
@@ -133,18 +202,25 @@ func TestDocReturnShapeBindings(t *testing.T) {
 func TestDocBoardReturnShapeFlattening(t *testing.T) {
 	tool, _ := generatedToolDefByName("conv.board")
 	detail, _ := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
+	before, _, _ := strings.Cut(formatDocDetail(detail), "\n\nReturns")
+	if os.Getenv(envRegenReturnShapeBaseline) == "1" {
+		if err := os.WriteFile(convBoardFixture, []byte(before+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("regenerated %s from the live conv.board doc detail", convBoardFixture)
+		return
+	}
 	for _, field := range []string{"open_ask_ids?", "session_id", "label?", "status", "has_board?"} {
 		if !strings.Contains(detail.ReturnShape, field) {
 			t.Errorf("board shape missing %s:\n%s", field, detail.ReturnShape)
 		}
 	}
-	base, err := os.ReadFile("testdata/return-shapes/conv-board.txt")
+	base, err := os.ReadFile(convBoardFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _, _ := strings.Cut(formatDocDetail(detail), "\n\nReturns")
 	if before != strings.TrimSpace(string(base)) {
-		t.Fatal("board compacted detail changed")
+		t.Fatalf("board compacted detail changed\nregenerate with %s after verifying the diff is intentional", regenConvBoardHint)
 	}
 }
 
