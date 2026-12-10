@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"math/big"
 	"strings"
 )
@@ -275,7 +276,12 @@ func (d *Daemon) InitializeLeadLabel(id, label string, active map[string]struct{
 }
 
 // NewSessionLabel validates explicit labels identically to inline rename.
-func NewSessionLabel(raw string) (string, error) { return cleanLabel(raw) }
+func NewSessionLabel(raw string) (string, error) {
+	if strings.ContainsRune(raw, '"') {
+		return "", fmt.Errorf("a session label cannot contain double quotes")
+	}
+	return cleanLabel(raw)
+}
 
 // DefaultSessionName is the standalone runner's memory-only naming fallback.
 func DefaultSessionName(active map[string]struct{}) string { return generateDefaultSessionName(active) }

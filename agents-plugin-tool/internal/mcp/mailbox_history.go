@@ -222,7 +222,7 @@ func (s *Server) handleMailboxHistory(id json.RawMessage, args map[string]any) r
 		if direction != "" && r.Direction != direction {
 			continue
 		}
-		if peerLower != "" && !strings.Contains(strings.ToLower(r.Counterparty), peerLower) {
+		if peerLower != "" && !matchesHistoryPeer(r.Counterparty, peerLower) {
 			continue
 		}
 		if !sinceAt.IsZero() && r.at.Before(sinceAt) {
@@ -338,4 +338,20 @@ func (s *Server) handleMailboxRead(id json.RawMessage, args map[string]any) resp
 		b.WriteString("\n")
 	}
 	return toolTextResponse(id, b.String(), nil)
+}
+
+// matchesHistoryPeer accepts reply addresses and completion-notice sender aliases.
+// peerLower is normalized by the history handler once for the whole query.
+func matchesHistoryPeer(counterparty, peerLower string) bool {
+	cpLower := strings.ToLower(counterparty)
+	if strings.Contains(cpLower, peerLower) {
+		return true
+	}
+	if bare, ok := strings.CutPrefix(peerLower, "id:"); ok && bare != "" {
+		return strings.Contains(cpLower, "agent:"+bare)
+	}
+	if bare, ok := strings.CutPrefix(peerLower, "agent:"); ok && bare != "" {
+		return strings.Contains(cpLower, "id:"+bare)
+	}
+	return false
 }

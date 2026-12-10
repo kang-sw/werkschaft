@@ -7,6 +7,7 @@ const { test } = require('node:test');
 
 const assets = path.join(__dirname, '../assets');
 const railCSS = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+const overlayCSS = fs.readFileSync(path.join(assets, 'dashboard-rail-overlays.css'), 'utf8');
 const popCSS = fs.readFileSync(path.join(assets, 'dashboard-rail-popovers.css'), 'utf8');
 
 const rule = (css, selector) => {
@@ -58,7 +59,9 @@ test('session links retain their left overhang room and clipping boundary', () =
 
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {
   assert.ok(Buffer.byteLength(railCSS) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railCSS)} B`);
+  assert.ok(Buffer.byteLength(overlayCSS) < 40960, `dashboard-rail-overlays.css is ${Buffer.byteLength(overlayCSS)} B`);
   assert.ok(Buffer.byteLength(popCSS) < 40960, `dashboard-rail-popovers.css is ${Buffer.byteLength(popCSS)} B`);
   assert.equal((railCSS.match(/:has\(/g) || []).length, 1);
+  assert.equal((overlayCSS.match(/:has\(/g) || []).length, 0);
   assert.equal((popCSS.match(/:has\(/g) || []).length, 0);
 });

@@ -223,6 +223,10 @@
     let pendingToken = null, pendingEntry = null, pendingOpts = null, pendingSentinel = false, pendingHadOverlays = false;
     let mixerState = null, suspended = false, suspendedEntry = "";
     let scriptStateDirty = false, lastScriptSyncResult = null, transientCount = 0;
+    let directedOverlayBeat = null;
+    let overlayResolution, mergedOverlay;
+    let normalizedInput, normalizedResult;
+
     let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
     const frameHooks = { scrub: false, legacy: undefined };
 
@@ -400,12 +404,38 @@
 
     function normalizeOverlays(overlays) {
       if (!Array.isArray(overlays) || !overlays.length) return undefined;
+      if (overlays === normalizedInput) return normalizedResult;
       const out = [];
       for (const layer of overlays) {
+        if (layer?.id === engine.DIRECTED_OVERLAY_ID) continue;
         const next = normalizeLayer(layer);
         if (next) out.push(next);
       }
-      return out.length ? out : undefined;
+      normalizedInput = overlays;
+      return normalizedResult = out.length ? out : undefined;
+    }
+
+    function resolveOverlay(key) {
+      if (overlayResolution?.key === key && overlayResolution.pack === pack && overlayResolution.rev === pack?.rev) return overlayResolution.ref;
+      const entry = resolveDirectedClip(pack, entries, { clip: key }, engine);
+      if (entry && engine && !removed) preload(entry.ref, entry.kind);
+      overlayResolution = { key, pack, rev: pack?.rev, ref: entry?.ref || null };
+      return overlayResolution.ref;
+    }
+
+    function mergeOverlays(overlays) {
+      const key = directedOverlayBeat?.overlay;
+      if (!key) return overlays;
+      const ref = resolveOverlay(key);
+      if (!ref) return overlays;
+      const seq = directedOverlayBeat.overlaySeq;
+      if (mergedOverlay && mergedOverlay.scripts === overlays && mergedOverlay.key === key &&
+          Object.is(mergedOverlay.seq, seq) && mergedOverlay.ref === ref) return mergedOverlay.result;
+      // The mixer reads this array and retains layer values without mutating them.
+      const directed = engine.adaptLegacyBeat(directedOverlayBeat, () => null, { resolveOverlay }).overlays;
+      const result = overlays ? [...overlays, ...directed] : directed;
+      mergedOverlay = { scripts: overlays, key, seq, ref, result };
+      return result;
     }
 
     function demandRetryScriptLayers() {
@@ -429,7 +459,7 @@
         if (transientCount > 0) demandRetryScriptLayers();
         return lastScriptSyncResult;
       }
-      const overlays = normalizeOverlays(mixerState.overlays);
+      const overlays = mergeOverlays(normalizeOverlays(mixerState.overlays));
       const spawns = mixerState.spawns;
       const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
       chosen = null;
@@ -480,6 +510,7 @@
     }
 
     function setMixerState(nextState) {
+      normalizedInput = normalizedResult = undefined;
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
       scriptStateDirty = true;
       if (!mixerState) { lastScriptSyncResult = null; mixer?.resetSpawnDedupe(); }
@@ -513,6 +544,14 @@
         triggerSeq = nextTrigger;
       }
       baseIsSentinel = isSentinel;
+      const adapted = engine.adaptLegacyBeat(
+        beat || (isSentinel ? null : entry ? { gesture: entry.key } : null),
+        () => (isSentinel ? null : entry?.ref),
+        { seq: classicSeq, passiveClip: isSentinel ? entry?.ref : null }
+      );
+      overlays = mergeOverlays(overlays);
+      hasOverlays = !!(hasOverlays || overlays?.length);
+      const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
       if (!entry) {
         clearPendingLegacy();
         mixer.setState(hasOverlays ? { base: null, overlays, spawns } : { base: null });
@@ -531,12 +570,6 @@
           onDuration?.(durations);
         }
       });
-      const adapted = engine.adaptLegacyBeat(
-        isSentinel ? null : (beat || { gesture: entry.key }),
-        () => (isSentinel ? null : entry.ref),
-        { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
-      );
-      const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
       if (cached.asset) {
         clearPendingLegacy();
         const opts = { token, duration_s: entry.duration_s };
@@ -568,14 +601,16 @@
 
     function sync(action, sentinel, onDuration, nextTrigger, hasLegacyAnimation, opts) {
       const directedBeat = opts?.directedBeat || null;
-      const dirEntry = directedBeat && mixerState ? resolveDirectedClip(pack, entries, directedBeat, engine) : null;
+      const dirEntry = directedBeat ? resolveDirectedClip(pack, entries, directedBeat, engine) : null;
+      if (directedOverlayBeat?.overlay !== directedBeat?.overlay || directedOverlayBeat?.overlaySeq !== directedBeat?.overlaySeq) scriptStateDirty = true;
+      directedOverlayBeat = directedBeat;
       const prevDirected = directedActive;
       directedActive = !!dirEntry;
       if (prevDirected !== directedActive) scriptStateDirty = true;
       if (!mixer) {
-        const selected = selection(pack, entries, action, sentinel);
-        const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
-        const isSentinel = entry?.source === "sentinels";
+        const selected = dirEntry || selection(pack, entries, action, sentinel);
+        const entry = !dirEntry && selected?.overlay && hasLegacyAnimation ? null : selected;
+        const isSentinel = !dirEntry && entry?.source === "sentinels";
         const legacyAction = entries.has(action) ? "" : action;
         const legacySentinel = entries.has(sentinel) ? "" : sentinel;
         return entry?.kind === "clip-v2" && entry.source !== "builtins" && entries.has(entry.key)
@@ -583,10 +618,10 @@
           : legacy?.sync(legacyAction, legacySentinel, onDuration, nextTrigger);
       }
       if (!mixerState) {
-        const selected = selection(pack, entries, action, sentinel);
-        const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
-        const isSentinel = entry?.source === "sentinels";
-        return applyLegacyBase(action ? { gesture: action } : null, entry, isSentinel, onDuration, nextTrigger, undefined, undefined, false);
+        const selected = dirEntry || selection(pack, entries, action, sentinel);
+        const entry = !dirEntry && selected?.overlay && hasLegacyAnimation ? null : selected;
+        const isSentinel = !dirEntry && entry?.source === "sentinels";
+        return applyLegacyBase(directedBeat || (action ? { gesture: action } : null), entry, isSentinel, onDuration, nextTrigger, undefined, undefined, false);
       }
       if (!dirEntry && mixerState.base !== undefined) return applyScriptOwnedState();
       const overlays = normalizeOverlays(mixerState.overlays);
@@ -599,7 +634,7 @@
         const selected = selection(pack, entries, action, sentinel);
         const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
         const isSentinel = entry?.source === "sentinels";
-        return applyLegacyBase(action ? { gesture: action } : null, entry, isSentinel, onDuration, nextTrigger, overlays, spawns, hasOverlays);
+        return applyLegacyBase(directedBeat || (action ? { gesture: action } : null), entry, isSentinel, onDuration, nextTrigger, overlays, spawns, hasOverlays);
       }
       return applyScriptOwnedState();
     }

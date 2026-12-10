@@ -132,11 +132,6 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		return nil, err
 	}
 	fetchDest = wslockremote.NormalizeFetchDest(fetchDest)
-	lane, _ := args["lane"].(string)
-	lane, err = wslock.NormalizeLane(lane)
-	if err != nil {
-		return nil, fmt.Errorf("exec.locked: invalid lane: %w", err)
-	}
 	eta, _ := args["eta"].(string)
 	if _, present := args["eta"]; present {
 		if _, err := time.ParseDuration(eta); err != nil {
@@ -173,7 +168,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 	return &execjob.LockSpec{
 		Mode:         mode,
 		SyncMode:     syncMode,
-		Lane:         lane,
+		Lane:         "default",
 		ETA:          eta,
 		TimeoutSec:   timeoutSec,
 		TimeoutSet:   timeoutSet,
@@ -200,7 +195,6 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	if v.LockMode == wslockremote.ModeHold {
 		b.WriteString("mode: hold\n")
 	}
-	fmt.Fprintf(b, "lane: %s\n", v.LockLane)
 	if v.LockProfile != "" {
 		fmt.Fprintf(b, "profile: %s\n", v.LockProfile)
 	}

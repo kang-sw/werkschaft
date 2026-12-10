@@ -150,6 +150,8 @@
         invalid_provider: "js.settings.account.pi_invalid_provider",
         unmanaged_slot_unsupported: "js.settings.account.slot_unmanaged_unsupported",
         sign_in_in_progress: "js.settings.account.slot_sign_in_in_progress",
+        harness_auth_slot_active: "js.settings.account.harness_auth_slot_active",
+        harness_auth_unsupported: "js.settings.account.harness_auth_unsupported",
         binary_path_invalid: "js.settings.account.binary_err_invalid",
         harness_binary_unsupported: "js.settings.account.binary_err_unsupported",
         binary_config_failed: "js.settings.account.binary_err_config_failed"
@@ -169,6 +171,89 @@
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
         navigator.clipboard.writeText(text).then(done).catch(() => {});
       }
+    }
+
+    // Read-only link with Copy and Open-in-browser actions (sign-in / verification URLs).
+    function linkCopyRow(url, labelText) {
+      const inp = el("input", "inp mono acc-inp");
+      inp.readOnly = true;
+      inp.value = url;
+      inp.addEventListener("focus", () => { if (typeof inp.select === "function") inp.select(); });
+      const copyBtn = ab(t("js.settings.account.copy_link"), () => copyText(url, copyBtn), {cls: "pri"});
+      const openLink = el("a", "acc-ab", t("js.settings.account.open_link"));
+      openLink.href = url;
+      openLink.target = "_blank";
+      openLink.rel = "noopener noreferrer";
+      openLink.append(svgIcon("l-external-link"));
+      return append(el("div", "account-field"), el("label", "", labelText),
+        append(el("div", "account-copy-row"), inp, copyBtn, openLink));
+    }
+
+    function deviceCodeField(code) {
+      const copyCode = ab(t("js.settings.account.copy_code"), () => copyText(code, copyCode), {cls: "pri"});
+      return append(el("div", "account-field"),
+        el("label", "", t("js.settings.account.slot_device_code_label")),
+        append(el("div", "account-copy-row"), el("span", "account-device-code", code), copyCode),
+        message(t("js.settings.account.slot_device_help")));
+    }
+
+    // Inline drawer header: optional accent tag + title, then trailing nodes (busy pill, Cancel).
+    function drawerHead(tag, title, ...trail) {
+      const titleEl = el("div", "acc-dr-t");
+      if (tag) titleEl.append(el("span", "acc-tag pri", tag));
+      titleEl.append(el("span", "", title));
+      const head = append(el("div", "acc-dr-head"), titleEl);
+      if (trail.length) head.append(append(el("div", "acc-dr-act"), ...trail));
+      return head;
+    }
+
+    // Paste form for a login code or callback URL; the input keeps its attempt id so
+    // re-renders can carry a typed value over to the same attempt only.
+    function pasteForm({id, data, attempt, value, label, help, placeholder, busy, isBusy, onSubmit}) {
+      const form = el("form", "account-form");
+      form.autocomplete = "off";
+      const inp = el("input", "inp mono acc-inp");
+      inp.id = id;
+      inp.dataset[data] = "1";
+      inp.dataset.attempt = attempt || "";
+      inp.spellcheck = false;
+      inp.autocomplete = "off";
+      inp.value = value || "";
+      if (placeholder) inp.placeholder = placeholder;
+      const submit = ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: busy});
+      form.append(field(label, inp, message(help)), append(el("div", "account-actions"), submit));
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const val = inp.value.trim();
+        if (!val || isBusy()) return;
+        inp.value = "";
+        onSubmit(val);
+      });
+      return form;
+    }
+
+    // One inline sign-in drawer for slot and default-account logins: header (tag,
+    // title, busy pill, Cancel), then device verify link + code, or authorize link + paste form.
+    function signInDrawer(a, o) {
+      const cancelling = a.state === "cancelling";
+      const drawer = el("div", "acc-drawer account-signin-drawer");
+      drawer.dataset.signInDrawer = o.anchor;
+      const cancel = ab(t("js.settings.account.cancel"), o.onCancel, {disabled: o.busy || cancelling || !a.attempt});
+      cancel.dataset.signInCancel = o.anchor;
+      drawer.append(drawerHead(o.tag, o.title, busyPill(cancelling ? "js.settings.account.cancelling" : o.pillKey), cancel));
+      if (cancelling) return drawer;
+      if (a.browser_error) drawer.append(message(t("js.settings.account.signin_browser_fallback"), "warn"));
+      for (const note of o.notes) drawer.append(message(note));
+      if (a.mode === "device_auth") {
+        if (a.verify_url) drawer.append(linkCopyRow(a.verify_url, t("js.settings.account.slot_device_url_label")));
+        if (a.user_code) drawer.append(deviceCodeField(a.user_code));
+      } else {
+        if (a.authorize_url) drawer.append(linkCopyRow(a.authorize_url, t("js.settings.account.signin_url_label")));
+        if (a.callback_ready || a.stdin_ready || a.authorize_url) {
+          drawer.append(pasteForm(Object.assign({attempt: a.attempt, busy: o.busy}, o.paste)));
+        }
+      }
+      return drawer;
     }
 
     function groupCard(num, title, subtitle) {
@@ -237,7 +322,8 @@
     return {
       btn, link, ab, holdBar, holdIcon, iconButton, pill, busyPill,
       message, password, field, errorText, copyText, groupCard,
-      providerBlock, setNotice, captureFocus, restoreFocus
+      providerBlock, setNotice, captureFocus, restoreFocus,
+      linkCopyRow, deviceCodeField, drawerHead, pasteForm, signInDrawer
     };
   }
 

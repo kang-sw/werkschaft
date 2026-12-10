@@ -12,24 +12,26 @@ import (
 // Before its first wake a hosted attempt is queued at position zero.
 type RemoteAttempt struct {
 	Details
-	ETA       string          `json:"eta,omitempty"`
-	Liveness  wslock.Liveness `json:"liveness"`
-	Suspected bool            `json:"suspected"`
-	External  bool            `json:"external"`
-	SeenAt    int64           `json:"seen_at"`
-	Domain    string          `json:"domain"`
-	ExecID    string          `json:"exec_id"`
-	Owner     string          `json:"owner"`
-	Lane      string          `json:"lane"`
-	State     string          `json:"state"`
-	Position  int             `json:"position"`
-	Capacity  int             `json:"capacity,omitempty"`
-	Slot      int             `json:"slot,omitempty"`
-	Slots     []int           `json:"slots,omitempty"`
-	Exclusive bool            `json:"exclusive,omitempty"`
-	Priority  string          `json:"priority,omitempty"`
-	Holder    json.RawMessage `json:"holder,omitempty"`
-	Notice    string          `json:"notice,omitempty"`
+	ETA          string          `json:"eta,omitempty"`
+	Liveness     wslock.Liveness `json:"liveness"`
+	Suspected    bool            `json:"suspected"`
+	External     bool            `json:"external"`
+	SeenAt       int64           `json:"seen_at"`
+	Domain       string          `json:"domain"`
+	ExecID       string          `json:"exec_id"`
+	Owner        string          `json:"owner"`
+	Lane         string          `json:"lane"`
+	State        string          `json:"state"`
+	Position     int             `json:"position"`
+	Tier         string          `json:"tier,omitempty"`
+	BaseCapacity int             `json:"base_capacity,omitempty"`
+	Capacity     int             `json:"capacity,omitempty"`
+	Slot         int             `json:"slot,omitempty"`
+	Slots        []int           `json:"slots,omitempty"`
+	Exclusive    bool            `json:"exclusive,omitempty"`
+	Priority     string          `json:"priority,omitempty"`
+	Holder       json.RawMessage `json:"holder,omitempty"`
+	Notice       string          `json:"notice,omitempty"`
 }
 
 // RemoteProfile groups own attempts with the latest worker lanes snapshot.
@@ -77,6 +79,8 @@ func (p *Projector) remoteState() []RemoteProfile {
 		w, ok := p.wakes[domain]
 		if ok && w.Profile == meta.Profile && w.Lane == meta.Lane {
 			var details struct {
+				Tier         string          `json:"tier,omitempty"`
+				BaseCapacity int             `json:"base_capacity,omitempty"`
 				State        string          `json:"state"`
 				Position     int             `json:"position"`
 				Holder       json.RawMessage `json:"holder"`
@@ -92,6 +96,8 @@ func (p *Projector) remoteState() []RemoteProfile {
 				case "queued", "syncing", "running", "fetching":
 					a.State, a.Position = details.State, details.Position
 				}
+				a.Tier = details.Tier
+				a.BaseCapacity = details.BaseCapacity
 				a.Holder = append(json.RawMessage(nil), details.Holder...)
 				if details.Capacity > a.Capacity {
 					a.Capacity = details.Capacity
@@ -114,6 +120,12 @@ func (p *Projector) remoteState() []RemoteProfile {
 				if details.JobBreakaway {
 					a.JobBreakaway = true
 				}
+			}
+			if w.Tier != "" {
+				a.Tier = w.Tier
+			}
+			if w.BaseCapacity > 0 {
+				a.BaseCapacity = w.BaseCapacity
 			}
 			if w.Capacity > a.Capacity {
 				a.Capacity = w.Capacity
@@ -162,7 +174,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 		lanesRaw := map[string]json.RawMessage{}
 		for _, a := range g.Attempts {
 			var details struct {
-				Lanes map[string]json.RawMessage `json:"lanes"`
+				Tier         string                     `json:"tier,omitempty"`
+				BaseCapacity int                        `json:"base_capacity,omitempty"`
+				Lanes        map[string]json.RawMessage `json:"lanes"`
 			}
 			if json.Unmarshal(p.wakes[a.Domain].Remote, &details) != nil {
 				continue
@@ -170,6 +184,14 @@ func (p *Projector) remoteState() []RemoteProfile {
 			for lane, raw := range details.Lanes {
 				if wslock.ValidateLane(lane) == nil && p.wakeSeq[a.Domain] > latest[lane] {
 					latest[lane] = p.wakeSeq[a.Domain]
+					// The newest lane snapshot and its event share configuration.
+					if lane == a.Lane && a.BaseCapacity > 0 {
+						var fields map[string]json.RawMessage
+						if json.Unmarshal(raw, &fields) == nil && fields != nil {
+							fields["base_capacity"], _ = json.Marshal(a.BaseCapacity)
+							raw, _ = json.Marshal(fields)
+						}
+					}
 					lanesRaw[lane] = raw
 				}
 			}
@@ -203,6 +225,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 					cap := max(raw.Capacity, snap.Capacity)
 					if idx, ok := existing[raw.ID]; ok {
 						a := &g.Attempts[idx]
+						if raw.Tier != "" {
+							a.Tier = raw.Tier
+						}
 						if a.State == "queued" && raw.Phase == "held" {
 							a.State, a.Position = "running", 0
 						}
@@ -239,7 +264,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 					g.Attempts = append(g.Attempts, RemoteAttempt{
 						Domain: raw.ID, Lane: lane, Owner: "unknown external", External: true,
 						State: state, Position: raw.Position, Holder: holder, Liveness: raw.Liveness, Suspected: raw.Suspected,
-						Capacity: cap, Slot: raw.Slot, Slots: append([]int(nil), raw.Slots...), Exclusive: raw.Exclusive, Priority: raw.Priority,
+						Tier: raw.Tier, Capacity: cap, Slot: raw.Slot, Slots: append([]int(nil), raw.Slots...), Exclusive: raw.Exclusive, Priority: raw.Priority,
 					})
 					existing[raw.ID] = len(g.Attempts) - 1
 				}

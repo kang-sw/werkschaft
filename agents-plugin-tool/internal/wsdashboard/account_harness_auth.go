@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,14 +18,23 @@ import (
 
 var errHarnessAuthCLIUnavailable = errors.New("cli_unavailable")
 
-// harnessAuthProvider describes a single-account harness whose interactive CLI
-// login and auth-hold latch are managed through /settings?section=account
-// without extracting third-party OAuth or Keychain tokens (D15, D17, D18).
+// harnessAuthProvider describes a harness whose default-account interactive
+// CLI login (and, for probed providers, auth-hold latch) is managed through
+// /settings?section=account without extracting third-party OAuth or Keychain
+// tokens (D15, D17, D18). Allowed login modes come from wscred.SlotLoginModes.
 type harnessAuthProvider struct {
-	harness              string
-	label                string
-	state                func() harnessAuthSnapshot
-	resolveCmd           func() (exe string, args []string, env []string, err error)
+	harness string
+	label   string
+	state   func() harnessAuthSnapshot
+	// resolveCmd returns the login executable, args, and environment for mode.
+	resolveCmd func(mode wscred.SlotLoginMode) (exe string, args []string, env []string, err error)
+	// loginEnv, when set, builds the login environment; it is used even when
+	// the harnessAuthCmd test hook replaces the executable and args.
+	loginEnv func() []string
+	// opensAuthorizeURL makes the daemon open a parsed authorize URL itself
+	// (for CLIs that only print it); otherwise only a device-mode verify URL is
+	// auto-opened, matching account_slot_signin.go.
+	opensAuthorizeURL    bool
 	clearHoldAndReverify func() bool
 	// signInBlocked reports that the CLI login would target a different account
 	// than the one this provider currently reports (e.g. a named slot is active).
@@ -56,15 +66,19 @@ type harnessAuthSignInStatus struct {
 	State         string `json:"state"`
 	Attempt       string `json:"attempt,omitempty"`
 	Harness       string `json:"harness,omitempty"`
+	Mode          string `json:"mode,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	AuthorizeURL  string `json:"authorize_url,omitempty"`
+	VerifyURL     string `json:"verify_url,omitempty"`
+	UserCode      string `json:"user_code,omitempty"`
 	CallbackReady bool   `json:"callback_ready,omitempty"`
 	StdinReady    bool   `json:"stdin_ready,omitempty"`
 	BrowserError  bool   `json:"browser_error,omitempty"`
 }
 
 // harnessAuthManager holds at most one in-progress single-account harness CLI
-// sign-in across HTTP requests.
+// sign-in across HTTP requests. When both managers are locked, always acquire
+// slotSignIn.mu before harnessAuth.mu; never acquire them in reverse order.
 type harnessAuthManager struct {
 	mu           sync.Mutex
 	stdinMu      sync.Mutex
@@ -112,10 +126,11 @@ func (m *harnessAuthManager) stop() {
 }
 
 func (d *Daemon) harnessAuthProviders() []harnessAuthProvider {
-	if d.planUsage == nil {
-		return nil
+	var providers []harnessAuthProvider
+	if d.planUsage != nil {
+		providers = d.planUsage.harnessAuthProviders()
 	}
-	return d.planUsage.harnessAuthProviders()
+	return d.defaultLoginProviders(providers)
 }
 
 func (d *Daemon) findHarnessAuthProvider(harness string) (harnessAuthProvider, bool) {
@@ -174,14 +189,23 @@ func (d *Daemon) handleAccountHarnessAuth(w http.ResponseWriter, r *http.Request
 func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Harness  string `json:"harness"`
+		Mode     string `json:"mode"`
 		CopyOnly bool   `json:"copy_only"`
 	}
 	if !accountBody(w, r, &body) {
 		return
 	}
 	harness := strings.TrimSpace(body.Harness)
+	mode := wscred.SlotLoginMode(strings.TrimSpace(body.Mode))
+	if mode == "" {
+		mode = wscred.SlotLoginModeBrowser
+	}
 	provider, ok := d.findHarnessAuthProvider(harness)
 	if !ok {
+		accountError(w, http.StatusBadRequest, "harness_auth_unsupported")
+		return
+	}
+	if !slices.Contains(wscred.SlotLoginModes(harness), mode) {
 		accountError(w, http.StatusBadRequest, "harness_auth_unsupported")
 		return
 	}
@@ -197,13 +221,16 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 		err  error
 	)
 	if d.harnessAuthCmd != nil {
-		exe, args, err = d.harnessAuthCmd(harness)
+		exe, args, err = d.harnessAuthCmd(harness, mode)
+		if provider.loginEnv != nil {
+			env = provider.loginEnv()
+		}
 		if err != nil {
 			accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 			return
 		}
 	} else {
-		exe, args, env, err = provider.resolveCmd()
+		exe, args, env, err = provider.resolveCmd(mode)
 		if err != nil {
 			accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 			return
@@ -211,14 +238,17 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	}
 
 	m := &d.harnessAuth
+	d.slotSignIn.mu.Lock()
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
+		d.slotSignIn.mu.Unlock()
 		accountError(w, http.StatusServiceUnavailable, "harness_auth_unavailable")
 		return
 	}
-	if m.cancel != nil {
+	if m.cancel != nil || d.slotSignIn.cancel != nil {
 		m.mu.Unlock()
+		d.slotSignIn.mu.Unlock()
 		accountError(w, http.StatusConflict, "sign_in_in_progress")
 		return
 	}
@@ -237,22 +267,25 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 		State:   "starting",
 		Attempt: attempt,
 		Harness: harness,
+		Mode:    string(mode),
 	}
 	resp := m.state
 	m.mu.Unlock()
+	d.slotSignIn.mu.Unlock()
 
 	openFn := d.openSystem
 	if body.CopyOnly {
 		openFn = nil
 	}
 	env = d.binaryEnvironment(harness, env)
-	go d.runHarnessAuth(ctx, attempt, provider, exe, args, env, openFn)
+	go d.runHarnessAuth(ctx, attempt, mode, provider, exe, args, env, openFn)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
 func (d *Daemon) runHarnessAuth(
 	ctx context.Context,
 	attempt string,
+	mode wscred.SlotLoginMode,
 	provider harnessAuthProvider,
 	exe string,
 	args, env []string,
@@ -322,8 +355,8 @@ func (d *Daemon) runHarnessAuth(
 		scanner := bufio.NewScanner(r)
 		scanner.Buffer(make([]byte, 0, 8192), 64*1024)
 		for scanner.Scan() {
-			authURL, _, _, cbPort := wscred.ParseSlotLoginLine(scanner.Text())
-			if authURL == "" && cbPort == 0 {
+			authURL, verifyURL, userCode, cbPort := wscred.ParseSlotLoginLine(scanner.Text())
+			if authURL == "" && verifyURL == "" && userCode == "" && cbPort == 0 {
 				continue
 			}
 			var browserTarget string
@@ -331,9 +364,18 @@ func (d *Daemon) runHarnessAuth(
 			if m.state.Attempt == attempt {
 				if authURL != "" {
 					m.state.AuthorizeURL = authURL
-					if openBrowser != nil {
+					if provider.opensAuthorizeURL && openBrowser != nil {
 						browserTarget = authURL
 					}
+				}
+				if verifyURL != "" {
+					m.state.VerifyURL = verifyURL
+					if mode == wscred.SlotLoginModeDeviceAuth && openBrowser != nil {
+						browserTarget = verifyURL
+					}
+				}
+				if userCode != "" {
+					m.state.UserCode = userCode
 				}
 				if cbPort > 0 {
 					m.callbackPort = cbPort
@@ -397,6 +439,8 @@ func (d *Daemon) finishHarnessAuth(attempt, state, reason string) {
 	m.state.State = state
 	m.state.Reason = reason
 	m.state.AuthorizeURL = ""
+	m.state.VerifyURL = ""
+	m.state.UserCode = ""
 	m.state.CallbackReady = false
 	m.state.StdinReady = false
 	m.state.BrowserError = false
@@ -439,6 +483,11 @@ func (d *Daemon) handleAccountHarnessAuthComplete(w http.ResponseWriter, r *http
 	if m.cancel == nil || body.Attempt != m.state.Attempt || (body.Harness != "" && body.Harness != m.state.Harness) {
 		m.mu.Unlock()
 		accountError(w, http.StatusConflict, "sign_in_changed")
+		return
+	}
+	if m.state.Mode != string(wscred.SlotLoginModeBrowser) {
+		m.mu.Unlock()
+		accountError(w, http.StatusConflict, "callback_not_ready")
 		return
 	}
 	port := m.callbackPort

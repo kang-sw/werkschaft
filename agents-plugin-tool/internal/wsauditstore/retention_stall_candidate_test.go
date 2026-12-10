@@ -209,7 +209,7 @@ func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
 	// Both jobs run inside one writer callback, so no batch-end retention can
 	// sample RAW <= target between deletion and the append crossing the cap.
 	windowWriter(t, s, func() error {
-		start := s.retentionPasses
+		start := s.retentionPasses.Load()
 		reply := make(chan jobResult, 1)
 		s.handle(job{kind: jobDelete, session: "parked", reply: reply})
 		if err := (<-reply).err; err != nil {
@@ -227,7 +227,7 @@ func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
 				return err
 			}
 		}
-		if s.segments.rawSize() <= s.limits.EffectiveRawBytes() || s.retentionPasses != start {
+		if s.segments.rawSize() <= s.limits.EffectiveRawBytes() || s.retentionPasses.Load() != start {
 			return fmt.Errorf("fixture must cross RAW target before the next pass")
 		}
 		return nil
@@ -473,7 +473,7 @@ func TestReadPageStalledVisibilityAndReadBarrier(t *testing.T) {
 		clock.Advance(time.Minute)
 		s.retentionStall = nil
 		s.retentionPending = true
-		start = s.retentionPasses
+		start = s.retentionPasses.Load()
 		reply := make(chan jobResult, 1)
 		s.handle(job{kind: jobFlushRead, reply: reply})
 		select {
@@ -484,8 +484,8 @@ func TestReadPageStalledVisibilityAndReadBarrier(t *testing.T) {
 		default:
 			return fmt.Errorf("read flush did not reply")
 		}
-		if s.retentionPasses != start || !s.retentionPending {
-			return fmt.Errorf("read reply serviced retention: passes=%d -> %d pending=%v", start, s.retentionPasses, s.retentionPending)
+		if s.retentionPasses.Load() != start || !s.retentionPending {
+			return fmt.Errorf("read reply serviced retention: passes=%d -> %d pending=%v", start, s.retentionPasses.Load(), s.retentionPending)
 		}
 		return nil
 	})
@@ -499,7 +499,7 @@ func TestReadPagePendingRetentionCoalesces(t *testing.T) {
 	windowWriter(t, s, func() error {
 		s.retentionStall = nil
 		s.retentionPending = true
-		start = s.retentionPasses
+		start = s.retentionPasses.Load()
 		return nil
 	})
 	for n := 0; n < 5; n++ {

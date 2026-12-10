@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -293,5 +294,76 @@ func TestLockViewLocalProfileCacheTTLIgnoresDaemonHome(t *testing.T) {
 	}
 	if got := slotKeys(hostSlotsByID(v.Hosts, "local")); !reflect.DeepEqual(got, []string{"burst", "default", "heavy"}) {
 		t.Fatalf("refreshed local slots = %v, want [burst default heavy]", got)
+	}
+}
+
+func TestLockViewElasticProjection(t *testing.T) {
+	d, _, _, root := lockHistoryFixture(t)
+	path := filepath.Join(root, "sys_lock_profile.json")
+	if err := os.WriteFile(path, []byte(`{"lanes":{"default":{"max_concurrent":2,"elastic":{"max_slots":6}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.localLockLanes.profilePath = func() (string, error) { return path, nil }
+	s := wslockview.State{Lanes: []wslockview.Lane{{Name: "default", Capacity: 6, Holders: []wslockview.Attempt{{Attempt: wslock.Attempt{Tier: "elastic", Capacity: 6, Slot: 5, Slots: []int{5}}, Domain: uuid.NewString(), Lane: "default"}}}},
+		Remote: []wslockview.RemoteProfile{{Profile: "builder", Attempts: []wslockview.RemoteAttempt{{Domain: uuid.NewString(), Lane: "default", State: "running", Capacity: 6, BaseCapacity: 2, Tier: "elastic", Slot: 5, Slots: []int{5}}}}}}
+	v := d.locksView(s, nil)
+	for _, host := range []string{"local", "builder"} {
+		slots := hostSlotsByID(v.Hosts, host)
+		if len(slots) != 6 {
+			t.Fatalf("%s slots=%v", host, slots)
+		}
+		for _, slot := range slots {
+			if slot.BaseCapacity != 2 {
+				t.Fatalf("%s slot=%+v", host, slot)
+			}
+		}
+	}
+	if len(v.Active) != 2 {
+		t.Fatal(v.Active)
+	}
+	for _, a := range v.Active {
+		if a.Tier != "elastic" || a.SlotIndex == nil || *a.SlotIndex != 5 {
+			t.Fatal(a)
+		}
+	}
+	d.localLockLanes.valid = false
+	if err := os.WriteFile(path, []byte(`{"lanes":{"default":{"max_concurrent":2}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v = d.locksView(wslockview.State{}, nil)
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "base_capacity") || strings.Contains(string(raw), "tier") {
+		t.Fatal(string(raw))
+	}
+	for _, slot := range hostSlotsByID(v.Hosts, "local") {
+		if slot.BaseCapacity != 0 {
+			t.Fatal(slot)
+		}
+	}
+}
+
+func TestLockViewElasticRemoteWake(t *testing.T) {
+	d, p, _, _ := lockHistoryFixture(t)
+	id := uuid.NewString()
+	if err := p.Wake(wslockview.WakeMeta{Domain: id, Lane: "default", Profile: "builder", Event: "held",
+		Remote: json.RawMessage(`{"state":"running","capacity":6,"base_capacity":2,"tier":"elastic","slot":5,"slots":[5],"lanes":{"default":{"Capacity":6}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.State()
+	v := d.locksView(s, err)
+	slots := hostSlotsByID(v.Hosts, "builder")
+	if len(slots) != 6 {
+		t.Fatal(slots)
+	}
+	for _, slot := range slots {
+		if slot.BaseCapacity != 2 {
+			t.Fatal(slot)
+		}
+	}
+	if len(v.Active) != 1 || v.Active[0].Tier != "elastic" {
+		t.Fatal(v.Active)
 	}
 }

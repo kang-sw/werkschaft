@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 12b2da014d0b58ed
 sage-review-completeness-reviewed: 12b2da014d0b58ed
+completed: 2026-12-10
 ---
 
 # Rework CLI Login Slots UX (Default-Row Refresh, Bottom Account Footer, Header Cleanup)
@@ -155,3 +156,49 @@ Approved interactive visual reference (committed on this branch):
   - If `261209-refactor-go-test-throughput-browser-and-git-split` has landed first, `TestAccountSettingsBrowser` sits behind its opt-in browser build tag: run it with that tag (e.g. `-tags browser`).
   - Update `agents-plugin-tool/internal/wsdashboard/testdata/account-settings.browser.cjs` (`TestAccountSettingsBrowser`) to exercise the new header, `기본` row refresh (Claude direct, Codex mode picker + device_auth, AgY default), managed row inline drawer, and bottom `+ 새 계정 추가` / `기존 폴더 추가` flows.
   - Capture a rendered screenshot of Settings -> Account Group 1 and verify side-by-side against the approved mockup `ai-docs/assets/mockups/261210/auth-slots-login-ux/index.html` (header cleanup, 2-column action alignment, inline row drawer placement, bottom footer styling).
+
+### Result (b08d87e1f0) - 2026-12-10
+
+Landed on `impl/develop/yard-ogle-froth` (`626d19c13a..b08d87e1f0`):
+
+- **3eddf13b8a, spine:** The harness-auth provider and the `d.harnessAuthCmd` test hook now take a mode (`resolveCmd(mode)`, `loginEnv`, `opensAuthorizeURL`). `harnessAuthSignInStatus` adds the fields `mode`, `verify_url` and `user_code`; these are additive (T0).
+- **5d531612ad, backend:** Added `account_harness_auth_default.go`. Default-login providers for `claude`/`codex` are built from `wscred.SlotLoginHarnesses()`, kept only when the harness has a browser `SlotLoginCommandSpec` with an env key and `d.harnessBinary(h) != nil`. They are appended after the planUsage providers, so agy stays at index 0.
+  - D10 home resolution: `wscred.ResolveHarnessHome` with `ExplicitHome` from a nil-guarded `d.planUsage`. If the result matches the built-in default (`sameSlotPath`), the env key is stripped; otherwise it is set to the resolved home. `d.binaryEnvironment` is then applied.
+  - `harness-auth/start` accepts `mode` (default `browser`). A mode outside `wscred.SlotLoginModes` returns 400 `harness_auth_unsupported`.
+  - `runHarnessAuth` reuses `wscred.ParseSlotLoginLine`. It auto-opens the verify URL only in `device_auth` mode, and the authorize URL only for agy (`opensAuthorizeURL`).
+  - `harness-auth/complete` returns 409 `callback_not_ready` outside browser mode.
+  - Cross-manager 409 `sign_in_in_progress` is enforced in both directions, with lock order `slotSignIn.mu` → `harnessAuth.mu`.
+  - The new providers report no `auth_required`/`probed`/`single_slot` and leave `clearHoldAndReverify` nil, so `reverify` still returns 503.
+  - Preserved: `slots/sign-in/start` returns 400 `invalid_slot_id` for `default` (fresh and reauth), and agy returns 409 `harness_auth_slot_active`.
+  - Tests are in `account_harness_auth_default_test.go`, including the concurrent-start single-arm test.
+- **c032295ff6, frontend:** Group 1 cards:
+  - The header now holds only the binary actions.
+  - Each `기본` row has `로그인 새로 고침` in the `.acc-row-act` 2-column grid. Codex opens a mode picker that shares `ws.account.codexReauthMode`. Agy's button is disabled with a tooltip while a named slot is active.
+  - Mode pickers and login drawers open directly beneath the row that triggered them. The drawer helpers moved to `dashboard-settings-account-shared.js`.
+  - A bottom footer offers `+ 새 계정 추가` on all 3 cards and `기존 폴더 추가` on Claude/Codex.
+  - Every sign-in trigger is disabled while either manager has an attempt running, and pending attempts are adopted after a reload.
+  - claude/codex no longer show a standalone card, auth pill or Re-verify.
+  - `errorText` gained new keys. 15 new i18n keys were added to all 11 tables.
+  - Node fake-DOM tests were expanded.
+- **b66b20684b, browser test:** `testdata/account-settings.browser.cjs` covers the header, all three `기본` refresh flows (Claude direct, Codex picker + `device_auth`, agy), the managed-row drawer, footer flows, request bodies and single-flight disabling. It also captures Group 1 at 1280 px in dark and light themes.
+- **b08d87e1f0, review fix:** The SSE paste-draft preservation check now forces a real re-render by changing the pending authorize URL.
+
+Verification, run locally on macOS with all `WS_*`/`WERKSCHAFT_*` env vars unset:
+
+- `go build ./...`, `go vet ./internal/wsdashboard/ ./internal/wscred/` and `go vet -tags browser ./internal/wsdashboard/` all pass.
+- `go test ./internal/wsi18n/ ./internal/wscred/` passes. In `./internal/wsagent/`, `TestCommonCodeHasNoHarnessNameBranch` and the `TestHarnessNameScan*` tests pass.
+- Targeted wsdashboard tests (`TestBrowserTagGuard` plus the HarnessAuth, SlotSignIn, DefaultLogin and PlanUsageAgy tests) pass.
+- Full `go test -race ./internal/wsdashboard/ -timeout 40m` reported 0 race warnings, with 2 failures outside this change:
+  - `TestCompanionRemoteBindingAndDirectoryTransitions` failed only under full-suite load; it passed 3 of 3 in isolation.
+  - `TestSessionStampFoldsContactLapseFromMemory` fails intermittently even in isolation (`-race -count=3`: 2 failed). None of its inputs changed.
+- `TestAccountSettingsBrowser` (`-tags browser`, Playwright Chromium) passes.
+- Node `frontend-settings-account-rework.test.js` + `frontend-choices-refresh.test.js`: 17 of 20 pass. The 3 failures are identical at base `626d19c13a`: `dashboard-settings-voice.js` is 1017 lines, plus two Managed Pi PTY tests.
+- Visual comparison of `account-group1-1280-dark.png` against the mockup matches on header cleanup, 2-column alignment, drawer placement under the triggering row and footer styling.
+- Review (lite): `code-review-lite` found 1 Important issue, fixed in b08d87e1f0. `code-review-performance:medium` was clean.
+
+Decisions:
+
+- **Provider registration:** Driven by wscred data and gated on the harness binary, not by claude/codex literals in adapter-owned files. This keeps `TestCommonCodeHasNoHarnessNameBranch` green with no new harness-name exemptions.
+- **JSON field name:** `verify_url` rather than `verification_url`, matching `accountSlotSignInStatus` so one shared drawer renders both managers.
+- **Mockup deviations:** no label input after start, no simulate buttons, the "Last used" badge appears only after a mode is saved, and minmax grid columns. The mockup wires `기본` to `slots/sign-in/start`; that wiring was deliberately not copied.
+- **Test environment:** Go tests ran locally rather than on `w5090`, per the lead's instruction.

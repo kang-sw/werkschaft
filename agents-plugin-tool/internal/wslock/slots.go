@@ -10,9 +10,18 @@ const (
 
 // AcquireOptions describes this contender's view of the operator-managed lane.
 type AcquireOptions struct {
+	// Capacity is the lane's slot count; for an elastic lane it is
+	// Elastic.MaxSlots (EffectiveConfig.Capacity).
 	Capacity  int
 	Exclusive bool
 	Priority  string
+	// Elastic enables guard-path admission above BaseSlots up to Capacity.
+	// Nil keeps static admission.
+	Elastic *EffectiveElastic
+	// BaseSlots is the guaranteed base (max_concurrent). Ignored when Elastic
+	// is nil; normalized to 1..Capacity, and Elastic is dropped when
+	// BaseSlots >= Capacity.
+	BaseSlots int
 }
 
 func (o AcquireOptions) normalized() (AcquireOptions, error) {
@@ -28,6 +37,14 @@ func (o AcquireOptions) normalized() (AcquireOptions, error) {
 	if o.Priority != PriorityNormal && o.Priority != PriorityUser {
 		return o, fmt.Errorf("wslock: invalid priority %q", o.Priority)
 	}
+	if o.Elastic == nil {
+		o.BaseSlots = o.Capacity
+	} else {
+		o.BaseSlots = max(1, min(o.BaseSlots, o.Capacity))
+		if o.BaseSlots >= o.Capacity {
+			o.Elastic = nil
+		}
+	}
 	return o, nil
 }
 
@@ -38,6 +55,10 @@ type slotMeta struct {
 	Exclusive bool
 	Priority  string
 	Capacity  int
+	// AcquiredAt is the held record's acquired_at (Unix ms); 0 on waiting and
+	// legacy records.
+	AcquiredAt int64
+	Tier       string
 }
 
 func fullSlotMask(capacity int) uint64 {
@@ -60,16 +81,23 @@ func slotsMask(slots []int, capacity int) uint64 {
 // laneOccupancy counts even slots outside a shrunken capacity.
 // Missing slot metadata cannot authorize gate progression.
 type laneOccupancy struct {
-	mask           uint64
-	count          int
-	ahead          int
-	unknown        bool
-	smallerMask    uint64
-	smallerCount   int
-	smallerUnknown bool
+	mask                 uint64
+	count                int
+	ahead                int
+	unknown              bool
+	smallerMask          uint64
+	smallerCount         int
+	smallerUnknown       bool
+	maxAcquiredAt        int64
+	smallerMaxAcquiredAt int64
 }
 
 func (o *laneOccupancy) addHeld(meta slotMeta, capacity int, smaller bool) {
+	// Zero is legacy/past cooldown; heartbeat mtimes never participate.
+	o.maxAcquiredAt = max(o.maxAcquiredAt, meta.AcquiredAt)
+	if smaller {
+		o.smallerMaxAcquiredAt = max(o.smallerMaxAcquiredAt, meta.AcquiredAt)
+	}
 	if meta.Legacy || meta.Exclusive {
 		o.mask |= fullSlotMask(capacity)
 		o.count += capacity

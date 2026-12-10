@@ -28,7 +28,7 @@ func TestHoldContextParseAppendAndNesting(t *testing.T) {
 			if !errors.As(err, &nested) || nested.Code() != "hold_nesting" {
 				t.Fatal(err)
 			}
-			for _, text := range []string{"primary", "host", "/cache", "default", "lease", "unlocked", "distinct lane"} {
+			for _, text := range []string{"primary", "host", "/cache", "default", "lease", "unlocked", "release the hold first"} {
 				if !strings.Contains(err.Error(), text) {
 					t.Fatal(err)
 				}

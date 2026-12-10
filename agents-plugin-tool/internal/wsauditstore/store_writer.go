@@ -209,6 +209,9 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		end()
 		return nil, err
 	}
+	// A completed recovery reloads the ring, pre-existing or newly created;
+	// cold-view replays (coldRead/replayCold) do not pass here and do not count.
+	s.ringReloads.Add(1)
 	s.restoreHistory(info, r, r.segs)
 	if r.readOnly != nil {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)

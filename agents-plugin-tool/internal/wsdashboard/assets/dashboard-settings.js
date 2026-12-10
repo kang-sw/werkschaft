@@ -39,7 +39,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "tiers", "tier_routing", "agents", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
+  var sections = ["account", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   // Scenery rides the companion machinery: machine-global scope, no scope or
   // filter chrome, and WsSettingsCompanion.render owns its panel. Its keys are
@@ -75,7 +75,7 @@ var wsSettingsChoiceLabels = {
     requestedSection = "voice";
     requestedProvider = "";
   }
-  var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "workflow";
+  var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
   var compactionRole = "lead";
@@ -142,15 +142,15 @@ var wsSettingsChoiceLabels = {
     }));
     voicePanel = append(el("div", "voice-panel"), voice.element);
   }
-  if (!account && activeSection === "account") activeSection = "workflow";
-  if (!voice && activeSection === "voice") activeSection = "workflow";
+  if (!voice && activeSection === "voice") activeSection = "account";
   var extensionsPanel = window.WsSettingsExtensions && typeof window.WsSettingsExtensions.create === "function"
     ? window.WsSettingsExtensions.create({
       el, button, append, svgIcon, tr,
       onSourcesSaved: function () { return load(); }
     })
     : null;
-  if (!extensionsPanel && activeSection === "extensions") activeSection = "workflow";
+  if (!extensionsPanel && activeSection === "extensions") activeSection = "account";
+  if (!sectionVisible(activeSection)) activeSection = sections.find(sectionVisible);
   var appearancePanel = null;
   window.WsShell.settingsSelect(selection, activeSection, send);
 

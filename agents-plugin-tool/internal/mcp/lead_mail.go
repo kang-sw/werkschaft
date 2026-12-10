@@ -32,10 +32,12 @@ type LeadMailbox struct {
 	watches map[*leadMailWatch]struct{}
 
 	// pmu guards the parked children's shared wake (WatchParked).
-	pmu      sync.Mutex
-	parkedW  map[*parkedMailWatch]struct{}
-	pkick    chan struct{}
-	pRunning bool
+	pmu                sync.Mutex
+	parkedW            map[*parkedMailWatch]struct{}
+	pkick              chan struct{}
+	pRunning           bool
+	pScanG             uint64
+	parkedStopWaitHook func() // Test seam, set before watches start; nil in production.
 }
 
 // leadMailWatch is one Watch call. claimed receives after a Drain took its

@@ -87,7 +87,7 @@ func (d *Daemon) handleSessionHire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "approve" {
-		label, err := cleanLabel(body.Label)
+		label, err := NewSessionLabel(body.Label)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return

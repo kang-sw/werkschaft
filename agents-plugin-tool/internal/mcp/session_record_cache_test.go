@@ -436,6 +436,7 @@ func TestSessionRecordCacheHostedRenderAndMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"WS_CACHE_HOME=" + os.Getenv("WS_CACHE_HOME"), "WS_CONFIG_HOME=" + os.Getenv("WS_CONFIG_HOME")}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	server, release, err := hostedRenderServer(env, "/work", HostedRender{SessionRecords: caches}, key)
 	if err != nil {
 		t.Fatal(err)

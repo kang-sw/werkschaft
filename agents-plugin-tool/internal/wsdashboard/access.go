@@ -238,7 +238,7 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 		}
 		// Metrics are local-only even before a LAN viewer authenticates. This
 		// denial is not an access exemption; local viewers still authenticate above.
-		if r.URL.Path == LockMetricsPath {
+		if r.URL.Path == LockMetricsPath || r.URL.Path == SelfMetricsPath {
 			w.Header().Set("Cache-Control", "no-store")
 			lockError(w, http.StatusForbidden, "forbidden", "")
 			return

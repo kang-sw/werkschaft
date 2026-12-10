@@ -17,7 +17,9 @@ async function settled(f,rid) {
   if (readingContexts.has(f.page().context())) await f.evaluate(() => {
     if (document.getElementById('reading-fixture')) return;
     const css=document.createElement('style');css.id='reading-fixture';
-    css.textContent='.pv-sand {min-height:1800px}';document.head.append(css);
+    // Consecutive fixture logs fold into one system-run row, so give the deep
+    // topic stream real height independently of history folding.
+    css.textContent='.pv-sand {min-height:1800px} section.topic[data-topic="deep"] .topic-stream {min-height:1800px}';document.head.append(css);
   });
 }
 async function swap(f,rid) {
@@ -47,7 +49,8 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     tab.on('pageerror',e=>errors.push(e.message));
     await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
     const f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await settled(f,'livesession');
+    try { await settled(f,'livesession'); }
+    catch(e) { console.log('initial-mount-failure',JSON.stringify(await f.evaluate(()=>({state:window.WsSessionState && WsSessionState(),cards:!!window.WsCards,store:!!window.WsCardScrollStore,hold:window.WsCards && WsCards.bound() && WsCards.gallery().hasAttribute('data-session-hold')}))),errors);throw e; }
     await ready(f);
     await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
     await show(f,'preview');
@@ -65,7 +68,11 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
       window.__expectedInline=c.inlinePreview.viewState();
     });
     await show(f,'topic');
-    await f.waitForFunction(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return b.scrollHeight-b.clientHeight>222;});
+    try { await f.waitForFunction(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return b.scrollHeight-b.clientHeight>222;}); }
+    catch(e) {
+      console.log('topic-range-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return {height:b.clientHeight,scrollHeight:b.scrollHeight,section:b.parentNode.outerHTML.slice(0,1200)};})),errors);
+      throw e;
+    }
     await f.evaluate(()=>{
       const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody'); b.scrollTop=222; window.__expectedTopic=b.scrollTop;
       WsCards.setMockupZoom('mockup-sentinel',1.37);
@@ -75,26 +82,26 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     assert.equal(expected.preview.top,321); assert.equal(expected.inline.scrollTop,234); assert.equal(expected.topic,222);
     try { await f.waitForFunction(()=>WsCards.list('preview').find(c=>c.id==='pv').body.scrollTop===321); }
     catch(e) {
-      console.log('page-back-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv'),b=c.body;return {pending:c._previewScroll,memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:pv'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,selfVisible:b.checkVisibility({contentVisibilityAuto:true}),childVisible:b.firstElementChild.checkVisibility({contentVisibilityAuto:true})};})));
+      console.log('page-back-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv'),b=c.body;return {pending:c._previewScroll,memo:top.WsCardScrollStore.get(top.WsCardScrollStore.scope('livesession')+'c:pv'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,selfVisible:b.checkVisibility({contentVisibilityAuto:true}),childVisible:b.firstElementChild.checkVisibility({contentVisibilityAuto:true})};})));
       throw e;
     }
     console.log('PASS in-session page-away/page-back preserves preview scroll');
     await swap(f,'livepeer');
-    assert.equal(await f.evaluate(()=>top.WsShell.memo('ws.gallery.view',64,0).table('livesession').has('c:default')),false,'(b) defaults omitted');
+    assert.equal(await f.evaluate(()=>top.WsCardScrollStore.has(top.WsCardScrollStore.scope('livesession')+'c:default')),false,'(b) defaults omitted');
     console.log('PASS (b) default card leaves no memo entry');
     await swap(f,'livesession'); await ready(f); await show(f,'preview');
     assert.deepEqual(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv');return {top:c.body.scrollTop,zoom:c._previewZoom,raw:c._previewZoomRaw};}),expected.preview);
     await show(f,'explorer');
     try { await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===234); }
     catch(e) {
-      console.log('inline-restore-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('explorer')[0];return {pending:c._inlineView,state:c.inlinePreview.viewState(),docked:WsCards.isDocked(c.el),memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:xp'),previews:WsCards.list('preview').map(c=>c.data)};})));
+      console.log('inline-restore-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('explorer')[0];return {pending:c._inlineView,state:c.inlinePreview.viewState(),docked:WsCards.isDocked(c.el),memo:top.WsCardScrollStore.get(top.WsCardScrollStore.scope('livesession')+'c:xp'),previews:WsCards.list('preview').map(c=>c.data)};})));
       throw e;
     }
     assert.deepEqual(await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.viewState()),expected.inline);
     await show(f,'topic');
     try { await f.waitForFunction(()=>document.querySelector('section.topic[data-topic="deep"] > .gal-pbody').scrollTop===222); }
     catch(e) {
-      console.log('topic-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return {memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('p:t:deep'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,section:b.parentNode.outerHTML.slice(0,800)};})));
+      console.log('topic-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return {memo:top.WsCardScrollStore.get(top.WsCardScrollStore.scope('livesession')+'p:t:deep'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,section:b.parentNode.outerHTML.slice(0,800)};})));
       throw e;
     }
     assert.equal(await f.locator('section.topic[data-topic="deep"] > .gal-pbody').evaluate(b=>b.scrollTop),expected.topic);
@@ -133,11 +140,11 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     await swap(f,'livesession');
     try { await f.waitForFunction(()=>document.querySelector('[data-global-card="global"] .bc-body').scrollTop===187); }
     catch(e) {
-      console.log('global-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return {memo:top.WsShell.memo('ws.gallery.global-view',1,0).table('panels').get('c:global'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,live:WsCards.viewLive(b),visibility:getComputedStyle(b).contentVisibility};})));
+      console.log('global-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return {memo:top.WsCardScrollStore.get(top.WsCardScrollStore.scope(null)+'c:global'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,live:WsCards.viewLive(b),visibility:getComputedStyle(b).contentVisibility};})));
       throw e;
     }
     assert.equal(await f.locator('[data-global-card="global"] .d-zoom-pct').textContent(),'125%');
-    assert.equal(await f.evaluate(()=>top.WsShell.memo('ws.gallery.global-view',1,0).table('panels').size),1);
+    assert.equal(await f.evaluate(()=>top.WsCardScrollStore.keys(top.WsCardScrollStore.scope(null)).length),1);
     console.log('PASS (d) global preview scroll and zoom survive live -> history -> live');
 
     await f.evaluate(()=>{
@@ -148,7 +155,7 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
       const table=m.table('capacity-64');
       for(let i=0;i<300;i++) table.set('c:'+i,JSON.stringify({scrollTop:i+1}));
       if(table.size!==300 || JSON.parse(table.get('c:299')).scrollTop!==300) throw Error('card truncation');
-      if(top.WsShell.memo('ws.gallery.global-view',1,0).table('panels').size!==1) throw Error('global was evicted');
+      if(top.WsCardScrollStore.keys(top.WsCardScrollStore.scope(null)).length!==1) throw Error('global was evicted');
     });
     console.log('PASS (c) 65th session evicts oldest only; 300 cards retained; global memo isolated');
     assert.deepEqual(errors,[],'no browser errors');

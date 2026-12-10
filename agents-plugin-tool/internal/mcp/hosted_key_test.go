@@ -96,6 +96,7 @@ func newHostedKeyFixture(t *testing.T) *hostedKeyFixture {
 	f.leadChild = spawnedLeadKey(t, s, f.root, f.hosted, wsagent.ParentLead)
 	f.peerChild = spawnedKey(t, s, f.root, f.peer, wsagent.ParentLead)
 	f.ferruleChild, _ = parseLoginResponse(t, callLogin(t, s, 1, f.root, map[string]any{"parent_session_key": f.hosted}))
+	t.Cleanup(func() { drainMCPBackground(t) })
 	return f
 }
 
@@ -359,6 +360,7 @@ func TestRenderLeadManual(t *testing.T) {
 	// The daemon's environment may carry another session's hosted
 	// variables; as that session's connection the render would refuse key.
 	hostedSessionEnv(t, other)
+	t.Cleanup(func() { drainMCPBackground(t) })
 	text, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "claude"}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +372,7 @@ func TestRenderLeadManual(t *testing.T) {
 		t.Fatalf("the render is not the manual for %q:\n%s", key, text)
 	}
 
+	t.Cleanup(func() { drainMCPBackground(t) })
 	if _, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "claude"}, "never-minted-key"); err == nil || !strings.Contains(err.Error(), "has no record") {
 		t.Fatalf("an unknown key must fail the render: %v", err)
 	}

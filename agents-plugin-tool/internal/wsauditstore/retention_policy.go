@@ -46,7 +46,7 @@ func (s *Store) retentionPass() {
 	}
 	s.retentionStall = nil
 	s.retentionPending = false
-	s.retentionPasses++
+	s.retentionPasses.Add(1)
 	progress := false
 	s.mu.Lock()
 	infos := make([]*sessionInfo, 0, len(s.sessions))

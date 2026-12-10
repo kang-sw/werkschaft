@@ -166,6 +166,7 @@ func TestWhiteboardSummaryRequiresOwningDaemon(t *testing.T) {
 		}
 	}
 	render := HostedRender{Harness: "claude", Boards: f.s.sessions.boards}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, "restart", nil)
 	if err != nil || !strings.Contains(bundle, "Preserve this topic summary") || strings.Contains(bundle, "Open-board summaries require") {
 		t.Fatalf("hosted restart bundle lost board summaries: %v\n%s", err, bundle)

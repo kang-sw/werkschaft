@@ -9,7 +9,7 @@ const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
 function read(dir, file) { return fs.readFileSync(path.join(dir, file), 'utf8'); }
 function readRailCss() {
-  return ['dashboard-rail.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
+  return ['dashboard-rail.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
     .map(file => read(dashboard, file))
     .join('');
 }
