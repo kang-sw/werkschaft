@@ -74,6 +74,16 @@ func TestFilesExplorerInstances(t *testing.T) {
 }
 
 const explorerDOM = `
+Object.defineProperty(El.prototype, "innerHTML", { set: function (value) {
+  this.kids.forEach(function (child) { child.parentNode = null; });
+  this.kids = []; this.html = value;
+  // Materialize the refresh control's classed descendants for its selectors.
+  var re = /<(\w+)\b[^>]*class="([^"]+)"[^>]*>/g, match;
+  while ((match = re.exec(value))) {
+    var child = new El(match[1], this.ownerDocument);
+    child.className = match[2]; this.appendChild(child);
+  }
+} });
 Doc.prototype.createDocumentFragment = function () { return new El('fragment', this); };
 Doc.prototype.createTextNode = function (s) { var n = new El('text', this); n.textContent = s; return n; };
 Doc.prototype.removeEventListener = El.prototype.removeEventListener;
