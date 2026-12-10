@@ -319,3 +319,16 @@ func runGit(t *testing.T, root string, args ...string) {
 		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, output)
 	}
 }
+
+func TestReadInfraExecLockedSetup(t *testing.T) {
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
+	got, err := ReadInfraForPackage("exec-locked-setup", "wsflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"exec.locked Setup", "sys_lock_profile.json"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("bundled setup missing %q", want)
+		}
+	}
+}

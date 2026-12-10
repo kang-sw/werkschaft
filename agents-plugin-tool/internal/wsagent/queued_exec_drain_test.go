@@ -11,6 +11,7 @@ import (
 // Exercise the post-drain boundary directly; the earlier start gate normally
 // prevents a drain while exec is unbound.
 func TestExecUnboundAfterDrainPreservesInput(t *testing.T) {
+	t.Parallel()
 	h, id, _ := sleptCutoverLead(t)
 	c := h.runner.conv(id)
 	var recs []wsinbox.Record

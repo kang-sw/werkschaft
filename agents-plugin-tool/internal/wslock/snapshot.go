@@ -8,6 +8,7 @@ import (
 
 // Attempt is display metadata for one active protocol record.
 type Attempt struct {
+	Tier      string     `json:"tier,omitempty"`
 	Workspace *Workspace `json:",omitempty"`
 	ID        string
 	Ticket    uint64
@@ -58,6 +59,7 @@ func (l *Lock) Snapshot(ctx context.Context) (Snapshot, error) {
 			continue
 		}
 		if err == nil {
+			attempt.Tier = p.metadata().Tier
 			attempt.Workspace = p.workspaceIdentity()
 			meta := p.metadata()
 			attempt.Capacity, attempt.Slot, attempt.Slots = meta.Capacity, meta.Slot, append([]int(nil), meta.Slots...)

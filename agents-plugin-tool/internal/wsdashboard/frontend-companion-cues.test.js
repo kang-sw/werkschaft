@@ -40,7 +40,7 @@ test("Studio cue guards, cooldowns, reset and disable work", () => {
 });
 test("directed cue alone has no slot; paired body fields take a slot and also pop", () => {
  const C=companion(),r=C.scenarioRunner(),pops=[];
- const S={runner:r,model:{renderer:"vrm"},now:0,activeRid:"s",rig:{pop:c=>{pops.push({...c});return "pop:"+c.id;}},doc:{}};
+ const S={runner:r,model:{renderer:"vrm"},now:0,activeRid:"s",rig:{pop:c=>{pops.push({...c});return "pop:"+c.id;}},doc:{},vrmRailVisible:true};
  const signals=C.stageSignals.create(S,{markVrmActivity(){},schedule(){}});
  assert.equal(signals.command({sessionId:"s",scenario:"mail_send"}),true);
  assert.equal(r.tick(0),null); assert.deepEqual(pops,[{id:"mail_sent",at:"laptop"}]);

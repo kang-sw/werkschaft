@@ -442,7 +442,7 @@
 .rsa-range[data-surface="classic"] { left: var(--rs-track-inset, 0px); right: var(--rs-track-inset, 0px); }
 .rsa-range[data-surface="wave2"] { left: 8px; right: 8px; z-index: 1; }
 .rsa-range * { pointer-events: none; }
-.rsa-range-span { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); }
+.rsa-range-span { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; transform-origin: left center; will-change: transform; contain: layout paint style; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); }
 .rsa-range[data-state="range-confirmed"] .rsa-range-span { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); }
 .rsa-range-pin { position: absolute; top: 0; bottom: 0; width: 1.5px; margin-left: -.75px; background: var(--rsa-range-pin); }
 /* A bottom tab keeps pins distinct from the playhead's accent top cap. */

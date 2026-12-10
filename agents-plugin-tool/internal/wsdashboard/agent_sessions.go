@@ -227,6 +227,7 @@ type AgentTurnSnapshot struct {
 // and registry pruning. WSKey is retained in memory for caller authentication
 // and never serialized onto HTTP responses.
 type AgentRecordSnapshot struct {
+	Provider            string             `json:"provider,omitempty"`
 	InjectedPromptBytes int                `json:"injected_prompt_bytes,omitempty"`
 	Cwd                 string             `json:"cwd,omitempty"`
 	CreatedAt           time.Time          `json:"created_at,omitempty"`

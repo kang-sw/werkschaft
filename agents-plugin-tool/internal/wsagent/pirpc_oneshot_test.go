@@ -76,6 +76,7 @@ func readPiRPCOneShotRecord(t *testing.T, dir, name string) string {
 }
 
 func TestOneShotPiRPCIsRegistered(t *testing.T) {
+	t.Parallel()
 	if !HasOneShot(BackendPiRPC) {
 		t.Fatal("pi-rpc declares no one-shot mode")
 	}
@@ -90,6 +91,7 @@ func TestOneShotPiRPCIsRegistered(t *testing.T) {
 }
 
 func TestOneShotPiRPCArgsIsolation(t *testing.T) {
+	t.Parallel()
 	args := pirpcOneShotArgs("", "")
 	want := []string{"-p", "--no-session", "-ne", "--no-mcp", "-nt", "-ns", "-np", "--no-themes", "-na", "-nc"}
 	if !slices.Equal(args, want) {
@@ -112,6 +114,7 @@ func TestOneShotPiRPCArgsIsolation(t *testing.T) {
 }
 
 func TestOneShotPiRPCArgsModelAndEffort(t *testing.T) {
+	t.Parallel()
 	base := pirpcOneShotArgs("", "")
 	for _, tc := range []struct {
 		model, effort string
@@ -206,6 +209,7 @@ func TestOneShotPiRPCBindsDefaultHomeWhenUnset(t *testing.T) {
 }
 
 func TestPiRPCOneShotEnvKeepsHostHomeAndDropsWSVariables(t *testing.T) {
+	t.Parallel()
 	env := pirpcOneShotEnv([]string{
 		"PATH=/bin", "PI_CODING_AGENT_DIR=/host/pi", "PI_OTHER=1", "WS_MCP_SESSION_TOKEN=secret", "WS_MCP_HARNESS=x", "HOME=/h",
 	})
@@ -294,6 +298,7 @@ func TestOneShotPiRPCUnboundBackendKeepsHostHome(t *testing.T) {
 }
 
 func TestPiRPCBindOneShotEnvReplacesOnlyTheHomeEntry(t *testing.T) {
+	t.Parallel()
 	b := PiRPCBackend{ResolveHome: func() string { return "/slot/pi" }}
 	got := b.bindOneShotEnv([]string{"A=1", "PI_CODING_AGENT_DIR=/host/pi", "PI_CODING_AGENT_DIR_X=keep", "B=2"})
 	want := []string{"A=1", "PI_CODING_AGENT_DIR_X=keep", "B=2", "PI_CODING_AGENT_DIR=" + filepath.Clean("/slot/pi")}
@@ -341,6 +346,7 @@ func TestRunnerRunOneShotBindsTheSlotsHome(t *testing.T) {
 }
 
 func TestOneShotErrorDetailScrubsAndTruncatesOnARuneBoundary(t *testing.T) {
+	t.Parallel()
 	secret := "sk-ant-api03-" + strings.Repeat("A1b2C3d4", 6)
 	if got := oneShotErrorDetail([]byte("401 invalid key " + secret + "\n")); strings.Contains(got, secret) {
 		t.Errorf("detail leaks the credential: %q", got)
@@ -392,6 +398,7 @@ func TestOneShotPiRPCContextEndKillsTheProcess(t *testing.T) {
 }
 
 func TestOneShotPiRPCMissingExecutableFailsCleanly(t *testing.T) {
+	t.Parallel()
 	reg := builtinRegistration(BackendPiRPC)
 	reg.Backend = PiRPCBackend{Command: filepath.Join(t.TempDir(), "no-such-pi")}
 	if _, err := runOneShot(context.Background(), reg, BackendPiRPC, "", "", "hi"); err == nil {

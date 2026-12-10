@@ -31,7 +31,11 @@ func newCompactDraftFixture(t *testing.T) (*Server, *compactAgendaTestRunner, st
 	return s, runner, key
 }
 
-var badAgenda = map[string]any{"a": "raw", "b": map[string]any{"merge": true}, "c": map[string]any{"value": 1, "extra": 2}}
+var badAgenda = map[string]any{
+	"a": map[string]any{"value": 1, "merge": "bad"},
+	"b": map[string]any{"merge": true},
+	"c": map[string]any{"value": 1, "extra": 2},
+}
 
 func TestCompactLargeKoreanLeadSummaryAccepted(t *testing.T) {
 	s, runner, key := newCompactDraftFixture(t)
@@ -72,7 +76,7 @@ func TestCompactDraftCacheRetryAfterBadAgendaUpdates(t *testing.T) {
 	if !toolIsError(t, resp) || runner.calls != 0 {
 		t.Fatalf("expected refusal without runner call: %s calls=%d", resp, runner.calls)
 	}
-	for _, sub := range []string{`["a"] must be null or`, `["b"].value is required`, `["c"] has unknown field "extra"`, "cached in server memory"} {
+	for _, sub := range []string{`["a"].merge must be a boolean`, `["b"].value is required`, `["c"] has unknown field "extra"`, "cached in server memory"} {
 		if !strings.Contains(text, sub) {
 			t.Errorf("error missing %q: %s", sub, text)
 		}

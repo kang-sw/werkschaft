@@ -32,7 +32,7 @@ func stalledRetentionFixture(t *testing.T) (*Store, *fakeClock, *syncBuffer) {
 func retentionPassCount(t *testing.T, s *Store) uint64 {
 	t.Helper()
 	var n uint64
-	windowWriter(t, s, func() error { n = s.retentionPasses; return nil })
+	windowWriter(t, s, func() error { n = s.retentionPasses.Load(); return nil })
 	return n
 }
 

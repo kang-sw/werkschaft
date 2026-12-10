@@ -1788,6 +1788,10 @@
   background: color-mix(in srgb, var(--wb-warn) 22%, transparent);
   color: var(--wb-warn-ink);
 }
+.lk-badge.is-elastic {
+  background: color-mix(in srgb, var(--wb-ph-compact) var(--lk-think-a), var(--lk-sf2));
+  color: var(--wb-compact-ink);
+}
 .lk-excl-span {
   position: absolute;
   top: 50%;

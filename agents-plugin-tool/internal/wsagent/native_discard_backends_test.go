@@ -9,6 +9,7 @@ import (
 )
 
 func TestNativeDiscardSessionID(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"session-123", "thread_abc-9"} {
 		if !validDiscardSessionID(id) {
 			t.Errorf("validDiscardSessionID(%q) = false", id)
@@ -22,6 +23,7 @@ func TestNativeDiscardSessionID(t *testing.T) {
 }
 
 func TestNativeDiscardBackendsExactArtifactsAndSiblings(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 
 	tests := []struct {
@@ -205,6 +207,7 @@ func TestNativeDiscardBackendsExactArtifactsAndSiblings(t *testing.T) {
 }
 
 func TestNativeDiscardBackendsCapabilityThroughRunner(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Backends: map[string]BackendRegistration{
 		BackendAgy:    {Backend: AgyBackend{}},
 		BackendClaude: {Backend: ClaudeBackend{}},
@@ -225,6 +228,7 @@ func TestNativeDiscardBackendsCapabilityThroughRunner(t *testing.T) {
 }
 
 func TestNativeDiscardBackendsRejectTraversalAndUnmanagedTargets(t *testing.T) {
+	t.Parallel()
 	backends := []struct {
 		name    string
 		backend nativeSessionDiscarder
@@ -277,6 +281,7 @@ func TestNativeDiscardBackendsRejectTraversalAndUnmanagedTargets(t *testing.T) {
 }
 
 func TestNativeDiscardBackendsCancellationAndIdempotence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		backend nativeSessionDiscarder
@@ -323,6 +328,7 @@ func TestNativeDiscardBackendsCancellationAndIdempotence(t *testing.T) {
 }
 
 func TestNativeDiscardBackendsSymlinkContainment(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		backend  nativeSessionDiscarder
@@ -431,6 +437,7 @@ func TestNativeDiscardBackendsSymlinkContainment(t *testing.T) {
 }
 
 func TestNativeDiscardCopyHelpersRemainCopyOnly(t *testing.T) {
+	t.Parallel()
 	t.Run("claude", func(t *testing.T) {
 		src, dst := t.TempDir(), t.TempDir()
 		id := "session-123"

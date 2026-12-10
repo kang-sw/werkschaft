@@ -120,6 +120,7 @@ func remoteStatuses(t *testing.T, s *wsremote.Store) []wsremote.OutboxRow {
 }
 
 func TestRemoteMailConfirmedSteersAndMultiDM(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h, mail := mailHarness(t, func(o *Options) { o.RemoteMail = f })
 	f.open(t, h, mail)
@@ -155,6 +156,7 @@ func TestRemoteMailConfirmedSteersAndMultiDM(t *testing.T) {
 }
 
 func TestRemoteMailHeldUntilNextTurnAndSilentGroup(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h, mail := mailHarness(t, func(o *Options) { o.RemoteMail = f })
 	h.backend.mu.Lock()
@@ -194,6 +196,7 @@ func TestRemoteMailHeldUntilNextTurnAndSilentGroup(t *testing.T) {
 }
 
 func TestRemoteMailRefusedSteerWaitsForActualInput(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h, mail := mailHarness(t, func(o *Options) { o.RemoteMail = f })
 	f.open(t, h, mail)
@@ -256,6 +259,7 @@ func TestRemoteSessionProjectionMemoryOnly(t *testing.T) {
 }
 
 func TestRemoteMailDurableAcceptanceAndSettlementFailure(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h, _, submitted := durableTurnHarness(t, nil)
 	h.runner.Close()
@@ -308,6 +312,7 @@ func TestRemoteMailDurableAcceptanceAndSettlementFailure(t *testing.T) {
 }
 
 func TestRemoteMailDurableFailedSubmitReopensWithoutParsingModelText(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h, _, submitted := durableTurnHarness(t, nil)
 	h.runner.Close()
@@ -388,6 +393,7 @@ func TestRemoteMailDurableFailedSubmitReopensWithoutParsingModelText(t *testing.
 }
 
 func TestRemoteMailOrdinaryHostedSteerAcceptedImmediately(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	h := newLeadHarness(t)
 	h.opts.RemoteMail = f
@@ -420,6 +426,7 @@ func TestRemoteMailOrdinaryHostedSteerAcceptedImmediately(t *testing.T) {
 }
 
 func TestRemoteMailCompletedReplayHeldReportSettlesOnlyAfterDurableCommit(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	store, err := wsremote.Open(t.TempDir(), wsremote.Options{
 		Classify: func(string) wsremote.SessionClass { return wsremote.AutoWake },
@@ -469,6 +476,7 @@ func TestRemoteMailCompletedReplayHeldReportSettlesOnlyAfterDurableCommit(t *tes
 }
 
 func TestRemoteMailCompactionContinuationKeepsActiveDM(t *testing.T) {
+	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
 	store, err := wsremote.Open(t.TempDir(), wsremote.Options{
 		Classify: func(string) wsremote.SessionClass { return wsremote.AutoWake },
@@ -523,6 +531,7 @@ func (h *failingStageRemoteHooks) SubmittedInput(string, string) error { return 
 func (h *failingStageRemoteHooks) DiscardInput(string, string) error   { return nil }
 
 func TestRemoteMailDurableAdmissionSurvivesStageFailure(t *testing.T) {
+	t.Parallel()
 	hooks := &failingStageRemoteHooks{staged: make(chan struct{}, 1)}
 	h, _, submitted := durableTurnHarness(t, nil)
 	h.runner.Close()

@@ -20,6 +20,7 @@ func liveWakes(events []Event) []wslive.Event {
 }
 
 func TestClaudeRecordedTaskWakes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ fixture, cause, text string }{
 		{"claude-lead-background-task.jsonl", "background_exit", `Background command "Sleep 25 seconds then echo bgdone" completed (exit code 0)`},
 		{"claude-lead-background-agent-states.jsonl", "subagent_report", "done"},
@@ -47,6 +48,7 @@ func TestClaudeRecordedTaskWakes(t *testing.T) {
 }
 
 func TestClaudeTaskWakeLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ kind, status, cause string }{
 		{"local_agent", "running", "subagent_report"},
 		{"local_agent", "completed", "subagent_report"},
@@ -92,6 +94,7 @@ func TestClaudeTaskWakeLifecycle(t *testing.T) {
 }
 
 func TestClaudeBackgroundCountSplits(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	for _, tc := range []struct {
 		tasks      string
@@ -130,6 +133,7 @@ func TestClaudeBackgroundCountSplits(t *testing.T) {
 }
 
 func TestHostedCountsKeepAggregateAndUsage(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -170,6 +174,7 @@ func TestHostedCountsKeepAggregateAndUsage(t *testing.T) {
 }
 
 func TestHostedWakeReplayDoesNotRepeatRing(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	start := `{"type":"system","subtype":"task_started","task_id":"b","task_type":"local_bash","description":"build","is_backgrounded":true}`
@@ -184,6 +189,7 @@ func TestHostedWakeReplayDoesNotRepeatRing(t *testing.T) {
 }
 
 func TestHostedMailWakeAfterSuccessfulSend(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	key := h.record(id).WSKey

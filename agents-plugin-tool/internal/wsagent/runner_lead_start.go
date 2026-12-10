@@ -142,6 +142,8 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
+		lookPath:         c.r.lookPathFn(),
+		binaryResolver:   c.r.harnessResolver(),
 		Root:             rec.Root,
 		Dir:              c.dir,
 		Profile:          def,
@@ -223,7 +225,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		},
 	}
 	if !durable {
-		spec.Env = environ()
+		spec.Env = c.r.environ()
 	}
 	if attach {
 		for _, steer := range rec.Steered {
@@ -483,7 +485,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
 		// See startWorker: the daemon's filtered environment is the hosted loop's.
-		spec.MCPSession.Started(durableEnv(environ()), 0)
+		spec.MCPSession.Started(durableEnv(c.r.environ()), 0)
 	}
 	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if attach {

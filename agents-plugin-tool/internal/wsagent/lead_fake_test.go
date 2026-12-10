@@ -107,13 +107,15 @@ type fakeHolder struct {
 	ring             []wsholder.Event
 	first            int
 	lostFrom, lostTo uint64
-	ringBytes        int
-	ringSkip         string
-	inputs           []string
-	notes            []string
-	attached         bool
-	exited           bool
-	stream           *fakeStream
+	// holdFrom delays replay from this sequence until releaseHeld (0 is off).
+	holdFrom  uint64
+	ringBytes int
+	ringSkip  string
+	inputs    []string
+	notes     []string
+	attached  bool
+	exited    bool
+	stream    *fakeStream
 	// known is whether the running daemon's manager lists the holder: one
 	// an earlier daemon left is listed from the first scan on, as the real
 	// manager learns its holders by scanning.
@@ -163,6 +165,8 @@ type fakeHolders struct {
 	// scanHook, when set, runs at the start of each Scan, before it takes
 	// the lock (gateScan).
 	scanHook func()
+	// listHook, when set, runs at the start of each List outside the lock.
+	listHook func()
 	// incomplete is the listing's Incomplete: the last scan could not read
 	// every holder's registration.
 	incomplete bool
@@ -271,6 +275,9 @@ func (f *fakeHolders) Scan() {
 		}
 		h.attached, h.stream = true, f.newStreamLocked()
 		for _, ev := range h.ring[h.first:] {
+			if h.holdFrom != 0 && ev.Seq >= h.holdFrom {
+				continue
+			}
 			if ev.Seq >= h.lostFrom && ev.Seq < h.lostTo {
 				if ev.Seq == h.lostFrom {
 					f.deliverLocked(h, wsholder.Event{Event: "gap", From: h.lostFrom, To: h.lostTo})
@@ -283,7 +290,29 @@ func (f *fakeHolders) Scan() {
 	}
 }
 
+// releaseHeld delivers the delayed replay tail on the holder's current stream.
+func (f *fakeHolders) releaseHeld(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := f.holders[id]
+	if h.holdFrom == 0 {
+		return
+	}
+	for _, ev := range h.ring[h.first:] {
+		if ev.Seq >= h.holdFrom {
+			f.deliverLocked(h, ev)
+		}
+	}
+	h.holdFrom = 0
+}
+
 func (f *fakeHolders) List() wsholder.Listing {
+	f.mu.Lock()
+	hook := f.listHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := wsholder.Listing{Incomplete: f.incomplete}
@@ -374,6 +403,7 @@ func (f *fakeHolders) call(id, name string) error {
 // A dead stream drops queued acknowledgements. Calls must observe its closure
 // even when Stop wins before the acknowledgement can be queued.
 func TestFakeHolderCallOnStoppedStream(t *testing.T) {
+	t.Parallel()
 	stream := newFakeStream(t)
 	t.Cleanup(func() { stream.kill(); <-stream.done })
 	stream.kill()
@@ -998,23 +1028,23 @@ func newLeadHarness(t *testing.T) *leadHarness {
 	// resolves even a set command through lookPath (to find a .cmd shim to
 	// unwrap), which a missing file fails; the holders are fakes, so
 	// nothing ever runs the command.
-	setLookPath(t, func(file string) (string, error) { return file, nil })
-	restore := environ
-	environ = func() []string { return slices.Clone(leadDaemonEnv) }
-	t.Cleanup(func() { environ = restore })
+	lookup := func(file string) (string, error) { return file, nil }
 	// Every send and restart in this harness shares the same envelope time.
 	now := time.Now()
 	h.opts = Options{
-		DaemonVersion: hostedPluginTestVersion,
-		Now:           func() time.Time { return now },
-		Dir:           h.dir,
-		Backends:      map[string]BackendRegistration{BackendClaude: {Backend: ClaudeBackend{Command: fakeHarness("claude")}, Permission: builtinPermission(BackendClaude), Lifecycle: builtinLifecycle(BackendClaude), LeadProfile: LeadProfileClaude, PermissionModes: LeadPermissionModes, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendClaude), WorkerHTTPMCP: true}},
-		Keys:          &fakeKeys{},
-		Config:        testConfig(t),
-		Log:           h.log,
-		Holders:       h.holders,
-		LeadKeys:      h.keys,
-		Mail:          h.mail,
+		environ:        func() []string { return slices.Clone(leadDaemonEnv) },
+		lookPath:       lookup,
+		binaryResolver: stubHarnessResolver(lookup),
+		DaemonVersion:  hostedPluginTestVersion,
+		Now:            func() time.Time { return now },
+		Dir:            h.dir,
+		Backends:       map[string]BackendRegistration{BackendClaude: {Backend: ClaudeBackend{Command: fakeHarness("claude")}, Permission: builtinPermission(BackendClaude), Lifecycle: builtinLifecycle(BackendClaude), LeadProfile: LeadProfileClaude, PermissionModes: LeadPermissionModes, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendClaude), WorkerHTTPMCP: true}},
+		Keys:           &fakeKeys{},
+		Config:         testConfig(t),
+		Log:            h.log,
+		Holders:        h.holders,
+		LeadKeys:       h.keys,
+		Mail:           h.mail,
 		// A Claude lead runs the daemon's ws-mcp as its ws server and is
 		// refused a start without one.
 		WSMCP:     hostedLeadLauncher(hostedPluginTestVersion),

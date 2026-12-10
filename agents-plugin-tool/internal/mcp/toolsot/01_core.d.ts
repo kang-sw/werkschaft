@@ -55,7 +55,7 @@ declare namespace ws {
      */
     session_key: string;
     /**
-     * Self-only map: key -> null (clear) or {value, merge?} (wrap plain values in {value: ...}).
+     * Self-only map: key -> null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).
      */
     agenda_updates?: object;
     format?: "text" | "json";

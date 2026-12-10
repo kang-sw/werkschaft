@@ -163,10 +163,7 @@ func ambientWithDirective(block, directive string) string {
 // whiteboard state: the steering paths call noteSteerWhiteboard first, and
 // folding recs again over the result changes nothing.
 func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
-	if !c.rec.Lead {
-		return text
-	}
-	whiteboard := whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
+	whiteboard := c.rec.Lead && whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
 	directive := c.compactionAmbientBlock()
 	if !whiteboard && directive == "" {
 		return text

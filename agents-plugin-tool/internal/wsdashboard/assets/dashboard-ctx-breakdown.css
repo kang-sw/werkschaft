@@ -6,6 +6,7 @@
 #r-ctx.cbd-open .ctx-tip { display: none; }
 :root {
   --k-ws-prompt: #f08db9;
+  --k-compaction: color-mix(in srgb, var(--wb-ph-compact) 55%, var(--wb-fg));
   --k-ws: var(--wb-primary);
   --k-file: var(--wb-ok);
   --k-exec: var(--wb-warn);
@@ -41,6 +42,7 @@
 .cbd-tok { font: 600 11.5px var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; }
 .cbd-pct { text-align: right; font-weight: 700; }
 .cbd-k-ws-prompt, .cbd-k-ws_prompt { --k: var(--k-ws-prompt); }
+.cbd-k-compaction { --k: var(--k-compaction); }
 .cbd-k-ws { --k: var(--k-ws); }
 .cbd-k-file { --k: var(--k-file); }
 .cbd-k-exec { --k: var(--k-exec); }

@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"), "explore", "codex", "", nil)
 	if err != nil {
@@ -62,6 +63,7 @@ func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 // direct parent reply address, as before the lead manual: the daemon's lead
 // manual render is never called for it and none of its text reaches the child.
 func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
+	t.Parallel()
 	manual := &leadManualRender{text: "# Lead workflow manual sentinel"}
 	h, _ := agentHarness(t, func(o *Options) { o.LeadManual = manual.render })
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "go", Tier: "small", Authority: "read-only", SystemPrompt: "You are the cache probe."})
@@ -83,6 +85,7 @@ func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
 }
 
 func TestAgentSpawnCapsAuthorityAndTier(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	_, err := h.runner.AgentSpawn(lead, AgentSpawnRequest{Prompt: "x", Tier: "small"})
@@ -121,6 +124,7 @@ func TestAgentSpawnCapsAuthorityAndTier(t *testing.T) {
 }
 
 func TestAgentChildGetsATokenAndItsAuthority(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	for i, tc := range []struct {
@@ -149,6 +153,7 @@ func TestAgentChildGetsATokenAndItsAuthority(t *testing.T) {
 }
 
 func TestSpawnedWorkerContextNamesDirectParentReturnAddress(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
@@ -177,6 +182,7 @@ func TestSpawnedWorkerContextNamesDirectParentReturnAddress(t *testing.T) {
 }
 
 func TestSpawnedWorkerKeyIsMintedForExplicitWorktree(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	for _, args := range [][]string{
 		{"init"},
@@ -215,6 +221,7 @@ func TestSpawnedWorkerKeyIsMintedForExplicitWorktree(t *testing.T) {
 // The child's explicit level survives a daemon restart, and its next start
 // is admitted and carries it again.
 func TestAgentChildLevelSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	r, rp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
@@ -237,6 +244,7 @@ func TestAgentChildLevelSurvivesARestart(t *testing.T) {
 // A child whose conversation parent's record is gone after a restart is
 // refused at its next start: no guessed ceiling.
 func TestAgentChildOfAGoneParentIsRefusedAtItsNextStart(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)

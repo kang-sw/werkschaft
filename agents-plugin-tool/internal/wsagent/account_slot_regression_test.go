@@ -307,6 +307,7 @@ func TestCompactIdleRotateFailureEmitsSingleCompactFailed(t *testing.T) {
 //     SwitchConversationAccountSlotNow, and QueueHarnessAccountSlot never
 //     returns spurious errClosed or silently drops the child once woken.
 func TestAccountSlotParkUnparkRaces(t *testing.T) {
+	t.Parallel()
 	t.Run("zero_disk_writes_for_parked_children_and_unpark_adopts_latest", func(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotBDir := filepath.Join(t.TempDir(), "slot-b")
@@ -595,6 +596,7 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 // workers, parked children, and closed sessions, while populating Hidden and
 // Lifecycle.
 func TestAccountSlotConversationsFiltering(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) {
 		o.ParkIdleChildren = true
 		o.heartbeat = 10 * time.Millisecond
@@ -684,6 +686,7 @@ func TestAccountSlotConversationsFiltering(t *testing.T) {
 // SetHidden(false) lazily adopts the newer harness slot without launching a
 // process while preserving explicit per-session choices when no switch occurred.
 func TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive(t *testing.T) {
+	t.Parallel()
 	slotADir := filepath.Join(t.TempDir(), "claude-a")
 	slotBDir := filepath.Join(t.TempDir(), "claude-b")
 	_ = os.MkdirAll(slotADir, 0o700)
@@ -771,6 +774,7 @@ func TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive(t *testing.T) {
 // account slot on unpark even when no QueueHarnessAccountSlot ran in the new
 // daemon process.
 func TestColdParkedChildAdoptsActiveSlotOnUnpark(t *testing.T) {
+	t.Parallel()
 	slotBDir := filepath.Join(t.TempDir(), "slot-b")
 	_ = os.MkdirAll(slotBDir, 0o700)
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
@@ -824,6 +828,7 @@ func TestColdParkedChildAdoptsActiveSlotOnUnpark(t *testing.T) {
 //   - SessionID != "": pending slot-c set before admission so a waiting /clear
 //     commits slot-c without launching on the old slot.
 func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
+	t.Parallel()
 	t.Run("direct_bind_no_session_launches_on_late_distinct_slot", func(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotCDir := filepath.Join(t.TempDir(), "slot-c")
@@ -1069,6 +1074,7 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 //     overwritten by an older global slot, whereas a NEWER global switch after
 //     the explicit choice supersedes it.
 func TestColdRestartDurableSlotOrdering(t *testing.T) {
+	t.Parallel()
 	t.Run("scenario_a_newer_global_default_clears_stale_pending_across_restart", func(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotBDir := filepath.Join(t.TempDir(), "slot-b")
@@ -1347,6 +1353,7 @@ func (h *stopHookHolders) Stop(id string) error {
 //   - Successful SwitchHarness binds the destination harness's active slot and
 //     destination cursor atomically (not the stale source harness cursor).
 func TestFailedArchiveAndSwitchHarnessSlotReconciliation(t *testing.T) {
+	t.Parallel()
 	t.Run("failed_archive_rollback_reconciles_missed_broadcast", func(t *testing.T) {
 		slotBDir := filepath.Join(t.TempDir(), "claude-b")
 		_ = os.MkdirAll(slotBDir, 0o700)
@@ -1576,6 +1583,7 @@ func TestFailedSwitchNowDoesNotSuppressInFlightBroadcast(t *testing.T) {
 // arriving after newer HTTP request B) ignore the stale lower revision so
 // neither resident conversations nor deferred parked targets regress.
 func TestQueueHarnessAccountSlotAtIgnoresStaleRevision(t *testing.T) {
+	t.Parallel()
 	slotADir := filepath.Join(t.TempDir(), "slot-a")
 	slotBDir := filepath.Join(t.TempDir(), "slot-b")
 	_ = os.MkdirAll(slotADir, 0o700)
@@ -1651,6 +1659,7 @@ func TestQueueHarnessAccountSlotAtIgnoresStaleRevision(t *testing.T) {
 // runs), applyQueuedAccountSlot direct-binds slot-b (rather than leaving only
 // PendingAccountSlotID=slot-b) so the first ordinary turn launches on slot-b.
 func TestUnparkPostPublicationFanOutDirectBindsSessionlessChild(t *testing.T) {
+	t.Parallel()
 	slotADir := filepath.Join(t.TempDir(), "slot-a")
 	slotBDir := filepath.Join(t.TempDir(), "slot-b")
 	_ = os.MkdirAll(slotADir, 0o700)
@@ -1812,6 +1821,7 @@ func legacyMutateAccountSlotsJSON(t *testing.T, path string, mutate func(active 
 // the 53ce28f95 legacy writer mutating authoritative fields while preserving
 // unknown JSON members verbatim.
 func TestDowngradeLegacyWriterSlotProvenance(t *testing.T) {
+	t.Parallel()
 	t.Run("old_SwitchHarness_A_to_B_accepts_B_lower_revisions", func(t *testing.T) {
 		codexADir := filepath.Join(t.TempDir(), "codex-a")
 		claudeADir := filepath.Join(t.TempDir(), "claude-a")

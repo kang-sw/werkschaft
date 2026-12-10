@@ -14,6 +14,7 @@ import (
 )
 
 func TestQueuedInboxDrainWindowAndBatch(t *testing.T) {
+	t.Parallel()
 	c := &conv{inbox: t.TempDir()}
 	r := &Runner{convs: map[string]*conv{"lead": c}}
 	for i, text := range []string{"A", "B"} {
@@ -56,6 +57,7 @@ func TestQueuedInboxDrainWindowAndBatch(t *testing.T) {
 }
 
 func TestQueuedInboxConcurrentSnapshots(t *testing.T) {
+	t.Parallel()
 	c := &conv{}
 	r := &Runner{convs: map[string]*conv{"lead": c}}
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -91,6 +93,7 @@ func TestQueuedInboxConcurrentSnapshots(t *testing.T) {
 }
 
 func TestQueuedInboxDrainPanicCleanup(t *testing.T) {
+	t.Parallel()
 	c := &conv{inbox: t.TempDir()}
 	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Steer: true, Parts: []string{"answer"}}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -124,6 +127,7 @@ func TestQueuedInboxDrainPanicCleanup(t *testing.T) {
 }
 
 func TestQueuedInboxEpochTracksQueueAndTurns(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, _ := h.runLead("one")
 	c := h.runner.conv(id)
@@ -145,6 +149,7 @@ func TestQueuedInboxEpochTracksQueueAndTurns(t *testing.T) {
 }
 
 func TestQueuedInboxIdentityIsNotPersisted(t *testing.T) {
+	t.Parallel()
 	rec := Record{Queued: []QueuedInput{{Text: "legacy text", inboxIDs: []string{"process-only"}}}}
 	raw, err := json.Marshal(rec)
 	if err != nil {

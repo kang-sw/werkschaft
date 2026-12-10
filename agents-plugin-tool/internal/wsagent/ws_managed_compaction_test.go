@@ -134,6 +134,7 @@ func (p *wsCompactProc) Close() error {
 	return nil
 }
 func (p *wsCompactProc) HolderInfo() (string, int, bool) { return p.holderID, 1000 + p.idx, true }
+func (p *wsCompactProc) HolderKilled() bool              { return false }
 func (p *wsCompactProc) ReplayUntil(uint64, uint64)      {}
 func (p *wsCompactProc) StopError() error                { return nil }
 func (p *wsCompactProc) Detach() bool                    { return false }
@@ -1089,6 +1090,7 @@ func TestTwoStageFallbackDashboardSlashCompact(t *testing.T) {
 }
 
 func TestPendingCompactionT0RecordUnknownFieldRoundTrip(t *testing.T) {
+	t.Parallel()
 	zeroSends := uint64(0)
 	rec := Record{
 		ReplyID: "lead-pending-compact",

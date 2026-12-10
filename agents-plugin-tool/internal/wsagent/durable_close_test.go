@@ -40,6 +40,7 @@ func (g *fullQuitHolderGate) StopAllFenced() (wsholder.StopAllResult, func()) {
 }
 
 func TestFullQuitDrainsAdmittedWakeBeforeReturningFence(t *testing.T) {
+	t.Parallel()
 	starting, permitStart := make(chan struct{}), make(chan struct{})
 	var paused atomic.Bool
 	h, _, submitted := durableTurnHarness(t, func(rec Record) error {
@@ -95,6 +96,7 @@ func TestFullQuitDrainsAdmittedWakeBeforeReturningFence(t *testing.T) {
 }
 
 func TestFullQuitRefusesConcurrentDurableReopen(t *testing.T) {
+	t.Parallel()
 	h, _, _ := werkHarness(t, &werkModel{})
 	st := h.lead(BackendWerk, LeadOptions{Model: "vendor/some-model"})
 	if _, err := h.runner.CloseConversation(st.ID); err != nil {
@@ -126,6 +128,7 @@ func TestFullQuitRefusesConcurrentDurableReopen(t *testing.T) {
 }
 
 func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
+	t.Parallel()
 	var fail atomic.Bool
 	fail.Store(true)
 	var idleID atomic.Pointer[string]
@@ -252,6 +255,7 @@ func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
 }
 
 func TestFullQuitCountsAnUnavailableDurableProjection(t *testing.T) {
+	t.Parallel()
 	h, _, _ := durableTurnHarness(t, nil)
 	id := h.create("chat").ID
 	h.runner.Close()

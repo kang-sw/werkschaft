@@ -278,13 +278,13 @@
   }
 
   // settingsHref carries the Settings section tab only when it is not the
-  // default (workflow), so a plain gear link stays section-free.
+  // default (account), so a plain gear link stays section-free.
   function settingsHref(scope, target, worktree, session, section) {
     var query = new URLSearchParams({scope: scope});
     if (target) query.set("target", target);
     if (worktree) query.set("worktree", worktree);
     if (session) query.set("session", session);
-    if (section && section !== "workflow") query.set("section", section);
+    if (section && section !== "account") query.set("section", section);
     return "/settings?" + query.toString();
   }
 
@@ -295,7 +295,7 @@
   function settingsSame(cur, dest) {
     var a = new URL(cur, "http://x"), b = new URL(dest, "http://x");
     var want = b.searchParams.get("section");
-    var have = a.searchParams.get("section") || "workflow";
+    var have = a.searchParams.get("section") || "account";
     a.searchParams.delete("section");
     b.searchParams.delete("section");
     return a.pathname + a.search + a.hash === b.pathname + b.search + b.hash && (want === null || want === have);
@@ -304,13 +304,13 @@
   // settingsSelect records the active Settings section tab: it replaces the
   // page URL's ?section= in place (no history entry, no reload) and tells
   // the hosting shell through post(kind, fields). It posts nothing when the
-  // URL already names the section, an absent ?section= naming workflow.
+  // URL already names the section, an absent ?section= naming account.
   function settingsSelect(selection, section, post) {
     selection.section = section;
     var q;
     try { q = new URLSearchParams(location.search || ""); } catch (e) { return; } // no page URL to follow
-    if ((q.get("section") || "workflow") === section) return;
-    if (section === "workflow") q.delete("section");
+    if ((q.get("section") || "account") === section) return;
+    if (section === "account") q.delete("section");
     else q.set("section", section);
     var qs = q.toString();
     try { history.replaceState(history.state, "", location.pathname + (qs ? "?" + qs : "") + (location.hash || "")); } catch (e) { /* no history API */ }

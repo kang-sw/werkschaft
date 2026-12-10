@@ -50,6 +50,7 @@ func refusedForRelease(t *testing.T, what string, err error) {
 // TestReleaseRefusesALeadTakeover: a terminal session is not adopted into a
 // worktree being released, and the refusal writes nothing.
 func TestReleaseRefusesALeadTakeover(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	const id = "termsess"
 	before := h.terminalSession(id, LeadSession{Key: "terminal-lead-key", Harness: BackendClaude, Session: "sess-term", Cwd: h.root}, func(row *wsdashboard.Registration) { row.HarnessPID = 4002 })
@@ -82,6 +83,7 @@ func TestReleaseRefusesALeadTakeover(t *testing.T) {
 // bound to that worktree after the takeover, so its release is refused while
 // the lead is open, though State carries no cwd for a lead.
 func TestReleaseCountsATakenOverLeadRunningInAnotherWorktree(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	other := releaseTestWorktree(t, h.root)
 	const id = "termsess"
@@ -107,6 +109,7 @@ func TestReleaseCountsATakenOverLeadRunningInAnotherWorktree(t *testing.T) {
 // TestReleaseRefusesALeadReopen: a closed lead does not reopen into a
 // worktree being released, and stays closed.
 func TestReleaseRefusesALeadReopen(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)

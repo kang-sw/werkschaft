@@ -69,6 +69,9 @@ func (h *proxyHost) endpoint() (wsdashboard.Endpoint, bool) {
 
 func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks companionRunnerHooks) companionRunnerHooks {
 	hooks.sessionRecords = records
+	hooks.sessionAddressContext = func(id, root, label string) (string, string, string) {
+		return r.live.Load().SessionAddressContext(id, root, label)
+	}
 	hooks.registrationLookup = r.registration
 	hooks.endpoint = r.endpoint
 	return hooks

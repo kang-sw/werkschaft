@@ -475,8 +475,14 @@
     c.maxBtn.addEventListener("click", function () { maximize(c); });
     c.minBtn.addEventListener("click", function () { maximize(null); });
     c.closeBtn.addEventListener("click", async function () {
-      var go = c.k.closing ? await c.k.closing(c, c.closeBtn) : true;
-      if (go !== false && go !== "pending") c.close();
+      if (c.disposed || c._closingAsk) return;
+      c._closingAsk = true;
+      try {
+        var go = c.k.closing ? await c.k.closing(c, c.closeBtn) : true;
+        if (!c.disposed && go !== false && go !== "pending") c.close();
+      } finally {
+        c._closingAsk = false;
+      }
     });
     c.wireGrip();
     c.paint();
@@ -569,6 +575,7 @@
     if (lmenuEl && lmenuEl.getAttribute("data-card") === this.id) closeCardMenu(false);
     cards.splice(i, 1);
     this.disposed = true;
+    viewClose(this);
     if (this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }

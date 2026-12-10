@@ -1,6 +1,7 @@
 package wslive
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1036,5 +1037,30 @@ func TestRingObserverEvictionAndSyncExternal(t *testing.T) {
 	}
 	if gotEvicted != 7 {
 		t.Fatalf("post-sync observer evicted = %d, want 7", gotEvicted)
+	}
+}
+
+func TestRingCompactionBytesJSONT0(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{
+		{`{"kind":"turn"}`, 0},
+		{`{"kind":"turn","compaction_bytes":400,"future_field":true}`, 400},
+	} {
+		var e RingEntry
+		if err := json.Unmarshal([]byte(tc.raw), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.CompactionBytes != tc.want {
+			t.Fatalf("decoded %+v", e)
+		}
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "compaction_bytes") != (tc.want != 0) {
+			t.Fatalf("marshal: %s", raw)
+		}
 	}
 }

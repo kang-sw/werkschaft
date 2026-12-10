@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 )
 
 const (
@@ -57,6 +59,9 @@ func writeThread(b *strings.Builder, th Thread) {
 			fmt.Fprintf(b, "  %s ticket %s — %s\n", rec.Date, rec.Section, quote)
 		} else {
 			fmt.Fprintf(b, "  %s %s — %s\n", rec.Date, shortHash(rec.Hash), quote)
+		}
+		if rec.Kind == "commit" && rec.Provenance != nil {
+			fmt.Fprintf(b, "    provenance: %s\n", CompactProvenance(*rec.Provenance))
 		}
 	}
 	if paths := threadPaths(th); len(paths) > 0 {
@@ -126,14 +131,15 @@ type jsonThread struct {
 }
 
 type jsonRecord struct {
-	Kind    string   `json:"kind"`
-	Pointer string   `json:"pointer"`
-	Date    string   `json:"date"`
-	Text    string   `json:"text"`
-	Subject *string  `json:"subject"`
-	Paths   []string `json:"paths"`
-	Stems   []string `json:"stems"`
-	Score   float64  `json:"score"`
+	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
+	Kind       string                   `json:"kind"`
+	Pointer    string                   `json:"pointer"`
+	Date       string                   `json:"date"`
+	Text       string                   `json:"text"`
+	Subject    *string                  `json:"subject"`
+	Paths      []string                 `json:"paths"`
+	Stems      []string                 `json:"stems"`
+	Score      float64                  `json:"score"`
 }
 
 type jsonSite struct {
@@ -173,6 +179,9 @@ func JSON(res Result) any {
 				Paths:   rec.Paths,
 				Stems:   rec.Stems,
 				Score:   rec.Score,
+			}
+			if rec.Kind == "commit" {
+				jr.Provenance = rec.Provenance
 			}
 			if rec.Kind == "commit" && rec.Subject != "" {
 				jr.Subject = strPtr(rec.Subject)
@@ -302,4 +311,15 @@ func boundResult(res Result, maxBytes int, jsonMode bool, render func(Result) st
 		}
 	}
 	return summary(out, total-kept, clipped)
+}
+
+// CompactProvenance renders a fixed, compact subset for local text output.
+func CompactProvenance(p wsprovenance.Provenance) string {
+	var parts []string
+	for _, pair := range [][2]string{{"harness", p.Harness}, {"model", p.Model}, {"tier", p.Tier}, {"playbook", p.Playbook}, {"wt", p.WT}, {"kind", p.Kind}} {
+		if pair[1] != "" {
+			parts = append(parts, pair[0]+"="+strings.Join(strings.Fields(pair[1]), "_"))
+		}
+	}
+	return strings.Join(parts, " ")
 }

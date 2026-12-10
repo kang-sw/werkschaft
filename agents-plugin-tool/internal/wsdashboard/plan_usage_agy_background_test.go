@@ -89,7 +89,7 @@ func TestAgyExplicitAuthRetainsInteractiveCommand(t *testing.T) {
 	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
 	s.resolveAgy = func() (string, []string, error) { return "agy", []string{"prefix"}, nil }
 	s.agyEnv = []string{"OTHER=kept"}
-	_, args, env, err := s.harnessAuthProviders()[0].resolveCmd()
+	_, args, env, err := s.harnessAuthProviders()[0].resolveCmd(wscred.SlotLoginModeBrowser)
 	if err != nil || strings.Join(args, " ") != "prefix -p /usage --output-format json" {
 		t.Fatalf("args=%v err=%v", args, err)
 	}

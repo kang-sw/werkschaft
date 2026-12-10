@@ -19,6 +19,7 @@ import (
 )
 
 func TestOneShotClaudeArgsIsolation(t *testing.T) {
+	t.Parallel()
 	reg := builtinRegistration(BackendClaude)
 	if reg.OneShot == nil {
 		t.Fatal("claude registers no one-shot mode")
@@ -55,6 +56,7 @@ func TestOneShotClaudeArgsIsolation(t *testing.T) {
 }
 
 func TestOneShotRegistrationCloneCopiesSupport(t *testing.T) {
+	t.Parallel()
 	reg := builtinRegistration(BackendClaude)
 	clone := cloneBackendRegistration(reg)
 	if clone.OneShot == nil || clone.OneShot == reg.OneShot {
@@ -213,6 +215,7 @@ func TestOneShotTimeoutKillsProcessTree(t *testing.T) {
 
 // TestOneShotHelperProcess is the fake harness executable, not a test.
 func TestOneShotHelperProcess(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -253,6 +256,7 @@ func TestOneShotHelperProcess(t *testing.T) {
 }
 
 func TestHasOneShotFollowsRegistrations(t *testing.T) {
+	t.Parallel()
 	for harness, want := range map[string]bool{"claude": true, "pi": false, "codex": false, "agy": false, "nope": false} {
 		if got := HasOneShot(harness); got != want {
 			t.Errorf("HasOneShot(%q) = %v, want %v", harness, got, want)

@@ -697,6 +697,7 @@ func TestSupervisorWatchesOnlyEnabledParentedWorkers(t *testing.T) {
 // The prompt carries the ring timeline only from a pinned, loaded ring in
 // RAM; the open tool gap and the briefs come from the snapshot.
 func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Now: time.Now}}
 	r.supervisorDiff = func(context.Context, string) string { return supDiffStat }
 	r.supervisorUntracked = func(context.Context, string) string { return "" }

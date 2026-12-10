@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/holderhub"
@@ -21,12 +22,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
@@ -351,7 +354,20 @@ func dashboardCommand(args []string) {
 		Config:         settings,
 		Worktrees:      sessions,
 		MailWake:       wswake.Mailbox,
-		AgyCommand:     wsagent.AgyBackend{}.ResolveCommand,
+		// Best-effort badge data: reads an existing do-state.db only and
+		// never creates one.
+		CommitProvenance: func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance {
+			dir, err := wsstate.CloneProjectDir(wsstate.Options{}, root)
+			if err != nil {
+				return nil
+			}
+			rows, err := wsdostate.ReadCommitProvenance(ctx, doStates, dir, oids)
+			if err != nil {
+				return nil
+			}
+			return rows
+		},
+		AgyCommand: wsagent.AgyBackend{}.ResolveCommand,
 		// How each registered harness differs on the dashboard's surfaces,
 		// from its registration.
 		Harnesses:         agents.DashboardHarnesses(),
@@ -556,6 +572,9 @@ func dashboardCommand(args []string) {
 	}
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
+	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its
+	// store atomically per call and passes text through while it is nil.
+	execLink.notice = daemon.AlertExecNotice
 	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	daemon.SetLockService(execLink)
 	host.exec.Store(hostedExec)
@@ -660,8 +679,18 @@ func dashboardCommand(args []string) {
 	stopAllTrackers()
 	companion.Close()
 	closePool()
+	// Daemon.Close joins its agent runner before Done; WaitProxy bounds proxy
+	// callers (one outliving hostedCallLinger may still admit work, which this
+	// bounded drain reports) and host.wait joins replacement work.
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), dashboardBackgroundDrainBudget)
+	if sweeps, renders := mcp.DrainBackground(drainCtx); sweeps != 0 || renders != 0 {
+		fmt.Fprintf(logw, "dashboard: background drain expired: sweeps=%d renders=%d\n", sweeps, renders)
+	}
+	drainCancel()
 	closeTracker()
 }
+
+const dashboardBackgroundDrainBudget = 10 * time.Second
 
 // companionPoolAdapter bridges *wsagent.EphemeralPool to wsdashboard's
 // CompanionEphemeralRunner interface (wsdashboard cannot import wsagent).

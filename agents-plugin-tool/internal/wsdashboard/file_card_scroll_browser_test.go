@@ -31,13 +31,15 @@ func TestFileCardScrollBrowser(t *testing.T) {
 	addLivePeer(t, f)
 	bindTestAlertHistory(t, f.d)
 	files := map[string]string{
-		"scroll.txt":  strings.Repeat(strings.Repeat("wide ", 100)+"\n", 300),
-		"other.txt":   strings.Repeat("different file\n", 300),
-		"scroll.md":   "# Reading\n" + strings.Repeat("Paragraph\n\n", 300) + "<pre>" + strings.Repeat("wide ", 800) + "</pre>",
-		"scroll.diff": "diff --git a/test b/test\n--- a/test\n+++ b/test\n@@ -1,200 +1,200 @@\n" + strings.Repeat("-"+strings.Repeat("old ", 100)+"\n+"+strings.Repeat("new ", 100)+"\n", 200),
-		"scroll.html": `<!doctype html><html><head><style>body{margin:0;width:2400px}.inner{width:160px;height:100px;overflow:auto;display:inline-block}.wide{width:800px;height:900px}</style></head><body>` + strings.Repeat(`<div class="inner"><div class="wide">nested</div></div>`, 10) + `<img src="slow.svg"><a href="sub.html">sub</a></body></html>`,
-		"sub.html":    `<!doctype html><html><body style="height:4000px;width:2000px">subpage</body></html>`,
-		"slow.svg":    `<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="6000"></svg>`,
+		"accept-a.txt": strings.Repeat(strings.Repeat("accept A ", 100)+"\n", 300),
+		"accept-b.txt": strings.Repeat(strings.Repeat("accept B ", 100)+"\n", 300),
+		"scroll.txt":   strings.Repeat(strings.Repeat("wide ", 100)+"\n", 300),
+		"other.txt":    strings.Repeat("different file\n", 300),
+		"scroll.md":    "# Reading\n" + strings.Repeat("Paragraph\n\n", 300) + "<pre>" + strings.Repeat("wide ", 800) + "</pre>",
+		"scroll.diff":  "diff --git a/test b/test\n--- a/test\n+++ b/test\n@@ -1,200 +1,200 @@\n" + strings.Repeat("-"+strings.Repeat("old ", 100)+"\n+"+strings.Repeat("new ", 100)+"\n", 200),
+		"scroll.html":  `<!doctype html><html><head><style>body{margin:0;width:2400px}.inner{width:160px;height:100px;overflow:auto;display:inline-block}.wide{width:800px;height:900px}</style></head><body>` + strings.Repeat(`<div class="inner"><div class="wide">nested</div></div>`, 10) + `<img src="slow.svg"><a href="sub.html">sub</a></body></html>`,
+		"sub.html":     `<!doctype html><html><body style="height:4000px;width:2000px">subpage</body></html>`,
+		"slow.svg":     `<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="6000"></svg>`,
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(f.project, name), []byte(body), 0o644); err != nil {

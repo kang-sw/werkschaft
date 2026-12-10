@@ -14,6 +14,7 @@ import (
 )
 
 func TestRetiredPiPurgeFailureSurvivesRestartAndRetry(t *testing.T) {
+	t.Parallel()
 	const id = "pihistorypurge"
 	dir, checkout := t.TempDir(), t.TempDir()
 	session := wsdashboard.SessionDir(dir, id)
@@ -94,6 +95,7 @@ func TestRetiredPiPurgeFailureSurvivesRestartAndRetry(t *testing.T) {
 }
 
 func TestRetiredPiPurgeDoesNotRearchiveWhileCheckoutRemovalIsPending(t *testing.T) {
+	t.Parallel()
 	const id = "pihistorypending"
 	dir, checkout := t.TempDir(), t.TempDir()
 	session := wsdashboard.SessionDir(dir, id)
@@ -138,6 +140,7 @@ func TestRetiredPiPurgeDoesNotRearchiveWhileCheckoutRemovalIsPending(t *testing.
 }
 
 func TestRetiredPiHoldersKeepRunning(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	holders := newFakeHolders(t)
 	const session = "legacypihistory"
@@ -193,6 +196,7 @@ func TestRetiredPiHoldersKeepRunning(t *testing.T) {
 }
 
 func TestRetiredPiRealHolderSurvivesStartup(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionExecution(t *testing.T) {
+	t.Parallel()
 	r := &Runner{}
 	c := &conv{r: r}
 	r.liveOwners.Store("idle", c)
@@ -33,6 +34,7 @@ func TestSessionExecution(t *testing.T) {
 }
 
 func TestDeleteIdleWorktreeFailureAndLeadClosure(t *testing.T) {
+	t.Parallel()
 	_, _, wt, _ := releaseHarness(t)
 	h := newLeadHarness(t).start()
 	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
@@ -67,6 +69,7 @@ func TestDeleteIdleWorktreeFailureAndLeadClosure(t *testing.T) {
 }
 
 func TestDeleteIdleWorktreeParkedChild(t *testing.T) {
+	t.Parallel()
 	h, _, wt, _ := releaseHarness(t)
 	h.config.ParkIdleChildren = true
 	h.runner.Close()
@@ -104,6 +107,7 @@ func tryDeleteTestLaunch(jobs *fakeExecJobs, id string) bool {
 }
 
 func TestDeleteIdleWorktreeExecJobs(t *testing.T) {
+	t.Parallel()
 	_, _, wt, _ := releaseHarness(t)
 	h := newLeadHarness(t).start()
 	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
@@ -166,6 +170,7 @@ func TestDeleteIdleWorktreeExecJobs(t *testing.T) {
 
 // Keep the closed incarnation resident while its loop publishes registration.
 func TestDeleteIdleWorktreeClosingNotification(t *testing.T) {
+	t.Parallel()
 	_, _, wt, _ := releaseHarness(t)
 	h := newLeadHarness(t).start()
 	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
@@ -208,6 +213,7 @@ func TestDeleteIdleWorktreeClosingNotification(t *testing.T) {
 }
 
 func TestDeleteIdleWorktreeWedgedLoop(t *testing.T) {
+	t.Parallel()
 	_, _, wt, _ := releaseHarness(t)
 	h := newLeadHarness(t).start()
 	st, err := h.runner.CreateLead(BackendClaude, wt, LeadOptions{})
@@ -237,6 +243,7 @@ func TestDeleteIdleWorktreeWedgedLoop(t *testing.T) {
 }
 
 func TestWaitForWorktreeCloseCompletionTimeout(t *testing.T) {
+	t.Parallel()
 	requests := make(chan func())
 	accepted := make(chan struct{})
 	release := make(chan struct{})
@@ -299,6 +306,7 @@ func TestWaitForWorktreeCloseCompletionTimeout(t *testing.T) {
 // Exercise the Runner caller as well as the bounded wait: a timeout must
 // escape to the caller while retaining the already committed release fences.
 func TestDeleteIdleWorktreeCloseCompletionTimeout(t *testing.T) {
+	t.Parallel()
 	_, _, wt, _ := releaseHarness(t)
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour // no background clock reads during the close seam

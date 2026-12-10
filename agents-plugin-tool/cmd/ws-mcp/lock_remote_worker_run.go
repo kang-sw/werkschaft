@@ -34,6 +34,8 @@ type remoteRun struct {
 	stopOnce                  sync.Once
 	outcome                   string
 	events                    chan struct{}
+	baseCapacity              int
+	tier                      string
 	capacity                  int
 	slot                      int
 	slots                     []int
@@ -127,6 +129,7 @@ func (r *remoteRun) route() {
 
 func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockremote.Control {
 	r.mu.Lock()
+	baseCapacity, tier := r.baseCapacity, r.tier
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
 	slots := append([]int(nil), r.slots...)
 	guardReason, guardProcess := r.guardReason, r.guardProcess
@@ -141,13 +144,13 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 		jobBreakaway = r.start.JobBreakaway
 	}
 	return wslockremote.Control{
-		Type:         wslockremote.ControlState,
-		State:        phase,
-		WorkDir:      r.work,
-		HoldLeaseID:  r.start.Domain,
-		Code:         code,
-		Outcome:      outcome,
-		Capacity:     capacity,
+		Type:        wslockremote.ControlState,
+		State:       phase,
+		WorkDir:     r.work,
+		HoldLeaseID: r.start.Domain,
+		Code:        code,
+		Outcome:     outcome,
+		Capacity:    capacity, BaseCapacity: baseCapacity, Tier: tier,
 		Slot:         slot,
 		Slots:        slots,
 		Exclusive:    exclusive,
@@ -159,6 +162,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 
 func (r *remoteRun) exitControl(code int) wslockremote.Control {
 	r.mu.Lock()
+	baseCapacity, tier := r.baseCapacity, r.tier
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
 	slots := append([]int(nil), r.slots...)
 	guardReason, guardProcess := r.guardReason, r.guardProcess
@@ -173,10 +177,10 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 		jobBreakaway = r.start.JobBreakaway
 	}
 	return wslockremote.Control{
-		Type:         wslockremote.ControlExit,
-		Code:         code,
-		Outcome:      r.outcome,
-		Capacity:     capacity,
+		Type:     wslockremote.ControlExit,
+		Code:     code,
+		Outcome:  r.outcome,
+		Capacity: capacity, BaseCapacity: baseCapacity, Tier: tier,
 		Slot:         slot,
 		Slots:        slots,
 		Exclusive:    exclusive,
@@ -229,10 +233,11 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			default:
 			}
 		},
-		Configured: func(capacity int, jobBreakaway bool) {
+		Configured: func(capacity, baseCapacity int, jobBreakaway bool) {
 			r.mu.Lock()
 			if capacity > 0 {
 				r.capacity = capacity
+				r.baseCapacity = baseCapacity
 			}
 			r.jobBreakaway = jobBreakaway
 			r.mu.Unlock()
@@ -243,6 +248,7 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			}
 			r.mu.Lock()
 			r.capacity = lease.Capacity
+			r.tier = lease.Tier
 			r.slot = lease.Slot
 			r.slots = append([]int(nil), lease.Slots...)
 			r.exclusive = lease.Exclusive
@@ -314,9 +320,10 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 			}
 			last = raw
 			r.mu.Lock()
+			capacity, baseCapacity := max(r.capacity, snap.Capacity), r.baseCapacity
 			jobBreakaway := r.jobBreakaway || r.start.JobBreakaway
 			r.mu.Unlock()
-			if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: snap.Capacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
+			if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: capacity, BaseCapacity: baseCapacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
 				return
 			}
 		}

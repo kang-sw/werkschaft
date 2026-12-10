@@ -14,6 +14,7 @@ import (
 )
 
 func TestComputerUseTokenSnapshotRejoinAndLiveToggle(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live ON stale OFF", true: "live OFF start ON"}[initial], func(t *testing.T) {
 			h := cutoverHarness(t)
@@ -67,6 +68,7 @@ func TestComputerUseTokenSnapshotRejoinAndLiveToggle(t *testing.T) {
 }
 
 func TestComputerUseSQLiteNoopClosedCacheAndReopen(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	computerUseLocalOverride(t, h)
 	store, snap := openCutoverTestMeta(t, h.dir)
@@ -140,6 +142,7 @@ func TestComputerUseSQLiteNoopClosedCacheAndReopen(t *testing.T) {
 }
 
 func TestComputerUseGlobalConfigIgnoresProjectAndRepo(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	computerUseLocalOverride(t, h)
 	h.opts.Config.RepoRoot, h.opts.Config.ProjectRoot = h.root, h.root
@@ -170,6 +173,7 @@ func TestComputerUseGlobalConfigIgnoresProjectAndRepo(t *testing.T) {
 }
 
 func TestComputerUseT0OldWriterRetainsDesiredAndSnapshot(t *testing.T) {
+	t.Parallel()
 	original := Record{ReplyID: "lead", Lead: true, ComputerUseAccess: true, MCPComputerUseAccess: true}
 	raw, err := json.Marshal(original)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
 			now := time.Unix(1000, 0)
@@ -114,6 +115,7 @@ func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
 }
 
 func TestHostedSnapshotFailedFlushRetriesWithoutAdvancingClock(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(t.TempDir(), "retry", "pi", func() time.Time { return now }, io.Discard)
 	w.slot = &idleSnapshotSlot{}
@@ -141,6 +143,7 @@ func TestHostedSnapshotFailedFlushRetriesWithoutAdvancingClock(t *testing.T) {
 }
 
 func TestFileOnlyRingWakeFollowsSnapshotWrite(t *testing.T) {
+	t.Parallel()
 	w := newLiveWriter(t.TempDir(), "wake", "pi", time.Now, io.Discard)
 	w.apply(wslive.Event{Kind: wslive.KindTurnStart})
 	w.apply(wslive.Event{Kind: wslive.KindReply, Text: "streaming"})
@@ -163,6 +166,7 @@ func TestFileOnlyRingWakeFollowsSnapshotWrite(t *testing.T) {
 }
 
 func TestHostedForceSnapshotDeduplicatesUnchangedContent(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(t.TempDir(), "force-dedup", "pi", func() time.Time { return now }, io.Discard)
 	w.slot = &idleSnapshotSlot{}
@@ -206,6 +210,7 @@ func TestHostedForceSnapshotDeduplicatesUnchangedContent(t *testing.T) {
 }
 
 func TestHostedCloseSlotAlwaysWritesFreshUpdatedAt(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(t.TempDir(), "close-updated-at", "pi", func() time.Time { return now }, io.Discard)
 	w.slot = &idleSnapshotSlot{}
@@ -235,6 +240,7 @@ func TestHostedCloseSlotAlwaysWritesFreshUpdatedAt(t *testing.T) {
 }
 
 func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
 			now := time.Unix(1000, 0)
@@ -285,6 +291,7 @@ func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
 }
 
 func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
 	h.start()
@@ -379,6 +386,7 @@ func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
 }
 
 func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
 	h.start()
@@ -453,6 +461,7 @@ func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
 }
 
 func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
+	t.Parallel()
 	// Standalone writer: closeSlot stops the pending timer and flushes once.
 	dir := t.TempDir()
 	now := time.Unix(1000, 0)
@@ -519,6 +528,7 @@ func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
 }
 
 func TestSnapshotThrottleSkipsProjectionAndSerializesOncePerWrite(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
 			dir := t.TempDir()
@@ -636,6 +646,7 @@ func TestSnapshotThrottleSkipsProjectionAndSerializesOncePerWrite(t *testing.T) 
 }
 
 func TestSnapshotSetHostBgExecOnlyDoesNotDirtyDisk(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
 			dir := t.TempDir()
@@ -701,6 +712,7 @@ func TestSnapshotSetHostBgExecOnlyDoesNotDirtyDisk(t *testing.T) {
 }
 
 func TestSnapshotSetAdapterQuietDirtiesWithoutImmediateWrite(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
 			dir := t.TempDir()
@@ -760,6 +772,7 @@ func TestSnapshotSetAdapterQuietDirtiesWithoutImmediateWrite(t *testing.T) {
 }
 
 func TestSnapshotBeforeSnapshotQuietBatchDirtiesOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Unix(5000, 0)
 	w := newLiveWriter(dir, "before-snap-batch", "pi", func() time.Time { return now }, io.Discard)

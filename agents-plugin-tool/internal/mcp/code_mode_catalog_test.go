@@ -85,15 +85,18 @@ func TestCodeModeCatalogHostedRenderAndRestore(t *testing.T) {
 			defer s.Close()
 			render := HostedRender{Harness: "agy", CallFallback: true}
 			ordinaryToolInventory(t, s)
+			t.Cleanup(func() { drainMCPBackground(t) })
 			offManual, err := RenderLeadManual(os.Environ(), root, render, key)
 			if err != nil || strings.Contains(offManual, "<tool-catalog ") || !strings.Contains(offManual, "## Callable "+ns+" tools") {
 				t.Fatalf("off manual: %v\n%s", err, offManual)
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			off, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, "restart", nil)
 			if err != nil || strings.Contains(off, "<tool-catalog ") {
 				t.Fatalf("off restore: %v\n%s", err, off)
 			}
 			enableCatalogMode(t, s, key)
+			t.Cleanup(func() { drainMCPBackground(t) })
 			manual, err := RenderLeadManual(os.Environ(), root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -106,6 +109,7 @@ func TestCodeModeCatalogHostedRenderAndRestore(t *testing.T) {
 				t.Fatal("missing launch hash")
 			}
 			for _, cause := range []string{"compaction", "restart"} {
+				t.Cleanup(func() { drainMCPBackground(t) })
 				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -120,6 +124,7 @@ func TestCodeModeCatalogHostedRenderAndRestore(t *testing.T) {
 			changed := render
 			changed.ToolNameScheme = wsagent.ToolNameSchemeSanitize
 			for i := 0; i < 2; i++ {
+				t.Cleanup(func() { drainMCPBackground(t) })
 				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, changed, key, "compaction", nil)
 				if err != nil || !strings.Contains(bundle, "declare namespace ws {") || strings.Contains(bundle, "status=\"current\"") {
 					t.Fatalf("%v\n%s", err, bundle)
@@ -141,11 +146,13 @@ func TestCodeModeCatalogWorkerRendering(t *testing.T) {
 	s := newCallTestServer(root)
 	defer s.Close()
 	ordinaryToolInventory(t, s)
+	t.Cleanup(func() { drainMCPBackground(t) })
 	off, err := RenderWorkerToolCatalog(env, root, render, key)
 	if err != nil || off != "" {
 		t.Fatalf("%q %v", off, err)
 	}
 	enableCatalogMode(t, s, key)
+	t.Cleanup(func() { drainMCPBackground(t) })
 	block, err := RenderWorkerToolCatalog(env, root, render, key)
 	if err != nil {
 		t.Fatal(err)
@@ -413,6 +420,7 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 
 	render := HostedRender{Harness: "claude"}
 	for _, key := range []string{top, marked} {
+		t.Cleanup(func() { drainMCPBackground(t) })
 		manual, err := RenderLeadManual(os.Environ(), s.root, render, key)
 		if err != nil {
 			t.Fatal(err)
@@ -423,6 +431,7 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 		t.Fatalf("hosted lead manual omitted whiteboard.query for %s", key)
 	}
 	for _, key := range []string{top, marked} {
+		t.Cleanup(func() { drainMCPBackground(t) })
 		restore, err := RenderHostedRestoreBundle(os.Environ(), s.root, render, key, "restart", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -436,6 +445,7 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 		wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly),
 		envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
 	)
+	t.Cleanup(func() { drainMCPBackground(t) })
 	workerBlock, err := RenderWorkerToolCatalog(workerEnv, s.root, render, child)
 	if err != nil {
 		t.Fatal(err)
@@ -539,8 +549,10 @@ func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
 				var text string
 				var err error
 				if renderName == "manual" {
+					t.Cleanup(func() { drainMCPBackground(t) })
 					text, err = RenderLeadManual(restrictedEnv, s.root, render, key)
 				} else {
+					t.Cleanup(func() { drainMCPBackground(t) })
 					text, err = RenderHostedRestoreBundle(restrictedEnv, s.root, render, key, "restart", nil)
 				}
 				if err != nil {
@@ -560,6 +572,7 @@ func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
 		})
 	}
 
+	t.Cleanup(func() { drainMCPBackground(t) })
 	worker, err := RenderWorkerToolCatalog(restrictedEnv, s.root, HostedRender{Harness: "claude"}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -672,6 +685,7 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 				t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
 			}
 			render := HostedRender{Harness: "claude"}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			block, err := RenderWorkerToolCatalog(os.Environ(), base.root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -684,6 +698,7 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 			if !strings.Contains(block, "function diff(") || !strings.Contains(block, "namespace todo {") {
 				t.Fatal(block)
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			rendered, release, err := hostedRenderServer(os.Environ(), base.root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -767,6 +782,7 @@ func TestCodeModeCatalogWorkerRestoreProfileParity(t *testing.T) {
 			}
 			env := append(os.Environ(), envAllowedTools+"=doc,do,git.diff,git.commit", wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly))
 			render := HostedRender{Harness: "claude", Worker: true}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			launch, err := RenderWorkerToolCatalog(env, base.root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -775,6 +791,7 @@ func TestCodeModeCatalogWorkerRestoreProfileParity(t *testing.T) {
 				t.Fatal(launch)
 			}
 			for _, cause := range []string{"compaction", "restart"} {
+				t.Cleanup(func() { drainMCPBackground(t) })
 				restore, err := RenderHostedRestoreBundle(env, base.root, render, key, cause, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -840,6 +857,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionReadOnly)
 				render := HostedRender{Harness: tc.harness, ToolNameScheme: tc.scheme, WorkerForwards: true}
+				t.Cleanup(func() { drainMCPBackground(t) })
 				block, err := RenderWorkerToolCatalog(env, base.root, render, key)
 				if err != nil {
 					t.Fatal(err)
@@ -848,6 +866,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 					t.Fatalf("missing %q in catalog:\n%s", tc.wantFn, block)
 				}
 				// Throwaway render server carries no bearer token yet projects worker-adapted tool wording.
+				t.Cleanup(func() { drainMCPBackground(t) })
 				rendered, release, err := hostedRenderServer(env, base.root, render, key)
 				if err != nil {
 					t.Fatal(err)
@@ -924,6 +943,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 		env := makeEnv(noDelegates, wsagent.PermissionReadOnly)
 		for _, scheme := range []string{"", wsagent.ToolNameSchemeSanitize} {
 			render := HostedRender{Harness: wsagent.BackendAgy, ToolNameScheme: scheme, WorkerForwards: true}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			block, err := RenderWorkerToolCatalog(env, base.root, render, key)
 			if err != nil {
 				t.Fatal(err)
@@ -944,6 +964,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 	t.Run("explicit-render roleDelegate review-handler sees allowed agent tools adapted for worker", func(t *testing.T) {
 		env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionWorkdirWrite)
 		render := HostedRender{Harness: wsagent.BackendClaude, WorkerForwards: true}
+		t.Cleanup(func() { drainMCPBackground(t) })
 		block, err := RenderWorkerToolCatalog(env, base.root, render, key)
 		if err != nil {
 			t.Fatal(err)
@@ -964,6 +985,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 				t.Fatalf("review-handler catalog missing %q:\n%s", want, block)
 			}
 		}
+		t.Cleanup(func() { drainMCPBackground(t) })
 		rendered, release, err := hostedRenderServer(env, base.root, render, key)
 		if err != nil {
 			t.Fatal(err)
@@ -988,6 +1010,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 
 	t.Run("lead render strips WorkerForwards", func(t *testing.T) {
 		env := makeEnv(wsagent.AgentWSTools, wsagent.PermissionReadOnly)
+		t.Cleanup(func() { drainMCPBackground(t) })
 		s, release, err := hostedRenderServer(env, base.root, HostedRender{Harness: wsagent.BackendClaude, WorkerForwards: true}, parent, true)
 		if err != nil {
 			t.Fatal(err)

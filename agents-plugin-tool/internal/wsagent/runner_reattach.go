@@ -296,6 +296,16 @@ func (c *conv) checkReattach() {
 		}
 	}
 	if !listed {
+		if hp.HolderKilled() {
+			// This daemon's kill is always paired with a Fatal on the stream
+			// (streamProcess.feed or holderChild's oversized-line path). Let
+			// the normal fatal / handleACPDeadSession path settle it; processGone
+			// would detach the stream and drop that pending Fatal.
+			c.rejoinIncompleteSince = time.Time{}
+			c.rejoinIncompleteLogged = false
+			c.rejoinIncompleteTimeoutLogged = false
+			return
+		}
 		if incompleteCensusCoversHolder(id, c.rec.HostPID, inventory, c.r.opts.Alive) {
 			// An incomplete census covering this holder's group cannot yet
 			// prove absence: wait up to workerRejoinIncompleteWait before

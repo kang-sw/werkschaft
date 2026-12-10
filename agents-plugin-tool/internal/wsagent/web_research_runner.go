@@ -529,10 +529,12 @@ func (r *Runner) executeWebResearch(j *webResearchJob, req WebResearchRequest, t
 		system += "\n" + PlaybookWebResearchOnlyMarker
 	}
 	spec := StartSpec{
-		Ephemeral: true, WebResearchOnly: true, PermissionLevel: PermissionReadOnly,
+		lookPath:       r.lookPathFn(),
+		binaryResolver: r.harnessResolver(),
+		Ephemeral:      true, WebResearchOnly: true, PermissionLevel: PermissionReadOnly,
 		Root: scratch, Cwd: scratch, Model: target.Binding.Model,
 		Provider: target.Binding.Provider, Effort: target.Binding.Effort,
-		SystemPrompt: system, Env: environ(),
+		SystemPrompt: system, Env: r.environ(),
 		sessionConfig: func() (wsconfig.Options, wsconfig.SessionReader, string) {
 			reader, _ := r.opts.Keys.(wsconfig.SessionReader)
 			return req.Caller.Config, reader, req.Caller.PolicyKey

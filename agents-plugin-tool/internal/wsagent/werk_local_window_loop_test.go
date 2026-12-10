@@ -14,6 +14,7 @@ import (
 )
 
 func TestWerkLocalWindowColdStartAndModelChange(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready before first response", "slow probe", "opaque proxy"} {
 		t.Run(mode, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})

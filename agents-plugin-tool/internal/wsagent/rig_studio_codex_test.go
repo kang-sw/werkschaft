@@ -6,6 +6,7 @@ import (
 )
 
 func TestRigStudioCodexApprovalCorrelation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rec := Record{Root: root, CompanionRole: companionRoleRigStudio}
 	m := &codexMapper{rigStudio: true}
@@ -47,6 +48,7 @@ func TestRigStudioCodexApprovalCorrelation(t *testing.T) {
 }
 
 func TestRigStudioCodexApprovalRewriteIsRoleScoped(t *testing.T) {
+	t.Parallel()
 	for _, studio := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordinary", true: "studio"}[studio], func(t *testing.T) {
 			r := newCodexRun("s")

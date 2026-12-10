@@ -154,6 +154,7 @@ func TestMissingNativeSessionStillRefusesReleasedCheckout(t *testing.T) {
 }
 
 func TestMissingNativeSessionClassifiers(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/codex-0.160.0-resume.jsonl")
 	if err != nil {
 		t.Fatal(err)

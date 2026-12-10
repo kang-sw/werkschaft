@@ -1,11 +1,11 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,6 +14,7 @@ import (
 )
 
 func TestPermissionHTTPSelection(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	for _, v := range []viewer{lanBrowser, localClient} {
 		before := permissionHTTPFiles(t, h.dir)
@@ -64,6 +65,7 @@ func TestPermissionHTTPSelection(t *testing.T) {
 }
 
 func TestPermissionHTTPInvalidZeroWrites(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	// Compare request writes after startup settles, with the periodic
 	// snapshot writer deferred until after the test.
@@ -138,6 +140,7 @@ func permissionHTTPFiles(t *testing.T, root string) map[string]string {
 }
 
 func TestPermissionHTTPFilesZeroWritesIgnoresOnlyLockSidecars(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions", "test-session")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -169,6 +172,7 @@ func TestPermissionHTTPFilesZeroWritesIgnoresOnlyLockSidecars(t *testing.T) {
 }
 
 func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	before := permissionHTTPFiles(t, h.dir)
 	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "read-only"})
@@ -202,6 +206,7 @@ func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
 }
 
 func TestPermissionHTTPWorkerControl(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.opts.heartbeat = time.Hour
 	// The worker has ws tools; satisfy its capability attachment check
@@ -256,6 +261,7 @@ func TestPermissionHTTPWorkerControl(t *testing.T) {
 }
 
 func TestPermissionSupport(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		h := newLeadHarness(t)
 		if enabled {
@@ -303,6 +309,17 @@ func TestPermissionPinnedRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exact fixture declarations always compile; compare with Git when available.
+	cmd := legacyHarnessCommand(t, "router", "TestPinned")
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "PERMISSION_PREFLIGHT="+string(preflight))
+	output, err := cmd.CombinedOutput()
+	t.Logf("pinned router:\n%s", output)
+	if err != nil || bytes.Contains(output, []byte("no tests to run")) || !bytes.Contains(output, []byte("--- PASS: TestPinned")) {
+		t.Fatalf("pinned router: %v\n%s", err, output)
+	}
+}
+
+func routerLegacySource() (string, error) {
+	var b legacySourceBuilder
 	source := `package permissionlegacy
 import (
  "encoding/json"
@@ -337,7 +354,7 @@ func(r *Runner) Create(string,string)(State,error){r.creates++;return State{},ni
 func(r *Runner) SetSettings(string,*string,*string)(State,error){r.settings++;return State{},nil}
 func(r *Runner) serveToken(http.ResponseWriter,*http.Request,string){panic("unexpected token")}
 `
-	source += permissionLegacyDeclarations(t, "wsagent/http.go", "createRequest", "sendRequest", "settingsRequest", "leadRequest", "approvalRequest", "interruptAnswer", "serve", "leadControl", "leadMove", "writeAllowed", "decode", "writeAnswer")
+	source += b.permissionLegacyDeclarations("wsagent/http.go", "createRequest", "sendRequest", "settingsRequest", "leadRequest", "approvalRequest", "interruptAnswer", "serve", "leadControl", "leadMove", "writeAllowed", "decode", "writeAnswer")
 	source += `func TestPinned(t *testing.T){
  r:=&Runner{}
  r.opts.Trusted=func(*http.Request)(bool,bool){return true,true}
@@ -373,13 +390,5 @@ func(r *Runner) serveToken(http.ResponseWriter,*http.Request,string){panic("unex
  entries,err:=os.ReadDir(dir);if err!=nil||len(entries)!=0 {t.Fatalf("files: %v %v",entries,err)}
 }
 `
-	dir := permissionLegacyPackage(t, source)
-	cmd := exec.Command("go", "test", "-mod=readonly", ".", "-v", "-count=1", "-run", "^TestPinned$")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "PERMISSION_PREFLIGHT="+string(preflight))
-	output, err := cmd.CombinedOutput()
-	t.Logf("pinned router:\n%s", output)
-	if err != nil {
-		t.Fatalf("pinned router: %v", err)
-	}
+	return source, b.err
 }

@@ -317,6 +317,7 @@ func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
 }
 
 func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -437,6 +438,7 @@ func (c *testPipeChild) kill()                {}
 func (c *testPipeChild) stop(<-chan struct{}) {}
 
 func TestClaudeProcessSteerCompactionConcurrentAndClosedPipeSafety(t *testing.T) {
+	t.Parallel()
 	ch := &testPipeChild{}
 	sp := newStreamProcess(nil, claudeProtocol{})
 	sp.child = ch
@@ -486,6 +488,7 @@ func TestClaudeProcessSteerCompactionConcurrentAndClosedPipeSafety(t *testing.T)
 }
 
 func TestClaudeAutoCompactWindowBackstopCompatibility(t *testing.T) {
+	t.Parallel()
 	adv, err := wsconfig.ParseThreshold(wsconfig.CompactionDefaults["compaction.worker_advisory"])
 	if err != nil {
 		t.Fatal(err)
@@ -532,6 +535,7 @@ func (p *werkDurableSteerTestProc) submitSteer(_ string, s durableSteer) error {
 }
 
 func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *testing.T) {
+	t.Parallel()
 	if BuiltinBackendRegistrations()[BackendWerk].Lifecycle.NoWorkerCompactionSteer {
 		t.Fatal("Werk must have NoWorkerCompactionSteer=false")
 	}

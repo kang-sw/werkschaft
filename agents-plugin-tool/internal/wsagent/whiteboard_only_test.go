@@ -19,6 +19,7 @@ import (
 )
 
 func TestUserOriginEntryExcludesSystemWrites(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		entry wsinbox.Entry
@@ -45,6 +46,7 @@ func TestUserOriginEntryExcludesSystemWrites(t *testing.T) {
 }
 
 func TestFoldWhiteboardOnly(t *testing.T) {
+	t.Parallel()
 	user := QueuedInput{User: true}
 	flagged := QueuedInput{User: true, WhiteboardFirst: true}
 	system := QueuedInput{}
@@ -72,6 +74,7 @@ func TestFoldWhiteboardOnly(t *testing.T) {
 }
 
 func TestBriefAckThreshold(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		reply string
@@ -93,6 +96,7 @@ func TestBriefAckThreshold(t *testing.T) {
 }
 
 func TestPassiveAdvisoryIsOneShotAndDeduplicated(t *testing.T) {
+	t.Parallel()
 	var p passiveInput
 	p.putAdvisory(1, "first", 0, false)
 	p.putAdvisory(1, "second", 0, false)
@@ -153,6 +157,7 @@ func TestPassiveAdvisoryIsOneShotAndDeduplicated(t *testing.T) {
 }
 
 func TestTurnInputStickyWhiteboardOnlyAndAdvisory(t *testing.T) {
+	t.Parallel()
 	lead := &conv{rec: Record{Lead: true, Backend: BackendClaude, WhiteboardOnly: true}}
 	if got := lead.turnInput("wake", false); !strings.Contains(got, whiteboardFirstDirective) {
 		t.Fatalf("a sticky whiteboard-only lead's wake turn lost the directive: %q", got)
@@ -177,6 +182,7 @@ func TestTurnInputStickyWhiteboardOnlyAndAdvisory(t *testing.T) {
 }
 
 func TestSteerWithDirectiveFollowsStickyState(t *testing.T) {
+	t.Parallel()
 	lead := &conv{rec: Record{Lead: true, WhiteboardOnly: true}}
 	system := wsinbox.Record{Entry: wsinbox.Entry{Parts: []string{"exec done"}, EventID: "e"}}
 	if got := lead.steerWithDirective("text", []wsinbox.Record{system}); !strings.Contains(got, whiteboardFirstDirective) {
@@ -250,6 +256,7 @@ func (r *wbRig) inputs() int { return len(r.userInputs(r.holder)) }
 var longReply = strings.Repeat("A long plain-text explanation of the work. ", 8)
 
 func TestWhiteboardOnlyStaysStickyAcrossWakeTurns(t *testing.T) {
+	t.Parallel()
 	r := newWBRig(t)
 
 	in := r.say("record it on the board", true)
@@ -307,6 +314,7 @@ func TestWhiteboardOnlyStaysStickyAcrossWakeTurns(t *testing.T) {
 }
 
 func TestWhiteboardOnlyStickyStateSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	r := newWBRig(t)
 	r.say("wb please", true)
 	r.rev.Add(1)
@@ -320,6 +328,7 @@ func TestWhiteboardOnlyStickyStateSurvivesRestart(t *testing.T) {
 }
 
 func TestWhiteboardOnlyNudgeStagesOnceAndCostsNoTurn(t *testing.T) {
+	t.Parallel()
 	r := newWBRig(t)
 
 	r.say("explain the design", true)
@@ -366,6 +375,7 @@ func renderOnce(p *passiveInput) string {
 }
 
 func TestWhiteboardOnlyNudgeSkipsShortAcksAndOtherModes(t *testing.T) {
+	t.Parallel()
 	r := newWBRig(t)
 
 	r.say("quick one", true)
@@ -401,6 +411,7 @@ func TestWhiteboardOnlyNudgeSkipsShortAcksAndOtherModes(t *testing.T) {
 }
 
 func TestWhiteboardOnlyNudgeNeedsAnObservedTurnStartAndHook(t *testing.T) {
+	t.Parallel()
 	// No hook: nothing to compare, nothing staged.
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
@@ -430,6 +441,7 @@ func (s *spyRevisionKeyStore) Root(string) (string, bool) {
 }
 
 func TestBoardRevisionZeroIO(t *testing.T) {
+	t.Parallel()
 	spy := &spyRevisionKeyStore{}
 	var gotRoot, gotKey string
 	r := &Runner{opts: Options{
@@ -474,6 +486,7 @@ func TestBoardRevisionZeroIO(t *testing.T) {
 }
 
 func TestLANBrowserCanEnableAndClearStickyWhiteboardOnly(t *testing.T) {
+	t.Parallel()
 	r := newWBRig(t)
 	sendLAN := func(text string, wb bool) string {
 		t.Helper()
@@ -550,6 +563,7 @@ func TestLANBrowserCanEnableAndClearStickyWhiteboardOnly(t *testing.T) {
 }
 
 func TestIdleBoardRevisionChangeDropsStaleAdvisory(t *testing.T) {
+	t.Parallel()
 	var rev atomic.Uint64
 	rev.Store(5)
 	r := &Runner{opts: Options{
@@ -587,6 +601,7 @@ func TestIdleBoardRevisionChangeDropsStaleAdvisory(t *testing.T) {
 }
 
 func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *testing.T) {
+	t.Parallel()
 	t.Run("non-durable resume and lazy restart restore", func(t *testing.T) {
 		backend := &wsCompactBackend{}
 		r := NewRunner(Options{
@@ -596,13 +611,13 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 					Backend: backend,
 				},
 			},
-			Keys:          &spyRevisionKeyStore{},
-			LeadKeys:      &fakeLeadKeys{},
-			Holders:       newFakeHolders(t),
+			Keys:     &spyRevisionKeyStore{},
+			LeadKeys: &fakeLeadKeys{},
+			Holders:  newFakeHolders(t),
 			RestoreBundle: func(_, _, wsKey string, cause RestoreCause, _ []AgentChild) (string, error) {
 				return "<ws-restore cause=\"" + string(cause) + "\">" + wsKey + "</ws-restore>", nil
 			},
-			Now:           time.Now,
+			Now: time.Now,
 		})
 		r.SetEndpoint("http://127.0.0.1:1")
 		r.Start(nil)
@@ -730,6 +745,7 @@ func (p *failingDurableProc) submitTurn(id, text string, steers []durableSteer, 
 }
 
 func TestDurableTurnRetryDoesNotDoubleDeliverAdvisory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionDir := wsdashboard.SessionDir(dir, "leadretry")
 	inbox := wsinbox.Dir(sessionDir)
@@ -811,6 +827,7 @@ func TestDurableTurnRetryDoesNotDoubleDeliverAdvisory(t *testing.T) {
 }
 
 func TestCreateLeadWhiteboardFirst(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	boolPtr := func(v bool) *bool { return &v }
 
@@ -980,6 +997,7 @@ func TestCreateLeadWhiteboardFirst(t *testing.T) {
 }
 
 func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.endpoint = "http://127.0.0.1:1"
 	h.start()
@@ -1066,13 +1084,13 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 
 	// Spawned child -> 403.
 	child, err := r.Spawn(SpawnSpec{
-		Profile:           AgentWorkerProfile(BackendClaude),
-		PermissionLevel:   PermissionWorkdirWrite,
+		Profile:            AgentWorkerProfile(BackendClaude),
+		PermissionLevel:    PermissionWorkdirWrite,
 		delegatedAuthority: true,
-		Root:              root,
-		Prompt:            "child",
-		Tier:              "small",
-		Parent:            &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
+		Root:               root,
+		Prompt:             "child",
+		Tier:               "small",
+		Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
 	})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
@@ -1096,6 +1114,7 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 }
 
 func TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.endpoint = "http://127.0.0.1:1"
 	h.start()
@@ -1140,6 +1159,7 @@ func TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree(t *testing.
 }
 
 func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.endpoint = "http://127.0.0.1:1"
 	h.start()
@@ -1219,6 +1239,7 @@ func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t 
 }
 
 func TestBeginTurnClearsBoardRevisionWhenQuietReplayingOrWrapHold(t *testing.T) {
+	t.Parallel()
 	newConv := func(t *testing.T) *conv {
 		t.Helper()
 		var rev atomic.Uint64

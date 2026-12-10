@@ -99,6 +99,7 @@ func agyModes(t *testing.T, h *leadHarness, holder string) []string {
 // with an empty reply. Live mode changes and in-stream reports return to
 // default; the saved preference stays on record.
 func TestAgyCutoverDefaultModeRejectOnceAndTurnEndInstruction(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "auto"}).ID
@@ -166,6 +167,7 @@ func TestAgyCutoverDefaultModeRejectOnceAndTurnEndInstruction(t *testing.T) {
 // allows its other requests; a run_command request waiting when the mode
 // moves to bypass is refused, never allowed.
 func TestAgyCutoverBypassStillRefusesRunCommand(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "bypass"}).ID
@@ -187,6 +189,7 @@ func TestAgyCutoverBypassStillRefusesRunCommand(t *testing.T) {
 // say) warns and owes the same single instruction; an announcement alone,
 // or a refused call's empty failure, is no evidence.
 func TestAgyCutoverUnrequestedCommandWarnsAndInstructsOnce(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -233,6 +236,7 @@ func TestAgyCutoverUnrequestedCommandWarnsAndInstructsOnce(t *testing.T) {
 
 // A cutover agy mapper does not track run_command as a background shell.
 func TestAgyCutoverMapperSkipsBackgroundTracking(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	m.cutover = true
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
@@ -257,6 +261,7 @@ func TestAgyCutoverMapperSkipsBackgroundTracking(t *testing.T) {
 // turn's empty reply is not its report: the parent hears from the worker
 // once the turn the instruction starts ends.
 func TestAgyCutoverWorkerRefusesRunCommandAndHoldsItsReport(t *testing.T) {
+	t.Parallel()
 	h, got, _, holder := startAgyCutoverWorker(t, nil)
 
 	// Worker auto-approval answers an ordinary request...
@@ -323,6 +328,7 @@ func startAgyCutoverWorker(t *testing.T, setup func(*leadHarness, *agyFake)) (*l
 // A model that keeps calling run_command after its instructions is not
 // prompted again past the cap: the turn past it reports to the parent.
 func TestAgyCutoverInstructionsAreCapped(t *testing.T) {
+	t.Parallel()
 	h, got, _, holder := startAgyCutoverWorker(t, nil)
 	for turn := 0; turn <= cutoverInstructionCap; turn++ {
 		rpc, call := fmt.Sprintf("r%d", turn), fmt.Sprintf("k%d", turn)
@@ -349,6 +355,7 @@ func TestAgyCutoverInstructionsAreCapped(t *testing.T) {
 // that opens in another mode (a resumed one's last) is returned to it at
 // launch, and an in-stream move away from it is undone.
 func TestAgyCutoverWorkerRunsInNativeDefault(t *testing.T) {
+	t.Parallel()
 	h, _, _, holder := startAgyCutoverWorker(t, func(_ *leadHarness, f *agyFake) { f.openMode = "auto" })
 	// The launch sets default; the session's own open report of auto may
 	// set it once more.
@@ -369,6 +376,7 @@ func TestAgyCutoverWorkerRunsInNativeDefault(t *testing.T) {
 // rejoined process in native default whatever mode was saved, and sends
 // the turn's instruction once.
 func TestAgyCutoverRefusesAReplayedRequestAtRejoin(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "plan"}).ID
@@ -405,6 +413,7 @@ func (h *leadHarness) idleOrQuiet(id string) { h.quiesce(id) }
 // process (the daemon went down between the two) is sent at the rejoin:
 // the process does not wait on it forever.
 func TestAgyCutoverResendsARecordedRefusalAtRejoin(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -442,6 +451,7 @@ func TestAgyCutoverResendsARecordedRefusalAtRejoin(t *testing.T) {
 // A denial never picks reject_always: a request that offers no reject_once
 // gets no answer.
 func TestAgyDenialNeverPicksRejectAlways(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	line := `{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"agy-s1","toolCall":{"toolCallId":"k9","name":"run_command","title":"ls","args":{"CommandLine":"ls"}},"options":[{"optionId":"allow","kind":"allow_once"},{"optionId":"never","kind":"reject_always"}]},"id":"9"}`
@@ -467,6 +477,7 @@ func TestAgyDenialNeverPicksRejectAlways(t *testing.T) {
 // running turn) clears it as a turn's drain does, so the worker's report
 // is not held for a turn that never comes.
 func TestAgyCutoverInstructionHoldEndsWhenItIsTakenBack(t *testing.T) {
+	t.Parallel()
 	h, _, id, _ := startAgyCutoverWorker(t, nil)
 	c := h.runner.conv(id)
 	var rec Record
@@ -491,6 +502,7 @@ func TestAgyCutoverInstructionHoldEndsWhenItIsTakenBack(t *testing.T) {
 // themselves and only signal the inbox: a queued instruction removed that
 // way ends the hold too, while one still held keeps it.
 func TestAgyCutoverInstructionHoldEndsWhenTheDashboardRemovesIt(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"cancel", "interrupt"} {
 		t.Run(route, func(t *testing.T) {
 			h, _, id, _ := startAgyCutoverWorker(t, nil)
@@ -566,6 +578,7 @@ func agyPermissionRequest(rpcID, callID, name, kind string, args map[string]any)
 // requests (edits, reads, MCP calls), and still prompts on the dashboard for
 // ws/exec calls via ApproveExec.
 func TestAgyCutoverAutoModeApprovesNonExecAndPromptsWsExec(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "auto"}).ID
@@ -616,6 +629,7 @@ func TestAgyCutoverAutoModeApprovesNonExecAndPromptsWsExec(t *testing.T) {
 // prefix dirs), edits with missing paths, and non-edit requests still prompt,
 // while run_command is still rejected.
 func TestAgyCutoverAcceptEditsApprovesInRootEditsOnly(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "accept-edits"}).ID
@@ -666,6 +680,7 @@ func TestAgyCutoverAcceptEditsApprovesInRootEditsOnly(t *testing.T) {
 }
 
 func TestPathWithinRootOS(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		target  string
@@ -702,6 +717,7 @@ func TestPathWithinRootOS(t *testing.T) {
 // each step while leaving ineligible ACP prompts and pending ws/exec prompts
 // untouched.
 func TestAgyCutoverLiveSetPermissionModeDrainsEligiblePending(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyCutoverHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
@@ -764,6 +780,7 @@ func TestAgyCutoverLiveSetPermissionModeDrainsEligiblePending(t *testing.T) {
 // while leaving cutover leads with agy.prefer_native_subagent=true (default)
 // undisturbed.
 func TestAgyCutoverInvokeSubagentPolicy(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(agyExecCutoverInstruction, "invoke_subagent") {
 		t.Fatalf("agyExecCutoverInstruction lacks invoke_subagent prohibition: %q", agyExecCutoverInstruction)
 	}

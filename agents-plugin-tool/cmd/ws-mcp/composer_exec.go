@@ -21,8 +21,10 @@ type composerExec struct {
 }
 
 // composerRunner is the runner side the composer launch reads: the open
-// hosted lead's own target, and the passive hand-off of a result.
+// hosted lead's own target, compaction window and result delivery.
 type composerRunner interface {
+	CompactionCount(id string) (int, bool)
+	AdmitCompletion(id string, gen uint64, eventID, text string) (wsagent.CompletionOutcome, error)
 	ComposerOpen(id string) (uint64, error)
 	ComposerRoot(id string) (wsagent.ExecOwner, string, error)
 	ComposerTarget(id string) (wsagent.ComposerTarget, error)
@@ -32,6 +34,26 @@ type composerRunner interface {
 // Open is the live authority of the dashboard's private command routes: the
 // open generation of an open hosted lead, read from the runner's memory.
 func (c composerExec) Open(replyID string) (uint64, error) { return c.runner.ComposerOpen(replyID) }
+
+func (c composerExec) CompactionCount(replyID string) (int, bool) {
+	return c.runner.CompactionCount(replyID)
+}
+
+func (c composerExec) Wake(replyID string, gen uint64, eventID, text string) (wsdashboard.ComposerWake, error) {
+	out, err := c.runner.AdmitCompletion(replyID, gen, eventID, text)
+	if err != nil {
+		return wsdashboard.ComposerWakeSuppressed, err
+	}
+	switch out {
+	case wsagent.CompletionAccepted:
+		return wsdashboard.ComposerWakeAccepted, nil
+	case wsagent.CompletionDuplicate:
+		return wsdashboard.ComposerWakeDuplicate, nil
+	case wsagent.CompletionDeferred:
+		return wsdashboard.ComposerWakeDeferred, nil
+	}
+	return wsdashboard.ComposerWakeSuppressed, nil
+}
 
 func (c composerExec) Root(replyID string) (string, uint64, error) {
 	owner, root, err := c.runner.ComposerRoot(replyID)
@@ -78,6 +100,12 @@ func (c composerExec) Launch(ctx context.Context, drain <-chan struct{}, req wsd
 	launch.Origin = execjob.OriginUser
 	gen := target.Owner.Gen
 	launch.OnConvert = func(v execjob.HostedView) error {
+		// Publish an alert's RAM mapping before its receipt or any completion
+		// notice. The hook reports nothing to the owner and cannot refuse the
+		// conversion; only PassiveHand's all-or-nothing refusal returns below.
+		if req.OnConvert != nil {
+			req.OnConvert(v.ID)
+		}
 		// The id is visible in the lead's pending input before the job
 		// can owe its completion notice; a refusal is returned, and the
 		// ordinary notice carries the id instead. PassiveHand checks and
@@ -231,8 +259,10 @@ func composerJob(v execjob.HostedView) wsdashboard.ComposerJob {
 }
 
 var (
-	_ wsdashboard.ComposerExecService = composerExec{}
-	_ wsdashboard.ExecJobsService     = composerExec{}
-	_ wsdashboard.ExecTreeService     = composerExec{}
-	_ execDescendantRunner            = (*wsagent.Runner)(nil)
+	_ wsdashboard.ComposerExecService      = composerExec{}
+	_ wsdashboard.ComposerWaker            = composerExec{}
+	_ wsdashboard.ComposerCompactionReader = composerExec{}
+	_ wsdashboard.ExecJobsService          = composerExec{}
+	_ wsdashboard.ExecTreeService          = composerExec{}
+	_ execDescendantRunner                 = (*wsagent.Runner)(nil)
 )

@@ -64,6 +64,7 @@ func (p *restoreProbe) snapshot() []restoreProbeCall {
 // Idle leads and finished workers keep restart restore lazy until real
 // input arrives. The lead keeps its holder; the worker sleeps at shutdown.
 func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
+	t.Parallel()
 	probe := &restoreProbe{state: "stale"}
 	h := newLeadHarness(t)
 	// The fixture launches workers with stdio MCP, whose route a restart
@@ -184,6 +185,7 @@ func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
 }
 
 func TestRestartRestoreActiveRejoinWaitsForNextInput(t *testing.T) {
+	t.Parallel()
 	probe := &restoreProbe{state: "active"}
 	h := newLeadHarness(t)
 	h.opts.RestoreBundle = probe.render
@@ -228,6 +230,7 @@ func TestRestartRestoreActiveRejoinWaitsForNextInput(t *testing.T) {
 // A worker still running at rejoin keeps its holder when it later settles.
 // Its idle kick must keep restore pending until the next actual mail.
 func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	var allowed []string
@@ -298,6 +301,7 @@ func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
 // Reproduce replayDone winning the race with signalMail: mail still lives
 // solely in LeadMail, absent from the record and inbox when kick runs.
 func TestRestartRestoreWaitsForUnclaimedMail(t *testing.T) {
+	t.Parallel()
 	probe := &restoreProbe{state: "unclaimed-mail"}
 	h := newLeadHarness(t)
 	h.opts.RestoreBundle = probe.render
@@ -330,6 +334,7 @@ func TestRestartRestoreWaitsForUnclaimedMail(t *testing.T) {
 }
 
 func TestRestartRestorePrecedesQueuedInputAndExcludesScanSpawn(t *testing.T) {
+	t.Parallel()
 	probe := &restoreProbe{state: "restart-order"}
 	h := newLeadHarness(t)
 	h.opts.RestoreBundle = probe.render
@@ -408,6 +413,7 @@ func TestRestartRestoreSleepingSessionWaitsForWake(t *testing.T) {
 }
 
 func TestRestartRestoreSupersedesLeadSessionState(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.start()
 	id, holder := h.runLead("one")
@@ -433,6 +439,7 @@ func TestRestartRestoreSupersedesLeadSessionState(t *testing.T) {
 }
 
 func TestRestoreProviderFailureInjectsKeyBearingDiagnostic(t *testing.T) {
+	t.Parallel()
 	probe := &restoreProbe{state: "partial state must not appear"}
 	probe.setError(errors.New("fixture provider unavailable"))
 	h := newLeadHarness(t)
@@ -524,6 +531,7 @@ func TestRestoreBundleT0UsesNoPersistedShapeAcrossNewOldNewStart(t *testing.T) {
 }
 
 func TestRecoveryRestartMailProjectionDeliveredOnce(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	body := strings.Repeat("unread 日本語 </mail></ws-restore> message ", 15) + "end"
 	stamp := "2026-12-01T00:00:00Z"
@@ -576,6 +584,7 @@ func TestRecoveryRestartMailProjectionDeliveredOnce(t *testing.T) {
 }
 
 func TestRecoveryInstalledWhiteboardGuidance(t *testing.T) {
+	t.Parallel()
 	const full = "# Manual\n### Whiteboard\n<wb:topic name=\"x\"><wb:panel name=\"state\" recap=\"x\">guidance</wb:panel></wb:topic>"
 	const card = "<ws-restore>\n<session-state>\n## Session State\n\n### Whiteboard XML Quick-Card\n- fallback guidance\n\n### Todos\n- task\n</session-state>\n</ws-restore>"
 	for _, tc := range []struct {

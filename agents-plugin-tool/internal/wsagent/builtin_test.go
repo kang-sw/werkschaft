@@ -17,6 +17,7 @@ import (
 // Claude, the Agent tool alone), and names the embedded instruction text,
 // never a file under the root.
 func TestBuiltinSupportProfilesResolve(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	root := t.TempDir()
 	for name, backend := range map[string]string{SupportProfileClaude: BackendClaude} {
@@ -63,6 +64,7 @@ func TestBuiltinSupportProfilesResolve(t *testing.T) {
 // TestBuiltinAgentWorkerProfiles: each worker harness has an internal
 // agent-worker profile with the common ws tools and any backend additions.
 func TestBuiltinAgentWorkerProfiles(t *testing.T) {
+	t.Parallel()
 	for backend, tools := range map[string][]string{BackendClaude: AgentClaudeTools, BackendAgy: nil, BackendCodex: nil, BackendWerk: nil, BackendPiRPC: nil} {
 		name := AgentWorkerProfile(backend)
 		rp, err := ResolveProfile(testConfig(t), t.TempDir(), name)
@@ -101,6 +103,7 @@ func TestBuiltinAgentWorkerProfiles(t *testing.T) {
 // stays off the session index, and starts claude in the default permission
 // mode; a user may not define a lead profile in a repository's config.
 func TestBuiltinLeadProfilesResolve(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	root := t.TempDir()
 	for backend, name := range map[string]string{BackendClaude: LeadProfileClaude, BackendCodex: LeadProfileCodex, BackendAgy: LeadProfileAgy, BackendWerk: LeadProfileWerk, BackendPiRPC: LeadProfilePiRPC} {
@@ -164,6 +167,7 @@ func builtinProfile(t *testing.T, name string) Profile {
 // TestBuiltinSupportProfileOverriddenWhole: a global profile of the same
 // name replaces the builtin one with no field merge.
 func TestBuiltinSupportProfileOverriddenWhole(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), map[string]string{
 		ProfilePrefix + SupportProfileClaude: `{"backend":"claude","model":"sonnet","ws_tools":["tracker.query"],"instructions":"builtin:tracker-support"}`,
@@ -181,6 +185,7 @@ func TestBuiltinSupportProfileOverriddenWhole(t *testing.T) {
 }
 
 func TestParseProfileRefusesUnknownBuiltinInstructions(t *testing.T) {
+	t.Parallel()
 	_, err := ParseProfile(json.RawMessage(`{"backend":"claude","instructions":"builtin:nope"}`))
 	if err == nil || !strings.Contains(err.Error(), "builtin:nope") || !strings.Contains(err.Error(), "tracker-support") {
 		t.Fatalf("an unknown builtin text should be refused naming the known ones, got %v", err)
@@ -191,6 +196,7 @@ func TestParseProfileRefusesUnknownBuiltinInstructions(t *testing.T) {
 // support profile starts with the embedded text and the session key in its
 // instruction file, though its root holds no instruction file.
 func TestSupportConversationComposesBuiltinText(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, nil)
 	profile := SupportProfileClaude
 	if suiteBackend == BackendPi {
@@ -216,6 +222,7 @@ func TestSupportConversationComposesBuiltinText(t *testing.T) {
 }
 
 func TestLeadDefaultPermissionModes(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{LeadProfileClaude: "auto", LeadProfileCodex: "danger-full-access", LeadProfileAgy: "bypass", LeadProfileWerk: "full-access", LeadProfilePiRPC: ""} {
 		if got := builtinProfile(t, name).PermissionMode; got != want {
 			t.Errorf("%s mode = %q, want %q", name, got, want)
@@ -224,6 +231,7 @@ func TestLeadDefaultPermissionModes(t *testing.T) {
 }
 
 func TestCodexOmittedLeadModeOnlyDefaultsNewSessions(t *testing.T) {
+	t.Parallel()
 	for _, session := range []string{"", "saved"} {
 		sandbox, policy, err := codexStartMode(StartSpec{Lead: &LeadSpec{}, SessionID: session})
 		wantSandbox, wantPolicy := "danger-full-access", "never"

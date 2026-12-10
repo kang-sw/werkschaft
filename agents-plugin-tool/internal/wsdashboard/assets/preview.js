@@ -2,6 +2,97 @@
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   if (!cards) return;
   var KIND = "preview", hooks = {}, lastRenderDiff = null, sessionEpoch = 0, sessionActive = true, panes = [], globalPreviews = [];
+  var unloadAllowed = false, beforeUnloadBound = false;
+  var MEDIA_OR_FRAME_KINDS = { image: true, video: true, audio: true, pdf: true, frame: true };
+  var EYE_READONLY_REASONS = {
+    outside_file: true, too_large: true, binary: true, git_path: true,
+    sensitive_path: true, startup_guard: true, symlink_escape: true,
+    remote_viewer: true, attachment: true, readonly_fs: true
+  };
+  var READONLY_REASON_KEYS = {
+    remote_viewer: "js.preview.edit.ro.remote_viewer",
+    outside_file: "js.preview.edit.ro.outside_file",
+    attachment: "js.preview.edit.ro.attachment",
+    git_path: "js.preview.edit.ro.git_path",
+    sensitive_path: "js.preview.edit.ro.sensitive_path",
+    startup_guard: "js.preview.edit.ro.startup_guard",
+    symlink_escape: "js.preview.edit.ro.symlink_escape",
+    too_large: "js.preview.edit.ro.too_large",
+    binary: "js.preview.edit.ro.binary",
+    unsupported_kind: "js.preview.edit.ro.unsupported_kind",
+    readonly_fs: "js.preview.edit.ro.readonly_fs"
+  };
+  var PV_ICONS = {
+    "eye": '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+    "save": '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+    "rotate-ccw": '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    "alert-triangle": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
+  };
+  function pvSvg(name) {
+    return '<svg class="pv-li" viewBox="0 0 24 24" aria-hidden="true">' + (PV_ICONS[name] || "") + "</svg>";
+  }
+  function directChild(el, cls) {
+    if (!el || !el.firstElementChild) return null;
+    for (var n = el.firstElementChild; n; n = n.nextElementSibling) {
+      if (n.classList && n.classList.contains(cls)) return n;
+    }
+    return null;
+  }
+  function textMetrics(str) {
+    var lines = 1, bytes = 0;
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c === 0x0a) lines++;
+      if (c <= 0x7f) bytes++;
+      else if (c <= 0x7ff) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length &&
+        str.charCodeAt(i + 1) >= 0xdc00 && str.charCodeAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    }
+    return { lines: lines, bytes: bytes };
+  }
+  function shortSha(sha) { return sha ? String(sha).slice(0, 8) : "--------"; }
+  function formatCount(n) {
+    try { return Number(n || 0).toLocaleString(); } catch (e) { return String(n || 0); }
+  }
+  function readonlyReasonText(reason) {
+    var k = (reason && READONLY_REASON_KEYS[reason]) || "js.preview.edit.ro.generic";
+    return wsT(k);
+  }
+  function isEditAttemptKey(e) {
+    if (!e || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return false;
+    if (e.key === "Backspace" || e.key === "Delete" || e.key === "Enter") return true;
+    return typeof e.key === "string" && e.key.length === 1;
+  }
+  function isSaveShortcut(e) {
+    return !!(e && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "s");
+  }
+  function isCardDirty(st) {
+    return !!(st && !st.viewOnly && st.sourceLoaded && st.draftText !== st.baseText);
+  }
+  function isCardEditing(card) {
+    var st = card && card._pvEdit;
+    if (!st) return false;
+    return !st.viewOnly || isCardDirty(st) || !!(st.editor && doc.activeElement === st.editor);
+  }
+  function hasDirtyPreview() {
+    var list = cards.list(KIND);
+    for (var i = 0; i < list.length; i++) if (isCardDirty(list[i]._pvEdit)) return true;
+    for (var j = 0; j < globalPreviews.length; j++) if (isCardDirty(globalPreviews[j]._pvEdit)) return true;
+    return false;
+  }
+  function onBeforeUnload(e) {
+    if (unloadAllowed || !hasDirtyPreview()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  }
+  if (!beforeUnloadBound && typeof window !== "undefined" && window.addEventListener) {
+    beforeUnloadBound = true;
+    window.addEventListener("beforeunload", onBeforeUnload);
+  }
   function rid() { return root.hasAttribute("data-worktree") ? "host0" : hooks.rid || root.getAttribute("data-rid"); }
   function ridFor(card) { return card && card._global ? "host0" : rid(); }
   function isActive(card) { return card && !card._previewClosed && (card._global ? true : sessionActive); }
@@ -96,7 +187,9 @@
     if (!card._global) {
       if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
     }
-    a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: function (c) { load(c, true); } });
+    var st = !card._isPane && card._pvEdit;
+    if (st && st.showEye && st.eyeBtn) a.push(st.eyeBtn);
+    a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: function (c) { requestReload(c); } });
     return a;
   }
   function openWeb(card) {
@@ -313,10 +406,12 @@
   }
   function previewKeyNoLine(d) { return previewKey(Object.assign({}, d, { line: 0 })); }
   function resetPreviewScroll(card, d) {
-    if (!d.line && (!card.data || previewKeyNoLine(card.data) === previewKeyNoLine(d))) return;
+    if (!d.line && card.data && previewKeyNoLine(card.data) === previewKeyNoLine(d)) return;
+    var seed = cards && cards.viewRetarget ? cards.viewRetarget(card, d) : null;
     card._previewScroll = card._previewFramePending = card._previewFrameScroll = card._lastScroll = null;
     card._previewFilled = false; card._previewShownKey = null;
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
+    return seed;
   }
   function carryPreviewScroll(card, d, reload) {
     if (!d.line && (reload === true || card._previewShownKey === previewKeyNoLine(d))) {
@@ -381,8 +476,14 @@
     clearPreviewFrame(card);
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
     if (card.el && card.el.setAttribute) card.el.setAttribute("data-preview-kind", v.kind === "text" ? "code" : v.kind);
+    applyPreviewEditMeta(card, v);
     if (typeof card.paint === "function") card.paint();
     head(card, ICON[v.kind] || "file", badge(v));
+    if (card._pvEdit) {
+      syncHeaderState(card._pvEdit);
+      syncFooter(card._pvEdit);
+      syncBodyTabIndex(card._pvEdit);
+    }
     if (v.kind === "image") {
       box = mk("div", "pv-img");
       var img = mk("img");
@@ -435,10 +536,12 @@
         applyPreviewZoomGroup(zoomGrp, curZ);
       }
       card._previewZoomStep = function (dir) {
+        card._viewInput = (card._viewInput || 0) + 1;
         setFrameZoom(stepPreviewZoomVal(curZ, dir));
         persistZoom(card, false);
       };
       card._previewZoomWheel = function (deltaY, deltaMode) {
+        card._viewInput = (card._viewInput || 0) + 1;
         var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
         setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
         persistZoom(card, true);
@@ -495,7 +598,7 @@
         if (!r.ok) return r;
         if (!/\.txt$/.test(d.path)) return { ok: true, json: function () { return Promise.resolve({kind: "image", src: d.path}); } };
         return r.text().then(function (text) {
-          return { ok: true, json: function () { return Promise.resolve({kind: "text", text: text}); } };
+          return { ok: true, json: function () { return Promise.resolve({kind: "text", text: text, editable: false, readonly_reason: "attachment"}); } };
         });
       });
     }
@@ -507,6 +610,7 @@
   }
   function load(card, reload) {
     if (!isActive(card)) return;
+    resetEditState(card);
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
     if (card.el && card.el.removeAttribute) card.el.removeAttribute("data-preview-kind");
     if (typeof card.paint === "function") card.paint();
@@ -533,6 +637,10 @@
         if (v.kind && v.kind !== "none") memo.set(key, Date.now() + "\n" + text);
         else memo.delete(key);
       }
+      if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) {
+        card._pvEdit.needsPreviewRefresh = true;
+        return;
+      }
       if (text !== cached) {
         carryPreviewScroll(card, d, reload);
         draw(card, v);
@@ -540,307 +648,9 @@
     }, function (status) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       if (memo && key) memo.delete(key);
+      if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) return;
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
   }
   function isDocked(card) { return !!(card.pinned || card.convo); }
-  function slots() { return cards.list(KIND).filter(function (c) { return c.preview && !isDocked(c); }); }
-  function state(card) { return isDocked(card) ? "pinned" : card.preview ? "preview" : "open"; }
-  function changed(card) {
-    card.el.setAttribute("data-file-state", state(card));
-    var label = card.fileState;
-    if (label) {
-      label.textContent = wsT("js.preview.state.preview");
-      label.hidden = state(card) !== "preview";
-    }
-    doc.dispatchEvent(new Event("ws-file-cards"));
-  }
-  function promote(card) {
-    if (!card.preview) return;
-    card.preview = false;
-    changed(card);
-    cards.relayout();
-  }
-  function matches(card, data) {
-    return card.data.path === data.path && !card.data.out === !data.out && (card.data.root || "") === (data.root || "");
-  }
-
-  function clearBody(card) {
-    if (card.body.querySelectorAll) Array.prototype.forEach.call(card.body.querySelectorAll("video, audio"), function (media) {
-      media.pause();
-      media.removeAttribute("src");
-      media.load();
-    });
-    card.body.textContent = "";
-  }
-  function stop(card) {
-    clearTimeout(card._previewZoomTimer); card._previewZoomTimer = null;
-    card._previewClosed = true;
-    card.turn = (card.turn || 0) + 1;
-    card.mediaError = null;
-    clearPreviewFrame(card);
-    if (typeof cards !== "undefined" && cards && cards.scrollForget) cards.scrollForget(card);
-    clearBody(card);
-  }
-  cards.register(KIND, {
-    viewState: viewState, restoreView: restoreView, sized: resumeView,
-    open: function (card) {
-      card._previewClosed = false;
-      if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(card);
-      if (!card.fileState) {
-        card.preview = false;
-        card.fileState = mk("span", "pv-state");
-        card.name.parentNode.insertBefore(card.fileState, card.name.nextSibling);
-        card.el.addEventListener("dblclick", function (e) {
-          if (e.target.closest(".bc-hd") && !e.target.closest("button")) promote(card);
-        });
-      }
-      bindPreviewHostWheel(card.el, card);
-      changed(card);
-      load(card);
-    },
-    close: function (card) { stop(card); if (sessionActive) doc.dispatchEvent(new Event("ws-file-cards")); },
-    pinned: function (card) { card.preview = false; changed(card); }
-  });
-
-  function findGlobalPreview(cardOrId) {
-    if (!cardOrId) return -1;
-    for (var i = 0; i < globalPreviews.length; i++) {
-      if (globalPreviews[i] === cardOrId || (typeof cardOrId === "string" && globalPreviews[i].id === cardOrId)) return i;
-    }
-    return -1;
-  }
-  function normGlobalData(d) {
-    var out = { root: String(d && d.root || ""), path: String(d && d.path || "") };
-    if (d && +d.line > 0) out.line = Math.floor(+d.line);
-    if (d && d.zoom > 0 && d.zoom !== 1) out.zoom = normPreviewZoom(d.zoom);
-    return out;
-  }
-  function unmountGlobal(cardOrId) {
-    var i = findGlobalPreview(cardOrId);
-    if (i < 0) return false;
-    var card = globalPreviews.splice(i, 1)[0];
-    card._globalEpoch = (card._globalEpoch || 0) + 1;
-    stop(card);
-    if (card._unbindGlobalWheel) { card._unbindGlobalWheel(); card._unbindGlobalWheel = null; }
-    return true;
-  }
-  function updateGlobal(cardOrId, data) {
-    var i = findGlobalPreview(cardOrId);
-    if (i < 0) return false;
-    var card = globalPreviews[i], next = normGlobalData(data);
-    if (!next.path || (next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
-    resetPreviewScroll(card, next);
-    card.data = next;
-    card._globalEpoch = (card._globalEpoch || 0) + 1;
-    load(card);
-    return true;
-  }
-  function mountGlobal(card) {
-    if (!card || !card.body) return null;
-    if (card.id) unmountGlobal(card.id);
-    card._global = true;
-    card._previewClosed = false;
-    card._globalEpoch = (card._globalEpoch || 0) + 1;
-    card.el = card.el || card.body;
-    if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(card);
-    card.data = normGlobalData(card.data);
-    if (!card._previewScroll && card.data.zoom > 0) {
-      card._previewZoomKey = previewKey(card.data);
-      card._previewZoom = normPreviewZoom(card.data.zoom);
-      card._previewZoomRaw = card._previewZoom;
-    }
-    card._unbindGlobalWheel = bindPreviewHostWheel(card.el, card);
-    globalPreviews.push(card);
-    load(card);
-    return {
-      card: card, shown: function () { resumeView(card); },
-      reload: function () { load(card, true); },
-      update: function (data) { return updateGlobal(card, data); },
-      unmount: function () { return unmountGlobal(card); }
-    };
-  }
-
-  window.WsPreview = {
-    setup: function (h) {
-      hooks = h || {};
-      if (hooks.renderDiff) lastRenderDiff = hooks.renderDiff;
-      sessionActive = true;
-    },
-    unmount: function () {
-      sessionActive = false;
-      sessionEpoch++;
-      cards.list(KIND).forEach(stop);
-      panes.forEach(function (pane) { pane.close(true); });
-      panes = [];
-      previewFrames = previewFrames.filter(function (item) { return !!(item && item.owner && item.owner._global); });
-      answers = new WeakMap();
-      hooks = {};
-    },
-    viewState: viewState, restoreView: restoreView, resumeView: resumeView,
-    mountGlobal: mountGlobal,
-    unmountGlobal: unmountGlobal,
-    updateGlobal: updateGlobal,
-    takes: takes,
-    createPane: function (el, closed, opts) {
-      opts = opts || {};
-      var header = mk("header", "file-preview-head"), name = mk("strong"), path = mk("span", "file-preview-path");
-      var keep = mk("button", "btn", wsT("js.preview.keep")), exit = mk("button", "ibtn");
-      keep.type = exit.type = "button";
-      exit.innerHTML = cards.icon("x");
-      exit.title = wsT("js.card.close");
-      exit.setAttribute("aria-label", exit.title);
-      header.appendChild(name); header.appendChild(path);
-      (opts.leadingControls || []).forEach(function (control) { header.appendChild(control); });
-      var actionBar = opts.renderActions ? mk("span", "d-exp-acts") : null;
-      if (actionBar) header.appendChild(actionBar);
-      header.appendChild(keep); header.appendChild(exit);
-      var body = mk("div", "file-preview-body"), current = null, destroyed = false;
-      el.appendChild(header); el.appendChild(body);
-      el.hidden = true;
-      var view = {
-        kind: KIND, el: el, body: body, paint: function () {}, actions: function (items) {
-          if (!actionBar) return;
-          actionBar.textContent = "";
-          items.forEach(function (action) {
-            var button = mk("button", "ibtn"); button.type = "button";
-            button.innerHTML = cards.icon(action.icon); button.title = action.title;
-            button.setAttribute("aria-label", action.title);
-            button.onclick = function () { action.run(view); };
-            actionBar.appendChild(button);
-          });
-        },
-        title: function (v) { name.textContent = v.name; path.textContent = v.sub; path.title = v.sub; },
-        close: function () { pane.close(); }
-      };
-      if (typeof cards !== "undefined" && cards && cards.scrollTrack) cards.scrollTrack(view);
-      var unbindWheel = bindPreviewHostWheel(el, view);
-      var pane = {
-        open: function (p, o) {
-          if (!sessionActive || destroyed) return;
-          if (panes.indexOf(pane) < 0) panes.push(pane);
-          view._previewClosed = false;
-          var carried = current && current.path === p && !o?.line && previewKeyNoLine(view.data) === previewKeyNoLine({path:p, root:o && o.root}) ? viewState(view) : null;
-          current = { path: p, options: o || {} };
-          resetPreviewScroll(view, { path: p, root: o && o.root });
-          view.data = { path: p };
-          if (o && o.root) view.data.root = o.root;
-          if (o && o.line) view.data.line = o.line;
-          restoreView(view, o && o.scrollTop != null ? o : carried);
-          if (o && o.zoom > 0) {
-            view._previewZoomKey = previewKey(view.data);
-            view._previewZoom = normPreviewZoom(o.zoom);
-            view._previewZoomRaw = view._previewZoom;
-          }
-          view.mediaError = o && o.mediaError;
-          if (o && o.answer) answers.set(view.data, o.answer);
-          clearPreviewFrame(view);
-          clearBody(view);
-          el.hidden = false;
-          load(view);
-          if (opts.onOpen) opts.onOpen(current);
-        },
-        close: function (silent) {
-          if (!current) return null;
-          var previous = current, hadFocus = el.contains(doc.activeElement);
-          previous = { path: previous.path, options: Object.assign({}, previous.options) };
-          if (view._previewZoom > 0) previous.zoom = view._previewZoom;
-          delete previous.options.answer;
-          current = null;
-          view._previewClosed = true;
-          view.turn = (view.turn || 0) + 1;
-          view.mediaError = null;
-          view._previewZoom = null;
-          view._previewZoomRaw = null;
-          view._previewZoomKey = null;
-          clearPreviewFrame(view);
-          clearBody(view);
-          el.hidden = true;
-          if (closed && !silent) closed(hadFocus);
-          if (opts.onClose) opts.onClose(previous, hadFocus, silent);
-          return previous;
-        },
-        viewState: function () {
-          if (!current) return undefined;
-          var state = viewState(view);
-          return state && Object.assign({ path: current.path, root: view.data.root || "", line: view.data.line }, state);
-        },
-        resumeView: function () { resumeView(view); },
-        current: function () { return current; },
-        destroy: function () {
-          if (destroyed) return;
-          destroyed = true;
-          pane.close(true);
-          var index = panes.indexOf(pane);
-          if (index >= 0) panes.splice(index, 1);
-          if (typeof cards !== "undefined" && cards && cards.scrollForget) cards.scrollForget(view);
-          if (unbindWheel) unbindWheel();
-          keep.removeEventListener("click", onKeep);
-          exit.removeEventListener("click", onExit);
-          el.removeEventListener("keydown", onKey);
-          if (actionBar) actionBar.textContent = "";
-        }
-      };
-      function onKeep() {
-        var previous = pane.close();
-        if (previous) window.WsPreview.open(previous.path, Object.assign({}, previous.options, previous.zoom ? { keep: true, zoom: previous.zoom } : { keep: true }));
-      }
-      function onExit() { pane.close(); }
-      function onKey(e) {
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); pane.close(); }
-      }
-      keep.addEventListener("click", onKeep);
-      exit.addEventListener("click", onExit);
-      el.addEventListener("keydown", onKey);
-      return pane;
-    },
-    state: function (path, o) {
-      var data = { path: path, root: o && o.root, out: o && o.out };
-      var card = cards.list(KIND).filter(function (c) { return matches(c, data); })[0];
-      return card ? state(card) : "";
-    },
-    open: function (path, o) {
-      if (!sessionActive) return null;
-      o = o || {};
-      var data = { path: path };
-      if (o.out) data.out = true;
-      else {
-        if (o.root) data.root = o.root;
-        if (o.line > 0) data.line = o.line;
-      }
-      if (o.answer) answers.set(data, o.answer);
-      var card = cards.list(KIND).filter(function (c) {
-        return matches(c, data);
-      })[0];
-      if (card) {
-        if (o.keep) promote(card);
-        resetPreviewScroll(card, data);
-        card.data = data;
-        card.save();
-        if (card.preview && !isDocked(card)) card.bump(o.origin);
-        load(card);
-      } else if (!o.keep && (card = slots()[0])) {
-        resetPreviewScroll(card, data);
-        card.data = data;
-        card.bump(o.origin);
-        load(card);
-      } else {
-        card = cards.open(KIND, data, undefined, o.origin);
-        if (card) card.preview = !o.keep;
-      }
-      if (!card) return null;
-      if (o.zoom > 0) {
-        card._previewZoomKey = previewKey(data);
-        card._previewZoom = normPreviewZoom(o.zoom);
-        card._previewZoomRaw = card._previewZoom;
-      }
-      changed(card);
-      cards.relayout();
-      card.mediaError = o.mediaError || null;
-      card.fold(false);
-      card.show();
-      return card;
-    }
-  };
-})();

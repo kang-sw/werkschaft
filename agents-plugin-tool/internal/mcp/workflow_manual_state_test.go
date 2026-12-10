@@ -839,6 +839,7 @@ func TestHostedLeadManualAndTurnsReadSessionStateAtDelivery(t *testing.T) {
 	}
 	setAgenda("at-launch")
 	render := HostedRender{Harness: "claude", Boards: f.s.sessions.boards}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	manual, err := RenderLeadManual(os.Environ(), f.root, render, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -872,6 +873,7 @@ func TestHostedLeadManualAndTurnsReadSessionStateAtDelivery(t *testing.T) {
 	assertState(first.Text, "first-turn")
 	for _, cause := range []string{"compaction", "restart"} {
 		setAgenda(cause)
+		t.Cleanup(func() { drainMCPBackground(t) })
 		bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, cause, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -924,6 +926,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	render := HostedRender{Harness: "claude", Boards: f.s.sessions.boards}
 
 	// 1. Top-level lead with whiteboard_enabled on: quick-card appears right after ### Whiteboard topics.
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundleOn, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle (on): %v", err)
@@ -956,6 +959,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint child key: %v", err)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundleChild, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, childKey, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle (child): %v", err)
@@ -980,6 +984,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	}); strings.Contains(resp, "error") {
 		t.Fatalf("disable whiteboard_enabled: %s", resp)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundleOff, err := RenderHostedRestoreBundle(os.Environ(), rootOff, HostedRender{Harness: "claude"}, keyOff, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle (off): %v", err)
@@ -1024,6 +1029,7 @@ func TestHostedRestoreBundleRecentMailSectionAndBudget(t *testing.T) {
 
 	// Empty recv history omits <recent-mail>.
 	render := HostedRender{Harness: "claude"}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	emptyBundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.keyA, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle (empty): %v", err)
@@ -1047,6 +1053,7 @@ func TestHostedRestoreBundleRecentMailSectionAndBudget(t *testing.T) {
 	setMailboxClock(t, t0.Add(11*time.Minute))
 	mustSend(t, f.serverA, 31, f.keyA, replyB, "outgoing only message")
 
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.keyA, "restart", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle (with mail): %v", err)
@@ -1133,6 +1140,7 @@ func TestRecoveryPermanentWhiteboardAcrossHarnesses(t *testing.T) {
 	for _, harness := range []string{"claude", "codex", "pi", "agy", "werk"} {
 		t.Run(harness, func(t *testing.T) {
 			render := HostedRender{Harness: harness, Boards: f.s.sessions.boards}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			manual, err := RenderLeadManual(os.Environ(), f.root, render, f.key)
 			if err != nil {
 				t.Fatal(err)
@@ -1142,6 +1150,7 @@ func TestRecoveryPermanentWhiteboardAcrossHarnesses(t *testing.T) {
 					t.Fatalf("installed manual missing %q", want)
 				}
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, "compaction", nil)
 			if err != nil {
 				t.Fatal(err)

@@ -58,6 +58,7 @@ func TestPersistence(t *testing.T) {
 	}
 	e.ReadAt = epoch.Format(time.RFC3339Nano)
 	e.DismissedAt = e.ReadAt
+	e.DispatchedCompactionCount = -1 // No dispatch epoch: Record stores the unavailable sentinel.
 	if want.Entries[1] != e {
 		t.Fatalf("all fields: %+v", want)
 	}

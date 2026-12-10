@@ -25,6 +25,7 @@ const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled 
 // conversation, a backend with no catalog, and a role the catalog names no
 // tool for (agy's lead) get none.
 func TestSubagentSteerFollowsPolicyAndCatalog(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Backends: map[string]BackendRegistration{
 		BackendClaude: {Catalog: ClaudeCatalog()},
 		BackendCodex:  {Catalog: CodexCatalog()},
@@ -64,6 +65,7 @@ func TestSubagentSteerFollowsPolicyAndCatalog(t *testing.T) {
 // note) and no never-use line, while Claude and Codex leads keep theirs
 // byte for byte. An agy worker is outside the option (it is the lead's).
 func TestNativeFirstSteerForPreferNativeSubagentLead(t *testing.T) {
+	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	for name, reg := range regs {
 		if reg.PreferNativeSubagent != (name == BackendAgy) {
@@ -128,6 +130,7 @@ func TestNativeFirstSteerForPreferNativeSubagentLead(t *testing.T) {
 // Role-tier coverage (a role tier resolving to agy, qualified to an
 // external harness) is omitted: the base carries no role routing graph.
 func TestAgyLeadHarnessQualifiedTierStartsClaudeChild(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) {
 		claude := o.Backends[BackendClaude]
 		o.Backends[BackendAgy] = BackendRegistration{Backend: claude.Backend, LeadProfile: LeadProfileAgy, PreferNativeSubagent: true,
@@ -154,6 +157,7 @@ func TestAgyLeadHarnessQualifiedTierStartsClaudeChild(t *testing.T) {
 // the command's arguments, so the session needs no playbook.read; an empty
 // body points at that read instead.
 func TestPlaybookCommandTurnText(t *testing.T) {
+	t.Parallel()
 	got := playbookCommandTurn(wsinbox.Command{Name: "lead-run", Args: " ticket-x "}, "# Lead Run\nbody")
 	want := "The user ran the `/lead-run` command with these arguments:\n\nticket-x\n\n" +
 		"Run the `lead-run` playbook below; it is the whole playbook, so it needs no `playbook.read`.\n\n" +
@@ -179,6 +183,7 @@ func TestPlaybookCommandTurnText(t *testing.T) {
 // runs as the harness's own; the page's user entry is the typed line. The
 // list is read once per runner.
 func TestHostedLeadPlaybookCommands(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
@@ -295,6 +300,7 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 // whose catalog names its native subagent tool gets the parent return address
 // and the never-use line right after its key sentence.
 func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
 		reg.Catalog = ClaudeCatalog()
@@ -321,6 +327,7 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 // commands this runner cannot run; a backend without PlaybookCommands keeps
 // its list as it is.
 func TestPlaybookCommandsFailedReadOffersNone(t *testing.T) {
+	t.Parallel()
 	log := &logBuffer{}
 	reads := 0
 	r := &Runner{opts: Options{Log: log, Backends: map[string]BackendRegistration{BackendClaude: {PlaybookCommands: true}, BackendPi: {}},
@@ -346,6 +353,7 @@ func TestPlaybookCommandsFailedReadOffersNone(t *testing.T) {
 // (agy.prefer_native_subagent, agy.avoid_agy_subagent) combinations on hosted
 // agy leads, leaving workers and AgyCatalog().ItemSubagentRemoval untouched.
 func TestAgySubagentConfigOverridesSteer(t *testing.T) {
+	t.Parallel()
 	if got := AgyCatalog().NativeSubagentTool(RoleLead); got != "" {
 		t.Fatalf("AgyCatalog().NativeSubagentTool(RoleLead) = %q, want empty", got)
 	}

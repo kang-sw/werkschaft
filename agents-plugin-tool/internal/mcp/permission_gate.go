@@ -64,16 +64,16 @@ func (s *Server) readOnlyChildSafeRefusal(name string) string {
 }
 
 // readOnlyRefusedExecForm reports an exec launch form a read-only worker
-// may not use at all: exec.spawn and the legacy exec.shell form (a
-// caller-selected shell). Its launches go through exec.run and the new
-// exec.shell form, which the allowlist gate checks (execjob.ReadOnlyShellLaunch).
+// may not use: exec.spawn, mixed shell argument families, and caller-selected
+// shells. Shell-free legacy calls use the same checked launch as cmd calls.
 func readOnlyRefusedExecForm(tool string, args map[string]any) bool {
 	switch tool {
 	case "exec.spawn":
 		return true
 	case "exec.shell":
-		family, _ := execShellFamily(args)
-		return family.legacy
+		_, refusal := execShellFamily(args)
+		shell, present := args["shell"]
+		return refusal != "" || present && shell != ""
 	}
 	return false
 }
@@ -88,8 +88,8 @@ func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 		return false
 	}
 	// An active immutable read-only worker gets daemon-side read-only allowlist
-	// exec parity (exec.run and new exec.shell checked by execjob; exec.spawn
-	// and legacy exec.shell refused by readOnlyRefusedExecForm). Read-only
+	// exec parity (exec.run and shell-free exec.shell checked by execjob;
+	// unchecked forms refused by readOnlyRefusedExecForm). Read-only
 	// leads (LiveAuthority) and downgraded/revoked workers stay fail-closed.
 	if s.fileWrites != nil && !s.fileWrites.LiveAuthority &&
 		s.fileWrites.Authority == wsfs.AuthorityReadOnly &&
@@ -119,7 +119,7 @@ func (s *Server) permissionRefusal(tool string, args map[string]any) string {
 		return fmt.Sprintf("%s: permission denied: this read-only session cannot start or send input to an exec job", tool)
 	}
 	if readOnlyRefusedExecForm(tool, args) {
-		return fmt.Sprintf("%s: permission denied: this agent runs at authority %s, which the session that spawned it chose, and %s launches a command in a form that is not checked. Read-only exec.shell requires the cmd parameter; legacy command/shell forms are not accepted. Use exec.run (exe and args) or exec.shell (cmd) with a read command such as git log or rg.", tool, level, tool)
+		return fmt.Sprintf("%s: permission denied: this agent runs at authority %s, which the session that spawned it chose, and %s launches a command in a form that is not checked. Read-only exec.shell requires one argument form without a custom shell. Use exec.run (exe and args) or exec.shell (cmd) with a read command such as git log or rg.", tool, level, tool)
 	}
 	if !readOnlyRefusedTool(tool, args) {
 		return ""

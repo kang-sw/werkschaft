@@ -35,6 +35,7 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 	bindUserCommandsLead(s)
 	reg := descriptorRegistrations()[wsagent.BackendAgy]
 	render := HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	rendered, err := RenderLeadManual(os.Environ(), f.root, render, f.hosted)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +85,7 @@ func TestCallIndexOnlyWithDescriptorFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, harness := range []string{"", "claude", "codex", "pi", "agy"} {
+		t.Cleanup(func() { drainMCPBackground(t) })
 		text, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: harness}, key)
 		if err != nil {
 			t.Fatal(err)
@@ -97,6 +99,7 @@ func TestCallIndexOnlyWithDescriptorFlag(t *testing.T) {
 	t.Setenv(envAllowedTools, "git.commit,runtime.read")
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
 	env := os.Environ()
+	t.Cleanup(func() { drainMCPBackground(t) })
 	text, err := RenderLeadManual(env, root, HostedRender{CallFallback: true}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +129,7 @@ func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 		DirectTools:      reg.DirectTools,
 		ExecCutover:      wsagent.BackendAgy,
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	rendered, err := RenderLeadManual(os.Environ(), f.root, render, f.hosted)
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +182,7 @@ func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 
 	// Non-cutover RenderLeadManual omits exec_* tools.
 	render.ExecCutover = ""
+	t.Cleanup(func() { drainMCPBackground(t) })
 	nonCutover, err := RenderLeadManual(os.Environ(), f.root, render, f.hosted)
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +226,7 @@ func TestCallIndexMarksCompactDirectOnAgyLead(t *testing.T) {
 				mode:      tc.mode,
 			}
 
+			t.Cleanup(func() { drainMCPBackground(t) })
 			rendered, err := RenderLeadManual(os.Environ(), f.root, render, f.hosted)
 			if err != nil {
 				t.Fatal(err)
@@ -264,6 +270,7 @@ func TestHostedRenderLeadManualListsUserCommandTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	text, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "agy", CallFallback: true, DirectTools: []string{"agenda.set"}}, key)
 	if err != nil {
 		t.Fatal(err)

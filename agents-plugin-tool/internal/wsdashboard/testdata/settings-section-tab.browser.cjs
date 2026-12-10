@@ -1,6 +1,6 @@
 // The Settings section tab is written into the URL in place (no reload, no
 // history entry) and survives a layer switch; an unknown or unavailable
-// section falls back to workflow. Run through TestSettingsSectionTabBrowser.
+// section falls back to the first visible tab. Run through TestSettingsSectionTabBrowser.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, p1, w1, s1] = process.argv.slice(2);
@@ -35,7 +35,7 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     const shows = async (scope, section, label) => {
       await until(async () => {
         const u = await frameUrl();
-        return u.pathname === '/settings' ? (u.searchParams.get('scope') || 'global') + ' ' + (u.searchParams.get('section') || 'workflow') : '';
+        return u.pathname === '/settings' ? (u.searchParams.get('scope') || 'global') + ' ' + (u.searchParams.get('section') || 'account') : '';
       }, scope + ' ' + section, label + ' url');
       await frame().locator('[data-settings-section=' + section + '][aria-current=true]').waitFor();
       assert.equal(await frame().locator('[data-settings-section][aria-current=true]').count(), 1, label + ' one active tab');
@@ -62,15 +62,15 @@ const [base, p1, w1, s1] = process.argv.slice(2);
       await page.locator('.rwt').first().waitFor({ state: 'attached' });
       await ensureRailOpen();
       await page.locator('[data-scope-entry=global]:visible').first().click();
-      await frame().locator('[data-config-key="workflow.lang"]').waitFor();
+      await frame().locator('[data-settings-section=tiers][aria-current=true]').waitFor();
     };
     const histLen = () => page.evaluate(() => history.length);
 
     // 1. Selecting a tab rewrites ?section= in place: same document, same
     // history length, and the shell's own entry follows.
     await openGear();
-    await shows('global', 'workflow', 'default tab');
-    assert.equal((await frameUrl()).searchParams.has('section'), false, 'default tab names no section');
+    await shows('global', 'tiers', 'default tab');
+    assert.equal((await frameUrl()).searchParams.get('section'), 'tiers', 'fallback tab names its section');
     const len = await histLen();
     await (await frameHandle()).evaluate(() => { window.__sectionMark = 'same-document'; });
     for (const section of ['tiers', 'agents']) {
@@ -84,7 +84,7 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     assert.equal(await histLen(), len, 'tab select adds no history entry');
     await tab('workflow').click();
     await shows('global', 'workflow', 'back to workflow');
-    assert.equal((await frameUrl()).searchParams.has('section'), false, 'workflow drops ?section=');
+    assert.equal((await frameUrl()).searchParams.get('section'), 'workflow', 'workflow keeps an explicit section');
 
     // 2. A non-default tab survives global <-> project <-> repo <-> session.
     await tab('tier_routing').click();
@@ -107,13 +107,13 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     // default tab, whatever tab the previous entry used.
     await closeDialog();
     await page.locator('[data-scope-entry=global]:visible').first().click();
-    await frame().locator('[data-config-key="workflow.lang"]').waitFor();
-    await shows('global', 'workflow', 'gear after close opens the default tab');
+    await frame().locator('[data-settings-section=tiers][aria-current=true]').waitFor();
+    await shows('global', 'tiers', 'gear after close opens the default tab');
     await tab('compaction').click();
     await shows('global', 'compaction', 'compaction tab');
     await closeDialog();
     await page.locator('[data-scope-entry=project][data-settings-target=' + JSON.stringify(p1) + ']:visible').first().click();
-    await shows('project', 'workflow', 'project gear is a fresh entry');
+    await shows('project', 'tiers', 'project gear is a fresh entry');
 
     // 4. Deep links: an explicit section opens that tab; a different explicit
     // section on the open layer switches to it; the page URL follows in place.
@@ -137,15 +137,16 @@ const [base, p1, w1, s1] = process.argv.slice(2);
       return u.searchParams.get('scope') + ' ' + u.searchParams.get('section');
     }, 'project tier_routing', 'page URL carries layer and tab');
 
-    // 5. An unknown or unavailable section falls back to workflow without a
+    // 5. An unknown or unavailable section falls back to the first visible tab without a
     // blank panel, and the URL stops naming it.
     for (const section of ['nonsense', 'voice']) {
       await closeDialog();
       await page.goto(base + '/settings?scope=global&worktree=' + w1 + '&session=' + s1 + '&section=' + section);
       await tab('workflow').waitFor();
-      await shows('global', 'workflow', 'fallback for ' + section);
+      await shows('global', 'tiers', 'fallback for ' + section);
       assert((await frame().locator('[data-settings-content] > *').count()) > 0, 'panel not blank for ' + section);
-      await until(async () => new URL(page.url()).searchParams.has('section'), false, 'page URL drops ' + section);
+      await until(async () => new URL(page.url()).searchParams.get('section'), 'tiers', 'page URL replaces ' + section);
+      await tab('workflow').click();
       await scopeButton('project').click();
       await shows('project', 'workflow', 'switch after fallback for ' + section);
     }

@@ -16,6 +16,7 @@ import (
 )
 
 func TestRecordInjectedPromptBytesT0RoundTrip(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(Record{
 		SchemaVersion:       recordSchemaVersion,
 		ReplyID:             "lead-a",
@@ -58,6 +59,7 @@ func TestRecordInjectedPromptBytesT0RoundTrip(t *testing.T) {
 }
 
 func TestInjectedPromptBytesClaudeLaunchAndResume(t *testing.T) {
+	t.Parallel()
 	manualText := "# Workflow Manual v1"
 	h := newLeadHarness(t)
 	h.opts.WSMCP = func(root string) (MCPCommand, error) {
@@ -119,6 +121,7 @@ func TestInjectedPromptBytesClaudeLaunchAndResume(t *testing.T) {
 }
 
 func TestInjectedPromptBytesCodexLaunchAndResume(t *testing.T) {
+	t.Parallel()
 	manualText := "Codex manual v1"
 	h, f := newCodexLeadHarness(t)
 	h.opts.LeadManual = func(_, _, _ string) (string, error) {
@@ -187,6 +190,7 @@ func TestInjectedPromptBytesCodexLaunchAndResume(t *testing.T) {
 }
 
 func TestInjectedPromptBytesAgyLaunchResumeAndExecCutover(t *testing.T) {
+	t.Parallel()
 	manualText := "Agy manual v1"
 	h, f := newAgyCutoverHarness(t)
 	h.opts.LeadManual = func(_, _, _ string) (string, error) {
@@ -243,6 +247,7 @@ func TestInjectedPromptBytesAgyLaunchResumeAndExecCutover(t *testing.T) {
 }
 
 func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
+	t.Parallel()
 	manualText := "PiRPC manual v1"
 	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
 	h := newLeadHarness(t)
@@ -341,6 +346,7 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 }
 
 func TestInjectedPromptBytesWerkLaunchWorkerAndPermissionChange(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("lead turn"),
 		werkMessage("lead turn read-only"),
@@ -533,6 +539,7 @@ func TestInjectedPromptBytesRotationAndFailedSwitchRollback(t *testing.T) {
 
 // A daemon restart reattaches without measuring a new launch prompt.
 func TestInjectedPromptBytesClaudeReattachPermissionChange(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)

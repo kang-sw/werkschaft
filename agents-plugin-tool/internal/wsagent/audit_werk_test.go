@@ -24,6 +24,7 @@ func werkLineJSON(l werk.Line) string {
 // one fixture line of each type of the harness's protocol and the envelope
 // it yields.
 func TestWerkAuditMapsEveryLineKindToItsEnvelope(t *testing.T) {
+	t.Parallel()
 	a := newWerkAudit("s1")
 	at := time.Unix(1_700_000_000, 0)
 	one := func(l werk.Line) wsaudit.Envelope {
@@ -131,6 +132,7 @@ func runWerkSession(t *testing.T, steps ...func(context.Context, werk.Request) (
 // TestWerkAuditCapturesARecordedSessionThroughTheTap checks the daemon
 // capture's handling of tool calls, reasoning and chained usage records.
 func TestWerkAuditCapturesARecordedSessionThroughTheTap(t *testing.T) {
+	t.Parallel()
 	reasoning := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"OPAQUE"}`
 	lines := runWerkSession(t,
 		func(context.Context, werk.Request) (*werk.Response, error) {
@@ -221,6 +223,7 @@ func (l *lockedBuffer) String() string {
 // A provider error body can echo a key or a bearer credential; the audit
 // record of the retry and the turn end carries it masked.
 func TestWerkAuditMasksCredentialsInSystemLines(t *testing.T) {
+	t.Parallel()
 	a := newWerkAudit("s1")
 	at := time.Unix(1_700_000_000, 0)
 	key := "sk-or-v1-0123456789abcdef0123456789abcdef"
@@ -244,6 +247,7 @@ func TestWerkAuditMasksCredentialsInSystemLines(t *testing.T) {
 }
 
 func TestWerkAuditCompactionUsageDoesNotAdvanceRequestChain(t *testing.T) {
+	t.Parallel()
 	a := newWerkAudit("s1")
 	at := time.Unix(1_700_000_000, 0)
 	_, _, evs1 := a.mapLine([]byte(werkLineJSON(werk.Line{T: werk.LineUsage, Response: "resp_turn_1", Model: "gpt-5.4", InputTokens: 500, OutputTokens: 100})), at)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompanionOptimizeHiddenPrompts(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	_, _ = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	text := instructionsOf(t, h.backend.start(0))

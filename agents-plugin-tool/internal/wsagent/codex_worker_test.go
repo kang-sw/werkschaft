@@ -284,6 +284,7 @@ func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]a
 }
 
 func TestCodexWorkerModeAndStartRefusals(t *testing.T) {
+	t.Parallel()
 	for level, want := range map[PermissionLevel][2]string{
 		PermissionReadOnly:     {"read-only", "never"},
 		PermissionWorkdirWrite: {"workspace-write", "on-request"},
@@ -312,6 +313,7 @@ func TestCodexWorkerModeAndStartRefusals(t *testing.T) {
 // A worker's sandbox is its authority: the mode control a lead has is
 // refused, so a read-only worker cannot be widened through it.
 func TestCodexWorkerRefusesModeChange(t *testing.T) {
+	t.Parallel()
 	p := &codexProcess{worker: true, mode: "read-only", policy: "never"}
 	if err := p.SetPermissionMode("danger-full-access"); err == nil || p.mode != "read-only" || p.policy != "never" {
 		t.Fatalf("mode change: %v, %s %s", err, p.mode, p.policy)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseProfileAcceptsFullProfile(t *testing.T) {
+	t.Parallel()
 	raw := `{"description":"d","backend":"claude","model":"haiku","effort":"low",
 		"tools":["Read","Bash(git status)"],"ws_tools":["tickets.query","project_tree"],
 		"mcp_servers":{"docs":{"command":"docs-mcp"}},"plugins":["plug"],"skills":true,
@@ -35,6 +36,7 @@ func TestParseProfileAcceptsFullProfile(t *testing.T) {
 }
 
 func TestParseProfileDefaults(t *testing.T) {
+	t.Parallel()
 	p, err := ParseProfile(json.RawMessage(`{"backend":"pi"}`))
 	if err != nil {
 		t.Fatalf("ParseProfile: %v", err)
@@ -48,6 +50,7 @@ func TestParseProfileDefaults(t *testing.T) {
 }
 
 func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendPi, BackendClaude} {
 		for _, lead := range []bool{false, true} {
 			p := Profile{Backend: backend, Lead: lead}
@@ -69,6 +72,7 @@ func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
 }
 
 func TestParseProfileRefusesLeadKeyMintingTools(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"ferrule", "workflow_manual"} {
 		raw := `{"backend":"claude","ws_tools":["tickets.query","` + name + `"]}`
 		_, err := ParseProfile(json.RawMessage(raw))
@@ -82,6 +86,7 @@ func TestParseProfileRefusesLeadKeyMintingTools(t *testing.T) {
 }
 
 func TestParseProfileRefusesInvalid(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"not an object":    `["claude"]`,
 		"unknown field":    `{"backend":"claude","tool":["Read"]}`,
@@ -149,6 +154,7 @@ func testConfig(t *testing.T) wsconfig.Options {
 }
 
 func TestResolveProfileThroughWorkingRoot(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	withRepo, plain := t.TempDir(), t.TempDir()
 	writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), map[string]string{
@@ -201,6 +207,7 @@ func TestResolveProfileThroughWorkingRoot(t *testing.T) {
 }
 
 func TestWerkSavedProfilesResolveAndValidateProvider(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	root := t.TempDir()
 	writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), map[string]string{
@@ -244,6 +251,7 @@ func (b providerGatedFakeBackend) workerProviderGap(provider string) string     
 func (b providerGatedFakeBackend) workerTierGap(map[string]wsconfig.AgentTier) string { return "" }
 
 func TestWerkCustomProfilePropagatesProviderAndChecksProviderGap(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"werk-openai":     `{"backend":"werk","provider":"openai","model":"gpt-5.4","effort":"high"}`,
 		"werk-local":      `{"backend":"werk","provider":"local/desk","model":"qwen"}`,
@@ -285,6 +293,7 @@ func TestWerkCustomProfilePropagatesProviderAndChecksProviderGap(t *testing.T) {
 // servers or plugin directories never resolves, so no conversation launches
 // from it; the same profile in a machine-local scope does.
 func TestRepoProfileMayNotStartPrograms(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	root := t.TempDir()
 	repoFile := filepath.Join(root, ".ws-workflow", "config.json")
@@ -315,6 +324,7 @@ func TestRepoProfileMayNotStartPrograms(t *testing.T) {
 }
 
 func TestIdleTimeoutUnits(t *testing.T) {
+	t.Parallel()
 	n := 90
 	if (Profile{IdleTimeoutSeconds: &n}).IdleTimeout() != 90*time.Second {
 		t.Fatalf("idle_timeout_seconds should be seconds")

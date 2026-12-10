@@ -12,6 +12,7 @@ import (
 // delivery's take of the child's pending reports must not race those
 // copies (go test -race), and the report still reaches the parent once.
 func TestNestedReportDeliveryDoesNotRaceTheChildLoop(t *testing.T) {
+	t.Parallel()
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})

@@ -214,6 +214,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		WSKey:               rec.WSKey,
 		Profile:             rec.Profile,
 		Playbook:            rec.Playbook,
+		Provider:            rec.Provider,
 		Role:                rec.Role,
 		Backend:             rec.Backend,
 		Root:                rec.Root,

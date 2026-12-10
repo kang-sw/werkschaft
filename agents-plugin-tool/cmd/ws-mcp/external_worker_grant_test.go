@@ -210,6 +210,7 @@ type externalLeadFSProcess struct {
 func (p *externalLeadFSProcess) HolderInfo() (string, int, bool) {
 	return "external-lead-fixture", p.pid, true
 }
+func (*externalLeadFSProcess) HolderKilled() bool         { return false }
 func (*externalLeadFSProcess) ReplayUntil(uint64, uint64) {}
 func (*externalLeadFSProcess) StopError() error           { return nil }
 func (*externalLeadFSProcess) Detach() bool               { return true }

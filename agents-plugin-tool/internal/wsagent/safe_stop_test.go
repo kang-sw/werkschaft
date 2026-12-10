@@ -198,6 +198,7 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 }
 
 func TestSafeOnlyStopChecksStateAtAdmission(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.Trusted = func(*http.Request) (bool, bool) { return true, true }
 	h.start()
@@ -235,6 +236,7 @@ func TestSafeOnlyStopChecksStateAtAdmission(t *testing.T) {
 }
 
 func TestSafeOnlyStopAllowsOverlappingDescendantTransitions(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.Trusted = func(*http.Request) (bool, bool) { return true, true }
 	h.start()
@@ -283,6 +285,7 @@ func TestSafeOnlyStopAllowsOverlappingDescendantTransitions(t *testing.T) {
 }
 
 func TestSafeOnlyStopAllowsUnrelatedLeadContention(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, _ := h.settledLead()
 	otherID, _ := h.settledLead()
@@ -727,6 +730,7 @@ func (p *execPublishingHolder) HolderInfo() (string, int, bool) {
 }
 
 func TestSafeOnlyStopScopesExecPublication(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		target bool
@@ -763,6 +767,7 @@ func TestSafeOnlyStopScopesExecPublication(t *testing.T) {
 }
 
 func TestSafeOnlyStopAllowsPendingDescendantSpawn(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, _ := h.settledLead()
 	parent := &ParentRef{Kind: ParentLead, ReplyID: id}
@@ -805,6 +810,7 @@ func TestSafeOnlyStopAllowsPendingDescendantSpawn(t *testing.T) {
 }
 
 func TestSafeOnlyStopHostedExecPreservesAutoIdleGuard(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, _ := h.settledLead()
 	counts := map[string]int{id: 1}
@@ -831,6 +837,7 @@ func TestSafeOnlyStopHostedExecPreservesAutoIdleGuard(t *testing.T) {
 }
 
 func TestSafeOnlyStopSelfSafetyGuards(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"turn", "holding", "compaction", "background", "loop", "approval", "native", "nonholder"} {
 		t.Run(name, func(t *testing.T) {
 			h := newLeadHarness(t).start()

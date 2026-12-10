@@ -165,6 +165,7 @@ func TestLeadRejoinsItsProcessAfterADaemonRestart(t *testing.T) {
 // names) takes the turn as running: a message and mail sent meanwhile wait
 // for the harness's next turn end, then go once.
 func TestLeadRejoinOfAWrappedRingHoldsInput(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	if got := h.holders.launchRing(holder); got != leadRingBytes {
@@ -223,6 +224,7 @@ func TestLeadRejoinOfAWrappedRingHoldsInput(t *testing.T) {
 // message sent meanwhile waits for the harness's next turn end, then goes
 // once.
 func TestLeadRejoinOfARingThatWrappedWhileAttachedHoldsInput(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -265,6 +267,7 @@ func TestLeadRejoinOfARingThatWrappedWhileAttachedHoldsInput(t *testing.T) {
 // the loss show the turn's end, the rejoin takes the state they show, and a
 // message sent after it goes at once.
 func TestLeadRejoinOfAWrappedRingTrustsATurnBoundary(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"))
@@ -291,6 +294,7 @@ func TestLeadRejoinOfAWrappedRingTrustsATurnBoundary(t *testing.T) {
 // before the gap (an idle state) does not count, so the turn is taken as
 // running until the harness ends one.
 func TestLeadRejoinGapHoldsInputAndDropsAPartialLine(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)

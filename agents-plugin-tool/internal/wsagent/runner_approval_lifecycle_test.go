@@ -25,6 +25,7 @@ func submitLifecycleFold(child *conv, id string) {
 }
 
 func TestRootEscalationRunnerRootStopWindow(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop", true: "exit"}[exit], func(t *testing.T) {
 			h, root, child, proc, _ := rootFoldHarness(t)
@@ -85,6 +86,7 @@ func TestRootEscalationRunnerRootStopWindow(t *testing.T) {
 }
 
 func TestRootEscalationRunnerChildCancellation(t *testing.T) {
+	t.Parallel()
 	for _, turnEnd := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ApprovalDone", true: "TurnEnd"}[turnEnd], func(t *testing.T) {
 			h, root, child, proc, _ := rootFoldHarness(t)
@@ -112,6 +114,7 @@ func TestRootEscalationRunnerChildCancellation(t *testing.T) {
 }
 
 func TestRootEscalationRunnerDelayedChildCleanupAfterRootRestart(t *testing.T) {
+	t.Parallel()
 	h, root, child, proc, _ := rootFoldHarness(t)
 	// Submit's publication precedes the second root lookup. Stop the actual
 	// process there and restart after that lookup captured the dead process.
@@ -145,6 +148,7 @@ func TestRootEscalationRunnerDelayedChildCleanupAfterRootRestart(t *testing.T) {
 }
 
 func TestRootEscalationFenceResidency(t *testing.T) {
+	t.Parallel()
 	h, root, child, _, _ := rootFoldHarness(t)
 	child.do(func() {
 		original := child.rec.ReplyID
