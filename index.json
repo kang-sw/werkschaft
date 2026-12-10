@@ -543,7 +543,14 @@
       "registered_at": "2026-12-10T05:24:41Z"
     },
     "261210-feat-exec-locked-adaptive-elastic-pool": {
-      "registered_at": "2026-12-10T04:50:27Z"
+      "registered_at": "2026-12-10T04:50:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T06:45:50Z"
+      }
     },
     "261210-feat-exec-locked-remote-transfer-compression-and-mux-window": {
       "registered_at": "2026-12-10T00:41:22Z",
