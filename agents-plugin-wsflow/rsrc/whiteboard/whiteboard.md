@@ -46,7 +46,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 <wb:floor id="99"/>
 ```
 
-- When work starts or connects to a topic, include `wb:relate` in the same `{{.McpNamespace}}/whiteboard.update`: link spawned descendant agents (`agent="id:<reply-id>"`, short user-language `role`), created/active/deferred tickets (`ticket="<stem>"`, no `role`), and related topics (`topic="<stem>"`, optional `role`) so ongoing work stays visible. Use one target attribute per tag; agent targets must descend from the board's lead. Agent badges stay linked until `wb:unrelate`; remove them when a helper finishes or is replaced. Relations are non-blocking; blocking dependencies use `wb:state value="waiting" on="..."`.
+- Link active descendant `agent`s (and `wb:unrelate` when done/replaced), `ticket`s (no `role`), and related `topic`s via `wb:relate` in the same update; blocking waits use `wb:state value="waiting" on="..."`.
 
 - `wb:log`: one-line status milestone; older entries auto-fold while the latest 3 stay visible, and the newest entry updates the topic headline.
 - `wb:reply`: short direct answer to the user (~1 paragraph, a few sentences); stays expanded inline as a one-shot message and reopens a closed topic. Put anything longer or multi-part in a `wb:panel` (optionally citing it from a brief `wb:reply`).
