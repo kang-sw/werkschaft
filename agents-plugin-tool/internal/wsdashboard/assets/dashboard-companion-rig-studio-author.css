@@ -452,6 +452,4 @@
 .rsa-range-hint { position: absolute; top: 1px; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: var(--wb-tint); color: var(--wb-muted-fg); font: 600 9px/1.3 var(--wb-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rsa-range[data-surface="wave2"] .rsa-range-hint { top: calc(var(--rh) + 2px); }
 .rsa-range[data-busy="true"] .rsa-range-hint { color: var(--wb-fg); }
-.rsa-range[data-busy="true"] .rsa-range-span { animation: rsa-range-busy 1.2s ease-in-out infinite alternate; }
-@keyframes rsa-range-busy { from { opacity: 1; } to { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .rsa-range[data-busy="true"] .rsa-range-span { animation: none; opacity: .7; } }
+.rsa-range[data-busy="true"] .rsa-range-span { opacity: .6; }
