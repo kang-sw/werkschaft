@@ -17,7 +17,9 @@ async function settled(f,rid) {
   if (readingContexts.has(f.page().context())) await f.evaluate(() => {
     if (document.getElementById('reading-fixture')) return;
     const css=document.createElement('style');css.id='reading-fixture';
-    css.textContent='.pv-sand {min-height:1800px}';document.head.append(css);
+    // Consecutive fixture logs fold into one system-run row, so give the deep
+    // topic stream real height independently of history folding.
+    css.textContent='.pv-sand {min-height:1800px} section.topic[data-topic="deep"] .topic-stream {min-height:1800px}';document.head.append(css);
   });
 }
 async function swap(f,rid) {
