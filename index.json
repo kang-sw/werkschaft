@@ -502,17 +502,7 @@
       "registered_at": "2026-12-10T00:16:58Z"
     },
     "261210-bug-test-nondeterminism-immediate-cache-and-shutdown-joins": {
-      "registered_at": "2026-12-10T05:24:41Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T12:05:47Z",
-        "impl": {
-          "branch": "impl/develop/had-cod-dimly"
-        }
-      }
+      "registered_at": "2026-12-10T05:24:41Z"
     },
     "261210-chore-hide-deprecated-implementer-playbook-from-discovery": {
       "registered_at": "2026-12-10T10:46:07Z"
