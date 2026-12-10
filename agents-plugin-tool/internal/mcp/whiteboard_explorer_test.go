@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -187,5 +188,56 @@ func TestWhiteboardExplorerMarkerMemo(t *testing.T) {
 	again, _ := f.s.sessions.boardExplorerBoardKey(key)
 	if !reflect.DeepEqual(got, again) {
 		t.Fatal("positive not memoized")
+	}
+}
+
+func TestWhiteboardExplorerRawToolsList(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	explorer := mintBoardExplorer(t, f)
+	plain, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := mintSublead(t, f.s, f.root, f.key, "test")
+	for _, tc := range []struct {
+		name, key string
+		explorer  bool
+	}{{"lead", f.key, false}, {"sublead", sub, false}, {"plain", plain, false}, {"explorer", explorer, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostedSessionEnv(t, tc.key)
+			hosted := newTestBoardOwner(t, f.root, "test")
+			defer hosted.Close()
+			// No explicit allowlist: the marker gate alone must hide scoped reads
+			// from other sessions, and keep explorer discovery confined.
+			t.Setenv(envAllowedTools, "")
+			for _, tool := range hosted.filteredTools() {
+				name := hosted.connectionDescriptor().aliases.canonical(tool["name"].(string))
+				if name == whiteboardReadReferencedTool && !tc.explorer {
+					t.Fatal("raw tools/list leaked scoped reader")
+				}
+				if tc.explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+					t.Fatalf("raw explorer list widened: %s", name)
+				}
+			}
+			response := hosted.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+			if responseIsError(response) {
+				t.Fatal(doResponseText(response))
+			}
+			tools, ok := response.Result.(map[string]any)["tools"].([]map[string]any)
+			if !ok {
+				t.Fatal("tools/list shape")
+			}
+			listed := map[string]bool{}
+			for _, tool := range tools {
+				listed[hosted.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
+			}
+			if listed[whiteboardReadReferencedTool] != tc.explorer {
+				t.Fatalf("read_referenced visibility: %v", listed)
+			}
+			if tc.explorer && !listed["whiteboard.query"] {
+				t.Fatal("explorer query not direct")
+			}
+		})
 	}
 }

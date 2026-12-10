@@ -76,6 +76,9 @@ func TestWhiteboardReferencedTicketsAndMockupSiblings(t *testing.T) {
 	}
 	// This is exactly the src record entries.go persists for a full HTML panel.
 	state.Topics = append(state.Topics, wswhiteboard.TopicDoc{Entries: []wswhiteboard.Entry{{Kind: wswhiteboard.EntryPanel, Mockup: &wswhiteboard.MockupMeta{Root: "index.html"}, Text: "Interactive HTML mockup snapshot from `mockup/index.html` (`index.html`).\n"}}})
+	if boardReferencesPath(state, f.root, filepath.Join(f.root, "Mockup/styles.css"), nil) {
+		t.Fatal("miscased mockup directory admitted")
+	}
 	seedReferencedState(t, f, state)
 	for i, status := range []string{"todo", "ready", ".done", ".dropped"} {
 		resp := referencedCall(t, f, key, map[string]any{"path": fmt.Sprintf("ai-docs/tickets/%s/261210-test-linked-%d.md", status, i)})
@@ -310,5 +313,65 @@ func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 		if !responseIsError(referencedCall(t, f, key, map[string]any{"path": "long.txt", "max_bytes": cap})) {
 			t.Fatal("invalid max_bytes", cap)
 		}
+	}
+}
+
+func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, "source.txt", "safe")
+	outside := t.TempDir()
+	// An absolute alias may start outside the lexical root, but its canonical
+	// destination must remain within an allowed root.
+	alias := filepath.Join(outside, "alias.txt")
+	if err := os.Symlink(filepath.Join(root, "source.txt"), alias); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	f, resolved, err := openBoardReferencedFile([]string{root}, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if resolved != filepath.Join(root, "source.txt") {
+		t.Fatal(resolved)
+	}
+	mustWrite(t, root, "credentials/token.txt", "secret")
+	if f, _, err := openBoardReferencedFile([]string{root}, filepath.Join(root, "credentials/token.txt")); err == nil {
+		f.Close()
+		t.Fatal("credential directory read")
+	}
+	mustWrite(t, root, "server.key", "secret")
+	safeAlias := filepath.Join(root, "apparently-safe.txt")
+	if err := os.Symlink(filepath.Join(root, "server.key"), safeAlias); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := openBoardReferencedFile([]string{root}, safeAlias); err == nil {
+		f.Close()
+		t.Fatal("secret canonical alias read")
+	}
+}
+
+func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	key := mintBoardExplorer(t, f)
+	f.s.sessionHarness = "claude"
+	path := filepath.Join(f.root, "provider.png")
+	data := make([]byte, fsAnthropicImageMaxBytes+1)
+	copy(data, studioTestPNG(t))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: "provider.png"}}})
+	if resp := referencedCall(t, f, key, map[string]any{"path": "provider.png"}); !responseIsError(resp) {
+		t.Fatal("provider byte cap exceeded")
+	}
+	if err := os.WriteFile(path, data[:fsAnthropicImageMaxBytes], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if resp := referencedCall(t, f, key, map[string]any{"path": "provider.png"}); responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
 	}
 }

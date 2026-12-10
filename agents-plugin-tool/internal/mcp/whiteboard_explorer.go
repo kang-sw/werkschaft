@@ -15,7 +15,7 @@ import (
 // from the whiteboard-explore playbook. Its key directory carries a marker
 // naming the spawning top-level lead's key, written by the explore handler's
 // playbook Bind right after the child key is minted and before the key is
-// handed out. The marker admits exactly whiteboardExplorerTools against that
+// handed out. The marker admits exactly the two explorer tools against that
 // lead's board (whiteboardToolAccess): whiteboard.query as a non-touching
 // snapshot read (no seen marks, no knob writes, no idle-lease renewal) and
 // whiteboard.read_referenced. A system-prompt marker alone grants nothing.
@@ -39,7 +39,7 @@ type boardExplorerMarker struct {
 }
 
 // isBoardExplorerTool reports the tools a marked board explorer may call
-// against its lead's board; every other caller is refused them.
+// against its lead's board. read_referenced is exclusive to that capability.
 func isBoardExplorerTool(name string) bool {
 	return name == "whiteboard.query" || name == whiteboardReadReferencedTool
 }

@@ -356,10 +356,17 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
 	base := tools()
+	explorer := false
+	if applyMarker {
+		_, explorer = s.boardExplorerFor(s.connectionSessionKey(), markerEntry)
+	}
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
 		if !s.toolSchemaVisible(name) {
+			continue
+		}
+		if applyMarker && (name == whiteboardReadReferencedTool && !explorer || explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call") {
 			continue
 		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
@@ -479,8 +486,12 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
-	if _, explorer := s.boardExplorerFor(key, entry); explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
-		return nil, "board explorer sessions may only query the board and read referenced files"
+	if entry.scope == roleLeaf && entry.parent != "" && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+		// Denial needs only the immutable marker. Validate the live parent once
+		// in whiteboardToolAccess when admitting one of the two board reads.
+		if boardKey, marked := s.sessions.boardExplorerBoardKey(key); marked && boardKey == entry.parent {
+			return nil, "board explorer sessions may only query the board and read referenced files"
+		}
 	}
 	if name == whiteboardExploreTool && !entry.isTopLevelLead() {
 		return nil, whiteboardLeadOnlyDenial(name)

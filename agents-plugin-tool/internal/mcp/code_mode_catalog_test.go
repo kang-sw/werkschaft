@@ -560,7 +560,13 @@ func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
 		})
 	}
 
-	worker, err := RenderWorkerToolCatalog(restrictedEnv, s.root, HostedRender{Harness: "claude"}, key)
+	// Use a worker identity: whiteboard.query is ChildSafe for board explorers,
+	// so a top-level lead key still authorizes it even with a worker loadout.
+	child, err := s.sessions.mint(s.root, roleLeaf, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := RenderWorkerToolCatalog(restrictedEnv, s.root, HostedRender{Harness: "claude"}, child)
 	if err != nil {
 		t.Fatal(err)
 	}

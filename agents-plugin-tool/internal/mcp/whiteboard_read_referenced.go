@@ -107,7 +107,9 @@ func boardReferencesPath(state *wswhiteboard.State, root, path string, env []str
 			}
 			// The recorded src, rather than Mockup.Root (only index.html), retains
 			// the authoring directory; siblings must also remain under the lead root.
-			if boardPathInside(root, source) && boardPathInside(filepath.Dir(source), path) {
+			sourceDir, dirErr := filepath.Rel(root, filepath.Dir(source))
+			prefix := filepath.ToSlash(sourceDir) + "/"
+			if boardPathInside(root, source) && dirErr == nil && (sourceDir == "." || strings.HasPrefix(relative, prefix)) {
 				return true
 			}
 		}
@@ -143,19 +145,16 @@ func (s *Server) handleExplorerQuery(id json.RawMessage, args map[string]any, bo
 // same symlink-refusing component walk used by studio attachments.
 func openBoardReferencedFile(roots []string, path string) (*os.File, string, error) {
 	protection := wsdashboard.NewProviderCredentialProtection()
+	if err := protection.CheckPath(path); err != nil {
+		return nil, "", err
+	}
 	for _, root := range roots {
-		if !boardPathInside(root, path) {
-			continue
-		}
-		if wsdashboard.IsSecretPathName(root, path) {
-			return nil, "", errors.New("credential or secret files cannot be read")
-		}
-		if err := protection.CheckPath(path); err != nil {
-			return nil, "", err
-		}
 		realRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
-			return nil, "", err
+			if boardPathInside(root, path) {
+				return nil, "", err
+			}
+			continue
 		}
 		anchor, err := openStudioImageRoot(realRoot)
 		if err != nil {
@@ -166,9 +165,13 @@ func openBoardReferencedFile(roots []string, path string) (*os.File, string, err
 			anchor.Close()
 			return nil, "", err
 		}
-		if !boardPathInside(realRoot, resolved) || wsdashboard.IsSecretPathName(realRoot, resolved) {
+		if !boardPathInside(realRoot, resolved) {
 			anchor.Close()
-			return nil, "", errors.New("path escapes the allowed root or names a secret")
+			continue
+		}
+		if wsdashboard.IsSecretPathName(root, path) || wsdashboard.IsSecretPathName(realRoot, resolved) {
+			anchor.Close()
+			return nil, "", errors.New("credential or secret files cannot be read")
 		}
 		if err := protection.CheckPath(resolved); err != nil {
 			anchor.Close()
@@ -319,8 +322,7 @@ type boardReferencedText struct {
 // capped line candidate. The cursor counts raw bytes, preserving CRLF too.
 func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, maxBytes int) (boardReferencedText, error) {
 	result := boardReferencedText{Path: path, Offset: offset, ByteOffset: byteOffset}
-	bounded := &io.LimitedReader{R: file, N: fsReadScanBytes + 1}
-	reader := bufio.NewReader(bounded)
+	reader := bufio.NewReader(file)
 	var out strings.Builder
 	var candidate, pending []byte
 	line, lineBytes := 0, 0
@@ -334,9 +336,6 @@ func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, ma
 	}
 	for {
 		part, readErr := reader.ReadSlice('\n')
-		if bounded.N == 0 {
-			return result, fmt.Errorf("%s exceeds the text scan cap", path)
-		}
 		if bytes.IndexByte(part, 0) >= 0 {
 			return binaryError()
 		}
