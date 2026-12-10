@@ -4436,7 +4436,7 @@
     "name": "session.unregister_user_command"
   },
   {
-    "description": "List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only.",
+    "description": "List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only. Oversized JSON lists return an object with commands, truncated, total_count and returned_count; cards retain their order and the first command line may be a clipped preview.",
     "inputSchema": {
       "properties": {
         "format": {

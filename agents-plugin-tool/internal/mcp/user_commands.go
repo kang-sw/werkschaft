@@ -102,7 +102,7 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 			commands = []wsusercmd.Command{}
 		}
 		if wantsJSON(args) {
-			return toolJSONResponse(id, commands, nil)
+			return toolJSONResponse(id, boundedUserCommands(commands), nil)
 		}
 		if len(commands) == 0 {
 			return toolTextResponse(id, "(no user commands registered)", nil)
@@ -111,7 +111,25 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 		for _, cmd := range commands {
 			fmt.Fprintf(&out, "id: %s\nsource: %s\nlabel: %s\ncwd: %s\nline: %s\nprompt: %s\nrevision: %d\n\n", cmd.ID, cmd.Source, cmd.Label, cmd.Cwd, cmd.Line, cmd.Prompt, cmd.Revision)
 		}
-		return toolTextResponse(id, out.String(), nil)
+		text := out.String()
+		encoded, _ := json.Marshal(text)
+		if len(encoded) > userCommandsJSONBudget {
+			notice := fmt.Sprintf(`
+[truncated: %d total commands]`, len(commands))
+			runes := []rune(text)
+			lo, hi := 0, len(runes)
+			for lo < hi {
+				mid := lo + (hi-lo+1)/2
+				encoded, _ = json.Marshal(string(runes[:mid]) + notice)
+				if len(encoded) <= userCommandsJSONBudget {
+					lo = mid
+				} else {
+					hi = mid - 1
+				}
+			}
+			text = string(runes[:lo]) + notice
+		}
+		return toolTextResponse(id, text, nil)
 	}
 	text := func(key string) (string, error) {
 		raw, present := args[key]
@@ -161,5 +179,61 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 }
 
 func userCommandTools() []map[string]any {
-	return generatedToolDefsByNames(listUserCommandsTool, "session.register_user_command", "session.unregister_user_command")
+	return generatedToolDefsByNames(listUserCommandsTool, registerUserCommandTool, unregisterUserCommandTool)
+}
+
+// Reserve headroom below ws/do's 49152-byte return cap for transport formatting.
+// Measure encoded bytes: escaping can make a single legal card exceed the cap.
+const userCommandsJSONBudget = 32768
+
+type truncatedUserCommands struct {
+	Commands      []wsusercmd.Command `json:"commands"`
+	Truncated     bool                `json:"truncated"`
+	TotalCount    int                 `json:"total_count"`
+	ReturnedCount int                 `json:"returned_count"`
+}
+
+func boundedUserCommands(commands []wsusercmd.Command) any {
+	size := func(v any) int {
+		b, _ := json.Marshal(v) // Commands contain only JSON-native fields.
+		return len(b)
+	}
+	if size(commands) <= userCommandsJSONBudget {
+		return commands
+	}
+	result := truncatedUserCommands{Commands: []wsusercmd.Command{}, Truncated: true, TotalCount: len(commands)}
+	for _, command := range commands {
+		result.Commands = append(result.Commands, command)
+		result.ReturnedCount++
+		if size(result) <= userCommandsJSONBudget {
+			continue
+		}
+		result.Commands = result.Commands[:len(result.Commands)-1]
+		result.ReturnedCount--
+		if result.ReturnedCount == 0 {
+			// Clip the first command preview on rune boundaries. Other oversized
+			// fields may still preclude a card; the empty envelope remains bounded.
+			runes := []rune(command.Line)
+			lo, hi := 0, len(runes)
+			for lo < hi {
+				mid := lo + (hi-lo+1)/2
+				command.Line = string(runes[:mid])
+				probe := truncatedUserCommands{Commands: []wsusercmd.Command{command}, Truncated: true, TotalCount: len(commands), ReturnedCount: 1}
+				if size(probe) <= userCommandsJSONBudget {
+					lo = mid
+				} else {
+					hi = mid - 1
+				}
+			}
+			command.Line = string(runes[:lo])
+			result.Commands = append(result.Commands, command)
+			result.ReturnedCount = 1
+			if size(result) > userCommandsJSONBudget {
+				result.Commands = result.Commands[:0]
+				result.ReturnedCount = 0
+			}
+		}
+		break
+	}
+	return result
 }
