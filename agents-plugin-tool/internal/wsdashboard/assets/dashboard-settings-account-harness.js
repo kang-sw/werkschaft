@@ -13,35 +13,37 @@
     codex: "js.settings.account.codex_slots_description",
     agy: "js.settings.account.agy_slots_description"
   };
+  // harness_auth only carries their Default login attempt (no probe, pill, Re-verify
+  // or card); env-isolated slots let the Default refresh run while another is active.
+  const LOGIN_CARRIERS = ["claude", "codex"];
   const REAUTH_MODE_KEY = "ws.account.codexReauthMode";
   const MODE_LABEL_KEY = {
     browser: "js.settings.account.slot_sign_in_browser",
     device_auth: "js.settings.account.slot_sign_in_device"
   };
+  const MODE_SHORT_KEY = {
+    browser: "js.settings.account.mode_browser_short",
+    device_auth: "js.settings.account.mode_device_short"
+  };
 
-  // Default (Keychain) login state of a harness_auth provider: label key, tone.
   function authPillOf(item) {
     if (item.auth_required) return {label: "js.settings.account.reauth_required", tone: "fail"};
     if (item.probed && !item.status) return {label: "js.settings.account.signed_in", tone: "ok"};
     return {label: "js.settings.account.status_unknown", tone: "unset"};
   }
 
-  function orderedHarnesses(slotsMap) {
-    if (!slotsMap || typeof slotsMap !== "object") return [];
-    return HARNESS_ORDER.filter(name => Object.hasOwn(slotsMap, name));
-  }
-
   function create(ctx) {
-    const {el, append, svgIcon, t, h, nav, accountRequest, pending, refreshStatus} = ctx;
+    const {el, append, button, t, h, nav, accountRequest, pending, refreshStatus} = ctx;
     const group = h.groupCard("1", t("js.settings.account.group_harness_title"), t("js.settings.account.group_harness_subtitle"));
     group.root.dataset.accountGroup = "harness";
     group.root.hidden = true;
 
     let slotSignIn = null, slotPollTimer = null, slotBusy = false, slotError = "", slotErrorHarness = "";
     let slotAddForm = null;
-    let reauthPicker = null; // {harness, slotId, drawer, modeBtns, cancelBtn}
-    let renameState = null; // {harness, slotId, form, input, saveBtn, cancelBtn, errEl, busy}
-    let harnessAuthSignIn = null, harnessAuthPollTimer = null, harnessAuthBusy = false, harnessAuthError = "";
+    let modePicker = null; // {harness, anchor: slot id | "new", drawer, modeBtns, onWinKeyDown}
+    let renameState = null;
+    let harnessAuthSignIn = null, harnessAuthPollTimer = null, harnessAuthBusy = false;
+    let harnessAuthError = "", harnessAuthErrorHarness = "";
     const binaryCtrl = window.WsSettingsAccountBinary
       ? window.WsSettingsAccountBinary.create({
           el, append, t, h, accountRequest,
@@ -58,9 +60,12 @@
         window.WsSettingsCombobox.invalidateChoices();
       }
     };
+    const titleOf = harness => (HARNESS_META[harness] || {}).title || harness;
+    // A probed auth provider (agy); default-login carriers are not.
     const hasHarnessAuth = item => !!(item && (
-      item.probed || item.probing || item.auth_required || item.status || pending(item.sign_in) ||
-      (item.available && (item.single_slot || item.harness === "agy" || !hasBinaryItem(item)))
+      item.probed || item.probing || item.auth_required || item.status || item.single_slot ||
+      (!LOGIN_CARRIERS.includes(item.harness) &&
+        (pending(item.sign_in) || (item.available && (item.harness === "agy" || !hasBinaryItem(item)))))
     ));
 
     function scheduleSlotPoll() {
@@ -99,7 +104,10 @@
       slotBusy = true;
       slotError = "";
       slotErrorHarness = body?.harness || "";
-      if (path === "slots/sign-in/start") closeReauthPicker(false);
+      if (path === "slots/sign-in/start") {
+        closeModePicker(false);
+        closeSlotAddEditor();
+      }
       render();
       let shouldRefresh = path === "slots/switch" || path === "slots/add" || path === "slots/remove";
       let mutatedChoices = false;
@@ -118,7 +126,7 @@
         if (path === "slots/add") closeSlotAddEditor();
       } catch (error) {
         slotError = h.errorText(error.code);
-        slotErrorHarness = body?.harness || "";
+        slotErrorHarness = body?.harness || slotSignIn?.harness || "";
       } finally {
         slotBusy = false;
         if (mutatedChoices) invalidateChoices();
@@ -127,27 +135,28 @@
       }
     }
 
-    function readPreferredReauthMode(modes) {
+    function savedReauthMode(modes) {
       try {
         const saved = window.localStorage?.getItem(REAUTH_MODE_KEY);
         if (saved && modes.includes(saved)) return saved;
       } catch (_) {}
-      return modes.includes("browser") ? "browser" : modes[0];
+      return "";
     }
 
     function savePreferredReauthMode(mode) {
       try { window.localStorage?.setItem(REAUTH_MODE_KEY, mode); } catch (_) {}
     }
 
-    function closeReauthPicker(restoreToBtn) {
-      if (!reauthPicker) return;
-      const {harness, slotId, drawer, onWinKeyDown} = reauthPicker;
-      if (onWinKeyDown) window.removeEventListener("keydown", onWinKeyDown, true);
+    function closeModePicker(restoreToBtn) {
+      if (!modePicker) return;
+      const {harness, anchor, drawer, onWinKeyDown} = modePicker;
+      window.removeEventListener("keydown", onWinKeyDown, true);
       drawer.remove();
-      reauthPicker = null;
+      modePicker = null;
       if (restoreToBtn) {
         render();
-        const btn = group.body.querySelector('[data-account-row="slots-' + harness + '"] [data-slot-refresh="' + slotId + '"]');
+        const sel = anchor === "new" ? '[data-slot-add-new="' + harness + '"]' : '[data-slot-refresh="' + anchor + '"]';
+        const btn = group.body.querySelector('[data-account-row="slots-' + harness + '"] ' + sel);
         if (btn) btn.focus({preventScroll: true});
       }
     }
@@ -159,29 +168,29 @@
       }
     }
 
-    function openReauthPicker(harness, slot, modes) {
-      if (slotBusy || !slot || slot.id === "default" || !slot.managed) return;
-      closeReauthPicker(false);
-      const label = slot.label || slot.id;
-      const preferred = readPreferredReauthMode(modes);
+    // Login-mode picker beneath its trigger: slot row, Default row, or footer ("new").
+    function openModePicker(harness, anchor, modes, label) {
+      if (slotBusy || harnessAuthBusy) return;
+      closeModePicker(false);
+      closeSlotAddEditor();
+      const isNew = anchor === "new", isDefault = anchor === "default";
+      const saved = savedReauthMode(modes);
+      const preferred = saved || (modes.includes("browser") ? "browser" : modes[0]);
       const drawer = el("div", "acc-drawer");
-      drawer.dataset.slotReauthPicker = slot.id;
+      if (isNew) drawer.dataset.slotAddPicker = harness;
+      else drawer.dataset.slotReauthPicker = anchor;
       drawer.tabIndex = -1;
       const onKeyDown = event => {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          closeReauthPicker(true);
+          closeModePicker(true);
         }
       };
       const onWinKeyDown = event => {
-        if (event.key !== "Escape" || !reauthPicker) return;
+        if (event.key !== "Escape" || !modePicker) return;
         const active = document.activeElement;
-        if (drawer.contains(event.target) || (active && drawer.contains(active))) {
-          event.preventDefault();
-          event.stopPropagation();
-          closeReauthPicker(true);
-        }
+        if (drawer.contains(event.target) || (active && drawer.contains(active))) onKeyDown(event);
       };
       drawer.addEventListener("keydown", onKeyDown);
       window.addEventListener("keydown", onWinKeyDown, true);
@@ -189,36 +198,43 @@
       let preferredBtn = null;
       const modeBtns = modes.map(mode => {
         const isPreferred = mode === preferred;
-        const btn = h.ab(
-          MODE_LABEL_KEY[mode] ? t(MODE_LABEL_KEY[mode]) : mode,
-          () => {
-            savePreferredReauthMode(mode);
-            closeReauthPicker(false);
-            cancelSlotRename(harness, slot.id);
-            changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode, reauth: true});
-          },
-          {cls: isPreferred ? "solid" : "pri", disabled: slotBusy}
-        );
-        btn.id = "account-slot-reauth-" + harness + "-" + slot.id + "-" + mode;
+        const btn = h.ab(MODE_LABEL_KEY[mode] ? t(MODE_LABEL_KEY[mode]) : mode, () => {
+          savePreferredReauthMode(mode);
+          closeModePicker(false);
+          if (isDefault) {
+            changeHarnessAuth("harness-auth/start", {harness, mode});
+          } else if (isNew) {
+            changeSlot("slots/sign-in/start", {harness, mode});
+          } else {
+            cancelSlotRename(harness, anchor);
+            changeSlot("slots/sign-in/start", {harness, slot_id: anchor, mode, reauth: true});
+          }
+        }, {cls: isPreferred ? "solid" : "pri", disabled: slotBusy || harnessAuthBusy});
+        btn.id = "account-slot-reauth-" + harness + "-" + anchor + "-" + mode;
         btn.dataset.reauthMode = mode;
         if (isPreferred) {
           btn.dataset.preferred = "1";
           preferredBtn = btn;
+          if (saved) btn.append(el("span", "acc-mode-badge", t("js.settings.account.mode_recent")));
         }
         btn.addEventListener("keydown", onKeyDown);
         return btn;
       });
 
-      const cancelBtn = h.ab(t("js.settings.account.cancel"), () => closeReauthPicker(true));
-      cancelBtn.id = "account-slot-reauth-cancel-" + harness + "-" + slot.id;
+      const cancelBtn = h.ab(t("js.settings.account.cancel"), () => closeModePicker(true));
+      cancelBtn.id = "account-slot-reauth-cancel-" + harness + "-" + anchor;
       cancelBtn.addEventListener("keydown", onKeyDown);
-
+      const title = isNew
+        ? t("js.settings.account.new_account_picker_title", titleOf(harness))
+        : t("js.settings.account.slot_reauth_picker_title", label);
+      const help = isNew ? "js.settings.account.new_account_picker_help"
+        : (isDefault ? "js.settings.account.default_reauth_picker_help" : "js.settings.account.slot_reauth_picker_help");
       drawer.append(
-        append(el("div", "acc-dr-t"), el("span", "", t("js.settings.account.slot_reauth_picker_title", label))),
-        h.message(t("js.settings.account.slot_reauth_picker_help")),
-        append(el("div", "acc-dr-foot"), cancelBtn, ...modeBtns)
+        h.drawerHead(isNew ? t("js.settings.account.new_account_tag") : label, title),
+        h.message(t(help)),
+        append(el("div", "acc-mode-grid"), append(el("div", "acc-mode-btns"), ...modeBtns), cancelBtn)
       );
-      reauthPicker = {harness, slotId: slot.id, drawer, modeBtns, cancelBtn, onWinKeyDown};
+      modePicker = {harness, anchor, drawer, modeBtns, onWinKeyDown};
       render();
       (preferredBtn || modeBtns[0] || cancelBtn).focus({preventScroll: true});
     }
@@ -229,13 +245,19 @@
       slotAddForm = null;
     }
 
-    function showSlotAddEditor(harness) {
+    function toggleSlotAddEditor(harness) {
+      if (slotAddForm && slotAddForm.harness === harness) {
+        closeSlotAddEditor();
+        render();
+        return;
+      }
       if (slotBusy) return;
       closeSlotAddEditor();
-      closeReauthPicker(false);
+      closeModePicker(false);
       slotError = "";
       slotErrorHarness = "";
       const form = el("form", "acc-drawer");
+      form.dataset.slotAddForm = harness;
       form.autocomplete = "off";
       const labelInp = el("input", "inp acc-inp");
       labelInp.id = "account-slot-label-" + harness;
@@ -253,7 +275,7 @@
         render();
       });
       form.append(
-        append(el("div", "acc-dr-t"), el("span", "", t("js.settings.account.slot_add_existing"))),
+        h.drawerHead(t("js.settings.account.slot_custom"), t("js.settings.account.slot_add_existing")),
         append(el("div", "account-slot-form-grid"),
           h.field(t("js.settings.account.slot_label"), labelInp),
           h.field(t("js.settings.account.slot_dir_label"), dirInp, dirHint)),
@@ -305,6 +327,12 @@
       form.append(input, saveBtn, cancelBtn, errEl);
 
       const state = {harness, slotId: slot.id, form, input, saveBtn, cancelBtn, errEl, busy: false};
+      const showErr = text => {
+        errEl.textContent = text;
+        errEl.hidden = false;
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+      };
 
       input.addEventListener("input", () => {
         errEl.hidden = true;
@@ -322,20 +350,8 @@
         event.preventDefault();
         if (state.busy) return;
         const trimmed = input.value.trim();
-        if (!trimmed) {
-          errEl.textContent = t("js.settings.account.slot_label_required");
-          errEl.hidden = false;
-          input.setAttribute("aria-invalid", "true");
-          input.focus();
-          return;
-        }
-        if (Array.from(trimmed).length > 80) {
-          errEl.textContent = t("js.settings.account.slot_label_too_long");
-          errEl.hidden = false;
-          input.setAttribute("aria-invalid", "true");
-          input.focus();
-          return;
-        }
+        if (!trimmed) return showErr(t("js.settings.account.slot_label_required"));
+        if (Array.from(trimmed).length > 80) return showErr(t("js.settings.account.slot_label_too_long"));
         state.busy = true;
         input.disabled = saveBtn.disabled = cancelBtn.disabled = true;
         errEl.hidden = true;
@@ -358,10 +374,7 @@
           state.busy = false;
           if (renameState === state) {
             input.disabled = saveBtn.disabled = cancelBtn.disabled = false;
-            errEl.textContent = h.errorText(error.code);
-            errEl.hidden = false;
-            input.setAttribute("aria-invalid", "true");
-            input.focus();
+            showErr(h.errorText(error.code));
           }
         }
       });
@@ -397,6 +410,7 @@
       } catch (_) {
         if (!harnessAuthError) {
           harnessAuthError = t("js.settings.account.progress_failed");
+          harnessAuthErrorHarness = harnessAuthSignIn?.harness || "";
           render();
         }
       } finally {
@@ -408,6 +422,10 @@
       if (harnessAuthBusy) return;
       harnessAuthBusy = true;
       harnessAuthError = "";
+      if (path === "harness-auth/start") {
+        closeModePicker(false);
+        closeSlotAddEditor();
+      }
       render();
       try {
         const result = await accountRequest(path, body);
@@ -416,152 +434,106 @@
           await refreshStatus();
         } else if (result) {
           harnessAuthSignIn = result;
+          // Keep the status copy in step so a settled attempt does not linger.
+          for (const item of nav.status?.harness_auth || []) {
+            if (item && item.harness === result.harness) item.sign_in = result;
+          }
           scheduleHarnessAuthPoll();
+          if (result.state === "succeeded") {
+            invalidateChoices();
+            await refreshStatus();
+          }
         }
       } catch (error) {
         harnessAuthError = h.errorText(error.code);
+        harnessAuthErrorHarness = body?.harness || "";
       } finally {
         harnessAuthBusy = false;
         render();
       }
     }
 
-    function buildLinkCopyRow(url, labelText) {
-      const inp = el("input", "inp mono acc-inp");
-      inp.readOnly = true;
-      inp.value = url;
-      inp.addEventListener("focus", () => { if (typeof inp.select === "function") inp.select(); });
-      const copyBtn = h.ab(t("js.settings.account.copy_link"), () => h.copyText(url, copyBtn), {cls: "pri"});
-      const openLink = el("a", "acc-ab", t("js.settings.account.open_link"));
-      openLink.href = url;
-      openLink.target = "_blank";
-      openLink.rel = "noopener noreferrer";
-      openLink.append(svgIcon("l-external-link"));
-      return append(el("div", "account-field"), el("label", "", labelText),
-        append(el("div", "account-copy-row"), inp, copyBtn, openLink));
+    const modeShort = mode => t(MODE_SHORT_KEY[mode] || MODE_SHORT_KEY.browser);
+
+    function slotDrawer(harness, list, preservedPaste) {
+      const a = slotSignIn;
+      const target = a.reauth ? (list.find(s => s.id === a.slot_id)?.label || a.label || a.slot_id) : "";
+      const isAgy = harness === "agy";
+      return h.signInDrawer(a, {
+        anchor: a.reauth ? a.slot_id : "new",
+        tag: a.reauth ? target : t("js.settings.account.new_managed_slot_tag"),
+        title: a.reauth
+          ? t("js.settings.account.drawer_reauth_title", target, modeShort(a.mode))
+          : t("js.settings.account.drawer_new_title", titleOf(harness), modeShort(a.mode)),
+        pillKey: a.reauth ? "js.settings.account.slot_reauth_in_progress" : "js.settings.account.signing_in",
+        busy: slotBusy,
+        onCancel: () => changeSlot("slots/sign-in/cancel", {attempt: a.attempt}),
+        notes: a.reauth
+          ? [t("js.settings.account.slot_reauth_started", target), t("js.settings.account.slot_reauth_running_note")]
+          : [t("js.settings.account.slot_login_started")],
+        paste: {
+          id: "account-slot-paste-" + harness, data: "slotPaste", value: preservedPaste,
+          label: t(isAgy ? "js.settings.account.agy_slot_paste_label" : "js.settings.account.slot_callback_paste_label"),
+          help: t(isAgy ? "js.settings.account.agy_slot_paste_help" : "js.settings.account.slot_callback_paste_help"),
+          placeholder: isAgy ? t("js.settings.account.agy_slot_paste_placeholder") : "",
+          isBusy: () => slotBusy,
+          onSubmit: val => changeSlot("slots/sign-in/complete", {attempt: a.attempt, input: val})
+        }
+      });
     }
 
-    function renderSlotDrawer(harness, list, preservedPaste) {
-      const drawer = el("div", "acc-drawer account-signin-drawer");
-      if (slotSignIn.reauth) {
-        const targetLabel = list.find(s => s.id === slotSignIn.slot_id)?.label || slotSignIn.label || slotSignIn.slot_id;
-        drawer.append(
-          h.message(t("js.settings.account.slot_reauth_started", targetLabel)),
-          h.message(t("js.settings.account.slot_reauth_running_note"))
-        );
-      } else {
-        drawer.append(h.message(t("js.settings.account.slot_login_started")));
-      }
-      if (slotSignIn.mode === "device_auth") {
-        if (slotSignIn.verify_url) {
-          drawer.append(buildLinkCopyRow(slotSignIn.verify_url, t("js.settings.account.slot_device_url_label")));
+    // Default-account login drawer; `card` marks the standalone card.
+    function authDrawer(harness, a, preservedAuthPaste, label, card) {
+      return h.signInDrawer(a, {
+        anchor: "default",
+        tag: card ? "" : label,
+        title: card ? label : t("js.settings.account.drawer_reauth_title", label, modeShort(a.mode)),
+        pillKey: card ? "js.settings.account.signing_in" : "js.settings.account.slot_reauth_in_progress",
+        busy: harnessAuthBusy,
+        onCancel: () => changeHarnessAuth("harness-auth/cancel", {harness, attempt: a.attempt}),
+        notes: (card ? [] : [t("js.settings.account.default_reauth_note")])
+          .concat(a.mode === "device_auth" ? [] : [t("js.settings.account.harness_auth_started")]),
+        paste: {
+          id: "account-harness-auth-paste-" + harness, data: "harnessAuthPaste", value: preservedAuthPaste,
+          label: t("js.settings.account.harness_auth_paste_label"),
+          help: t("js.settings.account.harness_auth_paste_help"),
+          isBusy: () => harnessAuthBusy,
+          onSubmit: val => changeHarnessAuth("harness-auth/complete", {harness, attempt: a.attempt, input: val})
         }
-        if (slotSignIn.user_code) {
-          const copyCode = h.ab(t("js.settings.account.copy_code"), () => h.copyText(slotSignIn.user_code, copyCode), {cls: "pri"});
-          const codeBox = append(el("div", "account-copy-row"),
-            el("span", "account-device-code", slotSignIn.user_code), copyCode);
-          drawer.append(append(el("div", "account-field"),
-            el("label", "", t("js.settings.account.slot_device_code_label")),
-            codeBox, h.message(t("js.settings.account.slot_device_help"))));
-        }
-      } else {
-        if (slotSignIn.authorize_url) {
-          drawer.append(buildLinkCopyRow(slotSignIn.authorize_url, t("js.settings.account.signin_url_label")));
-        }
-        if (slotSignIn.callback_ready || slotSignIn.stdin_ready || slotSignIn.authorize_url) {
-          const cbForm = el("form", "account-form");
-          cbForm.autocomplete = "off";
-          const cbInp = el("input", "inp mono acc-inp");
-          cbInp.id = "account-slot-paste-" + harness;
-          cbInp.dataset.slotPaste = "1";
-          cbInp.dataset.attempt = slotSignIn.attempt || "";
-          cbInp.spellcheck = false;
-          cbInp.autocomplete = "off";
-          cbInp.value = preservedPaste;
-          const isAgy = harness === "agy";
-          if (isAgy) cbInp.placeholder = t("js.settings.account.agy_slot_paste_placeholder");
-          const submit = h.ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: slotBusy});
-          cbForm.append(
-            h.field(
-              t(isAgy ? "js.settings.account.agy_slot_paste_label" : "js.settings.account.slot_callback_paste_label"),
-              cbInp,
-              h.message(t(isAgy ? "js.settings.account.agy_slot_paste_help" : "js.settings.account.slot_callback_paste_help"))),
-            append(el("div", "account-actions"), submit));
-          cbForm.addEventListener("submit", event => {
-            event.preventDefault();
-            const val = cbInp.value.trim();
-            if (!val || slotBusy) return;
-            cbInp.value = "";
-            changeSlot("slots/sign-in/complete", {attempt: slotSignIn.attempt, input: val});
-          });
-          drawer.append(cbForm);
-        }
-      }
-      return drawer;
+      });
     }
 
-    // Pending default-login (harness-auth) attempt of a provider, if any.
-    function authAttemptOf(item) {
-      const harness = item.harness;
-      return pending(harnessAuthSignIn) && harnessAuthSignIn.harness === harness
-        ? harnessAuthSignIn : (pending(item.sign_in) ? item.sign_in : null);
+    function authAttemptOf(harness, statusSignIn) {
+      if (pending(harnessAuthSignIn) && harnessAuthSignIn.harness === harness) return harnessAuthSignIn;
+      return pending(statusSignIn) ? statusSignIn : null;
     }
 
-    function renderAuthDrawer(harness, activeAttempt, preservedAuthPaste) {
-      const drawer = el("div", "acc-drawer account-signin-drawer");
-      if (activeAttempt.browser_error) drawer.append(h.message(t("js.settings.account.signin_browser_fallback"), "warn"));
-      drawer.append(h.message(t("js.settings.account.harness_auth_started")));
-      if (activeAttempt.authorize_url) {
-        drawer.append(buildLinkCopyRow(activeAttempt.authorize_url, t("js.settings.account.signin_url_label")));
-      }
-      if (activeAttempt.stdin_ready || activeAttempt.callback_ready || activeAttempt.authorize_url) {
-        const pForm = el("form", "account-form");
-        pForm.autocomplete = "off";
-        const pInp = el("input", "inp mono acc-inp");
-        pInp.id = "account-harness-auth-paste-" + harness;
-        pInp.dataset.harnessAuthPaste = "1";
-        pInp.dataset.attempt = activeAttempt.attempt || "";
-        pInp.spellcheck = false;
-        pInp.autocomplete = "off";
-        pInp.value = preservedAuthPaste;
-        const submit = h.ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: harnessAuthBusy});
-        pForm.append(
-          h.field(t("js.settings.account.harness_auth_paste_label"), pInp, h.message(t("js.settings.account.harness_auth_paste_help"))),
-          append(el("div", "account-actions"), submit));
-        pForm.addEventListener("submit", event => {
-          event.preventDefault();
-          const val = pInp.value.trim();
-          if (!val || harnessAuthBusy) return;
-          pInp.value = "";
-          changeHarnessAuth("harness-auth/complete", {harness, attempt: activeAttempt.attempt, input: val});
-        });
-        drawer.append(pForm);
-      }
-      return drawer;
-    }
-
-    function harnessAuthNotice(item, activeAttempt) {
-      const lastAttempt = harnessAuthSignIn?.harness === item.harness ? harnessAuthSignIn : item.sign_in;
+    function harnessAuthNotice(harness, statusSignIn, activeAttempt, okLabel) {
+      const lastAttempt = harnessAuthSignIn?.harness === harness ? harnessAuthSignIn : statusSignIn;
       let text = "", tone = "";
       if (lastAttempt?.state === "failed" && !activeAttempt) {
         text = h.errorText(lastAttempt.reason, "js.settings.account.slot_login_failed");
         tone = "fail";
       } else if (lastAttempt?.state === "cancelled" && !activeAttempt) {
         text = t("js.settings.account.sign_in_cancelled");
+      } else if (lastAttempt?.state === "succeeded" && okLabel) {
+        text = t("js.settings.account.slot_reauth_succeeded", okLabel);
+        tone = "ok";
       }
-      if (harnessAuthError) {
+      if (harnessAuthError && (!harnessAuthErrorHarness || harnessAuthErrorHarness === harness)) {
         text = harnessAuthError;
         tone = "fail";
       }
       return {text, tone};
     }
 
-    // authItem is the harness_auth provider whose default (Keychain) login is
-    // managed on this harness's implicit default slot, or null.
-    function renderHarnessBlock(harness, list, modes, preservedPaste, authItem, preservedAuthPaste, binaryItem) {
+    // authItem: probed provider (agy) or null; statusSignIn: harness_auth sign_in copy.
+    function renderHarnessBlock(harness, list, modes, s) {
+      const {authItem, binaryItem, statusSignIn, preservedPaste, preservedAuthPaste, anySignActive} = s;
       const meta = HARNESS_META[harness] || {title: harness, monogram: harness.slice(0, 1).toUpperCase(), iconClass: "ic-codex"};
+      const defaultLabel = t("js.settings.account.slot_default");
       const activeSlot = list.find(s => s.active) || list[0];
-      const activeLabel = activeSlot ? (activeSlot.id === "default" ? t("js.settings.account.slot_default") : (activeSlot.label || activeSlot.id)) : "";
+      const activeLabel = activeSlot ? (activeSlot.id === "default" ? defaultLabel : (activeSlot.label || activeSlot.id)) : "";
       const binSummaryKey = binaryCtrl && binaryItem ? binaryCtrl.summaryKey(binaryItem) : "";
       const summary = list.length && activeLabel
         ? t("js.settings.account.harness_summary", activeLabel, list.length)
@@ -576,44 +548,15 @@
       block.subEl.title = t(SLOTS_DESCRIPTION_KEY[harness] || SLOTS_DESCRIPTION_KEY.codex);
 
       const signActive = pending(slotSignIn) && slotSignIn.harness === harness;
-      const authAttempt = authItem ? authAttemptOf(authItem) : null;
-      // The provider's auth state describes the active slot's account, so it is
-      // shown on that slot's row (the default row when the id is unknown).
+      const authAttempt = authAttemptOf(harness, statusSignIn);
+      // The probe describes the active slot's account (default row when unknown).
       const reportedSlotID = authItem && authItem.slot_id ? authItem.slot_id : "default";
       const authRowSlotID = list.some(s => s.id === reportedSlotID) ? reportedSlotID : "default";
-      const anySignActive = pending(slotSignIn) || !!authAttempt;
+      const loopback = !!nav.status?.loopback_peer;
+      const blocked = slotBusy || harnessAuthBusy || anySignActive;
       const binAvailable = !binaryItem || !binaryCtrl || binaryCtrl.normalize(binaryItem).isAvailable;
+      // Header: binary actions only; login actions live on rows and the footer.
       if (binaryCtrl && binaryItem) binaryCtrl.renderHeaderActions(harness, binaryItem, block.acts);
-      if (authAttempt) {
-        block.acts.append(h.busyPill(authAttempt.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
-        block.acts.append(h.ab(t("js.settings.account.cancel"),
-          () => changeHarnessAuth("harness-auth/cancel", {harness: authItem.harness, attempt: authAttempt.attempt}),
-          {disabled: harnessAuthBusy || authAttempt.state === "cancelling" || !authAttempt.attempt}));
-      } else if (signActive) {
-        block.acts.append(h.busyPill(slotSignIn.state === "cancelling"
-          ? "js.settings.account.cancelling"
-          : (slotSignIn.reauth ? "js.settings.account.slot_reauth_in_progress" : "js.settings.account.signing_in")));
-        block.acts.append(h.ab(t("js.settings.account.cancel"), () => changeSlot("slots/sign-in/cancel", {attempt: slotSignIn.attempt}), {
-          disabled: slotSignIn.state === "cancelling" || !slotSignIn.attempt
-        }));
-      } else if (binAvailable || list.length > 0) {
-        if (modes.includes("browser")) {
-          block.acts.append(h.ab(t("js.settings.account.slot_sign_in_browser"),
-            () => changeSlot("slots/sign-in/start", {harness, mode: "browser"}),
-            {cls: "pri", disabled: slotBusy || anySignActive || !nav.status?.loopback_peer}));
-        }
-        if (modes.includes("device_auth")) {
-          block.acts.append(h.ab(t("js.settings.account.slot_sign_in_device"),
-            () => changeSlot("slots/sign-in/start", {harness, mode: "device_auth"}),
-            {cls: "pri", disabled: slotBusy || anySignActive || !nav.status?.loopback_peer}));
-        }
-        // An Antigravity slot is a managed home created by signing in; it has no importable folder.
-        if (harness !== "agy") {
-          block.acts.append(h.ab(t("js.settings.account.slot_add_existing"),
-            () => showSlotAddEditor(harness),
-            {disabled: slotBusy || anySignActive}));
-        }
-      }
 
       if (renameState && renameState.harness === harness &&
           (!list.some(s => s.id === renameState.slotId) ||
@@ -621,18 +564,28 @@
         renameState.form.remove();
         renameState = null;
       }
-      if (reauthPicker && reauthPicker.harness === harness &&
-          (anySignActive || !list.some(s => s.id === reauthPicker.slotId && s.id !== "default" && !!s.managed))) {
-        closeReauthPicker(false);
+      if (modePicker && modePicker.harness === harness && (anySignActive || (modePicker.anchor !== "new" &&
+          !list.some(s => s.id === modePicker.anchor && (s.id === "default" || !!s.managed))))) {
+        closeModePicker(false);
       }
+      const pickerAt = anchor => {
+        if (!modePicker || modePicker.harness !== harness || modePicker.anchor !== anchor) return null;
+        for (const b of modePicker.modeBtns) b.disabled = slotBusy || harnessAuthBusy;
+        return modePicker.drawer;
+      };
 
       const binRow = binaryCtrl && binaryItem ? binaryCtrl.renderRow(harness, binaryItem, meta) : null;
       if (binRow) block.kids.append(binRow);
+      let placedSlotDrawer = false, placedAuthDrawer = false;
       for (const slot of list) {
+        const isDefault = slot.id === "default";
         const isRenaming = !!(renameState && renameState.harness === harness && renameState.slotId === slot.id);
         const isReauthingSlot = !!(signActive && slotSignIn.reauth && slotSignIn.slot_id === slot.id);
-        const label = slot.id === "default" ? t("js.settings.account.slot_default") : (slot.label || slot.id);
-        const row = el("div", "acc-row" + (slot.active ? " is-active" : ""));
+        const picker = pickerAt(slot.id);
+        const authHere = isDefault && !!authAttempt;
+        const drawerOpen = !!picker || isReauthingSlot || authHere;
+        const label = isDefault ? defaultLabel : (slot.label || slot.id);
+        const row = el("div", "acc-row" + (slot.active ? " is-active" : "") + (drawerOpen ? " is-drawer-open" : ""));
         row.dataset.slotId = slot.id;
         const lead = el("div", "acc-lead");
         if (slot.active) {
@@ -648,8 +601,8 @@
         } else {
           main.append(el("span", "acc-row-name", label));
         }
-        const kindTag = slot.id === "default"
-          ? t("js.settings.account.slot_default")
+        const kindTag = isDefault
+          ? defaultLabel
           : t(slot.managed ? "js.settings.account.slot_managed" : "js.settings.account.slot_custom");
         main.append(el("span", "acc-tag", kindTag));
         if (slot.config_dir) {
@@ -658,73 +611,92 @@
           main.append(pathEl);
         }
 
-        const acts = el("div", "acc-row-act");
+        const pri = el("div", "acc-act-primary");
+        const sec = el("div", "acc-act-secondary");
         if (authItem && slot.id === authRowSlotID) {
           const pill = authPillOf(authItem);
           main.append(authItem.probing ? h.busyPill("js.settings.account.checking") : h.pill(t(pill.label), pill.tone, "", pill.tone === "ok"));
           row.dataset.harnessAuth = authItem.harness;
           if (!authAttempt) {
-            // The CLI login targets the default (Keychain) account, so only offer it
-            // while that account is the one being probed; a named slot just re-verifies.
-            if (authRowSlotID === "default" && (authItem.auth_required || !authItem.probed || authItem.status)) {
-              acts.append(h.ab(t(authItem.auth_required ? "js.settings.account.sign_in_again" : "js.settings.account.sign_in"),
-                () => changeHarnessAuth("harness-auth/start", {harness: authItem.harness}),
-                {cls: "pri", icon: "l-external-link", disabled: harnessAuthBusy || anySignActive || !nav.status?.loopback_peer}));
-            }
-            acts.append(h.ab(t("js.settings.account.reverify"),
+            sec.append(h.ab(t("js.settings.account.reverify"),
               () => changeHarnessAuth("harness-auth/reverify", {harness: authItem.harness}),
-              {disabled: harnessAuthBusy || authItem.probing || !nav.status?.loopback_peer}));
+              {disabled: harnessAuthBusy || authItem.probing || !loopback}));
           }
         }
-        if (slot.id !== "default") {
-          if (slot.managed) {
-            const rfBtn = h.ab(t("js.settings.account.slot_refresh_login"), () => {
-              if (modes.length <= 1) {
-                closeReauthPicker(false);
-                cancelSlotRename(harness, slot.id);
-                changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode: modes[0] || "browser", reauth: true});
-              } else {
-                openReauthPicker(harness, slot, modes);
-              }
-            }, {disabled: slotBusy || anySignActive || !nav.status?.loopback_peer});
-            rfBtn.dataset.slotRefresh = slot.id;
-            acts.append(rfBtn);
-          }
+        if (isDefault || slot.managed) {
+          // A probed provider's native login is refused while a named slot is active.
+          const lockedOut = isDefault && !LOGIN_CARRIERS.includes(harness) && !slot.active;
+          const tip = lockedOut ? t("js.settings.account.agy_default_refresh_blocked") : "";
+          const rfBtn = h.ab(t("js.settings.account.slot_refresh_login"), () => {
+            if (modes.length > 1) {
+              openModePicker(harness, slot.id, modes, label);
+            } else if (isDefault) {
+              changeHarnessAuth("harness-auth/start", LOGIN_CARRIERS.includes(harness) ? {harness, mode: modes[0] || "browser"} : {harness});
+            } else {
+              cancelSlotRename(harness, slot.id);
+              changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode: modes[0] || "browser", reauth: true});
+            }
+          }, {cls: drawerOpen ? "is-selected" : "", title: tip, disabled: blocked || !loopback || lockedOut});
+          rfBtn.dataset.slotRefresh = slot.id;
+          if (tip) pri.title = tip; // disabled buttons ignore pointer events
+          pri.append(rfBtn);
+        }
+        if (!isDefault) {
           if (!isRenaming) {
             const rnBtn = h.ab(t("js.settings.account.slot_rename"), () => openRename(harness, slot), {disabled: slotBusy || isReauthingSlot});
             rnBtn.dataset.slotRename = slot.id;
-            acts.append(rnBtn);
+            sec.append(rnBtn);
           }
           const rmBtn = h.holdBar(t("js.settings.account.remove_btn"), t("js.settings.account.slot_remove", label),
             () => changeSlot("slots/remove", {harness, slot_id: slot.id, delete_dir: !!slot.managed}),
             {disabled: slotBusy || isReauthingSlot});
           rmBtn.dataset.slotRemove = slot.id;
-          acts.append(rmBtn);
+          sec.append(rmBtn);
         }
-        row.append(lead, main, acts);
+        row.append(lead, main, append(el("div", "acc-row-act acc-act-cols"), pri, sec));
         block.kids.append(row);
+
+        if (picker) block.kids.append(picker);
+        if (authHere) {
+          block.kids.append(authDrawer(harness, authAttempt, preservedAuthPaste, label, false));
+          placedAuthDrawer = true;
+        }
+        if (isReauthingSlot) {
+          block.kids.append(slotDrawer(harness, list, preservedPaste));
+          placedSlotDrawer = true;
+        }
       }
 
-      if (authAttempt && authAttempt.state !== "cancelling") {
-        block.kids.append(renderAuthDrawer(authItem.harness, authAttempt, preservedAuthPaste));
+      if (binAvailable || list.length > 0) {
+        const footer = el("div", "acc-add-footer");
+        footer.dataset.slotFooter = harness;
+        const newOpen = !!(modePicker && modePicker.harness === harness && modePicker.anchor === "new") || (signActive && !slotSignIn.reauth);
+        const addNew = button("acc-add-btn primary-subtle" + (newOpen ? " is-open" : ""), t("js.settings.account.slot_add_account"), () => {
+          if (modes.length > 1) openModePicker(harness, "new", modes, "");
+          else changeSlot("slots/sign-in/start", {harness, mode: modes[0] || "browser"});
+        });
+        addNew.dataset.slotAddNew = harness;
+        addNew.disabled = blocked || !loopback;
+        footer.append(addNew);
+        // Antigravity slots are created by signing in; no importable folder.
+        if (harness !== "agy") {
+          const open = !!(slotAddForm && slotAddForm.harness === harness);
+          const addDir = button("acc-add-btn secondary-subtle" + (open ? " is-open" : ""), t("js.settings.account.slot_add_existing"),
+            () => toggleSlotAddEditor(harness));
+          addDir.dataset.slotAddExisting = harness;
+          addDir.disabled = blocked;
+          footer.append(addDir);
+        }
+        block.kids.append(footer);
       }
-      if (signActive && slotSignIn.state !== "cancelling") {
-        block.kids.append(renderSlotDrawer(harness, list, preservedPaste));
-      }
-      if (reauthPicker && reauthPicker.harness === harness) {
-        for (const b of reauthPicker.modeBtns) b.disabled = slotBusy;
-        block.kids.append(reauthPicker.drawer);
-      }
-      if (slotAddForm && slotAddForm.harness === harness) {
-        block.kids.append(slotAddForm.form);
-      }
+      const newPicker = pickerAt("new");
+      if (newPicker) block.kids.append(newPicker);
+      if (signActive && !placedSlotDrawer) block.kids.append(slotDrawer(harness, list, preservedPaste));
+      if (authAttempt && !placedAuthDrawer) block.kids.append(authDrawer(harness, authAttempt, preservedAuthPaste, defaultLabel, false));
+      if (slotAddForm && slotAddForm.harness === harness) block.kids.append(slotAddForm.form);
 
-      let slotNotice = "", slotTone = "";
-      if (authItem) {
-        const an = harnessAuthNotice(authItem, authAttempt);
-        slotNotice = an.text;
-        slotTone = an.tone;
-      }
+      const an = harnessAuthNotice(harness, statusSignIn, authAttempt, defaultLabel);
+      let slotNotice = an.text, slotTone = an.tone;
       if (slotSignIn?.harness === harness && slotSignIn.state === "failed" && !pending(slotSignIn)) {
         slotNotice = h.errorText(slotSignIn.reason, "js.settings.account.slot_login_failed");
         slotTone = "fail";
@@ -744,10 +716,10 @@
       return block.root;
     }
 
-    // Fallback card for a harness_auth provider whose harness has no slot list.
+    // Card for a probed provider whose harness has no slot list.
     function renderSingleAuthBlock(item, preservedAuthPaste) {
       const harness = item.harness;
-      const activeAttempt = authAttemptOf(item);
+      const activeAttempt = authAttemptOf(harness, item.sign_in);
       const pill = authPillOf(item);
       const block = h.providerBlock({
         rowName: "harness-auth-" + harness,
@@ -759,16 +731,11 @@
       });
       block.root.classList.toggle("account-configured", !!item.probed && !item.auth_required && !item.status && !activeAttempt);
 
-      if (activeAttempt) {
-        block.acts.append(h.busyPill(activeAttempt.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
-        block.acts.append(h.ab(t("js.settings.account.cancel"),
-          () => changeHarnessAuth("harness-auth/cancel", {harness, attempt: activeAttempt.attempt}),
-          {disabled: harnessAuthBusy || activeAttempt.state === "cancelling" || !activeAttempt.attempt}));
-      } else {
+      if (!activeAttempt) {
         if (item.auth_required || !item.probed || item.status) {
           block.acts.append(h.ab(t(item.auth_required ? "js.settings.account.sign_in_again" : "js.settings.account.sign_in"),
             () => changeHarnessAuth("harness-auth/start", {harness}),
-            {cls: "pri", icon: "l-external-link", disabled: harnessAuthBusy || pending(harnessAuthSignIn) || !nav.status?.loopback_peer}));
+            {cls: "pri", icon: "l-external-link", disabled: harnessAuthBusy || pending(harnessAuthSignIn) || pending(slotSignIn) || !nav.status?.loopback_peer}));
         }
         block.acts.append(h.ab(t("js.settings.account.reverify"),
           () => changeHarnessAuth("harness-auth/reverify", {harness}),
@@ -785,10 +752,8 @@
       row.append(lead, main);
       block.kids.append(row);
 
-      if (activeAttempt && activeAttempt.state !== "cancelling") {
-        block.kids.append(renderAuthDrawer(harness, activeAttempt, preservedAuthPaste));
-      }
-      const an = harnessAuthNotice(item, activeAttempt);
+      if (activeAttempt) block.kids.append(authDrawer(harness, activeAttempt, preservedAuthPaste, item.label || harness, true));
+      const an = harnessAuthNotice(harness, item.sign_in, activeAttempt, "");
       h.setNotice(block.noticeSlot, an.text, an.tone);
       return block.root;
     }
@@ -799,6 +764,8 @@
       const allAuths = Array.isArray(nav.status?.harness_auth) ? nav.status.harness_auth.filter(Boolean) : [];
       const binaryFor = harness => allAuths.find(item => item.harness === harness && hasBinaryItem(item)) || null;
       const authFor = harness => allAuths.find(item => item.harness === harness && hasHarnessAuth(item)) || null;
+      const signInFor = harness => allAuths.find(item => item.harness === harness && item.sign_in && item.sign_in.state &&
+        item.sign_in.state !== "idle")?.sign_in || null;
       const harnesses = HARNESS_ORDER.filter(harness => {
         if (binaryFor(harness)) return true;
         if (!slotsMap || typeof slotsMap !== "object" || !Object.hasOwn(slotsMap, harness)) return false;
@@ -810,23 +777,28 @@
       const anyVisible = harnesses.length > 0 || standalone.length > 0;
       group.root.hidden = !anyVisible;
       if (!anyVisible) {
-        closeReauthPicker(false);
+        closeModePicker(false);
         group.body.replaceChildren();
         return;
       }
-      if (reauthPicker && !harnesses.includes(reauthPicker.harness)) closeReauthPicker(false);
+      if (modePicker && !harnesses.includes(modePicker.harness)) closeModePicker(false);
 
       const savedFocus = h.captureFocus(group.body);
       const existingPaste = group.body.querySelector("[data-slot-paste]");
       const preservedPaste = existingPaste && (existingPaste.dataset.attempt || "") === (slotSignIn?.attempt || "") ? existingPaste.value : "";
       const existingAuthPaste = group.body.querySelector("[data-harness-auth-paste]");
       const preservedAuthPaste = existingAuthPaste && (existingAuthPaste.dataset.attempt || "") === (harnessAuthSignIn?.attempt || "") ? existingAuthPaste.value : "";
+      // Both managers are single-flight: any pending attempt disables every trigger.
+      const anySignActive = pending(slotSignIn) || pending(harnessAuthSignIn) || allAuths.some(item => pending(item.sign_in));
 
       const nodes = [];
       for (const harness of harnesses) {
         const list = slotsMap && Array.isArray(slotsMap[harness]) ? slotsMap[harness] : [];
         const modes = Array.isArray(modesMap[harness]) && modesMap[harness].length ? modesMap[harness] : ["browser"];
-        nodes.push(renderHarnessBlock(harness, list, modes, preservedPaste, authFor(harness), preservedAuthPaste, binaryFor(harness)));
+        nodes.push(renderHarnessBlock(harness, list, modes, {
+          authItem: authFor(harness), binaryItem: binaryFor(harness), statusSignIn: signInFor(harness),
+          preservedPaste, preservedAuthPaste, anySignActive
+        }));
       }
       for (const item of standalone) {
         nodes.push(renderSingleAuthBlock(item, preservedAuthPaste));
@@ -843,9 +815,10 @@
         slotSignIn = result.slot_sign_in;
       }
       if (pending(slotSignIn)) scheduleSlotPoll();
+      // Adopt a default-login attempt started elsewhere (reload, another tab).
       const activeHarnessAuth = Array.isArray(result.harness_auth)
-        ? result.harness_auth.find(item => pending(item.sign_in))?.sign_in ||
-          result.harness_auth.find(item => item.sign_in && item.sign_in.state && item.sign_in.state !== "idle")?.sign_in
+        ? result.harness_auth.find(item => pending(item?.sign_in))?.sign_in ||
+          result.harness_auth.find(item => item?.sign_in && item.sign_in.state && item.sign_in.state !== "idle")?.sign_in
         : null;
       const nextHarnessAuth = activeHarnessAuth || {state: "idle"};
       if (!harnessAuthBusy && JSON.stringify(harnessAuthSignIn) !== JSON.stringify(nextHarnessAuth)) {
@@ -865,13 +838,13 @@
       applyStatus,
       closeEditors() {
         closeSlotAddEditor();
-        closeReauthPicker(false);
+        closeModePicker(false);
         cancelRename(false);
         if (binaryCtrl) binaryCtrl.closeEditors();
         render();
       },
       destroy() {
-        closeReauthPicker(false);
+        closeModePicker(false);
         if (binaryCtrl) binaryCtrl.destroy();
         if (slotPollTimer) { window.clearTimeout(slotPollTimer); slotPollTimer = null; }
         if (harnessAuthPollTimer) { window.clearTimeout(harnessAuthPollTimer); harnessAuthPollTimer = null; }

@@ -597,7 +597,10 @@ func (s *planUsageStore) harnessAuthProviders() []harnessAuthProvider {
 		harness: "agy",
 		label:   "Antigravity",
 		state:   s.agyAuthState,
-		resolveCmd: func() (string, []string, []string, error) {
+		// The agy default login is the browser-only /usage probe; mode is
+		// validated against wscred.SlotLoginModes before this is called.
+		opensAuthorizeURL: true,
+		resolveCmd: func(wscred.SlotLoginMode) (string, []string, []string, error) {
 			s.mu.Lock()
 			resolve := s.resolveAgy
 			baseEnv := s.agyEnv
