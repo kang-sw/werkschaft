@@ -427,6 +427,7 @@ var mode = "session", rid = "rid1", worktree = "", hiddenRegions = {}, modeHash 
 function held() { return ""; }
 function trackerLost() {}
 function trackerNudge() {}
+function apScan() {}
 function boardSaveReload() { log.push("save-board"); }
 function swap(name, hash) { log.push("swap:" + name + "." + hash); }
 function tlHold() {}
@@ -434,8 +435,10 @@ function syncBadge() {}
 function modeChanged(m) { log.push("mode:" + m); }
 function banner(text) { log.push("banner:" + text); }
 var WsRail = {
-  rowInputFull: function (html) { return { html: html }; },
-  rowInputPatch: function (base, ev) { return base ? { html: ev.hash } : null; }
+  // Transport-only fixture: notification DOM scans have no rows.
+  rowInputFull: function (html) { return { html: html, parsed: {} }; },
+  rowInputPatch: function (base, ev) { return base ? { html: ev.hash, parsed: {} } : null; },
+  rowInputAttentionRows: function () { return []; }
 };
 function boardInputFull(html) { return { html: html }; }
 function boardInputPatch(base, ev) { return base ? { html: ev.hash } : null; }

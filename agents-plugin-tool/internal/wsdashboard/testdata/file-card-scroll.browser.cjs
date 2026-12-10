@@ -28,7 +28,7 @@ async function pos(f,id,y=180,x=30){
 async function hasPos(f,id,y=180,x=30){await f.waitForFunction(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);return c&&Math.abs(c.body.scrollTop-y)<2&&Math.abs(c.body.scrollLeft-x)<2;},{id,y,x});}
 async function child(f,id){const h=await f.locator('.bcard[data-card="'+id+'"] iframe').elementHandle();assert.ok(h);const fr=await h.contentFrame();await fr.waitForFunction(()=>document.readyState==='complete');return fr;}
 async function setFrame(fr){await fr.evaluate(()=>{window.scrollTo(70,420);document.querySelectorAll('.inner').forEach((el,i)=>{el.scrollTop=100+i;el.scrollLeft=20+i;el.dispatchEvent(new Event('scroll',{bubbles:false}));});});}
-async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}
+async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}catch(e){console.error("Frame scroll diagnostic",await fr.evaluate(()=>({x:scrollX,y:scrollY,inner:[...document.querySelectorAll(".inner")].map(n=>n.scrollTop),ready:document.readyState})));throw e;}}
 (async()=>{
  const browser=await chromium.launch({headless:true});let checks=0;
  try{
@@ -166,7 +166,13 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
   ordinaryHandle=await f.locator('#ordinary-scroll iframe').elementHandle();
   let ordinary=await ordinaryHandle.contentFrame();await ordinary.waitForFunction(()=>document.readyState==='complete');await setFrame(ordinary);
-  await f.waitForFunction(()=>document.querySelector('#ordinary-scroll iframe').wbScrollCard?._panelFrameScroll?.y===420);
+  // The bridge sends a leading root/first-target report, then batches the
+  // complete nested-target LRU in rAF. A fold must wait for that acknowledgement
+  // before unbinding the old frame, otherwise it snapshots a partial report.
+  await f.waitForFunction(()=>{
+   const state=document.querySelector('#ordinary-scroll iframe').wbScrollCard?._panelFrameScroll;
+   return state?.y===420 && state.x===70 && state.targets.length===8 && state.targets.at(-1).y===109;
+  });
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=false);
   await f.locator('#ordinary-scroll div.mockup-frame').waitFor({state:'attached'});
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=true);

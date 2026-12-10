@@ -37,7 +37,9 @@ func selectionActualSource(t *testing.T, source string, variables, functions []s
 	type piece struct{ start, end int }
 	var pieces []piece
 	for _, prefix := range variables {
-		match := regexp.MustCompile(`(?m)^  var ` + regexp.QuoteMeta(prefix) + `[^\n]*\n`).FindStringIndex(source)
+		// Callback initializers continue at four spaces and close at the binding
+		// indentation. Keep that complete declaration, including its terminator.
+		match := regexp.MustCompile(`(?m)^  var ` + regexp.QuoteMeta(prefix) + `[^\n]*\n(?:    [^\n]*\n)*  \}\);\n|^  var ` + regexp.QuoteMeta(prefix) + `[^\n]*\n`).FindStringIndex(source)
 		if match == nil {
 			t.Fatalf("missing actual declaration %s", prefix)
 		}
