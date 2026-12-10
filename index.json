@@ -553,7 +553,14 @@
       }
     },
     "261211-bug-sweep127-review-findings": {
-      "registered_at": "2026-12-10T20:57:23Z"
+      "registered_at": "2026-12-10T20:57:23Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-10T21:59:15Z"
+      }
     },
     "261211-feat-daemon-shutdown-caller-version-guard": {
       "registered_at": "2026-12-10T18:19:02Z"
