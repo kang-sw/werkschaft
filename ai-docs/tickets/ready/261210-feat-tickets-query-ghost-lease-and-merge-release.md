@@ -150,3 +150,45 @@ Implement display-time local ref staleness detection in `ws/tickets.query`, best
 - `tickets.query` remote-level lease whose impl branch is missing locally → both fields omitted, no annotation (3476); a view whose only `impl_branch` leases are remote-level spawns 0 ref subprocesses.
 - Latency benchmark per `ai-docs/manuals/performance.md` Rule 7 measuring before/after `tickets.query` latency, recorded in `### Result`.
 - Mirrored asset parity tests covering `agents-plugin-wsflow/rsrc/ticket-selector/ticket-selector.md` and embedded/mirrored outputs.
+
+### Result (85a275b000) - 2026-12-10
+
+**What landed** (`ec2a961800..85a275b000`):
+- **Contract (a49c32dbd7):** `wsdoc.TicketOwnership` gained the optional `ImplBranchExists` / `LeaseStale` `*bool` fields (`impl_branch_exists` / `lease_stale`, omitted when nil). Both `tickets.query` sites (point-resolve and discovery) call `annotateImplBranchStaleness`. `handleGitMerge` (`server_dispatch_git_worktree.go`) gained one additive line that appends the diagnostics from `releaseMergedImplLeases` after `mergeImplBranch` returns.
+- **tickets.query (86d35b77fd):** `annotateImplBranchStaleness` (`internal/mcp/ticket_index_view.go`) collects the distinct non-empty `impl_branch` values of `self`/`local` leases only. When there are none, it returns without spawning anything. Otherwise it runs exactly one local `git for-each-ref --format=%(refname)` over the exact sorted patterns `refs/heads/<b>` and `refs/remotes/origin/<b>`, then sets the two fields from a set lookup. A failed scan leaves every field nil. `ownershipLine` appends `stale: impl branch missing locally` when `lease_stale` is true. The `toolsot/11_tickets_review_path.d.ts` return shapes and `tools_generated.go` carry the optional fields. Tests are in `internal/mcp/ticket_index_staleness_test.go` and cover: local ref, remote-tracking ref, missing ref plus annotation, remote-level lease omitted, scan failure omitted, zero-spawn views (including a remote-only view), and one spawn for many leases.
+- **git.merge (f6bce7908f):** `releaseMergedImplLeases` (`internal/mcp/git_merge_lease_release.go`) runs only for `impl/*` merges with status `merged` and no merge error. If the index is absent it does nothing. Otherwise it issues one `wsindex.WriteOp`: `Prepare` uses `LoadContext(online)` through a shared carrier `Submission`, and `Mutate` resets its collected lists on every CAS attempt. The write releases each caller-owned **active** lease whose fresh `Impl.Branch` equals the merged branch through `Applier.Live`. Refused stems are retained with their holder. Every outcome is an `advisory` diagnostic: `lease_released`, `lease_retained`, `ticket_index_report`, `lease_release_skipped` (origin unreachable: nothing goes to the pending log, and the hint points to `tickets.release`), or `lease_release_failed`. The merge result is never failed or rolled back. Tests are in `internal/mcp/git_merge_lease_release_test.go` and drive the real `git.merge`. They cover:
+  - a matching lease released and an unrelated one kept;
+  - index absent;
+  - the fresh-index branch guard (3472);
+  - another owner retained while the caller's second stem is released in the same write, with a lost CAS push and retry reporting each stem once (3473);
+  - offline merge with no pending entry (3474);
+  - both `cleanup_failed` paths (`linear_docs` tree/tip mismatch and a failing `git branch -d`);
+  - closed-phase lease preserved;
+  - write failure and replay reports;
+  - status and branch guards.
+- **Docs (85a275b000):** `agents-plugin-wsflow/rsrc/ticket-selector/ticket-selector.md` now states that `result_present` and `unresolved_phases` reflect only the local board checkout and do not inspect `### Result` entries that exist only on unmerged `impl/*` branches. `manifest.json` was regenerated.
+
+**Verification** (run locally on macOS, not on `w5090`, per the lead's handoff; `WS_*`/`WERKSCHAFT_*` stripped):
+- `go build ./...`: pass. `go vet ./internal/mcp ./internal/wsdoc ./internal/wsindex`: pass. `GOOS=windows go vet ./internal/mcp ./internal/wsdoc`: pass. 0 warnings.
+- `go test -count=1 ./internal/wsdoc ./internal/wsindex`: ok.
+- `go test -count=1 -timeout 30m ./internal/mcp`: FAIL, with exactly 2 failures. Both predate this branch and come from base commit af01e6ba8c (`docs(mcp): guard exec.locked exclusive slot usage`), which grew the `exec.locked` description without updating budgets or baselines. This range does not touch the `exec` schema.
+  - `TestDocReturnShapePreservesExistingSurfaces`: stale exec.locked baseline hashes.
+  - `TestDevOnlyDiscovery`: the `exec_locked` dev schema is 1665 B against a 1450 B limit.
+  - Every other test passes, including `TestDocReturnShapeBindings`, `TestToolCatalogTiersAndBudget`, and all new staleness and lease-release tests. The default 10m `go test` timeout is too short for this package on the Mac; the full run took 1014 s.
+- Mirrored assets: `generate-package-assets.py --check`: ASSETS_CHECK_OK. `--inventory`: OK. `python3 -m unittest discover agents-plugin-wsflow/tests`: 210 OK, 3 skipped. `go test -count=1 ./internal/wsrsrc`: ok.
+- Review (lite): `code-review-lite` and `code-review-performance:medium` both returned clean, with no Critical, Important, or Minor findings.
+
+**Latency** (performance.md Rule 7; scratch `timing`-tag harness on the `ixEnv` local-origin fixture, macOS, so this is supporting evidence rather than the Windows/AV baseline; "before" is the spine a49c32dbd7 with no-op stubs):
+
+| Path | n | Before median (min–max) | After median (min–max) | Extra spawns |
+|---|---|---|---|---|
+| `tickets.query`, eligible self impl lease | 25 | 196.8 ms (172.1–217.8) | 223.0 ms (190.2–240.9) | 1 `git for-each-ref` |
+| `tickets.query`, no eligible lease | 25 | 212.6 ms (180.3–225.9) | 200.4 ms (178.9–227.5) | 0 |
+| `git.merge`, index present | 8 | 521.5 ms (481.6–539.1) | 898.2 ms (841.9–948.1) | one bounded fetch + CAS push (authorized) |
+| `git.merge`, origin unreachable | 8 | 545.0 ms (502.9–591.4) | 673.5 ms (603.0–735.9) | failed online attempt, nothing pending |
+
+**Decisions:**
+- **Release hook placement:** the release runs from a one-line best-effort hook in `handleGitMerge` after `mergeImplBranch` returns, not inside `git_merge.go` before the `linear_docs` early return. It is keyed on the landed `merged` status, which both `cleanup_failed` paths still report, so it runs on both (tested). This keeps `mergeImplBranch` unchanged and the integration with `impl/develop/scuff-daily-train`'s post-merge step conflict-minimal (lead integration note).
+- **Closed-phase leases are skipped:** a closed lease keeps the ticket owned until landing-prune. Releasing it would expose the ticket as unowned on origin before the close lands.
+- **Exact ref patterns:** `for-each-ref` uses exact per-branch patterns instead of whole-prefix listings, so the output stays bounded by the leases in view rather than by every ref in the clone.
+- **Scan placement:** the scan runs after pagination or point resolution, so only owners actually returned are scanned. `git.status` is unchanged.
