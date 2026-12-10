@@ -410,7 +410,7 @@ declare namespace ws {
     /**
      * Remove all steps from the session's todo checklist, or only done steps when done_only is true (leaving pending, wip, defer).
      * @tier 2
-     * @brief Remove all steps from the session's todo checklist, or only done steps when done_only is true (leaving pending, wip, defer).
+     * @brief Remove all steps from the session's todo checklist, or only done steps when done_only is true.
      */
     function clear(args: {
       /**
@@ -471,7 +471,7 @@ declare namespace ws {
     /**
      * Reorder steps in the session's todo checklist: move the contiguous span [from_key … to_key] as a block to before or after ref_key. ref_key must lie outside the span.
      * @tier 2
-     * @brief Reorder steps in the session's todo checklist: move the contiguous span [from_key … to_key] as a block to before or after ref_key. ref_key must lie outside the span.
+     * @brief Reorder steps in the session's todo checklist: move a contiguous span before or after ref_key. ref_key must lie outside the span.
      */
     function reorder(args: {
       /**
