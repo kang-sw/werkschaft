@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wsreview"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -271,6 +272,9 @@ func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	if err := reviewStampBranchGuard(root, s.gitRunner()); err != nil {
+		return toolTextResponse(id, "", err)
+	}
 	base, _ := args["base"].(string)
 	head, _ := args["head"].(string)
 	verdict, _ := args["verdict"].(string)
@@ -279,6 +283,24 @@ func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any
 		return toolTextResponse(id, "", err)
 	}
 	return toolTextResponse(id, fmt.Sprintf("stamped review ledger: %s..%s: %s%s\n", base, head, verdict, reviewRefSuffix(ref)), nil)
+}
+
+func reviewStampBranchGuard(root string, runner wsgit.Runner) error {
+	track, err := wsreview.ResolveTrackWith(context.Background(), runner, root)
+	if err != nil {
+		return fmt.Errorf("review.stamp refused: resolve configured review track: %w", err)
+	}
+	branch, err := wsgit.CurrentBranch(context.Background(), runner, root)
+	if err != nil {
+		return fmt.Errorf("review.stamp refused: resolve current branch: %w", err)
+	}
+	if branch == "" {
+		return fmt.Errorf("review.stamp refused: HEAD is detached; review.stamp may only append on the configured review track %q; check out that track before retrying", track)
+	}
+	if branch != track {
+		return fmt.Errorf("review.stamp refused: current branch %q is not the configured review track %q; review.stamp may only append on the configured review track (never feature or impl/* branches); check out %q before retrying", branch, track, track)
+	}
+	return nil
 }
 
 func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
