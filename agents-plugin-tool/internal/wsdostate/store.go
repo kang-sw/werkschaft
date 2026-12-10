@@ -165,6 +165,10 @@ func openStore(ctx context.Context, projectDir string, opts Options, busyTimeout
 // When no WAL/SHM sidecar exists it uses immutable=1 so reading a cleanly
 // closed WAL database creates no -shm/-wal files and succeeds on read-only paths.
 func OpenReadOnly(projectDir string) (*Store, error) {
+	return openReadOnly(context.Background(), projectDir, defaultBusyTimeout, withSQLiteRetry)
+}
+
+func openReadOnly(ctx context.Context, projectDir string, busyTimeout time.Duration, retry retryPolicy) (*Store, error) {
 	if projectDir == "" {
 		return nil, fmt.Errorf("wsdostate: empty project directory")
 	}
@@ -188,9 +192,8 @@ func OpenReadOnly(projectDir string) (*Store, error) {
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	ctx := context.Background()
 	for _, stmt := range []string{
-		busyTimeoutPragma(defaultBusyTimeout),
+		busyTimeoutPragma(busyTimeout),
 		"PRAGMA query_only=ON",
 	} {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -198,12 +201,12 @@ func OpenReadOnly(projectDir string) (*Store, error) {
 			return nil, fmt.Errorf("wsdostate: configure read-only: %w", err)
 		}
 	}
-	if err := checkExistingSchema(ctx, db); err != nil {
+	if err := checkExistingSchemaWithRetry(ctx, db, retry); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsdostate: schema check: %w", err)
 	}
 	var hasKVState bool
-	if err := withSQLiteRetry(ctx, func() error {
+	if err := retry(ctx, func() error {
 		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv_state')").Scan(&hasKVState)
 	}); err != nil {
 		_ = db.Close()

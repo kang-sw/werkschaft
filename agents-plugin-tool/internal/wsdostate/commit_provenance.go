@@ -63,12 +63,24 @@ func (r *DoStateStores) GetOrOpenBounded(ctx context.Context, projectDir string)
 }
 
 // LookupCommitProvenance batches indexed reads, tolerating pre-provenance stores.
-func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[string]wsprovenance.Provenance, error) {
-	out := make(map[string]wsprovenance.Provenance)
+func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (out map[string]wsprovenance.Provenance, err error) {
+	out = make(map[string]wsprovenance.Provenance)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
 		return nil, ErrClosed
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	defer func() {
+		_, restoreErr := conn.ExecContext(context.Background(), busyTimeoutPragma(defaultBusyTimeout))
+		err = errors.Join(err, restoreErr)
+	}()
+	if _, err = conn.ExecContext(ctx, busyTimeoutPragma(CommitProvenanceBusyTimeout)); err != nil {
+		return nil, err
 	}
 	seen := make(map[string]bool)
 	args := make([]any, 0, len(shas))
@@ -80,7 +92,7 @@ func (s *Store) LookupCommitProvenance(ctx context.Context, shas []string) (map[
 	}
 	for start := 0; start < len(args); start += 900 {
 		batch := args[start:min(start+900, len(args))]
-		rows, err := s.db.QueryContext(ctx, "SELECT "+commitProvenanceColumns+" FROM commit_provenance WHERE commit_sha IN ("+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+")", batch...)
+		rows, err := conn.QueryContext(ctx, "SELECT "+commitProvenanceColumns+" FROM commit_provenance WHERE commit_sha IN ("+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+")", batch...)
 		if err != nil {
 			if strings.Contains(err.Error(), "no such table: commit_provenance") {
 				return map[string]wsprovenance.Provenance{}, nil
@@ -122,7 +134,7 @@ func ReadCommitProvenance(ctx context.Context, registry *DoStateStores, projectD
 		}
 		return nil, err
 	}
-	s, err := OpenReadOnly(projectDir)
+	s, err := openReadOnly(ctx, projectDir, CommitProvenanceBusyTimeout, singleAttempt)
 	if errors.Is(err, fs.ErrNotExist) {
 		return empty, nil
 	}

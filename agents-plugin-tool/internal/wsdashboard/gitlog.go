@@ -696,7 +696,7 @@ func (d *Daemon) handleGitLog(w http.ResponseWriter, r *http.Request, replyID st
 }
 
 // gitLogProvenanceTimeout bounds the best-effort provenance lookup.
-const gitLogProvenanceTimeout = 2 * time.Second
+const gitLogProvenanceTimeout = 300 * time.Millisecond
 
 // readGitLogPage reads one log page and attaches commit provenance with a
 // single batch lookup. The lookup is best effort: nil, empty, or a late

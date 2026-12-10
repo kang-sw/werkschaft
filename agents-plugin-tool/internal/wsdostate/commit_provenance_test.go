@@ -97,6 +97,11 @@ func TestReadCommitProvenanceNoCreationAndReuse(t *testing.T) {
 	if err != nil || got["sha"].Model != "held" {
 		t.Fatalf("%v %v", got, err)
 	}
+	var timeout int
+	if err := s.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 5000 {
+		t.Fatalf("timeout %d: %v", timeout, err)
+	}
+
 }
 
 func holdProvenanceWriter(t *testing.T, path string) func() {
@@ -316,5 +321,66 @@ func TestRegistryClosesLateOpenedStore(t *testing.T) {
 	}
 	if err := late.db.Ping(); err == nil {
 		t.Fatal("late SQLite handle leaked")
+	}
+}
+
+func TestReadCommitProvenanceOccupiedPool(t *testing.T) {
+	r := NewDoStateStores(Options{})
+	defer r.Close()
+	dir := t.TempDir()
+	s, err := r.GetOrOpen(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := func() { conn.Close() }
+	defer release()
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
+	defer cancel()
+	err = boundedProvenanceCall(t, release, func() error {
+		_, err := ReadCommitProvenance(ctx, r, dir, []string{"sha"})
+		return err
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("pool acquisition: %v", err)
+	}
+	var timeout int
+	if err := s.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 5000 {
+		t.Fatalf("timeout %d: %v", timeout, err)
+	}
+}
+
+func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
+	dir := t.TempDir()
+	s := provenanceStore(t, dir)
+	s.Close()
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(dir, DBName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// DELETE journal plus an exclusive transaction blocks schema reads.
+	for _, stmt := range []string{"PRAGMA journal_mode=DELETE", "BEGIN EXCLUSIVE"} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Force the ordinary read-only mode rather than immutable (which ignores locks).
+	if err := os.WriteFile(filepath.Join(dir, DBName)+"-shm", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	release := func() { db.Exec("ROLLBACK") }
+	defer release()
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
+	defer cancel()
+	err = boundedProvenanceCall(t, release, func() error {
+		_, err := ReadCommitProvenance(ctx, nil, dir, []string{"sha"})
+		return err
+	})
+	if err == nil {
+		t.Fatal("locked schema read unexpectedly succeeded")
 	}
 }
