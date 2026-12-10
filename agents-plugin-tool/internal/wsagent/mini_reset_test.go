@@ -8,6 +8,7 @@ import (
 )
 
 func TestMiniResetViaOwnerTeardown(t *testing.T) {
+	t.Parallel()
 	for _, running := range []bool{false, true} {
 		t.Run(map[bool]string{false: "settled", true: "running"}[running], func(t *testing.T) {
 			f := newMiniFixture(t)

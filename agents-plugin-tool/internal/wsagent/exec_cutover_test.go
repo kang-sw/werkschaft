@@ -49,6 +49,7 @@ func claudeFixtureInits(t *testing.T, name string) []claudeInit {
 // 2.1.330 init stream shows the removal: the shell, its monitor and task
 // stop are gone (Glob and Grep come in), and nothing else is lost.
 func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
+	t.Parallel()
 	if !slices.Equal(claudeNativeProcessTools, []string{"Bash", "PowerShell", "Monitor", "TaskStop", "BashOutput", "KillShell"}) {
 		t.Fatalf("claudeNativeProcessTools = %v", claudeNativeProcessTools)
 	}
@@ -135,6 +136,7 @@ func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
 // leads and workers, the read-only worker under approval policy never
 // included; outside it nothing changes.
 func TestCodexExecCutoverConfig(t *testing.T) {
+	t.Parallel()
 	session := &MCPSession{URL: "http://127.0.0.1:9/mcp/session"}
 	want := append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")
 	for _, tc := range []struct {
@@ -204,6 +206,7 @@ func roundTrip(t *testing.T, v any) json.RawMessage {
 // The exec tools are on every worker allowlist before any native tool is
 // removed, and Codex's read tools on the agent.spawn child's.
 func TestExecToolsOnWorkerAllowlists(t *testing.T) {
+	t.Parallel()
 	for _, name := range ExecWSTools {
 		for list, tools := range map[string][]string{"AgentWSTools": AgentWSTools} {
 			if !slices.Contains(tools, name) {
@@ -295,6 +298,7 @@ func leadLaunch(t *testing.T, h *leadHarness, id string) ([]string, Record) {
 // an older harness version, and the stdio fallback (no trusted binding)
 // each keep the native tools.
 func TestExecCutoverDecisionAtAHostedLeadStart(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	argv, rec := leadLaunch(t, h, st.ID)
@@ -404,6 +408,7 @@ func TestExecCutoverDecisionAtAHostedLeadStart(t *testing.T) {
 // Claude cuts over by default, while explicit opt-out and config read errors
 // preserve native tools. Codex ignores the Claude switch.
 func TestClaudeExecCutoverDefaultsOn(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	legacy := func(label string) {
 		t.Helper()
@@ -470,6 +475,7 @@ func TestClaudeExecCutoverDefaultsOn(t *testing.T) {
 // A process an older daemon started since (another holder than the one
 // recorded) rejoins without the cutover.
 func TestExecCutoverRejoinNeedsTheSameHolder(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	_, rec := leadLaunch(t, h, st.ID)
@@ -491,6 +497,7 @@ func TestExecCutoverRejoinNeedsTheSameHolder(t *testing.T) {
 // A backend without a verified mechanism, a profile without the exec
 // replacement, and agentless ws-mcp each keep native tools.
 func TestExecCutoverExclusions(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	leadLaunch(t, h, st.ID)
@@ -571,6 +578,7 @@ func TestExecCutoverHostedOverridesAgentlessDaemon(t *testing.T) {
 // A harness whose version no process has reported, to this daemon or a
 // predecessor, keeps its native tools until one does.
 func TestExecCutoverUnknownHarnessVersionKeepsNativeTools(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	claude := h.opts.Backends[BackendClaude]
 	claude.ExecCutover = &ExecCutoverSupport{Since: "2.1.330"}
@@ -592,6 +600,7 @@ func TestExecCutoverUnknownHarnessVersionKeepsNativeTools(t *testing.T) {
 // change of the binary) since the report leaves the version unverified,
 // and the next start keeps its native tools.
 func TestExecCutoverBinaryChangeUnverifiesTheVersion(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	bin := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n# 2.1.331\n"), 0o755); err != nil {
@@ -626,6 +635,7 @@ func TestExecCutoverBinaryChangeUnverifiesTheVersion(t *testing.T) {
 // Reports noted concurrently land in the log in the order the store
 // took them: a later daemon reads what this one holds.
 func TestHarnessVersionsLogOrderMatchesMemory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := loadHarnessVersions(dir, io.Discard)
 	var wg sync.WaitGroup
@@ -782,6 +792,7 @@ func TestHarnessBinaryResolvesABareCommandOnPath(t *testing.T) {
 // exec.native_tool_removal.werk=off, .all=off, or a bare =off override on disk
 // never disables its ws/exec cutover at runtime.
 func TestWerkExecCutoverIgnoresRolloutOff(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	_, werkReg := WerkBackend{}.registration()
 	h.opts.Backends[BackendWerk] = werkReg

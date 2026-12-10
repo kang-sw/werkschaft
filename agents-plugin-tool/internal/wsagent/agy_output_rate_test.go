@@ -179,6 +179,7 @@ func agyOutputRateFileOps() map[string]int64 {
 // with synthetic local receipt times and checks visible-token computation
 // (outputTokens - thoughtTokens), multi-run splitting, and mostly-thinking exclusion.
 func TestAgyOutputRateFromRecordedFixtures(t *testing.T) {
+	t.Parallel()
 	t.Run("subagent-removed visible tokens and mostly-thinking ineligible", func(t *testing.T) {
 		clock := int64(10_000)
 		r := &agyRun{m: newAgyMapper(""), answers: map[string]controlAnswer{}}
@@ -307,6 +308,7 @@ func TestAgyOutputRateFromRecordedFixtures(t *testing.T) {
 }
 
 func TestAgyOutputRateBoundariesAndIneligibleCases(t *testing.T) {
+	t.Parallel()
 	runCase := func(name string, spanMs int64, stopReason string, usage any, singleChunk bool, replaying bool) []*wslive.Event {
 		t.Helper()
 		clock := int64(10_000)
@@ -379,6 +381,7 @@ func TestAgyOutputRateBoundariesAndIneligibleCases(t *testing.T) {
 }
 
 func TestAgyOutputRateToolExclusionAndRunSplitting(t *testing.T) {
+	t.Parallel()
 	clock := int64(10_000)
 	m := newAgyMapper("sid-1")
 	m.now = func() int64 { return clock }
@@ -415,6 +418,7 @@ func TestAgyOutputRateToolExclusionAndRunSplitting(t *testing.T) {
 }
 
 func TestAgyOutputRateWindowAndModelChangeReset(t *testing.T) {
+	t.Parallel()
 	clock := int64(10_000)
 	m := newAgyMapper("sid-1")
 	m.now = func() int64 { return clock }
@@ -485,6 +489,7 @@ func TestAgyOutputRateWindowAndModelChangeReset(t *testing.T) {
 }
 
 func TestAgyOutputRateSteeredTurnAttribution(t *testing.T) {
+	t.Parallel()
 	clock := int64(20_000)
 	m := newAgyMapper("sid-1")
 	m.now = func() int64 { return clock }
@@ -548,6 +553,7 @@ func TestAgyOutputRateSteeredTurnAttribution(t *testing.T) {
 }
 
 func TestAgyOutputRateMatchesPromptResultByJSONRPCID(t *testing.T) {
+	t.Parallel()
 	clock := int64(30_000)
 	m := newAgyMapper("sid-1")
 	m.now = func() int64 { return clock }
@@ -572,6 +578,7 @@ func TestAgyOutputRateMatchesPromptResultByJSONRPCID(t *testing.T) {
 }
 
 func TestAgyOutputRateRejectsUntrackedPromptResult(t *testing.T) {
+	t.Parallel()
 	clock := int64(40_000)
 	m := newAgyMapper("sid-1")
 	m.now = func() int64 { return clock }
@@ -601,6 +608,7 @@ func TestAgyOutputRateRejectsUntrackedPromptResult(t *testing.T) {
 }
 
 func TestAgyOutputRateRowHoverRetentionAndReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Unix(1_700_000_000, 0)
 	r := NewRunner(Options{Dir: dir, Now: func() time.Time { return now }})
@@ -772,6 +780,7 @@ func TestAgyOutputRateFileOnlyCompletionCoalescesSnapshotAndCountsIO(t *testing.
 }
 
 func TestAgyOutputRateUnsolicitedTurnPromptTakeover(t *testing.T) {
+	t.Parallel()
 	clock := int64(30_000)
 	m := newAgyMapper("sid-unsolicited")
 	m.now = func() int64 { return clock }
@@ -814,6 +823,7 @@ func TestAgyOutputRateUnsolicitedTurnPromptTakeover(t *testing.T) {
 }
 
 func TestAgyOutputRateOutlierDoesNotPoisonWindow(t *testing.T) {
+	t.Parallel()
 	clock := int64(40_000)
 	m := newAgyMapper("sid-outlier")
 	m.now = func() int64 { return clock }

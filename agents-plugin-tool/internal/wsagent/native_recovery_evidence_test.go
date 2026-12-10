@@ -86,6 +86,7 @@ func assertRecoveryPair(t *testing.T, cp string) {
 }
 
 func TestMissingNativeRecoveryCurrentAuditEvidence(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex} {
 		t.Run(backend, func(t *testing.T) {
 			r, b, id := newWSCompactTestRunner(t, t.TempDir(), backend, wsconfig.CompactionModeWS, nil)
@@ -156,6 +157,7 @@ func TestMissingNativeRecoveryCurrentAuditEvidence(t *testing.T) {
 }
 
 func TestNativeRecoveryUnavailableEvidenceStillStarts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status, reason string
 		reader               AuditWindowReader
@@ -192,6 +194,7 @@ func TestNativeRecoveryUnavailableEvidenceStillStarts(t *testing.T) {
 }
 
 func TestNativeRecoveryEmptyAvailablePreservesLegacy(t *testing.T) {
+	t.Parallel()
 	r, _, id := newWSCompactTestRunner(t, t.TempDir(), BackendCodex, wsconfig.CompactionModeWS, nil)
 	s := openStoreSink(t, filepath.Join(t.TempDir(), "audit"))
 	r.mu.Lock()

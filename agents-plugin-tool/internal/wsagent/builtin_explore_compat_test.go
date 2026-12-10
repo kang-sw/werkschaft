@@ -6,6 +6,7 @@ import (
 )
 
 func TestBuiltinExploreCompatibility(t *testing.T) {
+	t.Parallel()
 	p := builtinProfile(t, AgentWorkerProfile(BackendClaude))
 	p.Instructions = "builtin:explore"
 	if err := p.validate(); err != nil {

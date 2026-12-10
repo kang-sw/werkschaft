@@ -18,6 +18,7 @@ import (
 )
 
 func TestNativeFirstFallbackPreservesSessionOnShrink(t *testing.T) {
+	t.Parallel()
 	t.Run("forced_stage2_interrupt_preserves_session_and_resumes", func(t *testing.T) {
 		h, id, holder := wsWorkerHarness(t)
 		c := h.runner.conv(id)
@@ -97,6 +98,7 @@ func TestNativeFirstFallbackPreservesSessionOnShrink(t *testing.T) {
 }
 
 func TestNativeFirstFallbackEscalatesOnErrorToWorkerFallbackRotation(t *testing.T) {
+	t.Parallel()
 	t.Run("async_compact_failed_escalates_with_worker_fallback_summary", func(t *testing.T) {
 		h, id, holder := wsWorkerHarness(t)
 		editedPath := filepath.Join(h.root, "edited.go")
@@ -184,6 +186,7 @@ func TestNativeFirstFallbackEscalatesOnErrorToWorkerFallbackRotation(t *testing.
 }
 
 func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	editedPath := filepath.Join(h.root, "noshrink.go")
 	if err := os.WriteFile(editedPath, []byte("package demo\n// preserved across no-shrink escalation\n"), 0o644); err != nil {
@@ -277,6 +280,7 @@ func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testi
 }
 
 func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T) {
+	t.Parallel()
 	reg, _ := compactionSlotRegistry(t, BackendClaude)
 	h, id, holder := compactionSlotWorker(t, reg)
 	c := h.runner.conv(id)
@@ -298,6 +302,7 @@ func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T
 }
 
 func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	key := h.record(id).WSKey
 	prose := make([]string, len(wscompact.ProseFields()))
@@ -317,6 +322,7 @@ func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
 }
 
 func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -350,6 +356,7 @@ func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
 }
 
 func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
+	t.Parallel()
 	// 1. Catalog ItemSteer for Claude workers MUST remain GradeUnsupported.
 	workerCaps := ClaudeCatalog().Resolve(RoleWorker, "2.1.327")
 	if workerCaps.Grade(ItemSteer) != GradeUnsupported {
@@ -437,6 +444,7 @@ func (c *testPipeChild) kill()                {}
 func (c *testPipeChild) stop(<-chan struct{}) {}
 
 func TestClaudeProcessSteerCompactionConcurrentAndClosedPipeSafety(t *testing.T) {
+	t.Parallel()
 	ch := &testPipeChild{}
 	sp := newStreamProcess(nil, claudeProtocol{})
 	sp.child = ch
@@ -486,6 +494,7 @@ func TestClaudeProcessSteerCompactionConcurrentAndClosedPipeSafety(t *testing.T)
 }
 
 func TestClaudeAutoCompactWindowBackstopCompatibility(t *testing.T) {
+	t.Parallel()
 	adv, err := wsconfig.ParseThreshold(wsconfig.CompactionDefaults["compaction.worker_advisory"])
 	if err != nil {
 		t.Fatal(err)
@@ -532,6 +541,7 @@ func (p *werkDurableSteerTestProc) submitSteer(_ string, s durableSteer) error {
 }
 
 func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *testing.T) {
+	t.Parallel()
 	if BuiltinBackendRegistrations()[BackendWerk].Lifecycle.NoWorkerCompactionSteer {
 		t.Fatal("Werk must have NoWorkerCompactionSteer=false")
 	}

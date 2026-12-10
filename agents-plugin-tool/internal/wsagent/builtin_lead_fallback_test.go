@@ -7,6 +7,7 @@ import (
 )
 
 func TestLeadProfileForBuiltinFallbackMatchesRegistry(t *testing.T) {
+	t.Parallel()
 	registry := map[string]BackendRegistration{
 		BackendClaude: {LeadProfile: LeadProfileClaude},
 		BackendAgy:    {LeadProfile: LeadProfileAgy},

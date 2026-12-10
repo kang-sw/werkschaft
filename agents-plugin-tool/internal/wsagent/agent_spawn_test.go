@@ -18,6 +18,7 @@ import (
 )
 
 func TestAgentSpawnDepthCapThroughTheTokenRoute(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "depth 1", Tier: "medium", Authority: "workdir-write"})
 	token := h.token(0)
@@ -55,6 +56,7 @@ func TestAgentSpawnDepthCapThroughTheTokenRoute(t *testing.T) {
 // refused, a sleeping one does not count, and a delivery wakes a sleeping
 // child past the cap.
 func TestAgentSpawnWidthCapCountsAwakeChildren(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	var ids []string
@@ -98,6 +100,7 @@ func setTierAliases(t *testing.T, cfg wsconfig.Options, value string) {
 }
 
 func TestAgentSpawnResolvesTiers(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) {
 		o.Backends["codex"] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend}
 	})
@@ -226,6 +229,7 @@ func TestAgentTiersListsNativeExtAndAliases(t *testing.T) {
 // refusals, but the Pi child check answers only from ChildCheckKnown and is
 // unknown (never run) while that needs a probe.
 func TestAgentSystemPromptReachesEveryStart(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	a, ap := h.agentRunning(lead, AgentSpawnRequest{Prompt: "go", Tier: "small", Authority: "read-only", SystemPrompt: "You are the cache probe."})
@@ -289,6 +293,7 @@ func TestAgentSystemPromptReachesEveryStart(t *testing.T) {
 }
 
 func TestWerkWorkerAdmissionAsksForConsentOnlyOnStart(t *testing.T) {
+	t.Parallel()
 	prompt := make(chan struct{}, 1)
 	r := &Runner{opts: Options{Backends: map[string]BackendRegistration{
 		BackendWerk: {Backend: WerkBackend{credentials: cronPlanPromptStatus{prompt: prompt}}},
@@ -315,6 +320,7 @@ func (b *unavailableWerkFixture) workerProviderGap(string) string {
 func (*unavailableWerkFixture) workerTierGap(map[string]wsconfig.AgentTier) string { return "" }
 
 func TestAgentSpawnCapturesResolvedPlaybookMeta(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, system, stem, role string
 		fromPath                 bool
@@ -346,6 +352,7 @@ func TestAgentSpawnCapturesResolvedPlaybookMeta(t *testing.T) {
 }
 
 func TestAgentSpawnPlaybookCapturesPreparedIdentity(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) { o.Keys = webResearchKeys{o.Keys.(*fakeKeys)} })
 	render := func(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
 		if ref != (AgentPlaybookRef{Stem: "probe", Group: "explore", Size: "small"}) {

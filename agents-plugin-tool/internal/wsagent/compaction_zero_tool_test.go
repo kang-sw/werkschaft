@@ -18,6 +18,7 @@ func zeroToolConv() (*conv, *fakeProc) {
 }
 
 func TestZeroToolOverflowGuards(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(*conv){
 		"idle": func(c *conv) { c.turn = false },
 		"capability": func(c *conv) {
@@ -65,6 +66,7 @@ func TestZeroToolOverflowGuards(t *testing.T) {
 }
 
 func TestZeroToolOverflowImmediateAndIdempotent(t *testing.T) {
+	t.Parallel()
 	for _, generating := range []bool{false, true} {
 		c, p := zeroToolConv()
 		if generating {
@@ -86,6 +88,7 @@ func TestZeroToolOverflowImmediateAndIdempotent(t *testing.T) {
 }
 
 func TestZeroToolOverflowStatusAndNativeResume(t *testing.T) {
+	t.Parallel()
 	for _, generating := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "thinking"}[generating], func(t *testing.T) {
 			h := nativeCompactionHarness(t)
@@ -122,6 +125,7 @@ func TestZeroToolOverflowStatusAndNativeResume(t *testing.T) {
 }
 
 func TestZeroToolFinalUsageDoesNotInterrupt(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"final", "coalesced", "replay"} {
 		t.Run(mode, func(t *testing.T) {
 			h := compactionHarness(t)
@@ -144,6 +148,7 @@ func TestZeroToolFinalUsageDoesNotInterrupt(t *testing.T) {
 }
 
 func TestZeroToolHardSteerResendsAreBounded(t *testing.T) {
+	t.Parallel()
 	for _, async := range []bool{false, true} {
 		t.Run(map[bool]string{false: "sync", true: "async"}[async], func(t *testing.T) {
 			c, p := zeroToolConv()
@@ -200,6 +205,7 @@ func TestZeroToolHardSteerResendsAreBounded(t *testing.T) {
 }
 
 func TestZeroToolResendGuards(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]func(*conv){
 		"no step":         func(c *conv) { c.compactZeroToolStepPending = false },
 		"pending steer":   func(c *conv) { c.compactHardSteerID = "pending" },
@@ -221,6 +227,7 @@ func TestZeroToolResendGuards(t *testing.T) {
 }
 
 func TestZeroToolAgySingleHardSteerAndCustomCeiling(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 1, nil)
 	c := r.conv()
 	c.do(func() {
@@ -256,6 +263,7 @@ func TestZeroToolAgySingleHardSteerAndCustomCeiling(t *testing.T) {
 }
 
 func TestZeroToolJumpFromBelowHard(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noSteerWorker)
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -272,6 +280,7 @@ func TestZeroToolJumpFromBelowHard(t *testing.T) {
 }
 
 func TestZeroToolUnsupportedCompactionDoesNotResumeLoop(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.NativeCompaction = &CompactionProtocol{}

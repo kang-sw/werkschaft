@@ -28,6 +28,7 @@ func rotateNativeDiscardFixture(f *nativeDiscardMigrationFixture) (bool, error) 
 }
 
 func TestCompactionNativeDiscardCommitted(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -61,6 +62,7 @@ func TestCompactionNativeDiscardCommitted(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardFailedOrReleased(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"start", "audit rollback", "released"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, BackendClaude)
@@ -89,6 +91,7 @@ func TestCompactionNativeDiscardFailedOrReleased(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardHarnessSwitchUsesOldBackend(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint("rollback=", fail), func(t *testing.T) {
 			target := &nativeDiscardMigrationBackend{harness: BackendCodex}
@@ -127,6 +130,7 @@ func TestCompactionNativeDiscardHarnessSwitchUsesOldBackend(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardWarning(t *testing.T) {
+	t.Parallel()
 	f := newNativeDiscardMigrationFixture(t, BackendClaude)
 	f.backend.discardErr = errors.New("discard fixture failure")
 	if rotated, err := rotateNativeDiscardFixture(f); err != nil || !rotated {
@@ -140,6 +144,7 @@ func TestCompactionNativeDiscardWarning(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"success", "late ID", "failed completion", "aborted", "superseded"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, BackendClaude)
@@ -201,6 +206,7 @@ func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardKeepsWerkschaftData(t *testing.T) {
+	t.Parallel()
 	// Isolate the discard after commit: ordinary compaction may append to the
 	// ring and update its agent record, but the discard itself must change neither.
 	for _, sqlite := range []bool{false, true} {
@@ -263,6 +269,7 @@ func snapshotDiscardSession(t *testing.T, dir string) map[string]string {
 }
 
 func TestCompactionNativeDiscardShutdownAndCapabilityGuards(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closing", "unsupported", "no managed root"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)
@@ -285,6 +292,7 @@ func TestCompactionNativeDiscardShutdownAndCapabilityGuards(t *testing.T) {
 }
 
 func TestNativeDiscardMigration2bSharedOtherSlotKeepsEveryCopy(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		for _, mode := range []string{"live", "parked", "within grace", "startup", "dead binding"} {
 			t.Run(harness+"/"+mode, func(t *testing.T) {

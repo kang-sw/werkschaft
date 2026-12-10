@@ -19,6 +19,7 @@ import (
 // of its answer. The record keeps it answered: it does not wait again and
 // takes no second answer, and it is forgotten once its tool call returns.
 func TestLeadAnsweredPromptStaysAnsweredAcrossADaemonRestart(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"), stateLine(HarnessWaiting), canUseToolLine("req-1", "toolu_1"))
@@ -61,6 +62,7 @@ func TestLeadAnsweredPromptStaysAnsweredAcrossADaemonRestart(t *testing.T) {
 // are over, the holder is ended, and what waited for the session (mail
 // here) goes to a new process on the same backend session.
 func TestLeadProcessThatExitedWhileNoDaemonRan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -114,6 +116,7 @@ func (g *replayStatusGate) Status(id string) (wsholder.AttachInfo, error) {
 // holder where its replay ends from the conversation's own loop would wait
 // for an answer queued behind records only that loop can take.
 func TestLeadRejoinDoesNotStallBehindALongReplay(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.holders.callTimeout = time.Second
 	h.start()
@@ -169,6 +172,7 @@ func TestLeadRejoinDoesNotStallBehindALongReplay(t *testing.T) {
 // cover the whole line, or the next daemon would apply the line again and
 // write its entry twice.
 func TestLeadShutdownFinishesTheLineItStandsIn(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"))
@@ -208,6 +212,7 @@ func TestLeadShutdownFinishesTheLineItStandsIn(t *testing.T) {
 // stays in the record, and no new process starts on the session before it
 // is gone, since two processes would run one backend session.
 func TestLeadStartEndsThePreviousHolderFirst(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)
@@ -240,6 +245,7 @@ func TestLeadStartEndsThePreviousHolderFirst(t *testing.T) {
 // The first scan ends an orphaned lead holder with an identified supported
 // backend. Terminal holders are outside the conversation sweep.
 func TestLeadOrphanHolderIsEndedAfterTheFirstScan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	orphan := h.holders.add(holderSession{Kind: holderKindLead, Backend: BackendClaude, ReplyID: "gone"})
 	other := h.holders.add(map[string]any{"kind": "terminal"})
@@ -260,6 +266,7 @@ func TestLeadOrphanHolderIsEndedAfterTheFirstScan(t *testing.T) {
 // time the scan returns. The sweep after the scan must not read those
 // holders as owned by no conversation and end them.
 func TestLeadShutdownDuringTheFirstScanEndsNoHolder(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -296,6 +303,7 @@ func TestLeadShutdownDuringTheFirstScanEndsNoHolder(t *testing.T) {
 // that window must not take the process for gone, and a message sent
 // meanwhile must not start a second process beside it.
 func TestLeadRejoinWaitsForTheFirstScan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -323,6 +331,7 @@ func TestLeadRejoinWaitsForTheFirstScan(t *testing.T) {
 // process whose harness reports a running background task, whose work the
 // stop would end; it does once the list empties.
 func TestLeadIdleStopWaitsForBackgroundTasks(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.globalProfile(LeadProfileClaude, `{"backend":"claude","lead":true,"idle_timeout_seconds":1}`)
 	h.start()
@@ -367,6 +376,7 @@ func ringKinds(ring []wslive.RingEntry, kind string) int {
 // entry or turn line of its own, so its retry on a new process shows the
 // message once, in one turn.
 func TestLeadFailedSendShowsTheMessageOnce(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	var reads int
 	h.opts.LeadSessionState = func(string, string, string) (LeadStartState, error) {
@@ -401,6 +411,7 @@ func TestLeadFailedSendShowsTheMessageOnce(t *testing.T) {
 // goes through clears it. A send that always fails is retried once, then
 // waits for the next signal.
 func TestLeadFailedMailOnlySendRetriesOnce(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	wbf := false
 	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
@@ -453,6 +464,7 @@ func TestLeadFailedMailOnlySendRetriesOnce(t *testing.T) {
 // its own, each turn writes one turn entry, and the idle state the task's
 // completion turn ends with adds none.
 func TestLeadTurnEndsAtResultWhileABackgroundTaskRuns(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), tasksLine(1), replyLine("u1", "started"), resultLine())

@@ -25,6 +25,7 @@ func assertRevisionFailoverSlot(t *testing.T, c *conv, slot, pending string, rev
 }
 
 func TestAccountSlotRevisionHarnessRollbackRestoresFailoverState(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "keep interrupted context", env.claude, "claude-revision-rollback")
@@ -67,6 +68,7 @@ func TestAccountSlotRevisionHarnessRollbackRestoresFailoverState(t *testing.T) {
 }
 
 func TestAccountSlotRevisionFreshQuotaFailoverPreservesExhaustedPending(t *testing.T) {
+	t.Parallel()
 	root, home := t.TempDir(), t.TempDir()
 	now := time.Now()
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
@@ -125,6 +127,7 @@ func TestAccountSlotRevisionFreshQuotaFailoverPreservesExhaustedPending(t *testi
 }
 
 func TestAccountSlotRevisionReconcileAuthAndCancellation(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		name := "processless"
 		if native {
@@ -185,6 +188,7 @@ func TestAccountSlotRevisionReconcileAuthAndCancellation(t *testing.T) {
 }
 
 func TestAccountSlotRevisionProcesslessStartCommitsPendingStamp(t *testing.T) {
+	t.Parallel()
 	root, home, dir := t.TempDir(), t.TempDir(), t.TempDir()
 	writeTestCodexAuth(t, dir, "tok-b")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))

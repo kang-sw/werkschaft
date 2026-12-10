@@ -8,6 +8,7 @@ import (
 // Studio is a hosted lead with an unlisted registration. Both directions
 // enter the ordinary Options.Mail watcher, claim mail, and start a holder turn.
 func TestRigStudioPeerMailWakesBothDirections(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	lead := h.lead(BackendAgy, LeadOptions{}).ID
@@ -47,6 +48,7 @@ func (rigStudioPromptFixture) BrainPromptHeadForLang(string) string { return "" 
 func (rigStudioPromptFixture) RigStudioPrompt() string              { return "Use ws/mailbox.send" }
 
 func TestRigStudioPersistedPromptRefresh(t *testing.T) {
+	t.Parallel()
 	r := &Runner{}
 	r.SetCompanionPromptSource(rigStudioPromptFixture{})
 	old := Record{CompanionRole: companionRoleRigStudio, CompanionSystemPrompt: "never try mailbox tools"}

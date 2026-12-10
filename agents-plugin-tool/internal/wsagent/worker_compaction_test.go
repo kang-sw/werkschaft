@@ -14,6 +14,7 @@ import (
 )
 
 func TestWorkerCompactionModeResolution(t *testing.T) {
+	t.Parallel()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
 	r := NewRunner(Options{Config: cfg, Backends: BuiltinBackendRegistrations()})
 	c := &conv{r: r, rec: Record{Root: cfg.RepoRoot, WSKey: "key", Backend: BackendClaude}}
@@ -42,6 +43,7 @@ func TestWorkerCompactionModeResolution(t *testing.T) {
 }
 
 func TestWerkWorkerCompactionFixedWS(t *testing.T) {
+	t.Parallel()
 	if !WorkerCompactionWSOnly(BackendWerk) {
 		t.Fatal("werk must force ws worker compaction")
 	}
@@ -60,6 +62,7 @@ func TestWerkWorkerCompactionFixedWS(t *testing.T) {
 }
 
 func TestEmptyWorkerSummaryShape(t *testing.T) {
+	t.Parallel()
 	s := emptyWorkerSummary()
 	if s == nil || len(s.Prose) == 0 || len(s.Paths) != 0 {
 		t.Fatalf("empty worker summary = %+v", s)
@@ -107,6 +110,7 @@ func noNativeWorkerCompaction(reg *BackendRegistration) {
 }
 
 func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	key := h.record(id).WSKey
 	// Queued mid-turn like the native worker path: it runs at the idle boundary.
@@ -132,6 +136,7 @@ func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
 }
 
 func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	h.holders.out(holder, `{"type":"system","subtype":"init","session_id":"worker","model":"claude-opus-5-5","permissionMode":"dontAsk","claude_code_version":"2.1.332","slash_commands":["clear","compact","context"]}`)
 	h.holders.out(holder, string(usageLine(342_724, "")))
@@ -151,6 +156,7 @@ func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
 }
 
 func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
@@ -234,6 +240,7 @@ func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T
 }
 
 func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	key := h.record(id).WSKey
 	notePath := filepath.Join(h.root, "notes.txt")
@@ -276,6 +283,7 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 }
 
 func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T) {
+	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	editedPath := filepath.Join(h.root, "edited.go")
 	readPath := filepath.Join(h.root, "inspected.go")
@@ -350,6 +358,7 @@ func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T
 }
 
 func TestCompactionWindowlessThresholds(t *testing.T) {
+	t.Parallel()
 	for _, window := range []int64{0, -1} {
 		c := &conv{compactLoaded: true, compactAdvisoryEnabled: true,
 			compactAdvisory: wsconfig.Threshold{Percent: 70, Tokens: 200000},
@@ -390,6 +399,7 @@ func TestCompactionWindowlessThresholds(t *testing.T) {
 }
 
 func TestCompactionWindowlessFormatting(t *testing.T) {
+	t.Parallel()
 	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: true}}
 	c.loadCompaction()
 	c.compactTokens = 210000
@@ -407,6 +417,7 @@ func TestCompactionWindowlessFormatting(t *testing.T) {
 }
 
 func TestCompactionWindowlessUsageDrop(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID

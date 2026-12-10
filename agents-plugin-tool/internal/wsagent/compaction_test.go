@@ -22,6 +22,7 @@ type compactionRootKeys struct {
 func (k compactionRootKeys) Root(string) (string, bool) { return k.root, true }
 
 func TestCompactionUsesTheKeysConfigRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
@@ -37,6 +38,7 @@ func TestCompactionUsesTheKeysConfigRoot(t *testing.T) {
 }
 
 func TestCompactionIsNotIdleTimeoutEligible(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {NativeCompaction: fixtureCompaction()}}})
 	c := &conv{r: r, rec: Record{Backend: BackendClaude}, idleAfter: time.Hour}
 	c.idle = time.NewTimer(time.Hour)
@@ -57,6 +59,7 @@ func TestCompactionIsNotIdleTimeoutEligible(t *testing.T) {
 }
 
 func TestCompactionLegacyOptOutDoesNotGateHostedClaude(t *testing.T) {
+	t.Parallel()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
 	if err := resolver.Set("claude.compaction_advisory_enabled", "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -71,6 +74,7 @@ func TestCompactionLegacyOptOutDoesNotGateHostedClaude(t *testing.T) {
 }
 
 func TestCompactionDescriptors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		h                                              string
 		p                                              CompactionProtocol
@@ -100,6 +104,7 @@ func TestCompactionDescriptors(t *testing.T) {
 }
 
 func TestCompactionMeasuredMissingSignals(t *testing.T) {
+	t.Parallel()
 	for _, attempt := range []int{1, 2} {
 		msgs := readCodexFixture(t, fmt.Sprintf("agy-1.5.12-compaction-probe-%d.jsonl", attempt))
 		prompts := acpPrompts(msgs)
@@ -127,6 +132,7 @@ func TestCompactionMeasuredMissingSignals(t *testing.T) {
 }
 
 func TestCompactionLiveNativeFixtures(t *testing.T) {
+	t.Parallel()
 	for _, lead := range []bool{false, true} {
 		for _, name := range []string{"claude-compaction-probe.jsonl"} {
 			t.Run(fmt.Sprintf("%s/lead=%v", name, lead), func(t *testing.T) {
@@ -200,6 +206,7 @@ func compactBoundary(h *leadHarness, id, holder string) {
 }
 
 func TestCompactionIdleRestoreOrderingAndResume(t *testing.T) {
+	t.Parallel()
 	for _, resume := range []bool{false, true} {
 		t.Run(fmt.Sprint(resume), func(t *testing.T) {
 			h := compactionHarness(t)
@@ -256,6 +263,7 @@ func TestCompactionIdleRestoreOrderingAndResume(t *testing.T) {
 }
 
 func TestCompactionAutoDoesNotStartContinue(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendClaude} {
 		t.Run(backend, func(t *testing.T) {
 			var h *leadHarness
@@ -302,6 +310,7 @@ func TestCompactionAutoDoesNotStartContinue(t *testing.T) {
 }
 
 func TestCompactionRestoreBundleLeadAndChildFreshExactlyOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("lead", func(t *testing.T) {
 		probe := &restoreProbe{state: "stale-at-launch"}
 		h := newLeadHarness(t)
@@ -395,6 +404,7 @@ func TestCompactionRestoreBundleLeadAndChildFreshExactlyOnce(t *testing.T) {
 }
 
 func TestCompactionThresholdLatchAndStaleUsage(t *testing.T) {
+	t.Parallel()
 	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -451,6 +461,7 @@ func TestCompactionThresholdLatchAndStaleUsage(t *testing.T) {
 }
 
 func TestCompactionFailureLatchesUntilExplicitRetry(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -481,6 +492,7 @@ func TestCompactionFailureLatchesUntilExplicitRetry(t *testing.T) {
 }
 
 func TestCompactionRestoreRespectsPromptDescriptor(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
@@ -528,6 +540,7 @@ func TestCompactionObservationMemoryOnly(t *testing.T) {
 }
 
 func TestCompactionUnsupportedNudgesStayOnOrdinaryInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		backend    string
@@ -562,6 +575,7 @@ func TestCompactionUnsupportedNudgesStayOnOrdinaryInput(t *testing.T) {
 }
 
 func TestCompactionUnsupportedAdvisoryIsConsumedWithOrdinaryInput(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -586,6 +600,7 @@ func TestCompactionUnsupportedAdvisoryIsConsumedWithOrdinaryInput(t *testing.T) 
 }
 
 func TestCompactionMidTurnAutoPreservesPendingResume(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {Catalog: ClaudeCatalog()}}})
 	c := &conv{r: r, rec: Record{Backend: BackendClaude, Lead: true, WSKey: "k"}, turn: true}
 	c.compactPending = &compactRequest{resume: true}
@@ -604,6 +619,7 @@ func compactionUsage(tokens int64) Event {
 }
 
 func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -655,6 +671,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 }
 
 func TestCompactionAdvisoryPrecedesHeldInputAndReports(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -682,6 +699,7 @@ func TestCompactionAdvisoryPrecedesHeldInputAndReports(t *testing.T) {
 }
 
 func TestCompactionLateAdvisoryPrecedesMailboxWake(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -703,6 +721,7 @@ func TestCompactionLateAdvisoryPrecedesMailboxWake(t *testing.T) {
 }
 
 func TestCompactionAdvisoryYieldsToRestoreNote(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -725,6 +744,7 @@ func TestCompactionAdvisoryYieldsToRestoreNote(t *testing.T) {
 }
 
 func TestCompactionAdvisoryYieldsToQueuedCompaction(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -747,6 +767,7 @@ func TestCompactionAdvisoryYieldsToQueuedCompaction(t *testing.T) {
 }
 
 func TestCompactionFailedAdvisorySendKeepsCrossingUnlatched(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -778,6 +799,7 @@ func TestCompactionFailedAdvisorySendKeepsCrossingUnlatched(t *testing.T) {
 }
 
 func TestCompactionLeadAdvisoryRunsWithBackgroundWork(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
@@ -800,6 +822,7 @@ func TestCompactionLeadAdvisoryRunsWithBackgroundWork(t *testing.T) {
 }
 
 func TestCompactionAdvisoryRunsWithActiveDescendant(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
@@ -823,6 +846,7 @@ func TestCompactionAdvisoryRunsWithActiveDescendant(t *testing.T) {
 }
 
 func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
+	t.Parallel()
 	h, got := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -864,6 +888,7 @@ func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
 }
 
 func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
+	t.Parallel()
 	h, got := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
 		reg.NativeCompaction = &CompactionProtocol{WorkerCommand: true, Lifecycle: true}
@@ -923,6 +948,7 @@ func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 }
 
 func TestCompactionWorkerSelfResumeDefersParentSettle(t *testing.T) {
+	t.Parallel()
 	h, got := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -959,6 +985,7 @@ func TestCompactionWorkerSelfResumeDefersParentSettle(t *testing.T) {
 }
 
 func TestCompactionStatusRespectsKickGuards(t *testing.T) {
+	t.Parallel()
 	for _, guard := range []string{"leverC", "hidden", "closed", "steered"} {
 		t.Run(guard, func(t *testing.T) {
 			h := compactionHarness(t)
@@ -990,6 +1017,7 @@ func TestCompactionStatusRespectsKickGuards(t *testing.T) {
 }
 
 func TestCompactionWorkerRestoreUsesSystemPromptNotLeadManual(t *testing.T) {
+	t.Parallel()
 	p := *fixtureCompaction()
 	p.PromptPersists = false
 	manual := &leadManualRender{text: "LEAD MANUAL MUST NOT APPEAR"}
@@ -1013,6 +1041,7 @@ func TestCompactionWorkerRestoreUsesSystemPromptNotLeadManual(t *testing.T) {
 }
 
 func TestCompactionStopProcessWithLiveProcessReleasesHeldReport(t *testing.T) {
+	t.Parallel()
 	h, got := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -1050,6 +1079,7 @@ func TestCompactionStopProcessWithLiveProcessReleasesHeldReport(t *testing.T) {
 }
 
 func TestCompactionBeginTurnPreservesHeldReportOnCompactFailure(t *testing.T) {
+	t.Parallel()
 	h, got := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -1096,6 +1126,7 @@ func agyPromptDoneLine(id string) string {
 }
 
 func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
+	t.Parallel()
 	t.Run("prompt-response-ends-badge-and-resumes-without-double-trigger", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
 		manual := &leadManualRender{text: "FULL LEAD MANUAL MUST NOT REAPPEAR"}
@@ -1260,6 +1291,7 @@ func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
 }
 
 func TestCompactionAgyUsageDropAutoDetection(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	probe := &restoreProbe{state: "fresh"}
 	h.opts.RestoreBundle = probe.render
@@ -1439,6 +1471,7 @@ func TestCompactionLiveReloadAndSteadyStateMemoryOnly(t *testing.T) {
 }
 
 func TestCompactionLiveReloadProjectShadowsGlobal(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
@@ -1481,6 +1514,7 @@ func TestCompactionLiveReloadProjectShadowsGlobal(t *testing.T) {
 }
 
 func TestCompactionMilestonesAndUsageContext(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
@@ -1580,6 +1614,7 @@ func fixtureCompaction() *CompactionProtocol {
 }
 
 func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testing.T) {
+	t.Parallel()
 	t.Run("clean_turn_publishes_report_and_sleeps_then_restores_on_wake", func(t *testing.T) {
 		h, got := configureHeldWorkerHarness(t)
 		reg := h.opts.Backends[BackendClaude]
@@ -1779,6 +1814,7 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 }
 
 func TestCompanionCompactionNudgeSuppressed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
@@ -1804,6 +1840,7 @@ func TestCompanionCompactionNudgeSuppressed(t *testing.T) {
 }
 
 func TestCompactionHostedClaudeIgnoresLegacyAdvisory(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
 		for _, enabled := range []string{"", "false", "true"} {
 			t.Run(string(scope)+"/"+enabled, func(t *testing.T) {

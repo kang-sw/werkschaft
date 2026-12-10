@@ -17,6 +17,7 @@ import (
 )
 
 func TestPooledSummaryCeiling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tier, want string }{
 		{"", ""}, {"  ", ""}, {"medium", "medium"}, {"invalid", "small"}, {"large", "large"},
 	} {
@@ -41,6 +42,7 @@ func TestPooledSummaryCeiling(t *testing.T) {
 }
 
 func TestPooledSummaryParseBoundedPaths(t *testing.T) {
+	t.Parallel()
 	prior := &wscompact.LeadSummary{
 		Prose: []string{
 			"Prefer concise diffs.",
@@ -85,6 +87,7 @@ func TestPooledSummaryParseBoundedPaths(t *testing.T) {
 }
 
 func TestPooledSummaryFutureChain(t *testing.T) {
+	t.Parallel()
 	first := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 	second := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 	called := 0
@@ -136,6 +139,7 @@ func TestPooledSummaryFormattingReadsNoFiles(t *testing.T) {
 }
 
 func TestPooledSummaryCachedRoutes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, route, tier, model string }{
 		{"tierless-default", "", "", "summary-medium"},
 		{"invalid-ceiling", "", "invalid", "summary-small"},
@@ -223,6 +227,7 @@ func assertSummaryLog(t *testing.T, log *logBuffer, id, step, class string) {
 }
 
 func TestPooledSummaryAttemptChain(t *testing.T) {
+	t.Parallel()
 	failures := []struct {
 		name   string
 		result summaryPoolResult
@@ -310,6 +315,7 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 }
 
 func TestPooledSummaryFallbackEligibility(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same_tuple", "unsupported_harness", "unavailable", "success"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
@@ -367,6 +373,7 @@ func TestPooledSummaryFallbackEligibility(t *testing.T) {
 }
 
 func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
+	t.Parallel()
 	pool := newControlledSummaryPool()
 	_, _, _, c := pooledTestRunner(t, pool)
 	c.do(func() {
@@ -435,6 +442,7 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 }
 
 func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
+	t.Parallel()
 	pool := newControlledSummaryPool()
 	r, b, id, c := pooledTestRunner(t, pool)
 	log := pooledSummaryLogs(t, c)
@@ -491,6 +499,7 @@ func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
 }
 
 func TestPooledSummaryForcedReleaseCancelTurnUnchanged(t *testing.T) {
+	t.Parallel()
 	pool := newControlledSummaryPool()
 	r, _, _, c := pooledTestRunner(t, pool)
 	if res := r.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
@@ -508,6 +517,7 @@ func TestPooledSummaryForcedReleaseCancelTurnUnchanged(t *testing.T) {
 }
 
 func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	pool := newControlledSummaryPool()
 	pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"destination self checkpoint"}`}}
@@ -554,6 +564,7 @@ func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
 }
 
 func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		prior     *wscompact.LeadSummary
@@ -673,6 +684,7 @@ func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) 
 }
 
 func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"start_failed", "turn_failed"} {
 		for _, tc := range []struct {
 			err    error

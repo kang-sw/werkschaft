@@ -21,6 +21,7 @@ func overflowFixtureError() error {
 }
 
 func TestCompactionOverflowClassifier(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -66,6 +67,7 @@ func TestCompactionOverflowClassifier(t *testing.T) {
 }
 
 func TestCompactionOverflowPoolPreservesCause(t *testing.T) {
+	t.Parallel()
 	causes := []error{
 		&CodexRPCError{Info: "ContextWindowExceeded"}, overflowFixtureError(),
 		claudeResultCause(claudeLine{Subtype: "prompt_too_long"}),
@@ -95,6 +97,7 @@ func TestCompactionOverflowPoolPreservesCause(t *testing.T) {
 }
 
 func TestCompactionLadderSequence(t *testing.T) {
+	t.Parallel()
 	primary := AcquireSpec{Harness: BackendWerk, Model: "tier"}
 	self := AcquireSpec{Harness: BackendWerk, Model: "session"}
 	for _, mode := range []string{"distinct", "identical", "unsupported", "no-primary", "nonoverflow-primary"} {
@@ -138,6 +141,7 @@ func TestCompactionLadderSequence(t *testing.T) {
 }
 
 func TestCompactionLadderStopsAtEveryStage(t *testing.T) {
+	t.Parallel()
 	primary := AcquireSpec{Harness: BackendWerk, Model: "tier"}
 	self := AcquireSpec{Harness: BackendWerk, Model: "self"}
 	for stage := 1; stage <= 7; stage++ {
@@ -277,6 +281,7 @@ func TestCompactionLadderPayloadIdentity(t *testing.T) {
 }
 
 func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
+	t.Parallel()
 	pool := newControlledSummaryPool()
 	pool.err = overflowFixtureError()
 	r, b, id, c := pooledTestRunner(t, pool)
@@ -312,6 +317,7 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 }
 
 func TestCompactionOverflowDestinationTuple(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Backend: BackendClaude, Model: "source"}, r: NewRunner(Options{})}
 	req := &compactRequest{target: &harnessTarget{backend: BackendWerk, model: "destination", provider: "endpoint"}}
 	self := c.summarySelfTuple(req, "historical")
@@ -345,6 +351,7 @@ func (c ladderDeadlineContext) Deadline() (time.Time, bool) {
 }
 
 func TestCompactionOverflowWireMappers(t *testing.T) {
+	t.Parallel()
 	terminal := func(events []Event) Event {
 		for _, ev := range events {
 			if ev.TurnEnd {

@@ -56,6 +56,7 @@ func waitLocalWindow(t *testing.T, b WerkBackend, provider wscred.Provider, mode
 }
 
 func TestWerkLocalWindowModels(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, fields string
 		want         int64
@@ -100,6 +101,7 @@ func TestWerkLocalWindowModels(t *testing.T) {
 }
 
 func TestWerkLocalWindowProbeChain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, kind string
 		answers    map[string]string
@@ -182,6 +184,7 @@ func TestWerkLocalWindowProbeChain(t *testing.T) {
 }
 
 func TestWerkLocalWindowSingleFlightAndNegativeTTL(t *testing.T) {
+	t.Parallel()
 	for _, malformed := range []bool{false, true} {
 		t.Run(fmt.Sprint(malformed), func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -240,6 +243,7 @@ func TestWerkLocalWindowSingleFlightAndNegativeTTL(t *testing.T) {
 }
 
 func TestWerkLocalWindowProvisionalReprobe(t *testing.T) {
+	t.Parallel()
 	var loaded atomic.Bool
 	b, provider := localWindowBackend(t, "ollama", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -275,6 +279,7 @@ func TestWerkLocalWindowProvisionalReprobe(t *testing.T) {
 }
 
 func TestWerkLocalWindowPickerSourceRank(t *testing.T) {
+	t.Parallel()
 	for _, overlap := range []bool{false, true} {
 		t.Run(fmt.Sprint(overlap), func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -320,6 +325,7 @@ func TestWerkLocalWindowPickerSourceRank(t *testing.T) {
 }
 
 func TestWerkLocalWindowCacheRankingAndExpiry(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	key := localWindowKey{provider: "local/fixture", baseURL: "http://fixture/v1", model: "m"}
 	for _, state := range []localWindowState{localWindowAuthoritative, localWindowProvisional, localWindowNegative} {

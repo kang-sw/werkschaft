@@ -10,6 +10,7 @@ import (
 )
 
 func TestRegisteredPermissionModeCreateLeadAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		modes []string
@@ -45,6 +46,7 @@ func TestRegisteredPermissionModeCreateLeadAdmission(t *testing.T) {
 }
 
 func TestRegisteredPermissionModeSetAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, backend, profile  string
 		modes                   []string

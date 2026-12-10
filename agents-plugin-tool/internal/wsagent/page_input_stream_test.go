@@ -14,6 +14,7 @@ import (
 // Exercise the real runner's inbox drain and the dashboard's SSE subscription
 // together: the post first renders held, then delivery removes that bubble.
 func TestHostedPageInputDrainUpdatesStream(t *testing.T) {
+	t.Parallel()
 	h, daemon, post := hostedPageInputHarness(t)
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	eventually(t, "hosted index row", func() bool {

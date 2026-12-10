@@ -36,6 +36,7 @@ func TestRunAlarmWatcherSmallBindingAndRequest(t *testing.T) {
 }
 
 func TestDeliverAlarmCheckAndLeadTurnSettledOrdering(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	settled := make(chan LeadTurnSnapshot, 16)
 	idle := make(chan LeadIdleSnapshot, 16)
@@ -116,6 +117,7 @@ func TestDeliverAlarmCheckAndLeadTurnSettledOrdering(t *testing.T) {
 }
 
 func TestDeliverAlarmCheckRefusalsAndMixedProvenance(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"closed", "worker", "child-lead", "handoff", "turn", "compacting", "command", "pending", "generation"} {
 		t.Run(kind, func(t *testing.T) {
 			c := &conv{rec: Record{Lead: true, ReplyID: "lead"}, reqs: make(chan func()), done: make(chan struct{})}
@@ -198,6 +200,7 @@ func TestDeliverAlarmCheckRefusalsAndMixedProvenance(t *testing.T) {
 }
 
 func TestActiveChildrenSummaryResidentOnly(t *testing.T) {
+	t.Parallel()
 	child := func(id, parent string) *conv {
 		return &conv{rec: Record{ReplyID: id, Label: id + " label", Parent: &ParentRef{ReplyID: parent}}}
 	}
@@ -223,6 +226,7 @@ func TestActiveChildrenSummaryResidentOnly(t *testing.T) {
 }
 
 func TestAlarmLeadHookGatesAndCompactionSuppression(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	r := NewRunner(Options{OnLeadBusy: func(string) { calls++ }, OnLeadTurnSettled: func(string, LeadTurnSnapshot) { calls++ }, OnLeadIdle: func(string, LeadIdleSnapshot) { calls++ }})
 	for _, kind := range []string{"worker", "child-lead", "replay"} {
@@ -280,6 +284,7 @@ func alarmReceive[T any](t *testing.T, ch <-chan T) T {
 }
 
 func TestLeadIdleCompactionAndNudgeProvenance(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
@@ -348,6 +353,7 @@ func TestLeadIdleCompactionAndNudgeProvenance(t *testing.T) {
 }
 
 func TestLeadTurnSettledNativeAutoCompactionKeepsRealActivity(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()

@@ -18,6 +18,7 @@ import (
 // with no send, opened by its compacting status and closed by an
 // unsolicited result.
 func TestClaudeLeadCompaction(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-compaction.jsonl")
 	r := newLeadReplay(t)
 	r.all(lines)
@@ -126,6 +127,7 @@ func leverFixture(t *testing.T, editResult, editTurnResult func(map[string]any))
 // CompactRequested, exactly once; every other turn, the compaction's own
 // among them, ends without it.
 func TestClaudeLeadCompactionLeverDetected(t *testing.T) {
+	t.Parallel()
 	r := newLeadReplay(t)
 	r.all(leverFixture(t, nil, nil))
 	got := leverTurnEnds(r.events)
@@ -139,6 +141,7 @@ func TestClaudeLeadCompactionLeverDetected(t *testing.T) {
 // interrupted lever turn (an aborted_* terminal reason, which ends the turn
 // with no error), requests nothing.
 func TestClaudeLeadCompactionLeverNotDetected(t *testing.T) {
+	t.Parallel()
 	cases := map[string][2]func(map[string]any){
 		"error result": {func(m map[string]any) {
 			blocks := m["message"].(map[string]any)["content"].([]any)
@@ -166,6 +169,7 @@ func TestClaudeLeadCompactionLeverNotDetected(t *testing.T) {
 // idle state, the lever turn's result hands the request to that idle's
 // TurnEnd; an interrupted result does not.
 func TestClaudeLeadCompactionLeverAtIdle(t *testing.T) {
+	t.Parallel()
 	line := func(v map[string]any) []byte {
 		raw, _ := json.Marshal(v)
 		return raw
@@ -202,6 +206,7 @@ func TestClaudeLeadCompactionLeverAtIdle(t *testing.T) {
 // TestClaudeLeadKeepsARealMessageAfterCompaction: only a line uuid seen
 // before the boundary is dropped after it; the drop ends with the turn.
 func TestClaudeLeadKeepsARealMessageAfterCompaction(t *testing.T) {
+	t.Parallel()
 	assistant := func(uuid, text string) []byte {
 		raw, _ := json.Marshal(map[string]any{"type": "assistant", "uuid": uuid, "message": map[string]any{"id": "msg-" + uuid, "content": []map[string]any{{"type": "text", "text": text}}}})
 		return raw

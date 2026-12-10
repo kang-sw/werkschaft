@@ -92,6 +92,7 @@ func (f *idleNudgeRig) assertArmed(want bool) {
 }
 
 func TestIdleCompactionNudgeAwakeOnceAndExternalRearm(t *testing.T) {
+	t.Parallel()
 	for _, external := range []string{"user", "mail"} {
 		t.Run(external, func(t *testing.T) {
 			f := newIdleNudgeRig(t)
@@ -148,6 +149,7 @@ func TestIdleCompactionNudgeAwakeOnceAndExternalRearm(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeParkedAndManualSleepWakeOnce(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"auto park", "manual rail sleep"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newIdleNudgeRig(t)
@@ -213,6 +215,7 @@ func TestIdleCompactionNudgeParkedAndManualSleepWakeOnce(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
+	t.Parallel()
 	t.Run("below threshold", func(t *testing.T) {
 		f := newIdleNudgeRig(t)
 		f.end(99_000)
@@ -318,6 +321,7 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 }
 
 func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
+	t.Parallel()
 	for _, post := range []int64{110_000, 40_000} {
 		for _, external := range []string{"user", "mail"} {
 			t.Run(fmt.Sprintf("%d/%s", post, external), func(t *testing.T) {
@@ -372,6 +376,7 @@ func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeActivityCancelsAndRestartsWindow(t *testing.T) {
+	t.Parallel()
 	for _, activity := range []string{"child", "exec", "background"} {
 		t.Run(activity, func(t *testing.T) {
 			f := newIdleNudgeRig(t)
@@ -427,6 +432,7 @@ func TestIdleCompactionNudgeActivityCancelsAndRestartsWindow(t *testing.T) {
 }
 
 func TestIdleCompactionNudgePendingWorkAndSessionGuards(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		block func(*conv) func()
@@ -498,6 +504,7 @@ func TestIdleCompactionNudgePendingWorkAndSessionGuards(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"reset", "close", "hide"} {
 		t.Run(action, func(t *testing.T) {
 			f := newIdleNudgeRig(t)
@@ -530,6 +537,7 @@ func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeWerkConsentAndDurableDelivery(t *testing.T) {
+	t.Parallel()
 	for _, parked := range []bool{false, true} {
 		for _, allowed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("parked=%v/consent=%v", parked, allowed), func(t *testing.T) {
@@ -608,6 +616,7 @@ func TestIdleCompactionNudgeWerkConsentAndDurableDelivery(t *testing.T) {
 }
 
 func TestIdleCompactionNudgePromptDurations(t *testing.T) {
+	t.Parallel()
 	c := &conv{}
 	c.idleNudge.snapshotTokens = 100_500
 	for seconds, want := range map[int64]string{1500: "25 minutes", 60: "1 minute", 30: "30s", 61: "1m 1s"} {
@@ -654,6 +663,7 @@ func (b *startGateClaudeBackend) Start(ctx context.Context, spec StartSpec) (Pro
 }
 
 func TestIdleCompactionNudgePostWakeRechecksPendingWorkAndIdle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"user", "mail", "exec"} {
 		t.Run(tc, func(t *testing.T) {
 			h := newLeadHarness(t)
@@ -761,11 +771,12 @@ type idleNudgeSlot2aBackend struct {
 	*wsCompactBackend
 }
 
-func (b *idleNudgeSlot2aBackend) slotAuthPreflight(string) error         { return nil }
+func (b *idleNudgeSlot2aBackend) slotAuthPreflight(string) error          { return nil }
 func (b *idleNudgeSlot2aBackend) migrateSlotSession(_, _, _ string) error { return nil }
-func (b *idleNudgeSlot2aBackend) isSlot2aTurnRejection(error) bool       { return false }
+func (b *idleNudgeSlot2aBackend) isSlot2aTurnRejection(error) bool        { return false }
 
 func TestIdleCompactionNudgeQuotaFailoverPreservesInternalLatch(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"2a-claude", "2b-agy"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -902,7 +913,9 @@ func TestIdleCompactionNudgeQuotaFailoverPreservesInternalLatch(t *testing.T) {
 			p2.events <- Event{TurnEnd: true}
 			waitWSCompact(t, "external turn rearmed idle nudge", func() bool {
 				var armed bool
-				c.do(func() { armed = !c.turn && !c.idleNudge.latched && c.idleNudge.eligibleForIdle && c.idleNudge.timerC != nil })
+				c.do(func() {
+					armed = !c.turn && !c.idleNudge.latched && c.idleNudge.eligibleForIdle && c.idleNudge.timerC != nil
+				})
 				return armed
 			})
 		})

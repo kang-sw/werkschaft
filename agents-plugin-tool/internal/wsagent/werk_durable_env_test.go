@@ -91,6 +91,7 @@ func checkDurableHelloEnv(t *testing.T, env map[string]string, token string) {
 }
 
 func TestDurableEnvStripsInheritedSessionAndHarnessVars(t *testing.T) {
+	t.Parallel()
 	base := append([]string{
 		"PATH=" + durableEnvPath, "HOME=" + durableEnvHome, "USERPROFILE=" + durableEnvHome,
 		"WS_CACHE_HOME=" + durableEnvCache, "WS_CONFIG_HOME=" + durableEnvConfig,
@@ -116,6 +117,7 @@ func TestDurableEnvStripsInheritedSessionAndHarnessVars(t *testing.T) {
 }
 
 func TestMCPHelloStripsSessionCredentialsFromHarnessEnv(t *testing.T) {
+	t.Parallel()
 	hello := mcpHello([]string{
 		"PATH=" + durableEnvPath, "HOME=" + durableEnvHome,
 		"WS_CACHE_HOME=" + durableEnvCache, "WS_CONFIG_HOME=" + durableEnvConfig,
@@ -128,6 +130,7 @@ func TestMCPHelloStripsSessionCredentialsFromHarnessEnv(t *testing.T) {
 }
 
 func TestMCPHelloForOSWindowsCaseFoldsCredentialsAndOverrides(t *testing.T) {
+	t.Parallel()
 	hello := mcpHelloForOS("windows", []string{
 		"Path=C:\\bin",
 		"Ws_McP_SeSsIoN_ToKeN=" + durableEnvToken,

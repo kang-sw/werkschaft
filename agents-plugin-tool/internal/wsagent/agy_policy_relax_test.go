@@ -86,6 +86,7 @@ func TestAgyRPCAuthErrorsCannotTriggerQuotaOrCancelledRetry(t *testing.T) {
 }
 
 func TestAgyPermissionFallbackNeverPersistsDecisions(t *testing.T) {
+	t.Parallel()
 	for _, allow := range []bool{true, false} {
 		m := newAgyMapper("s")
 		m.approvals["a"] = &acpApproval{raw: json.RawMessage(`1`), options: []acpOption{{OptionID: "always", Kind: "allow_always"}, {OptionID: "never", Kind: "reject_always"}}}
@@ -107,6 +108,7 @@ func TestAgyPermissionFallbackNeverPersistsDecisions(t *testing.T) {
 }
 
 func TestAgyAutomaticCompanionSelectionStaysConservative(t *testing.T) {
+	t.Parallel()
 	h := agyRoutingHarness(t)
 	if got := h.runner.companionAutoHarnesses([]string{BackendAgy, BackendClaude}); !slices.Equal(got, []string{BackendClaude}) {
 		t.Fatalf("auto harnesses: %v", got)
@@ -125,6 +127,7 @@ func TestAgyAutomaticCompanionSelectionStaysConservative(t *testing.T) {
 // Existing held records admit any spawner stamp, including no stamp or parent
 // binding, and rejoin rather than entering the generic restriction retirement.
 func TestAgyCrossHarnessWorkerRejoinsWithoutRetirement(t *testing.T) {
+	t.Parallel()
 	for _, spawner := range []string{"", BackendClaude, BackendCodex} {
 		t.Run("spawner-"+spawner, func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, BackendAgy)

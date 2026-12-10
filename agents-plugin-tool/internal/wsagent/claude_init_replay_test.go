@@ -25,6 +25,7 @@ func claudeReplayInitLine(tool string) []byte {
 }
 
 func TestClaudeInitHolderReplayRetiredWSTool(t *testing.T) {
+	t.Parallel()
 	for _, targetSet := range []bool{false, true} {
 		for _, seq := range []uint64{1, 2} {
 			t.Run(fmt.Sprintf("targetSet=%v/seq=%d", targetSet, seq), func(t *testing.T) {
@@ -50,6 +51,7 @@ func TestClaudeInitHolderReplayRetiredWSTool(t *testing.T) {
 }
 
 func TestClaudeInitHolderReplayPreservesAuthority(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"Bash", "Edit", "Write", "mcp__other__search"} {
 		t.Run(tool, func(t *testing.T) {
 			p, h := claudeReplayInitFixture(t, true)
@@ -86,6 +88,7 @@ type claudeInitRefusalChild struct {
 func (c *claudeInitRefusalChild) kill() { c.killed = true }
 
 func TestClaudeInitLiveRetiredWSToolStrict(t *testing.T) {
+	t.Parallel()
 	for _, holder := range []bool{false, true} {
 		t.Run(fmt.Sprintf("holder=%v", holder), func(t *testing.T) {
 			p, h := claudeReplayInitFixture(t, true)

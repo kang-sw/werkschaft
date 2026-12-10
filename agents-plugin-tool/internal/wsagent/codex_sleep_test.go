@@ -11,6 +11,7 @@ import (
 )
 
 func TestCodexSleepVisibility(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{`{"type":"sleep","id":"s","seconds":30}`, `{"type":"sleep","id":"s","duration":30,"durationMs":30000,"arguments":{"seconds":30}}`, `{"type":"sleep","id":"s"}`} {
 		t.Run(payload, func(t *testing.T) {
 			var item codexItem

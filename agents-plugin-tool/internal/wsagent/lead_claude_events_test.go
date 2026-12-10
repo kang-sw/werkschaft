@@ -14,6 +14,7 @@ import (
 // TestClaudeLeadBackgroundTasks: background_tasks_changed carries the whole
 // current list, and the turn a finished task brings starts with no send.
 func TestClaudeLeadBackgroundTasks(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-background-task.jsonl")
 	r := newLeadReplay(t)
 	r.all(lines)
@@ -49,6 +50,7 @@ func TestClaudeLeadBackgroundTasks(t *testing.T) {
 // Each of those results ends its turn, so the lead shows idle between
 // them and every turn writes its own turn entry.
 func TestClaudeLeadResultEndsTheTurnWhileBackgroundTasksRun(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-background-agent-states.jsonl")
 	first := findLine(t, lines, 0, "result", isResult)
 	second := findLine(t, lines, first+1, "second result", isResult)
@@ -117,6 +119,7 @@ func TestClaudeLeadResultEndsTheTurnWhileBackgroundTasksRun(t *testing.T) {
 // result. A failed result carries its error itself, and output after the
 // result with no running state still opens a turn.
 func TestClaudeLeadIdleAfterAnEndedTurnEndsNothing(t *testing.T) {
+	t.Parallel()
 	line := func(s string) leadLine { return leadLine{raw: []byte(s)} }
 	running, idle, result := line(stateLine(HarnessRunning)), line(stateLine(HarnessIdle)), line(resultLine())
 
@@ -159,6 +162,7 @@ func TestClaudeLeadIdleAfterAnEndedTurnEndsNothing(t *testing.T) {
 // and set_permission_mode release their requests, the status line after a
 // mode change reports the mode, and neither opens a turn.
 func TestClaudeLeadSettingsStream(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-settings.jsonl")
 	r := newLeadReplay(t)
 	r.all(lines)
@@ -199,6 +203,7 @@ func canUseTool(t *testing.T, edit func(request map[string]any)) []byte {
 // malformed request are answered at once with a deny and its message, and
 // leave no prompt waiting.
 func TestClaudeLeadDeniesWhatItCannotAsk(t *testing.T) {
+	t.Parallel()
 	const id = "84855f98-7ecb-4ead-97c4-9c43864c898a"
 	const malformed = claudeMalformedDenial
 	cases := []struct {
@@ -245,6 +250,7 @@ func TestClaudeLeadDeniesWhatItCannotAsk(t *testing.T) {
 // TestClaudeLeadApprovalWithdrawn: a control_cancel_request settles its
 // prompt with no answer written, and the prompt is settled once.
 func TestClaudeLeadApprovalWithdrawn(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-approval-allow.jsonl")
 	ask := findLine(t, lines, 0, "can_use_tool", isCanUseTool)
 	result := findLine(t, lines, ask, "tool result", func(l leadLine) bool { return !l.in && l.field("type") == "user" })
@@ -272,6 +278,7 @@ func TestClaudeLeadApprovalWithdrawn(t *testing.T) {
 // TestClaudeLeadResultSettlesOpenPrompts: a turn that ends with a prompt
 // still open (an interrupt) settles it, since no answer can follow.
 func TestClaudeLeadResultSettlesOpenPrompts(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-approval-allow.jsonl")
 	ask := findLine(t, lines, 0, "can_use_tool", isCanUseTool)
 	end := findLine(t, lines, ask, "result", func(l leadLine) bool { return !l.in && l.field("type") == "result" })

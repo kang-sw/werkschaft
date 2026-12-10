@@ -9,6 +9,7 @@ import (
 )
 
 func TestRecordPlaybookMetaT0(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ stem, role string }{{}, {"explore", ""}, {"ticket-worker", "worker"}} {
 		rec := Record{ReplyID: "metachild", Root: "workspace", WSKey: "child-key", Playbook: tc.stem, Role: tc.role}
 		raw, err := json.Marshal(rec)

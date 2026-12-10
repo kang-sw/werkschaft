@@ -33,6 +33,7 @@ func cutInterrupts(h *leadHarness, holder string) int {
 }
 
 func TestCompactCutHostedLeadAndHeldInput(t *testing.T) {
+	t.Parallel()
 	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("work")
 	key := h.record(id).WSKey
@@ -108,6 +109,7 @@ func TestCompactCutHostedLeadAndHeldInput(t *testing.T) {
 }
 
 func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		descendant bool
@@ -262,6 +264,7 @@ func assertCutWaitRunning(t *testing.T, r *Runner, id string) {
 }
 
 func TestCompactCutMappedParallelBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk, BackendPiRPC} {
 		t.Run(name, func(t *testing.T) {
 			emit := cutMappedTools(name)
@@ -357,6 +360,7 @@ func cutMappedTools(name string) func(bool, ...string) []Event {
 }
 
 func TestCompactCutOwnershipAndAttribution(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		setup        func(*conv, *fakeProc)
@@ -416,6 +420,7 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 }
 
 func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	toolsReady := make(chan struct{})
 	queued := make(chan CompactResult, 1)

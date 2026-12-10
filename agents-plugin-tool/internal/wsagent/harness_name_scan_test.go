@@ -585,6 +585,7 @@ func scanHarnessNames(t *testing.T) scanResult {
 }
 
 func TestCommonCodeHasNoHarnessNameBranch(t *testing.T) {
+	t.Parallel()
 	res := scanHarnessNames(t)
 	found := res.found
 	fixtures := testFunctionIndex(t)
@@ -681,6 +682,7 @@ func testFunctionIndex(t *testing.T) map[string]bool {
 // long product name in a comparison is gated, and prose and unrelated words are
 // not.
 func TestHarnessNameScanDetectsAnOffender(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"claude", "Pi", "agy", "codex", "pi.", "lead-pi", "via Codex CLI", "claude.exec_cutover_enabled", "CODEX_HOME", "(?:claude|codex|pi)", "<wait|codex-stop-hook>"} {
 		if !gatedLiteral(v) {
 			t.Errorf("%q is not gated", v)
@@ -710,6 +712,7 @@ func scanOffender(t *testing.T, src string) scanResult {
 // name is the same branch as the literal, so a use of it is gated. The aliases
 // come from the constants' own declarations, not from a list kept here.
 func TestHarnessNameScanFindsConstantAliases(t *testing.T) {
+	t.Parallel()
 	aliases := harnessAliases(t)
 	for _, name := range []string{"BackendClaude", "BackendCodex", "BackendAgy", "BackendPi", "AgentKindPi"} {
 		if !aliases[name] {
@@ -737,6 +740,7 @@ func branch(h string) bool {
 // against a client string is a branch, while the same words in a diagnostic are
 // prose.
 func TestHarnessNameScanGatesLongProductNameOperands(t *testing.T) {
+	t.Parallel()
 	res := scanOffender(t, `package mcp
 
 import "strings"
@@ -772,6 +776,7 @@ func message() string {
 // TestHarnessNameScanMarksSitesIndividually: a site comment justifies the
 // declaration it sits in, not the file.
 func TestHarnessNameScanMarksSitesIndividually(t *testing.T) {
+	t.Parallel()
 	res := scanOffender(t, `package mcp
 
 // Retained name check: the stored key.

@@ -14,6 +14,7 @@ import (
 )
 
 func TestPermissionHTTPSelection(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	for _, v := range []viewer{lanBrowser, localClient} {
 		before := permissionHTTPFiles(t, h.dir)
@@ -64,6 +65,7 @@ func TestPermissionHTTPSelection(t *testing.T) {
 }
 
 func TestPermissionHTTPInvalidZeroWrites(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	// Compare request writes after startup settles, with the periodic
 	// snapshot writer deferred until after the test.
@@ -138,6 +140,7 @@ func permissionHTTPFiles(t *testing.T, root string) map[string]string {
 }
 
 func TestPermissionHTTPFilesZeroWritesIgnoresOnlyLockSidecars(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions", "test-session")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -169,6 +172,7 @@ func TestPermissionHTTPFilesZeroWritesIgnoresOnlyLockSidecars(t *testing.T) {
 }
 
 func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	before := permissionHTTPFiles(t, h.dir)
 	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "read-only"})
@@ -202,6 +206,7 @@ func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
 }
 
 func TestPermissionHTTPWorkerControl(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.opts.heartbeat = time.Hour
 	// The worker has ws tools; satisfy its capability attachment check
@@ -256,6 +261,7 @@ func TestPermissionHTTPWorkerControl(t *testing.T) {
 }
 
 func TestPermissionSupport(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		h := newLeadHarness(t)
 		if enabled {

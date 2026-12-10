@@ -18,6 +18,7 @@ import (
 )
 
 func TestPhase3ClaudeSlotEnvIsolationAndLeadPlugins(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	workDir := t.TempDir()
 	defaultClaudeDir := filepath.Join(home, ".claude")
@@ -98,6 +99,7 @@ func TestPhase3ClaudeSlotEnvIsolationAndLeadPlugins(t *testing.T) {
 }
 
 func TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection(t *testing.T) {
+	t.Parallel()
 	srcDir := t.TempDir()
 	dstDir := t.TempDir()
 
@@ -271,6 +273,7 @@ func newClaudeSlotTestRunner(t *testing.T, root, leadMode string, regSlots *wscr
 }
 
 func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
+	t.Parallel()
 	seedSession := func(t *testing.T, leadMode string, slotBValidCreds bool) (*Runner, *claudeSlotTestBackend, string, string, string) {
 		t.Helper()
 		root := t.TempDir()

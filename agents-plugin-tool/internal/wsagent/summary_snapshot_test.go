@@ -82,6 +82,7 @@ func assertNoSummarySnapshot(t *testing.T, dir string) {
 }
 
 func TestSummaryRecordWriterReopenBlanksLiveUntilNextEvent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	host := &summarySnapshotHost{}
 	w := newLiveWriter(dir, "writer-key", "pi", time.Now, os.Stderr)

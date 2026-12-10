@@ -312,6 +312,7 @@ func (r *auditRig) replayFixture(names ...string) {
 // the compaction boundary and its summary, subagent lines, system lines),
 // user and assistant text never are, and an unrecognized line is kept raw.
 func TestClaudeAuditCapturesEveryKindFromRecordings(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.replayFixture("claude-lead-partial-tool-input.jsonl", "claude-tool-turn.jsonl", "claude-lead-compaction.jsonl",
@@ -412,6 +413,7 @@ func thinkDelta(text string) string {
 // the result, which ends the block: mapped early, it would flush the block
 // before the deltas arrived.
 func TestAuditTeeArrivingAfterTheNextKeptLineKeepsSourceOrder(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.audit(wsholder.Event{Event: wsholder.EventAuditAttached, Next: 1})
@@ -438,6 +440,7 @@ func TestAuditTeeArrivingAfterTheNextKeptLineKeepsSourceOrder(t *testing.T) {
 // overload: the next fence closes the stranded interval first, unfenced and
 // marked incomplete, so its tee lines never map after later lines.
 func TestAuditLostFenceClosesItsIntervalBeforeTheNext(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.audit(wsholder.Event{Event: wsholder.EventAuditAttached, Next: 1})
@@ -501,6 +504,7 @@ func TestAuditLateTeesCoalesceAndAFenceReopensTheStream(t *testing.T) {
 // attaches before the process is listed, and capture still learns of the
 // attach (Manager.AuditAttach), so the ring-skipped deltas are assembled.
 func TestAuditRealHolderAttachReachesCapture(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -523,6 +527,7 @@ func TestAuditRealHolderAttachReachesCapture(t *testing.T) {
 // waiting for a line that never maps, and the bounded wait would close the
 // tee stream with a false loss.
 func TestAuditRealHolderLineCutAcrossReads(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -593,6 +598,7 @@ func runRealHolderCapture(t *testing.T, lines []string, kept int) *memSink {
 // tee lines and fence can arrive before the kept line they follow. They
 // are mapped only after it.
 func TestAuditFenceAheadOfItsAnchorLineWaitsForIt(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.audit(wsholder.Event{Event: wsholder.EventAuditAttached, Next: 1})
@@ -618,6 +624,7 @@ func TestAuditFenceAheadOfItsAnchorLineWaitsForIt(t *testing.T) {
 // open interval's live tee lines (anchored on a backlog record) wait for
 // that record, and live kept lines wait for their fence.
 func TestAuditBacklogReplayInterleavesTheOpenInterval(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	// Records 1-2 were kept while no daemon was attached; the holder's
@@ -647,6 +654,7 @@ func TestAuditBacklogReplayInterleavesTheOpenInterval(t *testing.T) {
 // as incomplete, or as a standalone loss marker when none spans it; the
 // final fence at child exit closes the last interval with no disconnect.
 func TestAuditFenceAccounting(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.audit(wsholder.Event{Event: wsholder.EventAuditAttached, Next: 1})
@@ -711,6 +719,7 @@ func TestAuditFenceTimeoutClosesTheSourceWithoutReordering(t *testing.T) {
 // tee lines of an interval no fence closed are mapped in order and the
 // assembly they feed is marked incomplete.
 func TestAuditDisconnectMarksTheUnfencedIntervalIncomplete(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	r.audit(wsholder.Event{Event: wsholder.EventAuditAttached, Next: 1})
@@ -729,6 +738,7 @@ func TestAuditDisconnectMarksTheUnfencedIntervalIncomplete(t *testing.T) {
 // old-holder direction: with no audit channel the kept lines are captured
 // as they come, never held, and only the skipped-only content is missing.
 func TestAuditOldHolderCapturesThePostFilterStream(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	r := newAuditRig(t, sink, "h1")
 	for _, line := range claudeFixtureLines(t, "claude-tool-turn.jsonl") {
@@ -746,6 +756,7 @@ func TestAuditOldHolderCapturesThePostFilterStream(t *testing.T) {
 // never appended after 11, while retained identities are not duplicated and
 // seq resumes above the recovered maximum.
 func TestAuditReplayRecordsAFailedAppendAsLoss(t *testing.T) {
+	t.Parallel()
 	sink := newBoundarySink()
 	sink.failID = func(id wsaudit.SourceID) bool { return id.Seq == 10 }
 	line := func(i int) string { return fmt.Sprintf(`{"type":"system","subtype":"status","status":"n%d"}`, i) }
@@ -792,6 +803,7 @@ func TestAuditReplayRecordsAFailedAppendAsLoss(t *testing.T) {
 // identity it had live: a result whose append failed is recorded as loss,
 // never mistaken for the retained thinking, and nothing is appended twice.
 func TestAuditReplayOrdinalsIgnoreCarriedAssemblies(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail=%v", fail), func(t *testing.T) {
 			sink := newBoundarySink()
@@ -854,6 +866,7 @@ func TestAuditReplayOrdinalsIgnoreCarriedAssemblies(t *testing.T) {
 // and its record is at the finalized boundary, so it is recorded as loss,
 // never appended late (Decision 5). Nothing is duplicated.
 func TestAuditReplayKeepsCarriedSlotsWhenATeeOnlyBlockIsGone(t *testing.T) {
+	t.Parallel()
 	for _, cold := range []bool{false, true} {
 		t.Run(recoveryName(cold), func(t *testing.T) { replayCarriedSlots(t, cold) })
 	}
@@ -920,6 +933,7 @@ func replayCarriedSlots(t *testing.T, cold bool) {
 // and the result keeps its identity: a clean replay records no loss and
 // appends nothing, and a result whose append failed is recorded as loss.
 func TestAuditCodexReplayAfterTheStartedItemWrapped(t *testing.T) {
+	t.Parallel()
 	item := func(method, status string) string {
 		return fmt.Sprintf(`{"method":%q,"params":{"threadId":"th1","turnId":"tu1","item":{"type":"mcpToolCall","id":"call-1","server":"ws","tool":"echo","status":%q,"arguments":{"text":"x"},"result":{"content":[{"type":"text","text":"x"}]},"error":null}}}`, method, status)
 	}
@@ -973,6 +987,7 @@ func TestAuditCodexReplayAfterTheStartedItemWrapped(t *testing.T) {
 // or below the finalized boundary, so it is recorded as loss: appended late
 // it would land after its result and after the cut, with a fresh seq.
 func TestAuditCodexFailedCallIsNeverAppendedAfterTheCut(t *testing.T) {
+	t.Parallel()
 	item := func(method, status string) string {
 		return fmt.Sprintf(`{"method":%q,"params":{"threadId":"th1","turnId":"tu1","item":{"type":"commandExecution","id":"call-1","command":"ls","cwd":"/","status":%q,"aggregatedOutput":"ok","exitCode":0}}}`, method, status)
 	}
@@ -1034,6 +1049,7 @@ func TestAuditCodexFailedCallIsNeverAppendedAfterTheCut(t *testing.T) {
 // would be recorded as loss; placed after it, the incomplete thinking is
 // stored.
 func TestAuditStreamEndFlushIsNotCoveredByItsOwnBoundary(t *testing.T) {
+	t.Parallel()
 	sink := newBoundarySink()
 	r := newAuditRig(t, sink, "h1")
 	r.kept(thinkStart)
@@ -1089,6 +1105,7 @@ func checkLossJudge(t *testing.T, sink *boundarySink, cold bool, id, rec wsaudit
 // its record's identity, and the completion that yields both the call and
 // the result gives them distinct ordinals; both are stored.
 func TestAuditCodexItemWithoutAnIDKeepsCallAndResultApart(t *testing.T) {
+	t.Parallel()
 	sink := newBoundarySink()
 	r := newAuditRigWith(t, sink, "h1", newCodexMapper("th1"), codexProtocol{})
 	r.kept(`{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress","items":[]}}}`)
@@ -1112,6 +1129,7 @@ func TestAuditCodexItemWithoutAnIDKeepsCallAndResultApart(t *testing.T) {
 // queued, so the new connection's tee lines and fences are accepted and its
 // thinking is assembled whole.
 func TestAuditAttachIsNeverRefusedByAFullQueue(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{block: make(chan struct{})}
 	r := newAuditRig(t, sink, "h1")
 	r.conn = 1
@@ -1154,6 +1172,7 @@ func TestAuditAttachIsNeverRefusedByAFullQueue(t *testing.T) {
 // newest connection's tee lines and fences are accepted and its thinking is
 // assembled whole; a stale attach queued earlier never displaces it.
 func TestAuditControlReserveExhaustionNeverBlocks(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{block: make(chan struct{})}
 	unblock := sync.OnceFunc(func() { close(sink.block) })
 	t.Cleanup(unblock)
@@ -1266,6 +1285,7 @@ func TestAuditOverflowedDetachFollowsItsQueuedAttach(t *testing.T) {
 // signed thinking or, without one, the flushed assembly, carries it as
 // incomplete with the count.
 func TestClaudeAuditTotalLossMarksTheThinking(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		tail []string
@@ -1338,6 +1358,7 @@ func TestAuditPendingTeesAreBounded(t *testing.T) {
 // tap: a sink that blocks, or one that fails every append, never delays the
 // display stream; the queue's overflow is recorded as loss once it drains.
 func TestAuditSlowOrFailingSinkNeverDelaysLineDelivery(t *testing.T) {
+	t.Parallel()
 	t.Run("blocking", func(t *testing.T) {
 		sink := &memSink{block: make(chan struct{})}
 		r := newAuditRig(t, sink, "h1")
@@ -1375,6 +1396,7 @@ func TestAuditSlowOrFailingSinkNeverDelaysLineDelivery(t *testing.T) {
 // covers an ID over 256 encoded bytes (digested) and a short literal ID
 // spelled as that digest (kept, and a different key).
 func TestClaudeRingCallIDMatchesTheAuditCallID(t *testing.T) {
+	t.Parallel()
 	long := "toolu_" + strings.Repeat("x", 300)
 	digest := wsaudit.NormalizeID(long)
 	literal := digest // a harness ID spelled exactly like the digest
@@ -1445,6 +1467,7 @@ func TestClaudeRingCallIDMatchesTheAuditCallID(t *testing.T) {
 // envelope ID field (call_id, parent ID), for a long ID and for a short
 // literal spelled like a digest; only the store normalizes, once.
 func TestClaudeAuditEnvelopeIDsStayRaw(t *testing.T) {
+	t.Parallel()
 	long := "toolu_" + strings.Repeat("p", 300)
 	digestShaped := wsaudit.NormalizeID(long)
 	evs := mapAll(newClaudeAudit("s1"),
@@ -1484,6 +1507,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 // TestClaudeAuditToolProgress covers the SDKToolProgressMessage wire shape,
 // including a missing call reference so unattached progress remains foldable.
 func TestClaudeAuditToolProgress(t *testing.T) {
+	t.Parallel()
 	for _, callID := range []string{"toolu_abc123", ""} {
 		t.Run(callID, func(t *testing.T) {
 			raw := fmt.Sprintf(`{"type":"tool_progress","tool_use_id":%q,"tool_name":"Bash","parent_tool_use_id":null,"elapsed_time_seconds":5.2,"uuid":"progress-1","session_id":"cli-session"}`, callID)
@@ -1558,6 +1582,7 @@ func (s *pinTrackingSink) Finalize(ctx context.Context, session, source string, 
 // does not unpin early, and auditCapture.run releases the pin in a defer only
 // after draining, flushing, and calling finalize, before closing c.done.
 func TestAuditCapturePinHeldUntilRunDrainsAndFinalizes(t *testing.T) {
+	t.Parallel()
 	sink := &pinTrackingSink{
 		boundarySink:    newBoundarySink(),
 		finalizeEntered: make(chan struct{}),

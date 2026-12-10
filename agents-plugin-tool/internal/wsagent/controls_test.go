@@ -12,6 +12,7 @@ import (
 // Concrete method sets are broader than some launched processes' controls.
 // Keep the matrix tied to instances, not a union of backend capabilities.
 func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		proc Process
@@ -46,6 +47,7 @@ func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
 }
 
 func TestBackendSelectionKeepsNamesAndUnavailableErrors(t *testing.T) {
+	t.Parallel()
 	pi, claude := &fakeBackend{}, &fakeBackend{}
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendPi: {Backend: pi}, BackendClaude: {Backend: claude}}})
 	for _, tt := range []struct {
@@ -70,6 +72,7 @@ func TestBackendSelectionKeepsNamesAndUnavailableErrors(t *testing.T) {
 }
 
 func TestProcessControlsKeepCommandAndModeFallbacks(t *testing.T) {
+	t.Parallel()
 	p := &fakeProc{sent: make(chan string, 1)}
 	c := controlsFor(p)
 	if err := c.runCommand(wsinbox.Command{Name: "custom", Args: "argument"}); err != nil {

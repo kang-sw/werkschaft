@@ -59,6 +59,7 @@ func TestAgentRecordResidentOverviewFields(t *testing.T) {
 }
 
 func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
+	t.Parallel()
 	fence := "2026-12-05T01:00:00Z"
 	ended := "2026-12-05T01:05:00Z"
 	r := &Runner{
@@ -227,6 +228,7 @@ func TestAgentRecordColdClosedSummaryPreservesInjectedPromptBytes(t *testing.T) 
 }
 
 func TestRunnerReleasesStartupMetaSnapshotAfterStart(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, _ := openCutoverTestMeta(t, h.dir)
 	snap, err := store.Load(context.Background())

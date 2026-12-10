@@ -183,6 +183,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWerkLoopTurnPinnedOpenAIAccountAcrossMidTurnSwitch(t *testing.T) {
+	t.Parallel()
 	creds := &fakePinCredSource{
 		active: "client-A",
 		tokens: map[string]string{
@@ -309,6 +310,7 @@ func waitSlotRecord(t *testing.T, runner *Runner, id, want, desc string) {
 }
 
 func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, leadMode string, rejectClear bool) (*Runner, *slotTestBackend, *wscred.AccountSlotRegistry, string, string) {
 		t.Helper()
 		root := t.TempDir()
@@ -557,6 +559,7 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 }
 
 func TestCodexSlotStopRestart2aSuccessAnd2bFallbacks(t *testing.T) {
+	t.Parallel()
 	writeAuth := func(t *testing.T, dir, tok string) {
 		t.Helper()
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -721,6 +724,7 @@ func TestCodexSlotStopRestart2aSuccessAnd2bFallbacks(t *testing.T) {
 }
 
 func TestQueueHarnessAccountSlotFanOut(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	slotADir := filepath.Join(t.TempDir(), "codex-a")
 	slotBDir := filepath.Join(t.TempDir(), "codex-b")

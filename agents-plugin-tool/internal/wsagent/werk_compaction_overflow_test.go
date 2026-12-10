@@ -30,6 +30,7 @@ func werkLadderFixture(pool SupervisorPool) *conv {
 }
 
 func TestWerkCompactionOverflowLadderContext(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"exhaust", "identical", "success", "nonoverflow"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests []EphemeralRequest
@@ -99,6 +100,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
+	t.Parallel()
 	for stage := 1; stage <= 7; stage++ {
 		t.Run(fmt.Sprint(stage), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())
@@ -130,6 +132,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("settled")}}
 	h, _, _ := werkHarness(t, model)
 	installWerkSummary(t, h.runner, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) { return "", overflowFixtureError() }})
@@ -162,6 +165,7 @@ func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowReturnsToPrimary(t *testing.T) {
+	t.Parallel()
 	var pooled []EphemeralRequest
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("original answer"), werkMessage(fixtureWorkerSummary),

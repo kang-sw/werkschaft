@@ -9,6 +9,7 @@ import (
 // value: even though permission fields are loop-owned, the copy also reads
 // Sends, which Send updates concurrently under mu.
 func TestPermissionLiveModeEventsDuringRecordUpdates(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, initLine("permission-event-race", "auto"), stateLine(HarnessRunning))

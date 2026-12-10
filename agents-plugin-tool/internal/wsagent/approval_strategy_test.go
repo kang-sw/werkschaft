@@ -85,6 +85,7 @@ func approvalStrategyRecord() Record {
 }
 
 func TestApprovalStrategyPersistence(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		name := "file"
 		if sqlite {
@@ -149,6 +150,7 @@ func TestApprovalStrategyPersistence(t *testing.T) {
 }
 
 func TestApprovalStrategyStoredValuesFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		for _, value := range []string{`"native_auto"`, `"manual"`, `"future_auto"`, `null`, `42`, `{"future":true}`} {
 			name := "file/"
@@ -199,6 +201,7 @@ func TestApprovalStrategyStoredValuesFailClosed(t *testing.T) {
 }
 
 func TestApprovalStrategyLegacyInterpretation(t *testing.T) {
+	t.Parallel()
 	parent := ParentRef{ReplyID: "parent"}
 	for _, tc := range []struct {
 		name, mode, role string
@@ -233,6 +236,7 @@ func TestApprovalStrategyLegacyInterpretation(t *testing.T) {
 }
 
 func TestApprovalStrategyExecSets(t *testing.T) {
+	t.Parallel()
 	want := []string{"exec.shell", "exec.run", "exec.locked", "exec.write"}
 	if !slices.Equal(NativeAutoExcludedExecTools, want) {
 		t.Fatal(NativeAutoExcludedExecTools)
@@ -312,6 +316,7 @@ func TestApprovalStrategyCapabilities(t *testing.T) {
 }
 
 func TestApprovalStrategyHTTPSelection(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "workdir-write", "approval_strategy": "native_auto"})
 	if res.status != http.StatusCreated {
@@ -386,6 +391,7 @@ func TestApprovalStrategyHTTPSelection(t *testing.T) {
 }
 
 func TestApprovalStrategyHTTPUnsupportedBackends(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendAgy, BackendCodex, BackendWerk} {
 		t.Run(backend, func(t *testing.T) {
 			h := approvalStrategyHarness(t)
@@ -411,6 +417,7 @@ func TestApprovalStrategyHTTPUnsupportedBackends(t *testing.T) {
 }
 
 func TestApprovalStrategyHTTPChildRefusal(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{})
 	parent := h.lead(BackendClaude, LeadOptions{})
@@ -423,6 +430,7 @@ func TestApprovalStrategyHTTPChildRefusal(t *testing.T) {
 }
 
 func TestApprovalStrategyAgentAuthorization(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
 	if st.PermissionMode != "acceptEdits" {
@@ -451,6 +459,7 @@ func TestApprovalStrategyAgentAuthorization(t *testing.T) {
 }
 
 func TestApprovalStrategyTransitionsClearStoredSelection(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"workdir-write", "read-only", "full", "acceptEdits", "plan"} {
 		t.Run(target, func(t *testing.T) {
 			h := approvalStrategyHarness(t).start()
@@ -478,6 +487,7 @@ func TestApprovalStrategyTransitionsClearStoredSelection(t *testing.T) {
 }
 
 func TestApprovalStrategyEffectiveLaunchedInvariant(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
 	h.send(st.ID, "hold the running turn")
@@ -535,6 +545,7 @@ func TestApprovalStrategyEffectiveLaunchedInvariant(t *testing.T) {
 }
 
 func TestApprovalStrategyRelaunchAtTurnBoundary(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
 	h.send(st.ID, "running")
@@ -569,6 +580,7 @@ func (p *approvalStrategyLiveProcess) SetPermissionMode(mode string) error {
 func (p *approvalStrategyLiveProcess) activePermissionMode() string { return p.active }
 
 func TestApprovalStrategyLiveModeGuard(t *testing.T) {
+	t.Parallel()
 	h := approvalStrategyHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
 	h.send(st.ID, "running")
@@ -598,6 +610,7 @@ func TestApprovalStrategyLiveModeGuard(t *testing.T) {
 }
 
 func TestApprovalStrategyReattachRequiresRelaunch(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		name := "legacy"
 		if explicit {

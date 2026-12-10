@@ -15,6 +15,7 @@ import (
 )
 
 func TestCompanionHandoffCheckpointAuditEvidence(t *testing.T) {
+	t.Parallel()
 	r := carryRunner(t, "a")
 	s := openStoreSink(t, filepath.Join(t.TempDir(), "audit"))
 	r.opts.AuditWindow = s
@@ -36,6 +37,7 @@ func TestCompanionHandoffCheckpointAuditEvidence(t *testing.T) {
 }
 
 func TestCompanionHandoffEmptyAvailableByteIdentity(t *testing.T) {
+	t.Parallel()
 	r := carryRunner(t, "a")
 	s := openStoreSink(t, filepath.Join(t.TempDir(), "audit"))
 	r.opts.AuditWindow = s
@@ -58,6 +60,7 @@ func TestCompanionHandoffEmptyAvailableByteIdentity(t *testing.T) {
 }
 
 func TestCompanionHandoffUnavailableEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status string
 		reader       AuditWindowReader
@@ -82,6 +85,7 @@ func TestCompanionHandoffUnavailableEvidence(t *testing.T) {
 }
 
 func TestCompanionHandoffDrainsLiveCapture(t *testing.T) {
+	t.Parallel()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	r, _, id := newBrainRotateTestRunner(t, t.TempDir(), BackendClaude, src)
 	s := openStoreSink(t, filepath.Join(t.TempDir(), "audit"))
@@ -132,6 +136,7 @@ func TestCompanionHandoffDrainsLiveCapture(t *testing.T) {
 }
 
 func TestCompanionForcedRotationIncludesAuditEvidence(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{companionRoleWork, companionRoleBody} {
 		t.Run(role, func(t *testing.T) { testCompanionForcedRotationEvidence(t, role) })
 	}

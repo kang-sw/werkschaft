@@ -39,6 +39,7 @@ func evidenceCapture(t *testing.T, gated bool) (*auditCapture, *Runner, *gatedEv
 }
 
 func TestCompactionEvidenceDrainIncludesAccepted(t *testing.T) {
+	t.Parallel()
 	cap, r, a := evidenceCapture(t, true)
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(a.release) }) }
@@ -69,6 +70,7 @@ func TestCompactionEvidenceDrainIncludesAccepted(t *testing.T) {
 }
 
 func TestCompactionEvidenceDrainTimeoutProceeds(t *testing.T) {
+	t.Parallel()
 	cap, r, a := evidenceCapture(t, true)
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(a.release) }) }
@@ -100,6 +102,7 @@ func TestCompactionEvidenceDrainTimeoutProceeds(t *testing.T) {
 }
 
 func TestCompactionEvidenceBarrierPendingFenceAndSaturation(t *testing.T) {
+	t.Parallel()
 	// A pending tee keeps the barrier unsatisfied without closing open capture.
 	cap := &auditCapture{pending: map[uint64][]wsholder.Event{1: {{}}}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,6 +134,7 @@ func TestCompactionEvidenceBarrierPendingFenceAndSaturation(t *testing.T) {
 }
 
 func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		name := "mechanical"
 		if explicit {

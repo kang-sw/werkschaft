@@ -40,6 +40,7 @@ func TestChildEventWith200ConversationsDoesNoFileIO(t *testing.T) {
 }
 
 func TestSpawnBurstInboxScanCountsAndTrailingUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	scans, lists := 0, 0
 	r := NewRunner(Options{

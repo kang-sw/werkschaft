@@ -20,6 +20,7 @@ func createRetiredPiArchives(t *testing.T, session, archive string) {
 }
 
 func TestRetiredPiPurgePersistsBeforeRemovingArchivePaths(t *testing.T) {
+	t.Parallel()
 	for _, suffixes := range [][]string{{"", stagedPiHistorySuffix, previousPiHistorySuffix}, {stagedPiHistorySuffix}, {previousPiHistorySuffix}} {
 		t.Run("paths="+suffixes[0], func(t *testing.T) {
 			dir, checkout := t.TempDir(), t.TempDir()
@@ -78,6 +79,7 @@ func TestRetiredPiPurgePersistsBeforeRemovingArchivePaths(t *testing.T) {
 }
 
 func TestRetiredPiPurgeInspectionFailureDeletesNothing(t *testing.T) {
+	t.Parallel()
 	dir, checkout := t.TempDir(), t.TempDir()
 	archive := filepath.Join(dir, retiredPiHistoryDir, "existing")
 	if err := os.MkdirAll(archive, 0o700); err != nil {
@@ -100,6 +102,7 @@ func TestRetiredPiPurgeInspectionFailureDeletesNothing(t *testing.T) {
 }
 
 func TestRetiredPiPurgeNoArchiveRecordsNoIntent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	session := wsdashboard.SessionDir(dir, "withoutarchive")
 	if err := writeRecord(session, Record{ReplyID: "withoutarchive", Backend: BackendPi, Lead: true, ClosedAt: "2026-01-01T00:00:00Z"}); err != nil {

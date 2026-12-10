@@ -16,6 +16,7 @@ import (
 // Admission failures must still block new launches, but cannot orphan a lead
 // already running under its holder when a replacement daemon rejoins it.
 func TestPermissionAttachAdmissionAdvisories(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"none", "corrupt-selection", "root-key", "both"} {
 		t.Run(failure, func(t *testing.T) {
 			h := permissionHarness(t)
@@ -161,6 +162,7 @@ func rejoinWithKeyAdvisory(t *testing.T, existing string) (*leadHarness, *adviso
 }
 
 func TestPermissionRejoinAdvisorySurvivesTurnStartsAndClears(t *testing.T) {
+	t.Parallel()
 	for _, start := range []string{"send", "unsolicited"} {
 		t.Run(start, func(t *testing.T) {
 			h, keys, id, holder := rejoinWithKeyAdvisory(t, "")
@@ -193,6 +195,7 @@ func TestPermissionRejoinAdvisorySurvivesTurnStartsAndClears(t *testing.T) {
 }
 
 func TestPermissionRejoinAdvisoryDoesNotMaskProcessExit(t *testing.T) {
+	t.Parallel()
 	h, _, id, holder := rejoinWithKeyAdvisory(t, "")
 	// A clean output close has no backend Fatal event of its own.
 	h.holders.exit(holder, 0)
@@ -211,6 +214,7 @@ func TestPermissionRejoinAdvisoryDoesNotMaskProcessExit(t *testing.T) {
 }
 
 func TestPermissionRejoinCurrentDiagnosticsStayBounded(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []string{"key", "permission"} {
 		t.Run(cause, func(t *testing.T) {
 			h, keys, id, _ := rejoinWithKeyAdvisory(t, "")
@@ -252,6 +256,7 @@ func TestPermissionRejoinCurrentDiagnosticsStayBounded(t *testing.T) {
 }
 
 func TestPermissionRejoinConcurrentStateRefresh(t *testing.T) {
+	t.Parallel()
 	h, keys, id, _ := rejoinWithKeyAdvisory(t, "")
 	var readers sync.WaitGroup
 	for range 3 {
@@ -277,12 +282,14 @@ func TestPermissionRejoinConcurrentStateRefresh(t *testing.T) {
 }
 
 func TestPermissionDiagnosticsDoNotDropDistinctSubstrings(t *testing.T) {
+	t.Parallel()
 	if got := appendDiagnostic("longer diagnostic", "diagnostic"); got != "longer diagnostic; diagnostic" {
 		t.Fatalf("distinct substring diagnostic dropped: %q", got)
 	}
 }
 
 func TestPermissionAttachPreservesTerminalError(t *testing.T) {
+	t.Parallel()
 	const terminal = "earlier backend diagnostic"
 	h, keys, id, _ := rejoinWithKeyAdvisory(t, terminal)
 	c := h.runner.conv(id)
@@ -300,6 +307,7 @@ func TestPermissionAttachPreservesTerminalError(t *testing.T) {
 }
 
 func TestPermissionStatePreservesExistingError(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	r := NewRunner(h.opts)
 	dir := t.TempDir()

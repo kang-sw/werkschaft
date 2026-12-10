@@ -16,6 +16,7 @@ import (
 )
 
 func TestTierBundleSerialization(t *testing.T) {
+	t.Parallel()
 	for _, value := range []any{Record{}, State{}, wslive.Event{}, wslive.Agent{}, wsdashboard.AgentRecordSnapshot{}} {
 		typ := reflect.TypeOf(value)
 		t.Run(typ.PkgPath()+"/"+typ.Name(), func(t *testing.T) {
@@ -82,6 +83,7 @@ func TestTierBundlePinnedLegacyRecordRoundTrip(t *testing.T) {
 }
 
 func TestTierBundleSpawnProjections(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"budget:*"}},"bundles":{"budget":{"slots":{"medium":{"harness":"claude","model":"balanced","effort":"high"}}}}}`)
 	for _, tc := range []struct{ tier, want string }{
@@ -117,6 +119,7 @@ func TestTierBundleSpawnProjections(t *testing.T) {
 }
 
 func TestTierBundleLeadHTTPValidation(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	cfg := h.opts.Config
 	cfg.RepoRoot = h.root
@@ -165,6 +168,7 @@ func TestTierBundleLeadHTTPValidation(t *testing.T) {
 }
 
 func TestTierBundleLeadProviderValidation(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	cfg := h.opts.Config
 	cfg.RepoRoot = h.root
@@ -183,6 +187,7 @@ func TestTierBundleLeadProviderValidation(t *testing.T) {
 }
 
 func TestTierBundleSettingsOverride(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body map[string]any
@@ -211,6 +216,7 @@ func TestTierBundleSettingsOverride(t *testing.T) {
 }
 
 func TestTierBundleSwitchHarness(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		name := "commit"
 		if fail {

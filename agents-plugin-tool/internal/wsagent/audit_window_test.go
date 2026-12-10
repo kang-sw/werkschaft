@@ -29,6 +29,7 @@ func (s *carryoverWindow) LatestCompaction(context.Context, string) (wsaudit.Env
 }
 
 func TestCompactionCarryoverUsesLatestWindowReader(t *testing.T) {
+	t.Parallel()
 	prior := &wscompact.LeadSummary{Prose: make([]string, len(wscompact.ProseFields()))}
 	prior.Prose[0] = "structured prior"
 	meta, ok := wscompact.EncodeCompactionSummaryMeta(prior)
@@ -48,6 +49,7 @@ func TestCompactionCarryoverUsesLatestWindowReader(t *testing.T) {
 }
 
 func TestCompactionAuditWindowDisabledIsTypedUnavailable(t *testing.T) {
+	t.Parallel()
 	for _, r := range []*Runner{nil, {}} {
 		w, err := r.auditWindow().CurrentWindow(context.Background(), "sess", wsauditstore.WindowReadLimits{MaxRecords: 1})
 		if w.Available || !errors.Is(err, ErrAuditUnavailable) {

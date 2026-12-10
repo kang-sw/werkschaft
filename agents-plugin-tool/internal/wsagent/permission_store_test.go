@@ -15,6 +15,7 @@ import (
 )
 
 func TestPermissionStoreOmitted(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "absent")
 	level, explicit, err := readPermissionSelection(dir)
 	if err != nil || explicit || level != "" {
@@ -26,6 +27,7 @@ func TestPermissionStoreOmitted(t *testing.T) {
 }
 
 func TestPermissionStoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, level := range []PermissionLevel{PermissionFull, PermissionWorkdirWrite, PermissionReadOnly} {
 		if err := writePermissionSelection(dir, level); err != nil {
@@ -107,6 +109,7 @@ func TestPermissionStoreRoundTrip(t *testing.T) {
 }
 
 func TestPermissionDelegatedSelectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := writeDelegatedPermissionSelection(dir, PermissionFull); err != nil {
 		t.Fatal(err)
@@ -160,6 +163,7 @@ func TestPermissionDelegatedSelectionRoundTrip(t *testing.T) {
 }
 
 func TestPermissionStoreCorruption(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"", "{", "null", "[]", "1", `"read-only"`, `{}`, `{"permission_level":null}`, `{"permission_level":false}`, `{"permission_level":1}`, `{"permission_level":""}`, `{"permission_level":"unknown"}`, `{"permission_level":"read-only"} trailing`} {
 		t.Run(raw, func(t *testing.T) {
 			dir := t.TempDir()
@@ -192,6 +196,7 @@ func TestPermissionStoreCorruption(t *testing.T) {
 }
 
 func TestPermissionStoreReadError(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"directory", "dangling-link", "private"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -399,6 +404,7 @@ func TestPermissionPinnedWriters(t *testing.T) {
 `
 
 func TestResidentPermissionSelection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "permission.json")
 	if err := os.WriteFile(path, []byte(`{"permission_level":"full"}`), 0600); err != nil {

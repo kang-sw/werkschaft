@@ -94,6 +94,7 @@ func scrubInheritedWSEnv(exempt ...string) {
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"WS_MCP_PI_TOKEN", "WS_MCP_PI_ENDPOINT"} {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)

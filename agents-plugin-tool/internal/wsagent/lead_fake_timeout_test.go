@@ -16,6 +16,7 @@ func (fakeHoldersExpiredDeadline) Deadline() (time.Time, bool) {
 }
 
 func TestFakeHoldersCallExpiredDeadlineReturnsError(t *testing.T) {
+	t.Parallel()
 	f := newFakeHolders(fakeHoldersExpiredDeadline{t})
 	// Preserve the caller override even when the test deadline is exhausted.
 	f.callTimeout = time.Second

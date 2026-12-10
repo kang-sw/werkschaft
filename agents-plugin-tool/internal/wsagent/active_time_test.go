@@ -8,6 +8,7 @@ import (
 )
 
 func TestChildActiveTimePersistsAndExcludesIdle(t *testing.T) {
+	t.Parallel()
 	rec := Record{Parent: &ParentRef{Kind: ParentLead}, TurnOpen: true, TurnStartedAt: 1000}
 	finishActiveTurn(&rec, 1500)
 	rec.TurnOpen = false
@@ -36,6 +37,7 @@ func TestChildActiveTimePersistsAndExcludesIdle(t *testing.T) {
 }
 
 func TestSpawnAgentEventActiveTime(t *testing.T) {
+	t.Parallel()
 	st := State{ID: "child", Status: StatusRunning, ActiveMs: 500, TurnStartedAt: 10000}
 	ev := SpawnAgentEvent(st, "")
 	if ev.ActiveMs != 500 || ev.TurnStartedAt != 10000 {

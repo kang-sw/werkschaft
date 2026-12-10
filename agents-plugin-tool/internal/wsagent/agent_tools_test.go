@@ -186,6 +186,7 @@ func gone(h *harness, id string) bool {
 const day = 24 * time.Hour
 
 func TestAgentSpawnAndListDescribeTheChild(t *testing.T) {
+	t.Parallel()
 	h, got := agentHarness(t, nil)
 	lead := h.leadCaller()
 	res, err := h.runner.AgentSpawn(lead, AgentSpawnRequest{Prompt: "investigate the cache\nin detail", Tier: "medium", Authority: "workdir-write", Label: "probe"})
@@ -240,6 +241,7 @@ func TestAgentSpawnAndListDescribeTheChild(t *testing.T) {
 }
 
 func TestAgentListProjectsChildActivity(t *testing.T) {
+	t.Parallel()
 	parent := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
 	const created = "2026-01-01T00:00:00Z"
 	const active = "2026-01-02T00:00:00Z"
@@ -279,6 +281,7 @@ func TestAgentListProjectsChildActivity(t *testing.T) {
 }
 
 func TestAgentInterruptKeepsTheChild(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	a, ap := h.agentRunning(lead, AgentSpawnRequest{Prompt: "long job", Tier: "small", Authority: "read-only"})
@@ -314,6 +317,7 @@ func TestAgentInterruptKeepsTheChild(t *testing.T) {
 
 // Ownership: agent.* control reaches the caller's direct children alone.
 func TestAgentControlReachesOwnChildrenAlone(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	a, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
@@ -363,6 +367,7 @@ func TestAgentControlReachesOwnChildrenAlone(t *testing.T) {
 }
 
 func TestAgentChildSleepsOnItsIdleTimerAndADeliveryWakesIt(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, got := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	h.shortIdle(AgentWorkerProfile(BackendClaude))
@@ -395,6 +400,7 @@ func TestAgentChildSleepsOnItsIdleTimerAndADeliveryWakesIt(t *testing.T) {
 // queued and the child asleep, and tells the sender once; once the parent's
 // level allows it again, the next delivery wakes the child with both.
 func TestRefusedWakeKeepsTheMailAndTellsTheSenderOnce(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)
@@ -453,6 +459,7 @@ func TestRefusedWakeKeepsTheMailAndTellsTheSenderOnce(t *testing.T) {
 // caller names its own ws key (PolicyKey), a token holder's nested spawn names
 // the holder's, and a caller without one mints an independent key.
 func TestAgentSpawnMintsTheChildKeyUnderItsSpawnersPolicyKey(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	lead.PolicyKey = "lead-ws-key"

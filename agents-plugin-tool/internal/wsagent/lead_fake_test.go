@@ -403,6 +403,7 @@ func (f *fakeHolders) call(id, name string) error {
 // A dead stream drops queued acknowledgements. Calls must observe its closure
 // even when Stop wins before the acknowledgement can be queued.
 func TestFakeHolderCallOnStoppedStream(t *testing.T) {
+	t.Parallel()
 	stream := newFakeStream(t)
 	t.Cleanup(func() { stream.kill(); <-stream.done })
 	stream.kill()

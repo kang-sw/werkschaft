@@ -61,6 +61,7 @@ func (l *cronRemovals) got() []string {
 // running turn immediately, and reported to the removal observer; a prompt
 // that arrives while idle starts the next turn through the normal drain path.
 func TestDeliverCronSteersMidTurnAndDrainsWhenIdle(t *testing.T) {
+	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()
@@ -184,6 +185,7 @@ func (s cronPlanPromptStatus) RequestOpenAIBackgroundConsent() {
 }
 
 func TestWerkCronSteeringRespectsPlanConsent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		provider wscred.ProviderID
@@ -293,6 +295,7 @@ func TestWerkCronSteeringRespectsPlanConsent(t *testing.T) {
 }
 
 func TestWerkCronQueuedWithOperatorGetsSeparateConsentRefusal(t *testing.T) {
+	t.Parallel()
 	requests := make(chan cronModelRequest, 4)
 	release := make(chan struct{})
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
@@ -355,6 +358,7 @@ func TestWerkCronQueuedWithOperatorGetsSeparateConsentRefusal(t *testing.T) {
 // the running prompt, a scheduled prompt waits while a ws MCP call is in
 // flight and steers as soon as that call ends.
 func TestDeliverCronWaitsOutInFlightMCPCallOnAgy(t *testing.T) {
+	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()
@@ -399,6 +403,7 @@ func TestDeliverCronWaitsOutInFlightMCPCallOnAgy(t *testing.T) {
 // TestDeliverCronRefusedForClosedUnknownAndNonLead: nothing is written and
 // the outcome is "not accepted"; a close drops a held entry and reports it.
 func TestDeliverCronRefusedForClosedUnknownAndNonLead(t *testing.T) {
+	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()
@@ -434,6 +439,7 @@ func TestDeliverCronRefusedForClosedUnknownAndNonLead(t *testing.T) {
 }
 
 func TestDeliverCronRefusesANonLead(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	if lead, err := h.runner.CronIsLead(id); err != nil || lead {
@@ -453,6 +459,7 @@ func TestDeliverCronRefusesANonLead(t *testing.T) {
 // conversation tells the scheduler; one the runner still holds open is not
 // gone.
 func TestForgetClosedReportsPermanentEndOnly(t *testing.T) {
+	t.Parallel()
 	var gone cronGoneLog
 	h := newLeadHarness(t).start()
 	h.runner.BindCron(&gone)
@@ -484,6 +491,7 @@ func TestForgetClosedReportsPermanentEndOnly(t *testing.T) {
 // so no worker allowlist lists cron; a worker's call is refused by the
 // server (TestCronRefusesAWorker in the mcp package).
 func TestCronIsNotAChildTool(t *testing.T) {
+	t.Parallel()
 	for name, list := range map[string][]string{
 		"ChildSafeWSTools": ChildSafeWSTools, "AgentWSTools": AgentWSTools,
 		"workerWorkflowTools": workerWorkflowTools,
@@ -498,6 +506,7 @@ func TestCronIsNotAChildTool(t *testing.T) {
 // only a curated set of tools directly, and cron is not among them, so an agy
 // lead calls it through the call fallback its registration enables.
 func TestAgyLeadReachesCronThroughTheCallFallback(t *testing.T) {
+	t.Parallel()
 	_, reg := (AgyBackend{}).registration()
 	if slices.Contains(reg.DirectTools, "cron") {
 		t.Fatalf("agy lists cron directly: %v", reg.DirectTools)
@@ -605,6 +614,7 @@ func (s runnerCronSessions) Deliver(id string, mark wsinbox.Cron, prompt string)
 // the rows are gone the moment ForgetClosed returns (no restart reaping), a
 // close alone keeps them, and the lead's retained binding is refused after.
 func TestForgetClosedRemovesAHostedLeadsStoredSchedules(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
@@ -773,6 +783,7 @@ func newCronClaimStore(t *testing.T) *wscred.Store {
 }
 
 func TestWerkCronClaimSerializesWithConsentRevocation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ active, claimFirst bool }{
 		{false, false}, {false, true}, {true, false}, {true, true},
 	} {

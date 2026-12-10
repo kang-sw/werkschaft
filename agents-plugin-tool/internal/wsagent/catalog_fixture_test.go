@@ -93,6 +93,7 @@ func fixtureWorkerSpec(t *testing.T) StartSpec {
 // the range (the 2.1.319 worker turns) and one above it run on the nearest
 // bound's grades, marked unverified.
 func TestClaudeFixturesResolveByVersion(t *testing.T) {
+	t.Parallel()
 	p := ClaudeCatalog()
 	for _, tc := range []struct {
 		fixture, version, at string
@@ -145,6 +146,7 @@ func TestClaudeFixturesResolveByVersion(t *testing.T) {
 // absent command list (an older harness) leaves compaction alone. A
 // worker's init check stays the fatal one.
 func TestClaudeInitShapeDemotes(t *testing.T) {
+	t.Parallel()
 	lead := func(edit func(init map[string]any)) Capabilities {
 		init := fixtureInit(t, "claude-lead-turn-2.1.326.jsonl")
 		edit(init)
@@ -211,6 +213,7 @@ func TestClaudeInitShapeDemotes(t *testing.T) {
 // did not take, or a process started without it rejoined) demotes tool and
 // subagent removal for a lead and refuses a worker's launch.
 func TestClaudeInitShapeSubtractsRemovedTools(t *testing.T) {
+	t.Parallel()
 	removal := []CapabilityItem{ItemToolRemoval, ItemSubagentRemoval}
 	lead := leadSpec()
 	lead.RemoveSubagents = true
@@ -262,6 +265,7 @@ func TestClaudeInitShapeSubtractsRemovedTools(t *testing.T) {
 // shortened to its native tools and a few ws tools; ids and paths are
 // neutral.
 func TestClaudeSubagentRemovedFixtures(t *testing.T) {
+	t.Parallel()
 	lead := leadSpec()
 	lead.RemoveSubagents = true
 	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+AgentWorkerProfile(BackendClaude)])
@@ -319,6 +323,7 @@ func TestClaudeSubagentRemovedFixtures(t *testing.T) {
 // TestAllowedCommands: a command is offered while its item is allowed;
 // without a resolved profile every command is.
 func TestAllowedCommands(t *testing.T) {
+	t.Parallel()
 	list := []wslive.SlashCommand{{Name: "compact"}, {Name: "review"}}
 	if got := allowedCommands(list, nil); !slices.Equal(got, list) {
 		t.Fatalf("no profile: %v", got)

@@ -106,6 +106,7 @@ func piRPCPoolRequest(prompt string) EphemeralRequest {
 }
 
 func TestEphemeralPiRPCLifecycleDeclaration(t *testing.T) {
+	t.Parallel()
 	lc := BuiltinLifecycle(BackendPiRPC)
 	if !lc.EphemeralNoScratchCwd {
 		t.Error("pi-rpc must declare EphemeralNoScratchCwd: in-memory sessions need no scratch cwd")
@@ -406,6 +407,7 @@ func (p *fakeEphemeralProcess) isClosed() bool {
 }
 
 func TestEphemeralPoolInvalidateHarnessEvictsIdle(t *testing.T) {
+	t.Parallel()
 	pool, fakes := invalidateFake(t)
 	run := func(harness, prompt string) string {
 		t.Helper()
@@ -480,6 +482,7 @@ func waitForGateWaiters(t *testing.T, pool *EphemeralPool, n int) {
 }
 
 func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	fake := &fakeEphemeralBackend{
@@ -560,6 +563,7 @@ func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 }
 
 func TestEphemeralPoolInvalidateHarnessDuringStartLeavesProcessStale(t *testing.T) {
+	t.Parallel()
 	var pool *EphemeralPool
 	fake := &fakeEphemeralBackend{}
 	fake.newProc = func(_ StartSpec, idx int) *fakeEphemeralProcess {

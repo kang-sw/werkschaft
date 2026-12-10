@@ -263,6 +263,7 @@ func TestChildReportIsSteeredIntoTheRunningParentTurn(t *testing.T) {
 }
 
 func TestHostedLeadClaimedChildMailIsOneSteerOrLaterTurn(t *testing.T) {
+	t.Parallel()
 	for _, active := range []bool{true, false} {
 		name := "later turn"
 		if active {
