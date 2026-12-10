@@ -80,7 +80,7 @@ func (m *claudeMapper) assistant(raw json.RawMessage, now int64, alerted bool) [
 			if strings.HasSuffix(b.Name, claudeReconnectLever) {
 				// The process asks for an MCP reconnect: a server it needs is
 				// gone, whatever the harness last reported.
-				out = append(out, Event{MCPCheck: true})
+				out = append(out, Event{MCPCheck: true, MCPRefresh: claudeMCPServer(b.Name)})
 			}
 		}
 	}
@@ -110,7 +110,11 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 			out = append(out, m.batches.endCall(b.ToolUseID, b.IsError, len(resText), now)...)
 			if b.IsError && strings.HasPrefix(name, "mcp__") {
 				// A failed MCP tool call may be a server that went away.
-				out = append(out, Event{MCPCheck: true})
+				refresh := ""
+				if strings.Contains(strings.ToLower(resText), "no such tool available") {
+					refresh = claudeMCPServer(name)
+				}
+				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh})
 			}
 			if m.levers[b.ToolUseID] {
 				delete(m.levers, b.ToolUseID)
@@ -300,4 +304,16 @@ func (m *claudeMapper) resultTokenUsages(l claudeLine, at time.Time) []TokenUsag
 		}
 	}
 	return out
+}
+
+// claudeMCPServer retains the server identity from Claude's qualified tool name.
+func claudeMCPServer(name string) string {
+	if !strings.HasPrefix(name, "mcp__") {
+		return ""
+	}
+	server, _, ok := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+	if !ok {
+		return ""
+	}
+	return server
 }

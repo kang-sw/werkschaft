@@ -1567,7 +1567,12 @@ Differences from a support conversation:
   process's call of a `*__request_mcp_reconnect` tool makes the runner ask the
   harness in-stream, off the loop: `mcp_status` for the failed servers
   when none is named, then `mcp_reconnect {serverName}` and `mcp_status`
-  for each. A server back as `connected` restarts nothing. One that is not
+  for each. Previously seen servers absent from status or reported
+  non-connected also reconnect. A missing-tool result or explicit reconnect
+  lever targets its server even when status says connected. A repeated
+  missing-tool result after an in-stream reconnect requires an idle restart.
+  Ordinary tool errors on connected servers trigger only a status check.
+  A server back as `connected` restarts nothing. One that is not
   is tracked internally as broken (leads also expose the state's
   `mcp_broken` and snapshot's `host.mcpBroken`), and the process restarts
   on the same backend session

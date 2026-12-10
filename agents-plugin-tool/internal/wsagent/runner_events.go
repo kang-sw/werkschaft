@@ -420,7 +420,7 @@ func (c *conv) handle(ev Event) {
 		c.mcpReported(ev.MCPServers, quiet)
 	case ev.MCPCheck:
 		if !quiet {
-			c.checkMCP(nil)
+			c.checkMCP(nil, ev.MCPRefresh)
 		}
 	}
 }

@@ -92,3 +92,97 @@ func TestWorkerMCPQuietReplay(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerMCPToolTableRecovery distinguishes an evicted tool table from a
+// business error returned by an otherwise healthy MCP server.
+func TestWorkerMCPToolTableRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, message, reconnectError string
+		wantReconnect, wantBroken             bool
+	}{
+		{"connected missing tool", MCPConnected, "No such tool available: mcp__ws__exec_shell", "", true, false},
+		{"vanished missing tool", "", "No such tool available: mcp__ws__exec_shell", "server gone", true, true},
+		{"connected business error", MCPConnected, "invalid command argument", "", false, false},
+		{"disconnected", "disconnected", "Connection closed", "refused", true, true},
+		{"needs auth", "needs-auth", "Connection closed", "refused", true, true},
+		{"vanished transport", "", "Connection closed", "refused", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := workerRecoveryHarness(t, BackendClaude)
+			id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+			h.holders.out(holder, workerMCPInit(MCPConnected))
+			status := jsonLine(map[string]any{"mcpServers": []MCPServer{{Name: "ws", Status: tc.status}}})
+			if tc.status == "" {
+				status = `{"mcpServers":[]}`
+			}
+			h.holders.setControl("mcp_status", "", status)
+			h.holders.setControl("mcp_reconnect", tc.reconnectError, "")
+			failure := func(uuid string) {
+				h.holders.out(holder, jsonLine(map[string]any{"type": "assistant", "uuid": uuid, "message": map[string]any{"id": uuid, "content": []map[string]any{{"type": "tool_use", "id": uuid, "name": "mcp__ws__exec_shell", "input": map[string]any{}}}}}),
+					jsonLine(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": uuid, "is_error": true, "content": tc.message}}}}))
+			}
+			c := h.runner.conv(id)
+			failure("first")
+			eventually(t, "tool failure check completed", func() bool {
+				done := false
+				c.do(func() { done = !c.mcpChecking })
+				return done && len(h.controlSubtypes(holder)) > 0
+			})
+			countReconnect := func() int {
+				n := 0
+				for _, sub := range h.controlSubtypes(holder) {
+					if sub == "mcp_reconnect" {
+						n++
+					}
+				}
+				return n
+			}
+			if got := countReconnect() > 0; got != tc.wantReconnect {
+				t.Fatalf("reconnect=%v controls=%v", got, h.controls(holder))
+			}
+			for _, control := range h.controls(holder) {
+				req := control.(map[string]any)
+				if req["subtype"] == "mcp_reconnect" && req["serverName"] != "ws" {
+					t.Fatalf("wrong server: %v", req)
+				}
+			}
+			broken := func() bool {
+				got := false
+				c.do(func() { got = len(c.mcpBroken) > 0 })
+				return got
+			}
+			if broken() != tc.wantBroken {
+				t.Fatalf("broken=%v", broken())
+			}
+			if tc.name == "connected missing tool" {
+				failure("second")
+				eventually(t, "repeated missing tool requires restart", broken)
+				if countReconnect() != 1 {
+					t.Fatalf("repeated refresh reconnected again: %v", h.controls(holder))
+				}
+			}
+			if broken() {
+				if h.holders.opCount("stop") != 0 {
+					t.Fatal("restart before idle")
+				}
+				completeRecoveryWorker(t, h, BackendClaude, holder)
+				eventually(t, "idle restart", func() bool { return h.holders.opCount("launch") == 2 })
+				second := h.holder(id)
+				h.holders.setControl("mcp_reconnect", "replacement still unavailable", "")
+				h.send(id, "continue")
+				h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPFailed))
+				eventually(t, "replacement check complete", func() bool {
+					done := false
+					c.do(func() { done = !c.mcpChecking && len(c.mcpBroken) > 0 })
+					return done
+				})
+				completeRecoveryWorker(t, h, BackendClaude, second)
+				h.idle(id)
+				h.quiesce(id)
+				if h.holders.opCount("launch") != 2 {
+					t.Fatal("restart loop")
+				}
+			}
+		})
+	}
+}
