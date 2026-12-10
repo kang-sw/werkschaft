@@ -180,6 +180,9 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 				if window <= 0 {
 					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g is invalid; clamping to %g", normalized, window, DefaultElasticSampleWindowSec))
 					window = DefaultElasticSampleWindowSec
+				} else if minimum := (2 * elasticSampleInterval).Seconds(); window < minimum {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g is below %g; clamping to %g", normalized, window, minimum, minimum))
+					window = minimum
 				} else if window > MaxElasticDurationSec {
 					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g exceeds %g; clamping to %g", normalized, window, MaxElasticDurationSec, MaxElasticDurationSec))
 					window = MaxElasticDurationSec

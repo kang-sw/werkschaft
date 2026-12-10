@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +114,10 @@ func TestElasticBaseAdmissionDoesNotSample(t *testing.T) {
 			if !elastic {
 				o.Elastic = nil
 			}
+			wantTier, wantJSONTier := "", ""
+			if elastic {
+				wantTier, wantJSONTier = TierBase, `"base"`
+			}
 			var waiting, held bool
 			f.l.options.Event = func(e Event) {
 				if e.Kind != "waiting" && e.Kind != "held" {
@@ -127,7 +133,7 @@ func TestElasticBaseAdmissionDoesNotSample(t *testing.T) {
 					}
 				} else {
 					held = true
-					if string(fields["acquired_at"]) != "1000000" || string(fields["tier"]) != `"base"` {
+					if string(fields["acquired_at"]) != "1000000" || string(fields["tier"]) != wantJSONTier {
 						t.Errorf("held fields=%v", fields)
 					}
 				}
@@ -137,7 +143,7 @@ func TestElasticBaseAdmissionDoesNotSample(t *testing.T) {
 			if !elastic {
 				wantBase = 6
 			}
-			if err != nil || a.BaseSlots != wantBase || a.Tier != TierBase || a.AcquiredAt != f.now.UnixMilli() || f.opens != 0 || !waiting || !held {
+			if err != nil || a.BaseSlots != wantBase || a.Tier != wantTier || a.AcquiredAt != f.now.UnixMilli() || f.opens != 0 || !waiting || !held {
 				t.Fatal(a, err, f.opens, waiting, held)
 			}
 		})
@@ -422,5 +428,36 @@ func TestElasticBaseRuleIgnoresGuardsAndGateCooldown(t *testing.T) {
 	loaded, err := f.l.loadPeer(p.entry)
 	if err != nil || loaded.metadata().AcquiredAt != f.now.UnixMilli() || loaded.metadata().Tier != TierBase {
 		t.Fatal(loaded, err)
+	}
+}
+
+func TestElasticShortWindowJitterAdmission(t *testing.T) {
+	for _, seconds := range []float64{0.25, 0.5, 1} {
+		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
+			f := newElasticFixture(t)
+			cfg, notice := (Profile{Lanes: map[string]LaneProfile{"default": {MaxConcurrent: 2, Elastic: &ElasticProfile{MaxSlots: 6, SampleWindowSec: &seconds}}}}).EffectiveLane("default")
+			if cfg.Elastic.SampleWindow != time.Second || (seconds < 1 && !strings.Contains(notice, "wslock: lane")) {
+				t.Fatalf("config=%+v notice=%q", cfg.Elastic, notice)
+			}
+			o := elasticOpts()
+			o.Elastic = cfg.Elastic
+			at := f.now.Add(-time.Minute).UnixMilli()
+			f.peer(1, 0, at, "held")
+			f.peer(2, 1, at, "held")
+			blocked := 0
+			f.l.options.Event = func(e Event) {
+				if e.Kind == "Blocked" {
+					blocked++
+					if blocked > 4 {
+						t.Fatal("guard never warmed")
+					}
+					f.now = f.now.Add(time.Duration(510+blocked*17) * time.Millisecond)
+				}
+			}
+			a, err := f.acquire(testContext(t), o)
+			if err != nil || a.Tier != TierElastic || blocked != 2 {
+				t.Fatalf("lease=%+v err=%v blocked=%d", a, err, blocked)
+			}
+		})
 	}
 }

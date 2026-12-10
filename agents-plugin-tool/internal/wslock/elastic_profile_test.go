@@ -19,7 +19,7 @@ func TestElasticProfileDefaultsAndZeros(t *testing.T) {
 	}{
 		{"defaults", "{\"max_slots\":6}", defaults},
 		{"zeros", "{\"max_slots\":6,\"min_free_cpu_pct\":0,\"min_free_ram_gb\":0,\"cooldown_sec\":0,\"nice_step\":0}", EffectiveElastic{6, 0, 0, 10 * time.Second, 0, 0, 8, 2, 85, 25}},
-		{"fractions", "{\"max_slots\":6,\"sample_window_sec\":0.5,\"cooldown_sec\":1.25}", EffectiveElastic{6, 40, 16, 500 * time.Millisecond, 1250 * time.Millisecond, 2, 8, 2, 85, 25}},
+		{"fractions", "{\"max_slots\":6,\"sample_window_sec\":1.25,\"cooldown_sec\":1.25}", EffectiveElastic{6, 40, 16, 1250 * time.Millisecond, 1250 * time.Millisecond, 2, 8, 2, 85, 25}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var e ElasticProfile
@@ -43,6 +43,8 @@ func TestElasticProfileBounds(t *testing.T) {
 		{"min_free_cpu_pct", "MinFreeCPUPct", -1, float64(0)},
 		{"min_free_cpu_pct", "MinFreeCPUPct", 101, float64(100)},
 		{"min_free_ram_gb", "MinFreeRAMGB", -1, float64(0)},
+		{"sample_window_sec", "SampleWindow", 0.25, time.Second},
+		{"sample_window_sec", "SampleWindow", 0.5, time.Second},
 		{"sample_window_sec", "SampleWindow", 0, 10 * time.Second},
 		{"sample_window_sec", "SampleWindow", -1, 10 * time.Second},
 		{"sample_window_sec", "SampleWindow", 1e10, 86400 * time.Second},
