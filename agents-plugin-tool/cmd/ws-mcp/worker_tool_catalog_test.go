@@ -143,7 +143,7 @@ func TestWorkerToolCatalogForwardingProjectsRoleDelegateAgentTools(t *testing.T)
 			t.Fatalf("forwarding catalog/hash mismatch: %v\n%s", err, restored)
 		}
 	}
-	for _, want := range []string{"namespace agent {", "function spawn(", "function spawn_playbook(", "function spawn_batch(", "function list(", "ws.agent.tiers"} {
+	for _, want := range []string{"namespace agent {", "function spawn(", "function spawn_playbook(", "function list(", "ws.agent.tiers"} {
 		if !strings.Contains(handlerBlock, want) {
 			t.Fatalf("review-handler catalog missing %q:\n%s", want, handlerBlock)
 		}

@@ -173,7 +173,7 @@ declare namespace ws {
     /**
      * Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
      * @returnsGo wsagent.AgentBatchResult
-     * @tier 1
+     * @tier 2
      * @brief Launch an ordered batch; collect holds reports. Use any_mail or a timeout for interactive children.
      */
     function spawn_batch(args: {
@@ -208,7 +208,7 @@ declare namespace ws {
     /**
      * Release your active collection and deliver held messages together.
      * @returnShape { id: string }
-     * @tier 1
+     * @tier 2
      * @brief Release a collection's held reports using the id returned by agent.spawn_batch.
      */
     function collection_release(args: {

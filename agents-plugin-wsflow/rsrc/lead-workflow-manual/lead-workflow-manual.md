@@ -80,8 +80,6 @@ Lead with conclusions, use crisp bullets, separate details, state each fact once
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
 - **Bundled launch** means calling advertised `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.
 - Fall back to explicit render and `{{.McpNamespace}}/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, default authority `read-only`, and acquired `root_override` plus `worktree`; surface other errors without retrying).
-- Launch independent children via advertised `{{.McpNamespace}}/agent.spawn_batch`; use `any_mail` or a timeout for first-turn asks. Collected mail must use the spawn key—a second render key bypasses collection.
-- Fall back from `agent.spawn_batch` only on discovery omission, `unknown tool: agent.spawn_batch`, or `agent.spawn_batch: unsupported operation on the current daemon`, via individual routes while keeping successful siblings and reconciling lost responses before retrying.
 <!-- ws:hosted-only:end -->
 - For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `{{.McpNamespace}}/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
