@@ -117,18 +117,20 @@ type fsListAnswer struct {
 //     its source because the root is not the session's;
 //   - "none": the card shows Reason, in the page's language.
 type fsPreviewAnswer struct {
-	Kind   string        `json:"kind"`
-	Rel    string        `json:"rel"`
-	Abs    string        `json:"abs"`
-	Size   int64         `json:"size"`
-	Src    string        `json:"src,omitempty"`
-	Frame  string        `json:"frame,omitempty"`
-	TTL    int           `json:"ttl,omitempty"`
-	HTML   string        `json:"html,omitempty"`
-	Diff   []GitFileDiff `json:"diff,omitempty"`
-	Text   string        `json:"text,omitempty"`
-	Source bool          `json:"source,omitempty"`
-	Reason string        `json:"reason,omitempty"`
+	Editable       bool          `json:"editable"`
+	ReadonlyReason string        `json:"readonly_reason,omitempty"`
+	Kind           string        `json:"kind"`
+	Rel            string        `json:"rel"`
+	Abs            string        `json:"abs"`
+	Size           int64         `json:"size"`
+	Src            string        `json:"src,omitempty"`
+	Frame          string        `json:"frame,omitempty"`
+	TTL            int           `json:"ttl,omitempty"`
+	HTML           string        `json:"html,omitempty"`
+	Diff           []GitFileDiff `json:"diff,omitempty"`
+	Text           string        `json:"text,omitempty"`
+	Source         bool          `json:"source,omitempty"`
+	Reason         string        `json:"reason,omitempty"`
 	// ReasonCode lets clients distinguish binary fallback from size limits.
 	ReasonCode string `json:"reason_code,omitempty"`
 	// HighlightedLines is optional, bounded by highlightLines' 256 KiB cap.
@@ -488,6 +490,8 @@ func (d *Daemon) handleFSRoutes(w http.ResponseWriter, r *http.Request, replyID,
 		d.handleFSRoots(w, r, replyID)
 	case sub == "list":
 		d.handleFSList(w, r, replyID)
+	case sub == "source":
+		d.handleFSSource(w, r, replyID)
 	case sub == "preview":
 		d.handleFSPreview(w, r, replyID)
 	case sub == "raw":
@@ -787,6 +791,8 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 			}
 		}
 	}
+	_, a.ReadonlyReason = previewEditPolicy(r, deny, root, rel, a.Kind, a.Source, info, a.ReasonCode == "binary")
+	a.Editable = a.ReadonlyReason == ""
 	writeFSJSON(w, !session, a)
 }
 
