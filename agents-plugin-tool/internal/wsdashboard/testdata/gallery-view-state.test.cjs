@@ -61,9 +61,18 @@ test('changed cache revalidation keeps hidden pending scroll until reveal', asyn
   assert.equal(body.scrollTop,123);assert.equal(body.scrollLeft,8);
   assert.equal(pane.viewState().scrollTop,123);
 });
+function fakeStore() {
+  const entries=new Map();
+  return {maxEntries:10000, scope:rid=>rid?'s:'+encodeURIComponent(rid)+':':'g:',
+    get:key=>entries.get(key), has:key=>entries.has(key),
+    set:(key,text)=>{assert.equal(typeof text,'string');entries.set(key,text);}, delete:key=>entries.delete(key),
+    keys:prefix=>[...entries.keys()].filter(key=>key.startsWith(prefix)), size:()=>entries.size,
+    getAsync:key=>Promise.resolve(entries.get(key)), hydrated:()=>true, ready:()=>Promise.resolve(),
+    flush:()=>Promise.resolve(), mode:()=> 'memory'};
+}
 function runtime() {
   const shell = asset('shell.js'), start = shell.indexOf('  var memos = {}'), end = shell.indexOf('\n  }\n', shell.indexOf('  function memo(')) + 5;
-  const ctx = vm.createContext({window:{addEventListener:()=>{}},opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),
+  const ctx = vm.createContext({window:{WsCardScrollStore:fakeStore(),addEventListener:()=>{}},opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),
     child:(sec, key) => sec[key], getMockupZoom:key => ctx.zoomByKey.get(key) || 1, normZoom:Number});
   vm.runInContext(shell.slice(start, end) + '\nfunction galleryShellMemo(n,e,s) { return memo(n,e,s); }\n' + asset('cards-scroll.js')+asset('cards-scroll-storage.js')+asset('cards-view-state.js'),ctx);
   return ctx;
@@ -124,14 +133,14 @@ test('real shell LRU retains 300 JSON entries and evicts sessions in touch order
   for(let i=0;i<64;i++) m.table('s'+i).set('c:1','{"scrollTop":5}');
   const oldest = m.get('s0'); m.table('s64');
   assert.equal(m.size(),64); assert.equal(m.get('s1'),undefined); assert.equal(m.get('s0'),oldest);
-  const table=m.table('s64');
+  const table=c.viewTable(false),store=c.window.WsCardScrollStore;
   for(let i=0;i<300;i++) c.viewWrite(table,'c:'+i,{scrollTop:i+1,zoom:1});
-  assert.equal(table.size,300); assert.equal(typeof table.get('c:299'),'string');
-  assert.equal(JSON.parse(table.get('c:299')).scrollTop,300);
+  assert.equal(store.size(),300); assert.equal(typeof store.get(table.prefix+'c:299'),'string');
+  assert.equal(JSON.parse(store.get(table.prefix+'c:299')).y,300);
   c.viewWrite(table,'c:299',{scrollTop:0,scrollLeft:0,zoom:1,zoomRaw:1});
-  assert.equal(table.has('c:299'),false);
-  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1.001}); assert.equal(table.has('z:raw'),true);
-  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1}); assert.equal(table.has('z:raw'),false);
+  assert.equal(store.has(table.prefix+'c:299'),false);
+  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1.001}); assert.equal(store.has(table.prefix+'z:raw'),true);
+  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1}); assert.equal(store.has(table.prefix+'z:raw'),false);
   const global=c.viewTable(true); c.viewWrite(global,'c:global',{scrollTop:9});
   for(let i=0;i<65;i++) m.table('other'+i);
   assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,9);
@@ -147,16 +156,16 @@ test('snapshot refreshes mounted cards and preserves the last capture after tear
   assert.equal(c.viewRead(table,'c:pending').scrollTop,120);
   const mountedOpt=c.opt;c.opt=null;c.cards[0].k.viewState=()=>({scrollTop:0});c.viewSnapshot();
   assert.equal(c.viewRead(table,'c:pending').scrollTop,120);c.opt=mountedOpt;
-  assert.equal(table.has('c:defaults'),false);
+  assert.equal(c.window.WsCardScrollStore.has(table.prefix+'c:defaults'),false);
   assert.equal(c.viewRead(table,'p:t:hidden').scrollTop,90);
-  c.viewMount(); c.viewSnapshot(); assert.equal(table.has('c:pending'),false);
+  c.viewMount(); c.viewSnapshot(); assert.equal(c.window.WsCardScrollStore.has(table.prefix+'c:pending'),false);
 });
 test('mockup maps seed zoom and raw and reset defaults remove old entries', () => {
   const c=runtime(), table=c.viewTable(false);
   c.viewWrite(table,'z:mock',{zoom:1.17,zoomRaw:1.1735}); c.viewMount();
   assert.equal(c.zoomByKey.get('mock'),1.17); assert.equal(c.wheelRawByKey.get('mock'),1.1735);
   c.zoomByKey.delete('mock'); c.wheelRawByKey.delete('mock'); c.viewSnapshot();
-  assert.equal(table.has('z:mock'),false);
+  assert.equal(c.window.WsCardScrollStore.has(table.prefix+'z:mock'),false);
 });
 
 test('preview scroll waits for a live body, consumes once, and an explicit line wins', async () => {
@@ -223,10 +232,10 @@ test('completed short history clamps once and explicit input cancels a pending t
 
 test('cold save snapshots globals independently of the guarded session snapshot', () => {
   const c=runtime();let state={scrollTop:187,zoom:1.25},unmounts=0;
-  c.window={WsPreview:{viewState:()=>state}};
-  c.globalMounts={global:{kind:'preview',handle:{unmount:()=>unmounts++},unavail:false,card:{}}};
+  c.window.WsPreview={viewState:()=>state};
+  c.globalMounts={global:{kind:'preview',handle:{unmount:()=>unmounts++},unavail:false,card:{id:'global',kind:'preview',_global:true}}};
   c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
-  state=null;c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
-  state={scrollTop:0,zoom:1};c.viewSave();assert.equal(c.viewTable(true).has('c:global'),false);
+  state=null;c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global'),null);
+  state={scrollTop:0,zoom:1};c.viewSave();assert.equal(c.window.WsCardScrollStore.has(c.viewTable(true).prefix+'c:global'),false);
   assert.equal(unmounts,0);
 });

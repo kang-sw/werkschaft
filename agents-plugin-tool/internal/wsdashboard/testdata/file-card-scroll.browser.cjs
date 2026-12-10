@@ -97,7 +97,7 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await f.evaluate(()=>wsSaveSessionView());
   await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=220;b.dispatchEvent(new Event('scroll'));});
   await f.evaluate(()=>wsSaveSessionView());
-  assert.equal(await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')).sessions.livesession.cards['c:xp'].inlinePreview.scrollTop),220,'second live snapshot captures the later position');checks++;
+  assert.equal(await f.evaluate(()=>JSON.parse(top.WsCardScrollStore.get(top.WsCardScrollStore.scope('livesession')+'c:xp')).inlinePreview.scrollTop),220,'second live snapshot captures the later position');checks++;
   await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=180;b.dispatchEvent(new Event('scroll'));});
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'xp');
   assert.equal(await f.evaluate(()=>WsCards.getMockupZoom('teardown-probe')),1.5);
@@ -216,7 +216,7 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
    await hasPos(f,id,0,0);
   }
   await f.evaluate(()=>{WsCards.showGlobal('global');const b=document.querySelector('[data-global-card="global"] .bc-body');b.dispatchEvent(new WheelEvent('wheel'));b.scrollTop=0;b.scrollLeft=0;b.dispatchEvent(new Event('scroll'));wsSaveSessionView();});
-  const cleared=await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')));
+  const cleared=await f.evaluate(()=>WsCards.exportViewState());
   assert.equal(cleared.sessions.livesession,undefined);assert.deepEqual(cleared.global.cards,{});checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
   for(const id of resetIds){await showCard(id);if(await f.evaluate(id=>WsCards.list().find(c=>c.id===id).kind==='preview',id))await cardReady(f,id);await hasPos(f,id,0,0);

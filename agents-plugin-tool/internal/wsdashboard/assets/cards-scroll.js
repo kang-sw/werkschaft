@@ -15,8 +15,10 @@
     }
     listen("scroll", function () {
       // Native skip clamps can precede contentvisibilityautostatechange.
-      if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring && viewLive(body))
+      if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring && viewLive(body)) {
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
+        if (body.scrollTop || body.scrollLeft) c._viewSeen = true;
+      }
     });
     listen("contentvisibilityautostatechange", function (e) {
       scrollHide(c, e.skipped); if (!e.skipped) viewResume(c);

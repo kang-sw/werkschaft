@@ -406,10 +406,12 @@
   }
   function previewKeyNoLine(d) { return previewKey(Object.assign({}, d, { line: 0 })); }
   function resetPreviewScroll(card, d) {
-    if (!d.line && (!card.data || previewKeyNoLine(card.data) === previewKeyNoLine(d))) return;
+    if (!d.line && card.data && previewKeyNoLine(card.data) === previewKeyNoLine(d)) return;
+    var seed = cards && cards.viewRetarget ? cards.viewRetarget(card, d) : null;
     card._previewScroll = card._previewFramePending = card._previewFrameScroll = card._lastScroll = null;
     card._previewFilled = false; card._previewShownKey = null;
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
+    return seed;
   }
   function carryPreviewScroll(card, d, reload) {
     if (!d.line && (reload === true || card._previewShownKey === previewKeyNoLine(d))) {
