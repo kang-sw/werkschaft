@@ -144,7 +144,7 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 		}
 	case "sed":
 		if len(args) < 2 || args[0] != "-n" || !readOnlySedScript.MatchString(args[1]) {
-			return refuse("sed is limited to -n with a line-address print script such as '10,40p'")
+			return refuse("sed is limited to -n with a single quoted line-address print script such as '10,40p' or '1,10p;20,30p' (do not use -e)")
 		}
 		for _, a := range args[2:] {
 			if strings.HasPrefix(a, "-") && a != "-" {
@@ -449,9 +449,9 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 		case '\n', '\r':
 			return nil, refuse("newline or command list")
 		case ';':
-			return nil, refuse("command list operator ; (only &&, ||, and | chains of read-only commands are allowed)")
+			return nil, refuse("command list operator ; (only &&, ||, and | chains of read-only commands are allowed; quote a literal ; in arguments or patterns, e.g. 'a;b')")
 		case '(', ')':
-			return nil, refuse("subshell or substitution %c", r)
+			return nil, refuse("subshell or substitution %c (quote it to pass it literally)", r)
 		case '`':
 			return nil, refuse("command substitution `")
 		case '<':
