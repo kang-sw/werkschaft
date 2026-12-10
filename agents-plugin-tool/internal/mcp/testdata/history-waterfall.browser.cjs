@@ -355,8 +355,20 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const find = r => r.querySelector(`[id="${id}"]`) || [...r.querySelectorAll('template')].map(t => find(t.content)).find(Boolean) || null;
       const rowOf = r => {
         const e = find(r), row = e && e.closest('.timeline-row'), f = row && row.querySelector(':scope > details.system-run');
+        // ago.js ages the live fold's .wb-range-at text to relative time while
+        // the detached server template keeps the served clock range, so
+        // compare the label with its range text placeholder-normalized and
+        // carry the seam invariants - data-from-at/data-to-at/title - beside it.
+        const lbl = f && f.querySelector(':scope > summary .lbl'), at = lbl && lbl.querySelector('.wb-range-at');
+        let label = null;
+        if (f) {
+          const copy = lbl.cloneNode(true), cAt = copy.querySelector('.wb-range-at');
+          if (cAt) cAt.textContent = 'range';
+          label = copy.textContent;
+        }
         return row && {row: row.getAttribute('data-row'), count: row.getAttribute('data-count'), from: row.getAttribute('data-from'), to: row.getAttribute('data-to'),
-          key: f && f.getAttribute('data-key'), label: f && f.querySelector(':scope > summary .lbl').textContent, entries: f ? [...f.querySelectorAll(':scope > .wb-entry')].map(n => n.id) : []};
+          key: f && f.getAttribute('data-key'), label, rangeAt: at && {from: at.getAttribute('data-from-at'), to: at.getAttribute('data-to-at'), title: at.getAttribute('title')},
+          entries: f ? [...f.querySelectorAll(':scope > .wb-entry')].map(n => n.id) : []};
       };
       const t = document.createElement('template');
       t.innerHTML = html;
