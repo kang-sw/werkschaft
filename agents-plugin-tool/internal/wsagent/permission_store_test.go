@@ -57,7 +57,7 @@ func TestPermissionStoreRoundTrip(t *testing.T) {
 	go func() {
 		first := true
 		for {
-			got, err := readFile(path) // Includes Windows sharing-violation retries.
+			got, err := readPermissionFile(path) // Includes Windows replace-window retries.
 			if err == nil && !bytes.Equal(got, raw) && !bytes.Equal(got, full) {
 				err = fmt.Errorf("partial or unexpected selection visible: %q", got)
 			}

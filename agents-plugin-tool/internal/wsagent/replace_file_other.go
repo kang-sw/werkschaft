@@ -15,6 +15,12 @@ func readFile(path string) ([]byte, error) {
 	return wsstate.ReadFileOnce(path)
 }
 
+// readPermissionFile reads permission.json; POSIX readers never see a
+// transient miss during a rename-over.
+func readPermissionFile(path string) ([]byte, error) {
+	return readFile(path)
+}
+
 // readRecordFile reads sessionDir's agent.json; POSIX readers never see a
 // transient miss during a rename-over.
 func readRecordFile(sessionDir string) ([]byte, error) {
