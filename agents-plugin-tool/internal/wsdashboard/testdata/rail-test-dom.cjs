@@ -78,7 +78,7 @@ function makeMiniDOM(onParse = () => {}) {
     get children() { return this.childNodes.filter(n => n.nodeType === 1); }
     get attributes() { return Object.entries(this.attrs).map(([name,value]) => ({name,value})); }
     get textContent() { return this.childNodes.map(n => n.nodeType === 8 ? '' : n.textContent).join(''); }
-    set textContent(text) { this.childNodes = []; if (text) this.appendChild(new Text(text)); }
+    set textContent(text) { this.replaceChildren(); if (text) this.appendChild(new Text(text)); }
     matches(sel) {
       if (sel.includes(',')) return sel.split(',').some(s => this.matches(s.trim()));
       const parts = sel.trim().split(/\s+/), last = parts.pop();

@@ -433,11 +433,7 @@
     }
     return fill(input.shell);
   }
-  function treeInputPatch(base, ev) {
-    return keyedInputPatch(base, ev, treeRowNode, function (n, key) {
-      return keyedSame(treeSlots(n.outerHTML), treeSlots(base.rows[key].html));
-    });
-  }
+  function treeInputPatch(base, ev) { return treeInputDelta(base, ev); }
   function treeInputHTML(input) { return keyedInputHTML(input, TREE_SLOT, true); }
   // Validate every replacement before touching the live tree. Moving retained
   // children into a changed parent's slots preserves their node identities,
@@ -581,7 +577,7 @@
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
   doc.addEventListener("ws-page-visibility", pendingVisibility);
-  onSessionReset(function () { streamBaselines = Object.create(null); pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
+  onSessionReset(function () { streamConnected = false; streamBaselines = Object.create(null); pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
 
   var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
   function daemonReloadToast(version, reload) {
@@ -883,13 +879,16 @@
     // held() advertises a hidden update first, otherwise the applied region.
     // Use its immutable canonical input, never the mounted/staged/pinned DOM.
     var boardHeld = hiddenRegions.board || boardLatest;
-    streamBaselines = Object.create(null);
+    var heldHashes = held(withoutBoard), rowNames = [];
+    if (shell || (!framed && mode !== "index")) rowNames.push("rail");
+    if (!shell && !worktree && mode !== "index") rowNames.push("tree", "entries", "panels");
+    var resume = streamInputReconnect(heldHashes, rowNames);
     if (!withoutBoard && boardHeld) streamInputRecord("board", boardHeld.hash, boardHeld.html, typeof boardHeld.html !== "string");
     var railFirst = true;
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
     var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
-    var st = openStream(path + "?h=" + encodeURIComponent(held(withoutBoard)) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
+    var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
       open: function () {
         connected(true);
         if (daemonBridgeEnabled) {
@@ -910,7 +909,7 @@
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -1050,10 +1049,17 @@
       }
       receiveRegion(ev);
     }
+    function onResumed(ev) {
+      if (!current() || assetsSkewed || !ev || !Array.isArray(ev.regions)) return;
+      ev.regions.forEach(function (name) {
+        if (resume.indexOf(name) >= 0 && streamBaselines[name]) companionSettled({ name: name });
+      });
+    }
     function onPanelRows(ev) {
       if (!current() || assetsSkewed) return;
       var next = panelInputPatch(streamInputGet("panels"), ev);
       if (!next) {
+        delete streamBaselines["panels"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -1066,6 +1072,7 @@
       if (!current() || assetsSkewed) return;
       var next = entryInputPatch(streamInputGet("entries"), ev);
       if (!next) {
+        delete streamBaselines["entries"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -1078,6 +1085,7 @@
       if (!current() || assetsSkewed) return;
       var next = treeInputPatch(streamInputGet("tree"), ev);
       if (!next) {
+        delete streamBaselines["tree"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -1090,7 +1098,8 @@
       if (!current() || assetsSkewed) return;
       var next = WsRail && WsRail.rowInputPatch(streamInputGet("rail"), ev, doc);
       if (!next) {
-        // Close before reopening: the new connection always sends a full rail.
+        delete streamBaselines["rail"];
+        // Close before reopening without the failed rail baseline.
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);

@@ -1,7 +1,7 @@
   // Immutable canonical transport inputs, never live/formatted DOM. A full's
   // holder resolves once; its hash identifies exactly the bytes it represents.
   // Parsed shell/row caches are consumable scratch, separate from those bytes.
-  var streamBaselines = Object.create(null);
+  var streamBaselines = Object.create(null), streamConnected = false;
   function streamInputBuild(name, html) {
     if (typeof html !== "string") return html;
     if (name === "board") return boardInputFull(html);
@@ -68,4 +68,73 @@
     }
     fill(box);
     return box;
+  }
+
+  // Resume only canonical inputs for the exact hashes this request advertises.
+  // A failed patch deletes its holder so recovery always asks for a fresh full.
+  function streamInputReconnect(held, enabled) {
+    var hashes = Object.create(null), kept = Object.create(null), names = [];
+    held.split(",").forEach(function (v) { var i = v.indexOf("."); if (i > 0) hashes[v.slice(0, i)] = v.slice(i + 1); });
+    if (streamConnected) enabled.forEach(function (name) {
+      var base = streamBaselines[name], pending = hiddenRegions[name];
+      if (pending && base && pending.html !== base.html && pending.html !== base.input) return;
+      if (base && base.hash === hashes[name] && streamInputGet(name)) { kept[name] = base; names.push(name); }
+    });
+    streamBaselines = kept;
+    streamConnected = true;
+    return names;
+  }
+  // Membership deltas carry only new/changed rows. Removed window keys leave
+  // the transport input, while the conversation merger owns its longer history.
+  function keyedMembershipPatch(base, ev, rowNode) {
+    if (!base || !ev || typeof ev.hash !== "string" || !Array.isArray(ev.order) || !Array.isArray(ev.rows)) return null;
+    var rows = Object.create(null), seen = Object.create(null), changed = Object.create(null);
+    if (ev.order.some(function (key) {
+      if (typeof key !== "string" || !key || seen[key]) return true;
+      seen[key] = true; rows[key] = base.rows[key]; return false;
+    })) return null;
+    if (ev.rows.some(function (r) {
+      if (!r || typeof r.key !== "string" || !seen[r.key] || changed[r.key] || typeof r.hash !== "string") return true;
+      var n = rowNode(r.html, r.key);
+      if (!n) return true;
+      changed[r.key] = true; rows[r.key] = { html: n.outerHTML, node: n }; return false;
+    }) || ev.order.some(function (key) { return !rows[key]; })) return null;
+    return { shell: base.shell, shellNode: base.shellNode, order: ev.order.slice(), rows: rows };
+  }
+  function keyedDeltaShell(ev, prefix, count) {
+    if (!Array.isArray(ev.shell) || ev.shell.length !== count || ev.shell.some(function (s) { return typeof s !== "string" || s.indexOf("<!--" + prefix) >= 0; })) return null;
+    return ev.shell.map(function (s, i) { return s + (i + 1 < count ? "<!--" + prefix + i + "-->" : ""); }).join("");
+  }
+  function treeInputDelta(base, ev) {
+    var next = keyedMembershipPatch(base, ev, treeRowNode);
+    if (!next) return null;
+    if (ev.shell !== undefined) {
+      if (!Array.isArray(ev.shell) || ev.shell.length !== 1 || typeof ev.shell[0] !== "string") return null;
+      next.shell = ev.shell[0];
+      next.shellNode = { node: null };
+    }
+    if (ev.parents === undefined && (!keyedSame(base.order, next.order) || next.shell !== base.shell)) return null;
+    next.parents = ev.parents === undefined ? base.parents : ev.parents;
+    if (!Array.isArray(next.parents) || next.parents.length !== next.order.length) return null;
+    var children = next.order.map(function () { return []; }), roots = [];
+    if (next.parents.some(function (p, i) {
+      if (!Number.isInteger(p) || p < -1 || p >= i) return true;
+      (p === -1 ? roots : children[p]).push(i); return false;
+    })) return null;
+    if (!keyedSame(treeSlots(next.shell), roots) || next.order.some(function (key, i) { return !keyedSame(treeSlots(next.rows[key].html), children[i]); })) return null;
+    return next;
+  }
+  function entryInputDelta(base, ev) {
+    var next = keyedMembershipPatch(base, ev, entryRowNode);
+    if (!next) return null;
+    if (ev.shell !== undefined) {
+      next.shell = keyedDeltaShell(ev, "ws-entry-row-", next.order.length + 1);
+      if (next.shell === null) return null;
+      next.shellNode = { node: null };
+    }
+    var slots = Array.from(next.shell.matchAll(/<!--ws-entry-row-(\d+)-->/g), function (m) { return +m[1]; });
+    if (!keyedSame(slots, next.order.map(function (_, i) { return i; }))) return null;
+    next.delta = true;
+    next.entrySource = base.entrySource;
+    return next;
   }

@@ -21,7 +21,7 @@ for (const address of [base, updates]) {
         constructor(...args) { super(...args); window.entrySockets.push(this); }
       };
     });
-    const page = await context.newPage(), errors = [], events = [], histories = [], unexpected = [];
+    const page = await context.newPage(), errors = [], events = [], resumes = [], histories = [], unexpected = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('response', r => { if (new URL(r.url()).pathname === '/s/livesession/history') histories.push(r.url()); });
     await context.route('**/*', route => {
@@ -33,9 +33,10 @@ for (const address of [base, updates]) {
     });
     page.on('websocket', socket => {
       if (!socket.url().includes('/s/livesession/events')) return;
-      assert(socket.url().includes('entryrows=1'), 'session opts in');
+      assert(socket.url().includes('entryrows=1') && socket.url().includes('rowdelta=2'), 'session opts in');
       socket.on('framereceived', ({ payload }) => {
         const e = JSON.parse(payload.toString());
+        if (e.event === 'resumed') resumes.push(e);
         if (e.event === 'entry-rows' || (e.event === 'region' && e.data?.name === 'entries')) events.push(e);
       });
     });
@@ -63,7 +64,7 @@ for (const address of [base, updates]) {
         const valid = changed('a', row('a', 'available peer A'));
         const patch = (rows, order = base.order) => ({ hash: 'next', order, rows });
         const invalid = [null, {}, { ...patch([valid]), hash: 3 }, { ...patch([valid]), order: null },
-          patch([valid], ['a', 'a']), patch([valid], ['b', 'a']), patch([valid], ['a']), patch([valid], ['a', 'unknown']),
+          patch([valid], ['a', 'a']), patch([valid], ['a']), patch([valid], ['a', 'unknown']),
           { ...patch([valid]), rows: {} }, patch([null]), patch([{ ...valid, hash: null }]), patch([valid, valid]),
           patch([changed('unknown', row('unknown', 'x'))]), patch([changed('a', row('b', 'wrong key'))]),
           patch([changed('a', row('a', 'one') + row('a', 'two'))]), patch([changed('a', ' ' + row('a', 'x'))]),
@@ -80,6 +81,7 @@ for (const address of [base, updates]) {
           '<div class="centries"></div><div class="centries"></div>', raw.replace(row('b', 'B'), row('a', 'duplicate')), raw + '<!--ws-entry-row-0-->']) {
           assertLocal(api.entryInputFull(html) === null, 'invalid full rejected');
         }
+        assertLocal(api.entryInputPatch(base, patch([valid], ['b', 'a'])).order[0] === 'b', 'membership reorder accepted');
         const one = api.entryInputPatch(base, patch([valid]));
         const two = api.entryInputPatch(one, patch([changed('b', row('b', 'new B'))]));
         assertLocal(api.entryInputHTML(two).includes('available peer A') && api.entryInputHTML(two).includes('new B'), 'hidden inputs accumulate');
@@ -127,13 +129,13 @@ for (const address of [base, updates]) {
       window.entryKeysFixture = { a: entryRefs.a.getAttribute('data-entry'), b: entryRefs.b.getAttribute('data-entry') };
     });
     const keys = await frame.evaluate(() => entryKeysFixture);
-    // A reconnect first full at the current hash establishes canonical state
-    // without remounting the already displayed initial entries.
+    // A matching reconnect acknowledges the retained canonical input without
+    // sending or rebuilding the already displayed entries.
     let count = events.length;
     await frame.evaluate(() => entrySockets.find(s => s.url.includes('/s/livesession/events')).close());
-    await eventually(() => events.length > count, 'samehash reconnect first full');
-    assert.equal(events[count].event, 'region');
-    assert(await frame.evaluate(() => entryRefs.a.isConnected && entryRefs.b.isConnected && entryRefs.head.isConnected), 'samehash first full retains DOM');
+    await eventually(() => resumes.some(e => e.data.regions.includes('entries')), 'samehash reconnect resumed');
+    assert.equal(events.length, count, 'matching entries resume skips full');
+    assert(await frame.evaluate(() => entryRefs.a.isConnected && entryRefs.b.isConnected && entryRefs.head.isConnected), 'samehash resume retains DOM');
 
     // Real Older paging: the initial server window excludes fixture mail.
     assert.equal(await frame.getByText('from the board', { exact: true }).count(), 0);
@@ -235,17 +237,11 @@ for (const address of [base, updates]) {
     assert.deepEqual(deltaKeys(await update('a', 'on')), [keys.a]); await waitHash(oldHash);
     assert(await frame.evaluate(() => entryRefs.older.isConnected), 'repaired baseline retains old history');
 
-    // A genuinely disjoint newest window resets loaded history and its cursor;
-    // scrolling Older again must fetch the page adjacent to the new window.
+    // Membership deltas advance the canonical window while the live box keeps
+    // its loaded history, including nodes that leave the server's window.
     oldHash = await hash();
-    assert.equal((await update('gap'))[0].event, 'region'); await waitHash(oldHash);
-    assert(await frame.evaluate(() => !entryRefs.older.isConnected && !entryRefs.effect.isConnected), 'gap resets old window and loaded history');
-    const historyCount = histories.length;
-    const gapHistory = page.waitForResponse(r => new URL(r.url()).pathname === '/s/livesession/history' && r.status() === 200);
-    await frame.locator('#convo').evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
-    await gapHistory;
-    await frame.getByText('entry-row-effect-marker', { exact: true }).waitFor({ state: 'attached' });
-    assert(histories.length > historyCount, 'gap resets Older end/cursor state');
+    assert.equal((await update('gap'))[0].event, 'entry-rows'); await waitHash(oldHash);
+    assert(await frame.evaluate(() => entryRefs.older.isConnected && entryRefs.effect.isConnected), 'membership delta retains old window and loaded history');
     assert.deepEqual(errors, [], 'no page errors'); assert.deepEqual(unexpected, [], 'no external network');
     console.log(JSON.stringify({ validation, transportEvents: events.map(e => e.event), historyRequests: histories.length, identity: 'retained', readerAnchor: 'retained', effectJump: 'retained', hiddenAccumulation: 'ok', reconnect: 'full recovery', pageErrors: errors }));
     await context.close();
