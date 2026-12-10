@@ -55,6 +55,52 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 	}
 }
 
+func TestLockWakeStaticAcquisition(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	profile := filepath.Join(root, "profile.json")
+	if err := os.WriteFile(profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := &lockWakes{}
+	acquired := false
+	out, diagnostic := newControllerCapture(), newControllerCapture()
+	code := runLockControllerCore(context.Background(), lockControllerOptions{
+		Domain: uuid.NewString(), Lane: "heavy", Priority: wslock.PriorityNormal,
+		LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(),
+		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic,
+		Payload: []string{self, "remote-fixture", "hold-env", "0"},
+	}, nil, lockControllerHooks{
+		Configured: func(n, b int, _ bool) { w.configure(n, false, "", b) },
+		Acquired: func(a *wslock.Lease) {
+			acquired = true
+			w.lease(a)
+			raw, err := json.Marshal(w.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if a.Tier != "" {
+				t.Errorf("static lease tier=%q", a.Tier)
+			}
+			for _, key := range []string{"tier", "base_capacity"} {
+				if _, ok := fields[key]; ok {
+					t.Errorf("static wake has %s: %s", key, raw)
+				}
+			}
+		},
+	})
+	if code != 0 || !acquired {
+		t.Fatalf("code=%d acquired=%v stderr=%s", code, acquired, diagnostic.String())
+	}
+}
+
 func TestLockWakeElasticProjection(t *testing.T) {
 	for _, elastic := range []bool{false, true} {
 		w := &lockWakes{}

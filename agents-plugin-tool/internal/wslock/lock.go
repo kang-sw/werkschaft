@@ -764,9 +764,11 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				}
 				a.Slot = a.Slots[0]
 				a.AcquiredAt = l.options.Clock().UnixMilli()
-				a.Tier = TierBase
-				if !a.Exclusive && a.Slot >= a.BaseSlots {
-					a.Tier = TierElastic
+				if a.elastic != nil {
+					a.Tier = TierBase
+					if !a.Exclusive && a.Slot >= a.BaseSlots {
+						a.Tier = TierElastic
+					}
 				}
 				if err = a.publish("held"); err != nil {
 					return nil, err
