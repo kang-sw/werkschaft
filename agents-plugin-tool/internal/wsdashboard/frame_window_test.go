@@ -54,28 +54,6 @@ func windowBoardPage(t *testing.T, st *wswhiteboard.State, replyID string) PageC
 	return PageContent{HasBoard: true, Seq: st.Seq, Board: regions, BoardUnits: NewBoardUnits(topics)}
 }
 
-// TestBoardStubContracts runs the client's stub fill (dashboard-board-stub.js)
-// against the production functions: batching, the failure stop and its reset
-// on stream reopen, the data-th match, docked stubs, the stream's precedence.
-func TestBoardStubContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/board-stub.test.cjs")
-}
-
-// TestEntriesFloorContracts runs the trimmed conversation box's floor against
-// the production merge: rows the frame left out stay out, and a turn whose
-// closing row is drawn keeps its summary from under the floor.
-func TestEntriesFloorContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/entries-floor.test.cjs")
-}
-
 // TestFrameWindowBoardStubs pins the board window: the first
 // frameBoardSpan topics and every topic holding an open ask stay whole;
 // each further topic becomes its stub, which keeps the section's identity

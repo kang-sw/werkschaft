@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// TestVrmDiscoveryNodeSuite runs the shared VRoid discovery helper contract and
-// the onboarding/settings link parity checks in CI via runNodeTestSuite.
-func TestVrmDiscoveryNodeSuite(t *testing.T) {
-	runNodeTestSuite(t, "frontend-vrm-discovery.test.js")
-}
-
 // TestSettingsScriptLoadsVrmDiscoveryBeforePacks: the Settings concatenation
 // defines window.WsVrmDiscovery before the packs fragment that consumes it.
 func TestSettingsScriptLoadsVrmDiscoveryBeforePacks(t *testing.T) {

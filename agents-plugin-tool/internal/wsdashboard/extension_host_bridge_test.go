@@ -133,7 +133,7 @@ func TestExtensionStoreUpdatePreservesInstanceIDAndUninstallDropsState(t *testin
 func buildTestExtensionZipPlan(t *testing.T, id, version, manifest string, files map[string]string) ExtensionInstallPlan {
 	t.Helper()
 	entries := map[string][]byte{
-		"marketplace.json":                  []byte(`{"schema":"ws-extension-marketplace/v1","name":"Test Market","extensions":[{"id":"` + id + `","name":"Test","version":"` + version + `","path":"ext/` + id + `"}]}`),
+		"marketplace.json":                 []byte(`{"schema":"ws-extension-marketplace/v1","name":"Test Market","extensions":[{"id":"` + id + `","name":"Test","version":"` + version + `","path":"ext/` + id + `"}]}`),
 		"ext/" + id + "/ws-extension.json": []byte(manifest),
 	}
 	for k, v := range files {

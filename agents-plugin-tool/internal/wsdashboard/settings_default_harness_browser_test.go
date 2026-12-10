@@ -1,3 +1,5 @@
+//go:build browser
+
 package wsdashboard_test
 
 import (

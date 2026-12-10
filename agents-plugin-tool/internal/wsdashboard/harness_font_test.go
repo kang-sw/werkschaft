@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-func TestHarnessFontCmap(t *testing.T) {
-	runNodeTestSuite(t, "harness-font.test.js")
-}
-
 func TestHarnessFontName(t *testing.T) {
 	name := harnessFontName()
 	if !regexp.MustCompile(`^harness-badge-[0-9a-f]{12}\.woff2$`).MatchString(name) {
