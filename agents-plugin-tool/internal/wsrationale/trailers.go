@@ -5,7 +5,16 @@ import (
 	"strings"
 )
 
-var trailerLineRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*:( |$)`)
+var trailerLineRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*[ \t]*:`)
+
+// isTrailerLine follows Git's trailer token grammar: horizontal whitespace
+// before the separator is optional, as is whitespace after it. Deliberately
+// reject a separator immediately followed by // so a bare URL paragraph such
+// as https://example.com/x remains rationale instead of becoming a trailer.
+func isTrailerLine(line string) bool {
+	match := trailerLineRe.FindStringIndex(line)
+	return match != nil && !strings.HasPrefix(line[match[1]:], "//")
+}
 
 // stripTrailerBlock applies only to commit bodies (%b, without the subject).
 // Require the entire final paragraph to be trailers and their continuations:
@@ -24,7 +33,7 @@ func stripTrailerBlock(body string) string {
 	seenTrailer := false
 	for _, line := range lines[start:end] {
 		line = strings.TrimSuffix(line, "\r")
-		if trailerLineRe.MatchString(line) {
+		if isTrailerLine(line) {
 			seenTrailer = true
 		} else if !seenTrailer || (line[0] != ' ' && line[0] != '\t') {
 			return body

@@ -23,7 +23,11 @@ func TestStripTrailerBlock(t *testing.T) {
 		{"mixed paragraph", "context\n\nWS-Agent: example\nOrdinary prose\n", "context\n\nWS-Agent: example\nOrdinary prose\n"},
 		{"orphan continuation", "context\n\n indented prose\nWS-Agent: example", "context\n\n indented prose\nWS-Agent: example"},
 		{"invalid token", "context\n\nBad_Key: value", "context\n\nBad_Key: value"},
-		{"missing space", "context\n\nKey:value", "context\n\nKey:value"},
+		{"compact value", "context\n\nKey:value", "context\n\n"},
+		{"tab-separated value", "context\n\nKey:\tvalue", "context\n\n"},
+		{"whitespace before colon", "context\n\nKey \t: value", "context\n\n"},
+		{"mixed compact trailers", "context\n\nWS-Agent:harness=codex\nCo-Authored-By:Caller <caller@example.com>", "context\n\n"},
+		{"url-only final paragraph", "context\n\nhttps://example.com/x", "context\n\nhttps://example.com/x"},
 		{"no boundary", "## AI Context\nWS-Agent: example", "## AI Context\nWS-Agent: example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,6 +43,8 @@ func TestCommitTrailerQueryAndOpenFollowups(t *testing.T) {
 		"WS-Agent: playbook=260101-feat-trailer-only",
 		"Co-Authored-By: Caller <caller@example.com>",
 		"WS-Agent: playbook=260101-feat-trailer-only\nCo-Authored-By: Caller <caller@example.com>\n continuation",
+		"WS-Agent:playbook=260101-feat-trailer-only\nCo-Authored-By:Caller <caller@example.com>",
+		"WS-Agent:\tharness=codex\nCo-Authored-By:\tCaller <caller@example.com>",
 	}
 	for _, trailer := range trailers {
 		for _, body := range []string{
