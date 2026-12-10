@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "Mensagens do agente",
   "band.ctx.bd.aria": "detalhamento do contexto",
   "band.ctx.bd.ws_prompt": "Instruções WS",
+  "band.ctx.bd.compaction": "Compactação",
   "band.ctx.bd.base": "Base / não atribuído",
   "band.ctx.bd.chart": "Detalhamento estimado do contexto ativo",
   "band.ctx.bd.exec": "Saídas de exec / shell",

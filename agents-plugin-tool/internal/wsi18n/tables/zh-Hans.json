@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "智能体消息",
   "band.ctx.bd.aria": "上下文构成",
   "band.ctx.bd.ws_prompt": "WS 指令",
+  "band.ctx.bd.compaction": "压缩",
   "band.ctx.bd.base": "基础 / 未归类",
   "band.ctx.bd.chart": "活动上下文构成估算",
   "band.ctx.bd.exec": "Exec / Shell 输出",

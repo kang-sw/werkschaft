@@ -221,7 +221,7 @@ func TestBandRegionsSitAroundTheMessageBox(t *testing.T) {
 }
 
 func TestBandContextStatesSegments(t *testing.T) {
-	for _, b := range []*wslive.ContextBreakdown{nil, {}, {HasData: true, WSPrompt: 8, WS: 1, File: 2, Exec: 3, Agent: 4, Mailbox: 5, Other: 6, Base: 7}, {HasData: true, WS: 1, Base: 3}} {
+	for _, b := range []*wslive.ContextBreakdown{nil, {}, {HasData: true, WSPrompt: 8, Compaction: 9, WS: 1, File: 2, Exec: 3, Agent: 4, Mailbox: 5, Other: 6, Base: 7}, {HasData: true, Compaction: 4, WS: 1, Base: 3}, {HasData: true, WS: 1, Base: 3}} {
 		html, _ := bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{Tokens: i64p(50), Window: 100, Breakdown: b}}, nil)
 		contains(t, "fill width", html, `class="fill" style="width: 50.0%"`)
 		if b == nil || !b.HasData {
@@ -256,6 +256,8 @@ func TestBandContextStatesSegments(t *testing.T) {
 		wantFirst := "base"
 		if b.WSPrompt > 0 {
 			wantFirst = "ws_prompt"
+		} else if b.Compaction > 0 {
+			wantFirst = "compaction"
 		}
 		if len(order) > 0 && order[0] != wantFirst {
 			t.Fatalf("first segment = %q (order %v), want prompt before base", order[0], order)

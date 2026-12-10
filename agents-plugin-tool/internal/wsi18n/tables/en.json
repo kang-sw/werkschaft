@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "Agent messages",
   "band.ctx.bd.aria": "context breakdown",
   "band.ctx.bd.ws_prompt": "WS Prompt",
+  "band.ctx.bd.compaction": "Compaction",
   "band.ctx.bd.base": "Base / unattributed",
   "band.ctx.bd.chart": "Estimated active context breakdown",
   "band.ctx.bd.exec": "Exec / shell outputs",

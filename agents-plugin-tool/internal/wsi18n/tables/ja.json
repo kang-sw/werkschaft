@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "エージェントのメッセージ",
   "band.ctx.bd.aria": "コンテキストの内訳",
   "band.ctx.bd.ws_prompt": "WS 指示",
+  "band.ctx.bd.compaction": "圧縮",
   "band.ctx.bd.base": "ベース/未分類",
   "band.ctx.bd.chart": "アクティブコンテキスト内訳の推定",
   "band.ctx.bd.exec": "Exec/シェル出力",

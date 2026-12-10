@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "Messages de l'agent",
   "band.ctx.bd.aria": "répartition du contexte",
   "band.ctx.bd.ws_prompt": "Instructions WS",
+  "band.ctx.bd.compaction": "Compactage",
   "band.ctx.bd.base": "Base / non attribué",
   "band.ctx.bd.chart": "Répartition estimée du contexte actif",
   "band.ctx.bd.exec": "Sorties exec / shell",

@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 51ec7a1381545584
 sage-review-completeness-reviewed: 51ec7a1381545584
+completed: 2026-12-10
 ---
 
 # Context Bar Compaction Segment
@@ -78,3 +79,40 @@ Deliver the end-to-end `compaction` (`압축`) slice in the conversation context
    - Unit & `-race` tests in `internal/wslive` (ring entry T0 round-trip with absent/unknown fields, `ctxAcc` folding, empty-window `HasData=true` right after compaction, replace-not-add delivery update, mid-turn landed compaction clearing `State.turnCompactionBytes` so `KindTurnStart(C1)` -> landed `CompactEnd` -> `KindTurnEnd` leaves `RingTurn.CompactionBytes == 0` and keeps the new window's value, lazy-pin seeding, landed vs failed `RingCompact` reset, `settle()` calibration invariance, cap-against-Base), `internal/wsagent` (compaction carryover emission on ws-managed compaction and non-rotated native compaction with `queueRestore(RestoreCompaction)`, exclusion of `appendRestoreInstructions()` on `!PromptPersists` backends so `leadManual`/`systemPrompt` is not double-counted, exclusion of `RestoreRestart`, and no emission on failed send before retry — deriving expected byte counts dynamically from the rendered restore bundle rather than hard-coding payload composition so tests stay valid regardless of merge order with `261209-feat-compaction-checkpoint-xml-and-prompt-cache-bounds`), `internal/wsdashboard` (`pageview_band_test.go`, `pageview_ctxbreakdown_test.go` including `ws_prompt` -> `compaction` -> `base` cap order and zero omission, `TestDashboardAssetSourceAssembly`), and `internal/wsi18n` (`keys_test.go` 11-locale parity).
    - `GOOS=windows go vet ./internal/wslive/... ./internal/wsagent/... ./internal/wsdashboard/... ./internal/wsi18n/...`.
    - Playwright browser regression via `TestCtxBreakdownBrowser` on `w5090` verifying the `compaction` segment and popover row render cleanly in dark and light themes with zero console/page errors.
+
+### Result (39dcbcf) - 2026-12-10
+
+Landed `f061f14d19..39dcbcf` (6fe7475, 235b41f, 7e64482, 189a9f3, 39dcbcf):
+
+- **wslive** — Added T0 fields: `RingEntry.CompactionBytes` and `Event.CompactionBytes` (both `compaction_bytes,omitempty`) and `ContextBreakdown.Compaction` (`compaction,omitempty`).
+  - The reducer carries the value from `KindTurnStart` through `State.turnCompactionBytes` to the closing `RingTurn`. A landed `CompactEnd` copies its value onto `RingCompact` and clears the turn value; `KindTurnEnd` and `KindReset` also clear it.
+  - `ctxAcc.compactionBytes` is accumulator state, not a `ctxItem`. A landed `RingCompact` resets and seeds it; later positive entries replace it (never add). A failed compaction and ring eviction leave it unchanged.
+  - `breakdown` reports `HasData` from the carryover alone, caps `Compaction` against `total-used`, and sets `Base = total-used-Compaction`. `settle()` is unchanged.
+- **wsagent** — A rotated compaction's `CompactEnd` carries `len(checkpoint)` as the initial floor; native and other `CompactEnd` sites carry 0.
+  - The carryover is measured when the pending note renders, only for compaction-cause notes, excluding the static `appendRestoreInstructions()` text (`compactNoteStatic`, subtracted only if present in the render).
+  - The measured value is promoted only when the send is accepted or durably committed, and is attached to the next non-quiet `KindTurnStart`. Replay turn starts do not consume it.
+  - Restart-cause notes emit 0. A failed send emits nothing; the retry re-measures.
+  - After a daemon restart, `restorePendingCompaction` rebuilds the static span using the same builder as `appendRestoreInstructions`.
+  - Fixed a pre-existing gap: `compactDurableContinue` never applied `KindTurnStart`, so durable continuation turns produced no `RingTurn`.
+- **wsdashboard / wsi18n** — `compaction` follows `ws_prompt` in `ctxSliceKeys` (bar, popover legend, donut) and is omitted at 0 tokens.
+  - `clampCtxBreakdown` caps in the order `ws_prompt` → `compaction` → `base`.
+  - `--k-compaction` is `color-mix(in srgb, var(--wb-ph-compact) 55%, var(--wb-fg))`, so it stays legible in both dark and light themes.
+  - `band.ctx.bd.compaction` is in all 11 locale tables (ko "압축", en "Compaction").
+
+Verification (local Home Mac; `w5090` skipped because it is unreachable from Home Mac; `WS_*`/`WERKSCHAFT_*` stripped):
+- `go test ./internal/wsagent/... ./internal/wslive/...` at 39dcbcf: ok (wsagent 388.8s, wslive 5.1s).
+- `GOOS=windows go vet ./internal/wslive/... ./internal/wsagent/... ./internal/wsdashboard/... ./internal/wsi18n/...`: exit 0, 0 warnings.
+- `go test -race`:
+  - wslive full: pass.
+  - wsagent full at 7e64482: pass, split into four name groups because the unsplit run exceeds Go's 10-minute default.
+  - Repair at 39dcbcf: targeted race pass.
+  - wsdashboard: targeted ctx/band/asset-assembly race pass.
+- `TestCtxBreakdownBrowser` (local Chromium): PASS, 0 console/page errors. Dark and light screenshots were checked.
+- Full `go test ./internal/wsdashboard/`: everything passes except `TestCommandModalFileOpBudget`, which fails because embedded workflow assets (`generated/inventory.json`) are missing in this environment.
+- `wsi18n`: the new key passes the parity tests. Three tests fail on keys and role counts this diff does not touch (`js.notif.*`, `js.onboarding.workflow.whiteboard.*`, `wsflow-guide`, roles 31 vs 30).
+
+Review (lite):
+- Performance review: clean.
+- Correctness review: one Important finding (the static exclusion was lost when a pending compaction was restored after a restart) and one Minor finding (the durable turn-start test lacked a TurnID). Both were fixed in 39dcbcf.
+
+Accepted approximation: the figure is measured on the projected restore note, so the later whole-input `MailProjection` dedup can shift it by a few bytes. It is display-only.

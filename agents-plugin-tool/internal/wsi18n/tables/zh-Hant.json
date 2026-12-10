@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "代理訊息",
   "band.ctx.bd.aria": "上下文構成",
   "band.ctx.bd.ws_prompt": "WS 指令",
+  "band.ctx.bd.compaction": "壓縮",
   "band.ctx.bd.base": "基礎 / 未歸類",
   "band.ctx.bd.chart": "作用中上下文構成估算",
   "band.ctx.bd.exec": "Exec / Shell 輸出",
