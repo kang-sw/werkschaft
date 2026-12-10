@@ -786,9 +786,21 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 	// evicted newlines still count, so its number stays absolute.
 	lineNum := int(evictedLines) + 1 + bytes.Count(data[:scan], newline)
 
+	// Include nearby pre-cursor matches only to recover their trailing
+	// context. They neither count as matches on this page nor get emitted.
+	lookback, firstWin := scan, 0
+	for firstWin > -contextLines && lookback > 0 && (scan == 0 || data[scan-1] == '\n') {
+		end := lookback
+		if data[end-1] == '\n' {
+			end--
+		}
+		lookback = bytes.LastIndexByte(data[:end], '\n') + 1
+		firstWin--
+	}
 	// Pass 1: record the window-line index of every match, in order.
 	var matches []int
-	for idx, win := scan, 0; idx < len(data); win++ {
+	priorMatches := 0
+	for idx, win := lookback, firstWin; idx < len(data); win++ {
 		nl := bytes.IndexByte(data[idx:], '\n')
 		textEnd := len(data)
 		if nl >= 0 {
@@ -796,13 +808,16 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 		}
 		if re.Match(data[idx:textEnd]) {
 			matches = append(matches, win)
+			if win < 0 {
+				priorMatches++
+			}
 		}
 		if nl < 0 {
 			break
 		}
 		idx = textEnd + 1
 	}
-	res.MatchesTotal = len(matches)
+	res.MatchesTotal = len(matches) - priorMatches
 	if len(matches) == 0 {
 		return res
 	}
@@ -822,7 +837,7 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 	}
 
 	// Pass 3: emit the hunk lines in order while they fit the byte budget.
-	used, hp, mi := 0, 0, 0
+	used, hp, mi := 0, 0, priorMatches
 	for idx, win := scan, 0; idx < len(data); win++ {
 		nl := bytes.IndexByte(data[idx:], '\n')
 		textEnd := len(data)
@@ -855,33 +870,6 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 				}
 			} else {
 				res.Truncated = true
-				// Keep a later match and its context atomic when an earlier
-				// match's context is already complete. Rewind any leading
-				// context too, so continuation neither repeats nor loses it.
-				completed := 0
-				for completed < len(matches) && matches[completed]+contextLines < win {
-					completed++
-				}
-				if contextLines > 0 && completed > 0 && completed < len(matches) {
-					deferWin := max(matches[completed]-contextLines, matches[completed-1]+1)
-					firstLine := lineNum - win
-					keep := len(res.Lines)
-					for keep > 0 && res.Lines[keep-1].Line >= firstLine+deferWin {
-						keep--
-					}
-					res.NextFromByte = rawStart
-					if keep < len(res.Lines) {
-						res.NextFromByte = res.Lines[keep].Start
-					}
-					res.Lines = res.Lines[:keep]
-					res.MatchesShown = 0
-					for _, line := range res.Lines {
-						if line.Match {
-							res.MatchesShown++
-						}
-					}
-					return res
-				}
 				// Where a follow-up search continues past this line: one byte
 				// beyond its newline delimiter (a preceding \r belongs to the
 				// line text, so LF and CRLF alike), or the line's own end at
@@ -892,12 +880,14 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 				if nl >= 0 {
 					lineEnd = min(evicted+int64(textEnd+1), written)
 				}
-				if match && used == 0 && maxBytes-prefix-1 > 0 {
-					// An over-long matching line with nothing shown yet:
+				if used == 0 && maxBytes-prefix-1 > 0 {
+					// An over-long line with nothing shown yet:
 					// show as much as fits on a rune boundary and step
 					// past it, so pagination cannot stall on it.
-					res.Lines = append(res.Lines, SearchLine{Line: lineNum, Text: runeSafeCut(text, maxBytes-prefix-1), Match: true, Start: rawStart, End: rawEnd, Hunk: hp})
-					res.MatchesShown++
+					res.Lines = append(res.Lines, SearchLine{Line: lineNum, Text: runeSafeCut(text, maxBytes-prefix-1), Match: match, Start: rawStart, End: rawEnd, Hunk: hp})
+					if match {
+						res.MatchesShown++
+					}
 					res.NextFromByte = lineEnd
 				} else {
 					res.NextFromByte = rawStart

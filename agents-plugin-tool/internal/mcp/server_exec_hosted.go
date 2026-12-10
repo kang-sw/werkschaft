@@ -609,7 +609,7 @@ func formatHostedSearch(v execjob.HostedView, res execjob.SearchResult, pattern 
 		}
 		b.WriteString(hint + "}\n")
 	}
-	if res.MatchesTotal == 0 {
+	if res.MatchesTotal == 0 && len(res.Lines) == 0 {
 		b.WriteString("(no matches)\n")
 		return b.String()
 	}

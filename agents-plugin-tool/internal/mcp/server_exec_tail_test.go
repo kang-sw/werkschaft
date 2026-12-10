@@ -453,3 +453,16 @@ func TestHostedExecSearchContinueContextBraces(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedExecSearchContextOnlyPage(t *testing.T) {
+	res := execjob.SearchResult{Lines: []execjob.SearchLine{{Line: 3, Text: "trailing"}}, Truncated: true, NextFromByte: 42}
+	got := formatHostedSearch(execjob.HostedView{}, res, "needle", 3)
+	for _, want := range []string{"matches: 0\n", "========== matches", "3- trailing\n", "from_byte: 42"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "(no matches)") {
+		t.Fatal(got)
+	}
+}

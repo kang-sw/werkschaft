@@ -478,3 +478,54 @@ func TestJobOutputSearchOversizedContextProgress(t *testing.T) {
 	}
 	t.Fatal("pagination did not terminate")
 }
+
+func TestJobOutputSearchTrailingSpillover(t *testing.T) {
+	for _, nl := range []string{"\n", "\r\n"} {
+		for _, prefix := range []string{"", "needle first" + nl + "a" + nl + "b" + nl + "gap" + nl + "gap" + nl} {
+			for _, budget := range []int{16, 23, 35} {
+				data := prefix + "needle last" + nl + "tail1" + nl + "tail2" + nl + "tail3" + nl
+				j := searchRing(t, 0, data)
+				from := int64(-1)
+				seen := map[int64]bool{}
+				shown, contextOnly := 0, false
+				for page := 0; ; page++ {
+					if page > 30 {
+						t.Fatal("pagination did not terminate")
+					}
+					res := j.Search(StreamCombined, regexp.MustCompile("needle"), from, 3, budget)
+					if res.MatchesTotal == 0 && len(res.Lines) > 0 {
+						contextOnly = true
+					}
+					for _, line := range res.Lines {
+						if seen[line.Start] {
+							t.Fatalf("duplicate line: %+v", line)
+						}
+						seen[line.Start] = true
+						if line.Match {
+							shown++
+						}
+					}
+					if !res.Truncated {
+						break
+					}
+					if res.NextFromByte <= from {
+						t.Fatal("no progress")
+					}
+					from = res.NextFromByte
+				}
+				wantMatches := 1
+				if prefix != "" {
+					wantMatches++
+				}
+				if shown != wantMatches || !contextOnly {
+					t.Fatalf("shown=%d contextOnly=%v", shown, contextOnly)
+				}
+				for _, tail := range []string{"tail1", "tail2", "tail3"} {
+					if !seen[int64(strings.Index(data, tail))] {
+						t.Fatalf("lost %s", tail)
+					}
+				}
+			}
+		}
+	}
+}
