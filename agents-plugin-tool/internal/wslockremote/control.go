@@ -33,6 +33,19 @@ const (
 	FeatureGuard = "guard_processes"
 	// FeatureFetchFilter: serveTarPull honors ControlOpen Excludes and Includes.
 	FeatureFetchFilter = "fetch_filter"
+	// FeatureTransferZstd: tar_pull honors ControlOpen Codec/CodecLevel and
+	// replies with the resolved ControlOpened Codec; tar_push honors a header
+	// syncMessage Codec offer followed by one post-delta codec syncMessage; and
+	// tar_pull emits ControlTransferStats only when ControlOpen.WantStats is set.
+	FeatureTransferZstd = "transfer_zstd"
+	// FeatureBulkMuxWindow: tar_pull honors ControlOpen.BulkWindow by raising
+	// its own send window, and tar_push honors header syncMessage.BulkWindow by
+	// granting the controller the extra receive credit.
+	FeatureBulkMuxWindow = "bulk_mux_window"
+	// FeatureTarLazyHash: the controller may clear tar_push ContentCheck and rely
+	// on the (Size, Mtime) quick-check, the stateless 2 s racy-mtime wire bump,
+	// and on-demand candidate hashing.
+	FeatureTarLazyHash = "tar_lazy_hash"
 )
 
 // Control transports selectable through Profile.ControlTransport.
@@ -98,7 +111,30 @@ const (
 	ControlRun      = "run"
 	ControlFinish   = "finish"
 	ControlSnapshot = "snapshot"
+	// ControlTransferStats carries sender-side tar_pull streaming metrics from
+	// the worker. Workers emit it only for a ControlOpen with WantStats set;
+	// OpenRouter.Route claims it unconditionally.
+	ControlTransferStats = "transfer_stats"
 )
+
+// Transfer codecs carried in ControlOpen/ControlOpened.Codec (tar_pull) and
+// syncMessage.Codec (tar_push). An empty reply codec (older worker) and
+// CodecNone both mean an uncompressed tar stream.
+const (
+	CodecNone = "none"
+	CodecZstd = "zstd"
+)
+
+// TransferStats is one sender-side streaming measurement. WireBytes and
+// WireIONs count bytes written to, and time spent blocked in, the mux Channel
+// (transport writes plus credit waits) beneath any encoder; RawBytes counts
+// uncompressed tar bytes; StreamNs spans the whole streaming phase.
+type TransferStats struct {
+	WireBytes int64 `json:"wire_bytes"`
+	RawBytes  int64 `json:"raw_bytes"`
+	WireIONs  int64 `json:"wire_io_ns"`
+	StreamNs  int64 `json:"stream_ns"`
+}
 
 // Control is the version-1 message envelope. JSON decoding deliberately ignores
 // unknown fields and preserves unknown Type values for the caller to handle.
@@ -179,4 +215,11 @@ type Control struct {
 	// Shared remote Go build cache pruning (T0 additive; older peers ignore).
 	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`     // start
 	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"` // start
+
+	// Transfer compression and bulk window (T0 additive; older peers ignore).
+	Codec      string         `json:"codec,omitempty"`       // open (tar_pull offer) / opened (resolved); gated by FeatureTransferZstd
+	CodecLevel string         `json:"codec_level,omitempty"` // open / opened: fastest|default|better
+	BulkWindow int            `json:"bulk_window,omitempty"` // open (offered bytes) / opened (accepted); gated by FeatureBulkMuxWindow
+	WantStats  bool           `json:"want_stats,omitempty"`  // open (tar_pull): opt in to ControlTransferStats
+	Stats      *TransferStats `json:"stats,omitempty"`       // transfer_stats
 }

@@ -166,6 +166,9 @@ func init() {
 		if mode == "mismatch" {
 			hello.Version = 2
 		}
+		if mode == "transfer-tune" {
+			hello.Features = remoteWorkerFeatures(runtime.GOOS)
+		}
 		_ = c.SendControl(hello)
 		if mode != "mismatch" {
 			start, ok := <-c.Controls()
@@ -179,7 +182,12 @@ func init() {
 					_ = c.Close()
 					os.Exit(0)
 				}
-				if mode == "old-worker-no-wave2a" {
+				if mode == "transfer-tune" {
+					// Late/orphan samples must be claimed before the controller's
+					// unknown-control guard, even without any pending transfer.
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTransferStats, Channel: 99})
+				}
+				if mode == "old-worker-no-wave2a" || mode == "transfer-tune" {
 					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
 					<-c.Controls()
 					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})

@@ -2930,7 +2930,7 @@ By contrast, the `exec.lock_profiles` config setting only configures SSH remote 
 
 Windows drive-letter `remote_root` paths accept both `/` and `\` separators; the worker canonicalizes separators before validation. Trailing separators (except the drive root), repeated separators, and `.` or `..` components remain invalid. Detached pruning receives this canonical root; direct prune CLI calls require native clean spelling.
 
-In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports eight optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
+In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports nine optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
 
 - `control_transport`: `""` (auto-selects `"tunnel"` when the target OS is Windows via `os_hint: "windows"` or cached platform detection, else `"stdio"`), `"stdio"`, or `"tunnel"`. Windows profiles that specify an explicit `remote_bin_path` must set `os_hint: "windows"` or `control_transport: "tunnel"` so initial runs (before the platform cache file exists) do not default to `stdio`.
 - `remote_links`: map of workdir-relative link paths (validated via `ValidateRelPath`, rejecting absolute paths and `..`) to existing host absolute target directories (created as NTFS Directory Junctions on Windows, POSIX symlinks on Unix). Declared roots are automatically added to sync excludes and protected from `sftp_push` delete-diffs; `lock-remote-prune` unlinks junctions/symlinks without traversing or deleting target contents.
@@ -2940,6 +2940,7 @@ In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_pr
 - `guard_override_file`: absolute or `remote_root`-relative regular file path (checked link-free via `Lstat`, rejecting symlinks/reparse points and symlinked ancestors inside `remote_root`) that bypasses `guard_processes` when present.
 - `fetch_excludes`: server-side `tar_pull` exclude globs evaluated before opening or packing files so excluded artifacts are never read.
 - `fetch_includes`: optional server-side `tar_pull` include globs (applied before `fetch_excludes`). Local extraction preserves atomic non-destructive per-file replacement.
+- `compression`: `auto` (default, adaptive) | `fastest` | `default` | `better` | `off`; zstd stream compression for mux `tar_push` (`sync_dirs`) and `tar_pull` (`fetch_paths`); strict writes (`ValidateProfilesJSON`) reject other values and `null`, while lenient reads (`ParseProfiles`) treat an unknown value as `auto` so an older binary keeps loading a profile written by a newer one.
 
 **Transport, Windows dual-shell bootstrap, and SFTP path normalization:**
 
@@ -2972,7 +2973,23 @@ In `sftp_push` incremental mode, a file whose size and whole-second mtime match 
 
 - **Same size, different mtime:** compared by SHA-256; matching content updates only mtime/mode, while differing content is uploaded. With a worker advertising `sync_lazy_hash`, the remote hashes only the candidate paths named by the controller instead of every file up front (older workers still hash everything up front, which remains accurate but slower).
 - **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always re-checked (hashed when sizes match, uploaded otherwise) and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
-- **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push`; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Mux `tar_push` with content checks (`sync_v2` peers and the tar fallback after an `sftp_push` failure) still compares content for equal-size/equal-mtime files.
+- **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push` or `tar_push` against `tar_lazy_hash` workers; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Full content checks for equal-size/equal-mtime files remain only for `sync_v2` workers lacking `tar_lazy_hash` and for the tar fallback after an `sftp_push` failure.
+
+### Remote Transfer Compression and Bulk Mux Window
+
+- **Scope:** in-memory streaming zstd (`github.com/klauspost/compress`) on mux `tar_push` (`sync_dirs`) and `tar_pull` (`fetch_paths`); no temporary archive files are created on either host.
+- **Negotiation (T0):** the remote worker advertises `transfer_zstd`, `bulk_mux_window`, and `tar_lazy_hash` in its hello features; each is gated independently. Older workers or controllers keep uncompressed tar and the 256 KiB channel window with no wire errors; a worker sends `transfer_stats` telemetry only when the controller opts in (`want_stats`).
+- **Bulk window:** transfer channels negotiate a 2 MiB per-channel credit window (4 MiB cap) reserved before the open request; control and stdio channels stay at 256 KiB.
+- **Bypass:** the stream is sent uncompressed when the content to transfer is under 64 KiB or at least 80% of its bytes are already-compressed formats (`.zip`, `.gz`, `.tgz`, `.zst`, `.7z`, `.xz`, `.bz2`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.whl`, `.jar`, `.mp4`, `.mkv`, `.woff2`, `.pdf`, `.br`). `tar_pull` decides on the filtered entry set before replying; `tar_push` decides on the post-delta files that actually carry content (metadata-only updates excluded).
+- **Levels:** `fastest` (~zstd L1), `default` (~L3), `better` (~L6–7), `off` (never compress). Encoders use a 2 MiB window, single-threaded, and pooled.
+- **`auto` (adaptive):** starts at `fastest`; the sender measures wire bytes, raw bytes, wire I/O time, and stream time per transfer (only transfers with >= 256 KiB on the wire count) and keeps an EWMA (`alpha = 0.3`) per profile and direction (upload = `tar_push`, download = `tar_pull`). At most one tier step occurs per qualifying transfer:
+  - `fastest` -> `off` after 2 consecutive samples above 200 MB/s with wire-wait ratio < 0.25; `off` -> `fastest` below 120 MB/s.
+  - `fastest` -> `default` below 25 MB/s with wire-wait ratio > 0.60 and compressed ratio < 0.90; back to `fastest` above 45 MB/s or wait < 0.35.
+  - `default` -> `better` below 5 MB/s with wait > 0.70 and ratio < 0.85; back to `default` above 10 MB/s or wait < 0.45.
+  - After 15 minutes without a qualifying transfer, a direction resets to `fastest`.
+  - State lives only in the Werkschaft daemon's memory (bounded, no disk I/O); if the daemon is unreachable, each exec call starts at `fastest`.
+- **`sync_driver: auto`:** when the worker advertises all three features and `compression` is not `off`, `sync_dirs` uses compressed in-memory `tar_push` instead of direct rsync/sftp (staying on `tar_push` even when adaptive picks `off` so measurements continue). Explicit `rsync`/`sftp`/`tar` choices and older workers keep their previous behavior.
+- **`tar_push` lazy hash:** with `tar_lazy_hash`, `tar_push` uses the same quick-check as `sftp_push` — equal size and whole-second mtime skips without hashing either side; same size with different mtime compares SHA-256 on demand; files modified within ~2 s of scan start are sent with `mtime + 1 s` and flagged so the worker always re-checks them. The `sftp_push` -> tar fallback and `sync_v2` workers without `tar_lazy_hash` keep full content checks.
 
 ### Shared Remote Go Build Cache and Hourly Pruning
 
