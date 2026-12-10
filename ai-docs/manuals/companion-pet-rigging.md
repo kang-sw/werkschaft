@@ -459,10 +459,12 @@ catalog.
 
   `- wave [upper 1.8s] §enter,peak #greet,happy — waves both hands`
 
-- The clip block budget is 6,000 runes. Over budget, descriptions drop first,
-  then trailing clip lines are cut with `(+N more)`. The pop vocabulary (pack
-  `stickers` IDs, 4 cue presets, 10 accent presets, and anchors `head`, `side`,
-  `laptop`) is never cut.
+- The whole catalog block (clip lines, legacy gestures, and pop vocabulary) is
+  budgeted to 6,000 runes. Over budget, clip and legacy-gesture descriptions
+  drop first, then trailing clip lines are cut with `(+N more)`, then trailing
+  legacy-gesture lines. The pop vocabulary (pack `stickers` IDs, 4 cue
+  presets, 10 accent presets, and anchors `head`, `side`, `laptop`) is never
+  cut.
 
 ### Director reply fields and `noop`
 
@@ -491,9 +493,11 @@ catalog.
   anchors, caps, and `pop()` rendering.
 - **`noop`:** `{"noop":true}` (even beside other fields) or `{}` means do
   nothing: nothing is published and no failure backoff step is added (quiet
-  call accounting still runs). The Director prompt prefers `noop` for routine
-  turns. Replies whose named fields are all invalid or malformed still discard
-  with failure backoff.
+  call accounting still runs). Action fields that are empty strings or `null`
+  count as absent, so `{"clip":"","pop":null}` is also a `noop`; `ttl_ms` and
+  `breakout_target` alone do not count as actions. The Director prompt prefers
+  `noop` for routine turns. Replies whose named fields are all invalid or
+  malformed still discard with failure backoff.
 - **TTL & anti-repetition:** without `ttl_ms`, a command carrying a one-shot
   `clip` (or `overlay` when `clip` is absent) takes the `section` span or whole
   clip duration, while looping or duration-less clips default to `6000` ms; the
