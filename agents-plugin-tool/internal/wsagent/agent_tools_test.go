@@ -22,7 +22,6 @@ import (
 func agentHarness(t *testing.T, configure func(*Options)) (*harness, *reports) {
 	t.Helper()
 	h, got := childHarness(t)
-	setLookPath(t, func(file string) (string, error) { return file, nil })
 	for tier, model := range map[string]string{"small": "claude-small", "medium": "claude-medium", "large": "claude-large"} {
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, tier, "", model, BackendClaude, "high"); err != nil {
 			t.Fatal(err)

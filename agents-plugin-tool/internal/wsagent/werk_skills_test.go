@@ -34,6 +34,11 @@ func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
 				werkMessage("first"), werkMessage("second"),
 			}}
 			h, fleet, _ := werkHarness(t, model)
+			// This test explicitly exercises the package environment override.
+			h.opts.environ = nil
+			h.runner.opts.environ = nil
+			previousEnviron := environ
+			t.Cleanup(func() { environ = previousEnviron })
 			environ = func() []string {
 				return []string{"HOME=" + codex, "USERPROFILE=" + codex, "CODEX_HOME=" + codex, "CLAUDE_CONFIG_DIR=" + claude}
 			}

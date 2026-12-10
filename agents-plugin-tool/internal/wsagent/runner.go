@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -366,6 +367,11 @@ type Options struct {
 	// the agent.tier_routing graph agent.spawn and agent.tiers resolve
 	// through. Nil leaves only the built-in groups and user nodes.
 	TierRoles func() ([]wsconfig.TierRole, error)
+	// Process dependencies are runner-scoped in fixtures; nil reads the package
+	// defaults at call time.
+	environ        func() []string
+	lookPath       func(string) (string, error)
+	binaryResolver *wsexec.HarnessResolver
 	// heartbeat overrides wslive.HeartbeatInterval for tests.
 	heartbeat time.Duration
 	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.
@@ -669,6 +675,25 @@ type Runner struct {
 	versions *harnessVersions
 	// exec is the hosted exec jobs' view (exec_lifecycle.go).
 	exec execState
+}
+
+// environ returns the daemon environment for this runner's next start.
+func (r *Runner) environ() []string {
+	if r.opts.environ != nil {
+		return r.opts.environ()
+	}
+	return environ()
+}
+
+func (r *Runner) lookPathFn() func(string) (string, error) {
+	if r.opts.lookPath != nil {
+		return r.opts.lookPath
+	}
+	return lookPath
+}
+
+func (r *Runner) harnessResolver() *wsexec.HarnessResolver {
+	return harnessResolverFor(r.opts.binaryResolver)
 }
 
 // NewRunner returns a runner; Start loads its conversations.

@@ -1027,23 +1027,23 @@ func newLeadHarness(t *testing.T) *leadHarness {
 	// resolves even a set command through lookPath (to find a .cmd shim to
 	// unwrap), which a missing file fails; the holders are fakes, so
 	// nothing ever runs the command.
-	setLookPath(t, func(file string) (string, error) { return file, nil })
-	restore := environ
-	environ = func() []string { return slices.Clone(leadDaemonEnv) }
-	t.Cleanup(func() { environ = restore })
+	lookup := func(file string) (string, error) { return file, nil }
 	// Every send and restart in this harness shares the same envelope time.
 	now := time.Now()
 	h.opts = Options{
-		DaemonVersion: hostedPluginTestVersion,
-		Now:           func() time.Time { return now },
-		Dir:           h.dir,
-		Backends:      map[string]BackendRegistration{BackendClaude: {Backend: ClaudeBackend{Command: fakeHarness("claude")}, Permission: builtinPermission(BackendClaude), Lifecycle: builtinLifecycle(BackendClaude), LeadProfile: LeadProfileClaude, PermissionModes: LeadPermissionModes, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendClaude), WorkerHTTPMCP: true}},
-		Keys:          &fakeKeys{},
-		Config:        testConfig(t),
-		Log:           h.log,
-		Holders:       h.holders,
-		LeadKeys:      h.keys,
-		Mail:          h.mail,
+		environ:        func() []string { return slices.Clone(leadDaemonEnv) },
+		lookPath:       lookup,
+		binaryResolver: stubHarnessResolver(lookup),
+		DaemonVersion:  hostedPluginTestVersion,
+		Now:            func() time.Time { return now },
+		Dir:            h.dir,
+		Backends:       map[string]BackendRegistration{BackendClaude: {Backend: ClaudeBackend{Command: fakeHarness("claude")}, Permission: builtinPermission(BackendClaude), Lifecycle: builtinLifecycle(BackendClaude), LeadProfile: LeadProfileClaude, PermissionModes: LeadPermissionModes, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendClaude), WorkerHTTPMCP: true}},
+		Keys:           &fakeKeys{},
+		Config:         testConfig(t),
+		Log:            h.log,
+		Holders:        h.holders,
+		LeadKeys:       h.keys,
+		Mail:           h.mail,
 		// A Claude lead runs the daemon's ws-mcp as its ws server and is
 		// refused a start without one.
 		WSMCP:     hostedLeadLauncher(hostedPluginTestVersion),

@@ -392,6 +392,9 @@ func TestHeldWorkerReattachStatusRetryPreservesMCPEnv(t *testing.T) {
 	wantPath := filepath.Dir(fakeHarness(BackendClaude)) + string(os.PathListSeparator) + basePath
 
 	h, _ := workerRecoveryHarness(t, BackendClaude)
+	// Keep the explicit package override for the daemon replacement scenario.
+	h.opts.environ = nil
+	h.runner.opts.environ = nil
 	prevEnviron := environ
 	environ = func() []string { return []string{"PATH=" + basePath, "HOME=" + home, "USERPROFILE=" + home} }
 	t.Cleanup(func() { environ = prevEnviron })

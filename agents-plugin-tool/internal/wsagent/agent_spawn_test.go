@@ -211,6 +211,8 @@ func TestAgentTiersListsNativeExtAndAliases(t *testing.T) {
 	}
 
 	// No worker harness installed: nothing is spawnable.
+	// Exercise the explicit package stub rather than the fixture defaults.
+	h.runner.opts.lookPath, h.runner.opts.binaryResolver = nil, nil
 	setLookPath(t, func(file string) (string, error) { return "", errors.New("not found") })
 	got, err = h.runner.AgentTiers(h.leadCaller())
 	if err != nil || len(got.Native)+len(got.Ext) != 0 || len(got.Unavailable) != 2 || !strings.Contains(got.Unavailable[0], "fake is not installed") {

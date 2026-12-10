@@ -538,6 +538,10 @@ func TestExecCutoverHostedOverridesAgentlessDaemon(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	// The lead harness substitutes environ; include the process switch in
 	// that daemon snapshot as well as the real environment.
+	// This test explicitly exercises the package environment override.
+	h.opts.environ = nil
+	previousEnviron := environ
+	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string { return append(slices.Clone(leadDaemonEnv), envNoAgent+"=1") }
 	for _, backend := range []string{BackendAgy, BackendCodex, BackendClaude} {
 		reg := h.opts.Backends[backend]

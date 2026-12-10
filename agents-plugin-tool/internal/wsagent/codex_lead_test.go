@@ -398,6 +398,10 @@ func TestCodexLeadSteerReturnsRefusal(t *testing.T) {
 
 func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	h, f := newCodexLeadHarness(t)
+	// This test explicitly exercises the package environment override.
+	h.opts.environ = nil
+	previousEnviron := environ
+	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string {
 		return append(slices.Clone(leadDaemonEnv), "CODEX_HOME=/synthetic/account", "CODEX_THREAD_ID=parent", "CODEX_API_KEY=parent-secret", "PI_SESSION_ID=parent", "ORCA_SESSION_KEY=parent", "KEEP_ME=yes")
 	}

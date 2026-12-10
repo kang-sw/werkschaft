@@ -163,7 +163,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
-	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "codex")
+	command, pre, resolvedBinary, err := registeredHarnessCommandFor(b.Command, "codex", spec.lookPath, spec.binaryResolver)
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
@@ -184,7 +184,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	}
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
-	cmd.Env = harnessBinaryEnvironment(env, resolvedBinary)
+	cmd.Env = harnessBinaryEnvironmentFor(env, resolvedBinary, spec.binaryResolver)
 	mapper := newCodexMapper(spec.SessionID)
 	mapper.codexHome = codexHomeFromEnv(env)
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"

@@ -190,7 +190,8 @@ func TestDurableWorkerHelloCarriesDaemonEnvironment(t *testing.T) {
 
 func TestDurableLeadHelloCarriesDaemonEnvironment(t *testing.T) {
 	h := newLeadHarness(t)
-	stubDaemonEnviron(t) // after the harness, which installs its own stub
+	h.opts.environ = nil // exercise the explicit package override
+	stubDaemonEnviron(t)
 	backend := &fakeBackend{}
 	reg := h.opts.Backends[BackendClaude]
 	reg.Backend = durableStartFixture{fakeBackend: backend}
@@ -229,6 +230,7 @@ func TestDurableLeadHelloCarriesDaemonEnvironment(t *testing.T) {
 // credentialed survives the swap.
 func TestDurableLeadRestartRereadsDaemonEnvironment(t *testing.T) {
 	h := newLeadHarness(t)
+	h.opts.environ = nil // reread the package override on each process start
 	stubDaemonEnviron(t)
 	backend := &fakeBackend{}
 	reg := h.opts.Backends[BackendClaude]

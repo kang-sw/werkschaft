@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -41,6 +42,8 @@ type registrationBackend interface {
 
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
+	lookPath         func(string) (string, error)
+	binaryResolver   *wsexec.HarnessResolver
 	ApprovalStrategy ApprovalStrategy
 	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
 	NativeAutoAllowedTools []string
@@ -750,11 +753,18 @@ var hostWindows = runtime.GOOS == "windows"
 // refused with a remedy for name. Elsewhere a set command passes through
 // untouched.
 func harnessCommand(command, name string) (string, []string, error) {
+	return harnessCommandFor(command, name, nil, nil)
+}
+
+func harnessCommandFor(command, name string, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) (string, []string, error) {
+	if lookup == nil {
+		lookup = lookPath
+	}
 	if command == "" || hostWindows {
 		if command == "" {
 			command = name
 		}
-		path, err := lookPath(command)
+		path, err := lookup(command)
 		if err != nil {
 			return "", nil, err
 		}
@@ -772,7 +782,7 @@ func harnessCommand(command, name string) (string, []string, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("read %s: %w", command, err)
 	}
-	prog, pre, err := cmdShimArgv(command, string(text), fileExists)
+	prog, pre, err := cmdShimArgvFor(command, string(text), fileExists, resolver)
 	if errors.Is(err, errShimRefused) {
 		return "", nil, fmt.Errorf("%w; %s", err, shimRemedy(command, name))
 	}
@@ -820,6 +830,10 @@ var errShimRefused = errors.New("a .cmd would run under cmd.exe, whose PID is no
 // Any other .cmd is refused (errShimRefused) rather than run through
 // cmd.exe.
 func cmdShimArgv(shim, text string, exists func(string) bool) (string, []string, error) {
+	return cmdShimArgvFor(shim, text, exists, nil)
+}
+
+func cmdShimArgvFor(shim, text string, exists func(string) bool, resolver *wsexec.HarnessResolver) (string, []string, error) {
 	dir := filepath.Dir(shim)
 	m := cmdShimLine.FindStringSubmatch(text)
 	if m == nil || !cmdShimNode.MatchString(text) {
@@ -841,7 +855,7 @@ func cmdShimArgv(shim, text string, exists func(string) bool) (string, []string,
 	script := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(m[1], `\`, "/")))
 	node := filepath.Join(dir, "node.exe")
 	if !exists(node) {
-		resolved, err := harnessBinaryResolver.ResolveNode(nil)
+		resolved, err := harnessResolverFor(resolver).ResolveNode(nil)
 		path := resolved.Path
 		if err != nil {
 			return "", nil, fmt.Errorf("%s runs node, which is not beside it or on PATH: %w", shim, err)

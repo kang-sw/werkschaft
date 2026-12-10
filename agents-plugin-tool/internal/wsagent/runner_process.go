@@ -297,6 +297,8 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
+		lookPath:          c.r.lookPathFn(),
+		binaryResolver:    c.r.harnessResolver(),
 		ApprovalStrategy:  strategy,
 		WebResearchOnly:   rec.WebResearchOnly,
 		DaemonVersion:     c.r.opts.DaemonVersion,
@@ -329,7 +331,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		spec.Root, spec.Cwd = rec.Cwd, rec.Cwd
 	}
 	if !durable {
-		spec.Env = environ()
+		spec.Env = c.r.environ()
 	}
 	if !refused {
 		// Claude compacts by itself mid-turn at or before the hard point
@@ -520,7 +522,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// WS_* entries, and the caller-env resolver refuses to fall back to
 		// the daemon's PATH. durableEnv strips inherited session/harness vars,
 		// and mcpHello strips the session URL and token.
-		spec.MCPSession.Started(durableEnv(environ()), 0)
+		spec.MCPSession.Started(durableEnv(c.r.environ()), 0)
 	}
 	if !attach {
 		c.steerSeq, c.steerAnswers = 0, 0
