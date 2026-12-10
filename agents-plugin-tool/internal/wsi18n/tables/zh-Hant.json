@@ -4488,6 +4488,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "合併大小硬限制（位元組）",
   "js.settings.key.git.merge_size_hard_lines.description": "修改達到此行數的檔案時提醒。0 表示停用。",
   "js.settings.key.git.merge_size_hard_lines.label": "合併大小硬限制",
+  "js.settings.key.git.commit_provenance.label": "提交溯源尾註",
+  "js.settings.key.git.commit_provenance.description": "僅控制訊息尾註。off 不寫入任何內容；commit 為 ws/git.commit 建立的提交附加 WS-Agent: 尾註（執行框架、模型、推理強度、層級、操作手冊、工作樹雜湊）；all 也為 ws/git.merge 提交加入尾註。本機溯源記錄一律啟用。",
   "js.settings.key.git.merge_size_soft_bytes.description": "合併使原始碼檔案達到或超過此位元組數時提醒 (40960 = 40 KiB)。0 表示停用。",
   "js.settings.key.git.merge_size_soft_bytes.label": "合併大小軟限制（位元組）",
   "js.settings.key.git.merge_size_soft_lines.description": "合併使原始碼檔案超過此行數時提醒。0 表示停用。",

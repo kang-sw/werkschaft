@@ -4488,6 +4488,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Limite rígido de tamanho de mesclagem (bytes)",
   "js.settings.key.git.merge_size_hard_lines.description": "Avisa em alterações a arquivos a partir deste total de linhas. Zero desativa o limite.",
   "js.settings.key.git.merge_size_hard_lines.label": "Limite rígido de tamanho de mesclagem",
+  "js.settings.key.git.commit_provenance.label": "Trailer de procedência do commit",
+  "js.settings.key.git.commit_provenance.description": "Controla apenas os trailers da mensagem. off não grava nada; commit acrescenta um trailer WS-Agent: (ambiente, modelo, esforço, nível, procedimento, hash da árvore de trabalho) aos commits de ws/git.commit; all também marca os commits de ws/git.merge. O registro local de procedência está sempre ativo.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Avisa se a mesclagem levar um arquivo-fonte a este total de bytes ou mais (40960 = 40 KiB). Zero desativa o limite.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Limite flexível de tamanho de mesclagem (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avisa se a mesclagem ultrapassar este total de linhas. Zero desativa o limite.",

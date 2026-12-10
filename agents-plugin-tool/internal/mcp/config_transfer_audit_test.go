@@ -86,6 +86,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"worktree.nudge_stale_days":                   "compaction/portable",
 		"worktree.nudge_preserved_gb":                 "compaction/portable",
 		"worktree_pool":                               "/excluded",
+		"git.commit_provenance":                       "workflow/portable",
 		"git.merge_size_soft_bytes":                   "compaction/portable",
 		"git.merge_size_hard_bytes":                   "compaction/portable",
 		"git.merge_size_extensions":                   "compaction/portable",

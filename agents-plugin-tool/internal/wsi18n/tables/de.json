@@ -4488,6 +4488,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Hartes Limit für Merge-Größe (Bytes)",
   "js.settings.key.git.merge_size_hard_lines.description": "Warnt bei Änderungen an Dateien ab dieser Zeilenzahl. Null deaktiviert das Limit.",
   "js.settings.key.git.merge_size_hard_lines.label": "Hartes Limit für Merge-Größe",
+  "js.settings.key.git.commit_provenance.label": "Trailer zur Commit-Herkunft",
+  "js.settings.key.git.commit_provenance.description": "Steuert nur Nachrichten-Trailer. off schreibt nichts; commit ergänzt Commits von ws/git.commit um einen WS-Agent:-Trailer (Harness, Modell, Denkaufwand, Stufe, Playbook, Worktree-Hash); all kennzeichnet auch Commits von ws/git.merge. Die lokale Herkunftsaufzeichnung bleibt immer aktiv.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Warnt, wenn ein Merge eine Quelldatei auf diese Byte-Anzahl oder darüber bringt (40960 = 40 KiB). Null deaktiviert das Limit.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Weiches Limit für Merge-Größe (Bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Warnt, wenn ein Merge diese Zeilenzahl überschreitet. Null deaktiviert das Limit.",

@@ -45,6 +45,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemReviewWatermarkMode:                  reviewWatermarkModeKey.Default,
 		wsconfig.ItemReviewWatermarkMerges:                reviewWatermarkMergesKey.Default,
 		wsconfig.ItemReviewWatermarkLines:                 reviewWatermarkLinesKey.Default,
+		wsconfig.ItemGitCommitProvenance:                  commitProvenanceOff,
 		wsconfig.ItemGitMergeSizeSoftBytes:                gitMergeSizeSoftBytesKey.Default,
 		wsconfig.ItemGitMergeSizeHardBytes:                gitMergeSizeHardBytesKey.Default,
 		wsconfig.ItemGitMergeSizeSoftLines:                gitMergeSizeSoftLinesKey.Default,

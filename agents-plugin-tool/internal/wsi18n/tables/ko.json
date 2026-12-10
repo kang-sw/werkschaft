@@ -4488,6 +4488,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "병합 파일 크기 경고 (하드, 바이트)",
   "js.settings.key.git.merge_size_hard_lines.description": "git.merge 후 이 줄 수 이상인 파일을 수정했을 때 무조건 경고를 출력합니다 (0은 끔).",
   "js.settings.key.git.merge_size_hard_lines.label": "병합 파일 크기 경고 (하드)",
+  "js.settings.key.git.commit_provenance.label": "커밋 출처 트레일러",
+  "js.settings.key.git.commit_provenance.description": "메시지 트레일러만 제어합니다. off는 아무것도 쓰지 않고, commit은 ws/git.commit 커밋에 WS-Agent: 트레일러(하네스, 모델, 추론 강도, 티어, 플레이북, 작업 트리 해시)를 추가하며, all은 ws/git.merge 커밋에도 추가합니다. 로컬 출처 기록은 항상 켜져 있습니다.",
   "js.settings.key.git.merge_size_soft_bytes.description": "git.merge가 소스 파일을 이 바이트 수 미만에서 이상으로 밀어 올릴 때 경고를 출력합니다 (40960 = 40 KiB, 0은 끔).",
   "js.settings.key.git.merge_size_soft_bytes.label": "병합 파일 크기 경고 (소프트, 바이트)",
   "js.settings.key.git.merge_size_soft_lines.description": "git.merge가 소스 파일을 이 줄 수 이하에서 초과로 밀어 올릴 때 경고를 출력합니다 (0은 끔).",

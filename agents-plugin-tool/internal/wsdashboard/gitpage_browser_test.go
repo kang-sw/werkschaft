@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -136,8 +138,22 @@ func TestGitPageBrowser(t *testing.T) {
 		src := &fakeWorktrees{pool: WorktreePool{Pool: poolDir, Worktrees: pool}}
 		f := startPageFixture(t, func(o *DaemonOptions) {
 			o.Worktrees = src
+			o.CommitProvenance = func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance {
+				out := make(map[string]wsprovenance.Provenance)
+				result, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "main").Output()
+				if err == nil {
+					target := strings.TrimSpace(string(result))
+					for _, oid := range oids {
+						if oid == target {
+							out[oid] = wsprovenance.Provenance{Harness: "claude", Model: "opus", Tier: "large", Playbook: "delegate-implementer"}
+						}
+					}
+				}
+				return out
+			}
 			o.noGitBadge = false
 		})
+		bindGitPageServices(t, f)
 		frontier := gitPageHistory(t, f.project, 260, 30)
 		if err := wsreview.Append(f.project, wsreview.Entry{Base: frontier, Head: frontier, Verdict: wsreview.VerdictPass}); err != nil {
 			t.Fatal(err)
@@ -175,6 +191,7 @@ func TestGitPageBrowser(t *testing.T) {
 		o.noGitBadge = false
 	})
 
+	bindGitPageServices(t, plain)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/gitpage.browser.cjs", strings.Join(bases, ","), strings.Join(projects, ","), plain.base, frontier, shots)
@@ -184,4 +201,16 @@ func TestGitPageBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("git page browser: %v", err)
 	}
+}
+
+// The shell also reads lock and alert summaries when the Git page opens.
+func bindGitPageServices(t *testing.T, f *pageFixture) {
+	t.Helper()
+	bindTestAlertHistory(t, f.d)
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { projection.Close() })
+	f.d.SetLockService(wakeLockService{projection})
 }
