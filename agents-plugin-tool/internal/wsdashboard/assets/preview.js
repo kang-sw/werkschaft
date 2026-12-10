@@ -628,7 +628,8 @@
       if (!r.ok) throw r.status;
       return r.json();
     });
-    request.then(function (v) {
+    // The returned promise settles (never rejects) once this request is applied or dropped.
+    return request.then(function (v) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       trackSeen(card, v, true);
       var text = JSON.stringify(v);

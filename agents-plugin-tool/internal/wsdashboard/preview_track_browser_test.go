@@ -42,6 +42,7 @@ func TestPreviewTrackBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"click_only", "pointer_hold", "keyboard_hold", "counter", "file_change",
 		"image_change", "end_deleted", "eye_stops", "edit_clean", "edit_dirty", "narrow",
+		"late_open", "window_blur", "change_burst",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -115,9 +116,12 @@ async function pointerHold(c) {
   await tab.mouse.up();
 }
 async function startTracking(c) {
+  const n = previews.length;
   await pointerHold(c);
   await tracking(c, true);
   await wait(() => watches.some(w => !w.closed), 'watch socket open');
+  // The start reconciliation runs once the socket opens.
+  await settle(n + 1);
 }
 async function shot(c, name) {
   if (!shots) return;
@@ -248,8 +252,10 @@ const tests = {
     n = previews.length;
     await tab.mouse.up();
     await tracking(c, true);
-    await frames();
-    assert.equal(previews.length, n, 'post-hold click is suppressed');
+    // The only allowed fetch is the start reconciliation after the socket opens.
+    await settle(n + 1);
+    await wait(async () => (await c.locator('.pv-refresh-rel').textContent()) !== '', 'counter live');
+    assert.equal(previews.length, n + 1, 'post-hold click is suppressed');
     assert.equal(await refresh(c).getAttribute('aria-pressed'), 'true');
     await wait(() => watches.some(w => !w.closed && /\/fs\/watch\?path=/.test(w.url) && !/text=1/.test(w.url)), 'watch socket at /fs/watch');
     // Hold again to stop; the socket closes.
@@ -447,6 +453,110 @@ const tests = {
     await editor(c).waitFor({ state: 'detached' });
     assert.equal(read(textName), original, 'discard leaves disk untouched');
     await wait(async () => (await c.locator('.pv-txt').textContent()) === original, 'preview shows disk text');
+  },
+  async late_open() {
+    const c = await open();
+    // Test hook: hold the stream's open callback and drop change events until
+    // released, as if a write landed between the preview fetch and watch admission.
+    await page.evaluate(() => {
+      const orig = window.WsOpenStream;
+      window.__gate = { dropped: 0, ready: false, release: null };
+      window.WsOpenStream = (p, on) => {
+        let released = false;
+        const o = on.open, ch = on.events.change;
+        on.open = () => { window.__gate.ready = true; window.__gate.release = () => { released = true; if (o) o(); }; };
+        on.events.change = d => { if (released) ch(d); else window.__gate.dropped++; };
+        return orig(p, on);
+      };
+    });
+    const n = previews.length;
+    await pointerHold(c);
+    await tracking(c, true);
+    await wait(() => page.evaluate(() => window.__gate.ready), 'socket open held');
+    await frames();
+    assert.equal(previews.length, n, 'no start reconciliation before the socket opens');
+    write(textName, 'written before admission\n');
+    await wait(() => page.evaluate(() => window.__gate.dropped > 0), 'change event withheld');
+    assert.equal(previews.length, n, 'withheld change causes no reload');
+    assert.equal(await refresh(c).getAttribute('data-tracking'), 'true');
+    await page.evaluate(() => window.__gate.release());
+    await wait(async () => (await c.locator('.pv-txt').textContent()).includes('written before admission'), 'open reconciles the latest content');
+    assert.equal(previews.length, n + 1, 'exactly one reconciliation load');
+  },
+  async window_blur() {
+    const c = await open();
+    const idle = () => refresh(c).evaluate(b => {
+      const arc = b.querySelector('.pv-hold-arc');
+      return !b.classList.contains('is-holding') && arc.style.strokeDashoffset === arc.style.strokeDasharray;
+    });
+    const n = previews.length;
+    const p = await center(c);
+    await tab.mouse.move(p.x, p.y); await tab.mouse.down();
+    await wait(async () => (await tr()).hold, 'pointer hold started');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await wait(async () => !(await tr()).hold, 'window blur cancels the pointer hold');
+    // The press must outlast HOLD_DURATION_MS; nothing is awaited here.
+    await page.evaluate(() => new Promise(r => setTimeout(r, 900)));
+    await tab.mouse.up();
+    await frames();
+    assert.equal((await tr()).tracking, false, 'no transition after pointer blur');
+    assert.equal((await tr()).starting, false);
+    assert.equal(previews.length, n, 'no reload after pointer blur');
+    assert.equal(await idle(), true, 'ring cleared');
+    await refresh(c).focus();
+    await tab.keyboard.down('Enter');
+    await wait(async () => (await tr()).hold, 'keyboard hold started');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await wait(async () => !(await tr()).hold, 'window blur cancels the keyboard hold');
+    await page.evaluate(() => new Promise(r => setTimeout(r, 900)));
+    await tab.keyboard.up('Enter');
+    await frames();
+    assert.equal((await tr()).tracking, false, 'no transition after keyboard blur');
+    assert.equal(previews.length, n, 'no reload after keyboard blur');
+    assert.equal(await idle(), true, 'ring cleared');
+    assert.equal(watches.length, 0);
+  },
+  async change_burst() {
+    const c = await open();
+    await startTracking(c);
+    await wait(async () => previews.length >= 2 && (await c.locator('.pv-txt').count()) > 0, 'start reconciliation');
+    await frames();
+    let inflight = 0, maxInflight = 0, delay = 400;
+    await ctx.route(/\/fs\/preview\?/, async route => {
+      inflight++; maxInflight = Math.max(maxInflight, inflight);
+      try {
+        // Deliberately slow responses; the delay is the scenario input.
+        await new Promise(r => setTimeout(r, delay));
+        await route.fetch().then(res => route.fulfill({ response: res }));
+      } catch (e) {} finally { inflight--; }
+    });
+    const n = previews.length;
+    const seen = new Set();
+    const txt = () => c.locator('.pv-txt').textContent().catch(() => '');
+    for (let i = 0; i < 20; i++) {
+      write(textName, 'burst ' + i + '\n');
+      await new Promise(r => setTimeout(r, 100));
+      seen.add(await txt());
+    }
+    write(textName, 'burst final\n');
+    await wait(async () => { seen.add(await txt()); return (await txt()).includes('burst final'); }, 'card shows the final content');
+    assert(maxInflight <= 1, 'at most one tracking reload in flight, saw ' + maxInflight);
+    assert(previews.length - n < 20, 'requests coalesce: ' + (previews.length - n));
+    assert(Array.from(seen).filter(s => s.includes('burst')).length >= 2, 'preview advances during sustained writes: ' + JSON.stringify(Array.from(seen)));
+    // Stop while a slow reload is in flight and another change is pending.
+    delay = 2000;
+    write(textName, 'stop one\n');
+    await wait(() => inflight >= 1, 'slow reload in flight');
+    write(textName, 'stop two\n');
+    await wait(async () => (await page.evaluate(() => window.previewTestCard._pvTrack.pending)), 'second change pending');
+    await pointerHold(c);
+    await tracking(c, false);
+    assert.deepEqual(await page.evaluate(() => { const t = window.previewTestCard._pvTrack; return [t.pending, !!t.flight]; }), [false, false], 'stop clears pending and in-flight state');
+    const m = previews.length;
+    // Negative check: wait past the delayed response; no trailing request may follow.
+    await page.evaluate(() => new Promise(r => setTimeout(r, 2600)));
+    assert.equal(previews.length, m, 'no request after stopTracking');
+    assert.equal(inflight, 0);
   },
   async narrow() {
     const c = await open();

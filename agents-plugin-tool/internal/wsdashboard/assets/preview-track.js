@@ -12,7 +12,7 @@
         btn: null, rel: null, ring: null, trk: null, arc: null, tip: null,
         answer: null, answerFor: null, key: null, tracking: false, starting: false,
         stream: null, token: 0, lastSync: 0, timer: 0, notice: null, noticeTimer: 0,
-        hold: null, perimeter: 0, suppress: false, suppressTimer: 0
+        flight: null, pending: false, hold: null, perimeter: 0, suppress: false, suppressTimer: 0
       };
     }
     return card._pvTrack;
@@ -207,6 +207,8 @@
     holdPaint(card, 0);
     tr.onHoldVis = tr.onHoldVis || function () { if (doc.hidden) holdCancel(card); };
     doc.addEventListener("visibilitychange", tr.onHoldVis);
+    tr.onHoldBlur = tr.onHoldBlur || function () { holdCancel(card); };
+    window.addEventListener("blur", tr.onHoldBlur);
     function step(now) {
       if (tr.hold !== h) return;
       var elapsed = now - h.t0;
@@ -222,6 +224,7 @@
     tr.hold = null;
     if (h.raf) cancelAnimationFrame(h.raf);
     doc.removeEventListener("visibilitychange", tr.onHoldVis);
+    window.removeEventListener("blur", tr.onHoldBlur);
     tr.btn.classList.remove("is-holding");
     tr.tip.classList.remove("is-open", "is-stop");
     tr.arc.style.strokeDashoffset = tr.perimeter.toFixed(2);
@@ -254,7 +257,28 @@
     else doc.removeEventListener("visibilitychange", trackOnVisibility);
   }
   function trackOnVisibility() {
-    trackLive.slice().forEach(trackTick);
+    trackLive.slice().forEach(function (card) {
+      trackTick(card);
+      var tr = card._pvTrack;
+      if (tr && tr.pending && tr.tracking && !doc.hidden) trackPull(card, tr.token);
+    });
+  }
+  // trackPull runs at most one tracking reload per card; changes arriving
+  // meanwhile (or while hidden) collapse into one trailing reload.
+  function trackPull(card, token) {
+    var tr = card._pvTrack;
+    if (!tr || tr.token !== token || !tr.tracking) return;
+    if (doc.hidden || tr.flight) { tr.pending = true; return; }
+    tr.pending = false;
+    var p = load(card, true);
+    if (!p || !p.then) return;
+    var f = tr.flight = { token: token };
+    function settle() {
+      if (tr.flight !== f) return;
+      tr.flight = null;
+      if (tr.pending) trackPull(card, token);
+    }
+    p.then(settle, settle);
   }
   // trackTick renders the counter and schedules the next unit boundary;
   // hidden pages keep no timer and snap on the next visibilitychange.
@@ -335,9 +359,10 @@
       try {
         stream = window.WsOpenStream(path, {
           events: {
-            change: function () { if (tr.token === token && tr.tracking) load(card, true); },
+            change: function () { trackPull(card, token); },
             end: function (p) { if (tr.token === token) stopTracking(card, p && p.reason === "deleted" ? "deleted" : "failed"); }
           },
+          open: function () { trackPull(card, token); },
           drop: function () { if (tr.token === token) stopTracking(card, "failed"); }
         });
       } catch (e) { stream = null; }
@@ -348,7 +373,8 @@
       trackSync(card);
       trackTick(card);
       trackAnim(card, "is-track-pop");
-      load(card, true);
+      // The start reconciliation waits for the socket's open: the server arms
+      // the watch before upgrading, so earlier writes would otherwise be lost.
     }, function () {
       if (tr.token !== token) return;
       tr.starting = false;
@@ -364,6 +390,8 @@
     tr.token++;
     tr.starting = false;
     tr.tracking = false;
+    tr.flight = null;
+    tr.pending = false;
     if (tr.stream) {
       var s = tr.stream;
       tr.stream = null;
