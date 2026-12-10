@@ -58,6 +58,12 @@ type Entry struct {
 	CreatedAt    string   `json:"created_at"`
 	ReadAt       string   `json:"read_at,omitempty"`
 	DismissedAt  string   `json:"dismissed_at,omitempty"`
+	// DispatchedDaemonEpoch and DispatchedCompactionCount snapshot the lead's
+	// compaction window when a command alert was dispatched (daemon-side
+	// only). An empty epoch or a negative count is unavailable (a legacy row,
+	// a non-resident lead) and always reads as outside the window.
+	DispatchedDaemonEpoch     string `json:"-"`
+	DispatchedCompactionCount int    `json:"-"`
 }
 type Snapshot struct {
 	Entries     []Entry // Newest first; callers must treat entries as read-only.
@@ -154,7 +160,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 		var e Entry
 		var raw, status, execID, cmdError, executedAt string
 		var exitCode *int
-		if err = rows.Scan(&e.AlertID, &e.Kind, &e.Urgency, &e.ReplyID, &e.SessionLabel, &e.Worktree, &e.Branch, &e.Topic, &e.Title, &e.Message, &e.AlarmID, &e.Condition, &e.Reason, &e.CreatedAt, &e.ReadAt, &e.DismissedAt, &raw, &status, &execID, &exitCode, &cmdError, &executedAt, &e.OpenGen, &e.WorktreeRoot); err != nil {
+		if err = rows.Scan(&e.AlertID, &e.Kind, &e.Urgency, &e.ReplyID, &e.SessionLabel, &e.Worktree, &e.Branch, &e.Topic, &e.Title, &e.Message, &e.AlarmID, &e.Condition, &e.Reason, &e.CreatedAt, &e.ReadAt, &e.DismissedAt, &raw, &status, &execID, &exitCode, &cmdError, &executedAt, &e.OpenGen, &e.WorktreeRoot, &e.DispatchedDaemonEpoch, &e.DispatchedCompactionCount); err != nil {
 			rows.Close()
 			return fail(err)
 		}
@@ -300,6 +306,11 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 	if e.Kind == KindAlarmCancelled && e.ReadAt == "" {
 		e.ReadAt = e.CreatedAt
 	}
+	if e.DispatchedDaemonEpoch == "" {
+		// No window snapshot: store the legacy column default, never a count
+		// that could read as valid.
+		e.DispatchedCompactionCount = -1
+	}
 	for _, old := range s.entries {
 		if old.AlertID == e.AlertID {
 			return cloneEntry(old), false, nil
@@ -311,8 +322,8 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 	next := append(append([]Entry(nil), s.entries...), e)
 	next, dropped := prune(next, s.clock())
 	err := s.transaction(func(tx *sql.Tx) error {
-		_, err := tx.Exec("INSERT INTO alert_history ("+columns+commandColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-			e.AlertID, e.Kind, e.Urgency, e.ReplyID, e.SessionLabel, e.Worktree, e.Branch, e.Topic, e.Title, e.Message, e.AlarmID, e.Condition, e.Reason, e.CreatedAt, e.ReadAt, e.DismissedAt, commandJSON(e.Command), commandValue(e.Command, "status"), commandValue(e.Command, "exec"), commandValue(e.Command, "exit"), commandValue(e.Command, "error"), commandValue(e.Command, "at"), e.OpenGen, e.WorktreeRoot)
+		_, err := tx.Exec("INSERT INTO alert_history ("+columns+commandColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			e.AlertID, e.Kind, e.Urgency, e.ReplyID, e.SessionLabel, e.Worktree, e.Branch, e.Topic, e.Title, e.Message, e.AlarmID, e.Condition, e.Reason, e.CreatedAt, e.ReadAt, e.DismissedAt, commandJSON(e.Command), commandValue(e.Command, "status"), commandValue(e.Command, "exec"), commandValue(e.Command, "exit"), commandValue(e.Command, "error"), commandValue(e.Command, "at"), e.OpenGen, e.WorktreeRoot, e.DispatchedDaemonEpoch, e.DispatchedCompactionCount)
 		if err != nil {
 			return err
 		}

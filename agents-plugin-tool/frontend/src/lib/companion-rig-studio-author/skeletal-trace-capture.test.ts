@@ -135,7 +135,7 @@ function captureMountFixture(store: Map<string, string>, throwStorage = false) {
   const posts: unknown[] = [];
   const frame = {
     hidden: false, src: "https://studio.test/chat",
-    contentWindow: { postMessage: (msg: unknown) => posts.push(msg) },
+    contentWindow: { postMessage: (msg: unknown, _origin: string, ports?: MessagePort[]) => { posts.push(msg); ports?.[0]?.postMessage(true); } },
     getAttribute: () => frame.src,
     contentDocument: { getElementById: () => ({}) },
   };

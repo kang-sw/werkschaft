@@ -30,7 +30,11 @@ async function setup(page) {
       codex: [
         {id:'default', label:'Default', kind:'default', active:true, signed_in:true, config_dir:'/Users/demo/.codex'},
       ],
+      agy: [
+        {id:'default', label:'Default', kind:'default', active:true, signed_in:true, config_dir:'/Users/demo/.agy'},
+      ],
     },
+    harness_sign_in: {state:'idle'},
     harness_auth: [
       {harness:'agy', label:'Antigravity', probed:true, auth_required:false},
     ],
@@ -148,6 +152,30 @@ async function setup(page) {
         };
         return json(state.slot_sign_in, 202);
       }
+      case 'harness-auth/start': {
+        const mode = body.mode || 'browser';
+        state.harness_sign_in = {
+          state: 'waiting',
+          attempt: 'auth-attempt-' + body.harness + '-' + mode,
+          harness: body.harness,
+          mode,
+          authorize_url: mode === 'device_auth' ? undefined : 'https://auth.example.test/oauth-default',
+          verify_url: mode === 'device_auth' ? 'https://auth.example.test/device-default' : undefined,
+          user_code: mode === 'device_auth' ? 'ABCD-1234' : undefined,
+          callback_ready: mode !== 'device_auth',
+        };
+        return json(state.harness_sign_in, 202);
+      }
+      case 'harness-auth/status':
+        return json({sign_in:state.harness_sign_in, providers:state.harness_auth});
+      case 'harness-auth/cancel':
+        state.harness_sign_in = {state:'cancelled', harness:state.harness_sign_in.harness};
+        return json(state.harness_sign_in);
+      case 'slots/add': {
+        const list = state.slots[body.harness];
+        list.push({id:'added-' + list.length, label:body.label, kind:'custom', managed:false, active:false, config_dir:body.config_dir});
+        return json(list.at(-1), 201);
+      }
       case 'slots/sign-in/status':
         return json(state.slot_sign_in);
       case 'slots/sign-in/complete':
@@ -228,6 +256,8 @@ async function waitFor(condition) {
   }
 }
 
+// data-sign-in-drawer anchor of the node right after a row, or ''.
+const drawerAnchor = rowLoc => rowLoc.evaluate(n => n.nextElementSibling?.dataset.signInDrawer || '');
 const row = (frame, name) => frame.locator('[data-account-row=' + JSON.stringify(name) + ']');
 const section = (frame, name) => frame.locator('[data-settings-section=' + JSON.stringify(name) + ']');
 
@@ -433,12 +463,13 @@ async function exercise(page) {
   state.slots.codex.push({id:'codex-work', label:'Codex Work', kind:'managed', managed:true, active:false, config_dir:'/Users/demo/.codex-work'});
   await page.goto(origin + '/settings?scope=builtin&section=account');
   await claude.locator('[data-slot-refresh="work-1"]').waitFor();
-  assert.equal(await claude.locator('[data-slot-id="default"] [data-slot-refresh]').count(), 0);
+  assert.equal(await claude.locator('[data-slot-id="default"] [data-slot-refresh]').count(), 1);
   assert.equal(await claude.locator('[data-slot-id="custom-1"] [data-slot-refresh]').count(), 0);
 
   await claude.locator('[data-slot-refresh="work-1"]').click();
   assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'claude', slot_id:'work-1', mode:'browser', reauth:true}});
   await claude.getByText('Refreshing login…', {exact:true}).waitFor();
+  assert.equal(await drawerAnchor(claude.locator('[data-slot-id="work-1"]')), 'work-1');
   await claude.getByText('Finish signing in to refresh credentials for Work Renamed.').waitFor();
   await claude.getByText(/Already-running sessions stay active/).waitFor();
   assert.equal(await claude.locator('[data-slot-rename="work-1"]').isDisabled(), true);
@@ -473,6 +504,93 @@ async function exercise(page) {
   assert.equal(await picker.locator('[data-reauth-mode="device_auth"]').getAttribute('data-preferred'), '1');
   await picker.getByRole('button', {name:'Cancel', exact:true}).click();
   await picker.waitFor({state:'detached'});
+
+  // Header cleanup: no login or add-existing triggers outside rows and footer.
+  for (const harness of ['claude', 'codex', 'agy']) {
+    const card = row(frame, 'slots-' + harness);
+    const head = card.locator('.acc-prov-h');
+    assert.equal(await head.locator('[data-slot-add-new], [data-slot-add-existing], [data-slot-refresh]').count(), 0, harness + ' header has no login buttons');
+    assert.equal(await head.getByRole('button', {name:/Browser|Device|existing/i}).count(), 0, harness + ' header has no browser/device/existing buttons');
+    assert.equal(await card.locator('[data-slot-footer="' + harness + '"] [data-slot-add-new]').count(), 1);
+    assert.equal(await card.locator('[data-slot-footer="' + harness + '"] [data-slot-add-existing]').count(), harness === 'agy' ? 0 : 1);
+  }
+  const cancelDrawer = async (card, anchor, action, attempt) => {
+    await card.locator('[data-sign-in-cancel="' + anchor + '"]').click();
+    assert.deepEqual(state.requests.at(-1), {action, body:{...(action === 'harness-auth/cancel' ? {harness:attempt.split('-')[2]} : {}), attempt}});
+    await card.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+  };
+
+  // Default row refresh: Claude goes straight to harness-auth/start, drawer sits under the Default row.
+  await claude.locator('[data-slot-id="default"] [data-slot-refresh]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'harness-auth/start', body:{harness:'claude', mode:'browser'}});
+  await claude.locator('[data-sign-in-drawer="default"]').waitFor();
+  assert.equal(await drawerAnchor(claude.locator('[data-slot-id="default"]')), 'default');
+  assert.equal(await claude.locator('[data-sign-in-drawer="default"]').locator('a[href="https://auth.example.test/oauth-default"]').count(), 1);
+  assert.equal(await claude.locator('[data-slot-refresh]:not([disabled]), [data-slot-add-new]:not([disabled])').count(), 0, 'single-flight: other triggers disabled while a default attempt is pending');
+  await cancelDrawer(claude, 'default', 'harness-auth/cancel', 'auth-attempt-claude-browser');
+
+  // Default row refresh: Codex picks a mode beneath Default, then shows verify link and code.
+  await codex.locator('[data-slot-id="default"] [data-slot-refresh]').click();
+  const defaultPicker = codex.locator('[data-slot-reauth-picker="default"]');
+  await defaultPicker.waitFor();
+  assert.equal(await codex.locator('[data-slot-id="default"]').evaluate(n => n.nextElementSibling === n.parentElement.querySelector('[data-slot-reauth-picker="default"]')), true);
+  await defaultPicker.locator('[data-reauth-mode="device_auth"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'harness-auth/start', body:{harness:'codex', mode:'device_auth'}});
+  const codexDrawer = codex.locator('[data-sign-in-drawer="default"]');
+  await codexDrawer.waitFor();
+  assert.equal(await drawerAnchor(codex.locator('[data-slot-id="default"]')), 'default');
+  await codexDrawer.getByText('ABCD-1234', {exact:true}).waitFor();
+  assert.equal(await codexDrawer.locator('a[href="https://auth.example.test/device-default"]').count(), 1);
+  await cancelDrawer(codex, 'default', 'harness-auth/cancel', 'auth-attempt-codex-device_auth');
+
+  // Default row refresh: AgY
+  const agy = row(frame, 'slots-agy');
+  await agy.locator('[data-slot-id="default"] [data-slot-refresh]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'harness-auth/start', body:{harness:'agy'}});
+  await agy.locator('[data-sign-in-drawer="default"]').waitFor();
+  assert.equal(await drawerAnchor(agy.locator('[data-slot-id="default"]')), 'default');
+  await cancelDrawer(agy, 'default', 'harness-auth/cancel', 'auth-attempt-agy-browser');
+
+  // Footer: + Add new account (Claude direct, Codex via picker, AgY direct); drawers follow the footer.
+  const footerAnchor = card => card.evaluate(n => {
+    const next = n.querySelector('[data-slot-footer]').nextElementSibling;
+    return next && (next.dataset.signInDrawer || next.dataset.slotAddPicker || next.dataset.slotAddForm || '');
+  });
+  await claude.locator('[data-slot-add-new="claude"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'claude', mode:'browser'}});
+  await claude.locator('[data-sign-in-drawer="new"]').waitFor();
+  assert.equal(await footerAnchor(claude), 'new');
+  await claude.locator('[data-sign-in-cancel="new"]').click();
+  await claude.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+
+  await codex.locator('[data-slot-add-new="codex"]').click();
+  const newPicker = codex.locator('[data-slot-add-picker="codex"]');
+  await newPicker.waitFor();
+  assert.equal(await footerAnchor(codex), 'codex');
+  await newPicker.locator('[data-reauth-mode="browser"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'codex', mode:'browser'}});
+  await codex.locator('[data-sign-in-drawer="new"]').waitFor();
+  assert.equal(await footerAnchor(codex), 'new');
+  await codex.locator('[data-sign-in-cancel="new"]').click();
+  await codex.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+
+  await agy.locator('[data-slot-add-new="agy"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'agy', mode:'browser'}});
+  await agy.locator('[data-sign-in-drawer="new"]').waitFor();
+  await agy.locator('[data-sign-in-cancel="new"]').click();
+  await agy.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+
+  // Footer: Add existing folder (Claude/Codex) opens a form under the footer and posts slots/add.
+  await claude.locator('[data-slot-add-existing="claude"]').click();
+  const addForm = claude.locator('[data-slot-add-form="claude"]');
+  await addForm.waitFor();
+  assert.equal(await footerAnchor(claude), 'claude');
+  await addForm.locator('#account-slot-label-claude').fill('Imported');
+  await addForm.locator('#account-slot-dir-claude').fill('/Users/demo/imported-claude');
+  await addForm.getByRole('button', {name:'Add', exact:true}).click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/add', body:{harness:'claude', label:'Imported', config_dir:'/Users/demo/imported-claude'}});
+  await addForm.waitFor({state:'detached'});
+  await claude.getByText('Imported', {exact:true}).waitFor();
 
   // Verify legacy /settings?section=account&provider=voice deep link normalizes to Voice section
   await page.goto(origin + '/settings?section=account&provider=voice');
@@ -562,6 +680,22 @@ async function capture(browser, authenticated) {
       await voiceRef.locator('#voiceSection').screenshot({path:path.join(shots, 'mockup-voice-' + name + '.png'), animations:'disabled'});
     }
   }
+  // Harness group (Group 1): Default + managed + custom rows, footer, and one open inline drawer.
+  state.slots.claude.push({id:'custom-1', label:'Custom Dir', kind:'custom', managed:false, active:false, config_dir:'/Users/demo/custom-claude'});
+  state.slots.codex.push({id:'codex-work', label:'Codex Work', kind:'managed', managed:true, active:false, config_dir:'/Users/demo/.codex-work'});
+  for (const theme of ['dark', 'light']) {
+    await actual.setViewportSize({width:1280, height:900});
+    await actual.emulateMedia({colorScheme:theme});
+    await actual.goto(origin + '/settings?section=account');
+    const frame = actual.frameLocator(frameSelector);
+    const claude = row(frame, 'slots-claude');
+    await claude.locator('[data-slot-refresh="work-1"]').waitFor();
+    await claude.locator('[data-slot-refresh="work-1"]').click();
+    await claude.locator('[data-sign-in-drawer="work-1"]').waitFor();
+    await frame.locator('[data-account-group="harness"]').screenshot({path:path.join(shots, 'account-group1-1280-' + theme + '.png'), animations:'disabled'});
+    await claude.locator('[data-sign-in-cancel="work-1"]').click();
+    await claude.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+  }
   await actual.goto(origin + '/');
   await state.emit(2, false);
   const banner = actual.locator('[data-openai-consent]');
@@ -569,8 +703,12 @@ async function capture(browser, authenticated) {
   assert.equal(await banner.locator('button, a').count(), 0);
   await banner.screenshot({path:path.join(shots, 'lan-consent-390-light.png'), animations:'disabled'});
   assert.deepEqual(state.errors, []);
-  if (state.consoleErrors.length) console.error('Failed responses:', state.failedResponses);
-  assert.deepEqual(state.consoleErrors, []);
+  // The bare test daemon has no lock service or support choices; those loads fail on every page load.
+  const unrelated = /\/api\/locks$|\/support\/choices$/;
+  const unexpected = state.failedResponses.filter(item => !unrelated.test(item));
+  if (unexpected.length) console.error('Failed responses:', unexpected);
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(state.consoleErrors.filter(msg => !msg.startsWith('Failed to load resource:')), []);
   await Promise.all([reference.close(), voiceRef.close(), actual.close()]);
   console.log('Captured Account, Voice, and approved mockups at 1280px and 390px, dark and light, plus LAN consent.');
 }

@@ -10,6 +10,9 @@ import type { CompanionIntentStep, MixerLayer, MixerState } from "./types.ts";
 /** Subset of a classic runner beat or intent step needed to build a MixerState. */
 export type LegacyBeat = Partial<Pick<CompanionIntentStep, "clip" | "gesture" | "pose" | "expression" | "gaze">> & {
   seq?: number;
+  section?: string;
+  overlay?: string;
+  overlaySeq?: number;
 };
 
 /**
@@ -26,11 +29,16 @@ export type LegacyClipResolution =
 
 export type LegacyClipResolver = (beat: LegacyBeat) => LegacyClipResolution;
 
+/** Reserved host overlay id; script overlays with this id must be filtered before merging. */
+export const DIRECTED_OVERLAY_ID = "directed";
+
 export interface LegacyBeatOptions {
   /** Monotonic trigger sequence to re-trigger the same clip key. */
   seq?: number;
   /** Optional passive sentinel clip key when the beat resolves no action clip. */
   passiveClip?: string | null;
+  /** Explicit live-pack overlay lookup. Absent or falsy resolution omits the overlay. */
+  resolveOverlay?: (key: string) => string | null | undefined;
 }
 
 function nonEmpty(value: unknown): string | undefined {
@@ -81,10 +89,22 @@ export function adaptLegacyBeat(
 
   if (baseClip) {
     const base: MixerLayer = { clip: baseClip };
+    const section = nonEmpty(beat?.section);
+    if (section) base.section = section;
     if (baseLoop !== undefined) base.loop = baseLoop;
     const seq = baseSeq ?? validSeq(beat?.seq) ?? validSeq(options?.seq);
     if (seq !== undefined) base.seq = seq;
     state.base = base;
+  }
+
+  const overlayKey = nonEmpty(beat?.overlay);
+  const overlayClip = overlayKey ? nonEmpty(options?.resolveOverlay?.(overlayKey)) : undefined;
+  if (overlayClip) {
+    const overlay: MixerLayer & { id: string } = { id: DIRECTED_OVERLAY_ID, clip: overlayClip };
+    // Invalid (including negative) overlay sequences are omitted, matching base seq.
+    const seq = validSeq(beat?.overlaySeq);
+    if (seq !== undefined) overlay.seq = seq;
+    state.overlays = [overlay];
   }
 
   const expression = nonEmpty(beat?.expression);

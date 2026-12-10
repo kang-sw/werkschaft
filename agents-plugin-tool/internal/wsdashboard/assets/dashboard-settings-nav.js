@@ -5,10 +5,10 @@
   "use strict";
   // item: [section id, optional nav-label key]; no label key means the section's own title.
   var groups = [
+    {id: "account-auth", label: "js.settings.nav.account_auth", items: [["account"], ["voice"]]},
+    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["tiers"], ["tier_routing"], ["agents"]]},
     {id: "workflow", label: "js.settings.nav.workflow", items: [["workflow"], ["execution"], ["compaction"], ["review"], ["prompts"]]},
     {id: "appearance", label: "js.settings.nav.appearance", items: [["appearance"], ["scenery"]]},
-    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["tiers"], ["tier_routing"], ["agents"]]},
-    {id: "account-auth", label: "js.settings.nav.account_auth", items: [["account"], ["voice"]]},
     {id: "companion", label: "js.settings.nav.companion", items: [
       ["companion", "js.settings.nav.companion_general"], ["companion_avatars"], ["companion_soul"]
     ]},

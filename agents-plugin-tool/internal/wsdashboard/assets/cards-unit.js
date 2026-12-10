@@ -582,6 +582,7 @@
     if (lmenuEl && lmenuEl.getAttribute("data-card") === this.id) closeCardMenu(false);
     cards.splice(i, 1);
     this.disposed = true;
+    viewClose(this);
     if (this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }

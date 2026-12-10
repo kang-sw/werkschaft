@@ -407,9 +407,9 @@ func TestCompanionAllowedIDsCustomCatalogAndQuipClamp(t *testing.T) {
 
 	longQuip := strings.Repeat("가", CompanionQuipMaxRunes+25)
 	reply := `{"gesture":"bow_deep","expression":"happy","quip":"` + longQuip + `","ttl_ms":4000}`
-	cmd, ok := parseCompanionReply(reply, allowed)
-	if !ok {
-		t.Fatal("parseCompanionReply rejected custom action bow_deep")
+	cmd, outcome := parseCompanionDirectorReply(reply, allowed, nil)
+	if outcome != companionDirectorCommand {
+		t.Fatal("parseCompanionDirectorReply rejected custom action bow_deep")
 	}
 	if cmd.Gesture != "bow_deep" || cmd.Expression != "happy" {
 		t.Fatalf("parsed cmd = %+v, want gesture=bow_deep expression=happy", cmd)
@@ -418,7 +418,7 @@ func TestCompanionAllowedIDsCustomCatalogAndQuipClamp(t *testing.T) {
 		t.Fatalf("clamped quip runes = %d, want %d", got, CompanionQuipMaxRunes)
 	}
 
-	prompt := companionPromptWithCatalog(companionTriggerUserMessage, &CompanionPersona{Name: "Luna", Voice: "Warm"}, "ko", allowed, catalog, "turn: active")
+	prompt := companionDirectorPrompt(companionTriggerUserMessage, &CompanionPersona{Name: "Luna", Voice: "Warm"}, "ko", allowed, companionDirectorTestCatalog(catalog), "", "turn: active")
 	if !strings.Contains(prompt, "bow_deep: A polite deep bow") {
 		t.Fatalf("prompt missing custom action catalog description:\n%s", prompt)
 	}

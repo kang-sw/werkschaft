@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -36,6 +37,10 @@ func (cat companionClipV2Catalog) owns(key string) bool {
 }
 
 func parseCompanionClipV2Entry(raw json.RawMessage, sentinel string) (companionClipEntry, error) {
+	return parseCompanionClipV2EntryWarn(raw, sentinel, &companionClipWarnings{})
+}
+
+func parseCompanionClipV2EntryWarn(raw json.RawMessage, sentinel string, warn *companionClipWarnings) (companionClipEntry, error) {
 	var entry companionClipEntry
 	obj, err := parseCompanionObject(raw)
 	if err != nil {
@@ -73,6 +78,9 @@ func parseCompanionClipV2Entry(raw json.RawMessage, sentinel string) (companionC
 			return entry, fmt.Errorf("duration_s must be between %g and %g", companionClipDurationMin, float64(clipV2MaxTime))
 		}
 		entry.Duration = &duration
+	}
+	if sentinel == "" {
+		entry.Tags = companionClipV2Tags(obj["tags"], entry.Key, warn)
 	}
 	entry.Kind = companionClipV2Schema
 	entry.File = companionClipV2File(entry.Key)
@@ -128,7 +136,7 @@ func parseCompanionClipV2Catalog(manifest companionObject, warn *companionClipWa
 			if i >= companionActionsMax {
 				continue
 			}
-			entry, err := parseCompanionClipV2Entry(item, "")
+			entry, err := parseCompanionClipV2EntryWarn(item, "", warn)
 			switch {
 			case err != nil:
 				warn.add("clips_v2.actions[%d]: %s; dropped", i, err)
@@ -155,4 +163,35 @@ func companionClipV2Loop(data []byte) bool {
 	_ = json.Unmarshal(data, &fields)
 	loop := strings.TrimSpace(string(fields.Loop))
 	return loop == "true" || strings.HasPrefix(loop, "[")
+}
+
+var companionClipTagID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
+
+// Tags are cosmetic metadata: malformed tags never disable an action.
+// Sentinel tags are intentionally ignored.
+func companionClipV2Tags(raw json.RawMessage, key string, warn *companionClipWarnings) []string {
+	if raw == nil {
+		return nil
+	}
+	var items []json.RawMessage
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &items) != nil {
+		warn.add("clips_v2.actions.%s: tags must be an array; dropped", key)
+		return nil
+	}
+	var tags []string
+	seen := map[string]bool{}
+	for i, item := range items {
+		var tag string
+		if json.Unmarshal(item, &tag) != nil || !companionClipTagID.MatchString(tag) {
+			warn.add("clips_v2.actions.%s: tag %q invalid; dropped", key, string(item))
+		} else if seen[tag] {
+			warn.add("clips_v2.actions.%s: duplicate tag %q; dropped", key, tag)
+		} else if i >= 8 {
+			warn.add("clips_v2.actions.%s: tag %q past 8; dropped", key, tag)
+		} else {
+			tags = append(tags, tag)
+			seen[tag] = true
+		}
+	}
+	return tags
 }

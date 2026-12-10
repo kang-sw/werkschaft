@@ -26,16 +26,17 @@ func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func
 }
 
 type companionRunnerHooks struct {
-	sessionRecords     *mcp.SessionRecordCaches
-	endpoint           wsdashboard.EndpointProvider
-	registrationLookup func(string, string) (wsdashboard.Registration, bool)
-	remote             *remoteMailbox
-	nativeAutoOptions  func(wsdashboard.ProxyHello) mcp.ServerOptions
-	onTurnEnd          func(role, replyID, wsKey, status, errText string)
-	onActivity         func(role, replyID, wsKey string)
-	onFilesWritten     func(role, replyID, wsKey string)
-	studioContext      func(replyID string) string
-	onClose            func(role, replyID, wsKey, reason string)
+	sessionRecords        *mcp.SessionRecordCaches
+	endpoint              wsdashboard.EndpointProvider
+	registrationLookup    func(string, string) (wsdashboard.Registration, bool)
+	sessionAddressContext func(string, string, string) (string, string, string)
+	remote                *remoteMailbox
+	nativeAutoOptions     func(wsdashboard.ProxyHello) mcp.ServerOptions
+	onTurnEnd             func(role, replyID, wsKey, status, errText string)
+	onActivity            func(role, replyID, wsKey string)
+	onFilesWritten        func(role, replyID, wsKey string)
+	studioContext         func(replyID string) string
+	onClose               func(role, replyID, wsKey, reason string)
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
@@ -196,6 +197,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionActivity:     companion.onActivity,
 		OnCompanionFilesWritten: companion.onFilesWritten,
 		CompanionStudioContext:  companion.studioContext,
+		SessionAddressContext:   companion.sessionAddressContext,
 		OnCompanionClose:        companion.onClose,
 		OnRevokeDaemonGrants:    onRevokeDaemonGrants,
 		OnLeadBusy:              alarms.onLeadBusy,

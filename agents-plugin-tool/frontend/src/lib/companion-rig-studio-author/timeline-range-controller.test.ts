@@ -294,11 +294,11 @@ test("start-marked preview follows the playhead in either direction", () => {
   assert.equal(root.hidden, false);
   assert.equal(root.dataset.state, "start-marked");
   assert.equal(start.style.left, "50.000%");
-  assert.equal(span.style.width, "0.000%");
+  assert.equal(span.style.transform, "translateX(50.000%) scaleX(0.00000)");
   f.at(1.5);
-  assert.deepEqual([span.style.left, span.style.width], ["50.000%", "25.000%"]);
+  assert.equal(span.style.transform, "translateX(50.000%) scaleX(0.25000)");
   f.at(0.5);
-  assert.deepEqual([span.style.left, span.style.width], ["25.000%", "25.000%"]);
+  assert.equal(span.style.transform, "translateX(25.000%) scaleX(0.25000)");
   assert.equal(start.style.left, "50.000%");
 });
 
@@ -309,7 +309,7 @@ test("confirmed overlay places pins, span and hint by percent of duration", () =
     const root = f.overlay(host)!;
     assert.equal(root.dataset.state, "range-confirmed");
     assert.equal(root.dataset.busy, "false");
-    assert.deepEqual([f.part(host, "rsa-range-span").style.left, f.part(host, "rsa-range-span").style.width], ["25.000%", "50.000%"]);
+    assert.equal(f.part(host, "rsa-range-span").style.transform, "translateX(25.000%) scaleX(0.50000)");
     assert.equal(f.part(host, "rsa-range-pin", "start").style.left, "25.000%");
     assert.equal(f.part(host, "rsa-range-pin", "end").style.left, "75.000%");
     assert.equal(f.part(host, "rsa-range-hint").style.left, "50.000%");
@@ -366,4 +366,31 @@ test("dispose removes the key listener and overlays", () => {
   assert.equal(f.overlay(f.area), undefined);
   f.at(1);
   assert.equal(f.overlay(f.track), undefined);
+});
+
+test("unchanged start-marked playback frames do not rewrite span layout", () => {
+  const f = fixture();
+  f.at(0.5); f.fire("KeyS"); f.at(1);
+  counter.writes = 0;
+  for (let i = 0; i < 20; i++) f.at(1);
+  assert.equal(counter.writes, 0);
+  for (const host of [f.track, f.area]) {
+    assert.equal(f.part(host, "rsa-range-span").style.transform, "translateX(25.000%) scaleX(0.25000)");
+  }
+});
+
+test("moving start-marked frames only mutate the span transform", () => {
+  const f = fixture();
+  f.at(0.5); f.fire("KeyS");
+  for (const time of [0.75, 1, 1.5, 0.25]) {
+    counter.writes = 0;
+    f.at(time);
+    assert.equal(counter.writes, 2, "one transform update per surface");
+    for (const host of [f.track, f.area]) {
+      const span = f.part(host, "rsa-range-span");
+      assert.equal(span.style.left, undefined);
+      assert.equal(span.style.width, undefined);
+      assert.ok(span.style.transform!.startsWith("translateX("));
+    }
+  }
 });

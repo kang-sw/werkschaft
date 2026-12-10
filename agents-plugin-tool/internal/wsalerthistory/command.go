@@ -65,7 +65,7 @@ func cloneEntry(e Entry) Entry {
 	return e
 }
 
-const commandColumns = ",cmd_json,cmd_status,cmd_exec_id,cmd_exit_code,cmd_error,cmd_executed_at,open_gen,worktree_root"
+const commandColumns = ",cmd_json,cmd_status,cmd_exec_id,cmd_exit_code,cmd_error,cmd_executed_at,open_gen,worktree_root,dispatched_daemon_epoch,dispatched_compaction_count"
 
 // Schema 1 readers use explicit columns and UPDATE only their own fields.
 // Additive defaults preserve new state across a downgrade without a T3 bump.
@@ -90,6 +90,8 @@ func ensureExtensions(ctx context.Context, tx *sql.Tx) error {
 	}
 	for _, col := range []struct{ name, typ string }{
 		{"cmd_json", "TEXT NOT NULL DEFAULT ''"}, {"cmd_status", "TEXT NOT NULL DEFAULT ''"}, {"cmd_exec_id", "TEXT NOT NULL DEFAULT ''"}, {"cmd_exit_code", "INTEGER"}, {"cmd_error", "TEXT NOT NULL DEFAULT ''"}, {"cmd_executed_at", "TEXT NOT NULL DEFAULT ''"}, {"open_gen", "INTEGER NOT NULL DEFAULT 0"}, {"worktree_root", "TEXT NOT NULL DEFAULT ''"},
+		// The dispatch-time compaction window; a legacy row reads as unavailable.
+		{"dispatched_daemon_epoch", "TEXT NOT NULL DEFAULT ''"}, {"dispatched_compaction_count", "INTEGER NOT NULL DEFAULT -1"},
 	} {
 		if !have[col.name] {
 			if _, err = tx.ExecContext(ctx, "ALTER TABLE alert_history ADD COLUMN "+col.name+" "+col.typ); err != nil {
@@ -145,6 +147,38 @@ func commandJSON(c *Command) string {
 // for the one async exec-id publication. Restart recovery advances beyond both
 // without an extra WAL write for conversion.
 func nextCommandRevision(revision uint64) uint64 { return (revision/2 + 1) * 2 }
+
+// Lookup returns a private copy of live entry alertID from the published
+// snapshot: no writer lock, no SQLite read.
+func (s *Store) Lookup(alertID string) (Entry, bool) {
+	return s.find(func(e *Entry) bool { return e.AlertID == alertID })
+}
+
+// CommandByExec returns a private copy of the live command entry whose run
+// published exec job execID (at conversion in RAM, or with its durable
+// completion), from the published snapshot: no writer lock, no SQLite read.
+// It is the hot-path lookup of an exec completion notice, so it must stay
+// memory-only.
+func (s *Store) CommandByExec(execID string) (Entry, bool) {
+	if execID == "" {
+		return Entry{}, false
+	}
+	return s.find(func(e *Entry) bool { return e.Command != nil && e.Command.ExecID == execID })
+}
+
+func (s *Store) find(match func(*Entry) bool) (Entry, bool) {
+	snap := s.published.Load()
+	if snap == nil {
+		return Entry{}, false
+	}
+	now := s.clock()
+	for i := range snap.Entries {
+		if e := &snap.Entries[i]; match(e) && !expired(*e, now) {
+			return cloneEntry(*e), true
+		}
+	}
+	return Entry{}, false
+}
 
 var ErrCommandConflict = errors.New("command is no longer pending")
 var ErrCommandUnknown = errors.New("unknown alert command")

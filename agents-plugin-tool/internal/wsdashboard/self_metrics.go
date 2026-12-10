@@ -1,0 +1,268 @@
+package wsdashboard
+
+import (
+	"net/http"
+	"os"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsauditstore"
+	"github.com/kang-sw/devenv/internal/wsostelemetry"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+const SelfMetricsPath = "/api/self/metrics"
+
+type selfMetricsManager struct {
+	mu          sync.Mutex
+	sampler     *wsostelemetry.SelfSampler
+	clock       lockMetricsClock
+	audit       func() wsauditstore.Counters
+	pid, numCPU int
+	startedAt   time.Time
+	done        chan struct{}
+	closed      bool
+}
+
+func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditstore.Counters, clock lockMetricsClock) *selfMetricsManager {
+	m := &selfMetricsManager{clock: clock, audit: audit, pid: os.Getpid(), numCPU: runtime.NumCPU(), startedAt: clock.now(), done: make(chan struct{})}
+	m.sampler = wsostelemetry.NewSelfSampler(wsostelemetry.SelfSources{Collector: c, Counters: func() wsostelemetry.SelfCounters {
+		out := wsostelemetry.SelfCounters{FileIOTotal: uint64(wsstate.FileIOTotal())}
+		if audit != nil {
+			a := audit()
+			out.AuditRetentionPasses, out.AuditRingReloads = a.RetentionPasses, a.RingReloads
+		}
+		return out
+	}}, wsostelemetry.RingBucket, wsostelemetry.RingCapacity)
+	return m
+}
+
+func (m *selfMetricsManager) run(stop <-chan struct{}) {
+	defer close(m.done)
+	defer m.close()
+	select {
+	case <-stop:
+		return
+	default:
+	}
+	m.sampler.Sample(m.clock.now())
+	timer := m.clock.timer(wsostelemetry.RingBucket)
+	defer timer.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-timer.C():
+			// Shutdown wins over a tick already queued when stop was closed.
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			m.sampler.Sample(m.clock.now())
+			timer.Reset(wsostelemetry.RingBucket)
+		}
+	}
+}
+
+func (m *selfMetricsManager) close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.closed {
+		m.closed = true
+		_ = m.sampler.Close()
+	}
+}
+
+type selfMetricsCapabilities struct {
+	OSCPU       bool   `json:"os_cpu"`
+	OSIOOps     bool   `json:"os_io_ops"`
+	OSIOOther   bool   `json:"os_io_other"`
+	OSIOBytes   bool   `json:"os_io_bytes"`
+	IOBytesKind string `json:"io_bytes_kind"`
+	RSS         bool   `json:"rss"`
+	Audit       bool   `json:"audit"`
+}
+type selfMetricsTotals struct {
+	FileIOTotal          int64  `json:"file_io_total"`
+	AuditRetentionPasses uint64 `json:"audit_retention_passes"`
+	AuditRingReloads     uint64 `json:"audit_ring_reloads"`
+	AuditScanErrors      uint64 `json:"audit_scan_errors"`
+	AuditDropped         uint64 `json:"audit_dropped"`
+}
+type selfMetricsSite struct {
+	Site  string `json:"site"`
+	Count int64  `json:"count"`
+}
+type selfMetricsSubsystems struct {
+	Streams  map[string]int64 `json:"streams"`
+	Sessions map[string]int64 `json:"sessions"`
+	Tracker  map[string]int64 `json:"tracker"`
+}
+type selfMetricsCurrent struct {
+	TS                   int64                 `json:"ts_ms"`
+	CPUPct               float64               `json:"cpu_pct"`
+	IOReadOpsS           float64               `json:"io_read_ops_s"`
+	IOWriteOpsS          float64               `json:"io_write_ops_s"`
+	IOOtherOpsS          float64               `json:"io_other_ops_s"`
+	IOReadBytesS         float64               `json:"io_read_bytes_s"`
+	IOWriteBytesS        float64               `json:"io_write_bytes_s"`
+	IOOtherBytesS        float64               `json:"io_other_bytes_s"`
+	RSSBytes             uint64                `json:"rss_bytes"`
+	HeapAllocBytes       uint64                `json:"heap_alloc_bytes"`
+	Goroutines           uint64                `json:"goroutines"`
+	WSFileIOOpsS         float64               `json:"ws_file_io_ops_s"`
+	AuditRetentionPasses uint64                `json:"audit_retention_passes"`
+	AuditRingReloads     uint64                `json:"audit_ring_reloads"`
+	Totals               selfMetricsTotals     `json:"totals"`
+	TopFileIOSites       []selfMetricsSite     `json:"top_file_io_sites"`
+	Subsystems           selfMetricsSubsystems `json:"subsystems"`
+}
+
+// selfMetricsResponse reports all process I/O attributed by the OS, including
+// HTTP/SSE sockets and pipes. ws_file_io_ops_s and top_file_io_sites are the
+// file-only signal. cpu_pct is single-core percent (100 = one busy core);
+// num_cpu gives the logical CPU count. capabilities.io_bytes_kind is
+// "transfer", "storage", or "" when byte accounting is unavailable.
+type selfMetricsResponse struct {
+	PID              int                             `json:"pid"`
+	NumCPU           int                             `json:"num_cpu"`
+	StartedAt        string                          `json:"started_at"`
+	SampleIntervalMS int64                           `json:"sample_interval_ms"`
+	Window           string                          `json:"window"`
+	Capabilities     selfMetricsCapabilities         `json:"capabilities"`
+	Current          selfMetricsCurrent              `json:"current"`
+	Series           []wsostelemetry.SelfSeriesPoint `json:"series"`
+}
+
+func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !localViewer(r) {
+		lockError(w, http.StatusForbidden, "forbidden", "")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		lockError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	if crossSiteFetch(r) || r.Header.Get("Origin") != "" && !sameOrigin(r) {
+		w.Header().Set("Allow", "GET, HEAD")
+		lockError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	name := r.URL.Query().Get("window")
+	window, ok := wsostelemetry.ParseWindow(name)
+	if !ok {
+		lockError(w, http.StatusBadRequest, "bad_window", "")
+		return
+	}
+	if name == "" {
+		name = "1h"
+	}
+	maxPoints := 240
+	if raw := r.URL.Query().Get("max_points"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			lockError(w, http.StatusBadRequest, "bad_max_points", "")
+			return
+		}
+		maxPoints = max(10, min(wsostelemetry.SeriesMaxPoints, n))
+	}
+	m := d.selfMetrics
+	if m == nil {
+		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
+		return
+	}
+	// m.mu guards only the closed flag and the sampler reads. The audit,
+	// file-I/O and subsystem computation and the client write run unlocked:
+	// a slow reader must not hold the mutex across its body write, or
+	// close() (and daemon shutdown) would wait on client throughput.
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
+		return
+	}
+	if r.Method == http.MethodHead {
+		m.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	s, _ := m.sampler.Latest()
+	caps := m.sampler.Capabilities()
+	series := m.sampler.Window(m.clock.now(), window, maxPoints)
+	m.mu.Unlock()
+	a := wsauditstore.Counters{}
+	if m.audit != nil {
+		a = m.audit()
+	}
+	files := wsstate.FileIOCounters()
+	current := selfMetricsCurrent{
+		TS: s.TS, CPUPct: tenth(s.CPUPct),
+		IOReadOpsS: tenth(s.IOReadOpsS), IOWriteOpsS: tenth(s.IOWriteOpsS), IOOtherOpsS: tenth(s.IOOtherOpsS),
+		IOReadBytesS: tenth(s.IOReadBytesS), IOWriteBytesS: tenth(s.IOWriteBytesS), IOOtherBytesS: tenth(s.IOOtherBytesS),
+		RSSBytes: s.RSSBytes, HeapAllocBytes: s.HeapAllocBytes, Goroutines: s.Goroutines, WSFileIOOpsS: tenth(s.WSFileIOOpsS),
+		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
+		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
+		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),
+	}
+	for i := range series {
+		p := &series[i]
+		p.CPUPct, p.CPUPctMax = tenth(p.CPUPct), tenth(p.CPUPctMax)
+		p.IOReadOpsS, p.IOWriteOpsS, p.IOOtherOpsS = tenth(p.IOReadOpsS), tenth(p.IOWriteOpsS), tenth(p.IOOtherOpsS)
+		p.IOOpsSMax = tenth(p.IOOpsSMax)
+		p.IOReadBytesS, p.IOWriteBytesS = tenth(p.IOReadBytesS), tenth(p.IOWriteBytesS)
+		p.WSFileIOOpsS, p.WSFileIOOpsSMax = tenth(p.WSFileIOOpsS), tenth(p.WSFileIOOpsSMax)
+	}
+	writeJSON(w, http.StatusOK, selfMetricsResponse{
+		PID: m.pid, NumCPU: m.numCPU, StartedAt: m.startedAt.UTC().Format(time.RFC3339),
+		SampleIntervalMS: wsostelemetry.RingBucket.Milliseconds(), Window: name,
+		Capabilities: selfMetricsCapabilities{caps.OSCPU, caps.OSIOOps, caps.OSIOOther, caps.OSIOBytes, caps.IOBytesKind, caps.RSS, m.audit != nil},
+		Current:      current, Series: series,
+	})
+}
+
+func selfMetricsTopSites(counters map[string]int64) []selfMetricsSite {
+	sites := make([]selfMetricsSite, 0)
+	for site, count := range counters {
+		if strings.HasPrefix(site, "file_io_site:") {
+			sites = append(sites, selfMetricsSite{site, count})
+		}
+	}
+	sort.Slice(sites, func(i, j int) bool {
+		if sites[i].Count != sites[j].Count {
+			return sites[i].Count > sites[j].Count
+		}
+		return sites[i].Site < sites[j].Site
+	})
+	if len(sites) > 20 {
+		sites = sites[:20]
+	}
+	return sites
+}
+
+func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
+	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}}
+	if d.stats != nil {
+		out.Streams = d.stats.snapshot()
+		out.Streams["snapshot_cache_hits"], out.Streams["snapshot_cache_misses"] = d.snapshots.Counts()
+	}
+	if c, ok := d.source.(CounterSource); ok {
+		if v := c.Counters(); v != nil {
+			out.Sessions = v
+		}
+	}
+	if c, ok := d.tracker.(CounterSource); ok {
+		if v := c.Counters(); v != nil {
+			out.Tracker = v
+		}
+	}
+	return out
+}

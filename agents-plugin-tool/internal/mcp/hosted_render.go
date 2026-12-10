@@ -118,8 +118,16 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	}
 	// A render may start the session-start tracker check (a background
 	// fetch); the server is released once that settles, without holding up
-	// the caller.
-	release := func() { go func() { s.tracker.checks.Wait(); s.Close() }() }
+	// the caller. The release is tracked so shutdown and test cleanup can
+	// drain it (DrainBackground).
+	release := func() {
+		hostedRenderReleases.add()
+		go func() {
+			defer hostedRenderReleases.done()
+			s.tracker.checks.Wait()
+			s.Close()
+		}()
+	}
 	if _, ok := s.sessions.lookup(key); !ok {
 		release()
 		return nil, nil, fmt.Errorf("session key %q has no record", key)

@@ -242,9 +242,16 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 	// outlive this daemon before its acknowledgement reaches the runner.
 	// Text is the labeled steer the child's taken messages match; Mail
 	// keeps Drain's text for a requeue (steeredReport.requeued).
+	clean := text
+	text = c.steerWithDirective(text, nil)
+	ambientID := newReportID()
+	c.compactionAmbientSteerQueued(ambientID)
 	c.steerSeq++
 	seq := c.steerSeq
-	steered := steeredReport{Text: text, Seq: seq}
+	steered := steeredReport{Text: text, Seq: seq, AmbientID: ambientID}
+	if text != clean {
+		steered.Clean = clean
+	}
 	steered.Mail = m.Text
 	c.steered = append(c.steered, steered)
 	c.saveSteered()
@@ -255,6 +262,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		err = checkoutReleasedRefusal(refusedBy)
 	}
 	if err != nil {
+		c.dropAmbientSteer(ambientID)
 		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
 		c.saveSteered()
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)

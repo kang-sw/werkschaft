@@ -197,9 +197,55 @@
   opacity: .58;
   transition: opacity .12s;
 }
+/* Slot rows: aligned 2-column actions (Refresh login | Rename + Remove / Re-verify) */
+.acc-row-act.acc-act-cols {
+  display: grid;
+  grid-template-columns: minmax(118px, max-content) minmax(124px, max-content);
+  gap: 4px;
+  opacity: .86;
+}
+.acc-act-primary,
+.acc-act-secondary { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
 .acc-row:hover .acc-row-act,
 .acc-row:focus-within .acc-row-act,
-.acc-row.is-active .acc-row-act { opacity: 1; }
+.acc-row.is-active .acc-row-act,
+.acc-row.is-drawer-open .acc-row-act { opacity: 1; }
+.acc-row.is-drawer-open {
+  background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-card));
+  box-shadow: inset 2.5px 0 0 var(--wb-primary);
+}
+
+/* Per-harness add footer */
+.acc-add-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-fg) 2.5%, transparent);
+}
+.acc-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font: 700 12px/1.35 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .1s, color .1s;
+}
+.acc-add-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.acc-add-btn.primary-subtle { background: color-mix(in srgb, var(--wb-primary) 10%, transparent); color: var(--wb-primary); }
+.acc-add-btn.primary-subtle:hover:not(:disabled),
+.acc-add-btn.primary-subtle.is-open { background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card)); }
+.acc-add-btn.secondary-subtle { background: transparent; color: var(--wb-muted-fg); }
+.acc-add-btn.secondary-subtle:hover:not(:disabled),
+.acc-add-btn.secondary-subtle.is-open { background: var(--wb-muted); color: var(--wb-fg); }
+.acc-add-btn:disabled { opacity: .45; pointer-events: none; }
 
 .acc-empty-row {
   display: flex;
@@ -241,6 +287,7 @@
   letter-spacing: .02em;
   white-space: nowrap;
 }
+.acc-tag.pri { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 
 /* Borderless low-noise action buttons + 1.5s hold-to-confirm bar */
 .acc-ab {
@@ -270,6 +317,7 @@
 .acc-ab.warn { color: var(--wb-warn-ink); font-weight: 700; }
 .acc-ab.warn:hover { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-warn-ink); }
 .acc-ab.danger:hover { background: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card)); color: var(--wb-fail); }
+.acc-ab.is-selected { background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); color: var(--wb-primary); }
 .acc-ab[disabled] { opacity: .45; pointer-events: none; }
 
 .acc-ab.d-hold-btn::before {
@@ -352,7 +400,41 @@
   gap: 9px;
   min-width: 0;
 }
-.acc-dr-t { font-size: 12px; font-weight: 800; color: var(--wb-fg); }
+.acc-dr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acc-dr-t {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+.acc-dr-act { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.acc-mode-grid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.acc-mode-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.acc-mode-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--wb-primary-fg) 18%, transparent);
+  color: inherit;
+}
 .acc-dr-foot {
   display: flex;
   align-items: center;
@@ -802,6 +884,7 @@
   .acc-row { flex-wrap: wrap; }
   .acc-lead { min-width: auto; }
   .acc-row-act { opacity: 1; flex-wrap: wrap; }
+  .acc-row-act.acc-act-cols { display: flex; width: 100%; justify-content: flex-end; }
   .acc-subset { margin-left: 0; flex-wrap: wrap; }
   .acc-bin-res, .acc-bin-msg, .acc-bin-custom { padding-left: 0; }
   .account-ep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

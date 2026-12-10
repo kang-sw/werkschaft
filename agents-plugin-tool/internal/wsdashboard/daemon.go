@@ -291,8 +291,8 @@ type DaemonOptions struct {
 	slotLoginCmd func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	// slotSignInTimeout overrides the slot login timeout in tests.
 	slotSignInTimeout time.Duration
-	// harnessAuthCmd replaces the single-account harness auth CLI binary/args in tests.
-	harnessAuthCmd func(harness string) (string, []string, error)
+	// harnessAuthCmd replaces the default-account harness auth CLI binary/args per login mode in tests.
+	harnessAuthCmd func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	// harnessAuthTimeout overrides the single-account harness auth timeout in tests.
 	harnessAuthTimeout time.Duration
 	// piLoginTimeout overrides the max ephemeral Pi PTY login timeout in tests.
@@ -547,7 +547,7 @@ type Daemon struct {
 	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)
 	slotSignInTimeout         time.Duration
 	harnessAuth               harnessAuthManager
-	harnessAuthCmd            func(harness string) (string, []string, error)
+	harnessAuthCmd            func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	harnessAuthTimeout        time.Duration
 	piRuntime                 *wspiruntime.Manager
 	onPiRuntimeChanged        func()
@@ -758,6 +758,7 @@ type Daemon struct {
 	holderTrace holderTrace
 	// lockMetrics owns local host handles, history, and the joined sampler loop.
 	lockMetrics *lockMetricsManager
+	selfMetrics *selfMetricsManager
 	// terminals are the shells on holder PTYs the session pages show, nil
 	// unless the holder manager can host them (terminals.go); shell picks a
 	// new one's shell.

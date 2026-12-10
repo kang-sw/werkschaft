@@ -275,9 +275,9 @@ func TestParseCompanionReply(t *testing.T) {
 		{"array", `[{"quip":"hi"}]`, CompanionCommand{}, false},
 		{"empty", ``, CompanionCommand{}, false},
 	} {
-		got, ok := parseCompanionReply(tc.reply, allowed)
-		if ok != tc.ok || got != tc.want {
-			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, ok, tc.want, tc.ok)
+		got, outcome := parseCompanionDirectorReply(tc.reply, allowed, nil)
+		if (outcome == companionDirectorCommand) != tc.ok || got != tc.want {
+			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, outcome, tc.want, tc.ok)
 		}
 	}
 }
@@ -885,8 +885,8 @@ func TestCompanionDirectorArmGesturesRequirePackExposure(t *testing.T) {
 		if !slices.Contains(allowed["gesture"], key) {
 			t.Fatalf("declared action %s missing", key)
 		}
-		cmd, ok := parseCompanionReply(`{"gesture":"`+key+`"}`, allowed)
-		if !ok || cmd.Gesture != key {
+		cmd, outcome := parseCompanionDirectorReply(`{"gesture":"`+key+`"}`, allowed, nil)
+		if outcome != companionDirectorCommand || cmd.Gesture != key {
 			t.Fatalf("declared action %s rejected: %+v", key, cmd)
 		}
 	}

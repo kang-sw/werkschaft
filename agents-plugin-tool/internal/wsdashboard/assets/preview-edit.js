@@ -218,6 +218,11 @@
         syncHeaderState(st);
         return;
       }
+      if (!st.lastAnswer || st.lastAnswer.sha256 !== j.sha256) {
+        st.needsPreviewRefresh = true;
+        st.mdDraftFor = null;
+        st.mdDraftHtml = null;
+      }
       st.baseText = j.raw_text;
       st.draftText = j.raw_text;
       st.sha256 = j.sha256 || "";
@@ -600,8 +605,9 @@
     var card = globalPreviews[i], next = normGlobalData(data);
     if (isCardEditing(card)) return false;
     if (!next.path || (next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
-    resetPreviewScroll(card, next);
+    var seed = resetPreviewScroll(card, next);
     card.data = next;
+    if (seed) restoreView(card, seed);
     card._globalEpoch = (card._globalEpoch || 0) + 1;
     load(card);
     return true;
@@ -648,7 +654,7 @@
       answers = new WeakMap();
       hooks = {};
     },
-    viewState: viewState, restoreView: restoreView, resumeView: resumeView,
+    viewState: viewState, restoreView: restoreView, resumeView: resumeView, targetKey: previewKeyNoLine,
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
@@ -698,11 +704,11 @@
           view._previewClosed = false;
           var carried = current && current.path === p && !o?.line && previewKeyNoLine(view.data) === previewKeyNoLine({path:p, root:o && o.root}) ? viewState(view) : null;
           current = { path: p, options: o || {} };
-          resetPreviewScroll(view, { path: p, root: o && o.root });
+          var seed = resetPreviewScroll(view, { path: p, root: o && o.root, line: o && o.line });
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
           if (o && o.line) view.data.line = o.line;
-          restoreView(view, o && o.scrollTop != null ? o : carried);
+          restoreView(view, o && o.scrollTop != null ? o : carried || seed);
           if (o && o.zoom > 0) {
             view._previewZoomKey = previewKey(view.data);
             view._previewZoom = normPreviewZoom(o.zoom);
@@ -812,8 +818,9 @@
               return;
             }
             if (o.keep) promote(card);
-            resetPreviewScroll(card, data);
+            var seed = resetPreviewScroll(card, data);
             card.data = data;
+            if (seed) restoreView(card, seed);
             card.save();
             if (card.preview && !isDocked(card)) card.bump(o.origin);
             load(card);
@@ -822,8 +829,9 @@
           return card;
         }
         if (o.keep) promote(card);
-        resetPreviewScroll(card, data);
+        var seed = resetPreviewScroll(card, data);
         card.data = data;
+        if (seed) restoreView(card, seed);
         card.save();
         if (card.preview && !isDocked(card)) card.bump(o.origin);
         load(card);
@@ -835,16 +843,18 @@
               answers.delete(data);
               return;
             }
-            resetPreviewScroll(card, data);
+            var seed = resetPreviewScroll(card, data);
             card.data = data;
+            if (seed) restoreView(card, seed);
             card.bump(o.origin);
             load(card);
             finishOpen(card);
           });
           return card;
         }
-        resetPreviewScroll(card, data);
+        var seed = resetPreviewScroll(card, data);
         card.data = data;
+        if (seed) restoreView(card, seed);
         card.bump(o.origin);
         load(card);
       } else {

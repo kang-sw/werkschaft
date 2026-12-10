@@ -477,6 +477,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 	}
 
 	// RenderHostedRestoreBundle reads the updated agenda.
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bundle, err := RenderHostedRestoreBundle(os.Environ(), root, HostedRender{Harness: wsagent.BackendClaude}, key, "compaction", nil)
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle: %v", err)
@@ -543,14 +544,12 @@ func TestCompactAgendaUpdatesValidationAtomic(t *testing.T) {
 		{name: "empty key", args: map[string]any{"agenda_updates": map[string]any{"": map[string]any{"value": 1}}}},
 		{name: "whitespace key", args: map[string]any{"agenda_updates": map[string]any{"   ": map[string]any{"value": 1}}}},
 		{name: "post-trim duplicate key", args: map[string]any{"agenda_updates": map[string]any{"dup": map[string]any{"value": 1}, " dup ": map[string]any{"value": 2}}}},
-		{name: "non-object entry string", args: map[string]any{"agenda_updates": map[string]any{"k": "raw"}}},
-		{name: "non-object entry array", args: map[string]any{"agenda_updates": map[string]any{"k": []any{1}}}},
 		{name: "missing value", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"merge": true}}}},
 		{name: "unknown field", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": 1, "extra": true}}}},
 		{name: "non-bool merge", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": map[string]any{"a": 1}, "merge": "yes"}}}},
 		{name: "merge true non-object value", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": []any{1}, "merge": true}}}},
 		{name: "merge true null value", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": nil, "merge": true}}}},
-		{name: "mixed valid and invalid batch", args: map[string]any{"agenda_updates": map[string]any{"stable": map[string]any{"value": map[string]any{"v": 999}}, "bad": "nope"}}},
+		{name: "mixed valid and invalid batch", args: map[string]any{"agenda_updates": map[string]any{"stable": map[string]any{"value": map[string]any{"v": 999}}, "bad": map[string]any{"merge": true}}}},
 		{name: "non-coercible lead_summary with valid agenda_updates", args: map[string]any{
 			"lead_summary":   map[string]any{"user_preferences": map[string]any{"not": "a string"}},
 			"agenda_updates": map[string]any{"stable": map[string]any{"value": map[string]any{"v": 999}}},
@@ -587,6 +586,42 @@ func TestCompactAgendaUpdatesValidationAtomic(t *testing.T) {
 		rec, ok := s.sessions.readState(key, partAgenda)
 		if !ok || len(rec.Agenda) != 1 || string(rec.Agenda["stable"]) != `{"v":1}` {
 			t.Fatalf("agenda unexpectedly changed: %+v", rec.Agenda)
+		}
+	}
+}
+
+func TestCompactAgendaUpdatesPlainValuesReplace(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	runner := &compactAgendaTestRunner{result: wsagent.CompactResult{Status: "queued", Reason: "ok"}}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+	t.Cleanup(s.Close)
+
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := keyedCall(t, s, 1, key, "compact", map[string]any{
+		"agenda_updates": map[string]any{
+			"object": map[string]any{"nested": map[string]any{"ok": true}},
+			"scalar": "plain value",
+			"array":  []any{1, "two"},
+		},
+	})
+	if toolIsError(t, resp) {
+		t.Fatalf("plain agenda values rejected: %s", resp)
+	}
+	rec, ok := s.sessions.readState(key, partAgenda)
+	if !ok {
+		t.Fatal("failed to read session agenda")
+	}
+	for key, want := range map[string]string{
+		"object": `{"nested":{"ok":true}}`,
+		"scalar": `"plain value"`,
+		"array":  `[1,"two"]`,
+	} {
+		if got := string(rec.Agenda[key]); got != want {
+			t.Errorf("agenda[%q] = %s, want %s", key, got, want)
 		}
 	}
 }

@@ -642,3 +642,35 @@ func TestMailboxHistoryAndReadResolveViewerLabelsWithoutChangingStoredHandles(t 
 		t.Fatalf("stored = %+v, %v", stored, err)
 	}
 }
+
+func TestMailboxHistoryPeerAliases(t *testing.T) {
+	cases := []struct {
+		name, counterparty, peer string
+		want                     bool
+	}{
+		{"reply to notice", "agent:worker", "id:worker", true},
+		{"notice to reply", "id:worker", "agent:worker", true},
+		{"reply literal", "id:worker", "id:worker", true},
+		{"notice literal", "agent:worker", "agent:worker", true},
+		{"bare notice", "agent:worker", "worker", true},
+		{"bare reply", "id:worker", "worker", true},
+		{"mixed case notice", "AGENT:Worker", "ID:WORKER", true},
+		{"mixed case reply", "ID:Worker", "AGENT:WORKER", true},
+		{"substring alias", "agent:worker-long", "id:work", true},
+		{"stable address substring", "alice@worktree", "ALICE", true},
+		{"unmatched", "agent:other", "id:worker", false},
+		{"unmatched reverse", "id:other", "agent:worker", false},
+		{"empty reply suffix", "agent:other", "id:", false},
+		{"empty notice suffix", "id:other", "agent:", false},
+		{"literal reply prefix", "id:other", "id:", true},
+		{"literal notice prefix", "agent:other", "agent:", true},
+		{"empty filter", "agent:worker", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := matchesHistoryPeer(c.counterparty, strings.ToLower(c.peer)); got != c.want {
+				t.Fatalf("matchesHistoryPeer(%q, %q) = %v, want %v", c.counterparty, c.peer, got, c.want)
+			}
+		})
+	}
+}

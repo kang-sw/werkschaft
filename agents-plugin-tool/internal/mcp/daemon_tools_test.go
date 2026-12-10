@@ -388,6 +388,7 @@ func TestDaemonControlHostedRenderAndLeadToolNames(t *testing.T) {
 		DirectTools:      agyReg.DirectTools,
 		Records:          records,
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	offManual, err := RenderLeadManual(nil, root, render, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual (off): %v", err)
@@ -402,6 +403,7 @@ func TestDaemonControlHostedRenderAndLeadToolNames(t *testing.T) {
 		ReplyID: replyID, WSKey: key, Root: root, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Backend: wsagent.BackendAgy, Lead: true, DashboardControlAccess: true,
 	})
+	t.Cleanup(func() { drainMCPBackground(t) })
 	onManual, err := RenderLeadManual(nil, root, render, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual (on): %v", err)
@@ -625,6 +627,7 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 		ReplyID: replyID, WSKey: key, Root: root, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Backend: wsagent.BackendAgy, Lead: true, CompanionRole: CompanionRoleWork, DashboardControlAccess: false,
 	})
+	t.Cleanup(func() { drainMCPBackground(t) })
 	workManual, err := RenderLeadManual(nil, root, render, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual (companion-work): %v", err)
@@ -639,6 +642,7 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 		ReplyID: replyID, WSKey: key, Root: root, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Backend: wsagent.BackendAgy, Lead: true, CompanionRole: CompanionRoleBody, DashboardControlAccess: true,
 	})
+	t.Cleanup(func() { drainMCPBackground(t) })
 	bodyManual, err := RenderLeadManual(nil, root, render, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual (companion-body): %v", err)

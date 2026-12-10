@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -367,6 +368,11 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 	f := startPageFixture(t, lanMode)
 	local, _ := fsViewers(t, f)
 	home := t.TempDir()
+	var err error
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	for _, key := range []string{"GH_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA", "PROGRAMDATA"} {
@@ -553,7 +559,11 @@ func TestFSPreviewMarkdownDraftAndSaveRendering(t *testing.T) {
 	path := filepath.Join(f.project, "draft.md")
 	writeFile(t, path, "old")
 	a := previewEditJSON(t, serve(f.d, local, "POST", "/s/livesession/fs/save", previewEditBody("draft.md", "", content, "", true)), 200)
-	want := string(wswhiteboard.RenderText(content, fileViewTargets(f.project, "livesession", ".")))
+	project, err := filepath.EvalSymlinks(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := string(wswhiteboard.RenderText(content, fileViewTargets(project, "livesession", ".")))
 	if a["rendered_html"] != want {
 		t.Fatalf("save render %+v", a)
 	}
@@ -661,5 +671,108 @@ func TestFSPreviewPersistCacheEnvironment(t *testing.T) {
 	b := previewPersistGuard([]string{home}, home)
 	if !b.blocks(filepath.Join(second, "autostart", "a.txt"), false) || b.blocks(filepath.Join(first, "autostart", "a.txt"), false) {
 		t.Fatal("startup environment cache is stale")
+	}
+}
+
+func TestFSPreviewEditConcurrentSave(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, _ := fsViewers(t, f)
+	path := filepath.Join(f.project, "concurrent.txt")
+	writeFile(t, path, "old")
+	target, reason := previewEditLocation(newDenySet(), f.project, "concurrent.txt")
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	lockKey := filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		lockKey = strings.ToLower(lockKey)
+	}
+	release := lockPreviewSave(target)
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, text := range []string{"first", "second"} {
+		go func(content string) {
+			results <- serve(f.d, local, "POST", "/s/livesession/fs/save", previewEditBody("concurrent.txt", "", content, previewSHA([]byte("old")), false))
+		}(text)
+	}
+	wstestutil.Wait(t, "both saves waiting on target", func() (bool, string) {
+		previewSaveLocks.Lock()
+		defer previewSaveLocks.Unlock()
+		return previewSaveLocks.entries[lockKey].refs == 3, "lock reference count"
+	})
+	release()
+	released = true
+	codes := map[int]int{}
+	for range 2 {
+		rec := <-results
+		codes[rec.Code]++
+	}
+	if codes[200] != 1 || codes[409] != 1 {
+		t.Fatalf("statuses: %v", codes)
+	}
+	disk, err := os.ReadFile(path)
+	if err != nil || (string(disk) != "first" && string(disk) != "second") {
+		t.Fatalf("disk %q: %v", disk, err)
+	}
+	previewSaveLocks.Lock()
+	remaining := len(previewSaveLocks.entries)
+	previewSaveLocks.Unlock()
+	if remaining != 0 {
+		t.Fatalf("idle locks retained: %d", remaining)
+	}
+	previewEditNoTemps(t, f.project)
+}
+
+func TestFSPreviewEditMidSaveReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		force, churn bool
+		status       int
+	}{
+		{"conflict", false, false, 409}, {"force retry", true, false, 200}, {"bounded churn", true, true, 409},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startPageFixture(t, lanMode)
+			path := filepath.Join(f.project, "replacement.txt")
+			writeFile(t, path, "old")
+			calls := 0
+			hook := func() {
+				calls++
+				if calls == 1 || tc.churn {
+					replacement := filepath.Join(f.project, "external.txt")
+					writeFile(t, replacement, "\xef\xbb\xbfexternal\r\n"+strings.Repeat("x", calls))
+					if err := os.Rename(replacement, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", "/", nil)
+			req.Host, req.RemoteAddr = "127.0.0.1:9000", "127.0.0.1:1234"
+			savePreviewFileAttempt(rec, req, "livesession", f.project, "replacement.txt", true,
+				fsPreviewEditRequest{Content: "draft\n", ExpectedSHA256: previewSHA([]byte("old")), Force: tc.force}, true, hook)
+			previewEditJSON(t, rec, tc.status)
+			disk, err := os.ReadFile(path)
+			want := "\xef\xbb\xbfexternal\r\n" + strings.Repeat("x", calls)
+			if tc.status == 200 {
+				want = "\xef\xbb\xbfdraft\r\n"
+			}
+			if err != nil || string(disk) != want {
+				t.Fatalf("disk %q want %q: %v", disk, want, err)
+			}
+			expectedCalls := 1
+			if tc.force {
+				expectedCalls = 2
+			}
+			if calls != expectedCalls {
+				t.Fatalf("attempts %d want %d", calls, expectedCalls)
+			}
+			previewEditNoTemps(t, f.project)
+		})
 	}
 }

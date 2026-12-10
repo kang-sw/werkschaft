@@ -16,6 +16,11 @@ import (
 // kernel calls hidden inside os, directory-entry Info, or third-party flock.
 var fileIOSites sync.Map // operation + source location -> *atomic.Int64
 
+// fileIOTotal counts every counted attempt process-wide, the same total
+// FileIOCounters reports as file_io_total, so readers that need only the total
+// avoid walking the site map.
+var fileIOTotal atomic.Int64
+
 // countFileIO counts operation at the site that called its caller: the
 // source line calling a wrapper such as Stat or ReadFile.
 func countFileIO(operation string) { countFileIOAt(fileIOSite(3, operation)) }
@@ -28,12 +33,18 @@ func fileIOSite(skip int, operation string) string {
 }
 
 func countFileIOAt(site string) {
+	fileIOTotal.Add(1)
 	v, ok := fileIOSites.Load(site)
 	if !ok {
 		v, _ = fileIOSites.LoadOrStore(site, new(atomic.Int64))
 	}
 	v.(*atomic.Int64).Add(1)
 }
+
+// FileIOTotal returns the process-lifetime count of wrapper-counted file
+// operations, the same total FileIOCounters reports as file_io_total, without
+// allocating.
+func FileIOTotal() int64 { return fileIOTotal.Load() }
 
 // CountFileIO instruments operations that cannot use an os-compatible wrapper,
 // notably platform-specific atomic replacement attempts. Call at the real call,

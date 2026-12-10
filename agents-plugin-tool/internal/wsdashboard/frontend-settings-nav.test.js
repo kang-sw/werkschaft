@@ -1,4 +1,4 @@
-// The Settings sidebar is a uniform two-depth tree: five semantic groups, every section under a header.
+// The Settings sidebar is a uniform two-depth tree: six semantic groups, every section under a header.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -39,10 +39,10 @@ const groupsOf = nodes => {
 test("the sidebar renders exactly six semantic groups in the approved order", () => {
   const groups = groupsOf(render().nodes);
   assert.deepEqual(groups.map(g => [g.id, g.label, g.items.map(b => b.dataset.settingsSection)]), [
+    ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
+    ["agents-models", "js.settings.nav.agents_models", ["tiers", "tier_routing", "agents"]],
     ["workflow", "js.settings.nav.workflow", ["workflow", "execution", "compaction", "review", "prompts"]],
     ["appearance", "js.settings.nav.appearance", ["appearance", "scenery"]],
-    ["agents-models", "js.settings.nav.agents_models", ["tiers", "tier_routing", "agents"]],
-    ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
     ["companion", "js.settings.nav.companion", ["companion", "companion_avatars", "companion_soul"]],
     ["system-adapters", "js.settings.nav.system_adapters", ["hosted", "adapters", "extensions"]]
   ]);
@@ -82,7 +82,7 @@ test("hiding account and voice drops the whole group with no dangling header or 
   assert.ok(!nodes.some(n => n.dataset.settingsNavGroup === "account-auth"));
   assert.ok(!nodes.some(n => ["account", "voice"].includes(n.dataset.settingsSection)));
   const groups = groupsOf(nodes);
-  assert.deepEqual(groups.map(g => g.id), ["workflow", "appearance", "agents-models", "companion", "system-adapters"]);
+  assert.deepEqual(groups.map(g => g.id), ["agents-models", "workflow", "appearance", "companion", "system-adapters"]);
   assert.ok(groups.every(g => g.items.length > 0), "no header without children");
   // Dividers are CSS-only: first label gets none, so nothing can double up or trail.
   const css = read("dashboard-settings.css");

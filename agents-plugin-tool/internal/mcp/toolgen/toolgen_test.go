@@ -58,6 +58,44 @@ func TestGenerateDeterministicAndTypeChecks(t *testing.T) {
 		}
 	}
 }
+func TestCRLFSourceGeneratesIdenticalOutput(t *testing.T) {
+	// A Windows checkout can carry CRLF bytes in .d.ts files even when git
+	// hides them from status; typeText copies raw source spans, so the parser
+	// must normalize line endings or multiline literals leak \r\n escapes.
+	const lf = "declare namespace ws { " + header + ` function edit(args: {
+      /** Items to apply. */
+      edits: Array<{
+        /** Text to replace. */
+        oldText: string;
+        /** Replacement text. */
+        newText?: string;
+      }>;
+    }): {
+      /** Unified diff. */
+      diff: string;
+      changed: boolean;
+    }; }`
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	want, e := generate(t, lf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := generate(t, crlf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !bytes.Equal(want, got) {
+		t.Fatalf("CRLF source generated different output:\nLF:\n%s\nCRLF:\n%s", want, got)
+	}
+	if strings.Contains(string(got), `\r`) {
+		t.Fatalf("output leaked \\r escapes:\n%s", got)
+	}
+	for _, s := range []string{`TSType: "Array<{\n`, `ReturnType: "{\n`} {
+		if !strings.Contains(string(got), s) {
+			t.Errorf("missing multiline literal %q in:\n%s", s, got)
+		}
+	}
+}
 func parsedType(t *testing.T, s string) map[string]any {
 	t.Helper()
 	p := &parser{src: s}

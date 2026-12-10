@@ -292,6 +292,9 @@ class FakeElement {
     this.ownerDoc = ownerDoc;
   }
 
+  get dateTime(): string { return this.getAttribute("datetime") ?? ""; }
+  set dateTime(value: string) { this.setAttribute("datetime", value); }
+
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, String(value));
   }
@@ -420,6 +423,13 @@ class FakeElement {
 }
 
 class FakeDocument {
+  hidden = false;
+  documentElement = { lang: "", getAttribute: (name: string) => name === "data-lang" ? this.locale : null };
+  locale = "en";
+  events = new EventTarget();
+  addEventListener = this.events.addEventListener.bind(this.events);
+  removeEventListener = this.events.removeEventListener.bind(this.events);
+
   body: FakeElement;
   activeElement: FakeElement | null = null;
 
@@ -1475,4 +1485,49 @@ describe("command revision ordering across tabs", () => {
     }
     a.dispose(); b.dispose();
   });
+});
+
+describe("mounted relative alert times", () => {
+  for (const locale of ["ko", "en"]) {
+    it("ticks, refreshes on visibility, and cleans up for " + locale, () => {
+      const clock = new FakeClock();
+      const doc = new FakeDocument();
+      doc.locale = locale;
+      let intervals = 0;
+      const timers: TimerHost = {
+        setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+        setInterval: (fn, ms) => { intervals++; return clock.setInterval(fn, ms); },
+        clearInterval: handle => { intervals--; clock.clearInterval(handle); },
+      };
+      const mounted = mountUserAlerts({
+        doc: doc as unknown as Document, navigate() {},
+        controllerOptions: { timers, now: clock.now, storage: null, locks: null,
+          createChannel: () => null, addStorageListener: () => () => {},
+          synthesizer: createAlertSynthesizer({ createAudioContext: () => null, timers }) },
+      });
+      const text = () => doc.body.querySelector(".d-ualert-time")!.textContent;
+      assert.equal(intervals, 0);
+      mounted.reopenSilent(sampleAlert({ created_at: new Date(clock.now()).toISOString() }));
+      assert.equal(text(), locale === "ko" ? "지금" : "now");
+      assert.equal(intervals, 1);
+      clock.advance(60000);
+      assert.equal(text(), locale === "ko" ? "1분 전" : "1 minute ago");
+      // Simulate a suspended tab without delivering interval callbacks.
+      clock.nowMs += 60000;
+      doc.hidden = true;
+      doc.events.dispatchEvent(new Event("visibilitychange"));
+      assert.equal(text(), locale === "ko" ? "1분 전" : "1 minute ago");
+      doc.hidden = false;
+      doc.events.dispatchEvent(new Event("visibilitychange"));
+      assert.equal(text(), locale === "ko" ? "2분 전" : "2 minutes ago");
+      mounted.dismiss("alert-1");
+      assert.equal(intervals, 0);
+      mounted.reopenSilent(sampleAlert({ created_at: new Date(clock.now() - 7200000).toISOString() }));
+      assert.equal(text(), locale === "ko" ? "2시간 전" : "2 hours ago");
+      assert.equal(intervals, 1);
+      mounted.dispose();
+      assert.equal(intervals, 0);
+      doc.events.dispatchEvent(new Event("visibilitychange"));
+    });
+  }
 });

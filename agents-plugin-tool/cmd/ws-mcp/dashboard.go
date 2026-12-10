@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/holderhub"
@@ -571,6 +572,9 @@ func dashboardCommand(args []string) {
 	}
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
+	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its
+	// store atomically per call and passes text through while it is nil.
+	execLink.notice = daemon.AlertExecNotice
 	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	daemon.SetLockService(execLink)
 	host.exec.Store(hostedExec)
@@ -675,8 +679,18 @@ func dashboardCommand(args []string) {
 	stopAllTrackers()
 	companion.Close()
 	closePool()
+	// Daemon.Close joins its agent runner before Done; WaitProxy bounds proxy
+	// callers (one outliving hostedCallLinger may still admit work, which this
+	// bounded drain reports) and host.wait joins replacement work.
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), dashboardBackgroundDrainBudget)
+	if sweeps, renders := mcp.DrainBackground(drainCtx); sweeps != 0 || renders != 0 {
+		fmt.Fprintf(logw, "dashboard: background drain expired: sweeps=%d renders=%d\n", sweeps, renders)
+	}
+	drainCancel()
 	closeTracker()
 }
+
+const dashboardBackgroundDrainBudget = 10 * time.Second
 
 // companionPoolAdapter bridges *wsagent.EphemeralPool to wsdashboard's
 // CompanionEphemeralRunner interface (wsdashboard cannot import wsagent).
