@@ -3,7 +3,10 @@ package wsmeta
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -246,4 +249,129 @@ func TestSessionUsageLegacyDDLUnchanged(t *testing.T) {
 			t.Fatalf("legacy DDL changed: %s", got)
 		}
 	}
+}
+
+func assertSessionUsageIndexedPlan(t *testing.T, s *Store, index, query string, args ...any) {
+	t.Helper()
+	var details []string
+	err := s.read(context.Background(), func(q querier) error {
+		rows, err := q.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			details = append(details, detail)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(details, "\n")
+	if !strings.Contains(plan, "USING INDEX "+index) || strings.Contains(plan, "SCAN session_token_usage_turns") {
+		t.Fatalf("unindexed session history query:\n%s", plan)
+	}
+	t.Logf("plan: %s", plan)
+}
+
+func TestSessionUsageRetentionIndexedAndNoExpiry(t *testing.T) {
+	s := openDailyUsageTestStore(t, Options{})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+	}{
+		{"probe", sessionUsageExpiryProbeSQL, []any{int64(30)}},
+		{"fold", sessionUsageCarryFoldSQL, []any{SessionTokenUsageCarryPrefix, int64(30)}},
+		{"delete", sessionUsageExpiryDeleteSQL, []any{int64(30)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertSessionUsageIndexedPlan(t, s, "idx_session_token_usage_expiry", tc.query, tc.args...)
+		})
+	}
+	if err := s.FlushHarnessTokenUsage(ctx, HarnessTokenUsageFlush{
+		SessionTurns:         []SessionTokenUsageTurn{sessionTurn("old", "self", 10), sessionTurn("kept", "self", 100)},
+		SessionPruneBeforeMs: 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := SessionTokenUsageQuery{ReplyIDs: []string{"self"}}
+	before := loadSessionTurns(t, s, q)
+	if len(before) != 2 || !before[0].IsCarry() {
+		t.Fatal(before)
+	}
+	// The carry is below the cutoff. An expiry probe must skip it on every
+	// ordinary flush rather than folding or deleting retained rows again.
+	for i := 0; i < 3; i++ {
+		if err := s.FlushHarnessTokenUsage(ctx, HarnessTokenUsageFlush{SessionPruneBeforeMs: 30}); err != nil {
+			t.Fatal(err)
+		}
+		if after := loadSessionTurns(t, s, q); !reflect.DeepEqual(before, after) {
+			t.Fatalf("no-expiry flush changed rows: before=%+v after=%+v", before, after)
+		}
+	}
+}
+
+func TestSessionUsageSnapshotAggregatesHistoryAndBoundsWindow(t *testing.T) {
+	s := openDailyUsageTestStore(t, Options{})
+	ctx := context.Background()
+	const now int64 = 1000000
+	oldCount := SessionTokenUsageWindowRowCap + 100
+	turns := make([]SessionTokenUsageTurn, 0, oldCount+4)
+	for i := 0; i < oldCount; i++ {
+		turns = append(turns, sessionTurn(fmt.Sprint(i), "self", 100))
+	}
+	turns = append(turns, sessionTurn("carry-source", "self", 10))
+	for i := 0; i < 3; i++ {
+		turns = append(turns, sessionTurn(fmt.Sprintf("recent%d", i), "self", now))
+	}
+	if err := s.FlushHarnessTokenUsage(ctx, HarnessTokenUsageFlush{SessionTurns: turns, SessionPruneBeforeMs: 50}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.LoadSessionTokenUsageSnapshot(ctx, "self", now-100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Totals) != 1 || len(snap.Rows) != 3 {
+		t.Fatalf("snapshot loaded history instead of aggregate/window: groups=%d rows=%d", len(snap.Totals), len(snap.Rows))
+	}
+	want := int64(oldCount + 4)
+	sum := snap.Totals[0]
+	if sum.InputTokens != 2*want || sum.OutputTokens != 3*want || sum.CacheReadTokens != 4*want || sum.CacheWriteTokens != 5*want || sum.Turns != want {
+		t.Fatalf("aggregate omitted carry or old history: %+v", sum)
+	}
+	for _, row := range snap.Rows {
+		if row.TsMs < now-100 || row.IsCarry() {
+			t.Fatalf("history entered window: %+v", row)
+		}
+	}
+	assertSessionUsageIndexedPlan(t, s, "idx_session_token_usage_reply_ts", sessionUsageTotalsSQL, "self")
+	assertSessionUsageIndexedPlan(t, s, "idx_session_token_usage_reply_ts", sessionUsageWindowSQL, "self", now-100, SessionTokenUsageWindowRowCap+1)
+	// An overflowing recent window returns no partial totals or rows.
+	_, err = s.LoadSessionTokenUsageSnapshot(ctx, "self", 1)
+	if !errors.Is(err, ErrSessionTokenUsageWindowLimit) {
+		t.Fatalf("expected bounded window overflow, got %v", err)
+	}
+}
+
+func TestSessionUsageChildrenWithoutParentRows(t *testing.T) {
+	s := openDailyUsageTestStore(t, Options{})
+	turn := sessionTurn("leaf", "leaf", 10)
+	turn.RootReplyID, turn.ParentID = "top", "middle"
+	other := sessionTurn("sibling", "sibling", 10)
+	other.ParentID = "top"
+	if err := s.FlushHarnessTokenUsage(context.Background(), HarnessTokenUsageFlush{SessionTurns: []SessionTokenUsageTurn{turn, other}}); err != nil {
+		t.Fatal(err)
+	}
+	children, err := s.LoadSessionTokenUsageChildren(context.Background(), []string{"middle"})
+	if err != nil || !reflect.DeepEqual(children, []string{"leaf"}) {
+		t.Fatalf("persisted child edges: %v %v", children, err)
+	}
+	assertSessionUsageIndexedPlan(t, s, "idx_session_token_usage_parent", "SELECT DISTINCT reply_id FROM session_token_usage_turns WHERE parent_id IN (?)", "middle")
 }

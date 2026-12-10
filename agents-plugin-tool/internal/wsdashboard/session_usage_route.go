@@ -123,29 +123,10 @@ func walkSessionUsage(id string, regs []Registration, rows []wsmeta.SessionToken
 func (s *planUsageStore) sessionUsageRows(ctx context.Context, id string, regs []Registration) ([]wsmeta.SessionTokenUsageTurn, map[string]bool, bool, error) {
 	s.usageFlushMu.Lock()
 	defer s.usageFlushMu.Unlock()
-	walked := walkSessionUsage(id, regs, nil)
 	known := false
-	parents := map[string]string{}
 	for _, reg := range regs {
-		parents[reg.ReplyID] = reg.ParentReplyID
 		if reg.ReplyID == id || reg.ParentReplyID == id {
 			known = true
-		}
-	}
-	roots := map[string]bool{id: true}
-	top := id
-	visited := map[string]bool{}
-	for parents[top] != "" && !visited[top] {
-		visited[top] = true
-		top = parents[top]
-	}
-	roots[top] = true
-	var seed []wsmeta.SessionTokenUsageTurn
-	var err error
-	if s.meta != nil {
-		seed, err = s.meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{id}})
-		if err != nil {
-			return nil, nil, false, err
 		}
 	}
 	s.mu.Lock()
@@ -160,28 +141,58 @@ func (s *planUsageStore) sessionUsageRows(ctx context.Context, id string, regs [
 		pending = s.memorySessionUsageRowsLocked()
 	}
 	s.mu.Unlock()
-	for _, t := range append(seed, pending...) {
-		if t.ReplyID == id {
-			known = true
-			if t.RootReplyID != "" {
-				roots[t.RootReplyID] = true
+
+	// Walk both sources at every level. A ledger-only parent can have neither
+	// its own row nor a registration, and its root can be outside this subtree.
+	children := map[string][]string{}
+	for _, reg := range regs {
+		children[reg.ParentReplyID] = append(children[reg.ParentReplyID], reg.ReplyID)
+	}
+	for _, t := range pending {
+		children[t.ParentID] = append(children[t.ParentID], t.ReplyID)
+	}
+	walked := map[string]bool{id: true}
+	frontier := []string{id}
+	for len(frontier) > 0 {
+		var candidates []string
+		if s.meta != nil {
+			persisted, err := s.meta.LoadSessionTokenUsageChildren(ctx, frontier)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if len(persisted) > 0 {
+				known = true
+			}
+			candidates = append(candidates, persisted...)
+		}
+		for _, parent := range frontier {
+			candidates = append(candidates, children[parent]...)
+		}
+		frontier = nil
+		for _, child := range candidates {
+			if child != "" && !walked[child] {
+				walked[child] = true
+				frontier = append(frontier, child)
 			}
 		}
 	}
+
 	var rows []wsmeta.SessionTokenUsageTurn
 	if s.meta != nil {
-		q := wsmeta.SessionTokenUsageQuery{}
+		// Chunk identities to stay below SQLite's bound-parameter limit.
+		var ids []string
 		for reply := range walked {
-			q.ReplyIDs = append(q.ReplyIDs, reply)
+			ids = append(ids, reply)
 		}
-		for root := range roots {
-			q.RootReplyIDs = append(q.RootReplyIDs, root)
-		}
-		rows, err = s.meta.LoadSessionTokenUsageTurns(ctx, q)
-		if err != nil {
-			return nil, nil, false, err
+		for start := 0; start < len(ids); start += 256 {
+			batch, err := s.meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: ids[start:min(start+256, len(ids))]})
+			if err != nil {
+				return nil, nil, false, err
+			}
+			rows = append(rows, batch...)
 		}
 	}
+
 	seen := map[string]bool{}
 	combined := make([]wsmeta.SessionTokenUsageTurn, 0, len(rows)+len(pending))
 	for _, group := range [][]wsmeta.SessionTokenUsageTurn{rows, pending} {

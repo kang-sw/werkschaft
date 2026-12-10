@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -282,36 +283,83 @@ func (s *planUsageStore) warmSessionUsage(id string, e *sessionUsageEntry) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := s.meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{id}})
-	s.mu.Lock()
+	now := s.nowTime().UnixMilli()
+	snapshot, err := s.meta.LoadSessionTokenUsageSnapshot(ctx, id, now-sessionUsage5hMs)
+	candidate := &sessionUsageEntry{totals: map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}, bytes: 128 + len(id)}
 	if err == nil {
-		seen := map[string]bool{}
-		now := s.nowTime().UnixMilli()
-		for _, t := range rows {
-			if !seen[t.EventID] {
-				e.add(t, now, false)
-				s.sessionUsage.remember(t.EventID)
-				seen[t.EventID] = true
-			}
+		for _, t := range snapshot.Totals {
+			// These aggregates include carry but must not enter rolling rows.
+			t.EventID = wsmeta.SessionTokenUsageCarryPrefix
+			candidate.add(t, now, false)
 		}
-		for _, t := range s.sessionPending {
-			if t.ReplyID == id && !seen[t.EventID] {
-				e.add(t, now, false)
-				s.sessionUsage.remember(t.EventID)
-				seen[t.EventID] = true
-			}
+		candidate.rows = snapshot.Rows
+		for _, t := range candidate.rows {
+			candidate.bytes += sessionTurnBytes(t)
 		}
-		e.warm = true
 	}
+	// This set covers only the current debounce's pending identities, never
+	// retained history. The flush barrier keeps them stable until publication.
+	seen := map[string]bool{}
+	for err == nil {
+		s.mu.Lock()
+		var pending []wsmeta.SessionTokenUsageTurn
+		for event, t := range s.sessionPending {
+			if t.ReplyID == id && !seen[event] {
+				pending = append(pending, t)
+			}
+		}
+		if len(pending) == 0 {
+			// No ingest can cross this final check/publication under mu.
+			candidate.touched, candidate.activeAt = e.touched, e.activeAt
+			candidate.warm = true
+			*e = *candidate
+			for _, t := range e.rows[max(0, len(e.rows)-sessionUsageRecentCap):] {
+				s.sessionUsage.remember(t.EventID)
+			}
+			// Refresh pending IDs last so loading the window cannot evict them.
+			for event := range seen {
+				s.sessionUsage.remember(event)
+			}
+			hook := s.sessionWarmHook
+			s.sessionUsage.bound(s.nowTime().UnixMilli(), "")
+			s.mu.Unlock()
+			s.usageFlushMu.Unlock()
+			if hook != nil {
+				hook(id)
+			}
+			return
+		}
+		s.mu.Unlock()
+
+		ids := make([]string, len(pending))
+		for i, t := range pending {
+			ids[i] = t.EventID
+		}
+		var persisted map[string]bool
+		persisted, err = s.meta.LoadSessionTokenUsageEventIDs(ctx, ids)
+		if err != nil {
+			break
+		}
+		for _, t := range pending {
+			seen[t.EventID] = true
+			if !persisted[t.EventID] {
+				candidate.add(t, now, false)
+			}
+		}
+		if len(candidate.rows) > wsmeta.SessionTokenUsageWindowRowCap {
+			err = wsmeta.ErrSessionTokenUsageWindowLimit
+		}
+		// Ingestion during either query remains in sessionPending. Reconcile
+		// that next batch outside mu before exposing the complete candidate.
+	}
+	s.mu.Lock()
 	e.warming = false
-	if err != nil {
+	// A full window is a capacity refusal, not a transient store error. Keep
+	// normal admission pacing so repeated renders cannot start a warm storm.
+	if !errors.Is(err, wsmeta.ErrSessionTokenUsageWindowLimit) {
 		delete(s.sessionUsage.rewarmAfter, id)
 	}
-	hook := s.sessionWarmHook
 	s.sessionUsage.bound(s.nowTime().UnixMilli(), "")
 	s.mu.Unlock()
 	s.usageFlushMu.Unlock()
-	if err == nil && hook != nil {
-		hook(id)
-	}
 }

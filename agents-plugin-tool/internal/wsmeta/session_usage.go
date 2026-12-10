@@ -3,6 +3,7 @@ package wsmeta
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 )
 
@@ -92,13 +93,34 @@ func addSessionTokenUsageTurns(ctx context.Context, tx *sql.Tx, turns []SessionT
 	if cutoff <= 0 {
 		return nil
 	}
-	// Identity is constant per reply; MAX chooses that identity while summing each group.
-	_, err := tx.ExecContext(driverCtx(ctx), `
- INSERT INTO session_token_usage_turns (`+sessionUsageColumns+`)
+	// A no-expiry flush does one indexed seek and never visits carry rows.
+	var expired int
+	err := tx.QueryRowContext(driverCtx(ctx), sessionUsageExpiryProbeSQL, cutoff).Scan(&expired)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(driverCtx(ctx), sessionUsageCarryFoldSQL, SessionTokenUsageCarryPrefix, cutoff); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(driverCtx(ctx), sessionUsageExpiryDeleteSQL, cutoff)
+	return err
+}
+
+// Keep the literal predicate identical to the partial index: a parameterized
+// prefix cannot prove index eligibility, and carry rows must never be revisited.
+const sessionUsageNonCarry = "substr(event_id,1,6) <> 'carry:'"
+const sessionUsageExpiryWhere = "ts_ms < ? AND " + sessionUsageNonCarry
+const sessionUsageExpiryProbeSQL = "SELECT 1 FROM session_token_usage_turns WHERE " + sessionUsageExpiryWhere + " LIMIT 1"
+const sessionUsageExpiryDeleteSQL = "DELETE FROM session_token_usage_turns WHERE " + sessionUsageExpiryWhere
+const sessionUsageCarryFoldSQL = `
+ INSERT INTO session_token_usage_turns (` + sessionUsageColumns + `)
  SELECT ? || reply_id || ':' || harness || ':' || account_key || ':' || model,
  MAX(ts_ms), MAX(root_reply_id), reply_id, MAX(agent_id), MAX(parent_id), harness, account_key, model,
  SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(turns)
- FROM session_token_usage_turns WHERE ts_ms < ? AND substr(event_id,1,6) <> ?
+ FROM session_token_usage_turns WHERE ` + sessionUsageExpiryWhere + `
  GROUP BY reply_id, harness, account_key, model
  ON CONFLICT(event_id) DO UPDATE SET
  ts_ms = MAX(session_token_usage_turns.ts_ms, excluded.ts_ms),
@@ -107,13 +129,7 @@ func addSessionTokenUsageTurns(ctx context.Context, tx *sql.Tx, turns []SessionT
  output_tokens = session_token_usage_turns.output_tokens + excluded.output_tokens,
  cache_read_tokens = session_token_usage_turns.cache_read_tokens + excluded.cache_read_tokens,
  cache_write_tokens = session_token_usage_turns.cache_write_tokens + excluded.cache_write_tokens,
- turns = session_token_usage_turns.turns + excluded.turns`, SessionTokenUsageCarryPrefix, cutoff, SessionTokenUsageCarryPrefix)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(driverCtx(ctx), "DELETE FROM session_token_usage_turns WHERE ts_ms < ? AND substr(event_id,1,6) <> ?", cutoff, SessionTokenUsageCarryPrefix)
-	return err
-}
+ turns = session_token_usage_turns.turns + excluded.turns`
 
 // SessionTokenUsageQuery selects rows by reply OR root, optionally since a timestamp.
 // Empty identity lists return no rows. Carry rows are included.
@@ -153,14 +169,137 @@ func (s *Store) LoadSessionTokenUsageTurns(ctx context.Context, q SessionTokenUs
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			var t SessionTokenUsageTurn
-			if err := rows.Scan(&t.EventID, &t.TsMs, &t.RootReplyID, &t.ReplyID, &t.AgentID, &t.ParentID, &t.Harness, &t.AccountKey, &t.Model, &t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens, &t.Turns); err != nil {
+		out, err = scanSessionUsageTurns(rows)
+		return err
+	})
+	return out, err
+}
+
+// LoadSessionTokenUsageChildren discovers retained edges even when the parent
+// never emitted usage. DISTINCT keeps the result proportional to child identities.
+func (s *Store) LoadSessionTokenUsageChildren(ctx context.Context, parentIDs []string) ([]string, error) {
+	var out []string
+	err := s.read(ctx, func(q querier) error {
+		for start := 0; start < len(parentIDs); start += 256 {
+			ids := parentIDs[start:min(start+256, len(parentIDs))]
+			args := make([]any, len(ids))
+			for i, id := range ids {
+				args[i] = id
+			}
+			rows, err := q.QueryContext(driverCtx(ctx), "SELECT DISTINCT reply_id FROM session_token_usage_turns WHERE parent_id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")", args...)
+			if err != nil {
 				return err
 			}
-			out = append(out, t)
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				out = append(out, id)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
 		}
-		return rows.Err()
+		return nil
+	})
+	return out, err
+}
+
+// SessionTokenUsageWindowRowCap bounds cold-warm working memory independently
+// of ledger retention. Overflow refuses a partial projection; history stays on disk.
+const SessionTokenUsageWindowRowCap = 16384
+
+var ErrSessionTokenUsageWindowLimit = errors.New("session usage rolling window exceeds row limit")
+
+type SessionTokenUsageSnapshot struct {
+	Totals []SessionTokenUsageTurn // One cumulative aggregate per harness/account/model, including carry.
+	Rows   []SessionTokenUsageTurn // Only non-carry turns in the requested rolling window.
+}
+
+const sessionUsageTotalsSQL = "SELECT '', MAX(ts_ms), MAX(root_reply_id), reply_id, MAX(agent_id), MAX(parent_id), harness, account_key, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(turns) FROM session_token_usage_turns WHERE reply_id = ? GROUP BY harness, account_key, model"
+const sessionUsageWindowSQL = "SELECT " + sessionUsageColumns + " FROM session_token_usage_turns WHERE reply_id = ? AND ts_ms >= ? AND " + sessionUsageNonCarry + " ORDER BY ts_ms, event_id LIMIT ?"
+
+func scanSessionUsageTurns(rows *sql.Rows) ([]SessionTokenUsageTurn, error) {
+	var out []SessionTokenUsageTurn
+	for rows.Next() {
+		var t SessionTokenUsageTurn
+		if err := rows.Scan(&t.EventID, &t.TsMs, &t.RootReplyID, &t.ReplyID, &t.AgentID, &t.ParentID, &t.Harness, &t.AccountKey, &t.Model, &t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens, &t.Turns); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// LoadSessionTokenUsageSnapshot aggregates history in SQLite and materializes
+// only a capped window. Callers serialize their debounced flush around this
+// snapshot and pending-delta reconciliation.
+func (s *Store) LoadSessionTokenUsageSnapshot(ctx context.Context, replyID string, sinceMs int64) (SessionTokenUsageSnapshot, error) {
+	var out SessionTokenUsageSnapshot
+	err := s.read(ctx, func(q querier) error {
+		rows, err := q.QueryContext(driverCtx(ctx), sessionUsageTotalsSQL, replyID)
+		if err != nil {
+			return err
+		}
+		out.Totals, err = scanSessionUsageTurns(rows)
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		rows, err = q.QueryContext(driverCtx(ctx), sessionUsageWindowSQL, replyID, sinceMs, SessionTokenUsageWindowRowCap+1)
+		if err != nil {
+			return err
+		}
+		out.Rows, err = scanSessionUsageTurns(rows)
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(out.Rows) > SessionTokenUsageWindowRowCap {
+			return ErrSessionTokenUsageWindowLimit
+		}
+		return s.hit("session-usage-snapshot-loaded")
+	})
+	if err != nil {
+		return SessionTokenUsageSnapshot{}, err
+	}
+	return out, nil
+}
+
+// LoadSessionTokenUsageEventIDs tests only the pending identities supplied by a
+// warm, including redeliveries older than its rolling window or recent-ID ring.
+func (s *Store) LoadSessionTokenUsageEventIDs(ctx context.Context, eventIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := s.read(ctx, func(q querier) error {
+		for start := 0; start < len(eventIDs); start += 256 {
+			ids := eventIDs[start:min(start+256, len(eventIDs))]
+			args := make([]any, len(ids))
+			for i, id := range ids {
+				args[i] = id
+			}
+			rows, err := q.QueryContext(driverCtx(ctx), "SELECT event_id FROM session_token_usage_turns WHERE event_id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")", args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				out[id] = true
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+		}
+		return s.hit("session-usage-event-ids-loaded")
 	})
 	return out, err
 }

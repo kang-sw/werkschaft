@@ -506,7 +506,7 @@ func TestSessionUsageZeroUsageLedgerAncestorAndWarmErrorRetry(t *testing.T) {
 	s, meta, clock := sessionUsageFixture(t, wsmeta.Options{})
 	delta := sessionUsageDelta("leaf", "one", clock.Load(), 10)
 	delta.ParentID = "ancestor"
-	delta.RootReplyID = "ancestor"
+	delta.RootReplyID = "top"
 	s.recordTokenUsage(delta)
 	if err := s.flushTokenUsage(context.Background()); err != nil {
 		t.Fatal(err)
@@ -584,5 +584,165 @@ func TestSessionUsageLargeWarmKeepsPendingEventDedup(t *testing.T) {
 	after, _ := s.sessionSelfUsage("self", now)
 	if after.Cumulative.Input != view.Cumulative.Input {
 		t.Fatalf("warm displaced pending dedup: before=%+v after=%+v", view, after)
+	}
+}
+
+func TestSessionUsageLedgerOnlyMiddleSubtree(t *testing.T) {
+	s, meta, clock := sessionUsageFixture(t, wsmeta.Options{})
+	var turns []wsmeta.SessionTokenUsageTurn
+	for _, tc := range []struct {
+		id, parent, root string
+		input            int64
+	}{
+		{"leaf", "middle", "top", 2},
+		{"grandleaf", "leaf", "top", 3},
+		{"sibling", "top", "top", 100},
+		{"unrelated", "other", "other", 1000},
+	} {
+		turns = append(turns, wsmeta.SessionTokenUsageTurn{EventID: tc.id, ReplyID: tc.id, ParentID: tc.parent, RootReplyID: tc.root, Harness: "codex", Model: "gpt-5.4", TsMs: clock.Load(), InputTokens: tc.input, Turns: 1})
+	}
+	if err := meta.FlushHarnessTokenUsage(context.Background(), wsmeta.HarnessTokenUsageFlush{SessionTurns: turns}); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{dir: s.dir, planUsage: s}
+	rr, got := sessionUsageRequest(t, d, "middle", http.MethodGet)
+	if rr.Code != 200 || got.DescendantCount != 2 || got.Self.Cumulative.Input != 0 || got.TreeMatrix.Harnesses["codex"].TotalsAll.Input != 5 {
+		t.Fatalf("ledger-only middle subtree: %d %+v", rr.Code, got)
+	}
+	// Crossing from a persisted edge back into registry/pending edges must
+	// discover another persisted grandchild at the next frontier.
+	if err := WriteRegistration(s.dir, Registration{ReplyID: "zero", ParentReplyID: "grandleaf"}); err != nil {
+		t.Fatal(err)
+	}
+	extra := turns[0]
+	extra.EventID, extra.ReplyID, extra.ParentID, extra.InputTokens = "extra", "extra", "zero", 7
+	if err := meta.FlushHarnessTokenUsage(context.Background(), wsmeta.HarnessTokenUsageFlush{SessionTurns: []wsmeta.SessionTokenUsageTurn{extra}}); err != nil {
+		t.Fatal(err)
+	}
+	delta := sessionUsageDelta("pending", "pending", clock.Load(), 11)
+	delta.ParentID, delta.RootReplyID = "extra", "top"
+	s.recordTokenUsage(delta)
+	rr, got = sessionUsageRequest(t, d, "middle", http.MethodGet)
+	if rr.Code != 200 || got.DescendantCount != 5 || got.TreeMatrix.Harnesses["codex"].TotalsAll.Input != 23 {
+		t.Fatalf("mixed-source deeper subtree: %d %+v", rr.Code, got)
+	}
+	rr, _ = sessionUsageRequest(t, d, "missing", http.MethodGet)
+	if rr.Code != 404 {
+		t.Fatalf("unknown ledger ID: %d", rr.Code)
+	}
+}
+
+func TestSessionUsageWarmAggregateWithLargeOldHistory(t *testing.T) {
+	s, meta, clock := sessionUsageFixture(t, wsmeta.Options{})
+	now := clock.Load()
+	oldCount := wsmeta.SessionTokenUsageWindowRowCap + 100
+	turns := make([]wsmeta.SessionTokenUsageTurn, 0, oldCount+4)
+	for i := 0; i < oldCount; i++ {
+		turns = append(turns, wsmeta.SessionTokenUsageTurn{EventID: fmt.Sprint(i), ReplyID: "self", Harness: "codex", Model: "gpt-5.4", TsMs: now - sessionUsage5hMs - 1, InputTokens: 1, Turns: 1})
+	}
+	carry := turns[0]
+	carry.EventID, carry.TsMs, carry.InputTokens = "carry-source", now-40*24*wsmeta.HarnessUsageBucketMs, 100
+	turns = append(turns, carry)
+	for i := 0; i < 3; i++ {
+		row := turns[0]
+		row.EventID, row.TsMs, row.InputTokens = fmt.Sprintf("recent%d", i), now, 2
+		turns = append(turns, row)
+	}
+	if err := meta.FlushHarnessTokenUsage(context.Background(), wsmeta.HarnessTokenUsageFlush{SessionTurns: turns, SessionPruneBeforeMs: harnessTokenRetentionCutoffMs(now)}); err != nil {
+		t.Fatal(err)
+	}
+	view := warmSessionUsageForTest(t, s, "self")
+	s.mu.Lock()
+	entry := s.sessionUsage.entries["self"]
+	rowCount, modelCount, recentCount, bytes := len(entry.rows), len(entry.totals), len(s.sessionUsage.recent), entry.bytes
+	s.mu.Unlock()
+	if view.Cumulative.Input != int64(oldCount)+106 || view.Rolling5h.Input != 6 || rowCount != 3 || modelCount != 1 || recentCount != 3 || bytes > 4096 {
+		t.Fatalf("unbounded/incorrect warm: view=%+v rows=%d models=%d recent=%d bytes=%d", view, rowCount, modelCount, recentCount, bytes)
+	}
+}
+
+func TestSessionUsageWarmConcurrentPendingAndPersistedRedelivery(t *testing.T) {
+	var enabled atomic.Bool
+	loaded, releaseLoad := make(chan struct{}), make(chan struct{})
+	reconciled, releaseReconcile := make(chan struct{}), make(chan struct{})
+	var loadOnce, reconcileOnce, releaseLoadOnce, releaseReconcileOnce sync.Once
+	s, meta, clock := sessionUsageFixture(t, wsmeta.Options{Observe: func(stage string) {
+		if !enabled.Load() {
+			return
+		}
+		switch stage {
+		case "session-usage-snapshot-loaded":
+			loadOnce.Do(func() { close(loaded); <-releaseLoad })
+		case "session-usage-event-ids-loaded":
+			reconcileOnce.Do(func() { close(reconciled); <-releaseReconcile })
+		}
+	}})
+	t.Cleanup(func() {
+		releaseLoadOnce.Do(func() { close(releaseLoad) })
+		releaseReconcileOnce.Do(func() { close(releaseReconcile) })
+		s.probes.Wait()
+	})
+	now := clock.Load()
+	warmSessionUsageForTest(t, s, "hot")
+	turns := []wsmeta.SessionTokenUsageTurn{
+		{EventID: "old", ReplyID: "self", Harness: "codex", Model: "gpt-5.4", TsMs: now - sessionUsage5hMs - 1, InputTokens: 5, Turns: 1},
+		{EventID: "recent", ReplyID: "self", Harness: "codex", Model: "gpt-5.4", TsMs: now, InputTokens: 3, Turns: 1},
+	}
+	if err := meta.FlushHarnessTokenUsage(context.Background(), wsmeta.HarnessTokenUsageFlush{SessionTurns: turns}); err != nil {
+		t.Fatal(err)
+	}
+	// The old redelivery is outside both the loaded window and recent-ID ring.
+	s.recordTokenUsage(sessionUsageDelta("self", "old", turns[0].TsMs, 5))
+	s.recordTokenUsage(sessionUsageDelta("self", "pending", now, 7))
+	done := make(chan struct{}, 1)
+	s.setSessionUsageWarmHook(func(id string) {
+		if id == "self" {
+			done <- struct{}{}
+		}
+	})
+	enabled.Store(true)
+	if _, ok := s.sessionSelfUsage("self", now); ok {
+		t.Fatal("cold entry exposed before snapshot")
+	}
+	wstestutil.WaitSignal(t, "snapshot loaded before publication", loaded)
+	hotReturned := make(chan struct{})
+	go func() {
+		s.recordTokenUsage(sessionUsageDelta("hot", "hot", now, 1))
+		s.sessionSelfUsage("hot", now)
+		// This persisted duplicate arrives after the disk snapshot.
+		s.recordTokenUsage(sessionUsageDelta("self", "recent", now, 3))
+		s.recordTokenUsage(sessionUsageDelta("self", "during-load", now, 11))
+		close(hotReturned)
+	}()
+	wstestutil.WaitSignal(t, "hot projection and ingest remain available during warm", hotReturned)
+	releaseLoadOnce.Do(func() { close(releaseLoad) })
+	wstestutil.WaitSignal(t, "pending batch reconciled before publication", reconciled)
+	s.recordTokenUsage(sessionUsageDelta("self", "during-reconcile", now, 13))
+	releaseReconcileOnce.Do(func() { close(releaseReconcile) })
+	wstestutil.WaitSignal(t, "complete warm published", done)
+	s.probes.Wait()
+	s.setSessionUsageWarmHook(nil)
+	view, ok := s.sessionSelfUsage("self", now)
+	if !ok || view.Cumulative.Input != 39 || view.Rolling5h.Input != 34 {
+		t.Fatalf("warm lost or doubled concurrent turns: %+v warm=%v", view, ok)
+	}
+	if err := s.flushTokenUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	delete(s.sessionUsage.entries, "self")
+	s.mu.Unlock()
+	// Eviction preserves the admission cooldown; advance the fixture clock.
+	clock.Add(60_001)
+	rewarmed := warmSessionUsageForTest(t, s, "self")
+	// Pending-map and ledger order can change floating-point pricing's last bit.
+	if math.Abs(view.Cumulative.PricedUSD-rewarmed.Cumulative.PricedUSD) > 1e-12 ||
+		math.Abs(view.Rolling5h.PricedUSD-rewarmed.Rolling5h.PricedUSD) > 1e-12 {
+		t.Fatalf("flush/rewarm changed pricing: %+v -> %+v", view, rewarmed)
+	}
+	view.Cumulative.PricedUSD, rewarmed.Cumulative.PricedUSD = 0, 0
+	view.Rolling5h.PricedUSD, rewarmed.Rolling5h.PricedUSD = 0, 0
+	if !reflect.DeepEqual(view, rewarmed) {
+		t.Fatalf("flush/rewarm changed exact token totals: %+v -> %+v", view, rewarmed)
 	}
 }
