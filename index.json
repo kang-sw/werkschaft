@@ -529,7 +529,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T08:05:36Z"
+        "touched_at": "2026-12-10T08:07:43Z",
+        "impl": {
+          "branch": "impl/develop/avoid-diner-crave"
+        }
       }
     },
     "261209-feat-context-bar-compaction-segment": {
