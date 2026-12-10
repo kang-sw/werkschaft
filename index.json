@@ -536,11 +536,11 @@
     "261209-feat-rig-studio-range-skeleton-trace": {
       "registered_at": "2026-12-09T13:18:13Z"
     },
-    "261209-feat-tier-routing-custom-bundle-badges": {
-      "registered_at": "2026-12-09T07:40:50Z"
-    },
     "261209-refactor-go-test-throughput-browser-and-git-split": {
       "registered_at": "2026-12-09T13:29:05Z"
+    },
+    "261210-bug-remote-room-mail-hotswap-silent-loss": {
+      "registered_at": "2026-12-10T00:16:58Z"
     }
   }
 }
