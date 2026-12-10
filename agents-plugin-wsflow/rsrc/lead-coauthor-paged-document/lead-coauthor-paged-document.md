@@ -38,7 +38,10 @@ on a capability miss use the bundled launch fallback below.
 For native delegation or the hosted fallback, call
 `{{.McpNamespace}}/playbook.render(name: "ops-runner:small", session_key: <your key>)`
 and dispatch the rendered prompt and returned bindings via {{.SpawnIdiom}}
-with `authority: "workdir-write"` (or matching native write permission).
+with `authority: "workdir-write"` (or matching native write permission). On hosted
+`agent.spawn` fallback, pass `system_prompt_path: <rendered-path>` so the runner's
+system constraints apply. Start a native prompt with
+`Read <rendered-path> as your system prompt.`
 
 Plan file
 - `plan.md` in the working folder is the durable authority for confirmed setup
@@ -63,11 +66,12 @@ Tracking
   explicitly asks, even inside a committed folder: the material may be
   confidential.
 - In committed working folders, including after deleting the `*` ignore rule,
-  stage `plan.md`, `document.html`, and intended bundled assets explicitly by
-  path; never use folder-wide `git add`. Write render-check screenshots to
+  stage `plan.md`, `document.html`, the working folder's `.gitignore`,
+  `shots/.gitignore`, and intended bundled assets explicitly by path; never use
+  folder-wide `git add`. Write render-check screenshots to
   `shots/` with its own `.gitignore` containing `*`. Keep that subfolder non-dot
-  so dashboard/whiteboard routes can render local `![alt](path)` images inside
-  `wb:panel`. List `*.pdf` in the working folder's `.gitignore` unless the user
+  because preview, static web-card, and `wb:panel src` routes reject dot-prefixed
+  path segments. List `*.pdf` in the working folder's `.gitignore` unless the user
   explicitly asks to commit a PDF; remove that ignore line rather than force-add.
 
 Style
@@ -93,8 +97,9 @@ A request to make a reusable template, rather than a document, takes
    whether to commit the folder (default: not committed). Confirm before
    creating files.
 2. Create the working folder and, unless committing, write a `.gitignore`
-   inside it containing `*` (a later change of mind is the user asking to
-   delete it). Create `plan.md` (recording confirmed setup, soft target, and
+   inside it containing `*`. A later switch to committing removes the `*` rule
+   while keeping `*.pdf` and adds `shots/.gitignore` containing `*`, as in
+   Tracking. Create `plan.md` (recording confirmed setup, soft target, and
    chosen template name and location) and `document.html`. With a chosen
    template, copy its CSS, page-kind skeletons, and any bundled local assets
    into the working folder rather than linking the template path, so
