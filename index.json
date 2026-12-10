@@ -485,19 +485,6 @@
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
     },
-    "261210-bug-audit-raw-cap-stall-storm-and-ring-thrash": {
-      "registered_at": "2026-12-10T07:27:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T12:35:10Z",
-        "impl": {
-          "branch": "impl/develop/tibia-tidy-lend"
-        }
-      }
-    },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
     },
@@ -526,19 +513,6 @@
         "touched_at": "2026-12-10T12:49:45Z",
         "impl": {
           "branch": "impl/develop/pecan-snide-oval"
-        }
-      }
-    },
-    "261210-feat-exec-locks-7d-history-and-retired-slot-fold": {
-      "registered_at": "2026-12-10T06:26:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T13:05:27Z",
-        "impl": {
-          "branch": "impl/develop/mango-sedan-trump"
         }
       }
     },
