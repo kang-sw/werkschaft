@@ -54,6 +54,8 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		case "metadata":
 			st.Seq++
 			st.Topics[0].Recap = "Metadata changed"
+		case "answer":
+			apply("<wb:answer id=\"1\" value=\"a\">Choose A</wb:answer>")
 		case "items":
 			apply("<wb:topic name=\"alpha\"><wb:add class=\"policy\"><wb:title>Choose</wb:title><wb:option>A</wb:option></wb:add><wb:add class=\"check\"><wb:title>Verify</wb:title></wb:add></wb:topic>")
 		case "relay":

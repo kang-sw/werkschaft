@@ -60,8 +60,8 @@ const [base, controls] = process.argv.slice(2);
     for (const moduleBody of [
       null, // Identical setup, established opt-out is the behavioral baseline.
       'export {};',
-      'export function createCompositionTracker(){return {isComposing:()=>false,dispose(){}}} export function createBoardJson(){throw Error("skew")}',
-      'export function createCompositionTracker(){throw Error("skew")} export function createBoardJson(){}'
+      'export function patchBoardShell(){} export function createCompositionTracker(){return {isComposing:()=>false,dispose(){}}} export function createBoardJson(){throw Error("skew")}',
+      'export function patchBoardShell(){} export function createCompositionTracker(){throw Error("skew")} export function createBoardJson(){}'
     ]) {
       await update('reset');
       await tab.evaluate(off => { if (off) localStorage.setItem('ws.boardJson','0'); else localStorage.removeItem('ws.boardJson'); }, moduleBody === null);
@@ -247,7 +247,6 @@ const [base, controls] = process.argv.slice(2);
 
     await open('reset');
     await delta('items');
-    console.log('item diagnostics', await page.evaluate(() => ({stats:__wsBoardJsonStats, ids:Array.from(document.querySelectorAll('[id^="item-"],[data-item]')).map(n=>({id:n.id,item:n.dataset.item})), body:document.getElementById('bcol').textContent.slice(-2500)})));
     for (const target of ['item-1','check-2']) {
       await page.evaluate(id => { location.hash = '#'+id; },target);
       const resolved = target === 'check-2' ? 'item-2' : target;
@@ -255,6 +254,11 @@ const [base, controls] = process.argv.slice(2);
       assert.equal(await page.evaluate(id => location.hash === '#'+id,target), true);
     }
     assert.equal(await page.evaluate(() => __wsBoardJsonStats.slow),0,'item/check navigation stays on keyed projection');
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slowReasons.shell),0);
+    await delta('answer');
+    await page.locator('#item-1').waitFor({state:'attached'});
+    await delta('metadata');
+    assert.deepEqual(await page.evaluate(() => ({slow:__wsBoardJsonStats.slow,shell:__wsBoardJsonStats.slowReasons.shell})),{slow:0,shell:0},'item status and metadata never swap the board shell');
     await open('closed');
     await page.locator('button.closed-more').first().evaluate(el => { el.click(); return el.wbClosedLoad; });
     await page.locator('.closed-page').waitFor({state:'attached'});

@@ -18,6 +18,7 @@ import {
   type PatchStatus,
   type ReplaceSlotFn,
 } from "./board-json/patch.ts";
+import { patchBoardShell } from "./board-json/shell.ts";
 import {
   CONFLICT_CLASS,
   CONFLICT_DISMISS_CLASS,
@@ -45,6 +46,7 @@ import type {
 } from "./board-json/types.ts";
 
 export {
+  patchBoardShell,
   assembleNode,
   validateTh,
   appendHTML,
