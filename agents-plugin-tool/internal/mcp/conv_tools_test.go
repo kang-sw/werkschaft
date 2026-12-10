@@ -253,6 +253,7 @@ func companionConvServer(t *testing.T, host *fakeConvHost, rec wsagent.Record, r
 		RecordReader:      records,
 		ConvHistoryAccess: false,
 	})
+	t.Cleanup(s.Close)
 	s.descriptorResolved = true
 	s.descriptor = connectionDescriptor{callFallback: true}
 	return s, mintCompanionTestKey(t, s, root, role)

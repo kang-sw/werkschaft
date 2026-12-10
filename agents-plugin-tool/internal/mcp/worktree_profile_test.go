@@ -23,6 +23,7 @@ func profileServer(t *testing.T) (server *Server, root, key string) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	server = NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, root = parseLoginResponse(t, callLogin(t, server, 940000, root, nil))
 	return server, root, key
 }

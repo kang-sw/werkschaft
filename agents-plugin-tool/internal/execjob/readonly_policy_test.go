@@ -67,16 +67,19 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"shasum README.md",
 	} {
 		// The matrix does not depend on installed tools: a line whose
-		// program is absent from this host's PATH is skipped.
+		// program is absent or non-native on this host is skipped.
 		if segs, err := parseReadOnlyLine(line); err == nil {
 			absent := ""
 			for _, seg := range segs {
-				if _, lookErr := wsgit.LookPathEnv(seg.words[0].text, os.Environ()); lookErr != nil {
+				resolved, lookErr := wsgit.LookPathEnv(seg.words[0].text, os.Environ())
+				if lookErr != nil {
 					absent = seg.words[0].text
+				} else if ext := strings.ToLower(filepath.Ext(resolved)); goruntime.GOOS == "windows" && ext != ".exe" && ext != ".com" {
+					absent = resolved + " is not a native executable on Windows"
 				}
 			}
 			if absent != "" {
-				t.Logf("skipped %q: %s is not on PATH", line, absent)
+				t.Logf("skipped %q: unavailable program %s", line, absent)
 				continue
 			}
 		}

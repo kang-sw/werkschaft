@@ -274,7 +274,9 @@ func TestServeStdioStopsMailboxPresenceTicker(t *testing.T) {
 
 	t.Setenv(envMailbox, "")
 	t.Setenv(envMailboxAuto, "")
-	if err := NewServer(t.TempDir(), "test").ServeStdio(context.Background(), strings.NewReader(""), &bytes.Buffer{}); err != nil {
+	first := NewServer(t.TempDir(), "test")
+	t.Cleanup(first.Close)
+	if err := first.ServeStdio(context.Background(), strings.NewReader(""), &bytes.Buffer{}); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 	if started != 0 {
@@ -283,7 +285,9 @@ func TestServeStdioStopsMailboxPresenceTicker(t *testing.T) {
 
 	t.Setenv(envMailbox, "serving@machine")
 	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n"
-	if err := NewServer(t.TempDir(), "test").ServeStdio(context.Background(), strings.NewReader(input), &bytes.Buffer{}); err != nil {
+	second := NewServer(t.TempDir(), "test")
+	t.Cleanup(second.Close)
+	if err := second.ServeStdio(context.Background(), strings.NewReader(input), &bytes.Buffer{}); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 	// The ticker goroutine's deferred stop runs before it signals done, and
@@ -321,7 +325,9 @@ func TestServeStdioStopsMailboxPresenceTickerBeforeHandlersDrain(t *testing.T) {
 	t.Cleanup(func() { testPanicHook = nil })
 
 	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"runtime.read","arguments":{}}}` + "\n"
-	if err := NewServer(t.TempDir(), "test").ServeStdio(context.Background(), strings.NewReader(input), &bytes.Buffer{}); err != nil {
+	server := NewServer(t.TempDir(), "test")
+	t.Cleanup(server.Close)
+	if err := server.ServeStdio(context.Background(), strings.NewReader(input), &bytes.Buffer{}); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 	select {
