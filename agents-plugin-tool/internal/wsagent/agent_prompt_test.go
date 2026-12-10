@@ -42,6 +42,11 @@ func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 	want := playbook.Body + "\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
+	scratch := h.runner.scratchBinding(h.record(a))
+	if !h.backend.start(0).ScratchWrites {
+		t.Fatal("fixture must have a scratch write surface")
+	}
+	want += "\nShared session scratchpad `" + scratch.SessionDir() + "` is read-only for you; your writable folder is `" + scratch.ChildDir() + "` via ws/fs.write / ws/fs.edit, created on first write; deleted after 7 days idle.\n"
 	if text != want {
 		t.Fatalf("the rendered playbook body was not delivered exactly: %q, want %q", text, want)
 	}
@@ -64,6 +69,11 @@ func TestAgentChildPromptCarriesNoLeadManual(t *testing.T) {
 	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
+	scratch := h.runner.scratchBinding(h.record(a))
+	if !h.backend.start(0).ScratchWrites {
+		t.Fatal("fixture must have a scratch write surface")
+	}
+	want += "\nShared session scratchpad `" + scratch.SessionDir() + "` is read-only for you; your writable folder is `" + scratch.ChildDir() + "` via ws/fs.write / ws/fs.edit, created on first write; deleted after 7 days idle.\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
 	}

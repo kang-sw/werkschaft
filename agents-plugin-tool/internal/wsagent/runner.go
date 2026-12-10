@@ -452,6 +452,10 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	scratchRoots     map[string]string // immutable reply-id lineage; under mu
+	scratchCacheOnce sync.Once
+	scratchCacheRoot string
+
 	coldApproval coldApprovalParents
 	// Test seam after the post-submit root observation.
 	afterFoldRootLookup      func()

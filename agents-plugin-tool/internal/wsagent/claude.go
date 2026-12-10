@@ -546,6 +546,9 @@ func claudeAllowedRules(spec StartSpec) []string {
 		wsTools := spec.Profile.WSTools
 		if spec.PermissionLevel == PermissionReadOnly {
 			wsTools = childSafeWSToolsFor(spec.Profile)
+			if spec.ScratchWrites {
+				wsTools = append(wsTools, cutoverToolsFor(spec.Profile, []string{"fs.write", "fs.edit"})...)
+			}
 			if spec.ExecCutover {
 				// The exec tools replace the removed shell at every authority.
 				wsTools = append(wsTools, cutoverToolsFor(spec.Profile, ExecWSTools)...)
