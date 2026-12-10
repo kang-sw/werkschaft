@@ -509,7 +509,11 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	running, held := 0, 0
 	var finished []*hostedJob
+	finishedByOwner := make(map[string]int)
 	for _, have := range h.jobs {
+		if have.row.Terminal() {
+			finishedByOwner[have.row.Owner]++
+		}
 		switch {
 		case !have.row.Terminal():
 			running++
@@ -564,13 +568,28 @@ func (h *Hosted) admit(j *hostedJob) error {
 			if x, y := finished[a], finished[b]; x.row.EndedAt != y.row.EndedAt {
 				return x.row.EndedAt < y.row.EndedAt
 			}
-			return finished[a].endSeq < finished[b].endSeq
+			if x, y := finished[a].row.StartedAt, finished[b].row.StartedAt; x != y {
+				return x < y
+			}
+			return finished[a].row.ID < finished[b].row.ID
 		})
 		// The batch fits the tombstones' room under the job cap, so even a
 		// failed bulk delete parks no more than the cap; jobs left over
 		// go at a later launch.
 		room := max(HostedMaxJobs-len(h.deleting), 0)
-		for _, old := range finished[:min(over, len(finished), room)] {
+		// Recompute the largest owner's share after every removal. The
+		// age-sorted candidates break equal-share ties deterministically.
+		// Counts include protected terminal jobs, but only eligible jobs go.
+		for n := min(over, len(finished), room); n > 0; n-- {
+			victim := 0
+			for i := 1; i < len(finished); i++ {
+				if finishedByOwner[finished[i].row.Owner] > finishedByOwner[finished[victim].row.Owner] {
+					victim = i
+				}
+			}
+			old := finished[victim]
+			finishedByOwner[old.row.Owner]--
+			finished = append(finished[:victim], finished[victim+1:]...)
 			delete(h.jobs, old.row.ID)
 			h.recordEvictedLocked(old.row.ID, old.row.Owner)
 			if h.byHolder[old.row.HolderID] == old {
