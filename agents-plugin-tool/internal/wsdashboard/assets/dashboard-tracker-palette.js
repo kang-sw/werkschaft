@@ -307,7 +307,7 @@
     }
     var tasks = [];
     if (typeof boardStubWait === "function") {
-      tasks.push(Promise.resolve(boardStubWait()).then(function () {
+      tasks.push(Promise.resolve(boardStubSearch()).then(function () {
         if (typeof onUpdate === "function") onUpdate(paletteRows());
         return hydrateHistory();
       }).catch(function () {}));
