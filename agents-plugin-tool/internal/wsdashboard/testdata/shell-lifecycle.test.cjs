@@ -122,7 +122,7 @@ async function testDeepLinkedInitialFrame() {
 }
 async function runBase() {
   const c = fixture(), s = c.window.testShell, first = c.first;
-  const pure = fs.readFileSync(path.join(__dirname, '../shell_test.go'), 'utf8').match(/const shellJSCases = `([\s\S]*?)\n`/)[1];
+  const pure = fs.readFileSync(path.join(__dirname, '../shell_browser_test.go'), 'utf8').match(/const shellJSCases = `([\s\S]*?)\n`/)[1];
   vm.runInContext(pure, c);
   assert.deepEqual(plain(c.bad), []);
   assert.equal(s.current(), first);

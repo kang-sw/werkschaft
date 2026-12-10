@@ -160,7 +160,7 @@ test('WebSocket state messages leave pending region applies on their scheduled f
   let socket, flushes = 0, handled = 0;
   function WS() { socket = this; }
   WS.OPEN = 1;
-  const c = vm.createContext({ WebSocket: WS, location: {protocol: 'http:', host: 'localhost'}, pageHidden: () => false,
+  const c = vm.createContext({ window: {}, WebSocket: WS, location: {protocol: 'http:', host: 'localhost'}, pageHidden: () => false,
     flushRegionApplies: () => flushes++, doc: {addEventListener() {}, removeEventListener() {}},
     JSON, encodeURIComponent });
   vm.runInContext(fn, c);
