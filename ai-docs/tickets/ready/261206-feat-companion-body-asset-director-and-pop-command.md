@@ -492,6 +492,28 @@ puppeteer, away, mood, and soul prompt tests pass with call sites updated.
 `go test ./internal/wsdashboard` passes; every touched file is under 40,960
 bytes and LF-only.
 
+### Result (f2b618841) - 2026-12-10
+
+Landed on `impl/develop/cone-wish-move` (`4e9cbfeb2`, `bed05e2ce`, catalog budget repair in `f2b618841`):
+
+- **Catalog** (`companion_director_catalog.go`): `companionDirectorCatalogFor(call.pack)` builds one immutable catalog per `(pack ID, Rev)` from resident pack bytes (one active revision retained; zero file operations on a hit). It applies the `companionActionCatalog()` local gate. It lists exposed, loaded Clip V2 actions with mask, duration, loop, sections with start/end times, tags, and descriptions cut to 60 runes. Legacy v1 actions not owned by v2 get a separate listing. Pack sticker IDs come from `effectiveManifest`. It also holds the 4 cue and 10 accent presets (parity test against the embedded atlas) and the anchors. The whole rendered block is bounded at 6,000 runes: descriptions drop first, then trailing clip lines with `(+N more)`, then trailing legacy lines; the pop vocabulary is never cut.
+- **Tags:** `clips_v2.actions[].tags` are parsed leniently: at most 8, `^[a-z][a-z0-9_]{0,23}$`, an invalid tag is dropped with a clip warning, and sentinel tags are ignored. A V2 clip PUT that omits `tags` preserves them, and an explicit `[]` replaces them. Every other writer keeps the raw entry JSON.
+- **Reply/command:** `parseCompanionDirectorReply` (`companion_director_command.go`) replaces `parseCompanionReply` and its v1 struct. It adds `clip`, `section`, `overlay` (mask not `full`), `gaze` (8 values) and `pop`. A `pop` may be shorthand or an object, extra members are dropped, an unknown id drops the pop, and an invalid `at` drops only `at`. A valid `clip` drops `scenario` and non-`phone_*` `gesture`. Outcomes are command, noop or discarded. The TTL rule follows (2593). `CompanionCommand` gains `clip`/`section`/`overlay`/`gaze` and `pop *CompanionPop{id, at?}`, all `omitempty`, with 64-byte bounds; a pop without an id is dropped.
+- **History** (`companion_director_history.go`): a fixed 8-entry ring with its own mutex. It records only after `PublishCompanionCommand` succeeds, clears on a pack ID or revision change, and renders newest first as `recent: clip:wave 12s ago; pop:sweat 40s ago`.
+- **Prompt** (`companion_director_prompt.go`, `companionDirectorPrompt`): the builder moved out of `companion_director.go` (39,293 B to 31,773 B). The order is rules, `noop` rubric and schema, vocabulary (gesture lists legacy-only IDs not already in the catalog), catalog text, then the per-turn history, `Trigger:`, quip language, PERSONA and SESSION. The rules, vocabulary and catalog prefix is byte-stable per pack revision across trigger kinds and languages. The flat Clip V2 "Custom actions" block is retired.
+- **`directorRun`:** uses the resolved pack's catalog and `companionAllowedIDs(pack, cat.Legacy)`. Clip V2 keys are no longer gesture IDs; they are directed as `clip`/`overlay`. A noop returns `noop` without publishing and without `failedCall()`, a discard keeps today's failure backoff, and a published command is recorded in the ring. The limiter and warm-pool request shape are unchanged.
+
+Verification (Home Mac, `WS_*`/`WERKSCHAFT_*` stripped; remote `w5090` skipped because it is unreachable from Home Mac):
+- `go vet ./internal/wsdashboard`: pass.
+- `go test ./internal/wsdashboard -count=1 -timeout=30m`: ok 738.360s at `638ee8376`.
+- `go test -race ./internal/wsdashboard -count=1 -timeout=45m`: ok 1529.355s at `638ee8376` (local Mac).
+- New tests cover the catalog (mask/duration/sections/tags, budget over the whole block, local gate, cache hit and rebuild, zero traced pack file operations across a warm `directorRun`), the parser and TTL matrix, the fake-pool `directorRun` noop/backoff/ring, the prompt prefix stability, the preset parity, and the tags Studio round trip. Existing director/puppeteer/away/mood/soul tests were updated to the new call sites.
+- Every touched source file is under 40,960 bytes and LF-only.
+
+Decisions:
+- Empty-string or `null` action fields count as absent, so `{"clip":"","pop":null}` is a noop. This is the same reason `{}` is a noop: the model is choosing nothing. Review lite flagged it as a possible deviation from (2590), and it is kept deliberately and documented in the manual. Only attempted non-empty fields that all fail validation are discarded with backoff.
+- Section bounds include marks whose names are excluded from the vocabulary, mirroring the mixer's next-strictly-later-mark rule.
+
 ### Phase 2: Frontend delivery, docs, and compatibility row
 
 Depends on Phase 1's SSE members.
@@ -528,3 +550,20 @@ harness that an SSE `companion-command` with `clip`, `overlay`, and
 `npm --prefix agents-plugin-tool/frontend run verify` and
 `go test ./internal/wsdashboard` pass; every touched source file is under
 40,960 bytes and LF-only.
+
+### Result (638ee8376) - 2026-12-10
+
+Landed on `impl/develop/cone-wish-move` (`eec266e94`, `86203b0d6`, `150497fb8`, review repairs `f2b618841` and `638ee8376`):
+
+- **Adapter and mixer** (TS): `LegacyBeat` gains `section`/`overlay`/`overlaySeq`. `adaptLegacyBeat` maps `section` to `base.section` and the overlay to `{ id: "directed", clip, seq }` through a new `resolveOverlay` option. `engine.DIRECTED_OVERLAY_ID` is exported. The layered mixer (`layered-mixer.ts` plus the new `layered-mixer-directed.ts`) draws `directed` last. With 4 script overlays it takes the fourth slot, and the displaced script overlay fades out while keeping its identity and a running clock. When it returns, a finished one-shot (or one that would have finished) stays finished until its seq or identity changes, an in-span one-shot resumes at its elapsed time, and a loop fades back in. The budget priority is base, then directed, then script overlays. The pool size (8), `MAX_OVERLAYS` and the 32-instance budget are unchanged.
+- **Host and stage** (JS): `directedCommand` re-validates `clip`/`overlay` against the live pack and passes `section` only when the clip survives. It takes `overlaySeq` from the payload `seq` and accepts a `pop` of `{id, at?}` with timing-ID strings. A command pop wins over a scenario pop. A pop-only command returns a result with empty `beats`. `dashboard-companion-clip-v2.js` delivers the directed clip, section and overlay in both the classic and the `update`-script paths. Script overlays with the reserved id are filtered out and the directed overlay is appended last. Overlay resolution and merged arrays are cached, so unchanged frames allocate nothing new (the performance repair). `dashboard-companion-stage-signals.js` gates `rig.pop` with `speak()`'s visibility checks (character, rail, document), independent of `acceptsDirect()`, and a pop counts in the return value. `dashboard-companion-stage.js` now passes `playing` instead of `basePlaying` in the avatar extra. Without that, partial (scenario-less) directed beats never reached `vrm-avatar.js`; the live browser check exposed it.
+- **Docs:** `companion-pet-rigging.md` gains "Body Asset Director catalog and commands" (manifest `tags`, the catalog, reply fields, `noop`). `release-compatibility.md` gains Scenario Sheet row 45 (T0, T1 at most under (2518) / `policy.cosmetic-avatar-max-t1`).
+
+Verification (Home Mac; `w5090` skipped because it is unreachable):
+- `npm --prefix agents-plugin-tool/frontend run verify`: 2,889 pass, 3 skipped (existing Playwright-gated), 0 fail at `638ee8376`. `run build`: pass.
+- `go test ./internal/wsdashboard -count=1` (it includes the node suites and the new `frontend-companion-director.test.js`): ok 738.360s. `-race`: ok 1529.355s.
+- Live browser check `TestCompanionDirectorLayersPopBrowser` (cached Playwright 1.65.2 Chromium with `WS_PLAYWRIGHT_MODULE` set explicitly; it skips in the env-stripped full-package run). PASS at `638ee8376` (9.26s): an SSE command with `clip`, `overlay` and `pop: {id: "sweat"}` plays the base plus the `directed` overlay and pops `sweat` at `head#side`, with no speech bubble.
+- New tests cover the adapter (section/overlay/seq, invalid inputs) and the mixer (fourth slot, displaced loop fade-in, a finished one-shot not replaying, an in-span one-shot resuming, budget refusal of the last script overlay, a new seq re-triggering, the overlay fading at beat end). The node tests cover each `directedCommand` field, a pop-only stage command while `acceptsDirect()` is false, the hidden-state pop gates, and reference-stable overlays across frames.
+- Every touched source file is under 40,960 bytes and LF-only. `dashboard-companion-stage.js` went from 41,021 B on the base to 40,848 B. `companion-pet-rigging.md` is now 45,449 B and `release-compatibility.md` 101,754 B; both are docs, outside the source-size rule.
+
+Notes: running `node --test .../frontend-companion*.test.js` directly outside the Go harness shows 11 failures that reproduce on unchanged base assets (pre-existing); the Go-run node suites pass.
