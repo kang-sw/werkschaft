@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "bcf7049eed438cc9c48301491ad35b6dc858a83d37550d89d829e46d0e592d2b",
+  "brief_sha256": "81877ab7d648e35f88341df241a7412bc8d32e0be2049a067ebe1a7afdd0286d",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
@@ -67,7 +67,7 @@
     "exec.spawn": "a9707d1e38e6de038634dd9153e438b99c1befea3c4be5b960c1f0991d071320",
     "exec.status": "db896d073b77411d62424fd357069824769713e00f4542a36f9bec468a050067",
     "exec.stop": "fe39f844528aa2b3046fdcffe8cf29dc4e7bac28bfa9c1ae78d3782968c58a1d",
-    "exec.tail": "1684ed9e83b066638e6bc715c7d43d91b9165b6df3e1ad22945b67dcf037617c",
+    "exec.tail": "4ca4ea4b09c9e91656cffc5052562a8f456bcdedfdc7c491885609989cccee02",
     "exec.write": "9dd6b32f4398a5e7f72df70adca47673914459864b726dd2f0a46020f1f5e619",
     "ext.chat.get_messages": "39764ac3b8bfb05910dff8bd1a348c2d4251eac74c73b4f8357b4dd1ce133e36",
     "ext.chat.list_conversations": "6f924df915f1fb4a90adea82a96f452550f2cd1ce39bac2306c547c8d9d79a1c",
@@ -240,7 +240,7 @@
     "exec.spawn": "fda56a364e0f05d6a9cd9175cc72e363df63dd4e73062badb7de86bdb5d5e641",
     "exec.status": "46b48f4d7d09d10a310bbcce30bfefb42c33c2821cdcd56fe66ae9b1a07eae1d",
     "exec.stop": "c3f967e62a70d6f61c5452ae339d8ef938e8b1b011f6d2a31421c72e558f8fce",
-    "exec.tail": "7b6d5691c71f5a9b4c752d237c171ff517c173d17e39e29e2bb4c1a085799813",
+    "exec.tail": "a385ad87da62bd16bb5a666d9553d7319899832fd1bd8db839af4ba3473ea594",
     "exec.write": "04b85ef808ce062dec032a18efd2acadee68493348553792a96f4f5da8d5870f",
     "ext.chat.get_messages": "13f822e6161b13c3fc9fd0e78d685371aae3e1ad645e05ea9fe7b607a2f8f19f",
     "ext.chat.list_conversations": "2f80e9d31a4ac46c6f80bda79aec5c5c15f67101d745b10aea539b3a6dc14e53",

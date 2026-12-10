@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -77,27 +78,58 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
 	case "exec.tail":
 		execID, _ := args["exec_id"].(string)
-		var v execjob.HostedView
-		var tail execjob.Slice
-		var err error
 		bytes := intFromArgument(args["bytes"], 0)
-		if _, present := args["from_byte"]; present {
-			from, parseErr := exactIntegerArgument(args, "from_byte", 0)
+		pattern, _ := args["pattern"].(string)
+		contextLines := 0
+		if _, present := args["context_lines"]; present {
+			n, parseErr := exactIntegerArgument(args, "context_lines", 0)
 			if parseErr != nil {
 				return toolTextResponse(id, "", parseErr)
 			}
-			if from < 0 {
+			if n < 0 || n > execjob.SearchMaxContextLines {
+				return toolTextResponse(id, "", fmt.Errorf("context_lines must be 0..%d", execjob.SearchMaxContextLines))
+			}
+			contextLines = n
+		}
+		if contextLines > 0 && pattern == "" {
+			return toolTextResponse(id, "", errors.New("context_lines requires pattern"))
+		}
+		var re *regexp.Regexp
+		if pattern != "" {
+			var compileErr error
+			re, compileErr = regexp.Compile(pattern)
+			if compileErr != nil {
+				return toolTextResponse(id, "", fmt.Errorf("bad pattern: %v", compileErr))
+			}
+		}
+		from := int64(-1)
+		if _, present := args["from_byte"]; present {
+			n, parseErr := exactIntegerArgument(args, "from_byte", 0)
+			if parseErr != nil {
+				return toolTextResponse(id, "", parseErr)
+			}
+			if n < 0 {
 				return toolTextResponse(id, "", errors.New("from_byte must be >= 0"))
 			}
-			v, tail, err = jobs.ReadSlice(owner, execID, int64(from), bytes)
+			from = int64(n)
+		}
+		if pattern != "" {
+			v, res, err := jobs.Search(owner, execID, re, from, contextLines, bytes)
+			if err != nil {
+				return toolTextResponse(id, "", hostedExecError(err))
+			}
+			return toolTextResponse(id, formatHostedSearch(v, res, pattern, contextLines), nil)
+		}
+		var v execjob.HostedView
+		var tail execjob.Slice
+		var err error
+		if from >= 0 {
+			v, tail, err = jobs.ReadSlice(owner, execID, from, bytes)
 		} else {
 			v, tail, err = jobs.Tail(owner, execID, bytes)
 		}
 		if err != nil {
-			if errors.Is(err, execjob.ErrExecEvicted) {
-				err = fmt.Errorf("exec job was evicted from retained history (cap %d); its output is no longer retained", execjob.HostedMaxJobs)
-			}
-			return toolTextResponse(id, "", err)
+			return toolTextResponse(id, "", hostedExecError(err))
 		}
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
 	case "exec.write":
@@ -465,6 +497,15 @@ func hostedStatus(v execjob.HostedView) string {
 	return v.State
 }
 
+// hostedExecError maps a job error to its reply, keeping the eviction
+// notice's established wording.
+func hostedExecError(err error) error {
+	if errors.Is(err, execjob.ErrExecEvicted) {
+		return fmt.Errorf("exec job was evicted from retained history (cap %d); its output is no longer retained", execjob.HostedMaxJobs)
+	}
+	return err
+}
+
 // formatHostedView is one job's reply: an optional header line, its
 // fields, and its output tail with the offsets it covers.
 func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) string {
@@ -472,34 +513,8 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	if header != "" {
 		b.WriteString(header + "\n")
 	}
-	fmt.Fprintf(&b, "exec_id: %s\n", v.ID)
-	fmt.Fprintf(&b, "status: %s\n", hostedStatus(v))
-	formatHostedProbe(&b, v)
-	formatHostedLock(&b, v)
-	if v.Error != "" {
-		fmt.Fprintf(&b, "error: %s\n", v.Error)
-	}
-	if cmd := v.Command; cmd != "" {
-		fmt.Fprintf(&b, "command: %s\n", cmd)
-	} else if len(v.Argv) > 0 {
-		fmt.Fprintf(&b, "command: %s\n", displayArgv(v.Argv))
-	}
-	fmt.Fprintf(&b, "cwd: %s\n", v.Cwd)
-	if v.PID != 0 {
-		fmt.Fprintf(&b, "pid: %d\n", v.PID)
-	}
-	if v.StartedAt > 0 {
-		end := time.Now()
-		if v.EndedAt > 0 {
-			end = time.UnixMilli(v.EndedAt)
-		}
-		fmt.Fprintf(&b, "elapsed: %s\n", end.Sub(time.UnixMilli(v.StartedAt)).Round(100*time.Millisecond))
-	}
+	writeHostedMeta(&b, v, tail.Evicted)
 	written := v.Written[execjob.StreamCombined]
-	fmt.Fprintf(&b, "output_bytes: %d (stdout %d, stderr %d)\n", written, v.Written[execjob.StreamStdout], v.Written[execjob.StreamStderr])
-	if tail.Evicted > 0 {
-		fmt.Fprintf(&b, "evicted_before: %d\n", tail.Evicted)
-	}
 	var hints []string
 	if tail.Start > tail.Evicted {
 		hints = append(hints, fmt.Sprintf("earlier: exec.tail {exec_id: %q, from_byte: %d, bytes: %d}", v.ID, tail.Evicted, textreader.MaxReadLimit))
@@ -527,6 +542,83 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 		b.WriteString("\n")
 	}
 	if replaced {
+		b.WriteString("(invalid UTF-8 bytes shown as U+FFFD; the raw bytes are kept)\n")
+	}
+	return b.String()
+}
+
+// writeHostedMeta writes a job's identity and status fields — the part of a
+// reply the raw tail view and the pattern search share. evicted is the
+// offset below which the read window's output was evicted (0 when none).
+func writeHostedMeta(b *strings.Builder, v execjob.HostedView, evicted int64) {
+	fmt.Fprintf(b, "exec_id: %s\n", v.ID)
+	fmt.Fprintf(b, "status: %s\n", hostedStatus(v))
+	formatHostedProbe(b, v)
+	formatHostedLock(b, v)
+	if v.Error != "" {
+		fmt.Fprintf(b, "error: %s\n", v.Error)
+	}
+	if cmd := v.Command; cmd != "" {
+		fmt.Fprintf(b, "command: %s\n", cmd)
+	} else if len(v.Argv) > 0 {
+		fmt.Fprintf(b, "command: %s\n", displayArgv(v.Argv))
+	}
+	fmt.Fprintf(b, "cwd: %s\n", v.Cwd)
+	if v.PID != 0 {
+		fmt.Fprintf(b, "pid: %d\n", v.PID)
+	}
+	if v.StartedAt > 0 {
+		end := time.Now()
+		if v.EndedAt > 0 {
+			end = time.UnixMilli(v.EndedAt)
+		}
+		fmt.Fprintf(b, "elapsed: %s\n", end.Sub(time.UnixMilli(v.StartedAt)).Round(100*time.Millisecond))
+	}
+	written := v.Written[execjob.StreamCombined]
+	fmt.Fprintf(b, "output_bytes: %d (stdout %d, stderr %d)\n", written, v.Written[execjob.StreamStdout], v.Written[execjob.StreamStderr])
+	if evicted > 0 {
+		fmt.Fprintf(b, "evicted_before: %d\n", evicted)
+	}
+}
+
+// formatHostedSearch is exec.tail's pattern-search reply: the job's fields,
+// the filter and match counts, and the matching lines with their context,
+// hunks separated by "--".
+func formatHostedSearch(v execjob.HostedView, res execjob.SearchResult, pattern string, contextLines int) string {
+	var b strings.Builder
+	writeHostedMeta(&b, v, res.Evicted)
+	fmt.Fprintf(&b, "filter_pattern: %s\n", pattern)
+	if contextLines > 0 {
+		fmt.Fprintf(&b, "context_lines: %d\n", contextLines)
+	}
+	if res.MatchesTotal > 0 {
+		fmt.Fprintf(&b, "matches: %d of %d\n", res.MatchesShown, res.MatchesTotal)
+	} else {
+		b.WriteString("matches: 0\n")
+	}
+	if res.Truncated {
+		hint := fmt.Sprintf("continue: exec.tail {exec_id: %q, from_byte: %d, pattern: %q}", v.ID, res.NextFromByte, pattern)
+		if contextLines > 0 {
+			hint += fmt.Sprintf(", context_lines: %d", contextLines)
+		}
+		b.WriteString(hint + "\n")
+	}
+	if res.MatchesTotal == 0 {
+		b.WriteString("(no matches)\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "========== matches [%d, %d) ==========\n", res.Start, res.End)
+	for i, line := range res.Lines {
+		if i > 0 && line.Hunk != res.Lines[i-1].Hunk {
+			b.WriteString("--\n")
+		}
+		if line.Match {
+			fmt.Fprintf(&b, "%d: %s\n", line.Line, line.Text)
+		} else {
+			fmt.Fprintf(&b, "%d- %s\n", line.Line, line.Text)
+		}
+	}
+	if res.InvalidUTF8 {
 		b.WriteString("(invalid UTF-8 bytes shown as U+FFFD; the raw bytes are kept)\n")
 	}
 	return b.String()
