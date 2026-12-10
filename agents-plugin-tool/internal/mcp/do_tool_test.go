@@ -222,6 +222,57 @@ return r;`)
 	}
 }
 
+// Re-review finding on f30cd50c: ws/do JSON-encodes every returned value,
+// including the bare string the format="text" branch serves, then slices
+// the formatted response at 49152 bytes. A dense-escape text diff fits the
+// 32 KiB raw cap but expands past the slice point when encoded; the reply
+// must still arrive as one complete JSON string carrying the notice.
+func TestDoGitDiffDenseEscapeTextOutputStaysUnderResponseLimit(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	initGit(t, root)
+	s := newCallTestServer(root)
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same dense escape family as the JSON test: quotes, backslashes and
+	// raw control bytes on every line of an unstaged diff past 64 KiB.
+	var before, after strings.Builder
+	for i := 0; i < 300; i++ {
+		payload := strings.Repeat("\"q\" \\ \x01\x02\x03 ", 12)
+		fmt.Fprintf(&before, "line_%04d = %s tail\n", i, payload)
+		fmt.Fprintf(&after, "line_%04d = %s tail!\n", i, payload)
+	}
+	mustWrite(t, root, "dense.txt", before.String())
+	runGit(t, root, "add", "dense.txt")
+	mustWrite(t, root, "dense.txt", after.String())
+	original := runGitOutput(t, root, "diff", "--", "dense.txt")
+	if len(original) <= 65536 {
+		t.Fatalf("fixture diff is only %d bytes; want over 64 KiB", len(original))
+	}
+
+	resp := runDo(t, s, key, `return ws.git.diff({mode:"full", format:"text", paths:["dense.txt"]});`)
+	// doValue fails when the formatted reply is not complete JSON: a sliced
+	// escape sequence is exactly the failure this test pins.
+	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
+	if len(text) >= 49152 {
+		t.Fatalf("text response is %d bytes; want under the 49152 budget", len(text))
+	}
+	value, ok := doValue(t, resp).(string)
+	if !ok {
+		t.Fatalf("format=text result = %T, want string", doValue(t, resp))
+	}
+	if len(value) >= 40960 {
+		t.Errorf("text output is %d raw bytes; want the encoded bound to shrink it well under 40960", len(value))
+	}
+	if !strings.Contains(value, "... [truncated: showing ") {
+		t.Error("text output lacks the truncation notice")
+	}
+}
+
 func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 	s, key := doTestServer(t)
 	var mutations atomic.Int32
