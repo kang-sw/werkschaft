@@ -725,16 +725,18 @@
     window.wsPrepareSessionLeave = async function () {
       await draftReady;
       await saveDraft();
-      return draftUnsaved || outboxInFlight();
+      return draftUnsaved || outboxInFlight() || !!(window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty());
     };
     window.wsFinishSessionLeave = function () {
       draftDetached = true;
       clearTimeout(draftTimer);
+      if (window.WsPreview && window.WsPreview.allowUnload) window.WsPreview.allowUnload(true);
     };
     window.wsCanCacheSession = function () {
       saveDraft();
       // Tool runtimes cannot be frozen by ordinary page code.
       return !!rid && draftLoaded && !draftUnsaved && !outboxInFlight() &&
+        !(window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty()) &&
         !q('iframe:not(.doc-frame), .bcard, .fpane[data-max]').length && !visible(fpane) && !tkBusy &&
         (!window.WsTerm || (window.WsTerm.cacheSafe && window.WsTerm.cacheSafe())) && !Object.keys(supChats).length;
     };
