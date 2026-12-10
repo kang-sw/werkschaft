@@ -9,6 +9,9 @@ import "strings"
 // a record, profile, config, or history file. The zero value is a harness
 // with nothing special.
 type HarnessTraits struct {
+	// PreserveDefaultLoginEnv keeps inherited config spelling and credential identity
+	// for default logins when no explicit home is configured. Runtime-only.
+	PreserveDefaultLoginEnv bool
 	// Tier is runtime-only backend-owned HUD display policy.
 	Tier *HUDTierPolicy
 	// Binary is backend-owned CLI discovery; nil keeps managed/HTTP runtimes.

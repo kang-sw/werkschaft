@@ -270,7 +270,7 @@ func builtinLifecycle(backend string) LifecyclePolicy {
 func TestBuiltinDashboardTraits(t *testing.T) {
 	t.Parallel()
 	want := wsdashboard.HarnessTraitSet{
-		BackendClaude: {PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
+		BackendClaude: {PreserveDefaultLoginEnv: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
 		BackendCodex:  {SeparateFiveHourHistory: true, ReplayClientName: "codex"},
 		BackendAgy:    {ReplayClientName: "agy"},
 		BackendWerk:   {ReplayClientName: "ws-werk"},

@@ -24,6 +24,7 @@ import (
 func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 	for _, harness := range []string{"claude", "codex"} {
 		t.Run(harness, func(t *testing.T) {
+			traits := HarnessTraits{PreserveDefaultLoginEnv: harness == "claude"}
 			home := t.TempDir()
 			userHome := func() (string, error) { return home, nil }
 			builtin := wscred.ResolveHarnessHome(wscred.HarnessHomeOptions{
@@ -47,7 +48,7 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 						base = base[:1]
 					}
 					original := append([]string(nil), base...)
-					got := defaultLoginEnv(harness, tc.explicit, base, func(k string) string {
+					got := traits.defaultLoginEnv(harness, tc.explicit, base, func(k string) string {
 						if k == key {
 							return tc.inherited
 						}
@@ -73,7 +74,7 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 				if err := os.Symlink(builtin, link); err != nil {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
-				got := defaultLoginEnv(harness, "", []string{key + "=" + link}, func(string) string { return link }, userHome)
+				got := traits.defaultLoginEnv(harness, "", []string{key + "=" + link}, func(string) string { return link }, userHome)
 				want := []string{}
 				if harness == "claude" {
 					want = []string{key + "=" + link}
@@ -83,7 +84,7 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 				}
 			})
 			t.Run("unresolved", func(t *testing.T) {
-				got := defaultLoginEnv(harness, "", []string{key + "=stale"}, func(string) string { return "" },
+				got := traits.defaultLoginEnv(harness, "", []string{key + "=stale"}, func(string) string { return "" },
 					func() (string, error) { return "", errors.New("no user home") })
 				if harness == "claude" {
 					if !reflect.DeepEqual(got, []string{key + "=stale"}) {

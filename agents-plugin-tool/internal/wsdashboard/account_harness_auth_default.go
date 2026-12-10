@@ -25,7 +25,7 @@ func (d *Daemon) defaultLoginProviders(providers []harnessAuthProvider) []harnes
 			if d.planUsage != nil {
 				explicitHome = d.planUsage.explicitHome
 			}
-			return defaultLoginEnv(harness, explicitHome, os.Environ(), os.Getenv, os.UserHomeDir)
+			return d.harnesses[harness].defaultLoginEnv(harness, explicitHome, os.Environ(), os.Getenv, os.UserHomeDir)
 		}
 		providers = append(providers, harnessAuthProvider{
 			harness: harness,
@@ -60,8 +60,8 @@ func (d *Daemon) defaultLoginProviders(providers []harnessAuthProvider) []harnes
 // defaultLoginEnv targets the D10 default home even while a managed slot is
 // active. Claude inherits its config key verbatim when no explicit home is
 // configured, matching default sessions and their Keychain service identity.
-func defaultLoginEnv(harness, explicitHome string, base []string, getenv func(string) string, userHome func() (string, error)) []string {
-	if harness == "claude" && strings.TrimSpace(explicitHome) == "" {
+func (traits HarnessTraits) defaultLoginEnv(harness, explicitHome string, base []string, getenv func(string) string, userHome func() (string, error)) []string {
+	if traits.PreserveDefaultLoginEnv && strings.TrimSpace(explicitHome) == "" {
 		return slices.Clone(base)
 	}
 	envKey := wscred.SlotConfigEnvKey(harness)

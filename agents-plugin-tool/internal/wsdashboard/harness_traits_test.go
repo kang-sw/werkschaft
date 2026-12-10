@@ -13,7 +13,7 @@ import (
 // harness's dashboard behavior declares the same traits itself.
 func testHarnessTraits() HarnessTraitSet {
 	return HarnessTraitSet{
-		"claude": {PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
+		"claude": {PreserveDefaultLoginEnv: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
 		"codex":  {SeparateFiveHourHistory: true, ReplayClientName: "codex"},
 		"pi":     {TerminalTakeover: true, ReplayClientName: "ws-pi-bridge"},
 		"agy":    {ReplayClientName: "agy"},
