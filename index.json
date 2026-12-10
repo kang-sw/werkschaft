@@ -460,19 +460,6 @@
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
-    "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
-      "registered_at": "2026-12-09T08:08:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T17:41:19Z",
-        "impl": {
-          "branch": "impl/develop/strut-spout-diner"
-        }
-      }
-    },
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
       "registered_at": "2026-12-09T08:08:26Z"
     },
