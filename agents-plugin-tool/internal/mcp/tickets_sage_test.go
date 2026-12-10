@@ -45,6 +45,29 @@ func TestParseSageVerdicts(t *testing.T) {
 	}
 }
 
+func TestParseSageVerdictsReviewerField(t *testing.T) {
+	for _, item := range []map[string]any{
+		{"stage": "design", "verdict": "pass"},
+		{"stage": "design", "reviewer": "", "verdict": "pass"},
+	} {
+		_, err := parseSageVerdicts([]any{item})
+		if err == nil || !strings.Contains(err.Error(), "reviewer") || !strings.Contains(err.Error(), "stage") {
+			t.Fatalf("expected reviewer/stage guidance for %v, got %v", item, err)
+		}
+	}
+	for _, reviewer := range []any{42, nil, true} {
+		_, err := parseSageVerdicts([]any{map[string]any{"reviewer": reviewer, "verdict": "pass"}})
+		if err == nil || !strings.Contains(err.Error(), "reviewer must be a string") {
+			t.Fatalf("expected reviewer type error for %v, got %v", reviewer, err)
+		}
+	}
+	for _, item := range []map[string]any{{"verdict": "pass"}, {"reviewer": "", "verdict": "pass"}} {
+		if _, err := parseSageVerdicts([]any{item}); err != nil {
+			t.Fatalf("omitted/empty reviewer compatibility: %v", err)
+		}
+	}
+}
+
 func TestFormatSageGateRoundTrip(t *testing.T) {
 	// A combined-mode run (the state a completeness decline lands in: design
 	// still runs). formatSageGate must render only the gate decision — no
@@ -555,8 +578,26 @@ func TestServeStdioSageStampDispatch(t *testing.T) {
 		"stage":    "combined",
 		"verdicts": []any{map[string]any{"reviewer": "design", "verdict": "pass"}},
 	})
-	if !strings.Contains(errResp, "both design and completeness") {
+	if !strings.Contains(errResp, "both design and completeness") || !strings.Contains(errResp, "each verdict item must set reviewer") {
 		t.Fatalf("expected missing-verdict error, got:\n%s", errResp)
+	}
+	before, err := os.ReadFile(filepath.Join(root, ticketRel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	misnamedResp := callToolWithKey(t, server, 9804, key, "tickets.sage_stamp", map[string]any{
+		"stem": "260101-feat-sr", "stage": "combined",
+		"verdicts": []any{map[string]any{"stage": "design", "verdict": "pass"}},
+	})
+	if !strings.Contains(misnamedResp, "reviewer") || !strings.Contains(misnamedResp, "not stage") {
+		t.Fatalf("expected reviewer/stage guidance, got: %s", misnamedResp)
+	}
+	after, err := os.ReadFile(filepath.Join(root, ticketRel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("invalid reviewer must not change the ticket")
 	}
 }
 

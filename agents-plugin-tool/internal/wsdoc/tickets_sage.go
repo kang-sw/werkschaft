@@ -554,7 +554,7 @@ func sageRecordCombined(ticketAbs, ticketRel, today string, verdicts []SageVerdi
 	d, dok := findVerdict(verdicts, "design")
 	c, cok := findVerdict(verdicts, "completeness")
 	if !dok || !cok {
-		return SageRecordResult{}, fmt.Errorf("combined stage requires both design and completeness reviewer verdicts")
+		return SageRecordResult{}, fmt.Errorf("combined stage requires both design and completeness reviewer verdicts (each verdict item must set reviewer: design or completeness)")
 	}
 	dv := normalizeVerdict(d.Verdict)
 	cv := normalizeVerdict(c.Verdict)
