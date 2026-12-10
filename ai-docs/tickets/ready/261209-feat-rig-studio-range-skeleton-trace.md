@@ -117,3 +117,40 @@ Implement the end-to-end Rig Studio timeline range-marker and `1`–`9` sub-inte
    - Unit/integration tests verifying sub-interval skeletal trace capture produces a single `image/png` with `N` sub-interval headers/tiles and triggers exactly one upload, one `attach-ref`, and one `studio-insert-text` with `[t <start>s~<end>s (<N>분할)]` without dispatching a chat turn; the chat-unavailable case shows the preview and copies the mention without upload (2662); a second digit press during a pending capture triggers no second upload (2663).
    - Live check in Rig Studio: an `N = 9` capture uploads successfully (stays under the 8 MiB `companionStudioCaptureMax` limit) and the staged composer shows the image plus range mention.
    - Frontend TypeScript typecheck + production bundle rebuild (generated bundles under `agents-plugin-tool/internal/wsdashboard/assets/generated/` are rebuilt locally and stay git-ignored) and targeted Go asset/dashboard test pass.
+
+### Result (ecaf756) - 2026-12-10
+
+Landed on `impl/develop/tug-oaf-traps` (`f061f14d19..ecaf756`):
+
+- **Range state (de35973):** `companion-rig-studio-author/timeline-range.ts` holds the pure `idle -> start-marked -> range-confirmed` machine.
+  - It is scoped by `packId + selectedKey`, so a clip or pack change reads back as idle.
+  - Reverse marks are normalized. Spans under `1e-4` stay unconfirmed and report `zero-width`.
+  - It also provides duration clamping, the `partitionTimelineRange` 1..9 split, and the `[t <s>s~<e>s (<N>분할)]` formatter.
+- **Capture side (de031f5, 4549210):**
+  - `computeSequenceLayout` takes a local `maxFrames` override, clamped to 6..9. `front_side` 7–9 tiles use a 3 x 3 grid at 3072 x 1488. MCP caps and `createCaptureCommandGuard` stay at 6.
+  - `resolveTraceIntervals` traces `[startSec, endSec]` for `frames === 1` when both bounds are given.
+  - `capture-controller.ts` `range()` drops requests while a capture is pending or markup is active. Otherwise it captures one `front_side` `skeletal_trace` sheet and uploads it once. It posts `attach-ref`, then `studio-insert-text` (`focus: false`, no chat turn) to the same frame.
+  - When chat is unavailable or the upload fails, it shows the preview and copies the mention to the clipboard.
+  - The capture is cancelled if the pack, reply target, or selected clip changes while it runs (review fix).
+- **UI (d4c9034, e12fad5):** `timeline-range-controller.ts` handles plain `S`, `Esc`, and `Digit1`–`9`.
+  - Gated by `canUseStudioShortcut` plus `!isComposing`; Shift is ignored.
+  - Range overlays sit outside the nodes that are rebuilt with `replaceChildren()`: in `#track` before `#lane` (classic) and in `#w2Area` before `#w2Playhead` (wave2).
+  - The listener is registered before viewport shortcuts, so one `Esc` clears the range before bone or cue selection.
+  - The classic `updateTimelineTimeReadout` is the single sync point (`S.author.syncTimelineRange`). Idle syncs write nothing to the DOM.
+  - Busy is shown as a static dim plus the capturing label, with no infinite animation. Five `js.companion.rig_studio.range.*` keys are added in all 11 locales.
+- **Live acceptance (5b10ef5, ecaf756):** the Chromium script `companion-rig-studio-phase3.browser.cjs` drives the real daemon upload and composer. The Cmd/Ctrl+S checks run with Save temporarily disabled, so they no longer save the modified test fixture.
+
+Verification (local Home Mac; the w5090 test host is not reachable from here and was skipped):
+
+- **Frontend:** `tsc -p tsconfig.json && tsc -p tsconfig.test.json` passed. `node --test "src/**/*.test.ts"`: 2898 pass, 0 fail, 3 skip, 0 warnings. `node build.mjs`: 52 bundles, 0 warnings.
+- **`go vet ./internal/wsdashboard/ ./internal/wsi18n/`:** passed.
+- **`go test -race -count=1 -timeout 30m ./internal/wsdashboard/`:** everything passes except `TestSessionStampFoldsContactLapseFromMemory` and `TestCommandModalFileOpBudget`. This includes `TestCSSInfiniteAnimationBudget` and the classic node suites.
+  - The two failures are unrelated to this diff, which has no Go changes. The first fails intermittently; the second is missing `generated/inventory.json` in this worktree.
+  - Under `-race` the package needs more than the default 10m timeout.
+- **`go test -race ./internal/wsi18n/`:** fails on keys outside this ticket (`js.tiers.playbook.wsflow-guide.description`, unused `js.notif.*` and `js.onboarding.workflow.whiteboard.*`, roles 31 vs 30). The range keys pass.
+- **`TestCompanionRigStudio4PaneBrowser`:**
+  - `PASS range trace N=3: 1024 x 1488 PNG 1353681 bytes`.
+  - `PASS range trace N=9: 3072 x 1488 PNG 3146579 bytes` (under 8 MiB), with exactly one upload despite a second `9` pressed while the capture was pending, and the image placed before the mention.
+  - `PASS range reset` (Escape, idle digit, Cmd/Ctrl+S, clip switch).
+  - The suite still fails later at `companion-rig-studio-4pane.browser.cjs:416` (the `other.unknown` action acknowledgement). Earlier runs never reached this step, so it may or may not have failed before. The acknowledgement code (`host-actions.ts`, `dashboard-conv-actions.js`) is not touched by this ticket.
+- **Review (lite):** the correctness review had one Important finding, the clip switch during capture prep, fixed in 4549210. The performance review was clean. Screenshots of both overlays (dark and light) and the 9-tile sheet were checked visually.
