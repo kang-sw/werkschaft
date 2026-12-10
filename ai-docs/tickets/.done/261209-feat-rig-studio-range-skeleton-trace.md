@@ -3,6 +3,7 @@ title: "Rig Studio 타임라인 S 구간 지정 · N등분 스켈레톤 트레�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 85d26d1ce3817c0d
+completed: 2026-12-10
 ---
 
 # Rig Studio Timeline `S` Range Marker and N-Split Skeletal Trace Paste-to-Chat
@@ -154,3 +155,8 @@ Verification (local Home Mac; the w5090 test host is not reachable from here and
   - `PASS range reset` (Escape, idle digit, Cmd/Ctrl+S, clip switch).
   - The suite still fails later at `companion-rig-studio-4pane.browser.cjs:416` (the `other.unknown` action acknowledgement). Earlier runs never reached this step, so it may or may not have failed before. The acknowledgement code (`host-actions.ts`, `dashboard-conv-actions.js`) is not touched by this ticket.
 - **Review (lite):** the correctness review had one Important finding, the clip switch during capture prep, fixed in 4549210. The performance review was clean. Screenshots of both overlays (dark and light) and the 9-tile sheet were checked visually.
+
+
+## Resolution (2026-12-10)
+
+Timeline S range marker, Esc clear, and 1-9 sub-interval skeletal trace contact sheet staged into #studioChat landed on impl/develop/tug-oaf-traps (f061f14d19..ecaf756).
