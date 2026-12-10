@@ -125,14 +125,14 @@ func TestExecLockedHoldMode(t *testing.T) {
 func TestExecLockedHoldNestingOverlay(t *testing.T) {
 	setupRemoteLockProfiles(t, `{"builder":{"host":"build-host","remote_root":"/build"},"alias":{"host":"build-host","remote_root":"/build"},"other":{"host":"build-host","remote_root":"/other"}}`)
 	root := t.TempDir()
-	sentinel := `[{"profile":"builder","host":"build-host","remote_root":"/build","lane":"build","lease_id":"lease"}]`
+	sentinel := `[{"profile":"builder","host":"build-host","remote_root":"/build","lane":"default","lease_id":"lease"}]`
 	for _, mode := range []string{"run", "hold"} {
 		for _, tc := range []struct {
 			profile, lane, raw string
 			reject             bool
 		}{
 			{"builder", "BUILD", sentinel, true}, {"alias", "build", sentinel, true},
-			{"builder", "test", sentinel, false}, {"other", "build", sentinel, false},
+			{"builder", "test", sentinel, true}, {"other", "build", sentinel, false},
 			{"builder", "build", "broken", true},
 		} {
 			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: execjob.OverlayEnv(os.Environ(), map[string]string{"WS_LOCK_HOLD_CONTEXT": "broken"})})

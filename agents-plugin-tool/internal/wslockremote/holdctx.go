@@ -61,7 +61,7 @@ type HoldNestingError struct{ Entry HoldEntry }
 func (e *HoldNestingError) Code() string { return "hold_nesting" }
 func (e *HoldNestingError) Error() string {
 	h := e.Entry
-	return fmt.Sprintf("hold_nesting: active hold profile=%q host=%q remote_root=%q lane=%q lease_id=%q; run nested work unlocked inside the hold or use a distinct lane", h.Profile, h.Host, h.RemoteRoot, h.Lane, h.LeaseID)
+	return fmt.Sprintf("hold_nesting: active hold profile=%q host=%q remote_root=%q lane=%q lease_id=%q; run nested work unlocked inside the hold, or release the hold first", h.Profile, h.Host, h.RemoteRoot, h.Lane, h.LeaseID)
 }
 
 func CheckHoldNesting(entries []HoldEntry, host, remoteRoot, lane string) error {

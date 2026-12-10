@@ -98,7 +98,8 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		if !declared {
 			allowed := key == "session_key" || name == "compact" && key == "lead_summary" ||
 				key == "context" && (name == "playbook.read" || name == "playbook.render") ||
-				name == "playbook.render" && key == "tier_override"
+				name == "playbook.render" && key == "tier_override" ||
+				name == "exec.locked" && key == "lane"
 			if schemaClosed(schema) && !allowed {
 				problems = append(problems, "unknown argument: "+key)
 			}

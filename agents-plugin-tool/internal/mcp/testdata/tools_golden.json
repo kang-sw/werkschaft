@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
+    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -843,9 +843,6 @@
         },
         "job_breakaway": {
           "type": "boolean"
-        },
-        "lane": {
-          "type": "string"
         },
         "max_bytes": {
           "type": "number"
