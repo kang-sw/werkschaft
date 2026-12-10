@@ -507,7 +507,14 @@
       "registered_at": "2026-12-06T16:05:09Z"
     },
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
-      "registered_at": "2026-12-08T05:43:58Z"
+      "registered_at": "2026-12-08T05:43:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T08:05:28Z"
+      }
     },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
