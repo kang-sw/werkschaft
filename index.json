@@ -470,9 +470,6 @@
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
     },
-    "261208-feat-git-commit-provenance-sqlite-and-trailer": {
-      "registered_at": "2026-12-08T05:43:58Z"
-    },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
@@ -637,7 +634,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-10T05:14:54Z",
         "impl": {
           "branch": "impl/develop/deed-coach-wagon"
