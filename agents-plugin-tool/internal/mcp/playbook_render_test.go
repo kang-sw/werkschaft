@@ -50,6 +50,40 @@ func TestPlaybookRenderWritesTmpFile(t *testing.T) {
 	}
 }
 
+func TestPlaybookPrintFreshReaderAuditScopeDefault(t *testing.T) {
+	rsrcRoot := buildTestRsrcTree(t, map[string]string{
+		"fresh-reader-audit/fresh-reader-audit.md": "---\nkind: render\nvariables:\n  - AuditScope\n---\nScope: {{.AuditScope}}\n",
+	})
+	for _, tc := range []struct {
+		name    string
+		context map[string]string
+		want    string
+	}{
+		{name: "omitted", want: "none specified"},
+		{name: "empty context", context: map[string]string{}, want: "none specified"},
+		{name: "empty", context: map[string]string{"AuditScope": ""}, want: "none specified"},
+		{name: "whitespace", context: map[string]string{"AuditScope": "   \t\n"}, want: "none specified"},
+		{name: "non-empty", context: map[string]string{"AuditScope": "clarity of repair instructions"}, want: "clarity of repair instructions"},
+		{name: "padded non-empty", context: map[string]string{"AuditScope": "  clarity \t"}, want: "  clarity \t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original, present := tc.context["AuditScope"]
+			s := newTestServerWithHarness(t, "claude")
+			body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "fresh-reader-audit",
+				tc.context, isolatedPlaybookConfigOptions(t), "", nil)
+			if err != nil {
+				t.Fatalf("printPlaybook: %v", err)
+			}
+			if want := "Scope: " + tc.want; body != want {
+				t.Errorf("rendered body = %q, want %q", body, want)
+			}
+			if got, ok := tc.context["AuditScope"]; got != original || ok != present {
+				t.Errorf("caller context mutated: got %q, present %v; want %q, present %v", got, ok, original, present)
+			}
+		})
+	}
+}
+
 // TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent renders the real
 // lead-workflow-manual under both claude and codex harness contexts with an
 // isolated (default) config and verifies the per-harness Explore agent term

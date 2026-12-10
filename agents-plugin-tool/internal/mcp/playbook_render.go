@@ -224,7 +224,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	}
 
 	if name == "fresh-reader-audit" && slices.Contains(pb.Meta.Variables, "AuditScope") {
-		if _, ok := callerContext["AuditScope"]; !ok {
+		if v, ok := callerContext["AuditScope"]; !ok || strings.TrimSpace(v) == "" {
 			withDefault := make(map[string]string, len(callerContext)+1)
 			for k, v := range callerContext {
 				withDefault[k] = v

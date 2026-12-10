@@ -92,8 +92,7 @@ review-track tip to the candidate SHA before starting a review.
    Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
    ```
 
-   It runs the config's steps in order and returns version, tag, and each
-   command's full output. `blocked` on a step that needs a
+   It runs the config's non-publish steps and returns version, tag, and each command's exit status and verification summary. `blocked` on a step that needs a
    capability only you hold, such as a lead-only tool → run that step, send
    its output to the same agent, and it continues from there.
    List any reader-facing release prose step in `Lead steps:`; when `blocked`
