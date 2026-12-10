@@ -462,7 +462,7 @@ func (c *conv) rejectCutoverPending() {
 		return
 	}
 	for _, a := range slices.Clone(c.approvals) {
-		if _, daemon := c.execAnswers[a.ID]; daemon {
+		if c.daemonOwnedApproval(a.ID) {
 			continue
 		}
 		if c.rejectCutoverRequest(a) {

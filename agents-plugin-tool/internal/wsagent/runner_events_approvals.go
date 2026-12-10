@@ -205,11 +205,11 @@ func (c *conv) forgetAnswered(id string) {
 }
 
 // clearApprovals settles every waiting prompt with no answer: the process
-// they came from is gone. A daemon-owned exec approval stays: it came from
-// an exec call, which its own end withdraws (ApproveExec).
+// they came from is gone. Daemon-owned approvals stay until their waiting
+// calls end or receive an answer.
 func (c *conv) clearApprovals() {
 	c.forgetAnswered("")
-	kept := c.execApprovalsOnly()
+	kept := c.daemonApprovalsOnly()
 	if len(c.approvals) == len(kept) {
 		return
 	}
@@ -241,9 +241,9 @@ func (c *conv) showApprovals(quiet bool) {
 // forgotten before the write, so it is answered at most once.
 func (c *conv) answerApproval(id string, allow bool, message string) error {
 	conflict := func(msg string) error { return &requestError{status: http.StatusConflict, msg: msg} }
-	// A daemon-owned exec approval has no process answer: the waiting exec
-	// call takes it (ApproveExec), whatever the process is doing.
-	if c.answerExecApproval(id, allow, message) {
+	// Daemon-owned approvals go to their waiting calls, whatever the process
+	// is doing; they never use its answerer or Record.Answered.
+	if c.answerExecApproval(id, allow, message) || c.answerOutsideWriteApproval(id, allow, message) {
 		return nil
 	}
 	if c.replaying {

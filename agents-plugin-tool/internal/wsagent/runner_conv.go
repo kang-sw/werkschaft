@@ -106,6 +106,8 @@ type conv struct {
 	// (ApproveExec) by request id, each with the channel its waiting call
 	// reads; loop-owned.
 	execAnswers map[string]chan execAnswer
+	// outsideWriteAnswers are loop-owned, one-call file approvals; mode changes never settle them.
+	outsideWriteAnswers map[string]chan execAnswer
 	// acceptedEvents is the set AdmitCompletion dedupes on, loaded at its
 	// first use from Record.AcceptedEvents and the inbox (nil before).
 	acceptedEvents map[string]struct{}

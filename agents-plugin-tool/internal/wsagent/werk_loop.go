@@ -368,6 +368,17 @@ func (p *werkLoop) approveFileCall(ctx context.Context, call wsfs.FileCall) erro
 	return p.agent.ApproveFileCall(ctx, call)
 }
 
+type outsideFileCallApprover interface {
+	approveOutsideFileCall(context.Context, wsfs.FileCall, func(context.Context) error) error
+}
+
+func (p *werkLoop) approveOutsideFileCall(ctx context.Context, call wsfs.FileCall, ask func(context.Context) error) error {
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	return p.agent.ApproveOutsideFileCall(ctx, call, ask)
+}
+
 func (p *werkLoop) recordFileCall(ctx context.Context, call wsfs.FileCall) error {
 	if err := p.ctx.Err(); err != nil {
 		return err
