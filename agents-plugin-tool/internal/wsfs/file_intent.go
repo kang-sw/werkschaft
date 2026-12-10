@@ -72,9 +72,13 @@ type FileWriteSession struct {
 // is fixed for the binding's lifetime; the write boundary it yields follows
 // each call's admitted authority (WriteRoot).
 type ScratchBinding struct {
-	CacheRoot   string
-	RootReplyID string
-	ReplyID     string
+	// NoReadOnlyWrites denies read-only scratch writes when the harness retains
+	// native approval rather than approving these calls through the daemon.
+	// This is runtime-only policy; the zero value preserves child scratch access.
+	NoReadOnlyWrites bool
+	CacheRoot        string
+	RootReplyID      string
+	ReplyID          string
 }
 
 // Enabled reports whether b names a usable scratchpad: an absolute cache
@@ -115,6 +119,9 @@ func (b ScratchBinding) ChildDir() string {
 func (b ScratchBinding) WriteRoot(level Authority) string {
 	switch level {
 	case AuthorityReadOnly:
+		if b.NoReadOnlyWrites {
+			return ""
+		}
 		return b.ChildDir()
 	case AuthorityWorkdirWrite, AuthorityFull:
 		return b.SessionDir()
@@ -285,7 +292,7 @@ func (f *Files) commitFile(ctx context.Context, target *mutationTarget, prior fi
 			return err
 		}
 	}
-	if f.Authority == AuthorityWorkdirWrite && (prior.digest == nil || *prior.digest != expected) {
+	if f.Authority != AuthorityFull && (prior.digest == nil || *prior.digest != expected) {
 		return target.commitReplacement(ctx, prior, data, protection, f.beforeReplacementWrite)
 	}
 	flags := os.O_WRONLY

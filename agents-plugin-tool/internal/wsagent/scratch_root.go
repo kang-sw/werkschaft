@@ -89,7 +89,7 @@ func (r *Runner) scratchBinding(rec Record) wsfs.ScratchBinding {
 	if r.scratchCacheRoot == "" {
 		return wsfs.ScratchBinding{}
 	}
-	return wsfs.ScratchBinding{CacheRoot: r.scratchCacheRoot, RootReplyID: root, ReplyID: rec.ReplyID}
+	return wsfs.ScratchBinding{CacheRoot: r.scratchCacheRoot, RootReplyID: root, ReplyID: rec.ReplyID, NoReadOnlyWrites: rec.Lead && r.opts.Backends[rec.Backend].Lifecycle.ReadOnlyLeadWriteApproval}
 }
 
 // decideScratchWrites snapshots the effective surface after binding and permission
@@ -105,7 +105,7 @@ func (c *conv) decideScratchWrites(rec Record, def Profile, spec *StartSpec, lev
 		return
 	}
 	// Read-only leads retain their existing approval configuration.
-	if rec.Lead && c.r.opts.Backends[rec.Backend].Lifecycle.ReadOnlyLeadWriteApproval && level == PermissionReadOnly {
+	if c.r.scratchBinding(rec).NoReadOnlyWrites && level == PermissionReadOnly {
 		return
 	}
 	if !rec.Lead && (!slices.Contains(def.WSTools, "fs.write") || !slices.Contains(def.WSTools, "fs.edit")) {
@@ -148,7 +148,7 @@ func (r *Runner) scratchGuidance(rec Record, level PermissionLevel, enabled bool
 		return ""
 	}
 	scratch := r.scratchBinding(rec)
-	if !scratch.Enabled() {
+	if !scratch.Enabled() || scratch.WriteRoot(wsfs.Authority(level)) == "" {
 		return ""
 	}
 	if rec.Lead {

@@ -3,6 +3,7 @@ package wsfs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,6 +21,53 @@ func scratchWrite(f *Files, path, content string) error {
 	raw, _ := json.Marshal(map[string]string{"path": path, "content": content})
 	_, err := f.Write(context.Background(), raw)
 	return err
+}
+
+func TestScratchReadOnlyHardLinks(t *testing.T) {
+	for _, sibling := range []bool{false, true} {
+		for _, edit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("sibling=%v/edit=%v", sibling, edit), func(t *testing.T) {
+				f, b := scratchFixture(t, AuthorityReadOnly)
+				outside := filepath.Join(f.Root, "original")
+				if sibling {
+					outside = filepath.Join(b.SessionDir(), "agents", "other", "original")
+				}
+				if err := os.MkdirAll(filepath.Dir(outside), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(b.ChildDir(), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(outside, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(b.ChildDir(), "linked")
+				if err := os.Link(outside, target); err != nil {
+					t.Skipf("hard link unsupported: %v", err)
+				}
+				if edit {
+					_ = scratchEdit(f, target, "original", "changed")
+				} else {
+					_ = scratchWrite(f, target, "changed")
+				}
+				if data, err := os.ReadFile(outside); err != nil || string(data) != "original" {
+					t.Fatalf("outside changed: %q %v", data, err)
+				}
+			})
+		}
+	}
+}
+
+func TestScratchNoReadOnlyWrites(t *testing.T) {
+	b := ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "root", ReplyID: "child", NoReadOnlyWrites: true}
+	if b.WriteRoot(AuthorityReadOnly) != "" {
+		t.Fatal("read-only writes admitted")
+	}
+	for _, level := range []Authority{AuthorityWorkdirWrite, AuthorityFull} {
+		if b.WriteRoot(level) != b.SessionDir() {
+			t.Fatal("write authority lost")
+		}
+	}
 }
 func scratchEdit(f *Files, path, old, newText string) error {
 	raw, _ := json.Marshal(map[string]any{"path": path, "edits": []map[string]string{{"oldText": old, "newText": newText}}})

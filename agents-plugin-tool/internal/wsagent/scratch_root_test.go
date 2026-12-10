@@ -88,6 +88,28 @@ func TestScratchRootReplyID(t *testing.T) {
 	})
 }
 
+func TestScratchCodexLeadBinding(t *testing.T) {
+	r, c, rec, _, spec := scratchFixture(t)
+	rec.Lead, rec.Backend, rec.Parent = true, BackendCodex, nil
+	c.rec = rec
+	for _, kind := range []string{"preliminary", "external", "durable"} {
+		if kind == "durable" {
+			c.bindDurableMCP(spec.MCPSession, rec, nil, PermissionWorkdirWrite)
+		} else if kind == "external" {
+			c.bindExternalLeadMCP(spec.MCPSession, rec)
+		} else {
+			c.bindMCPFileWrites(spec.MCPSession, rec, PermissionWorkdirWrite)
+		}
+		b := r.mcpTokens["token"].fileWrites.Scratch
+		if b.WriteRoot(wsfs.AuthorityReadOnly) != "" {
+			t.Fatal("Codex lead bound read-only scratch writes")
+		}
+		if b.WriteRoot(wsfs.AuthorityWorkdirWrite) != b.SessionDir() {
+			t.Fatal("write-level lead lost scratch")
+		}
+	}
+}
+
 func scratchFixture(t *testing.T) (*Runner, *conv, Record, Profile, *StartSpec) {
 	t.Helper()
 	rec := Record{ReplyID: "scratchchild", Backend: BackendClaude, Root: t.TempDir(), Parent: &ParentRef{Kind: ParentLead, ReplyID: "scratchroot"}, WSKey: "own-child-key"}
@@ -111,6 +133,7 @@ func TestScratchEffectiveSurface(t *testing.T) {
 				want = true
 			case "readonly-codex-lead":
 				rec.Lead, rec.Backend = true, BackendCodex
+				files.Scratch = r.scratchBinding(rec)
 				spec.Lead = &LeadSpec{}
 			case "narrow-profile":
 				p.WSTools = []string{"fs.read", "fs.edit"}

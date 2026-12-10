@@ -2,10 +2,57 @@ package wsstate
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
+
+func TestGCScratchRootLink(t *testing.T) {
+	for _, junction := range []bool{false, true} {
+		t.Run(map[bool]string{false: "symlink", true: "junction"}[junction], func(t *testing.T) {
+			if junction && runtime.GOOS != "windows" {
+				t.Skip("Windows junction")
+			}
+			root, outside := t.TempDir(), t.TempDir()
+			path := filepath.Join(outside, "abc")
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(path, "data")
+			if err := os.WriteFile(target, []byte("precious"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(-10 * 24 * time.Hour)
+			if err := os.Chtimes(target, at, at); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+			if junction {
+				if out, err := exec.Command("cmd", "/c", "mklink", "/J", ScratchRootDir(root), outside).CombinedOutput(); err != nil {
+					t.Skipf("junction unavailable: %v %s", err, out)
+				}
+			} else if err := os.Symlink(outside, ScratchRootDir(root)); err != nil {
+				t.Skip(err)
+			}
+			SetScratchOccupancy("abc", 123)
+			t.Cleanup(func() { ForgetScratchOccupancy("abc") })
+			res := GCScratch(root, ScratchGCOptions{})
+			if res.Entries != 0 || res.Bytes != 0 {
+				t.Fatalf("removed %+v", res)
+			}
+			if data, err := os.ReadFile(target); err != nil || string(data) != "precious" {
+				t.Fatalf("outside changed %q %v", data, err)
+			}
+			if n, ok := ScratchOccupancy("abc"); !ok || n != 123 {
+				t.Fatalf("occupancy changed %d %v", n, ok)
+			}
+		})
+	}
+}
 
 func TestGCScratch(t *testing.T) {
 	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
@@ -80,8 +127,8 @@ func TestGCScratchStaleOccupancy(t *testing.T) {
 			SetScratchOccupancy("stale", 42)
 			t.Cleanup(func() { ForgetScratchOccupancy("stale") })
 			GCScratch(root, ScratchGCOptions{})
-			if _, ok := ScratchOccupancy("stale"); ok {
-				t.Fatal("stale occupancy retained")
+			if _, ok := ScratchOccupancy("stale"); ok != absent {
+				t.Fatalf("occupancy retained=%v want %v", ok, absent)
 			}
 		})
 	}

@@ -29,6 +29,9 @@ type ScratchGCResult struct {
 // may be overwritten until the next sweep or write delta.
 func GCScratch(cacheRoot string, opts ScratchGCOptions) ScratchGCResult {
 	var res GCResult
+	if !scratchRootOrdinary(cacheRoot) {
+		return ScratchGCResult{}
+	}
 	entries, err := os.ReadDir(ScratchRootDir(cacheRoot))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return ScratchGCResult{}
@@ -87,6 +90,11 @@ func GCScratch(cacheRoot string, opts ScratchGCOptions) ScratchGCResult {
 			return ScratchGCResult{res.Entries, res.Bytes}
 		}
 		age := now.Sub(item.mod)
+		// Recheck the boundary after callbacks and measurement, immediately
+		// before a deletion can resolve a path through it.
+		if !scratchRootOrdinary(cacheRoot) {
+			return ScratchGCResult{res.Entries, res.Bytes}
+		}
 		// RemoveAll unlinks symlinks; on Windows Go treats junctions as
 		// ModeIrregular and removes the reparse point without traversing it.
 		if !opts.LiveUncertain && !protected && age > opts.TTL && age > opts.Grace && removeItem(item, &res) {
@@ -106,4 +114,9 @@ func GCScratch(cacheRoot string, opts ScratchGCOptions) ScratchGCResult {
 	}
 	scratchOccupancy.mu.Unlock()
 	return ScratchGCResult{res.Entries, res.Bytes}
+}
+
+func scratchRootOrdinary(cacheRoot string) bool {
+	info, err := os.Lstat(ScratchRootDir(cacheRoot))
+	return err == nil && info.IsDir() && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 && !scratchReparsePoint(info)
 }
