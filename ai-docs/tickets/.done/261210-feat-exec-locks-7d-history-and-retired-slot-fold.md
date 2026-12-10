@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 3ace12abd7078168
 sage-review-design-reviewed: 3ace12abd7078168
+completed: 2026-12-11
 ---
 
 # Execution Locks 7-Day History Persistence, Clear-History Removal, and Collapsible Retired Slot Fold Row
@@ -162,6 +163,84 @@ Additionally, the destructive "Clear history" (`이력 비우기`) control execu
    - Update `agents-plugin-tool/frontend/src/lock-view-wheel.test.ts`: its history clamp assertion (`lk.start == now - 48.25 * span`) follows the new `LK_HIST_MS` (`now - 168.25 * span` with the fixture's 1 h span).
 4. **Compatibility disclosure** (`ai-docs/manuals/release-compatibility.md`): add a Scenario Sheet row for the 7-day retention per (3327) - forward (old 48h/2000 database read by the new daemon), backward (older daemon pruning to 48h/2000 at `Open` and changed `Record`, unrecoverable on reopen), and tier "T0 forward; T1 backward (display-only telemetry residual, owner (3327))" with source evidence from `wslockhistory/store.go`.
 
+### Result (29323c3af1) - 2026-12-11
+
+Landed on `impl/develop/mango-sedan-trump` (`9d79f10238..29323c3af1`):
+
+- `433d8fd4d3` spine: additive `retired` (`omitempty`) on `lockSlotView` and `lockHostView`.
+- `7fd88c68ca` backend:
+  - Store limits: `Retention` 7d, `MaxEntries` 10000.
+  - Clear History removed: `Store.Clear`, the `/api/locks/history/clear` registration and the handler branch. Unknown non-GET lock paths now return 404.
+  - Lazy open per (3330): `Daemon.SetLockHistoryOpener`, single-attempt `lockHistoryStore`, `CloseLockHistory`, and `cmd/ws-mcp` `registerLockHistory`. The first history consumer opens the store: full `GET /api/locks`, terminal `Record`, or modal metrics capacities. `Snapshot` and `Revision` stay RAM-only.
+  - `GET /api/locks?history=0` per (3332): current state with an empty `history`, no snapshot clone, and no lazy open. It drains external-gone attempts only when the store is already bound.
+  - Retired tagging per (3329). The local baseline is captured before the history merge from configured lanes (elastic lanes use `max_slots`), live lanes and active counts. History-only local lanes and slot indices at or above the baseline are retired. A remote host retires only when profiles are known, the host is absent from them, and it has no attempts. This base has no `DeclaredLanes` relay, so remote lanes never retire individually.
+  - Unchanged: slot keys and the history-expanded `capacity`.
+  - Other fixes: exclusive history now keeps a valid recorded `slot_index`, and the `Record` no-op check is O(1) instead of a whole-slice compare.
+- `7dd9fa8723` frontend:
+  - Timeline: `LK_HIST_MS` is 7d, with `48h` and `7d` presets.
+  - Clear History removed: button, hold logic, modal-close hook, and the three `js.lk.clear*` keys in all 11 locale tables. `js.lk.retired.*` keys added.
+  - Pill reads `?history=0` into `lk.pill`, kept separate from `lk.view`. Opening the modal always fetches the full view.
+  - Fold row: one per host, collapsed by default ("Inactive slots (N) · M runs"). Retired rows are built only while it is expanded. A retired host keeps its graph row but loses its queue badge. The lane-head `base N · max M` count includes only non-retired rows.
+  - Wheel and elastic test clamp updated to `now - 168.25 * span`.
+- `29323c3af1` review fix: `lk.folds` is now `Object.create(null)`. Host ids like `constructor` and `__proto__` previously read as expanded and could not collapse. Browser regression coverage added.
+- `ea52778f62` and `a8c143d239`: opt-in measurements, `TestLockHistoryMeasurements` (build tags `timing && darwin`) and a 10k-entry DOM measurement (`browser && timing`).
+- `dc200145de`: `release-compatibility.md` Scenario Sheet row 47. Tiers: T0 forward and T1 backward per (3327); `retired`, `?history=0` and the Clear route removal are T0/T1 display-only.
+
+Verification ran locally on macOS. The lead directive replaced the `w5090` lines below because `w5090` cannot be reached from this host. All `WS_*`/`WERKSCHAFT_*` variables were stripped except `WS_PLAYWRIGHT_MODULE`.
+
+- **Build and vet**
+  - `go build ./...`: exit 0.
+  - `go vet`, native and `GOOS=windows`, on `wslockhistory`, `wsdashboard` and `cmd/ws-mcp`: exit 0, 0 warnings.
+  - `go vet -tags browser ./internal/wsdashboard/` and `-tags 'browser timing'`: exit 0.
+- **Go tests**
+  - `go test -race ./internal/wslockhistory/`: exit 0.
+  - `go test -race ./cmd/ws-mcp -run 'LockHistory|Lock'`: exit 0.
+  - `go test -race ./internal/wsdashboard/ -timeout 30m`: 6103 passed, 53 skipped, no data races. Four non-lock tests failed, and the same four fail on spine `433d8fd4d3`. `TestDevLiveRigStudioErrors` and `TestCommandModalFileOpBudget` were missing generated assets and pass once those are built. `TestFSPreviewEditGuardedPathsAndLinks` and `TestFSPreviewMarkdownDraftAndSaveRendering` are unrelated pre-existing failures.
+  - `go test ./internal/wsi18n/`: exit 0.
+  - `TestTestwaitRatchet`: exit 0.
+- **Frontend**
+  - `node agents-plugin-tool/frontend/build.mjs --install`: exit 0.
+  - `generate-package-assets.py` and `generate-package-assets.py --check`: exit 0, rechecked after `29323c3af1`.
+  - Frontend `npm` verify: 2931 passed, 0 failed, 3 skipped.
+- **Browser tests** (`-tags browser`, Playwright 1.60.0)
+  - `TestFrontendLocksNodeSuite`, `TestLocksTimelineBrowser`, `TestLocksTimelineShortcutBrowser`, `TestLocksTelemetryBrowser`: 4/4 PASS, 0 skipped, rerun after `29323c3af1`. Locks node helpers 66/66.
+  - `TestHoldConfirmClient`: PASS.
+  - Captures of the retired fold collapsed and expanded were reviewed and are correct.
+
+Measurements on macOS (`TestLockHistoryMeasurements`, 2000 entries / 48h vs 10000 entries / 7d):
+
+| Metric | 2000 / 48h | 10000 / 7d |
+|---|---|---|
+| `Open` | 14.77 ms | 83.13 ms |
+| Heap delta after GC | 2.99 MB | 14.65 MB |
+| maxRSS | 57.7 -> 61.7 MB | 85.3 -> 87.6 MB |
+| Snapshot clone | 0.345 ms | 2.90 ms |
+| Full build + encode | 4.47 ms | 23.64 ms |
+| Full GET | 4.28 ms | 20.27 ms |
+| Full response size | 2,024,637 B | 10,094,609 B |
+| `?history=0` build + encode | 9.3 µs | 9.2 µs |
+| `?history=0` GET | 58 µs | 93 µs |
+| `Record`, changed | 0.50 ms, `Ops` +1 | 0.79 ms, `Ops` +1 |
+| `Record`, unchanged | 0.054 ms, `Ops` +0 | 0.241 ms, `Ops` +0 |
+
+`?history=0` responses are 1,141 B at both sizes.
+
+- **(3330) outcome:** The Windows security-software baseline was not measured because no Windows host is reachable. Per the lead directive, lazy open was adopted directly as the safe low-I/O path. On macOS, the 10k `Open` stays under both thresholds (100 ms, 32 MiB).
+- **(3332) outcome:** The full response is larger than 1 MiB even at 2000 entries, so the trigger fires. The pill now uses `?history=0`.
+- **DOM at 10000 entries over 7d (follow-up finding):** The ticket's follow-up threshold is 5000 bars.
+
+  | View | History bars | Render time |
+  |---|---|---|
+  | 7d, fold collapsed | 6,750 | 30.3 ms |
+  | 7d, fold expanded | 7,500 | — |
+  | 48h, fold collapsed | 1,928 | 63.3 ms |
+
+  With the fold expanded at 7d, `#lk-tl-scroll` holds 22,906 elements.
+
+  The renderer creates one `.lk-bar.is-hist` per in-window record (`dashboard-locks-view.js:1004-1017`). It also rebuilds the whole host subtree on pan, zoom, filter and refresh (perf review, `dashboard-locks-view.js:721`). Density aggregation or keyed updates are left as a follow-up; they are not in scope here.
+
+Review (lite): `code-review-lite` found 1 Important (`lk.folds` prototype keys), fixed in `29323c3af1`. `code-review-performance:medium` was clean apart from 1 Minor, the DOM follow-up above.
+
 ## Verification
 
 - Go unit/race tests on `w5090` (`ws/exec.locked(profile: "w5090", ...)`):
@@ -171,3 +250,8 @@ Additionally, the destructive "Clear history" (`이력 비우기`) control execu
   - `lock-view-wheel.test.ts` with the clamp expectation updated to the 7d window
 - Performance measurement (`ai-docs/manuals/performance.md`):
   - Before/after startup duration, resident memory at 10000 entries, and `Store.Ops()` (logical startup-load/committed-mutation counts, not file operations; agents-plugin-tool/internal/wslockhistory/store.go#L80-L83) per terminal finish.
+
+
+## Resolution (2026-12-11)
+
+Phase 1 landed: 7d/10000 lock history with lazy open, history=0 pill reads, Clear History removed, server-tagged retired slot/host rows with default-collapsed fold row, compat row 47. Follow-up: 7d DOM at 10k entries renders 6,750 bars (>5000).
