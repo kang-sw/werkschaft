@@ -292,18 +292,18 @@ func TestCompanionMoodWirePayloadBreakoutAndZeroDiskIO(t *testing.T) {
 		t.Fatalf("phone Current() served stale cached mood: before=%+v after=%+v", phoneBefore.Mood, phoneAfter.Mood)
 	}
 
-	// 5. parseCompanionReply parses valid breakout/breakout_target and drops invalid ones.
+	// 5. parseCompanionDirectorReply parses valid breakout/breakout_target and drops invalid ones.
 	catalog := map[string][]string{"expression": {"happy", "idle"}}
-	parsed, ok := parseCompanionReply(`{"expression":"happy","breakout":"bleed","breakout_target":"rail-alert","ttl_ms":3000}`, catalog)
-	if !ok {
-		t.Fatal("parseCompanionReply valid breakout returned false")
+	parsed, outcome := parseCompanionDirectorReply(`{"expression":"happy","breakout":"bleed","breakout_target":"rail-alert","ttl_ms":3000}`, catalog, nil)
+	if outcome != companionDirectorCommand {
+		t.Fatal("parseCompanionDirectorReply valid breakout returned false")
 	}
 	if parsed.Breakout != "bleed" || parsed.BreakoutTarget != "rail-alert" {
 		t.Fatalf("parsed breakout = (%q, %q), want (bleed, rail-alert)", parsed.Breakout, parsed.BreakoutTarget)
 	}
-	parsedBad, ok := parseCompanionReply(`{"expression":"idle","breakout":"fly","breakout_target":"moon","ttl_ms":3000}`, catalog)
-	if !ok {
-		t.Fatal("parseCompanionReply invalid breakout returned false")
+	parsedBad, outcome := parseCompanionDirectorReply(`{"expression":"idle","breakout":"fly","breakout_target":"moon","ttl_ms":3000}`, catalog, nil)
+	if outcome != companionDirectorCommand {
+		t.Fatal("parseCompanionDirectorReply invalid breakout returned false")
 	}
 	if parsedBad.Breakout != "" || parsedBad.BreakoutTarget != "" {
 		t.Fatalf("invalid breakout not sanitized: (%q, %q)", parsedBad.Breakout, parsedBad.BreakoutTarget)
