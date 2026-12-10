@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -682,6 +683,9 @@ func TestApprovalStrategyColdParentChain(t *testing.T) {
 					r.fixedProfile.Definition.Tools = []string{"Bash(git status)"}
 				}
 			}
+			if kind == "cycle" {
+				persist(child, PermissionWorkdirWrite)
+			}
 			if kind == "missing" {
 				child.Parent = &ParentRef{ReplyID: "missing"}
 			}
@@ -693,6 +697,61 @@ func TestApprovalStrategyColdParentChain(t *testing.T) {
 				got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, refresh, map[string]bool{})
 				if got != want {
 					t.Fatalf("refresh %v: got %s want %s", refresh, got, want)
+				}
+			}
+
+			before := wsstate.FileIOCounters()["file_io_total"]
+			for i := 0; i < 100; i++ {
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatalf("cached strategy: %s want %s", got, want)
+				}
+			}
+			if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+				t.Fatalf("100 cached checks performed %d file operations", delta)
+			}
+			if kind == "multi-hop" {
+				persist(child, PermissionWorkdirWrite)
+				live := &conv{r: r, rec: child, dir: wsdashboard.SessionDir(r.opts.Dir, child.ReplyID),
+					proc: &approvalStrategyLiveProcess{}, activeMode: "auto", launchedNativeAuto: true, workerApprovalProfile: &def}
+				before := wsstate.FileIOCounters()["file_io_total"]
+				for i := 0; i < 100; i++ {
+					if live.effectiveApprovalStrategy() != want {
+						t.Fatal("live cold-parent strategy changed")
+					}
+				}
+				if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+					t.Fatalf("100 live checks performed %d file operations", delta)
+				}
+				leadDir := wsdashboard.SessionDir(r.opts.Dir, lead.ReplyID)
+				if err := r.writePermissionSelection(lead.ReplyID, leadDir, PermissionReadOnly); err != nil {
+					t.Fatal(err)
+				}
+				if live.effectiveApprovalStrategy() != ApprovalStrategyManual {
+					t.Fatal("permission change was cached")
+				}
+				if err := r.writePermissionSelection(lead.ReplyID, leadDir, PermissionWorkdirWrite); err != nil {
+					t.Fatal(err)
+				}
+				// A changed profile must remain cached for live checks and be
+				// re-resolved at the explicit launch/config refresh boundary.
+				r.fixedProfile.Definition.Tools = []string{"Bash(git status)"}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatal("live check resolved the profile again")
+				}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, true, map[string]bool{}); got != ApprovalStrategyManual {
+					t.Fatal("refresh retained old profile")
+				}
+				r.fixedProfile.Definition.Tools = []string{"Read"}
+				r.invalidateColdApprovalParents()
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatal("config invalidation retained old profile")
+				}
+				lead.ClosedAt = "2026-12-10T00:00:00Z"
+				if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, lead.ReplyID), lead); err != nil {
+					t.Fatal(err)
+				}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != ApprovalStrategyManual {
+					t.Fatal("record mutation retained cold parent")
 				}
 			}
 			if r.resident(lead.ReplyID) != nil {
@@ -759,5 +818,132 @@ func TestClaudeChildNativeAutoColdParentMCPRestart(t *testing.T) {
 	})
 	if h.runner.resident(parent.ReplyID) != nil {
 		t.Fatal("parent became resident")
+	}
+}
+
+// Count the actual cold operations before the first live check. Both store
+// configurations use daemon SQLite metadata; the durable case places the middle
+// ancestor in the private durable table while the lead remains in shared metadata.
+func TestApprovalStrategyColdParentLiveStoreCounts(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		name := "metadata"
+		if durable {
+			name = "durable-and-metadata"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := approvalStrategyHarness(t)
+			h.opts.Mail = nil
+			h.opts.WSMCP = nil
+			reg := h.opts.Backends[BackendClaude]
+			if durable {
+				reg.ProcessKind = ProcessDurable
+			}
+			h.opts.Backends[BackendClaude] = reg
+			writeStructured(t, filepath.Join(h.opts.Config.ConfigHome, "config.json"), map[string]string{
+				ProfilePrefix + "cold-worker": `{"backend":"claude","tools":["Read"]}`,
+			})
+			r := NewRunner(h.opts)
+			t.Cleanup(r.Close)
+			store, snap := openCutoverTestMeta(t, t.TempDir())
+			r.SetMeta(store, snap)
+			// The lead uses the non-durable shared record table in both cases.
+			lead := approvalStrategyRecord()
+			lead.Root, lead.WSKey = h.root, "cold-lead-key"
+			leadDir := wsdashboard.SessionDir(h.dir, lead.ReplyID)
+			if err := r.persistSQLiteRecord(leadDir, lead); err != nil {
+				t.Fatal(err)
+			}
+			middle := Record{ReplyID: "middle", WSKey: "cold-middle-key", Root: h.root, Backend: BackendClaude,
+				Profile: "cold-worker", Parent: &ParentRef{Kind: ParentConversation, ReplyID: lead.ReplyID}}
+			middleDir := wsdashboard.SessionDir(h.dir, middle.ReplyID)
+			if err := r.persistAgentRecord(middleDir, middle); err != nil {
+				t.Fatal(err)
+			}
+			child := middle
+			child.ReplyID, child.WSKey = "leaf", "cold-leaf-key"
+			child.Parent = &ParentRef{Kind: ParentConversation, ReplyID: middle.ReplyID}
+			for _, rec := range []Record{lead, middle, child} {
+				if err := r.writePermissionSelection(rec.ReplyID, wsdashboard.SessionDir(h.dir, rec.ReplyID), PermissionWorkdirWrite); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rp, err := r.resolve("cold-worker", h.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live := &conv{r: r, rec: child, dir: wsdashboard.SessionDir(h.dir, child.ReplyID),
+				proc: &approvalStrategyLiveProcess{}, activeMode: "auto", launchedNativeAuto: true, workerApprovalProfile: &rp.Definition}
+			var leadReads, middleReads, resolutions atomic.Int64
+			r.coldApproval.onRead = func(id string) {
+				switch id {
+				case lead.ReplyID:
+					leadReads.Add(1)
+				case middle.ReplyID:
+					middleReads.Add(1)
+				default:
+					t.Errorf("unexpected ancestor %s", id)
+				}
+			}
+			r.coldApproval.onResolve = func(id string) {
+				if id != middle.ReplyID {
+					t.Errorf("unexpected profile resolution %s", id)
+				}
+				resolutions.Add(1)
+			}
+			check := func(want ApprovalStrategy) {
+				t.Helper()
+				if got := live.effectiveApprovalStrategy(); got != want {
+					t.Fatalf("strategy = %s want %s", got, want)
+				}
+			}
+			counts := func(wantLead, wantMiddle, wantResolve int64) {
+				t.Helper()
+				if a, b, c := leadReads.Load(), middleReads.Load(), resolutions.Load(); a != wantLead || b != wantMiddle || c != wantResolve {
+					t.Fatalf("cold operations lead=%d middle=%d profiles=%d want %d/%d/%d", a, b, c, wantLead, wantMiddle, wantResolve)
+				}
+			}
+			check(ApprovalStrategyNativeAuto)
+			counts(1, 1, 1)
+			for i := 0; i < 100; i++ {
+				check(ApprovalStrategyNativeAuto)
+			}
+			counts(1, 1, 1)
+			var reloads int
+			r.opts.LoadProviderConfig = func(wsconfig.Options) error { reloads++; return nil }
+			r.reloadProviderConfig()
+			if reloads != 1 {
+				t.Fatal("provider reload hook did not execute")
+			}
+			check(ApprovalStrategyNativeAuto)
+			counts(2, 2, 2)
+			for i := 0; i < 100; i++ {
+				check(ApprovalStrategyNativeAuto)
+			}
+			counts(2, 2, 2)
+
+			// Use the actual parked wake path to install the parent conversation.
+			// No launched profile is trusted on a newly hydrated parent, so the old
+			// cold profile must no longer supply native-auto eligibility.
+			r.loadParked(middle)
+			parent := r.unpark(middle.ReplyID)
+			if parent == nil || r.resident(middle.ReplyID) != parent {
+				t.Fatal("parent wake did not install resident conversation")
+			}
+			parent.do(func() {})
+			check(ApprovalStrategyManual)
+			counts(2, 2, 2)
+			// Install the running profile ceiling as the launch path does.
+			parent.do(func() { parent.mu.Lock(); parent.workerApprovalProfile = &rp.Definition; parent.mu.Unlock() })
+			for i := 0; i < 100; i++ {
+				check(ApprovalStrategyNativeAuto)
+			}
+			counts(2, 2, 2)
+			r.coldApproval.mu.Lock()
+			_, retained := r.coldApproval.entries[middle.ReplyID]
+			r.coldApproval.mu.Unlock()
+			if retained {
+				t.Fatal("resident parent retained stale cold inputs")
+			}
+		})
 	}
 }
