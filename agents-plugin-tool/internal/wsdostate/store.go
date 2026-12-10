@@ -78,6 +78,19 @@ func validateScope(scope, scopeID string) error {
 }
 
 func Open(projectDir string, opts Options) (*Store, error) {
+	return openStore(context.Background(), projectDir, opts, defaultBusyTimeout, withSQLiteRetry)
+}
+
+type retryPolicy func(context.Context, func() error) error
+
+func singleAttempt(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+func openStore(ctx context.Context, projectDir string, opts Options, busyTimeout time.Duration, retry retryPolicy) (*Store, error) {
 	if projectDir == "" {
 		return nil, fmt.Errorf("wsdostate: empty project directory")
 	}
@@ -114,14 +127,13 @@ func Open(projectDir string, opts Options) (*Store, error) {
 		opts.Now = time.Now
 	}
 	s := &Store{dir: dir, path: path, db: db, now: opts.Now, hasKVState: true}
-	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+	if _, err := db.ExecContext(ctx, busyTimeoutPragma(busyTimeout)); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	// journal_mode=WAL changes a DELETE-mode database header. Reject a newer
 	// schema before that write, then recheck under migration's write transaction.
-	if err := checkExistingSchema(ctx, db); err != nil {
+	if err := checkExistingSchemaWithRetry(ctx, db, retry); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsdostate: schema check: %w", err)
 	}
@@ -130,14 +142,20 @@ func Open(projectDir string, opts Options) (*Store, error) {
 		"PRAGMA synchronous=NORMAL",
 		"PRAGMA foreign_keys=ON",
 	} {
-		if err := withSQLiteRetry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
+		if err := retry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("wsdostate: configure: %w", err)
 		}
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrateWithRetry(ctx, retry); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsdostate: migrate: %w", err)
+	}
+	if busyTimeout != defaultBusyTimeout {
+		if _, err := db.ExecContext(ctx, busyTimeoutPragma(defaultBusyTimeout)); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -172,7 +190,7 @@ func OpenReadOnly(projectDir string) (*Store, error) {
 	db.SetConnMaxIdleTime(0)
 	ctx := context.Background()
 	for _, stmt := range []string{
-		"PRAGMA busy_timeout=5000",
+		busyTimeoutPragma(defaultBusyTimeout),
 		"PRAGMA query_only=ON",
 	} {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -204,7 +222,11 @@ func hasWALSidecars(path string) bool {
 }
 
 func checkExistingSchema(ctx context.Context, db *sql.DB) error {
-	return withSQLiteRetry(ctx, func() error {
+	return checkExistingSchemaWithRetry(ctx, db, withSQLiteRetry)
+}
+
+func checkExistingSchemaWithRetry(ctx context.Context, db *sql.DB, retry retryPolicy) error {
+	return retry(ctx, func() error {
 		var exists bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')").Scan(&exists); err != nil {
 			return err
@@ -261,12 +283,16 @@ func (s *Store) Close() error {
 // write runs each attempt on a pinned connection. Rollback uses a fresh context
 // before returning the connection, including when the caller cancels mid-tx.
 func (s *Store) write(ctx context.Context, fn func(*sql.Conn) error) error {
+	return s.writeWithRetry(ctx, fn, withSQLiteRetry)
+}
+
+func (s *Store) writeWithRetry(ctx context.Context, fn func(*sql.Conn) error, retry retryPolicy) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return withSQLiteRetry(ctx, func() error {
+	return retry(ctx, func() error {
 		conn, err := s.db.Conn(ctx)
 		if err != nil {
 			return err
@@ -307,7 +333,11 @@ func checkSchemaVersion(raw string) error {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.migrateWithRetry(ctx, withSQLiteRetry)
+}
+
+func (s *Store) migrateWithRetry(ctx context.Context, retry retryPolicy) error {
+	return s.writeWithRetry(ctx, func(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); err != nil {
 			return err
 		}
@@ -322,6 +352,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 		for _, stmt := range []string{
+			commitProvenanceDDL,
 			"CREATE TABLE IF NOT EXISTS kv_state (scope TEXT NOT NULL, scope_id TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT NOT NULL, rev INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(scope, scope_id, key))",
 			"CREATE INDEX IF NOT EXISTS idx_kv_state_scope_updated ON kv_state(scope, scope_id, updated_at)",
 			"CREATE TABLE IF NOT EXISTS kv_meta (name TEXT PRIMARY KEY, next_rev INTEGER NOT NULL)",
@@ -333,7 +364,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 		return nil
-	})
+	}, retry)
 }
 
 func (s *Store) Get(ctx context.Context, scope, scopeID, key string) (valueJSON string, rev int64, found bool, err error) {
