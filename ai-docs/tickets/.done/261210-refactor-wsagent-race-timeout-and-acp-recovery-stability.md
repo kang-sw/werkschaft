@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 817ab77d8320a529
 sage-review-completeness-reviewed: 817ab77d8320a529
+completed: 2026-12-10
 ---
 
 # Optimize `internal/wsagent` `-race` Runtime Budget and Stabilize ACP Dead-Session Recovery
@@ -134,3 +135,8 @@ Landed on `impl/develop/deed-coach-wagon` as `b9306bed70..2570fa018` (9 commits)
   - Total warnings: 0.
 - **Review:** `code-review-lite` and `code-review-performance:medium` over `b9306bed70..2570fa018` were both clean, with no findings.
 - **Decision, deferred work:** The `<= 360s` gate was met with about 99s of headroom over the slowest run. For that reason, the rest of the plan's per-test speedups were not carried out. That covers the remaining top-15 wall-clock offenders outside the ACP group (`TestBuiltInStartSurfacesChildPathD6`, `TestPiRPCProcessResetOutcomes`, `TestHeldWorkersCompleteAcrossRunnerReplacement`, `TestCodexModelProbeCacheTTLNegativeClearAndBinaryGeneration`, `TestAgyWorkerEffortMechanisms`, `TestPiRPCEphemeralResetFailureFallsBackToColdRestart`). It also covers converting the 133 `internal-wsagent-01.tsv` wait-debt rows to event-driven barriers. No rows were migrated, so the baseline TSV is unchanged and the ratchet stays green. This sleep-debt cleanup remains open for a follow-up ticket.
+
+
+## Resolution (2026-12-10)
+
+wsagent -race 233-261s (<=360s) via closeGrace skip, legacy harness sharing, harness-scan speedup, runner seams and 1,702 parallel tests; ACP rejoin-kill-before-census race fixed (W2), W1 ruled out; per-test sleep-debt cleanup deferred.
