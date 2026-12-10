@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "Сообщения агента",
   "band.ctx.bd.aria": "состав контекста",
   "band.ctx.bd.ws_prompt": "Инструкции WS",
+  "band.ctx.bd.compaction": "Сжатие",
   "band.ctx.bd.base": "База / не распределено",
   "band.ctx.bd.chart": "Оценка состава активного контекста",
   "band.ctx.bd.exec": "Вывод exec / shell",

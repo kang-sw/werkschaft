@@ -50,6 +50,7 @@
   "band.ctx.bd.agent": "에이전트 메시지",
   "band.ctx.bd.aria": "컨텍스트 구성",
   "band.ctx.bd.ws_prompt": "ws 지침",
+  "band.ctx.bd.compaction": "압축",
   "band.ctx.bd.base": "기본/미분류",
   "band.ctx.bd.chart": "활성 컨텍스트 구성 추정치",
   "band.ctx.bd.exec": "Exec/셸 출력",
