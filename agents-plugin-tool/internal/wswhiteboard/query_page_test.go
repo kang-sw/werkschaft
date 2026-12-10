@@ -215,3 +215,28 @@ func TestQueryPageContractMetadataCap(t *testing.T) {
 		wantText(t, "header anti-stall", out.Text, []string{" [cut]\n", "header alone exceeds max_bytes=1024", "cut inside topic line"}, nil)
 	}
 }
+
+// Topic plus text selects items and applies the open default, including
+// hidden settled matches even when no open item matches.
+func TestQueryPageContractTopicTextDefault(t *testing.T) {
+	st := queryBoard(t)
+	text := queryText(t, st, `{"topic":"a","text":"q","depth":"items"}`)
+	wantText(t, "topic text settled matches", text,
+		[]string{"omitted: 2 items not open (answered 1, assumed 1), shown by status or ids"},
+		[]string{"e14 [system]", "e15 [system]"})
+}
+
+func TestQueryPageContractDefaults(t *testing.T) {
+	st := queryBoard(t)
+	for _, raw := range []string{`{"topic":"a","depth":"items"}`} {
+		text := queryText(t, st, raw)
+		wantText(t, raw, text, []string{"omitted: 2 items not open (answered 1, assumed 1), shown by status or ids"}, []string{"(02)", "(03)"})
+	}
+	wantText(t, "counts", queryText(t, st, `{"topic":"a","depth":"items"}`), []string{"items: open 1, answered 1, assumed 1", "(01)"}, nil)
+	if r := queryResult(t, st, `{"topic":"a"}`); r.Mode != "discovery" {
+		t.Fatalf("bare topic mode = %q", r.Mode)
+	}
+	for _, raw := range []string{`{"id":2}`, `{"ids":[2]}`, `{"text":"settled","depth":"items"}`, `{"topic":"a","text":"settled","status":"answered"}`} {
+		wantText(t, raw, queryText(t, st, raw), []string{"(02) [answered]"}, nil)
+	}
+}
