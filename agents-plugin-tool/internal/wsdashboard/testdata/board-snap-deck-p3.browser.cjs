@@ -222,6 +222,7 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
+    'dashboard-stream-input.js',
   ].map(f => readAsset(WSD, f)).join('');
 
   const savedCards = opts.savedCards || { topics: [], cards: [] };

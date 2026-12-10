@@ -117,6 +117,7 @@ function bootstrap(opts = {}) {
     var cleanups = [];
     function sessionScoped(f) { cleanups.push(f); }
     ${read(WSD,'dashboard-board.js')}
+    ${read(WSD,'dashboard-stream-input.js')}
     bootSession();
     ${shipped(WSD, 'cards-toolbar.js', 'captureFreeOffset')}
     ${shipped(WSD, 'cards-toolbar.js', 'suspendFreeNode')}
