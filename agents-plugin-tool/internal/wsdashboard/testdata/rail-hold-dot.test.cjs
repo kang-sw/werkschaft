@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const railSource = fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8');
+const railSource = require('./asset-source.cjs').readAssetSource('wsdashboard', 'rail.js');
 
 const { makeMiniDOM } = require('./rail-test-dom.cjs');
 

@@ -146,7 +146,11 @@
             if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(railTop); railRefocus(railFoc); apScan(el, "rail"); window.WsCompanion?.railRowsChanged?.(); }
             return;
           }
-          html = html.parsed ? html.parsed.cloneNode(true) : WsRail.rowInputHTML(html);
+          var railInput = html;
+          html = railInput.parsed || WsRail.rowInputHTML(railInput);
+          // Installation consumes all scratch DOM; canonical strings survive.
+          railInput.parsed = null;
+          Object.keys(railInput.rows).forEach(function (id) { railInput.rows[id].node = null; });
           railHoverUpdates = null;
         }
         if (name === "rail" && railHoverUpdates && railHoverUpdates(html)) {

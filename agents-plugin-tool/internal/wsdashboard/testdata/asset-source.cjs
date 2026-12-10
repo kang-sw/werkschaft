@@ -5,6 +5,7 @@ const path = require('node:path');
 function readAssetSource(pkg, name) {
   const root = path.resolve(__dirname, '../..', pkg);
   const declarations = {
+    'wsdashboard/rail.js': ['pages.go', 'railScriptFiles'],
     'wsdashboard/dashboard.js': ['pages.go', 'dashboardScriptFiles'],
     'wsdashboard/dashboard.css': ['pages.go', 'dashboardStyleFiles'],
     'wsdashboard/tracker.css': ['pages.go', 'trackerStyleFiles'],

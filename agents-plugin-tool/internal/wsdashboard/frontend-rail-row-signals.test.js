@@ -1,19 +1,19 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { makeMiniDOM } = require("./testdata/rail-test-dom.cjs");
-const source = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
+const source = name => require("./testdata/asset-source.cjs").readAssetSource("wsdashboard", name);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 function world() {
   const parses = [], { doc } = makeMiniDOM(html => parses.push(html));
-  const c = vm.createContext({ window: { WsCompanion: {} }, doc });
+  const caches = [];
+  class Cache extends Map { constructor() { super(); caches.push(this); } }
+  const c = vm.createContext({ window: { WsCompanion: {} }, doc, WeakMap: Cache });
   for (const name of ["rail.js", "dashboard-companion-alert.js", "dashboard-companion-stage-signals.js"]) {
     vm.runInContext(source(name), c);
   }
-  return { c, doc, parses, R: c.window.WsRail, C: c.window.WsCompanion };
+  return { c, doc, parses, caches, R: c.window.WsRail, C: c.window.WsCompanion };
 }
 function streamFunction(c, name) {
   const match = source("dashboard-stream.js").match(new RegExp("^(  +)function " + name + "\\([^\\n]*\\{[\\s\\S]*?^\\1\\}", "m"));
@@ -266,4 +266,121 @@ test("reload and full lifecycle installs bind fold sources to current worktree o
   const live = install(markup("", "Restored"));
   assert.equal(R.foldSource(live.group, "del"), null);
   assert.equal(live.root.querySelectorAll(".rs").length, 2);
+});
+
+// Inspect every value, including any template.content or detached subtree a
+// regression stores. Document queries alone cannot establish DOM residency.
+function assertColdValues(caches) {
+  let records = 0;
+  function walk(value) {
+    if (value === null || typeof value !== "object") return;
+    assert.equal(value.nodeType, undefined, "cold cache must contain no native or detached DOM nodes");
+    for (const child of Object.values(value)) walk(child);
+  }
+  for (const cache of caches) for (const value of cache.values()) { walk(value); records += value.length; }
+  return records;
+}
+
+test("cold caches contain only data through deltas and materialize latest content once", () => {
+  const { doc, parses, caches, R } = world();
+  const coldRows = Array.from({length: 120}, (_, i) => row("cold" + i, "", "", "C" + i, "archived")).join("");
+  const raw = '<div class="rws"><div class="wsbody"><div class="rwt"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="arch"><div class="rsessions">' + coldRows + '</div></div></div></div></div></div>';
+  let input = R.rowInputFull(raw, doc);
+  const root = parse(doc, raw), applyLegacy = R.hoverUpdates(root), group = root.querySelector(".rwt");
+  assert.equal(assertColdValues(caches), 2, "one active-row source and one folded string record");
+  const before = root.querySelectorAll("*").length;
+  for (const label of ["latest", "newest"]) {
+    const next = patch(R, doc, input, input.order, [["cold71", row("cold71", "", "", "C71", "archived").replace(">hover<", ">" + label + "<")],
+      ["a", row("a").replace(">hover<", ">" + label + " active<")]]);
+    parses.length = 0;
+    let creates = 0;
+    const create = doc.createElement;
+    doc.createElement = tag => { creates++; return create(tag); };
+    assert.equal(R.mergeRows(root, input, next), false);
+    doc.createElement = create;
+    assert.equal(creates, 0, "cold hover-only apply creates no elements");
+    assert.equal(parses.length, 0, "cold hover-only apply does not parse sources");
+    assert.equal(root.querySelectorAll("*").length, before);
+    assert.equal(next.rows.cold71.node, null);
+    assert.equal(assertColdValues(caches), 2);
+    input = next;
+  }
+  parses.length = 0;
+  assert.equal(applyLegacy(R.rowInputHTML(input)), true);
+  assert.equal(parses.length, 1, "legacy full input has its existing one parse, no cold reader parse");
+  assert.equal(assertColdValues(caches), 2);
+  parses.length = 0;
+  const fold = R.foldSource(group, "arch");
+  assert.equal(parses.length, 1, "first fold demand parses once");
+  assert.equal(fold.querySelectorAll(".rs").length, 120);
+  assert.equal(fold.querySelector("template"), null);
+  assert.equal(R.foldSource(group, "arch"), fold);
+  assert.equal(parses.length, 1, "repeat fold demand retains identity without parsing");
+  const cold71 = fold.querySelector('[data-rid="cold71"]');
+  R.restoreSources(cold71, "shp-source");
+  const source = cold71.querySelector("template");
+  assert.equal(source.innerHTML, "newest");
+  assert.equal(parses.length, 2, "hover demand parses just that row source");
+  R.restoreSources(cold71, "shp-source");
+  assert.equal(cold71.querySelector("template"), source);
+  assert.equal(parses.length, 2);
+  assert.equal(assertColdValues(caches), 120, "only remaining cold hover sources are retained as data");
+});
+
+test("cold and materialized fold slots reorder without materializing the cold destination", () => {
+  const { doc, parses, caches, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="del"><div class="rsessions">' + row("b") + row("c") + '</div></div></div></div></div>';
+  const input = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  R.hoverUpdates(root);
+  assert.equal(R.mergeRows(root, input, input), false);
+  const next = patch(R, doc, input, ["b", "c", "a"]);
+  parses.length = 0;
+  assert.equal(R.mergeRows(root, input, next), true);
+  assert.equal(parses.length, 1, "only the cold row moving into a visible slot is demanded");
+  assert.equal(root.querySelector(".rs").getAttribute("data-rid"), "b");
+  assert.equal(root.querySelector(".rended"), null);
+  assertColdValues(caches);
+  const fold = R.foldSource(root.querySelector(".wsbody"), "del");
+  assert.deepEqual(Array.from(fold.querySelectorAll(".rs"), n => n.getAttribute("data-rid")), ["c", "a"]);
+});
+
+
+test("full snapshots release unused cold scratch after a successful keyed merge", () => {
+  const { doc, caches, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="arch"><div class="rsessions">' + row("b") + '</div></div>' +
+    '<div class="rended" data-k="del"><div class="rsessions">' + row("c") + '</div></div></div></div></div>';
+  const base = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  R.hoverUpdates(root);
+  const next = R.rowInputFull(raw.replace(">hover<", ">current<"), doc);
+  assert.equal(R.mergeRows(root, base, next), false);
+  assert.equal(next.parsed, null);
+  for (const r of Object.values(next.rows)) assert.equal(r.node, null);
+  assertColdValues(caches);
+  const group = root.querySelector(".wsbody");
+  assert.equal(R.foldSource(group, "missing"), null);
+  assert.equal(root.querySelector(".rended"), null, "an absent kind must not demand other folds");
+  assert.ok(R.foldSource(group, "arch"));
+  assert.equal(root.querySelectorAll(".rended").length, 1, "trash remains cold when archive is demanded");
+  assert.ok(R.foldSource(group, "del"));
+  assertColdValues(caches);
+});
+
+
+test("moving a changed cold row into view consumes its existing parsed node", () => {
+  const { doc, parses, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="del"><div class="rsessions">' + row("b") + '</div></div></div></div></div>';
+  const input = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  R.hoverUpdates(root);
+  assert.equal(R.mergeRows(root, input, input), false);
+  const next = patch(R, doc, input, ["b", "a"], [["b", row("b", "", "", "New B")]]);
+  const cached = next.rows.b.node;
+  parses.length = 0;
+  assert.equal(R.mergeRows(root, input, next), true);
+  assert.equal(root.querySelector(".rs"), cached);
+  assert.equal(next.rows.b.node, null);
+  assert.equal(parses.length, 0, "a new visible destination reuses the delta parse");
 });

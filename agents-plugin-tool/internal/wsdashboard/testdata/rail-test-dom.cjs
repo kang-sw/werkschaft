@@ -8,6 +8,7 @@ function makeMiniDOM(onParse = () => {}) {
       this.parentNode = null;
       this.childNodes = [];
     }
+    contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
     get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
     get firstElementChild() { return this.childNodes.find(c => c.nodeType === 1) || null; }
     get nextSibling() {

@@ -176,7 +176,7 @@ function runResumeCase(scenario) {
   }
   if (scenario === 'rail') {
     var fs = require('node:fs'), vm = require('node:vm');
-    var railWindow = {}, railSource = fs.readFileSync('assets/rail.js', 'utf8');
+    var railWindow = {}, railSource = require('./asset-source.cjs').readAssetSource('wsdashboard', 'rail.js');
     vm.runInNewContext(railSource, { window: railWindow }); WsRail = railWindow.WsRail;
     shell = true; mountRegion('rail');
     var raw = '<main><div class="rs" data-rid="r1" data-asks="0">A</div></main>';
