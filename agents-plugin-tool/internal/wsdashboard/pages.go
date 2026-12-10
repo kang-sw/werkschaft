@@ -277,6 +277,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
 	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",

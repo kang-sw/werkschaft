@@ -155,6 +155,7 @@ function buildFixtureHtml(topicCount = 14) {
     readAsset(WSD, 'dashboard-board.css'),
     readAsset(WSD, 'dashboard-overview.css'),
     readAsset(WSD, 'dashboard-rail.css'),
+    readAsset(WSD, 'dashboard-rail-overlays.css'),
     readAsset(WSD, 'dashboard-rail-popovers.css'),
     readAsset(WSD, 'dashboard-rail-leads.css'),
     readAsset(WSD, 'dashboard-gallery.css'),
