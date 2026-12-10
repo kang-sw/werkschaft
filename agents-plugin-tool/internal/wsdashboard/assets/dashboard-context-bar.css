@@ -58,7 +58,7 @@
 .r-ctx .sb-ro .big { font: 800 13px/1 var(--wb-sans); color: var(--c, var(--wb-primary)); }
 .r-ctx .sb-ro .mono { font: 600 11px/1 var(--wb-mono); color: var(--wb-muted-fg); }
 .r-ctx .sb-ro .sw { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--k); }
-.r-ctx .sb-ro .sep { color: color-mix(in srgb, var(--wb-muted-fg) 60%, transparent); }
+.r-ctx .sb-ro .sb-sep { color: color-mix(in srgb, var(--wb-muted-fg) 60%, transparent); }
 .r-ctx .sb-ro.chip { height: 20px; padding: 0 7px; border-radius: 7px; justify-content: flex-end; background: color-mix(in srgb, var(--wb-card) 90%, transparent); box-shadow: 0 1px 5px rgb(0 0 0 / .35); }
 
 /* inline segment labels; ink is the higher-contrast of two (WCAG) per segment */
@@ -97,7 +97,7 @@
 .r-ctx .sb-row2 { display: flex; align-items: flex-end; gap: 10px; }
 .r-ctx .sb-spk { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; height: 20px; }
 .r-ctx .sb-spk i { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--wb-primary) 45%, var(--wb-muted)); }
-.r-ctx .sb-spk i.now { background: var(--wb-primary); }
+.r-ctx .sb-spk i.sb-now { background: var(--wb-primary); }
 .r-ctx .sb-half[data-absent] .sb-spk i { background: var(--wb-muted); }
 .r-ctx .sb-cue { flex: none; padding-bottom: 1px; font: 600 10px/1 var(--wb-sans); color: color-mix(in srgb, var(--wb-primary) 80%, var(--wb-muted-fg)); white-space: nowrap; }
 .r-ctx .sb-lane { position: absolute; left: 0; right: 0; height: 28px; z-index: 2; opacity: 0; transition: opacity .18s; }

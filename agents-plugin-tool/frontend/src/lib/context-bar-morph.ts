@@ -160,7 +160,7 @@ export function mount(doc: Document): void {
     const nodes: Node[] = [];
     for (const p of variant) {
       if (p.role === "swatch") nodes.push(text("i", "sw cbd-k-" + (key ?? ""), ""));
-      else if (p.role === "sep") nodes.push(text("span", "sep", p.text));
+      else if (p.role === "sep") nodes.push(text("span", "sb-sep", p.text));
       else nodes.push(text("span", p.kind === "robig" ? "big" : p.kind === "romono" ? "mono" : "", p.text));
     }
     ro.replaceChildren(...nodes);

@@ -90,7 +90,7 @@ func TestCtxStripFigures(t *testing.T) {
 		`<div class="sb-half cum">`, `<span class="sb-usd">$4.82</span>`, `This session only · 87.5% priced`,
 		`Cache R <b>1.82M</b>`, `class="c-in" style="width: `, `class="c-cw" style="width: `,
 		`<div class="sb-half r5h">`, `<span class="sb-usd na">—</span>`, `This session only · unpriced`, `Total <b>300</b>`, `Turns <b>3</b>`,
-		`<i class="now" style="height: 10.0px"></i>`)
+		`<i class="sb-now" style="height: 10.0px"></i>`)
 	lacks(t, "strip", html, `data-absent`, "$0.00")
 }
 
