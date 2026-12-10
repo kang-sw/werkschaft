@@ -422,6 +422,7 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 	initGit(t, root2)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	server2 := NewServer(root2, "test")
+	t.Cleanup(server2.Close)
 	key2, _ := parseLoginResponse(t, callLogin(t, server2, 5400, root2, nil))
 
 	testFile2 := filepath.Join(root2, "test-p3a-notodo.txt")
