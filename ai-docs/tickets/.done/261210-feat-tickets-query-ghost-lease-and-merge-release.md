@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 639992cefe229393
 sage-review-completeness-reviewed: 639992cefe229393
+completed: 2026-12-10
 ---
 
 # Batched local ref staleness in tickets.query and post-merge lease release in git.merge
