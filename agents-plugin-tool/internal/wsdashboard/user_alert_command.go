@@ -341,9 +341,13 @@ func (d *Daemon) alertCommandJob(sub *composerSub, job ComposerJob) {
 
 // alertCommandConverted publishes before Launch returns; it must never wait
 // on the submission lock or its launching goroutine. Repeated same-id calls
-// keep the history revision and WAL write budget unchanged.
+// keep the history revision and WAL write budget unchanged, and publish no
+// second same-revision update (composerRun repeats the hook's publication).
 func (d *Daemon) alertCommandConverted(alertID, execID string) {
 	if h := d.alertHistory.Load(); h != nil {
+		if e, ok := h.Lookup(alertID); ok && e.Command != nil && e.Command.ExecID == execID {
+			return
+		}
 		e, err := h.UpdateCommandExec(alertID, execID)
 		if err != nil {
 			if errors.Is(err, wsalerthistory.ErrCommandConflict) {
