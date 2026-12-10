@@ -129,6 +129,29 @@ During Rig Studio dogfooding (`ws-vrm-boy`, head-on camera facing the fingertips
   - Both left and right hands, transient FK mode and active IK cue retargeting mode.
 - From `agents-plugin-tool/frontend/`, run `npm run typecheck`, `npm test` (Node test runner), and `npm run build` separately (`agents-plugin-tool/frontend/package.json` scripts). Verify Go asset routes with `TestCompanionRigStudioAuthorAssetDevRoot` and `TestCompanionRigStudioAuthorModuleRoutes` in `agents-plugin-tool/internal/wsdashboard/companion_rig_studio_author_asset_test.go`.
 
+### Result (c13fd087cf) - 2026-12-11
+
+- `palmTilt(start, delta, forward, radius)` (`limb-handle-math.ts`) is now a view-independent trackball. Only the camera-plane part of the knob displacement counts. The rotation axis is `unit(cross(deltaScreen, forward))`, so horizontal drags rotate about camera up and vertical drags about camera right. The angle is `min(π, |deltaScreen| / stemLength)`, premultiplied in world space. A zero delta returns `start` exactly, and the gesture no longer uses a pivot point. `limb-viewport.ts` still applies axis/plane locks to the knob delta through `dragPosition`.
+- The shared ring closure (elbow swivel and palmRoll) now:
+  - locks `ringMode()` (`"ring"` when `|pressRay·axis| ≥ .05`, otherwise `"screen"`) once at press;
+  - passes the locked mode to every `ringAngle()` call;
+  - defers `a0` to the first valid sample, so the first emitted delta is exactly 0.
+- `rollAxis(wrist, elbow, palm, stem)` returns `unit(wrist − elbow)` and falls back to the palm direction and then the stem only when that is degenerate. palmRoll uses it. `cueHandRotation()`, `retargetIKCue()` and the transaction routing are unchanged.
+- Tests (`limb-handle-math.test.ts`, `limb-viewport.test.ts`, `limb-palm-frame.test.ts`) cover:
+  - head-on camera along the forearm, where horizontal and vertical drags give independent rotation axes, neither on X;
+  - identity on a stationary press;
+  - continuous, bounded rotation across the projected MCP pivot;
+  - undefined-press deferral and `.05` crossings in both directions, for roll and swivel;
+  - a roll axis equal to `wrist − elbow` with an offset MCP midpoint;
+  - left and right hands, with transient and cue-owned handles;
+  - real-fixture owned-cue writeback in VRM1 and VRM0 cue space.
+  The old point-swing tilt assertions were replaced because they encoded the superseded contract.
+- Verification:
+  - `npm run typecheck`: PASS.
+  - `npm test`: PASS (2982 passed, 3 Chromium/acceptance skips unrelated to this change).
+  - `npm run build`: PASS (bundle rebuilt).
+  - `go test ./internal/wsdashboard -run 'TestCompanionRigStudioAuthorAssetDevRoot|TestCompanionRigStudioAuthorModuleRoutes' -count=1` (WS_/WERKSCHAFT_ env stripped): PASS.
+
 ### Phase 2: Rest-relative anatomical 4-finger and dedicated Thumb IK constraints
 
 **Goals:**
