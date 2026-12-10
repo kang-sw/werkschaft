@@ -7,6 +7,7 @@ export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string
   dict: FragmentLookup; prepare: PrepareFn;
 } {
   const retained = new Map<string, Array<{ owner: Element; nodes: Node[] }>>();
+  const replaced: ChildNode[] = [];
   function collect(source: Element, live: Element): void {
     const marker = source.children.length === 1 ? source.firstElementChild : null;
     if (marker?.localName === "wb-frag") {
@@ -41,6 +42,7 @@ export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string
       return fragment && slots.has(ref) ? { ...fragment, html: '<wb-frag data-ref="' + ref.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;") + '"></wb-frag>' } : fragment;
     } },
     prepare(roots, replacing) {
+      if (replacing) replaced.push(replacing);
       for (const root of roots) {
         const markers = root.matches("wb-frag") ? [root] : Array.from(root.querySelectorAll("wb-frag"));
         for (const marker of markers) {
@@ -48,7 +50,7 @@ export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string
           const pool = retained.get(ref);
           // Equal HTML may be shared by surviving and newly inserted entries.
           // Only transfer a body whose old shell this patch actually retires.
-          const index = pool?.findIndex(body => replacing?.contains(body.owner) ||
+          const index = pool?.findIndex(body => replaced.some(shell => shell.contains(body.owner)) ||
             retiring.some(shell => shell.contains(body.owner))) ?? -1;
           const body = index >= 0 ? pool!.splice(index, 1)[0] : undefined;
           if (body) {

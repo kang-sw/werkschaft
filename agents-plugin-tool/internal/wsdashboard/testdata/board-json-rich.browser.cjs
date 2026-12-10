@@ -55,13 +55,17 @@ const [base, controls] = process.argv.slice(2);
     }), [], 'entry and panel anchors are unique');
 
     // Version skew and initialization failures must preserve the legacy stream.
+    const legacyModes = [];
+    await tab.goto(base);
     for (const moduleBody of [
+      null, // Identical setup, established opt-out is the behavioral baseline.
       'export {};',
       'export function createCompositionTracker(){return {isComposing:()=>false,dispose(){}}} export function createBoardJson(){throw Error("skew")}',
       'export function createCompositionTracker(){throw Error("skew")} export function createBoardJson(){}'
     ]) {
       await update('reset');
-      await tab.route('**/board-json*.mjs', route => route.fulfill({contentType:'text/javascript',body:moduleBody}));
+      await tab.evaluate(off => { if (off) localStorage.setItem('ws.boardJson','0'); else localStorage.removeItem('ws.boardJson'); }, moduleBody === null);
+      if (moduleBody !== null) await tab.route('**/board-json*.mjs', route => route.fulfill({contentType:'text/javascript',body:moduleBody}));
       await tab.goto(base+'/s/boardsession');
       const host = tab.locator('iframe.sframe.on'); await host.waitFor();
       page = await (await host.elementHandle()).contentFrame();
@@ -70,7 +74,19 @@ const [base, controls] = process.argv.slice(2);
       await page.waitForFunction(() => window.WsBoardAnchor?.select);
       await page.locator('section.topic[data-topic="alpha"]').evaluate(el => WsBoardAnchor.select(el,{smooth:false}));
       await update('append');
-      try { await page.locator('.wb-entry').filter({hasText:'Append'}).waitFor(); }
+      try {
+        await page.waitForFunction(() => document.querySelector('section.topic[data-topic="alpha"]')?.textContent.includes('Append') ||
+          [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length));
+        legacyModes.push(await page.evaluate(() => ({
+          staged:[...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length),
+          boardHash:document.querySelector('#r-board')?.dataset.h,
+          pending:[...document.querySelectorAll('[data-board-pending],.wb-pending,.oq-updates')].map(el => ({class:el.className,hidden:el.hidden,text:el.textContent})),
+          last:[...document.querySelectorAll('section.topic[data-topic="alpha"] .wb-entry')].at(-1)?.id
+        })));
+        const release = page.locator('.wb-oq-top .oq-updates');
+        if (await release.isVisible()) await release.click();
+        await page.locator('.wb-entry').filter({hasText:'Append'}).waitFor();
+      }
       catch (error) {
         console.error('legacy diagnostics',await page.evaluate(() => ({queries:__richQueries,messages:__richMessages,
           stats:__wsBoardJsonStats,body:document.querySelector('#r-board')?.textContent})));
@@ -79,6 +95,8 @@ const [base, controls] = process.argv.slice(2);
       assert.equal(await page.evaluate(() => __wsBoardJsonStats.snapshots), 0);
       await tab.unroute('**/board-json*.mjs');
     }
+    console.log('legacy opt-out/module comparison',JSON.stringify(legacyModes));
+    assert(legacyModes.every(mode => mode.staged === legacyModes[0].staged), 'invalid-module fallback stages identically to opt-out');
     console.log('module skew: empty and throwing modules keep legacy updates streaming');
     await open('reset');
     await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
@@ -92,7 +110,13 @@ const [base, controls] = process.argv.slice(2);
     await unique();
     await page.evaluate(() => window.panelBody = document.querySelector('#p1 .entry-body').firstElementChild);
     await delta('unpair');
-    assert.equal(await page.evaluate(() => window.replyBody === document.querySelector('#e1 strong')), true, 'unpair reuses reply body');
+    const unpair = await page.evaluate(() => ({
+      same:replyBody === document.querySelector('#e1 strong'),originalConnected:replyBody.isConnected,
+      original:replyBody.parentElement?.outerHTML,actual:document.querySelector('#e1')?.outerHTML,
+      stats:__wsBoardJsonStats,panels:[...document.querySelectorAll('.wb-pair')].map(el=>el.outerHTML)
+    }));
+    if (!unpair.same) console.error('unpair retention diagnostics',JSON.stringify(unpair));
+    assert.equal(unpair.same, true, 'unpair reuses reply body');
     assert.equal(await page.evaluate(() => window.panelBody === document.querySelector('#p1 .entry-body').firstElementChild), true, 'unpair reuses panel body');
     await unique();
     assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0, 'pairing uses keyed path');
