@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5e94dee1b8f26e00
+completed: 2026-12-11
 ---
 
 # Rig Studio view-independent palm trackball and strict anatomical finger/thumb IK constraints
