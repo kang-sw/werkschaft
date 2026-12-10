@@ -29,6 +29,13 @@ type ScratchGCResult struct {
 // may be overwritten until the next sweep or write delta.
 func GCScratch(cacheRoot string, opts ScratchGCOptions) ScratchGCResult {
 	var res GCResult
+	if _, err := os.Lstat(ScratchRootDir(cacheRoot)); errors.Is(err, fs.ErrNotExist) {
+		// No scratch area: every cached occupancy is stale.
+		scratchOccupancy.mu.Lock()
+		clear(scratchOccupancy.bytes)
+		scratchOccupancy.mu.Unlock()
+		return ScratchGCResult{}
+	}
 	if !scratchRootOrdinary(cacheRoot) {
 		return ScratchGCResult{}
 	}

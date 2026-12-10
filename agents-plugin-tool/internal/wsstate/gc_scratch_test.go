@@ -127,8 +127,8 @@ func TestGCScratchStaleOccupancy(t *testing.T) {
 			SetScratchOccupancy("stale", 42)
 			t.Cleanup(func() { ForgetScratchOccupancy("stale") })
 			GCScratch(root, ScratchGCOptions{})
-			if _, ok := ScratchOccupancy("stale"); ok != absent {
-				t.Fatalf("occupancy retained=%v want %v", ok, absent)
+			if _, ok := ScratchOccupancy("stale"); ok {
+				t.Fatal("stale occupancy retained")
 			}
 		})
 	}
