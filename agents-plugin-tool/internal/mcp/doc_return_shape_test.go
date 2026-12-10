@@ -20,13 +20,16 @@ const returnShapeBaselineFixture = "testdata/return-shapes/baseline.json"
 
 const convBoardFixture = "testdata/return-shapes/conv-board.txt"
 
-// regenReturnShapeBaselineHint is appended to baseline mismatch failures.
-// The baseline pins historical surfaces, so it is only regenerated after the
-// schema/doc diff has been verified as intentional.
-const regenReturnShapeBaselineHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocReturnShapePreservesExistingSurfaces$' (only after verifying the schema/doc diff is intentional)"
+// regenReturnShapeBaselineHint is the exact regeneration command appended to
+// baseline mismatch failures. The baseline pins historical surfaces, so only
+// regenerate after verifying the schema/doc diff is intentional; the failure
+// messages carry that caution as prose outside the command.
+const regenReturnShapeBaselineHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocReturnShapePreservesExistingSurfaces$'"
 
-// regenConvBoardHint is appended to the board detail mismatch failure.
-const regenConvBoardHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocBoardReturnShapeFlattening$' (only after verifying the diff is intentional)"
+// regenConvBoardHint is the exact regeneration command appended to the board
+// detail mismatch failure; the intentional-review caution stays in the message
+// prose, keeping the constant a copy-pasteable shell command.
+const regenConvBoardHint = envRegenReturnShapeBaseline + "=1 go test ./internal/mcp -run '^TestDocBoardReturnShapeFlattening$'"
 
 // mailboxSendAttachmentDoc is the T0 guidance that attachments later added
 // after mailbox.send's pinned description.
@@ -60,17 +63,17 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 	}
 	data, err := os.ReadFile(returnShapeBaselineFixture)
 	if err != nil {
-		t.Fatalf("%v (regenerate with %s)", err, regenReturnShapeBaselineHint)
+		t.Fatalf("%v (regenerate with %s after verifying the schema/doc diff is intentional)", err, regenReturnShapeBaselineHint)
 	}
 	var baseline returnDocBaseline
 	if err := json.Unmarshal(data, &baseline); err != nil {
 		t.Fatal(err)
 	}
 	if got := hash(RenderBriefCatalog(tools(), BriefCatalogOptions{})); got != baseline.Brief {
-		t.Errorf("brief catalog differs from the pre-shape baseline: got %s, want %s\nregenerate with %s", got, baseline.Brief, regenReturnShapeBaselineHint)
+		t.Errorf("brief catalog differs from the pre-shape baseline: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", got, baseline.Brief, regenReturnShapeBaselineHint)
 	}
 	if len(baseline.Returns) != len(toolCatalog) {
-		t.Fatalf("baseline tool inventory changed\nregenerate with %s", regenReturnShapeBaselineHint)
+		t.Fatalf("baseline tool inventory changed\nregenerate with %s after verifying the schema/doc diff is intentional", regenReturnShapeBaselineHint)
 	}
 	shaped := 0
 	for _, tool := range tools() {
@@ -79,7 +82,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Fatal(tool["name"])
 		}
 		if detail.ReturnType != baseline.Returns[detail.Name] {
-			t.Errorf("%s ReturnType changed\nregenerate with %s", detail.Name, regenReturnShapeBaselineHint)
+			t.Errorf("%s ReturnType changed\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, regenReturnShapeBaselineHint)
 		}
 		if detail.Name == "mailbox.send" {
 			// Attachments later added T0 guidance after the pinned description;
@@ -103,7 +106,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			delete(payload, "returns")
 		}
 		if got := hash(catalogLiteral(payload)); got != baseline.JSON[detail.Name] {
-			t.Errorf("%s pre-existing JSON fields changed: got %s, want %s\nregenerate with %s", detail.Name, got, baseline.JSON[detail.Name], regenReturnShapeBaselineHint)
+			t.Errorf("%s pre-existing JSON fields changed: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, got, baseline.JSON[detail.Name], regenReturnShapeBaselineHint)
 		}
 		text := formatDocDetail(detail)
 		before, section, has := strings.Cut(text, "\n\nReturns")
@@ -121,7 +124,7 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s unexpected Returns section", detail.Name)
 		}
 		if got := hash(before); got != baseline.Text[detail.Name] {
-			t.Errorf("%s pre-existing text changed: got %s, want %s\nregenerate with %s", detail.Name, got, baseline.Text[detail.Name], regenReturnShapeBaselineHint)
+			t.Errorf("%s pre-existing text changed: got %s, want %s\nregenerate with %s after verifying the schema/doc diff is intentional", detail.Name, got, baseline.Text[detail.Name], regenReturnShapeBaselineHint)
 		}
 		// This is the same predicate ws/do uses; ReturnShape must never decide it.
 		meta, _ := ToolCatalogMetadata(detail.CanonicalName)
@@ -217,7 +220,7 @@ func TestDocBoardReturnShapeFlattening(t *testing.T) {
 		t.Fatal(err)
 	}
 	if before != strings.TrimSpace(string(base)) {
-		t.Fatalf("board compacted detail changed\nregenerate with %s", regenConvBoardHint)
+		t.Fatalf("board compacted detail changed\nregenerate with %s after verifying the diff is intentional", regenConvBoardHint)
 	}
 }
 
