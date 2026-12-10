@@ -309,7 +309,7 @@
 .rhc-note { margin: 0; font-size: 11.5px; color: var(--wb-fg); padding: 6px 8px; border-radius: 8px; background: var(--rhc-well); overflow-wrap: anywhere; }
 .rhc-note b { font-weight: 700; }
 .shp.stale .rhc-model, .shp.stale .rhc-eff, .shp.stale .rhc-metric b { opacity: .72; }
-@media (prefers-reduced-motion: reduce) { .rhc-dot, .rhc-live i { animation: none; } .rhc-fill { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rhc-dot, .rhc-live i { animation-play-state: paused !important; } .rhc-fill { transition: none; } }
 
 .rpop .sphd { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; font-weight: 800; }
 .rpop .spctx { font-family: var(--wb-mono); font-size: 11.5px; font-weight: 600; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
