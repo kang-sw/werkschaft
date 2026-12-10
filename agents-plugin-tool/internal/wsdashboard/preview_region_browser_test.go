@@ -45,6 +45,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 		"presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
 		"frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
+		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -331,6 +332,154 @@ async function assertCaptureRestored(c, target) {
 }
 
 const tests = {
+  async coalesced_drag() {
+    const c = await openSession(pngName);
+    await startCamera(c);
+    const img = await rectOf(c, '.pv-img img');
+    await frames();
+    const measured = await page.evaluate(async ({ x, y }) => {
+      const s = previewTestCard._pvRegion, trace = [], restores = [];
+      const event = (type, px, py) => new PointerEvent(type, { bubbles: true, pointerId: 81, isPrimary: true,
+        pointerType: 'mouse', button: 0, clientX: px, clientY: py });
+      s.layer.dispatchEvent(event('pointerdown', x, y));
+      for (const el of [s.layer, s.anchor]) {
+        const original = el.getBoundingClientRect;
+        el.getBoundingClientRect = function () { trace.push('read'); return original.call(this); };
+        restores.push(() => { el.getBoundingClientRect = original; });
+      }
+      const probe = (el, key) => {
+        let proto = el, d;
+        while (proto && !(d = Object.getOwnPropertyDescriptor(proto, key))) proto = Object.getPrototypeOf(proto);
+        Object.defineProperty(el, key, { configurable: true, get() { trace.push('read'); return d.get.call(this); } });
+        restores.push(() => { delete el[key]; });
+      };
+      for (const key of ['offsetWidth', 'offsetLeft', 'offsetTop']) probe(s.layer, key);
+      for (const key of ['scrollLeft', 'scrollTop', 'clientWidth', 'clientHeight']) probe(s.card.body, key);
+      const originalStyle = window.getComputedStyle;
+      window.getComputedStyle = function (el) {
+        if (el === s.anchor) trace.push('read');
+        return originalStyle.apply(this, arguments);
+      };
+      restores.push(() => { window.getComputedStyle = originalStyle; });
+      const style = s.box.style;
+      const proxy = new Proxy(style, { set(target, key, value) {
+        if (['left', 'top', 'width', 'height'].includes(key)) trace.push('write');
+        return Reflect.set(target, key, value, target);
+      } });
+      Object.defineProperty(s.box, 'style', { configurable: true, get() { return proxy; } });
+      restores.push(() => { delete s.box.style; });
+      try {
+        for (let i = 1; i <= 50; i++) s.layer.dispatchEvent(event('pointermove', x + i * 2, y + i * 1.2));
+        const synchronous = trace.slice();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const rendered = trace.slice();
+        // A cancellation flushes the last queued position, ignoring the
+        // cancellation event's zero coordinates.
+        restores.splice(0).forEach(fn => fn());
+        s.layer.dispatchEvent(event('pointermove', x + 110, y + 70));
+        s.layer.dispatchEvent(event('pointercancel', 0, 0));
+        return { synchronous, rendered };
+      } finally { restores.splice(0).forEach(fn => fn()); }
+    }, { x: img.x + 20, y: img.y + 20 });
+    assert.deepEqual(measured.synchronous, [], 'pointer bursts perform no geometry reads or box writes');
+    assert.equal(measured.rendered.filter(x => x === 'read').length, 10, JSON.stringify(measured));
+    assert.equal(measured.rendered.filter(x => x === 'write').length, 4, JSON.stringify(measured));
+    assert(!measured.rendered.slice(measured.rendered.indexOf('write')).includes('read'), 'all geometry reads precede writes');
+    await note().waitFor({ state: 'visible' });
+    const b = await box(c);
+    near(b.w, 110, 'cancel flushes final width');
+    near(b.h, 70, 'cancel flushes final height');
+    const sent = await attachFrame();
+    assert(/image, 11[01]x7[01]/.test(sent.text), sent.text);
+    console.log('50 pointermoves: 0 synchronous probes/writes; one rAF: 10 geometry probes, 4 box writes, no read after write');
+  },
+  async clear_note() {
+    const c = await openSession(pngName);
+    await startCamera(c);
+    const img = await rectOf(c, '.pv-img img');
+    const draw = () => select(c, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    await draw();
+    await note().locator('.bpc-input').fill('erase this note');
+    await reselect(c);
+    await draw();
+    assert.equal(await note().locator('.bpc-input').inputValue(), 'erase this note');
+    await note().locator('.bpc-input').fill('');
+    await reselect(c);
+    await draw();
+    assert.equal(await note().locator('.bpc-input').inputValue(), '', 'cleared note stays empty after reselect');
+    const sent = await attachFrame();
+    assert(!sent.text.includes('Note:') && !sent.text.includes('erase this note'), sent.text);
+  },
+  async frame_clip() {
+    const target = await captureStub('local', 'ok');
+    const { c } = await frameSetup();
+    await settled();
+    await reselect(c);
+    await page.evaluate(() => {
+      const body = previewTestCard.body, wrap = document.createElement('div');
+      wrap.id = 'region-clip';
+      wrap.style.cssText = 'position:relative;overflow:hidden;width:260px;height:160px;flex:none';
+      // Keep the outer card tall: otherwise its own clip would legitimately
+      // hide the overflow-y:visible content tested in the second stage.
+      body.parentNode.style.minHeight = body.parentNode.getBoundingClientRect().height + 'px';
+      body.parentNode.insertBefore(wrap, body);
+      wrap.appendChild(body);
+      body.style.cssText = 'width:800px;height:300px;flex:none';
+    });
+    await frames();
+    for (const axis of ['both', 'x']) {
+      if (axis === 'x') {
+        await reselect(c);
+        await page.evaluate(() => {
+          const wrap = document.getElementById('region-clip');
+          wrap.style.overflowX = 'clip'; wrap.style.overflowY = 'visible'; wrap.style.height = '40px';
+        });
+        await frames();
+      }
+      const fr = await rectOf(c, '.pv-sand-stage > iframe'), clip = await rectOf(c, '#region-clip');
+      await drag(fr.x + 15, fr.y + 12, fr.x + 500, fr.y + (axis === 'x' ? 100 : 250));
+      await settled();
+      const b = await box(c), st = await captureState(target), r = st.calls[st.calls.length - 1].rect, metadata = (await result()).rect;
+      assert(b.r <= clip.r + 0.01, 'drawable bounds clip above card body');
+      assert(r.x >= clip.x - 1 && r.x + r.width <= clip.r + 1, 'native capture stays inside the visible x intersection');
+      if (axis === 'both') {
+        assert(b.b <= clip.b + 0.01);
+        assert(r.y >= clip.y - 1 && r.y + r.height <= clip.b + 1, 'native capture stays inside the visible y intersection');
+      } else {
+        assert(b.b > clip.b + 20, 'overflow-y:visible must not clip the y axis');
+        near(b.b, fr.y + 100, 'unclipped bottom');
+      }
+      near(metadata.width, b.w, 'frame metadata uses clipped width');
+      near(metadata.height, b.h, 'frame metadata uses clipped height');
+    }
+    await attachFrame();
+  },
+  async frame_embed_clip() {
+    const target = await captureStub('outer', 'ok');
+    const { c, r } = await frameSetup();
+    await settled();
+    const clip = await tab.locator('iframe.sframe.on').evaluate((el, r) => {
+      // Resize the existing parent instead of reparenting a live iframe,
+      // which reloads its browsing context.
+      const b = el.getBoundingClientRect(), wrap = el.parentElement, parent = wrap.getBoundingClientRect();
+      el.style.width = b.width + 'px'; el.style.height = b.height + 'px';
+      wrap.style.overflow = 'hidden';
+      wrap.style.setProperty('max-width', Math.floor(b.left - parent.left + r.x + 90) + 'px', 'important');
+      wrap.style.setProperty('max-height', Math.floor(b.top - parent.top + r.y + 50) + 'px', 'important');
+      const c = wrap.getBoundingClientRect();
+      return { x: c.left, y: c.top, r: c.right, b: c.bottom };
+    }, r);
+    await frames();
+    await syntheticAdjust(20);
+    await settled();
+    const calls = (await captureState(target)).calls, native = calls[calls.length - 1].rect;
+    assert(native.x + native.width <= clip.r + 1 && native.y + native.height <= clip.b + 1, 'embedding frame parent clips native capture');
+    const metadata = (await result()).rect;
+    assert(metadata.x + metadata.width <= 91 && metadata.y + metadata.height <= 51, JSON.stringify(metadata));
+    const b = await box(c);
+    assert(b.r + frameOffset.x <= clip.r + 1 && b.b + frameOffset.y <= clip.b + 1, 'drawable bounds include embedding frame clip');
+  },
+
   async frame_svg() {
     const { c } = await frameSetup(null, true);
     await settled();

@@ -87,15 +87,16 @@
     image: {
       unit: "px",
       anchor: function (s) { return s.card.body.querySelector(".pv-img img"); },
-      bounds: function (s) {
+      bounds: function (s, geometry) {
         var img = s.anchor;
         if (!img || !img.naturalWidth || !img.naturalHeight) return null;
-        var r = img.getBoundingClientRect(), fit = window.getComputedStyle(img).objectFit || "fill";
+        var r = geometry ? geometry.anchor : regionAnchorBox(s), fit = window.getComputedStyle(img).objectFit || "fill";
+        if (!r) return null;
         return s.mod.imageContentRect({ x: r.left, y: r.top, width: r.width, height: r.height },
           { width: img.naturalWidth, height: img.naturalHeight }, fit);
       },
-      measure: function (s, sel) {
-        var img = s.anchor, content = sel && this.bounds(s);
+      measure: function (s, sel, geometry) {
+        var img = s.anchor, content = sel && (geometry ? geometry.content : this.bounds(s));
         return content ? s.mod.intrinsicCrop(sel, content, { width: img.naturalWidth, height: img.naturalHeight }) : null;
       },
       produce: function (s) {
@@ -119,16 +120,16 @@
     frame: {
       unit: "css px",
       anchor: function (s) { return s.card.body.querySelector(".pv-sand-stage > iframe"); },
-      bounds: function (s) {
-        var r = s.anchor && s.anchor.getBoundingClientRect();
+      bounds: function (s, geometry) {
+        var r = geometry ? geometry.anchor : regionAnchorBox(s);
         return r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
       },
       // The frame rect is in the iframe's CSS px: undo any outer scale with
       // the layer's own ratio, then the card's preview zoom.
-      measure: function (s, sel) {
-        var box = sel && this.bounds(s);
+      measure: function (s, sel, geometry) {
+        var box = sel && (geometry ? geometry.content : this.bounds(s));
         if (!box) return null;
-        var k = regionScale(s), z = s.card._previewZoom || 1;
+        var k = geometry ? geometry.scale : regionScale(s), z = s.card._previewZoom || 1;
         var r = s.mod.outwardInt(s.mod.toFrameRect(
           { x: sel.x * k, y: sel.y * k, width: sel.width * k, height: sel.height * k },
           { x: box.x * k, y: box.y * k, width: box.width * k, height: box.height * k }, z));
@@ -201,17 +202,7 @@
     return null;
   }
   function regionCaptureRect(s, host, pageRect) {
-    var r = pageRect, w = window;
-    try {
-      while (w !== host) {
-        var frame = w.frameElement, b = frame.getBoundingClientRect();
-        r = { x: r.x + b.left + frame.clientLeft, y: r.y + b.top + frame.clientTop, width: r.width, height: r.height };
-        w = w.parent;
-        r = s.mod.intersectRect(r, { x: 0, y: 0, width: w.innerWidth, height: w.innerHeight });
-        if (!r) return null;
-      }
-      return s.mod.outwardInt(r);
-    } catch (e) { return null; }
+    return regionProjectRect(s, pageRect, host);
   }
   async function regionLiveCapture(s, job, host, rect) {
     // Keep the real IPC promise on the card even after a UI timeout/exit.
@@ -257,9 +248,10 @@
   function regionFrameProduce(s) {
     var pageRect = s.rect(), visible = regionVisibleRect(s);
     pageRect = pageRect && visible && s.mod.intersectRect(pageRect, visible);
-    var rect = pageRect && s.spec.measure(s, pageRect), host = regionCaptureHost();
-    var captureRect = host && pageRect && regionCaptureRect(s, host, pageRect);
-    if (!rect || (host && !captureRect)) return Promise.resolve(null);
+    var host = regionCaptureHost(), projection = host && pageRect && regionCaptureRect(s, host, pageRect);
+    if (host) pageRect = projection && projection.pageRect;
+    var rect = pageRect && s.spec.measure(s, pageRect), captureRect = projection && projection.rect;
+    if (!rect) return Promise.resolve(null);
     var job = regionWork(s);
     var out = { rect: rect, image: null, raster: host ? "capture-failed" : "browser-fallback", rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true };
     function publish() {
@@ -295,13 +287,15 @@
       note: null, noteGen: 0, noteText: "", content: null, thumbURL: "", chromeHidden: 0, frame: 0, cleanups: []
     };
     s.rect = function () { return regionRect(s); };
+    // Popup positioning reuses the render snapshot instead of measuring the
+    // same anchor again for each DOMRect property.
     s.anchorRect = {
-      get left() { var r = s.rect(); return r ? r.x : 0; },
-      get top() { var r = s.rect(); return r ? r.y : 0; },
-      get right() { var r = s.rect(); return r ? r.x + r.width : 0; },
-      get bottom() { var r = s.rect(); return r ? r.y + r.height : 0; },
-      get width() { var r = s.rect(); return r ? r.width : 0; },
-      get height() { var r = s.rect(); return r ? r.height : 0; }
+      get left() { var r = s.popupRect; return r ? r.x : 0; },
+      get top() { var r = s.popupRect; return r ? r.y : 0; },
+      get right() { var r = s.popupRect; return r ? r.x + r.width : 0; },
+      get bottom() { var r = s.popupRect; return r ? r.y + r.height : 0; },
+      get width() { var r = s.popupRect; return r ? r.width : 0; },
+      get height() { var r = s.popupRect; return r ? r.height : 0; }
     };
     var layer = s.layer;
     layer.setAttribute("data-bpc-exempt", "");
@@ -355,7 +349,8 @@
       if (s.frame || s.closed) return;
       s.frame = requestAnimationFrame(function () { s.frame = 0; if (!s.closed) regionPlace(s); });
     }
-    s.cleanups.push(function () { if (s.frame) cancelAnimationFrame(s.frame); s.frame = 0; });
+    s.schedule = schedule;
+    s.cleanups.push(function () { if (s.frame) cancelAnimationFrame(s.frame); s.frame = 0; s.pointer = null; });
     regionListen(s, layer, "pointerdown", function (e) { regionDown(s, e); });
     regionListen(s, layer, "pointermove", function (e) { regionMove(s, e); });
     regionListen(s, layer, "pointerup", function (e) { regionUp(s, e); });
@@ -363,7 +358,7 @@
     regionListen(s, layer, "lostpointercapture", function (e) { regionUp(s, e); });
     regionListen(s, layer, "selectstart", function (e) { e.preventDefault(); });
     regionListen(s, layer, "dragstart", function (e) { e.preventDefault(); });
-    regionListen(s, body, "scroll", schedule, { passive: true });
+    regionListen(s, doc, "scroll", schedule, { passive: true, capture: true });
     regionListen(s, window, "resize", schedule, { passive: true });
     if (s.kind === "image" && !s.anchor.complete) regionListen(s, s.anchor, "load", schedule);
     if (s.kind === "frame") {
@@ -406,58 +401,110 @@
   }
   // The selection is stored as fractions of the anchor box so it follows
   // scrolling and zoom; regionRect is its current viewport rect.
-  function regionRect(s) {
-    var a = s.sel && regionAnchorBox(s);
+  function regionRect(s, anchor) {
+    var a = s.sel && (arguments.length > 1 ? anchor : regionAnchorBox(s));
     if (!a) return null;
     return { x: a.left + s.sel.fx * a.width, y: a.top + s.sel.fy * a.height, width: s.sel.fw * a.width, height: s.sel.fh * a.height };
   }
-  function regionSetRect(s, r) {
-    var a = regionAnchorBox(s);
+  function regionSetRect(s, r, anchor) {
+    var a = arguments.length > 2 ? anchor : regionAnchorBox(s);
     s.sel = a && r ? { fx: (r.x - a.left) / a.width, fy: (r.y - a.top) / a.height, fw: r.width / a.width, fh: r.height / a.height } : null;
   }
-  // regionVisibleRect is the drawable area in viewport px: the kind's
-  // content rect clipped to the layer, the viewport, and every clipping
-  // ancestor between the anchor and the card body.
-  function regionVisibleRect(s) {
-    if (!s.mod || !s.anchor || !s.anchor.isConnected) return null;
-    var content = s.spec.bounds(s);
-    if (!content) return null;
-    var lr = s.layer.getBoundingClientRect(), clips = [
-      { x: lr.left, y: lr.top, width: lr.width, height: lr.height },
-      { x: 0, y: 0, width: window.innerWidth || root.clientWidth, height: window.innerHeight || root.clientHeight }
-    ];
-    for (var el = s.anchor.parentElement; el && el !== s.card.body; el = el.parentElement) {
-      var cs = window.getComputedStyle(el);
-      if (cs.overflowX !== "visible" || cs.overflowY !== "visible") {
-        var cr = el.getBoundingClientRect();
-        clips.push({ x: cr.left, y: cr.top, width: cr.width, height: cr.height });
-      }
+  // Clip only the axes each ancestor actually clips. Client dimensions
+  // exclude borders and scrollbars; scale them into viewport coordinates.
+  function regionClipAncestors(s, r, node, w) {
+    for (var el = node.parentElement; r && el; el = el.parentElement) {
+      var cs = w.getComputedStyle(el), clipX = cs.overflowX !== "visible", clipY = cs.overflowY !== "visible";
+      if (!clipX && !clipY) continue;
+      var b = el.getBoundingClientRect();
+      var sx = el.offsetWidth ? b.width / el.offsetWidth : 1, sy = el.offsetHeight ? b.height / el.offsetHeight : 1;
+      r = s.mod.intersectRect(r, {
+        x: clipX ? b.left + el.clientLeft * sx : r.x,
+        y: clipY ? b.top + el.clientTop * sy : r.y,
+        width: clipX ? el.clientWidth * sx : r.width,
+        height: clipY ? el.clientHeight * sy : r.height
+      });
     }
-    return s.mod.intersectRect.apply(null, [content].concat(clips));
+    return r;
+  }
+  // Project through embedding frame content boxes and their parent clipping
+  // ancestors. Keep the inverse translation so metadata and pixels use the
+  // same visible intersection, even when only the outer shell owns capture.
+  function regionProjectRect(s, pageRect, host) {
+    var r = pageRect, w = window, dx = 0, dy = 0;
+    try {
+      while (r && w !== host && w !== w.parent) {
+        var frame = w.frameElement;
+        if (!frame) break;
+        var b = frame.getBoundingClientRect(), x = b.left + frame.clientLeft, y = b.top + frame.clientTop;
+        dx += x; dy += y;
+        r = { x: r.x + x, y: r.y + y, width: r.width, height: r.height };
+        w = w.parent;
+        r = s.mod.intersectRect(r, { x: x, y: y, width: frame.clientWidth, height: frame.clientHeight },
+          { x: 0, y: 0, width: w.innerWidth, height: w.innerHeight });
+        if (r) r = regionClipAncestors(s, r, frame, w);
+      }
+    } catch (e) { if (host) return null; }
+    if (!r || (host && w !== host)) return null;
+    return { rect: s.mod.outwardInt(r), pageRect: { x: r.x - dx, y: r.y - dy, width: r.width, height: r.height } };
+  }
+  // Snapshot once before any overlay writes. Predict the layer's new origin
+  // from its pending scroll offsets instead of writing it and forcing layout.
+  function regionRead(s) {
+    var body = s.card.body, lr = s.layer.getBoundingClientRect(), width = s.layer.offsetWidth;
+    var g = { anchor: regionAnchorBox(s), scale: lr.width > 0 && width > 0 ? width / lr.width : 1,
+      left: body.scrollLeft, top: body.scrollTop, width: body.clientWidth, height: body.clientHeight };
+    g.layer = { x: lr.left + (g.left - s.layer.offsetLeft) / g.scale,
+      y: lr.top + (g.top - s.layer.offsetTop) / g.scale, width: g.width / g.scale, height: g.height / g.scale };
+    g.content = s.mod ? s.spec.bounds(s, g) : null;
+    return g;
+  }
+  // The drawable area includes clipping above the card body and, for nested
+  // session views, above every accessible embedding frame.
+  function regionVisibleRect(s, geometry) {
+    if (!s.mod || !s.anchor || !s.anchor.isConnected) return null;
+    var g = geometry || regionRead(s), content = g.content;
+    if (!content) return null;
+    var r = s.mod.intersectRect(content, g.layer,
+      { x: 0, y: 0, width: window.innerWidth || root.clientWidth, height: window.innerHeight || root.clientHeight });
+    if (r) r = regionClipAncestors(s, r, s.anchor, window);
+    var projected = r && regionProjectRect(s, r, null);
+    return projected ? projected.pageRect : null;
   }
   function regionPlace(s) {
-    var body = s.card.body, st = s.layer.style;
-    st.left = body.scrollLeft + "px";
-    st.top = body.scrollTop + "px";
-    st.width = body.clientWidth + "px";
-    st.height = body.clientHeight + "px";
-    regionRender(s);
+    var g = regionRead(s);
+    if (s.pointer) {
+      var pointer = s.pointer;
+      s.pointer = null;
+      regionMoveSelection(s, pointer, g);
+    }
+    g.rect = regionRect(s, g.anchor);
+    g.measured = s.mod && g.rect ? s.spec.measure(s, g.rect, g) : null;
+    s.popupRect = g.rect;
+    // The shared popup does its own measuring; run it before writing overlay
+    // styles so those writes cannot invalidate its read pass.
     if (s.note && window.BoardPopupComposer && window.BoardPopupComposer.shared) window.BoardPopupComposer.shared().reposition();
+    var st = s.layer.style;
+    st.left = g.left + "px";
+    st.top = g.top + "px";
+    st.width = g.width + "px";
+    st.height = g.height + "px";
+    regionRender(s, g);
   }
-  function regionRender(s) {
-    var r = s.rect(), box = s.box;
+  function regionRender(s, geometry) {
+    if (!geometry) { regionPlace(s); return; }
+    var r = geometry.rect, box = s.box;
     s.layer.classList.toggle("has-selection", !!r);
     if (!r) {
       box.hidden = true;
     } else {
-      var lr = s.layer.getBoundingClientRect(), k = regionScale(s), top = (r.y - lr.top) * k;
+      var lr = geometry.layer, k = geometry.scale, top = (r.y - lr.y) * k, m = geometry.measured;
       box.hidden = false;
-      box.style.left = (r.x - lr.left) * k + "px";
+      box.style.left = (r.x - lr.x) * k + "px";
       box.style.top = top + "px";
       box.style.width = r.width * k + "px";
       box.style.height = r.height * k + "px";
       box.classList.toggle("is-near-top", top < 24);
-      var m = s.mod && s.spec.measure(s, r);
       s.dims.textContent = m ? m.width + " × " + m.height + " " + s.spec.unit : "—";
     }
     var warn = s.invalid && !s.drag;
@@ -473,10 +520,10 @@
     if (!s.mod || s.drag || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault();
     e.stopPropagation();
-    var bounds = regionVisibleRect(s);
+    var geometry = regionRead(s), bounds = regionVisibleRect(s, geometry);
     if (!bounds) return;
     var hit = e.target && e.target.closest ? e.target.closest("[data-handle]") : null;
-    var handle = hit && s.box.contains(hit) ? hit.getAttribute("data-handle") : null, cur = s.rect();
+    var handle = hit && s.box.contains(hit) ? hit.getAttribute("data-handle") : null, cur = regionRect(s, geometry.anchor);
     if (!handle && cur && e.clientX >= cur.x && e.clientX <= cur.x + cur.width && e.clientY >= cur.y && e.clientY <= cur.y + cur.height) handle = "move";
     var orig = cur && s.mod.intersectRect(cur, bounds);
     if (handle && orig) {
@@ -490,14 +537,19 @@
     s.box.classList.toggle("is-moving", s.drag.handle === "move");
   }
   function regionMove(s, e) {
-    var d = s.drag;
-    if (!d || e.pointerId !== d.id) return;
+    if (!s.drag || e.pointerId !== s.drag.id) return;
     e.preventDefault();
+    s.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    s.schedule();
+  }
+  function regionMoveSelection(s, pointer, geometry) {
+    var d = s.drag;
+    if (!d || pointer.id !== d.id) return;
     var r;
     if (d.handle) {
-      r = s.mod.adjustRect(d.orig, d.handle, e.clientX - d.x0, e.clientY - d.y0, d.bounds);
+      r = s.mod.adjustRect(d.orig, d.handle, pointer.x - d.x0, pointer.y - d.y0, d.bounds);
     } else {
-      var p = regionClampPoint(d.bounds, e.clientX, e.clientY);
+      var p = regionClampPoint(d.bounds, pointer.x, pointer.y);
       r = s.mod.rectFromPoints(d.x0, d.y0, p.x, p.y);
       // A press without a real drag leaves the current selection alone.
       if (!d.moved && (r.width < s.mod.MIN_SELECTION || r.height < s.mod.MIN_SELECTION)) return;
@@ -505,18 +557,26 @@
     }
     if (!d.moved) regionInvalidate(s);
     d.moved = true;
-    regionSetRect(s, r);
-    regionPlace(s);
+    regionSetRect(s, r, geometry.anchor);
   }
   function regionUp(s, e) {
     var d = s.drag;
     if (!d || e.pointerId !== d.id) return;
+    // Pointerup may carry a newer coordinate than the last move. Cancel and
+    // flush the queued frame before settling; cancel/lostcapture keep the
+    // last real pointer position rather than their synthetic zero coords.
+    if (e.type === "pointerup" && (s.pointer || d.moved)) {
+      s.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    }
+    var scheduled = !!s.frame;
+    if (s.frame) { cancelAnimationFrame(s.frame); s.frame = 0; }
+    if (s.pointer || scheduled) regionPlace(s);
     s.drag = null;
     s.layer.removeAttribute("data-drag");
     s.box.classList.remove("is-moving");
     try { if (s.layer.hasPointerCapture(d.id)) s.layer.releasePointerCapture(d.id); } catch (err) {}
     if (!d.moved) { regionRender(s); return; }
-    var r = s.rect();
+    var r = s.popupRect;
     if (!d.handle && (!r || r.width < s.mod.MIN_SELECTION || r.height < s.mod.MIN_SELECTION)) {
       regionSetRect(s, null);
       regionRender(s);
@@ -624,7 +684,7 @@
 
   function regionNoteValue() {
     var ta = doc.querySelector('.bpc-pop[data-kind="capture-note"] .bpc-input');
-    return ta ? ta.value : "";
+    return ta ? ta.value : null;
   }
   function regionNoteOpen(s) {
     if (s.closed || !s.result) return;
@@ -653,7 +713,8 @@
   // reselect, an empty crop), keeping its typed text for the next open.
   function regionNoteClose(s) {
     if (!s.note) return;
-    s.noteText = regionNoteValue() || s.noteText;
+    var value = regionNoteValue();
+    if (value !== null) s.noteText = value;
     s.noteGen++;
     var n = s.note;
     s.note = null;
