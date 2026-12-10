@@ -192,6 +192,12 @@ func New(dir string, options Options) (*Lock, error) {
 	if options.Now == nil {
 		options.Now = monotonicNow
 	}
+	if options.Clock == nil {
+		options.Clock = time.Now
+	}
+	if options.HostSampler == nil {
+		options.HostSampler = wsostelemetry.NewHostSampler
+	}
 	options.Workspace = copyWorkspace(options.Workspace)
 	l := &Lock{dir: dir, options: options, peers: make(map[string]*peer)}
 	l.io.mkdirs.Add(1)
@@ -352,7 +358,7 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	p.metaMu.Lock()
 	p.workspace = copyWorkspace(r.Workspace)
 	p.slotMeta = slotMeta{Legacy: r.Capacity <= 0, Slot: r.Slot, Slots: r.Slots,
-		Exclusive: r.Exclusive, Priority: r.Priority, Capacity: r.Capacity}
+		Exclusive: r.Exclusive, Priority: r.Priority, Capacity: r.Capacity, AcquiredAt: r.AcquiredAt, Tier: r.Tier}
 	p.metaMu.Unlock()
 	p.generation, p.phase, p.epoch = e.generation, e.phase, loadSeq
 	return p, nil
@@ -491,6 +497,10 @@ type Lease struct {
 	stopped    chan struct{}
 	fileMu     sync.Mutex
 	released   bool
+	elastic    *EffectiveElastic
+	guardPath  bool
+	// Reused by the Windows held QoS monitor after admission.
+	sampler wsostelemetry.Sampler
 }
 
 func (a *Lease) publish(phase string) error {
@@ -501,9 +511,11 @@ func (a *Lease) publish(phase string) error {
 	if phase == "waiting" {
 		a.Slots = nil
 		a.Slot = 0
+		a.AcquiredAt = 0
+		a.Tier = ""
 	}
 	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(), Workspace: a.lock.options.Workspace,
-		Capacity: a.Capacity, Priority: a.Priority, Exclusive: a.Exclusive, Slot: a.Slot, Slots: a.Slots})
+		Capacity: a.Capacity, Priority: a.Priority, Exclusive: a.Exclusive, Slot: a.Slot, Slots: a.Slots, AcquiredAt: a.AcquiredAt, Tier: a.Tier})
 	if err != nil {
 		return err
 	}
@@ -629,7 +641,13 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 	if ticket == math.MaxUint64 {
 		return nil, errors.New("wslock: ticket overflow")
 	}
-	a := &Lease{Capacity: opts.Capacity, Exclusive: opts.Exclusive, Priority: opts.Priority, lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	a := &Lease{BaseSlots: opts.BaseSlots, elastic: opts.Elastic, Capacity: opts.Capacity, Exclusive: opts.Exclusive, Priority: opts.Priority, lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	defer func() {
+		if err != nil || !keepSamplerWhileHeld(a) {
+			a.closeSampler()
+		}
+	}()
+	var window elasticWindow
 	if err = a.prepareQueueGate(); err != nil {
 		return nil, err
 	}
@@ -697,16 +715,31 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		}
 		blocked := occupancy.conflicts(a.Slots, a.Capacity, a.Exclusive)
 		withdraw := a.entry.phase == "held" && occupancy.conflictsWithSmaller(a.Slots, a.Capacity, a.Exclusive)
+		cooldownWithdrawal := a.entry.phase == "held" && a.cooldownConflict(occupancy)
+		withdraw = withdraw || cooldownWithdrawal
 		if a.entry.phase == "waiting" {
 			blocked = occupancy.count+occupancy.ahead >= a.Capacity
 			if a.Exclusive {
 				blocked = occupancy.count != 0 || occupancy.ahead != 0
+			} else if a.elastic != nil {
+				a.guardPath = false
+				blocked = occupancy.count+occupancy.ahead >= a.BaseSlots
+				if blocked && occupancy.ahead == 0 && occupancy.count < a.Capacity {
+					blocked = !a.elasticGuard(&window, occupancy.maxAcquiredAt)
+					a.guardPath = !blocked
+				}
 			}
+		}
+		// A cooldown loser must wait for a new scan, never re-claim using the
+		// pre-withdrawal occupancy in this iteration.
+		if cooldownWithdrawal {
+			blocked = true
 		}
 		if blocked {
 			l.event("Blocked", a.entry.id, identity)
 		}
 		if withdraw {
+			a.guardPath = false
 			if err = a.publish("waiting"); err != nil {
 				return nil, err
 			}
@@ -727,6 +760,11 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 					}
 				}
 				a.Slot = a.Slots[0]
+				a.AcquiredAt = l.options.Clock().UnixMilli()
+				a.Tier = TierBase
+				if !a.Exclusive && a.Slot >= a.BaseSlots {
+					a.Tier = TierElastic
+				}
 				if err = a.publish("held"); err != nil {
 					return nil, err
 				}
@@ -750,10 +788,10 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 						if loadErr != nil {
 							return nil, loadErr
 						}
-						extraOccupancy.addHeld(p.metadata(), a.Capacity, false)
+						extraOccupancy.addHeld(p.metadata(), a.Capacity, other.less(a.entry))
 					}
 				}
-				if extraOccupancy.conflicts(a.Slots, a.Capacity, a.Exclusive) {
+				if extraOccupancy.conflicts(a.Slots, a.Capacity, a.Exclusive) || a.cooldownConflict(extraOccupancy) {
 					clean = false
 				}
 			}
@@ -785,6 +823,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 	}
 }
 func (a *Lease) finish() error {
+	defer a.closeSampler()
 	if err := a.publish("done"); err != nil {
 		return err
 	}
