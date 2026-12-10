@@ -113,6 +113,12 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		rawPath, _ := args["path"].(string)
 		release, approvedOutside, err := admitFileWrite(ctx, binding, &call, opts, func(level wsfs.Authority) (string, wsfs.WriteTargetClass, error) {
 			b := boundary(level)
+			if b.LexicallyInBoundary(rawPath) {
+				// An ordinary in-worktree write skips the classifier's
+				// filesystem pass; the mutation's own check still resolves it,
+				// and a link out of the roots is refused there, unprompted.
+				return "", wsfs.WriteTargetInBoundary, nil
+			}
 			return b.ClassifyWrite(rawPath)
 		})
 		if err != nil {

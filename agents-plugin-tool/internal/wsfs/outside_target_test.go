@@ -18,6 +18,29 @@ func TestOutsideTargetClassification(t *testing.T) {
 			t.Fatalf("%s: %v %v", p, c, e)
 		}
 	}
+	f.Cwd = root
+	for _, p := range []string{"x", filepath.Join(root, "x"), filepath.Join(extra, "x"), filepath.Join(scratch, "x")} {
+		if !f.LexicallyInBoundary(p) {
+			t.Fatalf("lexical %s", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(out, "x"), scratch, filepath.Join(root, "..", "x"), ""} {
+		if f.LexicallyInBoundary(p) {
+			t.Fatalf("lexical %s", p)
+		}
+	}
+	// A worktree link out of the roots passes the lexical check, so a caller
+	// skipping the classifier offers no approval, and the mutation refuses it.
+	escape := filepath.Join(root, "escape")
+	if err := os.Symlink(out, escape); err != nil {
+		t.Fatal(err)
+	}
+	if !f.LexicallyInBoundary(filepath.Join(escape, "x")) {
+		t.Fatal("lexical link")
+	}
+	if _, err := f.writable(filepath.Join(escape, "x"), nil); err == nil {
+		t.Fatal("link escape admitted")
+	}
 	p := filepath.Join(out, "x")
 	target, c, e := f.ClassifyWrite(p)
 	_, writeErr := f.writable(p, nil)

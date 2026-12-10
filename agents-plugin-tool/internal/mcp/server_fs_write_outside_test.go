@@ -170,7 +170,7 @@ func TestOutsideToolsOneShot(t *testing.T) {
 }
 
 func TestOutsideToolsRefusalsAndBoundaries(t *testing.T) {
-	for _, mode := range []string{"deny", "cancel", "lowered", "revoked", "no-broker", "git-link", "state", "grant", "scratch"} {
+	for _, mode := range []string{"deny", "cancel", "lowered", "revoked", "no-broker", "git-link", "inside-link", "state", "grant", "scratch"} {
 		t.Run(mode, func(t *testing.T) {
 			root, out, cache := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 			t.Setenv(wsstate.EnvCacheHome, cache)
@@ -210,6 +210,14 @@ func TestOutsideToolsRefusalsAndBoundaries(t *testing.T) {
 					t.Fatal(err)
 				}
 				target = filepath.Join(link, "config")
+			case "inside-link":
+				// A worktree path that leaves only through a link is refused at
+				// mutation, never offered for approval.
+				link := filepath.Join(root, "escape")
+				if err := os.Symlink(out, link); err != nil {
+					t.Fatal(err)
+				}
+				target = filepath.Join(link, "target")
 			case "state":
 				target = filepath.Join(cache, "dashboard", "state")
 			case "grant":

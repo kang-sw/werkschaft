@@ -173,6 +173,29 @@ func (f *Files) ClassifyWrite(path string) (string, WriteTargetClass, error) {
 	return f.classifyWrite(path, protection)
 }
 
+// LexicallyInBoundary reports, without touching the filesystem, whether path
+// as written (ResolvePath) lies under Root, a granted write root, or the
+// scratch write root. A caller may skip ClassifyWrite for such a path: the
+// mutation's own check still resolves it, so a path that leaves those roots
+// only through a link stays refused there and is never offered for approval.
+func (f *Files) LexicallyInBoundary(path string) bool {
+	p, err := f.ResolvePath(path)
+	if err != nil || !filepath.IsAbs(p) {
+		return false
+	}
+	if filepath.IsAbs(f.Root) && within(filepath.Clean(f.Root), p) {
+		return true
+	}
+	for _, root := range f.ExtraWriteRoots {
+		if filepath.IsAbs(root) && within(filepath.Clean(root), p) {
+			return true
+		}
+	}
+	scratch := filepath.Clean(f.ScratchWriteRoot)
+	return filepath.IsAbs(f.ScratchWriteRoot) && filepath.IsAbs(f.ScratchBase) &&
+		strictlyWithin(filepath.Clean(f.ScratchBase), scratch) && strictlyWithin(scratch, p)
+}
+
 // writable resolves path for a write and enforces the authority. It shares
 // classifyWrite with ClassifyWrite, so a pre-approval check and the
 // mutation-time check cannot drift apart.
