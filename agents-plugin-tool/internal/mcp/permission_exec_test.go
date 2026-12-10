@@ -3,9 +3,12 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -98,7 +101,7 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 				{"exec.shell", map[string]any{"cmd": "echo $(touch pwned)"}, "unquoted $"},
 				{"exec.shell", map[string]any{"cmd": "ls *"}, "unquoted glob"},
 				{"exec.shell", map[string]any{"cmd": "sed -i s/x/y/ README.md"}, "sed"},
-				{"exec.shell", map[string]any{"command": "touch pwned"}, "not checked"},
+				{"exec.shell", map[string]any{"command": "touch pwned"}, "not an allowed read command"},
 				{"exec.shell", map[string]any{"command": "touch pwned", "shell": "sh"}, "not checked"},
 				{"exec.spawn", map[string]any{"cmd": "touch", "args": []string{"pwned"}}, "not checked"},
 			}
@@ -157,6 +160,62 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 				t.Fatalf("a $ inside double quotes passed: %s", text)
 			}
 		})
+	}
+}
+
+func TestReadOnlyLegacyShellParity(t *testing.T) {
+	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
+	gitIn(t, w.root, "add", ".")
+	for _, extra := range []map[string]any{nil, {"working_dir": "."}, {"shell": ""}} {
+		args := map[string]any{"command": "git ls-files '*.md' 2>&1 | head -n 5"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		text, failed := w.call("exec.shell", args)
+		if failed || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "README.md") {
+			t.Fatalf("legacy read %v: %v %s", args, failed, text)
+		}
+	}
+	for _, line := range []string{"echo x > pwned", "git status; touch pwned", "touch pwned"} {
+		current, currentFailed := w.call("exec.shell", map[string]any{"cmd": line})
+		legacy, legacyFailed := w.call("exec.shell", map[string]any{"command": line})
+		if !currentFailed || !legacyFailed || current != legacy {
+			t.Errorf("policy parity %q: current %v %q, legacy %v %q", line, currentFailed, current, legacyFailed, legacy)
+		}
+	}
+	// The trusted recorder compares against the active model call exactly.
+	activeArgs := map[string]any{"command": "git ls-files README.md", "working_dir": ".", "session_key": w.key}
+	recorded := false
+	w.worker.recordExecLaunch = func(_ context.Context, call execjob.ModelLaunch) (bool, error) {
+		var actual map[string]any
+		if err := json.Unmarshal(call.Arguments, &actual); err != nil {
+			return false, err
+		}
+		if !reflect.DeepEqual(activeArgs, actual) {
+			return false, fmt.Errorf("model arguments changed: got %v, want %v", actual, activeArgs)
+		}
+		recorded = true
+		return false, nil
+	}
+	text, failed := rawCorrelatedToolCall(t, w.worker, "exec.shell", "legacy-call", activeArgs)
+	if failed || !recorded || !strings.Contains(text, "README.md") {
+		t.Fatalf("legacy model-call binding: failed=%v recorded=%v output=%s", failed, recorded, text)
+	}
+	w.worker.recordExecLaunch = nil
+	outside := t.TempDir()
+	for _, args := range []map[string]any{
+		{"command": "git status", "working_dir": outside},
+		{"command": "git status", "shell": "sh"},
+		{"command": "git status", "shell": false},
+	} {
+		if text, failed := w.call("exec.shell", args); !failed {
+			t.Errorf("accepted %v: %s", args, text)
+		}
+	}
+	for _, field := range execShellNewOnly {
+		if text, failed := w.call("exec.shell", map[string]any{"command": "git status", field: "x"}); !failed {
+			t.Errorf("accepted mixed %s: %s", field, text)
+		}
 	}
 }
 
@@ -277,7 +336,11 @@ func TestNonReadOnlyExecLaunchesAreUnrestricted(t *testing.T) {
 
 func assertUnrestricted(t *testing.T, root string, call func(string, map[string]any) (string, bool)) {
 	t.Helper()
-	text, isErr := call("exec.shell", map[string]any{"cmd": "echo one > one.txt; touch two.txt"})
+	text, isErr := call("exec.shell", map[string]any{"command": "echo legacy > legacy.txt", "working_dir": "."})
+	if isErr {
+		t.Fatalf("legacy write = %s", text)
+	}
+	text, isErr = call("exec.shell", map[string]any{"cmd": "echo one > one.txt; touch two.txt"})
 	if isErr || !strings.Contains(text, "status: exited 0") {
 		t.Fatalf("exec.shell write = %v %s", isErr, text)
 	}
@@ -522,7 +585,7 @@ func TestWerkReadOnlyLeadFailClosedAndWorkerAllowlistParity(t *testing.T) {
 			{"exec.run", map[string]any{"exe": "touch", "args": []string{"pwned"}}, "not an allowed read command"},
 			{"exec.run", map[string]any{"exe": "git", "args": []string{"commit", "-m", "x"}}, "not an allowed read subcommand"},
 			{"exec.shell", map[string]any{"cmd": "echo x > pwned"}, "only 2>&1"},
-			{"exec.shell", map[string]any{"command": "touch pwned"}, "not checked"},
+			{"exec.shell", map[string]any{"command": "touch pwned"}, "not an allowed read command"},
 			{"exec.spawn", map[string]any{"cmd": "touch", "args": []string{"pwned"}}, "not checked"},
 		} {
 			text, failed := callCorrelated(tc.tool, tc.args)
