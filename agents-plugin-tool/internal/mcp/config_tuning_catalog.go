@@ -185,7 +185,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	excludesEntry := registryEntryByKey(wslockremote.SyncExcludesConfigKey)
 	appendKnob(excludesEntry, tuningKnob{
 		ID: excludesEntry.Key, Kind: "workflow_preference",
-		Description: "Portable remote sync excludes as a JSON string array. Unions global, repo, project, and profile patterns; empty arrays retain inherited excludes.",
+		Description: excludesEntry.ValueFields[0].Description,
 		Writer:      tuningWriter{Tool: excludesEntry.WriterTool, FixedArguments: map[string]string{"key": excludesEntry.Key}},
 		Reset:       &tuningWriter{Tool: excludesEntry.ResetTool, FixedArguments: map[string]string{"key": excludesEntry.Key, "reset": "true"}},
 		ValueFields: excludesEntry.ValueFields, Current: currentWorkflowPreference(resolver, sessionKey, excludesEntry.Key),
@@ -193,7 +193,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	remoteEntry := registryEntryByKey(wslockremote.ProfilesConfigKey)
 	appendKnob(remoteEntry, tuningKnob{
 		ID: remoteEntry.Key, Kind: "workflow_preference",
-		Description: "Machine-local SSH offload profiles as a JSON object, including optional default_timeout_sec (0..604800; 0 means none; invocation timeout wins). Global-only; hostnames and paths stay outside repository config.",
+		Description: remoteEntry.ValueFields[0].Description,
 		Writer:      tuningWriter{Tool: remoteEntry.WriterTool, FixedArguments: map[string]string{"key": remoteEntry.Key}},
 		Reset:       &tuningWriter{Tool: remoteEntry.ResetTool, FixedArguments: map[string]string{"key": remoteEntry.Key, "reset": "true"}},
 		ValueFields: remoteEntry.ValueFields,

@@ -84,11 +84,12 @@ func (d *Daemon) cachedLocalLockLanes() map[string]int {
 }
 
 type lockSlotLayout struct {
+	bases      map[string]map[string]int
 	capacities map[string]map[string]int
 }
 
 func newLockSlotLayout() *lockSlotLayout {
-	return &lockSlotLayout{capacities: map[string]map[string]int{}}
+	return &lockSlotLayout{bases: map[string]map[string]int{}, capacities: map[string]map[string]int{}}
 }
 func (l *lockSlotLayout) noteLane(host, lane string, capacity int) {
 	if lane == "" {
@@ -162,7 +163,9 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 		noteLocal(lane.Name)
 		for _, raw := range lane.Holders {
 			noteLocal(raw.Lane)
+			layout.noteBase(lockMetricsLocalHost, raw.Lane, raw.BaseCapacity)
 			a := item(lockMetricsLocalHost, raw.Domain, raw.Lane, "running", raw.Capacity, raw.Slot, raw.Slots, raw.Exclusive, raw.JobBreakaway)
+			a.Tier = raw.Tier
 			if raw.Liveness != wslock.Dead {
 				active = append(active, a)
 			}
@@ -182,15 +185,21 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 			for lane, raw := range snapshots {
 				if wslock.ValidateLane(lane) == nil {
 					var snapshot struct {
-						Capacity int `json:"capacity"`
+						Capacity     int `json:"capacity"`
+						BaseCapacity int `json:"base_capacity,omitempty"`
 					}
 					_ = json.Unmarshal(raw, &snapshot)
 					layout.noteLane(host, lane, snapshot.Capacity)
+					layout.noteBase(host, lane, snapshot.BaseCapacity)
 				}
 			}
 		}
 		for _, raw := range remote.Attempts {
+			if layout.bases[host][raw.Lane] == 0 {
+				layout.noteBase(host, raw.Lane, raw.BaseCapacity)
+			}
 			a := item(host, raw.Domain, raw.Lane, raw.State, raw.Capacity, raw.Slot, raw.Slots, raw.Exclusive, raw.JobBreakaway)
+			a.Tier = raw.Tier
 			if raw.State != "queued" {
 				active = append(active, a)
 			}
@@ -290,4 +299,17 @@ func assignLockSlots(active []lockTimelineItem, layout *lockSlotLayout) {
 		}
 		markUsed(a.HostID, a.Lane, idx)
 	}
+}
+
+func (l *lockSlotLayout) noteBase(host, lane string, base int) {
+	if base <= 0 {
+		return
+	}
+	if host == "" {
+		host = lockMetricsLocalHost
+	}
+	if l.bases[host] == nil {
+		l.bases[host] = map[string]int{}
+	}
+	l.bases[host][lane] = base
 }

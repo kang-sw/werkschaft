@@ -2204,6 +2204,7 @@
   "js.lead.wb_only": "建立為僅白板模式",
   "js.lead.wb_only.hint": "以僅白板模式啟動新工作階段（將一般回覆摺疊至回合抽屜）。",
   "js.lk.axis": "主機 / 槽位",
+  "js.lk.badge.elastic": "彈性",
   "js.lk.breakaway": "允許脫離",
   "js.lk.clear": "清除歷史",
   "js.lk.clear.done": "已清除完成的歷史",
@@ -2285,6 +2286,7 @@
   "js.lk.remote": "遠端",
   "js.lk.search": "搜尋命令、路徑、工作階段、主機",
   "js.lk.slot.cap": "{0} 槽位",
+  "js.lk.slot.cap_elastic": "基礎 {0} · 最大 {1}",
   "js.lk.slot.excl": "獨佔使用",
   "js.lk.slot.idle": "閒置",
   "js.lk.st.fencing": "強制釋放中",
@@ -7809,5 +7811,5 @@
   "js.alert.command.exit": "結束代碼 {0}",
   "js.alerthist.open": "開啟",
   "js.settings.key.exec.lock_sync_excludes.label": "遠端同步排除項",
-  "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。"
+  "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。 與每次呼叫的 sync_excludes 合併. 參見: ws/infra.read(name: \"exec-locked-setup\")."
 }

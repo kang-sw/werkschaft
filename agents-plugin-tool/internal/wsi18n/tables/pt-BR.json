@@ -2204,6 +2204,7 @@
   "js.lead.wb_only": "Criar apenas para quadro branco",
   "js.lead.wb_only.hint": "Inicia a nova sessão no modo apenas quadro branco (recolhe respostas simples nas gavetas de turno).",
   "js.lk.axis": "Host / slot",
+  "js.lk.badge.elastic": "elástico",
   "js.lk.breakaway": "desvinculado",
   "js.lk.clear": "Limpar histórico",
   "js.lk.clear.done": "Histórico concluído limpo",
@@ -2285,6 +2286,7 @@
   "js.lk.remote": "Remoto",
   "js.lk.search": "Buscar comando, caminho, sessão, host",
   "js.lk.slot.cap": "{0} slots",
+  "js.lk.slot.cap_elastic": "base {0} · máx {1}",
   "js.lk.slot.excl": "Uso exclusivo",
   "js.lk.slot.idle": "livre",
   "js.lk.st.fencing": "Forçando",
@@ -7809,5 +7811,5 @@
   "js.alert.command.exit": "Código de saída {0}",
   "js.alerthist.open": "Abrir",
   "js.settings.key.exec.lock_sync_excludes.label": "Exclusões da sincronização remota",
-  "js.settings.key.exec.lock_sync_excludes.description": "Array JSON de strings com padrões de exclusão. Combina padrões globais, do repositório, do projeto e do perfil; arrays vazios mantêm exclusões herdadas."
+  "js.settings.key.exec.lock_sync_excludes.description": "Array JSON de strings com padrões de exclusão. Combina padrões globais, do repositório, do projeto e do perfil; arrays vazios mantêm exclusões herdadas. União com sync_excludes por chamada. Consulte: ws/infra.read(name: \"exec-locked-setup\")."
 }
