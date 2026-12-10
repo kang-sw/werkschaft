@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsreview"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -191,9 +192,15 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
 		}
 	}
+	p := s.assembleCommitProvenance(strings.TrimSpace(optString(args["session_key"])), root)
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
+	if err == nil && result.Status == "merged" && result.Commit != "" {
+		p.Branch = result.Target
+		p.Kind = wsprovenance.KindMerge
+		s.recordCommitProvenance(root, result.Commit, p)
+	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
@@ -493,6 +500,7 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		resolveWarnings = warnings
 	}
 	updatedTickets := stringList(args["updated_tickets"])
+	p := s.assembleCommitProvenance(strings.TrimSpace(optString(args["session_key"])), root)
 	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(ctx, root, wsgit.CommitOptions{
 		Paths:                         stringList(args["paths"]),
 		Title:                         title,
@@ -505,6 +513,11 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		ExpectedBranch:                expectedBranch,
 		SparseScopeActive:             wsdoc.SparseCheckoutActiveEnv(root, s.environ()),
 	})
+	if err == nil && result.Hash != "" {
+		p.Branch = strings.TrimSpace(expectedBranch)
+		p.Kind = wsprovenance.KindCommit
+		s.recordCommitProvenance(root, result.Hash, p)
+	}
 	if err == nil {
 		result.Warnings = append(result.Warnings, resolveWarnings...)
 	}

@@ -1,0 +1,66 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// commitProvenanceDeadline bounds connection acquisition and cold store open.
+// Statement lock waits also use wsdostate.CommitProvenanceBusyTimeout.
+const commitProvenanceDeadline = 300 * time.Millisecond
+
+func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Commit {
+	rec, found, _ := s.lookupAgentRecord(key)
+	p := wsprovenance.Commit{}
+	if found {
+		p.Harness = rec.Backend
+		p.Model = rec.Model
+		p.Provider = rec.Provider
+		p.Effort = rec.Effort
+		p.Tier = rec.Tier
+		p.ReplyID = rec.ReplyID
+	}
+	if p.ReplyID == "" {
+		if reply := wsmailbox.ReplyID(key); wsdashboard.ValidReplyID(reply) {
+			p.ReplyID = reply
+		}
+	}
+	// readState can revalidate files and touch activity marks, so do not
+	// read key.json just to fill a missing harness on this hot path.
+	p.Playbook = s.callerPlaybookStem(key, rec, found)
+	p.WT, _ = wsstate.WorktreeHash(s.stateOptions(), root)
+	return p
+}
+
+// recordCommitProvenance runs only after Git has succeeded and supplied a SHA.
+// A failed single attempt never changes the Git tool's result.
+func (s *Server) recordCommitProvenance(root, sha string, p wsprovenance.Commit) {
+	p.CreatedAt = s.sessions.clock().UTC().Format(time.RFC3339)
+	ctx, cancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
+	defer cancel()
+	dir, err := wsstate.CloneProjectDir(s.stateOptions(), root)
+	if err == nil {
+		store, openErr := s.doStateStores().GetOrOpenBounded(ctx, dir)
+		err = openErr
+		if err == nil {
+			err = store.RecordCommitProvenance(ctx, sha, p)
+		}
+	}
+	if err != nil {
+		s.debugEvent("git.commit_provenance.warning", map[string]any{
+			"commit_sha": sha, "kind": p.Kind, "error": err.Error(),
+		})
+		diag := s.diag
+		if diag == nil {
+			diag = os.Stderr
+		}
+		fmt.Fprintf(diag, "ws-mcp: git.commit_provenance warning: %v\n", err)
+	}
+}
