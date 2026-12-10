@@ -2064,3 +2064,114 @@ func TestSageFreshnessCrlfStampReadsFreshAgainstLfBlob(t *testing.T) {
 		t.Fatalf("body edit after CRLF stamp: freshness = %+v, err = %v, want stale", f, err)
 	}
 }
+
+// Sweep #114 C1 regression: a ticket with CRLF body endings, stamped by a
+// pre-a34c6fc55 daemon with the raw-ending digest (Git text normalization
+// disabled, so the committed blob keeps the \r\n bytes), must read fresh
+// after the normalized-digest upgrade without any edits — both directly on
+// the unchanged file and through the git-history fallback once a Result is
+// appended — while a substantive body edit still goes stale. Also pins the
+// pre-change LF digest so any accidental formula drift fails here.
+func TestSageFreshnessLegacyRawCrlfStampReadsFresh(t *testing.T) {
+	root := t.TempDir()
+	stem := "260101-epic-legacycrlf"
+	rel := "ai-docs/tickets/todo/" + stem + ".md"
+	path := writeSageTicket(t, root, stem, nil)
+	initSageFreshnessRepo(t, root)
+	// Git text normalization disabled: the committed blob keeps the raw CRLF
+	// bytes, like a Windows worktree with core.autocrlf=false.
+	runGit(t, root, "config", "core.autocrlf", "false")
+
+	// The reviewed ticket already carried a phase Result and a Windows editor
+	// left CRLF endings across the whole file.
+	stamped := strings.ReplaceAll(
+		readFileString(t, path)+"\n### Result (abc1234) - 2026-11-22\n\nphase one landed.\n",
+		"\n", "\r\n")
+
+	// The pre-a34c6fc55 digest formula over the raw bytes: the stripped-body
+	// digest the then-current write path recorded, and the whole-body digest
+	// even older binaries recorded. Both are legacy raw-ending stamps.
+	legacyStripped := sageDigestOf(normalizeTicketForSageFreshness(stamped))
+	legacyFull := sageDigestOf(ticketBodyBelowFrontmatter(stamped))
+	// Discrimination guard: the raw digests must genuinely differ from the
+	// normalized digests the pre-fix read path computed, or this test would
+	// not exercise the compatibility branch at all.
+	if legacyStripped == sageReviewBodyDigest(stamped) || legacyFull == sageReviewFullBodyDigest(stamped) {
+		t.Fatal("legacy raw digests equal normalized digests; the test would not discriminate")
+	}
+
+	// The legacy-stamped working tree: CRLF body with a phase Result, exactly
+	// as the pre-upgrade daemon left it.
+	if err := os.WriteFile(path, []byte(stamped), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The stamp write itself: writeFrontmatterField preserves the body bytes,
+	// exactly as the pre-upgrade daemon left the ticket.
+	if err := writeFrontmatterField(path, map[string]string{
+		"sage-review-design":                "completed",
+		"sage-review-completeness":          "completed",
+		"sage-review-design-reviewed":       legacyStripped,
+		"sage-review-completeness-reviewed": legacyFull,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	commitSageFreshnessRepo(t, root, "legacy CRLF stamp")
+
+	check := func(want int, what string) {
+		t.Helper()
+		f, err := sageReviewFreshnessCheck(nil, root, rel, []string{"design", "completeness"})
+		if err != nil || len(f.Stages) != want {
+			t.Fatalf("%s: freshness = %+v, err = %v, want %d stale stage(s)", what, f, err, want)
+		}
+	}
+	check(0, "unchanged legacy CRLF stamp")
+
+	// The history-fallback leg: appending a phase Result changes the working
+	// file's full body, so the whole-body stamp matches no current digest and
+	// only the git history (raw variant accepted) can resolve it fresh.
+	withPhase2 := readFileString(t, path) + "\r\n### Result (def5678) - 2026-11-23\r\n\r\nphase two landed.\r\n"
+	completenessStamp, _ := frontmatterFromText(withPhase2)["sage-review-completeness-reviewed"].(string)
+	if strings.TrimSpace(completenessStamp) == "" {
+		t.Fatal("completeness stamp missing from frontmatter; non-vacuity guard void")
+	}
+	for _, digest := range []string{
+		sageReviewBodyDigest(withPhase2), sageReviewRawBodyDigest(withPhase2),
+		sageReviewFullBodyDigest(withPhase2), sageReviewRawFullBodyDigest(withPhase2),
+	} {
+		if completenessStamp == digest {
+			t.Fatal("completeness stamp matches a current-file digest; the history fallback leg is not exercised")
+		}
+	}
+	if err := os.WriteFile(path, []byte(withPhase2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(0, "phase 2 Result appended to the legacy CRLF stamp")
+
+	// A substantive body edit still invalidates both legacy stamp forms.
+	edited := strings.Replace(withPhase2, "Body text.", "Body text edited.", 1)
+	if edited == withPhase2 {
+		t.Fatal("test anchor missing: 'Body text.' not found in the stamped ticket")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "plan edited after the legacy CRLF stamp")
+
+	// Pre-change LF digest pin: for an LF-only body every digest helper must
+	// reproduce the fixed pre-a34c6fc55 value, so any accidental drift in the
+	// digest formula (section stripping, truncation, normalization order)
+	// fails here. The fixture body normalizes to "# Sample\n\nBody text.".
+	pin := "---\ntitle: Pin\n---\n\n# Sample\n\nBody text.\n"
+	const pinnedPreChangeDigest = "6054eac54afb0316"
+	for name, digest := range map[string]string{
+		"body":     sageReviewBodyDigest(pin),
+		"full":     sageReviewFullBodyDigest(pin),
+		"raw body": sageReviewRawBodyDigest(pin),
+		"raw full": sageReviewRawFullBodyDigest(pin),
+	} {
+		if digest != pinnedPreChangeDigest {
+			t.Errorf("%s digest of the pinned LF fixture = %q, want the pre-change %q", name, digest, pinnedPreChangeDigest)
+		}
+	}
+}
