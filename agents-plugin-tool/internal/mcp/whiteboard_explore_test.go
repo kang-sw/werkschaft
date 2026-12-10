@@ -166,8 +166,9 @@ func TestWhiteboardExploreInlineAndFailure(t *testing.T) {
 			if timer.duration != 30*time.Second {
 				t.Fatal(timer.duration)
 			}
+			wantRoot := canonicalRootForTest(t, f.root)
 			if spawn.req.Authority != "read-only" || spawn.req.Label != whiteboardExplorePlaybook || spawn.req.Owned == nil ||
-				spawn.caller.PolicyKey != f.key || spawn.caller.Root != f.root ||
+				spawn.caller.PolicyKey != f.key || spawn.caller.Root != wantRoot ||
 				spawn.caller.Parent.ReplyID != f.server.mailboxReplyID(f.key) ||
 				!strings.Contains(spawn.req.Prompt, "Topic hint: scope") {
 				t.Fatalf("spawn = %+v, caller = %+v", spawn.req, spawn.caller)
