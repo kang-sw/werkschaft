@@ -523,19 +523,6 @@
     "261210-feat-cached-active-implementation-conventions-injection": {
       "registered_at": "2026-12-10T10:46:12Z"
     },
-    "261210-feat-call-user-command-exec-nudge": {
-      "registered_at": "2026-12-10T08:37:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T10:30:46Z",
-        "impl": {
-          "branch": "impl/develop/anew-malt-name"
-        }
-      }
-    },
     "261210-feat-card-scroll-lru-and-indexeddb-persistence": {
       "registered_at": "2026-12-10T09:32:24Z",
       "lease": {
