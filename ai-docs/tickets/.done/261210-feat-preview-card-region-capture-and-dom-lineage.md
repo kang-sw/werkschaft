@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 46d59e0934f659ad
 sage-review-completeness-reviewed: 46d59e0934f659ad
+completed: 2026-12-11
 ---
 
 # Preview Card Region Capture, Floating Note Mention, and HTML DOM Lineage
@@ -190,3 +191,8 @@ Minor visual drift, left open:
 - `cd agents-plugin-tool/desktop && npm test` (preload, capture, native-bridges, main tests), with `capture.test.cjs` asserting the `(3340)` zoom scaling of a supplied rect and the unchanged `{}` full-page path.
 - `cd agents-plugin-tool/frontend && npm run verify` (`preview-region-capture.test.ts` covering rect clamp, intrinsic-pixel intersection, capture-scale derivation, and `(3337)` lineage sanitization).
 - `w5090` Go tests & `-race`: `internal/wsdashboard` (capability injection, CSP, asset/i18n integrity, browser tests covering image canvas crop, HTML iframe DOM lineage bridge, browser fallback badge, stale/superseded lineage responses dropped per `(3336)`, oversized lineage payloads capped per `(3337)`, capture-capsule removal dropping its image and image removal downgrading the capsule per `(3338)`, byte-identical inline `wsc-capsule` serialization naming `[Image #N]` once, the capsule-owned image surviving marker sync and draft restore and a removed linked image staying removed per `(3342)`, a rapid second adjustment yielding the latest-rect raster per `(3341)`, image paste refused in the capture note per `(3343)`, overlay chrome absent from the frame capture per `(3341)`, the camera action hidden/disabled without a composer target per `(3344)`, and existing whiteboard popover targets unchanged per `(3343)`) and `internal/wsi18n` (`keys_test.go`).
+
+
+## Resolution (2026-12-11)
+
+Phase 1 landed: Electron rect capture, capability DOM-lineage bridge, preview region overlay, inline composer capture capsule; lite review findings fixed.
