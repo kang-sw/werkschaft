@@ -363,8 +363,3 @@ dialog.rsleepdlg { line-height: 1.4; }
 .apanswered .apin { margin: 0; padding: 0; background: none; border: 0; box-shadow: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--wb-mono); }
 .apanswered > .conv-audit-items { margin-left: 36px; }
 .apanswered:not([open]) > .conv-audit-items { display: none; }
-
-
-@media (prefers-reduced-motion: reduce) {
-  .rhc-dot, .rhc-live i { animation-play-state: paused !important; }
-}

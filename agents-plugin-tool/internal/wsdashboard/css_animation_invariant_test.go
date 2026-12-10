@@ -54,7 +54,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-attempt-text::before":                                                                               "ws-step-rot",
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-pulse":                                                                                              "ws-step-rot",
 		"wsdashboard/assets/dashboard-overview-agents.css|.d-ov-status-dot[data-spinning=\"true\"]::after":                                                    "ws-step-rot",
-		"wsdashboard/assets/dashboard-rail-popovers.css|.rhc-dot, .rhc-live i":                                                                                "ws-wave8",
+		"wsdashboard/assets/dashboard-rail-overlays.css|.rhc-dot, .rhc-live i":                                                                                "ws-wave8",
 		"wsdashboard/assets/dashboard-settings-account.css|.acc-pi-prog-bar.is-indeterminate":                                                                 "ws-scan-sweep",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .wire.lit.dash, .tr-card .wire.lit.exc":                                               "tr-flow",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card.dragging .dz-ok":                                                                      "ws-shimmer8",
