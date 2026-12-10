@@ -434,7 +434,16 @@ func parseSageVerdicts(raw any) ([]wsdoc.SageVerdict, error) {
 			return nil, fmt.Errorf("each verdict must be an object")
 		}
 		v := wsdoc.SageVerdict{}
-		v.Reviewer, _ = m["reviewer"].(string)
+		if reviewer, present := m["reviewer"]; present {
+			var ok bool
+			v.Reviewer, ok = reviewer.(string)
+			if !ok {
+				return nil, fmt.Errorf("verdict item reviewer must be a string")
+			}
+		}
+		if _, hasStage := m["stage"]; hasStage && strings.TrimSpace(v.Reviewer) == "" {
+			return nil, fmt.Errorf("verdict items must use reviewer (design or completeness), not stage")
+		}
 		v.Verdict, _ = m["verdict"].(string)
 		if issuesRaw, ok := m["issues"].([]any); ok {
 			for _, ir := range issuesRaw {
