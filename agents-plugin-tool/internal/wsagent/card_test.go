@@ -25,6 +25,7 @@ func cards(events []Event) []wslive.CardRef {
 }
 
 func TestCardEventReadsTheCardLine(t *testing.T) {
+	t.Parallel()
 	ev := cardEvent(cardResult)
 	if ev == nil || ev.Card == nil || *ev.Card != (wslive.CardRef{Store: "live", Alias: "ada.c89-3", Title: `Fix the "sync" ribbon`}) {
 		t.Fatalf("card event: %+v", ev)
@@ -65,6 +66,7 @@ func claudeResult(id string, content any, isError bool) map[string]any {
 // blocks, opens with the card line. An error, another tool, and another
 // server's tool of the same name draw none.
 func TestClaudeMapperDrawsTrackerShowCards(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(claudeSpec(t, `{"backend":"claude"}`))
 	show := claudeMCPToolName(ReservedMCPServer, CardTool)
 	got := cards(claudeLines(t, m,
@@ -84,6 +86,7 @@ func TestClaudeMapperDrawsTrackerShowCards(t *testing.T) {
 // TestLiveWriterWritesCardLines pins the runner's path: a card lands in the
 // conversation's ring as a card entry.
 func TestLiveWriterWritesCardLines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := newLiveWriter(dir, "card-test-key", "claude", time.Now, io.Discard)
 	if !w.card(wslive.CardRef{Store: "live", Alias: "ada.c89-3", Title: "Fix"}) {
@@ -115,6 +118,7 @@ func trackerWrites(events []Event) int {
 // tracker write: a successful ws tracker.update. An error, another ws
 // tool, and another server's tool of the same name raise none.
 func TestClaudeMapperRaisesTrackerWrites(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(claudeSpec(t, `{"backend":"claude"}`))
 	update := claudeMCPToolName(ReservedMCPServer, TrackerWriteTool)
 	events := claudeLines(t, m,
@@ -136,6 +140,7 @@ func TestClaudeMapperRaisesTrackerWrites(t *testing.T) {
 // TrackerWrite event calls Options.TrackerChanged; a runner without one
 // ignores it.
 func TestRunnerCallsTrackerChangedOnTrackerWrite(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int64
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	h.runner.Close()

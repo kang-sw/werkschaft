@@ -281,3 +281,31 @@ test("capture popover three-way selector persists mode and forwards overlay and 
   assert.equal(forms.at(-1)!.form.get("overlay"), null, "SSE command without overlay must not inherit UI trace selector");
   mSse.f.restored();
 });
+
+import { partitionTimelineRange } from './timeline-range.ts';
+import { traceTileLabel } from './skeletal-trace-render.ts';
+for (const frames of [1, 3, 9]) test('range composite PNG intervals N=' + frames, async () => {
+  const { f, evaluator } = traced();
+  const result = await captureSequence(f.input, { labels, hideProps: true, document: f.doc, evaluator,
+    frames, startSec: .2, endSec: 2.8, view: 'front_side', overlay: 'skeletal_trace', maxFrames: 9 });
+  assert.equal(result.blob.type, 'image/png');
+  assert.deepEqual([result.width, result.height], frames === 9 ? [3072, 1488] : [1024, 48 + frames * 480]);
+  const parts = partitionTimelineRange(.2, 2.8, frames, 3);
+  parts.forEach((part, i) => { for (const view of ['Front', 'Side']) assert.ok(f.labels.includes(traceTileLabel(i, { start: part.startSec, end: part.endSec }, view))); });
+  assert.equal(f.renders, frames * 2); f.restored();
+});
+
+for (const mode of ['off', 'full']) test('range honors toolbar trace bones: ' + mode, async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://studio.test' } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else Reflect.deleteProperty(globalThis, 'location'); });
+  const m = captureMountFixture(new Map([[STUDIO_CAPTURE_TRACE_STORAGE_KEY, mode]]));
+  const render = m.f.input.renderer.render.bind(m.f.input.renderer);
+  m.f.input.renderer.render = (scene, camera) => { const prop = m.f.input.props[0]!; const old = prop.visible; prop.visible = false; try { render(scene, camera); } finally { prop.visible = old; } };
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ captured: true, filename: '0123456789abcdef-1.png' }) }));
+  const controller = mountStudioCapture(m.bridge, { replyId: () => 'r', prepare: async () => {}, evaluator: () => m.evaluator, captured() {}, error: error => { throw error; } }, m.doc);
+  assert.equal(await controller.range({ startSec: .2, endSec: 1.8, splits: 3, mention: '[range]' }), 'staged');
+  assert.ok((m.boneCalls.get('leftHand') ?? 0) > 1);
+  assert.equal((m.boneCalls.get('leftIndexProximal') ?? 0) > 1, mode === 'full');
+  m.f.restored();
+});

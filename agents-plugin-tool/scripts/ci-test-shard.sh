@@ -17,7 +17,7 @@
 #   ci-test-shard.sh lite <selector>      run any selector above with -short
 #   ci-test-shard.sh verify               check full and lite partition coverage
 #
-# Bare selectors include heavy-tagged tests. Lite uses the untagged inventory.
+# Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
 # Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
 # `wsdashboard 0..1 2`. Windows uses `mcp 0..3 4`, `ws-mcp 0..1 2`,
@@ -423,7 +423,7 @@ verify_shards() {
   echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/2 test shards verified with zero gaps and zero duplicates."
 }
 
-lane_tag="-tags=heavy"
+lane_tag="-tags=heavy,browser"
 lite_flag=""
 mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|ws-mcp [I N]|wsagent [I N]|A+B[+C...]|verify [go test args...]}"
 shift
@@ -432,7 +432,7 @@ if [[ "$mode" == lite ]]; then
   if (( $# > 0 )); then shift; fi
   case "$mode" in
     all|rest|long|mcp|wsdashboard|ws-mcp|wsagent|*+*)
-      lane_tag=""
+      lane_tag="-tags=browser"
       lite_flag="-short"
       ;;
     *)
@@ -492,7 +492,7 @@ case "$mode" in
     ;;
   verify)
     verify_shards full
-    lane_tag=""
+    lane_tag="-tags=browser"
     verify_shards lite
     ;;
   *)

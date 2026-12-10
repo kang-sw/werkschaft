@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompanionModesCapRestartAndLeaveOrdinaryLeadsAlone(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Backends: BuiltinBackendRegistrations()})
 	for _, tc := range []struct{ backend, widened, want string }{
 		{BackendCodex, "danger-full-access", "workspace-write"},
@@ -33,6 +34,7 @@ func TestCompanionModesCapRestartAndLeaveOrdinaryLeadsAlone(t *testing.T) {
 }
 
 func TestCodexCompanionLaunchAndRestartKeepApprovalPolicy(t *testing.T) {
+	t.Parallel()
 	h, _ := newCodexLeadHarness(t)
 	h.startAt(codexSyntheticEndpoint)
 	id := h.lead(BackendCodex, LeadOptions{CompanionRole: companionRoleWork}).ID
@@ -57,6 +59,7 @@ func TestCodexCompanionLaunchAndRestartKeepApprovalPolicy(t *testing.T) {
 }
 
 func TestCompanionSwitchSelectsApprovalMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ backend, mode string }{{BackendCodex, "workspace-write"}, {BackendAgy, "default"}} {
 		t.Run(tc.backend, func(t *testing.T) {
 			e := newSwitchTestEnv(t, nil)
@@ -74,6 +77,7 @@ func TestCompanionSwitchSelectsApprovalMode(t *testing.T) {
 }
 
 func TestCompanionUnsafeHeldModesAreRefused(t *testing.T) {
+	t.Parallel()
 	e := newSwitchTestEnv(t, nil)
 	st := e.createLead(BackendCodex, LeadOptions{CompanionRole: companionRoleWork})
 	c := e.runner.resident(st.ID)

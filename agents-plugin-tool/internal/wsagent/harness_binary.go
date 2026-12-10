@@ -101,13 +101,17 @@ func configuredHarnessBinary(cfg wsconfig.Options, key string) string {
 }
 
 func validateHarnessBinaryOverride(path string) error {
-	if err := harnessBinaryResolver.ValidateOverride(path); err != nil {
+	return validateHarnessBinaryOverrideFor(path, nil, nil)
+}
+
+func validateHarnessBinaryOverrideFor(path string, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) error {
+	if err := harnessResolverFor(resolver).ValidateOverride(path); err != nil {
 		return err
 	}
 	if path == "" {
 		return nil
 	}
-	_, _, err := harnessCommand(path, filepath.Base(path))
+	_, _, err := harnessCommandFor(path, filepath.Base(path), lookup, resolver)
 	// Node can be installed later. A structurally refused shim never can run.
 	if errors.Is(err, errShimRefused) {
 		return err
@@ -116,6 +120,10 @@ func validateHarnessBinaryOverride(path string) error {
 }
 
 func resolveRegisteredBinary(command, name string, cfg wsconfig.Options) (wsexec.ResolveResult, error) {
+	return resolveRegisteredBinaryFor(command, name, cfg, nil, nil)
+}
+
+func resolveRegisteredBinaryFor(command, name string, cfg wsconfig.Options, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) (wsexec.ResolveResult, error) {
 	meta := builtinRegistration(name).Binary
 	if meta == nil {
 		return wsexec.ResolveResult{Path: command, Source: wsexec.BinarySourcePath}, nil
@@ -126,9 +134,9 @@ func resolveRegisteredBinary(command, name string, cfg wsconfig.Options) (wsexec
 		return wsexec.ResolveResult{Path: command, Source: wsexec.BinarySourceExplicit}, nil
 	}
 	opts := wsexec.HarnessOptions{Command: name, Override: configuredHarnessBinary(cfg, meta.ConfigKey), Directories: meta.Directories}
-	res, err := harnessBinaryResolver.Resolve(opts)
+	res, err := harnessResolverFor(resolver).Resolve(opts)
 	if err == nil && opts.Override != "" {
-		if why := validateHarnessBinaryOverride(opts.Override); why != nil {
+		if why := validateHarnessBinaryOverrideFor(opts.Override, lookup, resolver); why != nil {
 			return wsexec.ResolveResult{ConfiguredOverride: opts.Override, Source: wsexec.BinarySourceMissingOverride}, fmt.Errorf("%w: %v", wsexec.ErrMissingOverride, why)
 		}
 	}
@@ -138,20 +146,35 @@ func resolveRegisteredBinary(command, name string, cfg wsconfig.Options) (wsexec
 // registeredHarnessCommand preserves the cmd-shim parsing contract while every
 // built-in CLI launch resolves the same machine-wide binary selection.
 func registeredHarnessCommand(command, name string) (string, []string, wsexec.ResolveResult, error) {
+	return registeredHarnessCommandFor(command, name, nil, nil)
+}
+
+func registeredHarnessCommandFor(command, name string, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) (string, []string, wsexec.ResolveResult, error) {
 	if builtinRegistration(name).Binary == nil {
-		prog, pre, err := harnessCommand(command, name)
+		prog, pre, err := harnessCommandFor(command, name, lookup, resolver)
 		return prog, pre, wsexec.ResolveResult{Source: wsexec.BinarySourcePath}, err
 	}
-	res, err := resolveRegisteredBinary(command, name, wsconfig.Options{})
+	res, err := resolveRegisteredBinaryFor(command, name, wsconfig.Options{}, lookup, resolver)
 	if err != nil {
 		return "", nil, res, err
 	}
-	prog, pre, err := harnessCommand(res.Path, name)
+	prog, pre, err := harnessCommandFor(res.Path, name, lookup, resolver)
 	return prog, pre, res, err
 }
 
 func harnessBinaryEnvironment(env []string, res wsexec.ResolveResult) []string {
-	return harnessBinaryResolver.ChildEnv(env, res)
+	return harnessBinaryEnvironmentFor(env, res, nil)
+}
+
+func harnessResolverFor(resolver *wsexec.HarnessResolver) *wsexec.HarnessResolver {
+	if resolver != nil {
+		return resolver
+	}
+	return harnessBinaryResolver
+}
+
+func harnessBinaryEnvironmentFor(env []string, res wsexec.ResolveResult, resolver *wsexec.HarnessResolver) []string {
+	return harnessResolverFor(resolver).ChildEnv(env, res)
 }
 
 func dashboardBinaryTraits(name string, reg BackendRegistration, cfg wsconfig.Options, versions *harnessVersions) *wsdashboard.HarnessBinaryTraits {

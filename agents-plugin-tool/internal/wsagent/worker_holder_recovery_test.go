@@ -100,6 +100,7 @@ func completeRecoveryWorker(t *testing.T, h *leadHarness, backend, holder string
 // terminal result starts the conversation parent's successor turn, while the
 // parent's held final is published first and is not repeated after rejoin.
 func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex, true)
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
 	parentResult, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "parent work", Tier: "codex.small", Authority: "workdir-write"})
@@ -163,6 +164,7 @@ func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testin
 // daemon is replaced after the holder accepted the steer but before the
 // acknowledgement is applied; replay then consumes it exactly once.
 func TestCodexAndAgyWorkerMailSteersIntoRunningTurn(t *testing.T) {
+	t.Parallel()
 	const (
 		rawMessage = "mid-turn mail"
 		message    = "(parent) " + rawMessage
@@ -251,6 +253,7 @@ func TestCodexAndAgyWorkerMailSteersIntoRunningTurn(t *testing.T) {
 // same mode. A turn that ends after the rejoin leaves the worker held under
 // the same process, MCP identity and all, until its idle stop.
 func TestHeldWorkersCompleteAcrossRunnerReplacement(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		for _, authority := range []string{"read-only", "workdir-write"} {
 			if backend != BackendCodex && authority == "read-only" {
@@ -384,6 +387,7 @@ func heldWorkerCompletesAcrossReplacement(t *testing.T, backend, authority strin
 }
 
 func TestHeldWorkerApprovalRaisedDuringReplacementAutoAllowsOnce(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendCodex, BackendAgy} {
 		for _, pendingBefore := range []bool{false, true} {
 			name := "raised while detached"
@@ -450,6 +454,7 @@ func TestHeldWorkerApprovalRaisedDuringReplacementAutoAllowsOnce(t *testing.T) {
 }
 
 func TestHeldWorkerAttachUsesChildAuthorityWithAbsentParent(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex, true)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
 	before := h.record(id)

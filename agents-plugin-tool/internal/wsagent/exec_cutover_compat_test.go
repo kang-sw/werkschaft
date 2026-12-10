@@ -66,6 +66,7 @@ func v051Rewrite(t *testing.T, dir string) {
 // the same port reattaches, and its cutover survives a v0.51.0 rewrite: new
 // -> v0.51.0 -> new loses neither the token nor the cutover.
 func TestExecCutoverLeadRecordIsReattachedByV051(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	_, rec := leadLaunch(t, h, st.ID)
@@ -103,6 +104,7 @@ func TestExecCutoverLeadRecordIsReattachedByV051(t *testing.T) {
 
 // A cutover worker's record is restored by a v0.51.0 daemon as well.
 func TestExecCutoverWorkerRecordIsReattachedByV051(t *testing.T) {
+	t.Parallel()
 	h, _, id, _ := startAgyCutoverWorker(t, nil)
 	rec := h.record(id)
 	url := h.runner.mcpURL()
@@ -120,6 +122,7 @@ func TestExecCutoverWorkerRecordIsReattachedByV051(t *testing.T) {
 // A record an unreleased development build marked with the old route
 // fragment is still this daemon's route.
 func TestExecCutoverLegacyRouteMarkIsStillServed(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	url := h.runner.mcpURL()
 	if !h.runner.servesMCPURL(url) || !h.runner.servesMCPURL(url+legacyExecCutoverRouteMark) || h.runner.servesMCPURL(url+"#other") || h.runner.servesMCPURL("") {
@@ -131,6 +134,7 @@ func TestExecCutoverLegacyRouteMarkIsStillServed(t *testing.T) {
 // whose hosted exec jobs did not open, would have no command tools: it
 // restarts at its idle point, and the new start keeps the native tools.
 func TestExecCutoverRejoinWithoutHostedJobsRestartsWithNativeTools(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	_, rec := leadLaunch(t, h, st.ID)
@@ -164,6 +168,7 @@ func TestExecCutoverRejoinWithoutHostedJobsRestartsWithNativeTools(t *testing.T)
 
 // With the hosted jobs open, the same rejoin keeps its process and cutover.
 func TestExecCutoverRejoinWithHostedJobsKeepsTheProcess(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	_, rec := leadLaunch(t, h, st.ID)

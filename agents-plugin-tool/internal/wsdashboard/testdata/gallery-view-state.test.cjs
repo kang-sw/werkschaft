@@ -8,7 +8,7 @@ test('preview cache keys, frame expiry, bypass, failures and budget use the real
   const shell=runtime(), preview=asset('preview.js');let now=1000,worktree=null;
   const c=vm.createContext({window:{WsShell:{memo:shell.memo}},root:{hasAttribute:()=>worktree!==null,getAttribute:()=>worktree},
     Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),cards:{viewLive:()=>true},
-    Promise,JSON,Math,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
+    Promise,JSON,Math,resetEditState:()=>{},isCardEditing:()=>false,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
     draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;card._previewShownKey=c.previewKeyNoLine(card.data);},note:(card,text)=>{card.body.content=text;}});
   vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  var answers ='))+
     preview.slice(preview.indexOf('  function viewState('),preview.indexOf('  function note('))+

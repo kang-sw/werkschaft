@@ -57,6 +57,7 @@ func (p *lifecycleProcess) SetModel(string) error           { return nil }
 func (p *lifecycleProcess) SetEffort(string) error          { return nil }
 func (p *lifecycleProcess) Close() error                    { p.once.Do(func() { close(p.events) }); return nil }
 func (p *lifecycleProcess) HolderInfo() (string, int, bool) { return p.id, 4242, true }
+func (p *lifecycleProcess) HolderKilled() bool              { return false }
 func (p *lifecycleProcess) ReplayUntil(uint64, uint64)      {}
 func (p *lifecycleProcess) StopError() error                { return nil }
 func (p *lifecycleProcess) Detach() bool                    { _ = p.Close(); return true }

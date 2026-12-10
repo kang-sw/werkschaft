@@ -104,6 +104,7 @@ func TestClaudeWorkerBackgroundTaskBlocksStaleRouteRestart(t *testing.T) {
 // (StartSpec.SessionState) asks its harness for session states and reads the
 // task list; any other non-lead conversation stays as it was.
 func TestClaudeWorkerReadsSessionStateAndTasks(t *testing.T) {
+	t.Parallel()
 	if env := claudeWorkerEnv([]string{"PATH=/bin", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=0"}); !slices.Contains(env, "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1") || slices.Contains(env, "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=0") {
 		t.Fatalf("claudeWorkerEnv = %v", env)
 	}

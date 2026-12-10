@@ -8,6 +8,7 @@ import (
 )
 
 func TestDeliverMeetingTranscriptRefusals(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"closed", "worker", "child-lead", "handoff", "turn", "compacting", "command", "pending", "stopped-loop"} {
 		t.Run(kind, func(t *testing.T) {
 			c := &conv{rec: Record{Lead: true, ReplyID: "lead"}, reqs: make(chan func()), done: make(chan struct{}), alarmActivityGen: 17}
@@ -65,6 +66,7 @@ func TestDeliverMeetingTranscriptRefusals(t *testing.T) {
 }
 
 func TestDeliverMeetingTranscriptOrdinarySettleAndAlarmState(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	settled := make(chan LeadTurnSnapshot, 16)
 	idle := make(chan LeadIdleSnapshot, 16)

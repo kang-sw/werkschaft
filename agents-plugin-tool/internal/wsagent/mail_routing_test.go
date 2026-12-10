@@ -39,6 +39,7 @@ func (h *harness) keyOf(id string) string {
 // running child reaches its turn as a steer, tagged with how its sender
 // relates to it through the spawn lineage; system mail carries no tag.
 func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
+	t.Parallel()
 	h, mail := mailHarness(t, nil)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
 	b, bp := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "workdir-write"})
@@ -69,6 +70,7 @@ func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
 // harness's catalog profile grades steer unsupported (a Claude worker), or
 // the process has no steer handle.
 func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
+	t.Parallel()
 	h, mail := mailHarness(t, nil)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "graded", Tier: "medium", Authority: "workdir-write"})
 	c := h.runner.conv(a)
@@ -106,6 +108,7 @@ func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
 // Mail to a sleeping child wakes it even when its parent has the width
 // cap's number of awake children.
 func TestMailWakesASleepingChildPastTheWidthCap(t *testing.T) {
+	t.Parallel()
 	h, mail := mailHarness(t, nil)
 	lead := h.leadCaller()
 	var ids []string
@@ -135,6 +138,7 @@ func TestMailWakesASleepingChildPastTheWidthCap(t *testing.T) {
 // in the mailbox while no daemon ran is claimed at start; the next
 // admitted wake delivers it all.
 func TestRefusedMailWakeKeepsTheMailAcrossARestart(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, mail := mailHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)
@@ -190,6 +194,7 @@ func TestRefusedMailWakeKeepsTheMailAcrossARestart(t *testing.T) {
 // Mail resets a sleeping child's waiting expiry, even when its wake is
 // refused and it stays asleep.
 func TestMailResetsTheChildWaitingClock(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	mail := newFakeMail()
 	h.config.Mail = mail
@@ -221,6 +226,7 @@ func TestMailResetsTheChildWaitingClock(t *testing.T) {
 }
 
 func TestChildMailEnvelopeKeepsParentRelation(t *testing.T) {
+	t.Parallel()
 	h, _ := mailHarness(t, nil)
 	a, b := settledPair(t, h)
 	card := h.card()
@@ -291,6 +297,7 @@ func (l *fakeLegend) place(_ string, texts, senders []string) []string {
 // labeled steer only to match the harness's taken messages, and the text it
 // requeues is Drain's.
 func TestMailLegendRefreshesOnARequeuedSteer(t *testing.T) {
+	t.Parallel()
 	legend := &fakeLegend{labels: map[string]string{"senderone": "One"}}
 	h, mail := mailHarness(t, func(o *Options) { o.MailLegend = legend.place })
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
@@ -340,6 +347,7 @@ func TestMailLegendRefreshesOnARequeuedSteer(t *testing.T) {
 // then. The record never holds a legend, and the harness's acknowledgement
 // of the steered text still matches.
 func TestMailLegendRidesEachSubmission(t *testing.T) {
+	t.Parallel()
 	legend := &fakeLegend{labels: map[string]string{"senderone": "One", "sendertwo": "Two"}}
 	h, mail := mailHarness(t, func(o *Options) { o.MailLegend = legend.place })
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
@@ -388,6 +396,7 @@ func TestMailLegendRidesEachSubmission(t *testing.T) {
 // SpawnLabel is the label source of a spawned sender: the label its spawner
 // gave it; nothing for a conversation the runner does not know.
 func TestSpawnLabelNamesASpawnedChild(t *testing.T) {
+	t.Parallel()
 	h, _ := mailHarness(t, nil)
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Label: "Reviewer of the branch"})
 	if got := h.runner.SpawnLabel(a); got != "Reviewer of the branch" {
@@ -402,6 +411,7 @@ func TestSpawnLabelNamesASpawnedChild(t *testing.T) {
 }
 
 func TestDeadBindingMailRoutingSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, mail := mailHarness(t, func(o *Options) { o.WakeUndeliverable = refusals.add })
 	spawn := func(prompt string) string {

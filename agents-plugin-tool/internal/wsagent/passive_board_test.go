@@ -13,6 +13,7 @@ import (
 )
 
 func TestBoardNoticesStackAndCoalesceIndependently(t *testing.T) {
+	t.Parallel()
 	var p passiveInput
 	p.put(3, "exec", "EXEC-RECEIPT")
 	p.putAdvisory(3, "MODE-ADVISORY", 7, true)
@@ -48,6 +49,7 @@ func TestBoardNoticesStackAndCoalesceIndependently(t *testing.T) {
 }
 
 func TestBoardNoticeBounds(t *testing.T) {
+	t.Parallel()
 	for _, labels := range []struct{ name, label string }{
 		{"short", "label"},
 		{"unicode", strings.Repeat("界", 1<<15)},
@@ -93,6 +95,7 @@ func TestBoardNoticeBounds(t *testing.T) {
 }
 
 func TestBoardNoticeExactAcknowledgement(t *testing.T) {
+	t.Parallel()
 	var p passiveInput
 	p.putBoardNotice(1, "board", "topic", "revision one", 1)
 	_, snapshot := p.render(1)
@@ -119,6 +122,7 @@ func TestBoardNoticeExactAcknowledgement(t *testing.T) {
 }
 
 func TestBoardNoticeGenerationIsolation(t *testing.T) {
+	t.Parallel()
 	for _, advance := range []struct {
 		name string
 		put  func(*passiveInput)
@@ -157,6 +161,7 @@ func TestBoardNoticeGenerationIsolation(t *testing.T) {
 }
 
 func TestTurnInputPrependsBoardNotices(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true, OpenGen: 2}, compactNote: "RESTORE", ambient: "AMBIENT"}
 	c.passive.putAdvisory(2, "stale mode advisory", 0, false)
 	c.passive.putBoardNotice(2, "board", "topic", "USER-CLOSED", 5)
@@ -202,6 +207,7 @@ func TestQueueBoardNoticeNoWakeOrIO(t *testing.T) {
 }
 
 func TestBoardNoticeSurvivesFailedSendAndRidesAcceptedSendOnce(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	h.runner.QueueBoardNotice(id, "board", "one", "CLOSED-ONE", 1)
@@ -249,6 +255,7 @@ func TestBoardNoticeSurvivesFailedSendAndRidesAcceptedSendOnce(t *testing.T) {
 }
 
 func TestBoardNoticeConcurrentAcceptedSendKeepsNewClose(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var gate, unblock sync.Once
@@ -287,6 +294,7 @@ func TestBoardNoticeConcurrentAcceptedSendKeepsNewClose(t *testing.T) {
 }
 
 func TestBoardNoticeEmptyIncarnationAndReopen(t *testing.T) {
+	t.Parallel()
 	var p passiveInput
 	p.putBoardNotice(1, "", "topic", "BEFORE-LOAD", 1)
 	p.putBoardNotice(1, "", "topic", "LATEST-BEFORE-LOAD", 2)

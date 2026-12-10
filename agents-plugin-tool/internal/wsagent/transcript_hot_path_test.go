@@ -113,6 +113,7 @@ func (s *inboxWakeProbe) InboxMutated() { s.wakes++ }
 func (p transcriptSendProbe) Send(text string) error { return p.send(text) }
 
 func TestTranscriptKickPersistsBothSidesOfSendImmediately(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "kick")
 	r := NewRunner(Options{Dir: dir, Log: io.Discard})
 	c := &conv{r: r, dir: dir, inbox: wsinbox.Dir(dir), sends: 1,
@@ -144,6 +145,7 @@ func TestTranscriptKickPersistsBothSidesOfSendImmediately(t *testing.T) {
 }
 
 func TestExpiredChildSnapshotCloseDoesNotRecreateSessionDirectory(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) { o.heartbeat = time.Hour })
 	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "one", Tier: "small", Authority: "read-only"})
 	p.reply("done")
@@ -167,6 +169,7 @@ func TestExpiredChildSnapshotCloseDoesNotRecreateSessionDirectory(t *testing.T) 
 }
 
 func TestRefusedWakePersistsSendCoverageBeforeCrashRecovery(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	h, _ := agentHarness(t, func(o *Options) {
 		o.Now, o.heartbeat, o.ChildWaitingDays = clk.Now, time.Hour, 2
@@ -203,6 +206,7 @@ func TestRefusedWakePersistsSendCoverageBeforeCrashRecovery(t *testing.T) {
 }
 
 func TestHostedTranscriptUsesSlotNotFullNotify(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.LiveHost = &summarySnapshotHost{}
 	h.opts.heartbeat = time.Hour
@@ -224,6 +228,7 @@ func TestHostedTranscriptUsesSlotNotFullNotify(t *testing.T) {
 }
 
 func TestTranscriptShutdownFlushesDeferredSendsAndConsumedSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude} {
 		for _, consumed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/consumed=%v", backend, consumed), func(t *testing.T) {
@@ -318,6 +323,7 @@ func ringSiteOpCount(op string) int64 {
 }
 
 func TestNonLeadChildUsesHostedSlotAndRAMHeartbeat(t *testing.T) {
+	t.Parallel()
 	host := &summarySnapshotHost{}
 	clk := newTestClock()
 	h, _ := agentHarness(t, func(o *Options) {
@@ -445,6 +451,7 @@ func TestHostedLeadPhase2HotPathZeroRingReadDir(t *testing.T) {
 // SummaryCommits AfterFunc wake running concurrently with closeSlot must never
 // race on w.slot or nil-deref.
 func TestCloseSlotConcurrentWakeNoRaceOrPanic(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		h := newLeadHarness(t)
 		host := &summarySnapshotHost{}
@@ -482,6 +489,7 @@ func TestCloseSlotConcurrentWakeNoRaceOrPanic(t *testing.T) {
 // closeSlot calls Retry (not Try), so a previously failed pending summary turn
 // is flushed best-effort on graceful shutdown per Decision (153).
 func TestCloseSlotRetriesPreviouslyFailedSummaryCommit(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	host := &summarySnapshotHost{}
 	h.opts.LiveHost = host

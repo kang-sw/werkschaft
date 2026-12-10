@@ -14,6 +14,7 @@ import (
 )
 
 func TestRigStudioApprovalContainment(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	rec := Record{Root: root, CompanionRole: companionRoleRigStudio}
@@ -132,6 +133,7 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 }
 
 func TestRigStudioRejectsRootedAndVolumePaths(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
 	for _, p := range []string{"/work/gemini/SKILL.md", `\work\gemini\SKILL.md`, `\\server\share\file`, "C:outside", `C:\outside`} {
 		for _, tool := range []string{"Read", "Write"} {
@@ -144,6 +146,7 @@ func TestRigStudioRejectsRootedAndVolumePaths(t *testing.T) {
 }
 
 func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
+	t.Parallel()
 	sessionDir := t.TempDir()
 	packRoot := filepath.Join(sessionDir, "pack")
 	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
@@ -242,6 +245,7 @@ func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
 }
 
 func TestCompanionPermissionWiresConversationAttachments(t *testing.T) {
+	t.Parallel()
 	sessionDir := t.TempDir()
 	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
 	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
@@ -276,6 +280,7 @@ func (p *rigStudioApprovalProcess) AnswerApproval(_ ApprovalRequest, allow bool,
 }
 
 func TestRigStudioSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
+	t.Parallel()
 	sessionDir := t.TempDir()
 	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
 	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
@@ -329,6 +334,7 @@ func TestRigStudioSettleCompanionApprovalWiresConversationAttachments(t *testing
 func quoteStudio(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func TestRigStudioCapabilityGate(t *testing.T) {
+	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	r := &Runner{opts: Options{Backends: regs}}
 	for _, tc := range []struct{ backend, mode string }{
@@ -367,6 +373,7 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 }
 
 func TestRigStudioCompactIsRecognizedAndPreapproved(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
 	for _, tool := range []string{"compact", "ws/compact", "mcp__ws__compact", "mcp_ws_compact"} {
 		canonical, write, ok := rigStudioWSMCPTool(tool)
@@ -380,6 +387,7 @@ func TestRigStudioCompactIsRecognizedAndPreapproved(t *testing.T) {
 }
 
 func TestRigStudioFixedModeOperations(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		t.Run(backend, func(t *testing.T) {
 			c := &conv{rec: Record{Lead: true, Backend: backend, CompanionRole: companionRoleRigStudio}}
@@ -398,6 +406,7 @@ func TestRigStudioFixedModeOperations(t *testing.T) {
 }
 
 func TestRigStudioAmbientDynamicOnly(t *testing.T) {
+	t.Parallel()
 	value := "<ws-studio-context>one</ws-studio-context>"
 	reads := 0
 	r := &Runner{opts: Options{CompanionStudioContext: func(id string) string { reads++; return value }}}
@@ -424,6 +433,7 @@ func TestRigStudioAmbientDynamicOnly(t *testing.T) {
 }
 
 func TestRigStudioWriteCompletionBoundary(t *testing.T) {
+	t.Parallel()
 	finished := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["Write"]}`)
 	finishedMCPWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["ws/fs.write"]}`)
 	finishedWerkEdit := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["fs.edit"]}`)
@@ -459,6 +469,7 @@ func TestRigStudioWriteCompletionBoundary(t *testing.T) {
 }
 
 func TestRigStudioStateAndMutationApproval(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
 	tools := append([]string(nil), RigStudioPreapprovedTools...)
 	tools = append(tools, "studio.file_delete", "studio.file_rename")
@@ -485,6 +496,7 @@ func TestRigStudioStateAndMutationApproval(t *testing.T) {
 }
 
 func TestRigStudioCaptureIsPreapprovedReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"studio.capture", "studio_capture", "mcp__ws__studio_capture"} {
 		canonical, write, ok := rigStudioWSMCPTool(name)
 		if !ok || write || canonical != "studio.capture" {
@@ -503,6 +515,7 @@ func TestRigStudioCaptureIsPreapprovedReadOnly(t *testing.T) {
 }
 
 func TestRigStudioViewAttachmentIsPreapprovedReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"studio.view_attachment", "studio_view_attachment", "mcp__ws__studio_view_attachment"} {
 		canonical, write, ok := rigStudioWSMCPTool(name)
 		if !ok || write || canonical != "studio.view_attachment" {
@@ -521,6 +534,7 @@ func TestRigStudioViewAttachmentIsPreapprovedReadOnly(t *testing.T) {
 }
 
 func TestRigStudioMaterializeIsWritePackBoundAndListed(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
 	for _, tool := range []string{"studio.materialize", "studio_materialize", "ws/studio.materialize", "wsflow/studio.materialize", "mcp__ws__studio_materialize", "mcp_wsflow_studio_materialize"} {
 		canonical, write, ok := rigStudioWSMCPTool(tool)

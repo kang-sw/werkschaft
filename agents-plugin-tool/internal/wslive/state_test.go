@@ -1187,3 +1187,57 @@ func TestTurnTelemetry(t *testing.T) {
 	want.ContextTokens, want.TurnAddedTokens = 170, 10
 	check(want)
 }
+
+func TestTurnCompactionBytesLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start int64
+		phase string
+		reset bool
+		want  int64
+	}{
+		{"carry", 4000, "", false, 4000},
+		{"landed", 4000, CompactEnd, false, 0},
+		{"failed", 4000, CompactFailed, false, 4000},
+		{"reset", 4000, "", true, 0},
+		{"negative", -1, "", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := NewState(ownerKey)
+			mustApply(t, st, Event{Kind: KindTurnStart, CompactionBytes: tc.start}, 1000)
+			if tc.phase != "" {
+				r := mustApply(t, st, Event{Kind: KindCompact, Phase: tc.phase, CompactionBytes: 800}, 1100)
+				want := int64(800)
+				if tc.phase == CompactFailed {
+					want = 0
+				}
+				if len(r.Ring) != 1 || r.Ring[0].CompactionBytes != want {
+					t.Fatalf("compact: %+v", r.Ring)
+				}
+			}
+			if tc.reset {
+				mustApply(t, st, Event{Kind: KindReset}, 1200)
+				mustApply(t, st, Event{Kind: KindTurnStart}, 1300)
+			}
+			r := mustApply(t, st, Event{Kind: KindTurnEnd}, 2000)
+			if len(r.Ring) != 1 || r.Ring[0].CompactionBytes != tc.want || st.turnCompactionBytes != 0 {
+				t.Fatalf("end: %+v carry %d", r.Ring, st.turnCompactionBytes)
+			}
+			mustApply(t, st, Event{Kind: KindTurnStart}, 3000)
+			if st.turnCompactionBytes != 0 {
+				t.Fatal("missing field retained carry")
+			}
+		})
+	}
+	st := NewState(ownerKey)
+	st.turnCompactionBytes = 400
+	mustApply(t, st, Event{Kind: KindTurnEnd}, 1000)
+	if st.turnCompactionBytes != 0 {
+		t.Fatal("end without start retained carry")
+	}
+	st.turnCompactionBytes = 400
+	mustApply(t, st, Event{Kind: KindCompact, Phase: CompactEnd, CompactionBytes: -4}, 1100)
+	if st.turnCompactionBytes != 0 {
+		t.Fatal("negative landed compaction retained carry")
+	}
+}

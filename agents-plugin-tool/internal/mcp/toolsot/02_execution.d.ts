@@ -114,7 +114,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.
+     * Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: blocks all slots; use only if strictly necessary. user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.
      * @tier 0
      * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
@@ -140,6 +140,7 @@ declare namespace ws {
       sync_excludes?: string[];
       fetch_paths?: string[];
       fetch_dest?: string;
+      /** True claims all slots on the lock profile, blocking concurrent jobs. Use only if strictly necessary for noise-sensitive benchmarks or full-machine wall-clock measurements. */
       exclusive?: boolean;
       priority?: "normal" | "user";
       job_breakaway?: boolean;

@@ -75,9 +75,9 @@ if [[ "$1" == list ]]; then
     example/internal/wswhiteboard
 elif [[ "$1" == env ]]; then
   echo
-elif [[ "$2" == -list || "${3:-}" == -list && "$2" == -tags=heavy ]]; then
+elif [[ "$2" == -list || "${3:-}" == -list ]]; then
   printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX
-  if [[ "$2" == -tags=heavy ]]; then
+  if [[ "$2" == -tags=heavy,browser ]]; then
     printf '%s\n' TestZZHeavy
   fi
 elif [[ "$2" == -c ]]; then
@@ -113,6 +113,23 @@ fi
 			!strings.HasPrefix(lines[2], "go <") || !strings.Contains(string(calls), "go <test ") {
 			t.Fatalf("generation must finish before Go: %s", calls)
 		}
+		// Pin tags on package discovery, test discovery, execution and compilation.
+		wantTag := "-tags=heavy,browser"
+		if args[0] == "lite" {
+			wantTag = "-tags=browser"
+		}
+		for _, call := range lines {
+			if !strings.HasPrefix(call, "go <list ") && !strings.HasPrefix(call, "go <test ") {
+				continue
+			}
+			if args[0] == "verify" {
+				if !strings.Contains(call, " -tags=heavy,browser ") && !strings.Contains(call, " -tags=browser ") {
+					t.Fatalf("verify discovery lost browser tag: %s", call)
+				}
+			} else if !strings.Contains(call, " "+wantTag+" ") {
+				t.Fatalf("%v: discovery/execution requires %s: %s", args, wantTag, call)
+			}
+		}
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
 
@@ -145,7 +162,7 @@ fi
 		},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
-			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-list", "."}, tt.want...)
+			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-list", "."}, tt.want...)
 			if got := run(append(tt.args, "-list", ".")...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("selection = %q, want %q", got, want)
 			}
@@ -160,11 +177,12 @@ fi
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
 		full := run(args...)
-		if len(full) < 5 || full[4] != "-tags=heavy" {
+		if len(full) < 5 || full[4] != "-tags=heavy,browser" {
 			t.Fatalf("full %v did not set heavy tag: %q", selector, full)
 		}
 		want := append([]string{}, full...)
-		want[4] = "-short"
+		want[4] = "-tags=browser"
+		want = append(want[:5], append([]string{"-short"}, want[5:]...)...)
 		if got := run(append([]string{"lite"}, args...)...); !reflect.DeepEqual(got, want) {
 			t.Fatalf("lite %v = %q, want %q", selector, got, want)
 		}
@@ -181,7 +199,7 @@ fi
 	for _, args := range [][]string{
 		{"all", "-tags", "custom"},
 		{"wsdashboard", "1", "2", "-tags=custom"},
-		{"lite", "wsdashboard", "1", "2", "--tags=heavy"},
+		{"lite", "wsdashboard", "1", "2", "--tags=heavy,browser"},
 	} {
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
 		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -197,7 +215,7 @@ fi
 	var restUnion []string
 	for i := 0; i < 2; i++ {
 		got := run("rest", string(rune('0'+i)), "2", "-list", ".")
-		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy -list .
+		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy,browser -list .
 		if len(pkgs) == 0 {
 			t.Fatalf("rest %d 2 selected no packages", i)
 		}
@@ -219,14 +237,14 @@ fi
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
 	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA|TestZZHeavy)$", "^(TestB)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/mcp"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
 	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("wsdashboard %s = %q, want %q", index, got, want)
 		}
@@ -234,7 +252,7 @@ fi
 	for _, pkg := range []string{"./cmd/ws-mcp", "./internal/wsagent"} {
 		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 			index := string(rune('0' + i))
-			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", pkg}
+			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", pkg}
 			selector := map[string]string{"./cmd/ws-mcp": "ws-mcp", "./internal/wsagent": "wsagent"}[pkg]
 			if got := run(selector, index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s %s = %q, want %q", selector, index, got, want)
@@ -340,7 +358,7 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
@@ -355,11 +373,14 @@ fi
 		args := []string{"wsdashboard", "1", "2", "-race", "-v", "-parallel", "3"}
 		var want []string
 		for _, line := range wantBatched {
-			if line == "build:-short=true" || line == "-test.short=true" || lite && line == "build:-tags=heavy" {
+			if line == "build:-short=true" || line == "-test.short=true" {
 				continue
 			}
+			if lite && line == "build:-tags=heavy,browser" {
+				line = "build:-tags=browser"
+			}
 			want = append(want, line)
-			if lite && line == "build:20m" {
+			if lite && line == "build:-tags=browser" {
 				want = append(want, "build:-short")
 			}
 			if lite && line == "-test.timeout=20m" {

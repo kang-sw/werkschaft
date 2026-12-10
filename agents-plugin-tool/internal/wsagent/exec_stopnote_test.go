@@ -10,6 +10,7 @@ import (
 // TestStopNoteFollowsWorkflowLang: the user-stop sentence is keyed by the
 // normalized workflow.lang, English for an empty or unrecognized value.
 func TestStopNoteFollowsWorkflowLang(t *testing.T) {
+	t.Parallel()
 	en, ko := userStopNotes["en"], userStopNotes["ko"]
 	if en == "" || ko == "" || en == ko {
 		t.Fatalf("tables: en %q ko %q", en, ko)
@@ -33,6 +34,7 @@ func TestStopNoteFollowsWorkflowLang(t *testing.T) {
 // from the conversation's cached ambient resolution, with no config read of
 // its own; an unknown conversation gets English.
 func TestExecStopNoteUsesTheConversationsResolvedLanguage(t *testing.T) {
+	t.Parallel()
 	store := &ambientKeyStore{value: "Korean"}
 	r := &Runner{opts: Options{Keys: store, Config: wsconfig.Options{}}, convs: map[string]*conv{}}
 	c := &conv{r: r, rec: Record{Lead: true, WSKey: "lead-key", Root: t.TempDir(), ReplyID: "lead"}}

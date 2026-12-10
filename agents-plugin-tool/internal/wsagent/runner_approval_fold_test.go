@@ -118,6 +118,7 @@ func rootFoldHTTP(h *leadHarness, root, id, nonce string) int {
 }
 
 func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
+	t.Parallel()
 	for _, timeout := range []bool{false, true} {
 		t.Run(map[bool]string{false: "allow", true: "timeout"}[timeout], func(t *testing.T) {
 			h, root, child, proc, clock := rootFoldHarness(t)
@@ -170,6 +171,7 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 }
 
 func TestRootEscalationRunnerAncestry(t *testing.T) {
+	t.Parallel()
 	h, root, child, proc, _ := rootFoldHarness(t)
 	// The intermediate worker is resident; the grandchild's harness AgentID
 	// deliberately names a different conversation and cannot select its root.
@@ -206,6 +208,7 @@ func TestRootEscalationRunnerAncestry(t *testing.T) {
 }
 
 func TestRootEscalationRunnerReplayDone(t *testing.T) {
+	t.Parallel()
 	for _, settled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pending", true: "already-settled"}[settled], func(t *testing.T) {
 			h, root, child, proc, _ := rootFoldHarness(t)
@@ -238,6 +241,7 @@ func TestRootEscalationRunnerReplayDone(t *testing.T) {
 }
 
 func TestRootEscalationRunnerNoticeOnly(t *testing.T) {
+	t.Parallel()
 	h, root, child, proc, _ := rootFoldHarness(t)
 	rootFoldFixture(t, child, "claude-2.1.332-permission-denied.jsonl", false)
 	eventually(t, "root notice delivered", func() bool {
@@ -277,6 +281,7 @@ func rootFoldAuthority(t *testing.T, r *Runner, convs ...*conv) []string {
 }
 
 func TestClaudeChildNativeAutoRunnerDerivation(t *testing.T) {
+	t.Parallel()
 	h, root, child, _, _ := rootFoldHarness(t)
 	rec := child.record()
 	def := Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit"}}
@@ -329,6 +334,7 @@ func (b rootFoldWorkerBackend) Start(ctx context.Context, spec StartSpec) (Proce
 }
 
 func TestRootEscalationRunnerTimerFires(t *testing.T) {
+	t.Parallel()
 	h, root, child, proc, clock := rootFoldHarness(t)
 	rootFoldFixture(t, child, "claude-2.1.332-classifier-can-use-tool.jsonl", false)
 	a := rootFoldPending(t, h, root)
@@ -348,6 +354,7 @@ func TestRootEscalationRunnerTimerFires(t *testing.T) {
 }
 
 func TestClaudeChildNativeAutoWorkerRelaunchLevels(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{}
 	h, _, child, _, _ := rootFoldHarness(t, backend)
 	def := Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit"}, WSTools: []string{"todo.list", "exec.shell"}}

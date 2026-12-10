@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	goruntime "runtime"
@@ -39,6 +40,19 @@ var readOnlyPrograms = map[string]bool{
 	"sha256sum": true, "sha512sum": true, "sha1sum": true, "md5sum": true, "b2sum": true, "cksum": true, "shasum": true,
 }
 
+// readOnlyProgramsHint is derived from readOnlyPrograms once so a refusal can
+// teach the actual allowlist without per-call allocation or sorting.
+var readOnlyProgramsHint string
+
+func init() {
+	names := make([]string, 0, len(readOnlyPrograms))
+	for name := range readOnlyPrograms {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	readOnlyProgramsHint = strings.Join(names, ", ")
+}
+
 // ReadOnlyProgramAllowed reports whether a bare name already has read-only
 // policy checks. A capability grant must not bypass those checks.
 func ReadOnlyProgramAllowed(name string) bool { return readOnlyPrograms[name] }
@@ -67,7 +81,7 @@ func ReadOnlyProgramAlias(name string) bool {
 var readOnlyGitSubcommands = map[string]bool{
 	"show-ref": true, "branch": true, "worktree": true,
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
-	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
+	"ls-tree": true, "check-ignore": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
 	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true,
 }
 
@@ -102,9 +116,9 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 		// cd is the one refusal a caller can fix with a tool argument: the
 		// working directory travels in cwd, not on the command line.
 		if name == "cd" {
-			return refuse("program %q is not an allowed read command; pass the working directory via the cwd parameter instead", name)
+			return refuse("program %q is not an allowed read command (allowed: %s); pass the working directory via the cwd parameter instead", name, readOnlyProgramsHint)
 		}
-		return refuse("program %q is not an allowed read command", name)
+		return refuse("program %q is not an allowed read command (allowed: %s)", name, readOnlyProgramsHint)
 	}
 	// A granted alias of an allowlisted program keeps that program's checks.
 	identity := ReadOnlyProgramIdentity(name)

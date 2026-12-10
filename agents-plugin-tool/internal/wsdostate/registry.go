@@ -1,6 +1,7 @@
 package wsdostate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -9,14 +10,15 @@ import (
 
 // DoStateStores lazily holds one store per canonical project directory.
 type DoStateStores struct {
-	mu     sync.Mutex
-	opts   Options
-	stores map[string]*Store
-	closed bool
+	mu      sync.Mutex
+	opts    Options
+	stores  map[string]*Store
+	closed  bool
+	opening map[string]*openCall
 }
 
 func NewDoStateStores(opts Options) *DoStateStores {
-	return &DoStateStores{opts: opts, stores: make(map[string]*Store)}
+	return &DoStateStores{opts: opts, stores: make(map[string]*Store), opening: make(map[string]*openCall)}
 }
 
 func canonicalDir(projectDir string) (string, error) {
@@ -30,30 +32,70 @@ func canonicalDir(projectDir string) (string, error) {
 	return filepath.Clean(dir), nil
 }
 
+type openCall struct {
+	done chan struct{}
+}
+
 func (r *DoStateStores) GetOrOpen(projectDir string) (*Store, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return nil, ErrClosed
-	}
+	return r.getOrOpen(context.Background(), projectDir, func(dir string) (*Store, error) {
+		return Open(dir, r.opts)
+	})
+}
+
+// getOrOpen coordinates only callers for the same directory. Disk I/O and
+// SQLite retries must never hold the registry mutex.
+func (r *DoStateStores) getOrOpen(ctx context.Context, projectDir string, open func(string) (*Store, error)) (*Store, error) {
 	dir, err := canonicalDir(projectDir)
 	if err != nil {
 		return nil, err
 	}
-	if s := r.stores[dir]; s != nil {
-		s.mu.RLock()
-		closed := s.closed
-		s.mu.RUnlock()
-		if !closed {
-			return s, nil
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil, ErrClosed
 		}
+		if s := r.stores[dir]; s != nil {
+			s.mu.RLock()
+			closed := s.closed
+			s.mu.RUnlock()
+			if !closed {
+				r.mu.Unlock()
+				return s, nil
+			}
+		}
+		if call := r.opening[dir]; call != nil {
+			r.mu.Unlock()
+			select {
+			case <-call.done:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		call := &openCall{done: make(chan struct{})}
+		r.opening[dir] = call
+		r.mu.Unlock()
+
+		s, err := open(dir)
+		r.mu.Lock()
+		delete(r.opening, dir)
+		closed := r.closed
+		if err == nil && !closed {
+			r.stores[dir] = s
+		}
+		close(call.done)
+		r.mu.Unlock()
+		if closed && err == nil {
+			s.Close()
+			return nil, ErrClosed
+		}
+		return s, err
 	}
-	s, err := Open(dir, r.opts)
-	if err != nil {
-		return nil, err
-	}
-	r.stores[dir] = s
-	return s, nil
 }
 
 // Existing only inspects the registry; it never probes the filesystem.
@@ -81,17 +123,19 @@ func (r *DoStateStores) Existing(projectDir string) *Store {
 
 func (r *DoStateStores) Close() error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil
 	}
 	r.closed = true
+	stores := r.stores
+	r.stores = nil
+	r.mu.Unlock()
 	var errs []error
-	for _, s := range r.stores {
+	for _, s := range stores {
 		if err := s.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	r.stores = nil
 	return errors.Join(errs...)
 }

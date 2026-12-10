@@ -130,6 +130,7 @@ func persistedLosses(t *testing.T, root string) []wsaudit.SourceID {
 // finalized boundary, the event is recorded as loss and never appended after
 // its result and the cut.
 func TestAuditColdReplayAgainstTheStoreNeverAppendsAKeyedEventLate(t *testing.T) {
+	t.Parallel()
 	isCall := func(ev wsaudit.Envelope) bool { return ev.Kind == wsaudit.KindToolCall }
 
 	t.Run("codex call", func(t *testing.T) {
@@ -268,6 +269,7 @@ func storeSeqsAscend(t *testing.T, evs []wsaudit.Envelope) {
 // seq resumes above the recovered maximum, whether capture's Recover finds
 // the ring loaded (warm) or still loading (cold).
 func TestAuditStoreRestartReplayResumesWithoutDuplicates(t *testing.T) {
+	t.Parallel()
 	line := func(i int) string { return fmt.Sprintf(`{"type":"system","subtype":"status","status":"n%d"}`, i) }
 	for _, mode := range []string{"warm", "cold"} {
 		t.Run(mode, func(t *testing.T) {
@@ -327,6 +329,7 @@ func TestAuditStoreRestartReplayResumesWithoutDuplicates(t *testing.T) {
 // after a restart and replay, 10 is recorded as loss, never appended after
 // 11, and the seq resumes above the recovered maximum.
 func TestAuditStoreReplayRecordsAFailedAppendAsLoss(t *testing.T) {
+	t.Parallel()
 	line := func(i int) string { return fmt.Sprintf(`{"type":"system","subtype":"status","status":"n%d"}`, i) }
 	for _, mode := range []string{"warm", "cold"} {
 		t.Run(mode, func(t *testing.T) {
@@ -398,6 +401,7 @@ func TestAuditStoreReplayRecordsAFailedAppendAsLoss(t *testing.T) {
 // active capture protects its ring from idle unload until capture finishes
 // draining and exits, after which idle unload releases it cleanly.
 func TestAuditCapturePinsRealAuditStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex

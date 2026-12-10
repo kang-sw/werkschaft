@@ -1,3 +1,5 @@
+//go:build browser
+
 package wsdashboard
 
 import (
@@ -32,13 +34,13 @@ func TestCtxBreakdownBrowser(t *testing.T) {
 		return string(out)
 	}
 	fixture := map[string]string{
-		"available": render(&wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, WS: 52000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Base: 31900}),
-		"changed":   render(&wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, WS: 60000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 23100}),
+		"available": render(&wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, Compaction: 3000, WS: 52000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Base: 26900}),
+		"changed":   render(&wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, Compaction: 3000, WS: 60000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 18100}),
 		"na":        render(&wslive.ContextBreakdown{}),
 	}
 	fixture["meter"], _ = bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{
 		Tokens: i64p(140400), Window: 180000, CacheHit: f64p(92),
-		Breakdown: &wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, WS: 52000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 31100},
+		Breakdown: &wslive.ContextBreakdown{HasData: true, WSPrompt: 2000, Compaction: 3000, WS: 52000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 26100},
 	}}, nil)
 	raw, err := json.Marshal(fixture)
 	if err != nil {

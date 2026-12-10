@@ -48,9 +48,16 @@ declare namespace ws {
       entry?: string;
       id?: int;
       ids?: Array<int>;
+      /** Topic items default open. */
       status?: string | Array<string>;
       depth?: "topics" | "items" | "summary" | "full";
       fields?: Array<string>;
+      /** Item page start; default 0. */
+      offset?: int;
+      /** Default 20, max 100. */
+      limit?: int;
+      /** Default 16384 (1024..65536); panel/entry uncapped. */
+      max_bytes?: int;
     }): string;
   }
 }

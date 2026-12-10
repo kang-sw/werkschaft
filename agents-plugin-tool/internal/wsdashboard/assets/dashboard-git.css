@@ -94,6 +94,7 @@
 .glr.sel { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
 .glr:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
 .gls { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; position: relative; z-index: 2; }
+.gl-prov { flex: none; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 16px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wb-muted-fg) 14%, var(--wb-card)); color: var(--wb-muted-fg); font: 700 10px/16px var(--wb-sans); }
 .glsub { flex: 1 1 10ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glr.mg .glsub { color: var(--wb-muted-fg); }
 .glr.rem .glsub { color: var(--wb-muted-fg); font-style: italic; }

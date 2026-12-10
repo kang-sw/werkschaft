@@ -39,6 +39,10 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 	h := newLeadHarness(t)
 	// Replace the synthetic harness's daemon environment with this machine's,
 	// but keep hook/launcher state away from the owner's shared ws state.
+	// This test explicitly exercises the package environment override.
+	h.opts.environ = nil
+	previousEnviron := environ
+	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string {
 		return append(os.Environ(), "WS_CACHE_HOME="+h.opts.Config.CacheHome, "WS_CONFIG_HOME="+h.opts.Config.ConfigHome)
 	}

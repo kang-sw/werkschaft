@@ -473,6 +473,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	// Drop any answer cached for a pruned key of the same name.
 	s.sublead.Delete(key)
 	s.policyParent.Delete(key)
+	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)
 	unlock, err := s.lockRecord(d, key)
 	if err == nil {
@@ -493,6 +494,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	}
 	if err != nil {
 		s.policyParent.Delete(key)
+		s.playbookMarker.Delete(key)
 		if c := s.recordCache(d); c != nil {
 			c.forgetKey(key)
 		}

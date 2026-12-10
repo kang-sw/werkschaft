@@ -91,6 +91,7 @@ func checkDurableHelloEnv(t *testing.T, env map[string]string, token string) {
 }
 
 func TestDurableEnvStripsInheritedSessionAndHarnessVars(t *testing.T) {
+	t.Parallel()
 	base := append([]string{
 		"PATH=" + durableEnvPath, "HOME=" + durableEnvHome, "USERPROFILE=" + durableEnvHome,
 		"WS_CACHE_HOME=" + durableEnvCache, "WS_CONFIG_HOME=" + durableEnvConfig,
@@ -116,6 +117,7 @@ func TestDurableEnvStripsInheritedSessionAndHarnessVars(t *testing.T) {
 }
 
 func TestMCPHelloStripsSessionCredentialsFromHarnessEnv(t *testing.T) {
+	t.Parallel()
 	hello := mcpHello([]string{
 		"PATH=" + durableEnvPath, "HOME=" + durableEnvHome,
 		"WS_CACHE_HOME=" + durableEnvCache, "WS_CONFIG_HOME=" + durableEnvConfig,
@@ -128,6 +130,7 @@ func TestMCPHelloStripsSessionCredentialsFromHarnessEnv(t *testing.T) {
 }
 
 func TestMCPHelloForOSWindowsCaseFoldsCredentialsAndOverrides(t *testing.T) {
+	t.Parallel()
 	hello := mcpHelloForOS("windows", []string{
 		"Path=C:\\bin",
 		"Ws_McP_SeSsIoN_ToKeN=" + durableEnvToken,
@@ -190,7 +193,8 @@ func TestDurableWorkerHelloCarriesDaemonEnvironment(t *testing.T) {
 
 func TestDurableLeadHelloCarriesDaemonEnvironment(t *testing.T) {
 	h := newLeadHarness(t)
-	stubDaemonEnviron(t) // after the harness, which installs its own stub
+	h.opts.environ = nil // exercise the explicit package override
+	stubDaemonEnviron(t)
 	backend := &fakeBackend{}
 	reg := h.opts.Backends[BackendClaude]
 	reg.Backend = durableStartFixture{fakeBackend: backend}
@@ -229,6 +233,7 @@ func TestDurableLeadHelloCarriesDaemonEnvironment(t *testing.T) {
 // credentialed survives the swap.
 func TestDurableLeadRestartRereadsDaemonEnvironment(t *testing.T) {
 	h := newLeadHarness(t)
+	h.opts.environ = nil // reread the package override on each process start
 	stubDaemonEnviron(t)
 	backend := &fakeBackend{}
 	reg := h.opts.Backends[BackendClaude]

@@ -194,12 +194,14 @@ type conv struct {
 	heldKinds map[string]bool
 
 	// Compaction state is loop-owned, never persisted per observation.
-	compactPending                            *compactRequest
-	compacting, compactResume, compactCommand bool
-	compactC                                  <-chan time.Time
-	compactStop                               func()
-	compactNote                               string
-	pendingNoteDelivered                      func() // loop-owned acknowledgement of the latest render
+	compactPending                                   *compactRequest
+	compacting, compactResume, compactCommand        bool
+	compactC                                         <-chan time.Time
+	compactStop                                      func()
+	compactNote                                      string
+	compactNoteStatic                                string
+	pendingCompactionBytes, deliveredCompactionBytes int64
+	pendingNoteDelivered                             func() // loop-owned acknowledgement of the latest render
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.

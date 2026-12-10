@@ -390,7 +390,7 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		fsNotFound(w)
 		return
 	}
-	a := fsOutsideAnswer{fsPreviewAnswer: fsPreviewAnswer{Rel: filepath.ToSlash(rel), Abs: filepath.Join(g.Root, rel), Size: info.Size()}}
+	a := fsOutsideAnswer{fsPreviewAnswer: fsPreviewAnswer{ReadonlyReason: "outside_file", Rel: filepath.ToSlash(rel), Abs: filepath.Join(g.Root, rel), Size: info.Size()}}
 	lang, _ := requestLang(r)
 	ext := strings.ToLower(filepath.Ext(rel))
 	_, image := imageType(rel)

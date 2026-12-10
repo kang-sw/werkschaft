@@ -111,6 +111,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/drag-redeem" {
 		d.handleFSDragRedeem(w, r)
 		return
+	} else if sub == "fs/save" {
+		d.handleFSSave(w, r, replyID)
+		return
+	} else if sub == "fs/preview-markdown" {
+		d.handleFSPreviewMarkdown(w, r, replyID)
+		return
 	} else if sub == "fs/copy" {
 		d.handleFSCopy(w, r, replyID)
 		return

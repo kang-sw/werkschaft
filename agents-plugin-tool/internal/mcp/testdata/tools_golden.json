@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: all slots; user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
+    "description": "Fast: exec.shell/run. sync_mode: profile-only workspace lifetime. Defaults: run, lane=default, local; profile=SSH. hold: remote slot/local work. Profile sync/fetch paths: root-relative; fetch_dest: extraction dir, needs fetch_paths. sync_excludes adds config globs. timeout_sec: integer 0..604800 (0 off). exclusive: blocks all slots; use only if strictly necessary. user: jumps waiters only. job_breakaway: Windows. cmd: shell; exe: direct.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -827,6 +827,7 @@
           "type": "string"
         },
         "exclusive": {
+          "description": "True claims all slots on the lock profile, blocking concurrent jobs. Use only if strictly necessary for noise-sensitive benchmarks or full-machine wall-clock measurements.",
           "type": "boolean"
         },
         "exe": {
@@ -2858,6 +2859,18 @@
         "last": {
           "type": "integer"
         },
+        "limit": {
+          "description": "Default 20, max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Default 16384 (1024..65536); panel/entry uncapped.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Item page start; default 0.",
+          "type": "integer"
+        },
         "panel": {
           "type": "string"
         },
@@ -2883,7 +2896,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "Topic items default open."
         },
         "text": {
           "type": "string"
@@ -5747,7 +5761,7 @@
           "type": "string"
         },
         "payload": {
-          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.",
+          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.",
           "type": "object"
         },
         "session_id": {

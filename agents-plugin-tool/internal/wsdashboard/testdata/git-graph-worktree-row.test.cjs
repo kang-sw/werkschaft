@@ -79,7 +79,7 @@ function setup() {
     gwWorktree: (side, i) => calls.worktree.push([side, i]),
   });
   vm.runInContext(line(git, 'var GL_ROW = '), ctx);
-  for (const name of ['glX', 'glY', 'glLane', 'glPath', 'glIsFrontier', 'glFind', 'glDraw', 'glOpenRow']) vm.runInContext(fn(git, name), ctx);
+  for (const name of ['glX', 'glY', 'glLane', 'glPath', 'glIsFrontier', 'glFind', 'glProv', 'glDraw', 'glOpenRow']) vm.runInContext(fn(git, name), ctx);
   vm.runInContext(line(wt, 'var gpWt = ').replace(/\$\("[^"]+"\)/g, 'null'), ctx);
   for (const name of ['glWtCounts', 'glWtSig', 'glWtNum', 'glWtSync', 'glWtRow', 'glWtFill', 'glWtOpen']) vm.runInContext(fn(wt, name), ctx);
   ctx.gl = { commits: [], by: {}, width: 1, more: 0, page: 0, head: '', seq: 0, busy: false, loaded: true, tipRow: null, frontier: '', err: '' };
@@ -282,4 +282,23 @@ test('gitLoad answers false once when the fetch, the body, the draw, or the serv
     assert.deepEqual(heard, [[false, want]], name);
     assert.deepEqual(fails, [want], name);
   }
+});
+
+test('a commit with provenance draws a harness/model chip; others and empty ones draw none', () => {
+  const { ctx, glrows } = setup();
+  ctx.gl.head = 'aaa';
+  ctx.gl.commits = [
+    commit('aaa', 0, [{ from: 0, to: 0, color: 0 }], { provenance: { harness: 'claude', model: '<b>opus</b>', tier: 't1', effort: 'high', branch: 'impl/x' } }),
+    commit('bbb', 0, [{ from: 0, to: 0, color: 0 }], { provenance: { provider: 'only-provider' } }),
+    commit('ccc', 0, [], { provenance: { model: 'm-only' } }),
+    commit('ddd', 0, []),
+  ];
+  ctx.glDraw();
+  const chips = glrows.all('.gl-prov');
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].textContent, 'claude \u00b7 <b>opus</b>');
+  assert.equal(chips[0].tag, 'span');
+  assert.equal(chips[0].title, 'tier: t1\neffort: high\nbranch: impl/x');
+  assert.equal(chips[1].textContent, 'm-only');
+  assert.equal(chips[1].title, '');
 });

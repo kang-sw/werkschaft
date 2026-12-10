@@ -70,6 +70,7 @@ func piAuditBySubkind(evs []wsaudit.Envelope, kind wsaudit.Kind, sub string) *ws
 // TestPiRPCAuditMapsEveryLineKindToItsEnvelope pins the adapter per kind: one
 // fixture line of each type of the protocol and the envelopes it yields.
 func TestPiRPCAuditMapsEveryLineKindToItsEnvelope(t *testing.T) {
+	t.Parallel()
 	harness, a := newPiRPCMapper("pi-sess", "", false).newAudit("s1")
 	if harness != BackendPiRPC {
 		t.Fatalf("harness = %q", harness)
@@ -154,6 +155,7 @@ func TestPiRPCAuditMapsEveryLineKindToItsEnvelope(t *testing.T) {
 }
 
 func TestPiRPCAuditThinkingWithoutBodyIsSignatureOnly(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	for name, block := range map[string]string{
 		"empty":    `{"type":"thinking","thinking":"","thinkingSignature":"opaque"}`,
@@ -171,6 +173,7 @@ func TestPiRPCAuditThinkingWithoutBodyIsSignatureOnly(t *testing.T) {
 }
 
 func TestPiRPCAuditMapsLifecycleAndSystemLines(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	system := func(line, sub string) wsaudit.Envelope {
 		t.Helper()
@@ -230,6 +233,7 @@ func TestPiRPCAuditMapsLifecycleAndSystemLines(t *testing.T) {
 }
 
 func TestPiRPCAuditCompactionBoundaries(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	start := piAuditOne(t, a, `{"type":"compaction_start","reason":"threshold"}`)
 	if start.Kind != wsaudit.KindSystem || start.Subkind != "compaction_start" || !strings.Contains(start.Out, `"trigger":"auto"`) {
@@ -252,6 +256,7 @@ func TestPiRPCAuditCompactionBoundaries(t *testing.T) {
 }
 
 func TestPiRPCAuditRecordsAssistantErrors(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	evs := piAuditMany(t, a, `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"529 overloaded","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"total":0}}}}`)
 	errEv := piAuditBySubkind(evs, wsaudit.KindSystem, "error")
@@ -277,6 +282,7 @@ func TestPiRPCAuditRecordsAssistantErrors(t *testing.T) {
 }
 
 func TestPiRPCAuditResponseIDFallbackChainsPerMessage(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	line := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input":10,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":11,"cost":{"total":0}},"stopReason":"stop"}}`
 	first := piAuditMany(t, a, line)
@@ -289,6 +295,7 @@ func TestPiRPCAuditResponseIDFallbackChainsPerMessage(t *testing.T) {
 }
 
 func TestPiRPCAuditDropsStreamBookkeepingAndLeavesUnknownRaw(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	for _, line := range []string{
 		`{"type":"response","id":"1","command":"prompt","success":true}`,
@@ -323,6 +330,7 @@ func TestPiRPCAuditDropsStreamBookkeepingAndLeavesUnknownRaw(t *testing.T) {
 // A replay maps a line again: its events keep their slots, so a retained
 // event's identity never shifts with which other events are rebuilt.
 func TestPiRPCAuditSlotsAreStableAcrossRemapping(t *testing.T) {
+	t.Parallel()
 	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
 	slots := func() []int {
 		_, _, evs := a.mapLine([]byte(piAuditAssistantEnd), time.Now())

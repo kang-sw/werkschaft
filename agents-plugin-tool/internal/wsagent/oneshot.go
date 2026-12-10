@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsredact"
 )
@@ -99,7 +100,10 @@ func (r *Runner) HasOneShot(harness string) bool {
 // backend: the one-shot child runs on the active account slot's credential
 // home and the daemon's configured runtime, as a worker of that harness would.
 func (r *Runner) RunOneShot(ctx context.Context, harness, model, effort, prompt string) (string, error) {
-	return runOneShot(ctx, r.oneShotRegistration(harness), harness, model, effort, prompt)
+	if r == nil {
+		return runOneShot(ctx, r.oneShotRegistration(harness), harness, model, effort, prompt)
+	}
+	return runOneShotFor(ctx, r.oneShotRegistration(harness), harness, model, effort, prompt, r.lookPathFn(), r.harnessResolver())
 }
 
 // oneShotErrorDetail is the child's stderr as an error message: credentials
@@ -118,6 +122,10 @@ func oneShotErrorDetail(stderr []byte) string {
 }
 
 func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, effort, prompt string) (string, error) {
+	return runOneShotFor(ctx, reg, harness, model, effort, prompt, nil, nil)
+}
+
+func runOneShotFor(ctx context.Context, reg BackendRegistration, harness, model, effort, prompt string, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) (string, error) {
 	if reg.OneShot == nil || reg.OneShot.Args == nil {
 		return "", fmt.Errorf("%w: %q", ErrNoOneShot, harness)
 	}
@@ -125,7 +133,7 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 	if !ok {
 		return "", fmt.Errorf("%w: %q has no executable", ErrNoOneShot, harness)
 	}
-	command, pre, resolvedBinary, err := registeredHarnessCommand(exe.Executable(), harness)
+	command, pre, resolvedBinary, err := registeredHarnessCommandFor(exe.Executable(), harness, lookup, resolver)
 	if err != nil {
 		return "", fmt.Errorf("%s one-shot: %w", harness, err)
 	}
@@ -147,7 +155,7 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 	if b, ok := reg.Backend.(oneShotEnvBinder); ok {
 		cmd.Env = b.bindOneShotEnv(cmd.Env)
 	}
-	cmd.Env = harnessBinaryEnvironment(cmd.Env, resolvedBinary)
+	cmd.Env = harnessBinaryEnvironmentFor(cmd.Env, resolvedBinary, resolver)
 	cmd.Stdin = strings.NewReader(prompt)
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {

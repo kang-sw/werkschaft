@@ -111,6 +111,7 @@ func parseCommitStream(out []byte) []rawCommit {
 // commitRecords turns one raw commit into its rationale records. The commit's
 // stems (every ticket stem its whole body mentions) attach to each record.
 func commitRecords(c rawCommit) []Record {
+	c.body = stripTrailerBlock(c.body)
 	stems := extractStems(c.body)
 	var records []Record
 	for _, sec := range commitSections {

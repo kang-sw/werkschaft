@@ -43,6 +43,7 @@ func startedCutoverLead(t *testing.T) (*leadHarness, string, string) {
 // restores). The restart runs once BindExecJobs reconsiders it, under the
 // cutover.
 func TestRestartBeforeBindExecJobsIsDeferredWithTheCutoverIntact(t *testing.T) {
+	t.Parallel()
 	h, id, holder := startedCutoverLead(t)
 	swapDaemon(h, false)
 	h.quiesce(id)
@@ -113,6 +114,7 @@ func sleptCutoverLead(t *testing.T) (*leadHarness, string, string) {
 // (its start is refused as not bound) nor fails the turn: it stays held, and
 // the turn runs under the cutover once the jobs bind.
 func TestHeldInputOfProcesslessCutoverSessionWaitsForBindExecJobs(t *testing.T) {
+	t.Parallel()
 	h, id, old := sleptCutoverLead(t)
 	c := h.runner.conv(id)
 	h.send(id, "after the swap")
@@ -153,6 +155,7 @@ func TestHeldInputOfProcesslessCutoverSessionWaitsForBindExecJobs(t *testing.T) 
 // A post-compaction resume of a processless cutover session is held, not
 // dropped, while the jobs are unbound, and starts the process once they bind.
 func TestCompactionResumeOfProcesslessCutoverSessionWaitsForBindExecJobs(t *testing.T) {
+	t.Parallel()
 	h, id, old := sleptCutoverLead(t)
 	c := h.runner.conv(id)
 	var resume bool
@@ -185,6 +188,7 @@ func TestCompactionResumeOfProcesslessCutoverSessionWaitsForBindExecJobs(t *test
 // The cutover survives successive swaps: each rejoin restores it from the
 // record, including after a restart that ran in the first swap's start window.
 func TestCutoverSurvivesTwoSwapsWithARestartBetween(t *testing.T) {
+	t.Parallel()
 	h, id, holder := startedCutoverLead(t)
 	check := func(label string) Record {
 		t.Helper()

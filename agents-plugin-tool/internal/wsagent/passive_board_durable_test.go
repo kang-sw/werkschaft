@@ -15,6 +15,7 @@ import (
 // A failed submit must replay that exact text once, while a newer closure stays
 // queued for the next turn instead of being consumed by the old snapshot.
 func TestBoardNoticeDurableCaptureAcknowledgesExactVersion(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionDir := wsdashboard.SessionDir(dir, "boardretry")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {

@@ -152,6 +152,7 @@ func TestRetiredPiStartupIgnoresGarbageArchiveRoot(t *testing.T) {
 }
 
 func TestRetiredPiStartupLeavesArchiveOnlyHistoryInert(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	const id = "archiveonly"
 	previous := filepath.Join(dir, retiredPiHistoryDir, id+previousPiHistorySuffix)

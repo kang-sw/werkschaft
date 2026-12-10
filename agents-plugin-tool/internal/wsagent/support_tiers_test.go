@@ -11,6 +11,7 @@ import (
 // bundles from the choices answer, resolved by the daemon as agent.spawn
 // resolves a bare bundle name.
 func TestSupportChoicesListNamedTiers(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	s := NewSupport(SupportOptions{Runner: h.runner, Dir: t.TempDir(), Config: h.config.Config})
 	if ans := s.Choices(context.Background()); ans.Tiers == nil || len(ans.Tiers) != 0 || ans.TiersError != "" {
@@ -36,6 +37,7 @@ func TestSupportChoicesListNamedTiers(t *testing.T) {
 }
 
 func TestMultiBundleTierConsumers(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	cfg := h.config.Config
 	reg := h.runner.opts.Backends[BackendClaude]

@@ -17,6 +17,7 @@ import (
 // The model list for the dashboard picker: OpenRouter's public list, minus the
 // models that declare their parameters without tools.
 func TestWerkChoicesListOpenRouterModels(t *testing.T) {
+	t.Parallel()
 	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth = r.Header.Get("Authorization")
@@ -56,6 +57,7 @@ func TestWerkChoicesListOpenRouterModels(t *testing.T) {
 }
 
 func TestWerkChoicesReportAFailedListing(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusBadGateway) }))
 	defer srv.Close()
 	_, efforts, err := WerkBackend{modelsURL: srv.URL, httpClient: srv.Client()}.Choices(context.Background())

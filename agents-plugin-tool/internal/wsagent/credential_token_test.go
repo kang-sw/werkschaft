@@ -8,6 +8,7 @@ import (
 const testProviderHarness = "test-provider-harness"
 
 func TestBuiltinHarnessesDoNotExposeProviderCredentialsOverMCP(t *testing.T) {
+	t.Parallel()
 	for name, reg := range BuiltinBackendRegistrations() {
 		if reg.ProviderCredentials {
 			t.Errorf("backend %s exposes provider credentials through the token route", name)

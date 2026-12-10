@@ -20,8 +20,9 @@
   }
   doc.addEventListener("visibilitychange", showRegions);
   // holdsDraft reports unsent work a reload would drop: composer text,
-  // answers picked on the board, an attached image, or a topic close request.
-  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || (typeof textFiles !== "undefined" && textFiles.length) || topicNotes().length || closeRequests.length || (window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) { return entry.text.trim(); })) || (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) || outboxUnsent()); }
+  // answers picked on the board, an attached image, a topic close request,
+  // or a dirty file preview editor.
+  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || (typeof textFiles !== "undefined" && textFiles.length) || topicNotes().length || closeRequests.length || (window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) { return entry.text.trim(); })) || (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) || outboxUnsent() || (window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty())); }
   // The shell asks its frames before an assets reload, which reloads them
   // too (shDrafts).
   if (framed) window.wsHoldsDraft = holdsDraft;

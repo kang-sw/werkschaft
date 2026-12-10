@@ -39,6 +39,7 @@ func (c *codexGrantChild) write(line []byte) error {
 }
 
 func TestCodexWritableRoots(t *testing.T) {
+	t.Parallel()
 	t.Run("recorded gate", func(t *testing.T) {
 		msgs := readCodexFixture(t, "codex-0.170.0-writable-roots.jsonl")
 		if !codexWritableRootsSupported {
@@ -137,6 +138,7 @@ func TestCodexWritableRoots(t *testing.T) {
 // The Claude probe did not pass its gate (provider quota, before tools ran).
 // Until a positive/negative probe succeeds, every grant stays out of argv.
 func TestClaudeArgsAddDir(t *testing.T) {
+	t.Parallel()
 	for _, tools := range []string{`["Read"]`, `["Read","Edit"]`, `["Read","Write"]`, `["Read","Bash(git status)"]`} {
 		for _, write := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/write=%v", tools, write), func(t *testing.T) {
@@ -165,6 +167,7 @@ func TestClaudeArgsAddDir(t *testing.T) {
 }
 
 func TestCapabilityGrantNativeState(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPiRPC, BackendWerk} {
 		for _, access := range []string{GrantAccessRead, GrantAccessWrite} {
 			t.Run(backend+"/"+access, func(t *testing.T) {
@@ -207,6 +210,7 @@ func TestCapabilityGrantNativeState(t *testing.T) {
 }
 
 func TestCapabilityGrantNativePathNarrowing(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"revoke", "cascade"} {
 		t.Run(op, func(t *testing.T) {
 			// A synthetic backend advertises the same registration trait as Codex.

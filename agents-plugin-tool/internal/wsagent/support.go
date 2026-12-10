@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -387,7 +388,7 @@ func (s *Support) harnesses() []SupportHarness {
 		if err != nil {
 			h.Error = err.Error()
 		} else {
-			h.Available, h.Error = supportBackendAvailability(h.Harness, reg.Backend)
+			h.Available, h.Error = s.opts.Runner.supportBackendAvailability(h.Harness, reg.Backend)
 		}
 		out = append(out, h)
 	}
@@ -396,12 +397,12 @@ func (s *Support) harnesses() []SupportHarness {
 
 // supportBackendAvailability checks registration and, for choice listers, the
 // executable. Backends without a choice lister need only be registered.
-func supportBackendAvailability(name string, backend Backend) (bool, string) {
+func (r *Runner) supportBackendAvailability(name string, backend Backend) (bool, string) {
 	if backend == nil {
 		return false, fmt.Sprintf("backend %q is not available in this daemon", name)
 	}
 	if cl, ok := backend.(ChoiceLister); ok {
-		if err := choiceExecutableError(cl); err != "" {
+		if err := choiceExecutableErrorFor(cl, r.lookPathFn(), r.harnessResolver()); err != "" {
 			return false, err
 		}
 	}
@@ -418,6 +419,13 @@ func supportBackendAvailability(name string, backend Backend) (bool, string) {
 }
 
 func choiceExecutableError(lister ChoiceLister) string {
+	return choiceExecutableErrorFor(lister, nil, nil)
+}
+
+func choiceExecutableErrorFor(lister ChoiceLister, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	if lookup == nil {
+		lookup = lookPath
+	}
 	if exe := lister.Executable(); exe != "" {
 		var err error
 		if registered, ok := lister.(interface {
@@ -425,12 +433,12 @@ func choiceExecutableError(lister ChoiceLister) string {
 		}); ok {
 			name, reg := registered.registration()
 			if reg.Binary != nil && exe == name {
-				_, _, _, err = registeredHarnessCommand(exe, name)
+				_, _, _, err = registeredHarnessCommandFor(exe, name, lookup, resolver)
 			} else {
-				_, err = lookPath(exe)
+				_, err = lookup(exe)
 			}
 		} else {
-			_, err = lookPath(exe)
+			_, err = lookup(exe)
 		}
 		if err != nil {
 			return fmt.Sprintf("%s is not installed: %v", exe, err)
@@ -686,7 +694,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 		reg := s.opts.Runner.opts.Backends[name]
 		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
 		h.PermissionLevels = s.leadPermissionLevels(name)
-		h.Available, h.Error = supportBackendAvailability(name, reg.Backend)
+		h.Available, h.Error = s.opts.Runner.supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)
 	}
 	for i := range hs {
@@ -727,7 +735,7 @@ func (s *Support) pickers(skip map[string]bool) (out []SupportHarness, pending b
 		reg := s.opts.Runner.opts.Backends[name]
 		lister := reg.Backend.(ChoiceLister)
 		h := SupportHarness{Harness: name, Available: true, Models: []ModelChoice{}, Efforts: []string{}}
-		if err := choiceExecutableError(lister); err != "" {
+		if err := choiceExecutableErrorFor(lister, s.opts.Runner.lookPathFn(), s.opts.Runner.harnessResolver()); err != "" {
 			h.Available, h.Error = false, err
 		}
 		c, ok := s.pickerListing(name, lister)
@@ -751,7 +759,7 @@ func (s *Support) pickers(skip map[string]bool) (out []SupportHarness, pending b
 		}
 		// The listing is done; what the harness still lacks (a credential)
 		// makes it unavailable, whatever the listing said.
-		if ok, why := supportBackendAvailability(name, reg.Backend); !ok {
+		if ok, why := s.opts.Runner.supportBackendAvailability(name, reg.Backend); !ok {
 			h.Available, h.Error = false, why
 		}
 		out = append(out, h)

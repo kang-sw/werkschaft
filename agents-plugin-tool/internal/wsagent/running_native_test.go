@@ -28,6 +28,7 @@ func snapshotRunningNative(w *liveWriter) int32 {
 // to the count a whole snapshot gives, through every apply path that syncs
 // it, including a native row merged into its pi row.
 func TestSyncRunningNativeAgentsMatchesSnapshot(t *testing.T) {
+	t.Parallel()
 	w := newLiveWriter(t.TempDir(), "running-native-key", "claude", time.Now, io.Discard)
 	check := func(step string, want int32) {
 		t.Helper()
@@ -55,6 +56,7 @@ func TestSyncRunningNativeAgentsMatchesSnapshot(t *testing.T) {
 // models the state now shares instead of cloning. Under -race a write into a
 // shared model, or a published model changing afterwards, fails the test.
 func TestLiveWriterSharedObservedModelsRace(t *testing.T) {
+	t.Parallel()
 	w := newLiveWriter(t.TempDir(), "observed-race-key", "claude", time.Now, io.Discard)
 	type published struct {
 		snap wslive.Snapshot

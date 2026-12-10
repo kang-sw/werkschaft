@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
+	t.Parallel()
 	const catalog = "<tool-catalog hash=\"abcdef012345\">\nworker catalog\n</tool-catalog>"
 	for _, text := range []string{"", catalog} {
 		dir := t.TempDir()
@@ -92,6 +93,7 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 }
 
 func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
+	t.Parallel()
 	const full = "<tool-catalog hash=\"abcdef012345\">\nlaunch catalog\n</tool-catalog>"
 	const changed = "<tool-catalog hash=\"012345abcdef\">\nchanged catalog\n</tool-catalog>"
 	h := newLeadHarness(t)
@@ -199,6 +201,7 @@ func TestWorkerToolCatalogRestartRestoresProfile(t *testing.T) {
 }
 
 func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
+	t.Parallel()
 	type call struct {
 		permission     PermissionLevel
 		workerForwards bool

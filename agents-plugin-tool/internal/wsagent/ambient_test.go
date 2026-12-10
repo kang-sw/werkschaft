@@ -40,6 +40,7 @@ func (s *ambientKeyStore) GetOverride(string, string) (string, bool) {
 }
 
 func TestWorkflowLanguageInstruction(t *testing.T) {
+	t.Parallel()
 	if got := WorkflowLanguageInstruction("  Korean  "); got != "Respond to the user in Korean. Write ticket frontmatter titles and user-facing agent labels in that language. Keep all internal reasoning, subagent prompts, code comments, and other AI-authored artifacts in English." {
 		t.Fatalf("instruction = %q", got)
 	}
@@ -49,6 +50,7 @@ func TestWorkflowLanguageInstruction(t *testing.T) {
 }
 
 func TestTurnInputAmbientOrderingAndRoles(t *testing.T) {
+	t.Parallel()
 	wantBlock := ambientBlock(WorkflowLanguageInstruction("Korean"))
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPi} {
 		t.Run(backend+" lead", func(t *testing.T) {
@@ -69,6 +71,7 @@ func TestTurnInputAmbientOrderingAndRoles(t *testing.T) {
 }
 
 func TestHostedLeadAmbientReachesEveryBackendSend(t *testing.T) {
+	t.Parallel()
 	type backendCase struct {
 		name   string
 		new    func(*testing.T) (*leadHarness, func(string))
@@ -124,6 +127,7 @@ func TestHostedLeadAmbientReachesEveryBackendSend(t *testing.T) {
 }
 
 func TestAmbientCacheReadsOnlyOnRefresh(t *testing.T) {
+	t.Parallel()
 	store := &ambientKeyStore{value: "Korean"}
 	r := &Runner{opts: Options{Keys: store, Config: wsconfig.Options{}}, convs: map[string]*conv{}}
 	c := &conv{r: r, rec: Record{Lead: true, WSKey: "lead-key", Root: t.TempDir(), ReplyID: "lead"}}
@@ -151,6 +155,7 @@ func TestAmbientCacheReadsOnlyOnRefresh(t *testing.T) {
 }
 
 func TestHostedLeadAmbientSendRefreshRetryAndHistory(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.PlaybookCommands = true
@@ -221,6 +226,7 @@ func TestHostedLeadAmbientSendRefreshRetryAndHistory(t *testing.T) {
 // Ordinary turns, mail wakes and nudges share turnInput; steers share the
 // epoch tracker so neither path repeats a structural instruction.
 func TestParallelAmbientEpochAndDeltas(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true}, parallelWorktree: true,
 		ambient: ambientBlock(WorkflowLanguageInstruction("Korean"))}
 	check := func(text, want string) {
@@ -258,6 +264,7 @@ func TestParallelAmbientEpochAndDeltas(t *testing.T) {
 }
 
 func TestInactiveEpochHasNoAmbientBlock(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true}}
 	if got := c.turnInput("first", false); got != "first" {
 		t.Fatalf("inactive initial input: %q", got)
@@ -274,6 +281,7 @@ func TestInactiveEpochHasNoAmbientBlock(t *testing.T) {
 }
 
 func TestParallelAmbientFailedDelivery(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true}, parallelWorktree: true}
 	for _, active := range []bool{true, false} {
 		c.parallelWorktree = active
@@ -296,6 +304,7 @@ func TestParallelAmbientFailedDelivery(t *testing.T) {
 }
 
 func TestParallelAmbientDurableSteerReceipt(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true}, parallelWorktree: true}
 	c.steerWithDirective("mail", nil)
 	c.compactionAmbientSteerQueued("rejected")

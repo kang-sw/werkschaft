@@ -29,6 +29,7 @@ func (f archiveScanHolders) Stop(id string) error {
 }
 
 func TestArchivedLeadRetainsHolderFenceThroughFirstScanStopFailure(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.Holders = archiveScanHolders{h.holders}
 	h.start()
@@ -89,6 +90,7 @@ func TestArchivedLeadRetainsHolderFenceThroughFirstScanStopFailure(t *testing.T)
 }
 
 func TestArchivedLeadHideStopFailureRestoresVisibilityAndRetainsFence(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	h.send(id, "first")
@@ -113,6 +115,7 @@ func TestArchivedLeadHideStopFailureRestoresVisibilityAndRetainsFence(t *testing
 }
 
 func TestArchivedLeadPassiveInputAndMailStayQueued(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"message", "mail"} {
 		t.Run(kind, func(t *testing.T) {
 			h := newLeadHarness(t).start()
@@ -159,6 +162,7 @@ func TestArchivedLeadPassiveInputAndMailStayQueued(t *testing.T) {
 }
 
 func TestArchivedLeadManualUnhideSleepsAndPageInputWakes(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	if _, err := h.runner.SetHidden(id, true); err != nil {
@@ -191,6 +195,7 @@ func TestArchivedLeadManualUnhideSleepsAndPageInputWakes(t *testing.T) {
 }
 
 func TestArchivedLeadRestoresOnReopenAndReadFailureBlocksWake(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	if _, err := h.runner.SetHidden(id, true); err != nil {
@@ -234,6 +239,7 @@ func TestArchivedLeadRestoresOnReopenAndReadFailureBlocksWake(t *testing.T) {
 }
 
 func TestArchivedStoppedHostedLeadCloseViaHTTPRoute(t *testing.T) {
+	t.Parallel()
 	for _, stopMode := range []string{"stop", "holder_exit"} {
 		t.Run(stopMode, func(t *testing.T) {
 			h := newLeadHarness(t).start()
@@ -323,6 +329,7 @@ func TestArchivedStoppedHostedLeadCloseViaHTTPRoute(t *testing.T) {
 }
 
 func TestArchiveRoutesAreTrustedAndHostedOnly(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	for _, action := range []string{"hide", "unhide"} {

@@ -52,6 +52,7 @@ func restartCounting(h *harness, parked bool) *atomic.Int64 {
 }
 
 func TestIdleConversationsRewriteNoRegistrationAndNotifyNothing(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	a, b := settledPair(t, h)
 	notified := restartCounting(h, false)
@@ -80,6 +81,7 @@ func TestIdleConversationsRewriteNoRegistrationAndNotifyNothing(t *testing.T) {
 }
 
 func TestIdleChildParksAndRehydratesOnSend(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	ap.reply("first done")
@@ -134,6 +136,7 @@ func TestIdleChildParksAndRehydratesOnSend(t *testing.T) {
 }
 
 func TestDaemonStartKeepsWaitingChildrenParked(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	a, b := settledPair(t, h)
 	h.runner.Close()
@@ -162,6 +165,7 @@ func TestDaemonStartKeepsWaitingChildrenParked(t *testing.T) {
 }
 
 func TestDaemonStartParkedChildWakesOnSend(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	a, _ := settledPair(t, h)
 	h.runner.Close()

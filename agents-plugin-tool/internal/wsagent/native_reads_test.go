@@ -9,6 +9,7 @@ import (
 )
 
 func TestNativeReadLaunchFactMatchesRemovalAndSurvivesRejoin(t *testing.T) {
+	t.Parallel()
 	for _, cutover := range []bool{false, true} {
 		for _, level := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 			for _, lead := range []bool{false, true} {
@@ -67,6 +68,7 @@ func TestNativeReadLaunchFactMatchesRemovalAndSurvivesRejoin(t *testing.T) {
 }
 
 func TestNativeReadLaunchFactUsesLifecycleDeclaration(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{
 		"declared": {Lifecycle: LifecyclePolicy{ReadOnlyRemovesNativeReads: true}},
 		"ordinary": {},
@@ -81,6 +83,7 @@ func TestNativeReadLaunchFactUsesLifecycleDeclaration(t *testing.T) {
 }
 
 func TestNativeReadLaunchFactAbsentAndUntrusted(t *testing.T) {
+	t.Parallel()
 	var rec Record
 	if err := json.Unmarshal([]byte(`{"holder_id":"existing"}`), &rec); err != nil {
 		t.Fatal(err)

@@ -50,6 +50,7 @@ func alerts(t *testing.T, m *claudeMapper, lines ...string) (out []wslive.Notice
 // the rate-limit lines before it tell, and not when one's time is unknown.
 // A profile conversation reads none of them.
 func TestClaudeLeadTypedFailures(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		lines  []string
@@ -103,6 +104,7 @@ func TestClaudeLeadTypedFailures(t *testing.T) {
 // true, Lead nil) emit NoticeUsageLimit from both inline rate_limit_info and
 // prior rate_limit_event lines, while plain profiles still emit no alerts.
 func TestClaudeWorkerUsageLimitAlert(t *testing.T) {
+	t.Parallel()
 	workerSpec := func() StartSpec {
 		spec := claudeSpec(t, `{"backend":"claude"}`)
 		spec.SessionState = true
@@ -158,6 +160,7 @@ func TestClaudeWorkerUsageLimitAlert(t *testing.T) {
 // assistant output or the turn's result; a compaction that failed is a
 // failed compaction line with the harness's error text.
 func TestClaudeLeadRetryAndFailedCompaction(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	retry := jsonLine(map[string]any{"type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 10, "retry_delay_ms": 1200, "error_status": 529, "error": "overloaded"})
 	evs := m.mapLine([]byte(retry), nopReplies{})
@@ -190,6 +193,7 @@ func TestClaudeLeadRetryAndFailedCompaction(t *testing.T) {
 // the reconnect lever, or a failed MCP tool call, asks for a check; a
 // failed call of any other tool does not.
 func TestClaudeLeadMCPSignals(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	init := jsonLine(map[string]any{"type": "system", "subtype": "init", "session_id": "s", "permissionMode": "auto",
 		"mcp_servers": []map[string]any{{"name": "plugin:ws:ws", "status": "connected", "source": "plugin"}, {"name": "github", "status": "failed"}}})
@@ -232,6 +236,7 @@ func TestClaudeLeadMCPSignals(t *testing.T) {
 // context size; its end stops them. Recorded with Claude 2.1.322, with the
 // Agent call's subagent type and model set to an effort carrier.
 func TestClaudeLeadSubagentTelemetry(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-subagent-turn.jsonl")
 	for i, l := range lines {
 		if !l.in && l.field("type") == "assistant" && bytes.Contains(l.raw, []byte(`"name":"Agent"`)) {

@@ -41,6 +41,7 @@ func rootRoutingHarness(t *testing.T, rootHarness string) *harness {
 }
 
 func TestTierRoutingRootLeadHarnessExternalSpawn(t *testing.T) {
+	t.Parallel()
 	for _, rootHarness := range []string{BackendClaude, BackendAgy} {
 		for _, indexed := range []bool{false, true} {
 			name := rootHarness + "/caller"
@@ -210,6 +211,7 @@ func TestTierRoutingRootLeadHarnessLegacyParkedRestart(t *testing.T) {
 }
 
 func TestTierRoutingDynamicTokenRefusal(t *testing.T) {
+	t.Parallel()
 	h := rootRoutingHarness(t, BackendClaude)
 	setTierAliases(t, h.config.Config, "bad=@lead.large good=codex.small")
 	resolver := NewTierBindingResolver(h.config.Config, h.runner.opts.Backends)
@@ -230,6 +232,7 @@ func TestTierRoutingDynamicTokenRefusal(t *testing.T) {
 }
 
 func TestTierRoutingRootLeadHarnessBareTargets(t *testing.T) {
+	t.Parallel()
 	h := rootRoutingHarness(t, BackendAgy)
 	cfg := h.config.Config
 	cfg.RepoRoot = h.root
@@ -271,6 +274,7 @@ func TestTierRoutingPooledCompactionRootLeadHarness(t *testing.T) {
 }
 
 func TestCompanionTierRoutingDynamicTargets(t *testing.T) {
+	t.Parallel()
 	h := rootRoutingHarness(t, BackendClaude)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.LeadProfile = "fixture-lead"

@@ -12,22 +12,22 @@ import (
 
 func TestParseExecNoticeMatchesExecjobGrammar(t *testing.T) {
 	cases := []struct {
-		name        string
-		text        string
-		wantID      string
-		wantState   string
-		wantCode    *int
-		wantSig     *int
-		wantDur     string
-		wantCmd     string
+		name         string
+		text         string
+		wantID       string
+		wantState    string
+		wantCode     *int
+		wantSig      *int
+		wantDur      string
+		wantCmd      string
 		wantSummary  string
 		wantStop     bool
 		wantStopInfo string
 		wantNoOut    bool
-		wantShown   int
-		wantTotal   int
-		wantOut     string
-		wantFailed  bool
+		wantShown    int
+		wantTotal    int
+		wantOut      string
+		wantFailed   bool
 	}{
 		{
 			name: "exit zero with full output",

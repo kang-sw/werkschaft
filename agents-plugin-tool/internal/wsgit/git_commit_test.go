@@ -481,3 +481,45 @@ func TestCommitRequiresAIContextAndRelativePaths(t *testing.T) {
 		}
 	})
 }
+
+func TestCommitMessageTrailers(t *testing.T) {
+	const trailer = "WS-Agent: harness=codex model=fixture-model wt=12345678"
+	opts := CommitOptions{
+		Title:          "test: trailers",
+		Description:    "Caller description\n\nCo-Authored-By: Caller <caller@example.com>",
+		AIContext:      []string{"Keep caller context."},
+		UpdatedTickets: []string{"260101-feat-example"},
+		Followups:      []Followup{{ID: "followup-id", Level: "minor", Category: "review", Content: "Retain follow-up."}},
+		Resolves:       []string{"resolved-id"},
+	}
+	baseline := CommitMessage(opts)
+	opts.Trailers = []string{"", " \n\t "}
+	if got := CommitMessage(opts); got != baseline {
+		t.Fatalf("blank trailers changed the message:\n%q\nwant %q", got, baseline)
+	}
+	opts.Trailers = []string{" \t" + trailer + "\n", ""}
+	message := CommitMessage(opts)
+	if message != baseline+"\n\n"+trailer || !strings.Contains(message, "## Resolves\n- resolved-id\n\n"+trailer) {
+		t.Fatalf("trailer is not the final paragraph after resolves:\n%s", message)
+	}
+	if !strings.Contains(message, opts.Description) {
+		t.Fatalf("caller description changed:\n%s", message)
+	}
+	cmd := exec.Command("git", "interpret-trailers", "--parse")
+	cmd.Stdin = strings.NewReader(message)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("interpret-trailers: %v\n%s", err, out)
+	}
+	if string(out) != trailer+"\n" {
+		t.Fatalf("parsed trailers = %q, want only %q", out, trailer)
+	}
+	opts.Trailers = []string{trailer, " Reviewed-By: Reviewer "}
+	if got := CommitMessage(opts); got != baseline+"\n\n"+trailer+"\nReviewed-By: Reviewer" {
+		t.Fatalf("multiple trailers must share one final paragraph:\n%s", got)
+	}
+	raw, err := json.Marshal(opts)
+	if err != nil || strings.Contains(string(raw), "WS-Agent") || strings.Contains(string(raw), "Trailers") {
+		t.Fatalf("internal trailers leaked through JSON: %s, %v", raw, err)
+	}
+}

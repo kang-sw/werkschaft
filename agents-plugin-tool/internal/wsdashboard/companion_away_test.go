@@ -15,16 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// TestCompanionAlertAwayNodeSuite runs the rail alert pill, permission
-// posture, and browser away-detector Node suite under go test.
-func TestCompanionAlertAwayNodeSuite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/companion-alert-away.test.cjs")
-}
-
 // awayFixture is an agent-mode daemon on a fixed, settable clock whose fake
 // pool hands each prompt to calls and answers with reply (or fails with err).
 type awayFixture struct {

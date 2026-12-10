@@ -7,6 +7,7 @@ import (
 )
 
 func TestPlaybookMetaMarker(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ stem, role, want string }{
 		{"ticket-worker", "worker", "<!-- ws:playbook-meta stem=ticket-worker role=worker -->"},
 		{"explore", "", "<!-- ws:playbook-meta stem=explore -->"},
@@ -30,6 +31,7 @@ func TestPlaybookMetaMarker(t *testing.T) {
 }
 
 func TestParsePlaybookMeta(t *testing.T) {
+	t.Parallel()
 	first := PlaybookMetaMarker("ticket-worker", "worker")
 	second := PlaybookMetaMarker("explore", "leaf")
 	for _, tc := range []struct {
@@ -78,6 +80,7 @@ func TestParsePlaybookMeta(t *testing.T) {
 }
 
 func TestPlaybookMetaCoexistsWithMailboxMarker(t *testing.T) {
+	t.Parallel()
 	original := Profile{WSTools: []string{"fs.read", "mailbox.send", "mailbox.recv", "agent.spawn"}}
 	before := slices.Clone(original.WSTools)
 	system := PlaybookMetaMarker("explore", "leaf") + "\n" + PlaybookNoMailboxMarker + "\nInvestigate."

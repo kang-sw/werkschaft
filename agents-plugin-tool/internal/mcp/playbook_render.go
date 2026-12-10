@@ -278,6 +278,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 					return "", "", fmt.Errorf("mark sub-lead session key: %w", err)
 				}
 			}
+			if strings.ToLower(strings.TrimSpace(pb.Meta.Role)) != subleadPlaybookRole {
+				if err := s.sessions.writePlaybookMarker(childKey, name); err != nil {
+					s.debugEvent("playbook_marker_write_failed", map[string]any{"error": err.Error()})
+				}
+			}
 			// Splice a clearly-delimited credential block into the body so the
 			// delegate's ws calls are pre-keyed. Prepended so the delegate sees
 			// the key before any procedure text.

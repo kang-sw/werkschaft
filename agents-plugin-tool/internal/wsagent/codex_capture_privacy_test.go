@@ -8,6 +8,7 @@ import (
 )
 
 func TestCodexCaptureScrubsPrivateMetadata(t *testing.T) {
+	t.Parallel()
 	capture := &codexLiveCapture{lines: []string{
 		`>> {"id":"client-id","method":"thread/start","params":{"cwd":"/example/private-work","threadId":"opaque-thread"}}`,
 		`{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"machine.private.invalid","installationId":"installation-identity"}}`,
@@ -50,6 +51,7 @@ func TestCodexCaptureScrubsPrivateMetadata(t *testing.T) {
 }
 
 func TestCodexHostedFixturePrivacy(t *testing.T) {
+	t.Parallel()
 	messages := readCodexFixture(t, "codex-0.160.0-hosted-lead.jsonl")
 	accounts, limits, remote := 0, 0, 0
 	for _, message := range messages {

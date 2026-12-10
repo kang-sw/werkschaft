@@ -93,6 +93,7 @@ func TestSupervisorLongSchemaRepliesClampAtConsumers(t *testing.T) {
 }
 
 func TestSupervisorPromptTelemetryAndProbeGates(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100000, 0)
 	for _, tc := range []struct {
 		name                       string
@@ -258,6 +259,7 @@ func TestSupervisorSnapshotResidentAuthorityTelemetryAndExec(t *testing.T) {
 }
 
 func TestSupervisorPromptLatestMailBeyondTailAndFullArgsPreview(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	release := wslive.PinRing(dir)
 	t.Cleanup(func() { _ = release(); wslive.DropRing(dir) })
@@ -296,6 +298,7 @@ func supervisorGit(t *testing.T, dir string, env []string, args ...string) strin
 }
 
 func TestSupervisorDefaultUntrackedAndCommits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	supervisorGit(t, dir, nil, "init")
 	for i := range 25 {

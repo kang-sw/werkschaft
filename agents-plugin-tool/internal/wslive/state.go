@@ -148,6 +148,12 @@ type Event struct {
 	// names neither.
 	Phase   string `json:"phase,omitempty"`
 	Trigger string `json:"trigger,omitempty"`
+	// CompactionBytes is the ws-built compaction carryover size (T0 additive,
+	// RingEntry.CompactionBytes): on a landed compact end the checkpoint's
+	// size, the line's initial figure; on a turn_start the carryover bundle
+	// the confirmed send delivered, which the turn's closing line carries
+	// unless a compaction lands first. Non-positive values are ignored.
+	CompactionBytes int64 `json:"compaction_bytes,omitempty"`
 	// Context, Limits, and Cost are a status event's figures. They are not
 	// under a "status" key, which is an agent's status above.
 	Context *UsageContext `json:"context,omitempty"`
@@ -257,20 +263,21 @@ type State struct {
 	adapter      string
 	scrub        scrubber
 
-	lead               activityState
-	turnStartedAt      int64
-	turnOrigin         string
-	turnStartTokens    int64
-	hasTurnStartTokens bool
-	turnAddedTokens    int64
-	turnBatches        int
-	pendingWake        bool
-	turnWake           bool
-	previousTurnMs     int64
-	summary            summaryState
-	lastTurnOutput     *ModelObservation
-	outputRate         *OutputRate
-	reply              *Reply
+	lead                activityState
+	turnStartedAt       int64
+	turnOrigin          string
+	turnStartTokens     int64
+	hasTurnStartTokens  bool
+	turnAddedTokens     int64
+	turnCompactionBytes int64
+	turnBatches         int
+	pendingWake         bool
+	turnWake            bool
+	previousTurnMs      int64
+	summary             summaryState
+	lastTurnOutput      *ModelObservation
+	outputRate          *OutputRate
+	reply               *Reply
 	// compactStartedAt is the running compaction's start, 0 when none runs;
 	// compactTrigger is its trigger, which an end without one inherits.
 	compactStartedAt int64
@@ -418,6 +425,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		st.pendingWake = false
 		st.turnStartedAt, st.turnOrigin = at, origin
 		st.turnAddedTokens = 0
+		st.turnCompactionBytes = max(ev.CompactionBytes, 0)
 		if tok, ok := usageContextTokens(st.usage); ok {
 			st.turnStartTokens, st.hasTurnStartTokens = tok, true
 		} else {
@@ -449,7 +457,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			// Preserve aggregate clipping without extending summaryHistory's
 			// selected v/commit/requests shape or changing provider status.
 			truncated := st.summary.current != nil && st.summary.current.Truncated
-			res.Ring = append(res.Ring, RingEntry{Kind: RingTurn, Origin: st.turnOrigin, WakeTurn: st.turnWake, Done: done, Failed: failed, DurationMs: duration, AddedTokens: st.turnAddedTokens, Reason: ev.Reason, Truncated: truncated, SummaryHistory: st.finishSummary(ev.Reason)})
+			res.Ring = append(res.Ring, RingEntry{Kind: RingTurn, Origin: st.turnOrigin, WakeTurn: st.turnWake, Done: done, Failed: failed, DurationMs: duration, AddedTokens: st.turnAddedTokens, CompactionBytes: st.turnCompactionBytes, Reason: ev.Reason, Truncated: truncated, SummaryHistory: st.finishSummary(ev.Reason)})
 			st.previousTurnMs = duration
 			st.lastTurnOutput = nil
 			if o := st.observed[""]; o != nil && o.Current.At >= st.turnStartedAt {
@@ -457,6 +465,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 				st.lastTurnOutput = &copy
 			}
 		}
+		st.turnCompactionBytes = 0
 		st.turnStartedAt, st.turnOrigin = 0, ""
 		st.turnStartTokens, st.hasTurnStartTokens, st.turnAddedTokens = 0, false, 0
 		res.Changed = true
@@ -576,6 +585,10 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			}
 			st.flushTools(&res)
 			entry := RingEntry{Kind: RingCompact, Trigger: trigger, CompactFailed: ev.Phase == CompactFailed}
+			if !entry.CompactFailed {
+				entry.CompactionBytes = max(ev.CompactionBytes, 0)
+				st.turnCompactionBytes = 0
+			}
 			if entry.CompactFailed {
 				// A failed compaction's own error text, when the host has it.
 				entry.Text = cleanLine(st.scrub.scrub(ev.Text), NoticeTextRunes)
