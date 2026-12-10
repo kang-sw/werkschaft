@@ -509,16 +509,6 @@
     "261208-feat-git-commit-provenance-sqlite-and-trailer": {
       "registered_at": "2026-12-08T05:43:58Z"
     },
-    "261208-feat-user-command-locked-steps-and-pipeline-runner": {
-      "registered_at": "2026-12-08T08:19:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T04:19:33Z"
-      }
-    },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
       "registered_at": "2026-12-08T02:38:33Z"
     },
@@ -554,6 +544,9 @@
     },
     "261210-feat-file-preview-card-editing-and-save": {
       "registered_at": "2026-12-10T01:54:42Z"
+    },
+    "261210-feat-ws-cross-harness-werk-durable-switch": {
+      "registered_at": "2026-12-10T04:29:37Z"
     },
     "261210-refactor-wsagent-race-timeout-and-acp-recovery-stability": {
       "registered_at": "2026-12-10T03:19:21Z"
