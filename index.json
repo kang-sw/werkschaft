@@ -564,7 +564,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T05:31:19Z"
+        "touched_at": "2026-12-10T05:32:10Z",
+        "impl": {
+          "branch": "impl/develop/sedan-diner-claim"
+        }
       }
     },
     "261210-refactor-wsagent-race-timeout-and-acp-recovery-stability": {
