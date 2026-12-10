@@ -32,6 +32,7 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"find . -name '*.go' -type f | sort | uniq -c",
 		"rg -g '*.go' 'func main' 2>/dev/null",
 		"sed -n '10,40p' README.md",
+		"sed -n '1,10p;20,30p' README.md",
 		"sed -n '$p' README.md",
 		"sort -r names.txt",
 		"sort names.txt | uniq -c",
@@ -84,7 +85,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
 		"find . -exec rm {} +", "find . -execdir x", "find . -ok x", "find . -okdir x", "find . -delete", "find . -fprint x", "find . -fprintf x y", "find . -fls x",
 		"sort -o x y", "sort --output=x", "sort -ro x", "sort --compress-program=sh", "sort --compress=sh", "uniq a b", "uniq -c a b", "sed -i s/a/b/ f", "sed -n -i p f",
-		"sed s/a/b/ f", "sed -n 's/a/b/p' f", "sed -n '1w x' f", "sed -n 1p f -i", "tree -o x", "tree -ao x", "file -C", "file --compile",
+		"sed s/a/b/ f", "sed -n 's/a/b/p' f", "sed -n '1w x' f", "sed -n 1p f -i", "sed -n -e '10,40p' f", "tree -o x", "tree -ao x", "file -C", "file --compile",
 		"rg --pre sh x", "rg --pre-glob '*' x", "rg -z x", "rg --search-zip x", "rg -nz x",
 		"git grep -nO less x", "git grep -inOless x", "git grep -nO", "git diff -nO x", "git log -mO", "file -p x", "file -bp x", "file --preserve-date x", "file --pres x",
 		"uniq names.txt", "uniq -c names.txt", "uniq - out", "uniq -- a", "uniq -c -- a b", "uniq a -b",
@@ -559,6 +560,32 @@ func TestReadOnlyControlOperatorHints(t *testing.T) {
 		_, err := parseReadOnlyLine(cmd)
 		if err == nil || !strings.Contains(err.Error(), "only &&, ||, and | chains of read-only commands are allowed") {
 			t.Fatalf("%q: %v", cmd, err)
+		}
+	}
+	// The ; and ( ) refusals must teach that quoting the literal character
+	// carries it into an argument or pattern.
+	if _, err := parseReadOnlyLine("git log; git status"); err == nil || !strings.Contains(err.Error(), "quote a literal ;") {
+		t.Fatalf("semicolon quoting hint: %v", err)
+	}
+	if _, err := parseReadOnlyLine("(git status)"); err == nil || !strings.Contains(err.Error(), "quote it to pass it literally") {
+		t.Fatalf("parenthesis quoting hint: %v", err)
+	}
+}
+
+func TestReadOnlySedScriptHint(t *testing.T) {
+	// A semicolon-separated multi-range print script in one quoted word is
+	// allowed; the refusal must teach that shape and the -e prohibition
+	// instead of leaving agents to guess at unsupported multi-range scripts.
+	if err := checkReadOnlyArgv([]string{"sed", "-n", "1,10p;20,30p", "f"}); err != nil {
+		t.Fatalf("multi-range script refused: %v", err)
+	}
+	err := checkReadOnlyArgv([]string{"sed", "-n", "-e", "10,40p", "f"})
+	if err == nil {
+		t.Fatal("sed -n -e passed")
+	}
+	for _, want := range []string{"'1,10p;20,30p'", "do not use -e"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("sed refusal %q missing %q", err, want)
 		}
 	}
 }
