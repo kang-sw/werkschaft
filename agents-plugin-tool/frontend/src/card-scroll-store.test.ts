@@ -42,6 +42,7 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
     active--;
     if (!active) for (const resolve of idleWaiters.splice(0)) resolve();
   };
+  let transactionTail = Promise.resolve();
   const db = {
     onversionchange: null as (() => void) | null,
     objectStoreNames: { contains: (name: string) => { assert.equal(name, STORE_NAME); return exists; } },
@@ -55,6 +56,9 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
       transactions.push(mode); active++;
       const failure = mode === "readwrite" ? nextWriteFailure : undefined;
       if (mode === "readwrite") nextWriteFailure = undefined;
+      const previous = transactionTail;
+      let release!: () => void;
+      transactionTail = new Promise<void>(resolve => { release = resolve; });
       const ops: (() => void)[] = [];
       let pending = 0, version = 0, ended = false;
       const tx = {
@@ -71,11 +75,12 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
         if (!outcome) { for (const op of ops) op(); tx.oncomplete?.(); }
         else if (outcome === "abort") tx.onabort?.();
         else tx.onerror?.();
+        release();
         leave();
       }
       function settle(): void {
         const at = ++version;
-        queueMicrotask(() => { if (!pending && at === version) end(failure === "abort" || failure === "error" ? failure : undefined); });
+        void previous.then(() => queueMicrotask(() => { if (!pending && at === version) end(failure === "abort" || failure === "error" ? failure : undefined); }));
       }
       function request<T>(read: () => T, held = false): Request<T> {
         const req: Request<T> = {};
@@ -86,8 +91,8 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
           req.onsuccess?.();
           pending--; settle();
         };
-        if (held) releaseHydration = () => queueMicrotask(run);
-        else queueMicrotask(run);
+        if (held) releaseHydration = () => { void previous.then(() => queueMicrotask(run)); };
+        else void previous.then(() => queueMicrotask(run));
         return req;
       }
       const sorted = (): StoredRecord[] => Array.from(records.values()).sort((a, b) => a.ts - b.ts);
@@ -97,11 +102,12 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
           return {
             openCursor(query: null, direction: string) {
               assert.equal(query, null); assert.equal(direction, "prev");
-              const rows = sorted().reverse();
+              let rows: StoredRecord[] | undefined;
               const cursor: Request<{ value: StoredRecord; continue(): void } | null> = {};
               let at = 0;
               function next(): void {
                 const read = request(() => {
+                  rows ??= sorted().reverse();
                   const value = rows[at++];
                   if (!value) return null;
                   hydratedRecords++;
@@ -337,14 +343,14 @@ test("failed puts survive RAM eviction", async () => {
   assert.equal(m.records.get("current")?.v.y, 2);
 });
 
-test("failed put re-merge uses the current RAM value from a concurrent cold read", async () => {
+test("pending evicted value wins over persisted state during a failed flush", async () => {
   const m = indexedDBMock([row("cold", 10)]);
   const s = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 1 });
   await s.ready(); s.set("cold", value(1)); s.set("other", value(2));
   m.failNextWrite("abort"); const failed = s.flush();
-  assert.equal(await s.getAsync("cold"), value(10)); await failed;
+  assert.equal(await s.getAsync("cold"), value(1)); await failed;
   await s.flush(true);
-  assert.equal(m.records.get("cold")?.v.y, 10, "re-merge takes the present RAM value instead of the captured put");
+  assert.equal(m.records.get("cold")?.v.y, 1, "newer local value survives the failed flush");
   assert.equal(m.records.get("other")?.v.y, 2, "an evicted put keeps its captured value");
 });
 
@@ -405,4 +411,33 @@ test("cross-origin top safely creates a local owner", async () => {
   const win = { addEventListener() {}, document: { addEventListener() {} } } as unknown as Window;
   Object.defineProperty(win, "top", { get() { throw new Error("cross origin"); } });
   const s = installCardScrollStore(win); await s.ready(); assert.equal(s.mode(), "memory");
+});
+
+test("evicted pending value wins before a flush starts", async () => {
+  const m = indexedDBMock([row("cold", 10)]);
+  const s = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 1 });
+  await s.ready(); s.set("cold", value(1)); s.set("other", value(2));
+  assert.equal(await s.getAsync("cold"), value(1));
+  await s.flush(true);
+  assert.equal(m.records.get("cold")?.v.y, 1);
+});
+
+test("fake cold reads wait for earlier writes to commit", async () => {
+  const m = indexedDBMock([row("cold", 10)]);
+  const write = m.db.transaction(STORE_NAME, "readwrite");
+  write.objectStore(STORE_NAME).put(row("cold", 20));
+  const read = m.db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get("cold");
+  await new Promise<void>(resolve => { read.onsuccess = resolve; });
+  assert.equal(read.result?.v.y, 20);
+  await m.idle();
+});
+
+test("evicted pending value remains newest during a successful flush", async () => {
+  const m = indexedDBMock([row("cold", 10)]);
+  const s = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 1 });
+  await s.ready(); s.set("cold", value(1)); s.set("other", value(2));
+  const flushing = s.flush(true);
+  assert.equal(await s.getAsync("cold"), value(1));
+  await flushing;
+  assert.equal(m.records.get("cold")?.v.y, 1);
 });
