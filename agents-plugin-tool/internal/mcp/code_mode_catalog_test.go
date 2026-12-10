@@ -998,3 +998,37 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 		}
 	})
 }
+
+func TestCodeModeCatalogStateAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		name, permission string
+		caller           sessionEntry
+		local, global    string
+	}{
+		{"readonly_worker", "read-only", sessionEntry{scope: roleDelegate}, "get,set,del,keys,clear", "get,getWithRev,keys"},
+		{"write_worker", "workdir-write", sessionEntry{scope: roleDelegate}, "get,set,del,keys,clear", "get,getWithRev,set,del,update,keys"},
+		{"write_lead", "workdir-write", sessionEntry{scope: roleLead}, "get,set,del,keys,clear", "get,getWithRev,set,del,update,keys"},
+		{"leaf", "workdir-write", sessionEntry{scope: roleLeaf}, "get,set,del,keys,clear", "get,getWithRev,keys"},
+		{"studio", "workdir-write", sessionEntry{scope: roleDelegate, companionRole: CompanionRoleRigStudio}, "get,keys", "get,getWithRev,keys"},
+		{"mini", "workdir-write", sessionEntry{scope: roleDelegate, companionRole: CompanionRoleMiniAssistant}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, key := doTestServer(t)
+			t.Setenv(wsagent.EnvPermissionLevel, tc.permission)
+			block, _, _ := s.codeModeCatalog(key, tc.caller, true)
+			preamble, _, _ := strings.Cut(block, "```ts")
+			if tc.local == "" {
+				if !strings.Contains(preamble, "Persistent JSON state is unavailable") || strings.Contains(preamble, "ws.global.") {
+					t.Fatal(preamble)
+				}
+				return
+			}
+			if !strings.Contains(preamble, "ws.global.{"+tc.global+"}") || !strings.Contains(preamble, "ws.local.{"+tc.local+"}") {
+				t.Fatal(preamble)
+			}
+			if tc.global == "get,getWithRev,keys" && strings.Contains(preamble, "expectedRev") {
+				t.Fatal(preamble)
+			}
+		})
+	}
+}
