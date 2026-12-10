@@ -105,7 +105,7 @@ Lane fields: `max_concurrent` (`1..64`, guaranteed base slots), `nice` (`0..19`,
 | `max_slots` | `0` (required) | `[max_concurrent, 64]` | Total slots (`base + elastic`). Elastic is ignored if `max_slots <= max_concurrent`. |
 | `min_free_cpu_pct` | `40` | `[0, 100]` | Required rolling-average host free CPU %. |
 | `min_free_ram_gb` | `16` | `[0, +inf)` | Required rolling-average host free RAM (GiB). |
-| `sample_window_sec` | `10` | `(0, 86400]` | Rolling window (`<= 0` resets to `10`; capped at 1 day `86400`). |
+| `sample_window_sec` | `10` | `[1, 86400]` for positive values | Rolling window; positive values below `1` clamp to `1`, values above `86400` clamp to `86400`, and `<= 0` resets to `10`. |
 | `cooldown_sec` | `20` | `[0, 86400]` | Minimum seconds since last active slot acquisition (capped at `86400`). |
 | `nice_step` | `2` | `[0, 19]` | Unix (Linux/macOS) entry `nice = min(19, nice + slot * nice_step)` (`0` disables). |
 | `win_base_cpu_weight` | `8` | `[1, 9]` | Windows `WEIGHT_BASED` CPU rate for top `max_concurrent` FIFO jobs. |
@@ -116,7 +116,7 @@ Lane fields: `max_concurrent` (`1..64`, guaranteed base slots), `nice` (`0..19`,
 Admission and scheduling rules:
 - **Base vs. elastic admission:** Slots below `max_concurrent` admit by FIFO immediately (`active + ahead < max_concurrent`). Slots up to `max_slots` open only for the queue head (`ahead == 0`) when the host sampler is warm (`>= 2` valid samples spanning `>= 500ms` after the discarded baseline sample), `now - max(active.acquired_at) >= cooldown_sec`, and rolling free CPU/RAM meet thresholds. Telemetry errors fail closed to `max_concurrent`; `exclusive: true` claims all `0..max_slots-1` slots and never uses elastic admission.
 - **OS priority & QoS:** On Linux and macOS, entry-time `nice` is set once from the lowest free slot (`min(19, nice + slot * nice_step)`, never lowered, fail-open on `EPERM`/`EACCES`). On Windows, a 2s monitor ranks active jobs by `acquired_at` ascending: top `max_concurrent` get `BELOW_NORMAL` + `win_base_cpu_weight` (promoted automatically when earlier jobs exit, clearing any hard cap); higher ranks get `IDLE` + `win_elastic_cpu_weight` and burst `HARD_CAP` hysteresis.
-- **Compatibility & clamping:** Invalid values never abort lock acquisition; out-of-range fields clamp to their nearest bound (or `10` for `sample_window_sec <= 0`) and emit a `wslock:` notice. Older binaries ignore `elastic` and enforce `max_concurrent`.
+- **Compatibility & clamping:** Invalid values never abort lock acquisition; out-of-range fields clamp to their nearest bound and emit a `wslock:` notice. For `sample_window_sec`, positive values below `1` clamp to `1`, values above `86400` clamp to `86400`, and non-positive values reset to the default `10`. Older binaries ignore `elastic` and enforce `max_concurrent`.
 
 #### Holds
 
