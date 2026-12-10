@@ -163,6 +163,8 @@ type fakeHolders struct {
 	// scanHook, when set, runs at the start of each Scan, before it takes
 	// the lock (gateScan).
 	scanHook func()
+	// listHook, when set, runs at the start of each List outside the lock.
+	listHook func()
 	// incomplete is the listing's Incomplete: the last scan could not read
 	// every holder's registration.
 	incomplete bool
@@ -284,6 +286,12 @@ func (f *fakeHolders) Scan() {
 }
 
 func (f *fakeHolders) List() wsholder.Listing {
+	f.mu.Lock()
+	hook := f.listHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := wsholder.Listing{Incomplete: f.incomplete}

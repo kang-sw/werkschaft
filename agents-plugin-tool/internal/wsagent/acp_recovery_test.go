@@ -516,6 +516,57 @@ func TestACPDeadWorkerRecoveryPublishesOnceAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
+func TestACPDeadSessionRejoinKillBeforeCensusRecoversAcceptedInput(t *testing.T) {
+	h, f := deadACPFixture(t)
+	id, old := startDeadACPLead(t, h, f)
+	finishDeadACPTurn(t, h, id, old, 0)
+	h.send(id, "second accepted task with no model output yet")
+	eventually(t, "second prompt accepted", func() bool { return len(agyPromptIDs(h, old)) == 2 })
+	prompt := agyPromptIDs(h, old)[1]
+	h.runner.Close()
+	h.holders.restart()
+	h.holders.out(old, acpFailureLine(prompt, -32602, "Session not found: "+old))
+	h.holders.mu.Lock()
+	// Stop removes the old holder from the fake's map. Retain it to check
+	// that recovery never writes another prompt to the committed session.
+	oldHolder := h.holders.holders[old]
+	h.holders.scanHook = func() {
+		h.holders.mu.Lock()
+		h.holders.listHook = func() {
+			// Scan delivers the live Fatal on another goroutine. Force its
+			// asynchronous kill to land before the rejoin's holder census.
+			wstestutil.Wait(t, "rejoined holder kill before census", func() (bool, string) {
+				stops := h.holders.opCount("stop")
+				return stops >= 1, fmt.Sprintf("holder stops=%d", stops)
+			})
+		}
+		h.holders.mu.Unlock()
+	}
+	h.holders.mu.Unlock()
+	h.startAt("http://127.0.0.1:1")
+	fresh := waitDeadACPReplacement(t, h, id, old)
+	prompts := h.holders.acpInputs(fresh, "session/prompt")
+	if len(prompts) != 1 {
+		t.Fatalf("fresh holder prompts=%d, want exactly 1", len(prompts))
+	}
+	if wire := string(prompts[0]); !strings.Contains(wire, "second accepted task with no model output yet") {
+		t.Fatalf("reattached prompt lost accepted input: %s", wire)
+	}
+	h.holders.mu.Lock()
+	oldInputs := append([]string(nil), oldHolder.inputs...)
+	h.holders.mu.Unlock()
+	oldPrompts := 0
+	for _, line := range oldInputs {
+		if jsonAt(json.RawMessage(line), "method") == "session/prompt" {
+			oldPrompts++
+		}
+	}
+	if oldPrompts != 2 {
+		t.Fatalf("old holder prompts=%d, want exactly 2", oldPrompts)
+	}
+	finishDeadACPTurn(t, h, id, fresh, 0)
+}
+
 func TestACPDeadSessionWhileDaemonAbsentRecoversAcceptedInput(t *testing.T) {
 	h, f := deadACPFixture(t)
 	id, old := startDeadACPLead(t, h, f)
