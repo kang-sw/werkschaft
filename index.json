@@ -510,6 +510,9 @@
     "261210-feat-cached-active-implementation-conventions-injection": {
       "registered_at": "2026-12-10T10:46:12Z"
     },
+    "261210-feat-context-bar-morph-and-scoped-telemetry": {
+      "registered_at": "2026-12-10T14:35:01Z"
+    },
     "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
       "registered_at": "2026-12-10T10:46:16Z"
     },
