@@ -122,7 +122,8 @@
   // failures in a row (an older daemon without the route answers 404) it
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
-  function boardStubLoadAll() {
+  // Evicted bodies are demand-only; idle prefetch would churn the LRU forever.
+  function boardStubLoadAll(includeEvicted) {
     var st = stubSession();
     if (st.load) return st.load;
     if (st.fails >= STUB_FAILS) {
@@ -132,7 +133,7 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      if (k !== null && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
+      if (k !== null && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
@@ -146,7 +147,7 @@
       st.load = null; st.fails = 0;
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
-      if (boardStubs().some(function (s) { var k = topicKey(s); return names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
+      if (boardStubs().some(function (s) { var k = topicKey(s); return (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
     }, function () {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
@@ -208,14 +209,14 @@
     var wanted = st.want.delete(t.name);
     st.filled++;
     if (!board || !board.contains(sec)) {
-      if (!sec.hasAttribute("data-overview-live")) { boardStubDocked(sec, node); return true; }
+      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); return true; }
       sec.removeAttribute("data-wb-stub");
-      virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+      virtualInstallStub(t.name, node);
       vpInvVirtual(t.name);
       return sec;
     }
     sec.removeAttribute("data-wb-stub");
-    virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+    virtualInstallStub(t.name, node);
     if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
     return wanted || (anchorSized.bounded && virtualIsNearNode(sec)) ? sec : true;
   }
@@ -329,7 +330,7 @@
     if (!boardStubs().length) return null;
     var st = stubSession();
     if (st.wait) return st.wait;
-    var pending = st.wait = boardStubLoadAll().then(function (n) {
+    var pending = st.wait = boardStubLoadAll(true).then(function (n) {
       return stubCurrent(st, st.gen) ? (n || 0) + stubFlush() : 0;
     });
     pending.then(function () { if (st.wait === pending) st.wait = null; });

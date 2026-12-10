@@ -8,6 +8,7 @@
   var anchorCache = null, anchorUserScroll = 0;
 
   var VIRTUAL_NEAR_DEFAULT = 2, virtualNearSlots = VIRTUAL_NEAR_DEFAULT;
+  var virtualEvictedMeta = new Map();
   var virtualStore = new Map(), virtualExemptSet = new Set(), virtualExemptDirty = new Set(), virtualHydrating = null;
   var virtualStats = { describes: 0, prunes: 0, fullReconciles: 0, deltaReconciles: 0, slotVisits: 0, frameIndexes: 0 };
   var VIRTUAL_ASK_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
@@ -96,6 +97,46 @@
   function virtualHasAskItem(n) {
     return !!(n && n.nodeType === 1 && ((n.matches && n.matches(VIRTUAL_ASK_SEL)) || (n.querySelector && n.querySelector(VIRTUAL_ASK_SEL))));
   }
+  // Map insertion order is recency: collapse, stream stash and fetched stub install.
+  // Protected records may alone exceed the soft cap; never discard their input.
+  function virtualStorePut(k, rec) {
+    virtualStore.delete(k); virtualStore.set(k, rec);
+    if (virtualStore.size <= 20) return;
+    for (var pair of virtualStore) {
+      if (virtualStore.size <= 20) break;
+      var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
+      var roots = (r.children || []).concat(r.stashed ? [r.stashed] : []);
+      if (!sec || virtualIsItemExempt(virtualDescribeNode(sec), sec) || virtualHasAskItem(sec) ||
+          roots.some(function (n) { return virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasHeldFrame(n) || !!n.querySelector(".xterm, .tm-host, [data-max]"))); })) continue;
+      // Only plain scalar trees survive. Reject captures containing nodes or cycles.
+      var history = null;
+      try {
+        var seen = new Set();
+        function scalar(v) {
+          if (v === null || typeof v !== "object") return typeof v !== "function";
+          if (v.nodeType || seen.has(v)) return false;
+          seen.add(v);
+          var ok = Object.keys(v).every(function (x) { return scalar(v[x]); });
+          seen.delete(v); return ok;
+        }
+        if (scalar(r.history)) history = JSON.parse(JSON.stringify(r.history || null));
+      } catch (_) {}
+      virtualEvictedMeta.set(key, { hash: sec.getAttribute("data-th"), scrollTop: r.scrollTop,
+        answers: r.answers, openDetails: r.openDetails, frameH: r.frameH, history: history });
+      virtualStore.delete(key);
+      r.children = r.stashed = null;
+      var head = sec.querySelector(":scope > .tophead");
+      vpSlice.call(sec.childNodes || []).forEach(function (n) { if (n !== head) sec.removeChild(n); });
+      sec.setAttribute("data-wb-virtual", "1"); sec.setAttribute("data-wb-stub", "1");
+      vpInvVirtual(key);
+    }
+  }
+  function virtualInstallStub(k, node) {
+    var meta = virtualEvictedMeta.get(k);
+    virtualEvictedMeta.delete(k);
+    virtualStorePut(k, Object.assign({ scrollTop: 0, history: null, answers: null,
+      frameH: null, openDetails: null }, meta || {}, { children: null, stashed: node }));
+  }
   function virtualCaptureForCollapse(s, cold, preTop) {
     return {
       scrollTop: !cold && typeof preTop === "number" ? preTop : 0, // runs in PUBLISH: no layout read
@@ -122,7 +163,7 @@
       }
     }
     if (!det) return false;
-    virtualStore.set(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
+    virtualStorePut(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
     virtualHoldHeight(s);
     s.setAttribute("data-wb-virtual", "1");
@@ -186,7 +227,7 @@
     if (!live || !inc || !live.hasAttribute("data-wb-virtual") || !anchorSized.bounded || virtualIsNearNode(live)) return false;
     var k = topicKey(live); if (k === null) return false;
     var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
-    var rec = virtualStore.get(k) || { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: null };
+    var rec = virtualStore.get(k) || virtualEvictedMeta.get(k) || { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: null };
     if (closed) {
       if (typeof forgetOpen === "function") {
         forgetOpen(live); forgetOpen(inc);
@@ -211,7 +252,8 @@
     vpSlice.call(inc.childNodes || []).forEach(function (c) { if (c !== newH && virtualHasAskItem(c)) live.appendChild(c.cloneNode(true)); });
     if (typeof fmtTimes === "function") fmtTimes(live);
     rec.stashed = inc.cloneNode(true); rec.children = null;
-    virtualStore.set(k, rec); vpInvVirtual(k);
+    virtualEvictedMeta.delete(k); live.removeAttribute("data-wb-stub");
+    virtualStorePut(k, rec); vpInvVirtual(k);
     return true;
   }
   function virtualTakeCollapsed(k) {
@@ -220,7 +262,7 @@
     virtualStore.delete(k); vpInvVirtual(k);
     return rec;
   }
-  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualStore.delete(k); vpInvVirtual(k); } }
+  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualStore.delete(k); virtualEvictedMeta.delete(k); vpInvVirtual(k); } }
   function virtualHydrate(s, o) {
     if (typeof s === "string") s = virtualFindTopic(s);
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
@@ -322,7 +364,7 @@
     virtualStats.prunes++; anchorCache = null;
     virtualExemptSet.forEach(function (n) { if (!n || !n.isConnected) virtualExemptSet.delete(n); });
     virtualExemptDirty.forEach(function (n) { if (!n || !n.isConnected || !virtualExemptSet.has(n)) virtualExemptDirty.delete(n); });
-    if (!virtualStore.size) return 0;
+    if (!virtualStore.size && !virtualEvictedMeta.size) return 0;
     var p = pKeys instanceof Set ? pKeys : (Array.isArray(pKeys) ? new Set(pKeys) : new Set());
     if (!(pKeys instanceof Set) && !Array.isArray(pKeys)) {
       var b = typeof region === "function" ? region("board") : null;
@@ -332,6 +374,7 @@
     if (doc.querySelectorAll) doc.querySelectorAll(".overview-preview-stage > section.topic[data-topic]").forEach(function (t) { var k = topicKey(t); if (k !== null) p.add(k); });
     var pruned = 0;
     Array.from(virtualStore.keys()).forEach(function (k) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } });
+    virtualEvictedMeta.forEach(function (_, k) { if (!p.has(k)) virtualEvictedMeta.delete(k); });
     return pruned;
   }
   function virtualBatchCollapse(nodes, cold) {
@@ -399,7 +442,7 @@
   function virtualReset() {
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
-    virtualStore = new Map(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
+    virtualStore = new Map(); virtualEvictedMeta.clear(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }
   window.WsBoardVirtual = {
     nearSlots: function (n) { if (typeof n === "number" && n >= 0) { virtualNearSlots = Math.floor(n); virtualReconcile({ full: true }); } return virtualNearSlots; },

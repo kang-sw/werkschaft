@@ -494,13 +494,13 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
     w.runFrame();
     perSlice.push(before - stubsLeft(w));
   }
-  assert.equal(stubsLeft(w), 0, 'every stub filled once the queue drains');
+  assert.ok(w.ctx.virtualStore.size <= 20, 'far bodies obey the LRU cap');
   assert.ok(perSlice.length > 3, `the queue spans frames (${perSlice.join(',')})`);
   assert.ok(perSlice.every(n => n >= 0 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
   assert.ok(reconciles() - r0 <= 1, `far fills reconcile once at the end, not per slice (${reconciles() - r0})`);
   assert.equal(w.calls.parsed.length, 36, 'each body parsed once');
   assert.ok(perSlice.length >= 33 / 3, 'nothing filled twice or skipped');
-  for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || !collapsed(n), true);
+  for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || stub(n) || !collapsed(n), true);
 });
 
 test('a queued stub scrolled near or asked for installs at once without waiting for its slice', async () => {
@@ -518,8 +518,8 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
   // A jump flushes the whole queue: every body is in place when it resolves.
   const left = stubsLeft(w);
   assert.equal(await w.ctx.boardStubWait(), left);
-  assert.equal(stubsLeft(w), 0);
-  assert.equal(w.ctx.boardStubWait(), null);
+  assert.ok(w.ctx.virtualStore.size <= 20);
+  // Evicted stubs may need another demand fetch after the original queue drains.
   w.runFrame(); // the stale frame finds nothing to do
   assert.equal(w.calls.parsed.length, 36);
 });
@@ -533,7 +533,7 @@ test('search flushes queued stubs so their bodies are searchable', async () => {
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a queued stub has no body to search');
   const n = await w.ctx.WsBoardVirtual.hydrateLazySearch();
   assert.ok(n > 0);
-  assert.equal(stubsLeft(w), 0);
+  assert.ok(w.ctx.virtualStore.size <= 20);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
   assert.equal(w.calls.fetches.length, 1);
 });
@@ -552,7 +552,8 @@ test('a stream update to a queued stub wins over its stale queued body', async (
   w.nodes[32].setAttribute('data-th', 'v2');
   while (w.calls.frames.length) w.runFrame();
   assert.equal(w.ctx.WsBoardVirtual.hasStashed('t31'), false, 'no stale body stashed for the replaced topic');
-  assert.equal(revOf(w, w.nodes[30]), 'v2', 'the stashed stream revision mounts, not the queued v1');
+  assert.equal(w.nodes[30].getAttribute('data-th'), 'v2', 'the stream revision wins even if its body is evicted');
+  assert.equal(w.ctx.virtualEvictedMeta.get('t30')?.hash || revOf(w, w.nodes[30]), 'v2');
   assert.equal(revOf(w, fresh), 'v2', 'the replaced topic is left alone');
   assert.equal(stub(w.nodes[32]), true, 'a newer head waits for the stream');
   assert.ok(!w.calls.parsed.includes('t31') && !w.calls.parsed.includes('t32'), 'stale bodies are not even parsed');
@@ -807,4 +808,23 @@ test('yielded settle refreshes an anchor batch expired by the viewport frame bou
   w.runFrame();
   assert.equal(hydrations, 4);
   assert.equal(depth, 0, 'fresh batch closes even when the older token is inert');
+});
+
+test('evicted metadata survives the real topics fetch and install; idle loading skips evicted bodies', async () => {
+  const w = world(names, 8);
+  const meta = {hash:'v1', scrollTop:123, answers:{draft:'text'}, openDetails:[], frameH:{doc:'320px'}, history:[]};
+  w.ctx.virtualEvictedMeta.set('t9', meta);
+  await w.ctx.boardStubLoadAll();
+  await flush();
+  assert.equal(w.calls.fetches.some(url => new URL(url, 'http://x').searchParams.getAll('name').includes('t9')), false);
+  let answers, heights;
+  w.ctx.writeAnswers = (_, value) => { answers = value; };
+  w.ctx.setFrameHeights = (_, value) => { heights = value; };
+  w.ctx.virtualHydrate(w.nodes[9]);
+  await flush();
+  assert.equal(w.ctx.virtualEvictedMeta.has('t9'), false);
+  assert.equal(w.nodes[9].scrollTop, 123);
+  assert.deepEqual(answers, meta.answers);
+  assert.deepEqual(heights, meta.frameH);
+  assert.equal(stub(w.nodes[9]), false, 'far topic may collapse again after restoring');
 });
