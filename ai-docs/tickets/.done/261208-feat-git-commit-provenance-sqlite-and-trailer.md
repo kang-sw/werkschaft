@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fc09379ee6ddb9a7
 sage-review-completeness-reviewed: fc09379ee6ddb9a7
+completed: 2026-12-10
 ---
 
 # Always-on SQLite commit provenance mapping and optional WS-Agent trailer stamping for ws/git.commit
@@ -472,6 +473,49 @@ Depends on Phase 1 (batch lookup).
   harness/model badge on a commit row when a provenance row exists for its
   OID, styled per `dashboard-style.md`; one batch lookup per drawer load.
 
+### Result (fa894a221d) - 2026-12-10
+
+- Landed `7fb1daab5d..fa894a221d`: `wsgit.Commit` and `wsrationale.Record`
+  (and the rationale JSON record) carry an additive `provenance` object,
+  filled only in `internal/mcp` by one batch `ReadCommitProvenance` per
+  `ws/git.log` / `ws/rationale.query` request (`wsgit` and `wsrationale`
+  stay SQLite-free); the generated tool catalog keeps its `@returnsGo`
+  bindings (census 62/27 unchanged). The dashboard Git drawer adds
+  `GitLogCommit.Provenance`, an injected `DaemonOptions.CommitProvenance`
+  lookup (wired in `cmd/ws-mcp/dashboard.go` to the daemon's `doStates` +
+  `wsstate.CloneProjectDir`), one batch lookup per cached drawer page, and a
+  borderless tonal `harness · model` chip (`glProv`, `.gl-prov`) whose title
+  lists tier/effort/playbook/wt/kind/branch; no new i18n strings.
+- Decisions: the shared value type is renamed `wsprovenance.Provenance` to
+  avoid a generated-shape collision with `wsgit.Commit`; the classic
+  `dashboard-git.js` asset is edited in place (not migrated, per
+  `frontend-typescript.md`). Review fix `ad3cd2f3b0` bounds every read:
+  callers carry a 300 ms deadline, a cold read uses a context-aware
+  single-attempt read-only open with a 100 ms busy timeout (ordinary
+  `OpenReadOnly` unchanged), and a held-store read pins a `Conn` and
+  restores `busy_timeout=5000`; on timeout results return unenriched. The
+  existing `TestGitPageBrowser` fixture gained the lock and alert-history
+  services it needed to run locally.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` wsprovenance/wsdostate/wsgit/wsrationale/mcp/
+  wsdashboard/cmd/ws-mcp pass; `go build ./...` pass; read-path,
+  contention, payload, and VM badge tests pass; local Playwright capture
+  (`TestGitPageBrowser`, playwright 1.65.2, cached Chromium) shows the chip
+  on the fixture commit in dark/light × wide/narrow and absent elsewhere.
+  Final gate `go test -count=1 ./...`: 89 packages ok; `internal/mcp` and
+  `internal/wsdashboard` hit the default 10 m timeout and six `cmd/ws-mcp`
+  remote-lock tests failed only on `TempDir` cleanup ("directory not
+  empty") under full-repo load; each package rerun alone passes
+  (`internal/mcp` 950 s, `internal/wsdashboard` 742 s, `cmd/ws-mcp` 377 s).
+  Local Mac `-race` (w5090 skipped): wsprovenance, wsdostate, wsstate,
+  wsgit, wsrationale, wsconfig, wsconfigservice, wsi18n full packages pass;
+  targeted `-race -run` on mcp (provenance/commit/merge/log/rationale/
+  playbook/agent-record/do-state/return-shape), wsagent, and wsdashboard
+  (`Git|Provenance|AgentRecord`) pass, with one `TestImplMergeReleaseAcknowledgement`
+  failure caused by a `git rev-parse` subprocess segfault that passed on
+  rerun; 0 race reports. Warnings: 0. Review (lite + performance): lite clean;
+  one performance Important (unbounded read open/query) fixed.
+
 ## Verification
 
 - **Phase 1**
@@ -540,3 +584,8 @@ Depends on Phase 1 (batch lookup).
   - `D:/sys_lock.sh remote w5090 parallel-run <who> <min> --sync '<wt>' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && go test -short ./internal/wsdostate/... ./internal/wsgit/... ./internal/wsrationale/... ./internal/wsagent/... ./internal/wsconfig/... ./internal/wsi18n/...'`
   - `... go test -short -run 'Git|Rationale|Followups|Config|Provenance' ./internal/mcp/... ./internal/wsdashboard/...'`
   - Final gate: `... go test ./...` once.
+
+
+## Resolution (2026-12-10)
+
+Provenance is captured into SQLite on every ws/git.commit and ws/git.merge, stamped as an optional WS-Agent: trailer, and surfaced in ws/git.log, ws/rationale.query, and the dashboard Git drawer.
