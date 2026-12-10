@@ -158,7 +158,9 @@ func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
 				windowWriter(t, s, func() error { s.limits.Retention += time.Hour; return nil })
 				flush(t, s)
 			} else {
-				// An inventory change in another session reopens the stall.
+				// A new session has no cached metadata, so its first inventory
+				// change may create candidates. DeleteSession then rearms through
+				// removeSession/forgetRing.
 				mustAppend(t, s, sourced("other", 1, wsaudit.KindToolResult))
 				flush(t, s)
 				start = retentionPassCount(t, s)
@@ -194,6 +196,18 @@ func TestRetentionStallAgeDeadlineFromFakeClock(t *testing.T) {
 		return nil
 	})
 	clock.Advance(due.Sub(clock.Now()) - time.Nanosecond)
+	flush(t, s) // the jump crosses the safety backoff, but not the age deadline
+	assertRetentionPassDelta(t, s, start, 1)
+	if raw, zip := retentionHasSeq(s, "past", 1); raw || !zip {
+		t.Fatal("backoff evicted the archive at exact age equality")
+	}
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(due) {
+			return fmt.Errorf("backoff did not re-latch the same age deadline")
+		}
+		return nil
+	})
+	start = retentionPassCount(t, s)
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 0) // exact age equality is retained
 	clock.Advance(time.Nanosecond)
