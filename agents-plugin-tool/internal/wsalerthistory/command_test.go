@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestAlertCommandMigrationCASRecoveryAndLegacyWriter(t *testing.T) {
@@ -157,5 +158,123 @@ func TestAlertCommandRevisionRollbackConversionAndRestart(t *testing.T) {
 	reopened := openTest(t, path)
 	if got := reopened.Snapshot().Entries[0].Command; got.Revision != lost.Revision {
 		t.Fatalf("recovery revision was not durable: %+v", got)
+	}
+}
+
+func TestAlertCommandWindowLegacyMigrations(t *testing.T) {
+	for _, extended := range []bool{false, true} {
+		t.Run(map[bool]string{false: "original-schema", true: "command-schema"}[extended], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), StoreName)
+			db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Exec(schema); err != nil {
+				t.Fatal(err)
+			}
+			if extended {
+				// Exact pre-window extensions; using ensureExtensions here would hide
+				// failures to migrate an already extended schema-v1 database.
+				for _, col := range []string{"cmd_json TEXT NOT NULL DEFAULT ''", "cmd_status TEXT NOT NULL DEFAULT ''", "cmd_exec_id TEXT NOT NULL DEFAULT ''", "cmd_exit_code INTEGER", "cmd_error TEXT NOT NULL DEFAULT ''", "cmd_executed_at TEXT NOT NULL DEFAULT ''", "open_gen INTEGER NOT NULL DEFAULT 0", "worktree_root TEXT NOT NULL DEFAULT ''"} {
+					if _, err = db.Exec("ALTER TABLE alert_history ADD COLUMN " + col); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err = db.Exec("INSERT INTO alert_history (alert_id,kind,urgency,reply_id,title,created_at) VALUES ('legacy','call_user','normal','lead','Request',?)", epoch.Format(time.RFC3339Nano)); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				s := openTest(t, path, WithClock(func() time.Time { return epoch }))
+				e, ok := s.Lookup("legacy")
+				if !ok || e.DispatchedDaemonEpoch != "" || e.DispatchedCompactionCount != -1 {
+					t.Fatalf("reopen %d: %+v found=%v", i, e, ok)
+				}
+				var version int
+				if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+					t.Fatal(version, err)
+				}
+				if err = s.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestAlertCommandWindowPersistenceAndRAMLookups(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StoreName)
+	now := epoch
+	s := openTest(t, path, WithClock(func() time.Time { return now }))
+	for _, tc := range []struct {
+		id, epoch   string
+		count, want int
+	}{
+		{"window", "daemon", 7, 7}, {"zero", "daemon", 0, 0}, {"unavailable", "daemon", -1, -1}, {"normalize", "", 91, -1},
+	} {
+		e := recordTest(t, s, Entry{AlertID: tc.id, Kind: KindCallUser, ReplyID: "lead", DispatchedDaemonEpoch: tc.epoch, DispatchedCompactionCount: tc.count, Command: &Command{Label: "Run", Line: "true", Status: "pending"}})
+		if e.DispatchedCompactionCount != tc.want {
+			t.Fatal(e)
+		}
+	}
+	if _, err := s.ClaimCommand("window"); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Ops()
+	if _, err := s.UpdateCommandExec("window", "exec-window"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Ops() != before {
+		t.Fatal("conversion wrote SQLite")
+	}
+	// Holding the writer lock proves these readers use the published snapshot.
+	s.mu.Lock()
+	found, ok := s.CommandByExec("exec-window")
+	lookup, hit := s.Lookup("window")
+	_, empty := s.CommandByExec("")
+	_, unknown := s.CommandByExec("unknown")
+	_, missing := s.Lookup("unknown")
+	s.mu.Unlock()
+	if !ok || !hit || empty || unknown || missing || found.Command.ExecID != "exec-window" || lookup.DispatchedCompactionCount != 7 || s.Ops() != before {
+		t.Fatal(found, lookup, ok, hit, empty, unknown, missing)
+	}
+	found.Command.Label = "changed"
+	reread, _ := s.CommandByExec("exec-window")
+	if reread.Command.Label != "Run" {
+		t.Fatal("lookup aliases published command")
+	}
+	zero := 0
+	if _, err := s.CompleteCommand("window", Command{Status: "succeeded", ExecID: "exec-window", ExitCode: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, path, WithClock(func() time.Time { return now }))
+	for _, tc := range []struct {
+		id, epoch string
+		count     int
+	}{{"window", "daemon", 7}, {"zero", "daemon", 0}, {"unavailable", "daemon", -1}, {"normalize", "", -1}} {
+		e, ok := s.Lookup(tc.id)
+		if !ok || e.DispatchedDaemonEpoch != tc.epoch || e.DispatchedCompactionCount != tc.count {
+			t.Fatal(e, ok)
+		}
+	}
+	before = s.Ops()
+	if e, ok := s.CommandByExec("exec-window"); !ok || e.Command.Status != "succeeded" {
+		t.Fatal(e, ok)
+	}
+	now = now.Add(Retention + time.Second)
+	if _, ok := s.Lookup("window"); ok {
+		t.Fatal("expired alert found")
+	}
+	if _, ok := s.CommandByExec("exec-window"); ok {
+		t.Fatal("expired command found")
+	}
+	if s.Ops() != before {
+		t.Fatal("reads changed Ops")
 	}
 }
