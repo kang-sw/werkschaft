@@ -485,3 +485,52 @@ func TestFetchDestination(t *testing.T) {
 		t.Fatal("accepted inner symlink")
 	}
 }
+
+func TestFetchDestRootForms(t *testing.T) {
+	for dest, want := range map[string]string{
+		".":             "",
+		"./":            "",
+		"copies":        "copies",
+		"copies/nested": "copies/nested",
+		"a/..":          "a/..",
+		"..":            "..",
+		"/.":            "/.",
+		`\.`:            `\.`,
+	} {
+		if got := NormalizeFetchDest(dest); got != want {
+			t.Fatalf("NormalizeFetchDest(%q) = %q, want %q", dest, got, want)
+		}
+	}
+	for _, dest := range []string{".", "./"} {
+		if err := ValidateFetchDest("builder", []string{"out"}, dest); err != nil {
+			t.Fatalf("ValidateFetchDest(%q): %v", dest, err)
+		}
+	}
+	for _, dest := range []string{"..", "a/..", "/.", `\.`, "./../x"} {
+		if err := ValidateFetchDest("builder", []string{"out"}, dest); err == nil {
+			t.Fatalf("accepted %q", dest)
+		}
+	}
+	if err := ValidateFetchDest("", nil, "."); err == nil || !strings.Contains(err.Error(), "requires") {
+		t.Fatalf("dot without profile: %v", err)
+	}
+	if err := ValidateFetchDest("builder", nil, "."); err == nil || !strings.Contains(err.Error(), "requires") {
+		t.Fatalf("dot without fetch paths: %v", err)
+	}
+}
+
+func TestFetchDestinationRootExtracts(t *testing.T) {
+	local, remote := t.TempDir(), t.TempDir()
+	putSync(t, remote, "build/file", "new")
+	f := newSyncFixture(t, remote)
+	for _, dest := range []string{".", "./"} {
+		status := FetchPathsStatusTo(f.ctx, f, local, []string{"build/file"}, dest)
+		if status.Error != "" || status.Dest != "" {
+			t.Fatalf("%q: %+v", dest, status)
+		}
+		got, err := os.ReadFile(filepath.Join(local, "build/file"))
+		if err != nil || string(got) != "new" {
+			t.Fatalf("%q: %q %v", dest, got, err)
+		}
+	}
+}

@@ -16,6 +16,7 @@ func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
 	if err := wslockremote.ValidateFetchDest(spec.Profile, spec.Fetch, spec.FetchDest); err != nil {
 		return err
 	}
+	spec.FetchDest = wslockremote.NormalizeFetchDest(spec.FetchDest)
 	if err := wslockremote.ValidateExcludes(spec.SyncExcludes); err != nil {
 		return fmt.Errorf("sync_excludes: %w", err)
 	}

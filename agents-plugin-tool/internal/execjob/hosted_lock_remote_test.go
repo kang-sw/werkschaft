@@ -172,6 +172,34 @@ func TestHostedRemoteLockHold(t *testing.T) {
 	fx.holders.exit(v.HolderID, 0)
 }
 
+func TestHostedPrepareLockEtaHint(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	_, err := fx.h.prepareLock(&HostedLaunch{Lock: &LockSpec{ETA: "5-15 minutes"}})
+	if err == nil || !strings.Contains(err.Error(), "invalid eta") || !strings.Contains(err.Error(), `expected a Go duration like "15m" or "1h30m"`) {
+		t.Fatalf("eta error = %v", err)
+	}
+}
+
+func TestHostedPrepareLockFetchDestRoot(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	for _, dest := range []string{".", "./"} {
+		launch := &HostedLaunch{Lock: &LockSpec{Profile: "builder", Fetch: []string{"out"}, FetchDest: dest, TimeoutSet: true}}
+		if _, err := fx.h.prepareLock(launch); err != nil {
+			t.Fatalf("%q: %v", dest, err)
+		}
+		if launch.Lock.FetchDest != "" {
+			t.Fatalf("%q normalized to %q", dest, launch.Lock.FetchDest)
+		}
+	}
+	if _, err := fx.h.prepareLock(&HostedLaunch{Lock: &LockSpec{FetchDest: "."}}); err == nil {
+		t.Fatal("fetch_dest . without profile and fetch paths accepted")
+	}
+}
+
 func TestHostedRemoteLockInvalidHold(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	defer fx.h.Close()

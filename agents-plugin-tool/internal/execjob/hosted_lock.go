@@ -79,6 +79,7 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	if err := wslockremote.ValidateFetchDest(spec.Profile, spec.Fetch, spec.FetchDest); err != nil {
 		return "", err
 	}
+	spec.FetchDest = wslockremote.NormalizeFetchDest(spec.FetchDest)
 	switch spec.Mode {
 	case "", wslockremote.ModeRun:
 	case wslockremote.ModeHold:
@@ -127,7 +128,7 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	}
 	if spec.ETA != "" {
 		if _, err := time.ParseDuration(spec.ETA); err != nil {
-			return "", fmt.Errorf("exec.locked: invalid eta: %w", err)
+			return "", fmt.Errorf("exec.locked: invalid eta %q: expected a Go duration like \"15m\" or \"1h30m\" (%w)", spec.ETA, err)
 		}
 	}
 	if spec.Profile != "" {

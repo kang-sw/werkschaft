@@ -476,4 +476,69 @@ func TestLockRemoteFetchDestValidation(t *testing.T) {
 			t.Fatalf("%q: %v", dest, err)
 		}
 	}
+	// "." still needs a profile's fetch paths like any named destination.
+	opts := lockControllerOptions{Remote: lockRemoteOptions{Profile: "builder", FetchDest: "."}}
+	if _, _, err := prepareLockRemote(&opts); err == nil || !strings.Contains(err.Error(), "fetch_dest") {
+		t.Fatalf("dot: %v", err)
+	}
+	f := newControllerFixture(t)
+	for _, dest := range []string{".", "./"} {
+		opts := f.opts
+		opts.Remote.Fetch = []string{"tree"}
+		opts.Remote.FetchDest = dest
+		if _, _, err := prepareLockRemote(&opts); err != nil {
+			t.Fatalf("%q: %v", dest, err)
+		}
+		if opts.Remote.FetchDest != "" {
+			t.Fatalf("%q normalized to %q", dest, opts.Remote.FetchDest)
+		}
+	}
+}
+
+func TestLockRemoteProjectDefault(t *testing.T) {
+	f := newControllerFixture(t)
+	// A plain folder defaults to its own basename; whitespace is empty like unset.
+	for _, project := range []string{"", "   "} {
+		opts := f.opts
+		opts.Remote.Project = project
+		if _, _, err := prepareLockRemote(&opts); err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Base(f.work); opts.Remote.Project != want {
+			t.Fatalf("project = %q, want %q", opts.Remote.Project, want)
+		}
+	}
+	// A repository subdirectory and a linked worktree both default to the git
+	// common-root basename, sharing the repository's remote cache.
+	repoDir := wstestutil.CanonicalTempDir(t)
+	repo := filepath.Join(repoDir, "repo-main")
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init", "-q")
+	controllerPut(t, filepath.Join(repo, "seed.txt"), "seed\n")
+	runGit(t, repo, "add", "seed.txt")
+	runGit(t, repo, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "seed")
+	linked := filepath.Join(repoDir, "linked-worktree")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "wt-branch", linked)
+	for _, worktree := range []string{filepath.Join(repo, "sub"), linked} {
+		opts := f.opts
+		opts.Remote.Project = ""
+		opts.Remote.Worktree = worktree
+		if _, _, err := prepareLockRemote(&opts); err != nil {
+			t.Fatalf("%s: %v", worktree, err)
+		}
+		if opts.Remote.Project != "repo-main" {
+			t.Fatalf("%s project = %q, want repo-main", worktree, opts.Remote.Project)
+		}
+	}
+	// An explicit --project override stays intact.
+	opts := f.opts
+	opts.Remote.Project = "Explicit.Project"
+	if _, _, err := prepareLockRemote(&opts); err != nil {
+		t.Fatal(err)
+	}
+	if opts.Remote.Project != "Explicit.Project" {
+		t.Fatalf("override mutated: %q", opts.Remote.Project)
+	}
 }

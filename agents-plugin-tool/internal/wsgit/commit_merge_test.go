@@ -170,7 +170,7 @@ func TestCommitMergeRefusesUnapprovedStaging(t *testing.T) {
 			if err := os.Remove(f.mergeFile(t)); err != nil {
 				t.Fatal(err)
 			}
-		}, "MERGE_HEAD"},
+		}, "unstage the unrelated path"},
 		{"invalid merge state", func(t *testing.T, f commitMergeFixture) {
 			if err := os.WriteFile(f.mergeFile(t), []byte("not a commit\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -195,7 +195,7 @@ func TestCommitMergeRefusesUnapprovedStaging(t *testing.T) {
 			mergeBefore, mergeErr := os.ReadFile(f.mergeFile(t))
 			_, err := (Client{}).Commit(context.Background(), f.root, f.opts())
 			if err == nil || !strings.Contains(err.Error(), test.want) ||
-				(!strings.Contains(err.Error(), "existing paths grant") && !strings.Contains(err.Error(), "adding them to paths")) {
+				(!strings.Contains(err.Error(), "existing paths grant") && !strings.Contains(err.Error(), "adding them to paths") && !strings.Contains(err.Error(), "include it in paths")) {
 				t.Fatalf("error = %v, want %q and explicit recovery", err, test.want)
 			}
 			if after := strings.TrimSpace(string(sparseTestRunGitOutput(t, f.root, "rev-parse", "HEAD"))); after != f.ours {

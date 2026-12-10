@@ -131,6 +131,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 	if err := wslockremote.ValidateFetchDest(profile, paths["fetch_paths"], fetchDest); err != nil {
 		return nil, err
 	}
+	fetchDest = wslockremote.NormalizeFetchDest(fetchDest)
 	lane, _ := args["lane"].(string)
 	lane, err = wslock.NormalizeLane(lane)
 	if err != nil {
@@ -139,7 +140,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 	eta, _ := args["eta"].(string)
 	if _, present := args["eta"]; present {
 		if _, err := time.ParseDuration(eta); err != nil {
-			return nil, fmt.Errorf("exec.locked: invalid eta: %w", err)
+			return nil, fmt.Errorf("exec.locked: invalid eta %q: expected a Go duration like \"15m\" or \"1h30m\" (%w)", eta, err)
 		}
 	}
 	var exclusive bool

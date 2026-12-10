@@ -3,6 +3,7 @@ package wsgit
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -136,6 +137,11 @@ func admitMergeStaging(ctx context.Context, runner Runner, root string, grant []
 	return admitted, pins, nil
 }
 
+// errNoMergeInProgress marks a checkout whose MERGE_HEAD is absent: an
+// unrelated staged path then has no merge admission to appeal to, so the
+// caller must resolve the path directly instead of reading merge machinery.
+var errNoMergeInProgress = errors.New("no merge in progress")
+
 func readCommitMergePins(ctx context.Context, runner Runner, root string) (*commitMergePins, error) {
 	out, err := runner.RunGit(ctx, root, "rev-parse", "--git-path", "MERGE_HEAD")
 	if err != nil {
@@ -150,6 +156,9 @@ func readCommitMergePins(ctx context.Context, runner Runner, root string) (*comm
 	}
 	raw, err := os.ReadFile(mergeFile)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errNoMergeInProgress
+		}
 		return nil, fmt.Errorf("cannot read MERGE_HEAD: %w", err)
 	}
 	heads := strings.Fields(string(raw))
