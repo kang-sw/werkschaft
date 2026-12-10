@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,7 +121,7 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 	}
 	e, ok := tools[c.Name]
 	if !ok {
-		return CallResult{Text: "Error: unknown tool " + c.Name}, true
+		return CallResult{Text: unknownToolError(tools, c)}, true
 	}
 	args := json.RawMessage(c.Arguments)
 	if strings.TrimSpace(c.Arguments) == "" {
@@ -176,4 +177,53 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 		return CallResult{Text: "Error: the connection to ws failed while this call ran, so it may or may not have taken effect. It was not run again; check the current state before repeating it."}, true
 	}
 	return CallResult{Text: "Error: " + err.Error()}, true
+}
+
+// unknownToolError answers a native call to a tool that is not registered.
+// When the call is a dotted ws.<name> and a do tool is registered, that name
+// is catalog script syntax rather than a native tool, so the error names the
+// do tool and steers the model to its code parameter. Any other miss keeps
+// the bare error unchanged.
+func unknownToolError(tools map[string]toolEntry, c functionCall) string {
+	base := "Error: unknown tool " + c.Name
+	if !strings.HasPrefix(c.Name, "ws.") {
+		return base
+	}
+	if name, ok := doToolKey(tools); ok {
+		return base + " — dotted ws.<name> names are catalog script syntax, not native tools; call them inside the " + name + " tool's code parameter instead."
+	}
+	return base
+}
+
+// doToolKey returns the model-facing key of the session's registered do tool.
+// Hosts spell the do tool several ways (do, ws.do, ws/do, ws_do, mcp__ws__do),
+// so both the key and the daemon-side name are recognized. Keys are scanned in
+// sorted order so the answer never depends on Go map iteration order.
+func doToolKey(tools map[string]toolEntry) (string, bool) {
+	names := make([]string, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if isDoTool(name) || isDoTool(tools[name].ws) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// isDoTool reports whether a ws-side or model-facing tool name spells the do
+// tool. Separators are normalized and a leading namespace is stripped before
+// the tool's own name is compared, so do, ws.do, ws/do, ws_do and mcp__ws__do
+// all match.
+func isDoTool(name string) bool {
+	n := strings.NewReplacer(".", "_", "/", "_").Replace(name)
+	for _, prefix := range []string{"mcp__ws__", "mcp_ws_", "ws__", "ws_"} {
+		if rest, ok := strings.CutPrefix(n, prefix); ok {
+			n = rest
+			break
+		}
+	}
+	return n == "do"
 }
