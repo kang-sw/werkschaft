@@ -549,7 +549,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T09:41:14Z"
+        "touched_at": "2026-12-10T09:42:56Z",
+        "impl": {
+          "branch": "impl/develop/ashes-geek-dash"
+        }
       }
     },
     "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
