@@ -153,9 +153,10 @@ func (a *Agent) ApproveOutsideFileCall(ctx context.Context, call wsfs.FileCall, 
 		return errors.New("no matching file call is waiting for approval")
 	}
 	active.approving = true
-	// A pre-dispatch reask retains its pending marker only until permitMutation
-	// writes dispatch and returns explicit=true. After that, the outside prompt
-	// needs its own pending marker so a restart while waiting re-asks the call.
+	// A deferred direct workdir-write call keeps explicit=false, so its
+	// reask still has a pending marker. If authority changed before admission,
+	// a pre-dispatch permitMutation may already have written dispatch and set
+	// explicit=true; then this prompt needs a fresh pending marker for recovery.
 	// Inner calls are never replayed, even when the outer script was a reask.
 	reask := call.Outer == nil && active.reask && !active.explicit
 	a.mutationMu.Unlock()
