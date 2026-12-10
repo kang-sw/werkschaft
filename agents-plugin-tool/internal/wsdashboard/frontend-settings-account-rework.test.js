@@ -1859,3 +1859,49 @@ test("Default login refresh routes through harness-auth on every harness, with f
   assert.ok(!slotStarts().some(c => c.body.slot_id === "default"), "Default refresh never goes through slots/sign-in/start");
   controller.destroy();
 });
+
+test('Managed slot named new stays distinct from the add-account picker', async () => {
+  for (const harness of ['claude', 'codex']) {
+    const status = {
+      loopback_peer: true, local_keys: [], voice_keys: {},
+      slots: { [harness]: [
+        { id: 'default', label: 'Default', active: true },
+        { id: 'new', label: 'Existing new', managed: true }
+      ] },
+      slot_login_modes: { [harness]: ['browser', 'device_auth'] },
+      slot_sign_in: { state: 'idle' }, harness_auth: []
+    };
+    const env = makeAccountEnv({ fakeTimers: true, onFetch: async (url) => ({
+      ok: true, status: 200,
+      json: async () => url === '/api/account/status' ? status : { state: 'idle' }
+    }) });
+    const controller = env.win.WsSettingsAccount.create({
+      el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+      request: async () => ({ entries: [] }), showTiers: () => {}, onChange: () => {},
+      endpointSpec: { label: 'l', description: 'd' }
+    });
+    env.doc.body.append(controller.panel);
+    await controller.refreshStatus();
+    const card = () => controller.panel.querySelector('[data-account-row="slots-' + harness + '"]');
+    card().querySelector('[data-slot-refresh="new"]').click();
+    let picker = card().querySelector('[data-slot-reauth-picker="new"]');
+    assert.ok(picker);
+    assert.equal(picker.parentNode.children.indexOf(picker),
+      picker.parentNode.children.indexOf(card().querySelector('[data-slot-id="new"]')) + 1);
+    assert.equal(card().querySelector('[data-slot-add-picker]'), null);
+    picker.querySelector('[data-reauth-mode="device_auth"]').click();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(env.fetchCalls.filter(c => c.url === '/api/account/slots/sign-in/start').at(-1).body,
+      { harness, slot_id: 'new', mode: 'device_auth', reauth: true });
+
+    card().querySelector('[data-slot-add-new]').click();
+    picker = card().querySelector('[data-slot-add-picker]');
+    assert.ok(picker);
+    assert.equal(card().querySelector('[data-slot-reauth-picker]'), null);
+    picker.querySelector('[data-reauth-mode="browser"]').click();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(env.fetchCalls.filter(c => c.url === '/api/account/slots/sign-in/start').at(-1).body,
+      { harness, mode: 'browser' });
+    controller.destroy();
+  }
+});
