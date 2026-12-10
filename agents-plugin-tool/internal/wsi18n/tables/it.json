@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Limite rigido per l’unione (byte)",
   "js.settings.key.git.merge_size_hard_lines.description": "Avverte quando viene modificato un file con almeno queste righe. Zero disattiva il limite.",
   "js.settings.key.git.merge_size_hard_lines.label": "Limite rigido per l’unione",
+  "js.settings.key.git.commit_provenance.label": "Trailer di provenienza del commit",
+  "js.settings.key.git.commit_provenance.description": "Controlla solo i trailer del messaggio. off non scrive nulla; commit aggiunge un trailer WS-Agent: (ambiente, modello, sforzo, livello, procedura, hash dell’albero di lavoro) ai commit di ws/git.commit; all contrassegna anche i commit di ws/git.merge. La registrazione locale della provenienza è sempre attiva.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Avverte quando l’unione porta un file a questo numero di byte o più (40960 = 40 KiB). Zero disattiva il limite.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Limite flessibile per l’unione (byte)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avverte quando l’unione porta un file oltre questo numero di righe. Zero disattiva il limite.",

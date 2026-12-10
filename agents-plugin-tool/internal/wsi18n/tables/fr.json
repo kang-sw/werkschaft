@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Limite stricte de taille de fusion (octets)",
   "js.settings.key.git.merge_size_hard_lines.description": "Avertit pour tout fichier modifié qui atteint ce nombre de lignes. Zéro désactive la limite.",
   "js.settings.key.git.merge_size_hard_lines.label": "Limite stricte de taille de fusion",
+  "js.settings.key.git.commit_provenance.label": "Métadonnées de provenance du commit",
+  "js.settings.key.git.commit_provenance.description": "Contrôle uniquement les métadonnées en fin de message. off n’écrit rien ; commit ajoute une ligne WS-Agent: (environnement, modèle, effort, niveau, procédure, empreinte de l’arbre de travail) aux commits de ws/git.commit ; all marque aussi les commits de ws/git.merge. L’enregistrement local de provenance reste toujours actif.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Avertit lorsqu’une fusion amène un fichier source à ce nombre d’octets ou plus (40960 = 40 KiB). Zéro désactive la limite.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Limite souple de taille de fusion (octets)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avertit lorsqu’une fusion dépasse ce nombre de lignes. Zéro désactive la limite.",

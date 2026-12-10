@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "マージサイズのハード制限 (バイト)",
   "js.settings.key.git.merge_size_hard_lines.description": "この行数以上のファイルの変更を警告します。0 で無効です。",
   "js.settings.key.git.merge_size_hard_lines.label": "マージサイズのハード制限",
+  "js.settings.key.git.commit_provenance.label": "コミット来歴トレーラー",
+  "js.settings.key.git.commit_provenance.description": "メッセージのトレーラーのみを制御します。offは何も書き込まず、commitはws/git.commitのコミットにWS-Agent:トレーラー（ハーネス、モデル、推論強度、ティア、プレイブック、ワークツリーハッシュ）を追加し、allはws/git.mergeのコミットにも追加します。ローカルの来歴記録は常に有効です。",
   "js.settings.key.git.merge_size_soft_bytes.description": "マージでファイルがこのバイト数以上になると警告します (40960 = 40 KiB)。0 で無効です。",
   "js.settings.key.git.merge_size_soft_bytes.label": "マージサイズのソフト制限 (バイト)",
   "js.settings.key.git.merge_size_soft_lines.description": "マージでファイルがこの行数を超えると警告します。0 で無効です。",

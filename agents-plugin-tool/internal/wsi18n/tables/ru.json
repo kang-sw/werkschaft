@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Жёсткое ограничение размера при слиянии (байты)",
   "js.settings.key.git.merge_size_hard_lines.description": "Предупреждает об изменении файлов с таким числом строк или больше. Ноль отключает ограничение.",
   "js.settings.key.git.merge_size_hard_lines.label": "Жёсткое ограничение размера при слиянии",
+  "js.settings.key.git.commit_provenance.label": "Трейлер происхождения коммита",
+  "js.settings.key.git.commit_provenance.description": "Управляет только трейлерами сообщений. off ничего не записывает; commit добавляет трейлер WS-Agent: (среда, модель, усилие рассуждения, уровень, сценарий, хеш рабочего дерева) к коммитам ws/git.commit; all также помечает коммиты ws/git.merge. Локальная запись происхождения всегда включена.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Предупреждает, если слияние доводит файл до этого числа байт или больше (40960 = 40 KiB). Ноль отключает ограничение.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Мягкое ограничение размера при слиянии (байты)",
   "js.settings.key.git.merge_size_soft_lines.description": "Предупреждает, если слияние увеличивает файл свыше этого числа строк. Ноль отключает ограничение.",

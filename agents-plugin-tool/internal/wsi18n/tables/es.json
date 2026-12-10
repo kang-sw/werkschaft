@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Límite estricto de tamaño de fusión (bytes)",
   "js.settings.key.git.merge_size_hard_lines.description": "Avisa al cambiar archivos que alcanzan este número de líneas. Cero desactiva el límite.",
   "js.settings.key.git.merge_size_hard_lines.label": "Límite estricto de tamaño de fusión",
+  "js.settings.key.git.commit_provenance.label": "Tráiler de procedencia del commit",
+  "js.settings.key.git.commit_provenance.description": "Controla solo los tráileres del mensaje. off no escribe nada; commit añade un tráiler WS-Agent: (entorno, modelo, esfuerzo, nivel, procedimiento, hash del árbol de trabajo) a los commits de ws/git.commit; all también marca los commits de ws/git.merge. El registro local de procedencia siempre está activo.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Avisa si una fusión lleva un archivo fuente a este número de bytes o más (40960 = 40 KiB). Cero desactiva el límite.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Límite flexible de tamaño de fusión (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avisa si una fusión supera este número de líneas. Cero desactiva el límite.",

@@ -4433,6 +4433,8 @@
   "js.settings.key.git.merge_size_hard_bytes.label": "Merge size hard limit (bytes)",
   "js.settings.key.git.merge_size_hard_lines.description": "Warn on changes to files at or above this line count. Zero disables the limit.",
   "js.settings.key.git.merge_size_hard_lines.label": "Merge size hard limit",
+  "js.settings.key.git.commit_provenance.label": "Commit provenance trailer",
+  "js.settings.key.git.commit_provenance.description": "Controls message trailers only. off writes nothing; commit appends a WS-Agent: trailer (harness, model, effort, tier, playbook, worktree hash) to ws/git.commit commits; all also stamps ws/git.merge commits. Local provenance recording is always on.",
   "js.settings.key.git.merge_size_soft_bytes.description": "Warn if a merge pushes a source file to this many bytes or more (40960 = 40 KiB). Zero disables the limit.",
   "js.settings.key.git.merge_size_soft_bytes.label": "Merge size soft limit (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Warn if a merge pushes a source file above this line count. Zero disables the limit.",
