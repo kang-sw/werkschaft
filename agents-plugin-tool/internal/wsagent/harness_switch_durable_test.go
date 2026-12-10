@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -269,6 +270,91 @@ func TestSwitchHarnessDurableStartFailureRevokesRetiredToken(t *testing.T) {
 	resumed, _, _ := env.claude.snapshot()
 	if len(resumed) != len(starts)+1 || resumed[len(resumed)-1].SessionID != before.SessionID {
 		t.Fatal("failed launch did not lazily recover the source")
+	}
+}
+
+func TestSwitchHarnessDurableReplacementTokenLifecycle(t *testing.T) {
+	for _, sourceWerk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("werk_source=%v", sourceWerk), func(t *testing.T) {
+			env, _, durable := newDurableSwitchEnv(t)
+			id, c, target := durableSwitchSource(t, env, sourceWerk)
+			sourceToken := c.record().MCPToken
+			if sourceWerk {
+				spec, _ := durable.last(t)
+				sourceToken = spec.MCPSession.Token
+			}
+			if sourceToken == "" {
+				t.Fatal("source MCP token is empty")
+			}
+			_, sourceVoid, ok := env.runner.ResolveMCPToken(sourceToken)
+			if !ok {
+				t.Fatal("source MCP token is not live")
+			}
+
+			if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err != nil {
+				t.Fatal(err)
+			}
+			var targetToken string
+			if target == BackendWerk {
+				spec, _ := durable.last(t)
+				targetToken = spec.MCPSession.Token
+			} else {
+				starts, _, _ := env.codex.snapshot()
+				spec := starts[len(starts)-1]
+				spec.MCPSession.Started(nil, 5002)
+				targetToken = spec.MCPSession.Token
+			}
+			if targetToken == "" {
+				t.Fatal("replacement MCP token is empty")
+			}
+			if _, _, ok := env.runner.ResolveMCPToken(targetToken); !ok {
+				t.Fatal("replacement MCP token is not live")
+			}
+			if !isClosed(sourceVoid) {
+				t.Fatal("retired source MCP token stayed live")
+			}
+			if _, _, ok := env.runner.ResolveMCPToken(sourceToken); ok {
+				t.Fatal("retired source MCP token still resolves")
+			}
+		})
+	}
+}
+
+func TestSwitchHarnessDurablePostTransferRecordUpdate(t *testing.T) {
+	for _, targetWerk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("werk_target=%v", targetWerk), func(t *testing.T) {
+			env, store, _ := newDurableSwitchEnv(t)
+			id, _, target := durableSwitchSource(t, env, !targetWerk)
+			if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err != nil {
+				t.Fatal(err)
+			}
+			commonBefore := switchCommonRecord(t, store, id)
+			const label = "post-transfer durable update"
+			c := env.runner.conv(id)
+			if err := c.update(func(rec *Record) { rec.Label = label }); err != nil {
+				t.Fatal(err)
+			}
+			common := switchCommonRecord(t, store, id)
+			private, present := switchPrivateRecord(t, store, id)
+			if targetWerk {
+				if !present || private.Label != label {
+					t.Fatalf("Werk private record did not receive update: present=%v record=%+v", present, private)
+				}
+				if !reflect.DeepEqual(common, commonBefore) {
+					t.Fatal("Werk update changed the handed-off common projection")
+				}
+			} else {
+				if present || common.Label != label {
+					t.Fatalf("external common record did not receive update: present=%v record=%+v", present, common)
+				}
+			}
+
+			restartSwitchRunner(t, env, store)
+			got := env.runner.conv(id).record()
+			if got.Backend != target || got.Label != label {
+				t.Fatalf("post-transfer update did not survive restart: %+v", got)
+			}
+		})
 	}
 }
 

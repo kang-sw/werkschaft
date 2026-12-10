@@ -354,6 +354,61 @@ func TestSwitchHarnessDurableFenceFirst(t *testing.T) {
 	}
 }
 
+func TestSwitchHarnessDurableRollbackPersistsDeferredRecordUpdate(t *testing.T) {
+	for _, sourceWerk := range []bool{true, false} {
+		t.Run(fmt.Sprintf("werk_source=%v", sourceWerk), func(t *testing.T) {
+			env, store, durable := newDurableSwitchEnv(t)
+			id, c, target := durableSwitchSource(t, env, sourceWerk)
+			c.flushRecord()
+			before := c.record()
+			commonBefore := switchCommonRecord(t, store, id)
+			const label = "rollback deferred update"
+			hook := func(StartSpec) error {
+				if err := c.update(func(rec *Record) { rec.Label = label }); err != nil {
+					return err
+				}
+				return errors.New("target launch refused after deferred update")
+			}
+			reg := env.runner.opts.Backends[target]
+			if sourceWerk {
+				reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
+			} else {
+				reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
+			}
+			env.runner.opts.Backends[target] = reg
+
+			if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err == nil {
+				t.Fatal("deferred-update target failure unexpectedly succeeded")
+			}
+			after := c.record()
+			if after.Backend != before.Backend || after.Label != label {
+				t.Fatalf("rollback lost source backend or deferred update: %+v", after)
+			}
+			common := switchCommonRecord(t, store, id)
+			private, present := switchPrivateRecord(t, store, id)
+			if present != sourceWerk {
+				t.Fatalf("rollback left target-kind authority row: sourceWerk=%v present=%v", sourceWerk, present)
+			}
+			if sourceWerk {
+				if private.Backend != BackendWerk || private.Label != label {
+					t.Fatalf("Werk source row missed deferred update: %+v", private)
+				}
+				if !reflect.DeepEqual(common, commonBefore) {
+					t.Fatal("rollback changed the handed-off common projection")
+				}
+			} else if common.Backend != before.Backend || common.Label != label {
+				t.Fatalf("external source row missed deferred update: %+v", common)
+			}
+
+			restartSwitchRunner(t, env, store)
+			got := env.runner.conv(id).record()
+			if got.Backend != before.Backend || got.Label != label {
+				t.Fatalf("rollback update did not survive restart: %+v", got)
+			}
+		})
+	}
+}
+
 func TestSwitchHarnessDurableFenceDrainsSwitch(t *testing.T) {
 	for _, werk := range []bool{false, true} {
 		t.Run(fmt.Sprintf("werk_source=%v", werk), func(t *testing.T) {
