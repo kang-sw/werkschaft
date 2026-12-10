@@ -513,7 +513,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T08:05:28Z"
+        "touched_at": "2026-12-10T08:07:42Z",
+        "impl": {
+          "branch": "impl/develop/scuff-daily-train"
+        }
       }
     },
     "261208-feat-worktree-list-parallel-pool-cap-and-ended-gitwatcher": {
