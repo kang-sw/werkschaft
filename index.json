@@ -629,17 +629,7 @@
       }
     },
     "261210-refactor-wsagent-race-timeout-and-acp-recovery-stability": {
-      "registered_at": "2026-12-10T03:19:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T05:14:54Z",
-        "impl": {
-          "branch": "impl/develop/deed-coach-wagon"
-        }
-      }
+      "registered_at": "2026-12-10T03:19:21Z"
     }
   }
 }
