@@ -24,6 +24,9 @@ const (
 // State; the templates make no decisions about rotation, ordering, or
 // freshness of their own.
 type View struct {
+	// observe is request-local instrumentation, never part of serialized state.
+	observe func(stage string)
+
 	// References is a board-wide immutable display lookup, including closed history.
 	References ReferenceLookup
 	Layout     Layout
@@ -624,6 +627,7 @@ func buildViewTail(state *State, in ViewInput, tail int) View {
 // facts. Only the full-state adapter above performs history folds.
 func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, context ...*State) View {
 	view := View{
+		observe:      in.Observe,
 		References:   references,
 		Layout:       in.Layout,
 		ReplyID:      in.ReplyID,
