@@ -169,12 +169,324 @@ export interface StoreOptions {
   slack?: number;
 }
 
+const scope = (rid?: string | null): string => rid ? "s:" + encodeURIComponent(rid) + ":" : "g:";
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+function legacyEntries(storage?: Storage | null): Map<string, string> {
+  const entries = new Map<string, string>();
+  try {
+    const doc: unknown = JSON.parse(storage?.getItem(LEGACY_SESSION_KEY) || "null");
+    if (!object(doc) || doc.v !== 1 || !object(doc.global) || !object(doc.global.cards) || !object(doc.sessions)) return entries;
+    const rows = [[null, doc.global], ...Object.entries(doc.sessions)] as [string | null, unknown][];
+    for (const [rid, row] of rows) {
+      if (!object(row) || !object(row.cards)) continue;
+      for (const [key, value] of Object.entries(row.cards)) {
+        if (object(value) && Number.isFinite(value.x) && Number.isFinite(value.y)) {
+          entries.set(scope(rid) + key, JSON.stringify(value));
+        }
+      }
+    }
+  } catch { /* Storage and malformed legacy documents are best effort. */ }
+  return entries;
+}
+
 /** Create an owning store; opens IndexedDB and starts hydration immediately. */
-export function createCardScrollStore(_env: StoreEnv, _opts?: StoreOptions): CardScrollStore {
-  throw new Error("card-scroll-store: not implemented");
+export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardScrollStore {
+  const maxEntries = Math.max(0, Math.floor(opts?.maxEntries ?? MAX_ENTRIES));
+  const slack = Math.max(0, Math.floor(opts?.slack ?? PRUNE_SLACK));
+  const now = env.now ?? Date.now;
+  let ram = new Map<string, string>();
+  // Pending values survive RAM eviction: eviction is never a durable delete.
+  let dirty = new Map<string, string>();
+  let touched = new Set<string>();
+  let tombstones = new Set<string>();
+  const local = new Set<string>();
+  const reads = new Map<string, Set<() => void>>();
+  const persisted = new Set<string>();
+  let db: IDBDatabase | undefined;
+  let mode: StoreMode = "pending";
+  let hydrated = false;
+  let lastTs = 0;
+  let seedPending = false;
+  let finishReady!: () => void;
+  const ready = new Promise<void>((resolve) => { finishReady = resolve; });
+  const timestamp = (): number => lastTs = Math.max(lastTs + 1, now());
+  function trim(): void {
+    while (ram.size > maxEntries) ram.delete(ram.keys().next().value!);
+  }
+  function insert(key: string, text: string): void {
+    ram.delete(key);
+    ram.set(key, text);
+    trim();
+  }
+  function invalidateRead(key: string): void {
+    reads.get(key)?.forEach((invalidate) => invalidate());
+  }
+  function merge(entries: Map<string, string>): void {
+    const next = new Map<string, string>();
+    for (const [key, text] of entries) if (!local.has(key)) next.set(key, text);
+    for (const [key, text] of ram) { next.delete(key); next.set(key, text); }
+    ram = next;
+    trim();
+  }
+  function finish(): void {
+    hydrated = true;
+    local.clear();
+    finishReady();
+  }
+  function degrade(memoryOnly = false): void {
+    db?.close();
+    db = undefined;
+    mode = !memoryOnly && env.sessionStorage ? "session" : "memory";
+    if (!hydrated) {
+      if (mode === "session") merge(legacyEntries(env.sessionStorage));
+      finish();
+    }
+  }
+
+  // Upper bounds include JSON escaping and UTF-8, including lone surrogates.
+  const encoder = new TextEncoder();
+  function jsonStringBytes(text: string): number {
+    let extra = 2;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c < 32) extra += 5;
+      else if (c === 34 || c === 92) extra++;
+      else if (c >= 0xd800 && c <= 0xdfff) {
+        if (c <= 0xdbff && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) i++;
+        else extra += 3;
+      }
+    }
+    return encoder.encode(text).length + extra;
+  }
+  function flushSession(): void {
+    const ts = timestamp();
+    const doc: LegacyDoc = { v: 1, global: { ts, cards: Object.create(null) }, sessions: Object.create(null) };
+    let bytes = 80 + String(ts).length;
+    for (const [key, text] of Array.from(ram).reverse()) {
+      let cards = doc.global.cards, name: string, rid: string | undefined;
+      if (key.startsWith("g:")) name = key.slice(2);
+      else {
+        const match = /^s:([^:]*):(.*)$/s.exec(key);
+        if (!match) continue;
+        try { rid = decodeURIComponent(match[1]!); } catch { continue; }
+        name = match[2]!;
+      }
+      let value: EncodedEntry;
+      try { value = JSON.parse(text) as EncodedEntry; } catch { continue; }
+      // The parsed value may canonicalize escaping; six bytes per code unit
+      // bounds that expansion without serializing every candidate.
+      const cost = jsonStringBytes(name) + text.length * 6 + 2 +
+        (rid !== undefined && !doc.sessions[rid] ? jsonStringBytes(rid) + 40 + String(ts).length : 0);
+      if (bytes + cost > LEGACY_BYTE_CAP) break;
+      bytes += cost;
+      if (rid !== undefined) {
+        const row = doc.sessions[rid] ??= { ts, cards: Object.create(null) };
+        cards = row.cards;
+      }
+      cards[name] = value;
+    }
+    try { env.sessionStorage?.setItem(LEGACY_SESSION_KEY, JSON.stringify(doc)); } catch { /* Quota/privacy mode. */ }
+  }
+
+  function prune(): Promise<void> {
+    const excess = persisted.size - maxEntries;
+    if (!db || persisted.size <= maxEntries + slack) return Promise.resolve();
+    return new Promise((resolve) => {
+      try {
+        const tx = db!.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const request = store.index(TS_INDEX).getAllKeys(null, excess);
+        let removed: string[] = [];
+        tx.oncomplete = () => {
+          for (const key of removed) { persisted.delete(key); ram.delete(key); }
+          resolve();
+        };
+        tx.onabort = tx.onerror = () => resolve();
+        request.onsuccess = () => {
+          removed = request.result as string[];
+          for (const key of removed) store.delete(key);
+          tx.commit?.();
+        };
+      } catch { resolve(); }
+    });
+  }
+
+  function flush(final = false): Promise<void> {
+    if (!dirty.size && !touched.size && !tombstones.size) return Promise.resolve();
+    if (!hydrated) return ready.then(() => flush(final));
+    if (mode !== "idb" || !db) {
+      if (mode === "session") flushSession();
+      dirty.clear(); touched.clear(); tombstones.clear();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db!.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const puts = dirty, deletes = tombstones, touches = touched;
+        dirty = new Map(); tombstones = new Set(); touched = new Set();
+        const seeded = seedPending;
+        seedPending = false;
+        const written: string[] = [];
+        tx.oncomplete = () => {
+          for (const key of written) persisted.add(key);
+          for (const key of deletes) persisted.delete(key);
+          if (seeded) {
+            try { env.sessionStorage?.removeItem(LEGACY_SESSION_KEY); } catch { /* Best effort migration. */ }
+          }
+          if (final) resolve();
+          else void prune().then(resolve);
+        };
+        tx.onabort = tx.onerror = () => resolve();
+        for (const key of touches) if (!puts.has(key) && ram.has(key)) puts.set(key, ram.get(key)!);
+        for (const [key, text] of puts) {
+          let v: EncodedEntry;
+          try { v = JSON.parse(text) as EncodedEntry; } catch { continue; }
+          store.put({ key, v, ts: timestamp() } satisfies StoredRecord);
+          written.push(key);
+        }
+        for (const key of deletes) store.delete(key);
+        tx.commit?.();
+      } catch { resolve(); }
+    });
+  }
+
+  const store: CardScrollStore = {
+    maxEntries, scope,
+    get(key) {
+      const text = ram.get(key);
+      if (text !== undefined) { insert(key, text); touched.add(key); }
+      return text;
+    },
+    has: (key) => ram.has(key),
+    set(key, text) {
+      if (typeof key !== "string" || typeof text !== "string") return;
+      invalidateRead(key);
+      if (!hydrated) local.add(key);
+      if (ram.get(key) !== text || tombstones.has(key)) dirty.set(key, text);
+      tombstones.delete(key);
+      insert(key, text);
+    },
+    delete(key) {
+      invalidateRead(key);
+      if (!hydrated) local.add(key);
+      ram.delete(key); dirty.delete(key); touched.delete(key); tombstones.add(key);
+    },
+    keys: (prefix) => Array.from(ram.keys()).filter((key) => key.startsWith(prefix)),
+    size: () => ram.size,
+    async getAsync(key) {
+      const hit = store.get(key);
+      if (hit !== undefined || tombstones.has(key)) return hit;
+      if (!hydrated) { await ready; return store.getAsync(key); }
+      if (mode !== "idb" || !db) return undefined;
+      return new Promise((resolve) => {
+        let stale = false;
+        const invalidate = (): void => { stale = true; };
+        const pending = reads.get(key) ?? new Set<() => void>();
+        reads.set(key, pending); pending.add(invalidate);
+        const done = (text?: string): void => {
+          pending.delete(invalidate);
+          if (!pending.size) reads.delete(key);
+          resolve(stale ? ram.get(key) : text);
+        };
+        try {
+          const tx = db!.transaction(STORE_NAME, "readonly");
+          const request = tx.objectStore(STORE_NAME).get(key);
+          tx.onabort = tx.onerror = () => done();
+          request.onerror = () => done();
+          request.onsuccess = () => {
+            try {
+              const record = request.result as StoredRecord | undefined;
+              const text = record && JSON.stringify(record.v);
+              if (text !== undefined && !stale) { insert(key, text); touched.add(key); }
+              done(text);
+            } catch { done(); }
+          };
+        } catch { done(); }
+      });
+    },
+    hydrated: () => hydrated,
+    ready: () => ready,
+    flush,
+    mode: () => mode,
+  };
+
+  if (!env.indexedDB) degrade();
+  else {
+    try {
+      const request = env.indexedDB.open(DB_NAME, DB_VERSION);
+      request.onerror = request.onblocked = () => { if (mode === "pending") degrade(); };
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+          request.result.createObjectStore(STORE_NAME, { keyPath: "key" }).createIndex(TS_INDEX, "ts");
+        }
+      };
+      request.onsuccess = () => {
+        if (mode !== "pending") { request.result.close(); return; }
+        db = request.result;
+        db.onversionchange = () => degrade(true);
+        try {
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const all = tx.objectStore(STORE_NAME).index(TS_INDEX).getAll();
+          tx.onabort = tx.onerror = () => { if (!hydrated) degrade(); };
+          all.onerror = () => { if (!hydrated) degrade(); };
+          all.onsuccess = () => {
+            if (mode !== "pending") return;
+            const records = all.result as StoredRecord[];
+            const entries = new Map<string, string>();
+            for (const record of records) {
+              persisted.add(record.key);
+              lastTs = Math.max(lastTs, record.ts);
+              entries.set(record.key, JSON.stringify(record.v));
+            }
+            if (!records.length) {
+              for (const [key, text] of legacyEntries(env.sessionStorage)) {
+                if (!local.has(key)) { entries.set(key, text); dirty.set(key, text); seedPending = true; }
+              }
+            }
+            merge(entries);
+            mode = "idb";
+            finish();
+            if (seedPending) void flush();
+          };
+        } catch { degrade(); }
+      };
+    } catch { degrade(); }
+  }
+  env.lifecycle?.addEventListener("pagehide", () => { void flush(true); });
+  env.lifecycle?.addEventListener("visibilitychange", () => {
+    if (env.lifecycle?.visibilityState?.() === "hidden") void flush(true);
+  });
+  return store;
+}
+
+declare global {
+  interface Window { WsCardScrollStore?: CardScrollStore; }
 }
 
 /** Idempotently resolve (own -> same-origin top -> new owner) and publish `win.WsCardScrollStore`. */
-export function installCardScrollStore(_win: Window): CardScrollStore {
-  throw new Error("card-scroll-store: not implemented");
+export function installCardScrollStore(win: Window): CardScrollStore {
+  if (win.WsCardScrollStore) return win.WsCardScrollStore;
+  try {
+    if (win.top !== win && win.top?.WsCardScrollStore) {
+      win.WsCardScrollStore = win.top.WsCardScrollStore;
+      return win.WsCardScrollStore;
+    }
+  } catch { /* Cross-origin tops cannot own this window's store. */ }
+  let sessionStorage: Storage | undefined;
+  try { sessionStorage = win.sessionStorage; } catch { /* Privacy settings may deny the getter. */ }
+  const store = createCardScrollStore({
+    indexedDB: win.indexedDB, sessionStorage, now: Date.now,
+    lifecycle: {
+      addEventListener: (type, fn) => (type === "visibilitychange" ? win.document : win).addEventListener(type, fn),
+      visibilityState: () => win.document.visibilityState,
+    },
+  });
+  win.WsCardScrollStore = store;
+  return store;
 }
+
+// The source installs itself: esbuild globalName would replace the instance
+// with module exports when a SysOpen shell evaluates its cards bundle again.
+if (typeof window !== "undefined") window.WsCardScrollStore = installCardScrollStore(window);
