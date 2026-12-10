@@ -27,7 +27,7 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, diagnostic := newControllerCapture(), newControllerCapture()
-	var capacity, base, configured int
+	var capacity, base, configured, configuredBase int
 	var slots []int
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
 	defer cancel()
@@ -36,13 +36,13 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 		LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(),
 		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic, Payload: []string{self, "remote-fixture", "hold-env", "0"},
 	}, nil, lockControllerHooks{
-		Configured: func(n int, _ bool) { configured = n },
+		Configured: func(n, b int, _ bool) { configured, configuredBase = n, b },
 		Acquired: func(a *wslock.Lease) {
 			capacity, base = a.Capacity, a.BaseSlots
 			slots = append([]int(nil), a.Slots...)
 		},
 	})
-	if code != 0 || capacity != 6 || base != 2 || configured != 2 || !reflect.DeepEqual(slots, []int{0, 1, 2, 3, 4, 5}) {
+	if code != 0 || capacity != 6 || base != 2 || configured != 6 || configuredBase != 2 || !reflect.DeepEqual(slots, []int{0, 1, 2, 3, 4, 5}) {
 		t.Fatalf("code=%d capacity=%d base=%d configured=%d slots=%v stderr=%s", code, capacity, base, configured, slots, diagnostic.String())
 	}
 	scanner := bufio.NewScanner(strings.NewReader(out.String()))
@@ -52,5 +52,27 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 	}
 	if env["WS_LOCK_CAPACITY"] != "6" || env["WS_LOCK_SLOTS"] != "0,1,2,3,4,5" {
 		t.Fatal(env)
+	}
+}
+
+func TestLockWakeElasticProjection(t *testing.T) {
+	for _, elastic := range []bool{false, true} {
+		w := &lockWakes{}
+		capacity, base, tier := 2, 0, ""
+		if elastic {
+			capacity, base, tier = 6, 2, wslock.TierElastic
+		}
+		w.configure(capacity, false, "", base)
+		w.lease(&wslock.Lease{Capacity: capacity, BaseSlots: 2, Tier: tier, Slot: capacity - 1})
+		raw, err := json.Marshal(w.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.body.Capacity != capacity || w.body.BaseCapacity != base || w.body.Tier != tier {
+			t.Fatal(string(raw))
+		}
+		if !elastic && (strings.Contains(string(raw), "base_capacity") || strings.Contains(string(raw), "tier")) {
+			t.Fatal(string(raw))
+		}
 	}
 }

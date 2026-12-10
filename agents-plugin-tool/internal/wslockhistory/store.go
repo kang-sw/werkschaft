@@ -55,6 +55,8 @@ type Entry struct {
 	FetchPaths    []string            `json:"fetch_paths"`
 	FetchStatus   *wslock.FetchStatus `json:"fetch_status"`
 	Reason        string              `json:"reason,omitempty"`
+	Tier          string              `json:"tier,omitempty"`
+	BaseCapacity  int                 `json:"base_capacity,omitempty"`
 	Capacity      int                 `json:"capacity,omitempty"`
 	SlotIndex     *int                `json:"slot_index,omitempty"`
 	Slots         []int               `json:"slots,omitempty"`
@@ -318,6 +320,12 @@ func merge(old, next Entry) Entry {
 		out.Slots = next.Slots
 	}
 	out.Exclusive = out.Exclusive || next.Exclusive
+	if next.Tier != "" {
+		out.Tier = next.Tier
+	}
+	if next.BaseCapacity > 0 {
+		out.BaseCapacity = next.BaseCapacity
+	}
 	out.JobBreakaway = out.JobBreakaway || next.JobBreakaway
 	if next.Priority == wslock.PriorityUser || out.Priority == "" && next.Priority != "" {
 		out.Priority = next.Priority

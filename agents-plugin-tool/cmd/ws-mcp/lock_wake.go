@@ -234,11 +234,14 @@ func (w *lockWakes) notice(text string) {
 	w.body.Notice = w.body.Notice + "; " + text
 }
 
-func (w *lockWakes) configure(capacity int, jobBreakaway bool, notice string) {
+func (w *lockWakes) configure(capacity int, jobBreakaway bool, notice string, baseCapacity ...int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if capacity > 0 {
 		w.body.Capacity = capacity
+	}
+	if len(baseCapacity) > 0 {
+		w.body.BaseCapacity = baseCapacity[0]
 	}
 	w.body.JobBreakaway = jobBreakaway
 	w.body.Notice = notice
@@ -253,6 +256,10 @@ func (w *lockWakes) lease(lease *wslock.Lease) {
 	if lease.Capacity > 0 {
 		w.body.Capacity = lease.Capacity
 	}
+	w.body.Tier = lease.Tier
+	if lease.BaseSlots < lease.Capacity {
+		w.body.BaseCapacity = lease.BaseSlots
+	}
 	w.body.Slot = lease.Slot
 	w.body.Slots = append([]int(nil), lease.Slots...)
 	w.body.Exclusive = lease.Exclusive
@@ -266,6 +273,12 @@ func (w *lockWakes) lease(lease *wslock.Lease) {
 func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if m.Tier != "" {
+		w.body.Tier = m.Tier
+	}
+	if m.BaseCapacity > 0 {
+		w.body.BaseCapacity = m.BaseCapacity
+	}
 	if m.Capacity > 0 {
 		w.body.Capacity = m.Capacity
 	}
@@ -290,23 +303,32 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
-		Profile             string          `json:"profile"`
-		State               string          `json:"state"`
-		Position            int             `json:"position"`
-		Holder              json.RawMessage `json:"holder"`
-		Lanes               json.RawMessage `json:"lanes"`
-		Capacity            int             `json:"capacity,omitempty"`
-		Slot                int             `json:"slot,omitempty"`
-		Slots               []int           `json:"slots,omitempty"`
-		Exclusive           bool            `json:"exclusive,omitempty"`
-		Priority            string          `json:"priority,omitempty"`
-		JobBreakaway        bool            `json:"job_breakaway,omitempty"`
-		CleanupAcknowledged bool            `json:"cleanup_acknowledged,omitempty"`
-		Code                any             `json:"code"`
-		GuardReason         string          `json:"guard_reason,omitempty"`
-		GuardProcess        string          `json:"guard_process,omitempty"`
+		Profile  string          `json:"profile"`
+		State    string          `json:"state"`
+		Position int             `json:"position"`
+		Holder   json.RawMessage `json:"holder"`
+		Lanes    json.RawMessage `json:"lanes"`
+
+		Tier                string `json:"tier,omitempty"`
+		BaseCapacity        int    `json:"base_capacity,omitempty"`
+		Capacity            int    `json:"capacity,omitempty"`
+		Slot                int    `json:"slot,omitempty"`
+		Slots               []int  `json:"slots,omitempty"`
+		Exclusive           bool   `json:"exclusive,omitempty"`
+		Priority            string `json:"priority,omitempty"`
+		JobBreakaway        bool   `json:"job_breakaway,omitempty"`
+		CleanupAcknowledged bool   `json:"cleanup_acknowledged,omitempty"`
+		Code                any    `json:"code"`
+		GuardReason         string `json:"guard_reason,omitempty"`
+		GuardProcess        string `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	if m.Tier != "" {
+		last.Tier = m.Tier
+	}
+	if m.BaseCapacity > 0 {
+		last.BaseCapacity = m.BaseCapacity
+	}
 	last.CleanupAcknowledged = m.Type == wslockremote.ControlExit
 	last.Profile, last.State, last.Position, last.Code = w.body.Profile, m.State, m.Position, m.Code
 	if m.Holder != nil {

@@ -119,6 +119,8 @@ type Control struct {
 	Priority     string            `json:"priority,omitempty"`
 	Exclusive    bool              `json:"exclusive,omitempty"`
 	JobBreakaway bool              `json:"job_breakaway,omitempty"`
+	Tier         string            `json:"tier,omitempty"`
+	BaseCapacity int               `json:"base_capacity,omitempty"`
 	Capacity     int               `json:"capacity,omitempty"`
 	Slot         int               `json:"slot,omitempty"`
 	Slots        []int             `json:"slots,omitempty"`
