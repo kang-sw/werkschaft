@@ -64,8 +64,9 @@ test('passive body tracker ignores lifecycle clamps, retains delayed ranges and 
   const {c}=runtime(), listeners={}, body={scrollTop:80,scrollLeft:20,clientHeight:100,clientWidth:100,scrollHeight:1000,scrollWidth:1000,
     addEventListener:(n,fn)=>listeners[n]=fn}, card={kind:'panel',body,_panelMounted:true};
   c.scrollTrack(card);listeners.scroll();assert.equal(card._lastScroll.scrollTop,80);
+  c.viewLive=()=>false;body.scrollTop=0;listeners.scroll();assert.equal(card._lastScroll.scrollTop,80);
   c.scrollHide(card,true);body.scrollTop=0;listeners.scroll();assert.equal(card._lastScroll.scrollTop,80);assert.equal(card._panelBodyPending.scrollTop,80);
-  c.scrollHide(card,false);body.scrollHeight=100;c.scrollResume(card,'_panelBodyPending',true);assert.equal(card._panelBodyPending.scrollTop,80);
+  c.viewLive=()=>true;c.scrollHide(card,false);body.scrollHeight=100;c.scrollResume(card,'_panelBodyPending',true);assert.equal(card._panelBodyPending.scrollTop,80);
   body.scrollHeight=1000;c.scrollResume(card,'_panelBodyPending',true);assert.equal(body.scrollTop,80);assert.equal(body.scrollLeft,20);
   card._panelBodyPending={scrollTop:900};listeners.wheel();assert.equal(card._panelBodyPending,null);
 });
@@ -91,7 +92,7 @@ test('injected child normalizes capabilities, LRU-bounds targets, and rejects no
   const script=go.match(/const previewZoomBridgeScript = `([\s\S]*?)`/)[1].split('</script>')[1].replace(/^<script>|<\/script>\s*$/g,'');
   const listeners={}, messages=[], queue=[], root={nodeType:1,localName:'html',parentElement:null}, body={nodeType:1,localName:'body',parentElement:root}, els={};
   const parent={postMessage:m=>messages.push(m)}, document={documentElement:root,body,scrollingElement:root,readyState:'loading',querySelector:s=>els[s],addEventListener:(n,fn)=>listeners['doc:'+n]=fn};
-  const c={parent,document,location:{pathname:'/s/r/fs/mock/rotating/index.html',search:'?page=1'},
+  const c={parent,document,URLSearchParams,setTimeout,clearTimeout,location:{pathname:'/s/r/fs/mock/rotating/index.html',search:'?page=1'},
     scrollX:0,scrollY:0,addEventListener:(n,fn)=>listeners[n]=fn,requestAnimationFrame:fn=>(queue.push(fn),queue.length),cancelAnimationFrame:()=>{},scrollTo:(x,y)=>{c.scrollX=x;c.scrollY=y;}};
   c.window=c;vm.runInNewContext(script,c);
   const flush=()=>{while(queue.length)queue.shift()();};

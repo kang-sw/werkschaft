@@ -136,14 +136,18 @@ test('real shell LRU retains 300 JSON entries and evicts sessions in touch order
   for(let i=0;i<65;i++) m.table('other'+i);
   assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,9);
 });
-test('snapshot carries pending/hidden entries forward and runs before teardown only once', () => {
+test('snapshot refreshes mounted cards and preserves the last capture after teardown', () => {
   const c=runtime(), table=c.viewTable(false);
   c.viewWrite(table,'c:pending',{scrollTop:70});
   c.cards.push({id:'pending',k:{viewState:()=>null}}, {id:'defaults',k:{viewState:()=>({scrollTop:0,scrollLeft:0,zoom:1})}});
   c.topics.hidden={el:{'gal-pbody':{clientHeight:0,clientWidth:80,scrollTop:0}}};
   c.viewWrite(table,'p:t:hidden',{scrollTop:90});
-  c.viewSnapshot(); c.cards[0].k.viewState=()=>({scrollTop:0}); c.viewSnapshot();
-  assert.equal(c.viewRead(table,'c:pending').scrollTop,70); assert.equal(table.has('c:defaults'),false);
+  c.viewSnapshot();
+  c.cards[0].k.viewState=()=>({scrollTop:120}); c.viewSnapshot();
+  assert.equal(c.viewRead(table,'c:pending').scrollTop,120);
+  const mountedOpt=c.opt;c.opt=null;c.cards[0].k.viewState=()=>({scrollTop:0});c.viewSnapshot();
+  assert.equal(c.viewRead(table,'c:pending').scrollTop,120);c.opt=mountedOpt;
+  assert.equal(table.has('c:defaults'),false);
   assert.equal(c.viewRead(table,'p:t:hidden').scrollTop,90);
   c.viewMount(); c.viewSnapshot(); assert.equal(table.has('c:pending'),false);
 });

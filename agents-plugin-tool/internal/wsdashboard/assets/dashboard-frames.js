@@ -92,6 +92,7 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountFrame") : null;
     try {
       var f = doc.createElement("iframe");
+      f.wbScrollCard = p.wbScrollCard;
       var isMockup = p.getAttribute("data-mockup-src") != null;
       Array.prototype.forEach.call(p.attributes, function (a) { if (a.name !== "data-sandbox") f.setAttribute(a.name, a.value); });
       f.setAttribute("sandbox", p.getAttribute("data-sandbox") || "");
@@ -371,6 +372,7 @@
     if (mockupObserver && isMockup) mockupObserver.unobserve(f);
     var p = doc.createElement("div");
     p.wbMockupVisible = f.wbMockupVisible;
+    p.wbScrollCard = f.wbScrollCard;
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
     if (f.wbGrow) p.wbGrow = true;

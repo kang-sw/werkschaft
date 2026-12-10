@@ -374,8 +374,11 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 }
 
 const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1,deltaY:e.deltaY,deltaMode:e.deltaMode},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script><script>(function () {
-  var docPath = location.pathname.replace(/^\/s\/[^/]+\/fs\/(?:cap|ocap|mock)\/[^/]+\//, "") + location.search;
-  var targets = [], pending = null, cancelledGen = null, raf = 0, settle = 0;
+  var query = new URLSearchParams(location.search);
+  ["ws_preview", "_", "t", "v", "cb", "ts"].forEach(function (key) { query.delete(key); });
+  query.sort();
+  var docPath = location.pathname.replace(/^\/s\/[^/]+\/fs\/(?:cap|ocap|mock)\/[^/]+\//, "") + (query.size ? "?" + query.toString() : "");
+  var targets = [], pending = null, cancelledGen = null, raf = 0, settle = 0, deadline = 0, ro = null, mo = null, reachedAt = 0;
   function post(m) { parent.postMessage(m, "*"); }
   function selector(el) {
     var parts = [], depth = 0;
@@ -404,8 +407,9 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
     return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !pending && document.readyState === "complete" };
   }
   function report(e) {
-    if (!pending && e) remember(e.target);
-    if (!raf) raf = requestAnimationFrame(function () { raf = 0; post({ wsPreviewScroll: state(!!pending) }); });
+    if (pending) return;
+    if (e) remember(e.target);
+    if (!raf) { post({ wsPreviewScroll: state(false) }); raf = requestAnimationFrame(function () { raf = 0; if (!pending) post({ wsPreviewScroll: state(false) }); }); }
   }
   function apply() {
     if (!pending) return;
@@ -416,32 +420,70 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
       if (el) { el.scrollLeft = t.x || 0; el.scrollTop = t.y || 0; }
     });
   }
+  function disconnect() {
+    clearTimeout(settle); clearTimeout(deadline); settle = deadline = 0;
+    if (ro) ro.disconnect(); if (mo) mo.disconnect(); ro = mo = null;
+  }
+  function reached() {
+    function at(el, x, y) {
+      return el && Math.abs(el.scrollLeft - x) <= 2 && Math.abs(el.scrollTop - y) <= 2 &&
+        el.scrollWidth - el.clientWidth >= x - 2 && el.scrollHeight - el.clientHeight >= y - 2;
+    }
+    return at(document.scrollingElement, pending.x || 0, pending.y || 0) &&
+      (pending.targets || []).every(function (t) {
+        var el; try { el = document.querySelector(t.sel); } catch (_) {}
+        return at(el, t.x || 0, t.y || 0);
+      });
+  }
+  function finish() {
+    if (!pending) return;
+    apply(); targets = (pending.targets || []).slice(-8);
+    var done = pending; pending = null; disconnect();
+    post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(false) });
+  }
   function replay() {
     if (!pending) return;
     apply();
     if (document.readyState !== "complete") return;
-    if (settle) cancelAnimationFrame(settle);
-    settle = requestAnimationFrame(function () {
-      apply(); settle = requestAnimationFrame(function () {
-        settle = 0; if (!pending) return; apply();
-        targets = (pending.targets || []).slice(-8); var done = pending; pending = null;
-        post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(false) }); report();
-      });
-    });
+    if (!deadline) deadline = setTimeout(finish, 3000);
+    if (!ro && typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(replay); ro.observe(document.documentElement);
+      if (document.body) ro.observe(document.body);
+    }
+    if (!mo && typeof MutationObserver === "function") {
+      mo = new MutationObserver(replay);
+      mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+    }
+    clearTimeout(settle);
+    if (!reached()) { reachedAt = 0; return; }
+    if (!reachedAt) reachedAt = Date.now();
+    // Retain the target through immediate post-load layout, even if initially reached.
+    settle = setTimeout(function () { if (pending && reached()) finish(); else replay(); }, Math.max(150, 500 - (Date.now() - reachedAt)));
   }
+  function flush() {
+    if (pending) return;
+    if (raf) cancelAnimationFrame(raf); raf = 0;
+    post({ wsPreviewScroll: state(false) });
+  }
+  window.addEventListener("scrollend", flush);
+  window.addEventListener("pagehide", function () { flush(); disconnect(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden) flush(); });
+  if (document.fonts) document.fonts.ready.then(replay);
   function ready() { post({ wsPreviewReady: 1, docPath: docPath }); replay(); }
   window.addEventListener("scroll", report, { passive: true });
   document.addEventListener("scroll", report, { capture: true, passive: true });
   window.addEventListener("message", function (e) {
     var m = e.data && e.data.wsPreviewRestoreScroll;
     if (e.source !== parent || !m || m.docPath !== docPath || m.gen === cancelledGen) return;
-    pending = m; replay();
+    if (pending && pending.gen === m.gen) { replay(); return; }
+    disconnect(); reachedAt = 0; pending = m; replay();
   });
   ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
-    window.addEventListener(type, function () {
+    window.addEventListener(type, function (e) {
+      if (type === "keydown" && (e.ctrlKey || e.metaKey || e.altKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"].indexOf(e.key) < 0)) return;
       if (!pending) return;
       var old = pending; cancelledGen = old.gen; pending = null;
-      if (settle) cancelAnimationFrame(settle); settle = 0;
+      disconnect();
       post({ wsPreviewRestoreCancel: true, gen: old.gen, docPath: docPath }); report();
     }, { capture: true, passive: true });
   });

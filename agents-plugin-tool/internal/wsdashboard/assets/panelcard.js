@@ -159,6 +159,14 @@
   function frameLifecycle(frame, unmount) {
     var el = frame && frame.closest && frame.closest('.bcard[data-kind="panel"]');
     var card = el && panelCards().filter(function (c) { return c.el === el; })[0];
+    if (!card && frame && frame.matches("iframe.mockup-frame[data-mockup-src]") && !frame.hasAttribute("data-srcdoc")) {
+      card = frame.wbScrollCard || (frame.wbScrollCard = { kind: "panel" });
+      if (unmount) {
+        window.WsCards.frameRestore(card, window.WsCards.frameState(card));
+        window.WsCards.frameUnbind(card);
+      } else window.WsCards.frameBind(card, frame);
+      return;
+    }
     if (!card) return;
     if (unmount) {
       var state = viewState(card); restoreView(card, state); window.WsCards.frameUnbind(card);
