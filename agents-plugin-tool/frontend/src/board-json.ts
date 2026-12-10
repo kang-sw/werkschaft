@@ -1,0 +1,236 @@
+import {
+  assembleBoard as assembleBoardHTML,
+  assembleNode,
+  assembleTopic as assembleTopicHTML,
+  validateTh,
+} from "./board-json/assemble.ts";
+import {
+  appendHTML,
+  insertBeforeHTML,
+  replaceChildrenHTML,
+  replaceNodeHTML,
+  type HydrateFn,
+} from "./board-json/insert.ts";
+import {
+  patchTopicDOM,
+  type ConflictInfo,
+  type PatchResult,
+  type PatchStatus,
+  type ReplaceSlotFn,
+} from "./board-json/patch.ts";
+import {
+  CONFLICT_CLASS,
+  CONFLICT_DISMISS_CLASS,
+  createCompositionTracker,
+  defaultIsProtected,
+  type CompositionTracker,
+  type ConflictKind,
+  type IsProtectedFn,
+  type TranslateFn,
+} from "./board-json/protect.ts";
+import {
+  createBoardJsonState,
+  DEFAULT_UNPROTECTED_MAX_BYTES,
+  DEFAULT_UNPROTECTED_MAX_ENTRIES,
+  type ApplyDeltaResult,
+  type ApplySnapshotResult,
+  type BoardJsonCaps,
+  type BoardJsonStats,
+} from "./board-json/state.ts";
+import type {
+  BoardJsonDelta,
+  BoardJsonSnapshot,
+  BoardShellState,
+  TopicProjection,
+} from "./board-json/types.ts";
+
+export {
+  assembleNode,
+  validateTh,
+  appendHTML,
+  insertBeforeHTML,
+  replaceChildrenHTML,
+  replaceNodeHTML,
+  CONFLICT_CLASS,
+  CONFLICT_DISMISS_CLASS,
+  createCompositionTracker,
+  defaultIsProtected,
+  DEFAULT_UNPROTECTED_MAX_BYTES,
+  DEFAULT_UNPROTECTED_MAX_ENTRIES,
+};
+
+export type {
+  ApplyDeltaResult,
+  ApplySnapshotResult,
+  BoardJsonCaps,
+  BoardJsonDelta,
+  BoardJsonSnapshot,
+  BoardJsonStats,
+  BoardShellState,
+  CompositionTracker,
+  ConflictInfo,
+  ConflictKind,
+  HydrateFn,
+  IsProtectedFn,
+  PatchResult,
+  PatchStatus,
+  ReplaceSlotFn,
+  TopicProjection,
+  TranslateFn,
+};
+
+export interface BoardJsonOptions {
+  readonly hydrate?: HydrateFn;
+  readonly isProtected?: IsProtectedFn;
+  readonly composing?: () => boolean;
+  readonly wsT: TranslateFn;
+  readonly replaceSlot?: ReplaceSlotFn;
+  readonly caps?: BoardJsonCaps;
+  readonly onConflictDismissed?: (topicName: string, key: string, result: PatchResult) => void;
+}
+
+export interface BoardJsonController {
+  applySnapshot(snapshot: BoardJsonSnapshot): ApplySnapshotResult;
+  applyDelta(delta: BoardJsonDelta): ApplyDeltaResult;
+  rev(): string | null;
+  shell(): BoardShellState | null;
+  order(): readonly string[];
+  topic(name: string): TopicProjection | undefined;
+  applied(name: string): TopicProjection | undefined;
+  assembleBoard(): string;
+  assembleTopic(name: string): string | null;
+  adopt(section: Element): boolean;
+  patchTopic(section: Element, name: string): PatchResult;
+  forgetApplied(name: string): boolean;
+  retryDeferred(sections?: ReadonlyMap<string, Element>): Record<string, PatchResult>;
+  stats(): BoardJsonStats;
+}
+
+export function createBoardJson(options: BoardJsonOptions): BoardJsonController {
+  const state = createBoardJsonState(options.caps);
+  const isProtected: IsProtectedFn =
+    options.isProtected ?? ((el: Element) => defaultIsProtected(el, options.composing));
+
+  // Track live section elements for topics with deferred patches so retryDeferred()
+  // and conflict dismiss buttons can reconcile them synchronously.
+  const deferredSections = new Map<string, Element>();
+
+  function runPatch(section: Element, name: string, forceKeys?: ReadonlySet<string>): PatchResult {
+    const next = state.topic(name);
+    const prev = state.applied(name);
+    if (!next || !prev) {
+      deferredSections.delete(name);
+      return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0 };
+    }
+    if (
+      !deferredSections.has(name) &&
+      !forceKeys?.size &&
+      prev.th === next.th &&
+      section.getAttribute("data-th") === next.th
+    ) {
+      return { status: "patched", deferred: [], conflicts: [], inserted: [], mutations: 0 };
+    }
+
+    const res = patchTopicDOM(section, prev, next, state.dict(), {
+      hydrate: options.hydrate,
+      isProtected,
+      wsT: options.wsT,
+      replaceSlot: options.replaceSlot,
+      forceKeys,
+      onDismissConflict(key: string) {
+        const dismissResult = runPatch(section, name, new Set([key]));
+        options.onConflictDismissed?.(name, key, dismissResult);
+      },
+    });
+
+    if (res.status === "patched") {
+      deferredSections.delete(name);
+      if (res.appliedProjection) {
+        state.markApplied(name, res.appliedProjection);
+      }
+    } else if (res.status === "deferred") {
+      deferredSections.set(name, section);
+      if (res.appliedProjection) {
+        state.markApplied(name, res.appliedProjection);
+      }
+    } else {
+      deferredSections.delete(name);
+    }
+
+    return {
+      status: res.status,
+      deferred: res.deferred,
+      conflicts: res.conflicts,
+      inserted: res.inserted,
+      mutations: res.mutations,
+    };
+  }
+
+  return {
+    applySnapshot: (snapshot) => state.applySnapshot(snapshot),
+    applyDelta: (delta) => state.applyDelta(delta),
+    rev: () => state.rev(),
+    shell: () => state.shell(),
+    order: () => state.order(),
+    topic: (name) => state.topic(name),
+    applied: (name) => state.applied(name),
+
+    assembleBoard(): string {
+      const sh = state.shell();
+      if (!sh) {
+        throw new Error("cannot assemble board before snapshot");
+      }
+      return assembleBoardHTML(
+        { order: state.order(), topics: state.topics(), shell: sh },
+        state.dict(),
+      );
+    },
+
+    assembleTopic(name: string): string | null {
+      const t = state.topic(name);
+      if (!t) return null;
+      return assembleTopicHTML(t, state.dict());
+    },
+
+    adopt(section: Element): boolean {
+      const name = section.getAttribute("data-topic");
+      const th = section.getAttribute("data-th");
+      if (!name || !th) return false;
+      const canonical = state.topic(name);
+      if (!canonical || canonical.th !== th) return false;
+      deferredSections.delete(name);
+      state.markApplied(name, canonical);
+      return true;
+    },
+
+    patchTopic(section: Element, name: string): PatchResult {
+      return runPatch(section, name);
+    },
+
+    forgetApplied(name: string): boolean {
+      deferredSections.delete(name);
+      return state.forgetApplied(name);
+    },
+
+    retryDeferred(sections?: ReadonlyMap<string, Element>): Record<string, PatchResult> {
+      const results: Record<string, PatchResult> = {};
+      const entries = Array.from(deferredSections.entries());
+      for (const [name, tracked] of entries) {
+        const section = sections?.get(name) ?? tracked;
+        if (!section) {
+          deferredSections.delete(name);
+          continue;
+        }
+        if (!state.topic(name)) {
+          // Topic was removed while deferred; caller reconciles board order.
+          deferredSections.delete(name);
+          continue;
+        }
+        results[name] = runPatch(section, name);
+      }
+      return results;
+    },
+
+    stats: () => state.stats(),
+  };
+}

@@ -574,6 +574,7 @@ type pageAssetsData struct {
 	TopbarGitDiffFile  string
 	RailFolderDropFile string
 	BoardAuditFile     string
+	BoardJSONFile      string
 	GallerySceneryFile string
 	RemoteChatFile     string
 	UserAlertFile      string
@@ -763,6 +764,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
+	boardJSONName, _ := asset(boardJSONAssetFor(snap))
 	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
 	settingsTransferName, _ := asset(settingsTransferAssetFor(snap))
 	appearanceFontsName, _ := asset(appearanceFontsAssetFor(snap))
@@ -902,6 +904,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			TopbarGitDiffFile:   topbarGitDiffName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
+			BoardJSONFile:       boardJSONName,
 			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,
 			AppearanceFontsFile: appearanceFontsName,
