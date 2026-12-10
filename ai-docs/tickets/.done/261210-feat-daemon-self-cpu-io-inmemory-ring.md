@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 302ac9a76bd58adb
 sage-review-completeness-reviewed: 302ac9a76bd58adb
+completed: 2026-12-10
 ---
 
 # Daemon Self CPU% and OS File I/O In-Memory Ring with Auth-Less Loopback Diagnostic Endpoint
@@ -224,3 +225,56 @@ The codebase already has host-wide telemetry (`internal/wsostelemetry` behind `/
   - `TestDaemonCurlAccessExemptClassificationComplete` passes and in-process `DaemonCurl` succeeds on `GET /api/self/metrics`.
 - **`wsauditstore` counter test:** Verify `Counters()` reports accurate `retention_passes` and `ring_reloads` deltas across a retention pass and a ring recovery through `Store.info`, that a cold-view replay does not increment `ring_reloads`, and that `Counters()` is race-free against the writer under `-race`.
 - **Gate:** `go test -race` on affected packages (`internal/wsostelemetry`, `internal/wsauditstore`, `internal/wsdashboard`) + Linux `go vet` + `GOOS=windows go vet` + `GOOS=darwin go vet` (covering the trampoline binding of (3372)) on `w5090`.
+
+### Result (5c4d57413) - 2026-12-10
+
+Landed on `impl/develop/gory-skied-try`, range `debf7db51..5c4d57413`:
+
+- `7bf917f00`: contract types in `internal/wsostelemetry/self.go` (`SelfCollector`, `SelfCapabilities`, `SelfReading`, `SelfCounters`, `SelfRuntime`, `SelfSample`, `SelfSeriesPoint`).
+- `73af8d495`: delta math, `runtime/metrics` gauges, a fixed preallocated 5 s / 24 h ring, and `SelfSampler`. Downsampling averages rates, keeps the `*_max` peaks, and sums the audit count deltas.
+- `a94cf19df`: platform collectors:
+  - Linux keeps its two `/proc/self` descriptors open and re-reads them with `ReadAt(0)`.
+  - Windows binds the `kernel32` entry points once at construction and uses the current-process pseudo-handle, so no handle is opened per read.
+  - darwin uses a no-cgo `proc_pid_rusage` trampoline with 128-bit timebase math.
+  - Other platforms get a stub that reports no capabilities.
+  - Build-tagged smoke tests cover each collector.
+- `48b7e49cf`: `wsstate.FileIOTotal()` (an allocation-free atomic), plus `wsauditstore.Store.Counters()`. `retentionPasses` is now atomic, and the new `ringReloads` counts only `Store.info` recoveries. The retention tests were updated for the atomic field.
+- `c77435f98`: GET/HEAD `/api/self/metrics`. Lifecycle:
+  - The sampler starts with the daemon and joins on `Close`.
+  - Without a sampler the endpoint answers `503`.
+  - A nil audit store gives `capabilities.audit: false`.
+  - Auth:
+    - Loopback GET/HEAD needs no cookie.
+    - Any request from a non-loopback peer or with a non-loopback `Host` gets `403` before LAN auth.
+    - Other methods go through `accessGuard`.
+  - `daemon.curl` classification and the access-exempt completeness test cover the new path.
+- `5c4d57413`: performance-review repairs.
+  - The handler now holds the manager mutex only for the closed check and the sampler reads, so a stalled client write can no longer block `close()` or daemon shutdown. `TestSelfMetricsCloseDuringStalledWrite` covers this.
+  - The darwin collector now owns its `rusage` scratch buffer, so a sample no longer allocates. `TestSelfCollectorDarwinReadAllocs` covers this; it is compiled only.
+
+Verification (w5090 unless noted):
+
+- `internal/wsostelemetry`: full package passes with and without `-race`.
+- Collector checks:
+  - Linux `ReadAt` steady reads allocate 0, with exactly two opens at construction and none across ticks.
+  - The native Windows `TestSelfCollector` passes locally.
+- `go vet` passes for Linux, Windows, darwin arm64/amd64 and FreeBSD. `go test -c` cross-builds for darwin arm64/amd64.
+- `internal/wsstate`: full package passes with `-race`.
+- `internal/wsauditstore`:
+  - Full package passes without `-race`.
+  - Every new or changed test passes under `-race` (`TestCounters*|TestRetention*`, `-timeout 3m`).
+- `internal/wsdashboard`:
+  - The targeted `SelfMetrics|DaemonCurl|LockMetrics|AccessExempt` tests pass with and without `-race`.
+  - The full ordinary package passes (723.8 s) with browser opt-in unset.
+  - The repair targeted tests pass with and without `-race`.
+- `TestTestwaitRatchet` passes.
+- Warnings: 0 across all runs.
+
+Review: `code-review-lite` came back clean. `code-review-performance:medium` raised two Important findings, both fixed in `5c4d57413`; neither review was re-run.
+
+Decisions and limits:
+
+- The full-package `wsauditstore` `-race` run was not completed. A pre-existing `wsredact` regex workload is slow under `-race` (one run was stopped at 49m36s with 0 data-race reports), so the targeted `-race` gate above stands in for it.
+- darwin has no native runner, so the darwin collector is covered only by `go vet` and cross-compiled tests.
+- An optional Chromium-enabled full `wsdashboard` run failed: 30 browser acceptance failures before its 30m timeout. The base commit reproduced the 3 failures sampled; the other 27 were not baseline-checked.
+- A local-mode foreign `Host` is still refused by the existing `hostGuard` with its plain-text 403.

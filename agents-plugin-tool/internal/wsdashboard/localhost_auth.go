@@ -97,6 +97,8 @@ func accessExempt(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/auth/status", "/auth/exchange", "/auth/link", "/auth/cookie", "/auth/clipboard":
 		return true // each auth handler checks its own caller
+	case SelfMetricsPath:
+		return read && loopbackExemptCaller(r)
 	case "/health":
 		return read && loopbackExemptCaller(r)
 	case ProxyPath, "/session-hire/roster", SessionPeersPath:
