@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	queryFields       = []string{"topic", "ids", "id", "status", "text", "depth", "fields", "body", "closed"}
+	queryFields       = []string{"topic", "ids", "id", "status", "text", "depth", "fields", "body", "closed", "offset", "limit", "max_bytes"}
 	depthValues       = []string{DepthTopics, DepthItems, DepthSummary, DepthFull}
 	detailFieldValues = []string{"options", "recommendation", "rationale", "answer", "answered_at", "answer_quote", "links"}
 )
@@ -74,7 +74,7 @@ type QueryResult struct {
 	Fields []string
 	Topics []QueryTopic
 	// Hidden counts by status the items of the listed topics that the
-	// unfiltered default status (open only) left out, at depth items or full.
+	// default status (open only) left out, at non-topics depth.
 	Hidden map[string]int
 	// FoldedTopics and FoldedItems count the closed topics left out, and
 	// their items, when closed topics are not listed.
@@ -94,13 +94,14 @@ type QueryResult struct {
 
 // queryFilter is a validated query payload with its defaults applied.
 type queryFilter struct {
-	topics, statuses map[string]bool // nil: no filter
-	ids              map[int]bool    // nil: no filter
-	text             string          // lowercased; "": no filter
-	depth            string
-	fields           []string
-	body, closed     bool
-	defaultStatus    bool // statuses came from the unfiltered default
+	topics, statuses        map[string]bool // nil: no filter
+	ids                     map[int]bool    // nil: no filter
+	text                    string          // lowercased; "": no filter
+	depth                   string
+	fields                  []string
+	body, closed            bool
+	defaultStatus           bool // statuses came from the open-only default
+	offset, limit, maxBytes int
 }
 
 // parseQuery validates payload and applies the per-filter defaults: they
@@ -176,7 +177,7 @@ func parseQuery(p *problems, payload any) queryFilter {
 	if hasDepth {
 		f.depth = depth
 	}
-	if f.statuses == nil && target == "" {
+	if _, explicit := obj["status"]; !explicit && (target == "" || target == "topic") {
 		f.statuses = map[string]bool{StatusOpen: true}
 		f.defaultStatus = true
 	}
@@ -184,6 +185,7 @@ func parseQuery(p *problems, payload any) queryFilter {
 	if hasBody {
 		f.body = body
 	}
+	f.offset, f.limit, f.maxBytes = parseQueryPage(p, obj, f.depth)
 	f.closed = target != ""
 	if hasClosed {
 		f.closed = closed
@@ -200,7 +202,7 @@ func queryItems(state *State, payload any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Depth: f.depth, Fields: f.fields, references: NewReferenceLookup(state)}
+	r := QueryResult{Depth: f.depth, Fields: f.fields, Offset: f.offset, Limit: f.limit, MaxBytes: f.maxBytes, references: NewReferenceLookup(state)}
 	if state == nil {
 		return r, nil
 	}
@@ -257,10 +259,20 @@ func queryItems(state *State, payload any) (QueryResult, []string) {
 				r.Matches[item.ID] = fields
 			}
 		}
+		closed := state.topicClosed(name)
+		// Hidden matches still explain a named-item query with no open hits.
+		// Folded topics have their own tally and must not be counted twice.
+		if f.defaultStatus && f.depth != DepthTopics && (!closed || f.closed) {
+			for _, item := range hidden {
+				if r.Hidden == nil {
+					r.Hidden = map[string]int{}
+				}
+				r.Hidden[item.Status]++
+			}
+		}
 		if namesItems && len(matched) == 0 {
 			continue
 		}
-		closed := state.topicClosed(name)
 		if closed && !f.closed {
 			r.FoldedTopics++
 			r.FoldedItems += len(all)
@@ -269,17 +281,10 @@ func queryItems(state *State, payload any) (QueryResult, []string) {
 		t := makeQueryTopic(state, name, all, f.body, states[name])
 		if f.depth != DepthTopics {
 			t.Items = matched
-			if f.defaultStatus {
-				for _, item := range hidden {
-					if r.Hidden == nil {
-						r.Hidden = map[string]int{}
-					}
-					r.Hidden[item.Status]++
-				}
-			}
 		}
 		r.Topics = append(r.Topics, t)
 	}
+	applyQueryPage(&r)
 	return r, nil
 }
 
@@ -320,42 +325,7 @@ func FormatQuery(r QueryResult) string {
 
 // formatItemQuery renders the explicit item/content tree uncapped.
 func formatItemQuery(r QueryResult) string {
-	var sb strings.Builder
-	if len(r.Topics) == 0 {
-		sb.WriteString("no matching items\n")
-	}
-	// quoted maps a printed answer quote and its answer time to the item
-	// that printed it, so a grouped answer's quote prints once.
-	quoted := map[[2]string]int{}
-	for _, t := range r.Topics {
-		sb.WriteString(topicLine(t, r.references) + "\n")
-		writeQueryState(&sb, t)
-		writeQueryCurrent(&sb, t.LatestSummary, r.references)
-		if t.Body != "" {
-			sb.WriteString("topic body:\n<<<\n" + t.Body + "\n>>>\n")
-		}
-		for _, item := range t.Items {
-			held := ""
-			if item.Status == StatusOpen && r.Held[item.ID] {
-				held = " [held]"
-			}
-			line := fmt.Sprintf("%s [%s]%s [%s] %s", FormatID(item.ID), item.Status, held, item.Class, plainReferences(item.Title, r.references))
-			if fields := r.Matches[item.ID]; len(fields) > 0 {
-				line += " [match: " + strings.Join(fields, ", ") + "]"
-			}
-			writeIndented(&sb, "  ", line)
-			switch r.Depth {
-			case DepthFull:
-				writeDetails(&sb, item, r.Fields, quoted, r.references)
-			case DepthSummary:
-				writeSummary(&sb, item, quoted, r.references)
-			}
-		}
-	}
-	if line := omittedLine(r); line != "" {
-		sb.WriteString(line + "\n")
-	}
-	return sb.String()
+	return queryPartsText(itemQueryParts(r, nil, nil)) + queryFooter(r, pageItemCount(r), "")
 }
 
 func writeQueryState(sb *strings.Builder, t QueryTopic) {
@@ -512,7 +482,7 @@ func decodedAnswer(item Item, refs ReferenceLookup) string {
 func omittedLine(r QueryResult) string {
 	var parts []string
 	if n := sumCounts(r.Hidden); n > 0 {
-		parts = append(parts, fmt.Sprintf("%s not open (%s), shown by status, topic, or ids", plural(n, "item"), statusCounts(r.Hidden)))
+		parts = append(parts, fmt.Sprintf("%s not open (%s), shown by status or ids", plural(n, "item"), statusCounts(r.Hidden)))
 	}
 	if r.FoldedTopics > 0 {
 		parts = append(parts, fmt.Sprintf("%s with %s, listed by closed: true or topic", plural(r.FoldedTopics, "closed topic"), plural(r.FoldedItems, "item")))

@@ -14,7 +14,7 @@ const defaultQueryLast = 10
 
 var (
 	entryQueryFields     = []string{"entries", "since", "last", "panel", "entry", "kind"}
-	itemQuerySelectors   = []string{"id", "ids", "status", "depth", "fields", "body"}
+	itemQuerySelectors   = []string{"id", "ids", "status", "depth", "fields", "body", "offset", "limit"}
 	streamQuerySelectors = []string{"entries", "since", "last", "kind"}
 )
 
@@ -30,6 +30,7 @@ type entryQueryFilter struct {
 	text, entries, kind string
 	closed              bool
 	last                int
+	maxBytes            int
 	sinceID             int
 	sinceTime           *time.Time
 }
@@ -96,11 +97,15 @@ func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 				continue
 			}
 			if _, present := obj[field]; present {
-				p.Add("payload.%s: cannot be combined with panel or entry retrieval", field)
+				if field == "max_bytes" {
+					p.Add("payload.max_bytes: cannot be combined with panel or entry retrieval (direct reads are verbatim and uncapped)")
+				} else {
+					p.Add("payload.%s: cannot be combined with panel or entry retrieval", field)
+				}
 			}
 		}
 	} else if legacy && stream {
-		p.Add("payload: item/content selectors (id, ids, status, depth, fields, body) cannot be combined with stream selectors (entries, since, last, kind)")
+		p.Add("payload: item/content selectors (id, ids, status, depth, fields, body, offset, limit) cannot be combined with stream selectors (entries, since, last, kind)")
 	}
 	if len(p.List) > unknownProblems {
 		return QueryResult{}, p.List
@@ -257,7 +262,7 @@ func queryDirect(state *State, obj map[string]any, panel bool) (QueryResult, []s
 }
 
 func parseEntryQuery(p *problems, obj map[string]any, state *State) entryQueryFilter {
-	f := entryQueryFilter{last: defaultQueryLast}
+	f := entryQueryFilter{last: defaultQueryLast, maxBytes: parseQueryMaxBytes(p, obj)}
 	f.topics = queryTopics(p, obj, state)
 	if raw, present := obj["text"]; present {
 		if s, ok := requiredString(p, "payload.text", raw); ok {
@@ -340,7 +345,7 @@ func queryDiscovery(state *State, obj map[string]any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Mode: "discovery", Last: f.last, references: NewReferenceLookup(state)}
+	r := QueryResult{Mode: "discovery", Last: f.last, MaxBytes: f.maxBytes, references: NewReferenceLookup(state)}
 	if f.entries != "" {
 		r.Mode = "stream"
 	}
@@ -522,49 +527,7 @@ func formatEntryQuery(r QueryResult) string {
 		}
 		return header + "\n" + e.Text
 	}
-	var sb strings.Builder
-	if len(r.Topics) == 0 {
-		sb.WriteString("no matching topics\n")
-	}
-	for _, topic := range r.Topics {
-		sb.WriteString(topicLine(topic, r.references) + "\n")
-		writeQueryState(&sb, topic)
-		writeQueryCurrent(&sb, topic.LatestSummary, r.references)
-		for _, e := range topic.Entries {
-			kind, text := e.Kind, PrepareReferenceText(EntryReferenceSource(e), r.references).Plain()
-			if e.Kind == EntryPanel {
-				kind, text = "panel "+e.PanelID, PrepareReferenceText(e.Recap, r.references).Plain()
-			}
-			if e.IsReply() {
-				kind = "reply" + queryReplyPair(r.replyPairs[e.ID])
-				if e.About != "" {
-					text = fmt.Sprintf("about %q\n", e.About) + text
-				}
-			}
-			provenance := ""
-			if e.Imported {
-				provenance = " [imported]"
-			}
-			writeIndented(&sb, "  ", fmt.Sprintf("%s [%s]%s %s: %s", e.ID, kind, provenance, queryAt(e.At), text))
-		}
-		for _, panel := range topic.Panels {
-			writeIndented(&sb, "  ", fmt.Sprintf("panel %s (%s) %s: %s", panel.PanelID, panel.ID, queryAt(panel.At), PrepareReferenceText(panel.Recap, r.references).Plain()))
-		}
-		var omitted []string
-		if topic.OmittedEntries > 0 {
-			omitted = append(omitted, fmt.Sprintf("%d matching entries (last: %d)", topic.OmittedEntries, r.Last))
-		}
-		if topic.OmittedPanels > 0 {
-			omitted = append(omitted, fmt.Sprintf("%d older matching panel versions (entries: panel)", topic.OmittedPanels))
-		}
-		if len(omitted) > 0 {
-			sb.WriteString("  omitted: " + strings.Join(omitted, "; ") + "\n")
-		}
-	}
-	if line := omittedLine(r); line != "" {
-		sb.WriteString(line + "\n")
-	}
-	return sb.String()
+	return formatCappedEntries(r).Text
 }
 
 // Pairing annotations are display metadata; direct entry payloads stay raw.
