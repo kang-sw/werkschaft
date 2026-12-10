@@ -505,7 +505,7 @@ func TestWhiteboardUpdateResultCarriesStaleTopicNudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := f.update(t, ``)
-	want := "5 of 5 open topics unchanged for 60+ min (alpha, beta, gamma, delta, epsilon); if finished, close them with <wb:close/>."
+	want := "5 of 5 open topics unchanged for 60+ min (alpha, beta, gamma, delta, epsilon); if merged and awaiting user sign-off, set awaiting-confirmation with a check; close (<wb:close/>) only after user confirmation (or if cancelled/folded/one-off)."
 	if got := resultLine(t, text, "info: "); got != want+" "+warning {
 		t.Fatalf("info line = %q\nwant        %q", got, want+" "+warning)
 	}
