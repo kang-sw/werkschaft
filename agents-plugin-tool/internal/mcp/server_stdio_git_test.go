@@ -30,16 +30,18 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 		t.Fatalf("activeImplTicket = %#v, want ready %q", active, stem)
 	}
 	status := wsgit.StatusResult{Branch: wsgit.BranchStatus{Head: "impl/feature/base/" + suffix}, Clean: true}
-	if got := formatGitStatusWithImplTicket(status, active); !strings.Contains(got, "active ticket: "+stem+" (ready)\n") {
-		t.Fatalf("active text = %q", got)
+	wantActive := "impl/feature/base/" + suffix + " clean\nactive ticket: " + stem + " (ready)\n"
+	if got := formatGitStatusWithImplTicket(status, active); got != wantActive {
+		t.Fatalf("active text = %q, want %q", got, wantActive)
 	}
 
 	missing, err := activeImplTicket(root, "impl/feature/base/no-match", nil)
 	if err != nil || missing == nil || missing.State != "missing" {
 		t.Fatalf("missing = %#v, %v", missing, err)
 	}
-	if got := formatGitStatusWithImplTicket(status, missing); !strings.Contains(got, "no active ticket matches") {
-		t.Fatalf("missing text = %q", got)
+	wantMissing := "impl/feature/base/" + suffix + " clean\nnudge: current branch is impl/* but no active ticket matches; inspect before selecting another ticket\n"
+	if got := formatGitStatusWithImplTicket(status, missing); got != wantMissing {
+		t.Fatalf("missing text = %q, want %q", got, wantMissing)
 	}
 
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Duplicate owner\n---\n")
@@ -47,8 +49,9 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 	if err != nil || ambiguous == nil || ambiguous.State != "ambiguous" {
 		t.Fatalf("ambiguous = %#v, %v", ambiguous, err)
 	}
-	if got := formatGitStatusWithImplTicket(status, ambiguous); !strings.Contains(got, "multiple active tickets match") {
-		t.Fatalf("ambiguous text = %q", got)
+	wantAmbiguous := "impl/feature/base/" + suffix + " clean\nnudge: current branch is impl/* but multiple active tickets match; inspect before selecting another ticket\n"
+	if got := formatGitStatusWithImplTicket(status, ambiguous); got != wantAmbiguous {
+		t.Fatalf("ambiguous text = %q, want %q", got, wantAmbiguous)
 	}
 
 	nonImpl, err := activeImplTicket(root, "feature/base", nil)
@@ -92,8 +95,74 @@ func TestServeStdioGitStatusImplTicketContract(t *testing.T) {
 					t.Fatalf("JSON status missing %s: %s", want, jsonText)
 				}
 			}
+			if strings.Contains(jsonText, `"nudge"`) {
+				t.Fatalf("active JSON status must omit nudge: %s", jsonText)
+			}
 		})
 	}
+}
+
+func TestServeStdioGitStatusJSONNudge(t *testing.T) {
+	useLeadProfile(t)
+
+	t.Run("missing", func(t *testing.T) {
+		root := t.TempDir()
+		initGit(t, root)
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", "260911-feat-unrelated.md"), "---\ntitle: Unrelated\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "ticket")
+		runGit(t, root, "checkout", "-b", "impl/base/no-match")
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "missing" {
+			t.Fatalf("impl ticket = %#v, want missing", result.ImplTicket)
+		}
+		if result.Nudge != implTicketMissingNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketMissingNudge)
+		}
+		wantText := "nudge: " + implTicketMissingNudge + "\n"
+		if !strings.HasSuffix(text, wantText) {
+			t.Fatalf("text status missing exact nudge %q: %s", wantText, text)
+		}
+	})
+
+	t.Run("ambiguous", func(t *testing.T) {
+		root := t.TempDir()
+		initGit(t, root)
+		stem := "260911-feat-ambiguous-impl"
+		for _, status := range []string{"ready", "todo"} {
+			mustWrite(t, root, filepath.Join("ai-docs", "tickets", status, stem+".md"), "---\ntitle: Duplicate\n---\n")
+		}
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "tickets")
+		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "ambiguous" {
+			t.Fatalf("impl ticket = %#v, want ambiguous", result.ImplTicket)
+		}
+		if result.Nudge != implTicketAmbiguousNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketAmbiguousNudge)
+		}
+		wantText := "nudge: " + implTicketAmbiguousNudge + "\n"
+		if !strings.HasSuffix(text, wantText) {
+			t.Fatalf("text status missing exact nudge %q: %s", wantText, text)
+		}
+	})
 }
 
 func TestServeStdioGitToolCalls(t *testing.T) {
