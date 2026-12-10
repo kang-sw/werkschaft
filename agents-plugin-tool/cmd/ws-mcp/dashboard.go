@@ -556,6 +556,9 @@ func dashboardCommand(args []string) {
 	}
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
+	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its
+	// store atomically per call and passes text through while it is nil.
+	execLink.notice = daemon.AlertExecNotice
 	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	daemon.SetLockService(execLink)
 	host.exec.Store(hostedExec)

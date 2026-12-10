@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -31,6 +33,7 @@ const (
 type hostedExecLink struct {
 	hosted       atomic.Pointer[execjob.Hosted]
 	locks        atomic.Pointer[wslockview.Projector]
+	notice       func(owner, execID, text string) string
 	lockFinished func(execjob.LockFinish)
 	locksReady   func()
 	// unavailable is set once the hosted exec jobs failed to open: no store
@@ -112,7 +115,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		Locks:        locks,
 		Holders:      holders,
 		Store:        store,
-		Sessions:     execSessions{r: runner},
+		Sessions:     execSessions{r: runner, notice: link.notice},
 		ExitDir:      filepath.Join(dir, hostedExecExitsName),
 		Log:          logw,
 		OnRunning:    onRunning,
@@ -138,7 +141,10 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 }
 
 // execSessions is the agent runner as the hosted exec jobs' owner side.
-type execSessions struct{ r *wsagent.Runner }
+type execSessions struct {
+	r      *wsagent.Runner
+	notice func(owner, execID, text string) string
+}
 
 func (s execSessions) Owner(id string) (execjob.HostedOwner, error) {
 	o, err := s.r.ExecOwner(id)
@@ -169,6 +175,13 @@ func (s execSessions) Hand(id string, gen uint64, execID, text string) error {
 }
 
 func (s execSessions) Notify(id string, gen uint64, eventID, text string) (execjob.NoticeOutcome, error) {
+	if s.notice != nil {
+		if rest, ok := strings.CutPrefix(eventID, wsinbox.ExecEventPrefix); ok {
+			if execID, suffix, found := strings.Cut(rest, ":"); found && execID != "" && (suffix == "exit" || suffix == "stopped-by-user") {
+				text = s.notice(id, execID, text)
+			}
+		}
+	}
 	out, err := s.r.AdmitCompletion(id, gen, eventID, text)
 	if err != nil {
 		return 0, err

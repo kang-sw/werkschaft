@@ -25,7 +25,32 @@ type composerRunnerFake struct {
 	hands  []string
 	events *[]string
 	// handErr refuses PassiveHand.
-	handErr error
+	handErr       error
+	count         int
+	resident      bool
+	completion    wsagent.CompletionOutcome
+	completionErr error
+	admitted      []composerAdmission
+	onHand        func(string)
+}
+
+type composerAdmission struct {
+	owner         string
+	gen           uint64
+	eventID, text string
+}
+
+func (r *composerRunnerFake) CompactionCount(string) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count, r.resident
+}
+
+func (r *composerRunnerFake) AdmitCompletion(id string, gen uint64, eventID, text string) (wsagent.CompletionOutcome, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.admitted = append(r.admitted, composerAdmission{id, gen, eventID, text})
+	return r.completion, r.completionErr
 }
 
 func (r *composerRunnerFake) ComposerRoot(id string) (wsagent.ExecOwner, string, error) {
@@ -43,6 +68,9 @@ func (r *composerRunnerFake) ComposerTarget(id string) (wsagent.ComposerTarget, 
 func (r *composerRunnerFake) PassiveHand(id string, gen uint64, execID, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.onHand != nil {
+		r.onHand(execID)
+	}
 	if r.handErr != nil {
 		return r.handErr
 	}
