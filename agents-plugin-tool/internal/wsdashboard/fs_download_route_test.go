@@ -201,6 +201,22 @@ func TestFSDownloadLANRefusesSecrets(t *testing.T) {
 	}
 }
 
+func TestScopedReadSecretNamesKeepLANPolicy(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{".envrc", ".environment", ".ENVRC", "nested/.env-custom"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if !IsSecretPathName(root, path) {
+			t.Errorf("scoped read admitted %q", name)
+		}
+		if lanSecretName(root, path) {
+			t.Errorf("LAN download name policy changed for %q", name)
+		}
+	}
+	if IsSecretPathName(root, filepath.Join(root, "plain.txt")) {
+		t.Fatal("plain file denied")
+	}
+}
+
 // TestFSDownloadNames pins the saved name's escaping: the base name only,
 // no control character or separator, an ASCII fallback that cannot break out
 // of its quotes, and the exact name as an RFC 5987 value.

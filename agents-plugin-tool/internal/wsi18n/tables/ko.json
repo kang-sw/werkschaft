@@ -1,4 +1,5 @@
 {
+  "js.tiers.playbook.whiteboard-explore.description": "리드의 화이트보드와 인용 파일을 읽기 전용으로 검색하고 정확한 whiteboard.query 명령을 포함한 간결한 영어 요약을 반환합니다.",
   "js.hb.bundle.title": "{0} 번들 · {1}에서 실행",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",

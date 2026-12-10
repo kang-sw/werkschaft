@@ -133,8 +133,8 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
 	}
-	if shaped != 89 {
-		t.Fatalf("shaped tools=%d want 89", shaped)
+	if shaped != 90 {
+		t.Fatalf("shaped tools=%d want 90", shaped)
 	}
 }
 
@@ -188,8 +188,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		goTags += strings.Count(string(b), "@returnsGo ")
 		explicitTags += strings.Count(string(b), "@returnShape ")
 	}
-	if goTags != 62 || explicitTags != 27 {
-		t.Fatalf("bindings Go=%d explicit=%d want 62/27", goTags, explicitTags)
+	if goTags != 62 || explicitTags != 28 {
+		t.Fatalf("bindings Go=%d explicit=%d want 62/28", goTags, explicitTags)
 	}
 	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	for _, entry := range toolCatalog {

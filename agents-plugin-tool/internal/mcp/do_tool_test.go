@@ -66,12 +66,19 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	for _, meta := range AllToolCatalogMetadata() {
 		if meta.Tier == ToolTierCore && meta.HasFormatParam {
 			count++
+			// Referenced-file reads return text or image content unless JSON is explicit.
+			if meta.Name == whiteboardReadReferencedTool {
+				if meta.ReturnType != "string" || shouldAutoInjectJSONFormat(meta.Name) {
+					t.Errorf("referenced-file format parity changed: %+v", meta)
+				}
+				continue
+			}
 			if meta.ReturnType == "" || meta.ReturnType == "string" || !shouldAutoInjectJSONFormat(meta.Name) {
 				t.Errorf("format/return mismatch: %+v", meta)
 			}
 		}
 	}
-	if count != 29 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+	if count != 30 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
 		t.Fatalf("core format count=%d or string-return parity changed", count)
 	}
 }

@@ -319,7 +319,8 @@ func (r *Runner) servesMCPURL(recorded string) bool {
 // known: BindExecJobs signals every conversation (execReconsider) and this
 // is read then.
 func (c *conv) cutoverStoreGone() bool {
-	return c.execCutover && c.r.exec.bound.Load() && c.r.execJobs() == nil
+	// Explorers deliberately have no replacement exec tools or job store.
+	return c.execCutover && !boardExplorerPrompt(c.systemPrompt) && c.r.exec.bound.Load() && c.r.execJobs() == nil
 }
 
 // cutoverToolsFor returns the tools of want that p's ws tools admit, in

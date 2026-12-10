@@ -1,4 +1,5 @@
 {
+  "js.tiers.playbook.whiteboard-explore.description": "Durchsucht das Whiteboard des Leads und zitierte Dateien schreibgeschützt und liefert eine kompakte englische Zusammenfassung mit präzisen whiteboard.query-Befehlen.",
   "js.hb.bundle.title": "Bundle {0} · läuft auf {1}",
   "agent.background": "Hintergrund",
   "agent.context": "Kontext: {0} Tokens",

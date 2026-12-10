@@ -26,7 +26,21 @@ type fsImageMetadata struct {
 }
 
 // Retained name check: retired Pi bridge client identity keeps the Anthropic image cap
-// (TestFSImageCaps); it has no built-in backend registration.
+// (TestFSImageCaps); it has no built-in backend registration. Both filesystem
+// and board-scoped image reads share this provider boundary.
+func (s *Server) localImageCapBytes() int64 {
+	maxBytes := int64(studioImageMaxBytes)
+	harness := strings.ToLower(strings.TrimSpace(s.currentHarness()))
+	providerMax := s.connectionOf(harness).ImageMaxBytes
+	if harness == wsagent.BackendPi {
+		providerMax = fsAnthropicImageMaxBytes
+	}
+	if providerMax > 0 && providerMax < maxBytes {
+		maxBytes = providerMax
+	}
+	return maxBytes
+}
+
 func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]any) (response, bool) {
 	expected := localImageMIME(path)
 	if expected == "" {
@@ -62,15 +76,10 @@ func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]an
 	if http.DetectContentType(head) != expected {
 		return response{}, false
 	}
-	maxBytes := int64(studioImageMaxBytes)
+	maxBytes := s.localImageCapBytes()
 	limit := "10 MiB image size cap"
-	harness := strings.ToLower(strings.TrimSpace(s.currentHarness()))
-	providerMax := s.connectionOf(harness).ImageMaxBytes
-	if harness == wsagent.BackendPi {
-		providerMax = fsAnthropicImageMaxBytes
-	}
-	if providerMax > 0 && providerMax < maxBytes {
-		maxBytes = providerMax
+	if maxBytes < int64(studioImageMaxBytes) {
+		harness := strings.ToLower(strings.TrimSpace(s.currentHarness()))
 		limit = fmt.Sprintf("Anthropic provider limit for %s: 5 MiB base64 (%d raw bytes)", harness, maxBytes)
 	}
 	sizeError := func() error { return fmt.Errorf("image exceeds %s", limit) }

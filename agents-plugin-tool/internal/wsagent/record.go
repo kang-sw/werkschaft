@@ -270,6 +270,9 @@ type Record struct {
 	// Worker recovery fields are additive; old writers fall back to interruption.
 	ReportID         string `json:"report_id,omitempty"`
 	LastReportedTurn string `json:"last_reported_turn,omitempty"`
+	// CloseAfterReport retains an owned spawn's ephemeral lifecycle across
+	// restart, when the in-process waiter no longer exists. Additive (T0).
+	CloseAfterReport bool   `json:"close_after_report,omitempty"`
 	Capability       string `json:"capability_secret,omitempty"`
 	Sends            uint64 `json:"sends,omitempty"`
 	// OpenGen counts the explicit closes of this conversation (closeIf): a

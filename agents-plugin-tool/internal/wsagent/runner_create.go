@@ -592,6 +592,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	releaseDurableCreation()
 	unlockBound()
 	if spawn != nil {
+		if spawn.owned != nil {
+			c.do(func() { c.owned = spawn.owned })
+			spawn.owned.bind(c.closeAfterReportLater)
+		}
 		return r.spawned(c, spawn.Prompt)
 	}
 	if rec.ComputerUseAccess {
