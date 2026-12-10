@@ -479,13 +479,27 @@ func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
 	if glob == "" {
 		return m, nil
 	}
-	add := func(clause string) error {
-		clause = strings.Trim(clause, " ")
+	add := func(clause string, afterComma, beforeComma bool) error {
+		if afterComma {
+			clause = strings.TrimLeft(clause, " ")
+		}
+		// Only separator padding is optional. A space escaped by an odd
+		// backslash run belongs to the filename, even immediately before a comma.
+		for beforeComma && strings.HasSuffix(clause, " ") {
+			slashes := 0
+			for i := len(clause) - 2; i >= 0 && clause[i] == '\\'; i-- {
+				slashes++
+			}
+			if slashes%2 != 0 {
+				break
+			}
+			clause = clause[:len(clause)-1]
+		}
 		exclude := strings.HasPrefix(clause, "!")
 		if exclude {
-			clause = strings.Trim(clause[1:], " ")
+			clause = clause[1:]
 		}
-		if clause == "" {
+		if strings.Trim(clause, " ") == "" {
 			return fmt.Errorf("bad glob %q: empty clause", glob)
 		}
 		re, err := fsBasenamePattern(clause)
@@ -521,14 +535,14 @@ func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
 			depth--
 		case ',':
 			if depth == 0 {
-				if err := add(glob[start:i]); err != nil {
+				if err := add(glob[start:i], start > 0, true); err != nil {
 					return nil, err
 				}
 				start = i + 1
 			}
 		}
 	}
-	if err := add(glob[start:]); err != nil {
+	if err := add(glob[start:], start > 0, false); err != nil {
 		return nil, err
 	}
 	return m, nil
