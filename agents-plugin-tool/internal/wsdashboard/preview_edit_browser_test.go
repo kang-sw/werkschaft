@@ -13,8 +13,8 @@ import (
 
 // TestPreviewEditBrowser exercises the real file routes and gallery lifecycle.
 // The script lives here so its fixture, assertions and optional captures remain
-// one reviewable unit. No browser API or filesystem endpoint is mocked except
-// the explicitly tested old-daemon responses.
+// one reviewable unit. Race fixtures gate real JSON responses at the client;
+// only the explicit error and old-daemon cases replace response status/data.
 func TestPreviewEditBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium preview editing acceptance")
@@ -41,7 +41,9 @@ func TestPreviewEditBrowser(t *testing.T) {
 		"conflict_actions", "deleted_recreation", "eye_reload_close_guards",
 		"slot_same_file_guards", "promote_global_guards", "global_sse",
 		"session_leave", "explorer_pane", "outside_readonly",
-		"old_daemon", "narrow_scroll",
+		"old_daemon", "narrow_scroll", "reload_intervening_200", "reload_intervening_500",
+		"cached_preview_intervening", "close_conflict_retry_keep", "close_conflict_retry_save",
+		"close_save_intervening", "close_save_error", "demote_same_file_guard",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -181,7 +183,151 @@ async function promote(c) {
   await page.evaluate(() => previewTestCard.menuBtn.click());
   await page.locator('.lmenu [data-act="promote"]').click();
 }
+// Hold one real response after its body is read. Supplying an already-parsed
+// JSON promise makes release deterministic: the next MessageChannel task runs
+// only after the application's promise continuations have consumed the result.
+async function holdJSON(endpoint, status) {
+  await page.evaluate(({ endpoint, status }) => {
+    const nativeFetch = window.fetch;
+    window.previewHeld = { ready: false };
+    window.fetch = function(input, options) {
+      if (!String(input).split('?')[0].endsWith(endpoint)) return nativeFetch(input, options);
+      window.fetch = nativeFetch;
+      return nativeFetch(input, options).then(async response => {
+        const json = await response.json();
+        return new Promise(resolve => {
+          previewHeld.release = () => resolve({
+            status: status || response.status,
+            ok: status ? status >= 200 && status < 300 : response.ok,
+            json: () => Promise.resolve(json)
+          });
+          previewHeld.ready = true;
+        });
+      });
+    };
+  }, { endpoint, status });
+}
+async function heldReady() {
+  await page.waitForFunction(() => previewHeld.ready);
+}
+async function releaseJSON() {
+  await page.evaluate(() => new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+    previewHeld.release();
+    channel.port2.postMessage(null);
+  }));
+}
+async function reloadIntervening(status) {
+  const c = await open(); await unlock(c);
+  const baseline = await page.evaluate(() => previewTestCard._pvEdit.sha256);
+  await holdJSON('/fs/source', status);
+  await reload(c); await heldReady();
+  const draft = original + 'typed during reload\n';
+  await dirty(c, draft); await releaseJSON();
+  await value(c, draft); await hasClass(c, 'pv-is-editing'); await hasClass(c, 'pv-is-dirty');
+  assert.equal(await page.evaluate(() => WsPreview.hasDirty()), true);
+  assert.equal(await page.evaluate(() => previewTestCard._pvEdit.sha256), baseline);
+  assert.equal(await eye(c).isEnabled(), true, 'typing supersedes reload immediately');
+  // The preserved draft still compares against its original SHA, never unseen disk bytes.
+  write(textName, 'external edit after reload\n');
+  await c.locator('[data-pv-act="save"]').click(); await conflict(c).waitFor();
+  await value(c, draft);
+}
 const tests = {
+  reload_intervening_200: () => reloadIntervening(200),
+  reload_intervening_500: () => reloadIntervening(500),
+  async cached_preview_intervening() {
+    let c = await open(); await close(c); await c.waitFor({ state: 'detached' });
+    write(textName, 'changed background preview\n');
+    await holdJSON('/fs/preview');
+    c = await open(); await heldReady();
+    assert((await c.locator('.bc-body').textContent()).includes(original), 'cached render precedes fresh response');
+    await unlock(c); await dirty(c, 'cached preview draft\n');
+    await releaseJSON();
+    await value(c, 'cached preview draft\n'); await hasClass(c, 'pv-is-editing');
+    assert.equal(await page.evaluate(() => WsPreview.hasDirty()), true);
+  },
+  async close_conflict_retry_keep() {
+    const c = await open(); await unlock(c); await dirty(c, 'conflict close draft\n');
+    write(textName, 'external conflict\n');
+    await close(c); await chooseGuard(c, 'save'); await conflict(c).waitFor();
+    await holdJSON('/fs/save');
+    await editor(c).press('Control+s'); await heldReady();
+    await releaseJSON(); await conflict(c).waitFor();
+    assert.equal(saves.length, 2, 'ordinary retry receives a second real 409');
+    await c.locator('[data-pv-conflict="keep"]').click();
+    await page.waitForFunction(() => !previewTestCard._closingAsk);
+    await close(c); await guard(c).waitFor();
+    await chooseGuard(c, 'cancel'); await value(c, 'conflict close draft\n');
+  },
+  async close_conflict_retry_save() {
+    const c = await open(); await unlock(c); await dirty(c, 'retry saved cleanly\n');
+    write(textName, 'external conflict\n');
+    await close(c); await chooseGuard(c, 'save'); await conflict(c).waitFor();
+    write(textName, original); // Align disk with the SHA the editor actually loaded.
+    await c.locator('[data-pv-act="save"]').click();
+    await c.waitFor({ state: 'detached' });
+    assert.equal(read(textName), 'retry saved cleanly\n'); assert.equal(saves.length, 2);
+  },
+  async close_save_intervening() {
+    const c = await open(); await unlock(c); await dirty(c, 'first save\n');
+    await holdJSON('/fs/save');
+    await close(c); await chooseGuard(c, 'save'); await heldReady();
+    await editor(c).fill('typed during save\n');
+    await editor(c).press('Control+s'); // Must not steal the active save's resolver.
+    await releaseJSON();
+    await page.waitForFunction(() => !previewTestCard._closingAsk);
+    await value(c, 'typed during save\n'); await hasClass(c, 'pv-is-dirty');
+    assert.equal(read(textName), 'first save\n'); assert.equal(saves.length, 1);
+    await close(c); await chooseGuard(c, 'cancel');
+  },
+  async close_save_error() {
+    const c = await open(); await unlock(c); await dirty(c, 'error draft\n');
+    await holdJSON('/fs/save', 500);
+    await close(c); await chooseGuard(c, 'save'); await heldReady(); await releaseJSON();
+    await c.locator('[data-pv-banner="error"]').waitFor();
+    await page.waitForFunction(() => !previewTestCard._closingAsk);
+    await value(c, 'error draft\n'); await close(c); await chooseGuard(c, 'cancel');
+  },
+  async demote_same_file_guard() {
+    await clearGlobals();
+    const c = await open(textName, { root, keep: true });
+    await unlock(c); await dirty(c, 'existing session draft\n');
+    const { c: g, id } = await globalCard(textName);
+    await unlock(g); await dirty(g, 'global discarded draft\n');
+    await page.evaluate(() => {
+      const prepare = WsPreview.prepareOpen;
+      window.previewPrepareCalls = 0;
+      WsPreview.prepareOpen = function(...args) {
+        previewPrepareCalls++;
+        return window.previewPrepareDone = prepare.apply(this, args);
+      };
+    });
+    async function demote() {
+      await page.locator('.gal-dot.global[data-global="' + id + '"]').click();
+      await g.locator('.bc-menu').click();
+      await page.locator('.lmenu [data-act="demote"]').click();
+    }
+    const mutations = panelMutations.length;
+    await demote(); await chooseGuard(g, 'discard');
+    await guard(c).waitFor(); await chooseGuard(c, 'cancel');
+    assert.equal(await page.evaluate(() => previewPrepareDone), false);
+    assert.equal(panelMutations.length, mutations, 'cancelling session guard sends zero remove POSTs');
+    assert.equal(await page.evaluate(() => !!previewTestCard.pinned), false);
+    await value(c, 'existing session draft\n'); await hasClass(c, 'pv-is-dirty');
+    assert.equal(await g.count(), 1, 'global remains mounted after cancelling second guard');
+    assert((await globalAPI()).panels.some(p => p.id === id), 'global remains on server');
+    await demote(); await chooseGuard(c, 'discard');
+    assert.equal(await page.evaluate(() => previewPrepareDone), true);
+    await g.waitFor({ state: 'detached' });
+    await wait(() => page.evaluate(() => previewTestCard.pinned), 'session pinned after guarded demotion');
+    assert.equal(await guard(c).count(), 0, 'discard does not reopen a duplicate guard');
+    assert.equal(await page.evaluate(() => WsPreview.hasDirty()), false);
+    assert.equal(await page.evaluate(() => previewPrepareCalls), 2);
+    assert.equal(panelMutations.slice(mutations).filter(p => p.action === 'remove' && p.id === id).length, 1);
+    assert.equal((await globalAPI()).panels.some(p => p.id === id), false);
+  },
   async locked_feedback() {
     const c = await open();
     await comfortable(c);

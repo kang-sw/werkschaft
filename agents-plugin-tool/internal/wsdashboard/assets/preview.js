@@ -3,7 +3,6 @@
   if (!cards) return;
   var KIND = "preview", hooks = {}, lastRenderDiff = null, sessionEpoch = 0, sessionActive = true, panes = [], globalPreviews = [];
   var unloadAllowed = false, beforeUnloadBound = false;
-  var utf8Encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
   var MEDIA_OR_FRAME_KINDS = { image: true, video: true, audio: true, pdf: true, frame: true };
   var EYE_READONLY_REASONS = {
     outside_file: true, too_large: true, binary: true, git_path: true,
@@ -40,24 +39,20 @@
     }
     return null;
   }
-  function utf8ByteLen(s) {
-    var str = String(s || "");
-    if (utf8Encoder) return utf8Encoder.encode(str).length;
-    var n = 0;
+  function textMetrics(str) {
+    var lines = 1, bytes = 0;
     for (var i = 0; i < str.length; i++) {
-      var code = str.charCodeAt(i);
-      if (code < 0x80) n += 1;
-      else if (code < 0x800) n += 2;
-      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) { n += 4; i++; }
-      else n += 3;
+      var c = str.charCodeAt(i);
+      if (c === 0x0a) lines++;
+      if (c <= 0x7f) bytes++;
+      else if (c <= 0x7ff) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length &&
+        str.charCodeAt(i + 1) >= 0xdc00 && str.charCodeAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
     }
-    return n;
-  }
-  function lineCount(txt) {
-    if (!txt) return 1;
-    var s = String(txt), n = 1;
-    for (var i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) n++;
-    return n;
+    return { lines: lines, bytes: bytes };
   }
   function shortSha(sha) { return sha ? String(sha).slice(0, 8) : "--------"; }
   function formatCount(n) {
@@ -488,6 +483,7 @@
   function clearEditTimers(st) {
     if (!st) return;
     if (st.savedTimer) { clearTimeout(st.savedTimer); st.savedTimer = 0; }
+    if (st.footerTimer) { clearTimeout(st.footerTimer); st.footerTimer = 0; }
     if (st.eyeFlashTimer) { clearTimeout(st.eyeFlashTimer); st.eyeFlashTimer = 0; }
     if (st.eyePopTimer) { clearTimeout(st.eyePopTimer); st.eyePopTimer = 0; }
   }
@@ -577,6 +573,7 @@
       st.guard = null;
       if (typeof g.resolve === "function") g.resolve(!!verdict);
     }
+    if (st.savePendingResolve) st.savePendingResolve(!!verdict);
     if (st.conflict && typeof st.conflict.pendingResolve === "function") {
       var fn = st.conflict.pendingResolve;
       st.conflict.pendingResolve = null;
@@ -663,7 +660,9 @@
     if (st.saveBtn) st.saveBtn.disabled = !dirty || st.saving;
   }
   function syncFooter(st) {
-    if (!st || !st.foot) return;
+    if (!st) return;
+    if (st.footerTimer) { clearTimeout(st.footerTimer); st.footerTimer = 0; }
+    if (!st.foot) return;
     var showFoot = !st.viewOnly && st.sourceLoaded;
     st.foot.hidden = !showFoot;
     if (!showFoot) return;
@@ -671,10 +670,16 @@
     if (st.footEol && st.footEol.textContent !== eolText) st.footEol.textContent = eolText;
     var encText = st.hasBom ? "UTF-8 BOM" : "UTF-8";
     if (st.footEnc && st.footEnc.textContent !== encText) st.footEnc.textContent = encText;
-    var statsText = wsT("js.preview.edit.foot.stats", formatCount(lineCount(st.draftText)), formatCount(utf8ByteLen(st.draftText)));
+    var metrics = textMetrics(st.draftText);
+    var statsText = wsT("js.preview.edit.foot.stats", formatCount(metrics.lines), formatCount(metrics.bytes));
     if (st.footStats && st.footStats.textContent !== statsText) st.footStats.textContent = statsText;
     var hintText = wsT("js.preview.edit.foot.hint");
     if (st.footR && st.footR.textContent !== hintText) st.footR.textContent = hintText;
+  }
+  function scheduleFooterSync(st) {
+    if (st.draftText.length <= 16384) { syncFooter(st); return; }
+    if (st.footerTimer) clearTimeout(st.footerTimer);
+    st.footerTimer = setTimeout(function () { syncFooter(st); }, 150);
   }
   function setSavedPillBriefly(st) {
     if (!st) return;
@@ -724,11 +729,7 @@
         var resolveFn = st.guard.resolve;
         st.guard = null;
         renderBanners(st);
-        saveDraft(st.card, { _pendingResolve: resolveFn }).then(function (ok) {
-          if (st.conflict && st.conflict.pendingResolve === resolveFn) return;
-          if (ok && !isCardDirty(st)) resolveFn(true);
-          else resolveFn(false);
-        });
+        saveDraft(st.card, { _pendingResolve: resolveFn });
       });
 
       var bDiscard = mk("button", "pv-bact danger", wsT("js.preview.edit.guard.discard"));
@@ -738,8 +739,10 @@
         st.draftText = st.baseText;
         st.error = null;
         if (st.conflict) {
+          var pending = st.conflict.pendingResolve;
           st.conflict.pendingResolve = null;
           st.conflict = null;
+          if (typeof pending === "function") pending(false);
         }
         if (st.editor) st.editor.value = st.draftText;
         syncHeaderState(st);
@@ -806,14 +809,7 @@
       cForce.disabled = !!st.saving;
       cForce.addEventListener("click", function () {
         if (st.saving) return;
-        var resolveFn = c.pendingResolve;
-        c.pendingResolve = null;
-        saveDraft(st.card, { force: true, _pendingResolve: resolveFn }).then(function (ok) {
-          if (typeof resolveFn !== "function") return;
-          if (st.conflict && st.conflict.pendingResolve === resolveFn) return;
-          if (ok && !isCardDirty(st)) resolveFn(true);
-          else resolveFn(false);
-        });
+        saveDraft(st.card, { force: true });
       });
 
       var cKeep = mk("button", "pv-bact ghost", wsT("js.preview.edit.conflict.keep"));
@@ -877,12 +873,12 @@
       showEye: false, editable: false, readonlyReason: "", kind: "",
       lastAnswer: null, needsPreviewRefresh: false,
       viewOnly: true, loadingSource: false, sourceLoaded: false,
-      sourceSeq: 0, mdPreviewSeq: 0,
+      sourceSeq: 0, mdPreviewSeq: 0, editRev: 0, footerTimer: 0,
       baseText: "", draftText: "", sha256: "", mtimeNs: 0, size: 0,
       eol: "lf", hasBom: false, sourceRoot: "",
       mdMode: "edit", mdDraftHtml: "", mdDraftFor: null,
       saving: false, justSaved: false, savedTimer: 0,
-      guard: null, conflict: null, error: null,
+      guard: null, conflict: null, error: null, savePendingResolve: null,
       eyePopOpen: false, eyePopHover: false, eyePopFocus: false,
       eyeFlashTimer: 0, eyePopTimer: 0,
       eyeBtn: null, statePill: null, edBar: null, mdSeg: null,
@@ -1238,13 +1234,18 @@
     ta.setAttribute("aria-label", wsT("js.preview.edit.editor_label", baseName(card.data && card.data.path || "")));
     ta.value = st.draftText;
     ta.addEventListener("input", function () {
+      st.editRev++;
+      if (st.sourceLoaded && st.loadingSource) {
+        st.sourceSeq++;
+        st.loadingSource = false;
+      }
       st.draftText = ta.value;
       if (st.justSaved) {
         if (st.savedTimer) { clearTimeout(st.savedTimer); st.savedTimer = 0; }
         st.justSaved = false;
       }
       syncHeaderState(st);
-      syncFooter(st);
+      scheduleFooterSync(st);
     });
     edWrap.appendChild(ta);
     body.appendChild(edWrap);
@@ -1269,6 +1270,7 @@
     if (!st || !st.editable || !st.viewOnly || st.loadingSource) return;
     hideEyePopover(st);
     var scrollSnap = captureScrollRatio(card.body);
+    card.turn = (card.turn || 0) + 1;
     var seq = ++st.sourceSeq, epoch = epochOf(card), turn = card.turn;
     st.loadingSource = true;
     st.error = null;
@@ -1378,14 +1380,20 @@
     var seq = ++st.sourceSeq, epoch = epochOf(card), turn = card.turn;
     st.loadingSource = true;
     st.error = null;
+    resolvePendingGuard(st, false);
     st.conflict = null;
     renderBanners(st);
     syncHeaderState(st);
+    var startRev = st.editRev;
     fetchPreviewSource(card).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (j) { return { status: r.status, ok: r.ok, json: j }; });
     }, function () { return { status: 0, ok: false, json: null }; }).then(function (res) {
-      if (!epochOk(card, epoch) || card.turn !== turn || st.sourceSeq !== seq) return;
+      if (!epochOk(card, epoch) || card.turn !== turn || card._pvEdit !== st || st.sourceSeq !== seq) return;
       st.loadingSource = false;
+      if (st.editRev !== startRev) {
+        syncHeaderState(st);
+        return;
+      }
       var j = res.json;
       if (!res.ok || !j || j.editable === false || typeof j.raw_text !== "string") {
         resetEditState(card);
@@ -1430,8 +1438,29 @@
   function saveDraft(card, opts) {
     opts = opts || {};
     var st = card && card._pvEdit;
-    if (!st || st.viewOnly || !st.sourceLoaded || st.saving) return Promise.resolve(false);
-    if (!opts.force && !isCardDirty(st)) return Promise.resolve(true);
+    // A second shortcut must not take the resolver owned by the active save.
+    if (st && st.saving) {
+      if (typeof opts._pendingResolve === "function") opts._pendingResolve(false);
+      return Promise.resolve(false);
+    }
+    var heldResolve = st && st.conflict && st.conflict.pendingResolve;
+    var rawResolve = typeof opts._pendingResolve === "function" ? opts._pendingResolve
+      : (typeof heldResolve === "function" ? heldResolve : null);
+    if (st && st.conflict && typeof heldResolve === "function") {
+      st.conflict.pendingResolve = null;
+      if (heldResolve !== rawResolve) heldResolve(false);
+    }
+    var settled = false;
+    function settlePending(val) {
+      if (settled) return;
+      settled = true;
+      if (st && st.savePendingResolve === settlePending) st.savePendingResolve = null;
+      if (typeof rawResolve === "function") rawResolve(!!val);
+    }
+    if (!st || st.viewOnly || !st.sourceLoaded) { settlePending(false); return Promise.resolve(false); }
+    if (!opts.force && !isCardDirty(st)) { settlePending(true); return Promise.resolve(true); }
+    // Reset/unmount can cancel this owner before the request settles.
+    st.savePendingResolve = settlePending;
     var d = card.data || {};
     var sentContent = st.draftText;
     var epoch = epochOf(card), turn = card.turn;
@@ -1457,7 +1486,10 @@
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (j) { return { status: r.status, ok: r.ok, json: j }; });
     }, function () { return { status: 0, ok: false, json: null }; }).then(function (res) {
-      if (!epochOk(card, epoch) || card.turn !== turn || card._pvEdit !== st) return false;
+      if (!epochOk(card, epoch) || card.turn !== turn || card._pvEdit !== st) {
+        settlePending(false);
+        return false;
+      }
       st.saving = false;
       var j = res.json;
       if (res.ok && j) {
@@ -1509,16 +1541,18 @@
         if (!isCardDirty(st)) setSavedPillBriefly(st);
         else syncHeaderState(st);
         syncFooter(st);
+        settlePending(!isCardDirty(st));
         return true;
       }
       if (res.status === 409) {
-        st.guard = null;
+        // Transfer ownership to the banner for ordinary Save, force, or dismissal.
+        st.savePendingResolve = null;
         st.conflict = {
           missing: !!(j && j.missing),
           sha256: (j && j.sha256) || "",
           mtime_ns: (j && j.mtime_ns) || 0,
           size: (j && j.size) || 0,
-          pendingResolve: opts._pendingResolve || null
+          pendingResolve: settlePending
         };
         renderBanners(st);
         syncHeaderState(st);
@@ -1534,6 +1568,7 @@
       st.error = { title: wsT("js.preview.edit.error.title"), detail: detail };
       renderBanners(st);
       syncHeaderState(st);
+      settlePending(false);
       return false;
     });
   }
@@ -1717,6 +1752,10 @@
         if (v.kind && v.kind !== "none") memo.set(key, Date.now() + "\n" + text);
         else memo.delete(key);
       }
+      if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) {
+        card._pvEdit.needsPreviewRefresh = true;
+        return;
+      }
       if (text !== cached) {
         carryPreviewScroll(card, d, reload);
         draw(card, v);
@@ -1724,6 +1763,7 @@
     }, function (status) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       if (memo && key) memo.delete(key);
+      if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) return;
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
@@ -1745,6 +1785,19 @@
     card.preview = false;
     changed(card);
     cards.relayout();
+  }
+  function sessionPreviewData(path, o) {
+    o = o || {};
+    var data = { path: path };
+    if (o.out) data.out = true;
+    else {
+      if (o.root) data.root = o.root;
+      if (o.line > 0) data.line = o.line;
+    }
+    return data;
+  }
+  function findSessionPreview(data) {
+    return cards.list(KIND).filter(function (c) { return matches(c, data); })[0];
   }
   function matches(card, data) {
     return card.data.path === data.path && !card.data.out === !data.out && (card.data.root || "") === (data.root || "");
@@ -1990,22 +2043,23 @@
     },
     state: function (path, o) {
       var data = { path: path, root: o && o.root, out: o && o.out };
-      var card = cards.list(KIND).filter(function (c) { return matches(c, data); })[0];
+      var card = findSessionPreview(data);
       return card ? state(card) : "";
+    },
+    prepareOpen: function (path, o) {
+      if (!sessionActive) return Promise.resolve(false);
+      var card = findSessionPreview(sessionPreviewData(path, o));
+      if (!card || !isCardDirty(card._pvEdit)) return Promise.resolve(true);
+      card.fold(false);
+      card.show();
+      return confirmDiscard(card, "reload");
     },
     open: function (path, o) {
       if (!sessionActive) return null;
       o = o || {};
-      var data = { path: path };
-      if (o.out) data.out = true;
-      else {
-        if (o.root) data.root = o.root;
-        if (o.line > 0) data.line = o.line;
-      }
+      var data = sessionPreviewData(path, o);
       if (o.answer) answers.set(data, o.answer);
-      var card = cards.list(KIND).filter(function (c) {
-        return matches(c, data);
-      })[0];
+      var card = findSessionPreview(data);
       function finishOpen(target) {
         if (!target) return null;
         if (o.zoom > 0) {

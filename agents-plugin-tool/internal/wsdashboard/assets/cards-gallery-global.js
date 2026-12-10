@@ -693,8 +693,15 @@
   function demoteGlobalToSession(panel, place) {
     if (!globalWritable || isHistoryPage() || !panel || !board || !opt) return Promise.resolve(false);
     var owner = opt, epoch = mountEpoch, sourceKey = opt.key;
-    return guardGlobalPanel(panel, "close").then(function (ok) {
+    return guardGlobalPanel(panel, "close").then(async function (ok) {
       if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
+      if (panel.kind === "preview" && window.WsPreview && typeof window.WsPreview.prepareOpen === "function") {
+        var d = panel.data || {}, o = { keep: true };
+        if (d.root) o.root = d.root;
+        if (+d.line > 0) o.line = Math.floor(+d.line);
+        ok = await window.WsPreview.prepareOpen(d.path || "", o);
+        if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
+      }
       var beforeCount = cards.length, existing = cards.slice();
       var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
       if (!card) { toastWarn(); return false; }
