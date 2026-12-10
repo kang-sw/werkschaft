@@ -552,7 +552,7 @@
     function launch(snap) {
       notifAsk();
       var gen = P.gen, chosenHarness = snap.harness, chosen = snap.chosen, form = snap.form, level = form.level, wbOnly = !!snap.wbOnly;
-      if (labelIn.value.indexOf('"') !== -1) { setErr("A session label cannot contain double quotes."); return; }
+      if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
       var label = leadLabelClean(labelIn.value);
       P.busy = true;
       P.statusText = wsT(level || form.dashboardControl ? "js.perm.checking" : "js.lead.starting");

@@ -3467,6 +3467,7 @@
   "js.send.reading": "이미지를 아직 읽는 중입니다: 잠시 후 다시 보내세요.",
   "js.sent.held.title": "세션의 턴이 끝날 때까지 보류됨",
   "js.sent.sent.title": "세션에 전송됨",
+  "js.session.label.no_double_quotes": "세션 라벨에는 큰따옴표를 사용할 수 없습니다.",
   "js.settings.account.active": "활성",
   "js.settings.account.add": "추가",
   "js.settings.account.add_account": "계정 추가",

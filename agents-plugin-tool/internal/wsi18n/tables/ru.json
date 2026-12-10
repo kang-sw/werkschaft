@@ -3467,6 +3467,7 @@
   "js.send.reading": "Изображение ещё читается: отправьте снова через мгновение.",
   "js.sent.held.title": "отложено до конца хода сессии",
   "js.sent.sent.title": "отправлено в сессию",
+  "js.session.label.no_double_quotes": "Название сеанса не может содержать двойные кавычки.",
   "js.settings.account.active": "Активный",
   "js.settings.account.add": "Добавить",
   "js.settings.account.add_account": "Добавить аккаунт",

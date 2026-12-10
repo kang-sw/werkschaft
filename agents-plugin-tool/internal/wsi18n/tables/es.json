@@ -3467,6 +3467,7 @@
   "js.send.reading": "Aún se está leyendo una imagen: vuelve a enviar en un momento.",
   "js.sent.held.title": "retenido hasta que termine el turno de la sesión",
   "js.sent.sent.title": "enviado a la sesión",
+  "js.session.label.no_double_quotes": "La etiqueta de una sesión no puede contener comillas dobles.",
   "js.settings.account.active": "Activa",
   "js.settings.account.add": "Añadir",
   "js.settings.account.add_account": "Añadir cuenta",

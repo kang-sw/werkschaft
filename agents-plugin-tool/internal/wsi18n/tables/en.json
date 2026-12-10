@@ -3467,6 +3467,7 @@
   "js.send.reading": "Still reading an image: send again in a moment.",
   "js.sent.held.title": "held until the session's turn ends",
   "js.sent.sent.title": "sent to the session",
+  "js.session.label.no_double_quotes": "A session label cannot contain double quotes.",
   "js.settings.account.active": "Active",
   "js.settings.account.add": "Add",
   "js.settings.account.add_account": "Add account",

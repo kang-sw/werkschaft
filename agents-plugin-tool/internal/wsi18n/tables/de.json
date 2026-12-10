@@ -3467,6 +3467,7 @@
   "js.send.reading": "Ein Bild wird noch gelesen: Sende gleich noch einmal.",
   "js.sent.held.title": "zurückgehalten, bis der Zug der Sitzung endet",
   "js.sent.sent.title": "an die Sitzung gesendet",
+  "js.session.label.no_double_quotes": "Eine Sitzungsbezeichnung darf keine doppelten Anführungszeichen enthalten.",
   "js.settings.account.active": "Aktiv",
   "js.settings.account.add": "Hinzufügen",
   "js.settings.account.add_account": "Konto hinzufügen",
