@@ -590,6 +590,9 @@
           "branch": "impl/develop/thing-cold-skype"
         }
       }
+    },
+    "261211-feat-daemon-shutdown-caller-version-guard": {
+      "registered_at": "2026-12-10T18:19:02Z"
     }
   }
 }
