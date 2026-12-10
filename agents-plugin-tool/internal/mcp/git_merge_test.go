@@ -79,17 +79,24 @@ func releaseAcknowledgement(r implMergeResult) implMergeAcknowledgement {
 	return implMergeAcknowledgement{ReleaseTargetOverride: true, ExpectedSourceOID: r.SourceOID, ExpectedTargetOID: r.TargetOID}
 }
 
+// Real-Git integration subset: ReleaseAcknowledgement checks merge parents;
+// ReleaseReviewEvidence and ReleaseMCPRoundTrip cover the ledger and dispatch;
+// RequiresExactLocalRefsDespiteTagShadows covers Git's ref namespace. NoFFAndCleanup,
+// CleanupFailureSurfacesDiagnostic, TolerantWorktree, IgnoresDirectoryRenameHeuristic,
+// ConflictAdvisory, RefusesTargetHeldElsewhere, DispatchClassifiesHeldTargetByPool,
+// WorktreeReleaseAdvisory, and git_merge_occupied_root_test.go retain real merge,
+// conflict, checkout, and worktree behavior. Pure refusal matrices use fakeMergeGit.
 func TestImplMergeReleaseAcknowledgement(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"main", "master"} {
 		for _, topology := range []string{"trunk", "release-boundary"} {
 			t.Run(target+"/"+topology, func(t *testing.T) {
 				t.Parallel()
-				root, branch := mergeFixture(t, target)
+				root, branch, git := newFakeMergeGit(t, target)
 				if topology == "release-boundary" {
-					runGit(t, root, "branch", "develop", target)
+					git.setRef("develop", git.refs[target])
 				}
-				r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+				r, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 				if err != nil || r.Status != "policy_blocked" || r.BranchDeleted {
 					t.Fatalf("result=%+v err=%v", r, err)
 				}
@@ -103,15 +110,24 @@ func TestImplMergeReleaseAcknowledgement(t *testing.T) {
 				if r.Review == nil || r.Review.UncoveredCount == nil || *r.Review.UncoveredCount != 1 {
 					t.Fatalf("missing review evidence: %+v", r.Review)
 				}
-				if current := strings.TrimSpace(string(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))); current != branch {
+				if current := git.head; current != branch {
 					t.Fatalf("refusal switched to %s", current)
 				}
-				merged, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, target, mergeMessage(), releaseAcknowledgement(r), nil, mergeSizeGuard{})
+				// Merge creation and its actual graph remain real-Git coverage.
+				root, branch = mergeFixture(t, target)
+				if topology == "release-boundary" {
+					runGit(t, root, "branch", "develop", target)
+				}
+				realSnapshot := implMergeResult{
+					SourceOID: strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch))),
+					TargetOID: strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", target))),
+				}
+				merged, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, target, mergeMessage(), releaseAcknowledgement(realSnapshot), nil, mergeSizeGuard{})
 				if err != nil || merged.Status != "merged" || !merged.BranchDeleted {
 					t.Fatalf("result=%+v err=%v", merged, err)
 				}
 				parents := strings.Fields(string(runGitOutput(t, root, "rev-list", "--parents", "-n", "1", "HEAD")))
-				if len(parents) != 3 || parents[1] != r.TargetOID || parents[2] != r.SourceOID {
+				if len(parents) != 3 || parents[1] != realSnapshot.TargetOID || parents[2] != realSnapshot.SourceOID {
 					t.Fatalf("wrong merge parents: %v", parents)
 				}
 			})
@@ -124,27 +140,18 @@ func TestImplMergeReleaseCollectsSafetyFindings(t *testing.T) {
 	for _, override := range []bool{false, true} {
 		t.Run(fmt.Sprint(override), func(t *testing.T) {
 			t.Parallel()
-			root, branch := mergeFixture(t, "main")
-			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+			root, branch, git := newFakeMergeGit(t, "main")
+			snapshot, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(root, "staged.txt"), []byte("keep"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			runGit(t, root, "add", "staged.txt")
-			mergeHead := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "--git-path", "MERGE_HEAD")))
-			if !filepath.IsAbs(mergeHead) {
-				mergeHead = filepath.Join(root, mergeHead)
-			}
-			if err := os.WriteFile(mergeHead, []byte(snapshot.TargetOID+"\n"), 0644); err != nil {
-				t.Fatal(err)
-			}
+			git.status = "A  staged.txt\n"
+			git.mergeHead = snapshot.TargetOID
 			ack := implMergeAcknowledgement{}
 			if override {
 				ack = releaseAcknowledgement(snapshot)
 			}
-			r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "wrong", mergeMessage(), ack, nil, mergeSizeGuard{})
+			r, err := mergeImplBranch(context.Background(), root, git, branch, "wrong", mergeMessage(), ack, nil, mergeSizeGuard{})
 			if err != nil || r.Status != "policy_blocked" {
 				t.Fatalf("result=%+v err=%v", r, err)
 			}
@@ -154,7 +161,7 @@ func TestImplMergeReleaseCollectsSafetyFindings(t *testing.T) {
 			if !override {
 				requireMergeDiagnostic(t, r, "release_target", "overrideable")
 			}
-			if head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD"))); head != snapshot.SourceOID {
+			if head := git.refs[git.head]; head != snapshot.SourceOID {
 				t.Fatal("refusal moved HEAD")
 			}
 		})
@@ -166,18 +173,18 @@ func TestImplMergeReleaseRejectsChangedTipsAndMissingOIDs(t *testing.T) {
 	for _, change := range []string{"source", "target", "both", "missing", "abbreviated"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
-			root, branch := mergeFixture(t, "master")
-			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+			root, branch, git := newFakeMergeGit(t, "master")
+			snapshot, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			ack := releaseAcknowledgement(snapshot)
 			if change == "source" || change == "both" {
-				runGit(t, root, "commit", "--allow-empty", "-m", "new source")
+				git.setRef(branch, strings.Repeat("3", 40))
 			}
 			if change == "target" || change == "both" {
-				runGit(t, root, "switch", "master")
-				runGit(t, root, "commit", "--allow-empty", "-m", "new target")
+				git.head = "master"
+				git.setRef("master", strings.Repeat("4", 40))
 			}
 			if change == "missing" {
 				ack.ExpectedSourceOID = ""
@@ -185,8 +192,9 @@ func TestImplMergeReleaseRejectsChangedTipsAndMissingOIDs(t *testing.T) {
 			if change == "abbreviated" {
 				ack.ExpectedTargetOID = ack.ExpectedTargetOID[:7]
 			}
-			before := string(runGitOutput(t, root, "rev-parse", "HEAD"))
-			r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), ack, nil, mergeSizeGuard{})
+			git.candidateCounts("master", "1")
+			before := git.refs[git.head]
+			r, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), ack, nil, mergeSizeGuard{})
 			if err != nil || r.Status != "policy_blocked" {
 				t.Fatalf("result=%+v err=%v", r, err)
 			}
@@ -199,10 +207,10 @@ func TestImplMergeReleaseRejectsChangedTipsAndMissingOIDs(t *testing.T) {
 			if change == "missing" || change == "abbreviated" {
 				requireMergeDiagnostic(t, r, "expected_oids_required", "must_resolve")
 			}
-			if after := string(runGitOutput(t, root, "rev-parse", "HEAD")); before != after {
+			if after := git.refs[git.head]; before != after {
 				t.Fatal("refusal moved HEAD")
 			}
-			if r.SourceOID != strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch))) || r.TargetOID != strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "master"))) {
+			if r.SourceOID != git.refs[branch] || r.TargetOID != git.refs["master"] {
 				t.Fatal("refusal did not return fresh OIDs")
 			}
 		})
@@ -225,46 +233,41 @@ func TestImplMergeReleaseRawDiagnosticAndFinalRecheck(t *testing.T) {
 	for _, fault := range []string{"count", "oid", "merge-state", "during-inspection", "checkout-target", "checkout-source"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
-			root, branch := mergeFixture(t, "main")
-			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+			root, branch, git := newFakeMergeGit(t, "main")
+			snapshot, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			mutated, merged := false, false
-			runner := mergeInterceptRunner{intercept: func(ctx context.Context, root string, args []string) ([]byte, error, bool) {
-				if isGitMergeArgs(args) {
-					merged = true
+			switch fault {
+			case "count":
+				git.reply(strings.Repeat("not-a-number", 400), nil, "rev-list", "--count", snapshot.TargetOID+".."+snapshot.SourceOID)
+				git.reply(strings.Repeat("not-a-number", 400), nil, "rev-list", "--count", snapshot.SourceOID, "^"+snapshot.TargetOID)
+			case "oid":
+				git.reply("ambiguous\nresult", nil, "show-ref", "--verify", "--hash", "refs/heads/"+branch)
+			case "merge-state":
+				git.reply("fatal inspection", fmt.Errorf("inspection failed"), "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+			case "during-inspection":
+				git.hooks[fakeMergeKey("rev-list", "--count", snapshot.TargetOID+".."+snapshot.SourceOID)] = func(n int) {
+					if n == 2 {
+						git.setRef(branch, strings.Repeat("3", 40))
+					}
 				}
-				if fault == "count" && args[0] == "rev-list" {
-					return []byte(strings.Repeat("not-a-number", 400)), nil, true
-				}
-				if fault == "oid" && args[0] == "show-ref" && strings.Contains(args[len(args)-1], "refs/heads/impl/") {
-					return []byte("ambiguous\nresult"), nil, true
-				}
-				if fault == "merge-state" && args[len(args)-1] == "MERGE_HEAD" {
-					return []byte("fatal inspection"), fmt.Errorf("inspection failed"), true
-				}
-				if !mutated && fault == "during-inspection" && args[0] == "rev-list" {
-					runGit(t, root, "commit", "--allow-empty", "-m", "new source")
-					mutated = true
-				}
-				if strings.HasPrefix(fault, "checkout-") && args[0] == "switch" {
-					out, err := (wsgit.ExecRunner{}).RunGit(ctx, root, args...)
-					if err != nil {
-						return out, err, true
+			case "checkout-target", "checkout-source":
+				git.allowSwitch = true
+				git.hooks[fakeMergeKey("switch", "--no-guess", "--", "main")] = func(n int) {
+					if n != 1 {
+						t.Fatalf("unexpected repeat switch: %d", n)
 					}
 					if fault == "checkout-target" {
-						runGit(t, root, "commit", "--allow-empty", "-m", "new target")
+						git.setRef("main", strings.Repeat("3", 40))
 					} else {
-						runGit(t, root, "update-ref", "refs/heads/"+branch, snapshot.TargetOID)
+						git.setRef(branch, snapshot.TargetOID)
 					}
-					return out, nil, true
 				}
-				return nil, nil, false
-			}}
-			r, err := mergeImplBranch(context.Background(), root, runner, branch, "", mergeMessage(), releaseAcknowledgement(snapshot), nil, mergeSizeGuard{})
-			if err != nil || r.Status != "policy_blocked" || merged {
-				t.Fatalf("result=%+v err=%v merged=%t", r, err, merged)
+			}
+			r, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), releaseAcknowledgement(snapshot), nil, mergeSizeGuard{})
+			if err != nil || r.Status != "policy_blocked" {
+				t.Fatalf("result=%+v err=%v", r, err)
 			}
 			code := map[string]string{"count": "containment_inspection", "oid": "ref_inspection", "merge-state": "merge_inspection", "during-inspection": "source_changed", "checkout-target": "target_changed", "checkout-source": "source_changed"}[fault]
 			d := requireMergeDiagnostic(t, r, code, "must_resolve")
@@ -285,20 +288,23 @@ func TestImplMergeReleaseContainmentAndRefs(t *testing.T) {
 	for _, fault := range []string{"contained", "missing-source", "invalid-source", "missing-target"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
-			root, branch := mergeFixture(t, "main")
+			root, branch, git := newFakeMergeGit(t, "main")
 			if fault == "contained" {
-				runGit(t, root, "update-ref", "refs/heads/main", "HEAD")
+				git.setRef("main", git.refs[branch])
+				git.candidateCounts("main", "0")
 			}
 			if fault == "missing-source" {
 				branch = "impl/main/absent"
+				git.setRef(branch, "")
 			}
 			if fault == "invalid-source" {
 				branch = "impl/main/invalid..ref"
+				git.reply("invalid ref", git.exitOne, "check-ref-format", "refs/heads/"+branch)
 			}
 			if fault == "missing-target" {
-				runGit(t, root, "branch", "-D", "main")
+				git.setRef("main", "")
 			}
-			r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+			r, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil || r.Status != "policy_blocked" {
 				t.Fatalf("result=%+v err=%v", r, err)
 			}
@@ -306,7 +312,7 @@ func TestImplMergeReleaseContainmentAndRefs(t *testing.T) {
 			code := map[string]string{"contained": "already_contained", "missing-source": "ref_inspection", "invalid-source": "invalid_ref", "missing-target": "ref_inspection"}[fault]
 			requireMergeDiagnostic(t, r, code, "must_resolve")
 			if fault == "contained" {
-				r, err = mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), releaseAcknowledgement(r), nil, mergeSizeGuard{})
+				r, err = mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), releaseAcknowledgement(r), nil, mergeSizeGuard{})
 				if err != nil || r.Status != "policy_blocked" {
 					t.Fatalf("containment waived: %+v %v", r, err)
 				}
@@ -343,8 +349,8 @@ func TestImplMergeReleaseReviewEvidence(t *testing.T) {
 
 func TestImplMergeOverrideScope(t *testing.T) {
 	t.Parallel()
-	root, branch := mergeFixture(t, "develop")
-	_, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{ReleaseTargetOverride: true}, nil, mergeSizeGuard{})
+	root, branch, git := newFakeMergeGit(t, "develop")
+	_, err := mergeImplBranch(context.Background(), root, git, branch, "", mergeMessage(), implMergeAcknowledgement{ReleaseTargetOverride: true}, nil, mergeSizeGuard{})
 	if err == nil || !strings.Contains(err.Error(), "only to main or master") {
 		t.Fatalf("override scope lost: %v", err)
 	}
@@ -632,19 +638,16 @@ func TestImplMergeRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root, branch := mergeFixture(t, tc.target)
-			before := string(runGitOutput(t, root, "rev-parse", "HEAD"))
+			root, branch, git := newFakeMergeGit(t, tc.target)
+			before := git.refs[git.head]
 			if tc.dirty {
-				if err := os.WriteFile(filepath.Join(root, "staged.txt"), []byte("keep"), 0644); err != nil {
-					t.Fatal(err)
-				}
-				runGit(t, root, "add", "staged.txt")
+				git.status = "A  staged.txt\n"
 			}
-			_, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, tc.assertion, mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+			_, err := mergeImplBranch(context.Background(), root, git, branch, tc.assertion, mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err=%v", err)
 			}
-			if after := string(runGitOutput(t, root, "rev-parse", "HEAD")); after != before {
+			if after := git.refs[git.head]; after != before {
 				t.Fatal("refusal moved HEAD")
 			}
 		})
