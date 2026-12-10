@@ -48,7 +48,7 @@ func TestClaudeLeadArgs(t *testing.T) {
 		"--permission-prompt-tool": "stdio", "--permission-mode": "plan",
 		"--model": "opus", "--effort": "high", "--resume": "sess-1",
 		"--settings":                  `{"enabledPlugins":{}}`,
-		"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,EnterWorktree,ExitWorktree",
+		"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,EnterWorktree,ExitWorktree",
 		"--append-system-prompt-file": "/sess/instructions.md",
 	} {
 		if got, ok := flagValue(args, flag); !ok || got != want {

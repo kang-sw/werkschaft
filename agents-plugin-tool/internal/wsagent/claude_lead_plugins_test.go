@@ -86,7 +86,7 @@ func TestClaudeLeadPluginArgsModes(t *testing.T) {
 				// Every isolation mode removes the native subagent tool,
 				// Claude's native coordination and redundant tools, and
 				// Claude's own worktree tools alone.
-				"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,EnterWorktree,ExitWorktree",
+				"--disallowedTools":           "Agent,Task,ListAgents,SendMessage,TeamCreate,TeamDelete,Workflow,ScheduleWakeup,AskUserQuestion,ReportFindings,CronCreate,CronDelete,CronList,PushNotification,RemoteTrigger,NotebookEdit,EnterWorktree,ExitWorktree",
 				"--append-system-prompt-file": "/sess/instructions.md",
 			} {
 				if got, ok := flagValue(args, flag); !ok || got != value {
