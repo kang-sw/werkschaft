@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -83,6 +84,14 @@ func previewEditKind(rel string) string {
 // or constructing the startup guard. Preview callers reuse their existing
 // stat and binary verdict; no file content is read here.
 func previewEditPolicy(r *http.Request, deny *denySet, root, rel, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
+	return previewEditPolicyWithReal(r, deny, root, rel, "", kind, source, info, binary)
+}
+
+func previewEditMetadataPolicy(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
+	return previewEditPolicyWithReal(r, deny, root, rel, real, kind, source, info, binary)
+}
+
+func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, kind string, source bool, info os.FileInfo, binary bool) (string, string) {
 	if !localViewer(r) {
 		return "", "remote_viewer"
 	}
@@ -122,6 +131,40 @@ func previewEditPolicy(r *http.Request, deny *denySet, root, rel, kind string, s
 	if info != nil && info.Mode().Perm()&0o222 == 0 {
 		return "", "readonly_fs"
 	}
+	if real != "" {
+		full := filepath.Join(root, rel)
+		if gitSegment(full) || gitSegment(real) {
+			return "", "git_path"
+		}
+		// Local viewing permits outside and final-symlink reads. Editing does
+		// not, so retain these checks even though the handle is securely open.
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", "symlink_escape"
+		}
+		if p, err := filepath.Rel(realRoot, real); err != nil || !insideRel(p) {
+			return "", "symlink_escape"
+		}
+		entry, err := os.Lstat(full)
+		if err != nil || entry.Mode()&os.ModeSymlink != 0 {
+			return "", "symlink_escape"
+		}
+		for _, p := range []string{full, real} {
+			if _, status := attachmentAccess(p); status != 0 {
+				return "", "attachment"
+			}
+		}
+		// The secure opener already checked denied identities, including hardlinks
+		// and directory aliases. Reuse its request-local deny set.
+		if deny.denied(full) || deny.denied(real) {
+			return "", "sensitive_path"
+		}
+		guard := previewPersistGuard(deny.homeDirs(), root, filepath.Dir(real))
+		if guard.blocks(full, false) || guard.blocks(real, false) {
+			return "", "startup_guard"
+		}
+		return real, ""
+	}
 	return previewEditLocation(deny, root, rel)
 }
 
@@ -129,10 +172,13 @@ func previewEditPolicy(r *http.Request, deny *denySet, root, rel, kind string, s
 // This prevents a deleted target from concealing a symlinked ancestor escape.
 // A final symlink is always refused, as openContainedVia requires.
 func previewEditLocation(deny *denySet, root, rel string) (string, string) {
-	roots := writeRoots(root)
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return "", "symlink_escape"
+	}
+	roots := []string{filepath.Clean(root)}
+	if realRoot != roots[0] {
+		roots = append(roots, realRoot)
 	}
 	full := filepath.Join(root, rel)
 	real := realRoot
@@ -672,7 +718,7 @@ func (d *Daemon) handleFSPreviewMarkdown(w http.ResponseWriter, r *http.Request,
 		previewPolicyError(w, "too_large")
 		return
 	}
-	root, session, ok := d.previewEditRoot(w, replyID, req.Root, false)
+	root, session, ok := d.previewMarkdownRoot(w, replyID, req.Root)
 	if !ok {
 		return
 	}
@@ -680,4 +726,105 @@ func (d *Daemon) handleFSPreviewMarkdown(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, 200, struct {
 		HTML string `json:"html"`
 	}{string(html)})
+}
+
+// Markdown drafts only render supplied text. Root spelling controls links and
+// is deliberately lexical: no file or directory is accessed by this route.
+func (d *Daemon) previewMarkdownRoot(w http.ResponseWriter, replyID, raw string) (root string, session, ok bool) {
+	project := ""
+	if replyID != LocalBrowseAnchor {
+		if d.index == nil || !ValidReplyID(replyID) {
+			fsNotFound(w)
+			return
+		}
+		s, found := d.index.Session(replyID)
+		if !found || s.Project == "" {
+			fsNotFound(w)
+			return
+		}
+		project = s.Project
+	} else if raw == "" {
+		previewEditError(w, 400, "an explicit root is required", "")
+		return
+	}
+	root = filepath.Clean(project)
+	if raw != "" {
+		if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) || !filepath.IsAbs(raw) {
+			previewEditError(w, 400, "invalid absolute root", "")
+			return "", false, false
+		}
+		root = filepath.Clean(raw)
+	}
+	return root, project != "" && sameLocalSpelling(root, filepath.Clean(project)), true
+}
+
+// Only static startup bases and their ancestor identities are cached. Root
+// identities remain fresh so subst/firmlink spellings are expanded per request.
+// Source and save never use this cache.
+type previewPersistSnapshot struct {
+	bases     []string
+	ancestors map[string]os.FileInfo
+}
+
+var previewPersistCache = struct {
+	sync.Mutex
+	entries map[string]previewPersistSnapshot
+}{entries: make(map[string]previewPersistSnapshot)}
+
+func previewPersistGuard(homes []string, roots ...string) *persistGuard {
+	keyParts := append([]string(nil), homes...)
+	for _, name := range []string{"APPDATA", "PROGRAMDATA", "XDG_CONFIG_HOME"} {
+		keyParts = append(keyParts, os.Getenv(name))
+	}
+	keyBytes, _ := json.Marshal(keyParts)
+	key := string(keyBytes)
+	previewPersistCache.Lock()
+	snapshot, ok := previewPersistCache.entries[key]
+	if !ok {
+		snapshot = previewPersistSnapshot{persistBases(homes), make(map[string]os.FileInfo)}
+		for _, base := range snapshot.bases {
+			for dir := base; ; dir = filepath.Dir(dir) {
+				if _, exists := snapshot.ancestors[dir]; !exists {
+					snapshot.ancestors[dir], _ = os.Stat(dir)
+				}
+				if filepath.Dir(dir) == dir {
+					break
+				}
+			}
+		}
+		if len(previewPersistCache.entries) >= 16 {
+			clear(previewPersistCache.entries)
+		}
+		previewPersistCache.entries[key] = snapshot
+	}
+	previewPersistCache.Unlock()
+	g := &persistGuard{}
+	for _, base := range snapshot.bases {
+		g.lower = append(g.lower, strings.ToLower(base))
+	}
+	seen := make(map[string]bool)
+	for _, root := range roots {
+		root = filepath.Clean(root)
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		info, err := os.Stat(root)
+		if err != nil {
+			continue
+		}
+		for _, base := range snapshot.bases {
+			for dir := base; ; dir = filepath.Dir(dir) {
+				if ancestor := snapshot.ancestors[dir]; ancestor != nil && os.SameFile(ancestor, info) {
+					if rel, err := filepath.Rel(dir, base); err == nil {
+						g.lower = append(g.lower, strings.ToLower(filepath.Join(root, rel)))
+					}
+				}
+				if filepath.Dir(dir) == dir {
+					break
+				}
+			}
+		}
+	}
+	return g
 }

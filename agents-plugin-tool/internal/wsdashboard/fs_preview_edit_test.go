@@ -214,7 +214,13 @@ func TestFSWritePreviewSecurityAndRoots(t *testing.T) {
 			if route == "source" {
 				method, target, body = "GET", target+"?path=a.txt&root="+url.QueryEscape(tc.root), ""
 			}
-			previewEditJSON(t, serve(f.d, local, method, target, body), tc.status)
+			status := tc.status
+			// Draft rendering never accesses the root on disk; source/save
+			// still require a real authorized browse root.
+			if route == "preview-markdown" && tc.root == filepath.Join(alternate, "missing") {
+				status = 200
+			}
+			previewEditJSON(t, serve(f.d, local, method, target, body), status)
 		}
 	}
 	// Existing generic explorer writes retain their host0 refusal.
@@ -622,5 +628,38 @@ func TestFSSaveHighlightedLines(t *testing.T) {
 	want, _ := json.Marshal(fsHighlightedLines("a.go", []byte(content)))
 	if string(got) != string(want) || len(answer.HighlightedLines) == 0 {
 		t.Fatalf("highlighted_lines=%s, want %s", got, want)
+	}
+}
+
+func TestFSPreviewMarkdownLexicalRoot(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, _ := fsViewers(t, f)
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	for _, tc := range []struct {
+		root   string
+		status int
+	}{
+		{missing, 200}, {"", 400}, {"relative/root", 400}, {missing + "\x00", 400},
+	} {
+		previewEditJSON(t, serve(f.d, local, "POST", "/s/host0/fs/preview-markdown", previewEditBody("draft.md", tc.root, "# draft", "", false)), tc.status)
+	}
+	previewEditJSON(t, serve(f.d, local, "POST", "/s/host0/fs/preview-markdown", "{\"path\":\"draft.md\",\"root\":\"/bad\xff\",\"content\":\"draft\"}"), 400)
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("draft accessed root: %v", err)
+	}
+}
+
+func TestFSPreviewPersistCacheEnvironment(t *testing.T) {
+	home := t.TempDir()
+	first, second := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", first)
+	a := previewPersistGuard([]string{home}, home)
+	if !a.blocks(filepath.Join(first, "autostart", "a.txt"), false) {
+		t.Fatal("first startup base missing")
+	}
+	t.Setenv("XDG_CONFIG_HOME", second)
+	b := previewPersistGuard([]string{home}, home)
+	if !b.blocks(filepath.Join(second, "autostart", "a.txt"), false) || b.blocks(filepath.Join(first, "autostart", "a.txt"), false) {
+		t.Fatal("startup environment cache is stale")
 	}
 }
