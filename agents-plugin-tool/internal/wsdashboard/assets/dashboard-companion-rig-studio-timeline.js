@@ -151,6 +151,7 @@
           ui.playhead.style.transform = "translateX(" + x.toFixed(1) + "px)";
         }
       }
+      S.author?.syncTimelineRange?.(d);
     }
 
     function renderRail() {
