@@ -222,6 +222,34 @@ Implement the core elastic slot admission, OS-specific priority/rate scheduling,
    - Deterministic unit & `-race` tests for `internal/wslock` (with fake clock + fake host sampler): warm-up fail-closed (`< 2` samples / `< 500ms` / error), 3-way guard pass/reject, cooldown anti-stampede across concurrent waiters (two waiters reading the same cooldown state admit at most one guard-path claim; a non-head waiter never takes a guard-path slot, including a freed slot below `base_slots` - the holders 0, 2, 3, 4 / base 2 / max 6 interleaving; gate-scan withdrawal of a tentative guard-path claim inside another's cooldown), legacy records without `acquired_at` treated as past cooldown and oldest in FIFO rank even while their heartbeat refreshes the file `mtime`, `Capacity == max_slots` admitting elastic claims at the gate, exclusive lock isolation across elastic slots, Linux `min(19, nice + slot_index * nice_step)` ladder across `nice_step` values (`0`, `1`, `2`, clamping at `19`), and Windows FIFO promotion + 2-up / 3-down burst `HARD_CAP` state-machine transitions.
    - Cross-compile `GOOS=windows go vet ./internal/wslock/...` and Linux `go test -race ./internal/wslock/...`.
 
+### Result (0e80f9fb4) - 2026-12-10
+
+Landed on `impl/develop/cried-panda-blitz` (`3ead9f959..0e80f9fb4`):
+
+- `28d18a825` spine: `elastic.go` adds `ElasticProfile`, `EffectiveElastic`, documented defaults, `TierBase`/`TierElastic`, `EffectiveConfig.Capacity()`, and `SlotNice(slot)`. It also adds `LaneProfile.Elastic`, the record fields `acquired_at`/`tier` (`omitempty`), and the `AcquireOptions.Elastic`/`BaseSlots` fields.
+- `f9312e728` profile resolution: every elastic field is clamped with a `wslock:` notice. `sample_window_sec <= 0` falls back to the default. Elastic is disabled when `max_slots <= max_concurrent`, and the static path stays byte-identical.
+- `92e3bf0d2` admission: a host window behind an injectable `Options.HostSampler` with a fake `Options.Clock`. It discards the first baseline sample, needs `>= 2` ok samples spanning `>= 500ms`, and fails closed. A guard-path claim requires `ahead == 0`, cooldown, free CPU, and free RAM (`MemTotalBytes - MemUsedBytes`). `acquired_at` and `tier` land in the same tentative `held` write. The gate scan withdraws a guard-path claim when a smaller-ticket holder is inside cooldown. Legacy `acquired_at == 0` records count as past cooldown and rank oldest. There is one lazy sampler per attempt, closed on finish.
+- `3da20ecaf` `ws-mcp lock` wiring: passes `Capacity()` / `BaseSlots` / `Elastic` and applies the entry-time nice ladder `min(19, nice + slot*nice_step)`.
+- `f082ad4c4` Windows QoS: the Job Object CPU rate control is weight-based. Base rank gets `BELOW_NORMAL` plus `win_base_cpu_weight`, and elastic rank gets `IDLE` plus `win_elastic_cpu_weight`. A 2s FIFO-rank monitor reuses the generation-cached peer records, so it does zero opens when nothing changed. Burst `HARD_CAP` engages after 2 samples at or above the threshold and reverts after 3 samples at or below `win_burst_cpu_pct - 15`, and promotion clears the cap. The monitor joins before Release teardown, and Apply is refused after the domain closes. Restricted or unsupported domains fall back to static behavior with one notice per lease.
+- `0e80f9fb4` review fix: `sample_window_sec` and `cooldown_sec` are capped at 86400 s so the Duration conversion cannot overflow negative and disable the cooldown.
+
+Verification:
+- w5090 `go test -race -count=1 ./internal/wslock/...` passed at `f082ad4c4`.
+- w5090 `go test ./internal/wslock/ -count=1` passed at `0e80f9fb4`.
+- `GOOS=windows go vet ./internal/wslock/...` passed, and so did `GOOS=darwin go vet`.
+- `GOOS=windows go test -c ./internal/wslock/` compiles.
+- `go test ./cmd/ws-mcp/ -run 'Lock|lock'` passed.
+- `go build ./...` succeeded with 0 warnings.
+- Windows QoS tests compile only. They were not executed natively.
+
+Review (lite):
+- `code-review-lite` raised 1 Important, the duration overflow, which is fixed in `0e80f9fb4`.
+- `code-review-performance:medium` came back clean.
+
+Decisions:
+- The 86400 s ceiling is new; the ticket set no upper bound, and it follows the clamp-with-notice convention.
+- When the monitor's rank scan fails, the initial rank defaults to `BaseSlots`, the elastic class (fail toward low priority).
+
 ### Phase 2: Single-Pool MCP Schema, Remote/Dashboard Projection, and Bundled Setup Doc
 
 Build on Phase 1's `wslock` types and behavior to hide `lane` on the MCP surface, project elastic tier/capacity to remote clients and the dashboard, and ship the downstream setup reference:
