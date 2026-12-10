@@ -237,11 +237,29 @@ for (const address of [base, updates]) {
     assert.deepEqual(deltaKeys(await update('a', 'on')), [keys.a]); await waitHash(oldHash);
     assert(await frame.evaluate(() => entryRefs.older.isConnected), 'repaired baseline retains old history');
 
-    // Membership deltas advance the canonical window while the live box keeps
-    // its loaded history, including nodes that leave the server's window.
+    // An overlapping membership delta preserves loaded history.
+    oldHash = await hash();
+    assert.equal((await update('append'))[0].event, 'entry-rows'); await waitHash(oldHash);
+    assert(await frame.evaluate(() => entryRefs.older.isConnected && entryRefs.effect.isConnected), 'overlapping membership delta retains history');
+
     oldHash = await hash();
     assert.equal((await update('gap'))[0].event, 'entry-rows'); await waitHash(oldHash);
-    assert(await frame.evaluate(() => entryRefs.older.isConnected && entryRefs.effect.isConnected), 'membership delta retains old window and loaded history');
+    assert(await frame.evaluate(() => !entryRefs.older.isConnected && !entryRefs.effect.isConnected), 'disjoint membership delta resets history');
+    const historyCount = histories.length;
+    const reached = new Set();
+    for (let pages = 0; pages < 8; pages++) {
+      for (const text of await frame.locator('#r-entries .centries > [data-entry]').allTextContents()) {
+        for (let i = 1000; i < 1055; i++) if (text.includes('user message ' + i)) reached.add(i);
+      }
+      if (await frame.getByText('entry-row-effect-marker', { exact: false }).count()) break;
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/s/livesession/history' && r.status() === 200);
+      await frame.locator('#convo').evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+      await response;
+      await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    assert(histories.length > historyCount, 'Older fetches adjacent history after reset');
+    assert.equal(reached.size, 55, 'all appended entries are reachable through newest window and Older');
+    assert(await frame.getByText('entry-row-effect-marker', { exact: false }).count(), 'Older reaches previous effect');
     assert.deepEqual(errors, [], 'no page errors'); assert.deepEqual(unexpected, [], 'no external network');
     console.log(JSON.stringify({ validation, transportEvents: events.map(e => e.event), historyRequests: histories.length, identity: 'retained', readerAnchor: 'retained', effectJump: 'retained', hiddenAccumulation: 'ok', reconnect: 'full recovery', pageErrors: errors }));
     await context.close();

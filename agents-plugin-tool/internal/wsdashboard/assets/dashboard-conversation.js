@@ -409,12 +409,14 @@
   // holds: its oldest entry is newer than box's newest, so entries between
   // them, missed while a stream was down, are in neither.
   function gapped(box, nbox) {
-    var last = box && box.lastElementChild;
-    while (last && (!last.getAttribute || !last.getAttribute("data-entry"))) last = last.previousElementSibling;
-    var first = nbox && nbox.firstElementChild;
-    while (first && (!first.getAttribute || !first.getAttribute("data-entry"))) first = first.nextSibling;
-    return !!(last && first && first.getAttribute("data-entry") > last.getAttribute("data-entry"));
+    var first = firstEntryEl(nbox);
+    return gappedKey(box, first && first.getAttribute("data-entry"));
   }
+  function gappedKey(box, oldest) {
+    var last = lastEntryEl(box);
+    return !!(last && oldest && oldest > last.getAttribute("data-entry"));
+  }
+
   // ENTRY_CAP bounds a conversation box while the user keeps it at the
   // bottom: three of the server's newest windows (its ring size, 50).
   // evictEntries drops the oldest entries past it and reports whether it
@@ -491,6 +493,7 @@
           var oldHead = el.querySelector(".thead"), newHead = shell.querySelector(".thead");
           if (oldHead && newHead) { oldHead.replaceWith(newHead); fmtTimes(newHead); }
         }
+        if (gappedKey(box, next.order[0])) { resetEntries(box); histReset(); }
         var incoming = doc.createElement("div"), have = entryKeys(box), floor = entryFloor(box);
         next.order.forEach(function (key) {
           if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(keyedRowTake(next.rows[key], key, entryRowNode));

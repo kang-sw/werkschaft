@@ -123,9 +123,15 @@ function runResumeCase(scenario) {
     assert.equal(history.parentNode, box); assert.equal(b.parentNode, box);
     assert.equal(resetCount, 1, 'only initial install resets history');
     assert.deepEqual(parses, [entryRow('z', 'Z'), entryShell[0] + '<!--ws-entry-row-0--><!--ws-entry-row-1-->' + entryShell[2]]);
+    parses = [];
+    sockets.at(-1).msg('entry-rows', { hash: 'e4', order: ['za', 'zb'], rows: [wireRow('za', entryRow('za', 'ZA')), wireRow('zb', entryRow('zb', 'ZB'))] }); frame();
+    assert.equal(history.parentNode, null, 'disjoint delta resets loaded history');
+    assert.equal(resetCount, 2, 'disjoint delta resets paging');
+    assert.equal(box.innerHTML, entryRow('za', 'ZA') + entryRow('zb', 'ZB'));
+    assert.deepEqual(parses, [entryRow('za', 'ZA'), entryRow('zb', 'ZB')], 'disjoint delta performs zero full-region parses');
     // A legacy full keeps the established disjoint-window reset behavior.
     full('entries', 'old-daemon', entryFull(entryRow('zz', 'gap')));
-    assert.equal(history.parentNode, null); assert.equal(resetCount, 2);
+    assert.equal(history.parentNode, null); assert.equal(resetCount, 3);
   }
   if (scenario === 'full-delta') {
     mountRegion('entries');

@@ -98,6 +98,9 @@ func testEntryRowsBrowser(t *testing.T, script string) {
 			f.d.snapshots.SetLive(f.dir, "livesession", wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 				Lead: wslive.Lead{Observed: &wslive.ObservedModel{Current: wslive.ModelObservation{ID: model, Model: model, Source: "pi.assistant", At: 1000}, History: []wslive.ModelChange{{Model: model, Source: "pi.assistant", At: 1000}}}}})
 			f.d.broker.wake(liveDep("livesession"))
+		case "append":
+			appendUsers(t, f, "livesession", 900, 1)
+			f.d.broker.wake(ringDep("livesession"))
 		case "gap":
 			appendUsers(t, f, "livesession", 1000, 55)
 			f.d.broker.wake(ringDep("livesession"))

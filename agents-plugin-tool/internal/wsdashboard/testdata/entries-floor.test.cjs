@@ -66,7 +66,7 @@ function harness(box) {
     },
     sweepOutImgs() {}, mermaid() {}, math() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
   });
-  vm.runInContext(['keyedRowTake', 'keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(['keyedRowTake', 'keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'gappedKey', 'lastEntryEl', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 
@@ -204,7 +204,7 @@ function realHarness(box) {
   });
   const merge = dashboard.slice(dashboard.indexOf('\n  function entryKeys(box) {'), dashboard.indexOf('\n  // gapped reports'));
   assert.ok(merge.includes('function mergeEntries(') && merge.includes('function underFloor('), 'production merge slice');
-  vm.runInContext(merge + ['keyedRowTake', 'keyedSame', 'gapped', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(merge + ['keyedRowTake', 'keyedSame', 'gapped', 'gappedKey', 'lastEntryEl', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 // The page opened while a turn ran from r020: the frame drew r026..r049

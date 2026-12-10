@@ -18,7 +18,7 @@ func TestRowResumeClient(t *testing.T) {
 	src := streamClientFuncs(t, "connect", "openStream", "connected", "prepareSwap", "swap", "applyRegions", "showRegions", "held",
 		"treeRowKey", "treeSlots", "treeInputFull", "treeRowNode", "treeInputPatch", "mergeTreeRows",
 		"panelRowKey", "panelInputFull", "panelRowNode", "panelInputPatch", "mergePanelRows",
-		"entryInputFull", "entryRowNode", "entryInputPatch", "mergeEntriesRegion", "mergeEntries", "entryKeys", "entryFloor", "underFloor", "firstEntryEl", "gapped", "resetEntries",
+		"entryInputFull", "entryRowNode", "entryInputPatch", "mergeEntriesRegion", "mergeEntries", "entryKeys", "entryFloor", "underFloor", "firstEntryEl", "gapped", "gappedKey", "lastEntryEl", "resetEntries",
 		"keyedSame", "keyedInputPatch")
 	queue := dashboardJSBlock(t, "\n  var pendingRegions =", "\n  var lastBootId =")
 	for _, scenario := range []string{"resume", "hashes", "canonical", "old-server", "session-reset", "entries", "full-delta", "tree", "rail"} {
