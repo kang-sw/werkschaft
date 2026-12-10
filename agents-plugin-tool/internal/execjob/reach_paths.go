@@ -6,7 +6,8 @@ import (
 )
 
 // ResolveWorkingDirRoots resolves existing paths canonically inside root or
-// an extra root. Extra-root paths must exist.
+// an extra root. Extra roots must be canonical paths fixed at grant creation;
+// never resolve them again, since a later link must not widen the grant.
 // With no extra roots it is exactly ResolveWorkingDir.
 func ResolveWorkingDirRoots(root string, extra []string, wd string) (string, error) {
 	path, err := ResolveWorkingDir(root, wd)
@@ -19,7 +20,7 @@ func ResolveWorkingDirRoots(root string, extra []string, wd string) (string, err
 	real, resolveErr := resolvePath(filepath.Clean(wd))
 	if resolveErr == nil {
 		for _, candidate := range extra {
-			if within(canonicalWorkingPath(candidate), real) {
+			if within(candidate, real) {
 				return real, nil
 			}
 		}
@@ -33,7 +34,7 @@ func withinLaunchRoots(root, cwd string, extra []string) bool {
 		return true
 	}
 	for _, candidate := range extra {
-		if within(canonicalWorkingPath(candidate), cwd) {
+		if within(candidate, cwd) {
 			return true
 		}
 	}

@@ -42,7 +42,7 @@ func TestPreviewTrackBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"click_only", "pointer_hold", "keyboard_hold", "counter", "file_change",
 		"image_change", "end_deleted", "eye_stops", "edit_clean", "edit_dirty", "narrow",
-		"late_open", "window_blur", "change_burst",
+		"late_open", "window_blur", "change_burst", "pending_eye",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -247,9 +247,9 @@ const tests = {
     assert(ring.rx > 0 && ring.rx <= 6.5, 'idle ring keeps the rounded-rect radius');
     assert(ring.open && /^트래킹 모드 전환 중… 0\.\d\d초$/.test(ring.tip), 'hold tip text: ' + ring.tip);
     await shot(c, 'mid-hold');
+    n = previews.length;
     await page.evaluate(() => { window.__pause = false; const h = window.__held; window.__held = []; h.forEach(cb => requestAnimationFrame(cb)); });
     await wait(async () => (await tr()).tracking, 'hold completes into tracking');
-    n = previews.length;
     await tab.mouse.up();
     await tracking(c, true);
     // The only allowed fetch is the start reconciliation after the socket opens.
@@ -414,6 +414,51 @@ const tests = {
     await shot(c, 'eye-stopped');
     await info.locator('.pv-banner-dismiss').click();
     await info.waitFor({ state: 'detached' });
+  },
+  async pending_eye() {
+    const c = await open();
+    await width(c, 600);
+    await page.evaluate(() => {
+      const orig = window.WsOpenStream;
+      window.__pendingOpen = null;
+      window.WsOpenStream = (path, on) => {
+        const open = on.open;
+        on.open = () => { window.__pendingOpen = open; };
+        return orig(path, on);
+      };
+    });
+    let release, entered, fulfilled;
+    const held = new Promise(resolve => release = resolve);
+    const requested = new Promise(resolve => entered = resolve);
+    const delivered = new Promise(resolve => fulfilled = resolve);
+    await ctx.route(/\/fs\/source\?/, async route => {
+      const response = await route.fetch();
+      entered();
+      await held;
+      await route.fulfill({ response });
+      fulfilled();
+    });
+    await eye(c).click();
+    await requested;
+    await pointerHold(c);
+    await tracking(c, true);
+    await wait(() => page.evaluate(() => !!window.__pendingOpen), 'socket open deferred');
+    const response = tab.waitForResponse(/\/fs\/source\?/);
+    release();
+    await delivered;
+    await (await response).finished();
+    await ctx.unroute(/\/fs\/source\?/);
+    await frames();
+    assert.equal(await editor(c).count(), 0, 'pending Eye cannot enter edit during tracking');
+    const n = previews.length;
+    await page.evaluate(() => window.__pendingOpen());
+    await settle(n + 1);
+    await eye(c).click();
+    await editor(c).waitFor({ state: 'visible' });
+    await editor(c).fill('retained draft');
+    await frames();
+    assert.equal(await editor(c).inputValue(), 'retained draft');
+    await tracking(c, false);
   },
   async edit_clean() {
     const c = await open();

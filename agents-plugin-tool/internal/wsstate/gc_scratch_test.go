@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestGCScratchRootLink(t *testing.T) {
@@ -15,7 +17,7 @@ func TestGCScratchRootLink(t *testing.T) {
 			if junction && runtime.GOOS != "windows" {
 				t.Skip("Windows junction")
 			}
-			root, outside := t.TempDir(), t.TempDir()
+			root, outside := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 			path := filepath.Join(outside, "abc")
 			if err := os.Mkdir(path, 0700); err != nil {
 				t.Fatal(err)
@@ -71,7 +73,7 @@ func TestGCScratch(t *testing.T) {
 		{"Invalid-name", 8 * 24 * time.Hour, 0, false, false, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			id := tc.name
 			ForgetScratchOccupancy(id)
 			t.Cleanup(func() { ForgetScratchOccupancy(id) })
@@ -118,7 +120,7 @@ func TestGCScratch(t *testing.T) {
 func TestGCScratchStaleOccupancy(t *testing.T) {
 	for _, absent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "absent"}[absent], func(t *testing.T) {
-			root := t.TempDir()
+			root := wstestutil.CanonicalTempDir(t)
 			if !absent {
 				if err := os.Mkdir(ScratchRootDir(root), 0755); err != nil {
 					t.Fatal(err)
@@ -135,7 +137,7 @@ func TestGCScratchStaleOccupancy(t *testing.T) {
 }
 
 func TestGCScratchSymlink(t *testing.T) {
-	root, outside := t.TempDir(), t.TempDir()
+	root, outside := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
 	target := filepath.Join(outside, "precious")
 	if err := os.WriteFile(target, make([]byte, 4096), 0600); err != nil {
 		t.Fatal(err)

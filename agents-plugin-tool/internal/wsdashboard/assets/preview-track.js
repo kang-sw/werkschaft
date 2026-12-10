@@ -268,6 +268,7 @@
   function trackPull(card, token) {
     var tr = card._pvTrack;
     if (!tr || tr.token !== token || !tr.tracking) return;
+    if (isCardEditing(card)) { stopTracking(card, "edit"); return; }
     if (doc.hidden || tr.flight) { tr.pending = true; return; }
     tr.pending = false;
     var p = load(card, true);
@@ -323,7 +324,11 @@
   // The caller's load() repaints the preview once.
   function releaseEdit(card) {
     var st = card && card._pvEdit;
-    if (!st || st.viewOnly) return Promise.resolve(true);
+    if (!st) return Promise.resolve(true);
+    // Fence an Eye request even while its editor has not opened yet.
+    st.sourceSeq++;
+    st.loadingSource = false;
+    if (st.viewOnly) { syncHeaderState(st); return Promise.resolve(true); }
     return confirmDiscard(card, "track").then(function (ok) {
       if (!ok || !isActive(card) || card._pvEdit !== st) return false;
       if (st.viewOnly) return true;

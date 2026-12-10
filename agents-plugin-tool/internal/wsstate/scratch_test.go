@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestScratchSegmentsAndPaths(t *testing.T) {
@@ -16,7 +18,7 @@ func TestScratchSegmentsAndPaths(t *testing.T) {
 	if !ValidScratchSegment(strings.Repeat("a1", 32)) {
 		t.Fatal("64 alphanumeric rejected")
 	}
-	base := t.TempDir()
+	base := wstestutil.CanonicalTempDir(t)
 	session, err := SessionScratchDir(base, "rootaaa")
 	if err != nil || session != filepath.Join(base, "scratch", "rootaaa") {
 		t.Fatalf("%s %v", session, err)

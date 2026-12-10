@@ -3468,6 +3468,7 @@
   "js.send.reading": "Ainda lendo uma imagem: envie novamente em instantes.",
   "js.sent.held.title": "retida até o fim do turno da sessão",
   "js.sent.sent.title": "enviada à sessão",
+  "js.session.label.no_double_quotes": "O rótulo de uma sessão não pode conter aspas duplas.",
   "js.settings.account.active": "Ativa",
   "js.settings.account.add": "Adicionar",
   "js.settings.account.add_account": "Adicionar conta",

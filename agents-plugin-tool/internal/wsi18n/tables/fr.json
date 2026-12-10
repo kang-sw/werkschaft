@@ -3468,6 +3468,7 @@
   "js.send.reading": "Lecture d'une image en cours : renvoyez dans un instant.",
   "js.sent.held.title": "en attente jusqu'à la fin du tour de la session",
   "js.sent.sent.title": "envoyé à la session",
+  "js.session.label.no_double_quotes": "Le libellé d’une session ne peut pas contenir de guillemets doubles.",
   "js.settings.account.active": "Actif",
   "js.settings.account.add": "Ajouter",
   "js.settings.account.add_account": "Ajouter un compte",

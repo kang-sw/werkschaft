@@ -3468,6 +3468,7 @@
   "js.send.reading": "仍在读取图片：请稍后再次发送。",
   "js.sent.held.title": "暂存至会话回合结束",
   "js.sent.sent.title": "已发送给会话",
+  "js.session.label.no_double_quotes": "会话标签不能包含双引号。",
   "js.settings.account.active": "当前",
   "js.settings.account.add": "添加",
   "js.settings.account.add_account": "添加账号",

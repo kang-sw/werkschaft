@@ -208,6 +208,16 @@ function makeDomEnv() {
     get innerHTML() { return this._html; }
     set innerHTML(v) {
       this._html = String(v);
+      // Materialize the refresh control's queried children in this DOM stub.
+      if (this._html.includes('pv-refresh-dot')) {
+        this.children.forEach(c => { c.parentNode = null; });
+        this.children = [];
+        for (const match of this._html.matchAll(/<(span|svg|rect) class="([^"]+)"/g)) {
+          const child = new El(match[1]);
+          child.className = match[2];
+          this.appendChild(child);
+        }
+      }
       if (this._html === '') {
         this.children.forEach(c => { c.parentNode = null; });
         this.children = [];
