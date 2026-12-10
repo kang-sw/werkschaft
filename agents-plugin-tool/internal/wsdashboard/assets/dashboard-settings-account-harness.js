@@ -40,7 +40,7 @@
 
     let slotSignIn = null, slotPollTimer = null, slotBusy = false, slotError = "", slotErrorHarness = "";
     let slotAddForm = null;
-    let modePicker = null; // {harness, anchor: slot id | "new", drawer, modeBtns, onWinKeyDown}
+    let modePicker = null; // {harness, kind: "add" | "default" | "managed", slotId, drawer, modeBtns, onWinKeyDown}
     let renameState = null;
     let harnessAuthSignIn = null, harnessAuthPollTimer = null, harnessAuthBusy = false;
     let harnessAuthError = "", harnessAuthErrorHarness = "";
@@ -149,13 +149,13 @@
 
     function closeModePicker(restoreToBtn) {
       if (!modePicker) return;
-      const {harness, anchor, drawer, onWinKeyDown} = modePicker;
+      const {harness, kind, slotId, drawer, onWinKeyDown} = modePicker;
       window.removeEventListener("keydown", onWinKeyDown, true);
       drawer.remove();
       modePicker = null;
       if (restoreToBtn) {
         render();
-        const sel = anchor === "new" ? '[data-slot-add-new="' + harness + '"]' : '[data-slot-refresh="' + anchor + '"]';
+        const sel = kind === "add" ? '[data-slot-add-new="' + harness + '"]' : '[data-slot-refresh="' + slotId + '"]';
         const btn = group.body.querySelector('[data-account-row="slots-' + harness + '"] ' + sel);
         if (btn) btn.focus({preventScroll: true});
       }
@@ -168,17 +168,18 @@
       }
     }
 
-    // Login-mode picker beneath its trigger: slot row, Default row, or footer ("new").
-    function openModePicker(harness, anchor, modes, label) {
+    // Login-mode picker beneath its trigger: slot row, Default row, or add footer.
+    function openModePicker(harness, kind, slotId, modes, label) {
       if (slotBusy || harnessAuthBusy) return;
       closeModePicker(false);
       closeSlotAddEditor();
-      const isNew = anchor === "new", isDefault = anchor === "default";
+      const isNew = kind === "add", isDefault = kind === "default";
+      const pickerID = isNew ? "new" : slotId;
       const saved = savedReauthMode(modes);
       const preferred = saved || (modes.includes("browser") ? "browser" : modes[0]);
       const drawer = el("div", "acc-drawer");
       if (isNew) drawer.dataset.slotAddPicker = harness;
-      else drawer.dataset.slotReauthPicker = anchor;
+      else drawer.dataset.slotReauthPicker = slotId;
       drawer.tabIndex = -1;
       const onKeyDown = event => {
         if (event.key === "Escape") {
@@ -206,11 +207,11 @@
           } else if (isNew) {
             changeSlot("slots/sign-in/start", {harness, mode});
           } else {
-            cancelSlotRename(harness, anchor);
-            changeSlot("slots/sign-in/start", {harness, slot_id: anchor, mode, reauth: true});
+            cancelSlotRename(harness, slotId);
+            changeSlot("slots/sign-in/start", {harness, slot_id: slotId, mode, reauth: true});
           }
         }, {cls: isPreferred ? "solid" : "pri", disabled: slotBusy || harnessAuthBusy});
-        btn.id = "account-slot-reauth-" + harness + "-" + anchor + "-" + mode;
+        btn.id = "account-slot-reauth-" + harness + "-" + pickerID + "-" + mode;
         btn.dataset.reauthMode = mode;
         if (isPreferred) {
           btn.dataset.preferred = "1";
@@ -222,7 +223,7 @@
       });
 
       const cancelBtn = h.ab(t("js.settings.account.cancel"), () => closeModePicker(true));
-      cancelBtn.id = "account-slot-reauth-cancel-" + harness + "-" + anchor;
+      cancelBtn.id = "account-slot-reauth-cancel-" + harness + "-" + pickerID;
       cancelBtn.addEventListener("keydown", onKeyDown);
       const title = isNew
         ? t("js.settings.account.new_account_picker_title", titleOf(harness))
@@ -234,7 +235,7 @@
         h.message(t(help)),
         append(el("div", "acc-mode-grid"), append(el("div", "acc-mode-btns"), ...modeBtns), cancelBtn)
       );
-      modePicker = {harness, anchor, drawer, modeBtns, onWinKeyDown};
+      modePicker = {harness, kind, slotId, drawer, modeBtns, onWinKeyDown};
       render();
       (preferredBtn || modeBtns[0] || cancelBtn).focus({preventScroll: true});
     }
@@ -564,12 +565,12 @@
         renameState.form.remove();
         renameState = null;
       }
-      if (modePicker && modePicker.harness === harness && (anySignActive || (modePicker.anchor !== "new" &&
-          !list.some(s => s.id === modePicker.anchor && (s.id === "default" || !!s.managed))))) {
+      if (modePicker && modePicker.harness === harness && (anySignActive || (modePicker.kind !== "add" &&
+          !list.some(s => s.id === modePicker.slotId && (s.id === "default" || !!s.managed))))) {
         closeModePicker(false);
       }
-      const pickerAt = anchor => {
-        if (!modePicker || modePicker.harness !== harness || modePicker.anchor !== anchor) return null;
+      const pickerAt = (kind, slotId) => {
+        if (!modePicker || modePicker.harness !== harness || modePicker.kind !== kind || modePicker.slotId !== slotId) return null;
         for (const b of modePicker.modeBtns) b.disabled = slotBusy || harnessAuthBusy;
         return modePicker.drawer;
       };
@@ -581,7 +582,7 @@
         const isDefault = slot.id === "default";
         const isRenaming = !!(renameState && renameState.harness === harness && renameState.slotId === slot.id);
         const isReauthingSlot = !!(signActive && slotSignIn.reauth && slotSignIn.slot_id === slot.id);
-        const picker = pickerAt(slot.id);
+        const picker = pickerAt(isDefault ? "default" : "managed", slot.id);
         const authHere = isDefault && !!authAttempt;
         const drawerOpen = !!picker || isReauthingSlot || authHere;
         const label = isDefault ? defaultLabel : (slot.label || slot.id);
@@ -629,7 +630,7 @@
           const tip = lockedOut ? t("js.settings.account.agy_default_refresh_blocked") : "";
           const rfBtn = h.ab(t("js.settings.account.slot_refresh_login"), () => {
             if (modes.length > 1) {
-              openModePicker(harness, slot.id, modes, label);
+              openModePicker(harness, isDefault ? "default" : "managed", slot.id, modes, label);
             } else if (isDefault) {
               changeHarnessAuth("harness-auth/start", LOGIN_CARRIERS.includes(harness) ? {harness, mode: modes[0] || "browser"} : {harness});
             } else {
@@ -670,9 +671,9 @@
       if (binAvailable || list.length > 0) {
         const footer = el("div", "acc-add-footer");
         footer.dataset.slotFooter = harness;
-        const newOpen = !!(modePicker && modePicker.harness === harness && modePicker.anchor === "new") || (signActive && !slotSignIn.reauth);
+        const newOpen = !!(modePicker && modePicker.harness === harness && modePicker.kind === "add") || (signActive && !slotSignIn.reauth);
         const addNew = button("acc-add-btn primary-subtle" + (newOpen ? " is-open" : ""), t("js.settings.account.slot_add_account"), () => {
-          if (modes.length > 1) openModePicker(harness, "new", modes, "");
+          if (modes.length > 1) openModePicker(harness, "add", "", modes, "");
           else changeSlot("slots/sign-in/start", {harness, mode: modes[0] || "browser"});
         });
         addNew.dataset.slotAddNew = harness;
@@ -689,7 +690,7 @@
         }
         block.kids.append(footer);
       }
-      const newPicker = pickerAt("new");
+      const newPicker = pickerAt("add", "");
       if (newPicker) block.kids.append(newPicker);
       if (signActive && !placedSlotDrawer) block.kids.append(slotDrawer(harness, list, preservedPaste));
       if (authAttempt && !placedAuthDrawer) block.kids.append(authDrawer(harness, authAttempt, preservedAuthPaste, defaultLabel, false));
