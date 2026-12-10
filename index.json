@@ -585,7 +585,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T05:57:23Z"
+        "touched_at": "2026-12-10T05:59:23Z",
+        "impl": {
+          "branch": "impl/develop/lard-fable-aloe"
+        }
       }
     },
     "261210-refactor-ci-centralized-prep-shard-rebalance-and-verdict-gate": {
