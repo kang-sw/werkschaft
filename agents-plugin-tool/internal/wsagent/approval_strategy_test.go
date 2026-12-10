@@ -682,6 +682,9 @@ func TestApprovalStrategyColdParentChain(t *testing.T) {
 					r.fixedProfile.Definition.Tools = []string{"Bash(git status)"}
 				}
 			}
+			if kind == "cycle" {
+				persist(child, PermissionWorkdirWrite)
+			}
 			if kind == "missing" {
 				child.Parent = &ParentRef{ReplyID: "missing"}
 			}
@@ -693,6 +696,61 @@ func TestApprovalStrategyColdParentChain(t *testing.T) {
 				got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, refresh, map[string]bool{})
 				if got != want {
 					t.Fatalf("refresh %v: got %s want %s", refresh, got, want)
+				}
+			}
+
+			before := wsstate.FileIOCounters()["file_io_total"]
+			for i := 0; i < 100; i++ {
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatalf("cached strategy: %s want %s", got, want)
+				}
+			}
+			if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+				t.Fatalf("100 cached checks performed %d file operations", delta)
+			}
+			if kind == "multi-hop" {
+				persist(child, PermissionWorkdirWrite)
+				live := &conv{r: r, rec: child, dir: wsdashboard.SessionDir(r.opts.Dir, child.ReplyID),
+					proc: &approvalStrategyLiveProcess{}, activeMode: "auto", launchedNativeAuto: true, workerApprovalProfile: &def}
+				before := wsstate.FileIOCounters()["file_io_total"]
+				for i := 0; i < 100; i++ {
+					if live.effectiveApprovalStrategy() != want {
+						t.Fatal("live cold-parent strategy changed")
+					}
+				}
+				if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+					t.Fatalf("100 live checks performed %d file operations", delta)
+				}
+				leadDir := wsdashboard.SessionDir(r.opts.Dir, lead.ReplyID)
+				if err := r.writePermissionSelection(lead.ReplyID, leadDir, PermissionReadOnly); err != nil {
+					t.Fatal(err)
+				}
+				if live.effectiveApprovalStrategy() != ApprovalStrategyManual {
+					t.Fatal("permission change was cached")
+				}
+				if err := r.writePermissionSelection(lead.ReplyID, leadDir, PermissionWorkdirWrite); err != nil {
+					t.Fatal(err)
+				}
+				// A changed profile must remain cached for live checks and be
+				// re-resolved at the explicit launch/config refresh boundary.
+				r.fixedProfile.Definition.Tools = []string{"Bash(git status)"}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatal("live check resolved the profile again")
+				}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, true, map[string]bool{}); got != ApprovalStrategyManual {
+					t.Fatal("refresh retained old profile")
+				}
+				r.fixedProfile.Definition.Tools = []string{"Read"}
+				r.invalidateColdApprovalParents()
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != want {
+					t.Fatal("config invalidation retained old profile")
+				}
+				lead.ClosedAt = "2026-12-10T00:00:00Z"
+				if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, lead.ReplyID), lead); err != nil {
+					t.Fatal(err)
+				}
+				if got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, false, map[string]bool{}); got != ApprovalStrategyManual {
+					t.Fatal("record mutation retained cold parent")
 				}
 			}
 			if r.resident(lead.ReplyID) != nil {
