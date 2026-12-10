@@ -499,7 +499,14 @@
       "registered_at": "2026-12-09T07:33:33Z"
     },
     "261210-bug-audit-raw-cap-stall-storm-and-ring-thrash": {
-      "registered_at": "2026-12-10T07:27:24Z"
+      "registered_at": "2026-12-10T07:27:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T12:34:54Z"
+      }
     },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
@@ -631,9 +638,6 @@
           "branch": "impl/develop/user-finch-cling"
         }
       }
-    },
-    "261210-feat-tickets-query-ghost-lease-and-merge-release": {
-      "registered_at": "2026-12-10T10:33:36Z"
     },
     "261210-feat-ws-whiteboard-explore-subagent-tool": {
       "registered_at": "2026-12-10T06:11:15Z",
