@@ -9,6 +9,7 @@
   var globalLoaded = false, globalFetching = false, globalSseBound = false;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
   var globalPageEls = {}, globalMounts = {}, globalKinds = {};
+  var globalRemoving = Object.create(null), globalRetained = Object.create(null), globalPendingRemoteRemove = Object.create(null);
 
   function globalCount() { return globalPanels.length; }
   function globalIndex(id) {
@@ -367,6 +368,9 @@
     return !ad || (ad.requiresLocalHost !== false && !isHostCapable());
   }
   function unmountGlobalEntry(id, removePage) {
+    delete globalRemoving[id];
+    delete globalRetained[id];
+    delete globalPendingRemoteRemove[id];
     var m = globalMounts[id];
     if (m) {
       m.card.disposed = true;
@@ -379,6 +383,37 @@
       if (pg.parentNode) pg.parentNode.removeChild(pg);
       delete globalPageEls[id];
     }
+  }
+  function isDirtyGlobalPreview(m) {
+    return !!(m && !m.unavail && m.kind === "preview" && m.card && window.WsPreview &&
+      typeof window.WsPreview.isDirty === "function" && window.WsPreview.isDirty(m.card));
+  }
+  function isEditingGlobalPreview(m) {
+    return !!(m && !m.unavail && m.kind === "preview" && m.card && window.WsPreview &&
+      typeof window.WsPreview.isEditing === "function" && window.WsPreview.isEditing(m.card));
+  }
+  function triggerRemoteRemoveGuard(id, m) {
+    if (!m || globalRemoving[id] || globalRetained[id]) return;
+    if (!window.WsPreview || typeof window.WsPreview.confirmDiscard !== "function") {
+      unmountGlobalEntry(id, true);
+      return;
+    }
+    globalRemoving[id] = true;
+    Promise.resolve(window.WsPreview.confirmDiscard(m.card, "close")).then(function (go) {
+      delete globalRemoving[id];
+      delete globalPendingRemoteRemove[id];
+      if (go !== false && go !== "pending") {
+        globalPanels = globalPanels.filter(function (p) { return p.id !== id; });
+        unmountGlobalEntry(id, true);
+        if (gal && galEl) { paintGallery(0); notifyGalChange("global"); }
+      } else if (globalMounts[id]) {
+        globalRetained[id] = true;
+      }
+    }, function () {
+      delete globalRemoving[id];
+      delete globalPendingRemoteRemove[id];
+      if (globalMounts[id]) globalRetained[id] = true;
+    });
   }
   function mountOrUpdateGlobalPanel(panel) {
     if (!viewEl) return;
@@ -398,6 +433,7 @@
     m.panel = panel;
     if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: panel });
     if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
+    if (isEditingGlobalPreview(m)) return;
     if (unavail !== m.unavail) {
       viewUnmountGlobal(m, ad);
       m.handle = null; m.unavail = unavail;
@@ -414,7 +450,26 @@
   function reconcileGlobalPanels() {
     var alive = {};
     globalPanels.forEach(function (p) { alive[p.id] = true; mountOrUpdateGlobalPanel(p); });
-    Object.keys(globalPageEls).forEach(function (id) { if (!alive[id]) unmountGlobalEntry(id, true); });
+    Object.keys(globalPendingRemoteRemove).forEach(function (id) {
+      var m = globalMounts[id];
+      if (!m) { delete globalPendingRemoteRemove[id]; return; }
+      if (isDirtyGlobalPreview(m)) {
+        triggerRemoteRemoveGuard(id, m);
+      } else {
+        delete globalPendingRemoteRemove[id];
+        globalPanels = globalPanels.filter(function (p) { return p.id !== id; });
+        unmountGlobalEntry(id, true);
+      }
+    });
+    Object.keys(globalPageEls).forEach(function (id) {
+      if (alive[id]) return;
+      var m = globalMounts[id];
+      if (isDirtyGlobalPreview(m) || globalRemoving[id] || globalRetained[id]) {
+        if (isDirtyGlobalPreview(m) && !globalRemoving[id] && !globalRetained[id]) triggerRemoteRemoveGuard(id, m);
+        return;
+      }
+      unmountGlobalEntry(id, true);
+    });
   }
   function onGlobalActivated(id) {
     var m = globalMounts[id];
@@ -429,7 +484,24 @@
     var prevWritable = globalWritable;
     if (!stale) {
       if (typeof snap.rev === "number") globalRev = snap.rev;
-      if (Array.isArray(snap.panels)) globalPanels = snap.panels.slice();
+      if (Array.isArray(snap.panels)) {
+        var nextPanels = snap.panels.slice();
+        var serverIds = Object.create(null);
+        nextPanels.forEach(function (p) {
+          serverIds[p.id] = true;
+          delete globalRetained[p.id];
+          delete globalPendingRemoteRemove[p.id];
+        });
+        globalPanels.forEach(function (oldP) {
+          if (serverIds[oldP.id]) return;
+          var m = globalMounts[oldP.id];
+          if (isDirtyGlobalPreview(m) || globalRemoving[oldP.id] || globalRetained[oldP.id]) {
+            nextPanels.push(oldP);
+            if (!globalRetained[oldP.id]) globalPendingRemoteRemove[oldP.id] = oldP;
+          }
+        });
+        globalPanels = nextPanels;
+      }
       if (Array.isArray(snap.presets)) globalPresets = snap.presets.slice();
     }
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
@@ -549,6 +621,18 @@
     var ad = globalKinds[k], custom = ad && typeof ad.fromCard === "function" ? ad.fromCard(card) : null;
     return { action: "add", kind: k, title: (custom && custom.title) || cardName || k, source_workspace: root, data: (custom && custom.data) || Object.assign({}, d) };
   }
+  function guardGlobalPanel(panel, reason) {
+    if (!panel) return Promise.resolve(true);
+    var m = globalMounts[panel.id];
+    if (!isDirtyGlobalPreview(m)) return Promise.resolve(true);
+    if (window.WsPreview && typeof window.WsPreview.confirmDiscard === "function") {
+      showGlobal(panel.id);
+      return Promise.resolve(window.WsPreview.confirmDiscard(m.card, reason || "close")).then(function (go) {
+        return go !== false && go !== "pending";
+      });
+    }
+    return Promise.resolve(true);
+  }
   var promotingCards = Object.create(null);
   function promoteCardToGlobal(card) {
     if (!globalWritable || !isGlobalEligible(card) || card._promoting) return Promise.resolve(false);
@@ -557,23 +641,37 @@
     if (promotingCards[pKey]) return Promise.resolve(false);
     card._promoting = true;
     promotingCards[pKey] = true;
-    return postGlobalPanels(buildPromotePayload(card)).then(function (res) {
+    var guard = (card.k && typeof card.k.closing === "function")
+      ? Promise.resolve(card.k.closing(card))
+      : Promise.resolve(true);
+    return guard.then(function (go) {
+      if (go === false || go === "pending" || card.disposed || opt !== srcOpt) {
+        card._promoting = false;
+        delete promotingCards[pKey];
+        return false;
+      }
+      return postGlobalPanels(buildPromotePayload(card)).then(function (res) {
+        card._promoting = false;
+        delete promotingCards[pKey];
+        applyGlobalSnapshot(res, false);
+        if (!card.disposed) {
+          card.close();
+        } else if (opt && opt.key === srcKey) {
+          var live = null;
+          for (var i = 0; i < cards.length; i++) if (cards[i].id === srcId) { live = cards[i]; break; }
+          if (live) live.close();
+          else removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+        } else {
+          removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+        }
+        if (opt === srcOpt && res && res.panel && res.panel.id) showGlobal(res.panel.id);
+        return true;
+      }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
+    }, function () {
       card._promoting = false;
       delete promotingCards[pKey];
-      applyGlobalSnapshot(res, false);
-      if (!card.disposed) {
-        card.close();
-      } else if (opt && opt.key === srcKey) {
-        var live = null;
-        for (var i = 0; i < cards.length; i++) if (cards[i].id === srcId) { live = cards[i]; break; }
-        if (live) live.close();
-        else removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
-      } else {
-        removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
-      }
-      if (opt === srcOpt && res && res.panel && res.panel.id) showGlobal(res.panel.id);
-      return true;
-    }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
+      return false;
+    });
   }
   function openSessionCardForKind(kind, data, title) {
     data = data || {};
@@ -595,37 +693,66 @@
   function demoteGlobalToSession(panel, place) {
     if (!globalWritable || isHistoryPage() || !panel || !board || !opt) return Promise.resolve(false);
     var owner = opt, epoch = mountEpoch, sourceKey = opt.key;
-    var beforeCount = cards.length, existing = cards.slice();
-    var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
-    if (!card) { toastWarn(); return Promise.resolve(false); }
-    var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasDocked = docked(card);
-    if (!wasDocked) card.pin(true);
-    return postGlobalPanels({ action: "remove", id: panel.id }).then(function (res) {
-      var current = owner === opt && epoch === mountEpoch && !card.disposed && cards.indexOf(card) >= 0;
-      if (current) setCursor({ scope: "session" });
-      applyGlobalSnapshot(res, false);
-      if (!current) return true;
-      if (place) { place(card); return true; }
-      var p = G.pageOf(gal, refOf(card));
-      if (p >= 0) show(p, 0);
-      else if (card.convo && cv) {
-        var tabId = G.cvTabOf(cv, refOf(card));
-        if (tabId) cvReveal(tabId);
+    return guardGlobalPanel(panel, "close").then(async function (ok) {
+      if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
+      if (panel.kind === "preview" && window.WsPreview && typeof window.WsPreview.prepareOpen === "function") {
+        var d = panel.data || {}, o = { keep: true };
+        if (d.root) o.root = d.root;
+        if (+d.line > 0) o.line = Math.floor(+d.line);
+        ok = await window.WsPreview.prepareOpen(d.path || "", o);
+        if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
       }
-      return true;
-    }, function (err) {
-      if (createdNew && !card.disposed) card.close();
-      else if (createdNew) removePersistedSessionCard(owner, sourceKey, card.id, card.clearExplorerState);
-      else if (!wasDocked && !card.disposed) card.pin(false);
-      toastWarn(err && err.message); return false;
+      var beforeCount = cards.length, existing = cards.slice();
+      var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
+      if (!card) { toastWarn(); return false; }
+      var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasDocked = docked(card);
+      if (!wasDocked) card.pin(true);
+      var finishDemote = function () {
+        var current = owner === opt && epoch === mountEpoch && !card.disposed && cards.indexOf(card) >= 0;
+        if (current) setCursor({ scope: "session" });
+        if (!current) return true;
+        if (place) { place(card); return true; }
+        var p = G.pageOf(gal, refOf(card));
+        if (p >= 0) show(p, 0);
+        else if (card.convo && cv) {
+          var tabId = G.cvTabOf(cv, refOf(card));
+          if (tabId) cvReveal(tabId);
+        }
+        return true;
+      };
+      if (globalRetained[panel.id]) {
+        globalPanels = globalPanels.filter(function (p) { return p.id !== panel.id; });
+        unmountGlobalEntry(panel.id, true);
+        if (gal && galEl) { paintGallery(0); notifyGalChange("global"); }
+        return finishDemote();
+      }
+      return postGlobalPanels({ action: "remove", id: panel.id }).then(function (res) {
+        applyGlobalSnapshot(res, false);
+        return finishDemote();
+      }, function (err) {
+        if (createdNew && !card.disposed) card.close();
+        else if (createdNew) removePersistedSessionCard(owner, sourceKey, card.id, card.clearExplorerState);
+        else if (!wasDocked && !card.disposed) card.pin(false);
+        toastWarn(err && err.message); return false;
+      });
     });
   }
   function removeGlobalPanel(panel) {
     if (!globalWritable || !panel) return Promise.resolve(false);
-    return postGlobalPanels({ action: "remove", id: panel.id }).then(
-      function (res) { applyGlobalSnapshot(res, false); return true; },
-      function (err) { toastWarn(err && err.message); return false; }
-    );
+    var id = panel.id;
+    return guardGlobalPanel(panel, "close").then(function (ok) {
+      if (!ok) return false;
+      if (globalRetained[id]) {
+        globalPanels = globalPanels.filter(function (p) { return p.id !== id; });
+        unmountGlobalEntry(id, true);
+        if (gal && galEl) { paintGallery(0); notifyGalChange("global"); }
+        return true;
+      }
+      return postGlobalPanels({ action: "remove", id: id }).then(
+        function (res) { applyGlobalSnapshot(res, false); return true; },
+        function (err) { toastWarn(err && err.message); return false; }
+      );
+    });
   }
   function reorderGlobalPanels(fromIdx, toIdx) {
     if (!globalWritable || fromIdx < 0 || toIdx < 0 || fromIdx >= globalPanels.length || toIdx >= globalPanels.length || fromIdx === toIdx) return;
