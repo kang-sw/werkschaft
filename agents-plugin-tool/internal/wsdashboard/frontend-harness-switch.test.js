@@ -265,6 +265,21 @@ const SAMPLE_CHOICES = {
   ]
 };
 
+const WERK_CHOICES = {
+  harnesses: SAMPLE_CHOICES.harnesses.concat([{
+    harness: 'werk',
+    lead: true,
+    available: true,
+    harness_switch: true,
+    models: [
+      { id: 'gpt-5', display_name: 'GPT-5' },
+      { id: 'gpt-5-mini', display_name: 'GPT-5 Mini' }
+    ],
+    efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+    model_providers: ['openrouter']
+  }])
+};
+
 test('dashboard-harness-switch.js and the hero card contain zero hardcoded harness names', () => {
   for (const name of ['claude', 'codex', 'agy', 'werk', 'gemini', 'pi']) {
     const re = new RegExp(`['"\`]${name}['"\`]`, 'i');
@@ -517,6 +532,92 @@ test('one-click Switch harness in #qcbox opens switcher with current harness & h
   env.resetMutations();
   sess.draw();
   assert.equal(env.mutationsUnder(h.hero), 0, 'unchanged redraw with target selected causes zero DOM mutations in hero');
+});
+
+test('switch-enabled werk is eligible as a current harness and keeps generic target filtering', () => {
+  const st = {
+    id: 'lead-werk',
+    lead: true,
+    can_control: true,
+    backend: 'werk',
+    status: 'idle',
+    quota_continuation: { status: 'exhausted', attempts: 6, max_attempts: 6 }
+  };
+  const env = makeEnv({ state: st, supChoices: WERK_CHOICES });
+
+  env.ctx.quotaDraw(st);
+  const qcSwitch = env.qcbox.querySelector('[data-qc-act="switch-harness"]');
+  assert.ok(qcSwitch, '#qcbox shows switch button for switch-enabled werk');
+
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const h = heroParts(env.ctx.rp.P);
+  assert.equal(h.sec.hidden, false, 'popover switcher shows for switch-enabled werk');
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta', 'werk']);
+  assert.deepEqual(pillKeys(h).filter(k => k !== 'werk'), ['alpha', 'beta'], 'targets exclude current werk');
+  assert.equal(pillKeys(h).includes('gamma-durable'), false, 'harness_switch:false is excluded');
+  assert.equal(pillKeys(h).includes('epsilon-noswitch'), false, 'omitted harness_switch is excluded');
+});
+
+test('external current harness can target switch-enabled werk with defaults or chosen model and effort', () => {
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: WERK_CHOICES });
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const sess = env.ctx.rp.P;
+  sess.openHarnessSwitch(true);
+
+  const h = heroParts(sess);
+  const submitBtn = h.submit;
+  pickTarget(h, 'werk');
+  assert.equal(h.hero.classList.contains('has-target'), true);
+  assert.equal(h.trig.disabled, false);
+  h.trig.click();
+  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['gpt-5', 'gpt-5-mini']);
+  assert.equal(h.list.querySelector('[data-model-id=""]'), null, 'werk requires a concrete model');
+  h.trig.click();
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+
+  submitBtn.click();
+  assert.equal(env.posts.length, 1);
+  assert.equal(env.posts[0].route, '/agents/lead-1/harness');
+  assert.deepEqual(env.posts[0].body, { harness: 'werk' });
+
+  env.posts[0].done(200, { id: 'lead-1', lead: true, can_control: true, backend: 'werk', status: 'idle' }, '');
+  env.ctx.lead.st = st;
+  sess.openHarnessSwitch(false);
+  pickTarget(h, 'werk');
+  pickModel(h, 'gpt-5');
+  pickEffort(h, 'high');
+  submitBtn.click();
+  assert.equal(env.posts.length, 2);
+  assert.deepEqual(env.posts[1].body, { harness: 'werk', model: 'gpt-5', effort: 'high' });
+});
+
+test('quota escape for switch-enabled werk opens the generic switcher without werk as a target', () => {
+  for (const quota_continuation of [
+    { status: 'exhausted', attempts: 6, max_attempts: 6 },
+    { status: 'scheduled', resume_at: 1700000000000, attempts: 1, max_attempts: 6 }
+  ]) {
+    const st = {
+      id: 'lead-werk',
+      lead: true,
+      can_control: true,
+      backend: 'werk',
+      status: 'idle',
+      quota_continuation
+    };
+    const env = makeEnv({ state: st, supChoices: WERK_CHOICES });
+    env.ctx.quotaDraw(st);
+    const swBtn = env.qcbox.querySelector('[data-qc-act="switch-harness"]');
+    assert.ok(swBtn, quota_continuation.status + ' werk card renders switch button');
+    swBtn.click();
+
+    assert.equal(env.popOpens.length, 1);
+    const h = heroParts(env.ctx.rp.P);
+    assert.equal(h.sec.hidden, false);
+    assert.deepEqual(pillKeys(h), ['alpha', 'beta', 'werk']);
+    assert.equal(checkedPill(h), 'werk', quota_continuation.status + ' keeps werk current without preselecting a target');
+    assert.deepEqual(pillKeys(h).filter(k => k !== 'werk'), ['alpha', 'beta'], quota_continuation.status + ' excludes werk from target choices');
+  }
 });
 
 test('submitting harness switch posts POST /agents/<id>/harness with omitted defaults or chosen model/effort/provider', () => {

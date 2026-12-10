@@ -1084,7 +1084,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Basename glob; supports single-level {a,b} alternation.",
+          "description": "Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go).",
           "type": "string"
         },
         "limit": {
@@ -1192,7 +1192,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional basename glob; supports single-level {a,b} alternation.",
+          "description": "Optional basename glob; supports {a,b}, comma lists, and !negation.",
           "type": "string"
         },
         "path": {
