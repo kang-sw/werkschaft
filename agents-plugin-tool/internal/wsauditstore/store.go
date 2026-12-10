@@ -34,8 +34,10 @@ const (
 	DefaultIdleTTL = 15 * time.Minute
 	// DefaultMaxLoadedRings caps simultaneously loaded rings (pinned +
 	// unpinned); above it, least-recently-active unpinned rings are unloaded
-	// even within IdleTTL.
-	DefaultMaxLoadedRings = 64
+	// even within IdleTTL. Sized for 56-100 agent fleets so late appends and
+	// dashboard reads do not LRU-thrash within the idle TTL. DefaultIdleTTL
+	// still bounds idle residency.
+	DefaultMaxLoadedRings = 128
 )
 
 var (
