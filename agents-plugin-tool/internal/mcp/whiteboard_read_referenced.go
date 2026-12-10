@@ -14,7 +14,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -28,31 +27,70 @@ func normalizeBoardReference(path string) string {
 	return boardReferenceSuffix.ReplaceAllString(strings.ReplaceAll(path, `\`, "/"), "")
 }
 
-func boardPathTokens(text string) []string {
-	return strings.FieldsFunc(strings.ReplaceAll(text, `\`, "/"), func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("`\"'()[]<>,;", r)
-	})
+// Delimiters apply only around a complete candidate: spaces and punctuation
+// inside a filename are part of that filename. A slash is never a boundary.
+func boardReferenceBoundary(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("`\"'()[]<>,;", r)
 }
 
-// Walk decoded string leaves, including future board fields and nested replies.
-func boardStringLeaves(value any, visit func(string)) {
-	switch v := value.(type) {
-	case string:
-		visit(v)
-	case []any:
-		for _, child := range v {
-			boardStringLeaves(child, visit)
+var boardReferenceTail = regexp.MustCompile(`^(?:#L[0-9]+(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?|:[0-9]+(?::[0-9]+)?)`)
+
+func boardContainsReference(text string, candidates []string) bool {
+	text = strings.ReplaceAll(text, `\`, "/")
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
 		}
-	case map[string]any:
-		for _, child := range v {
-			boardStringLeaves(child, visit)
+		for from := 0; from < len(text); {
+			at := strings.Index(text[from:], candidate)
+			if at < 0 {
+				break
+			}
+			at += from
+			from = at + 1
+			if at > 0 {
+				before, _ := utf8.DecodeLastRuneInString(text[:at])
+				if !boardReferenceBoundary(before) {
+					continue
+				}
+			}
+			tail := text[at+len(candidate):]
+			if tail == "" {
+				return true
+			}
+			after, _ := utf8.DecodeRuneInString(tail)
+			if boardReferenceBoundary(after) {
+				return true
+			}
+			if suffix := boardReferenceTail.FindStringIndex(tail); suffix != nil {
+				tail = tail[suffix[1]:]
+				if tail == "" {
+					return true
+				}
+				after, _ = utf8.DecodeRuneInString(tail)
+				if boardReferenceBoundary(after) {
+					return true
+				}
+			}
 		}
 	}
+	return false
 }
 
 func boardPathInside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+var boardFindTicketPath = wsdoc.FindTicketPathEnv
+
+func boardTicketStatus(status string) bool {
+	for _, candidate := range wsdoc.TicketStatusDirs {
+		if candidate == status {
+			return true
+		}
+	}
+	return false
 }
 
 // References authorize names, never filesystem discovery or a glob expansion.
@@ -66,30 +104,11 @@ func boardReferencesPath(state *wswhiteboard.State, root, path string, env []str
 	}
 	relative = filepath.ToSlash(relative)
 	absolute := filepath.ToSlash(path)
-	admitted := false
-	raw, _ := json.Marshal(state)
-	var decoded any
-	if json.Unmarshal(raw, &decoded) != nil {
-		return false
-	}
-	boardStringLeaves(decoded, func(text string) {
-		for _, token := range boardPathTokens(text) {
-			token = normalizeBoardReference(token)
-			if token == absolute || relative != "" && token == relative {
-				admitted = true
-			}
-		}
-	})
-	if admitted {
+	candidates := []string{relative, absolute}
+	if state.AnyString(func(text string) bool { return boardContainsReference(text, candidates) }) {
 		return true
 	}
 	for _, topic := range state.Topics {
-		for _, stem := range topic.Tickets {
-			ticket, _, _, err := wsdoc.FindTicketPathEnv(root, stem, env)
-			if err == nil && ticket != "" && filepath.ToSlash(ticket) == relative {
-				return true
-			}
-		}
 		for _, entry := range topic.Entries {
 			if entry.Mockup == nil || entry.Kind != wswhiteboard.EntryPanel {
 				continue
@@ -109,8 +128,21 @@ func boardReferencesPath(state *wswhiteboard.State, root, path string, env []str
 			// the authoring directory; siblings must also remain under the lead root.
 			sourceDir, dirErr := filepath.Rel(root, filepath.Dir(source))
 			prefix := filepath.ToSlash(sourceDir) + "/"
-			if boardPathInside(root, source) && dirErr == nil && (sourceDir == "." || strings.HasPrefix(relative, prefix)) {
+			if boardPathInside(root, source) && boardPathInside(root, path) && dirErr == nil && (sourceDir == "." || strings.HasPrefix(relative, prefix)) {
 				return true
+			}
+		}
+	}
+	// Only a linked stem whose requested name has the ticket-file shape can
+	// need resolution. Helpers and other non-ticket reads perform no lookup.
+	if status, stem, ok := wsdoc.ParseTicketPath(relative); ok && boardTicketStatus(status) {
+		for _, topic := range state.Topics {
+			for _, linked := range topic.Tickets {
+				if linked != stem {
+					continue
+				}
+				ticket, _, _, err := boardFindTicketPath(root, stem, env)
+				return err == nil && filepath.ToSlash(ticket) == relative
 			}
 		}
 	}
@@ -262,15 +294,7 @@ func (s *Server) handleWhiteboardReadReferenced(id json.RawMessage, args map[str
 	}
 	defer file.Close()
 	if mime := localImageMIME(path); mime != "" {
-		capBytes := int64(studioImageMaxBytes)
-		harness := strings.ToLower(strings.TrimSpace(s.currentHarness()))
-		providerMax := s.connectionOf(harness).ImageMaxBytes
-		if harness == wsagent.BackendPi {
-			providerMax = fsAnthropicImageMaxBytes
-		}
-		if providerMax > 0 && providerMax < capBytes {
-			capBytes = providerMax
-		}
+		capBytes := s.localImageCapBytes()
 		info, err := file.Stat()
 		if err != nil {
 			return fail(err)
@@ -318,105 +342,150 @@ type boardReferencedText struct {
 	NextByteOffset *int   `json:"next_byte_offset,omitempty"`
 }
 
-// One bounded streaming pass validates the full file while retaining only one
-// capped line candidate. The cursor counts raw bytes, preserving CRLF too.
+// Each page scans only its skipped prefix and consumed text, plus a fixed
+// 4 KiB buffer/sniff and at most one page-sized line candidate. No validation
+// or scan of the rest of the file is needed to issue a continuation cursor.
 func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, maxBytes int) (boardReferencedText, error) {
 	result := boardReferencedText{Path: path, Offset: offset, ByteOffset: byteOffset}
-	reader := bufio.NewReader(file)
-	var out strings.Builder
-	var candidate, pending []byte
-	line, lineBytes := 0, 0
-	stop := func(line int, resume *int) {
-		result.Truncated = true
-		result.NextOffset = &line
-		result.NextByteOffset = resume
-	}
+	reader := bufio.NewReaderSize(file, 4096)
 	binaryError := func() (boardReferencedText, error) {
 		return result, fmt.Errorf("%s is binary; referenced text must be valid UTF-8 without NUL bytes", path)
 	}
-	for {
-		part, readErr := reader.ReadSlice('\n')
-		if bytes.IndexByte(part, 0) >= 0 {
-			return binaryError()
-		}
-		// A UTF-8 rune may straddle buffered fragments.
-		pending = append(pending, part...)
-		at := 0
-		for at < len(pending) && utf8.FullRune(pending[at:]) {
-			r, n := utf8.DecodeRune(pending[at:])
-			if r == utf8.RuneError && n == 1 {
-				return binaryError()
-			}
-			at += n
-		}
-		pending = append(pending[:0], pending[at:]...)
-		start := 0
-		if line == offset {
-			start = byteOffset
-		}
-		if line >= offset && !result.Truncated && len(candidate) < maxBytes+1 {
-			skip := max(0, start-lineBytes)
-			if skip < len(part) {
-				n := min(len(part)-skip, maxBytes+1-len(candidate))
-				candidate = append(candidate, part[skip:skip+n]...)
-			}
-		}
-		lineBytes += len(part)
-		if errors.Is(readErr, bufio.ErrBufferFull) {
+	sniff, err := reader.Peek(4096)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return result, err
+	}
+	if bytes.IndexByte(sniff, 0) >= 0 {
+		return binaryError()
+	}
+	// Seeking a line offset still requires scanning its prefix, but retains
+	// no prefix data and stops as soon as the requested line is reached.
+	for line := 0; line < offset; {
+		part, err := reader.ReadSlice('\n')
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
 			continue
-		}
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return result, readErr
-		}
-		if lineBytes > 0 {
-			if line == offset {
-				if byteOffset >= lineBytes {
-					return result, errors.New("byte_offset is outside the requested line")
-				}
-				if len(candidate) > 0 && !utf8.RuneStart(candidate[0]) {
-					return result, errors.New("byte_offset must be on a UTF-8 rune boundary")
-				}
+		case errors.Is(err, io.EOF):
+			if byteOffset != 0 {
+				return result, errors.New("byte_offset must be 0 at EOF")
 			}
-			if line >= offset && !result.Truncated {
-				segmentBytes := lineBytes - start
-				switch {
-				case result.LinesReturned >= 2000:
-					stop(line, nil)
-				case segmentBytes > maxBytes-out.Len():
-					if result.LinesReturned > 0 {
-						stop(line, nil)
-						break
-					}
-					cut := maxBytes
-					for cut > 0 && !utf8.RuneStart(candidate[cut]) {
-						cut--
-					}
-					if cut == 0 {
-						return result, errors.New("max_bytes is too small for the next UTF-8 rune")
-					}
-					out.Write(candidate[:cut])
-					result.LinesReturned++
-					resume := start + cut
-					stop(line, &resume)
-				default:
-					out.Write(candidate[:segmentBytes])
-					result.LinesReturned++
-				}
-			}
+			return result, nil
+		case err != nil:
+			return result, err
+		case len(part) > 0:
 			line++
 		}
-		lineBytes = 0
-		candidate = candidate[:0]
-		if readErr != nil {
+	}
+	// Skip within the selected line without consuming a newline or keeping
+	// an oversized line resident.
+	for skipped := 0; skipped < byteOffset; {
+		part, err := reader.Peek(min(4096, byteOffset-skipped))
+		if err != nil && !errors.Is(err, io.EOF) {
+			return result, err
+		}
+		if len(part) == 0 || bytes.IndexByte(part, '\n') >= 0 {
+			return result, errors.New("byte_offset is outside the requested line")
+		}
+		_, _ = reader.Discard(len(part))
+		skipped += len(part)
+	}
+	first, err := reader.Peek(1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return result, err
+	}
+	if byteOffset != 0 {
+		if len(first) == 0 {
+			return result, errors.New("byte_offset is outside the requested line")
+		}
+		if !utf8.RuneStart(first[0]) {
+			return result, errors.New("byte_offset must be on a UTF-8 rune boundary")
+		}
+	}
+	var out strings.Builder
+	line, start := offset, byteOffset
+	stop := func(resume int) (boardReferencedText, error) {
+		result.Content = out.String()
+		result.Truncated = true
+		result.NextOffset = &line
+		if resume != 0 {
+			result.NextByteOffset = &resume
+		}
+		return result, nil
+	}
+	for out.Len() < maxBytes && result.LinesReturned < 2000 {
+		remaining := maxBytes - out.Len()
+		candidate, err := readBoardTextLine(reader, remaining)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return result, err
+		}
+		if len(candidate) == 0 {
+			break
+		}
+		if len(candidate) > remaining {
+			if result.LinesReturned > 0 {
+				return stop(0)
+			}
+			cut := remaining
+			for cut > 0 && !utf8.RuneStart(candidate[cut]) {
+				cut--
+			}
+			if cut == 0 {
+				if utf8.FullRune(candidate) {
+					r, n := utf8.DecodeRune(candidate)
+					if r == utf8.RuneError && n == 1 {
+						return binaryError()
+					}
+				}
+				return result, errors.New("max_bytes is too small for the next UTF-8 rune")
+			}
+			candidate = candidate[:cut]
+			if !utf8.Valid(candidate) || bytes.IndexByte(candidate, 0) >= 0 {
+				return binaryError()
+			}
+			out.Write(candidate)
+			result.LinesReturned++
+			return stop(start + cut)
+		}
+		if !utf8.Valid(candidate) || bytes.IndexByte(candidate, 0) >= 0 {
+			return binaryError()
+		}
+		out.Write(candidate)
+		result.LinesReturned++
+		line++
+		start = 0
+		if errors.Is(err, io.EOF) {
 			break
 		}
 	}
-	if len(pending) != 0 {
-		return binaryError()
-	}
-	if offset >= line && byteOffset != 0 {
-		return result, errors.New("byte_offset must be 0 at EOF")
-	}
 	result.Content = out.String()
+	if _, err := reader.Peek(1); err == nil {
+		return stop(0)
+	} else if !errors.Is(err, io.EOF) {
+		return result, err
+	}
 	return result, nil
+}
+
+// Keep at most budget+1 bytes, stopping at the first newline. One extra byte
+// distinguishes a complete segment from an oversized line and locates its
+// last UTF-8 rune boundary; bufio's fixed buffer bounds underlying lookahead.
+func readBoardTextLine(reader *bufio.Reader, budget int) ([]byte, error) {
+	var candidate []byte
+	for len(candidate) <= budget {
+		if _, err := reader.Peek(1); err != nil {
+			return candidate, err
+		}
+		part, _ := reader.Peek(min(reader.Buffered(), budget+1-len(candidate)))
+		complete := false
+		if newline := bytes.IndexByte(part, '\n'); newline >= 0 {
+			part = part[:newline+1]
+			complete = true
+		}
+		candidate = append(candidate, part...)
+		_, _ = reader.Discard(len(part))
+		if complete {
+			break
+		}
+	}
+	return candidate, nil
 }

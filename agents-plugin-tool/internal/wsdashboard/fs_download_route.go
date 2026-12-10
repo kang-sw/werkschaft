@@ -183,5 +183,6 @@ func rfc5987Escape(s string) string {
 // Scoped agent reads also refuse any credential-named file.
 func IsSecretPathName(root, path string) bool {
 	relative, err := filepath.Rel(root, path)
-	return err != nil || lanSecretName(root, path) || strings.Contains(strings.ToLower(relative), "credentials")
+	return err != nil || strings.HasPrefix(strings.ToLower(filepath.Base(path)), ".env") ||
+		lanSecretName(root, path) || strings.Contains(strings.ToLower(relative), "credentials")
 }

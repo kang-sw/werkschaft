@@ -41,7 +41,7 @@ func TestWhiteboardReferencedStringLeavesAndBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Every string survives the State JSON decoder and is inspected, including
-	// unknown future string leaves retained in an entry's raw fields.
+	// legacy replies retained in an entry's unknown raw fields.
 	for _, name := range []string{"topic.txt", "body.txt", "recap.txt", "log.txt", "reply.txt", "panel.txt", "panel-recap.txt", "title.txt", "option.txt", "answer.txt", "quote.txt", "link.txt", "closed.txt"} {
 		if !boardReferencesPath(&state, root, filepath.Join(root, name), nil) {
 			t.Errorf("not admitted: %s", name)
@@ -105,7 +105,8 @@ func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	var citations []string
-	for _, name := range []string{".env", ".env.local", "app.env", "aws-credentials.json", "id_rsa", "server.key", ".ssh/config", ".aws/config", ".git/config"} {
+	secrets := []string{".env", ".env.local", ".envrc", ".environment", ".EnVrC", "app.env", "aws-credentials.json", "id_rsa", "server.key", ".ssh/config", ".aws/config", ".git/config"}
+	for _, name := range secrets {
 		if name != ".git/config" {
 			mustWrite(t, f.root, name, "secret")
 		}
@@ -148,7 +149,7 @@ func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 			t.Fatal(doResponseText(resp))
 		}
 	}
-	for _, path := range citations[:9] {
+	for _, path := range secrets {
 		if !responseIsError(referencedCall(t, f, key, map[string]any{"path": path})) {
 			t.Fatalf("secret read: %s", path)
 		}
@@ -300,7 +301,7 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 	if chunks.String() != original {
 		t.Fatal("cursor repeated or skipped bytes")
 	}
-	for _, text := range []string{"\x00", "a\n" + string([]byte{0xff}), strings.Repeat("a", 17000) + string([]byte{0xff}), "a\xe3\x81"} {
+	for _, text := range []string{"\x00", "a\n" + string([]byte{0xff}), "a\xe3\x81"} {
 		if _, err := readBoardReferencedText(strings.NewReader(text), "binary.bin", 0, 0, 10); err == nil || !strings.Contains(err.Error(), "binary.bin is binary") {
 			t.Fatal("binary accepted", err)
 		}
