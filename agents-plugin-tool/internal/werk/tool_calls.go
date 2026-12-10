@@ -121,7 +121,7 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 	}
 	e, ok := tools[c.Name]
 	if !ok {
-		return CallResult{Text: unknownToolError(tools, c)}, true
+		return CallResult{Text: unknownToolError(tools, c, a.cfg.Instructions)}, true
 	}
 	args := json.RawMessage(c.Arguments)
 	if strings.TrimSpace(c.Arguments) == "" {
@@ -179,18 +179,15 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 	return CallResult{Text: "Error: " + err.Error()}, true
 }
 
-// unknownToolError answers a native call to a tool that is not registered.
-// When the call is a dotted ws.<name> and a do tool is registered, that name
-// is catalog script syntax rather than a native tool, so the error names the
-// do tool and steers the model to its code parameter. Any other miss keeps
-// the bare error unchanged.
-func unknownToolError(tools map[string]toolEntry, c functionCall) string {
+// unknownToolError steers calls spelled like the session's catalog tools to
+// the registered do tool, preserving the native error prefix at byte zero.
+func unknownToolError(tools map[string]toolEntry, c functionCall, instructions string) string {
 	base := "Error: unknown tool " + c.Name
-	if !strings.HasPrefix(c.Name, "ws.") {
+	if !strings.HasPrefix(c.Name, "ws.") && !catalogToolSpelling(instructions, c.Name) {
 		return base
 	}
 	if name, ok := doToolKey(tools); ok {
-		return base + " — dotted ws.<name> names are catalog script syntax, not native tools; call them inside the " + name + " tool's code parameter instead."
+		return base + " — call catalog tools inside the " + name + " tool's code parameter instead (for example, ws.todo.add(...))."
 	}
 	return base
 }
@@ -226,4 +223,51 @@ func isDoTool(name string) bool {
 		}
 	}
 	return n == "do"
+}
+
+// Match only the catalog already supplied in session instructions; this adds
+// no daemon lookup and keeps unrelated unknown names free of steering.
+func catalogToolSpelling(instructions, name string) bool {
+	start := strings.Index(instructions, "<tool-catalog ")
+	if start < 0 {
+		return false
+	}
+	catalog, _, ok := strings.Cut(instructions[start:], "</tool-catalog>")
+	if !ok {
+		return false
+	}
+	normalize := func(s string) string { return strings.ReplaceAll(s, ".", "_") }
+	var namespaces []string
+	for _, line := range strings.Split(catalog, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) > 1 && fields[0] == "export" {
+			fields = fields[1:]
+		}
+		if len(fields) >= 3 && fields[0] == "namespace" {
+			namespaces = append(namespaces, fields[1])
+			continue
+		}
+		if len(fields) >= 4 && fields[0] == "declare" && fields[1] == "namespace" {
+			namespaces = append(namespaces, fields[2])
+			continue
+		}
+		if fields[0] == "}" && len(namespaces) > 0 {
+			namespaces = namespaces[:len(namespaces)-1]
+			continue
+		}
+		var candidate string
+		if len(fields) >= 2 && fields[0] == "function" && len(namespaces) > 0 && namespaces[0] == "ws" {
+			fn, _, _ := strings.Cut(fields[1], "(")
+			candidate = strings.Join(append(append([]string{}, namespaces[1:]...), fn), ".")
+		} else if strings.HasPrefix(fields[0], "ws.") {
+			candidate = strings.TrimPrefix(fields[0], "ws.")
+		}
+		if candidate != "" && normalize(candidate) == normalize(name) {
+			return true
+		}
+	}
+	return false
 }

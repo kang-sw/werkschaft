@@ -105,8 +105,10 @@ merges; the Execute delegate performs Pre-flight in the supplied worktree.
 ## Build
 
 No local release build. Watch required release jobs after tagging: native
-build/publish, windows-smoke, all three Electron package/launch checks, and
-combined desktop/runtime verification/publication.
+build, windows-smoke on the built artifact, all three Electron package/launch
+checks, and the applicable publisher. A stable tag with a desktop release
+publishes through combined desktop/runtime verification/publication and
+skips `publish`; native-only and canary tags publish through `publish`.
 [Workflow](../../.github/workflows/ws-mcp-release.yml) owns payload inventory;
 [Desktop packaging](../../agents-plugin-tool/desktop/RELEASE.md) owns feed and
 installer compatibility and native acceptance.
@@ -136,13 +138,12 @@ push, CI wait, main and tag pushes. A failed gate stops further publication.
    desktop or CI workflow diff against `origin/main`).
    Find the dispatched run and confirm `headSha == <release-head>`; stop on
    mismatch. Watch with `gh run watch <run-id> --exit-status` and inspect jobs.
-   `desktop change detection`, Ubuntu lite, and every Ubuntu/Windows heavy
-   matrix job must be `success`.
-   With **yes**, both named Ubuntu/Windows long legs must exist and succeed.
-   With **no**, only those two long legs (plus all three `desktop tests (*)`
-   legs when `desktop change detection` succeeded) may be skipped; every other
-   job must succeed. Failed, cancelled, timed-out or missing required jobs stop
-   publication.
+   The `ws-mcp CI verdict` job must be `success`; it already enforces the full
+   matrix, desktop-change, and long-test rules.
+   With **yes**, also confirm both named Ubuntu/Windows long legs exist and
+   succeeded: the verdict requires them only when `long_tests=true` was
+   dispatched, so a reused run must have been dispatched with long tests.
+   Failed, cancelled, timed-out, or missing verdict stops publication.
 3. After exact-SHA green CI, promote main in the release worktree with
    `git checkout main && git merge --ff-only <release-head>`.
    Run `git tag v<version> <release-head>`, `git push origin main`, then

@@ -627,7 +627,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		Key:                   wslockremote.ProfilesConfigKey,
 		WriterTool:            "config.tune",
 		ResetTool:             "config.tune",
-		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection/sync/prune/probe settings, default_timeout_sec (0..604800; 0 means none; invocation timeout overrides), and optional runtime fields (control_transport, remote_links, remote_env, max_cpu_count, guard_processes, guard_override_file, fetch_excludes, fetch_includes; Windows profiles with explicit remote_bin_path should set os_hint:\"windows\" or control_transport:\"tunnel\"). Global-only."}},
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection/sync/prune/probe settings, default_timeout_sec (0..604800; 0 means none; invocation timeout overrides), and optional runtime fields (control_transport, remote_links, remote_env, max_cpu_count, guard_processes, guard_override_file, fetch_excludes, fetch_includes, compression (auto default | fastest | default | better | off; zstd for tar_push sync_dirs and tar_pull fetch_paths); Windows profiles with explicit remote_bin_path should set os_hint:\"windows\" or control_transport:\"tunnel\"). Global-only."}},
 		NoAgentVisible:        true,
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,

@@ -6,19 +6,32 @@ import (
 	"sync"
 )
 
-// OpenRouter routes only opened replies; the controller remains the sole
+// OpenRouter routes opened replies and transfer statistics; the controller remains the sole
 // consumer of Conn.Controls and passes every opened reply to Route.
 type OpenRouter struct {
 	conn    *Conn
 	mu      sync.Mutex
 	pending map[uint32]chan Control
+	stats   map[uint32]chan TransferStats
 }
 
 func NewOpenRouter(c *Conn) *OpenRouter {
-	return &OpenRouter{conn: c, pending: make(map[uint32]chan Control)}
+	return &OpenRouter{conn: c, pending: make(map[uint32]chan Control), stats: make(map[uint32]chan TransferStats)}
 }
 
 func (r *OpenRouter) Route(m Control) bool {
+	if m.Type == ControlTransferStats {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if slot := r.stats[m.Channel]; slot != nil && m.Stats != nil {
+			select {
+			case slot <- *m.Stats:
+			default:
+			}
+			delete(r.stats, m.Channel) // At most one sample, even if the consumer drains it.
+		}
+		return true
+	}
 	if m.Type != ControlOpened {
 		return false
 	}
@@ -38,14 +51,45 @@ func (r *OpenRouter) Open(ctx context.Context, kind string, argv []string, path 
 // OpenControl sends a ControlOpen message on a newly allocated transfer channel
 // and waits for the peer's ControlOpened reply or channel reset.
 func (r *OpenRouter) OpenControl(ctx context.Context, req Control) (*Channel, error) {
+	opened, err := r.OpenControlWithReply(ctx, req, OpenOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return opened.Channel, nil
+}
+
+// OpenControlWithReply installs channel bounds and the stats slot before the
+// peer can respond to ControlOpen with data or credit.
+func (r *OpenRouter) OpenControlWithReply(ctx context.Context, req Control, opts OpenOptions) (_ *Opened, err error) {
 	id := r.conn.NextChannel()
 	if id == 0 {
 		return nil, errors.New("transfer channels exhausted")
 	}
 	ch := r.conn.Channel(id)
+	ch.reserveRecvWindow(opts.RecvWindow)
+	ch.raiseSendCap(opts.SendWindow)
+	var slot chan TransferStats
+	if opts.Stats {
+		slot = make(chan TransferStats, 1)
+	}
+	release := func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if slot != nil && r.stats[id] == slot {
+			delete(r.stats, id)
+		}
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
 	ack := make(chan Control, 1)
 	r.mu.Lock()
 	r.pending[id] = ack
+	if slot != nil {
+		r.stats[id] = slot
+	}
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); delete(r.pending, id); r.mu.Unlock() }()
 	// A reset has no control envelope. Wait on the channel's condition without
@@ -69,7 +113,7 @@ func (r *OpenRouter) OpenControl(ctx context.Context, req Control) (*Channel, er
 		if m.Error != "" {
 			return nil, errors.New(m.Error)
 		}
-		return ch, nil
+		return &Opened{Channel: ch, Reply: m, Stats: slot, release: release}, nil
 	case err := <-reset:
 		return nil, err
 	case <-ctx.Done():

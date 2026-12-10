@@ -226,6 +226,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		telemetry = telemetryFactory(opts.Remote.Profile)
 		defer telemetry.close()
 	}
+	daemonTuner := newLockRemoteTransferTuner(opts.Remote.Profile)
+	tuner := wslockremote.TunerFor(profile.EffectiveCompression(), daemonTuner)
 	router := wslockremote.NewOpenRouter(c)
 	// Continuously drain both output channels, even while sync/fetch is active.
 	// Read can return bytes with a connection error; retain all buffered bytes.
@@ -606,7 +608,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
 					driver = wslockremote.SyncDriverNone
 				}
-				syncDrivers, err = wslockremote.SelectSyncDriver(driver, m, rsync)
+				syncDrivers, err = wslockremote.SelectSyncDriverWithCompression(driver, m, rsync, profile.EffectiveCompression())
 				if err != nil {
 					return lockError(opts.Stderr, 3, err)
 				}
@@ -624,7 +626,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				syncPlan = wslockremote.SyncPlan{RemoteLinkRoots: wslockremote.RemoteLinkRoots(profile.RemoteLinks), SftpProgram: opts.Remote.SFTPProgram, LocalRoot: opts.Remote.Worktree, Dirs: start.Sync,
 					Excludes: start.Excludes, SymlinkPolicy: start.SymlinkPolicy, SyncMode: start.SyncMode,
 					Profile: profile, Env: opts.Env, SSHProgram: opts.Remote.SSHProgram, BridgeExe: opts.Executable,
-					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive()}
+					LocalRsync: rsync, Hello: m, Transport: router, StallTimeout: profile.Keepalive(), Tuner: tuner}
 				if err := validateLockRemoteStartFrame(start); err != nil {
 					return lockError(opts.Stderr, 2, err)
 				}
@@ -743,7 +745,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						if !filters.Empty() && !wslockremote.HasFeature(helloFeatures, wslockremote.FeatureFetchFilter) {
 							status = wslock.FetchStatus{State: wslock.FetchFailed, Error: requireRemoteFeature(helloFeatures, wslockremote.FeatureFetchFilter).Error()}
 						} else {
-							status = wslockremote.FetchPathsStatusToWithFilters(fetches, router, opts.Remote.Worktree, start.Fetch, opts.Remote.FetchDest, filters)
+							status = wslockremote.FetchPathsStatusWithOptions(fetches, router, opts.Remote.Worktree, start.Fetch, wslockremote.FetchOptions{Dest: opts.Remote.FetchDest, Filters: filters, Tuner: tuner, Features: helloFeatures})
 						}
 						completed <- transferResult{next: wslockremote.ControlFinish, fetch: &status}
 					}()

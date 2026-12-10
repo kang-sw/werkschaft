@@ -89,6 +89,7 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
    await skip();await swap(f,'livepeer');await swap(f,'livesession');await show(f,id);await cardReady(f,id);await hasPos(f,id);checks++;
   }
   console.log('PASS native content-visibility skip/reveal and skipped session swap (8 checks)');
+  await f.evaluate(()=>WsCards.setMockupZoom('teardown-probe',1.5));
   await show(f,'xp');await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='scroll.txt');
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.clientHeight>0&&b.scrollHeight-b.clientHeight>=180&&b.scrollWidth-b.clientWidth>=30;});
@@ -99,9 +100,12 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   assert.equal(await f.evaluate(()=>JSON.parse(sessionStorage.getItem('ws.dashboard.card-scroll.v1')).sessions.livesession.cards['c:xp'].inlinePreview.scrollTop),220,'second live snapshot captures the later position');checks++;
   await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=180;b.dispatchEvent(new Event('scroll'));});
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'xp');
-  await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===180&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollLeft===30);checks++;
+  assert.equal(await f.evaluate(()=>WsCards.getMockupZoom('teardown-probe')),1.5);
+  await f.evaluate(()=>WsCards.setMockupZoom('teardown-probe',1));
+  assert.equal(await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path),'scroll.txt');
+  await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt',{}));
-  await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===180);checks++;
+  await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('other.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='other.txt'&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===0);checks++;
   console.log('PASS explorer SPA reading state and different-file reset');
@@ -139,6 +143,12 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   };
   // Ordinary board frames have no pinned card owner. Fold through production
   // lifecycle hooks and verify the replacement frame inherits its reading state.
+  await f.evaluate(()=>{
+   window.scrollBindings=new Map();
+   const bind=WsCards.frameBind,unbind=WsCards.frameUnbind;
+   WsCards.frameBind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c)scrollBindings.delete(old);scrollBindings.set(f,c);return bind(c,f);};
+   WsCards.frameUnbind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c&&(!f||old===f))scrollBindings.delete(old);return unbind(c,f);};
+  });
   await f.evaluate(html=>{
    const box=document.createElement('section');box.id='ordinary-scroll';box.className='topic';
    box.style.cssText='position:fixed;top:0;left:0;width:1000px;height:500px;z-index:9999';
@@ -156,7 +166,14 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=true);
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
   ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();await hasFrame(ordinary);
-  await f.locator('#ordinary-scroll').evaluate(el=>el.remove());checks++;
+  await f.locator('#ordinary-scroll').evaluate(el=>{el.parentNode.moveBefore(el,el.parentNode.firstElementChild);});
+  await hasFrame(ordinary);
+  for(let i=0;i<4;i++){
+   await f.locator('#ordinary-scroll iframe').evaluate(el=>{const next=el.cloneNode(true);el.parentNode.replaceChild(next,el);WsPanelCard.frameLifecycle(next,false);});
+   await f.waitForFunction(()=>[...scrollBindings.keys()].every(f=>f.isConnected));
+  }
+  await f.locator('#ordinary-scroll').evaluate(el=>el.remove());
+  await f.waitForFunction(()=>[...scrollBindings.keys()].every(f=>f.isConnected));checks++;
   console.log('PASS ordinary unpinned mockup fold/unmount/remount');
   let panelRev=1;
   await ctx.route('**/topic?*',r=>r.fulfill({json:{topics:[{name:'scroll-test',html:'<section class="topic" data-topic="scroll-test">'+article(true,panelRev)+article(false,panelRev)+'</section>'}]}}));
