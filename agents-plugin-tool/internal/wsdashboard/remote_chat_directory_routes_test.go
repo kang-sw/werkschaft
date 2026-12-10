@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
 // Both metadata interfaces must be consulted even when SessionMeta knows the row.
 type remoteDirectoryAgentHost struct {
 	*stubWhiteboardAgentHost

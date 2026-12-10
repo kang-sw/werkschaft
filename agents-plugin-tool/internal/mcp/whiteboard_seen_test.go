@@ -262,3 +262,35 @@ func TestWhiteboardStaleAsksPlainTitle(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestWhiteboardQueryByteCapOnlyMarksPrintedTitlesSeen(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, staleAskSeed)
+	f.update(t, `<wb:patch id="1"><wb:title>`+strings.Repeat("Large first ask ", 200)+`</wb:title></wb:patch>`)
+	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
+	response := f.call(t, "whiteboard.query", map[string]any{"topic": "t", "depth": "items", "max_bytes": 1024})
+	text := toolText(t, response)
+	if isToolError(response) || len(text) > 1024 || !strings.Contains(text, "truncated:") || strings.Contains(text, "Second ask") {
+		t.Fatalf("capped query: %s", text)
+	}
+	line := staleAskLine(t, f.update(t, staleAskPanel))
+	// Even the first title is incomplete, so neither item was seen.
+	if !strings.Contains(line, `(01) "Large first ask`) || !strings.Contains(line, `(02) "Second ask"`) {
+		t.Fatalf("unprinted titles marked seen: %s", line)
+	}
+}
+
+func TestWhiteboardQueryPageOnlyMarksPrintedItemsSeen(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, staleAskSeed)
+	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
+	response := f.call(t, "whiteboard.query", map[string]any{"topic": "t", "offset": 1, "limit": 1, "max_bytes": 1024})
+	text := toolText(t, response)
+	if isToolError(response) || !strings.Contains(text, "showing 2-2 of 2") || strings.Contains(text, "First ask") || !strings.Contains(text, "Second ask") {
+		t.Fatalf("flat page: %s", text)
+	}
+	line := staleAskLine(t, f.update(t, staleAskPanel))
+	if !strings.Contains(line, `(01) "First ask", (02) —`) {
+		t.Fatalf("page visibility: %s", line)
+	}
+}

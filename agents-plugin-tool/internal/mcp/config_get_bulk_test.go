@@ -192,7 +192,11 @@ func TestConfigGetBulkDelegateAndLeafAuthorization(t *testing.T) {
 			if err := json.Unmarshal([]byte(resp), &wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire.Error == nil && !toolIsError(t, resp) {
+			if tool == "config.list" {
+				if wire.Error != nil || toolIsError(t, resp) {
+					t.Fatalf("%s read-only catalog rejected: %s", child, resp)
+				}
+			} else if wire.Error == nil && !toolIsError(t, resp) {
 				t.Fatalf("%s unexpectedly authorized %s: %s", child, tool, resp)
 			}
 		}

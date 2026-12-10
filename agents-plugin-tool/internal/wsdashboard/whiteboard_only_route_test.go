@@ -192,10 +192,10 @@ type stubRecordOnlyAgentHost struct {
 	records map[string]AgentRecordSnapshot
 }
 
-func (h *stubRecordOnlyAgentHost) Handler() http.Handler                   { return http.NotFoundHandler() }
-func (h *stubRecordOnlyAgentHost) Start(func(replyID, proj string))        {}
-func (h *stubRecordOnlyAgentHost) InboxChanged(string)                     {}
-func (h *stubRecordOnlyAgentHost) Close()                                  {}
+func (h *stubRecordOnlyAgentHost) Handler() http.Handler            { return http.NotFoundHandler() }
+func (h *stubRecordOnlyAgentHost) Start(func(replyID, proj string)) {}
+func (h *stubRecordOnlyAgentHost) InboxChanged(string)              {}
+func (h *stubRecordOnlyAgentHost) Close()                           {}
 func (h *stubRecordOnlyAgentHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
 	snap, ok := h.records[id]
 	return snap, ok

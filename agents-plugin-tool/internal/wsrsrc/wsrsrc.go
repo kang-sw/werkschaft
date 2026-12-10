@@ -74,8 +74,10 @@ type LoadedPlaybook struct {
 // Fixed-tier model and reasoning-effort vars are config-resolved (see
 // resolveTierModelVars in the MCP playbook layer). Unlike RoleModel, which
 // refers to the playbook's own declared tier, these are available unconditionally.
+// GuideTopics and GuideIndex are computed from the resolved rsrc root's
+// guide_summary: frontmatter by the MCP playbook layer.
 var ImplicitVariableNames = []string{
-	"McpNamespace", "SkillNamespace",
+	"McpNamespace", "SkillNamespace", GuideTopicsVar, GuideIndexVar,
 	"SmallTierModel", "MediumTierModel", "LargeTierModel", "XLargeTierModel",
 	"SmallTierReasoningEffort", "MediumTierReasoningEffort", "LargeTierReasoningEffort", "XLargeTierReasoningEffort",
 }

@@ -2731,8 +2731,8 @@ long jobs, and `run_desktop_tests=true` on manual dispatch to force
 `origin/main`.
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
-the default group with `-short`. Bare selectors add `-tags=heavy`. The heavy
-matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
+the default group with `-tags=browser -short`. Bare selectors add
+`-tags=heavy,browser`. The heavy matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
 one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
 Windows runs `mcp` and `wsdashboard` 4-way, and `ws-mcp`, `wsagent`, and
 `rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,

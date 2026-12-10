@@ -137,9 +137,9 @@ func sampleExtensionMarketplaceZip(t *testing.T) []byte {
   "entrypoint": "src/main.py"
 }`
 	return makeTestZip(t, map[string][]byte{
-		"repo-main/marketplace.json":              []byte(market),
+		"repo-main/marketplace.json":               []byte(market),
 		"repo-main/exts/demo-py/ws-extension.json": []byte(manifest),
-		"repo-main/exts/demo-py/src/main.py":      []byte("print('ok')\n"),
+		"repo-main/exts/demo-py/src/main.py":       []byte("print('ok')\n"),
 	})
 }
 

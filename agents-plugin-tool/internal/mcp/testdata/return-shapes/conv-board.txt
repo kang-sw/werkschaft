@@ -10,6 +10,6 @@ Parameters:
 
 - format: string (optional) — "json" for structured output.
 
-- payload: Record<string, unknown> (optional) — Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.
+- payload: Record<string, unknown> (optional) — Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.
 
 Common: session_key: string (optional)

@@ -211,8 +211,24 @@ The external overlay-driven terminal lifecycle instrumentation fixture remains
 owned by scripts/measure-terminal-lifecycle.py; its historical before/after
 source overlay and counters are separate from these extracted assertions.
 
-Default shard discovery and execution both use lane_tag: heavy for full
-selectors and no tag for lite. Neither enables timing; direct Go commands
-above add it. The scheduled/manual CI hook remains deferred under ticket
+Default shard discovery and execution both use lane_tag: heavy,browser for full
+selectors and browser for lite (with -short). Neither enables timing; direct Go
+commands above add it. The scheduled/manual CI hook remains deferred under ticket
 decision (2032), and the absent automatic timing compilation under (2034)
 remains an accepted limitation.
+
+## Browser tests
+
+The opt-in `browser` build tag gates Playwright `*_browser_test.go` and
+Node-client tests in `internal/wsdashboard`. Default
+`go test ./internal/wsdashboard` spawns no Node or Chromium. From the module
+root, use `go test -tags browser ./internal/wsdashboard`, or
+`go test -tags heavy,browser ./internal/wsdashboard` to include heavy tests too.
+Target one test with `go test -tags browser ./internal/wsdashboard -run '^TestAuditRowsClient$'`.
+Existing prerequisite skip guards, including an unset `WS_PLAYWRIGHT_MODULE`,
+are unchanged.
+
+New Node-spawning tests must require `browser`.
+`TestBrowserTagGuard` in `internal/wsdashboard/browser_tag_guard_test.go`
+enforces this for default-buildable files. CI includes browser tests in both
+full and lite selectors to preserve their previous coverage.

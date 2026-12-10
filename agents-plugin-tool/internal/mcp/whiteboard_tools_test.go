@@ -191,7 +191,7 @@ func TestWhiteboardToolsAdvertiseMinimalSchema(t *testing.T) {
 				t.Fatalf("%s commands must be a string: %v", tool.Name, commands)
 			}
 		case "whiteboard.query":
-			if strings.Join(names, ",") != "body,closed,depth,entries,entry,fields,id,ids,kind,last,panel,payload,session_key,since,status,text,topic" {
+			if strings.Join(names, ",") != "body,closed,depth,entries,entry,fields,id,ids,kind,last,limit,max_bytes,offset,panel,payload,session_key,since,status,text,topic" {
 				t.Fatalf("%s advertises %v, want query filters plus session_key and legacy payload", tool.Name, names)
 			}
 			if payload, _ := props["payload"].(map[string]any); payload["type"] != "object" || payload["properties"] != nil {
@@ -439,8 +439,12 @@ background body-marker line
 		t.Fatalf("a query without topic must not print a body:\n%s", text)
 	}
 	text = toolText(t, f.call(t, "whiteboard.query", map[string]any{"payload": map[string]any{"topic": "t", "body": true}}))
-	if !strings.Contains(text, "topic body:") || !strings.Contains(text, "background body-marker line") || !strings.Contains(text, "settle me") {
+	if !strings.Contains(text, "topic body:") || !strings.Contains(text, "background body-marker line") || strings.Contains(text, "settle me") || !strings.Contains(text, "omitted:") || !strings.Contains(text, "answered 1") {
 		t.Fatalf("query with topic must print the body and the items:\n%s", text)
+	}
+	text = toolText(t, f.call(t, "whiteboard.query", map[string]any{"topic": "t", "status": "answered", "depth": "items"}))
+	if !strings.Contains(text, "settle me") {
+		t.Fatalf("explicit status must show settled item:\n%s", text)
 	}
 	// Discovery exposes metadata and system history, not item detail/body.
 	if text := toolText(t, f.call(t, "whiteboard.query", map[string]any{})); !strings.Contains(text, "topic \"t\" [open]") || strings.Contains(text, "topic body:") || strings.Contains(text, "background body-marker") || strings.Contains(text, "  (01) [answered]") {
@@ -1054,5 +1058,26 @@ func TestWhiteboardPolicyCommentHint(t *testing.T) {
 	got = f.update(t, `<wb:answer id="1" value="">Another note</wb:answer><wb:patch id="1" status="open"/>`)
 	if strings.Contains(got, "recorded as commented") {
 		t.Fatal(got)
+	}
+}
+
+func TestWhiteboardQueryDirectRejectsMaxBytesThroughTools(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, staleAskPanel)
+	for _, selector := range []string{"panel", "entry"} {
+		response := f.call(t, "whiteboard.query", map[string]any{selector: "e1", "max_bytes": 1024})
+		if !isToolError(response) || !strings.Contains(toolText(t, response), "max_bytes") {
+			t.Fatalf("%s with cap: %s", selector, response)
+		}
+	}
+}
+
+func TestConvBoardPeekSourceByteCap(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>`+strings.Repeat("large title ", 300)+`</wb:title></wb:add></wb:topic>`)
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	text, ok, problems, err := src.QueryBoard(wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}, map[string]any{"topic": "t", "depth": "items", "max_bytes": float64(1024)})
+	if err != nil || !ok || len(problems) != 0 || len(text) > 1024 || !strings.Contains(text, "truncated:") {
+		t.Fatalf("conv.board source: ok=%v problems=%v err=%v bytes=%d text=%s", ok, problems, err, len(text), text)
 	}
 }

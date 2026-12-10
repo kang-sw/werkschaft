@@ -503,12 +503,14 @@ func TestCapabilityScopedKeyGatesTools(t *testing.T) {
 	})
 	assertGateError(t, "delegate/config.tune prompt", deniedPromptSetResp, -32601)
 
-	// delegate key: config.list (read-only listing) must also be denied with
-	// -32601 (same config.* prefix gate).
-	deniedPromptListResp := callToolOnce(t, server, 6, "config.list", map[string]any{
+	// delegate key: config.list is a read-only catalog read and passes the gate.
+	promptListResp := callToolOnce(t, server, 6, "config.list", map[string]any{
 		"session_key": delegateKey,
 	})
-	assertGateError(t, "delegate/config.list", deniedPromptListResp, -32601)
+	var listed response
+	if err := json.Unmarshal([]byte(promptListResp), &listed); err != nil || listed.Error != nil || toolIsError(t, promptListResp) {
+		t.Fatalf("delegate/config.list: %s", promptListResp)
+	}
 
 	// delegate key: config.resolve_agent is a read-only tier resolution a
 	// worker playbook runs before each spawn, so it passes the gate.

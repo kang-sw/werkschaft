@@ -382,7 +382,7 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	payload := args["payload"]
 	if _, explicit := args["payload"]; !explicit {
 		flat := make(map[string]any)
-		for _, field := range []string{"topic", "text", "body", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields"} {
+		for _, field := range []string{"topic", "text", "body", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields", "offset", "limit", "max_bytes"} {
 			if value, present := args[field]; present {
 				flat[field] = value
 			}
@@ -398,13 +398,9 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	// Only the item query prints item titles. A sub-lead reads this board
 	// under the lead's key, but cannot mark anything seen by that lead.
 	if sublead == nil && result.Mode == "" {
-		var ids []int
-		for _, topic := range result.Topics {
-			for _, item := range topic.Items {
-				ids = append(ids, item.ID)
-			}
-		}
-		s.whiteboardSeen.observe(key, ids)
+		out := wswhiteboard.FormatQueryOutput(result)
+		s.whiteboardSeen.observe(key, out.PrintedIDs)
+		return toolTextResponse(id, out.Text, nil)
 	}
 	return toolTextResponse(id, wswhiteboard.FormatQuery(result), nil)
 }
@@ -599,13 +595,21 @@ func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
 	return live, true
 }
 
-// whiteboardEnabled reads the knob that adds the whiteboard section to the
+// whiteboardEnabled includes board instructions for hosted WhiteboardOnly
+// top-level leads, then reads the knob that adds the whiteboard section to the
 // workflow manual and the knob-on variant of lead-ticket,
 // for this server's session harness. resolver carries the reader's scopes:
 // the lead's session resolver, or a root-anchored one for a bootstrap render
 // that has no session yet; it must be built with builtinConfigDefaults so the
 // bare key's builtin applies.
 func (s *Server) whiteboardEnabled(resolver *wsconfig.Resolver, sessionKey string) (bool, error) {
+	if s.recordReader != nil && sessionKey != "" {
+		if entry, found := s.lookupSession(sessionKey); found && entry.isTopLevelLead() {
+			if rec, ok := s.recordReader.RecordByReplyID(wsmailbox.ReplyID(sessionKey)); ok && rec.Lead && rec.Parent == nil && rec.WhiteboardOnly {
+				return true, nil
+			}
+		}
+	}
 	return s.bucketedKnobOn(resolver, sessionKey, wsconfig.ItemWorkflowWhiteboardEnabled)
 }
 

@@ -282,7 +282,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.
+       * Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.
        */
       payload?: object;
       /**

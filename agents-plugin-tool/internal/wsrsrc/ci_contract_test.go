@@ -75,9 +75,9 @@ if [[ "$1" == list ]]; then
     example/internal/wswhiteboard
 elif [[ "$1" == env ]]; then
   echo
-elif [[ "$2" == -list || "${3:-}" == -list && "$2" == -tags=heavy ]]; then
+elif [[ "$2" == -list || "${3:-}" == -list ]]; then
   printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX
-  if [[ "$2" == -tags=heavy ]]; then
+  if [[ "$2" == -tags=heavy,browser ]]; then
     printf '%s\n' TestZZHeavy
   fi
 elif [[ "$2" == -c ]]; then
@@ -113,6 +113,23 @@ fi
 			!strings.HasPrefix(lines[2], "go <") || !strings.Contains(string(calls), "go <test ") {
 			t.Fatalf("generation must finish before Go: %s", calls)
 		}
+		// Pin tags on package discovery, test discovery, execution and compilation.
+		wantTag := "-tags=heavy,browser"
+		if args[0] == "lite" {
+			wantTag = "-tags=browser"
+		}
+		for _, call := range lines {
+			if !strings.HasPrefix(call, "go <list ") && !strings.HasPrefix(call, "go <test ") {
+				continue
+			}
+			if args[0] == "verify" {
+				if !strings.Contains(call, " -tags=heavy,browser ") && !strings.Contains(call, " -tags=browser ") {
+					t.Fatalf("verify discovery lost browser tag: %s", call)
+				}
+			} else if !strings.Contains(call, " "+wantTag+" ") {
+				t.Fatalf("%v: discovery/execution requires %s: %s", args, wantTag, call)
+			}
+		}
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
 
@@ -145,7 +162,7 @@ fi
 		},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
-			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-list", "."}, tt.want...)
+			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-list", "."}, tt.want...)
 			if got := run(append(tt.args, "-list", ".")...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("selection = %q, want %q", got, want)
 			}
@@ -160,11 +177,12 @@ fi
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
 		full := run(args...)
-		if len(full) < 5 || full[4] != "-tags=heavy" {
+		if len(full) < 5 || full[4] != "-tags=heavy,browser" {
 			t.Fatalf("full %v did not set heavy tag: %q", selector, full)
 		}
 		want := append([]string{}, full...)
-		want[4] = "-short"
+		want[4] = "-tags=browser"
+		want = append(want[:5], append([]string{"-short"}, want[5:]...)...)
 		if got := run(append([]string{"lite"}, args...)...); !reflect.DeepEqual(got, want) {
 			t.Fatalf("lite %v = %q, want %q", selector, got, want)
 		}
@@ -181,7 +199,7 @@ fi
 	for _, args := range [][]string{
 		{"all", "-tags", "custom"},
 		{"wsdashboard", "1", "2", "-tags=custom"},
-		{"lite", "wsdashboard", "1", "2", "--tags=heavy"},
+		{"lite", "wsdashboard", "1", "2", "--tags=heavy,browser"},
 	} {
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
 		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -197,7 +215,7 @@ fi
 	var restUnion []string
 	for i := 0; i < 2; i++ {
 		got := run("rest", string(rune('0'+i)), "2", "-list", ".")
-		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy -list .
+		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy,browser -list .
 		if len(pkgs) == 0 {
 			t.Fatalf("rest %d 2 selected no packages", i)
 		}
@@ -219,14 +237,14 @@ fi
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
 	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA|TestZZHeavy)$", "^(TestB)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/mcp"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
 	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("wsdashboard %s = %q, want %q", index, got, want)
 		}
@@ -234,7 +252,7 @@ fi
 	for _, pkg := range []string{"./cmd/ws-mcp", "./internal/wsagent"} {
 		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 			index := string(rune('0' + i))
-			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", pkg}
+			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", pkg}
 			selector := map[string]string{"./cmd/ws-mcp": "ws-mcp", "./internal/wsagent": "wsagent"}[pkg]
 			if got := run(selector, index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s %s = %q, want %q", selector, index, got, want)
@@ -340,7 +358,7 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
@@ -355,11 +373,14 @@ fi
 		args := []string{"wsdashboard", "1", "2", "-race", "-v", "-parallel", "3"}
 		var want []string
 		for _, line := range wantBatched {
-			if line == "build:-short=true" || line == "-test.short=true" || lite && line == "build:-tags=heavy" {
+			if line == "build:-short=true" || line == "-test.short=true" {
 				continue
 			}
+			if lite && line == "build:-tags=heavy,browser" {
+				line = "build:-tags=browser"
+			}
 			want = append(want, line)
-			if lite && line == "build:20m" {
+			if lite && line == "build:-tags=browser" {
 				want = append(want, "build:-short")
 			}
 			if lite && line == "-test.timeout=20m" {
@@ -719,6 +740,132 @@ func TestCIVerdict(t *testing.T) {
 		}
 		check(t, needs, "true", "false", "false", true)
 	})
+}
+
+func TestCISelectorVerdictReleaseGate(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq unavailable")
+	}
+	readWorkflow := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	jobs := ciWorkflowJobs(t, readWorkflow("ws-mcp-ci.yml"))
+	for _, want := range []string{"id: select", "full: ${{ steps.select.outputs.full }}", "value: ${{ steps.select.outputs.value }}", "EVENT: ${{ github.event_name }}", "WIN_SHARD: ${{ inputs.windows_shard }}"} {
+		if !strings.Contains(jobs["test-matrix"], want) {
+			t.Fatalf("selector wiring missing %q", want)
+		}
+	}
+	if !strings.Contains(jobs["verdict"], "FULL_MATRIX: ${{ needs.test-matrix.outputs.full }}") {
+		t.Fatal("verdict must consume selector full output")
+	}
+	selector := ciStepScript(t, jobs["test-matrix"], "Select matrix entries")
+	verdict := ciStepScript(t, jobs["verdict"], "Require every job of a full run")
+	release := readWorkflow("ws-mcp-release.yml")
+	_, tail, ok := strings.Cut(release, "          predicate='\n")
+	if !ok {
+		t.Fatal("release predicate missing")
+	}
+	predicate, _, ok := strings.Cut(tail, "\n          '")
+	if !ok {
+		t.Fatal("release predicate unterminated")
+	}
+	for _, tt := range []struct {
+		name, event, shard string
+		full               bool
+	}{
+		{"partial dispatch", "workflow_dispatch", "mcp-0", false},
+		{"all dispatch", "workflow_dispatch", "all", true},
+		{"empty dispatch", "workflow_dispatch", "", true},
+		{"push", "push", "mcp-0", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", selector)
+			cmd.Env = append(os.Environ(), "EVENT="+tt.event, "WIN_SHARD="+tt.shard, "GITHUB_OUTPUT="+output)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("selector: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outputs := map[string]string{}
+			// Native Windows jq emits CRLF; GITHUB_OUTPUT values are line oriented.
+			for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
+				if key, value, ok := strings.Cut(line, "="); ok {
+					outputs[key] = value
+				}
+			}
+			if outputs["full"] != "true" && outputs["full"] != "false" {
+				t.Fatalf("invalid full output: %q", outputs["full"])
+			}
+			if (outputs["full"] == "true") != tt.full {
+				t.Fatalf("selector full=%q, want %t", outputs["full"], tt.full)
+			}
+			var matrix struct {
+				Include []struct{ OS, Shard, Args string }
+			}
+			if err := json.Unmarshal([]byte(outputs["value"]), &matrix); err != nil {
+				t.Fatal(err)
+			}
+			if tt.full {
+				platforms := map[string]bool{}
+				for _, entry := range matrix.Include {
+					platforms[entry.OS] = true
+				}
+				if !platforms["ubuntu-latest"] || !platforms["windows-latest"] {
+					t.Fatalf("full matrix missing platforms: %+v", matrix)
+				}
+			} else if len(matrix.Include) != 1 || matrix.Include[0].OS != "windows-latest" || matrix.Include[0].Shard != tt.shard {
+				t.Fatalf("partial matrix = %+v", matrix)
+			}
+			needs := map[string]map[string]string{}
+			for _, id := range ciJobNeeds(t, jobs["verdict"]) {
+				needs[id] = map[string]string{"result": "success"}
+			}
+			input, err := json.Marshal(needs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.Command(bash, "-e", "-o", "pipefail", "-c", verdict)
+			cmd.Env = append(os.Environ(), "NEEDS="+string(input), "FULL_MATRIX="+outputs["full"], "DESKTOP_REQUESTED=true", "LONG_REQUESTED=true")
+			out, verdictErr := cmd.CombinedOutput()
+			if (verdictErr == nil) != tt.full {
+				t.Fatalf("verdict: %v\n%s", verdictErr, out)
+			}
+			conclusion := "success"
+			if verdictErr != nil {
+				if _, ok := verdictErr.(*exec.ExitError); !ok {
+					t.Fatal(verdictErr)
+				}
+				conclusion = "failure"
+			}
+			input, err = json.Marshal(map[string]any{"jobs": []map[string]string{{"name": "ws-mcp CI verdict", "conclusion": conclusion}, {"name": "selected shards", "conclusion": "success"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.Command(jq, "-r", predicate)
+			cmd.Stdin = strings.NewReader(string(input))
+			out, err = cmd.CombinedOutput()
+			want := "false"
+			if tt.full {
+				want = "true"
+			}
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Fatalf("release gate=%s (%v), want %s", out, err, want)
+			}
+		})
+	}
 }
 
 func TestCIReleaseLongSkipGate(t *testing.T) {
