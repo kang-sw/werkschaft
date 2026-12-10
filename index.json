@@ -222,7 +222,14 @@
       "registered_at": "2026-11-15T09:31:58Z"
     },
     "261115-feat-ws-dashboard-conversation-rendering-consolidation": {
-      "registered_at": "2026-11-14T22:47:31Z"
+      "registered_at": "2026-11-14T22:47:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-10T10:31:50Z"
+      }
     },
     "261115-feat-ws-permission-profile": {
       "registered_at": "2026-11-15T07:40:45Z",
