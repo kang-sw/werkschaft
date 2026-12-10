@@ -43,6 +43,8 @@ func TestPreviewRegionBrowser(t *testing.T) {
 	}
 	for _, scenario := range []string{
 		"presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
+		"frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
+		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -108,7 +110,7 @@ async function openSession(name) {
 async function drawn(c, name, source) {
   if (source) await wait(() => c.evaluate(el => !!el.querySelector('.pv-txt')), 'source drawn');
   else if (/\.png$/.test(name)) await wait(() => c.evaluate(el => { const i = el.querySelector('.pv-img img'); return !!(i && i.complete && i.naturalWidth); }), 'image drawn');
-  else if (/\.html$/.test(name)) await wait(() => c.evaluate(el => !!el.querySelector('.pv-sand-stage > iframe')), 'frame drawn');
+  else if (/\.(html|svg)$/.test(name)) await wait(() => c.evaluate(el => !!el.querySelector('.pv-sand-stage > iframe')), 'frame drawn');
   else await wait(() => c.evaluate(el => !!el.querySelector('.pv-txt')), 'text drawn');
   await frames();
 }
@@ -213,7 +215,280 @@ async function width(c, w) {
   }, w);
   await frames();
 }
+async function frameSetup(mode, svg) {
+  const name = svg ? prefix + '.svg' : htmlName;
+  const script = mode ? '<script>(' + function (mode) {
+    window.addEventListener('message', function (e) {
+      const q = e.data && e.data.wsPreviewLineage;
+      if (q) {
+        e.stopImmediatePropagation();
+        if (mode === 'hostile') {
+          const long = 'div#' + 'x'.repeat(150) + '\n.a.b.c.d.e';
+          parent.postMessage({ wsPreviewLineage: { id: q.id - 1, ok: true, chain: ['STALE'], target: 'STALE', text: 'STALE' } }, '*');
+          parent.postMessage({ wsPreviewLineage: { id: q.id, ok: true, chain: Array(20).fill(long), target: 'h1#target\n.a.b.c.d.e', text: ('long\n text ').repeat(80) } }, '*');
+        }
+      }
+      const reply = e.data && e.data.testReply;
+      if (reply) {
+        parent.postMessage({ wsPreviewLineage: { id: reply.id, ok: true, chain: ['html', 'body'], target: reply.target, text: 'latest text' } }, '*');
+        parent.postMessage({ testReplyDelivered: reply.id }, '*');
+      }
+    });
+  }.toString() + ')(' + JSON.stringify(mode) + ')</script>' : '';
+  fs.writeFileSync(path.join(root, name), svg
+    ? '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"><rect id="tile" class="paint" width="600" height="300" fill="#678"/></svg>'
+    : '<!doctype html><body style="margin:0"><main id="content" class="preview"><h1 id="target" class="title" style="margin:0;height:200px">Region text</h1></main>' + script + '</body>');
+  const c = await openSession(name);
+  const fr = await (await c.locator('.pv-sand-stage > iframe').elementHandle()).contentFrame();
+  await fr.waitForFunction(() => document.readyState === 'complete');
+  await startCamera(c);
+  const r = await rectOf(c, '.pv-sand-stage > iframe');
+  await drag(r.x + 15, r.y + 12, r.x + 135, r.y + 72);
+  return { c, fr, r };
+}
+async function settled() {
+  await wait(() => page.evaluate(() => !previewTestCard._pvRegion.pending), 'latest result settled');
+}
+async function result() {
+  return page.evaluate(() => {
+    const s = previewTestCard._pvRegion;
+    return { rect: s.result && s.result.rect, lineage: s.result && s.result.lineage, raster: s.result && s.result.raster,
+      id: s.lineagePending && s.lineagePending.id, seq: s.resultSeq };
+  });
+}
+async function attachFrame(text) {
+  await note().waitFor({ state: 'visible' });
+  if (text) await note().locator('.bpc-input').fill(text);
+  await note().locator('.bpc-apply').click();
+  await noCapture(sessionCard());
+  return page.evaluate(() => captureTest.inlineSend());
+}
+async function replyLineage(fr, id, target) {
+  await page.evaluate(() => {
+    window.replyDelivered = 0;
+    if (!window.replyObserver) {
+      window.replyObserver = e => { if (e.data.testReplyDelivered) window.replyDelivered = e.data.testReplyDelivered; };
+      window.addEventListener('message', window.replyObserver);
+    }
+  });
+  await fr.evaluate(({ id, target }) => window.postMessage({ testReply: { id, target } }, '*'), { id, target });
+  await wait(() => page.evaluate(id => window.replyDelivered === id, id), 'reply reached parent');
+}
+async function adjust(c, dx) {
+  const b = await box(c);
+  await drag(b.r, b.y + b.h / 2, b.r + dx, b.y + b.h / 2);
+}
+async function syntheticAdjust(dx) {
+  // Native capture hides pointer chrome until IPC settles. Dispatch real
+  // pointer events to exercise replacement while that boundary is held.
+  await page.evaluate(dx => {
+    const s = previewTestCard._pvRegion, b = s.box.getBoundingClientRect();
+    const target = s.box.querySelector('.h-e');
+    const event = (type, x) => new PointerEvent(type, { bubbles: true, pointerId: 77, isPrimary: true, pointerType: 'mouse', button: 0, clientX: x, clientY: b.top + b.height / 2 });
+    target.dispatchEvent(event('pointerdown', b.right));
+    s.layer.dispatchEvent(event('pointermove', b.right + dx));
+    s.layer.dispatchEvent(event('pointerup', b.right + dx));
+  }, dx);
+}
+async function captureStub(where, mode, legacy) {
+  const target = where === 'outer' ? tab : page;
+  await target.evaluate(({ mode, legacy }) => {
+    window.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, features: [legacy ? 'capture.v1' : 'capture.rect.v1'] };
+    const state = window.captureStub = { calls: [], active: 0, peak: 0, mode, release: null };
+    window.wsDaemonNativeCapture = { capture: async ({ rect }) => {
+      state.active++; state.peak = Math.max(state.peak, state.active);
+      const owner = window.previewTestCard ? window : document.querySelector('iframe.sframe.on').contentWindow;
+      const s = owner.previewTestCard._pvRegion;
+      const pop = owner.document.querySelector('.bpc-pop[data-kind="capture-note"]');
+      const index = state.calls.length;
+      state.calls.push({ rect, chrome: s.layer.getAttribute('data-chrome'), root: owner.document.documentElement.getAttribute('data-pv-capture-chrome'),
+        overlayHidden: owner.getComputedStyle(s.layer).visibility === 'hidden',
+        noteHidden: !pop || pop.hidden || owner.getComputedStyle(pop).visibility === 'hidden' });
+      try {
+        if (state.mode === 'hold') await new Promise(resolve => { state.release = resolve; });
+        if (state.mode === 'always-busy' || (state.mode === 'busy' && index === 0)) return { ok: false, error: 'busy' };
+        if (state.mode === 'error') return { ok: false, error: 'screenshot_unavailable' };
+        const cv = document.createElement('canvas');
+        cv.width = rect.width * 2; cv.height = rect.height * 2;
+        cv.getContext('2d').fillRect(0, 0, cv.width, cv.height);
+        return { ok: true, png_base64: cv.toDataURL('image/png').split(',')[1] };
+      } finally { state.active--; }
+    } };
+  }, { mode, legacy });
+  return target;
+}
+async function captureState(target) {
+  return target.evaluate(() => ({ calls: captureStub.calls, peak: captureStub.peak, active: captureStub.active }));
+}
+async function assertCaptureRestored(c, target) {
+  const st = await captureState(target);
+  assert(st.calls.length > 0, 'native capture called');
+  assert(st.calls.every(v => v.chrome === 'hidden' && v.root === 'hidden' && v.overlayHidden && v.noteHidden), JSON.stringify(st.calls));
+  assert.equal(st.peak, 1, 'native requests serialized');
+  assert.equal(await layer(c).getAttribute('data-chrome'), null);
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-pv-capture-chrome')), null);
+  await note().waitFor({ state: 'visible' });
+}
+
 const tests = {
+  async frame_svg() {
+    const { c } = await frameSetup(null, true);
+    await settled();
+    assert.deepEqual((await result()).lineage, { chain: ['svg'], target: 'rect#tile.paint', text: '' });
+    const sent = await attachFrame();
+    assert(sent.text.includes('DOM: svg > rect#tile.paint'), sent.text);
+  },
+  async frame_hostile() {
+    await frameSetup('hostile');
+    await settled();
+    const l = (await result()).lineage;
+    assert.equal(l.chain.length, 12);
+    assert(l.chain.every(s => s.length <= 120 && s.split('.').length <= 4 && !/[\r\n]/.test(s)));
+    assert.equal(l.target, 'h1#target .a.b.c');
+    assert.equal(l.text.length, 200);
+    assert(!/[\r\n]/.test(l.text));
+    const sent = await attachFrame('preserved note');
+    const lines = sent.text.trim().split('\n');
+    assert.equal(lines.length, 3, sent.text);
+    assert(lines[1].startsWith('DOM: ') && !lines[1].includes('STALE'));
+    assert.equal(lines[2], 'Note: preserved note');
+  },
+  async frame_supersede() {
+    const { c, fr } = await frameSetup('defer');
+    const first = (await result()).id;
+    // Same id from an unregistered source cannot satisfy the request.
+    await page.evaluate(id => window.postMessage({ wsPreviewLineage: { id, ok: true, target: 'SPOOF' } }, '*'), first);
+    await frames();
+    assert.equal((await result()).id, first);
+    await adjust(c, 25);
+    const second = (await result()).id;
+    assert(second > first);
+    await replyLineage(fr, first, 'OLD');
+    assert.equal((await result()).id, second, 'stale reply did not consume pending id');
+    await replyLineage(fr, second, 'LATEST');
+    await settled();
+    const sent = await attachFrame('latest note');
+    assert(sent.text.includes('DOM: html > body > LATEST "latest text"'), sent.text);
+    assert(!sent.text.includes('OLD') && !sent.text.includes('SPOOF'));
+  },
+  async frame_timeout() {
+    await frameSetup('timeout');
+    await settled();
+    assert.equal((await result()).lineage, null);
+    const sent = await attachFrame('still attach');
+    assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nNote: still attach'), sent.text);
+    assert(/Preview capture: \/\S+ \(frame, \d+x\d+ at \d+,\d+ css px\)/.test(sent.text));
+  },
+  async frame_reload() {
+    const { c, fr } = await frameSetup('defer');
+    const first = (await result()).id;
+    await fr.evaluate(() => location.reload());
+    await wait(async () => (await result()).id > first, 'frame reload superseded id');
+    const second = (await result()).id;
+    await replyLineage(fr, first, 'BEFORE_RELOAD');
+    assert.equal((await result()).id, second);
+    await replyLineage(fr, second, 'AFTER_RELOAD');
+    await settled();
+    await camera(c).click();
+    await noCapture(c);
+    await replyLineage(fr, second, 'AFTER_EXIT');
+    assert.equal(await note().count(), 0);
+    assert.deepEqual(await composerState(), { rows: 0, images: 0 });
+  },
+  async frame_electron() {
+    const target = await captureStub('outer', 'ok');
+    // Nonzero iframe origin and border prove translation to the bridge host.
+    await tab.locator('iframe.sframe.on').evaluate(el => { el.style.marginLeft = '17px'; el.style.border = '3px solid transparent'; });
+    frameOffset = await tab.locator('iframe.sframe.on').boundingBox();
+    frameOffset.x += 3; frameOffset.y += 3;
+    const { c } = await frameSetup();
+    await settled();
+    await assertCaptureRestored(c, target);
+    const expected = await page.evaluate(() => {
+      const r = previewTestCard._pvRegion.rect(), f = window.frameElement, b = f.getBoundingClientRect();
+      const x = Math.floor(r.x + b.left + f.clientLeft), y = Math.floor(r.y + b.top + f.clientTop);
+      return { x, y, width: Math.ceil(r.x + r.width + b.left + f.clientLeft) - x, height: Math.ceil(r.y + r.height + b.top + f.clientTop) - y };
+    });
+    assert.deepEqual((await captureState(target)).calls[0].rect, expected);
+    await note().locator('.bpc-input').fill('keep typed note');
+    const popup = await note().elementHandle();
+    // Three replacements while the first native request is held collapse
+    // to the latest, with no concurrent native IPC.
+    await target.evaluate(() => { captureStub.mode = 'hold'; });
+    await adjust(c, 10);
+    await wait(async () => (await captureState(target)).active === 1, 'native capture held');
+    await syntheticAdjust(15);
+    await syntheticAdjust(20);
+    assert.equal((await captureState(target)).calls.length, 2, 'intermediate requests wait');
+    const latestWidth = await page.evaluate(() => {
+      const r = previewTestCard._pvRegion.rect(), f = window.frameElement, b = f.getBoundingClientRect();
+      return Math.ceil(r.x + r.width + b.left + f.clientLeft) - Math.floor(r.x + b.left + f.clientLeft);
+    });
+    await target.evaluate(() => { captureStub.mode = 'ok'; captureStub.release(); });
+    await settled();
+    await assertCaptureRestored(c, target);
+    const st = await captureState(target);
+    assert.equal(st.calls.length, 3, 'intermediate captures collapse');
+    assert.equal(st.calls[2].rect.width, latestWidth);
+    assert.equal(await note().locator('.bpc-input').inputValue(), 'keep typed note');
+    assert(await popup.evaluate(el => el.isConnected), 'popover stays mounted');
+    await wait(() => note().locator('.pv-rc-thumb-img').evaluate(i => i.complete && i.naturalWidth > 0), 'latest thumbnail decoded');
+    const size = await note().locator('.pv-rc-thumb-img').evaluate(i => [i.naturalWidth, i.naturalHeight]);
+    assert.deepEqual(size, [st.calls[2].rect.width * 2, st.calls[2].rect.height * 2]);
+    await shot(note(), 'region-frame-electron-note');
+    await shot(c, 'region-frame-electron-card');
+    const sent = await attachFrame();
+    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1, sent.text);
+    assert(sent.text.includes('Note: keep typed note'), sent.text);
+    assert.equal((await composerState()).images, 1);
+  },
+  async frame_busy() {
+    const target = await captureStub('local', 'busy');
+    const { c } = await frameSetup();
+    await settled();
+    assert.equal((await result()).raster, 'ok');
+    assert.equal((await captureState(target)).calls.length, 2, 'busy retried');
+    await assertCaptureRestored(c, target);
+    const sent = await attachFrame();
+    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1);
+  },
+  async frame_busy_timeout() {
+    const target = await captureStub('local', 'always-busy');
+    const { c } = await frameSetup();
+    await settled();
+    assert.equal((await result()).raster, 'capture-failed');
+    const st = await captureState(target);
+    assert(st.calls.length > 1 && st.calls.length < 20, 'bounded busy retry count ' + st.calls.length);
+    await assertCaptureRestored(c, target);
+    const sent = await attachFrame('no raster');
+    assert(sent.text.includes('[raster omitted: capture failed]'), sent.text);
+    assert.equal((await composerState()).images, 0);
+  },
+  async frame_cancel() {
+    const target = await captureStub('local', 'hold');
+    const { c } = await frameSetup();
+    await wait(async () => (await captureState(target)).active === 1, 'native capture entered');
+    // Camera exit via the keyboard while chrome is hidden must cancel the
+    // UI wait and restore chrome without publishing the eventual PNG.
+    await tab.keyboard.press('Escape');
+    await noCapture(c);
+    await target.evaluate(() => { captureStub.mode = 'ok'; captureStub.release(); });
+    await wait(async () => (await captureState(target)).active === 0, 'native capture released');
+    await frames();
+    assert.equal(await note().count(), 0);
+    assert.deepEqual(await composerState(), { rows: 0, images: 0 });
+  },
+  async frame_legacy() {
+    const target = await captureStub('local', 'ok', true);
+    await frameSetup();
+    await settled();
+    assert.equal((await captureState(target)).calls.length, 0, 'capture.v1 is insufficient');
+    assert.equal((await result()).raster, 'browser-fallback');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
+    const sent = await attachFrame();
+    assert(sent.text.includes('[raster omitted: browser fallback]'), sent.text);
+  },
+
   async presence() {
     let c = await openSession(pngName);
     await camera(c).waitFor({ state: 'visible' });
@@ -412,7 +687,8 @@ const tests = {
     const fr = await rectOf(c, '.pv-sand-stage > iframe');
     await select(c, fr.x + 15, fr.y + 12, fr.x + 135, fr.y + 72);
     assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
-    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), await ko('js.preview.capture.lineage.unavailable'));
+    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), 'html > body > h1');
+    assert.equal(await note().locator('.pv-rc-lineage-excerpt').textContent(), 'Region');
     assert.equal(await note().locator('.pv-rc-thumb').count(), 0);
     const chip = /^\d+, \d+ · (\d+)×(\d+) css px$/.exec(await note().locator('.pv-rc-rect').textContent());
     assert(chip && Math.abs(+chip[1] - 120) <= 2 && Math.abs(+chip[2] - 60) <= 2, 'frame rect chip ' + (chip && chip[0]));
@@ -420,7 +696,7 @@ const tests = {
     await note().locator('.bpc-apply').click();
     await noCapture(c);
     const sent = await page.evaluate(() => captureTest.inlineSend());
-    const got = /Preview capture: \/\S+preview-region-frame\.html \(frame, (\d+)x(\d+) at (\d+),(\d+) css px\) \[raster omitted: browser fallback\]\nDOM: \(lineage unavailable\)/.exec(sent.text);
+    const got = /Preview capture: \/\S+preview-region-frame\.html \(frame, (\d+)x(\d+) at (\d+),(\d+) css px\) \[raster omitted: browser fallback\]\nDOM: html > body > h1 "Region"/.exec(sent.text);
     assert(got, 'frame send text: ' + JSON.stringify(sent.text));
     assert.deepEqual([+got[1], +got[2]], [+chip[1], +chip[2]], 'sent rect matches the chip');
     assert(Math.abs(+got[3] - 15) <= 1 && Math.abs(+got[4] - 12) <= 1, 'frame-relative origin ' + got[3] + ',' + got[4]);

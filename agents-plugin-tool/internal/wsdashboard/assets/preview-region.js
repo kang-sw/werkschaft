@@ -8,7 +8,7 @@
   PV_ICONS.camera = '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>';
   var REGION_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
   var REGION_ABS = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
-  var regionModule = null, regionSeq = 0, regionLive = [];
+  var regionModule = null, regionSeq = 0, regionLineageSeq = 0, regionLive = [];
 
   function regionLoad() {
     if (!regionModule) {
@@ -134,14 +134,154 @@
           { x: box.x * k, y: box.y * k, width: box.width * k, height: box.height * k }, z));
         return r.width > 0 && r.height > 0 ? r : null;
       },
-      // Browser fallback: no raster and no lineage. Leaf 6 replaces this
-      // with the Electron capture and the lineage request.
-      produce: function (s) {
-        var rect = this.measure(s, s.rect());
-        return Promise.resolve(rect ? { rect: rect, image: null, raster: "browser-fallback", lineage: null, lineageState: "unavailable" } : null);
-      }
+      produce: function (s) { return regionFrameProduce(s); }
     }
   };
+
+  function regionFrameItem(s) {
+    return previewFrames.find(function (item) { return item.owner === s.card && item.frame === s.anchor; });
+  }
+  // Invalidate as soon as a drag changes the selection, not just at pointerup.
+  // A frame reload and every camera exit take this same cancellation path.
+  function regionInvalidate(s) {
+    s.resultSeq++;
+    if (s.work) { s.work.stop(); s.work = null; }
+    if (s.lineagePending) s.lineagePending.finish(null);
+    s.result = null;
+    s.pending = null;
+  }
+  function regionWork(s) {
+    var resolve, job = { seq: s.resultSeq, end: performance.now() + s.mod.CAPTURE_DEADLINE_MS, stopped: false };
+    job.signal = new Promise(function (r) { resolve = r; });
+    job.stop = function () {
+      if (job.stopped) return;
+      job.stopped = true;
+      clearTimeout(job.timer);
+      resolve(null);
+    };
+    job.timer = setTimeout(job.stop, s.mod.CAPTURE_DEADLINE_MS);
+    job.current = function () { return !s.closed && s.resultSeq === job.seq; };
+    job.active = function () { return job.current() && !job.stopped && performance.now() < job.end; };
+    job.wait = function (p) { return Promise.race([p, job.signal]); };
+    s.work = job;
+    return job;
+  }
+  function regionLineage(s, job, rect) {
+    var item = regionFrameItem(s);
+    if (!item) return Promise.resolve(null);
+    var request;
+    var answer = new Promise(function (resolve) {
+      request = {
+        id: ++regionLineageSeq,
+        finish: function (lineage) {
+          if (s.lineagePending === request) s.lineagePending = null;
+          resolve(lineage);
+        }
+      };
+      s.lineagePending = request;
+      try { item.frame.contentWindow.postMessage({ wsPreviewLineage: { id: request.id, rect: rect } }, "*"); }
+      catch (e) { request.finish(null); }
+    });
+    return job.wait(answer).then(function (lineage) {
+      request.finish(null);
+      return lineage;
+    });
+  }
+  // The bridge can live on the outer shell rather than the session iframe.
+  // Cross-origin parents cannot be inspected and end the same-origin walk.
+  function regionCaptureHost() {
+    for (var w = window; w;) {
+      try {
+        if (window.WsDesktopCaps && window.WsDesktopCaps.forWindow(w).has("capture.rect.v1") &&
+            w.wsDaemonNativeCapture && typeof w.wsDaemonNativeCapture.capture === "function") return w;
+        if (w === w.parent) break;
+        w = w.parent;
+      } catch (e) { break; }
+    }
+    return null;
+  }
+  function regionCaptureRect(s, host, pageRect) {
+    var r = pageRect, w = window;
+    try {
+      while (w !== host) {
+        var frame = w.frameElement, b = frame.getBoundingClientRect();
+        r = { x: r.x + b.left + frame.clientLeft, y: r.y + b.top + frame.clientTop, width: r.width, height: r.height };
+        w = w.parent;
+        r = s.mod.intersectRect(r, { x: 0, y: 0, width: w.innerWidth, height: w.innerHeight });
+        if (!r) return null;
+      }
+      return s.mod.outwardInt(r);
+    } catch (e) { return null; }
+  }
+  async function regionLiveCapture(s, job, host, rect) {
+    // Keep the real IPC promise on the card even after a UI timeout/exit.
+    // Releasing the UI wait must never allow overlapping native captures.
+    while (s.card._pvCaptureFlight && job.active()) await job.wait(s.card._pvCaptureFlight);
+    if (!job.active()) return null;
+    var delay = 40;
+    try {
+      if (!await job.wait(regionChromeHide(s)) || !job.active()) return null;
+      while (job.active()) {
+        var flight = Promise.resolve().then(function () {
+          if (!job.active()) return null;
+          return host.wsDaemonNativeCapture.capture({ rect: rect });
+        }).catch(function () { return null; });
+        s.card._pvCaptureFlight = flight;
+        flight.then(function () {
+          if (s.card._pvCaptureFlight === flight) s.card._pvCaptureFlight = null;
+        });
+        var response = await job.wait(flight);
+        if (!job.active() || !response) return null;
+        if (response.ok === true) {
+          var bytes = Uint8Array.from(atob(response.png_base64), function (c) { return c.charCodeAt(0); });
+          var blob = new Blob([bytes], { type: "image/png" });
+          var image = await job.wait(createImageBitmap(blob).then(function (bitmap) {
+            var density = s.mod.captureScale(rect, { width: bitmap.width, height: bitmap.height });
+            bitmap.close();
+            return { image: blob, density: density };
+          }));
+          return job.active() ? image : null;
+        }
+        if (response.error !== "busy") return null;
+        // The timer is a bounded busy backoff, cancelled on replacement/exit.
+        await new Promise(function (resolve) {
+          var timer = setTimeout(resolve, Math.min(delay, Math.max(0, job.end - performance.now())));
+          job.signal.then(function () { clearTimeout(timer); resolve(); });
+        });
+        delay = Math.min(250, delay * 2);
+      }
+    } catch (e) { return null; }
+    finally { regionChromeShow(s); }
+    return null;
+  }
+  function regionFrameProduce(s) {
+    var pageRect = s.rect(), visible = regionVisibleRect(s);
+    pageRect = pageRect && visible && s.mod.intersectRect(pageRect, visible);
+    var rect = pageRect && s.spec.measure(s, pageRect), host = regionCaptureHost();
+    var captureRect = host && pageRect && regionCaptureRect(s, host, pageRect);
+    if (!rect || (host && !captureRect)) return Promise.resolve(null);
+    var job = regionWork(s);
+    var out = { rect: rect, image: null, raster: host ? "capture-failed" : "browser-fallback", rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true };
+    function publish() {
+      if (job.current()) regionSetResult(s, out);
+    }
+    var lineage = regionLineage(s, job, rect).then(function (value) {
+      out.lineagePending = false;
+      out.lineage = value;
+      out.lineageState = value ? "ok" : "unavailable";
+      publish();
+    });
+    var raster = host ? regionLiveCapture(s, job, host, captureRect).then(function (value) {
+      out.rasterPending = false;
+      if (value) { out.image = value.image; out.density = value.density; out.raster = "ok"; }
+      publish();
+    }) : Promise.resolve();
+    return Promise.all([lineage, raster]).then(function () {
+      job.stop();
+      if (s.work === job) s.work = null;
+      return out;
+    });
+  }
 
   function regionOpen(card) {
     var kind = regionKind(card);
@@ -226,6 +366,19 @@
     regionListen(s, body, "scroll", schedule, { passive: true });
     regionListen(s, window, "resize", schedule, { passive: true });
     if (s.kind === "image" && !s.anchor.complete) regionListen(s, s.anchor, "load", schedule);
+    if (s.kind === "frame") {
+      regionListen(s, window, "message", function (e) {
+        var p = s.lineagePending, item = regionFrameItem(s);
+        if (!p || !item || e.source !== item.frame.contentWindow) return;
+        var response = s.mod.parseLineageResponse(e.data);
+        if (response && response.id === p.id) p.finish(response.ok ? response.lineage : null);
+      });
+      regionListen(s, s.anchor, "load", function () {
+        regionInvalidate(s);
+        regionNoteClose(s);
+        if (s.sel) regionProduce(s);
+      });
+    }
     if (typeof ResizeObserver === "function") {
       var ro = new ResizeObserver(schedule);
       ro.observe(body);
@@ -350,6 +503,7 @@
       if (!d.moved && (r.width < s.mod.MIN_SELECTION || r.height < s.mod.MIN_SELECTION)) return;
       if (!d.moved) regionNoteClose(s);
     }
+    if (!d.moved) regionInvalidate(s);
     d.moved = true;
     regionSetRect(s, r);
     regionPlace(s);
@@ -375,9 +529,11 @@
   // regionProduce runs the kind's produce hook for the settled selection;
   // only the latest request may publish (resultSeq).
   function regionProduce(s) {
-    var seq = ++s.resultSeq;
-    s.result = null;
-    var p = Promise.resolve().then(function () { return s.spec.produce(s); }).then(function (res) {
+    regionInvalidate(s);
+    var seq = s.resultSeq;
+    var p = Promise.resolve().then(function () {
+      return s.closed || seq !== s.resultSeq ? null : s.spec.produce(s);
+    }).then(function (res) {
       if (s.closed || seq !== s.resultSeq) return;
       s.pending = null;
       regionSetResult(s, res || null);
@@ -390,12 +546,16 @@
     return p;
   }
   function regionSetResult(s, res) {
-    if (s.thumbURL) { URL.revokeObjectURL(s.thumbURL); s.thumbURL = ""; }
+    var image = res && res.image;
+    if (image !== s.thumbBlob) {
+      if (s.thumbURL) URL.revokeObjectURL(s.thumbURL);
+      s.thumbURL = image ? URL.createObjectURL(image) : "";
+      s.thumbBlob = image;
+    }
     s.result = res;
     s.invalid = !res;
     regionRender(s);
     if (!res) { regionNoteClose(s); return; }
-    if (res.image) s.thumbURL = URL.createObjectURL(res.image);
     regionContent(s);
     regionNoteOpen(s);
   }
@@ -429,6 +589,10 @@
     var row = mk("div", "pv-rc-row");
     if (res.image && s.thumbURL) {
       var wrap = mk("div", "pv-rc-thumb"), img = mk("img", "pv-rc-thumb-img");
+      if (res.density) img.onload = function () {
+        img.style.width = img.naturalWidth / res.density.sx + "px";
+        img.style.height = img.naturalHeight / res.density.sy + "px";
+      };
       img.src = s.thumbURL;
       img.alt = wsT("js.preview.capture.thumb");
       wrap.appendChild(img);
@@ -436,9 +600,9 @@
       row.appendChild(wrap);
     } else {
       var omitted = mk("div", "pv-rc-omitted");
-      omitted.setAttribute("data-raster", res.raster);
+      omitted.setAttribute("data-raster", res.rasterPending ? "pending" : res.raster);
       omitted.innerHTML = '<svg class="li" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>';
-      omitted.appendChild(mk("span", "", res.raster === "browser-fallback" ? wsT("js.preview.capture.fallback") : wsT("js.preview.capture.rasterfailed")));
+      omitted.appendChild(mk("span", "", res.rasterPending ? wsT("js.loading") : res.raster === "browser-fallback" ? wsT("js.preview.capture.fallback") : wsT("js.preview.capture.rasterfailed")));
       row.appendChild(omitted);
     }
     if (s.kind === "frame") row.appendChild(regionLineageBox(res));
@@ -451,7 +615,7 @@
     head.appendChild(mk("span", "pv-rc-lineage-lbl", wsT("js.preview.capture.lineage")));
     if (l) head.appendChild(mk("span", "pv-rc-lineage-count", wsT("js.preview.capture.lineage.count", String(l.chain.length + 1))));
     box.appendChild(head);
-    var chain = mk("div", "pv-rc-lineage-chain", l ? l.chain.concat(l.target).join(" > ") : wsT("js.preview.capture.lineage.unavailable"));
+    var chain = mk("div", "pv-rc-lineage-chain", l ? l.chain.concat(l.target).join(" > ") : res.lineagePending ? wsT("js.loading") : wsT("js.preview.capture.lineage.unavailable"));
     chain.title = chain.textContent;
     box.appendChild(chain);
     if (l && l.text) box.appendChild(mk("div", "pv-rc-lineage-excerpt", l.text));
@@ -497,9 +661,7 @@
   }
   function regionReselect(s) {
     regionNoteClose(s);
-    s.resultSeq++;
-    s.result = null;
-    s.pending = null;
+    regionInvalidate(s);
     s.invalid = false;
     regionSetRect(s, null);
     regionRender(s);
@@ -523,8 +685,16 @@
       regionNoteOpen(s);
     }
     // Run after the popup finishes its own apply bookkeeping, and after any
-    // produce still in flight for the latest selection.
-    Promise.resolve(s.pending).then(go);
+    // produce still in flight for the latest selection. Re-check after a
+    // replacement while waiting, rather than attaching a previous generation.
+    function latest() {
+      var pending = s.pending;
+      return Promise.resolve(pending).then(function () {
+        if (!s.closed && s.pending && s.pending !== pending) return latest();
+        go();
+      });
+    }
+    latest();
   }
 
   // Chrome hide/show for a live pixel capture (leaf 6): hides the overlay
@@ -556,8 +726,7 @@
     if (!s) return;
     card._pvRegion = null;
     s.closed = true;
-    s.resultSeq++;
-    s.pending = null;
+    regionInvalidate(s);
     var i = regionLive.indexOf(s);
     if (i >= 0) regionLive.splice(i, 1);
     if (s.note) {
