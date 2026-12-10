@@ -318,4 +318,5 @@ func (i *segmentInventory) forgetRaw(id segmentIdentity) {
 		delete(i.raw[id.dir], id.seq)
 	}
 	i.changed(id.dir)
+	i.recountCandidates(id.dir)
 }

@@ -34,8 +34,10 @@ const (
 	DefaultIdleTTL = 15 * time.Minute
 	// DefaultMaxLoadedRings caps simultaneously loaded rings (pinned +
 	// unpinned); above it, least-recently-active unpinned rings are unloaded
-	// even within IdleTTL.
-	DefaultMaxLoadedRings = 64
+	// even within IdleTTL. Sized for 56-100 agent fleets so late appends and
+	// dashboard reads do not LRU-thrash within the idle TTL. DefaultIdleTTL
+	// still bounds idle residency.
+	DefaultMaxLoadedRings = 128
 )
 
 var (
@@ -114,6 +116,7 @@ const (
 	jobApplyScanResult
 	jobScanComplete
 	jobReadHistory // RAM-only publication from explicit archive inspection
+	jobFlushRead   // jobBarrier without retention, for read visibility
 )
 
 type job struct {
@@ -227,19 +230,21 @@ type Store struct {
 	pins     map[string]int            // refcounted active captures, by dir name
 	total    int64
 
-	archiveTemps     map[string]int64 // failed private-temp cleanup, writer owned
-	archiveDeleted   map[string]bool  // explicit deletions fence in-flight archive scans
-	segments         *segmentInventory
-	retentionStarted bool            // registry startup gate, writer owned
-	retentionPending bool            // coalesced byte-pressure work, writer owned
-	retentionStall   *retentionStall // writer-owned no-progress RAW backoff
-	retentionPasses  atomic.Uint64   // completed retentionPass entries, read by Counters
-	inventoryReady   bool            // writer owned
-	sweepDeferred    bool            // writer owned
-	scanCancel       context.CancelFunc
-	scanDone         chan struct{}
-	scanWG           sync.WaitGroup
-	scanErrors       atomic.Uint64
+	archiveTemps         map[string]int64 // failed private-temp cleanup, writer owned
+	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
+	segments             *segmentInventory
+	retentionStarted     bool            // registry startup gate, writer owned
+	retentionPending     bool            // coalesced byte-pressure work, writer owned
+	retentionStall       *retentionStall // writer-owned no-progress RAW backoff
+	retentionPasses      atomic.Uint64   // completed retentionPass entries, read by Counters
+	retentionFastLatches uint64          // writer-owned diagnostic count
+	rawCapReported       bool            // writer owned; current RAW cap episode logged
+	inventoryReady       bool            // writer owned
+	sweepDeferred        bool            // writer owned
+	scanCancel           context.CancelFunc
+	scanDone             chan struct{}
+	scanWG               sync.WaitGroup
+	scanErrors           atomic.Uint64
 
 	idx        *indexLog                 // writer goroutine only
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only
@@ -614,6 +619,14 @@ func (s *Store) DeleteSession(ctx context.Context, session string) error {
 // control lines have been written.
 func (s *Store) Flush(ctx context.Context) error {
 	_, err := s.call(ctx, job{kind: jobBarrier})
+	return err
+}
+
+// flushForRead is Flush for read visibility: queued jobs and pending control
+// lines land, but the reply never waits for a retention pass. Pressure that
+// is already pending is still serviced at the writer's batch boundary.
+func (s *Store) flushForRead(ctx context.Context) error {
+	_, err := s.call(ctx, job{kind: jobFlushRead})
 	return err
 }
 
