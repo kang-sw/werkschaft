@@ -158,7 +158,7 @@ function railHTML(headerCount, rowsHTML) {
   return `<div class="rhd">${chip}</div><div class="rlist">${rowsHTML}</div>`;
 }
 
-test('rail.js mergeRows hides .qbn on hold and raises no new-question attention or notice on unhold', () => {
+test('rail.js mergeRows hides .qbn on hold and raises no new-question attention on unhold', () => {
   const window = {};
   vm.runInNewContext(railSource, { window });
   const { doc } = makeMiniDOM();
@@ -171,10 +171,8 @@ test('rail.js mergeRows hides .qbn on hold and raises no new-question attention 
   assert.ok(base, 'rowInputFull parses initial rail');
 
   const attn = window.WsRail.attention();
-  const notif = window.WsRail.notices();
   // Baseline first observation (away has open asks 1 and 2, dot visible).
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
-  assert.equal(notif.read(root.querySelectorAll('.rs[data-rid]'), true).length, 0);
   assert.ok(root.querySelectorAll('.rs[data-rid]')[0].querySelector('.qbn'), 'initial away row shows .qbn');
 
   // 1. All asks in away are held -> server patches away row with .qbn removed, data-asks="1 2" unchanged.
@@ -192,7 +190,6 @@ test('rail.js mergeRows hides .qbn on hold and raises no new-question attention 
 
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(awayAfterHold.classList.contains('attn'), false, 'holding does not flag attention');
-  assert.equal(notif.read(root.querySelectorAll('.rs[data-rid]')).length, 0, 'holding raises no notice');
 
   // 2. Ask 1 is unheld -> server patches away row with .qbn back, data-asks="1 2" still unchanged.
   const unheldInput = window.WsRail.rowInputPatch(heldInput, {
@@ -212,9 +209,8 @@ test('rail.js mergeRows hides .qbn on hold and raises no new-question attention 
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(awayAfterUnhold.classList.contains('attn'), false, 'unholding must not flag new-question attention');
   assert.equal(awayAfterUnhold.classList.contains('attn-flash'), false, 'unholding must not flash');
-  assert.equal(notif.read(root.querySelectorAll('.rs[data-rid]')).length, 0, 'unholding must not emit a new-question notification');
 
-  // 3. Contrast: an actual new ask ID ("3") arriving in data-asks DOES still flag and notify.
+  // 3. Contrast: an actual new ask ID ("3") arriving in data-asks DOES still flag attention.
   const newAskInput = window.WsRail.rowInputPatch(unheldInput, {
     hash: 'h3',
     order: ['away', 'shown'],
@@ -224,8 +220,4 @@ test('rail.js mergeRows hides .qbn on hold and raises no new-question attention 
   const awayNewAsk = root.querySelectorAll('.rs[data-rid]')[0];
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(awayNewAsk.classList.contains('attn'), true, 'real new ask flags attention');
-  const events = notif.read(root.querySelectorAll('.rs[data-rid]'));
-  assert.equal(events.length, 1);
-  assert.equal(events[0].kind, 'ask');
-  assert.deepEqual([...events[0].ids], ['3']);
 });

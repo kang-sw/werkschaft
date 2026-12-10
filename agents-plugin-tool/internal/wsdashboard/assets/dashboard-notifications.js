@@ -1,19 +1,6 @@
   // --- notifications -------------------------------------------------------------
-  // Only the page that owns the rail notifies (a framed page's shell does),
-  // from each read of the rail's rows (the live region, or a hidden tab's
-  // held update); a row's first read only sets its baseline. It notifies
-  // of three things. A row carries data-ap while its hosted session waits
-  // on a tool approval: a wait the read before did not have is one. A
-  // top-level session that finished work of its own (data-active), once
-  // nothing of it runs any more (no child, background task, or exec job;
-  // the server's data-busy), is one, and a child finishing under a busy
-  // parent is none. A board question a
-  // row's data-asks opened since the read before is one. The viewed
-  // session's own, in a tab the user is looking at, is in front of them
-  // and is none. One tag per event keeps several open tabs, and the
-  // Werkschaft shell, to one notification. A page not on the daemon's
-  // machine cannot answer a wait, and its notification says so.
-  var apSeen = null, apHeld = [], railNotices = WsRail ? WsRail.notices() : null;
+  // Rail scans notify only for blocking approval waits. Routine updates use rail indicators.
+  var apSeen = null, apHeld = [];
   function notifAsk() {
     try {
       if (window.Notification && window.Notification.permission === "default") window.Notification.requestPermission();
@@ -57,12 +44,6 @@
     saveDraft();
     go("/s/" + encodeURIComponent(id));
   }
-  // notifWho is the session as a notification's title names it: its
-  // workspace or project, then its reply ID.
-  function notifWho(row) {
-    var g = row.closest(".rws, .project"), nm = g && g.querySelector(".nm, .pname");
-    return (nm ? nm.textContent + "/" : "") + (row.getAttribute("data-rid") || "");
-  }
   function apKey(r) { return r.rid + "\n" + r.tool + "\n" + r.args; }
   function apRows(el) {
     return q("[data-ap]", el).map(function (row) {
@@ -70,31 +51,19 @@
       return { rid: row.getAttribute("data-rid") || "", tool: row.getAttribute("data-ap-tool") || "", args: row.getAttribute("data-ap-args") || "", project: nm ? nm.textContent : "" };
     });
   }
-  // apScan reads the rows of el, the region name ("rail", or the index's
-  // "sessions", whose rows carry approvals only). baseline (a reconnect's
-  // first full rail) records the rail's finishes and questions without
-  // notifying, as attention does: a restarted daemon re-derives every
-  // row's state, and what happened while the stream was down is not news.
-  // Waits keep their baseline across reconnects.
+  // Approval baselines survive reconnects.
   function apScan(el, name, baseline) {
     // A framed page's shell notifies, from its rail.
     if (!el || framed) return;
-    var now = {}, fresh = [], rows = null, events = [];
+    var now = {}, fresh = [];
     apRows(el).forEach(function (r) {
       var k = apKey(r);
       if (apSeen && !apSeen[k] && !now[k]) fresh.push(r);
       now[k] = true;
     });
     apSeen = now;
-    if (name === "rail" && railNotices) {
-      var list = q(".rs[data-rid]", el);
-      rows = {};
-      list.forEach(function (row) { rows[row.getAttribute("data-rid")] = row; });
-      events = railNotices.read(list, !!baseline);
-    }
-    apHeld = apHeld.filter(function (n) { return n.keep(now, rows); });
+    apHeld = apHeld.filter(function (n) { return n.keep(now); });
     fresh.forEach(apNotify);
-    events.forEach(railNotify);
   }
   // apText is a wait's notification: the session in the title; the tool,
   // its arguments, and (away from the daemon's machine) where to answer in
@@ -108,39 +77,6 @@
     if (notifViewed(r.rid)) return;
     var t = apText(r), k = apKey(r);
     notifDeliver({ title: t.title, lines: t.lines, tag: "ws-approval:" + k, go: function () { notifGo(r.rid); }, keep: function (now) { return !!now[k]; } });
-  }
-  // railNotify is a rail event's notification (WsRail.notices): a finish
-  // names the row's last message, a question how many opened. A held one
-  // is dropped once its row is gone, a finished session works again, or
-  // every question it names has closed.
-  function railNotify(e) {
-    if (notifViewed(e.rid)) return;
-    var who = notifWho(e.row), title, lines = [], keep;
-    if (e.kind === "idle") {
-      var source = e.row.querySelector(".drbody"), text = source ? source.getAttribute("data-notify-message") : null;
-      // Older rails carry their message in the visible preview instead.
-      if (text === null) {
-        var msg = e.row.querySelector(".drmsg .s2"), by = msg && msg.querySelector(".who");
-        text = msg ? msg.textContent : "";
-        if (by && text.indexOf(by.textContent) === 0) text = by.textContent + " · " + text.slice(by.textContent.length);
-      }
-      // bounded to 200 code points, so an emoji is never cut in half
-      var chars = Array.from(text.replace(/\s+/g, " ").trim());
-      if (chars.length) lines.push(chars.length > 200 ? chars.slice(0, 199).join("") + "…" : chars.join(""));
-      title = wsT("js.notif.idle.title", who);
-      keep = function (now, rows) {
-        var r = rows ? rows[e.rid] : e.row;
-        return !!r && r.getAttribute("data-busy") !== "1" && !r.classList.contains("ended");
-      };
-    } else {
-      lines.push(wsTn("js.notif.ask.body", e.ids.length));
-      title = wsT("js.notif.ask.title", who);
-      keep = function (now, rows) {
-        var r = rows ? rows[e.rid] : e.row, open = r && WsRail.rowAsks(r);
-        return !!open && e.ids.some(function (id) { return open.has(id); });
-      };
-    }
-    notifDeliver({ title: title, lines: lines, tag: e.tag, go: function () { notifGo(e.rid); }, keep: keep });
   }
   doc.addEventListener("visibilitychange", function () {
     if (doc.hidden) return;
