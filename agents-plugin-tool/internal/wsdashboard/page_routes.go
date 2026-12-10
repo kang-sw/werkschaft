@@ -293,6 +293,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "context-bar-morph-") {
+		if name, data := contextBarAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "rail-folder-drop-") {
 		if name, data := railFolderDropAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

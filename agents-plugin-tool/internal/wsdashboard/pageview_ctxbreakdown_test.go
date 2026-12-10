@@ -1,8 +1,6 @@
 package wsdashboard
 
 import (
-	"math"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,47 +65,6 @@ func TestWholePercentsSumTo100(t *testing.T) {
 	}
 }
 
-func TestDonutArcsSumToCircumferenceAndSkipEmpty(t *testing.T) {
-	circ := 2 * math.Pi * donutR
-	keys := []string{"a", "b", "c", "d"}
-	arcs := donutArcs(keys, []int{40, 0, 35, 25}, circ)
-	if len(arcs) != 3 {
-		t.Fatalf("0%% slice must draw no arc: %+v", arcs)
-	}
-	var total float64
-	for i, a := range arcs {
-		if a.Key == "b" {
-			t.Errorf("zero slice drawn: %+v", a)
-		}
-		parts := strings.Fields(a.Dash)
-		if len(parts) != 2 {
-			t.Fatalf("dasharray %q", a.Dash)
-		}
-		draw, _ := strconv.ParseFloat(parts[0], 64)
-		gap, _ := strconv.ParseFloat(parts[1], 64)
-		if math.Abs(draw+gap-circ) > 0.02 {
-			t.Errorf("arc %d: dash+gap = %v, want circumference %v", i, draw+gap, circ)
-		}
-		total += draw
-	}
-	if math.Abs(total-circ) > 0.05 {
-		t.Errorf("arc lengths sum to %v, want circumference %v", total, circ)
-	}
-	if arcs[0].Offset != "0" {
-		t.Errorf("first arc starts at 12 o'clock, offset %q", arcs[0].Offset)
-	}
-	off, _ := strconv.ParseFloat(arcs[1].Offset, 64)
-	if math.Abs(off+circ*0.40) > 0.02 {
-		t.Errorf("second arc offset %v, want -%v", off, circ*0.40)
-	}
-	if got := donutArcs(keys, []int{0, 0, 0, 0}, circ); len(got) != 0 {
-		t.Errorf("all-empty chart draws nothing, got %+v", got)
-	}
-	if got := donutArcs(keys[:1], []int{100}, circ); len(got) != 1 || strings.Fields(got[0].Dash)[1] != "0.00" {
-		t.Errorf("a single full slice has no gap: %+v", got)
-	}
-}
-
 func TestCtxBreakdownViewAvailability(t *testing.T) {
 	if ctxBreakdownView(nil) != nil {
 		t.Fatal("nil breakdown must give no view")
@@ -144,75 +101,6 @@ func TestCtxBreakdownViewAvailability(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("non-empty other must be listed: %+v", v.Rows)
-	}
-}
-
-func testBar(b *wslive.ContextBreakdown) *ContextBar {
-	return &ContextBar{Known: true, TipCurrent: "12.0K", TipSoft: "50K", TipHard: "100K", Breakdown: ctxBreakdownView(b)}
-}
-
-func TestCtxBreakdownHTML(t *testing.T) {
-	html, err := ctxBreakdownHTML("en", &ContextBar{})
-	if err != nil || html != "" {
-		t.Fatalf("a bar without breakdown renders nothing: %q %v", html, err)
-	}
-	html, err = ctxBreakdownHTML("en", nil)
-	if err != nil || html != "" {
-		t.Fatalf("nil bar renders nothing: %q %v", html, err)
-	}
-	out, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{HasData: true, WS: 5000, File: 3000, Exec: 1000, Agent: 500, Mailbox: 300, Base: 200}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(out)
-	for _, want := range []string{
-		`<template class="ctx-bd-src"`, `<svg class="cbd-donut"`, `cbd-k-ws`, `cbd-k-mailbox`, `cbd-k-base`,
-		`stroke-dasharray=`, `~10.0K`, `50%`, `ws tool I/O`, `Mailbox`, `class="cbd-note"`, `12.0K`,
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("popover markup missing %q:\n%s", want, s)
-		}
-	}
-	if strings.Contains(s, `cbd-k-other`) {
-		t.Error("an empty other slice must not render")
-	}
-	if strings.Contains(s, "cbd-na") {
-		t.Error("available breakdown must not render the unavailable note")
-	}
-	if n := strings.Count(s, "<circle"); n != 1+6 {
-		t.Errorf("want track + 6 arcs, got %d circles", n)
-	}
-}
-
-func TestCtxBreakdownHTMLUnavailableFallback(t *testing.T) {
-	out, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(out)
-	if strings.Contains(s, "<svg") || strings.Contains(s, "cbd-legend") {
-		t.Errorf("no donut without telemetry:\n%s", s)
-	}
-	for _, want := range []string{`cbd-na`, `unavailable (total only)`, `12.0K`, `50K`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("fallback missing %q:\n%s", want, s)
-		}
-	}
-	ko, err := ctxBreakdownHTML("ko", testBar(&wslive.ContextBreakdown{}))
-	if err != nil || strings.Contains(string(ko), "unavailable") || !strings.Contains(string(ko), "총량만") {
-		t.Errorf("fallback must be localized: %v %s", err, ko)
-	}
-}
-
-func TestCtxBreakdownHTMLEscapes(t *testing.T) {
-	bar := testBar(&wslive.ContextBreakdown{HasData: true, WS: 1, Base: 1})
-	bar.TipCurrent = `<img src=x onerror=alert(1)>`
-	out, err := ctxBreakdownHTML("en", bar)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), "<img") {
-		t.Errorf("summary values must be escaped:\n%s", out)
 	}
 }
 
@@ -290,23 +178,18 @@ func TestCtxBreakdownCompactionSliceRendering(t *testing.T) {
 	if !v.Available || len(v.Rows) < 2 || v.Rows[0].Key != "compaction" || v.Rows[1].Key != "base" {
 		t.Fatalf("compaction must lead base: %+v", v)
 	}
-	out, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{HasData: true, WSPrompt: 10, Compaction: 20, Base: 30, WS: 40}))
-	if err != nil {
-		t.Fatal(err)
+	out, _ := bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{Tokens: i64p(100), Window: 1000,
+		Breakdown: &wslive.ContextBreakdown{HasData: true, WSPrompt: 10, Compaction: 20, Base: 30, WS: 40}}}, nil)
+	if !strings.Contains(out, `data-k="compaction"`) || !strings.Contains(out, `data-label="Compaction"`) {
+		t.Errorf("compaction segment missing:\n%s", out)
 	}
-	s := string(out)
-	if !strings.Contains(s, `data-k="compaction"`) || !strings.Contains(s, "Compaction") {
-		t.Errorf("compaction row missing:\n%s", s)
+	if a, c, b := strings.Index(out, `sb-segment cbd-k-ws_prompt`), strings.Index(out, `sb-segment cbd-k-compaction`), strings.Index(out, `sb-segment cbd-k-base`); !(a >= 0 && a < c && c < b) {
+		t.Errorf("segment order ws_prompt<compaction<base violated: %d %d %d", a, c, b)
 	}
-	if a, c, b := strings.Index(s, `cbd-row cbd-k-ws_prompt`), strings.Index(s, `cbd-row cbd-k-compaction`), strings.Index(s, `cbd-row cbd-k-base`); !(a < c && c < b) {
-		t.Errorf("legend order ws_prompt<compaction<base violated: %d %d %d", a, c, b)
-	}
-	zero, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{HasData: true, WS: 40, Base: 30}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(zero), "compaction") {
-		t.Errorf("zero compaction must not render a slice or row:\n%s", zero)
+	zero, _ := bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{Tokens: i64p(70), Window: 1000,
+		Breakdown: &wslive.ContextBreakdown{HasData: true, WS: 40, Base: 30}}}, nil)
+	if strings.Contains(zero, "compaction") {
+		t.Errorf("zero compaction must not render a segment:\n%s", zero)
 	}
 	// HasData flips on from carryover alone, with unknown or known totals.
 	for _, tk := range []*int64{i64p(1000), nil} {
