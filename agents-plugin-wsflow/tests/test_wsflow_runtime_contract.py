@@ -17,6 +17,7 @@ HIDDEN_TOOLS = {
     "api.cancel",
     "exec.spawn",
     "exec.shell",
+    "exec.locked",
     "exec.status",
     "exec.result",
     "exec.abort",

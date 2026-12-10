@@ -38,7 +38,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
      * @brief Run Bash via cmd. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
@@ -78,7 +78,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * Run exe and args. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
      * @brief Run exe and args. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
@@ -114,9 +114,8 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy jobs; fast: exec.shell/run. Defaults: run/local; profile=SSH. hold: remote/local. sync_mode: profile-only. Paths=root-relative; fetch_dest needs fetch_paths; sync_excludes=globs. timeout_sec=0..604800 (0 off); exclusive=all slots when needed; priority=user jumps waiters; job_breakaway=Windows; cmd=shell; exe=direct.
+     * Heavy jobs; fast: exec.shell/run. cmd=Bash (any OS) XOR exe+args. profile: SSH (exec.lock_profiles). sync_*,fetch_*,hold need profile; fetch_dest needs fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths (and fetch_dest) root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots if needed; priority=user jumps queue; job_breakaway=Windows.
      * @tier 0
-     * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
@@ -131,9 +130,9 @@ declare namespace ws {
       stdin?: string;
       stdin_open?: boolean;
       async?: boolean;
-      max_bytes?: number;
+      max_bytes?: int;
       profile?: string | null;
-      timeout_sec?: number;
+      timeout_sec?: int;
       eta?: string;
       sync_dirs?: string[];
       sync_excludes?: string[];
