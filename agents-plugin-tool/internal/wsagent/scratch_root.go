@@ -11,6 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+const scratchRootCacheCap = 1024
+
 // scratchRootReplyID uses only routing metadata, including cold summaries.
 // Parent links are immutable, so successful resolutions survive cache cooling.
 func (r *Runner) scratchRootReplyID(rec Record) (string, bool) {
@@ -57,6 +59,14 @@ func (r *Runner) scratchRootReplyID(rec Record) (string, bool) {
 	r.mu.Lock()
 	if r.scratchRoots == nil {
 		r.scratchRoots = map[string]string{}
+	}
+	// Lineage is re-derived from routing metadata on misses. Arbitrary eviction
+	// keeps both storage and eviction work bounded without another index.
+	if _, exists := r.scratchRoots[id]; !exists && len(r.scratchRoots) >= scratchRootCacheCap {
+		for cached := range r.scratchRoots {
+			delete(r.scratchRoots, cached)
+			break
+		}
 	}
 	r.scratchRoots[id] = root
 	r.mu.Unlock()

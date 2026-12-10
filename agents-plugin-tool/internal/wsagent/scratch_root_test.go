@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestScratchRootReplyID(t *testing.T) {
@@ -112,8 +113,8 @@ func TestScratchCodexLeadBinding(t *testing.T) {
 
 func scratchFixture(t *testing.T) (*Runner, *conv, Record, Profile, *StartSpec) {
 	t.Helper()
-	rec := Record{ReplyID: "scratchchild", Backend: BackendClaude, Root: t.TempDir(), Parent: &ParentRef{Kind: ParentLead, ReplyID: "scratchroot"}, WSKey: "own-child-key"}
-	r := &Runner{opts: Options{Config: wsconfig.Options{CacheHome: t.TempDir()}, Backends: BuiltinBackendRegistrations(), Log: io.Discard}, mcpTokens: map[string]*mcpToken{}}
+	rec := Record{ReplyID: "scratchchild", Backend: BackendClaude, Root: wstestutil.CanonicalTempDir(t), Parent: &ParentRef{Kind: ParentLead, ReplyID: "scratchroot"}, WSKey: "own-child-key"}
+	r := &Runner{opts: Options{Config: wsconfig.Options{CacheHome: wstestutil.CanonicalTempDir(t)}, Backends: BuiltinBackendRegistrations(), Log: io.Discard}, mcpTokens: map[string]*mcpToken{}}
 	c := &conv{r: r, rec: rec}
 	p := Profile{WSTools: []string{"fs.read", "fs.write", "fs.edit"}}
 	spec := &StartSpec{MCPSession: &MCPSession{Token: "token"}, PermissionLevel: PermissionReadOnly}
@@ -236,7 +237,7 @@ func TestScratchStaticGuidanceAndReplyIDSecurity(t *testing.T) {
 			if kind == "read-only" {
 				level = PermissionReadOnly
 			}
-			dir := t.TempDir()
+			dir := wstestutil.CanonicalTempDir(t)
 			var prior string
 			for _, n := range []int64{0, wsstate.ScratchWarnBytes + 1} {
 				wsstate.SetScratchOccupancy("scratchroot", n)
@@ -325,7 +326,7 @@ func TestScratchLeadAndSpawnStayLazy(t *testing.T) {
 	reg.Lifecycle.FileWriteTools = true
 	h.opts.Backends[BackendClaude] = reg
 	h.opts.Holders = nil
-	h.opts.Config.CacheHome = t.TempDir()
+	h.opts.Config.CacheHome = wstestutil.CanonicalTempDir(t)
 	h.opts.DaemonMCP = func(string) (MCPCommand, error) { return MCPCommand{Env: map[string]string{}}, nil }
 	h.startAt("http://127.0.0.1:1")
 	st := h.lead(BackendClaude, LeadOptions{})
@@ -373,4 +374,31 @@ func TestScratchLeadAndSpawnStayLazy(t *testing.T) {
 	if !ok || hello.FileWrites == nil || hello.FileWrites.Scratch.ChildDir() != scratch.ChildDir() {
 		t.Fatal("installed binding lost scratch")
 	}
+}
+
+func TestScratchRootCacheBoundAndRederive(t *testing.T) {
+	r := &Runner{}
+	records := make([]Record, scratchRootCacheCap+1)
+	for i := range records {
+		records[i] = Record{ReplyID: fmt.Sprintf("child%d", i), Parent: &ParentRef{Kind: ParentLead, ReplyID: "root"}}
+		if root, ok := r.scratchRootReplyID(records[i]); !ok || root != "root" {
+			t.Fatalf("lineage %d: %q %v", i, root, ok)
+		}
+		if len(r.scratchRoots) > scratchRootCacheCap {
+			t.Fatal("cache exceeded cap")
+		}
+	}
+	for _, rec := range records {
+		if _, exists := r.scratchRoots[rec.ReplyID]; exists {
+			continue
+		}
+		if root, ok := r.scratchRootReplyID(rec); !ok || root != "root" {
+			t.Fatalf("rederive: %q %v", root, ok)
+		}
+		if len(r.scratchRoots) != scratchRootCacheCap {
+			t.Fatal("rederive exceeded cap")
+		}
+		return
+	}
+	t.Fatal("no entry evicted")
 }

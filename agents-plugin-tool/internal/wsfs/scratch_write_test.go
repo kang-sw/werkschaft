@@ -9,12 +9,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func scratchFixture(t *testing.T, level Authority) (*Files, ScratchBinding) {
 	t.Helper()
-	b := ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "rootaaa", ReplyID: "childbbb"}
-	root := t.TempDir()
+	b := ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "rootaaa", ReplyID: "childbbb"}
+	root := wstestutil.CanonicalTempDir(t)
 	return &Files{Root: root, Cwd: root, Authority: level, ScratchBase: b.CacheRoot, ScratchWriteRoot: b.WriteRoot(level)}, b
 }
 func scratchWrite(f *Files, path, content string) error {
@@ -46,9 +48,13 @@ func TestScratchReadOnlyHardLinks(t *testing.T) {
 					t.Skipf("hard link unsupported: %v", err)
 				}
 				if edit {
-					_ = scratchEdit(f, target, "original", "changed")
+					if err := scratchEdit(f, target, "original", "changed"); err != nil {
+						t.Fatal(err)
+					}
 				} else {
-					_ = scratchWrite(f, target, "changed")
+					if err := scratchWrite(f, target, "changed"); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if data, err := os.ReadFile(outside); err != nil || string(data) != "original" {
 					t.Fatalf("outside changed: %q %v", data, err)
@@ -59,7 +65,7 @@ func TestScratchReadOnlyHardLinks(t *testing.T) {
 }
 
 func TestScratchNoReadOnlyWrites(t *testing.T) {
-	b := ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "root", ReplyID: "child", NoReadOnlyWrites: true}
+	b := ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "root", ReplyID: "child", NoReadOnlyWrites: true}
 	if b.WriteRoot(AuthorityReadOnly) != "" {
 		t.Fatal("read-only writes admitted")
 	}
@@ -124,7 +130,7 @@ func TestScratchReadOnlyRefusals(t *testing.T) {
 			case "boundary":
 				target = f.ScratchWriteRoot
 			case "invalid":
-				f.ScratchWriteRoot = t.TempDir()
+				f.ScratchWriteRoot = wstestutil.CanonicalTempDir(t)
 				target = filepath.Join(f.ScratchWriteRoot, "x")
 			case "relativebase":
 				f.ScratchBase = "relative"
@@ -194,7 +200,7 @@ func TestScratchWorkdirAndFull(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{filepath.Join(t.TempDir(), "x"), filepath.Join(b.CacheRoot, "dashboard", "x"), filepath.Join(b.CacheRoot, "proj", "x")} {
+	for _, path := range []string{filepath.Join(wstestutil.CanonicalTempDir(t), "x"), filepath.Join(b.CacheRoot, "dashboard", "x"), filepath.Join(b.CacheRoot, "proj", "x")} {
 		if err := scratchWrite(f, path, "x"); err == nil || !strings.Contains(err.Error(), "scratch folder") {
 			t.Fatalf("refusal %v", err)
 		}
@@ -203,7 +209,7 @@ func TestScratchWorkdirAndFull(t *testing.T) {
 		}
 	}
 	f.Authority = AuthorityFull
-	if err := scratchWrite(f, filepath.Join(t.TempDir(), "x"), "x"); err != nil {
+	if err := scratchWrite(f, filepath.Join(wstestutil.CanonicalTempDir(t), "x"), "x"); err != nil {
 		t.Fatal(err)
 	}
 }
