@@ -205,3 +205,116 @@ func TestCommitProvenanceRejectedWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The external writer keeps the ordinary open pending until every assertion
+// completes; completion watchdogs include a CI-scaled scheduling margin.
+func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
+	for _, closeDuringOpen := range []bool{false, true} {
+		t.Run(fmt.Sprint("close=", closeDuringOpen), func(t *testing.T) {
+			dir := t.TempDir()
+			s := provenanceStore(t, dir)
+			s.Close()
+			release := holdProvenanceWriter(t, filepath.Join(dir, DBName))
+			r := NewDoStateStores(Options{})
+			t.Cleanup(func() { r.Close() })
+			done := make(chan struct{})
+			var opened *Store
+			var openErr error
+			go func() {
+				defer close(done)
+				opened, openErr = r.GetOrOpen(dir)
+			}()
+			t.Cleanup(func() {
+				release()
+				wstestutil.WaitSignal(t, "ordinary open joined", done)
+			})
+			wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				return r.opening[dir] != nil, "waiting for in-flight map entry"
+			})
+			if closeDuringOpen {
+				closed := make(chan struct{})
+				go func() { r.Close(); close(closed) }()
+				wstestutil.WaitSignal(t, "registry close while open blocked", closed)
+			} else {
+				ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
+				defer cancel()
+				bounded := make(chan struct{})
+				var err error
+				go func() { _, err = r.GetOrOpenBounded(ctx, dir); close(bounded) }()
+				t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "bounded waiter joined", bounded) })
+				wstestutil.WaitFor(t, 2300*time.Millisecond, "bounded waiter deadline", func() (bool, string) {
+					select {
+					case <-bounded:
+						return true, "returned"
+					default:
+						return false, "waiting under held writer"
+					}
+				})
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("bounded waiter: %v", err)
+				}
+				other := t.TempDir()
+				checked := make(chan struct{})
+				var otherStore, existingA, existingB *Store
+				go func() {
+					otherStore, err = r.GetOrOpenBounded(context.Background(), other)
+					existingA, existingB = r.Existing(dir), r.Existing(other)
+					close(checked)
+				}()
+				t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "other project joined", checked) })
+				wstestutil.WaitSignal(t, "other project and registry reads under held writer", checked)
+				if err != nil || otherStore == nil || existingB != otherStore || existingA != nil {
+					t.Fatalf("other=%p existingA=%p existingB=%p err=%v", otherStore, existingA, existingB, err)
+				}
+			}
+			release()
+			wstestutil.WaitSignal(t, "ordinary open completes after release", done)
+			if closeDuringOpen {
+				if !errors.Is(openErr, ErrClosed) || opened != nil || r.Existing(dir) != nil {
+					t.Fatalf("late open: %p %v", opened, openErr)
+				}
+			} else if openErr != nil || opened == nil || r.Existing(dir) != opened {
+				t.Fatalf("ordinary open: %p %v", opened, openErr)
+			}
+		})
+	}
+}
+
+func TestRegistryClosesLateOpenedStore(t *testing.T) {
+	r := NewDoStateStores(Options{})
+	defer r.Close()
+	dir := t.TempDir()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var late *Store
+	var err error
+	go func() {
+		defer close(done)
+		_, err = r.getOrOpen(context.Background(), dir, func(dir string) (*Store, error) {
+			s, openErr := Open(dir, Options{})
+			late = s
+			close(entered)
+			<-release
+			return s, openErr
+		})
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		wstestutil.WaitSignal(t, "late opener joined", done)
+	})
+	wstestutil.WaitSignal(t, "store opened before publication", entered)
+	r.Close()
+	close(release)
+	wstestutil.WaitSignal(t, "late store disposed", done)
+	if !errors.Is(err, ErrClosed) || late == nil || r.Existing(dir) != nil {
+		t.Fatalf("late open: %p %v", late, err)
+	}
+	if err := late.db.Ping(); err == nil {
+		t.Fatal("late SQLite handle leaked")
+	}
+}

@@ -57,29 +57,9 @@ func (s *Store) RecordCommitProvenance(ctx context.Context, commitSHA string, p 
 
 // GetOrOpenBounded uses a short busy timeout and no retries for a cold store.
 func (r *DoStateStores) GetOrOpenBounded(ctx context.Context, projectDir string) (*Store, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return nil, ErrClosed
-	}
-	dir, err := canonicalDir(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if s := r.stores[dir]; s != nil {
-		s.mu.RLock()
-		closed := s.closed
-		s.mu.RUnlock()
-		if !closed {
-			return s, nil
-		}
-	}
-	s, err := openStore(ctx, dir, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
-	if err != nil {
-		return nil, err
-	}
-	r.stores[dir] = s
-	return s, nil
+	return r.getOrOpen(ctx, projectDir, func(dir string) (*Store, error) {
+		return openStore(ctx, dir, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
+	})
 }
 
 // LookupCommitProvenance batches indexed reads, tolerating pre-provenance stores.
