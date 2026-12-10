@@ -294,3 +294,24 @@ test('accepted late frame lookup replays after ready without waiting for another
   assert.equal(c.frameState(card).y,0,'the sent generation can be cancelled by real iframe input');
   send({wsPreviewReady:1,docPath:'index.html'});assert.equal(posts.length,1,'cancelled generations stay cancelled');
 });
+
+test('default boundaries preserve saved instance until restore, then top reset clears it',async()=>{
+  for(const tableIndex of [0,1]) {
+    const {c,tables,store}=runtime(), table=tables[tableIndex];
+    const card={id:'cold',kind:'panel',k:{restoreView(){}}};
+    const key=table.prefix+'c:cold', saved=JSON.stringify({x:0,y:123});
+    store.set(key,saved);
+    store.get=()=>undefined;
+    let resolve;
+    store.getAsync=()=>new Promise(r=>{resolve=r;});
+    c.viewRestore(card,table);
+    c.viewBoundary(card,table,null);
+    c.viewBoundary(card,table,{scrollTop:0});
+    assert.equal(store.has(key),true);
+    resolve(saved);
+    for(let i=0;i<5;i++)await Promise.resolve();
+    assert.equal(card._viewSeen,true);
+    c.viewBoundary(card,table,{scrollTop:0});
+    assert.equal(store.has(key),false);
+  }
+});

@@ -19,9 +19,11 @@
   function scrollExportTable(table) {
     var out = {}, store = viewStore();
     if (table && store) store.keys(table.prefix).forEach(function (fullKey) {
-      var key = fullKey.slice(table.prefix.length), state = viewRead(table, key), enc = scrollEncode(state);
+      var key = fullKey.slice(table.prefix.length), raw;
+      try { raw = JSON.parse(store.get(fullKey)); } catch (e) { return; }
+      var enc = scrollEncode(scrollDecode(raw));
       if (!enc) return;
-      try { var raw = JSON.parse(store.get(fullKey)); if (raw.k != null) enc.k = raw.k; } catch (e) {}
+      if (raw.k != null) enc.k = raw.k;
       out[key] = enc;
     });
     return out;

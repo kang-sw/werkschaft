@@ -36,7 +36,7 @@
   function viewBoundary(c, table, state) {
     var pk = viewTarget(c);
     if (scrollEncode(state)) { viewWrite(table, "c:" + c.id, state, pk); c._viewSeen = true; }
-    else {
+    else if (c._viewSeen) {
       viewDelete(table, "c:" + c.id);
       if (c._viewSeen && pk) viewDeletePath(table, pk);
       c._viewSeen = false;

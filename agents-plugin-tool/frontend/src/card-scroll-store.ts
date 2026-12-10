@@ -8,7 +8,7 @@
 // default, explicit top resets, restore guards); this module owns only key
 // recency, capacity, persistence, hydration and legacy migration.
 //
-// Contract (spine; implementation fills the bodies):
+// Contract:
 //
 // Keys (strings only). `scope(rid)` returns the prefix:
 //   session scope  `s:<encodeURIComponent(rid)>:`  (rid = classic session key,
@@ -198,6 +198,8 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
   let ram = new Map<string, string>();
   // Pending values survive RAM eviction: eviction is never a durable delete.
   let dirty = new Map<string, string>();
+  // Latest local values remain readable while a flush owns the dirty batch.
+  const unsaved = new Map<string, string>();
   let touched = new Set<string>();
   let tombstones = new Set<string>();
   const local = new Set<string>();
@@ -322,7 +324,7 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
     if (!hydrated) return ready.then(() => flush(final));
     if (mode !== "idb" || !db) {
       if (mode === "session") flushSession();
-      dirty.clear(); touched.clear(); tombstones.clear();
+      dirty.clear(); unsaved.clear(); touched.clear(); tombstones.clear();
       return Promise.resolve();
     }
     return new Promise((resolve) => {
@@ -352,6 +354,7 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
           seedPending ||= seeded;
           resolve();
         } else {
+          for (const key of puts.keys()) if (!superseded.has(key)) unsaved.delete(key);
           if (seeded) {
             try { env.sessionStorage?.removeItem(LEGACY_SESSION_KEY); } catch { /* Best effort migration. */ }
           }
@@ -395,7 +398,9 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
       if (typeof key !== "string" || typeof text !== "string") return;
       invalidateRead(key);
       if (!hydrated) local.add(key);
-      if (ram.get(key) !== text || tombstones.has(key) || writing.has(key)) dirty.set(key, text);
+      if (ram.get(key) !== text || tombstones.has(key) || writing.has(key)) {
+        dirty.set(key, text); unsaved.set(key, text);
+      }
       writing.get(key)?.forEach((invalidate) => invalidate());
       tombstones.delete(key);
       insert(key, text);
@@ -404,13 +409,15 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
       invalidateRead(key);
       writing.get(key)?.forEach((invalidate) => invalidate());
       if (!hydrated) local.add(key);
-      ram.delete(key); dirty.delete(key); touched.delete(key); tombstones.add(key);
+      ram.delete(key); unsaved.delete(key); dirty.delete(key); touched.delete(key); tombstones.add(key);
     },
     keys: (prefix) => Array.from(ram.keys()).filter((key) => key.startsWith(prefix)),
     size: () => ram.size,
     async getAsync(key) {
       const hit = store.get(key);
       if (hit !== undefined || tombstones.has(key)) return hit;
+      const pendingValue = unsaved.get(key) ?? dirty.get(key);
+      if (pendingValue !== undefined) { insert(key, pendingValue); return pendingValue; }
       if (!hydrated) { await ready; return store.getAsync(key); }
       if (mode !== "idb" || !db) return undefined;
       return new Promise((resolve) => {
@@ -421,7 +428,7 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
         const done = (text?: string): void => {
           pending.delete(invalidate);
           if (!pending.size) reads.delete(key);
-          resolve(stale ? ram.get(key) : text);
+          resolve(stale ? unsaved.get(key) ?? ram.get(key) : text);
         };
         try {
           const tx = db!.transaction(STORE_NAME, "readonly");
