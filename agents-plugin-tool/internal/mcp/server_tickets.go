@@ -107,7 +107,13 @@ func formatTicketMutate(verb string, result wsdoc.TicketMutateResult) string {
 // returns "" when there is no must-know follow-on beyond the plain tip.
 func ticketMutateNextInstruction(verb string, result wsdoc.TicketMutateResult) string {
 	switch {
-	case verb == "moved" && strings.Contains(filepath.ToSlash(result.NewPath), "/ready/"):
+	case verb == "moved" && result.ReadySageGateUnresolved:
+		// ReadySageGateUnresolved is set by TicketsMove only for a ready/
+		// landing whose required sage-review stages are still non-terminal, so
+		// this fires on the unresolved gate alone. A move whose stages are
+		// already completed/skipped (the post-stamp promotion flow) leaves it
+		// false, omitting the reminder that used to fire unconditionally on
+		// every /ready/ path.
 		return "The sage-review gate must be resolved before moving a ticket to ready; if it was not resolved before this move, resolve it before promotion is complete."
 	case verb == "closed" && strings.Contains(result.Tip, "unresolved phase"):
 		return "This is a soft warning only (no block); resolve or explicitly accept the unresolved phase(s) before treating this ticket as truly closed."
