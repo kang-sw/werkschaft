@@ -514,7 +514,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T17:44:02Z"
+        "touched_at": "2026-12-10T17:44:18Z",
+        "impl": {
+          "branch": "impl/develop/bulge-nacho-front"
+        }
       }
     },
     "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
