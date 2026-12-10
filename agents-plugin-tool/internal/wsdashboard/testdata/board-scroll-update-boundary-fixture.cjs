@@ -177,7 +177,7 @@ function boundarySource(opts = {}) {
     };
     ${read(WSD,'dashboard-board-staging.js')}
     ${read(WSD,'dashboard-board-sheetkeep.js')}
-    ${opts.stubs ? read(WSD,'dashboard-board-stub.js') : ''}
+    ${read(WSD,'dashboard-board-stub.js')}
     ${read(WSD,'dashboard-frames.js')}
     boardBoxes=function(){return [region('board')];};
     kit.keep=keep;
@@ -265,17 +265,17 @@ async function open(viewport, count = 30, opts = {}) {
     sessionStorage.setItem('ws.dashboard.board-anchor.v1',JSON.stringify([{page:key,anchor}]));
     sessionStorage.setItem(key,anchor.key);
   },opts.savedReading);
-  // opts.stubs: /board/topics answers with each stub's full section once the
-  // test calls window.__stubOpen().
-  if(opts.stubs) await page.evaluate(bodies=>{
-    const gate=new Promise(r=>{window.__stubOpen=r;});
+  // Eviction can create stubs in every board. Serve their bodies immediately,
+  // except explicit stub tests, which release their response via __stubOpen().
+  await page.evaluate(({bodies, gated})=>{
+    const gate=gated ? new Promise(r=>{window.__stubOpen=r;}) : Promise.resolve();
     window.__stubFetches=0;
     window.fetch=url=>{
       window.__stubFetches++;
       const names=new URLSearchParams(String(url).split('?')[1]||'').getAll('name');
       return gate.then(()=>({ok:true,json:()=>({topics:names.filter(n=>bodies[n]).map(n=>({name:n,hash:'r'+n.slice(6),html:bodies[n]}))})}));
     };
-  },Object.fromEntries(Array.from({length:count},(_,i)=>i).map(i=>['topic-'+i,topicHtml(i,{...opts,full:true}).replace('height:100px','height:'+(opts.stubGrowth||100)+'px')])));
+  },{gated:!!opts.stubs,bodies:Object.fromEntries(Array.from({length:count},(_,i)=>i).map(i=>['topic-'+i,topicHtml(i,{...opts,full:true}).replace('height:100px','height:'+(opts.stubGrowth||100)+'px')]))});
   await page.evaluate(()=>{
     const nativeRAF=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>nativeRAF(stamp=>{window.__frameStamp=stamp;callback(stamp);});
