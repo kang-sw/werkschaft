@@ -406,3 +406,25 @@ test('virtualStore LRU preserves ask and item-exempt records, including protecte
   assert.equal(ctx.virtualStore.size, 22);
   assert.ok(ctx.virtualStore.has('safe1'));
 });
+
+test('palette close reclaims oldest unprotected records and preserves protected overflow', () => {
+  const nodes = Array.from({length: 24}, (_, i) => makeTopic('search' + i, {withAsk: i === 0}));
+  const {ctx} = loadVirtualWorld(nodes);
+  ctx.WsBoardVirtual.beginSearch();
+  for (const n of nodes) ctx.virtualCollapse(n);
+  nodes[1].setAttribute('data-test-docked', '1');
+  assert.equal(ctx.virtualStore.size, 24);
+  ctx.WsBoardVirtual.endSearch();
+  assert.equal(ctx.virtualStore.size, 20);
+  assert.ok(ctx.virtualStore.has('search0'), 'ask-held body survives close');
+  assert.ok(ctx.virtualStore.has('search1'), 'item-exempt body survives close');
+  assert.ok(ctx.virtualEvictedMeta.has('search2'), 'oldest eligible body is reclaimed');
+
+  ctx.WsBoardVirtual.beginSearch();
+  for (const n of nodes) {
+    n.setAttribute('data-test-docked', '1');
+    ctx.virtualInstallStub(n.getAttribute('data-topic'), makeTopic(n.getAttribute('data-topic')));
+  }
+  ctx.WsBoardVirtual.endSearch();
+  assert.equal(ctx.virtualStore.size, 24, 'close never evicts protected overflow');
+});

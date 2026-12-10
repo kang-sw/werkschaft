@@ -99,9 +99,18 @@
   }
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
   // Protected records may alone exceed the soft cap; never discard their input.
+  var virtualSearchActive = false;
+  function virtualBeginSearch() { virtualSearchActive = true; }
+  function virtualEndSearch() {
+    if (!virtualSearchActive) return;
+    virtualSearchActive = false; virtualReclaim();
+  }
   function virtualStorePut(k, rec) {
     virtualStore.delete(k); virtualStore.set(k, rec);
-    if (virtualStore.size <= 20) return;
+    virtualReclaim();
+  }
+  function virtualReclaim() {
+    if (virtualSearchActive || virtualStore.size <= 20) return;
     for (var pair of virtualStore) {
       if (virtualStore.size <= 20) break;
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
@@ -442,12 +451,14 @@
   function virtualReset() {
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
+    virtualSearchActive = false;
     virtualStore = new Map(); virtualEvictedMeta.clear(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }
   window.WsBoardVirtual = {
     nearSlots: function (n) { if (typeof n === "number" && n >= 0) { virtualNearSlots = Math.floor(n); virtualReconcile({ full: true }); } return virtualNearSlots; },
     isExempt: virtualIsItemExempt, isNear: virtualIsNearNode, hydrate: virtualHydrate, hydrateForTarget: virtualHydrateForTarget,
     collapse: virtualCollapse, reconcile: virtualReconcile, markExemptDirty: virtualMarkExemptDirty, prune: virtualPrune,
+    beginSearch: virtualBeginSearch, endSearch: virtualEndSearch,
     searchRoots: virtualSearchRoots, detachedNodes: virtualSearchRoots, hydrateLazySearch: virtualHydrateLazySearch,
     stats: function () { return Object.assign({}, virtualStats); },
     resetStats: function () { virtualStats.describes = virtualStats.prunes = virtualStats.fullReconciles = virtualStats.deltaReconciles = virtualStats.slotVisits = virtualStats.frameIndexes = 0; },

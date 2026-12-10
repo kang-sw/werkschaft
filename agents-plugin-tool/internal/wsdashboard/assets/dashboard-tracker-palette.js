@@ -334,6 +334,8 @@
     });
   }
   window.WsBoardPaletteBridge = {
+    beginSearch: function () { window.WsBoardVirtual.beginSearch(); },
+    endSearch: function () { window.WsBoardVirtual.endSearch(); },
     rows: function () { return paletteRows(); },
     hydrate: paletteHydrateOnce,
     pick: palettePick,

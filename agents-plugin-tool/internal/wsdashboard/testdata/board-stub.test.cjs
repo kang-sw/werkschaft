@@ -31,6 +31,7 @@ function makeEl(tag, attrs = {}, children = []) {
     open: false,
     scrollTop: 0,
     style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
+    get textContent() { return (map.get('data-fixture-text') || '') + el.children.map(c => c.textContent).join(''); },
     get attributes() { return Array.from(map.entries(), ([name, value]) => ({ name, value: String(value) })); },
     get children() { return this.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return this.childNodes[0] || null; },
@@ -62,12 +63,21 @@ function makeEl(tag, attrs = {}, children = []) {
       if (sel.includes('.tophead') && el.classList.contains('tophead')) return true;
       return false;
     },
-    closest() { return null; },
+    closest(sel) {
+      if (sel !== '.wb-entry') return null;
+      for (let n = el; n; n = n.parentNode) if (n.classList.contains('wb-entry')) return n;
+      return null;
+    },
     querySelector(sel) {
       if (sel === ':scope > .tophead') return el.children.find(c => c.classList.contains('tophead')) || null;
       return el.querySelectorAll(sel)[0] || null;
     },
     querySelectorAll(sel) {
+      if (sel.startsWith(':scope > ')) {
+        let nodes = [el];
+        for (const part of sel.slice(9).split(' > ')) nodes = nodes.flatMap(n => n.children.filter(c => c.classList.contains(part.slice(1))));
+        return nodes;
+      }
       const out = [];
       const topic = /^section\.topic\[data-topic="([^"]*)"\]$/.exec(sel);
       (function walk(node) {
@@ -77,6 +87,8 @@ function makeEl(tag, attrs = {}, children = []) {
           if (topic) hit = isTopic && c.getAttribute('data-topic') === topic[1];
           else if (sel === 'section.topic[data-wb-stub]') hit = isTopic && c.hasAttribute('data-wb-stub');
           else if (sel === 'section.topic[data-topic]') hit = isTopic && c.hasAttribute('data-topic');
+          else if (/^\.[\w-]+$/.test(sel)) hit = c.classList.contains(sel.slice(1));
+          else if (sel === 'article.wb-entry') hit = c.tagName === 'ARTICLE' && c.classList.contains('wb-entry');
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel.startsWith('#')) hit = c.id === sel.slice(1);
           if (hit) out.push(c);
@@ -120,7 +132,20 @@ async function flush() {
 // world serves a board of names: the first `whole` drawn in full, the rest
 // as stubs; the fetch answers each stub's full section from `server`.
 function world(names, whole, opts = {}) {
-  const nodes = names.map((n, i) => (i < whole ? fullTopic(n) : stubTopic(n)));
+  function paletteTerms(n) {
+    if (!opts.paletteTerms) return n;
+    const name = n.getAttribute('data-topic'), doc = n.querySelector('.tdoc');
+    if (doc) {
+      doc.appendChild(makeEl('div', {class:'doc-body', 'data-fixture-text': `body-${name}`}));
+      n.appendChild(makeEl('div', {class:'topic-stream'}, [
+        makeEl('article', {class:'wb-entry', id:`entry-${name}`}, [
+          makeEl('div', {class:'entry-text', 'data-fixture-text': `entry-${name}`}),
+        ]),
+      ]));
+    }
+    return n;
+  }
+  const nodes = names.map((n, i) => (i < whole ? paletteTerms(fullTopic(n)) : stubTopic(n)));
   // opts.docked: stubs the board placed outside its region (a docked card).
   const docked = (opts.docked || []).map(n => stubTopic(n));
   const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
@@ -162,7 +187,7 @@ function world(names, whole, opts = {}) {
       const names = new URL(url, 'http://x').searchParams.getAll('name');
       const topics = names.filter(n => n in server).map(n => {
         const html = `<section data-topic="${n}" data-th="${server[n]}">`;
-        parsed.set(html, fullTopic(n, server[n]));
+        parsed.set(html, paletteTerms(fullTopic(n, server[n])));
         return { name: n, hash: server[n], html };
       });
       return Promise.resolve({ ok: !fail, status: fail ? 503 : 200, json: () => Promise.resolve({ topics }) });
@@ -839,4 +864,72 @@ test('a jump waits for evicted stubs once then permits closed-page fallback', ()
   w.ctx.virtualEvictedMeta.delete('t8');
   assert.ok(w.ctx.boardStubWait(attempt));
   assert.equal(w.calls.fetches.length, 1);
+});
+
+test('palette hydration keeps body and entry rows for more than twenty collapsed topics', async () => {
+  const all = Array.from({length: 36}, (_, i) => `palette${i}`);
+  const w = world(all, 26, {paletteTerms:true}), c = w.ctx;
+  for (const n of w.nodes.slice(0, 26)) c.virtualCollapse(n);
+  assert.ok(c.virtualEvictedMeta.has('palette3'), 'selected hit starts LRU-evicted');
+  assert.ok(stub(w.nodes[35]), 'fixture also includes server stubs');
+  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+  c.boardQ = s => w.board.querySelectorAll(s);
+  c.q = (s, root) => root ? root.querySelectorAll(s) : [];
+  c.framed = false;
+  c.root = w.board;
+  c.wbHistoryFetch = true;
+  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
+  c.WsBoardPaletteBridge.beginSearch?.();
+  c.WsBoardPaletteBridge.beginSearch?.();
+  const rows = await c.WsBoardPaletteBridge.hydrate();
+  for (const name of all) {
+    assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
+    assert.ok(rows.some(r => r.kind === 'board-entry' && r.title === `entry-${name}`), `entry row ${name}`);
+  }
+  assert.ok(c.virtualStore.size > 20);
+  // The modal restores focus before picking, but must keep the detached hit
+  // until palettePick hydrates it; reclaiming first would turn it into a stub.
+  const modal = fs.readFileSync(path.join(__dirname, '../../../frontend/src/command-modal.ts'), 'utf8');
+  vm.runInContext(func(modal, 'executeBoardPick').replace('row: BoardIndexRow', 'row').replace('): void', ')'), c);
+  const selected = rows.find(r => r.kind === 'board-entry' && r.topic === 'palette3');
+  assert.ok(c.virtualEvictedMeta.has('palette3') === false);
+  assert.ok(collapsed(w.nodes[3]));
+  c.paletteSearchBridge = c.WsBoardPaletteBridge;
+  c.activeSessionWin = c;
+  let closed = false, landed = null;
+  c.close = () => { closed = true; c.paletteSearchBridge?.endSearch(); };
+  c.WsCards.unfoldTopic = () => {};
+  c.WsBoardAnchor = {hydrate:c.virtualHydrate};
+  c.live = false;
+  c.wbHistory.loadTarget = (owner, id, prepare) => {
+    assert.equal(closed, true, 'modal restores focus before navigation');
+    const hit = owner.querySelector(`#${id}`);
+    if (hit) { prepare(); hit.focus = () => { landed = id; }; }
+    return hit;
+  };
+  c.executeBoardPick(selected);
+  assert.equal(landed, selected.entry, 'real palettePick lands on the formerly evicted entry');
+  assert.ok(c.virtualStore.size <= 20, 'pick releases suspension after hydration');
+  c.WsBoardPaletteBridge.endSearch();
+  c.WsBoardPaletteBridge.endSearch();
+  assert.ok(c.virtualStore.size <= 20);
+  const before = w.calls.fetches.length;
+  w.runTimers(); await flush();
+  await c.boardStubLoadAll(); await flush();
+  assert.equal(w.calls.fetches.length, before, 'idle prefetch never reloads evictions');
+  const evicted = w.nodes.find(n => stub(n));
+  assert.ok(evicted);
+  c.virtualHydrate(evicted);
+  await flush();
+  const name = evicted.getAttribute('data-topic');
+  c.WsBoardVirtual.hydrateForTarget(`entry-${name}`);
+  assert.ok(w.board.querySelector(`#entry-${name}`), 'jump target lands after demand fetch, even if reconciliation collapsed it again');
+  c.WsBoardVirtual.beginSearch();
+  c.virtualReset();
+  for (const n of w.nodes) {
+    n.removeAttribute('data-wb-virtual');
+    if (n.children.length === 1) n.appendChild(makeEl('div'));
+    c.virtualCollapse(n);
+  }
+  assert.ok(c.virtualStore.size <= 20, 'reset ends search suspension');
 });
