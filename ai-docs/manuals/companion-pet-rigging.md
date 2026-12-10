@@ -420,3 +420,84 @@ The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
 Epoch checks discard stale replies. Studio records pending state and helper
 calls without a laptop mesh. Its simulator renders the same mixer without
 changing the inspected selection, playhead or play state.
+
+## Body Asset Director catalog and commands
+
+The Body Asset Director sidecar turns session and Brain triggers into directed
+Clip V2, gaze, sticker `pop`, and `quip` commands against the resolved pack's
+catalog.
+
+### Manifest `tags` on `clips_v2.actions[]`
+
+- Entries in `clips_v2.actions[]` accept an optional `tags` array of at most 8
+  strings matching `^[a-z][a-z0-9_]{0,23}$` to give the Director structured
+  selection hints.
+- Non-array or `null` values, invalid or duplicate tags, and tags past the
+  eighth drop with a pack clip warning while the action entry still loads.
+  `tags` on `clips_v2.sentinels` entries are ignored.
+- Author `tags` directly in `pack.json` (Rig Studio has no tag editor). A
+  Studio metadata save (`PUT /api/companion/packs/{id}/clips-v2/{key}`) that
+  omits `tags` preserves existing tags, an explicit `tags: []` clears them,
+  and every Go manifest write path keeps them.
+
+### Director catalog
+
+- Built lazily from the resolved pack (the pack supplying the persona), for
+  local VRM packs only (`Source: "local"` with local origin), and cached per
+  `(pack ID, rev)`. A pack change or revision bump rebuilds it once; Director
+  turns perform zero file I/O.
+- Lists exposed, loaded `clips_v2.actions` entries; sentinels, click-only
+  gestures, and bundled `std:` motions are excluded. Legacy v1 exposed actions
+  remain listed under `Legacy gestures:` as `gesture` IDs.
+- Each Clip V2 action renders on one line with its key, mask (header enum,
+  `custom` for an array mask, or `touched` when omitted), duration (`dur` from
+  the clip header, else manifest `duration_s`, else omitted), `loop` when
+  looping, sections (root clip `["mark", name]` names in step order, first
+  occurrence kept, timing-ID shaped names up to 64 characters, each spanning to
+  the next strictly later mark or the clip end), `tags`, and description cut to
+  60 runes:
+
+  `- wave [upper 1.8s] §enter,peak #greet,happy — waves both hands`
+
+- The clip block budget is 6,000 runes. Over budget, descriptions drop first,
+  then trailing clip lines are cut with `(+N more)`. The pop vocabulary (pack
+  `stickers` IDs, 4 cue presets, 10 accent presets, and anchors `head`, `side`,
+  `laptop`) is never cut.
+
+### Director reply fields and `noop`
+
+- **`clip` / `section`:** `clip` names an exposed, loaded Clip V2 action and
+  drives the base layer, superseding `scenario` and any non-`phone_*` `gesture`
+  in the same reply (`phone_*` gestures keep their reflex-hold behavior).
+  Optional `section` names one of that clip's marks and plays from that mark to
+  the next strictly later mark or the clip end.
+- **`overlay`:** names an exposed, loaded Clip V2 action whose header `mask` is
+  not `full`. It plays as overlay layer `id: "directed"` with `seq` from the
+  command's `seq`, drawn on top after script overlays. When 4 script overlays
+  are already active, `directed` takes the fourth slot (and on a 32-instance
+  budget overflow, the last script overlay is refused first); the displaced
+  script overlay fades out while keeping its identity and clock, then later
+  resumes at its elapsed time (live one-shot), stays finished (completed or
+  would-have-finished one-shot), or fades back in (loop) without replaying.
+- **`gaze`:** one of `cursor`, `caret`, `scan`, `up`, `down`, `composer-top`,
+  `whiteboard-ask`, or `hud-roster`.
+- **`pop`:** string ID (`"sweat"`) or `{ id, at }` (`{"id":"confetti","at":"side"}`).
+  Unknown `id` values drop the pop; an invalid `at` (anything outside `head`,
+  `side`, `laptop`) drops only `at` so the pop takes its preset default anchor.
+  Pop-only commands are valid (no body beat or `quip` needed). On the stage, a
+  pop renders only while the character, rail, and document are visible,
+  independent of whether the body accepts a directed beat; see
+  [clip marks, spawns and stickers](companion-spawn-stickers.md) for presets,
+  anchors, caps, and `pop()` rendering.
+- **`noop`:** `{"noop":true}` (even beside other fields) or `{}` means do
+  nothing: nothing is published and no failure backoff step is added (quiet
+  call accounting still runs). The Director prompt prefers `noop` for routine
+  turns. Replies whose named fields are all invalid or malformed still discard
+  with failure backoff.
+- **TTL & anti-repetition:** without `ttl_ms`, a command carrying a one-shot
+  `clip` (or `overlay` when `clip` is absent) takes the `section` span or whole
+  clip duration, while looping or duration-less clips default to `6000` ms; the
+  result is clamped to `1000..15000` ms (an explicit `ttl_ms` wins before
+  clamping). An 8-entry in-memory ring of published Director commands (cleared
+  on pack or revision change; `noop` omitted) prepends a `recent:` line newest
+  first to discourage repeating a clip or pop.
