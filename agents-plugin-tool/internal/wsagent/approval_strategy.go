@@ -193,6 +193,9 @@ func (c *conv) heldNativeAutoNeedsRelaunch() bool {
 // on every traversal. The cache mutex is released before acquiring any
 // runner, conversation, or store lock or resolving a profile.
 type coldApprovalParents struct {
+	// Test observers are bound before use and never replace the real operations.
+	onRead     func(string)
+	onResolve  func(string)
 	mu         sync.Mutex
 	generation uint64
 	entries    map[string]coldApprovalParent
@@ -226,9 +229,15 @@ func (r *Runner) coldApprovalParent(id string) (Record, *Profile, bool) {
 	if found {
 		return entry.rec, entry.def, entry.ok
 	}
+	if c.onRead != nil {
+		c.onRead(id)
+	}
 	rec, ok := r.readAgentRecordFromStore(id, "")
 	entry = coldApprovalParent{rec: rec, ok: ok}
 	if ok && rec.Parent != nil {
+		if c.onResolve != nil {
+			c.onResolve(id)
+		}
 		rp, err := r.resolve(rec.Profile, rec.Root)
 		if err == nil && rp.Definition.Backend == rec.Backend {
 			entry.def = &rp.Definition
