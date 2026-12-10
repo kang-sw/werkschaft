@@ -22,6 +22,11 @@ const (
 	DefaultElasticWinBurstHardCapPct  = 25
 )
 
+// MaxElasticDurationSec caps elastic.sample_window_sec and elastic.cooldown_sec
+// (one day) so the seconds-to-time.Duration conversion cannot overflow into a
+// negative duration that would silently disable the window or the cooldown.
+const MaxElasticDurationSec = 86400.0
+
 // ElasticProfile is the optional per-lane elastic block of
 // sys_lock_profile.json. Pointer fields distinguish an omitted field (default)
 // from an explicit zero. Old binaries ignore the whole block and enforce

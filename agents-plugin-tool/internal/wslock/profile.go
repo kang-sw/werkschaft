@@ -180,6 +180,9 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 				if window <= 0 {
 					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g is invalid; clamping to %g", normalized, window, DefaultElasticSampleWindowSec))
 					window = DefaultElasticSampleWindowSec
+				} else if window > MaxElasticDurationSec {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g exceeds %g; clamping to %g", normalized, window, MaxElasticDurationSec, MaxElasticDurationSec))
+					window = MaxElasticDurationSec
 				}
 			}
 			elastic := &EffectiveElastic{
@@ -187,7 +190,7 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 				MinFreeCPUPct:       floatValue("min_free_cpu_pct", e.MinFreeCPUPct, DefaultElasticMinFreeCPUPct, 0, 100),
 				MinFreeRAMGB:        floatValue("min_free_ram_gb", e.MinFreeRAMGB, DefaultElasticMinFreeRAMGB, 0, math.Inf(1)),
 				SampleWindow:        time.Duration(window * float64(time.Second)),
-				Cooldown:            time.Duration(floatValue("cooldown_sec", e.CooldownSec, DefaultElasticCooldownSec, 0, math.Inf(1)) * float64(time.Second)),
+				Cooldown:            time.Duration(floatValue("cooldown_sec", e.CooldownSec, DefaultElasticCooldownSec, 0, MaxElasticDurationSec) * float64(time.Second)),
 				NiceStep:            intValue("nice_step", e.NiceStep, DefaultElasticNiceStep, 0, 19),
 				WinBaseCPUWeight:    intValue("win_base_cpu_weight", e.WinBaseCPUWeight, DefaultElasticWinBaseCPUWeight, 1, 9),
 				WinElasticCPUWeight: intValue("win_elastic_cpu_weight", e.WinElasticCPUWeight, DefaultElasticWinElasticCPUWeight, 1, 9),
