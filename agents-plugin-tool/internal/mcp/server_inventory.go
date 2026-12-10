@@ -402,6 +402,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// (every read tool but conv.reveal, plus the read-only peeks).
 			continue
 		}
+		if name == whiteboardExploreTool && (!s.agentListed() || s.workerForwards()) {
+			continue
+		}
 		if isAgentTool(name) {
 			// Listed where a runner answers them, the daemon's or the token
 			// route's; the agentless product mode keeps them, since

@@ -4,7 +4,7 @@ declare namespace ws {
     /**
      * Lead-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 0
-     * @brief Update the session board using XML panels and questions. Send large view payloads directly.
+     * @brief Update board panels and questions with XML. Send large views directly.
      */
     function update(args: {
       /**
@@ -24,7 +24,7 @@ declare namespace ws {
     /**
      * Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the payload.
      * @tier 1
-     * @brief Read the lead session's board topics, panels, log, and open asks; does not mutate the board.
+     * @brief Read board topics, panels, logs and asks.
      */
     function query(args: {
       /**
@@ -65,10 +65,10 @@ declare namespace ws {
 declare namespace ws {
   namespace whiteboard {
     /**
-     * Top-level lead only. A small read-only explorer reads your board (and files it cites) and answers with an English Summary, exact whiteboard.query commands, and Gaps. Prefer it over whiteboard.query for broad or open-ended sweeps; call whiteboard.query directly for known panel/entry/id fetches. Waits up to wait_sec for the answer, then returns status async with agent_id and the report arrives by mail. A synchronous call blocks a ws/do script; call it directly or pass async: true when batching.
+     * Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Sweep the board with a small read-only explorer; prefer over whiteboard.query for broad searches.
+     * @brief Read-only board sweep; prefer over whiteboard.query for broad searches.
      */
     function explore(args: {
       /**
@@ -102,9 +102,9 @@ declare namespace ws {
 declare namespace ws {
   namespace whiteboard {
     /**
-     * Board explorer only. Reads a file whose path your lead's board cites verbatim (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html's directory. Images return image content; other files return UTF-8 text.
+     * Board explorer only. Read a verbatim board-cited file (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html directory. Images return image content; other files return UTF-8 text.
      * @tier 1
-     * @brief Read a file the lead's board cites; board explorer only.
+     * @brief Read a board-cited file; explorer only.
      */
     function read_referenced(args: {
       /**
@@ -140,7 +140,7 @@ declare namespace ws {
     /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
-     * @brief Load saved board content from an allowed path into the lead session's whiteboard; use whiteboard.query to inspect it.
+     * @brief Load a board zip; inspect with whiteboard.query.
      */
     function load(args: {
       /**

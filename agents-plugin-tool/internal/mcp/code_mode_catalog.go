@@ -238,7 +238,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if name == whiteboardReadReferencedTool && !ck.BoardExplorer {
 			continue
 		}
-		if name == whiteboardExploreTool && !ck.TopLevelLead {
+		if name == whiteboardExploreTool && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
 			continue
 		}
 		if isWhiteboardTool(name) && (!ck.WhiteboardAllowed || ck.BoardExplorer && !isBoardExplorerTool(name)) {

@@ -603,6 +603,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handlePiTool(ctx, req.ID, params.Name, params.Arguments)
 	case "compact":
 		return s.handleCompact(ctx, req.ID, params.Arguments)
+	case whiteboardExploreTool:
+		return s.handleWhiteboardExplore(ctx, req.ID, params.Arguments)
 	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
 	case companionSpeakTool, companionFaceTool, companionMotionTool,
