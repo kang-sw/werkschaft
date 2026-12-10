@@ -38,6 +38,19 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
       return child;
     }
     get firstChild() { return this.children[0] || null; }
+    get classList() {
+      const el = this;
+      const names = () => (el.className || '').split(/\s+/).filter(Boolean);
+      return {
+        contains: name => names().includes(name),
+        toggle(name, force) {
+          const has = names().includes(name);
+          const want = force === undefined ? !has : !!force;
+          if (want !== has) el.className = want ? names().concat(name).join(' ') : names().filter(n => n !== name).join(' ');
+          return want;
+        }
+      };
+    }
     removeAttribute(name) { delete this.attributes[name]; }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }

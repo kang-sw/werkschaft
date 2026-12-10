@@ -143,7 +143,10 @@
       }
       function patchText(node, text) { if (node.textContent !== text) node.textContent = text; }
       function patchPrice(node, subtotal) {
-        patchText(node, priceText(subtotal, false));
+        var text = priceText(subtotal, false);
+        patchText(node, text);
+        // Hosts may tint priced values; the placeholder stays neutral.
+        node.classList.toggle("d-price-none", text === "—");
         node.title = sourceTitle + " · " + tmDTr("estimate") + ": " + priceText(subtotal, true);
       }
       function patchCoverage(node, subtotal) {

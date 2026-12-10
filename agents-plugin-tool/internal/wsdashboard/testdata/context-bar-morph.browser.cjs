@@ -179,11 +179,22 @@ const armSpine = () => {
   await tab.mouse.click(rb.x + rb.width / 2, rb.y + 16);
   let got = await page.evaluate(() => window.__usage);
   assert.deepEqual(got, [{ replyId: 'livesession' }], 'row click dispatch ' + JSON.stringify(got));
-  // Enter on the focused meter.
+  // The dispatch opens the session usage modal, which takes focus; Escape
+  // closes it so the meter is reachable again.
+  const dismissModal = async () => {
+   await until(page, () => !!document.querySelector('.ssu-back.open'));
+   await tab.keyboard.press('Escape');
+   await until(page, () => !document.querySelector('.ssu-back.open'));
+  };
+  await dismissModal();
+  // Enter and Space on the focused meter.
   await page.evaluate(armSpine);
   await page.locator('#r-ctx .sb-ctx').focus();
   await tab.keyboard.press('Enter');
+  await dismissModal();
+  await page.locator('#r-ctx .sb-ctx').focus();
   await tab.keyboard.press(' ');
+  await dismissModal();
   got = await page.evaluate(() => window.__usage);
   assert.deepEqual(got, [{ replyId: 'livesession' }, { replyId: 'livesession' }], 'keyboard dispatch ' + JSON.stringify(got));
   await page.evaluate(() => document.activeElement.blur());
