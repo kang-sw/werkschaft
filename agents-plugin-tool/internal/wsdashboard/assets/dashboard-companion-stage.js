@@ -37,9 +37,7 @@
     return svg;
   }
 
-  // The unread pop: a tonal speech bubble whose left tail points at the laptop
-  // lid, a chat-bubble glyph, and the count. Hidden until unread > 0; layout
-  // places it right of the projected laptop and signals fills the count.
+  // Unread count beside the projected laptop; signals fills the count.
   function unreadPopButton(doc) {
     const ns = "http://www.w3.org/2000/svg";
     const svgEl = (viewBox, cls) => {
@@ -772,7 +770,7 @@
         progress,
         age,
         beat: next,
-        playing: basePlaying,
+        playing,
         position: { x: S.position.x, y: S.position.y },
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
