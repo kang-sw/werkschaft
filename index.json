@@ -572,7 +572,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T17:44:33Z"
+        "touched_at": "2026-12-10T17:44:53Z",
+        "impl": {
+          "branch": "impl/develop/badly-snort-aside"
+        }
       }
     },
     "261210-feat-ws-whiteboard-explore-subagent-tool": {
