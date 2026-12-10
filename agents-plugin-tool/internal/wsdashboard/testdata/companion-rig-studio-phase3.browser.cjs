@@ -282,6 +282,91 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     await page.locator('#btnPlay').click();
     await page.waitForFunction(()=>!window.WsCompanion._rigStudio.state.playing);
     console.log('PASS timeline beat mention: KeyC appends two advancing [t X.XXs] marks, preserves parent focus, and ignores Cmd/Ctrl+C');
+    // Real WebGL range sheets, daemon upload and the real compact composer.
+    const rangeShots = shots || fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-range-'));
+    fs.mkdirSync(rangeShots,{recursive:true});
+    const focusViewport = () => page.locator('#vp').evaluate(vp=>{vp.tabIndex=-1;vp.focus();});
+    const rangeRoot = () => page.locator('.rsa-range:visible').first();
+    const seekRange = async t => {
+      await page.evaluate(t=>{const S=window.WsCompanion._rigStudio;S.state.playTime=t;S.state.v2Total=t;S.evaluateCurrentPose();S.updateTimelineTimeReadout();S.author.time();},t);
+      await page.waitForFunction(t=>Math.abs(window.WsRigStudio.getState().playTime-t)<.001,t);
+      await focusViewport();
+    };
+    const duration = await page.evaluate(()=>{const S=window.WsCompanion._rigStudio;return S.getItemDuration(S.getSelectedItem());});
+    const a = Math.floor(duration*.75*100)/100, b = Math.floor(duration*.25*100)/100;
+    await seekRange(a);
+    await page.keyboard.press('s');
+    await page.waitForFunction(()=>!!document.querySelector('.rsa-range[data-state="start-marked"]:not([hidden])'));
+    assert.equal(await rangeRoot().getAttribute('data-state'),'start-marked');
+    await seekRange(b);
+    await page.keyboard.press('s');
+    assert.equal(await rangeRoot().getAttribute('data-state'),'range-confirmed');
+    for (const part of ['[data-pin="start"]','[data-pin="end"]','.rsa-range-hint']) assert.ok(await rangeRoot().locator(part).isVisible(),part);
+    const originalTheme = await page.evaluate(()=>document.documentElement.dataset.theme);
+    for (const compact of [false,true]) {
+      if ((await page.locator('#btnCompact').getAttribute('aria-pressed')==='true')!==compact) await page.locator('#btnCompact').click();
+      for (const theme of ['dark','light']) {
+        await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;window.WsCompanion._rigStudio.stage.setTheme(theme);},theme);
+        assert.ok(await rangeRoot().isVisible());
+        const file=path.join(rangeShots,`range-${compact?'classic':'wave2'}-${theme}.png`);
+        await page.screenshot({path:file,animations:'disabled'});
+        console.log('Range screenshot: '+file);
+      }
+    }
+    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;window.WsCompanion._rigStudio.stage.setTheme(theme);},originalTheme);
+    const capturePosts = () => posts.filter(url=>new URL(url).pathname.endsWith('/studio/capture')).length;
+    for (const n of [3,9]) {
+      const count=capturePosts(), beforeText=await composer.inputValue();
+      const tokens=(beforeText.match(/\[Image #\d+\]/g)||[]).length;
+      const responseReady=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/studio/capture')&&r.request().method()==='POST');
+      await focusViewport();
+      await page.keyboard.press(String(n));
+      if(n===9) {
+        assert.equal(await rangeRoot().getAttribute('data-busy'),'true');
+        await page.keyboard.press('9');
+      }
+      const response=await responseReady;
+      assert.ok(response.ok(),await response.text());
+      const result=await response.json();
+      assert.equal(result.frame_count,n); assert.equal(result.view,'front_side'); assert.equal(result.overlay,'skeletal_trace');
+      const image=await page.request.get(new URL(result.attachment_url,page.url()).href);
+      assert.ok(image.ok());
+      const bytes=await image.body();
+      assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+      assert.equal(bytes.readUInt32BE(16),n===9?3072:1024); assert.equal(bytes.readUInt32BE(20),1488);
+      assert.ok(bytes.length<8388608);
+      const mention=`[t ${b.toFixed(2)}s~${a.toFixed(2)}s (${n}분할)]`;
+      await page.waitForFunction(({tokens,mention})=>{const text=document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value;return (text.match(/\[Image #\d+\]/g)||[]).length===tokens+1&&text.includes(mention);},{tokens,mention});
+      await page.waitForFunction(()=>[...document.querySelectorAll('.rsa-range')].every(el=>el.dataset.busy==='false'));
+      const text=await composer.inputValue();
+      assert.ok(text.lastIndexOf('[Image #')<text.lastIndexOf(mention),'attachment precedes range mention');
+      assert.equal(capturePosts(),count+1,'one upload, including dropped pending digit');
+      if(n===9) {const file=path.join(rangeShots,'range-9-contact-sheet.png');fs.writeFileSync(file,bytes);console.log('Range contact sheet: '+file);}
+      console.log(`PASS range trace N=${n}: ${bytes.readUInt32BE(16)} x 1488 PNG ${bytes.length} bytes; one upload, image before ${mention}, composer retained`);
+    }
+    await focusViewport();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.rsa-range:visible').count(),0);
+    const idleCount=capturePosts();
+    await page.keyboard.press('1');
+    await page.keyboard.press('Meta+s'); await page.keyboard.press('Control+s');
+    // A subsequent handled marker is an event-order barrier for the idle keys.
+    assert.equal(await page.locator('.rsa-range:visible').count(),0);
+    await page.keyboard.press('s');
+    assert.equal(await rangeRoot().getAttribute('data-state'),'start-marked','Escape returns to idle');
+    assert.equal(capturePosts(),idleCount);
+    await page.keyboard.press('Escape');
+    const keys=await page.evaluate(()=>[...window.WsCompanion._rigStudio.state.items.keys()]);
+    const selected=await page.evaluate(()=>window.WsRigStudio.getState().selectedKey);
+    const other=keys.find(key=>key!==selected);
+    if(other) {
+      await seekRange(a); await page.keyboard.press('s'); await seekRange(b); await page.keyboard.press('s');
+      assert.equal(await rangeRoot().getAttribute('data-state'),'range-confirmed');
+      await page.evaluate(key=>window.WsRigStudio.selectClip(key),other);
+      assert.equal(await page.locator('.rsa-range:visible').count(),0,'clip switch clears range');
+      await page.evaluate(key=>window.WsRigStudio.selectClip(key),selected);
+    } else console.log('SKIP range clip switch: fixture has only one clip; unit coverage remains');
+    console.log('PASS range reset: Escape, idle digit, modified S, clip switch; no chat send');
     assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(new URL(url).pathname)), JSON.stringify(posts));
     await page.keyboard.press('Escape');
     await composerEditor.fill('');
