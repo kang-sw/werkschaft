@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -360,6 +361,8 @@ type mailboxReadingRemoteHooks struct {
 	store      wsmailbox.Store
 	calls      []string
 	claimError bool
+	sendError  error
+	afterSend  func()
 }
 
 func (h *mailboxReadingRemoteHooks) read() error { _, err := h.store.LoadReply(); return err }
@@ -372,10 +375,17 @@ func (h *mailboxReadingRemoteHooks) ValidatePeer(session, handle string) (wsremo
 }
 func (h *mailboxReadingRemoteHooks) SendReply(session, handle, content string) error {
 	h.calls = append(h.calls, "reply")
+	if h.sendError != nil {
+		return h.sendError
+	}
 	if err := h.read(); err != nil {
 		return err
 	}
-	return h.PeerHooks.SendReply(session, handle, content)
+	err := h.PeerHooks.SendReply(session, handle, content)
+	if err == nil && h.afterSend != nil {
+		h.afterSend()
+	}
+	return err
 }
 func (h *mailboxReadingRemoteHooks) Claimed(session string, envelopes []wsmailbox.Envelope) error {
 	h.calls = append(h.calls, "claim")
@@ -471,4 +481,87 @@ func TestRemoteSendReplyContentHeaders(t *testing.T) {
 			t.Fatalf("%q", got)
 		}
 	}
+}
+
+func TestMailboxRemoteSendFailureLeavesNoHistory(t *testing.T) {
+	for _, reason := range []string{"transport unavailable", "mesh_unavailable", "peer_unsupported: Office-PC"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
+			_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
+			before, err := f.store.History(f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hooks := &mailboxReadingRemoteHooks{PeerHooks: f.remote, store: f.store, sendError: errors.New(reason)}
+			f.server.remotePeers = hooks
+			resp := f.server.handleMailboxSend(json.RawMessage("3"), map[string]any{"session_key": f.key, "to": admit.Handle, "content": "failed"})
+			raw, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"isError":true`) || !strings.Contains(string(raw), reason) {
+				t.Fatalf("response: %s", raw)
+			}
+			after, err := f.store.History(f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("failed send changed history: %+v", after)
+			}
+		})
+	}
+}
+
+func TestMailboxRemoteAcceptedDespiteHistoryTransactionFailure(t *testing.T) {
+	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
+	_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
+	ring := f.store.RingIdentity()
+	hooks := &mailboxReadingRemoteHooks{PeerHooks: f.remote, store: f.store}
+	hooks.afterSend = func() {
+		if err := wsmailbox.ClosePersistent(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(ring, ring+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(ring); err != nil {
+				t.Error(err)
+			}
+			if err := os.Rename(ring+".saved", ring); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := os.WriteFile(ring, []byte("block mailbox transaction"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.server.remotePeers = hooks
+	resp := f.server.handleMailboxSend(json.RawMessage("3"), map[string]any{"session_key": f.key, "to": admit.Handle, "content": "accepted"})
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"isError":true`) || !strings.Contains(string(raw), "sent to ") {
+		t.Fatalf("accepted send failed: %s", raw)
+	}
+	if !reflect.DeepEqual(hooks.calls, []string{"validate", "reply"}) {
+		t.Fatalf("duplicate remote dispatch: %v", hooks.calls)
+	}
+	replies := 0
+	for _, row := range f.pending(t) {
+		if row.Kind == "reply" {
+			replies++
+		}
+	}
+	if replies != 1 {
+		t.Fatalf("remote replies = %d", replies)
+	}
+	for _, event := range f.server.debug.recent(256) {
+		if event["event"] == "mailbox.history_write_error" && event["remote_accepted"] == true && event["error"] != "" {
+			return
+		}
+	}
+	t.Fatal("accepted delivery bookkeeping warning missing")
 }

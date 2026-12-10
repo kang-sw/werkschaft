@@ -363,8 +363,8 @@ func TestRoomRuntimeUnsupportedPeer(t *testing.T) {
 	meshEngineSettled(t, a)
 	d := roomRuntimeHuman(t, a.bridgeTestFixture, o, "unsupported-human")
 	a.command(func() {
-		if err := a.mailbox.SendReply("session", d.Handle, "skip old host"); err != nil {
-			t.Error(err)
+		if err := a.mailbox.SendReply("session", d.Handle, "skip old host"); err == nil {
+			t.Error("expected unsupported peer error")
 		}
 		rows := roomRuntimeSyncRows(t, a.bridgeTestFixture, o.d.DeviceID)
 		for _, r := range rows {
