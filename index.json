@@ -537,17 +537,7 @@
       }
     },
     "261210-feat-daemon-self-cpu-io-inmemory-ring": {
-      "registered_at": "2026-12-10T07:21:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T07:46:37Z",
-        "impl": {
-          "branch": "impl/develop/gory-skied-try"
-        }
-      }
+      "registered_at": "2026-12-10T07:21:18Z"
     },
     "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
       "registered_at": "2026-12-10T10:46:16Z"
