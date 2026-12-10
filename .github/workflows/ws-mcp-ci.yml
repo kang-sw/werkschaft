@@ -185,7 +185,8 @@ jobs:
       fail-fast: false
       # Both Ubuntu and Windows shard the default group so no single leg
       # approaches the 20 min Go timeout or the 25 min job cap; measured Go
-      # test steps stay at or under ~12 min:
+      # test steps peak near 13 min (the Ubuntu joined shard) and stay under
+      # 11 min on Windows:
       #   - Ubuntu runs internal/mcp, internal/wsagent, and every `rest`
       #     package as one go test invocation (`mcp+wsagent+rest`), which go
       #     test's package parallelism overlaps like the lite job's
@@ -540,13 +541,15 @@ jobs:
             echo "::error::The test matrix is partial (full='$FULL_MATRIX'); only a full run can pass."
             status=1
           fi
-          jobs=$(printf '%s' "$NEEDS" | jq -r 'keys[]')
+          # tr drops the CR a native Windows jq writes, so the contract test
+          # that runs this script on Windows matches the Ubuntu job.
+          jobs=$(printf '%s' "$NEEDS" | jq -r 'keys[]' | tr -d '\r')
           if [ -z "$jobs" ]; then
             echo "::error::No upstream job results."
             exit 1
           fi
           while IFS= read -r job; do
-            result=$(printf '%s' "$NEEDS" | jq -r --arg job "$job" '.[$job].result')
+            result=$(printf '%s' "$NEEDS" | jq -r --arg job "$job" '.[$job].result' | tr -d '\r')
             case "$job" in
               desktop) requested=$DESKTOP_REQUESTED ;;
               long-ubuntu|long-windows) requested=$LONG_REQUESTED ;;
