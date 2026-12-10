@@ -558,7 +558,14 @@
       "registered_at": "2026-12-10T04:29:37Z"
     },
     "261210-feat-wsflow-guide-readonly-agent": {
-      "registered_at": "2026-12-10T04:53:56Z"
+      "registered_at": "2026-12-10T04:53:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T05:57:23Z"
+      }
     },
     "261210-refactor-ci-centralized-prep-shard-rebalance-and-verdict-gate": {
       "registered_at": "2026-12-10T05:25:35Z",
