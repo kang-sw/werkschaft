@@ -243,6 +243,62 @@ const armSpine = () => {
   await tab.mouse.move(2, 2);
   await tab.emulateMedia({ reducedMotion: 'no-preference' });
 
+  // Scrubbed readout fit (review finding): with a gutter that holds the resting
+  // "NN%" but no scrub variant, scrubbing a segment must switch to the in-fill
+  // chip, never clip the readout, and keep labels and callouts apart.
+  {
+   await tab.setViewportSize({ width: 760, height: 860 });
+   await tab.mouse.move(2, 2);
+   await until(page, () => !document.getElementById('r-ctx').classList.contains('sb-open'));
+   const gutter = await page.evaluate(() => {
+    const row = document.querySelector('#r-ctx .sb-top');
+    const W = document.querySelector('#r-ctx .sb-ctx').clientWidth;
+    const fill = 54;
+    // Gutter = soft marker - 8 - (fill end + 10); aim for about 40px (the real "NN%" is wider than 24px).
+    const softFrac = (W * fill / 100 + 10 + 40 + 8) / W;
+    row.dataset.fill = String(fill);
+    row.dataset.track = '1000000';
+    row.dataset.soft = String(Math.round(softFrac * 1000000));
+    row.dataset.used = '540000';
+    return { W, softFrac };
+   });
+   // A synthetic mouseover opens the bar without a pointer position, so the
+   // resting readout is observable before any scrub.
+   await page.evaluate(() => document.querySelector('#r-ctx .sb-top').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+   await until(page, () => document.getElementById('r-ctx').classList.contains('sb-open'));
+   await page.waitForTimeout(600);
+   const rest = await page.evaluate(() => ({ ds: { ...document.querySelector('#r-ctx .sb-top').dataset }, ro: [document.querySelector('#r-ctx .sb-ro').style.left, document.querySelector('#r-ctx .sb-ro').style.width], chip: document.querySelector('#r-ctx .sb-ro').classList.contains('chip'), text: document.querySelector('#r-ctx .sb-ro').textContent }));
+   assert.equal(rest.chip, false, `resting readout should fit the narrow gutter ${JSON.stringify({ rest, gutter })}`);
+   const segBoxes = await page.evaluate(() => Array.from(document.querySelectorAll('#r-ctx .sb-segment')).map(e => { const r = e.getBoundingClientRect(); return { k: e.dataset.k, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; }).filter(b => b.w > 1));
+   let chips = 0;
+   for (const b of segBoxes) {
+    await tab.mouse.move(b.x, b.y);
+    await page.waitForTimeout(250);
+    const got = await page.evaluate(() => {
+     const ro = document.querySelector('#r-ctx .sb-ro');
+     const r = ro.getBoundingClientRect();
+     const bar = document.querySelector('#r-ctx .sb-ctx').getBoundingClientRect();
+     const labels = Array.from(document.querySelectorAll('#r-ctx .sb-sl.fit')).filter(sl => {
+      const s = sl.getBoundingClientRect();
+      return s.width > 0 && s.right > r.left && s.left < r.right;
+     }).length;
+     return { text: ro.textContent, chip: ro.classList.contains('chip'), clipped: ro.scrollWidth > ro.clientWidth + 0.5, inside: r.left >= bar.left - 0.5 && r.right <= bar.right + 0.5, labels };
+    });
+    assert.ok(got.text.length > 0, `${b.k}: empty scrub readout ${JSON.stringify(got)}`);
+    assert.equal(got.clipped, false, `${b.k}: scrub readout clipped ${JSON.stringify(got)}`);
+    assert.ok(got.inside, `${b.k}: scrub readout outside bar ${JSON.stringify(got)}`);
+    assert.equal(got.labels, 0, `${b.k}: inline label under scrub readout ${JSON.stringify(got)}`);
+    assertLanes(await page.evaluate(lanes), `scrub ${b.k}`);
+    if (got.chip) chips++;
+   }
+   assert.ok(chips >= 1, 'no scrubbed segment fell back to the chip ' + JSON.stringify(gutter));
+   // Leaving the row restores the resting plan.
+   await tab.mouse.move(2, 2);
+   await until(page, () => !document.getElementById('r-ctx').classList.contains('sb-open'));
+   await page.evaluate(html => { document.getElementById('r-ctx').innerHTML = html; }, pristine);
+   await tab.setViewportSize({ width: 1280, height: 860 });
+  }
+
   // High fill: the readout cannot fit the gutter and becomes a chip inside the fill.
   // Host the framed page directly (the shell keeps the first session's frame).
   const high = await hostFrame(tab, '/s/boardsession?frame=1');

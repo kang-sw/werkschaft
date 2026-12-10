@@ -15,6 +15,7 @@ import {
   inkFor,
   LANE_H,
   layoutBar,
+  planScrub,
   parseCssColor,
   segmentReadout,
   CHIP_PAD,
@@ -22,6 +23,7 @@ import {
   type Callout,
   type FontKind,
   type Layout,
+  type LayoutInput,
   type LaneName,
   type Measure,
   type PlacedSegment,
@@ -52,10 +54,11 @@ interface Planned {
   layout: Layout;
   segEls: HTMLElement[];
   figures: BarFigures;
-  /** Readout box the scrub readouts reuse. */
-  roX0: number;
-  roW: number;
-  roChip: boolean;
+  /** Resting layout input (default readout) and the inks, kept for scrub re-planning. */
+  input: LayoutInput;
+  inks: string[];
+  /** Layout currently painted (the resting one or a scrub re-plan). */
+  applied: Layout;
 }
 
 interface State {
@@ -163,15 +166,6 @@ export function mount(doc: Document): void {
     ro.replaceChildren(...nodes);
   }
 
-  function pickVariant(variants: readonly ReadoutVariant[], avail: number): ReadoutVariant {
-    for (const v of variants) {
-      let w = 0;
-      for (const p of v) w += p.role === "swatch" ? 8 : measure(p.text, p.kind);
-      if (w + 6 * Math.max(0, v.length - 1) <= avail) return v;
-    }
-    return variants[variants.length - 1] ?? [];
-  }
-
   function paintLane(host: HTMLElement, name: LaneName, items: readonly Callout[], W: number): void {
     const svg = doc.createElementNS(SVGNS, "svg");
     svg.setAttribute("width", String(W));
@@ -203,6 +197,34 @@ export function mount(doc: Document): void {
     host.replaceChildren(...chips);
   }
 
+  // applyLayout paints a planned layout: inline labels, callout lanes and the
+  // readout box with its variant. Used for the resting plan and scrub re-plans.
+  function applyLayout(row: HTMLElement, P: Planned, layout: Layout, variant: ReadoutVariant, key: string | null): void {
+    const W = P.input.W;
+    layout.plan.segs.forEach((p: PlacedSegment, i) => {
+      const sl = P.segEls[i]?.querySelector<HTMLElement>(".sb-sl");
+      if (!sl) return;
+      sl.className = "sb-sl " + P.inks[i] + (p.tier ? " t-" + p.tier + " fit" : "");
+      const s = p.input;
+      if (!p.tier) sl.replaceChildren();
+      else if (p.tier === "a") sl.replaceChildren(text("b", "", s.name), text("em", "", s.tokText + " \u00b7 " + s.pctText));
+      else sl.replaceChildren(text("b", "", s.name), text("strong", "", s.pctText));
+    });
+    const top = row.querySelector<HTMLElement>(".sb-lane.top");
+    const bot = row.querySelector<HTMLElement>(".sb-lane.bot");
+    if (top) paintLane(top, "top", layout.plan.lanes.top, W);
+    if (bot) paintLane(bot, "bot", layout.plan.lanes.bot, W);
+    const ro = row.querySelector<HTMLElement>(".sb-ro");
+    const r = layout.readout;
+    if (ro) {
+      ro.classList.toggle("chip", r.mode === "chip");
+      ro.style.left = r.x0.toFixed(1) + "px";
+      ro.style.width = Math.max(0, r.x1 - r.x0).toFixed(1) + "px";
+      paintReadout(ro, variant, key);
+    }
+    P.applied = layout;
+  }
+
   // render plans the open bar once (per open, swap or resize): one read phase,
   // then one write phase.
   function render(region: HTMLElement): void {
@@ -228,30 +250,10 @@ export function mount(doc: Document): void {
     const variants = defaultReadout(figures);
     const layout = layoutBar({ W, fillFrac, softFrac, softLabelW, hardLabelW, segs, readout: variants, measure });
     // write
-    layout.plan.segs.forEach((p: PlacedSegment, i) => {
-      const sl = segEls[i]?.querySelector<HTMLElement>(".sb-sl");
-      if (!sl) return;
-      sl.className = "sb-sl " + inks[i] + (p.tier ? " t-" + p.tier + " fit" : "");
-      const s = p.input;
-      if (!p.tier) sl.replaceChildren();
-      else if (p.tier === "a") sl.replaceChildren(text("b", "", s.name), text("em", "", s.tokText + " · " + s.pctText));
-      else sl.replaceChildren(text("b", "", s.name), text("strong", "", s.pctText));
-    });
-    const top = row.querySelector<HTMLElement>(".sb-lane.top");
-    const bot = row.querySelector<HTMLElement>(".sb-lane.bot");
-    if (top) paintLane(top, "top", layout.plan.lanes.top, W);
-    if (bot) paintLane(bot, "bot", layout.plan.lanes.bot, W);
-    const ro = row.querySelector<HTMLElement>(".sb-ro");
-    const r = layout.readout;
-    if (ro) {
-      ro.classList.toggle("chip", r.mode === "chip");
-      ro.style.left = r.x0.toFixed(1) + "px";
-      ro.style.width = Math.max(0, r.x1 - r.x0).toFixed(1) + "px";
-      paintReadout(ro, variants[r.index] ?? [], null);
-    }
+    st.planned = { layout, segEls, figures, input: { W, fillFrac, softFrac, softLabelW, hardLabelW, segs, readout: variants, measure }, inks, applied: layout };
+    applyLayout(row, st.planned, layout, variants[layout.readout.index] ?? [], null);
     thSoft?.classList.toggle("covered", layout.softCovered);
     thHard?.classList.toggle("covered", layout.hardCovered);
-    st.planned = { layout, segEls, figures, roX0: r.x0, roW: r.mode === "chip" ? r.x1 - r.x0 - 2 * CHIP_PAD : r.x1 - r.x0, roChip: r.mode === "chip" };
     st.scrubKey = null;
   }
 
@@ -262,8 +264,20 @@ export function mount(doc: Document): void {
     region.querySelectorAll(".sb-top .on").forEach((e) => e.classList.remove("on"));
     region.querySelector(".sb-lens")?.classList.remove("vis");
     const P = st.planned;
-    const ro = region.querySelector<HTMLElement>(".sb-ro");
-    if (P && ro) paintReadout(ro, pickVariant(defaultReadout(P.figures), P.roW), null);
+    const row = rowIn(region);
+    if (P && row) showReadout(row, P, P.layout, null, null);
+  }
+
+  // showReadout paints a scrub (or resting) plan: a changed layout repaints
+  // labels, lanes and the readout box; an unchanged one only the readout text.
+  function showReadout(row: HTMLElement, P: Planned, layout: Layout, variants: readonly ReadoutVariant[] | null, key: string | null): void {
+    const variant = (variants ?? P.input.readout)[layout.readout.index] ?? [];
+    if (layout !== P.applied) {
+      applyLayout(row, P, layout, variant, key);
+      return;
+    }
+    const ro = row.querySelector<HTMLElement>(".sb-ro");
+    if (ro) paintReadout(ro, variant, key);
   }
 
   function scrubAt(region: HTMLElement, clientX: number): void {
@@ -277,11 +291,14 @@ export function mount(doc: Document): void {
     for (const p of segs) if (p.w > 0 && x >= p.x0 && x < p.x1) found = p;
     const key = found ? found.key : "free";
     if (key === st.scrubKey) return;
-    const ro = row.querySelector<HTMLElement>(".sb-ro");
     let variants: ReadoutVariant[] | null;
     if (found) variants = segmentReadout(found.input);
     else variants = freeReadout(P.figures, row.dataset["lFree"] ?? "", row.dataset["lToSoft"] ?? "");
     st.scrubKey = key;
+    // Re-plan the readout for the scrub variants before the lanes are marked.
+    const re = variants ? planScrub(P.input, P.layout, variants) : null;
+    if (re && re.scrubbed) showReadout(row, P, re.layout, variants, found ? found.key : null);
+    else showReadout(row, P, P.layout, null, null);
     region.classList.toggle("sb-scrub", !!found);
     P.segEls.forEach((e, i) => e.classList.toggle("on", !!found && segs[i]?.key === found.key));
     row.querySelectorAll<Element>(".sb-lane [data-k]").forEach((e) => e.classList.toggle("on", !!found && e.getAttribute("data-k") === found.key));
@@ -293,7 +310,6 @@ export function mount(doc: Document): void {
         lens.style.width = (Math.max(found.w, 3) + 4).toFixed(1) + "px";
       } else lens.classList.remove("vis");
     }
-    if (ro) paintReadout(ro, variants ? pickVariant(variants, P.roW) : pickVariant(defaultReadout(P.figures), P.roW), found ? found.key : null);
   }
 
   // setOpen applies the open state to the region; the plan is (re)built on

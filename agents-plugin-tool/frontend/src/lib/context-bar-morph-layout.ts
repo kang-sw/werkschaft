@@ -245,6 +245,8 @@ export interface ReadoutPlan {
   x1: number;
   /** Content width of the chosen variant. */
   width: number;
+  /** False when even the narrowest variant overflows its box (it would clip). */
+  fits: boolean;
 }
 
 /**
@@ -257,11 +259,11 @@ export function planReadout(W: number, fillEnd: number, softFrac: number | null,
   const narrowest = variants.length ? readoutWidth(variants[variants.length - 1]!, measure) : 0;
   if (narrowest <= g.x1 - g.x0) {
     const f = pickFit(variants, g.x1 - g.x0, measure);
-    return { mode: "gutter", index: f.index, x0: g.x0, x1: g.x1, width: f.width };
+    return { mode: "gutter", index: f.index, x0: g.x0, x1: g.x1, width: f.width, fits: true };
   }
   const x1 = fillEnd - CHIP_INSET;
   const f = pickFit(variants, Math.max(0, x1 - 2 * CHIP_PAD), measure);
-  return { mode: "chip", index: f.index, x0: Math.max(0, x1 - f.width - 2 * CHIP_PAD), x1, width: f.width };
+  return { mode: "chip", index: f.index, x0: Math.max(0, x1 - f.width - 2 * CHIP_PAD), x1, width: f.width, fits: f.fits };
 }
 
 export interface LayoutInput {
@@ -293,6 +295,19 @@ export function layoutBar(inp: LayoutInput): Layout {
   const softCovered = softX !== null && fillEnd > softX + TH_SOFT_LEAD - 2;
   const hardCovered = inp.hardLabelW > 0 && fillEnd > inp.W - TH_HARD_RIGHT - inp.hardLabelW - 4;
   return { plan, readout, softCovered, hardCovered };
+}
+
+/**
+ * planScrub re-plans the bar for a scrub readout with the gutter rule of the
+ * resting one: a readout whose narrowest variant misses the gutter becomes the
+ * in-fill chip, and inline labels the chip intersects are demoted to callouts.
+ * When even the chip cannot hold the scrub readout without clipping, the
+ * resting layout is returned unchanged (the caller keeps the resting readout).
+ */
+export function planScrub(base: LayoutInput, resting: Layout, variants: readonly ReadoutVariant[]): { layout: Layout; scrubbed: boolean } {
+  if (variants.length === 0) return { layout: resting, scrubbed: false };
+  const layout = layoutBar({ ...base, readout: variants });
+  return layout.readout.fits ? { layout, scrubbed: true } : { layout: resting, scrubbed: false };
 }
 
 export interface Verdict { ok: boolean; issues: string[]; minGap: number | null }

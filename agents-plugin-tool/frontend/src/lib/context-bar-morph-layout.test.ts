@@ -16,6 +16,7 @@ import {
   parseCssColor,
   pickFit,
   planBar,
+  planScrub,
   readoutWidth,
   segmentReadout,
   verifyLayout,
@@ -168,4 +169,46 @@ test("inline ink takes the higher WCAG contrast", () => {
   assert.equal(inkFor([255, 214, 102]), "ink-d");
   assert.equal(inkFor([40, 60, 140]), "ink-l");
   assert.equal(inkFor([90, 90, 96]), "ink-l");
+});
+
+test("scrub re-plans the readout: chip fallback demotes intersecting labels, a fitting variant stays inline", () => {
+  const W = 760;
+  const fig: BarFigures = { pct: "55%", tokens: "165,000 / 300K", known: true, used: 165_000, track: 300_000, soft: 183_300 };
+  const segs = mix(165_000, [["base", "Base", 0.4], ["ws", "ws tools", 0.3], ["file", "Files", 0.2], ["exec", "Exec", 0.1]]);
+  const base = { W, fillFrac: 0.55, softFrac: 0.611, softLabelW: 40, hardLabelW: 0, segs, readout: defaultReadout(fig), measure };
+  const rest = layoutBar(base);
+  assert.equal(rest.readout.mode, "gutter", "default 55% fits the gutter");
+  assert.equal(rest.readout.fits, true);
+  const last = rest.plan.segs.at(-1)!;
+  assert.ok(last.tier, "the last segment keeps an inline label at rest");
+
+  const scrub = planScrub(base, rest, segmentReadout(last.input));
+  assert.equal(scrub.scrubbed, true);
+  const L = scrub.layout;
+  assert.equal(L.readout.mode, "chip", "the segment readout falls back to the chip");
+  assert.equal(L.readout.fits, true);
+  assert.ok(L.readout.x0 >= 0 && L.readout.x1 <= L.plan.fillEnd + 0.01);
+  for (const s of L.plan.segs) {
+    const span = labelSpan(s);
+    if (span) assert.ok(span.x1 <= L.readout.x0 || span.x0 >= L.readout.x1, s.key + " clear of the chip");
+  }
+  assert.equal(L.plan.segs.at(-1)!.tier, null, "the intersecting label is demoted");
+  assert.ok([...L.plan.lanes.top, ...L.plan.lanes.bot].some((c) => c.seg.key === last.key), "and called out");
+  assert.deepEqual(verifyLayout(L, 40, 0, 0.611).issues, []);
+
+  // A wide gutter (fill 30%) holds the short scrub readout inline.
+  const low = { ...base, fillFrac: 0.3 };
+  const lowRest = layoutBar(low);
+  const inline = planScrub(low, lowRest, segmentReadout(segs[0]!));
+  assert.equal(inline.scrubbed, true);
+  assert.equal(inline.layout.readout.mode, "gutter");
+  assert.equal(inline.layout.readout.fits, true);
+  assert.ok(inline.layout.readout.width <= inline.layout.readout.x1 - inline.layout.readout.x0);
+
+  // Nothing fits even the chip: the resting layout is kept, never a clipped readout.
+  const tiny = { ...base, W: 60, fillFrac: 0.1 };
+  const tinyRest = layoutBar(tiny);
+  const kept = planScrub(tiny, tinyRest, segmentReadout(segs[0]!));
+  assert.equal(kept.scrubbed, false);
+  assert.equal(kept.layout, tinyRest);
 });
