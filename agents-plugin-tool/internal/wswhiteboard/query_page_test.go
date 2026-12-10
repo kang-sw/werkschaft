@@ -106,6 +106,27 @@ func TestQueryPageContractByteContinuation(t *testing.T) {
 				}
 				seen[id] = true
 			}
+			// Enumerate all prefixes: continuation alone also permits one item per page.
+			r := queryResult(t, st, fmt.Sprintf(`{"depth":"full","limit":12,"offset":%d,"max_bytes":%d}`, offset, budget))
+			ids := queryPageIDs(r)
+			longest := 0
+			for k := 1; k <= len(ids); k++ {
+				selected := map[int]bool{}
+				for _, id := range ids[:k] {
+					selected[id] = true
+				}
+				notice := ""
+				if k < len(ids) {
+					notice = fmt.Sprintf("max_bytes=%d reached after %d of %d page items; continue with next: offset=%d, or narrow with ids, fields, or a smaller limit", budget, k, len(ids), offset+k)
+				}
+				text := queryPartsText(itemQueryParts(r, selected, nil)) + queryFooter(r, k, notice)
+				if len(text) <= budget {
+					longest = k
+				}
+			}
+			if len(out.PrintedIDs) != longest {
+				t.Fatalf("budget %d offset %d: printed %d, longest fitting prefix %d", budget, offset, len(out.PrintedIDs), longest)
+			}
 			next := pageContractNext.FindStringSubmatch(out.Text)
 			if next == nil {
 				break
@@ -294,6 +315,47 @@ func TestQueryPageZeroHeadersMatchGreedyRenderer(t *testing.T) {
 		got := FormatQueryOutput(r)
 		if !reflect.DeepEqual(got, want) || len(got.Text) > budget || !utf8.ValidString(got.Text) {
 			t.Fatalf("budget %d: got %#v want %#v", budget, got, want)
+		}
+	}
+}
+
+// Compare exact greedy bytes, including a large rejected header before smaller
+// headers and changing footer digit counts.
+func TestQueryPageOnlyHeadersMatchGreedyRenderer(t *testing.T) {
+	for _, depth := range []string{DepthTopics, DepthFull} {
+		r := QueryResult{Depth: depth}
+		for i := 0; i < 24; i++ {
+			body := strings.Repeat("界", 5+i%4*17)
+			if i == 2 {
+				body = strings.Repeat("界", 2000)
+			}
+			r.Topics = append(r.Topics, QueryTopic{Label: fmt.Sprintf("topic-%02d", i), Body: body})
+		}
+		notice := func(cut int) string {
+			if cut == 0 {
+				return ""
+			}
+			if depth == DepthTopics {
+				return plural(cut, "topic") + " cut; narrow with topic"
+			}
+			return plural(cut, "topic") + ` cut, listed by depth: "topics"`
+		}
+		for budget := 1024; budget <= 4096; budget++ {
+			r.MaxBytes = budget
+			var kept []queryPart
+			count := 0
+			for _, topic := range r.Topics {
+				trial := append(append([]queryPart(nil), kept...), queryHeaderParts(r, topic, true)...)
+				if len(queryPartsText(trial))+len(queryFooter(r, 0, notice(len(r.Topics)-count-1))) <= budget {
+					kept = trial
+					count++
+				}
+			}
+			want := queryPartsText(kept) + queryFooter(r, 0, notice(len(r.Topics)-count))
+			got := FormatQueryOutput(r)
+			if got.Text != want || len(got.PrintedIDs) != 0 || len(got.Text) > budget || !utf8.ValidString(got.Text) {
+				t.Fatalf("depth %s budget %d: got %#v want %q", depth, budget, got, want)
+			}
 		}
 	}
 }
