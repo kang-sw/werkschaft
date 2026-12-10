@@ -296,7 +296,8 @@ export function mountStudioCapture(S: StudioBridge, options: {
     if (busy() || !Number.isInteger(request.splits) || request.splits < 1 || request.splits > TIMELINE_RANGE_MAX_SPLITS ||
       !Number.isFinite(request.startSec) || !Number.isFinite(request.endSec) || request.endSec <= request.startSec) return;
     const packId = S.state.packInfo?.id, replyId = options.replyId();
-    const valid = () => S.state.packInfo?.id === packId && options.replyId() === replyId;
+    const selectedKey = S.state.selectedKey;
+    const valid = () => S.state.packInfo?.id === packId && options.replyId() === replyId && S.state.selectedKey === selectedKey;
     return serial(async (): Promise<StudioRangeCaptureOutcome> => {
       if (!packId || !valid()) return "cancelled";
       try {

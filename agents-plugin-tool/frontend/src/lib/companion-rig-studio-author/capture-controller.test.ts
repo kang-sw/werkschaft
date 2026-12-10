@@ -261,3 +261,45 @@ for (const scenario of ['staged', 'offline', 'upload-failed', 'cancelled', 'fail
   assert.deepEqual(writes, outcome === 'preview' ? [request.mention] : []);
   assert.equal(body.children.length, outcome === 'preview' ? 1 : 0);
 });
+
+test('range capture cancels when the selected clip changes while preparing', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://studio.test' } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else Reflect.deleteProperty(globalThis, 'location'); });
+  const writes: string[] = [], posts: unknown[] = [], forms: FormData[] = [], errors: unknown[] = [];
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (text: string) => { writes.push(text); } } } });
+  t.after(() => { if (nav) Object.defineProperty(globalThis, 'navigator', nav); else Reflect.deleteProperty(globalThis, 'navigator'); });
+  const f = captureFixture();
+  f.input.humanoid = traceHumanoid(['hips', 'head'], () => [0, 0, 0]);
+  const body = new Element('body');
+  const frame = { hidden: false, src: 'https://studio.test/chat', getAttribute: () => 'chat', contentDocument: { getElementById: () => ({}) }, contentWindow: { postMessage: (msg: unknown) => posts.push(msg) } };
+  const doc = Object.assign(new EventTarget(), f.doc, {
+    body,
+    createElement: (tag: string) => tag === 'canvas' ? f.doc.createElement('canvas') : new Element(tag),
+    getElementById: (id: string) => id === 'studioChat' ? frame : null,
+  }) as unknown as Document;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const state = { packInfo: { id: 'p' }, selectedKey: 'clip-a', playTime: .5 };
+  const bridge = { state, getSelectedItem: () => ({ clip: { key: state.selectedKey } }), stage: { getCaptureInputs: () => f.input } } as unknown as StudioBridge;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    forms.push(init.body as FormData);
+    return { ok: true, json: async () => ({ captured: true, filename: '0123456789abcdef-1.png', attachment_url: '/att' }) };
+  });
+  const controller = mountStudioCapture(bridge, { replyId: () => 'r', prepare: async () => { await gate; },
+    evaluator: () => ({ durationSec: 3, begin: () => () => {}, evaluate() {} }), captured() {}, error: error => errors.push(error) }, doc);
+
+  const pending = controller.range({ splits: 9, startSec: 1, endSec: 2, mention: '[range]' });
+  assert.ok(pending);
+  state.selectedKey = 'clip-b';
+  release();
+
+  assert.equal(await pending, 'cancelled');
+  assert.deepEqual(forms, []);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+  assert.equal(body.children.length, 0);
+  f.restored();
+});
