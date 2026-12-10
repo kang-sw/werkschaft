@@ -39,6 +39,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 
 	constValues := map[string]string{
 		"ProxyPath":                ProxyPath,
+		"SelfMetricsPath":          SelfMetricsPath,
 		"SessionPeersPath":         SessionPeersPath,
 		"ProxyHTTPPath":            ProxyHTTPPath,
 		"FullStopPath":             FullStopPath,

@@ -746,6 +746,7 @@ type Daemon struct {
 	holderTrace holderTrace
 	// lockMetrics owns local host handles, history, and the joined sampler loop.
 	lockMetrics *lockMetricsManager
+	selfMetrics *selfMetricsManager
 	// terminals are the shells on holder PTYs the session pages show, nil
 	// unless the holder manager can host them (terminals.go); shell picks a
 	// new one's shell.

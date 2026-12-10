@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
@@ -592,6 +593,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	d.liveAssetWatcher = wsdevassets.OwnWatcher()
 	// Publish the manager and its join channel before Serve can call Close.
 	d.lockMetrics = newLockMetricsManager(wsostelemetry.NewHostSampler(), realLockMetricsClock())
+	var audit func() wsauditstore.Counters
+	if s := d.AuditStore(); s != nil {
+		audit = s.Counters
+	}
+	d.selfMetrics = newSelfMetricsManager(wsostelemetry.NewSelfCollector(), audit, realLockMetricsClock())
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
@@ -600,6 +606,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}()
 	go d.hireLoop()
 	go d.lockMetrics.run(d.stop)
+	go d.selfMetrics.run(d.stop)
 	if d.index != nil {
 		d.pollDone = make(chan struct{})
 		go d.poll(opts.PollInterval)
