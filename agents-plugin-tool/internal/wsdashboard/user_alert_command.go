@@ -26,7 +26,9 @@ func alertSameRoot(a, b string) bool {
 func (d *Daemon) prepareAlertCommand(a UserAlert) (UserAlert, error) {
 	a.OpenGen = 0
 	a.WorktreeRoot = ""
-	a.DispatchedDaemonEpoch, a.DispatchedCompactionCount = "", -1
+	// Command-less alerts keep the zero window like OpenGen/WorktreeRoot, so
+	// RAM and wire envelopes stay equal; history stores "" epoch as -1.
+	a.DispatchedDaemonEpoch, a.DispatchedCompactionCount = "", 0
 	if a.Command == nil {
 		return a, nil
 	}
@@ -65,7 +67,7 @@ func (d *Daemon) prepareAlertCommand(a UserAlert) (UserAlert, error) {
 	a.WorktreeRoot = root
 	// The compaction window the lead asked in; a non-resident lead has none
 	// and its run's notice repeats the request (fail-open).
-	a.DispatchedDaemonEpoch = d.composer.daemonEpoch()
+	a.DispatchedDaemonEpoch, a.DispatchedCompactionCount = d.composer.daemonEpoch(), -1
 	if r, ok := (*p).(ComposerCompactionReader); ok {
 		if n, ok := r.CompactionCount(a.ReplyID); ok {
 			a.DispatchedCompactionCount = n

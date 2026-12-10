@@ -706,7 +706,8 @@ func TestAlertCommandPrepareWindowStamp(t *testing.T) {
 			}
 			got.Command = nil
 			plain, err := f.d.prepareAlertCommand(got)
-			if err != nil || plain.DispatchedDaemonEpoch != "" || plain.DispatchedCompactionCount != -1 {
+			// Command-less alerts keep the zero window (history normalizes it to -1).
+			if err != nil || plain.DispatchedDaemonEpoch != "" || plain.DispatchedCompactionCount != 0 {
 				t.Fatal(plain, err)
 			}
 		})
