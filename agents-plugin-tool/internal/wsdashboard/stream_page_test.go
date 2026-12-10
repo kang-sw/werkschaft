@@ -15,7 +15,7 @@ var now = 0, timers = [], tid = 0;
 var assetsSkewed = false;
 function onSessionReset() {}
 function sessionRaf(fn) { fn(); }
-function queueRegionApply(ev) { swap(ev.name, ev.hash, ev.html); }
+function queueRegionApply(ev) { swap(ev.name, ev.hash, streamInputResolve(ev.name, ev.hash, ev.html)); }
 function flushRegionApplies() {}
 function holdPendingRegions() {}
 function applyRegions(updates) { updates.forEach(function(ev) { swap(ev.name, ev.hash, ev.html); }); }
@@ -56,7 +56,7 @@ var boardLatest = null, railAttention = null;
 // receiveRegion reads this window on every board update.
 var boardReturnTimer = 0, boardReturnFresh = false;
 function shDrafts() { return false; }
-` + dashboardFuncs(t, "docHidden", "pageHidden")
+` + dashboardFuncs(t, "docHidden", "pageHidden") + mustAsset(t, "dashboard-stream-input.js")
 }
 
 // Include the real stream lifecycle state as well as the requested functions.

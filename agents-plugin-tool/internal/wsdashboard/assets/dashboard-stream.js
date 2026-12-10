@@ -182,7 +182,7 @@
     if (!TL_REGIONS[name]) return;
     var was = tlHeld[name], el = region(name);
     if (was ? was.hash === hash : !el || el.getAttribute("data-h") === hash) return;
-    tlHeld[name] = { hash: hash, root: name === "board" && typeof html !== "string" ? boardInputFragment(html) : frag(name === "tree" ? treeInputHTML(html) : html) };
+    tlHeld[name] = { hash: hash, root: name === "board" || name === "tree" ? streamInputPreview(name, hash, html) : frag(html) };
     tlCount();
   }
   // The tracker term and its new arrivals: each store's first loaded render
@@ -396,10 +396,10 @@
     })) return null;
     nodes.slice().reverse().forEach(function (n) {
       var i = nodes.indexOf(n);
-      rows[order[i]] = { html: n.outerHTML };
+      rows[order[i]] = { html: n.outerHTML, node: n };
       n.replaceWith(doc.createComment("ws-tree-row-" + i));
     });
-    return { shell: box.innerHTML, order: order, parents: parents, rows: rows };
+    return { shell: box.innerHTML, order: order, parents: parents, rows: rows, shellNode: { node: box } };
   }
   function treeRowNode(html, key) {
     if (typeof html !== "string") return null;
@@ -416,10 +416,10 @@
       if (!r || typeof r.key !== "string" || !rows[r.key] || changed[r.key] || typeof r.hash !== "string") return true;
       var n = rowNode(r.html, r.key);
       if (!n || (validate && !validate(n, r.key))) return true;
-      changed[r.key] = true; rows[r.key] = { html: n.outerHTML };
+      changed[r.key] = true; rows[r.key] = { html: n.outerHTML, node: n };
       return false;
     })) return null;
-    var next = { shell: base.shell, order: base.order, rows: rows };
+    var next = { shell: base.shell, order: base.order, rows: rows, shellNode: base.shellNode };
     if (base.parents) next.parents = base.parents;
     return next;
   }
@@ -452,7 +452,7 @@
     })) return null;
     if (next.order.some(function (key) {
       if (previous.rows[key].html === next.rows[key].html) return false;
-      var n = treeRowNode(next.rows[key].html, key);
+      var n = keyedRowTake(next.rows[key], key, treeRowNode);
       if (!n || !keyedSame(treeSlots(n.outerHTML), treeSlots(previous.rows[key].html))) return true;
       updates[key] = n; return false;
     })) return null;
@@ -480,11 +480,11 @@
     if (Array.from(box.children).some(function (n) {
       var key = panelRowKey(n);
       if (!key || rows[key] || n.querySelector(".panel")) return true;
-      rows[key] = { html: n.outerHTML }; order.push(key);
+      rows[key] = { html: n.outerHTML, node: n }; order.push(key);
       n.replaceWith(doc.createComment("ws-panel-row-" + (order.length - 1)));
       return false;
     })) return null;
-    return { shell: box.innerHTML, order: order, rows: rows };
+    return { shell: box.innerHTML, order: order, rows: rows, shellNode: { node: box } };
   }
   function panelRowNode(html, key) {
     if (typeof html !== "string" || html.indexOf("<!--ws-panel-row-") >= 0) return null;
@@ -504,7 +504,7 @@
     })) return null;
     if (next.order.some(function (key) {
       if (previous.rows[key].html === next.rows[key].html) return false;
-      var n = panelRowNode(next.rows[key].html, key);
+      var n = keyedRowTake(next.rows[key], key, panelRowNode);
       if (!n) return true;
       updates.push(n); return false;
     })) return null;
@@ -581,7 +581,7 @@
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
   doc.addEventListener("ws-page-visibility", pendingVisibility);
-  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
+  onSessionReset(function () { streamBaselines = Object.create(null); pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
 
   var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
   function daemonReloadToast(version, reload) {
@@ -883,8 +883,9 @@
     // held() advertises a hidden update first, otherwise the applied region.
     // Use its immutable canonical input, never the mounted/staged/pinned DOM.
     var boardHeld = hiddenRegions.board || boardLatest;
-    var boardInput = withoutBoard || !boardHeld ? null : (typeof boardHeld.html === "string" ? boardInputFull(boardHeld.html) : boardHeld.html);
-    var railInput = null, treeInput = null, entryInput = null, panelInput = null, railFirst = true;
+    streamBaselines = Object.create(null);
+    if (!withoutBoard && boardHeld) streamInputRecord("board", boardHeld.hash, boardHeld.html, typeof boardHeld.html !== "string");
+    var railFirst = true;
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
     var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
@@ -1041,67 +1042,53 @@
         syncBadge();
         return;
       }
-      if (ev.name === "board") {
-        boardInput = boardInputFull(ev.html);
-        if (boardInput) ev = { name: "board", hash: ev.hash, html: boardInput };
-      }
+      if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail" && WsRail) {
-        railInput = WsRail.rowInputFull(ev.html, doc);
+        var railInput = WsRail.rowInputFull(ev.html, doc);
+        streamInputRecord("rail", ev.hash, railInput, true);
         if (railInput) ev = { name: "rail", hash: ev.hash, html: railInput };
-      }
-      if (ev.name === "tree") {
-        treeInput = treeInputFull(ev.html);
-        if (treeInput) ev = { name: "tree", hash: ev.hash, html: treeInput };
-      }
-      if (ev.name === "entries") {
-        entryInput = entryInputFull(ev.html);
-        if (entryInput) ev = { name: "entries", hash: ev.hash, html: entryInput };
-      }
-      if (ev.name === "panels") {
-        panelInput = panelInputFull(ev.html);
-        if (panelInput) ev = { name: "panels", hash: ev.hash, html: panelInput };
       }
       receiveRegion(ev);
     }
     function onPanelRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = panelInputPatch(panelInput, ev);
+      var next = panelInputPatch(streamInputGet("panels"), ev);
       if (!next) {
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      panelInput = next;
+      streamInputRecord("panels", ev.hash, next, true);
       receiveRegion({ name: "panels", hash: ev.hash, html: next });
     }
     function onEntryRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = entryInputPatch(entryInput, ev);
+      var next = entryInputPatch(streamInputGet("entries"), ev);
       if (!next) {
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      entryInput = next;
+      streamInputRecord("entries", ev.hash, next, true);
       receiveRegion({ name: "entries", hash: ev.hash, html: next });
     }
     function onTreeRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = treeInputPatch(treeInput, ev);
+      var next = treeInputPatch(streamInputGet("tree"), ev);
       if (!next) {
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      treeInput = next;
+      streamInputRecord("tree", ev.hash, next, true);
       receiveRegion({ name: "tree", hash: ev.hash, html: next });
     }
     function onRailRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = WsRail && WsRail.rowInputPatch(railInput, ev, doc);
+      var next = WsRail && WsRail.rowInputPatch(streamInputGet("rail"), ev, doc);
       if (!next) {
         // Close before reopening: the new connection always sends a full rail.
         railNoteDisconnect();
@@ -1109,12 +1096,12 @@
         retry(connect, 0);
         return;
       }
-      railInput = next;
+      streamInputRecord("rail", ev.hash, next, true);
       receiveRegion({ name: "rail", hash: ev.hash, html: next });
     }
     function onBoardTopics(ev) {
       if (!current() || assetsSkewed) return;
-      var next = boardInputPatch(boardInput, ev);
+      var next = boardInputPatch(streamInputGet("board"), ev);
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before
         // reopening without the board hash; other regions keep their hashes.
@@ -1124,14 +1111,17 @@
         retry(function () { connect(true); }, 0);
         return;
       }
-      boardInput = next;
+      streamInputRecord("board", ev.hash, next, true);
       receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
     function receiveRegion(ev) {
       if (assetsSkewed) return;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {
-      if (ev.name === "board" && companionRelay) companionRelay.board(ev.html);
+      if (ev.name === "board" && companionRelay) {
+        var relayBaseline = streamBaselines.board;
+        companionRelay.board(ev.html, function () { return streamInputGet("board", relayBaseline) || ev.html; });
+      }
       // Observe even held updates: an ask may open and close while hidden
       // or during a drag. Cold loads and long disconnects (> 60s) baseline
       // silently; short reconnects compare against pre-disconnect seen asks.

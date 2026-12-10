@@ -16,6 +16,18 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 	}
 	norm := strings.ReplaceAll(string(board), "\r\n", "\n")
 	src := ""
+	// Extracted owners need the same shared transport/cache helpers as the page.
+	needsInputs := map[string]bool{"connect": true, "prepareSwap": true, "keyedInputPatch": true, "mergeTreeRows": true, "mergePanelRows": true, "mergeEntriesRegion": true}
+	for _, name := range names {
+		if needsInputs[name] {
+			inputs, err := dashboardTestAsset("assets/dashboard-stream-input.js")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src += string(inputs)
+			break
+		}
+	}
 	for _, name := range names {
 		if name == "boardJump" {
 			names = append(names, "cancelBoardJump")

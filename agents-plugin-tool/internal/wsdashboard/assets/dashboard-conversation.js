@@ -451,12 +451,12 @@
     if (Array.from(box.children).some(function (n) {
       var key = n.getAttribute("data-entry");
       if (!key || rows[key]) return true;
-      rows[key] = { html: n.outerHTML }; order.push(key);
+      rows[key] = { html: n.outerHTML, node: n }; order.push(key);
       n.replaceWith(doc.createComment("ws-entry-row-" + (order.length - 1)));
       return false;
     })) return null;
     var holder = doc.createElement("div"); holder.appendChild(src);
-    return { shell: holder.innerHTML, order: order, rows: rows };
+    return { shell: holder.innerHTML, order: order, rows: rows, shellNode: { node: holder } };
   }
   function entryRowNode(html, key) {
     if (typeof html !== "string" || html.indexOf("<!--ws-entry-row-") >= 0) return null;
@@ -484,7 +484,7 @@
       if (box && next && previous && next.shell === previous.shell && keyedSame(next.order, previous.order)) {
         var incoming = doc.createElement("div"), have = entryKeys(box), floor = entryFloor(box);
         next.order.forEach(function (key) {
-          if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(entryRowNode(next.rows[key].html, key));
+          if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(keyedRowTake(next.rows[key], key, entryRowNode));
         });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
@@ -493,11 +493,10 @@
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
         return;
       }
-      html = next ? entryInputHTML(next) : html;
-      var src = frag(html), head = el.querySelector(".thead"), nhead = src.querySelector(".thead");
+      var src = next ? keyedInputNodes(next, "ws-entry-row-", entryRowNode) : frag(html), head = el.querySelector(".thead"), nhead = src.querySelector(".thead");
       var nbox = src.querySelector(".centries");
       if (!box || !nbox) {
-        el.innerHTML = html; restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
+        el.replaceChildren.apply(el, Array.from(src.childNodes)); restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;

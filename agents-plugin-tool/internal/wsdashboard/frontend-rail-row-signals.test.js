@@ -65,6 +65,7 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
     assert.ok(Array.isArray(snapshot.rows), "companion receives structured rows even on baseline/hidden updates");
     observed.push({ snapshot, winner: structuredObserver.read(snapshot, id, baseline), baseline });
   };
+  vm.runInContext(source("dashboard-stream-input.js"), c);
   for (const name of ["receiveRegion", "onRailRows"]) streamFunction(c, name);
   const order = ["p", "child", "other", "ended", "stopped", "archived"];
   const raw = wrap(row("p", 'data-asks="" data-busy="1" data-active="1"', '<span class="kap"></span>') +
@@ -73,6 +74,7 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
     row("stopped", 'data-ap', '<span class="hb err"></span>', 'Stop', 'stopped') + row("archived", 'data-asks=""', '', 'Archive', 'archived'));
   c.railInput = R.rowInputFull(raw, doc);
   assert.equal(parses.filter(s => s.includes('data-full-rail')).length, 1, "full input parses once");
+  c.streamInputRecord("rail", "full", c.railInput, true);
   c.receiveRegion({name: "rail", hash: "full", html: c.railInput});
   assert.equal(fragCalls, 0, "baseline notifications reuse parsed full input");
   assert.equal(scans[0].fragment, c.railInput.parsed);
@@ -94,6 +96,7 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
     c.onRailRows({hash: "delta", order: nextOrder, rows: rows.map(([key, html]) => ({key, html, hash: "changed"}))});
     assert.equal(parses.filter(s => s.includes('data-full-rail')).length, 0, "delta never parses the whole rail");
     assert.equal(fragCalls, 0);
+    c.railInput = c.streamInputGet("rail");
     parity(c.railInput, false);
     if (expectedWinner) assert.deepEqual(plain(observed.at(-1).winner), expectedWinner);
   }

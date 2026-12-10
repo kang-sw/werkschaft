@@ -92,7 +92,7 @@ for (const address of [base, updates]) {
         assertLocal(oldA.getAttribute('data-mail-wake') === null, 'mail association initially absent');
         parses = 0;
         api.mergeEntriesRegion(root, one, false, base);
-        assertLocal(parses === 1, 'stable delta parses only changed row');
+        assertLocal(parses === 0, 'stable delta consumes cached changed row without parsing');
         assertLocal(formatted.length === 1 && formatted[0] === box.querySelector('[data-entry="a"]'), 'only changed row formatted');
         assertLocal(box.querySelector('[data-entry="a"]') !== oldA && box.textContent.includes('available peer A'), 'same-key canonical HTML replaces despite unchanged mail-wake');
         assertLocal(box.querySelector('[data-entry="b"]') === sibling && sibling.open && box.firstElementChild === older, 'unchanged disclosure/history nodes retained');
@@ -100,7 +100,7 @@ for (const address of [base, updates]) {
         assertLocal(!api.entryInputHTML(one).includes('older history only') && !api.entryInputHTML(one).includes('client formatted'), 'live DOM never becomes canonical input');
         parses = 0;
         api.mergeEntriesRegion(root, two, false, one);
-        assertLocal(parses === 1 && box.firstElementChild === older, 'second delta parses its changed row alone');
+        assertLocal(parses === 0 && box.firstElementChild === older, 'second delta consumes its cached changed row alone');
         // Full old-daemon events still take gap detection and reset history.
         const full = '<div class="thead">new title</div><div class="centries">' + row('z', 'after gap') + '</div>';
         api.mergeEntriesRegion(root, full, false, two);

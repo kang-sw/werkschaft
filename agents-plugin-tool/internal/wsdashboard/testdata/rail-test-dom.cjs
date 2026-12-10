@@ -15,7 +15,12 @@ function makeMiniDOM(onParse = () => {}) {
       const i = this.parentNode.childNodes.indexOf(this);
       return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
     }
-    appendChild(c) { c.parentNode = this; this.childNodes.push(c); return c; }
+    appendChild(c) {
+      if (c.nodeType === 11) { for (const n of [...c.childNodes]) this.appendChild(n); return c; }
+      c.remove(); c.parentNode = this; this.childNodes.push(c); return c;
+    }
+    replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); for (const n of nodes) this.appendChild(n); }
+    replaceChild(n, old) { old.replaceWith(n); return old; }
     replaceWith(n) {
       const p = this.parentNode;
       if (!p) return;
@@ -59,6 +64,7 @@ function makeMiniDOM(onParse = () => {}) {
         toggle: (c, on) => { const has = me.classList.contains(c); const next = on === undefined ? !has : !!on; if (next) me.classList.add(c); else me.classList.remove(c); }
       };
     }
+    get id() { return this.getAttribute("id") || ""; }
     get className() { return this.attrs.class || ''; }
     set className(v) { this.attrs.class = v; }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -158,7 +164,13 @@ function makeMiniDOM(onParse = () => {}) {
   }
   const doc = {
     createElement: tag => new Element(tag, {}, doc),
-    createComment: text => new Comment(text)
+    createComment: text => new Comment(text),
+    createDocumentFragment() { const n = new Element('fragment', {}, doc); n.nodeType = 11; return n; },
+    createTreeWalker(root, mask) {
+      const nodes = [];
+      function walk(n) { for (const c of n.childNodes) { if (c.nodeType === 8 && mask === 128) nodes.push(c); walk(c); } }
+      walk(root); let i = 0; return { nextNode: () => nodes[i++] || null };
+    }
   };
   return { doc, Element };
 }

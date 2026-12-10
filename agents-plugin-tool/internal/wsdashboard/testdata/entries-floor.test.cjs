@@ -47,7 +47,7 @@ function harness(box) {
     entriesBox: () => box,
     entryKeys: b => Object.fromEntries(b.kids.map(c => [c.getAttribute('data-entry'), c])),
     entryRowNode: (html, key) => row(key),
-    entryInputHTML: () => 'full',
+    keyedInputNodes(input) { return ctx.frag(input); },
     frag() { return { querySelector: s => (s === '.centries' ? ctx.nbox : null) }; },
     // mergeEntries records the rows it is asked to merge, then merges them
     // in key order as the production merge does.
@@ -66,7 +66,7 @@ function harness(box) {
     },
     sweepOutImgs() {}, mermaid() {}, math() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
   });
-  vm.runInContext(['keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(['keyedRowTake', 'keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 
@@ -194,7 +194,7 @@ function realHarness(box) {
     entryRowNode: (html, key) => { const n = parse(html); return n.getAttribute('data-entry') === key ? n : null; },
     // The full path renders the input and parses it back: here the input
     // stands for its own markup, and frag parses its rows into the new box.
-    entryInputHTML: input => input,
+    keyedInputNodes(input) { return ctx.frag(input); },
     frag(input) {
       const nbox = new Node('div', { class: 'centries' });
       input.order.forEach(key => nbox.appendChild(parse(input.rows[key].html)));
@@ -204,7 +204,7 @@ function realHarness(box) {
   });
   const merge = dashboard.slice(dashboard.indexOf('\n  function entryKeys(box) {'), dashboard.indexOf('\n  // gapped reports'));
   assert.ok(merge.includes('function mergeEntries(') && merge.includes('function underFloor('), 'production merge slice');
-  vm.runInContext(merge + ['keyedSame', 'gapped', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(merge + ['keyedRowTake', 'keyedSame', 'gapped', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 // The page opened while a turn ran from r020: the frame drew r026..r049

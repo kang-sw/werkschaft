@@ -26,6 +26,8 @@ function mermaid() {} function math() {} function sweepOutImgs() {}
 function firstEntryEl() { return null; }
 function emitAuditEvent() {}
 `+src+`
+function entryRowNode() {}
+function keyedInputNodes() { return frag(); }
 mergeEntriesRegion({querySelector:function() { return null; }},
   {shell:"shell",order:["a","b"],rows:{a:{html:"new A"},b:{html:"new B"}}}, false, null);
 function rowNode(html, key) { return html === "new " + key ? {outerHTML:html} : null; }

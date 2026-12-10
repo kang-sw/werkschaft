@@ -30,6 +30,7 @@ function scheduler(extra = {}) {
   c.doc ||= {}; c.doc.addEventListener = (n,f) => listeners.set(n,f);
   c.window = c; vm.createContext(c);
   vm.runInContext(source("dashboard-session-scope.js"), c);
+  vm.runInContext(source("dashboard-stream-input.js"), c);
   const tick = map => { const due = [...map.values()]; map.clear(); due.forEach(f => f()); };
   if (!c.sessionAfterPaint) c.sessionAfterPaint=f=>f();
   return {c, frames, idle, frame: () => tick(frames), slice: () => tick(idle),

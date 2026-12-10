@@ -18,7 +18,7 @@ var changed={name:"agenda"};
 function region(){return el;}
 function scrollState(){log.push("scroll-capture");return "panes";}
 function panelReaderState(n){check("capture region",n===el,true);log.push("reader-capture");return "reader";}
-function panelInputFull(html){log.push("full");return {value:html};}
+function panelInputFull(html){log.push("full");return {value:html,rows:{}};}
 function panelInputHTML(input){return input.value;}
 function mergePanelRows(n,previous,next){check("canonical previous",previous,panelRendered);log.push("merge");return merge?[changed]:null;}
 function restoreOpen(n){log.push("open:"+n.name);}
@@ -31,13 +31,16 @@ function wpSync(){log.push("workpanel-sync");}
 // #r-panels lives in the Workpanel: a panels swap must not light the drawer dot.
 function drawerSwapped(){log.push("drawer-swapped");}
 `+src+`
-swap("panels","delta",{value:"next"});
+function panelRowNode() {}
+function keyedInputNodes(input) { return {childNodes:[]}; }
+el.replaceChildren=function(){log.push("replace");};
+swap("panels","delta",{value:"next",rows:{}});
 check("changed cards lifecycle",log,["scroll-capture","reader-capture","merge","open:agenda","times:agenda","images:agenda","hash","workpanel-sync","reader-restore","scroll-restore"]);
 check("delta canonical remembered",panelRendered.value,"next");
 log=[];merge=false;swap("panels","full","legacy");
 check("full fallback lifecycle",log,["scroll-capture","reader-capture","full","merge","replace","open:panels","times:panels","images:panels","hash","workpanel-sync","reader-restore","scroll-restore"]);
 check("old daemon canonical remembered",panelRendered.value,"legacy");
-log=[];swap("panels","old",{value:"first-full-current"});
+log=[];swap("panels","old",{value:"first-full-current",rows:{}});
 check("same hash initializes without remount",[log,panelRendered.value],[[],"first-full-current"]);
 process.stdout.write(bad.join("\\n"));
 `)

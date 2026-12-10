@@ -328,7 +328,9 @@
     }
 
     function askId(node) { return node.getAttribute("data-id") || node.id.replace(/^item-/, ""); }
+    var resolveBoardInput = null;
     function asks() {
+      if (resolveBoardInput) { boardInput = resolveBoardInput(); resolveBoardInput = null; }
       var sent = new Set(q("#r-convlive .sentdata i[data-id]").map(el => el.dataset.id));
       if (boardInput !== parsedBoard) {
         parsedBoard = boardInput;
@@ -818,10 +820,11 @@
     visible();
     return {
       reconcile,
-      board(input) {
+      board(input, resolve) {
         // The rendered board can intentionally hold a new topic in place.
         // Count asks from the reconciled stream and use DOM only for geometry.
         boardInput = input;
+        resolveBoardInput = resolve || null;
         queue();
       },
       dispose() {
