@@ -5,6 +5,7 @@ package wsagent
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -51,6 +52,35 @@ func readFile(path string) ([]byte, error) {
 	for {
 		raw, err := wsstate.ReadFileOnce(path)
 		if err == nil || !isTransientReplaceError(err) || time.Now().After(deadline) {
+			return raw, err
+		}
+		time.Sleep(backoff)
+		if backoff < 200*time.Millisecond {
+			backoff *= 2
+		}
+	}
+}
+
+// permissionMissBudget bounds how long a permission read retries a
+// not-found while its session directory still exists. A Windows open racing
+// a rename-over can report ERROR_FILE_NOT_FOUND even though the destination
+// is immediately republished; a genuinely omitted permission sidecar keeps
+// the fast not-found result because the parent directory is absent or the
+// budget expires.
+const permissionMissBudget = 250 * time.Millisecond
+
+func readPermissionFile(path string) ([]byte, error) {
+	missDeadline := time.Now().Add(permissionMissBudget)
+	backoff := 5 * time.Millisecond
+	for {
+		raw, err := readFile(path)
+		if err == nil {
+			return raw, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || time.Now().After(missDeadline) {
+			return raw, err
+		}
+		if _, statErr := os.Stat(filepath.Dir(path)); statErr != nil {
 			return raw, err
 		}
 		time.Sleep(backoff)

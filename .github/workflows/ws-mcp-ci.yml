@@ -59,6 +59,8 @@ on:
           - "ws-mcp-1"
           - "wsagent-0"
           - "wsagent-1"
+          - "wsagent-2"
+          - "wsagent-3"
           - "wsdashboard-0"
           - "wsdashboard-1"
           - "wsdashboard-2"
@@ -97,8 +99,10 @@ jobs:
             {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 4"},
             {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 2"},
             {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 2"},
-            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 2"},
-            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 2"},
+            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 4"},
+            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 4"},
+            {"os":"windows-latest","shard":"wsagent-2","args":"wsagent 2 4"},
+            {"os":"windows-latest","shard":"wsagent-3","args":"wsagent 3 4"},
             {"os":"windows-latest","shard":"wsdashboard-0","args":"wsdashboard 0 4"},
             {"os":"windows-latest","shard":"wsdashboard-1","args":"wsdashboard 1 4"},
             {"os":"windows-latest","shard":"wsdashboard-2","args":"wsdashboard 2 4"},
@@ -193,7 +197,7 @@ jobs:
       #     whole-module run. cmd/ws-mcp runs whole and internal/wsdashboard
       #     splits 2-way.
       #   - Windows splits internal/mcp and internal/wsdashboard 4-way,
-      #     cmd/ws-mcp and internal/wsagent 2-way, and `rest` 2-way, with
+      #     cmd/ws-mcp and internal/wsagent 4-way, and `rest` 2-way, with
       #     heavy-package pins splitting the slowest rest packages across both
       #     shards. Deterministic mod assignment places every future package in
       #     exactly one `rest-*` shard.

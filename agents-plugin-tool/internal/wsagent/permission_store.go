@@ -153,7 +153,7 @@ func statPermissionSelection(dir string) (info os.FileInfo, absent bool) {
 // readPermissionMembers distinguishes absence from an invalid existing selection.
 func readPermissionMembers(dir string) (map[string]json.RawMessage, PermissionLevel, bool, error) {
 	path := filepath.Join(dir, wsdashboard.SessionPermissionFileName)
-	raw, err := readFile(path)
+	raw, err := readPermissionFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		// A dangling link is an existing, unreadable selection, not omission.
 		if _, statErr := wsstate.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
