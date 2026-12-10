@@ -55,6 +55,27 @@ type Profile struct {
 	// Shared remote Go build cache pruning (T0 additive; lenient reads ignore).
 	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`
 	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"`
+
+	// Transfer compression override (T0 additive; lenient reads ignore).
+	// Empty is CompressionAuto.
+	Compression string `json:"compression,omitempty"`
+}
+
+// Transfer compression settings selectable through Profile.Compression.
+const (
+	CompressionAuto    = "auto"
+	CompressionFastest = "fastest"
+	CompressionDefault = "default"
+	CompressionBetter  = "better"
+	CompressionOff     = "off"
+)
+
+// EffectiveCompression returns the configured compression or CompressionAuto.
+func (p Profile) EffectiveCompression() string {
+	if p.Compression == "" {
+		return CompressionAuto
+	}
+	return p.Compression
 }
 
 // Wave 2b profile defaults applied when the field is zero.
