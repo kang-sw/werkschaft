@@ -377,6 +377,13 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 			if !strings.Contains(text, "thread: 260701-feat-budget-") {
 				t.Fatalf("text budget retained no rationale records: %s", text)
 			}
+			// The thread header alone does not prove retention: FormatText emits it
+			// even for a zero-record shell. A retained ticket record renders a
+			// "  <date> ticket <section> — <quote>" line, so also require the
+			// record's kind/section marker and the fixture's decision content.
+			if !strings.Contains(text, "ticket Decisions — ") || !strings.Contains(text, `界" budget `) {
+				t.Fatalf("text budget retained no rationale record lines: %s", text)
+			}
 		}
 	}
 }
