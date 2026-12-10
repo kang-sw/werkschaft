@@ -138,11 +138,7 @@ func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, 
 		}
 		// Local viewing permits outside and final-symlink reads. Editing does
 		// not, so retain these checks even though the handle is securely open.
-		realRoot, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return "", "symlink_escape"
-		}
-		if p, err := filepath.Rel(realRoot, real); err != nil || !insideRel(p) {
+		if !previewFileContained(root, rel, real) {
 			return "", "symlink_escape"
 		}
 		entry, err := os.Lstat(full)
