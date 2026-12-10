@@ -12,7 +12,12 @@ export type Manipulator =
   | { kind: "palm"; side: Side; rotation: Quat }
   | { kind: "fingertip"; side: Side; finger: Finger; position: Vec3 };
 export interface SolvedArm { readonly wrist: Vec3; readonly elbow: Vec3; readonly handRotation: Quat }
-export interface SolveOptions { autoClavicle: boolean; clavicleShare?: number }
+export interface SolveOptions {
+  autoClavicle: boolean;
+  clavicleShare?: number;
+  /** Previous accepted local rotations; a finger chain missing here seeds from the baseline. */
+  seed?: ReadonlyMap<string, Quat>;
+}
 export interface ManipulatorSolution {
   readonly rotations: ReadonlyMap<string, Quat>;
   readonly arms: Readonly<Partial<Record<Side, SolvedArm>>>;

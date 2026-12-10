@@ -12,6 +12,23 @@ export interface BaselineBone {
   readonly localRotation: Quat;
   readonly parentWorldRotation: Quat;
 }
+/** Rest geometry of one finger chain. Normalized VRM bones rest at identity, so each
+ * bone's local frame at rest coincides with its parent's frame and with the hand's frame.
+ */
+export interface FingerRest {
+  /** Child translations: middle in the root frame, distal in the middle frame, tip in the distal frame. */
+  readonly segments: readonly [Vec3, Vec3, Vec3];
+}
+/** Pose-invariant anatomical reference for one hand, in the hand's rest-aligned local frame. */
+export interface HandRest {
+  /** +1 for the left hand, -1 for the right hand. */
+  readonly handedness: 1 | -1;
+  /** Unit palmar normal: the direction the four fingers flex toward. */
+  readonly palmNormal: Vec3;
+  /** Unit index-to-little transverse axis, orthogonal to palmNormal. */
+  readonly across: Vec3;
+  readonly fingers: Readonly<Partial<Record<Finger, FingerRest>>>;
+}
 export interface BaselineSource {
   bone(name: string): {
     worldPosition(): Vec3;
@@ -25,11 +42,17 @@ export interface BaselineSource {
    * retain the resulting offsets across later captures to keep a rigid tip.
    */
   readonly tipOffsets?: Readonly<Record<string, Vec3>>;
+  /** Cache once per avatar from rest geometry; capture derives it from the posed
+   * skeleton's pose-invariant local translations when absent.
+   */
+  readonly rest?: Readonly<Partial<Record<Side, HandRest>>>;
 }
 export interface BaselineSnapshot {
   readonly bones: Readonly<Record<string, BaselineBone>>;
   /** Keyed by distal bone name, in that bone's local frame. */
   readonly tipOffsets: Readonly<Record<string, Vec3>>;
+  /** Absent for a hand without enough finger geometry to fix its palm frame. */
+  readonly hands: Readonly<Partial<Record<Side, HandRest>>>;
   readonly vrm0: boolean;
 }
 export function fingerBones(side: Side, finger: Finger): readonly [string, string, string] {
@@ -67,5 +90,7 @@ export function captureBaseline(source: BaselineSource): BaselineSnapshot {
       tipOffsets[distalName] = frozenVector(rotate(sub(tip, distal.worldPosition), inverse(distal.worldRotation)));
     }
   }
-  return Object.freeze({ bones: Object.freeze(bones), tipOffsets: Object.freeze(tipOffsets), vrm0: source.vrm0 === true });
+  // Spine placeholder: rest passthrough only; derivation from the posed skeleton lands next.
+  const hands = Object.freeze({ ...source.rest });
+  return Object.freeze({ bones: Object.freeze(bones), tipOffsets: Object.freeze(tipOffsets), hands, vrm0: source.vrm0 === true });
 }

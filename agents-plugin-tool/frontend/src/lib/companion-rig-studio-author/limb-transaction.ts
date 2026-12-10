@@ -139,7 +139,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
   }
   function state(): LimbState {
     const context = host.context(), ownership = context ? owners(context) : { left: noOwner(), right: noOwner() };
-    const baseline = context ? captureBaseline(context.baseline) : { bones: {}, tipOffsets: {}, vrm0: false };
+    const baseline = context ? captureBaseline(context.baseline) : { bones: {}, tipOffsets: {}, hands: {}, vrm0: false };
     const retargeting = transaction && [...transaction.routes.values()].some(route => route.kind === "retarget");
     return { focus, handFocus, fingers, autoClavicle,
       autoClavicleApplicable: !creating && !retargeting && host.activeCue()?.opcode !== "ik",
@@ -202,7 +202,8 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       }
       if (handle.kind === "fingertip" && value.position) manipulators.push({ kind: "fingertip", side, finger: handle.finger!, position: value.position });
     }
-    const solution = solveManipulators(tx.baseline, manipulators, { autoClavicle });
+    // Seeding from the last accepted frame keeps redundant finger DOFs on one branch.
+    const solution = solveManipulators(tx.baseline, manipulators, { autoClavicle, seed: tx.solution.rotations });
     try {
       // Retarget first: FK insertion may shift the captured owner step indices.
       let next = tx.document;
