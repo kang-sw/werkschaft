@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/kang-sw/devenv/internal/wsostelemetry"
 )
 
 var (
@@ -60,6 +62,12 @@ type Options struct {
 	Now func() time.Duration
 	// Event observes protocol boundaries synchronously; callbacks must not block.
 	Event func(Event)
+	// Clock returns wall time for acquired_at stamps, cooldown checks and host
+	// samples; nil selects time.Now. Peers on one host share this clock.
+	Clock func() time.Time
+	// HostSampler opens the elastic admission sampler, lazily and at most once
+	// per attempt (3293); nil selects wsostelemetry.NewHostSampler.
+	HostSampler func() wsostelemetry.Sampler
 }
 type Event struct {
 	Kind, Attempt string
@@ -121,6 +129,11 @@ type record struct {
 	Exclusive bool       `json:"exclusive"`
 	Slot      int        `json:"slot,omitempty"`
 	Slots     []int      `json:"slots,omitempty"`
+	// AcquiredAt (Unix ms) and Tier are written with every held phase; old
+	// binaries ignore them. Absent acquired_at means past cooldown and oldest
+	// in FIFO rank (3284).
+	AcquiredAt int64  `json:"acquired_at,omitempty"`
+	Tier       string `json:"tier,omitempty"`
 }
 type entry struct {
 	boot, id, phase, name string
@@ -464,14 +477,20 @@ type Lease struct {
 	Capacity  int
 	Exclusive bool
 	Priority  string
-	lock      *Lock
-	domain    Domain
-	entry     entry
-	file      *os.File
-	stop      chan struct{}
-	stopped   chan struct{}
-	fileMu    sync.Mutex
-	released  bool
+	// BaseSlots is the guaranteed base capacity (Capacity on static lanes).
+	BaseSlots int
+	// AcquiredAt (Unix ms) and Tier describe the held claim; both are zero
+	// while waiting.
+	AcquiredAt int64
+	Tier       string
+	lock       *Lock
+	domain     Domain
+	entry      entry
+	file       *os.File
+	stop       chan struct{}
+	stopped    chan struct{}
+	fileMu     sync.Mutex
+	released   bool
 }
 
 func (a *Lease) publish(phase string) error {

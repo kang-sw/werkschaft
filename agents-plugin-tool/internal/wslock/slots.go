@@ -10,9 +10,18 @@ const (
 
 // AcquireOptions describes this contender's view of the operator-managed lane.
 type AcquireOptions struct {
+	// Capacity is the lane's slot count; for an elastic lane it is
+	// Elastic.MaxSlots (EffectiveConfig.Capacity).
 	Capacity  int
 	Exclusive bool
 	Priority  string
+	// Elastic enables guard-path admission above BaseSlots up to Capacity.
+	// Nil keeps static admission.
+	Elastic *EffectiveElastic
+	// BaseSlots is the guaranteed base (max_concurrent). Ignored when Elastic
+	// is nil; normalized to 1..Capacity, and Elastic is dropped when
+	// BaseSlots >= Capacity.
+	BaseSlots int
 }
 
 func (o AcquireOptions) normalized() (AcquireOptions, error) {
@@ -38,6 +47,10 @@ type slotMeta struct {
 	Exclusive bool
 	Priority  string
 	Capacity  int
+	// AcquiredAt is the held record's acquired_at (Unix ms); 0 on waiting and
+	// legacy records.
+	AcquiredAt int64
+	Tier       string
 }
 
 func fullSlotMask(capacity int) uint64 {

@@ -46,6 +46,9 @@ type LaneProfile struct {
 	JobBreakaway  bool            `json:"job_breakaway,omitempty"`
 	MaxCores      json.RawMessage `json:"max_cores,omitempty"`
 	Priority      json.RawMessage `json:"priority,omitempty"`
+	// Elastic optionally expands admission above max_concurrent (the
+	// guaranteed base) up to elastic.max_slots under host headroom guards.
+	Elastic *ElasticProfile `json:"elastic,omitempty"`
 }
 
 // EffectiveConfig is the normalized, validated lane configuration resolved from
@@ -55,6 +58,8 @@ type EffectiveConfig struct {
 	CPUAffinity   string
 	Nice          int
 	JobBreakaway  bool
+	// Elastic is nil for static lanes; see EffectiveElastic.
+	Elastic *EffectiveElastic
 }
 
 type Profile struct {
