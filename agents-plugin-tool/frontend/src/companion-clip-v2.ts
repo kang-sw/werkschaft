@@ -7,7 +7,7 @@ export { createLayeredClipMixer } from "./lib/companion-clip-v2/layered-mixer.ts
 export type {
   LayeredClipMixer, LayeredFrameHooks, LayeredMixerLayerState, LayeredMixerOptions, LayeredMixerState, ProgramResolver,
 } from "./lib/companion-clip-v2/layered-mixer.ts";
-export { adaptLegacyBeat, beatToMixerState, createLegacyAdapter, liveBeatActionKey } from "./lib/companion-state-machine/legacy-adapter.ts";
+export { DIRECTED_OVERLAY_ID, adaptLegacyBeat, beatToMixerState, createLegacyAdapter, liveBeatActionKey } from "./lib/companion-state-machine/legacy-adapter.ts";
 export type { LegacyBeat, LegacyBeatOptions, LegacyClipResolution, LegacyClipResolver } from "./lib/companion-state-machine/legacy-adapter.ts";
 export { validateClipV2 } from "./lib/companion-clip-v2/validate.ts";
 export { eulerXYZ, toVrm0 } from "./lib/companion-clip-v2/math.ts";

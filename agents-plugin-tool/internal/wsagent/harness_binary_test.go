@@ -170,6 +170,7 @@ func TestHarnessBinaryVersionStatusDoesNotProbeAndRescanReusesIdentity(t *testin
 }
 
 func TestHarnessBinaryProjectionClonesMetadata(t *testing.T) {
+	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	reg := regs[BackendCodex]
 	reg.Binary.Directories = append(reg.Binary.Directories, "/fixture")

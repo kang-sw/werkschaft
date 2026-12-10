@@ -111,6 +111,7 @@ func liveAgent(t *testing.T, c *conv, id string) (wslive.Agent, bool) {
 }
 
 func TestAgyNativeSubagentMapping(t *testing.T) {
+	t.Parallel()
 	t.Run("hosted lead fixture opens one running row without the prompt", func(t *testing.T) {
 		events := nativeEvents(mapAgyFixture(t, "agy-1.5.9-subagent-baseline.jsonl", true))
 		if len(events) != 1 || events[0].AgentID != agyFixtureNativeRow || events[0].Label != "Kiwi Responder" || events[0].Status != wslive.StatusRunning || events[0].At <= 0 {
@@ -181,6 +182,7 @@ func codexNativeLine(method, id, kind, child, turn string, at int64) string {
 }
 
 func TestCodexNativeSubagentMapping(t *testing.T) {
+	t.Parallel()
 	t.Run("fixture", func(t *testing.T) {
 		r := feedCodexFixture(t, "codex-0.160.0-subagent-baseline.jsonl")
 		events := nativeEvents(r.events)
@@ -610,6 +612,7 @@ func (p *forgetProc) forgetNativeLaunches(ids []string) { p.forgot = append(p.fo
 // turn's accepted end, a replay's end); before that, a failure still ends
 // its row.
 func TestAgyNativeLaunchCorrelationEndsWithTheRow(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	m.lead = true
 	m.now = func() int64 { return 5_000 }
@@ -807,6 +810,7 @@ func TestAgyNativeReplayClosesRebuiltRowsByEvidence(t *testing.T) {
 // snapshot an earlier daemon left says of agy native rows, once; a missing
 // snapshot or one of another session is not readable.
 func TestLiveWriterRestoresAgyNativeRows(t *testing.T) {
+	t.Parallel()
 	now := func() time.Time { return time.Unix(1000, 0) }
 	missing := newLiveWriter(t.TempDir(), "key", "agy", now, io.Discard)
 	if missing.takeRestored().readable {
@@ -1000,6 +1004,7 @@ func covered(seq uint64) *uint64 { return &seq }
 // holder ID (it covers no record of any holder); while the recovery file
 // is held for a rejoin (diskHold) nothing is written.
 func TestSnapshotRecordsHolderCoverage(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	dir := filepath.Join(t.TempDir(), "coverage")
 	r := NewRunner(Options{Dir: dir, Now: func() time.Time { return now }, Log: io.Discard})
@@ -1062,6 +1067,7 @@ func TestSnapshotRecordsHolderCoverage(t *testing.T) {
 // with or without a holder ID, covers nothing; an absent one (a writer
 // that predates coverage) falls back to dropping every unlisted row.
 func TestRestoredAgyNativeCoverageBoundary(t *testing.T) {
+	t.Parallel()
 	row := wslive.NativeAgyPrefix + "rebuilt"
 	of := func(holderID string, seq *uint64) restoredAgyNative {
 		return restoredAgyNativeOf(wslive.Snapshot{ReplyID: "r", HolderID: holderID, HolderSeq: seq}, "r")
@@ -1207,6 +1213,7 @@ func (*countingSlot) Close()                         {}
 type releasedHolderProc struct{ Process }
 
 func (releasedHolderProc) HolderInfo() (string, int, bool) { return "", 0, false }
+func (releasedHolderProc) HolderKilled() bool              { return false }
 func (releasedHolderProc) ReplayUntil(uint64, uint64)      {}
 func (releasedHolderProc) StopError() error                { return nil }
 func (releasedHolderProc) Detach() bool                    { return true }
@@ -1320,6 +1327,7 @@ func TestAgyNativeReplayKeepsStartAfterPreHolderSnapshot(t *testing.T) {
 // publish and ends the proof. With no proof, a registration that still
 // names the dead process refuses the fallback too.
 func TestNativeRowRAMReprobesAfterTheSummaryLock(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	base := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "native")
@@ -1398,6 +1406,7 @@ func TestNativeRowRAMReprobesAfterTheSummaryLock(t *testing.T) {
 // third daemon, whose replay ends, still recovers the running row (closed
 // end-unknown at the file's write time) and writes its own coverage.
 func TestRejoinKeepsTheRecoveryFileUntilItsReplayFolds(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)

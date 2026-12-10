@@ -150,11 +150,16 @@ func formatCappedHeaders(r QueryResult) QueryOutput {
 	}
 	var kept []queryPart
 	count := 0
+	keptBytes := 0
 	for _, t := range r.Topics {
 		parts := queryHeaderParts(r, t, true)
-		trial := append(append([]queryPart(nil), kept...), parts...)
-		if len(queryPartsText(trial))+len(queryFooter(r, 0, notice(len(r.Topics)-count-1))) <= budget {
-			kept = trial
+		partBytes := 0
+		for _, p := range parts {
+			partBytes += len(p.text)
+		}
+		if keptBytes+partBytes+len(queryFooter(r, 0, notice(len(r.Topics)-count-1))) <= budget {
+			kept = append(kept, parts...)
+			keptBytes += partBytes
 			count++
 		}
 	}

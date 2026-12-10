@@ -11,6 +11,7 @@ import (
 // release the caller of do: the failure then surfaces on the test goroutine
 // instead of the run parking at the package timeout.
 func TestConvDoReturnsWhenTheCallbackExitsItsGoroutine(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, initLine("do-goexit", "auto"), stateLine(HarnessRunning))

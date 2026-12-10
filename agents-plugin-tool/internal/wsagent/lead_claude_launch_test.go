@@ -14,6 +14,7 @@ import (
 )
 
 func TestClaudeLeadArgs(t *testing.T) {
+	t.Parallel()
 	spec := leadSpec()
 	spec.Root = t.TempDir()
 	spec.Env = []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}
@@ -92,6 +93,7 @@ func TestClaudeLeadArgs(t *testing.T) {
 }
 
 func TestClaudeLeadEnv(t *testing.T) {
+	t.Parallel()
 	spec := leadSpec()
 	spec.Env = []string{
 		"PATH=/bin", "HOME=/h", "WS_CACHE_HOME=/c", "WS_CONFIG_HOME=/cfg",
@@ -172,6 +174,7 @@ func controlRequest(t *testing.T, line []byte) (id string, request any) {
 // 2.1.322). A profile conversation takes the effort and model controls
 // too, and has no mode control.
 func TestClaudeLeadProcessControls(t *testing.T) {
+	t.Parallel()
 	child := &loopChild{}
 	sp := newStreamProcess(newClaudeMapper(leadSpec()), claudeProtocol{})
 	sp.child, child.p = child, sp

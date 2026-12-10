@@ -78,6 +78,7 @@ func (p *startupTestProc) Close() error {
 // opens (preventing a self-deadlock against the unpublished /mcp/session), and
 // kicks those conversations promptly once serving closes.
 func TestStartForPublicationDefersProcesslessKickUntilServing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := t.TempDir()
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -209,6 +210,7 @@ func TestStartForPublicationDefersProcesslessKickUntilServing(t *testing.T) {
 // liveWriter over a current-format snapshot seeds lastSnapshot so boot-time
 // writeSnapshot() publishes to RAM without rewriting snapshot.json on disk.
 func TestStartupLoadSkipsUnchangedSnapshotRewrite(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "file-only", true: "hosted"}[hosted], func(t *testing.T) {
 			dir := t.TempDir()
@@ -255,6 +257,7 @@ func TestStartupLoadSkipsUnchangedSnapshotRewrite(t *testing.T) {
 // emitted by wsholder when a holder dies abruptly without a protocol "exit"
 // frame finishes the streamProcess and closes its event stream.
 func TestHolderChildSettlesOnSyntheticExit(t *testing.T) {
+	t.Parallel()
 	var table holderTable
 	p := newStreamProcess(nil, nil)
 	hc := &holderChild{
@@ -289,6 +292,7 @@ func TestHolderChildSettlesOnSyntheticExit(t *testing.T) {
 // The store-then-recheck in deferKickIfUnpublished must detect that serving is
 // now open and launch the backend instead of stranding the kick.
 func TestKickStoreThenRecheckPreventsMissedWakeupOnServingClose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := t.TempDir()
 	now := time.Now().UTC().Format(time.RFC3339)

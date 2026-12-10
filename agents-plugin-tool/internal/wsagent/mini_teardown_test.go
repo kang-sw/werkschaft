@@ -10,6 +10,7 @@ import (
 )
 
 func TestMiniOwnerCloseCascadesBeforeRecordPrune(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	f.r.SetMiniManager(f.manager)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
@@ -42,6 +43,7 @@ func TestMiniOwnerCloseCascadesBeforeRecordPrune(t *testing.T) {
 }
 
 func TestMiniOwnerCloseRefusesForeignMappingAndCanRetry(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	f.r.SetMiniManager(f.manager)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
@@ -68,6 +70,7 @@ func TestMiniOwnerCloseRefusesForeignMappingAndCanRetry(t *testing.T) {
 }
 
 func TestMiniOwnerCloseFencesRecreationWhileCloseInFlight(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	f.r.SetMiniManager(f.manager)
@@ -132,6 +135,7 @@ func TestMiniOwnerCloseFencesRecreationWhileCloseInFlight(t *testing.T) {
 }
 
 func TestMiniOwnerCloseWaitsForInFlightEnsureAndClosesNewMini(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	f.r.SetMiniManager(f.manager)
@@ -199,6 +203,7 @@ func TestMiniOwnerCloseWaitsForInFlightEnsureAndClosesNewMini(t *testing.T) {
 }
 
 func TestMiniOwnerCloseFailureLiftsAdmissionFence(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	f.r.SetMiniManager(f.manager)
 	a := f.lead(t, BackendClaude)

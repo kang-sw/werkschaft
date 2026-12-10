@@ -217,6 +217,11 @@
         syncHeaderState(st);
         return;
       }
+      if (!st.lastAnswer || st.lastAnswer.sha256 !== j.sha256) {
+        st.needsPreviewRefresh = true;
+        st.mdDraftFor = null;
+        st.mdDraftHtml = null;
+      }
       st.baseText = j.raw_text;
       st.draftText = j.raw_text;
       st.sha256 = j.sha256 || "";

@@ -68,7 +68,7 @@ func (s *Support) refreshHarnessChoices(harness string) {
 		delete(s.warming, harness)
 		s.choicesMu.Unlock()
 	}()
-	available, _ := supportBackendAvailability(harness, reg.Backend)
+	available, _ := s.opts.Runner.supportBackendAvailability(harness, reg.Backend)
 	cl, lists := reg.Backend.(ChoiceLister)
 	if !available || !lists {
 		return

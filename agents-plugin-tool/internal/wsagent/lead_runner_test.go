@@ -50,6 +50,7 @@ func shortActionGrace(t *testing.T) {
 // without the native subagent tool, the session's row names the spawned
 // process, and a turn runs end to end through the real backend and mapper.
 func TestLeadSpawnRunsUnderAHolder(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{Model: "opus", Effort: "high", PermissionMode: "plan"})
 	if !st.Lead || st.PermissionMode != "plan" || st.Model != "opus" || st.Effort != "high" || st.Process || st.Profile != LeadProfileClaude {
@@ -134,6 +135,7 @@ func TestLeadSpawnRunsUnderAHolder(t *testing.T) {
 // (which a policy may block): every launch, the resume included, appends
 // an instruction file naming the key and the workflow manual call.
 func TestClaudeLeadPromptCarriesHostedKey(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -229,6 +231,7 @@ const leadManualOnly = "At session start, call the workflow_manual tool with thi
 // later turn and a rejoin render nothing. The first input of each launched
 // process carries session state.
 func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	manual := &leadManualRender{text: "\n# Workflow Manual\n\n## Session Key\nrendered\n\n"}
 	h.opts.LeadManual = manual.render
@@ -311,6 +314,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 // A failed or blank manual render keeps the key, fetch fallback and split
 // guidance. A render error is logged while launch proceeds.
 func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
+	t.Parallel()
 	for name, manual := range map[string]*leadManualRender{
 		"error": {text: "partial", err: errors.New("manual render broke")},
 		"blank": {text: " \n\t\n"},
@@ -338,6 +342,7 @@ func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 // that does not resolve) is refused before any process runs, its reason
 // logged and shown.
 func TestClaudeLeadWithoutWSMCPIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, launcher := range map[string]func(string) (MCPCommand, error){
 		"none":       nil,
 		"unresolved": func(string) (MCPCommand, error) { return MCPCommand{}, errors.New("launcher unresolvable") },
@@ -368,6 +373,7 @@ func TestClaudeLeadWithoutWSMCPIsRefused(t *testing.T) {
 // started with CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1, which is what makes
 // it report its running, requires_action, and idle states.
 func TestLeadProfileEnvSetsSessionStateEvents(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	_, holder := h.runLead("hello")
 	if got, ok := specEnv(h.holders.spawned(holder), "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"); !ok || got != "1" {
@@ -394,6 +400,7 @@ func TestLeadProfileEnvSetsSessionStateEvents(t *testing.T) {
 // ends the turn. The result before it submits nothing, so that idle state
 // cannot end the turn the submitted message began.
 func TestLeadHeldSendFlushesAtIdleNotAtResult(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), replyLine("u1", "first"))
@@ -428,6 +435,7 @@ func TestLeadHeldSendFlushesAtIdleNotAtResult(t *testing.T) {
 // its first line and ends at its result, where a message held meanwhile is
 // submitted.
 func TestLeadHeldSendFlushesAtAnUnsolicitedTurnsEnd(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, initLine("sess-1", "auto"), replyLine("u1", "first"), resultLine())
@@ -471,6 +479,7 @@ func (h *leadHarness) steerHeld(id string) {
 // for steering is written to the process while its turn runs, as a user
 // entry of that turn; a message not marked stays held until the turn ends.
 func TestLeadSteeredMessageReachesTheRunningTurn(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"))
@@ -519,6 +528,7 @@ func TestLeadSteeredMessageReachesTheRunningTurn(t *testing.T) {
 // lead conversation's; any other conversation keeps a marked message held
 // until its turn ends, as before.
 func TestSteeredMessageWaitsInAProfileConversation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	if _, err := h.runner.Send(id, "first"); err != nil {
@@ -559,6 +569,7 @@ func TestSteeredMessageWaitsInAProfileConversation(t *testing.T) {
 // It stays in the record until a process took it, across a failed start and
 // a daemon restart, and merges with a dashboard message held beside it.
 func TestLeadMailIsDeliveredAsATurn(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	wbf := false
 	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
@@ -625,6 +636,7 @@ func TestLeadMailIsDeliveredAsATurn(t *testing.T) {
 // runs is steered into it and starts no turn, so the claim itself must
 // tell the page: its mail history changed.
 func TestLeadMailClaimedDuringATurnTellsThePage(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour // no heartbeat notification in this test
 	h.start()
@@ -659,6 +671,7 @@ func TestLeadMailClaimedDuringATurnTellsThePage(t *testing.T) {
 // still runs under its holder, and is not steered into a turn the replay
 // has not shown yet: it is delivered to that process at the turn's end.
 func TestLeadMailWaitsForTheRejoin(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -691,6 +704,7 @@ func TestLeadMailWaitsForTheRejoin(t *testing.T) {
 // also a return to a default; and the next launch runs with the session's
 // current values, not the ones it was created with.
 func TestLeadSettingsChangeInStream(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{Model: "haiku", Effort: "medium"})
 	id := st.ID
@@ -756,6 +770,7 @@ func TestLeadSettingsChangeInStream(t *testing.T) {
 // refuses as unsupported is the one case that restarts the process, on the
 // same backend session.
 func TestLeadSettingsRestartOnlyWithoutAnInStreamForm(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)
@@ -785,6 +800,7 @@ func TestLeadSettingsRestartOnlyWithoutAnInStreamForm(t *testing.T) {
 // waits for the turn's end stands against what the harness reports
 // meanwhile.
 func TestLeadResumesInTheModeTheHarnessReports(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)

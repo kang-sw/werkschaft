@@ -11,6 +11,7 @@ import (
 )
 
 func TestDescendantIDsExcludesSelfMatchesSubtreeAndCycleSafe(t *testing.T) {
+	t.Parallel()
 	var nilRunner *Runner
 	if got := nilRunner.DescendantIDs("leadA"); got != nil {
 		t.Fatalf("nil runner DescendantIDs = %v, want nil", got)

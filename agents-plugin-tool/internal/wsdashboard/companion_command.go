@@ -21,6 +21,11 @@ type CompanionCommand struct {
 	Priority       string                `json:"priority,omitempty"`
 	Source         string                `json:"source,omitempty"`
 	SessionID      string                `json:"sessionId"`
+	Clip           string                `json:"clip,omitempty"`
+	Section        string                `json:"section,omitempty"`
+	Overlay        string                `json:"overlay,omitempty"`
+	Gaze           string                `json:"gaze,omitempty"`
+	Pop            *CompanionPop         `json:"pop,omitempty"`
 	Scenario       string                `json:"scenario,omitempty"`
 	Expression     string                `json:"expression,omitempty"`
 	Gesture        string                `json:"gesture,omitempty"`
@@ -31,6 +36,12 @@ type CompanionCommand struct {
 	BreakoutTarget string                `json:"breakout_target,omitempty"`
 	Mood           *CompanionMoodPayload `json:"mood,omitempty"`
 	TTLms          int                   `json:"ttl_ms"`
+}
+
+// CompanionPop is one preset or pack sticker, optionally at a curated anchor.
+type CompanionPop struct {
+	ID string `json:"id"`
+	At string `json:"at,omitempty"`
 }
 
 const (
@@ -167,9 +178,23 @@ func normalizeCompanionCommand(cmd CompanionCommand) (CompanionCommand, bool) {
 	if cmd.Mood != nil {
 		cmd.Mood = normalizeCompanionMoodPayload(cmd.Mood)
 	}
-	for _, id := range []*string{&cmd.Scenario, &cmd.Expression, &cmd.Gesture, &cmd.Prop, &cmd.FX} {
+	for _, id := range []*string{&cmd.Scenario, &cmd.Expression, &cmd.Gesture, &cmd.Prop, &cmd.FX, &cmd.Clip, &cmd.Section, &cmd.Overlay, &cmd.Gaze} {
 		if len(*id) > companionCommandIDLimit {
 			*id = ""
+		}
+	}
+	if cmd.Pop != nil {
+		pop := *cmd.Pop
+		if len(pop.ID) > companionCommandIDLimit {
+			pop.ID = ""
+		}
+		if len(pop.At) > companionCommandIDLimit {
+			pop.At = ""
+		}
+		if pop.ID == "" {
+			cmd.Pop = nil
+		} else {
+			cmd.Pop = &pop
 		}
 	}
 	if runes := []rune(cmd.Quip); len(runes) > CompanionQuipMaxRunes {

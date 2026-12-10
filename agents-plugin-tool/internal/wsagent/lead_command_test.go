@@ -39,6 +39,7 @@ func commandNames(list []wslive.SlashCommand) []string {
 // local-commands recording's /context turn twice, with the init lists
 // filled as a session with plugins reports them.
 func TestClaudeLeadInitReportsSlashCommands(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-slash-commands.jsonl")
 	r := newLeadReplay(t)
 	first := findLine(t, lines, 0, "init", func(l leadLine) bool { return l.field("subtype") == "init" })
@@ -83,6 +84,7 @@ func TestClaudeLeadInitReportsSlashCommands(t *testing.T) {
 // stays out, a later init keeps the answer's descriptions, and a profile
 // conversation takes no such answer.
 func TestClaudeLeadInitializeOffersCommandsBeforeAnyTurn(t *testing.T) {
+	t.Parallel()
 	answer := []byte(`{"type":"control_response","response":{"subtype":"success","request_id":"` + claudeCommandsAsk + `","response":{"commands":[` +
 		`{"name":"compact","description":"Free up context","builtin":true},{"name":"review","description":"Review a branch"},{"name":"__remote-workflow","builtin":true}]}}}`)
 	m := newClaudeMapper(leadSpec())
@@ -124,6 +126,7 @@ func TestClaudeLeadInitializeOffersCommandsBeforeAnyTurn(t *testing.T) {
 // rejoin asks nothing. The holder id a spawn fills must not read as a
 // rejoin's.
 func TestClaudeLeadLaunchAsksForCommands(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	h.holders.setControl("initialize", "", `{"commands":[{"name":"compact","description":"Free up context"},{"name":"review"}]}`)
 	id, holder := h.runLead("hello")
@@ -160,6 +163,7 @@ func TestClaudeLeadLaunchAsksForCommands(t *testing.T) {
 // earlier daemon left included; its launch's own list replaces it. No such
 // session, another root, or another harness seeds nothing.
 func TestLeadSeedsCommandsFromLastSession(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	if got := h.snapshot(h.lead(BackendClaude, LeadOptions{}).ID).Commands; len(got) != 0 {
 		t.Fatalf("no earlier session, no commands: %+v", got)
@@ -212,6 +216,7 @@ func TestLeadSeedsCommandsFromLastSession(t *testing.T) {
 // a daemon restart. Mail claimed during a turn is steered into it, so it
 // never waits behind a command.
 func TestClaudeLeadCommandSplitsTheDrain(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	h.start()
@@ -302,6 +307,7 @@ func TestClaudeLeadCommandSplitsTheDrain(t *testing.T) {
 // it: the inbox shows it received, so it is sent after the interrupted
 // turn.
 func TestLeadQueuedInputDropsWithTheConversation(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	h.start()
@@ -340,6 +346,7 @@ func TestLeadQueuedInputDropsWithTheConversation(t *testing.T) {
 // process with input still queued, and no process starts until the next
 // message.
 func TestLeadStopKeepsTheQueueWithoutARestart(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	eventually(t, "the first turn", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one")) })

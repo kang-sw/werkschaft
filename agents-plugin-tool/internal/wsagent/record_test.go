@@ -16,6 +16,7 @@ import (
 // TestHostedObservedLegacySnapshotRewrite runs a typed old-reader rewrite,
 // rather than merely deleting an observed JSON field in a modern snapshot.
 func TestHostedObservedLegacySnapshotRewrite(t *testing.T) {
+	t.Parallel()
 	dashboard := t.TempDir()
 	dir := wsdashboard.SessionDir(dashboard, "retainedchild")
 	now := func() time.Time { return time.UnixMilli(900000) }
@@ -89,6 +90,7 @@ func TestHostedObservedLegacySnapshotRewrite(t *testing.T) {
 }
 
 func TestRecordUnknownMembersRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		extra string
@@ -181,6 +183,7 @@ func TestRecordUnknownMembersRoundTrip(t *testing.T) {
 // dashboard head reads it from the row it already holds), and any other
 // conversation's names none.
 func TestRegistrationCarriesTheSpawnerForTheDashboardHead(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	kid := registration(Record{ReplyID: "kidsession", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "ownersession"}}, now)
 	if kid.ParentReplyID != "ownersession" {

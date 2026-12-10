@@ -9,6 +9,7 @@ import (
 )
 
 func TestCodexLeadDoesNotAdmitTerminalTransfers(t *testing.T) {
+	t.Parallel()
 	h, fake := newCodexLeadHarness(t)
 	h.startAt(codexSyntheticEndpoint)
 	before := h.terminalSession("codexterminal", LeadSession{

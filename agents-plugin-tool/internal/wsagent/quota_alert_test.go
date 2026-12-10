@@ -10,6 +10,7 @@ import (
 )
 
 func TestCodexAlertResetsAtFromLimits(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	nowMs := now.UnixMilli()
 	fiveH := now.Add(2 * time.Hour).Unix()
@@ -106,6 +107,7 @@ func TestCodexAlertResetsAtFromLimits(t *testing.T) {
 }
 
 func TestWerkMapperUsageLimitAlert(t *testing.T) {
+	t.Parallel()
 	resetAt := time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC).UnixMilli()
 	m := newWerkMapper("sess-1")
 
@@ -162,6 +164,7 @@ func TestWerkMapperUsageLimitAlert(t *testing.T) {
 }
 
 func TestAgyMapperQuotaClassificationAndWatchdogExclusion(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	nowMs := now.UnixMilli()
 	resetRFC := now.Add(3 * time.Hour).UTC().Format(time.RFC3339)
@@ -277,6 +280,7 @@ type fakeWatchdogProc struct {
 func (f *fakeWatchdogProc) Interrupt() error { return nil }
 
 func TestConvAlertUsesQuotaResetAtFallback(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	cachedReset := now.Add(90 * time.Minute).UnixMilli()
 	var gotBackend, gotModel string

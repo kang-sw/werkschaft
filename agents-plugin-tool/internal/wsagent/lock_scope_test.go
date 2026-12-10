@@ -35,6 +35,7 @@ func returns(t *testing.T, what string, fn func()) {
 // writes its registration (and tells the daemon), Get, List, and act on
 // another conversation do not wait for it.
 func TestStartConvBlocksNoOtherConversation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	h.runner.Close()
 	var mu sync.Mutex
@@ -84,6 +85,7 @@ func TestStartConvBlocksNoOtherConversation(t *testing.T) {
 // held, while the loop is busy starting the process, and the messages held
 // meanwhile go out as the first turn.
 func TestSendReturnsWhileTheProcessStarts(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	gate := h.backend.gateStarts(t)
 	id := h.create("chat").ID
@@ -109,6 +111,7 @@ func TestSendReturnsWhileTheProcessStarts(t *testing.T) {
 // is underway is refused, never written into the inbox the close is
 // clearing, and the closed conversation holds nothing.
 func TestSendRacingCloseNeverLandsInAClosedInbox(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Send(id, "one")

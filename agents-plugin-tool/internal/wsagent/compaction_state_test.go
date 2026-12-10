@@ -27,6 +27,7 @@ func compactRingTriggers(h *leadHarness, id string) []string {
 // runner's state shows the compaction queued/running, then its count and
 // latest origin.
 func TestCompactionStateAndOriginAttribution(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -116,6 +117,7 @@ func countCompactInputs(inputs []string) int {
 
 // A failed compaction ends the compacting state without counting.
 func TestCompactionStateFailedIsNotCounted(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -144,6 +146,7 @@ func TestCompactionStateFailedIsNotCounted(t *testing.T) {
 // compacting flag toggles, and the count and latest origin follow completion,
 // a ws auto request recorded as auto though Claude records its command as manual.
 func TestCompactionStateReachesTheParentsAgentRow(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -185,6 +188,7 @@ func TestCompactionStateReachesTheParentsAgentRow(t *testing.T) {
 
 // State, the agent event and the row carry the fields only while set.
 func TestCompactionStateProjectionOmitsZero(t *testing.T) {
+	t.Parallel()
 	ev := SpawnAgentEvent(State{ID: "c1", Status: StatusIdle}, "key")
 	raw, _ := json.Marshal(ev)
 	for _, k := range []string{"compacting", "compactions", "compactOrigin"} {
@@ -213,6 +217,7 @@ func TestCompactionStateProjectionOmitsZero(t *testing.T) {
 // or dispatched and started (the failure the end emits must not leave the
 // dispatched command's flag behind it), and the origin it held is dropped.
 func TestCompactionStateClearsWhenTheProcessEnds(t *testing.T) {
+	t.Parallel()
 	ends := map[string]func(c *conv){
 		"exit": func(c *conv) { c.processExited() },
 		"stop": func(c *conv) { c.stopProcess("test_stop") },
@@ -269,6 +274,7 @@ func TestCompactionStateClearsWhenTheProcessEnds(t *testing.T) {
 // inside the heartbeat interval, so the three changes cost no file operation
 // of their own, and nothing writes per event outside the writer's gate.
 func TestCompactionStateAddsNoSnapshotWriteInsideTheInterval(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(t.TempDir(), "counted", "claude", func() time.Time { return now }, io.Discard)
 	w.slot = &idleSnapshotSlot{}
@@ -309,6 +315,7 @@ func TestCompactionStateAddsNoSnapshotWriteInsideTheInterval(t *testing.T) {
 // so the row neither drops to zero nor restarts its count, and a later
 // compaction continues from it.
 func TestCompactionStateCountSurvivesARunnerRestart(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
@@ -364,6 +371,7 @@ func TestCompactionStateCountSurvivesARunnerRestart(t *testing.T) {
 // its closed row must republish the count the restored snapshot kept, not a
 // zero that would wipe it.
 func TestCompactionStateClosedChildKeepsItsCountAcrossARestart(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()

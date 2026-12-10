@@ -15,6 +15,7 @@ import (
 )
 
 func TestExtChatRecordT0DefaultsAndDowngrade(t *testing.T) {
+	t.Parallel()
 	var old Record
 	if err := json.Unmarshal([]byte(`{"id":"lead-old","lead":true}`), &old); err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func stringTagName(f reflect.StructField) string {
 }
 
 func TestExtChatNormalizeAndForget(t *testing.T) {
+	t.Parallel()
 	in := []string{"zeta", "alpha", "alpha"}
 	out, err := normalizeExtChatAccess(in)
 	if err != nil || !slices.Equal(out, []string{"alpha", "zeta"}) {
@@ -137,6 +139,7 @@ func TestExtChatNormalizeAndForget(t *testing.T) {
 }
 
 func TestExtChatUnchangedSQLiteAndReload(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, snap := openCutoverTestMeta(t, h.dir)
 	r := NewRunner(h.opts)
@@ -214,6 +217,7 @@ func TestExtChatUnchangedSQLiteAndReload(t *testing.T) {
 }
 
 func TestExtChatHTTPCreateSettingsAndChildIsolation(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	for _, path := range []string{"/agents/leads", "/agents/leads/permission"} {
 		body := map[string]any{"root": h.root, "harness": BackendClaude, "ext_chat_access": []string{"zeta", "alpha", "alpha"}}
@@ -272,6 +276,7 @@ func TestExtChatHTTPCreateSettingsAndChildIsolation(t *testing.T) {
 }
 
 func TestExtChatTokenSnapshotRejoinAndLiveRevoke(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default", ExtChatAccess: []string{"alpha"}})
 	_, rec := leadLaunch(t, h, st.ID)
@@ -326,6 +331,7 @@ func TestExtChatTokenSnapshotRejoinAndLiveRevoke(t *testing.T) {
 }
 
 func TestExtChatStartBindingBranchesAndCompanionCreate(t *testing.T) {
+	t.Parallel()
 	rec := Record{Lead: true, ExtChatAccess: []string{"desired"}, MCPExtChatAccess: []string{"effective"}, MCPToken: "secret", MCPHolder: "holder", HolderID: "holder"}
 	for _, tc := range []struct {
 		name            string
@@ -363,6 +369,7 @@ func TestExtChatStartBindingBranchesAndCompanionCreate(t *testing.T) {
 }
 
 func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
+	t.Parallel()
 	assertRevokedEverywhere := func(t *testing.T, r *Runner, id, wantModel string) {
 		t.Helper()
 		if got := r.ExtChatAccess(id); len(got) != 0 {

@@ -25,6 +25,7 @@ func assertRevisionFailoverSlot(t *testing.T, c *conv, slot, pending string, rev
 }
 
 func TestAccountSlotRevisionHarnessRollbackRestoresFailoverState(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "keep interrupted context", env.claude, "claude-revision-rollback")

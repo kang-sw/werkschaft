@@ -18,6 +18,7 @@ func nativeDiscardTempDir(t *testing.T) string {
 }
 
 func TestNativeDiscardManagedSlotResolution(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(nativeDiscardTempDir(t), "slots")
 	spec := DiscardSpec{SessionID: "session", AccountSlotID: "slot-a", ManagedSlotsRoot: root}
 	if _, dirs, err := resolveManagedHarnessSlotDirs(BackendClaude, spec); err != nil || len(dirs) != 0 {
@@ -51,6 +52,7 @@ func TestNativeDiscardManagedSlotResolution(t *testing.T) {
 }
 
 func TestNativeDiscardRemovalBoundaries(t *testing.T) {
+	t.Parallel()
 	slot, outside := t.TempDir(), t.TempDir()
 	file := filepath.Join(outside, "session.jsonl")
 	dir := filepath.Join(outside, "session")
@@ -79,6 +81,7 @@ func TestNativeDiscardRemovalBoundaries(t *testing.T) {
 }
 
 func TestNativeDiscardManagedRootAlias(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	slot := filepath.Join(root, BackendClaude, "slot-a")
 	file := filepath.Join(slot, "projects", "repo", "session.jsonl")
@@ -96,6 +99,7 @@ func TestNativeDiscardManagedRootAlias(t *testing.T) {
 }
 
 func TestNativeDiscardLinkedSessionDirectory(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendAgy, BackendClaude} {
 		t.Run(backend, func(t *testing.T) {
 			root := t.TempDir()

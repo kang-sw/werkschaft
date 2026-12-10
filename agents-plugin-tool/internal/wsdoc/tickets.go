@@ -182,6 +182,14 @@ type TicketOwnership struct {
 	Phase      string `json:"phase,omitempty"`
 	TouchedAt  string `json:"touched_at,omitempty"`
 	ImplBranch string `json:"impl_branch,omitempty"`
+	// ImplBranchExists reports whether ImplBranch has a local branch or
+	// origin remote-tracking ref in the caller's clone; LeaseStale is its
+	// negation. tickets.query sets both from one batched local ref scan, and
+	// only for self/local leases with a non-empty ImplBranch. They stay nil
+	// (omitted) for remote leases, an empty ImplBranch, a failed scan, and
+	// every other reader such as git.status.
+	ImplBranchExists *bool `json:"impl_branch_exists,omitempty"`
+	LeaseStale       *bool `json:"lease_stale,omitempty"`
 	// Provisional marks a lease that exists only as this clone's pending
 	// offline acquire, not yet verified against origin.
 	Provisional bool `json:"provisional,omitempty"`

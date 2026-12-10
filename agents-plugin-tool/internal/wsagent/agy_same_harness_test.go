@@ -36,6 +36,7 @@ func verifiedLeadCaller(replyID, root, backend string, cfg wsconfig.Options) Age
 const wantAgyCrossHarnessRefusal = "fixture backend requires a same-harness caller"
 
 func TestShippedAgyRegistrationAdmitsCrossHarnessWorkers(t *testing.T) {
+	t.Parallel()
 	reg := BuiltinBackendRegistrations()[BackendAgy]
 	if !reg.WorkerCapable || reg.WorkerProfile != AgentWorkerProfile(BackendAgy) || reg.crossHarnessRefusal != "" || reg.LeadProfile != LeadProfileAgy {
 		t.Fatalf("agy registration: worker %v %q, refusal %q, lead %q", reg.WorkerCapable, reg.WorkerProfile, reg.crossHarnessRefusal, reg.LeadProfile)
@@ -69,6 +70,7 @@ func agyRoutingHarness(t *testing.T) *harness {
 // Every route admits installed AgY workers regardless of caller harness or
 // whether the caller has a verified backend binding.
 func TestAgyCrossHarnessCallersSpawnOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"", BackendClaude, BackendCodex, BackendPi, BackendAgy} {
 		t.Run("caller-"+backend, func(t *testing.T) {
 			h := agyRoutingHarness(t)
@@ -110,6 +112,7 @@ func TestAgyCrossHarnessCallersSpawnOnEveryRoute(t *testing.T) {
 // agent.tiers, and each child records its spawner and stays keyed under its
 // parent (listed, counted toward width).
 func TestAgyLeadSpawnsAgyWorkersOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	for _, tc := range []struct{ tier, model string }{
@@ -164,6 +167,7 @@ func TestAgyLeadSpawnsAgyWorkersOnEveryRoute(t *testing.T) {
 // An agy worker spawns a nested agy child (its token route caller is its own
 // verified record); a Claude worker of the same agy lead may too.
 func TestAgyWorkerSpawnsNestedAgyChild(t *testing.T) {
+	t.Parallel()
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	agyWorker, _ := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
@@ -182,6 +186,7 @@ func TestAgyWorkerSpawnsNestedAgyChild(t *testing.T) {
 // record whatever order the records were read in; a record with no parent
 // record, or on a backend without the option, keeps none.
 func TestResolveSpawnerBackendsIgnoresLoadOrder(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Backends: map[string]BackendRegistration{
 		BackendAgy:    {crossHarnessRefusal: wantAgyCrossHarnessRefusal},
 		BackendClaude: {},
@@ -217,6 +222,7 @@ func TestResolveSpawnerBackendsIgnoresLoadOrder(t *testing.T) {
 
 // Profile-based creation needs no spawning harness binding for AgY.
 func TestAgyCrossHarnessAllowsProfileCreation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"agy-chat": `{"backend":"agy","model":"gemini","instructions":"agent.md"}`})
 	h.runner.Close()
 	h.config.Backends[BackendAgy] = shippedAgyRegistration(h.backend)
@@ -243,6 +249,7 @@ func TestAgyCrossHarnessAllowsProfileCreation(t *testing.T) {
 
 // A permanent cross-harness refusal closes the historical row at startup.
 func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
+	t.Parallel()
 	h, got := agentHarness(t, func(o *Options) {
 		o.Backends[BackendAgy] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend, Permission: builtinPermission(BackendAgy), Lifecycle: builtinLifecycle(BackendAgy), WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendAgy)}
 	})
@@ -276,6 +283,7 @@ func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
 
 // Unrestricted AgY records wake after restart with or without a spawner stamp.
 func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
+	t.Parallel()
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
@@ -316,6 +324,7 @@ func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
 // open turn settles failed with the cross-harness text, and the closed
 // historical record stays listed with the refusal.
 func TestAgyWorkerRejoinEndsTheHolderAndKeepsTheRecord(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -355,6 +364,7 @@ func TestAgyWorkerRejoinEndsTheHolderAndKeepsTheRecord(t *testing.T) {
 // stop until it succeeds; the turn then settles failed with the agy reason,
 // reported once.
 func TestAgyWorkerRejoinRetriesAFailedStopFromTheHeartbeat(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -397,6 +407,7 @@ func TestAgyWorkerRejoinRetriesAFailedStopFromTheHeartbeat(t *testing.T) {
 // shows the error, and leaves the heartbeat retry armed; a successful one
 // clears everything and reports the turn once.
 func TestAgyWorkerUserStopDuringAFailedRetirementStopsTheHolder(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -468,6 +479,7 @@ func TestAgyWorkerUserStopDuringAFailedRetirementStopsTheHolder(t *testing.T) {
 // holder and the heartbeat retry, so the live holder keeps both. A later
 // close that ends the holder closes the conversation once.
 func TestAgyWorkerCloseDuringAFailedRetirementKeepsTheConversation(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -535,6 +547,7 @@ func TestAgyWorkerCloseDuringAFailedRetirementKeepsTheConversation(t *testing.T)
 // open turn settled leaves an open turn and no holder. The next load settles
 // it failed with the agy reason, not the generic interrupted one.
 func TestAgyWorkerRetirementCrashSettlesWithTheAgyReason(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, _ := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -560,6 +573,7 @@ func TestAgyWorkerRetirementCrashSettlesWithTheAgyReason(t *testing.T) {
 }
 
 func TestAgyWorkerRejoinWaitsForCompleteHolderAbsence(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -617,6 +631,7 @@ func crossHarnessAgyNextDaemon(t *testing.T, h *leadHarness, id string) {
 // An unrestricted held AgY worker rejoins without a spawner stamp, retaining
 // its conversation parent and holder without deriving admission provenance.
 func TestAgyWorkerUnstampedRejoinsWithItsParentRecord(t *testing.T) {
+	t.Parallel()
 	h, _ := workerRecoveryHarness(t, BackendAgy)
 	parent, _ := idleHeldAgyWorker(t, h)
 	child, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
@@ -679,6 +694,7 @@ func rewriteRecord(t *testing.T, h *leadHarness, id string, edit func(*Record)) 
 // rejected. The record still drops the association and shows the agy
 // reason.
 func TestAgyWorkerRejoinNeverStopsAHolderThatFailsOwnership(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		edit   func(*holderSession)
@@ -735,6 +751,7 @@ func TestAgyWorkerRejoinNeverStopsAHolderThatFailsOwnership(t *testing.T) {
 // is older than the whole child expiry interval keeps its history and its
 // retirement time, and no longer enters the open-child expiry sweep.
 func TestAgyWorkerRetirementRestartsTheExpiryClock(t *testing.T) {
+	t.Parallel()
 	h, _ := workerRecoveryHarness(t, BackendAgy)
 	id, holder := idleHeldAgyWorker(t, h)
 	crossHarnessAgyNextDaemon(t, h, id)
@@ -764,6 +781,7 @@ func TestAgyWorkerRetirementRestartsTheExpiryClock(t *testing.T) {
 // worker can run one; its record persists the start time but no TurnOpen and
 // no last turn) and for an idle parented one (a done last turn).
 func TestAgyWorkerRefusalReasonSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	for _, parentless := range []bool{true, false} {
 		t.Run(fmt.Sprintf("parentless=%v", parentless), func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, BackendAgy)
@@ -798,6 +816,7 @@ func TestAgyWorkerRefusalReasonSurvivesARestart(t *testing.T) {
 }
 
 func TestAgyWorkerRecordRefusalIgnoresItsProfile(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, profile string }{
 		{name: "profile removed"},
 		{name: "profile on another backend", profile: `{"backend":"claude","model":"haiku","instructions":"agent.md"}`},
@@ -832,6 +851,7 @@ func TestAgyWorkerRecordRefusalIgnoresItsProfile(t *testing.T) {
 
 // Peer mail still reaches a hosted agy lead under the shipped agy posture.
 func TestAgyLeadTakesPeerMail(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID

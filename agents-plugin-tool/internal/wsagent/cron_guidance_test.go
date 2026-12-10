@@ -7,6 +7,7 @@ import (
 )
 
 func TestLeadCronGuidance(t *testing.T) {
+	t.Parallel()
 	leadPath, err := composeLeadInstructions(
 		t.TempDir(),
 		Record{WSKey: "pi-lead", Backend: BackendPiRPC, Lead: true},

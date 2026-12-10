@@ -11,6 +11,7 @@ import (
 )
 
 func TestRegistrationHeartbeatFailureAndLiveness(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "blocked")
 	if err := os.WriteFile(dir, nil, 0o600); err != nil {

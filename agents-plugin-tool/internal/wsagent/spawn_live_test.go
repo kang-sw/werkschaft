@@ -14,6 +14,7 @@ import (
 )
 
 func TestAgentSpawnHostedWorkerRows(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.Now = time.Now
 	host := &summarySnapshotHost{}
@@ -56,6 +57,7 @@ func TestAgentSpawnHostedWorkerRows(t *testing.T) {
 // The hosted Claude lead has no intake-fed live session: only its runner's
 // writer can publish these rows. Exercise real spawn/watch/replay plumbing.
 func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	h.send(lead.ID, "work")
@@ -152,6 +154,7 @@ func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 }
 
 func TestMappedClaudeFailureReachesRecursiveWatchFeedBeforeAnotherUpdate(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	worker, _ := spawnRecoveryWorker(t, h)
 	var mu sync.Mutex
@@ -200,6 +203,7 @@ func TestMappedClaudeFailureReachesRecursiveWatchFeedBeforeAnotherUpdate(t *test
 }
 
 func TestHostedSpawnProjectionListsOncePerInvalidationNotPerStreamWrite(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	var mu sync.Mutex
@@ -252,6 +256,7 @@ func TestHostedSpawnProjectionListsOncePerInvalidationNotPerStreamWrite(t *testi
 }
 
 func TestHostedUsageWakesDoNotRereadClosedSnapshots(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	var reads atomic.Int64
@@ -305,6 +310,7 @@ func TestHostedUsageWakesDoNotRereadClosedSnapshots(t *testing.T) {
 // Pi sleep/deleted are dashboard presentation labels, not new reducer
 // statuses. Pin the projection consumed by both intake and hosted leads.
 func TestSpawnAgentEventLegacyStatusContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		st   State
@@ -340,6 +346,7 @@ func TestSpawnAgentEventLegacyStatusContract(t *testing.T) {
 }
 
 func TestSpawnAgentEventCarriesHarnessAndNeutralLabel(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendAgy, BackendClaude, BackendCodex, BackendPi} {
 		t.Run(backend, func(t *testing.T) {
 			ev := SpawnAgentEvent(State{ID: "child1", Backend: backend, Status: StatusRunning}, "child-key")
@@ -366,6 +373,7 @@ func TestSpawnAgentEventCarriesHarnessAndNeutralLabel(t *testing.T) {
 // beyond the window), so its state holds the new window and no compaction.
 // The parent row must follow, not keep the old scale.
 func TestSpawnAgentEventClearsDroppedThresholdsOnTheParentRow(t *testing.T) {
+	t.Parallel()
 	feed := wslive.NewState("lead-key")
 	tokens := float64(100_000)
 	big := State{ID: "child1", Backend: BackendPi, Status: StatusRunning, ContextTokens: &tokens, ContextWindow: 272_000,
@@ -389,6 +397,7 @@ func TestSpawnAgentEventClearsDroppedThresholdsOnTheParentRow(t *testing.T) {
 func strPtr(s string) *string { return &s }
 
 func TestSpawnLeadRejectsUnknownAndCyclicOwnership(t *testing.T) {
+	t.Parallel()
 	states := map[string]State{
 		"child": {ID: "child", Parent: &ParentRef{Kind: ParentLead, ReplyID: "lead"}},
 		"cycle": {ID: "cycle", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "cycle"}},
@@ -407,6 +416,7 @@ func TestSpawnLeadRejectsUnknownAndCyclicOwnership(t *testing.T) {
 }
 
 func TestSpawnAgentEventProjectsHoldingAndAlive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		st          State
@@ -433,6 +443,7 @@ func TestSpawnAgentEventProjectsHoldingAndAlive(t *testing.T) {
 }
 
 func TestConvStateHoldingTracksHeldTurn(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	h.runner.SetEndpoint("http://127.0.0.1:1")
 	parentID, parentProc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "small", Authority: "read-only"})
@@ -459,6 +470,7 @@ func TestConvStateHoldingTracksHeldTurn(t *testing.T) {
 }
 
 func TestSpawnAgentEventClearsShellHold(t *testing.T) {
+	t.Parallel()
 	feed := wslive.NewState("lead-key")
 	st := State{ID: "child", Status: StatusIdle, Holding: true, HoldingShell: true}
 	if _, err := feed.Apply(SpawnAgentEvent(st, "child-key"), 100); err != nil {
@@ -483,6 +495,7 @@ func TestSpawnAgentEventClearsShellHold(t *testing.T) {
 }
 
 func TestShellHoldRequiresNoOpenChild(t *testing.T) {
+	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}}
 	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, heldRes: &TurnResult{}, holding: true}
 	child := &conv{rec: Record{ReplyID: "child", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "parent"}, TurnOpen: true}}

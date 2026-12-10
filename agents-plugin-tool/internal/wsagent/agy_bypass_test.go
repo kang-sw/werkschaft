@@ -43,6 +43,7 @@ func agyOptionAnswers(h *leadHarness, holder, request, option string) int {
 }
 
 func TestAgyLeadBypassApprovalResumeAndReattach(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "bypass"}).ID
@@ -114,6 +115,7 @@ func TestAgyLeadBypassApprovalResumeAndReattach(t *testing.T) {
 }
 
 func TestAgyDefaultLeadPromptsAndBypassToggle(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
@@ -178,6 +180,7 @@ func TestAgyDefaultLeadPromptsAndBypassToggle(t *testing.T) {
 }
 
 func TestAgyBypassScopeAndLegacyRecordRewrite(t *testing.T) {
+	t.Parallel()
 	for _, rec := range []Record{
 		{Lead: false, Backend: BackendAgy, AgyBypass: true},
 		{Lead: true, Backend: BackendClaude, AgyBypass: true},
@@ -270,6 +273,7 @@ func (s *approvalSpy) AnswerApproval(req ApprovalRequest, allow bool, _ string) 
 // allowed without ever being published (no pending approval, no page wake),
 // so the dashboard modal never flashes. Other modes still publish it.
 func TestAgyBypassAnswersBeforePublishing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode    string
 		bypass  bool
@@ -344,6 +348,7 @@ func TestAgyBypassAnswersBeforePublishing(t *testing.T) {
 // publishes it as default mode does instead of stopping the lead, and the
 // user can still deny it.
 func TestAgyBypassUnanswerableRequestGoesToTheUser(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "bypass"}).ID
@@ -375,6 +380,7 @@ func TestAgyBypassUnanswerableRequestGoesToTheUser(t *testing.T) {
 // than the native default it is stored with (an older writer changed the
 // mode) prompts instead of auto-allowing.
 func TestAgyBypassStaleFlagPrompts(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
@@ -410,6 +416,7 @@ func TestAgyBypassStaleFlagPrompts(t *testing.T) {
 // rejoins its process succeeds; the waiting prompt is answered when the
 // rejoin ends, not refused mid-replay as a failed settings call.
 func TestAgyBypassEnableDuringReplay(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
@@ -442,6 +449,7 @@ func TestAgyBypassEnableDuringReplay(t *testing.T) {
 }
 
 func TestAgyAcceptEditsRejectsDanglingLinks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	link := filepath.Join(root, "link")

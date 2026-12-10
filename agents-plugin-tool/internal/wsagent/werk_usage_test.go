@@ -13,6 +13,7 @@ import (
 )
 
 func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
+	t.Parallel()
 	var active atomic.Pointer[string]
 	acctA, acctB := "client-a", "client-b"
 	active.Store(&acctA)
@@ -89,6 +90,7 @@ func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 }
 
 func TestWerkMapperCompactionUsageAccumulatesCostWithoutClearingContext(t *testing.T) {
+	t.Parallel()
 	m := newWerkMapper("s1")
 	c1, c2 := 0.25, 0.05
 	evs := m.mapEvent(werk.Line{T: werk.LineUsage, Turn: 1, Model: "anthropic/claude-sonnet-4", InputTokens: 1000, OutputTokens: 100, Context: 1100, Window: 10000, CostUSD: &c1})

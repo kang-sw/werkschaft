@@ -15,6 +15,7 @@ import (
 )
 
 func TestWerkLeadSteersAndInterrupts(t *testing.T) {
+	t.Parallel()
 	started, release, third := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	next := make(chan werk.Request, 1)
 	var reads atomic.Int32

@@ -78,6 +78,7 @@ func (h *leadHarness) ensured() []string {
 // for a row that names no process allowed only when the session ended
 // cleanly. A refusal changes nothing.
 func TestTakeoverWaitsForTheTerminalHarnessToExit(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	procs := &processTable{}
 	h.opts.Alive = procs.check
@@ -139,6 +140,7 @@ func TestTakeoverWaitsForTheTerminalHarnessToExit(t *testing.T) {
 // that harness ran in, and keeps that directory over a later start and a
 // daemon restart.
 func TestTakeoverAdoptsTheKeyAndResumesWhereTheHarnessRan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	sub := filepath.Join(h.root, "pkg", "deep")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -213,6 +215,7 @@ func TestTakeoverAdoptsTheKeyAndResumesWhereTheHarnessRan(t *testing.T) {
 }
 
 func TestTakeoverAdoptsUnderTheResolvedTargetBackend(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.Backends["fixture"] = BackendRegistration{
 		Backend: ClaudeBackend{}, LeadProfile: "fixture-lead",
@@ -249,6 +252,7 @@ func TestTakeoverAdoptsUnderTheResolvedTargetBackend(t *testing.T) {
 }
 
 func TestRetiredPiTakeoverRefusesSourceAndTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, source, profile, override string
 	}{
@@ -274,6 +278,7 @@ func TestRetiredPiTakeoverRefusesSourceAndTarget(t *testing.T) {
 // host is refused, and a session with no recorded harness conversation
 // says why.
 func TestTakeoverRefusals(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	hosted := h.lead(BackendClaude, LeadOptions{}).ID
 	if _, err := h.runner.TakeOver(hosted); !isConflict(err) {
@@ -317,6 +322,7 @@ func TestTakeoverRefusals(t *testing.T) {
 // not undone by a daemon restart. The session then comes back through a
 // takeover, on the same record.
 func TestHandOffGivesTheSessionToTheTerminal(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	fresh := h.lead(BackendClaude, LeadOptions{}).ID
 	if _, err := h.runner.HandOff(fresh); !isConflict(err) {
@@ -412,6 +418,7 @@ func TestHandOffGivesTheSessionToTheTerminal(t *testing.T) {
 
 // TestHandOffThroughTheRoute: the page's hand-to-terminal entry.
 func TestHandOffThroughTheRoute(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess 1", "u1", "done")...)
@@ -430,6 +437,7 @@ func TestHandOffThroughTheRoute(t *testing.T) {
 // closed session's row, reopen is refused and the session comes back
 // through a takeover instead.
 func TestReopenOpensAClosedHostedSession(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -534,6 +542,7 @@ func TestResumeCommand(t *testing.T) {
 // ended is not handed over, since the terminal would run beside it; the
 // hand-off goes through once the holder ends.
 func TestHandOffNeedsTheProcessEnded(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)

@@ -13,6 +13,7 @@ func childStrategySelection(r *Runner, c *conv, level PermissionLevel) {
 }
 
 func TestClaudeChildNativeAutoCachedTransitions(t *testing.T) {
+	t.Parallel()
 	h, root, child, _, _ := rootFoldHarness(t)
 	def := Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit"}}
 	child.do(func() { child.mu.Lock(); child.workerApprovalProfile = &def; child.mu.Unlock() })
@@ -44,6 +45,7 @@ func TestClaudeChildNativeAutoCachedTransitions(t *testing.T) {
 }
 
 func TestClaudeChildNativeAutoGrandchildAndCycles(t *testing.T) {
+	t.Parallel()
 	h, root, child, _, _ := rootFoldHarness(t)
 	def := Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit"}}
 	child.do(func() { child.mu.Lock(); child.workerApprovalProfile = &def; child.mu.Unlock() })

@@ -49,6 +49,7 @@ func claudePluginOverrides(t *testing.T, args []string) map[string]bool {
 // included) stay as the user set them, and no bundle directory is loaded.
 // The daemon's ws-mcp is the lead's ws server instead, allowed last.
 func TestClaudeLeadPluginArgsModes(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	configDir := strings.TrimPrefix(spec.Env[0], "CLAUDE_CONFIG_DIR=")
 	writeLeadPluginFixture(t, filepath.Join(configDir, "settings.json"), `{
@@ -113,6 +114,7 @@ func TestClaudeLeadPluginArgsModes(t *testing.T) {
 }
 
 func TestClaudeLeadDisablesPinnedWsMarketplaceInstall(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	settings := filepath.Join(strings.TrimPrefix(spec.Env[0], "CLAUDE_CONFIG_DIR="), "settings.json")
 	const original = `{"enabledPlugins":{"ws@kang-sw-devenv":true,"wsflow@kang-sw-devenv":true,"other@market":true}}`
@@ -135,6 +137,7 @@ func TestClaudeLeadDisablesPinnedWsMarketplaceInstall(t *testing.T) {
 // carries), the daemon's stdio ws-mcp without one; with neither, its
 // command line is refused, naming the missing ws-mcp.
 func TestClaudeLeadMCPArgs(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	spec.WSMCP = &MCPCommand{Command: "/bin/ws-mcp", Args: []string{"serve", "--stdio"}}
 	spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "secret-token"}
@@ -230,6 +233,7 @@ func TestClaudeLeadPluginSettingsNestedCwd(t *testing.T) {
 }
 
 func TestClaudeLeadLocalSettingsCanonicalWorktree(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Claude does not canonicalize the local store on Windows")
 	}
@@ -251,6 +255,7 @@ func TestClaudeLeadLocalSettingsCanonicalWorktree(t *testing.T) {
 }
 
 func TestClaudeLeadLocalSettingsSymlinkedRootAndHome(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Claude does not canonicalize the local store on Windows")
 	}
@@ -291,6 +296,7 @@ func TestClaudeLeadPluginSettingsDoNotWalkNonGitAncestors(t *testing.T) {
 }
 
 func TestClaudeLeadPluginArgsEmptySettings(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	args, err := claudeArgs(spec)
 	if err != nil {

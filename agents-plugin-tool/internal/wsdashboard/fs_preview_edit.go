@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -548,10 +549,58 @@ func (d *Daemon) handleFSSave(w http.ResponseWriter, r *http.Request, replyID st
 	savePreviewFile(w, r, replyID, root, rel, session, req, true)
 }
 
+// References include waiters, so an entry cannot be removed while another
+// save is waiting on it. Idle targets consume no daemon-lifetime memory.
+var previewSaveLocks = struct {
+	sync.Mutex
+	entries map[string]*previewSaveLock
+}{entries: make(map[string]*previewSaveLock)}
+
+type previewSaveLock struct {
+	sync.Mutex
+	refs int
+}
+
+func lockPreviewSave(target string) func() {
+	key := filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	previewSaveLocks.Lock()
+	entry := previewSaveLocks.entries[key]
+	if entry == nil {
+		entry = &previewSaveLock{}
+		previewSaveLocks.entries[key] = entry
+	}
+	entry.refs++
+	previewSaveLocks.Unlock()
+	entry.Lock()
+	return func() {
+		entry.Unlock()
+		previewSaveLocks.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(previewSaveLocks.entries, key)
+		}
+		previewSaveLocks.Unlock()
+	}
+}
+
+func savePreviewFile(w http.ResponseWriter, r *http.Request, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool) {
+	target, reason := previewEditLocation(newDenySet(), root, rel)
+	if reason != "" {
+		previewPolicyError(w, reason)
+		return
+	}
+	unlock := lockPreviewSave(target)
+	defer unlock()
+	savePreviewFileAttempt(w, r, replyID, root, rel, session, req, retry, nil)
+}
+
 // A force request may retry once after an external replacement, re-reading
 // its EOL/BOM and permissions. Continued churn returns a fresh conflict rather
 // than spinning or applying conventions from a superseded file.
-func savePreviewFile(w http.ResponseWriter, r *http.Request, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool) {
+func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool, beforeReplace func()) {
 	f, info, target, ok := openPreviewEdit(w, r, newDenySet(), root, rel)
 	if !ok {
 		return
@@ -631,6 +680,9 @@ func savePreviewFile(w http.ResponseWriter, r *http.Request, replyID, root, rel 
 		previewIOError(w, err)
 		return
 	}
+	if beforeReplace != nil {
+		beforeReplace()
+	}
 	// Recheck both the final entry and every parent immediately before rename.
 	now, statErr := os.Lstat(target)
 	if statErr == nil && now.Mode()&os.ModeSymlink != 0 {
@@ -658,7 +710,7 @@ func savePreviewFile(w http.ResponseWriter, r *http.Request, replyID, root, rel 
 				previewIOError(w, err)
 				return
 			}
-			savePreviewFile(w, r, replyID, root, rel, session, req, false)
+			savePreviewFileAttempt(w, r, replyID, root, rel, session, req, false, beforeReplace)
 			return
 		}
 		latest, latestInfo, _, ok := openPreviewEdit(w, r, newDenySet(), root, rel)

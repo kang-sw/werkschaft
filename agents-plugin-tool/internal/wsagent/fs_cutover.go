@@ -107,7 +107,7 @@ func (c *conv) decideFSCutover(rec Record, def Profile, spec *StartSpec, level P
 	in := fsCutoverInputs{level: level}
 	reg := c.r.opts.Backends[rec.Backend]
 	if reg.FSCutover != nil {
-		in.binary = harnessBinaryOf(reg)
+		in.binary = harnessBinaryOfFor(reg, c.r.lookPathFn(), c.r.harnessResolver())
 	}
 	if session := spec.MCPSession; session != nil && session.Token != "" {
 		c.r.mu.Lock()

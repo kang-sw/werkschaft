@@ -50,6 +50,7 @@ func agyGlogMonitor(at time.Time, goroutine int) string {
 }
 
 func TestParseAgyStallTailMainAndMonitorHeaders(t *testing.T) {
+	t.Parallel()
 	b := time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
 	before := b.Add(-30 * time.Second)
 	prompt := agyGlogRequest(b, 2, "session/prompt")
@@ -197,6 +198,7 @@ func TestParseAgyStallTailMainAndMonitorHeaders(t *testing.T) {
 // A clipped tail drops its first, possibly partial line before the coverage
 // check; a header after the window inside that partial line never counts.
 func TestParseAgyStallTailClippedFirstLine(t *testing.T) {
+	t.Parallel()
 	b := time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
 	partial := agyGlogHeader(b.Add(time.Second), 9)[5:]
 	tail := partial + agyGlogStart(b.Add(-time.Minute), 1) + agyGlogHeader(b.Add(-30*time.Second), 9) + agyGlogPrompt(b, 2, "s1")
@@ -211,6 +213,7 @@ func TestParseAgyStallTailClippedFirstLine(t *testing.T) {
 // A valid tail never validates a later one: format drift in the next read
 // is unknown even though the earlier read was verified.
 func TestParseAgyStallTailFormatDriftAfterValidTail(t *testing.T) {
+	t.Parallel()
 	b := time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
 	first := agyGlogStart(b.Add(-time.Minute), 1) + agyGlogMonitor(b.Add(-50*time.Second), 7) + agyGlogHeader(b.Add(-50*time.Second), 7) + agyGlogPrompt(b, 2, "s1")
 	if got, _, reason := parseAgyStallTail([]byte(first), false, b, agyStallSkew); got != agyStallHeaderless {
@@ -226,6 +229,7 @@ func TestParseAgyStallTailFormatDriftAfterValidTail(t *testing.T) {
 // anyMain reports a main header anywhere in the tail; a monitor header
 // alone verifies the format but is never one.
 func TestParseAgyStallTailReportsAnyMainHeader(t *testing.T) {
+	t.Parallel()
 	b := time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
 	before := b.Add(-30 * time.Second)
 	current := agyGlogPrompt(b, 2, "s1")
@@ -242,6 +246,7 @@ func TestParseAgyStallTailReportsAnyMainHeader(t *testing.T) {
 // A local time the fall-back hour repeats names two instants; the reading
 // that never cuts wins on both sides of the window.
 func TestParseAgyStallTailRepeatedLocalHour(t *testing.T) {
+	t.Parallel()
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
@@ -291,6 +296,7 @@ func TestParseAgyStallTailRepeatedLocalHour(t *testing.T) {
 }
 
 func TestParseAgyGlogLineYearWrap(t *testing.T) {
+	t.Parallel()
 	boundary := time.Date(2027, 1, 1, 0, 0, 30, 0, time.Local)
 	line, ok := parseAgyGlogLine("I1231 23:59:50.000001     1 server.go:1] x", boundary)
 	if !ok || line.at.Year() != 2026 || line.at.Month() != time.December {
@@ -314,6 +320,7 @@ func writeAgyLog(t *testing.T, dir, name, content string, mod time.Time) string 
 }
 
 func TestLocateAgyWorkerLogBySessionAndAge(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	started := time.Now().Add(-time.Hour)
 	at := started.Add(time.Minute)
@@ -338,6 +345,7 @@ func TestLocateAgyWorkerLogBySessionAndAge(t *testing.T) {
 // A predecessor of the same session that stopped just before this process
 // started is never this process's log, even when it is the only match.
 func TestLocateAgyWorkerLogIgnoresAJustStoppedPredecessor(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	started := time.Now().Add(-time.Minute)
 	b := started.Add(30 * time.Second)
@@ -354,6 +362,7 @@ func TestLocateAgyWorkerLogIgnoresAJustStoppedPredecessor(t *testing.T) {
 // The newest matching log wins when two processes of one session both
 // postdate the start.
 func TestLocateAgyWorkerLogPrefersNewest(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	started := time.Now().Add(-time.Hour)
 	at := started.Add(time.Minute)
@@ -365,6 +374,7 @@ func TestLocateAgyWorkerLogPrefersNewest(t *testing.T) {
 }
 
 func TestAgyStallLogVerdictUnknownCases(t *testing.T) {
+	t.Parallel()
 	b := time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
 	started := time.Now().Add(-time.Minute)
 	t.Run("missing", func(t *testing.T) {
@@ -488,6 +498,7 @@ func TestAgyStallLogVerdictUnknownCases(t *testing.T) {
 
 // readAgyLogTail keeps the last limit bytes and reports the clip.
 func TestReadAgyLogTailBounded(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeAgyLog(t, dir, "acp-worker-x.log", strings.Repeat("a", 100)+"\nlast\n", time.Now())
 	tail, clipped, err := readAgyLogTail(path, 10)
