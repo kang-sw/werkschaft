@@ -75,7 +75,7 @@
     "inputSchema": {
       "properties": {
         "agenda_updates": {
-          "description": "Self-only map: key -\u003e null (clear) or {value, merge?} (wrap plain values in {value: ...}).",
+          "description": "Self-only map: key -\u003e null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).",
           "type": "object"
         },
         "format": {
