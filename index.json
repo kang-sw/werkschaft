@@ -499,19 +499,6 @@
         }
       }
     },
-    "261209-feat-context-bar-compaction-segment": {
-      "registered_at": "2026-12-09T11:08:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T09:42:56Z",
-        "impl": {
-          "branch": "impl/develop/ashes-geek-dash"
-        }
-      }
-    },
     "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
       "registered_at": "2026-12-09T08:08:21Z"
     },
@@ -605,9 +592,6 @@
     },
     "261210-feat-exec-locks-7d-history-and-retired-slot-fold": {
       "registered_at": "2026-12-10T06:26:26Z"
-    },
-    "261210-feat-file-preview-card-editing-and-save": {
-      "registered_at": "2026-12-10T01:54:42Z"
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
