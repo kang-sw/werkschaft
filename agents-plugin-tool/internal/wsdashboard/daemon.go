@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
@@ -157,6 +158,11 @@ type DaemonOptions struct {
 	// before its session is checked, since the nudge's sender may have
 	// written mail any waiter watches. Nil wakes none.
 	MailWake MailWaker
+	// CommitProvenance answers one batch lookup of commit provenance rows
+	// for the Git drawer's log page (root is the session root, oids the page's
+	// commits). It must not create state and may return nil. Nil disables the
+	// badge.
+	CommitProvenance func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance
 	// Harnesses declares how each registered harness differs on dashboard
 	// surfaces (harness_traits.go), by harness name. Nil registers none, so
 	// no harness has special behavior and the HUD names none.
@@ -573,6 +579,8 @@ type Daemon struct {
 	broker *broker
 	// mailWake is DaemonOptions.MailWake, nil without one.
 	mailWake MailWaker
+	// commitProvenance is DaemonOptions.CommitProvenance, nil when off.
+	commitProvenance func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance
 	// stats counts the live-update work (stream_stats.go).
 	stats *streamStats
 	// cache holds the renders open streams share (stream_cache.go);

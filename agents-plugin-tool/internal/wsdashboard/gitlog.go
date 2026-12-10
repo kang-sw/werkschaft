@@ -9,6 +9,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 )
 
 // The git drawer's commit graph and commit panel reads: the graph of every
@@ -77,6 +80,9 @@ type GitLogCommit struct {
 	// Remote marks a commit only an upstream reaches: no local branch and
 	// no checkout has it.
 	Remote bool `json:"remote,omitempty"`
+	// Provenance is the harness/model record for this commit, present only
+	// when the do-state store holds a row for its OID.
+	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
 }
 
 // GitLane is one line segment between two adjacent rows: from a column at
@@ -681,12 +687,39 @@ func (d *Daemon) handleGitLog(w http.ResponseWriter, r *http.Request, replyID st
 	if r.Header.Get("X-Git-Refresh") == "1" {
 		d.gitReads.invalidate(root)
 	}
-	g, err := d.gitReads.get(r.Context(), gitKey(root)+"\x00log:"+strconv.Itoa(offset), func() (any, error) { return readGitLog(root, offset, gitLogPage) })
+	g, err := d.gitReads.get(r.Context(), gitKey(root)+"\x00log:"+strconv.Itoa(offset), func() (any, error) { return d.readGitLogPage(root, offset) })
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	writeGitJSON(w, g)
+}
+
+// gitLogProvenanceTimeout bounds the best-effort provenance lookup.
+const gitLogProvenanceTimeout = 2 * time.Second
+
+// readGitLogPage reads one log page and attaches commit provenance with a
+// single batch lookup. The lookup is best effort: nil, empty, or a late
+// answer leaves the page exactly as git read it.
+func (d *Daemon) readGitLogPage(root string, offset int) (GitLog, error) {
+	g, err := readGitLog(root, offset, gitLogPage)
+	if err != nil || d.commitProvenance == nil || len(g.Commits) == 0 {
+		return g, err
+	}
+	oids := make([]string, len(g.Commits))
+	for i, c := range g.Commits {
+		oids[i] = c.OID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitLogProvenanceTimeout)
+	defer cancel()
+	rows := d.commitProvenance(ctx, root, oids)
+	for i := range g.Commits {
+		if p, ok := rows[g.Commits[i].OID]; ok {
+			p := p
+			g.Commits[i].Provenance = &p
+		}
+	}
+	return g, nil
 }
 
 // handleGitCommit serves GET /s/<reply-id>/git/commit/<oid>: the commit's
