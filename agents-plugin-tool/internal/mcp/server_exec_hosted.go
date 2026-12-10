@@ -51,6 +51,26 @@ func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, 
 	case "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callHostedExec(ctx, id, name, args, meta)
 	case "exec.shell":
+		if s.readOnlyAuthority() {
+			if readOnlyRefusedExecForm(name, args) {
+				return toolTextResponse(id, "", errors.New("exec.shell: permission denied: mixed forms or custom shell"))
+			}
+			if family, _ := execShellFamily(args); family.legacy {
+				// Normalize only read-only legacy calls: never execute their
+				// unchecked legacy shell path, even on non-hosted connections.
+				normalized := make(map[string]any, len(args))
+				for key, value := range args {
+					normalized[key] = value
+				}
+				normalized["cmd"] = args["command"]
+				normalized["cwd"] = args["working_dir"]
+				delete(normalized, "command")
+				delete(normalized, "working_dir")
+				delete(normalized, "shell")
+				args = normalized
+			}
+			return s.callHostedExec(ctx, id, name, args, meta)
+		}
 		if family, _ := execShellFamily(args); !family.legacy {
 			return s.callHostedExec(ctx, id, name, args, meta)
 		}
