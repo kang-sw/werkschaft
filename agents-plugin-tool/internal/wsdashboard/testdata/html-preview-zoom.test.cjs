@@ -640,6 +640,11 @@ test('CSS and frame/morph asset contracts stay intact without new :has() rules',
   assert.ok(boardCss.includes('.pv-sand-stage'), 'dashboard-board.css defines .pv-sand-stage');
   assert.ok(boardCss.includes('.mockup-wrap[data-zoom] > iframe'), 'CSS scales mockup wrap iframe');
   assert.ok(boardCss.includes('.pv-sand-stage[data-zoom] > iframe'), 'CSS scales preview stage iframe');
+  for (const selector of ['.mockup-wrap[data-zoom] > iframe.doc-frame', '.pv-sand-stage[data-zoom] > iframe']) {
+    const rule = boardCss.slice(boardCss.indexOf(selector)).split('}')[0];
+    assert.ok(rule.includes('zoom: var(--wb-zoom, 1)'), selector + ' uses native zoom');
+    assert.equal(rule.includes('transform:'), false, selector + ' avoids compositor scaling');
+  }
   assert.equal(/summary:has\([^)]*d-zoom-grp/i.test(boardCss), false, 'no :has(.d-zoom-grp) selector in CSS');
   assert.ok(framesSrc.includes('WsCards.syncMockupElement'), 'mountFrame re-syncs mockup zoom');
   assert.ok(boardSrc.includes('WsCards.syncMockupElement'), 'frameKept re-syncs kept mockup zoom');
