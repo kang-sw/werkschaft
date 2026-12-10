@@ -2859,15 +2859,15 @@
           "type": "integer"
         },
         "limit": {
-          "description": "Item page size: default 20, max 100.",
+          "description": "Default 20, max 100.",
           "type": "integer"
         },
         "max_bytes": {
-          "description": "Non-direct output cap including footer: default 16384, range 1024..65536 bytes. Panel/entry reads are verbatim and uncapped.",
+          "description": "Default 16384 (1024..65536); panel/entry uncapped.",
           "type": "integer"
         },
         "offset": {
-          "description": "Ascending-ID item page; default 0. Follow next: offset.",
+          "description": "Item page start; default 0.",
           "type": "integer"
         },
         "panel": {
@@ -2896,7 +2896,7 @@
               "type": "array"
             }
           ],
-          "description": "Topic items default open; explicit status wins. IDs and standalone text are unfiltered; items:/omitted: count settled items."
+          "description": "Topic items default open."
         },
         "text": {
           "type": "string"
