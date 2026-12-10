@@ -29,7 +29,10 @@ before starting. Discover reference documents only; never map source code.
    - `{{.McpNamespace}}/project_tree()` — `ai-docs/manuals/` and `ai-docs/ref/`.
    - `{{.McpNamespace}}/tickets.query(statuses: ["ready", "todo", "idea"],
      limit: 200, format: "json")`, advancing `offset` by 200 while 200 rows
-     return.
+     return. In `{{.McpNamespace}}/do`, paginate by raw row count and return
+     only needed fields (`path`, `stem`, `title`, `unresolved_phases`) to
+     stay below the 49 KB return cap; on direct MCP calls, read any saved
+     output file in full.
 2. Shortlist candidates by path and title against the brief, then read only the
    shortlisted paths.
 3. Classify relevance by decision value:

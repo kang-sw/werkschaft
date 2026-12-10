@@ -34,11 +34,16 @@ text only.
 2. Check contradiction anchors:
    - **Ready inventory (selective reads):** enumerate all `ready/` metadata with
      `ws/tickets.query(statuses: ["ready"], limit: 200,
-     format: "json")`, advancing `offset` by 200 while 200 rows return. Screen
-     every other `ready/` ticket by `stem`, `title`, `parent:`, `related:`, and
-     `blocked-by:`, and read bodies only for candidates whose domain, contract,
-     or surface could overlap or conflict with the reviewed ticket(s); record
-     skipped-as-disjoint counts or lookup failures in `omitted:`.
+     format: "json")`, advancing `offset` by 200 while 200 rows return.
+     In `ws/do`, paginate by raw row count and return only needed
+     fields (`path`, `stem`, `title`, `parent`, `related`, `blocked_by`)
+     to stay below the 49 KB return cap; on direct MCP calls, read any saved
+     output file in full.
+     Screen every other `ready/` ticket by `stem`, `title`, `parent`,
+     `related`, and `blocked_by`, and read bodies only for candidates whose
+     domain, contract, or surface could overlap or conflict with the reviewed
+     ticket(s). Keep `omitted:` for failed lookups, unobtained checks, or missing
+     `## Prior Decisions`; deliberate disjoint skips are not omissions.
    - **Parent epic:** if `parent:` is set, resolve via
      `ws/tickets.query(ticket_stem: <parent>, include_done: true, include_dropped: true)`
      and read its body for cross-child invariants.
@@ -89,11 +94,14 @@ confirmed decision changes them; report unexplained contract conflicts as
    planned behavior/constraints or a `parent:` epic's cross-child invariant?
    Name the conflicting stem.
 6. **Dependency-landing advisory (single-ticket path):** for each typed
-   `blocked-by:` edge (`<stem>` or `<stem>#<phaseN>`), resolve via
-   `ws/tickets.query(ticket_stem: <prereq>, include_done: true)`.
-   Landed means `.done/` (or phase has `### Result`). For an unlanded
-   prerequisite, emit one advisory `minor` (`resolution: autonomous`) naming the
-   stem — never raises the verdict, and never triggered by soft `related:`.
+   `blocked-by:` edge (`<stem>` or `<stem>#<phaseN>`), strip any
+   `#<phaseN>` suffix and resolve the bare stem via
+   `ws/tickets.query(ticket_stem: "<stem>", format: "json")`.
+   A bare edge lands when `status == "done"`; a phase-scoped edge also lands
+   when the named `phases[]` entry has `result_present: true`. For an
+   unlanded prerequisite, emit one advisory `minor` (`resolution: autonomous`)
+   naming the stem — never raises the verdict, and never triggered by soft
+   `related:`.
 7. **Unacknowledged reversal:** reverses a verified, still-current recorded
    decision without naming `supersedes <hash or stem>: <reason>`? Unnamed
    reversal is `important` with `resolution: missing` (`block`).
@@ -145,7 +153,9 @@ Checklist 7 only for `changed_stems`); previously passed tickets are baseline
 context. Carry unresolved prior findings forward. Reverse a prior pass only
 with a `reversal` citing `changed_ticket_or_relation`, `passed_premise` (path +
 citation), and `invalidation`. Out-of-boundary new concerns go to
-`follow_up_findings` without altering verdicts.
+`follow_up_findings` without altering verdicts. This boundary also applies to
+comparisons with ready inventory and parent epics, preventing a fresh sweep on
+every retry.
 
 Replace single-ticket output with:
 - `ticket_verdicts`: one row per `review_eligible_stems` (`stem`, `verdict`,

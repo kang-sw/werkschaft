@@ -18,7 +18,7 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
    - `active` + `ready`: read only that ticket. If it carries a `## Blocked`
      heading, read that section; stop if the blocker is current, else select it.
    - `active` + `idea` or `todo`: stop (owner is not executable).
-   - `missing` or `ambiguous`: call `{{.McpNamespace}}/git.status()` and stop
+   - `missing` or `ambiguous`: call `{{.McpNamespace}}/git.status(format: "text")` and stop
      with its nudge line verbatim.
 3. Without `impl_ticket`, list `ready/` via
    `{{.McpNamespace}}/tickets.query(statuses: ["ready"], unleased_or_mine: true,
@@ -26,13 +26,21 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
    only when the run passed `not-assigned` (`assigned_to_me` is a safe no-op
    when assignee-awareness is off). If 200 rows return, paginate with `offset`
    increments of 200 until fewer than 200 return.
+   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
+   fields (`path`, `stem`, `status`, `title`, `parent`, `related`,
+   `blocked_by`, `blocked_headings`, `result_present`, `unresolved_phases`)
+   to stay below the 49 KB return cap; on direct MCP calls, read any saved
+   output file in full. Apply this to the backlog listing in step 4 too.
    - For any candidate with non-empty `blocked_headings`, read each `## Blocked`
      section and skip the ticket only if a blocker is still current.
-   - Prefer remaining candidates in order: in-progress (some phase has
-     `### Result`, another does not); named as prerequisite by another ready
-     ticket's `blocked-by:` edge (falling back to `related:`/`parent:` prose
-     when none); then oldest. (Advisory only — dispatch-time `dispatch_blocked`
-     hard-blocks unlanded prerequisites.)
+   - Prefer remaining candidates in order: in-progress (`result_present` is
+     true and `unresolved_phases` is non-empty); named as prerequisite by
+     another ready ticket's `blocked_by` edge (falling back to `related`/
+     `parent` prose when none); then oldest.
+   - Before returning the top-ranked candidate, point-resolve via
+     `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>", format: "json")`.
+     Skip it if `dispatch_blocked` is present and try the next ranked
+     candidate; if none is runnable, use the unfiltered check below.
    - If no candidate remains, query `statuses: ["ready"], limit: 1, format: "json"`
      without ownership/assignee filters: if any row exists, return
      `every remaining ticket blocked`, never `ready/ empty`.

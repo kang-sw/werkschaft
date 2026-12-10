@@ -22,14 +22,20 @@ applies any capacity cap; you do not.
    by 200 while 200 rows return). If zero rows return, check
    `statuses: ["ready"], limit: 1, format: "json"` unfiltered to distinguish
    `ready/ empty` from `every remaining ticket blocked`.
+   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
+   fields (`path`, `stem`, `parent`, `related`, `blocked_by`,
+   `blocked_headings`) to stay below the 49 KB return cap; on direct MCP
+   calls, read any saved output file in full.
 3. For each filtered candidate:
    - Point-resolve via `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>",
      format: "json")`; exclude if `dispatch_blocked` is present.
    - If `blocked_headings` is non-empty, read each `## Blocked` section and
      exclude only if a blocker is still current.
 4. Read each remaining candidate file and keep only mutually independent
-   tickets. Exclude a candidate only when its `blocked-by:` edge, a `related:`
-   or `parent:` line, or its body names another candidate as a prerequisite
+   tickets. Exclude a candidate only when its `blocked-by:` edge (except a
+   `<stem>#<phaseN>` edge whose named phase already carries a `### Result`),
+   a `related:` or `parent:` line, or its body names another candidate as a
+   prerequisite
    (`blocked-by:` names the prerequisite, so the carrier is dependent; keep the
    prerequisite and exclude the dependent with the reason). Everything else is
    parallel-safe: shared epics, unqualified `related:` links, and overlapping

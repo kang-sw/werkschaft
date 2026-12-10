@@ -19,10 +19,16 @@ anything unsettled. Edit only the assigned ticket file; do not commit.
 1. Read the ticket. Paginate open tickets via
    `{{.McpNamespace}}/tickets.query(limit: 200, format: "json")` (advancing
    `offset` by 200 while 200 rows return); read in full only tickets whose
-   title or unresolved phases overlap this work. Point-resolve
-   (`tickets.query(ticket_stem: "<stem>", format: "json")`) any blocker,
-   predecessor, or landing-order ticket named by this ticket that was not in
-   the open listing (including `.done/` and `.dropped/`), recording every named
+   title or unresolved phases overlap this work.
+   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
+   fields (`path`, `stem`, `status`, `title`, `unresolved_phases`) to
+   stay below the 49 KB return cap; on direct MCP calls, read any saved output
+   file in full.
+   Point-resolve via
+   `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>", format: "json")`
+   any blocker, predecessor, or landing-order ticket named by this ticket that
+   was not in the open listing (including `.done/` and `.dropped/`), stripping
+   any `#<phaseN>` suffix from `blocked-by:` values and recording every named
    relation's status.
 2. Verify every checkable claim (path, symbol, anchor, count, present behavior,
    command/test name, quotation) against the tree using bounded search.
@@ -52,8 +58,8 @@ Place immediately before `## Route Facts`. Query
 calls total):
 1. `paths:` every path the ticket names (no `query`, `limit: 30`).
 2. `query:` distinctive terms of the ticket title (no `paths`).
-3. `site:` up to 4 `path#Lstart-Lend` anchors or quoted lines edited by
-   unfinished phases.
+3. `site:` up to 4 anchors edited by unfinished phases, using
+   `<path>#Lstart-Lend` or `<path>:/<regex>/,+N`.
 
 Merge by pointer and keep up to 8 threads (prefer path overlap, then newest).
 One line per thread, quote collapsed to one line (never starting with `#`):
@@ -73,6 +79,10 @@ implementation route reads only this table: exact fact names and single allowed
 plain-text values (no backticks, emphasis, parentheses, or trailing notes; put
 notes in `evidence`). Write every row and leave no value cell empty.
 
+Write one allowed value in the value column — never copy this schema text
+verbatim; an unlisted fact name or out-of-set value makes the section unreadable
+and the ticket unroutable.
+
 ```
 | fact | allowed values (write one in `value` column) | evidence |
 |---|---|---|
@@ -89,9 +99,9 @@ notes in `evidence`). Write every row and leave no value cell empty.
 | risk.security_or_contract | low, moderate, high, unknown | <one clause> |
 ```
 
-- Ground values from unfinished phase text and tree reads; use `unknown` (with
-  reason in `evidence`) when ungrounded — never guess `low` on `risk.*` or
-  `side_effect_risk`.
+- Ground values from unfinished phase text (or body prose when phaseless) and
+  tree reads; use `unknown` (with reason in `evidence`) when ungrounded —
+  never guess `low` on `risk.*` or `side_effect_risk`.
 - Omitted rows, ungrounded `low`, or `unknown` on `risk.*` silently drop review
   partitions (only `moderate`/`high` keep a partition in play). Worker tier is
   NOT derived from this table; `risk.*` rows are first-pass hints only.

@@ -36,8 +36,8 @@ resume on its reply.
     any reversal of a prior decision are always `policy`.
 - `{{.McpNamespace}}/convention.read(name: "ticket-conventions")`: ticket
   categories, `### Result` freeze, and title language.
-- Each member in full, plus `parent:` and `related:` tickets whose decisions
-  constrain it.
+- Each member in full, plus `blocked-by:`, `parent:`, and `related:` tickets
+  whose decisions constrain it.
 
 ## Constraints
 
@@ -132,13 +132,16 @@ fallback, or start a native prompt with
      worktree ticket and review its diff before applying the rest, then run
      steps 2–4.
 2. **Settle:** open items → report `decisions`; apply each digest until the
-   settle point. Proceed to step 3 (`promote`) or step 4, running a delta review
-   for anything changed since the last review.
+   settle point. Proceed to step 3 (`promote`) or step 4; for changes since
+   the last review, rerun design review with prior findings for one member, or
+   delta design review for a batch.
 3. **Gates** (`promote` only):
-   - Dependency closure: every hard prerequisite of a member's earliest
-     unfinished phase is in `ready/`, `.done/`, or the batch, recorded in
-     `blocked-by:` (or legacy `related: <stem>: prerequisite` / prerequisite
-     `parent:`). Otherwise → report `blocked` naming the blocking stem.
+   - Dependency closure: every frontmatter `blocked-by:` edge on each member,
+     including phase-scoped edges, must resolve to `ready/`, `.done/`, or the
+     batch. Any hard landing prerequisite declared only in `related:` or
+     `parent:` must also be recorded in `blocked-by:` so dispatch-time gating
+     protects it. If either check fails → report `blocked` naming the blocking
+     stem.
    - Approved visual reference → linked by path, with verification comparing a
      result capture side by side; else fix the ticket.
 4. **Review:**
@@ -150,14 +153,16 @@ fallback, or start a native prompt with
      Several → **Batch design review** below, completeness per ticket.
    - Fix `autonomous` issues unless a policy decision is needed; queue those and
      every `missing` issue, then return to step 2.
-   - After fixes → delta design review; rerun completeness only when sections or
-     relations cited by its verdict changed.
+   - After fixes → rerun design review with prior findings, or delta design
+     review for a batch; rerun completeness only when sections or relations
+     cited by its verdict changed.
    - Verdicts current → `{{.McpNamespace}}/tickets.sage_stamp` per ticket
-     (`combined` when both stages have current verdicts, else the reviewed stage
-     alone). Stamp only a reviewed body.
+     (`combined` when both stages have current verdicts — a retained
+     completeness verdict whose cited sections are unchanged counts — else the
+     reviewed stage alone). Stamp only a reviewed body.
    - `revise`: design stage only regardless of posture, one size above the
      worker's tier (`xlarge` stays `xlarge`). If the gate resolves design
-     `skipped`, spawn `ticket-reviewer-design` directly and stamp nothing;
+     `skipped`, spawn `ticket-reviewer-design:<size>` at that size and stamp nothing;
      otherwise stamp design.
 5. Report `awaiting-confirmation`.
 6. **On `confirm`:**
@@ -185,7 +190,8 @@ fallback, or start a native prompt with
   context-only members), `previously_passed_stems`, and the prior report. A
   reversal of a passed ticket must cite the changed ticket/relation and
   invalidated premise, else the pass stands. Unrelated new concerns →
-  `follow_ups:` without changing verdicts.
+  `follow_ups:` without changing verdicts. Carry unresolved findings into the
+  next delta's prior report.
 
 ## Stops
 

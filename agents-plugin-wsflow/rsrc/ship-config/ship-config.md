@@ -17,23 +17,19 @@ Write a ship config for a project that has none.
 
 ## Template
 
-List executable sections in the order `ship-handler` should run them (`Publish`
-and `Post-ship` are lead-owned and never run by `ship-handler`):
+`ship-handler` executes non-publish sections in canonical release order:
+Pre-flight → Version derivation → Release Branch Cut/Merge → Version bump commit
+→ Tag → Build, running each section's commands as written. `Publish` and
+`Post-ship` are lead-owned.
 
 ```markdown
 # Ship: <proj>
 
-## Version Strategy
-<how the version is derived or bumped - specific enough that no judgment is needed at ship time>
-
 ## Pre-flight
 - <check command>
 
-## Build
-- <build or package command>
-
-## Publish
-- <publish command and target>
+## Version Strategy
+<how the version is derived or bumped - specific enough that no judgment is needed at ship time>
 
 ## Release Branch
 <!-- optional; makes every gated release a cut-point release -->
@@ -45,6 +41,12 @@ and `Post-ship` are lead-owned and never run by `ship-handler`):
 ## Tag
 Format: `<prefix><version>` (e.g. `v1.2.3` or `proj-2024.04.19`)
 Push: yes
+
+## Build
+- <build or package command>
+
+## Publish
+- <publish command and target>
 
 ## Post-ship
 - <optional post-ship steps>
