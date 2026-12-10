@@ -172,7 +172,12 @@
       input.order.forEach(function (name) {
         var section = anchorNode("t:" + name);
         if (!section) { boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return; }
-        if (section.hasAttribute("data-wb-virtual")) { boardJsonStats.slowReasons.virtual++; unpatched[name] = true; fallback = true; return; }
+        if (section.hasAttribute("data-wb-virtual")) {
+          // The placeholder still proves its unchanged canonical bytes. Leave
+          // its detached history and frame lifecycle with the virtual store.
+          if (section.getAttribute("data-th") === input.hashes[name]) { boardSeen["t:" + name] = input.hashes[name]; return; }
+          boardJsonStats.slowReasons.virtual++; unpatched[name] = true; fallback = true; return;
+        }
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
         var result = boardJsonCtrl.patchTopic(section, name);

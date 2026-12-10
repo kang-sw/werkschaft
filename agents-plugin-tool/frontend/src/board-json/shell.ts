@@ -20,6 +20,7 @@ export function shellChanges<T extends ShellRoot>(previous: readonly T[], next: 
 
 function shellKey(node: Element): string | null {
   if (node.matches("template[data-history-topic]")) return "history:" + node.getAttribute("data-history-topic");
+  if (node.matches("template[data-history-images]")) return "history-images";
   if (node.matches("button.closed-more")) return "closed";
   if (node.matches(".reply")) return "reply";
   return null;
@@ -51,6 +52,14 @@ export function patchBoardShell(
   for (const entry of changes.removed) live.get(entry.key)?.remove();
   for (const entry of changes.changed) {
     const old = live.get(entry.key);
+    if (old && entry.key === "history-images") {
+      for (const name of ["data-history-images", "data-board-incarnation"]) {
+        const value = entry.node.getAttribute(name);
+        if (value === null) old.removeAttribute(name);
+        else old.setAttribute(name, value);
+      }
+      continue;
+    }
     // A closed-more root becomes a nested fetched page after pagination. Keep
     // the committed prefix and advance its tail relative to the new cap.
     const pages = entry.key === "closed" ? Array.from(root.children).filter(node => node.matches(".closed-page")) : [];
