@@ -142,8 +142,8 @@ func mailboxAddressString(addr wsmailbox.Address) string {
 
 // deliverMailboxCopy enqueues one ordinary envelope carrying content for
 // addr, stamped for that route, and records it in the sender's history. It
-// is one store transaction, so a failed copy changes nothing and a fan-out's
-// other copies are unaffected by it.
+// commits local delivery and history together. Remote sends succeed before
+// local history is committed; fan-out copies remain independent.
 func (s *Server) deliverMailboxCopy(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, addr wsmailbox.Address, content, now string) (mailboxDelivery, error) {
 	var targetPath string
 	var targetErr error
@@ -191,6 +191,15 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	envelope := wsmailbox.Envelope{From: from, ReplyTo: replyTo, Content: content, SentAt: now}
 	sent := []mailboxHistoryEntry{{Direction: mailboxHistorySent, Counterparty: counterparty, Body: envelope.Content}}
 
+	var transfer wsremote.AttachSendResult
+	if addr.Kind == wsmailbox.RemotePeer {
+		// Send before publishing history, without holding the mailbox mutex.
+		var err error
+		transfer, err = s.sendRemoteAttachments(sessionKey, entry, counterparty, remoteReplyContent(content))
+		if err != nil {
+			return mailboxDelivery{}, err
+		}
+	}
 	var historyNames []string
 	var hold *wsagent.CollectionMailHold
 	werr := s.mailboxPaths().Store().Update("send", func(tx *wsmailbox.Tx) error {
@@ -224,15 +233,6 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	})
 	if werr != nil {
 		return mailboxDelivery{}, werr
-	}
-	var transfer wsremote.AttachSendResult
-	if addr.Kind == wsmailbox.RemotePeer {
-		// Store.Update has released its mutex before the sidecar writes.
-		var err error
-		transfer, err = s.sendRemoteAttachments(sessionKey, entry, counterparty, remoteReplyContent(content))
-		if err != nil {
-			return mailboxDelivery{}, err
-		}
 	}
 	if addr.Kind == wsmailbox.AddressReplyID {
 		if runner, ok := s.agents.(interface{ DrainDeadBindingMail(string) }); ok {

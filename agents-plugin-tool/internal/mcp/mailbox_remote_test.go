@@ -360,6 +360,7 @@ type mailboxReadingRemoteHooks struct {
 	store      wsmailbox.Store
 	calls      []string
 	claimError bool
+	sendError  error
 }
 
 func (h *mailboxReadingRemoteHooks) read() error { _, err := h.store.LoadReply(); return err }
@@ -372,6 +373,9 @@ func (h *mailboxReadingRemoteHooks) ValidatePeer(session, handle string) (wsremo
 }
 func (h *mailboxReadingRemoteHooks) SendReply(session, handle, content string) error {
 	h.calls = append(h.calls, "reply")
+	if h.sendError != nil {
+		return h.sendError
+	}
 	if err := h.read(); err != nil {
 		return err
 	}
@@ -470,5 +474,35 @@ func TestRemoteSendReplyContentHeaders(t *testing.T) {
 		if got := remoteReplyContent(body); got != "hello\nworld" {
 			t.Fatalf("%q", got)
 		}
+	}
+}
+
+func TestMailboxRemoteSendFailureLeavesNoHistory(t *testing.T) {
+	for _, reason := range []string{"transport unavailable", "mesh_unavailable", "peer_unsupported: Office-PC"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
+			_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
+			before, err := f.store.History(f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hooks := &mailboxReadingRemoteHooks{PeerHooks: f.remote, store: f.store, sendError: errors.New(reason)}
+			f.server.remotePeers = hooks
+			resp := f.server.handleMailboxSend(json.RawMessage("3"), map[string]any{"session_key": f.key, "to": admit.Handle, "content": "failed"})
+			raw, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"isError":true`) || !strings.Contains(string(raw), reason) {
+				t.Fatalf("response: %s", raw)
+			}
+			after, err := f.store.History(f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("failed send changed history: %+v", after)
+			}
+		})
 	}
 }

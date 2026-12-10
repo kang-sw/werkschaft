@@ -860,8 +860,8 @@ func TestRoomFanoutUnsupportedHostLabel(t *testing.T) {
 	if err := f.s.UpsertRoomManifest("slot-one", m2); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.SendReply("alpha", h, "all skipped"); err != nil {
-		t.Fatal(err)
+	if err := f.s.SendReply("alpha", h, "all skipped"); err == nil || !strings.Contains(err.Error(), "Lab-Box") || !strings.Contains(err.Error(), "Office-PC") {
+		t.Fatalf("expected skipped peer error, got %v", err)
 	}
 	if len(f.roomMeshEvents(t)[rfHostB]) != 1 || len(f.mb.deliveriesFor("beta")) != 1 {
 		t.Fatal("all-skipped send delivered unexpectedly")
@@ -1009,4 +1009,27 @@ func TestRoomFanoutReplyHandleRoutingVsOneToOne(t *testing.T) {
 		t.Fatal("refused RoomClientID handle wrote mesh row")
 	}
 	assertNoRoomClientOutbox(t, f.s)
+}
+
+func TestRoomFanoutPureRemoteMeshUnavailable(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	f.bindAll("alpha")
+	m := rfManifest("room:disabled", "Disabled", 1, 12,
+		RoomMember{rfHostA, "alpha", "Alpha", false},
+		RoomMember{rfHostB, "gamma", "Gamma", false})
+	if err := f.s.UpsertRoomManifest("slot-one", m); err != nil {
+		t.Fatal(err)
+	}
+	h := f.browserGroupHandle("dev-one", m.ConvID, "alpha", "seed-disabled", "hi")
+	f.s.SetMeshGate(nil)
+	if err := f.s.SendReply("alpha", h, "undelivered"); err == nil || !strings.Contains(err.Error(), RoomStopMeshUnavailable) {
+		t.Fatalf("expected mesh_unavailable, got %v", err)
+	}
+	if len(f.roomMeshEvents(t)[rfHostB]) != 0 {
+		t.Fatal("unexpected remote outbox event")
+	}
+	syncs := f.roomSyncEvents(t, "dev-one")
+	if len(syncs) != 1 || !syncs[0].ForwardingStopped || syncs[0].StopReason != RoomStopMeshUnavailable {
+		t.Fatalf("stopped outcome missing: %+v", syncs)
+	}
 }

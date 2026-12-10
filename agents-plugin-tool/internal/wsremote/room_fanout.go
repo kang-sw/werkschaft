@@ -269,6 +269,15 @@ func (s *Store) sendRoomEventLocked(p PeerRecord, text, kind string, attachments
 	for _, edge := range observed {
 		detector.Record(edge, loopText)
 	}
+	// Async attachment release retains its sender-notice outcome contract.
+	if attachments == nil && len(pending) == 0 && len(meshRows) == 0 {
+		switch reason {
+		case RoomStopMeshUnavailable:
+			return refusal(PeerUnavailable, "room send stopped: "+reason+"; enable agent mesh on this server")
+		case RoomStopPeerUnsupported:
+			return refusal(PeerUnavailable, "room send stopped: "+reason+"; check mesh access and daemon room support on peers: "+strings.Join(skipped, ", "))
+		}
+	}
 	return nil
 }
 
