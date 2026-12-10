@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cf444d08b5eeeec0
 sage-review-completeness-reviewed: cf444d08b5eeeec0
+completed: 2026-12-10
 ---
 
 # Bidirectional Cross-Harness Switching for Werk (`ProcessDurable`)
