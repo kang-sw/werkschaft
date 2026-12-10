@@ -796,7 +796,7 @@ title: Risk fixture
 // ---------------------------------------------------------------------------
 
 // spawnIdiomSites are the real playbooks that substitute {{.SpawnIdiom}}.
-var spawnIdiomSites = []string{"lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample"}
+var spawnIdiomSites = []string{"lead-mockup", "lead-coauthor-paged-document", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample"}
 
 // wantClaudeSpawnIdiom is the hardcoded Claude SpawnIdiom per namespace, so a
 // wrong claudeSpawnIdiom cannot agree with itself in a derived assertion.
