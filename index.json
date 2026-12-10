@@ -610,7 +610,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T12:24:37Z"
+        "touched_at": "2026-12-10T12:26:41Z",
+        "impl": {
+          "branch": "impl/develop/boned-shy-fever"
+        }
       }
     },
     "261210-feat-preview-card-region-capture-and-dom-lineage": {
