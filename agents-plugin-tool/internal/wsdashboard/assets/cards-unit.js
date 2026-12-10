@@ -514,20 +514,27 @@
   };
   // actions sets the kind's own header buttons: [{icon, title, run, cls}]
   // (cls: an optional class of the kind's own), and returns them in order,
-  // for a kind that updates a button's state.
+  // for a kind that updates a button's state. A node passed again stays
+  // attached (focus, hover and pointer state survive header rebuilds).
   Card.prototype.actions = function (list) {
     var c = this;
-    c.acts.textContent = "";
-    return (list || []).map(function (a) {
-      if (a && a.nodeType === 1) {
-        c.acts.appendChild(a);
-        return a;
-      }
+    var nodes = (list || []).map(function (a) {
+      if (a && a.nodeType === 1) return a;
       var b = ibtn(a.cls || "", a.icon, a.title);
       b.addEventListener("click", function () { a.run(c); });
-      c.acts.appendChild(b);
       return b;
     });
+    for (var n = c.acts.firstChild; n;) {
+      var next = n.nextSibling;
+      if (nodes.indexOf(n) < 0) c.acts.removeChild(n);
+      n = next;
+    }
+    var ref = c.acts.firstChild;
+    nodes.forEach(function (b) {
+      if (b === ref) ref = ref.nextSibling;
+      else c.acts.insertBefore(b, ref);
+    });
+    return nodes;
   };
   Card.prototype.save = function () { if (!this.disposed) persist(); };
   Card.prototype.sized = function () { if (!this.disposed) { viewSized(this); } };

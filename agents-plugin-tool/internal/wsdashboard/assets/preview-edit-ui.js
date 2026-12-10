@@ -115,6 +115,7 @@
     cl.toggle("pv-is-view-only", !!(st.showEye && st.viewOnly));
     cl.toggle("pv-is-editing", !!(st.showEye && !st.viewOnly));
     cl.toggle("pv-is-dirty", isCardDirty(st));
+    trackSync(st.card);
   }
   function syncBodyTabIndex(st) {
     if (!st || !st.card || !st.card.body) return;
@@ -225,13 +226,14 @@
     if (reason === "relock") return wsT("js.preview.edit.guard.relock");
     if (reason === "reload") return wsT("js.preview.edit.guard.reload");
     if (reason === "replace") return wsT("js.preview.edit.guard.replace");
+    if (reason === "track") return wsT("js.preview.edit.guard.track");
     return wsT("js.preview.edit.guard.close");
   }
   function renderBanners(st) {
     if (!st || !st.bannerSlot) return;
     var slot = st.bannerSlot;
     slot.textContent = "";
-    var hasAny = false;
+    var hasAny = trackBanner(st, slot);
 
     if (st.guard) {
       hasAny = true;
@@ -249,7 +251,8 @@
       top.appendChild(copy);
 
       var acts = mk("div", "pv-banner-acts");
-      var bSave = mk("button", "pv-bact primary", wsT("js.preview.edit.guard.save"));
+      var forTrack = g.reason === "track";
+      var bSave = mk("button", forTrack ? "pv-bact ok" : "pv-bact primary", wsT(forTrack ? "js.preview.track.guard.save" : "js.preview.edit.guard.save"));
       bSave.type = "button";
       bSave.setAttribute("data-pv-guard", "save");
       bSave.disabled = !!st.saving;
@@ -261,7 +264,7 @@
         saveDraft(st.card, { _pendingResolve: resolveFn });
       });
 
-      var bDiscard = mk("button", "pv-bact danger", wsT("js.preview.edit.guard.discard"));
+      var bDiscard = mk("button", "pv-bact danger", wsT(forTrack ? "js.preview.track.guard.discard" : "js.preview.edit.guard.discard"));
       bDiscard.type = "button";
       bDiscard.setAttribute("data-pv-guard", "discard");
       bDiscard.addEventListener("click", function () {
