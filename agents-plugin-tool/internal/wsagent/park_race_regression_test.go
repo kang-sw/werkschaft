@@ -443,6 +443,7 @@ func TestExpiryAbortsOnSameSecondCompletedTurn(t *testing.T) {
 	h, _ = agentHarness(t, func(o *Options) {
 		o.Now = clk.Now
 		o.ChildWaitingDays = 2
+		o.heartbeat = time.Hour
 		o.beforeExpiryCascade = func(id string) {
 			if id == rootID && ranOnce.CompareAndSwap(false, true) {
 				n := h.backend.startCount()
