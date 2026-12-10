@@ -155,6 +155,7 @@ func projectionDigest(rec Record) [sha256.Size]byte {
 // only after it commits. Without a bound metadata store there is no
 // transaction spanning both tables, so the move is refused.
 func (r *Runner) transferAgentRecord(dir string, rec Record) error {
+	defer r.forgetColdApprovalParent(rec.ReplyID)
 	if r.meta == nil {
 		return ErrHarnessUnsupported
 	}

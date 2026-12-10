@@ -777,3 +777,41 @@ func TestSwitchHarnessDurableTargetSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchHarnessDurableInvalidatesColdApprovalParent(t *testing.T) {
+	for _, sourceWerk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("werk_source=%v", sourceWerk), func(t *testing.T) {
+			env, _, _ := newDurableSwitchEnv(t)
+			id, c, target := durableSwitchSource(t, env, sourceWerk)
+			r := env.runner
+			before := c.record()
+			staleProfile := &Profile{Backend: before.Backend}
+			// Seed at the transfer boundary: source retirement can itself
+			// persist a record and invalidate an earlier cache entry.
+			c.do(func() {
+				c.onPersistRecord = func(Record) error {
+					r.coldApproval.mu.Lock()
+					r.coldApproval.entries = map[string]coldApprovalParent{
+						id: {rec: before, def: staleProfile, ok: true},
+					}
+					r.coldApproval.mu.Unlock()
+					return nil
+				}
+			})
+			if err := r.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() { c.onPersistRecord = nil })
+			r.coldApproval.mu.Lock()
+			_, retained := r.coldApproval.entries[id]
+			r.coldApproval.mu.Unlock()
+			if retained {
+				t.Fatal("harness transfer retained stale cold approval inputs")
+			}
+			got, def, ok := r.coldApprovalParent(id)
+			if !ok || got.Backend != target || def == staleProfile {
+				t.Fatalf("cold approval lookup did not reload target: found=%v backend=%q", ok, got.Backend)
+			}
+		})
+	}
+}
