@@ -68,7 +68,7 @@ declare namespace ws {
      * Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Read-only board sweep; prefer over whiteboard.query for broad searches.
+     * @brief Read-only broad board searches; prefer over whiteboard.query.
      */
     function explore(args: {
       /**
