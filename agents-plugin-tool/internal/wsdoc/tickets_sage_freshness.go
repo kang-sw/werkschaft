@@ -74,7 +74,7 @@ func sageReviewFreshnessCheck(env []string, root, ticketRel string, stages []str
 	if err != nil {
 		return sageReviewFreshness{}, nil
 	}
-	currentClean := normalizeTicketForSageFreshness(string(currentRaw))
+	currentClean := normalizeTicketForSageFreshness(sageNormalizeLineEndings(string(currentRaw)))
 	currentDigest := sageReviewBodyDigest(string(currentRaw))
 	currentFullDigest := sageReviewFullBodyDigest(string(currentRaw))
 	currentFM := frontmatterFromText(string(currentRaw))
@@ -140,7 +140,7 @@ func sageLegacyStampOnlyGainedResults(env []string, root, ticketRel, recorded, c
 		if err != nil || sageReviewFullBodyDigest(string(raw)) != recorded {
 			continue
 		}
-		if normalizeTicketForSageFreshness(string(raw)) == currentClean {
+		if normalizeTicketForSageFreshness(sageNormalizeLineEndings(string(raw))) == currentClean {
 			return true
 		}
 	}
@@ -172,7 +172,7 @@ func sageReviewStageBaseline(env []string, root, ticketRel, stage string) (commi
 			current = completeness
 		}
 		postures[i] = current
-		raws[i] = string(raw)
+		raws[i] = sageNormalizeLineEndings(string(raw))
 		have[i] = true
 	}
 
@@ -377,16 +377,29 @@ func sageHeading(line string) (int, string, bool) {
 // truncated to a fixed 16-hex-char prefix. Shared by the write path
 // (tickets_sage.go, on every completed stamp) and the freshness read path
 // (sageReviewFreshnessCheck's primary digest comparison) so both agree on
-// what "the digest" means.
+// what "the digest" means. Line endings are normalized to LF first, so an
+// already-LF ticket digests exactly as before (T0 transparent) and a CRLF or
+// mixed-ending working file matches its LF staged blob instead of falsely
+// reading stale.
 func sageReviewBodyDigest(text string) string {
-	return sageDigestOf(normalizeTicketForSageFreshness(text))
+	return sageDigestOf(normalizeTicketForSageFreshness(sageNormalizeLineEndings(text)))
 }
 
 // sageReviewFullBodyDigest digests the whole body below the frontmatter,
 // Result sections included: the digest older binaries wrote. The read side
 // accepts it next to the stripped digest so existing stamps stay fresh.
 func sageReviewFullBodyDigest(text string) string {
-	return sageDigestOf(ticketBodyBelowFrontmatter(text))
+	return sageDigestOf(ticketBodyBelowFrontmatter(sageNormalizeLineEndings(text)))
+}
+
+// sageNormalizeLineEndings converts CRLF line endings to LF so that neither
+// digests nor body comparisons depend on the platform's line endings. This
+// mirrors the LF normalization Git performs when staging text files, so a
+// CRLF or mixed-ending working-tree ticket digests identically to the LF blob
+// that `git show :path` returns. A stray CR is left untouched: Git leaves it
+// untouched too, so stripping it here would diverge from the staged blob.
+func sageNormalizeLineEndings(text string) string {
+	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
 func sageDigestOf(body string) string {

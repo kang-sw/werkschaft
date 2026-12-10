@@ -1958,3 +1958,109 @@ func TestSageFreshnessLegacyStampSurvivesLaterResultAppend(t *testing.T) {
 	}
 	check(1, "stamp matching no committed body")
 }
+
+// The sage digest must not depend on the ticket file's line endings: the same
+// content digests identically whether it carries LF, CRLF or mixed CRLF/LF
+// endings, and an already-LF ticket digests exactly as it did before line
+// ending normalization existed (T0 transparent - existing valid stamps keep
+// reading fresh). A real body edit still changes the digest.
+func TestSageDigestLineEndingInvariant(t *testing.T) {
+	lf := "---\n---\nalpha.\nbeta.\n"
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	// Mixed: convert a single line ending to CRLF, leave the rest LF.
+	mixed := strings.Replace(lf, "alpha.\n", "alpha.\r\n", 1)
+
+	for name, fn := range map[string]func(string) string{
+		"body": sageReviewBodyDigest,
+		"full": sageReviewFullBodyDigest,
+	} {
+		want := fn(lf)
+		if got := fn(crlf); got != want {
+			t.Errorf("%s digest: CRLF = %q, want LF %q", name, got, want)
+		}
+		if got := fn(mixed); got != want {
+			t.Errorf("%s digest: mixed = %q, want LF %q", name, got, want)
+		}
+	}
+
+	// T0: normalization is the identity on LF-only text, so the LF digest is
+	// byte-for-byte what the pre-normalization code produced.
+	if got := sageNormalizeLineEndings(lf); got != lf {
+		t.Errorf("sageNormalizeLineEndings altered LF-only text (T0 violation): %q", got)
+	}
+
+	// A real body edit still invalidates the digest, across ending styles.
+	editedLF := strings.Replace(lf, "alpha.", "alpha edited.", 1)
+	editedCRLF := strings.ReplaceAll(editedLF, "\n", "\r\n")
+	if sageReviewBodyDigest(editedLF) == sageReviewBodyDigest(lf) {
+		t.Error("a real plan edit must change the LF digest")
+	}
+	if sageReviewBodyDigest(editedCRLF) == sageReviewBodyDigest(crlf) {
+		t.Error("a real plan edit must change the CRLF digest")
+	}
+	if sageReviewBodyDigest(editedCRLF) != sageReviewBodyDigest(editedLF) {
+		t.Error("edited LF and CRLF digests must still match")
+	}
+}
+
+// Mirrors the dogfood false-positive staleness: a Windows working tree holds a
+// CRLF ticket, sage_stamp digests it, tickets.move stages it (Git normalizes
+// the blob to LF), then tickets.verify reads `git show :path`. The stamp must
+// read fresh against the LF blob instead of warning stale; a real edit still
+// goes stale.
+func TestSageFreshnessCrlfStampReadsFreshAgainstLfBlob(t *testing.T) {
+	root := t.TempDir()
+	stem := "260101-epic-crlfstamp"
+	rel := "ai-docs/tickets/todo/" + stem + ".md"
+	path := writeSageTicket(t, root, stem, nil)
+	initSageFreshnessRepo(t, root)
+	// Staging-side LF normalization, like the repo that produced the false stale.
+	runGit(t, root, "config", "core.autocrlf", "input")
+	commitSageFreshnessRepo(t, root, "initial")
+
+	// A Windows editor left CRLF endings in the working tree.
+	crlf := strings.ReplaceAll(readFileString(t, path), "\n", "\r\n")
+	if err := os.WriteFile(path, []byte(crlf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// sage_stamp digests the CRLF working tree and records it.
+	if _, err := SageRecord(root, SageRecordOptions{
+		TicketStem: stem, Stage: "design", Today: "2026-07-29",
+		Verdicts: []SageVerdict{{Reviewer: "design", Verdict: "pass"}},
+	}); err != nil {
+		t.Fatalf("SageRecord: %v", err)
+	}
+	// Non-vacuity guard: the stamp must be written and parseable, or the
+	// freshness check below would read fresh with nothing recorded.
+	if recorded, _ := frontmatterFromText(readFileString(t, path))["sage-review-design-reviewed"].(string); strings.TrimSpace(recorded) == "" {
+		t.Fatal("SageRecord left no parseable sage-review-design-reviewed stamp")
+	}
+	// tickets.move stages the file; Git normalizes the staged blob to LF.
+	runGit(t, root, "add", "-A")
+
+	// verify reads the staged LF blob; the CRLF stamp must read fresh.
+	f, err := sageReviewFreshnessCheck(nil, root, rel, []string{"design"})
+	if err != nil || len(f.Stages) != 0 {
+		t.Fatalf("CRLF stamp vs LF staged blob: freshness = %+v, err = %v, want fresh", f, err)
+	}
+
+	// A real body edit still goes stale across the line endings. Derive the
+	// edit from the stamped working-tree file so the stamp survives; editing
+	// the pre-stamp snapshot instead would silently drop the stamp field and
+	// the check would fall to the legacy baseline path, reading fresh either
+	// way.
+	stamped := readFileString(t, path)
+	edited := strings.Replace(stamped, "Body text.", "Body text edited.", 1)
+	if edited == stamped {
+		t.Fatal("test anchor missing: 'Body text.' not found in the stamped ticket")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "-A")
+	f, err = sageReviewFreshnessCheck(nil, root, rel, []string{"design"})
+	if err != nil || len(f.Stages) != 1 {
+		t.Fatalf("body edit after CRLF stamp: freshness = %+v, err = %v, want stale", f, err)
+	}
+}
