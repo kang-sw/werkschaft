@@ -486,7 +486,14 @@
       "registered_at": "2026-12-06T03:36:58Z"
     },
     "261206-feat-companion-body-asset-director-and-pop-command": {
-      "registered_at": "2026-12-06T13:57:05Z"
+      "registered_at": "2026-12-06T13:57:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T09:41:42Z"
+      }
     },
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
       "registered_at": "2026-12-06T06:29:48Z"
