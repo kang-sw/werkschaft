@@ -32,6 +32,11 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
+	for _, field := range []string{"max_bytes", "timeout_sec"} {
+		if props[field].(map[string]string)["type"] != "integer" {
+			t.Fatalf("%s must be integer", field)
+		}
+	}
 	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
@@ -374,6 +379,21 @@ func TestExecLockedLegacyLaneTolerance(t *testing.T) {
 		out = doResponseText(resp)
 		if responseIsError(resp) || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
 			t.Fatalf("do lane %v: %s", lane, out)
+		}
+	}
+}
+
+func TestExecLockedFetchErrorFormatting(t *testing.T) {
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{EndedAt: 1, LockDomain: "domain", LockNotice: "stored notice", LockOutcome: wslock.OutcomeFail}, FetchStatus: &wslock.FetchStatus{State: wslock.FetchFailed, Error: "transport broke"}}
+	for _, failure := range []string{"transport broke", ""} {
+		v.FetchStatus.Error = failure
+		for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+			if !strings.Contains(out, "lock_notice: stored notice\n") || strings.Contains(out, "fetch_error:") != (failure != "") {
+				t.Fatalf("metadata: %s", out)
+			}
+			if failure != "" && !strings.Contains(out, "fetch_error: transport broke\nlock_notice: stored notice\n") {
+				t.Fatalf("line order: %s", out)
+			}
 		}
 	}
 }
