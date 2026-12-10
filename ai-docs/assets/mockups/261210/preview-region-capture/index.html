@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>미리보기 카드 영역 캡처 · 메모 멘션 · HTML DOM 계보</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <!-- Top scenario switcher bar -->
+    <header class="mk-topbar">
+      <div class="mk-brand">
+        <span class="mk-brand-dot" aria-hidden="true"></span>
+        <div class="mk-brand-txt">
+          <h1>미리보기 카드 영역 캡처 · 메모 멘션 · DOM 계보</h1>
+          <p class="mk-sub">카메라 버튼으로 영역을 드래그·리사이즈해 메모와 DOM 계보를 대화 입력창에 첨부합니다.</p>
+        </div>
+      </div>
+
+      <nav class="mk-tabs" role="tablist" aria-label="시나리오 전환">
+        <button type="button" class="mk-tab" role="tab" id="tab-html-electron" data-scenario="html-electron" aria-selected="true">
+          <span class="mk-tab-dot is-ok" aria-hidden="true"></span>
+          <span>HTML 카드 (Electron)</span>
+        </button>
+        <button type="button" class="mk-tab" role="tab" id="tab-html-browser" data-scenario="html-browser" aria-selected="false">
+          <span class="mk-tab-dot is-warn" aria-hidden="true"></span>
+          <span>HTML 카드 (일반 브라우저 폴백)</span>
+        </button>
+        <button type="button" class="mk-tab" role="tab" id="tab-image-canvas" data-scenario="image-canvas" aria-selected="false">
+          <span class="mk-tab-dot is-primary" aria-hidden="true"></span>
+          <span>이미지 카드 (공통 &lt;canvas&gt;)</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main workspace split: Preview Card (left) + Chat Composer Preview (right) -->
+    <main class="mk-stage">
+      <!-- Left column: Werkschaft File Preview Card -->
+      <section class="mk-card-col" aria-label="파일 미리보기 카드">
+        <div class="mk-col-head">
+          <span class="mk-section-lbl">보드 미리보기 카드</span>
+          <div class="mk-quick-hints">
+            <button type="button" class="mk-ghost-btn" id="btn-demo-capture" title="카메라 캡처 모드를 켜고 추천 영역을 바로 선택합니다">
+              <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                <circle cx="12" cy="13" r="3"/>
+              </svg>
+              <span>빠른 영역 시연</span>
+            </button>
+            <span class="mk-env-pill" id="env-status-pill">Electron · 픽셀+DOM 캡처</span>
+          </div>
+        </div>
+
+        <article class="bcard" id="preview-card" data-kind="preview" data-size="base">
+          <div class="bc-in">
+            <!-- Card header modeled after cards-unit.js + preview.js -->
+            <header class="bc-hd">
+              <span class="bc-ic" id="card-icon" aria-hidden="true"></span>
+              <span class="bc-nm" id="card-filename">ops-overview.html</span>
+              <span class="bc-sub" id="card-filepath" title="D:/Workspace/Repos/devenv/ai-docs/assets/mockups/261210/ops-overview.html">D:/Workspace/Repos/devenv/ai-docs/assets/mockups/261210/ops-overview.html</span>
+              <span class="bc-kind" id="card-kind-badge">HTML 프레임</span>
+
+              <!-- preview.js action bar -->
+              <span class="bc-acts">
+                <button type="button" class="ibtn" id="btn-refresh" title="미리보기 새로고침" aria-label="미리보기 새로고침">
+                  <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <polyline points="21 3 21 9 15 9"/>
+                  </svg>
+                </button>
+                <button type="button" class="ibtn pv-cam" id="btn-camera" title="영역 캡처 (카메라)" aria-label="영역 캡처 (카메라)" aria-pressed="false">
+                  <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                    <circle cx="12" cy="13" r="3"/>
+                  </svg>
+                </button>
+              </span>
+
+              <!-- Standard cards-unit.js card controls -->
+              <button type="button" class="ibtn bc-pin" id="btn-pin" title="카드 고정" aria-label="카드 고정" aria-pressed="false">
+                <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 17v5"/>
+                  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                </svg>
+              </button>
+              <button type="button" class="ibtn bc-fold" id="btn-fold" title="카드 접기/펼치기" aria-label="카드 접기/펼치기" aria-expanded="true">
+                <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <button type="button" class="ibtn bc-close" id="btn-close" title="미리보기 닫기" aria-label="미리보기 닫기">
+                <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </header>
+
+            <div class="bc-folded" id="card-folded-summary"></div>
+
+            <!-- Card body -->
+            <div class="bc-body" id="card-body">
+              <!-- HTML Sandbox View -->
+              <div class="pv-sand" id="html-view">
+                <div class="pv-cap">
+                  <span class="pv-cap-txt" id="pv-cap-label">샌드박스 HTML 미리보기 · 실시간 DOM 계보 추적 활성</span>
+                  <span class="pv-cap-right">
+                    <span class="pv-env-badge" id="pv-env-badge">Electron</span>
+                    <span class="d-zoom-grp" role="group" aria-label="배율">
+                      <button type="button" class="ibtn d-zoom-btn" id="zoom-out" title="축소" aria-label="축소">
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                      </button>
+                      <button type="button" class="d-zoom-pct" id="zoom-reset" title="100%로 초기화">100%</button>
+                      <button type="button" class="ibtn d-zoom-btn" id="zoom-in" title="확대" aria-label="확대">
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                      </button>
+                    </span>
+                  </span>
+                </div>
+
+                <!-- Sample interactive HTML document stage -->
+                <div class="pv-sand-stage" id="html-stage">
+                  <div class="sample-doc" id="sample-html-doc">
+                    <header class="sdoc-header" id="ops-header" data-node-label="상단 헤더 바">
+                      <div class="sdoc-title-grp">
+                        <span class="sdoc-logo" aria-hidden="true">W</span>
+                        <div class="sdoc-titles">
+                          <h2 class="sdoc-h2" id="ops-title">실시간 파이프라인 관제 보드</h2>
+                          <span class="sdoc-subtitle" id="ops-meta">클러스터 kr-seoul-01 · v0.55.5-dev</span>
+                        </div>
+                      </div>
+                      <div class="sdoc-actions" id="ops-toolbar">
+                        <button type="button" class="sdoc-btn is-secondary" id="btn-sync-check">상태 동기화</button>
+                        <button type="button" class="sdoc-btn is-primary" id="btn-deploy-approve">배포 승인</button>
+                      </div>
+                    </header>
+
+                    <section class="sdoc-kpi-grid" id="kpi-grid" aria-label="핵심 지표">
+                      <article class="sdoc-kpi" id="kpi-latency">
+                        <span class="sdoc-kpi-lbl">응답 지연 p95</span>
+                        <strong class="sdoc-kpi-val">142 ms</strong>
+                        <span class="sdoc-kpi-delta is-warn">+18 ms (임계 주의)</span>
+                      </article>
+                      <article class="sdoc-kpi" id="kpi-throughput">
+                        <span class="sdoc-kpi-lbl">초당 처리량</span>
+                        <strong class="sdoc-kpi-val">3,840 rps</strong>
+                        <span class="sdoc-kpi-delta is-ok">+6.4% 정상</span>
+                      </article>
+                      <article class="sdoc-kpi" id="kpi-errors">
+                        <span class="sdoc-kpi-lbl">오류율 (5m)</span>
+                        <strong class="sdoc-kpi-val">0.42%</strong>
+                        <span class="sdoc-kpi-delta is-fail">재시도 14건</span>
+                      </article>
+                    </section>
+
+                    <section class="sdoc-table-card" id="service-table-card">
+                      <div class="sdoc-table-head">
+                        <h3 class="sdoc-h3" id="service-table-title">서비스 배포 현황</h3>
+                        <span class="sdoc-pill" id="service-filter-pill">전체 3개 노드</span>
+                      </div>
+                      <table class="sdoc-table" id="service-table">
+                        <thead>
+                          <tr>
+                            <th>서비스</th>
+                            <th>리전</th>
+                            <th>상태</th>
+                            <th>응답</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr id="row-api-gateway">
+                            <td class="mono">api-gateway</td>
+                            <td>seoul-a</td>
+                            <td><span class="sdoc-badge is-warn">지연 경고</span></td>
+                            <td class="mono">142 ms</td>
+                          </tr>
+                          <tr id="row-render-worker">
+                            <td class="mono">render-worker</td>
+                            <td>seoul-b</td>
+                            <td><span class="sdoc-badge is-ok">정상 가동</span></td>
+                            <td class="mono">28 ms</td>
+                          </tr>
+                          <tr id="row-capture-bridge">
+                            <td class="mono">capture-bridge</td>
+                            <td>seoul-a</td>
+                            <td><span class="sdoc-badge is-primary">대기열 2</span></td>
+                            <td class="mono">64 ms</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </section>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Image Canvas View -->
+              <div class="pv-img" id="image-view" hidden>
+                <div class="pv-img-stage" id="image-stage">
+                  <canvas id="source-image-canvas" width="760" height="470" aria-label="아키텍처 다이어그램 이미지 미리보기"></canvas>
+                </div>
+              </div>
+
+              <!-- Interactive Capture Overlay (mounts over active card body stage) -->
+              <div class="cap-overlay" id="capture-overlay" hidden>
+                <div class="cap-hint-banner" id="cap-hint-banner">
+                  <span class="cap-hint-dot" aria-hidden="true"></span>
+                  <span>영역을 드래그해 선택하세요 · Esc 취소</span>
+                </div>
+
+                <!-- Selection box with dark outer scrim, dashed border, 8 perimeter handles + center grip -->
+                <div class="cap-sel-box" id="cap-sel-box" hidden>
+                  <div class="cap-dim-badge" id="cap-dim-badge">0 × 0 px</div>
+
+                  <!-- 8 perimeter resize handles -->
+                  <button type="button" class="cap-handle h-nw" data-handle="nw" aria-label="북서쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-n"  data-handle="n"  aria-label="북쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-ne" data-handle="ne" aria-label="북동쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-e"  data-handle="e"  aria-label="동쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-se" data-handle="se" aria-label="남동쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-s"  data-handle="s"  aria-label="남쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-sw" data-handle="sw" aria-label="남서쪽 크기 조절"></button>
+                  <button type="button" class="cap-handle h-w"  data-handle="w"  aria-label="서쪽 크기 조절"></button>
+
+                  <!-- 9th center move grip -->
+                  <div class="cap-center-grip" data-handle="move" title="드래그해 선택 영역 이동">
+                    <span class="cap-center-dots" aria-hidden="true"></span>
+                  </div>
+                </div>
+
+                <!-- Shared Werkschaft Floating Note Popover (.bpc-pop) directly beneath selection -->
+                <section class="bpc-pop cap-mention-box" id="cap-mention-box" role="dialog" aria-modal="false" data-has-text="0" hidden aria-label="영역 메모 멘션 상자">
+                  <header class="bpc-head">
+                    <span class="bpc-kind-badge is-selection">영역 멘션</span>
+                    <span class="bpc-title" id="bpc-pop-title">캡처 메모</span>
+                    <div class="bpc-head-acts">
+                      <button type="button" class="bpc-icon-btn bpc-trash" id="cmb-trash-btn" title="메모 비우기" aria-label="메모 비우기">
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M3 6h18"/>
+                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+                        </svg>
+                      </button>
+                      <button type="button" class="bpc-icon-btn bpc-close" id="cmb-cancel-btn" title="닫기 (Esc)" aria-label="닫기">
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                          <line x1="18" y1="6" x2="6" y2="18"/>
+                          <line x1="6" y1="6" x2="18" y2="18"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </header>
+
+                  <div class="bpc-quote">
+                    <div class="cmb-chip-strip">
+                      <span class="cmb-path-chip" id="cmb-path-chip">@ops-overview.html</span>
+                      <span class="cmb-rect-chip" id="cmb-rect-chip">0, 0 · 0×0</span>
+                      <button type="button" class="cmb-reselect" id="cmb-reselect-btn" title="새 영역 다시 그리기">다시 선택</button>
+                    </div>
+
+                    <div class="cmb-preview-row">
+                      <!-- Cropped raster preview (Electron HTML / Image Canvas) -->
+                      <div class="cmb-thumb-wrap" id="cmb-thumb-wrap">
+                        <img class="cmb-thumb-img" id="cmb-thumb-img" alt="선택 영역 크롭 미리보기">
+                        <span class="cmb-thumb-badge" id="cmb-thumb-badge">PNG</span>
+                      </div>
+
+                      <!-- Browser HTML fallback inline notice -->
+                      <div class="cmb-omitted-notice" id="cmb-omitted-notice" hidden>
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                          <circle cx="12" cy="12" r="10"/>
+                          <line x1="12" y1="8" x2="12" y2="12"/>
+                          <line x1="12" y1="16" x2="12.01" y2="16"/>
+                        </svg>
+                        <span>브라우저 환경: 이미지 캡처 생략 · DOM 계보+경로 첨부</span>
+                      </div>
+
+                      <!-- Live DOM lineage summary (HTML modes only) -->
+                      <div class="cmb-lineage-box" id="cmb-lineage-box">
+                        <div class="cmb-lineage-head">
+                          <span class="cmb-lineage-lbl">교차 DOM 계보</span>
+                          <span class="cmb-lineage-count" id="cmb-lineage-count">0개 노드</span>
+                        </div>
+                        <div class="cmb-lineage-chain" id="cmb-lineage-chain">영역과 겹치는 HTML 노드가 없습니다.</div>
+                        <div class="cmb-lineage-excerpt" id="cmb-lineage-excerpt"></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="bpc-body">
+                    <div class="bpc-well">
+                      <div class="bpc-scroll">
+                        <div class="bpc-flow">
+                          <textarea class="bpc-input" id="cmb-note-input" rows="2" placeholder="에이전트에게 전달할 수정/질문 메모..."></textarea>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <footer class="bpc-foot">
+                    <div class="bpc-status">
+                      <span><kbd>Esc</kbd> 취소</span>
+                    </div>
+                    <div class="bpc-foot-acts">
+                      <span class="bpc-kbd-hint"><kbd>⌘↵</kbd> 첨부</span>
+                      <button type="button" class="bpc-apply" id="cmb-attach-btn">
+                        <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                        <span>첨부</span>
+                      </button>
+                    </div>
+                  </footer>
+                </section>
+              </div>
+            </div>
+
+            <!-- Card bottom resize grip (cards-unit.js) -->
+            <div class="bc-grip" id="card-grip" role="separator" aria-orientation="horizontal" tabindex="0" title="드래그해 카드 높이 조절"></div>
+          </div>
+
+          <!-- Closed card placeholder for realistic close/reopen interaction -->
+          <div class="mk-closed-card" id="card-closed-banner" hidden>
+            <span>미리보기 카드가 닫혔습니다.</span>
+            <button type="button" class="bpc-apply" id="btn-reopen-card">카드 다시 열기</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- Right column: Simulated Werkschaft Chat Composer & Attached Bundle Output -->
+      <aside class="mk-composer-col" aria-label="대화 입력창 첨부 미리보기">
+        <div class="mk-col-head">
+          <span class="mk-section-lbl">대화 입력창 · 첨부 트레이</span>
+          <button type="button" class="mk-ghost-btn" id="btn-clear-composer" hidden>첨부 비우기</button>
+        </div>
+
+        <!-- Simulated message feed (shows sent bundles) -->
+        <div class="mk-chat-feed" id="chat-feed">
+          <div class="msg fromlead">
+            <div class="mh"><b>리드 에이전트</b><span>방금 전</span></div>
+            <div class="bub md">
+              <p>미리보기 카드 우측 상단의 <strong>카메라 버튼</strong>을 눌러 수정하거나 질문할 영역을 선택해 보세요. 선택 영역의 이미지·절대 경로·HTML DOM 계보가 아래 입력창에 자동으로 첨부됩니다.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Realistic Werkschaft .composer container -->
+        <section class="composer" id="sim-composer" aria-label="시뮬레이션 대화 입력창">
+          <div class="mk-comp-status" id="comp-empty-state">
+            <span>아직 첨부된 캡처 영역이 없습니다. 왼쪽 카드에서 영역을 선택하고 <b>첨부</b>를 누르세요.</span>
+          </div>
+
+          <!-- Image thumbnails tray (.cimgs) -->
+          <div class="cimgs" id="comp-cimgs"></div>
+
+          <!-- Browser fallback inline notice (shown only when browser-fallback capture attached) -->
+          <div class="cimgs-omitted" id="comp-omitted-banner" hidden>
+            <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <span>브라우저 환경: 이미지 캡처 생략 · DOM 계보+경로 첨부</span>
+          </div>
+
+          <!-- Shared attachment & mention capsules (.cchips) -->
+          <div class="cchips" id="comp-cchips"></div>
+
+          <!-- Subtle expandable payload drawer -->
+          <details class="mk-payload-drawer" id="comp-payload-drawer" hidden>
+            <summary class="mk-payload-summary">
+              <span id="comp-payload-summary-txt">전송 페이로드 상세 보기</span>
+              <svg class="li mk-chev" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </summary>
+            <div class="mk-bundle-inspector" id="comp-bundle-inspector"></div>
+          </details>
+
+          <!-- Composer input row (.crow) -->
+          <div class="crow">
+            <div class="cfield">
+              <textarea id="comp-textarea" rows="2" placeholder="에이전트에게 보낼 추가 메시지를 입력하세요..."></textarea>
+            </div>
+            <div class="cacts">
+              <button type="button" class="csend" id="comp-send-btn" title="대화 전송 시뮬레이션" aria-label="대화 전송 시뮬레이션">
+                <svg class="li" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 12h14"/>
+                  <path d="m12 5 7 7-7 7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast feedback -->
+  <div class="mk-toast" id="mk-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
