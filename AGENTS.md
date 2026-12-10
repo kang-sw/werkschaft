@@ -244,6 +244,8 @@ not stage it unless explicitly requested.
 
 ## Documentation System
 
+- Canonical terminology: `ai-docs/manuals/glossary.md`.
+
 - Project orientation: this file's `## Project Orientation` section.
 - Volatile or tracked session notes: the `repo` note layer
   (`ai-docs/ws-notes/`, written via `ws/note.write(layer: "repo", ...)`).
