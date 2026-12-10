@@ -503,3 +503,81 @@ func TestFSBasenameEscapedClasses(t *testing.T) {
 		}
 	}
 }
+
+func TestFSBasenameClauses(t *testing.T) {
+	names := []string{"a.go", "b.go", "main_test.go", "app.ts", "README.md", "notes.txt", "!.go", "a,b.go", "my file.txt"}
+	cases := []struct{ glob, want string }{
+		{"", "a.go b.go main_test.go app.ts README.md notes.txt !.go a,b.go my file.txt"},
+		{"!*_test.go", "a.go b.go app.ts README.md notes.txt !.go a,b.go my file.txt"},
+		{"*.go,!*_test.go", "a.go b.go !.go a,b.go"},
+		{"!*_test.go,*.go", "a.go b.go !.go a,b.go"},
+		{"*.go, !*_test.go", "a.go b.go !.go a,b.go"},
+		{"*.go,*.ts", "a.go b.go main_test.go app.ts !.go a,b.go"},
+		{"{a.go,b.go},!b.go", "a.go"},
+		{"!*.md,!*.txt", "a.go b.go main_test.go app.ts !.go a,b.go"},
+		{`\!.go`, "!.go"}, {`a\,b.go`, "a,b.go"}, {"[,a].go", "a.go"}, {"my file.txt", "my file.txt"},
+	}
+	fx := newFSFixture(t, "codex")
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tc := range cases {
+		t.Run(tc.glob, func(t *testing.T) {
+			matcher, err := compileFSBasenameMatcher(tc.glob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				want := strings.Contains(" "+tc.want+" ", " "+name+" ")
+				if got := matcher.MatchString(name); got != want {
+					t.Fatalf("%q matching %q = %v, want %v", tc.glob, name, got, want)
+				}
+			}
+			for _, tool := range []string{"fs.grep", "fs.list"} {
+				for _, advanced := range []bool{false, true} {
+					args := map[string]any{"path": ".", "glob": tc.glob}
+					if tool == "fs.grep" {
+						args["pattern"] = "needle"
+						if advanced {
+							args["mode"] = "files"
+							args["format"] = "json"
+						}
+					} else if advanced {
+						args["format"] = "json"
+					}
+					text, failed := fx.call(tool, args)
+					if failed {
+						t.Fatalf("%s: %s", tool, text)
+					}
+					for _, name := range names {
+						want := strings.Contains(" "+tc.want+" ", " "+name+" ")
+						needle := "\n" + name + "\n"
+						if advanced {
+							needle = `"` + name + `"`
+						} else if tool == "fs.grep" {
+							needle = "\n" + name + ":1:"
+						}
+						if got := strings.Contains("\n"+text, needle); got != want {
+							t.Fatalf("%s advanced=%v glob=%q name=%q want=%v: %s", tool, advanced, tc.glob, name, want, text)
+						}
+					}
+				}
+			}
+		})
+	}
+	for _, glob := range []string{"!", "! ", ",*.go", "*.go,", "*.go,,*.ts", "   ", "*.go,[bad", "{one}", "{a,{b,c}}", "{a,b", "["} {
+		if _, err := compileFSBasenameMatcher(glob); err == nil || !strings.Contains(err.Error(), "bad glob") {
+			t.Fatalf("%q: %v", glob, err)
+		}
+		for _, tool := range []string{"fs.grep", "fs.list"} {
+			args := map[string]any{"path": ".", "glob": glob}
+			if tool == "fs.grep" {
+				args["pattern"] = "needle"
+			}
+			text, failed := fx.call(tool, args)
+			if !failed || !strings.Contains(text, "bad glob") {
+				t.Fatalf("%s %q: %v %s", tool, glob, failed, text)
+			}
+		}
+	}
+}

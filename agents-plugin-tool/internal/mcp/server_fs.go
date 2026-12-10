@@ -102,7 +102,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
-		if _, err := fsBasenamePattern(glob); err != nil {
+		if _, err := compileFSBasenameMatcher(glob); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: bad glob %q: %v", name, glob, err))
 		}
 	}
@@ -447,6 +447,93 @@ func fsReadJSON(path string, offset, byteOffset, limit, maxBytes int) (string, e
 	return string(encoded), err
 }
 
+// fsBasenameMatcher includes positive alternatives and rejects every exclusion.
+type fsBasenameMatcher struct {
+	includes []*regexp.Regexp
+	excludes []*regexp.Regexp
+}
+
+func (m *fsBasenameMatcher) MatchString(name string) bool {
+	included := len(m.includes) == 0
+	for _, re := range m.includes {
+		if re.MatchString(name) {
+			included = true
+			break
+		}
+	}
+	if !included {
+		return false
+	}
+	for _, re := range m.excludes {
+		if re.MatchString(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// compileFSBasenameMatcher splits unescaped top-level commas. Class escapes
+// retain the platform-specific filepath.Match convention of fsBasenamePattern.
+func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
+	m := &fsBasenameMatcher{}
+	if glob == "" {
+		return m, nil
+	}
+	add := func(clause string) error {
+		clause = strings.Trim(clause, " ")
+		exclude := strings.HasPrefix(clause, "!")
+		if exclude {
+			clause = strings.Trim(clause[1:], " ")
+		}
+		if clause == "" {
+			return fmt.Errorf("bad glob %q: empty clause", glob)
+		}
+		re, err := fsBasenamePattern(clause)
+		if err != nil {
+			return err
+		}
+		if exclude {
+			m.excludes = append(m.excludes, re)
+		} else {
+			m.includes = append(m.includes, re)
+		}
+		return nil
+	}
+	start, depth := 0, 0
+	inClass := false
+	for i := 0; i < len(glob); i++ {
+		if glob[i] == '\\' && (!inClass || filepath.Separator != '\\') && i+1 < len(glob) {
+			i++
+			continue
+		}
+		if inClass {
+			if glob[i] == ']' {
+				inClass = false
+			}
+			continue
+		}
+		switch glob[i] {
+		case '[':
+			inClass = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				if err := add(glob[start:i]); err != nil {
+					return nil, err
+				}
+				start = i + 1
+			}
+		}
+	}
+	if err := add(glob[start:]); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // fsBasenamePattern compiles once per scan; an empty glob passes every name.
 func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
@@ -520,7 +607,7 @@ func fsDisplayPath(root, path string) string {
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
 func fsGrep(root, path, pattern, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -803,7 +890,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 // fsList lists directory path's entries whose name passes glob, sorted,
 // with a trailing slash on directories.
 func fsList(path, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -878,7 +965,7 @@ func fsList(path, glob string) (string, error) {
 // fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
 // supplies Lstat metadata, so a symlink's size and mtime describe the link itself.
 func fsListJSON(path, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -1109,7 +1196,7 @@ type fsGrepResult struct {
 }
 
 func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
