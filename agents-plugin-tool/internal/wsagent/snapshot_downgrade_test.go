@@ -170,12 +170,13 @@ func TestNativeRosterRebuildStaysBoundedAfterAnOldRewrite(t *testing.T) {
 func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 	c, holder := agyReplayConv(t)
 	var (
-		writes  []string
-		dir     string
-		wsKey   string
-		backend string
-		now     func() time.Time
-		rmErr   error
+		writes   []string
+		dir      string
+		wsKey    string
+		backend  string
+		now      func() time.Time
+		rmErr    error
+		restored restoredAgyNative
 	)
 	c.do(func() {
 		c.mu.Lock()
@@ -194,12 +195,13 @@ func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 		c.live.forceSnapshot()
 		dir, wsKey, backend, now = c.live.dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now
 		rewriteAsV0510(t, wslive.SnapshotPath(dir))
-		if r := newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored(); !r.erased || !r.readable {
-			t.Fatalf("after an old rewrite restored = %+v, want erased", r)
-		}
+		restored = newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored()
 	})
 	if rmErr != nil {
 		t.Error(rmErr)
+	}
+	if !restored.erased || !restored.readable {
+		t.Fatalf("after an old rewrite restored = %+v, want erased", restored)
 	}
 	want := []string{wslive.SnapshotExtraName, wslive.SnapshotName, wslive.SnapshotName}
 	if !slices.Equal(writes, want) {
