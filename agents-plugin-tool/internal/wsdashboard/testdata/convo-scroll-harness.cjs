@@ -138,11 +138,12 @@ function createHarness(opts) {
     setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
     clearTimeout: (id) => { L.timers = L.timers.filter((t) => t.id !== id); },
     Date: { now: () => L.clock }, Math, Object, Array, Set, isFinite,
+    onFollow: o.onFollow,
     reducedMotion: () => false,
     entriesBox: () => entries,
     entryKeys: () => { const m = {}; entries.children.forEach((c) => { m[c.attrs["data-entry"]] = c; }); return m; },
   };
-  vm.runInNewContext(SRC + "\nvar ConvoScroll = createConvoScroll();", sandbox, { filename: "dashboard-convo-scroll.js" });
+  vm.runInNewContext(SRC + "\nvar ConvoScroll = createConvoScroll(onFollow);", sandbox, { filename: "dashboard-convo-scroll.js" });
   const cs = sandbox.ConvoScroll;
 
   // One browser frame.
