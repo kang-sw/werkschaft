@@ -454,13 +454,15 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if live, ok := proc.(liveLeadMode); ok {
 		activeMode = live.activePermissionMode()
 	}
+	if attach {
+		catalogHash = readInstalledCatalogHash(c.dir)
+	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
-		c.installedCatalogHash = ""
+		c.installedCatalogHash = catalogHash
 		c.launchedNativeAuto = launchedAuto
 		if !attach {
 			c.installedLeadSections = sections
-			c.installedCatalogHash = catalogHash
 		}
 	})
 	if c.r.escalations != nil {
