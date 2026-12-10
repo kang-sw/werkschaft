@@ -242,7 +242,7 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .pv-eye-btn[aria-pressed="true"]:not(:disabled):hover { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); color: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
 .pv-eye-btn[aria-pressed="false"]:not(:disabled) { background: light-dark(var(--wb-muted), #25272c); color: var(--wb-muted-fg); opacity: 1; }
 .pv-eye-btn[aria-pressed="false"]:not(:disabled):hover { background: var(--wb-muted); color: var(--wb-fg); }
-.bc-acts .pv-eye-btn:disabled { opacity: .48; background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card)); color: var(--wb-muted-fg); cursor: not-allowed; }
+.bc-acts .ibtn.pv-eye-btn:disabled { opacity: .48; background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card)); color: var(--wb-muted-fg); cursor: not-allowed; }
 .pv-eye-btn.is-denied-flash { animation: pv-eye-deny 900ms cubic-bezier(.22, 1, .36, 1) forwards; }
 @keyframes pv-eye-deny {
   0% { background: color-mix(in srgb, var(--wb-fail) 34%, var(--wb-card)); color: var(--wb-fail); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-fail) 34%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 75%, transparent); transform: scale(1.08); }
@@ -250,7 +250,7 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
   65% { background: color-mix(in srgb, var(--wb-fail) 16%, var(--wb-card)); color: var(--wb-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fail) 18%, transparent); transform: scale(1); }
   100% { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent); transform: scale(1); }
 }
-.bc-acts .pv-eye-btn:disabled.is-denied-flash { opacity: .95; animation: pv-eye-deny-ro 900ms cubic-bezier(.22, 1, .36, 1) forwards; }
+.bc-acts .ibtn.pv-eye-btn:disabled.is-denied-flash { opacity: .95; animation: pv-eye-deny-ro 900ms cubic-bezier(.22, 1, .36, 1) forwards; }
 @keyframes pv-eye-deny-ro {
   0%, 35% { background: color-mix(in srgb, var(--wb-fail) 28%, var(--wb-card)); color: var(--wb-fail); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-fail) 26%, transparent); }
   100% { background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card)); color: var(--wb-muted-fg); box-shadow: none; }
@@ -340,15 +340,23 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 /* Responsive narrow preview card (360px): zero header or sub-bar wrapping */
 @container preview-card (max-width: 460px) {
   .bc-sub, .pv-kbd { display: none; }
-  .bc-hd { gap: 5px; padding: 4px 6px 4px 10px; }
-  .bc-edbar { padding: 4px 6px 5px 10px; gap: 6px; }
+  .bc-nm { flex: 1 1 0; min-width: 3ch; }
+  .bc-hd { gap: 3px; padding: 4px 5px 4px 8px; }
+  .bc-acts { gap: 1px; }
+  .bc-hd .ibtn { width: 22px; height: 22px; }
+  .bc-hd .pv-eye-btn { width: 24px; height: 22px; }
+  .pv-state-pill { padding: 0 5px; font-size: 10px; }
+  .bc-edbar { padding: 4px 6px 5px 8px; gap: 6px; }
   .pv-act-btn { padding: 0 7px; gap: 4px; }
   .pv-mode-seg button { padding: 0 7px; }
+}
+@container preview-card (max-width: 420px) {
+  .bc-kind, .pv-state, .bc-raise { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pv-eye-pop, .pv-eye-btn, .pv-act-btn, .pv-bact, .pv-mode-seg button { transition: none; }
-  .pv-eye-btn.is-denied-flash, .bc-acts .pv-eye-btn:disabled.is-denied-flash { animation: none; background: color-mix(in srgb, var(--wb-fail) 26%, var(--wb-card)); color: var(--wb-fail); }
+  .pv-eye-btn.is-denied-flash, .bc-acts .ibtn.pv-eye-btn:disabled.is-denied-flash { animation: none; background: color-mix(in srgb, var(--wb-fail) 26%, var(--wb-card)); color: var(--wb-fail); }
 }
 /* ===== pinned panel mirror cards (panelcard.js) ===== */
 .bcard[data-kind="panel"] .panel-card-doc { padding: 8px 12px 10px; }
