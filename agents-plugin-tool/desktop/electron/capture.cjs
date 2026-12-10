@@ -17,7 +17,8 @@ const COORD_MAX = 16384;
 
 // The request: nothing, {}, or { id?, rect? }. `id` is the page-side request
 // id the Tauri bridge carried (positive integer); `rect` an optional region
-// { x, y, width, height } in page pixels. Anything else is refused (null).
+// { x, y, width, height } in page CSS px, scaled to view DIP by shell zoom.
+// Anything else is refused (null).
 function parseCaptureRequest(payload) {
   if (payload === undefined || payload === null) return {};
   if (!isPlainObject(payload) || !onlyKeys(payload, ['id', 'rect']) || jsonBytes(payload) > MAX_MESSAGE) return null;
@@ -47,6 +48,24 @@ function encodePngResult(png) {
   return { ok: true, png_base64: png.toString('base64') };
 }
 
+function captureRect(rect, webContents) {
+  let zoom = 1;
+  try {
+    const value = webContents && typeof webContents.getZoomFactor === 'function'
+      ? webContents.getZoomFactor()
+      : 1;
+    if (Number.isFinite(value) && value > 0) zoom = value;
+  } catch {}
+  const x = Math.floor(rect.x * zoom);
+  const y = Math.floor(rect.y * zoom);
+  return {
+    x,
+    y,
+    width: Math.ceil((rect.x + rect.width) * zoom) - x,
+    height: Math.ceil((rect.y + rect.height) * zoom) - y,
+  };
+}
+
 function createCapturer({ log } = {}) {
   const say = logger(log);
   let inFlight = false;
@@ -59,7 +78,9 @@ function createCapturer({ log } = {}) {
     inFlight = true;
     try {
       if (!webContents || typeof webContents.capturePage !== 'function') return { ok: false, error: 'screenshot_unavailable' };
-      const image = request.rect ? await webContents.capturePage(request.rect) : await webContents.capturePage();
+      const image = request.rect
+        ? await webContents.capturePage(captureRect(request.rect, webContents))
+        : await webContents.capturePage();
       if (!image || (typeof image.isEmpty === 'function' && image.isEmpty())) return { ok: false, error: 'screenshot_unavailable' };
       return encodePngResult(image.toPNG());
     } catch (error) {
