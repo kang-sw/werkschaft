@@ -105,8 +105,10 @@ merges; the Execute delegate performs Pre-flight in the supplied worktree.
 ## Build
 
 No local release build. Watch required release jobs after tagging: native
-build, windows-smoke on the built artifact, publish, plus all three Electron
-package/launch checks and combined desktop/runtime verification/publication.
+build, windows-smoke on the built artifact, all three Electron package/launch
+checks, and the applicable publisher. A stable tag with a desktop release
+publishes through combined desktop/runtime verification/publication and
+skips `publish`; native-only and canary tags publish through `publish`.
 [Workflow](../../.github/workflows/ws-mcp-release.yml) owns payload inventory;
 [Desktop packaging](../../agents-plugin-tool/desktop/RELEASE.md) owns feed and
 installer compatibility and native acceptance.
