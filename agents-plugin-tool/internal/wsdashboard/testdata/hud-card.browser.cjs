@@ -237,8 +237,36 @@ async function composite(browser, key, files) {
       const started = Date.now() - 42000;
       const native = await onCard(tab, frame, '메인', { id: 'n1', label: 'Kiwi Responder', harness: 'agy', state: 'thinking', native: true, startedAt: started, activeSince: started },
         async c => ({ badge: await c.locator('.v-head .tt-native').count(), life: await c.locator('.tt-life time').count(), ident: await c.locator('.v-ident').count(),
-          since: await c.locator('.v-stats time[data-f="since"]').count(), fails: await contrastFailures(c) }));
-      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, since: 1, fails: [] }, 'native badge, lifecycle line and live elapsed time');
+          since: await c.locator('.v-stats time[data-f="since"]').count(), usage: await c.locator('.v-usage').count(), fails: await contrastFailures(c) }));
+      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, since: 1, usage: 0, fails: [] }, 'native badge, lifecycle line and live elapsed time');
+
+      // The one-line cumulative usage summary beneath the context bar: present,
+      // partially priced, unpriced, absent (dash placeholders) and native (omitted).
+      const usageFacts = c => c.evaluate(tt => {
+        const u = tt.querySelector('.v-usage'), ctx = tt.querySelector('.v-ctx');
+        if (!u) return null;
+        const r = u.getBoundingClientRect(), box = tt.getBoundingClientRect(), cr = ctx.getBoundingClientRect();
+        return { text: u.textContent, title: u.title, h: Math.round(r.height), fit: u.scrollWidth <= u.clientWidth + 1, inside: r.right <= box.right && r.bottom <= box.bottom && r.left >= box.left,
+          below: r.top >= cr.bottom - 1, wrap: getComputedStyle(u).whiteSpace, tooltipH: Math.round(box.height) };
+      });
+      const base = { harness: 'claude', state: 'thinking', elapsedMs: 5000, contextTokens: 50000, contextWindow: 200000, contextText: '50.0k / 200k' };
+      const priced = { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: true };
+      const shot = (name) => shots ? path.join(shots, `usage-${name}-${theme}.png`) : '';
+      const withUsage = async (name, usage, extra = {}) => onCard(tab, frame, '메인', { id: 'u-' + name, label: 'usage ' + name, ...base, ...extra, ...(usage ? { usage } : {}) },
+        async c => { if (shot(name)) await c.screenshot({ path: shot(name) }); return { ...await usageFacts(c), fails: await contrastFailures(c) }; });
+      const full = await withUsage('priced', priced);
+      assert.equal(full.text, '↑ 12.3K / ↓ 4.1K · 캐시 71% · ~$0.42', `${theme}: usage line`);
+      assert.deepEqual([full.wrap, full.fit, full.inside, full.below, full.h <= 16], ['nowrap', true, true, true, true], `${theme}: one clipped-free line ${JSON.stringify(full)}`);
+      assert.deepEqual(full.fails, [], `${theme}: usage line contrast`);
+      const part = await withUsage('partial', { ...priced, priced: false });
+      assert(part.text.endsWith('~$0.42+'), `partial estimate marked: ${part.text}`);
+      const none = await withUsage('unpriced', { ...priced, usd: 0, priced: false });
+      assert(none.text.endsWith('· —'), `unpriced reads a dash, never $0.00: ${none.text}`);
+      const absent = await withUsage('absent', null);
+      assert.equal(absent.text, '↑ — / ↓ — · 캐시 — · —', 'non-native without usage keeps a dash slot');
+      assert.equal(absent.h, full.h, 'the placeholder slot has the same height');
+      const longTier = await withUsage('huge', { ...priced, input: 123456789012, output: 98765432109, cacheRead: 5, cacheHitPct: 0, usd: 12345.678 });
+      assert(longTier.fit && longTier.inside && longTier.h <= 16, `huge numbers stay on one line: ${JSON.stringify(longTier)}`);
 
       // Every state pill, role and authority colour.
       const states = ['thinking', 'tool', 'holding', 'idle', 'permission', 'failed'];

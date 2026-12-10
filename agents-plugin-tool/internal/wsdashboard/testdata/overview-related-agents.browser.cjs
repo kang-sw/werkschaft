@@ -20,11 +20,12 @@ function agentData(endedCount = 5, canControl = true) {
     tool: 'exec.run', activity: 'Running Chromium acceptance suite', contextPct: 65, compactions: 2,
     git: { worktree: 'gizmo-amuck-dial', branch: 'impl/overview', dirty: 3, ahead: 2 },
     rssBytes: 384 * 1024 * 1024, startedAtMs: now - 425000,
+    usage: { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: true },
     children: [{ replyId: 'child-1', label: 'Inspect browser geometry', role: 'explorer', status: 'running', phase: 'thinking', tool: 'read', startedAtMs: now - 58000 }],
   };
   const topics = {
     'topic-1': { active: [active], ended },
-    'topic-2': { active: [{ ...active, replyId: 'active-2', label: 'Quick Inspector review', contextPct: 85, children: [] }], ended: ended.slice(0, 2).map((a, i) => ({ ...a, replyId: 'review-ended-' + i })) },
+    'topic-2': { active: [{ ...active, replyId: 'active-2', label: 'Quick Inspector review', contextPct: 85, children: [], usage: { input: 900, output: 80, cacheRead: 0, cacheWrite: 0, cacheHitPct: 0, usd: 0.03, priced: false } }], ended: ended.slice(0, 2).map((a, i) => ({ ...a, replyId: 'review-ended-' + i })) },
     'topic-3': { active: [], ended: ended.map((a, i) => ({ ...a, replyId: 'history-' + i })) },
     'topic-4': { active: [{ replyId: 'uncached', label: 'Uncached workspace', role: 'explorer', status: 'running', phase: 'thinking', git: { worktree: 'new-worktree' } }], ended: [] },
     'topic-5': { active: [{ ...active, replyId: 'normal', label: 'Documentation checks', contextPct: 64, children: [] }], ended: [] },
@@ -408,6 +409,36 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       assert.equal(await readonly.locator('[data-ov-action="interrupt"], [data-ov-action="delete"]').count(), 0);
       assert.deepEqual(await readonly.evaluate(() => [window.__calls.interrupt, window.__calls.close]), [[], []]);
     }
+  });
+
+  await t.test('inspector usage line: one clipped-free line under the context bar, partial and absent fallbacks', async sub => {
+    const shots = process.env.OVERVIEW_USAGE_SHOTS;
+    const page = await harness(sub);
+    const usageFacts = () => page.locator('.d-ov-agent-pop').evaluate(pop => {
+      const u = pop.querySelector('.d-ov-usage'), track = pop.querySelector('.d-ov-ctx-track');
+      const r = u.getBoundingClientRect(), box = pop.getBoundingClientRect();
+      return { text: u.textContent, title: u.title, wrap: getComputedStyle(u).whiteSpace, h: Math.round(r.height), fit: u.scrollWidth <= u.clientWidth + 1,
+        inside: r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom + 1, below: track ? r.top >= track.getBoundingClientRect().bottom - 1 : null,
+        count: pop.querySelectorAll('.d-ov-usage').length };
+    });
+    await page.locator(active).click();
+    const full = await usageFacts();
+    assert.equal(full.text, '↑ 12.3K / ↓ 4.1K · Cache 71% · ~$0.42');
+    assert.deepEqual([full.wrap, full.fit, full.inside, full.below, full.count, full.h <= 16], ['nowrap', true, true, true, 1, true], JSON.stringify(full));
+    assert.match(full.title, /12,300/);
+    if (shots) await page.locator('.d-ov-agent-pop').screenshot({ path: shots + '/overview-usage-priced.png' });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-ov-agent-id="active-2"]').click();
+    const part = await usageFacts();
+    assert.equal(part.text, '↑ 900 / ↓ 80 · Cache 0% · ~$0.03+');
+    assert.ok(part.fit && part.inside);
+    if (shots) await page.locator('.d-ov-agent-pop').screenshot({ path: shots + '/overview-usage-partial.png' });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-ov-agent-id="uncached"]').click();
+    const absent = await usageFacts();
+    assert.equal(absent.text, '↑ — / ↓ — · Cache — · —');
+    assert.ok(absent.fit && absent.inside && absent.h === full.h);
+    if (shots) await page.locator('.d-ov-agent-pop').screenshot({ path: shots + '/overview-usage-absent.png' });
   });
 
   await t.test('reduced motion, global animation pause, and legible dark/light tonal surfaces', async sub => {

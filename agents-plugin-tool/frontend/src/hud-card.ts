@@ -3,6 +3,9 @@
 // classic HUD reconcile owns the tooltip element, hover state and placement;
 // this module only builds the card body for one agent row.
 
+import { usageLine, usageLineElement } from "./lib/agent-usage-line.ts";
+import type { AgentUsage, UsageLine } from "./lib/agent-usage-line.ts";
+
 /** The agent row datum as the classic HUD keeps it (entry.data). */
 export interface CardNode {
   label: string;
@@ -37,6 +40,8 @@ export interface CardNode {
   linked?: boolean;
   replyId?: string;
   native?: boolean;
+  /** Cumulative session usage; set only for non-native agents with a warm cache. */
+  usage?: AgentUsage;
 }
 
 /** Variadic translator, the dashboard's wsT. */
@@ -94,6 +99,8 @@ export interface CardModel {
   failed: number;
   tps: number;
   context: CardContext | null;
+  /** The one-line usage summary; null for native rows, which have no telemetry source. */
+  usage: UsageLine | null;
   compacting: string;
   compaction: string;
   parents: string[];
@@ -186,6 +193,7 @@ export function cardModel(d: CardNode, deps: CardDeps): CardModel {
     failed: d.failed || 0,
     tps: d.outputTps && d.outputTps > 0 ? Math.round(d.outputTps) : 0,
     context: contextModel(d),
+    usage: d.native ? null : usageLine(d.usage, t),
     compacting: d.compacting ? t("js.hud.compacting") : "",
     compaction: compactionText(d, t),
     parents: [deps.lead].concat(d.chain || []).filter(Boolean),
@@ -324,6 +332,7 @@ export function fill(doc: Document, tt: HTMLElement, d: CardNode, deps: CardDeps
   } else if (cmp) {
     tt.appendChild(cmp);
   }
+  if (m.usage) tt.appendChild(usageLineElement(doc, "v-usage", d.usage, deps.t));
 
   const band = el("div", "v-foot"), r1 = el("div", "v-foot-row");
   if (m.parents.length) {

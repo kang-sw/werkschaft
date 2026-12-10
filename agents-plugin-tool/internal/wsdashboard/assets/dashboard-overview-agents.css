@@ -136,3 +136,4 @@
 @media (prefers-reduced-motion: reduce) {
   .d-ov-status-dot[data-spinning="true"]::after { animation-play-state: paused !important; }
 }
+.d-ov-usage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/1.2 var(--wb-mono); color: var(--wb-fg); font-variant-numeric: tabular-nums; }

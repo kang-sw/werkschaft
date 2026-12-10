@@ -129,3 +129,13 @@ test("delayed SSE, changed telemetry focus and ended controls", { skip: !process
   const browser = await chromium.launch({ headless: true });
   try { await refreshRegressions(browser, bundle); } finally { await browser.close(); }
 });
+
+test("overview payload keeps a valid usage summary and drops a malformed one", () => {
+  const usage = { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, cacheHitPct: 0, usd: 0.02, priced: true };
+  const raw = { owner: "o", canControl: false, topics: { a: { active: [
+    { replyId: "w1", label: "W1", status: "running", usage }, { replyId: "w2", label: "W2", status: "running", usage: "bad" }, { replyId: "w3", label: "W3", status: "running" }], ended: [] } } };
+  const parsed = parseOverviewAgentsPayload(raw)!.topics.a!.active;
+  assert.deepEqual(parsed[0]!.usage, usage);
+  assert.equal(parsed[1]!.usage, undefined);
+  assert.equal(parsed[2]!.usage, undefined);
+});
