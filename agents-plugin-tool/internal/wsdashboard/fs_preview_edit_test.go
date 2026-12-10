@@ -368,6 +368,11 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 	f := startPageFixture(t, lanMode)
 	local, _ := fsViewers(t, f)
 	home := t.TempDir()
+	var err error
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	for _, key := range []string{"GH_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA", "PROGRAMDATA"} {
@@ -554,7 +559,11 @@ func TestFSPreviewMarkdownDraftAndSaveRendering(t *testing.T) {
 	path := filepath.Join(f.project, "draft.md")
 	writeFile(t, path, "old")
 	a := previewEditJSON(t, serve(f.d, local, "POST", "/s/livesession/fs/save", previewEditBody("draft.md", "", content, "", true)), 200)
-	want := string(wswhiteboard.RenderText(content, fileViewTargets(f.project, "livesession", ".")))
+	project, err := filepath.EvalSymlinks(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := string(wswhiteboard.RenderText(content, fileViewTargets(project, "livesession", ".")))
 	if a["rendered_html"] != want {
 		t.Fatalf("save render %+v", a)
 	}
