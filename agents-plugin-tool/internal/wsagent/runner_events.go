@@ -480,24 +480,34 @@ func (c *conv) emitTokenUsages(seq uint64, deltas []TokenUsageDelta) {
 	}
 }
 
-// tokenUsageRootReplyID uses self directly: emission already holds c.mu.
-// Check cycles before looking up ancestors so malformed ancestry cannot re-lock self.
+// tokenUsageRootReplyID never locks another conversation during emission.
+// Resident parent edges are immutable; cold edges are already indexed under r.mu.
 func (c *conv) tokenUsageRootReplyID() string {
-	rec := c.rec
-	root := rec.ReplyID
+	root := c.rec.ReplyID
+	if c.rec.Parent == nil {
+		return root
+	}
+	id := c.rec.Parent.ReplyID
 	seen := map[string]bool{root: true}
-	for rec.Parent != nil && rec.Parent.ReplyID != "" {
-		id := rec.Parent.ReplyID
-		if seen[id] {
-			break
-		}
+	c.r.mu.Lock()
+	defer c.r.mu.Unlock()
+	for id != "" && !seen[id] {
 		seen[id] = true
 		root = id
-		next, ok := c.r.memoryRecordOf(id)
-		if !ok {
+		if ancestor := c.r.convs[id]; ancestor != nil {
+			id = ancestor.tokenUsageParentID
+			continue
+		}
+		var parent *ParentRef
+		if rec, ok := c.r.closed[id]; ok {
+			parent = rec.Parent
+		} else if summary, ok := c.r.closedIndex[id]; ok {
+			parent = summary.state.Parent
+		}
+		if parent == nil {
 			break
 		}
-		rec = next
+		id = parent.ReplyID
 	}
 	return root
 }

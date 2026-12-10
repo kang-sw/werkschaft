@@ -17,6 +17,9 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// tokenUsageParentID is immutable after construction; readable under r.mu.
+	tokenUsageParentID string
+
 	// turnGen is read by concurrent research admission. turnGenPrepared is
 	// guarded by mu and cleared on failed send or turn end.
 	turnGen         atomic.Uint64

@@ -238,13 +238,20 @@ func assertTokenUsageIdentity(t *testing.T, deltas []TokenUsageDelta) {
 
 func TestTokenUsageSessionIdentity(t *testing.T) {
 	for _, tc := range []struct{ name, parent, want string }{
-		{"top", "", "self"}, {"chain", "middle", "root"}, {"missing", "external", "external"}, {"cycle", "self", "self"},
+		{"top", "", "self"}, {"chain", "middle", "root"}, {"missing", "external", "external"}, {"cycle", "self", "self"}, {"resident", "resident", "root"}, {"cold", "cold", "root"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []TokenUsageDelta
 			r := NewRunner(Options{Now: func() time.Time { return time.UnixMilli(1234) }, OnTokenUsage: func(d TokenUsageDelta) { got = append(got, d) }})
 			r.closed["middle"] = Record{ReplyID: "middle", Parent: &ParentRef{ReplyID: "root"}}
 			r.closed["root"] = Record{ReplyID: "root"}
+			ancestor := &conv{tokenUsageParentID: "root"}
+			r.convs["resident"] = ancestor
+			r.closedIndex = map[string]closedSummary{"cold": {state: State{Parent: &ParentRef{ReplyID: "root"}}}}
+			// Emission must complete while an ancestor lock is held. This also
+			// catches child -> parent lock acquisition without timing assertions.
+			ancestor.mu.Lock()
+			defer ancestor.mu.Unlock()
 			c := &conv{r: r, rec: Record{ReplyID: "self", HolderID: "holder", Backend: "fixture", Model: "model"}}
 			if tc.parent != "" {
 				c.rec.Parent = &ParentRef{ReplyID: tc.parent}
