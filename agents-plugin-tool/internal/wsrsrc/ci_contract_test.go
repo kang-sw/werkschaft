@@ -434,7 +434,7 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	for _, entry := range matrix {
 		base = append(base, job{"go test (" + entry.OS + ", " + entry.Shard + ")", "success"})
 	}
-	base = append(base, job{"desktop tests (macos-latest)", "success"}, job{"desktop tests (windows-latest)", "success"}, job{"desktop tests (ubuntu-latest)", "success"})
+	base = append(base, job{"desktop tests (macos-15-intel)", "success"}, job{"desktop tests (windows-latest)", "success"}, job{"desktop tests (ubuntu-latest)", "success"})
 	check := func(t *testing.T, jobs []job, want string) {
 		t.Helper()
 		if jobs == nil {
@@ -453,6 +453,15 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	}
 	t.Run("empty", func(t *testing.T) { check(t, nil, "false") })
 	t.Run("full", func(t *testing.T) { check(t, base, "true") })
+	t.Run("legacy macOS label", func(t *testing.T) {
+		jobs := append([]job{}, base...)
+		for i := range jobs {
+			if jobs[i].Name == "desktop tests (macos-15-intel)" {
+				jobs[i].Name = "desktop tests (macos-latest)"
+			}
+		}
+		check(t, jobs, "true")
+	})
 	for i, j := range base {
 		t.Run("missing/"+j.Name, func(t *testing.T) {
 			jobs := append([]job{}, base[:i]...)
