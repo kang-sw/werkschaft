@@ -361,6 +361,7 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5300, root, nil))
 
 	// Enter implement mode to populate todos.
@@ -468,6 +469,7 @@ func TestGitCommitOmitsTodoReminderForAnAllDoneList(t *testing.T) {
 	initGit(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
 	commit := func(id int, name string) string {

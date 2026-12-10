@@ -24,6 +24,7 @@ func setupPlanRenderServer(t *testing.T, namespace string) (*Server, string, str
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	root := initGitRepo(t)
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	return s, root, key
 }
