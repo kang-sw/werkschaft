@@ -855,6 +855,33 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 				}
 			} else {
 				res.Truncated = true
+				// Keep a later match and its context atomic when an earlier
+				// match's context is already complete. Rewind any leading
+				// context too, so continuation neither repeats nor loses it.
+				completed := 0
+				for completed < len(matches) && matches[completed]+contextLines < win {
+					completed++
+				}
+				if contextLines > 0 && completed > 0 && completed < len(matches) {
+					deferWin := max(matches[completed]-contextLines, matches[completed-1]+1)
+					firstLine := lineNum - win
+					keep := len(res.Lines)
+					for keep > 0 && res.Lines[keep-1].Line >= firstLine+deferWin {
+						keep--
+					}
+					res.NextFromByte = rawStart
+					if keep < len(res.Lines) {
+						res.NextFromByte = res.Lines[keep].Start
+					}
+					res.Lines = res.Lines[:keep]
+					res.MatchesShown = 0
+					for _, line := range res.Lines {
+						if line.Match {
+							res.MatchesShown++
+						}
+					}
+					return res
+				}
 				// Where a follow-up search continues past this line: one byte
 				// beyond its newline delimiter (a preceding \r belongs to the
 				// line text, so LF and CRLF alike), or the line's own end at

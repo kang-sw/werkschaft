@@ -405,3 +405,76 @@ func TestRuneSafeCut(t *testing.T) {
 		}
 	}
 }
+
+func TestJobOutputSearchContextPagination(t *testing.T) {
+	data := `needle a
+a1
+a2
+gap
+gap
+needle b
+b1
+b2
+gap
+gap
+needle c
+c1
+c2
+`
+	for _, budget := range []int{45, 50, 55, 60, 65} {
+		j := searchRing(t, 0, data)
+		seen := map[string]int{}
+		from := int64(-1)
+		finished := false
+		for page := 0; page < 20; page++ {
+			res := j.Search(StreamCombined, regexp.MustCompile("needle"), from, 2, budget)
+			count := 0
+			for _, line := range res.Lines {
+				seen[line.Text]++
+				if line.Match {
+					count++
+				}
+			}
+			if count != res.MatchesShown {
+				t.Fatalf("counts: %+v", res)
+			}
+			if !res.Truncated {
+				finished = true
+				break
+			}
+			if res.NextFromByte <= from {
+				t.Fatalf("no progress: %+v", res)
+			}
+			from = res.NextFromByte
+		}
+		if !finished {
+			t.Fatal("pagination did not terminate")
+		}
+		for _, text := range []string{"needle a", "a1", "a2", "needle b", "b1", "b2", "needle c", "c1", "c2"} {
+			if seen[text] != 1 {
+				t.Fatalf("budget %d: %q seen %d times", budget, text, seen[text])
+			}
+		}
+	}
+}
+
+func TestJobOutputSearchOversizedContextProgress(t *testing.T) {
+	j := searchRing(t, 0, "needle\n"+strings.Repeat("é", 100)+"\nend\n")
+	from := int64(-1)
+	for page := 0; page < 20; page++ {
+		res := j.Search(StreamCombined, regexp.MustCompile("needle"), from, 2, 12)
+		for _, line := range res.Lines {
+			if !utf8.ValidString(line.Text) {
+				t.Fatal("invalid UTF-8")
+			}
+		}
+		if !res.Truncated {
+			return
+		}
+		if res.NextFromByte <= from {
+			t.Fatal("no progress")
+		}
+		from = res.NextFromByte
+	}
+	t.Fatal("pagination did not terminate")
+}

@@ -603,11 +603,11 @@ func formatHostedSearch(v execjob.HostedView, res execjob.SearchResult, pattern 
 		b.WriteString("matches: 0\n")
 	}
 	if res.Truncated {
-		hint := fmt.Sprintf("continue: exec.tail {exec_id: %q, from_byte: %d, pattern: %q}", v.ID, res.NextFromByte, pattern)
+		hint := fmt.Sprintf("continue: exec.tail {exec_id: %q, from_byte: %d, pattern: %q", v.ID, res.NextFromByte, pattern)
 		if contextLines > 0 {
 			hint += fmt.Sprintf(", context_lines: %d", contextLines)
 		}
-		b.WriteString(hint + "\n")
+		b.WriteString(hint + "}\n")
 	}
 	if res.MatchesTotal == 0 {
 		b.WriteString("(no matches)\n")
