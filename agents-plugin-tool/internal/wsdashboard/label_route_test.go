@@ -140,6 +140,7 @@ func TestLabelRouteValidates(t *testing.T) {
 		t.Fatalf("label = %d %s", code, raw)
 	}
 	for _, body := range []string{
+		`{"label":"a\"b"}`,
 		`{"label":"` + strings.Repeat("가", 65) + `"}`,
 		`{"label":"two\nlines"}`,
 		`{"label":"tab\there"}`,
@@ -157,6 +158,9 @@ func TestLabelRouteValidates(t *testing.T) {
 	}
 	if got := f.d.sessionLabel("livesession"); got != "kept" {
 		t.Fatalf("a refused label changed the stored one to %q", got)
+	}
+	if _, _, label := f.d.SessionAddressContext("livesession", f.project, "old"); label != "kept" {
+		t.Fatalf("ambient label = %q", label)
 	}
 	full := strings.Repeat("가", 64)
 	if code, raw := f.labelPost(t, "livesession", `{"label":"`+full+`"}`); code != http.StatusOK {

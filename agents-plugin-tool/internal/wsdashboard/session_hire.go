@@ -193,7 +193,7 @@ func (d *Daemon) RequestHire(replyID string, request HireRequest) (HireProposal,
 	if len(request.RecoveryContext) > 16<<10 || !utf8.ValidString(request.RecoveryContext) {
 		return HireProposal{}, errors.New("recovery_context must be valid UTF-8 and at most 16 KiB")
 	}
-	label, err := cleanLabel(request.Label)
+	label, err := NewSessionLabel(request.Label)
 	if err != nil {
 		return HireProposal{}, err
 	}

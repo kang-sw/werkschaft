@@ -148,11 +148,9 @@ func (d *Daemon) setSessionLabel(replyID, label string) error {
 		if d.labels == nil {
 			d.labels = map[string]string{}
 		}
-		if label == "" {
-			delete(d.labels, replyID)
-		} else {
-			d.labels[replyID] = label
-		}
+		// Retain explicit clears in RAM so ambient identity cannot resurrect
+		// the runner's original label before the next index refresh.
+		d.labels[replyID] = label
 		return nil
 	}
 	if err := writeSessionLabel(SessionDir(d.dir, replyID), label); err != nil {
@@ -162,11 +160,7 @@ func (d *Daemon) setSessionLabel(replyID, label string) error {
 	if d.labels == nil {
 		d.labels = map[string]string{}
 	}
-	if label == "" {
-		delete(d.labels, replyID)
-	} else {
-		d.labels[replyID] = label
-	}
+	d.labels[replyID] = label
 	d.labelMu.Unlock()
 	return nil
 }
@@ -200,7 +194,7 @@ func (d *Daemon) handleSessionLabel(w http.ResponseWriter, r *http.Request, repl
 		http.Error(w, "malformed request body", http.StatusBadRequest)
 		return
 	}
-	label, err := cleanLabel(req.Label)
+	label, err := NewSessionLabel(req.Label)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
