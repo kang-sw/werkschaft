@@ -56,7 +56,8 @@ func (s *Server) readOnlyChildSafeRefusal(name string) string {
 	if isWebResearchTool(name) && s.webResearchBackend() {
 		return ""
 	}
-	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) {
+	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) &&
+		!(isFSWriteTool(name) && s.scratchWritesAdmitted()) {
 		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
 	}
 	return ""

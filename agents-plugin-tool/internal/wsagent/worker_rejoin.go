@@ -49,7 +49,10 @@ func (c *conv) restoreWorkerMCP() {
 	default:
 		session := c.r.attachMCP(rec.ReplyID, rec.MCPToken, rec.MCPEnv, rec.workDir(), rec.HostPID, rec.Backend)
 		if session != nil {
-			c.bindMCPFileWrites(session, rec, PermissionLevel(rec.MCPEnv[EnvPermissionLevel]))
+			level := PermissionLevel(rec.MCPEnv[EnvPermissionLevel])
+			c.bindMCPFileWrites(session, rec, level)
+			spec := StartSpec{MCPSession: session}
+			c.decideScratchWrites(rec, Profile{WSTools: c.workerAllowedTools}, &spec, level)
 			c.rejoinExecCutover(rec)
 			c.r.markMCPNativeReadsRemoved(rec.ReplyID, nativeReadsRemovedForRecord(rec))
 			session.Started(c.workerMCPEnv, rec.HostPID)

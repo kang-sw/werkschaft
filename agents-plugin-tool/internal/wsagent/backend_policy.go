@@ -169,6 +169,9 @@ type LifecyclePolicy struct {
 	// FileWriteTools admits daemon file mutations when the session supplies
 	// a write-capable file authority for them.
 	FileWriteTools bool
+	// ReadOnlyLeadWriteApproval keeps native approval on read-only lead file
+	// mutations; these launches cannot advertise preapproved scratch writes.
+	ReadOnlyLeadWriteApproval bool
 	// WebFetchTool admits the daemon's bounded ws/web.fetch tool for hosted
 	// sessions whose harness has no native web fetch tool (werk).
 	WebFetchTool bool

@@ -60,7 +60,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},
 		{backend: BackendCodex, live: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true},
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "danger-full-access"},
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
@@ -270,7 +270,7 @@ func builtinLifecycle(backend string) LifecyclePolicy {
 func TestBuiltinDashboardTraits(t *testing.T) {
 	t.Parallel()
 	want := wsdashboard.HarnessTraitSet{
-		BackendClaude: {PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
+		BackendClaude: {PreserveDefaultLoginEnv: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
 		BackendCodex:  {SeparateFiveHourHistory: true, ReplayClientName: "codex"},
 		BackendAgy:    {ReplayClientName: "agy"},
 		BackendWerk:   {ReplayClientName: "ws-werk"},

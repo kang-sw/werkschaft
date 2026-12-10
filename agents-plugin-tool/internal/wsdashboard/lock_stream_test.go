@@ -60,7 +60,7 @@ func nextLocksEvent(t *testing.T, events <-chan sseEvent, above uint64, initial 
 	}
 }
 
-func TestLockHistoryRailInsertAndClearWithoutGET(t *testing.T) {
+func TestLockHistoryRailInsertAndEnrichmentWithoutGET(t *testing.T) {
 	p, err := wslockview.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestLockHistoryRailInsertAndClearWithoutGET(t *testing.T) {
 	}
 	inserted := nextLocksEvent(t, events, first.Revision, false)
 	ops := h.Ops()
-	w = lockRequest(f.d, http.MethodPost, "/api/locks/history/clear", "{}", "127.0.0.1:12", "http://127.0.0.1")
+	w = releaseLockWake(t, f.d, fmtLockWake(h.Snapshot().Entries[0].AttemptID, "released", ",\"outcome\":\"fenced\""))
 	if w.Code != 204 || h.Ops() != ops+1 {
 		t.Fatal(w.Code, h.Ops())
 	}

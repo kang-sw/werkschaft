@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -197,6 +198,46 @@ func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 		t.Fatal("credential hardlink admitted")
 	}
 
+}
+
+func TestWhiteboardReferencedScratchpadConfinement(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	key := mintBoardExplorer(t, f)
+	inbox, err := f.s.sessionInboxDir(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, cacheRoot string
+		insideReadRoot  bool
+	}{
+		{"outside", t.TempDir(), false},
+		{"lead-worktree", filepath.Join(f.root, "cache"), true},
+		{"inbox-attachments", filepath.Join(wsinbox.AttachmentsDir(inbox), "cache"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scratch := wsfs.ScratchBinding{CacheRoot: tc.cacheRoot, RootReplyID: "explorerparent", ReplyID: "explorerchild"}
+			f.s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
+			path := filepath.Join(scratch.ChildDir(), "handoff.txt")
+			mustWrite(t, filepath.Dir(path), filepath.Base(path), "scratch handoff")
+			for _, cited := range []bool{false, true} {
+				body := "No file citation."
+				if cited {
+					body = "`" + filepath.ToSlash(path) + "`"
+				}
+				seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: body}}})
+				resp := referencedCall(t, f, key, map[string]any{"path": path})
+				wantAllowed := cited && tc.insideReadRoot
+				if allowed := !responseIsError(resp); allowed != wantAllowed {
+					t.Fatalf("cited=%v allowed=%v want=%v: %s", cited, allowed, wantAllowed, doResponseText(resp))
+				}
+				if wantAllowed && !strings.Contains(doResponseText(resp), "scratch handoff") {
+					t.Fatal(doResponseText(resp))
+				}
+			}
+		})
+	}
 }
 
 func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {

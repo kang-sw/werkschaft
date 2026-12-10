@@ -336,6 +336,9 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	fileWatchOnce sync.Once
+	fileWatches   *fileWatchHub
+
 	liveAssetWatcher wsdevassets.WatchOwner
 	liveAssetsMu     sync.Mutex
 
@@ -602,19 +605,23 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD          atomic.Pointer[ExecJobsService]
-	execRev          atomic.Int64
-	lockService      atomic.Pointer[LockService]
-	lockServiceMu    sync.Mutex
-	lockServiceCh    chan struct{}
-	lockHistory      atomic.Pointer[wslockhistory.Store]
-	lockHistoryMu    sync.Mutex
-	lockProfiles     atomic.Pointer[[]string]
-	lockTransferTune lockTransferTuneState
-	localLockLanes   localLockLaneCache
-	lockHistoryLanes lockHistoryLaneCache
-	trackerData      atomic.Int64
-	trackerAnswers   trackerAnswers
+	execHUD              atomic.Pointer[ExecJobsService]
+	execRev              atomic.Int64
+	lockService          atomic.Pointer[LockService]
+	lockServiceMu        sync.Mutex
+	lockServiceCh        chan struct{}
+	lockHistory          atomic.Pointer[wslockhistory.Store]
+	lockHistoryOpenMu    sync.Mutex
+	lockHistoryOpen      func() (*wslockhistory.Store, error)
+	lockHistoryAttempted bool
+	lockHistoryClosed    bool
+	lockHistoryMu        sync.Mutex
+	lockProfiles         atomic.Pointer[[]string]
+	lockTransferTune     lockTransferTuneState
+	localLockLanes       localLockLaneCache
+	lockHistoryLanes     lockHistoryLaneCache
+	trackerData          atomic.Int64
+	trackerAnswers       trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries

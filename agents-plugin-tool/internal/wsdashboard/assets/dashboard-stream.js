@@ -369,6 +369,9 @@
     }
     return { close: function () { over = true; cleanup(); try { ws.close(); } catch (x) {} }, send: send };
   }
+  // preview.js runs as its own script, outside this bundle's scope; a page
+  // without this bundle (a framed preview) leaves it undefined.
+  window.WsOpenStream = openStream;
   // Immutable tree inputs keep each nested row independent of its children.
   // Slots are private transport comments; materialization removes every slot
   // before inserting server markup. Live, formatted DOM is never a baseline.

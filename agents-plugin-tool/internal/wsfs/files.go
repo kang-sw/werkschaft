@@ -44,6 +44,21 @@ type Files struct {
 	// granted this session write access to; workdir-write accepts a target
 	// whose resolved path lies inside any of them, compared as stored.
 	ExtraWriteRoots []string
+	// ScratchWriteRoot is the session scratchpad write boundary the daemon
+	// chose for this call from its admitted authority
+	// (ScratchBinding.WriteRoot); "" is none. It is built lexically under
+	// ScratchBase and compared as stored, never re-resolved. A read-only
+	// session may write strictly inside it and nowhere else; workdir-write
+	// accepts it beside Root and ExtraWriteRoots. Any existing component of
+	// it below ScratchBase that is a link or other reparse point refuses the
+	// write.
+	ScratchWriteRoot string
+	// ScratchBase is the canonical cache root ScratchWriteRoot was built
+	// under; a ScratchWriteRoot not inside it is ignored.
+	ScratchBase string
+	// Written, when set, receives each committed mutation's canonical target
+	// and net byte delta (new size minus prior size, prior absent as zero).
+	Written func(target string, delta int64)
 	// Protection gives the caller a fresh path and handle policy for each
 	// inspection and again immediately before mutation.
 	Protection func() FileProtection
@@ -117,9 +132,15 @@ func realPath(p string) (string, error) {
 
 // writable resolves path for a write and enforces the authority.
 func (f *Files) writable(path string, protection FileProtection) (string, error) {
+	scratch := ""
+	if filepath.IsAbs(f.ScratchWriteRoot) && filepath.IsAbs(f.ScratchBase) && strictlyWithin(filepath.Clean(f.ScratchBase), filepath.Clean(f.ScratchWriteRoot)) {
+		scratch = filepath.Clean(f.ScratchWriteRoot)
+	}
 	switch f.Authority {
 	case AuthorityReadOnly:
-		return "", errors.New("this session is read-only: it may not edit or write files")
+		if scratch == "" {
+			return "", errors.New("this session is read-only: it may not edit or write files")
+		}
 	case AuthorityWorkdirWrite, AuthorityFull:
 	default:
 		return "", fmt.Errorf("this session has no write authority (%q)", string(f.Authority))
@@ -151,6 +172,12 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	if f.Authority == AuthorityFull {
 		return realTarget, nil
 	}
+	if scratch != "" && strictlyWithin(scratch, realTarget) && checkScratchBoundary(f.ScratchBase, scratch) == nil {
+		return realTarget, nil
+	}
+	if f.Authority == AuthorityReadOnly {
+		return "", fmt.Errorf("this session is read-only: it may write only inside its own scratch folder %s", scratch)
+	}
 	root := f.Root
 	if root == "" {
 		return "", errors.New("workdir-write needs the session's worktree root, and none is set")
@@ -169,6 +196,12 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 		if filepath.IsAbs(root) && within(filepath.Clean(root), realTarget) {
 			return realTarget, nil
 		}
+	}
+	if scratch != "" {
+		if len(f.ExtraWriteRoots) > 0 {
+			return "", fmt.Errorf("%s is outside the session worktree, granted write roots, and scratch folder %s", path, scratch)
+		}
+		return "", fmt.Errorf("%s is outside the session's worktree and scratch folder %s; workdir-write may write inside them only", path, scratch)
 	}
 	if len(f.ExtraWriteRoots) > 0 {
 		return "", fmt.Errorf("%s is outside the session worktree and granted write roots", path)
@@ -329,6 +362,13 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	if err := f.commitFile(ctx, target, prior, []byte(result)); err != nil {
 		return "", err
 	}
+	if f.Written != nil {
+		var priorSize int64
+		if prior.info != nil {
+			priorSize = prior.info.Size()
+		}
+		f.Written(target.path, int64(len(result))-priorSize)
+	}
 	if a.Format == "json" {
 		raw, err := json.Marshal(struct {
 			Path         string `json:"path"`
@@ -417,6 +457,13 @@ func (f *Files) Write(ctx context.Context, raw json.RawMessage) (string, error) 
 	}
 	if err := f.commitFile(ctx, target, prior, []byte(a.Content)); err != nil {
 		return "", err
+	}
+	if f.Written != nil {
+		var priorSize int64
+		if prior.info != nil {
+			priorSize = prior.info.Size()
+		}
+		f.Written(target.path, int64(len(a.Content))-priorSize)
 	}
 	if a.Format == "json" {
 		raw, err := json.Marshal(struct {

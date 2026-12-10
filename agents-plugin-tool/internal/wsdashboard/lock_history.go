@@ -14,8 +14,64 @@ import (
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
-// SetLockHistory binds a daemon-owned store; its owner closes it after Hosted.
-func (d *Daemon) SetLockHistory(h *wslockhistory.Store) { d.lockHistory.Store(h) }
+// SetLockHistory binds eagerly; CloseLockHistory closes the bound store after Hosted.
+func (d *Daemon) SetLockHistory(h *wslockhistory.Store) {
+	d.lockHistoryOpenMu.Lock()
+	defer d.lockHistoryOpenMu.Unlock()
+	if !d.lockHistoryClosed {
+		d.lockHistory.Store(h)
+	}
+}
+
+// SetLockHistoryOpener registers a cold history store without touching disk.
+func (d *Daemon) SetLockHistoryOpener(open func() (*wslockhistory.Store, error)) {
+	d.lockHistoryOpenMu.Lock()
+	defer d.lockHistoryOpenMu.Unlock()
+	if !d.lockHistoryClosed && !d.lockHistoryAttempted {
+		d.lockHistoryOpen = open
+	}
+}
+
+func (d *Daemon) lockHistoryStore() *wslockhistory.Store {
+	d.lockHistoryOpenMu.Lock()
+	defer d.lockHistoryOpenMu.Unlock()
+	if d.lockHistoryClosed {
+		return nil
+	}
+	if h := d.lockHistory.Load(); h != nil {
+		return h
+	}
+	if !d.lockHistoryAttempted && d.lockHistoryOpen != nil {
+		d.lockHistoryAttempted = true
+		open := d.lockHistoryOpen
+		d.lockHistoryOpen = nil
+		// Open's startup prune may notify while openMu is held; Record may notify
+		// while lockHistoryMu is held. LockHistoryChanged -> Projector.Changed only
+		// bumps RAM revision and closes its watch channel under the projector mutex.
+		// It never synchronously calls a history consumer, so neither mutex re-enters.
+		h, err := open()
+		if err != nil {
+			if d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: execution history unavailable: %v\n", err)
+			}
+			return nil
+		}
+		d.lockHistory.Store(h)
+	}
+	return d.lockHistory.Load()
+}
+
+// CloseLockHistory refuses future opens, including when history was never used.
+func (d *Daemon) CloseLockHistory() error {
+	d.lockHistoryOpenMu.Lock()
+	defer d.lockHistoryOpenMu.Unlock()
+	d.lockHistoryClosed = true
+	d.lockHistoryOpen = nil
+	if h := d.lockHistory.Swap(nil); h != nil {
+		return h.Close()
+	}
+	return nil
+}
 
 // LockHistoryChanged shares the projector's memory-only watch with live changes.
 func (d *Daemon) LockHistoryChanged() {
@@ -32,7 +88,7 @@ func (d *Daemon) recordLockHistory(e wslockhistory.Entry) error {
 }
 
 func (d *Daemon) recordLockHistoryLocked(e wslockhistory.Entry) error {
-	if h := d.lockHistory.Load(); h != nil {
+	if h := d.lockHistoryStore(); h != nil {
 		if svc := d.LockService(); svc != nil {
 			if p := svc.LockProjection(); p != nil {
 				e.Outcome = wslock.MergeOutcome(p.LockOutcome(e.AttemptID), e.Outcome)
@@ -108,7 +164,7 @@ func (d *Daemon) finishLockFence(domain string, success bool) {
 	if !success {
 		return
 	}
-	if h := d.lockHistory.Load(); h != nil {
+	if h := d.lockHistoryStore(); h != nil {
 		for _, e := range h.Snapshot().Entries {
 			if e.AttemptID == domain {
 				e.Outcome = wslock.OutcomeFenced

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 func mintBoardExplorer(t *testing.T, f *whiteboardFixture) string {
@@ -102,6 +103,74 @@ func TestWhiteboardExplorerAdmissionAndCatalog(t *testing.T) {
 	resp := runDo(t, f.s, explorer, `return ws.whiteboard.query({entry:"e1"});`)
 	if responseIsError(resp) || !strings.Contains(doResponseText(resp), "lead start") {
 		t.Fatal(doResponseText(resp))
+	}
+}
+
+func TestWhiteboardExplorerScratchpadDoesNotWidenSurface(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	explorer := mintBoardExplorer(t, f)
+	hostedSessionEnv(t, explorer)
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	t.Setenv(envAllowedTools, "")
+	s := newTestBoardOwner(t, f.root, "test")
+	defer s.Close()
+	s.conversation, s.execCutover = "explorerchild", wsagent.BackendCodex
+	scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "explorerparent", ReplyID: s.conversation}
+	s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
+	if !s.scratchWritesAdmitted() || !s.fileWriteTools() {
+		t.Fatal("fixture did not activate the read-only scratch carve-out")
+	}
+	entry, found := s.lookupSession(explorer)
+	if !found {
+		t.Fatal("explorer session missing")
+	}
+	s.prepareCodeModeAuthority(explorer, entry)
+	ck, sk := s.codeModeCapabilityKeys(explorer, entry, true)
+	for surface, tools := range map[string][]map[string]any{
+		"tools/list": s.filteredTools(),
+		"discovery":  s.codeModeDiscoveryTools(explorer, entry, true),
+		"catalog":    s.codeModeVisibleTools(explorer, entry, true, ck, sk),
+	} {
+		names := discoveryToolNames(tools)
+		for name := range names {
+			canonical := s.connectionDescriptor().aliases.canonical(name)
+			if strings.HasPrefix(canonical, "fs.") {
+				t.Fatalf("%s admitted %s with scratch bound", surface, canonical)
+			}
+		}
+		if !names["whiteboard.query"] || !names[whiteboardReadReferencedTool] {
+			t.Fatalf("%s lost explorer tools: %v", surface, names)
+		}
+	}
+	block, _, _ := s.codeModeCatalog(explorer, entry, true)
+	if block == "" || strings.Contains(block, "namespace fs") {
+		t.Fatalf("scratch widened explorer catalog: %s", block)
+	}
+	for _, inner := range []bool{false, true} {
+		for _, tool := range []string{"fs.write", "fs.edit"} {
+			path := filepath.Join(scratch.ChildDir(), strings.TrimPrefix(tool, "fs.")+".txt")
+			mustWrite(t, filepath.Dir(path), filepath.Base(path), "unchanged")
+			args := map[string]any{"session_key": explorer, "path": path}
+			if tool == "fs.write" {
+				args["content"] = "changed"
+			} else {
+				args["edits"] = []map[string]string{{"oldText": "unchanged", "newText": "changed"}}
+			}
+			var raw string
+			if inner {
+				encoded, _ := json.Marshal(args)
+				raw = callToolOnce(t, s, 1, "do", map[string]any{"session_key": explorer, "code": "return await ws." + tool + "(" + string(encoded) + ");"})
+			} else {
+				raw = callToolOnce(t, s, 1, tool, args)
+			}
+			if !callResponseIsError(t, raw) {
+				t.Fatalf("%s inner=%v admitted its own scratch path: %s", tool, inner, raw)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "unchanged" {
+				t.Fatalf("%s inner=%v mutated scratch: %q, %v", tool, inner, data, err)
+			}
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bd0fccf57cc26cb8
 sage-review-completeness-reviewed: bd0fccf57cc26cb8
+completed: 2026-12-11
 ---
 
 # Preview Card Long-Press Live File Tracking Mode and Edit-Mode Mutual Exclusion
@@ -159,6 +160,46 @@ Approved visual/interaction reference: `ai-docs/assets/mockups/261210/preview-fi
 3. **`internal/wsdashboard/assets/preview.js` + CSS + 11-locale i18n**:
    - 0.75s long-press hold gesture (`HOLD_DURATION_MS = 750`, pointer + keyboard hold, Escape/blur/visibility cancel, post-hold click suppression) with dynamic SVG rounded-rect hold ring, while preserving short-click one-shot reload (`load(c, true)`).
    - Compact inline-expanding refresh button with exact seconds (`0초`–`59초`, `N분`, `N시간+`, never `"방금"`), `document.hidden` 1s ticker pause/restore, watch-error fallback notice, click-only Refresh when `watchable` is absent, the watch stream opened with `openStream` (no reconnect on `on.drop`), the persistent Refresh element of `(3350)`, the `(3349)` image reload version token, and `text-card-editing` mutual exclusion through the `(3346)` `stopTracking` / `releaseEdit` hook (clean auto-switch, dirty-guard hook, Eye-toggle auto-stop).
+
+### Result (9dea6aa93a) - 2026-12-11
+
+Implemented the single-file native watcher, the local-viewer watch stream hub, and the long-press live tracking UI across `a4aa285ed4..9dea6aa93a` on `impl/develop/boned-shy-fever`:
+
+- **`internal/wsdirwatch` (`32d3eac169`, `82ddd2c7f1`):** `StartFile(path, changed, failed)` follows a pathname through `startWithNamespace` ancestor guards with a per-OS leaf. Linux and Windows filter the parent-directory watch to the target basename (Windows case-insensitively). Darwin uses exactly two `O_EVTONLY` fds (parent `NOTE_WRITE|DELETE|RENAME|REVOKE`, target opened with `Openat(..., O_NOFOLLOW)` plus `NOTE_LINK`), re-arms on dev/ino change with the new fd registered before the old one closes, and never enumerates siblings, so >128-file directories work without `maxDarwinFileHandles`. Existing `Start(dir, ...)` callers are unchanged.
+- **`internal/wsdashboard` backend (`f54cfae7fe`, `70a110f473`):**
+  - `GET /s/<rid>/fs/watch` (`fs_watch.go`): validation before upgrade with `403` (non-local, cross-site, foreign origin), `404` (missing, outside-root, symlink escape, kind outside `watchableKind`), `429` (32 distinct canonical paths), `503` (native start failure); WebSocket via `serveWebSocket` with an SSE fallback; `change` `{}` and terminal `end` `{"reason":"deleted"|"failed"}`.
+  - Lazy per-`Daemon` refcounted `fileWatchHub` (`fs_watch_hub.go`): fixed 240 ms debounce window, 2 s delete/recreate grace, one counted `Lstat` per burst, parent `Lstat` on `failed` (gone -> `deleted`, present -> `failed`), injectable start/clock/lstat. Native callbacks only signal buffered channels; native startup and every event-driven `Lstat` run outside the hub mutex (an initializing entry reserves the cap slot and shares its start result; a generation counter revalidates after each stat); `stop` joins outside the mutex.
+  - `/fs/preview` and the watch route share `classifyFSPreview`; the additive `watchable` field and the edit metadata policy share one lazily memoized root containment resolution per request (`previewFileContained`).
+- **Frontend and i18n (`0910dafc56`, `1a4c0612f4`, `9f3a9ed766`, `5785a4e792`, `9dea6aa93a`):**
+  - New `assets/preview-track.js` (in `previewScriptFiles`) and `assets/dashboard-preview-track.css` (in `dashboardStyleFiles` after `dashboard-webcard-native.css`); every asset stays under 40,960 B.
+  - One persistent Refresh node per card; `Card.prototype.actions` (`cards-unit.js`) now reconciles children instead of clearing them, so the node, hold, ring, and counter survive `head()` rebuilds. 750 ms pointer/keyboard hold with a dynamic rounded-rect SVG ring, Escape/button blur/window blur/visibility cancel, and post-hold click suppression; a short click keeps `requestReload`'s dirty guard.
+  - The stream opens through `window.WsOpenStream` (exported from `dashboard-stream.js`) only when the answer has `watchable: true`, the card is not an outside path or attachment, and the opener exists; otherwise Refresh is click-only. The start reconciliation load runs from `on.open` (the watch is armed before upgrade); each stream carries a token guard; at most one tracking reload is in flight per card with one pending flag, deferred while `document.hidden`. `load()` now returns its settling promise.
+  - Inline expanding counter (`0초`..`59초`, `N분`, `N시간+`) with a 1 s ticker only while tracking and visible; `end`/drop stop tracking and show the inline watch-error banner; image reloads append a page-wide `&v=<n>`; `stopTracking` runs from Eye unlock (`unlockEditing`), `stop(card)`, and unmount; `releaseEdit` exits a clean edit or routes a dirty one through `confirmDiscard(card, "track")`.
+  - The tracking dot uses the shared stepped `ws-wave8` live-dot cue (allowlisted in `TestCSSInfiniteAnimationBudget`, reduced-motion guarded) instead of the mockup's continuous ripple.
+  - 21 new keys (`js.preview.track.*`, `js.preview.edit.guard.track`) in all 11 locale tables.
+- **Tests:** `watch_file_test.go`, `watch_file_darwin_test.go` (atomic save, delete/recreate, >128 siblings, clean close), `fs_watch_test.go`, `fs_watch_hub_test.go` (refusals, cap, refcount teardown, debounce, grace, parent-removal reasons, blocked start/stat isolation), and `preview_track_browser_test.go` (`//go:build browser`, 14 Chromium scenarios).
+
+#### Verification
+
+All Go commands ran from `agents-plugin-tool/` with every `WS_*`/`WERKSCHAFT_*` variable stripped (browser runs re-add only `WS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH`).
+
+- `go test -race -count=1 ./internal/wsdashboard` at `5785a4e792`: 6089 pass / 4 fail / 7 skip including subtests, 0 data races. `TestCSSInfiniteAnimationBudget` was fixed in `9dea6aa93a` (re-verified with `-run 'CSS|Motion|Animation|Asset|Pages'`: ok). The other three fail identically on base: `TestFSPreviewEditGuardedPathsAndLinks` (`fs_preview_edit_test.go:405`), `TestFSPreviewMarkdownDraftAndSaveRendering` (`:558`), `TestCommandModalFileOpBudget` (missing generated workflow `inventory.json`).
+- `go test -tags browser -count=1 -run 'TestPreviewTrack|TestPreviewEditBrowser' ./internal/wsdashboard` at `9dea6aa93a`: 38/38 pass; `TestPreviewTrack` also passed at `-count=2` on `5785a4e792`.
+- `go test -race -count=1 ./internal/wsdirwatch`: ok (native macOS, including the >128-sibling and re-arm cases).
+- `GOOS={darwin,linux,windows} go vet` for `./internal/wsdirwatch ./internal/wsdashboard` and `go vet -tags browser ./internal/wsdashboard`, plus `GOOS={darwin,linux,windows} go test -c` for both packages: all exit 0, 0 warnings.
+- `go test ./internal/wsi18n` (11-locale key parity), `TestTestwaitRatchet`, `go test ./internal/wsconfig`: ok; `gofmt -l` and `git diff --check`: clean.
+- Visual comparison against `ai-docs/assets/mockups/261210/preview-file-tracking/index.html`: idle, mid-hold ring, tracking counter, Eye auto-stop banner, dirty edit guard, and 360 px header match. The watch-error banner intentionally omits the mockup's reconnect button (no reconnect per `(3346)`).
+- Review (lite): `code-review-lite` and `code-review-performance` found 5 Important findings (start reconciliation before the watch was armed, window blur not cancelling a hold, unbounded change reloads, hub mutex held across native start and `Lstat`, a duplicate root resolution on `/fs/preview`); all were fixed in `70a110f473` and `5785a4e792`.
+
+#### Decisions
+
+- `openStream` is private to the `dashboard.js` IIFE, so the spine exports `window.WsOpenStream`; `preview.js` never reaches into `window.top` (a framed preview's stream would outlive its frame), so framed previews stay click-only.
+- `watchable` is the last `fsPreviewAnswer` field (additive, T0).
+- `NOTE_ATTRIB` stays in the Darwin file mask: on APFS a truncate-only rewrite emits only `NOTE_ATTRIB`, while a read emits no kqueue event.
+
+#### Follow-ups
+
+- On Darwin a single extra `change` was occasionally observed about 1 s after tracking starts on a just-written file (one extra reload; the browser tests tolerate it). An atime update from the preview read is ruled out; the source is unidentified.
 
 ## Verification
 

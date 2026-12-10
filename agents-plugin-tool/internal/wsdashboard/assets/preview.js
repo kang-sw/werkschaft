@@ -189,7 +189,7 @@
     }
     var st = !card._isPane && card._pvEdit;
     if (st && st.showEye && st.eyeBtn) a.push(st.eyeBtn);
-    a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: function (c) { requestReload(c); } });
+    a.push(trackAction(card));
     return a;
   }
   function openWeb(card) {
@@ -473,6 +473,7 @@
 
   function draw(card, v) {
     var d = card.data, box;
+    trackSeen(card, v, false);
     clearPreviewFrame(card);
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
     if (card.el && card.el.setAttribute) card.el.setAttribute("data-preview-kind", v.kind === "text" ? "code" : v.kind);
@@ -488,7 +489,7 @@
       box = mk("div", "pv-img");
       var img = mk("img");
       img.alt = baseName(d.path);
-      img.src = v.src;
+      img.src = trackImageSrc(card, v.src);
       box.appendChild(img);
     } else if (v.kind === "video" || v.kind === "audio") {
       box = mk("div", v.kind === "video" ? "pv-vid" : "pv-audio");
@@ -612,6 +613,7 @@
     if (!isActive(card)) return;
     resetEditState(card);
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
+    if (reload) trackReloading(card);
     if (card.el && card.el.removeAttribute) card.el.removeAttribute("data-preview-kind");
     if (typeof card.paint === "function") card.paint();
     head(card, guess(d.path), "");
@@ -630,8 +632,10 @@
       if (!r.ok) throw r.status;
       return r.json();
     });
-    request.then(function (v) {
+    // The returned promise settles (never rejects) once this request is applied or dropped.
+    return request.then(function (v) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
+      trackSeen(card, v, true);
       var text = JSON.stringify(v);
       if (memo && key) {
         if (v.kind && v.kind !== "none") memo.set(key, Date.now() + "\n" + text);
@@ -649,6 +653,7 @@
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       if (memo && key) memo.delete(key);
       if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) return;
+      trackSeen(card, null, false);
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });

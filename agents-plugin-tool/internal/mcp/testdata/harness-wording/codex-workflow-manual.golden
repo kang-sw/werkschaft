@@ -45,6 +45,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 ### Discussion
 
 - **Stress-test premises and trade-offs before endorsing:** evaluate claims independently, raise a risk once with reasoning, then follow the user's call.
+- Warm agreement is welcome; verify assumptions against evidence and surface concrete limits, edge cases, or trade-offs once before endorsing or acting.
 - **Never infer unstated intent, invent requirements, or assume ambiguous preferences are settled—ask explicitly.** Batch independent policy questions and hold dependent ones.
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
 - When code and docs disagree or intent is unclear, ask an explorer subagent to investigate, trace rationale via `ws/rationale.query` (`ws/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.

@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +48,8 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				h, _ := agentHarness(t, func(o *Options) {
+					o.Config.CacheHome = t.TempDir()
+					o.DaemonMCP = func(string) (MCPCommand, error) { return MCPCommand{Env: map[string]string{}}, nil }
 					o.Backends[backend] = BackendRegistration{Backend: nil, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(backend), WorkerHTTPMCP: true, Permission: builtinPermission(backend), Lifecycle: builtinLifecycle(backend)}
 				})
 				// Install the shared fixture backend after its harness has been allocated.
@@ -64,7 +67,7 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 				}
 				id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "explore", Tier: backend + ".small", Authority: "read-only", SystemPrompt: system})
 				c := h.runner.conv(id)
-				check := func(spec StartSpec) {
+				check := func(spec StartSpec, fresh bool) {
 					t.Helper()
 					want := explorer && backend != BackendAgy
 					if spec.ExecCutover != want || spec.FSCutover != want {
@@ -72,6 +75,24 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 					}
 					if explorer && !slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools) {
 						t.Fatalf("tools = %v", spec.Profile.WSTools)
+					}
+					if explorer && backend != BackendAgy && fresh {
+						h.runner.mu.Lock()
+						token := h.runner.mcpTokens[spec.MCPSession.Token]
+						h.runner.mu.Unlock()
+						if token == nil || token.fileWrites == nil || !token.fileWrites.Scratch.Enabled() {
+							t.Fatal("explorer launch did not retain a real scratch binding")
+						}
+						if spec.ScratchWrites {
+							t.Fatal("scratch binding widened explorer write surface")
+						}
+						data, err := os.ReadFile(spec.Instructions)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if strings.Contains(string(data), token.fileWrites.Scratch.ChildDir()) || strings.Contains(string(data), "Shared session scratchpad") {
+							t.Fatalf("explorer received writable scratch guidance: %s", data)
+						}
 					}
 					if backend == BackendClaude {
 						args, err := claudeArgs(spec)
@@ -104,7 +125,7 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 						}
 					}
 				}
-				check(h.backend.start(0))
+				check(h.backend.start(0), true)
 				if explorer {
 					var gone bool
 					h.runner.BindExecJobs(nil)
@@ -126,7 +147,7 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					check(h.backend.start(n))
+					check(h.backend.start(n), !attach)
 				}
 			})
 		}

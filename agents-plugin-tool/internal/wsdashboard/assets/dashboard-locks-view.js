@@ -61,7 +61,7 @@
     // Presets are quick jumps to a whole-track span; Ctrl+wheel / pinch zoom
     // continuously between them and none stays pressed at a custom span.
     E.segs = LK_PRESETS.concat([6]).sort(function (a, b) { return a - b; }).map(function (h) {
-      var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", h < 1 ? Math.round(h * 60) + "m" : h + "h"));
+      var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", lkSpanLabel(h * 3600000)));
       b.setAttribute("data-window-hours", String(h));
       b.addEventListener("click", function () { lkSetSpan(h * 3600000); });
       return b;
@@ -79,11 +79,6 @@
     E.prev.addEventListener("click", function () { lkStep(-1); });
     E.next.addEventListener("click", function () { lkStep(1); });
     E.now.addEventListener("click", function () { lkStopInertia(); lk.follow = true; lkRenderTimeline(); });
-    E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn lk-hold-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
-    E.clear.id = "lk-clear-history";
-    E.clear.title += " — " + lkT("js.hold.hint");
-    E.clear.setAttribute("aria-label", E.clear.title);
-    lkBindClear(E.clear);
     var rf = act.appendChild(lkBtn("lk-ibtn", lkT("js.lk.refresh"), "refresh"));
     rf.id = "lk-refresh";
     rf.addEventListener("click", lkLoad);
@@ -414,8 +409,6 @@
     lkAttr(E.now, "data-paused", String(!b.follow));
     var sl = lkSpanLabel(b.span);
     if (E.span.textContent !== sl) E.span.textContent = sl;
-    E.clear.disabled = lkClearing || !window.WsHoldConfirm || !v || !v.history.length;
-    if (E.clear.disabled && lkClearHold) lkClearHold.cancel();
     var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
@@ -627,15 +620,24 @@
   function lkHostGroup(v, h, b, ticks, nowPct) {
     var act = v.active.filter(function (a) { return a.host_id === h.id; }), hist = v.history.filter(function (x) { return x.host_id === h.id; });
     var queued = lkHostQueued(v, h.id), oldest = lkOldest(queued), wait = lkHMS(oldest ? lkSec(b.now - oldest) : 0);
-    var g = lkEl("section", "lk-host-group"), hd = g.appendChild(lkEl("div", "lk-host-hd"));
+    var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
     g.setAttribute("data-host", h.id);
+    if (gone) g.setAttribute("data-retired", "true");
     hd.appendChild(lkEl("span", "lk-host-dot"));
     hd.appendChild(lkEl("strong", "lk-host-name", h.name));
     hd.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
     hd.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
-    hd.appendChild(lkEl("span", "lk-host-note", lkT(LK_KEY[h.status === "connected" || h.status === "online" ? h.status : "idle"])));
+    hd.appendChild(lkEl("span", "lk-host-note", gone ? lkT("js.lk.retired.host") : lkT(LK_KEY[h.status === "connected" || h.status === "online" ? h.status : "idle"])));
+    // The graph row stays (hidden while the host has no telemetry) so the
+    // metrics patch finds it on every group.
     lkGraphBuild(g, h, b, ticks, nowPct);
+    var col = g.appendChild(lkEl("div", "lk-host-body")).appendChild(lkEl("div", "lk-slots-col"));
+    var fold = lkRetiredFold(h, hist), rows = (h.slots || []).filter(function (sl) { return !fold.keys[sl.key]; });
+    lkSlotRows(col, rows, false, lkLaneCounts(rows), act, hist, h, b, ticks, nowPct);
+    if (fold.n) lkRetiredFoldRow(col, h, fold, act, hist, b, ticks, nowPct);
+    // A retired host holds and queues nothing, so it has no queue badge.
+    if (gone) return g;
     var qb = hd.appendChild(lkBtn("lk-host-qbadge", queued.length ? lkT("js.lk.qb", h.name, queued.length, wait) : lkT("js.lk.qb.empty", h.name)));
     qb.setAttribute("data-host-qbadge", h.id);
     qb.setAttribute("data-empty", String(!queued.length));
@@ -646,15 +648,49 @@
     lkLiveWait(qb.appendChild(lkEl("span", "lk-qb-wait")), oldest);
     qb.appendChild(lkSvg(LK_ICO.chev)).setAttribute("class", "lk-qb-chev");
     qb.addEventListener("click", function (e) { e.stopPropagation(); if (lk.qHost === h.id) lkQClose(); else { lk.qHost = h.id; lkQRender(qb); } });
-    var col = g.appendChild(lkEl("div", "lk-host-body")).appendChild(lkEl("div", "lk-slots-col")), prevLane = "";
-    (h.slots || []).forEach(function (sl) {
+    return g;
+  }
+  // The default-collapsed fold of a host's retired rows: a button spanning the
+  // label column and the track, then (expanded only) the rows themselves,
+  // built like the active rows. Collapsed, no retired row is in the DOM.
+  function lkRetiredFoldRow(col, h, fold, act, hist, b, ticks, nowPct) {
+    var open = !!lk.folds[h.id], rid = "lk-retired-" + String(h.id).replace(/[^a-zA-Z0-9_-]/g, "_"), text = lkT("js.lk.retired.fold", fold.n, fold.m);
+    var fb = col.appendChild(lkBtn("lk-retired-fold", ""));
+    fb.setAttribute("data-host", h.id);
+    fb.setAttribute("aria-expanded", String(open));
+    fb.setAttribute("aria-controls", rid);
+    fb.title = text;
+    var lbl = fb.appendChild(lkEl("span", "lk-retired-lbl"));
+    lbl.appendChild(lkSvg(LK_ICO.chev)).setAttribute("class", "lk-retired-chev");
+    lbl.appendChild(lkEl("span", "lk-retired-txt", text));
+    fb.appendChild(lkEl("span", "lk-retired-band"));
+    var box = col.appendChild(lkEl("div", "lk-retired-rows"));
+    box.id = rid;
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", text);
+    box.hidden = !open;
+    fb.addEventListener("click", function () {
+      if (lk.folds[h.id]) delete lk.folds[h.id]; else lk.folds[h.id] = true;
+      lkRenderTimeline();
+      var again = lk.E && lk.E.hosts.querySelector(lkOrigin(".lk-retired-fold", "data-host", h.id));
+      if (again) again.focus();
+    });
+    if (open) lkSlotRows(box, (h.slots || []).filter(function (sl) { return fold.keys[sl.key]; }), true, null, act, hist, h, b, ticks, nowPct);
+  }
+  // One section of slot rows: lane heads restart per section, a head's capacity
+  // label counts the section's rows (caps, by lane), and a retired section has
+  // no capacity label and no live state.
+  function lkSlotRows(col, rows, retired, caps, act, hist, h, b, ticks, nowPct) {
+    var prevLane = "";
+    rows.forEach(function (sl) {
       var multi = (sl.capacity || 1) > 1, isHead = sl.lane !== prevLane;
       prevLane = sl.lane;
-      var running = act.filter(function (a) { return a.slot === sl.key; }), lead = running[0];
-      var exclCover = !lead && multi ? act.filter(function (a) { return lkExclCovers(a, sl); })[0] : null;
-      var rowCls = "lk-slot-row" + (lead ? " has-active" : "") + (multi ? " is-multi" + (isHead ? " is-lane-head" : " is-lane-cont") : "") + (exclCover ? " is-excl-held" : "");
+      var running = retired ? [] : act.filter(function (a) { return a.slot === sl.key; }), lead = running[0];
+      var exclCover = !lead && multi && !retired ? act.filter(function (a) { return lkExclCovers(a, sl); })[0] : null;
+      var rowCls = "lk-slot-row" + (lead ? " has-active" : "") + (multi ? " is-multi" + (isHead ? " is-lane-head" : " is-lane-cont") : "") + (exclCover ? " is-excl-held" : "") + (retired ? " is-retired" : "");
       var row = col.appendChild(lkEl("div", rowCls));
       row.setAttribute("data-slot", sl.key);
+      if (retired) row.setAttribute("data-retired", "true");
       if (sl.lane) row.setAttribute("data-lane", sl.lane);
       if (multi) {
         row.setAttribute("data-capacity", String(sl.capacity));
@@ -664,8 +700,8 @@
       var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
       top.appendChild(lkEl("span", dotCls));
       top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
-      var sub = top.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
-      if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl)));
+      var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
+      if (multi && isHead && !retired) sub.appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
         sm.hidden = true;
@@ -688,7 +724,6 @@
       running.forEach(function (a) { lkRunBar(tr, a, h, b); });
       if (exclCover) lkExclSpan(tr, "active", exclCover, h, b);
     });
-    return g;
   }
 
   function lkBarEvents(bar, kind, it, h) {
@@ -853,10 +888,30 @@
   }
   // Only a dashboard-launched holder owns a session page to open.
   function lkCanJump(it) { return !!(it && it.owner && !it.external); }
+  // The retired (history-only) rows of a host and the history runs recorded on
+  // them: n rows, m runs (entries whose slot is a retired row key), keys the
+  // set of retired row keys. Every row of a retired host is retired.
+  function lkRetiredFold(h, hist) {
+    var keys = Object.create(null), n = 0, m = 0;
+    ((h && h.slots) || []).forEach(function (sl) {
+      if (sl && (sl.retired || h.retired) && !keys[sl.key]) { keys[sl.key] = true; n++; }
+    });
+    if (n) (hist || []).forEach(function (x) { if (x && keys[x.slot] && (!x.host_id || x.host_id === h.id)) m++; });
+    return { n: n, m: m, keys: keys };
+  }
+  // Rows per lane (lane, or the key of a lane-less row): what a lane head's
+  // capacity label counts once the retired rows are set aside.
+  function lkLaneCounts(rows) {
+    var c = Object.create(null);
+    (rows || []).forEach(function (sl) { var k = sl.lane || sl.key; c[k] = (c[k] || 0) + 1; });
+    return c;
+  }
   // --- lk elastic helpers
-  function lkSlotCapText(sl, t) {
+  // count, when given, replaces the (history-expanded) capacity: the lane head
+  // counts only its non-retired rows.
+  function lkSlotCapText(sl, t, count) {
     var tr = t || (typeof lkT === "function" ? lkT : function (k) { return k; });
-    var cap = Number(sl && sl.capacity) || 0;
+    var cap = count != null ? Number(count) || 0 : Number(sl && sl.capacity) || 0;
     var base = Number(sl && sl.base_capacity) || 0;
     if (base > 0 && base < cap) return tr("js.lk.slot.cap_elastic", base, cap);
     return tr("js.lk.slot.cap", cap);

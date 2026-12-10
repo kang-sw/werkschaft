@@ -86,13 +86,48 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 				if binding.AuthorityForCall() != wsfs.AuthorityReadOnly {
 					t.Fatal("lowering did not reach the live resolver")
 				}
+				// A lowered lead keeps fs.write/fs.edit, confined to its own
+				// scratch child dir (its read-only scratch WriteRoot).
 				for _, tool := range []string{"fs.edit", "fs.write"} {
-					if slices.Contains(client.listTools(), tool) {
-						t.Fatalf("lowered lead still lists %s", tool)
+					if !slices.Contains(client.listTools(), tool) {
+						t.Fatalf("lowered lead no longer lists %s", tool)
 					}
 				}
 				if reply := client.callTool("fs.write", args); !reply.IsError {
-					t.Fatalf("lowered write succeeded: %+v", reply)
+					t.Fatalf("lowered worktree write succeeded: %+v", reply)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != "initial" {
+					t.Fatalf("refused lowered write changed target: %q, %v", data, err)
+				}
+				writeRoot := binding.Scratch.WriteRoot(wsfs.AuthorityReadOnly)
+				if writeRoot == "" {
+					t.Fatal("lowered lead has no scratch write boundary")
+				}
+				scratchPath := filepath.Join(writeRoot, "lead-scratch.txt")
+				if reply := client.callTool("fs.write", map[string]any{
+					"session_key": hello.Env[wsagent.EnvHostedSessionKey],
+					"path":        scratchPath,
+					"content":     "scratch",
+				}); reply.IsError {
+					t.Fatalf("lowered lead scratch write refused: %+v", reply)
+				}
+				if data, err := os.ReadFile(scratchPath); err != nil || string(data) != "scratch" {
+					t.Fatalf("scratch target = %q, %v", data, err)
+				}
+				sessionDir := binding.Scratch.SessionDir()
+				if sessionDir == "" {
+					t.Fatal("lowered lead has no session scratch dir")
+				}
+				sibling := filepath.Join(sessionDir, "x.txt")
+				if reply := client.callTool("fs.write", map[string]any{
+					"session_key": hello.Env[wsagent.EnvHostedSessionKey],
+					"path":        sibling,
+					"content":     "sibling",
+				}); !reply.IsError {
+					t.Fatalf("lowered lead wrote outside its scratch child dir: %+v", reply)
+				}
+				if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+					t.Fatalf("refused sibling scratch write left file behind: %v", err)
 				}
 			}
 			if _, err := fx.runner.Stop(lead.ID); err != nil {

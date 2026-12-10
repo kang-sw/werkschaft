@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"sort"
 )
 
 func (s *Store) resolveRetentionSession(info *sessionInfo) error {
@@ -59,17 +60,24 @@ func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retention
 		return state, errors.New("cannot read the recovery tail; nothing removed")
 	}
 	tail.retire()
-	var keep uint64
+	var seqs []uint64
 	for _, seg := range entries {
-		if !seg.raw || seg.id.seq <= keep {
-			continue
+		if seg.raw {
+			seqs = append(seqs, seg.id.seq)
 		}
-		head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), int(HeaderBound)+1)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] > seqs[j] })
+	// Older headers are not probed here: freezeSegment revalidates each victim
+	// with validateRawHeader; evictRetainedSegment uses readableArchiveSource.
+	var keep uint64
+	for _, seq := range seqs {
+		head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seq)), int(HeaderBound)+1)
 		if err != nil {
 			return state, err
 		}
 		if completeHeader(head) {
-			keep = seg.id.seq
+			keep = seq
+			break
 		}
 	}
 	if keep == 0 {

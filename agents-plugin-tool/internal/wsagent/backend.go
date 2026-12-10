@@ -132,6 +132,8 @@ type StartSpec struct {
 	// FSCutover removes verified native file tools for this process start.
 	// Its direct read projection is fixed by NativeReadsRemovedHolder.
 	FSCutover bool
+	// ScratchWrites snapshots the effective bound file-write surface at launch.
+	ScratchWrites bool
 	// RecoveredSteers are the unconsumed worker steers persisted before a
 	// holder reattach. A backend may use them to map replayed acknowledgements
 	// back to the runner without persisting backend request ids.

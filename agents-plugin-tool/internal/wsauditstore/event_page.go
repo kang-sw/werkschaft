@@ -62,7 +62,7 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	if q.Before != "" && q.After != "" {
 		return EventPage{}, errors.New("audit cursors are mutually exclusive")
 	}
-	if err := s.Flush(ctx); err != nil {
+	if err := s.flushForRead(ctx); err != nil {
 		return EventPage{}, err
 	}
 	dir := sessionDirName(wsaudit.NormalizeID(session))

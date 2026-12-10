@@ -86,7 +86,7 @@ func TestRetentionHeaderCacheLinearProbesAcrossFreezes(t *testing.T) {
 		},
 		{
 			// Cold unload without pre-warmed retentionMetadata: retentionRecoveryPoint
-			// runs once (2 readDir + 18 head scans + 1 tail read), freeze #1 checkpoints
+			// runs once (2 readDir + 1 head scan + 1 tail read), freeze #1 checkpoints
 			// unrecorded cold history once (1 tail read, 0 readDir), and freezes #2..#16
 			// take the cold fast-path (0 readDir, 0 tail reads, O(N) header probes = 17)
 			// (was 338 readHead, 34 readDir, 17 readFile, 983 total I/O).

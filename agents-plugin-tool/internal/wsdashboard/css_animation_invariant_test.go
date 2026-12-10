@@ -16,6 +16,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
 		// Active host telemetry connection cue; removed when connecting ends.
 		"wsdashboard/assets/dashboard-locks.css|.lk-m-pulse": "lk-m-pulse",
+		// Active live file tracking cue on a preview card; removed when tracking stops.
+		"wsdashboard/assets/dashboard-preview-track.css|.pv-refresh-btn[data-tracking=\"true\"] .pv-refresh-dot": "ws-wave8",
 		// Owner-approved active alarm attention cue; removed on dismissal.
 		"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before":                                                                            "d-ualert-pulse",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot":         "ws-step-rot",
@@ -52,7 +54,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-attempt-text::before":                                                                               "ws-step-rot",
 		"wsdashboard/assets/dashboard-onboarding.css|.wob-pulse":                                                                                              "ws-step-rot",
 		"wsdashboard/assets/dashboard-overview-agents.css|.d-ov-status-dot[data-spinning=\"true\"]::after":                                                    "ws-step-rot",
-		"wsdashboard/assets/dashboard-rail-popovers.css|.rhc-dot, .rhc-live i":                                                                                "ws-wave8",
+		"wsdashboard/assets/dashboard-rail-overlays.css|.rhc-dot, .rhc-live i":                                                                                "ws-wave8",
 		"wsdashboard/assets/dashboard-settings-account.css|.acc-pi-prog-bar.is-indeterminate":                                                                 "ws-scan-sweep",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .wire.lit.dash, .tr-card .wire.lit.exc":                                               "tr-flow",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card.dragging .dz-ok":                                                                      "ws-shimmer8",

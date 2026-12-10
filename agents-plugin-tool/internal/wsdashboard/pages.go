@@ -266,6 +266,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-board.css",
 	"dashboard-preview-edit.css",
 	"dashboard-webcard-native.css",
+	"dashboard-preview-track.css",
 	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
@@ -392,6 +393,7 @@ var cardsScriptFiles = []string{
 var previewScriptFiles = []string{
 	"preview.js",
 	"preview-edit-ui.js",
+	"preview-track.js",
 	"preview-edit.js",
 }
 

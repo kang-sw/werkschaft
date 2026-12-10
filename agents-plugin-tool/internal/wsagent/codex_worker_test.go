@@ -181,6 +181,9 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			if hello.ComputerUseAccess || hello.OwnerPID <= 0 || hello.Env[EnvHostedSession] != "" || hello.Env[EnvAgentSessionKey] != rec.WSKey || hello.Env[EnvAllowedTools] != strings.Join(AgentWSTools, ",") || hello.Env[EnvPermissionLevel] != tc.authority {
 				t.Fatalf("worker's MCP context: %+v", hello)
 			}
+			if hello.FileWrites == nil || !hello.FileWrites.Scratch.Enabled() {
+				t.Fatal("fixture must have a scratch binding")
+			}
 			first := agyWorkerLog(t, path)[0]
 			var argv []string
 			_ = json.Unmarshal(first["argv"], &argv)
@@ -198,7 +201,7 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 				!strings.Contains(string(config), `"enabled":false`) || !strings.Contains(string(config), server.URL) {
 				t.Fatalf("thread/start: %v", params)
 			}
-			assertCodexWorkerSafeTools(t, "thread/start", params, PermissionLevel(tc.authority))
+			assertCodexWorkerSafeTools(t, "thread/start", params, PermissionLevel(tc.authority), true)
 			text, _ := params["developerInstructions"].(string)
 			for _, want := range []string{"WORKER-SPINE", "spawn_agent", "agent.spawn", rec.WSKey} {
 				if !strings.Contains(text, want) {
@@ -241,19 +244,19 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			if report := got.list()[1]; report.Result.Status != TurnDone || report.Result.Message != "worker complete" {
 				t.Fatalf("report after cold resume without turn history: %+v", report)
 			}
-			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0], PermissionLevel(tc.authority))
+			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0], PermissionLevel(tc.authority), true)
 		})
 	}
 }
 
-func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]any, level PermissionLevel) {
+func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]any, level PermissionLevel, scratch bool) {
 	t.Helper()
 	cfg, _ := params["config"].(map[string]any)
 	servers, _ := cfg["mcp_servers"].(map[string]any)
 	ws, _ := servers["ws"].(map[string]any)
 	tools, _ := ws["tools"].(map[string]any)
 	want := slices.Clone(ChildSafeWSTools)
-	if level == PermissionWorkdirWrite || level == PermissionFull {
+	if level == PermissionWorkdirWrite || level == PermissionFull || (level == PermissionReadOnly && scratch) {
 		// Admitted filesystem writes skip the native approval prompt; the
 		// daemon still enforces the worker's live authority and grants.
 		want = append(want, "fs.edit", "fs.write")

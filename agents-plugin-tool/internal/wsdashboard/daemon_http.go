@@ -156,7 +156,6 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(SelfMetricsPath, d.handleSelfMetrics)
 	mux.HandleFunc("/api/locks/fence", d.handleLocks)
 	mux.HandleFunc("/api/locks/cancel", d.handleLocks)
-	mux.HandleFunc("/api/locks/history/clear", d.handleLocks)
 	mux.HandleFunc(ephemeralCallsRoute, d.handleEphemeralCalls)
 	mux.HandleFunc(ephemeralCallsRoute+"/", d.handleEphemeralCalls)
 	if d.pprof {

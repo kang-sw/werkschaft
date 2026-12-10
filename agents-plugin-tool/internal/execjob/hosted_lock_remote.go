@@ -24,7 +24,7 @@ func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
 		return fmt.Errorf("sync_excludes is not permitted in %s mode", spec.Mode)
 	}
 	spec.SyncExcludes = append([]string(nil), spec.SyncExcludes...)
-	rel, err := filepath.Rel(req.Root, req.Cwd)
+	rel, err := filepath.Rel(canonicalWorkingPath(req.Root), canonicalWorkingPath(req.Cwd))
 	if err != nil {
 		return err
 	}
