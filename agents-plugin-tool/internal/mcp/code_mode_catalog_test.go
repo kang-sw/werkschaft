@@ -445,6 +445,77 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 	}
 }
 
+func TestCodeModeCatalogTrackerSupportVisibilityParity(t *testing.T) {
+	f := newTrackerSupportFixture(t)
+	t.Setenv(envAllowedTools, supportAllowlist)
+	ordinary, err := f.s.sessions.mint(f.meDir, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type sessionCase struct {
+		name    string
+		key     string
+		support bool
+	}
+	cases := []sessionCase{
+		{name: "tracker support", key: f.support, support: true},
+		{name: "ordinary delegate", key: ordinary, support: false},
+	}
+
+	entries := map[string]sessionEntry{}
+	for _, tc := range cases {
+		entry, found := f.s.lookupSession(tc.key)
+		if !found {
+			t.Fatal("session record not found")
+		}
+		f.s.prepareCodeModeAuthority(tc.key, entry)
+		entries[tc.name] = entry
+	}
+	supportCK, supportSK := f.s.codeModeCapabilityKeys(cases[0].key, entries[cases[0].name], true)
+	ordinaryCK, ordinarySK := f.s.codeModeCapabilityKeys(cases[1].key, entries[cases[1].name], true)
+	if supportCK.TrackerSupportKey == "" || ordinaryCK.TrackerSupportKey != "" {
+		t.Fatalf("tracker support keys: support=%q ordinary=%q", supportCK.TrackerSupportKey, ordinaryCK.TrackerSupportKey)
+	}
+	withoutTrackerSupport := supportCK
+	withoutTrackerSupport.TrackerSupportKey = ""
+	if withoutTrackerSupport != ordinaryCK {
+		t.Fatalf("catalog keys differ beyond tracker support: support=%+v ordinary=%+v", supportCK, ordinaryCK)
+	}
+	if supportSK.AuthorityKey != stableCodeModeKey(supportCK) || ordinarySK.AuthorityKey != stableCodeModeKey(ordinaryCK) {
+		t.Fatal("surface authority key did not include the catalog tracker support key")
+	}
+
+	for _, order := range [][]sessionCase{
+		{cases[0], cases[1]},
+		{cases[1], cases[0]},
+	} {
+		f.s.codeCatalog.mu.Lock()
+		f.s.codeCatalog.catalogs = map[codeCatalogKey]codeCatalogValue{}
+		f.s.codeCatalog.surfaces = map[codeSurfaceKey]string{}
+		f.s.codeCatalog.mu.Unlock()
+		hashes := map[string]string{}
+		for _, tc := range order {
+			block, hash, _ := f.s.codeModeCatalog(tc.key, entries[tc.name], true)
+			hashes[tc.name] = hash
+			if !renderedTrackerSupportCatalogVisible(block, tc.support) {
+				t.Fatalf("cache order %s then %s: %s support-visible=%v", order[0].name, order[1].name, tc.name, tc.support)
+			}
+		}
+		if hashes[cases[0].name] == hashes[cases[1].name] {
+			t.Fatalf("cache order %s then %s: support and ordinary delegate catalogs collided at hash %s", order[0].name, order[1].name, hashes[cases[0].name])
+		}
+	}
+}
+
+func renderedTrackerSupportCatalogVisible(text string, expected bool) bool {
+	for _, name := range []string{"tracker.query", "tracker.update", "tracker.show", "tracker.ui", "wiki.query", "wiki.update"} {
+		if strings.Contains(text, "ws."+name+" — @brief") != expected {
+			return false
+		}
+	}
+	return true
+}
+
 func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
 	setupWorkflowManualNoteEnv(t)
 	s, key := doTestServer(t)

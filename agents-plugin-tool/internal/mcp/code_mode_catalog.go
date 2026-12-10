@@ -32,6 +32,7 @@ type codeCatalogKey struct {
 	ExecCutover                                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                                    bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
+	TrackerSupportKey                                                                  string
 }
 type codeSurfaceKey struct {
 	AuthorityKey                                                                      string
@@ -119,6 +120,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	forward := s.codeModeWorkerForwards
 	s.codeCatalog.mu.RLock()
 	whiteboardAllowed := s.codeCatalog.whiteboard[key]
+	trackerSupportKey := s.codeCatalog.support[key]
 	s.codeCatalog.mu.RUnlock()
 	posture := ""
 	if s.companion != nil && entry.companionRole != "" {
@@ -150,6 +152,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
+		TrackerSupportKey: trackerSupportKey,
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey:    stableCodeModeKey(ck),
@@ -167,9 +170,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		sort.Strings(ext)
 	}
 	sk.ExtChatLiveKey = stableCodeModeKey(ext)
-	s.codeCatalog.mu.RLock()
-	sk.TrackerSupportKey = s.codeCatalog.support[key]
-	s.codeCatalog.mu.RUnlock()
+	sk.TrackerSupportKey = trackerSupportKey
 	return ck, sk
 }
 
