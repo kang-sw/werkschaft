@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bd0fccf57cc26cb8
 sage-review-completeness-reviewed: bd0fccf57cc26cb8
+completed: 2026-12-11
 ---
 
 # Preview Card Long-Press Live File Tracking Mode and Edit-Mode Mutual Exclusion
