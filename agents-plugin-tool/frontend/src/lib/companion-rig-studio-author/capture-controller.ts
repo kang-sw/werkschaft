@@ -226,7 +226,25 @@ export function mountStudioCapture(S: StudioBridge, options: {
     if (captureId) return true;
     const frame = studioChatAvailable(doc, replyId);
     const views = (result.mode ?? "single") === "single" && (result.view ?? "quad") === "quad" ? captureLabels().slice(0, 4) : undefined;
-    if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views }, location.origin); inserted?.(frame); return frame; }
+    if (frame) {
+      const message = { wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views };
+      if (inserted) {
+        // A visible composer can still refuse a full attachment queue.
+        const accepted = await new Promise<boolean>(resolve => {
+          const channel = new MessageChannel();
+          const finish = (value: boolean) => {
+            clearTimeout(timer); channel.port1.close(); channel.port2.close(); resolve(value);
+          };
+          const timer = setTimeout(() => finish(false), 3000);
+          channel.port1.onmessage = event => finish(event.data === true);
+          try { frame.contentWindow!.postMessage(message, location.origin, [channel.port2]); }
+          catch { finish(false); }
+        });
+        if (!accepted || !valid()) return false;
+        inserted(frame);
+      } else frame.contentWindow!.postMessage(message, location.origin);
+      return frame;
+    }
     return false;
   };
   const markup = mountStudioMarkup({
@@ -306,7 +324,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
         const result = await captureSequence(input, { frames: request.splits, startSec: request.startSec, endSec: request.endSec,
-          view: "front_side", overlay: "skeletal_trace", traceBones: traceMode === "full" ? "full" : "key", maxFrames: 9,
+          view: "front_side", overlay: "skeletal_trace", traceBones: traceMode === "full" ? "full" : "key", maxFrames: TIMELINE_RANGE_MAX_SPLITS,
           evaluator: options.evaluator?.(), packId, hideProps: false, document: doc, background: backdrop.get(),
           clipKey: S.getSelectedItem()?.clip?.key, playheadS: S.state.playTime, labels: captureLabels() });
         if (!valid()) return "cancelled";
