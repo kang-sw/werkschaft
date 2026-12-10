@@ -72,6 +72,14 @@ func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 	switch canonicalName {
 	case "do", "doc", "compact":
 		return true
+	case "whiteboard.query", whiteboardReadReferencedTool:
+		if entry, ok := s.hostedSessionEntry(); ok {
+			board, refusal := s.whiteboardToolAccess(canonicalName, s.hostedSessionKey(), entry)
+			if refusal == "" && board != nil && board.explorer {
+				return true
+			}
+		}
+		return false
 	case "whiteboard.update":
 		if s.readOnlyAuthority() {
 			return false

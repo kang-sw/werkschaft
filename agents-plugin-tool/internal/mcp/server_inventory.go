@@ -479,6 +479,12 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if _, explorer := s.boardExplorerFor(key, entry); explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+		return nil, "board explorer sessions may only query the board and read referenced files"
+	}
+	if name == whiteboardExploreTool && !entry.isTopLevelLead() {
+		return nil, whiteboardLeadOnlyDenial(name)
+	}
 	if name == sessionCallUserTool && !entry.isTopLevelLead() {
 		return nil, "session.call_user requires a top-level lead session key"
 	}
@@ -532,7 +538,19 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 // every other spawned session is denied. subleadBoardFor memoizes marker reads,
 // so callers do not reopen the marker file on the interactive path.
 func (s *Server) whiteboardToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
-	if !isWhiteboardTool(name) || entry.isTopLevelLead() {
+	if !isWhiteboardTool(name) {
+		return nil, ""
+	}
+	if board, ok := s.boardExplorerFor(key, entry); ok {
+		if isBoardExplorerTool(name) {
+			return board, ""
+		}
+		return nil, whiteboardLeadOnlyDenial(name)
+	}
+	if name == whiteboardReadReferencedTool {
+		return nil, "whiteboard.read_referenced requires a board explorer session"
+	}
+	if entry.isTopLevelLead() {
 		return nil, ""
 	}
 	board, marked := s.subleadBoardFor(key, entry)

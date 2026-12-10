@@ -178,3 +178,9 @@ func rfc5987Escape(s string) string {
 	}
 	return b.String()
 }
+
+// IsSecretPathName applies the shared credential-name deny rules to a path.
+// Scoped agent reads also refuse any credential-named file.
+func IsSecretPathName(root, path string) bool {
+	return lanSecretName(root, path) || strings.Contains(strings.ToLower(filepath.Base(path)), "credentials")
+}

@@ -33,7 +33,7 @@ var (
 )
 
 func isWhiteboardTool(name string) bool {
-	return name == "whiteboard.update" || name == "whiteboard.query"
+	return name == "whiteboard.update" || name == "whiteboard.query" || name == whiteboardReadReferencedTool
 }
 
 // whiteboardStatusPlaybookName is the print playbook teaching a sub-lead the
@@ -371,6 +371,9 @@ const whiteboardAppliedInfo = "info: applied to the whiteboard; the user sees th
 
 func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.query"
+	if sublead != nil && sublead.explorer {
+		return s.handleExplorerQuery(id, args, sublead)
+	}
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)

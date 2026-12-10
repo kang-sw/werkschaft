@@ -1,5 +1,16 @@
 package mcp
 
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
 // A board explorer is the read-only leaf child whiteboard.explore spawns
 // from the whiteboard-explore playbook. Its key directory carries a marker
 // naming the spawning top-level lead's key, written by the explore handler's
@@ -31,4 +42,82 @@ type boardExplorerMarker struct {
 // against its lead's board; every other caller is refused them.
 func isBoardExplorerTool(name string) bool {
 	return name == "whiteboard.query" || name == whiteboardReadReferencedTool
+}
+
+// Marker files are type-5 identity blobs, written once before handing out a key.
+// Negative entries are memoized too; transient I/O failures are retried.
+type boardExplorerCacheEntry struct {
+	boardKey string
+	ok       bool
+}
+
+func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
+	d, err := s.dirs()
+	if err != nil {
+		return err
+	}
+	if !sessionKeyFilenamePattern.MatchString(key) {
+		return errSessionNotFound
+	}
+	payload, err := json.Marshal(boardExplorerMarker{BoardKey: boardKey})
+	if err != nil {
+		return err
+	}
+	if err := s.writeFileAtomic(filepath.Join(d.keyDir(key), boardExplorerMarkerName), payload); err != nil {
+		return err
+	}
+	boardKey = strings.TrimSpace(boardKey)
+	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey, boardKey != ""})
+	return nil
+}
+
+func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {
+	if v, ok := s.boardExplorer.Load(key); ok {
+		entry := v.(boardExplorerCacheEntry)
+		return entry.boardKey, entry.ok
+	}
+	d, err := s.dirs()
+	if err != nil || !sessionKeyFilenamePattern.MatchString(key) {
+		return "", false
+	}
+	entry := boardExplorerCacheEntry{}
+	data, err := wsstate.ReadFileOnce(filepath.Join(d.keyDir(key), boardExplorerMarkerName))
+	switch {
+	case err == nil:
+		var marker boardExplorerMarker
+		if json.Unmarshal(data, &marker) == nil && strings.TrimSpace(marker.BoardKey) != "" {
+			entry = boardExplorerCacheEntry{strings.TrimSpace(marker.BoardKey), true}
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", false
+	}
+	s.boardExplorer.Store(key, entry)
+	return entry.boardKey, entry.ok
+}
+
+func (s *Server) boardExplorerFor(key string, entry sessionEntry) (*subleadBoard, bool) {
+	if entry.scope != roleLeaf || entry.parent == "" {
+		return nil, false
+	}
+	boardKey, ok := s.sessions.boardExplorerBoardKey(key)
+	if !ok || boardKey != entry.parent {
+		return nil, false
+	}
+	parent, live, _ := s.sessions.inspect(boardKey)
+	if !live || !parent.isTopLevelLead() {
+		return nil, false
+	}
+	return &subleadBoard{callerKey: key, boardKey: boardKey, explorer: true}, true
+}
+
+// peekWhiteboard reads one snapshot without touching key activity or board lease.
+func (s *sessionStore) peekWhiteboard(key string) (sessionRecord, error) {
+	d, err := s.dirs()
+	if err != nil {
+		return sessionRecord{}, err
+	}
+	rec, _, err := loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, s.readOnlyReader(d), func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+		return s.readWhiteboardMode(rec, key, raw, legacy, false, boardReadFull)
+	})
+	return rec, err
 }
