@@ -141,3 +141,48 @@ Implement full bidirectional cross-harness switching between `werk` (`ProcessDur
 - **Build & race gate (on `w5090`):**
   - `go vet` (Linux + `GOOS=windows`) on `./internal/wsmeta/...`, `./internal/wsagent/...`, `./internal/wsdashboard/...`.
   - `go test -race` on `./internal/wsmeta/...` and targeted/full `./internal/wsagent/...` switch/durable/startup/compaction suites, plus `frontend-harness-switch.test.js`.
+
+### Result (7f67f81201) - 2026-12-10
+
+Commits: `bac9b03526..7f67f81201` on `impl/develop/elk-viral-thank`.
+
+**What landed:**
+- `wsmeta.Store.TransferAgentRecord` (`AgentRecordTransfer{ReplyID, Common, Durable}`). It runs as one `durable`-class `Store.write` transaction with `requireImported`.
+  - It upserts the common snapshot, drops its deltas, and keeps only the holder cursors that `Common` names.
+  - It then either upserts the `durable_agent_records` row (external -> Werk, where `Common` is the handed-off projection) or deletes it (Werk -> external).
+- `Runner.transferAgentRecord`. It refuses with `ErrHarnessUnsupported` when `meta == nil` and refreshes `recordBase` only after commit.
+- Switch runtime:
+  - **Admission:** durable sources and targets are admitted when the metadata store is bound. `meta == nil` gives `ErrHarnessUnsupported`; Full Quit stopping gives `errDurableStopping`.
+  - **Fence:** `admitDurableTransition` is held across retire -> `startLead` -> transfer inside the rotation callback, which also covers pooled summaries.
+  - **Credentials:** `revokeToken` runs after retirement and on every failure path.
+  - **Session identity:** a fresh Werk `SessionID` is staged in memory and kept at commit.
+  - **Durable fields:** turn, steer, claim, held and closed-turn fields are reset on switch and restored on rollback. `OpenGen`, `WSKey` and `ReplyID` are preserved.
+  - **Inbox claims:** a Werk source acknowledges its claims before retirement, and the switch triggers an orphan-claim rescan.
+  - **Commit:** the shared `persistHarnessSwitch` performs the cross-kind commit.
+- `SwitchMiniBackend` could also cross process kinds and had the same split-authority write. It now uses the same helper, `meta` gate and fence.
+- Capability: `harness_switch` is advertised for a durable harness only when `Runner.meta != nil` (`harnessSwitchSupported`).
+- Review-gap fixes:
+  - A deferred `conv.update` now marks `recordDirty`.
+  - Rollback flushes dirty source-side state to the source authority table.
+  - Cross-kind persistence honors the `onPersistRecord` test hook.
+- Tests:
+  - `wsmeta` transfer: both directions, before-commit fault rollback, validation, and `ErrNotImported`.
+  - `wsagent` switching: round trip, restart in both directions, and older-writer (`PatchRecord`/`PutDurableAgentRecord`) fixtures.
+  - `wsagent` failure and safety: rollback for start, audit and transfer failures in both directions; both Full Quit fence orderings; token revocation and replacement-token validity.
+  - `wsagent` lifecycle: processless leads, parity guards, inbox claims, pruning of both rows, post-transfer delta writes, mini cross-kind switching and capability gating.
+  - Frontend: switch-enabled Werk picker, target list and quota escape.
+
+**Verification** (local Home Mac; `w5090` is not reachable from this host and was skipped per host instruction; `WS_*`/`WERKSCHAFT_*` env stripped; `exec.locked` lanes default/lite):
+- `go vet ./internal/wsmeta/... ./internal/wsagent/... ./internal/wsdashboard/...` for `GOOS=darwin`, `windows` and `linux`: exit 0, 0 warnings.
+- `go test -race -count=1 ./internal/wsmeta/... ./internal/wsagent/`: exit 0. `wsmeta` 28.8s, `wsagent` 583.4s.
+- New durable-switch tests, `-race -count=3`: pass.
+- `node --test internal/wsdashboard/frontend-harness-switch.test.js`: 19 tests, 18 pass, 1 fail. The failure ("dashboard-harness-switch.js and the hero card contain zero hardcoded harness names") is pre-existing: it fails identically at base `bac9b03526`. Its cause is `dashboard-lead-hero.js:583` from 7beedaf7e1 ("omit default model for Werk composers"). No dashboard asset was changed here.
+- Review (lite): `code-review-performance:medium` was clean. `code-review-lite` reported no Critical/Important/Minor findings but listed off-diff coverage gaps, which were closed:
+  - `v0.55.5` is byte-identical to the base for `runner_startup.go`, `runner_durable.go`, `runner_meta.go`, `record.go`, `wsmeta/records.go`, `durable_records.go` and `store.go`, so `T0` holds.
+  - Werk startup callbacks do not call `commitDurableRecord` inside the window; durable commits come only from turn, steer, settle, close and nudge paths running on the conv loop.
+  - The HTTP (409/400) and companion seams were traced and need no change.
+  - Gap tests were added in 7f67f81201.
+
+**Decisions:**
+- The mini-assistant backend switch was brought under the same atomic transfer because it already crossed process kinds.
+- Werk has no native-session discard hook. A freshly staged `SessionID` per switch is what isolates its journal.
