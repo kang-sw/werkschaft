@@ -349,8 +349,12 @@ type composerSub struct {
 	file       string // the output file's path once it exists
 	fileAt     time.Time
 	fileErr    string
-	// handed: the receipt went to the lead's pending input.
+	// handed: receipt delivery settled (a wake may have been suppressed).
 	handed bool
+	// wakeOwed is published only after finalize's first Wake returns. Only
+	// the loop retries it, so admission attempts for a sub never overlap.
+	wakeOwed    bool
+	wakeReceipt string
 	// gen is the open generation the submission was admitted under.
 	gen uint64
 	// slot is the user command a click ran (nil for a typed line): the line is
@@ -822,7 +826,11 @@ func (d *Daemon) composerFind(replyID, id string) *composerSub {
 // in the background and the dashboard hands nothing more, whatever state the
 // job reached since.
 func (d *Daemon) composerRun(svc ComposerExecService, sub *composerSub) {
-	job, err := svc.Launch(context.Background(), d.stop, ComposerLaunch{ReplyID: sub.reply, Gen: sub.gen, Root: sub.root, Cwd: sub.cwd, Line: sub.line, Window: ComposerWindow})
+	req := ComposerLaunch{ReplyID: sub.reply, Gen: sub.gen, Root: sub.root, Cwd: sub.cwd, Line: sub.line, Window: ComposerWindow}
+	if sub.alertID != "" {
+		req.OnConvert = func(execID string) { d.alertCommandConverted(sub.alertID, execID) }
+	}
+	job, err := svc.Launch(context.Background(), d.stop, req)
 	sub.mu.Lock()
 	if job.ExecID == "" {
 		sub.phase, sub.err = "refused", composerErrorText(err)
@@ -997,6 +1005,19 @@ func (d *Daemon) composerFinalize(sub *composerSub, job ComposerJob, hand bool, 
 	if !doHand {
 		return
 	}
+	if waker, ok := svc.(ComposerWaker); ok && sub.alertID != "" {
+		owed := d.composerAlertWake(waker, sub, execID, receipt)
+		sub.mu.Lock()
+		sub.wakeOwed, sub.wakeReceipt, sub.handed = owed, receipt, !owed
+		sub.mu.Unlock()
+		if owed {
+			select {
+			case d.composer.wake <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
 	if err := svc.Hand(sub.reply, gen, execID, receipt); err != nil {
 		fmt.Fprintf(d.log, "dashboard: composer result for %s not handed: %v\n", sub.reply, err)
 		return
@@ -1004,6 +1025,17 @@ func (d *Daemon) composerFinalize(sub *composerSub, job ComposerJob, hand bool, 
 	sub.mu.Lock()
 	sub.handed = true
 	sub.mu.Unlock()
+}
+
+// composerAlertWake attempts admission outside sub.mu. Rebuild the nudge on
+// every attempt because compaction or residency can change while deferred.
+func (d *Daemon) composerAlertWake(waker ComposerWaker, sub *composerSub, execID, receipt string) bool {
+	outcome, err := waker.Wake(sub.reply, sub.gen, "exec:"+execID+":alert-exit", d.alertWakeText(sub.alertID, receipt))
+	if err != nil {
+		fmt.Fprintf(d.log, "dashboard: composer result for %s not woken: %v\n", sub.reply, err)
+		return true
+	}
+	return outcome == ComposerWakeDeferred
 }
 
 // composerReceipt is the text the lead's next turn carries for a finished
@@ -1083,7 +1115,8 @@ func composerEnd(job ComposerJob) string {
 // composerSettle brings every active converted submission's card up to date
 // from its job and finalizes the ones that ended, whether or not a page
 // polls; a job its service no longer knows (pruned) retires its card as
-// finished. It reports whether any card is still active. Memory reads only
+// finished. It also retries owed alert wakes, keeping the timer active until
+// admission settles or the card is trimmed. Memory reads only
 // (the file write of a finalization runs on its own goroutine).
 func (d *Daemon) composerSettle() bool {
 	svcp := d.composer.svc.Load()
@@ -1105,7 +1138,17 @@ func (d *Daemon) composerSettle() bool {
 		sub.mu.Lock()
 		skip := sub.phase != "async" || sub.finalized || sub.finalizing || sub.job.ExecID == ""
 		reply, execID := sub.reply, sub.job.ExecID
+		owed, receipt := sub.wakeOwed, sub.wakeReceipt
 		sub.mu.Unlock()
+		if owed {
+			if waker, ok := svc.(ComposerWaker); ok {
+				owed = d.composerAlertWake(waker, sub, execID, receipt)
+				sub.mu.Lock()
+				sub.wakeOwed, sub.handed = owed, !owed
+				sub.mu.Unlock()
+			}
+			more = more || owed
+		}
 		if skip {
 			sub.mu.Lock()
 			more = more || sub.phase == "running" || sub.finalizing

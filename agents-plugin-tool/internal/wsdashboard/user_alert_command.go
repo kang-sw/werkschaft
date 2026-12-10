@@ -336,8 +336,15 @@ func (d *Daemon) alertCommandJob(sub *composerSub, job ComposerJob) {
 		d.completeAlertCommand(sub.alertID, wsalerthistory.Command{Status: status, ExecID: job.ExecID, ExitCode: job.ExitCode, Error: job.Error})
 		return
 	}
+	d.alertCommandConverted(sub.alertID, job.ExecID)
+}
+
+// alertCommandConverted publishes before Launch returns; it must never wait
+// on the submission lock or its launching goroutine. Repeated same-id calls
+// keep the history revision and WAL write budget unchanged.
+func (d *Daemon) alertCommandConverted(alertID, execID string) {
 	if h := d.alertHistory.Load(); h != nil {
-		e, err := h.UpdateCommandExec(sub.alertID, job.ExecID)
+		e, err := h.UpdateCommandExec(alertID, execID)
 		if err != nil {
 			if errors.Is(err, wsalerthistory.ErrCommandConflict) {
 				return
