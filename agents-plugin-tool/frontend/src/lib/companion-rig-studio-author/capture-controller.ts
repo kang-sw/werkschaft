@@ -151,6 +151,15 @@ export function showCapturePreview(result: QuadCaptureResult, doc: Document = do
   return { dialog, dispose };
 }
 
+/** Timeline range capture: `splits` equal sub-intervals of [startSec, endSec] traced as one
+ * front_side skeletal_trace contact sheet; `mention` is the composer citation staged with it. */
+export interface StudioRangeCaptureRequest { startSec: number; endSec: number; splits: number; mention: string }
+/** staged: uploaded, attach-ref then studio-insert-text posted to #studioChat.
+ * preview: chat unavailable or upload failed; preview dialog shown and mention copied to the clipboard.
+ * failed: capture threw (reported through the controller's error callback).
+ * cancelled: pack/reply changed mid-capture; nothing staged or shown. */
+export type StudioRangeCaptureOutcome = "staged" | "preview" | "failed" | "cancelled";
+
 /** Shared manual/SSE transport. Capture and attachment staging never dispatch a chat turn. */
 export function mountStudioCapture(S: StudioBridge, options: {
   replyId(): string;
