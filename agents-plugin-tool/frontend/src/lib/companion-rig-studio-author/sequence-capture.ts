@@ -1,3 +1,4 @@
+import { TIMELINE_RANGE_MAX_SPLITS } from "./timeline-range.ts";
 import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
 import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
@@ -20,7 +21,7 @@ export interface SequenceEvaluator {
   begin(): () => void;
 }
 export function computeSequenceLayout(view: SequenceView, frameCount: number, maxFrames?: number) {
-  const cap = view === "quad" ? 4 : view === "front_side" ? Math.min(9, Math.max(6, maxFrames ?? 6)) : 12;
+  const cap = view === "quad" ? 4 : view === "front_side" ? Math.min(TIMELINE_RANGE_MAX_SPLITS, Math.max(6, maxFrames ?? 6)) : 12;
   if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > cap) throw new Error("Invalid sequence frame count");
   if (frameCount === 1) return { width: 1024, height: view === "quad" ? 1024 : 528, cols: 1, rows: 1, blockWidth: 1024, blockHeight: 480, tileWidth: view === "front_side" || view === "quad" ? 512 : 1024 };
   const cols = view === "quad" ? 2 : view === "front_side" ? (frameCount <= 3 ? 1 : frameCount <= 6 ? 2 : 3) : frameCount <= 4 ? 2 : frameCount <= 6 ? 3 : 4;

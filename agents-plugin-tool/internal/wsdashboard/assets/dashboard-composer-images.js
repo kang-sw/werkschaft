@@ -479,7 +479,7 @@
         } catch (_) { return; }
       }
       var count = typeof sharedAttachmentCount === "function" ? sharedAttachmentCount() : imgs.length;
-      if (count >= IMG_MAX) { noteWarn(wsT("js.img.max", IMG_MAX)); return; }
+      if (count >= IMG_MAX) { if (event.ports && event.ports[0]) event.ports[0].postMessage(false); noteWarn(wsT("js.img.max", IMG_MAX)); return; }
       var it = { name: filename, url: url, data: null, ref: filename, n: nextNum() };
       // A Studio 4-View composite names its four tiles; anything else stays a plain thumbnail.
       var views = data.views;
@@ -488,5 +488,6 @@
       insertMarkers([it.n]);
       renderImgs();
       queueDraft();
+      if (event.ports && event.ports[0]) event.ports[0].postMessage(true);
     });
   }

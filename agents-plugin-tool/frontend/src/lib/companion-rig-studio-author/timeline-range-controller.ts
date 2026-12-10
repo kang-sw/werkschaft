@@ -107,8 +107,7 @@ export function mountTimelineRange(S: StudioBridge, capture: TimelineRangeCaptur
       if (!surface) continue;
       put(surface, "state", state.kind, value => { surface.root.dataset.state = value; });
       put(surface, "busy", busy, value => { surface.root.dataset.busy = value; });
-      put(surface, "spanLeft", pct(lo), value => { surface.span.style.left = value; });
-      put(surface, "spanWidth", pct(hi - lo), value => { surface.span.style.width = value; });
+      put(surface, "spanTransform", `translateX(${pct(lo)}) scaleX(${((hi - lo) / 100).toFixed(5)})`, value => { surface.span.style.transform = value; });
       put(surface, "startLeft", pct(percent(startSec)), value => { surface.start.style.left = value; });
       if (confirmed) {
         put(surface, "endLeft", pct(percent(otherSec)), value => { surface.end.style.left = value; });
