@@ -100,14 +100,14 @@ async function openFile(f,path,options={}){
   let holdImage=false,releaseImage,imageEntered;
   const holdNextImage=()=>{holdImage=true;return new Promise(resolve=>imageEntered=resolve);};
   await ctx.route('**/slow.svg',async r=>{if(holdImage){imageEntered();await new Promise(resolve=>releaseImage=resolve);}try{await r.continue();}catch{/* old frame can be disposed during the held load */}});
-  const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>errors.push(e.message));
+  const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>{errors.push(e.message);console.error('PAGEERROR',e.stack);});
   await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
   let f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
   await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
   for(let i=0;i<4;i++){
    const id='p'+i;await show(f,id);await cardReady(f,id);
    await pos(f,id);
-   await f.evaluate(id=>{const c=WsCards.list('preview').find(c=>c.id===id);c.k.viewState(c);c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();},id);
+   await f.evaluate(id=>{const c=WsCards.list('preview').find(c=>c.id===id);c.k.viewState(c);c.acts.querySelector('button[data-pv-refresh]').click();},id);
    await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE reload',id);
    await f.evaluate(id=>WsCards.list('preview').find(c=>c.id===id).fold(true),id);
    await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id).k.viewState(WsCards.list().find(c=>c.id===id)).scrollTop===180,id);
@@ -155,7 +155,7 @@ async function openFile(f,path,options={}){
   console.log('PASS explorer SPA reading state and different-file reset');
   console.log('STAGE HTML show');await show(f,'p4');await cardReady(f,'p4');console.log('STAGE HTML ready');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);console.log('STAGE HTML scroll');
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
-  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});
   await cardReady(f,'p4');await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'p4');await cardReady(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
@@ -169,7 +169,7 @@ async function openFile(f,path,options={}){
   console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
   // Keep an iframe load open at a fixture boundary, then snapshot while pending.
   const imageSeen=holdNextImage();
-  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});await imageSeen;
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});await imageSeen;
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending?.y===420);
   fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
   await fr.waitForFunction(()=>document.readyState==='interactive'&&document.documentElement.scrollHeight-innerHeight<420);
@@ -177,7 +177,7 @@ async function openFile(f,path,options={}){
   assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending.y),420,'pre-image clamp cannot replace target');checks++;
   await swap(f,'livepeer');holdImage=false;releaseImage();await swap(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   const cancelImage=holdNextImage();
-  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click());await cancelImage;
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());await cancelImage;
   fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
   await fr.waitForFunction(()=>document.readyState==='interactive');
   await fr.evaluate(()=>dispatchEvent(new WheelEvent('wheel',{deltaY:1})));
