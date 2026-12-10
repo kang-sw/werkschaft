@@ -275,7 +275,8 @@ const WERK_CHOICES = {
       { id: 'gpt-5', display_name: 'GPT-5' },
       { id: 'gpt-5-mini', display_name: 'GPT-5 Mini' }
     ],
-    efforts: ['medium', 'high']
+    efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+    model_providers: ['openrouter']
   }])
 };
 
@@ -558,7 +559,7 @@ test('switch-enabled werk is eligible as a current harness and keeps generic tar
 });
 
 test('external current harness can target switch-enabled werk with defaults or chosen model and effort', () => {
-  const st = { id: 'lead-alpha', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
   const env = makeEnv({ state: st, supChoices: WERK_CHOICES });
   env.ctx.railPopOpen('sess', env.quotaAnchor);
   const sess = env.ctx.rp.P;
@@ -567,15 +568,20 @@ test('external current harness can target switch-enabled werk with defaults or c
   const h = heroParts(sess);
   const submitBtn = h.submit;
   pickTarget(h, 'werk');
-  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['', 'gpt-5', 'gpt-5-mini']);
-  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['', 'medium', 'high']);
+  assert.equal(h.hero.classList.contains('has-target'), true);
+  assert.equal(h.trig.disabled, false);
+  h.trig.click();
+  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['gpt-5', 'gpt-5-mini']);
+  assert.equal(h.list.querySelector('[data-model-id=""]'), null, 'werk requires a concrete model');
+  h.trig.click();
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
 
   submitBtn.click();
   assert.equal(env.posts.length, 1);
-  assert.equal(env.posts[0].route, '/agents/lead-alpha/harness');
+  assert.equal(env.posts[0].route, '/agents/lead-1/harness');
   assert.deepEqual(env.posts[0].body, { harness: 'werk' });
 
-  env.posts[0].done(200, { id: 'lead-alpha', lead: true, can_control: true, backend: 'werk', status: 'idle' }, '');
+  env.posts[0].done(200, { id: 'lead-1', lead: true, can_control: true, backend: 'werk', status: 'idle' }, '');
   env.ctx.lead.st = st;
   sess.openHarnessSwitch(false);
   pickTarget(h, 'werk');
