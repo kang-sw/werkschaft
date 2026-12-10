@@ -3,6 +3,7 @@ package wsauditstore
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -41,14 +42,16 @@ type archiveCopyInfo struct {
 
 // segmentInventory has one writer. Readers copy metadata under mu and release
 // it before opening files. Revision changes on representation/identity changes,
-// not on every byte appended to the unsealed tail.
+// not on every byte appended to the unsealed tail. candidateRevision is the
+// writer-only subset of those changes that may create a retention candidate.
 type segmentInventory struct {
-	mu               sync.RWMutex
-	entries          map[segmentIdentity]retainedSegment
-	raw              map[string]map[uint64]segmentIdentity
-	revision         uint64
-	sessionRevisions map[string]uint64
-	rawBytes         int64
+	mu                sync.RWMutex
+	entries           map[segmentIdentity]retainedSegment
+	raw               map[string]map[uint64]segmentIdentity
+	revision          uint64
+	candidateRevision uint64
+	sessionRevisions  map[string]uint64
+	rawBytes          int64
 }
 
 func newSegmentInventory() *segmentInventory {
@@ -128,7 +131,16 @@ func archiveRoot(root, archive string) (string, error) {
 
 // syncRaw applies a ring's bounded RAW metadata after a writer action. It never
 // walks cold history or touches disk. Older archived generations are kept.
+// Every change counts as a possible retention candidate.
 func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
+	i.syncRawFloor(dir, session, segs, math.MaxUint64)
+}
+
+// syncRawFloor is syncRaw for a writer that knows the session's protected
+// window (Store.candidateFloor): below MaxUint64, removals and entries that
+// are unsealed or sealed at or above floor cannot create a candidate.
+func (i *segmentInventory) syncRawFloor(dir, session string, segs []segment, floor uint64) {
+	all := floor == math.MaxUint64
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	old := i.raw[dir]
@@ -146,11 +158,12 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 		id := segmentIdentity{dir, seg.seq, seal}
 		next[seg.seq] = id
 		entry := i.entries[id]
+		sealed := n < len(segs)-1
 		if !entry.raw {
-			i.changed(dir)
+			i.changedFor(dir, all || (sealed && seg.seq < floor))
 		}
 		entry.id, entry.session = id, session
-		entry.raw, entry.rawSize, entry.sealed = true, seg.size, n < len(segs)-1
+		entry.raw, entry.rawSize, entry.sealed = true, seg.size, sealed
 		i.rawBytes += seg.size
 		i.entries[id] = entry
 	}
@@ -161,7 +174,7 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 		entry := i.entries[id]
 		if entry.raw {
 			entry.raw = false
-			i.changed(dir)
+			i.changedFor(dir, all)
 			if entry.archiveName == "" {
 				delete(i.entries, id)
 			} else {
@@ -214,6 +227,7 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	}
 	delete(i.raw, dir)
 	i.revision++
+	i.candidateRevision++ // an explicit deletion rearms a stall
 	delete(i.sessionRevisions, dir)
 	return bytes
 }

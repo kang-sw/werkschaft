@@ -114,6 +114,7 @@ const (
 	jobApplyScanResult
 	jobScanComplete
 	jobReadHistory // RAM-only publication from explicit archive inspection
+	jobFlushRead   // jobBarrier without retention, for read visibility
 )
 
 type job struct {
@@ -234,6 +235,7 @@ type Store struct {
 	retentionPending bool            // coalesced byte-pressure work, writer owned
 	retentionStall   *retentionStall // writer-owned no-progress RAW backoff
 	retentionPasses  uint64          // writer-owned diagnostic count
+	rawCapReported   bool            // writer owned; current RAW cap episode logged
 	inventoryReady   bool            // writer owned
 	sweepDeferred    bool            // writer owned
 	scanCancel       context.CancelFunc
@@ -591,6 +593,14 @@ func (s *Store) DeleteSession(ctx context.Context, session string) error {
 // control lines have been written.
 func (s *Store) Flush(ctx context.Context) error {
 	_, err := s.call(ctx, job{kind: jobBarrier})
+	return err
+}
+
+// flushForRead is Flush for read visibility: queued jobs and pending control
+// lines land, but the reply never waits for a retention pass. Pressure that
+// is already pending is still serviced at the writer's batch boundary.
+func (s *Store) flushForRead(ctx context.Context) error {
+	_, err := s.call(ctx, job{kind: jobFlushRead})
 	return err
 }
 

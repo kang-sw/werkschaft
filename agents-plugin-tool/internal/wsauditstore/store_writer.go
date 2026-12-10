@@ -167,6 +167,10 @@ func (s *Store) handle(j job) {
 		if j.fn != nil {
 			j.fn()
 		}
+	case jobFlushRead:
+		// Read visibility only: the batch boundary still services retention
+		// after this reply, never ahead of it.
+		s.flushPending()
 	}
 	if j.reply != nil {
 		j.reply <- res
@@ -209,7 +213,8 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 		s.logf("session %s: %v; writes refused", session, r.readOnly)
 	}
 	info.markScanned()
-	s.segments.syncRaw(info.dir, session, r.segs)
+	// A reload re-identifies the live tail; it does not rearm a stall.
+	s.segments.syncRawFloor(info.dir, session, r.segs, s.candidateFloor(info))
 	info.lastSeen = maxTime(info.lastSeen, r.inventoryNewest)
 	info.mu.Lock()
 	info.ring = r
@@ -335,7 +340,9 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 		info.tailWritten = s.opts.Now()
 	}
 	s.noteEvictErr(info)
-	s.segments.syncRaw(info.dir, info.session, r.segs)
+	// A live session's own rotation seals segments inside its protected
+	// window: it must not clear a soft-excess stall.
+	s.segments.syncRawFloor(info.dir, info.session, r.segs, s.candidateFloor(info))
 	s.mu.Lock()
 	s.total += r.bytes - info.bytes
 	info.bytes = r.bytes
