@@ -536,7 +536,14 @@
       }
     },
     "261209-feat-context-bar-compaction-segment": {
-      "registered_at": "2026-12-09T11:08:00Z"
+      "registered_at": "2026-12-09T11:08:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T09:41:14Z"
+      }
     },
     "261209-feat-exec-locked-ga-schema-polish-and-prompt-promotion": {
       "registered_at": "2026-12-09T08:08:21Z"
