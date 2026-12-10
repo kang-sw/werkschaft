@@ -566,10 +566,8 @@ func dashboardCommand(args []string) {
 	defer execjob.SetActiveObserver(nil)
 	// Under the lock and with the runner started: a completion notice for
 	// a conversation the runner does not know yet would be dropped.
-	lockHistory := openLockHistory(dir, daemon, logw)
-	if lockHistory != nil {
-		defer lockHistory.Close()
-	}
+	registerLockHistory(dir, daemon)
+	defer daemon.CloseLockHistory()
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
 	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its

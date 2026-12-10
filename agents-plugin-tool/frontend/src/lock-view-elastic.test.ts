@@ -72,6 +72,11 @@ test('lkSlotCapText renders base · max for elastic lanes and plain capacity oth
   assert.equal(env.lkSlotCapText({ capacity: 6, base_capacity: -1 }, tr), '6 slots');
   assert.equal(env.lkSlotCapText({ capacity: 6, base_capacity: 6 }, tr), '6 slots');
   assert.equal(env.lkSlotCapText({ capacity: 6, base_capacity: 8 }, tr), '6 slots');
+  // A lane head counts only its non-retired rows; the elastic form keeps its base.
+  assert.equal(env.lkSlotCapText({ capacity: 6, base_capacity: 2 }, tr, 4), 'base 2 · max 4');
+  assert.equal(env.lkSlotCapText({ capacity: 6, base_capacity: 2 }, tr, 2), '2 slots');
+  assert.equal(env.lkSlotCapText({ capacity: 4 }, tr, 2), '2 slots');
+  assert.equal(env.lkSlotCapText({ capacity: 4 }, tr, null), '4 slots');
 });
 
 test('lkIsElasticTier matches only tier === "elastic"', () => {
@@ -108,6 +113,6 @@ test('lkAppendBadges adds tonal elastic badge only for elastic tier in compact a
 
 test('lkHostGroup and lkTipShow wire to elastic capacity and badge helpers', () => {
   const viewSrc = readFileSync(new URL('dashboard-locks-view.js', assets), 'utf8');
-  assert.match(viewSrc, /lkEl\("span",\s*"lk-slot-cap",\s*lkSlotCapText\(sl\)\)/);
+  assert.match(viewSrc, /lkEl\("span",\s*"lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
   assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\)/);
 });

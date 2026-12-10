@@ -51,7 +51,7 @@ async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
     };
     window.clearInterval = function (id) { T.live.delete(id); T.metrics.delete(id); return ci.call(this, id); };
   });
-  const posts = [], reads = [];
+  const posts = [], reads = [], readQ = [];
   await context.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== base) return route.abort();
@@ -68,7 +68,7 @@ async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
   page.__locksErrors = errors;
   page.on('request', r => {
     const u = new URL(r.url());
-    if (u.pathname === '/api/locks') reads.push(Date.now());
+    if (u.pathname === '/api/locks') { reads.push(Date.now()); readQ.push(u.search); }
     else if (u.pathname.startsWith('/api/locks/')) posts.push({ path: u.pathname, body: r.postData() });
   });
   page.on('response', r => {
@@ -78,7 +78,7 @@ async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
   await page.goto(base + '/s/livesession');
   await page.locator('#locks-trigger').waitFor();
   const T = key => page.evaluate(k => window.wsT(k), key);
-  return { context, page, errors, posts, reads, T };
+  return { context, page, errors, posts, reads, readQ, T };
 }
 
 const label = page => page.locator('#lk-pill-label').textContent();
@@ -180,7 +180,9 @@ async function checkModalFit(page, vp, tag) {
 
 // NOW at 75% of every track, the future zone the last quarter, per window.
 async function checkWindows(page, tag) {
-  for (const h of [1, 3, 9, 24]) {
+  const labels = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.lk-seg-btn[data-window-hours]')].map(b => [b.dataset.windowHours, b.textContent.trim()])));
+  assert.deepEqual([labels['48'], labels['168']], ['48h', '7d'], `${tag}: the 48h and 7d presets (${JSON.stringify(labels)})`);
+  for (const h of [1, 3, 9, 24, 48, 168]) {
     await page.locator(`.lk-seg-btn[data-window-hours="${h}"]`).click();
     const g = await page.evaluate(() => {
       const tr = document.querySelector('.lk-slot-track'), r = tr.getBoundingClientRect(), now = tr.querySelector('.lk-now-line').getBoundingClientRect(), fz = tr.querySelector('.lk-future-zone').getBoundingClientRect();
@@ -373,7 +375,8 @@ async function idleRun(browser) {
     const q = await page.evaluate(() => [...document.querySelectorAll('.lk-host-qbadge')].map(b => ({ empty: b.dataset.empty, sup: b.querySelector('.lk-qb-sup').textContent, wait: b.querySelector('.lk-qb-wait').textContent, color: getComputedStyle(b.querySelector('.lk-qb-wait')).color })));
     const muted = await page.evaluate(() => { const p = document.createElement('span'); p.style.color = 'var(--wb-muted-fg)'; document.querySelector('#lk-modal').appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; });
     for (const b of q) assert.deepEqual(b, { empty: 'true', sup: '0', wait: '0:00:00', color: muted }, `${tag}: muted empty queue badge`);
-    assert.equal(await page.locator('#lk-clear-history').isDisabled(), true, `${tag}: nothing to clear`);
+    assert.equal(await page.locator('#lk-clear-history').count(), 0, `${tag}: history has no clear control`);
+    assert.equal(await page.locator('.lk-retired-fold').count(), 0, `${tag}: no retired fold without retired rows`);
     await shot(page, 'idle-impl');
     await closeModal(page);
     assert.deepEqual(errors, [], `${tag}: no page errors`);
@@ -381,7 +384,7 @@ async function idleRun(browser) {
 }
 
 async function liveRun(browser) {
-  const tag = 'dark/desktop/live', { context, page, errors, posts, reads, T } = await openPage(browser, { theme: 'dark', vp: 'desktop' });
+  const tag = 'dark/desktop/live', { context, page, errors, posts, reads, readQ, T } = await openPage(browser, { theme: 'dark', vp: 'desktop' });
   try {
     const ids = await step('calls');
     await waitLabel(page, '1', tag);
@@ -393,8 +396,14 @@ async function liveRun(browser) {
     await sleep(2500);
     assert.equal(reads.length, r0, `${tag}: a closed modal never polls /api/locks`);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: no timer while closed`);
+    assert.ok(readQ.length > 0 && readQ.every(q => q === '?history=0'), `${tag}: closed-modal reads skip history (${JSON.stringify(readQ)})`);
 
+    // Opening always reads the full view, even at an unchanged revision.
+    const q0 = readQ.length;
     await openModal(page);
+    for (let i = 0; i < 250 && !readQ.slice(q0).includes(''); i++) await sleep(20);
+    assert.ok(readQ.slice(q0).includes(''), `${tag}: opening issues a full read (${JSON.stringify(readQ.slice(q0))})`);
+    await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length > 0);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 1, `${tag}: one 1s timer while open`);
     await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: no timer while the page is hidden`);
@@ -589,30 +598,105 @@ async function liveRun(browser) {
     assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the tooltip leaves with the pointer after a re-render`);
     await shot(page, 'timeout-fetch-impl');
 
-    // Short activation and cancellation must preserve the remembered bars.
-    const clear = page.locator('#lk-clear-history');
-    const beforeClear = posts.filter(p => p.path === '/api/locks/history/clear').length;
-    await clear.click();
-    for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) {
-      await clear.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
-      if (event === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-      else await clear.dispatchEvent(event, { pointerId: 1 });
-      assert.equal(await clear.getAttribute('data-hold-state'), null);
+    // History has no clear control; retired rows fold under one collapsed row per host.
+    assert.equal(await page.locator('#lk-clear-history').count(), 0, `${tag}: history has no clear control`);
+    const api = await page.evaluate(async () => {
+      const v = await (await fetch('/api/locks')).json();
+      const fold = id => {
+        const h = v.hosts.find(x => x.id === id), keys = new Set(h.slots.filter(s => s.retired || h.retired).map(s => s.key));
+        return { retired: !!h.retired, keys: [...keys].sort(), n: keys.size, m: v.history.filter(x => x.host_id === id && keys.has(x.slot)).length };
+      };
+      return { local: fold('local'), oldbox: fold('oldbox'), constructor: fold('constructor'), proto: fold('__proto__'), pool: v.hosts.find(x => x.id === 'local').slots.filter(s => s.lane === 'pool').map(s => [s.key, s.capacity, !!s.retired]) };
+    });
+    assert.deepEqual(api.local.keys, ['legacy', 'light', 'pool#2', 'pool#3'], `${tag}: local retired rows ${JSON.stringify(api)}`);
+    assert.ok(api.local.m >= 6 && api.oldbox.retired && api.oldbox.n === 1 && api.oldbox.m === 2 && api.constructor.retired && api.constructor.n === 1 && api.constructor.m === 1 && api.proto.retired && api.proto.n === 1 && api.proto.m === 1, `${tag}: retired history counts ${JSON.stringify(api)}`);
+    assert.deepEqual(api.pool, [['pool#0', 4, false], ['pool#1', 4, false], ['pool#2', 4, true], ['pool#3', 4, true]], `${tag}: the pool lane keeps its history-expanded capacity`);
+    const foldText = (n, m) => page.evaluate(([a, b]) => window.wsT('js.lk.retired.fold', a, b), [n, m]);
+    const folded = await page.evaluate(() => ({
+      folds: [...document.querySelectorAll('.lk-retired-fold')].map(b => {
+        const box = document.getElementById(b.getAttribute('aria-controls'));
+        return { host: b.dataset.host, expanded: b.getAttribute('aria-expanded'), text: b.querySelector('.lk-retired-txt').textContent, hidden: !!box && box.hidden };
+      }),
+      retiredRows: document.querySelectorAll('.lk-slot-row.is-retired').length,
+      old: (g => g && { cls: g.classList.contains('is-retired'), data: g.dataset.retired, text: g.textContent, qbadge: !!document.querySelector('.lk-host-qbadge[data-host-qbadge="oldbox"]') })(document.querySelector('.lk-host-group[data-host="oldbox"]')),
+      pool: [...document.querySelectorAll('.lk-host-group[data-host="local"] .lk-slot-row[data-lane="pool"]')].map(r => [r.dataset.slot, r.dataset.capacity, (r.querySelector('.lk-slot-cap') || {}).textContent || '']),
+    }));
+    assert.deepEqual(folded.folds, [
+      { host: 'local', expanded: 'false', text: await foldText(4, api.local.m), hidden: true },
+      { host: '__proto__', expanded: 'false', text: await foldText(1, 1), hidden: true },
+      { host: 'constructor', expanded: 'false', text: await foldText(1, 1), hidden: true },
+      { host: 'oldbox', expanded: 'false', text: await foldText(1, 2), hidden: true },
+    ], `${tag}: one collapsed fold per host with retired rows`);
+    assert.equal(folded.retiredRows, 0, `${tag}: collapsed folds render no retired rows`);
+    assert.ok(folded.old && folded.old.cls && folded.old.data === 'true' && folded.old.text.includes(await T('js.lk.retired.host')) && !folded.old.qbadge, `${tag}: the retired host is marked and has no queue badge ${JSON.stringify(folded.old)}`);
+    for (const host of ['constructor', '__proto__']) {
+      const fold = page.locator(`.lk-retired-fold[data-host="${host}"]`);
+      await fold.click();
+      await page.waitForFunction(id => document.querySelector(`.lk-retired-fold[data-host="${id}"]`).getAttribute('aria-expanded') === 'true', host);
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true', `${tag}: ${host} expands on first toggle`);
+      assert.equal(await page.locator(`.lk-retired-rows#lk-retired-${host} .lk-slot-row`).count(), 1, `${tag}: ${host} renders its retired row when expanded`);
+      await fold.click();
+      await page.waitForFunction(id => document.querySelector(`.lk-retired-fold[data-host="${id}"]`).getAttribute('aria-expanded') === 'false', host);
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false', `${tag}: ${host} collapses on second toggle`);
+      assert.equal(await page.locator(`.lk-retired-rows#lk-retired-${host} .lk-slot-row`).count(), 0, `${tag}: ${host} removes retired rows when collapsed`);
     }
-    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').length, beforeClear);
-    await clear.focus();
-    await page.keyboard.down('Space');
-    await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
-    await page.keyboard.up('Space');
-    await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length === 0);
-    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').at(-1).status, 204);
-    await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
+    const cap2 = await page.evaluate(() => window.wsT('js.lk.slot.cap', 2));
+    assert.deepEqual(folded.pool, [['pool#0', '4', cap2], ['pool#1', '4', '']], `${tag}: the lane head counts only its current rows`);
+    await shot(page, 'retired-collapsed');
+
+    const lf = page.locator('.lk-retired-fold[data-host="local"]');
+    await lf.click();
+    await page.waitForFunction(() => document.querySelector('.lk-retired-fold[data-host="local"]').getAttribute('aria-expanded') === 'true');
+    const opened = await page.evaluate(() => ({
+      focus: document.activeElement && document.activeElement.matches('.lk-retired-fold[data-host="local"]'),
+      hidden: document.getElementById('lk-retired-local').hidden,
+      rows: [...document.querySelectorAll('#lk-retired-local .lk-slot-row')].map(r => ({ slot: r.dataset.slot, retired: r.classList.contains('is-retired') && r.dataset.retired === 'true', bars: r.querySelectorAll('.lk-bar.is-hist').length, cap: !!r.querySelector('.lk-slot-cap'), text: r.querySelector('.lk-slot-label').textContent })),
+      other: document.querySelectorAll('.lk-host-group[data-host="oldbox"] .lk-slot-row').length,
+    }));
+    const inactive = await T('js.lk.retired.slot');
+    assert.ok(opened.focus && !opened.hidden && opened.other === 0, `${tag}: expanding keeps focus and opens only its host ${JSON.stringify(opened)}`);
+    assert.deepEqual(opened.rows.map(r => r.slot).sort(), api.local.keys, `${tag}: the expanded fold lists the retired rows`);
+    assert.ok(opened.rows.every(r => r.retired && r.bars >= 1 && !r.cap && r.text.includes(inactive)), `${tag}: retired rows keep their history bars ${JSON.stringify(opened.rows)}`);
+    await shot(page, 'retired-expanded');
+
+    // Retired bars keep tooltip, detail, and filter behavior.
+    const rbar = page.locator('#lk-retired-local .lk-slot-row[data-slot="pool#3"] .lk-bar.is-hist').first();
+    await rbar.hover();
+    await page.locator('.lk-tl-tip:not([hidden])').waitFor();
+    const tipText = await page.locator('.lk-tl-tip .lk-tip-hd').textContent();
+    assert.ok(tipText.includes('pool · #3'), `${tag}: a retired bar has a tooltip naming its slot (${tipText})`);
+    const rid = await rbar.getAttribute('data-lk-id');
+    await rbar.click();
+    await page.locator(`#lk-retired-local .lk-bar.is-selected[data-lk-id="${rid}"]`).waitFor();
+    assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'open', `${tag}: a retired bar opens the detail`);
+    assert.ok((await page.locator('.lk-detail').textContent()).includes('go test ./pool/...'), `${tag}: the detail shows the retired attempt`);
+    await page.locator('.lk-fchip[data-status-filter="fail"]').click();
+    const dim = await page.evaluate(() => ['pool#2', 'pool#3'].map(s => document.querySelector(`#lk-retired-local .lk-slot-row[data-slot="${s}"] .lk-bar.is-hist`).classList.contains('is-dimmed')));
+    assert.deepEqual(dim, [false, true], `${tag}: the fail filter dims retired pass bars only`);
+    await page.locator('.lk-fchip[data-status-filter="all"]').click();
+    await page.mouse.move(2, 2);
+
+    // The 7d window: report the history-bar DOM cost against the fixture size.
+    await page.locator('.lk-seg-btn[data-window-hours="168"]').click();
+    const seven = await page.evaluate(async () => ({
+      bars: document.querySelectorAll('.lk-bar.is-hist').length,
+      retired: document.querySelectorAll('.lk-slot-row.is-retired .lk-bar.is-hist').length,
+      history: (await (await fetch('/api/locks')).json()).history.length,
+    }));
+    console.log('HISTBARS 7d ' + JSON.stringify(seven));
+    assert.ok(seven.bars >= 1 && seven.bars <= seven.history, `${tag}: at most one bar per history record at 7d ${JSON.stringify(seven)}`);
+    await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').length, 0, `${tag}: nothing posts a history clear`);
 
     // Wave 2a: multi-slot non-overlapping tracks, capacity-1 parity, user/exclusive badges, and notice surfaces.
     const w2 = await step('wave2a');
     await page.locator(`.lk-slot-row.is-multi[data-slot="multi#0"] .lk-bar.is-running[data-lk-id="${w2.w2_s0}"]`).waitFor({ timeout: 10000 });
     await page.locator(`.lk-slot-row.is-multi[data-slot="multi#1"] .lk-bar.is-running[data-lk-id="${w2.w2_s1}"]`).waitFor({ timeout: 10000 });
     await page.locator(`.lk-slot-row.is-multi[data-slot="excl-lane#1"] .lk-excl-span[data-lk-excl-for="${w2.w2_excl}"]`).waitFor({ timeout: 10000 });
+    // The open fold survives the stream re-render; collapsing removes its rows.
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('.lk-retired-fold[data-host="local"]').getAttribute('aria-expanded'), document.querySelectorAll('#lk-retired-local .lk-slot-row.is-retired').length]), ['true', 4], `${tag}: the fold stays open across re-renders`);
+    await page.locator('.lk-retired-fold[data-host="local"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.lk-slot-row.is-retired').length === 0);
 
     // Capacity 1 keeps exact Wave 1 compact single-slot DOM.
     const singleRow = await page.evaluate(() => {

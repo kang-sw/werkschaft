@@ -124,6 +124,15 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	defer h.Close()
 	f.d.SetLockHistory(h)
 	f.d.SetLockProfiles([]string{"builder"})
+	// The local profile configures `pool` at two slots; history below once ran
+	// four, so pool#2 and pool#3 are retired rows. Never read the OS profile.
+	f.d.localLockLanes.mu.Lock()
+	f.d.localLockLanes.profilePath = func() (string, error) { return "/fixture/sys_lock_profile.json", nil }
+	f.d.localLockLanes.loadProfile = func(string) (wslock.Profile, string) {
+		return wslock.Profile{Lanes: map[string]wslock.LaneProfile{"pool": {MaxConcurrent: 2}}}, ""
+	}
+	f.d.localLockLanes.valid = false
+	f.d.localLockLanes.mu.Unlock()
 
 	// The owner session names running bars: "workspace/topic".
 	project := filepath.Join(t.TempDir(), "workspace")
@@ -180,6 +189,18 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go vet ./...", StartedAt: ago(2 * time.Hour), FinishedAt: ago(110 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "builder", Lane: "lane-03", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "go test ./internal/wslock/...", StartedAt: ago(6 * time.Hour), FinishedAt: ago(340 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "light", Outcome: wslock.OutcomeFenced, Command: "pnpm dev", StartedAt: ago(70 * time.Minute), FinishedAt: ago(60 * time.Minute)})
+	// Retired history: an unconfigured local lane, local slots past the
+	// configured pool capacity, and a host no profile names any more.
+	slot := func(i int) *int { return &i }
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "legacy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make legacy", StartedAt: ago(3 * time.Hour), FinishedAt: ago(170 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "legacy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make legacy", StartedAt: ago(5 * 24 * time.Hour), FinishedAt: ago(5*24*time.Hour - 10*time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "pool", Capacity: 4, SlotIndex: slot(3), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go test ./pool/...", StartedAt: ago(4 * time.Hour), FinishedAt: ago(230 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "pool", Capacity: 4, SlotIndex: slot(2), Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "go test ./pool/flaky", StartedAt: ago(5 * time.Hour), FinishedAt: ago(290 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "pool", Capacity: 4, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go build ./pool", StartedAt: ago(90 * time.Minute), FinishedAt: ago(80 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "oldbox", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make old", StartedAt: ago(2 * time.Hour), FinishedAt: ago(110 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "oldbox", Lane: "heavy", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "make old", StartedAt: ago(4 * 24 * time.Hour), FinishedAt: ago(4*24*time.Hour - 5*time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "constructor", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make constructor", StartedAt: ago(3 * time.Hour), FinishedAt: ago(170 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "__proto__", Lane: "heavy", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "make proto", StartedAt: ago(4 * time.Hour), FinishedAt: ago(230 * time.Minute)})
 
 	f.d.SetExecJobs(&execJobsFake{jobs: map[string][]execjob.HostedSummary{"livesession": {{
 		ID: "exec_lock-queued-job", Tool: "exec.locked", Command: "npm run e2e", State: execjob.HostedRunning, Origin: execjob.OriginAgent,
