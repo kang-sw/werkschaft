@@ -193,13 +193,13 @@ func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 		c.live.forceSnapshot()
 		c.live.forceSnapshot()
 		dir, wsKey, backend, now = c.live.dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now
-		rewriteAsV0510(t, wslive.SnapshotPath(dir))
-		if r := newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored(); !r.erased || !r.readable {
-			t.Fatalf("after an old rewrite restored = %+v, want erased", r)
-		}
 	})
 	if rmErr != nil {
 		t.Error(rmErr)
+	}
+	rewriteAsV0510(t, wslive.SnapshotPath(dir))
+	if r := newLiveWriter(dir, wsKey, backend, now, io.Discard).takeRestored(); !r.erased || !r.readable {
+		t.Fatalf("after an old rewrite restored = %+v, want erased", r)
 	}
 	want := []string{wslive.SnapshotExtraName, wslive.SnapshotName, wslive.SnapshotName}
 	if !slices.Equal(writes, want) {

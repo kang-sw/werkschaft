@@ -382,6 +382,13 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
+	return s.whiteboardQueryResponse(id, args, rec, key, sublead)
+}
+
+// Both snapshot readers use the same options, hold projection and formatting.
+// Only a top-level lead query records seen item titles.
+func (s *Server) whiteboardQueryResponse(id json.RawMessage, args map[string]any, rec sessionRecord, key string, sublead *subleadBoard) response {
+	const tool = "whiteboard.query"
 	payload := args["payload"]
 	if _, explicit := args["payload"]; !explicit {
 		flat := make(map[string]any)

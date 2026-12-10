@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -51,6 +52,44 @@ type boardExplorerCacheEntry struct {
 	ok       bool
 }
 
+// Marker identity blobs remain durable; eviction only causes a lazy reread.
+// Limit both positive and negative entries, including malformed marker values.
+const boardExplorerCacheLimit = 256
+
+type boardExplorerCache struct {
+	mu      sync.Mutex
+	entries map[string]boardExplorerCacheEntry
+}
+
+func (c *boardExplorerCache) Load(key string) (boardExplorerCacheEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	return entry, ok
+}
+func (c *boardExplorerCache) Store(key string, entry boardExplorerCacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(key)+len(entry.boardKey) > 1024 {
+		return
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]boardExplorerCacheEntry)
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= boardExplorerCacheLimit {
+		for old := range c.entries {
+			delete(c.entries, old)
+			break
+		}
+	}
+	c.entries[key] = entry
+}
+func (c *boardExplorerCache) Delete(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, key)
+}
+
 func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 	d, err := s.dirs()
 	if err != nil {
@@ -73,7 +112,7 @@ func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 
 func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {
 	if v, ok := s.boardExplorer.Load(key); ok {
-		entry := v.(boardExplorerCacheEntry)
+		entry := v
 		return entry.boardKey, entry.ok
 	}
 	d, err := s.dirs()

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func mintBoardExplorer(t *testing.T, f *whiteboardFixture) string {
@@ -308,5 +310,54 @@ func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 				t.Fatal("explorer query not direct")
 			}
 		})
+	}
+}
+
+func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	key := mintBoardExplorer(t, f)
+	cache := &f.s.sessions.boardExplorer
+	for i := 0; i < boardExplorerCacheLimit*2; i++ {
+		cache.Store(fmt.Sprint(i), boardExplorerCacheEntry{})
+	}
+	if len(cache.entries) != boardExplorerCacheLimit {
+		t.Fatal(len(cache.entries))
+	}
+	cache.Delete(key)
+	if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
+		t.Fatalf("reload = %q, %v", got, ok)
+	}
+	cache.Delete(key)
+	if _, ok := cache.Load(key); ok {
+		t.Fatal("retired cache entry retained")
+	}
+}
+
+func TestWhiteboardExplorerQueryPreservesHolds(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:add class="policy"><wb:title>deferred ask</wb:title></wb:add></wb:topic>`)
+	explorer := mintBoardExplorer(t, f)
+	if !f.s.sessions.boards.peekHeld(f.root, f.key, func(b *wswhiteboard.BoardDB) {
+		if _, err := b.SetHold(1, true); err != nil {
+			t.Error(err)
+		}
+	}) {
+		t.Fatal("board not loaded")
+	}
+	query := func(args map[string]any) string {
+		var res response
+		if err := json.Unmarshal([]byte(f.call(t, "whiteboard.query", args)), &res); err != nil {
+			t.Fatal(err)
+		}
+		return doResponseText(res)
+	}
+	args := map[string]any{"session_key": explorer, "id": 1}
+	got := query(args)
+	args["session_key"] = f.key
+	want := query(args)
+	if got != want || !strings.Contains(got, "[held]") {
+		t.Fatalf("explorer %q, lead %q", got, want)
 	}
 }
