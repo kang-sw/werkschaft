@@ -2710,29 +2710,49 @@ The local build script is:
 agents-plugin-tool/scripts/build-release-assets.sh [version]
 ```
 
-CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows heavy
-matrix, and optional desktop shell legs (`desktop tests (*)`).
-`windows_shard` selects one heavy Windows leg for debugging. Release
-requires the full matrix, `desktop change detection`, and lite. Set
-`long_tests` to add both long jobs, and `run_desktop_tests=true` on manual
-dispatch to force `desktop tests (*)` even when there is no desktop or
-workflow diff against `origin/main`.
+CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows
+heavy matrix, and optional desktop shell legs (`desktop tests (*)`). A
+`prepare generated assets` (`prep`) job on Ubuntu builds and verifies the
+TypeScript frontend, generates and `--check`s the embedded workflow packages,
+runs the generator unittest, and uploads the generated files as artifact
+`ws-mcp-ci-generated-assets`. Every Go test job (Ubuntu/Windows heavy matrix,
+Ubuntu lite, opt-in long jobs) downloads that artifact and sets
+`CI_TEST_SHARD_PREPARED_ASSETS=1`, which makes `ci-test-shard.sh` skip its own
+asset refresh; a standalone run without the flag still regenerates and checks
+assets first. `windows_shard` selects one heavy Windows leg for debugging.
+The `ws-mcp CI verdict` job (`if: always()`, needs every other job) is the
+run's single gate: it fails when the run did not select the full matrix (a
+`windows_shard` debug dispatch), when any job failed or was cancelled, or when
+a required job was skipped. It accepts skipped `desktop tests (*)` legs only
+when `desktop change detection` reported no desktop change, and skipped long
+jobs only when `long_tests` was not requested. Set `long_tests` to add both
+long jobs, and `run_desktop_tests=true` on manual dispatch to force
+`desktop tests (*)` even when there is no desktop or workflow diff against
+`origin/main`.
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
-the default group with `-short`. Bare selectors add `-tags=heavy`.
-`mcp`, `wsdashboard`, and `rest` partition the default group. Run `long`
-separately when requested. `verify` checks both inventories.
+the default group with `-short`. Bare selectors add `-tags=heavy`. The heavy
+matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
+one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
+Windows runs `mcp` and `wsdashboard` 4-way, and `ws-mcp`, `wsagent`, and
+`rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
+`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
+`go test` invocation. Run `long` separately when requested. `verify` checks
+full and lite partition coverage.
 
-Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
-on the tagged commit, allowing only the two named long jobs (and all three
-`desktop tests (*)` legs when `desktop change detection` succeeded with no
-desktop changes) to be skipped.
-It cross-compiles assets, uploads workflow artifacts, and publishes GitHub
-release assets for pushed `v*` tags (passing the resolved build version to
-both the native build and `windows-smoke`). Pull requests touching workflow or
-plugin/runtime paths run checks without publishing. This project's
-`ai-docs/ship/ws.md` records the owner's long-test choice and requires those
-jobs to succeed when requested.
+Workflow `.github/workflows/ws-mcp-release.yml` requires a CI run on the
+tagged commit whose `ws-mcp CI verdict` job succeeded and whose every job
+succeeded or was skipped; no shard names are listed. Its `build` job
+cross-compiles assets and uploads the `ws-mcp-assets` workflow artifact
+without publishing. `windows-smoke` downloads that artifact, verifies
+`SHA256SUMS`, and smoke-runs the built `ws-mcp-windows-amd64.exe` (no
+rebuild). A separate `publish` job (needs `build` and `windows-smoke`)
+publishes the GitHub release assets for pushed `v*` tags, so a failed smoke
+blocks publication; `tauri-desktop` also waits for `windows-smoke`. Pull
+requests touching workflow or plugin/runtime paths run checks without
+publishing. This project's `ai-docs/ship/ws.md` records the owner's
+long-test choice and requires both long legs to succeed when long tests are
+requested.
 
 Workflow `.github/workflows/ws-canary.yml` provides a one-click
 `workflow_dispatch` canary build directly from `develop` without merging to

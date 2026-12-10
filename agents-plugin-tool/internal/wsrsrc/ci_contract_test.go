@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ func TestCITestShardSelection(t *testing.T) {
 	if err != nil {
 		t.Skip("bash unavailable")
 	}
+	t.Setenv("CI_TEST_SHARD_PREPARED_ASSETS", "")
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0755); err != nil {
 		t.Fatal(err)
@@ -57,9 +59,18 @@ if [[ "$1" == list ]]; then
     example/internal/mcp \
     example/internal/wsagent \
     example/internal/wsdashboard \
+    example/internal/wsauditstore \
+    example/internal/wsdoc \
     example/internal/wsfuture \
+    example/internal/wsgit \
+    example/internal/wsholdergo \
+    example/internal/wsindex \
     example/internal/wsledger \
     example/internal/wsledger/child \
+    example/internal/wslive \
+    example/internal/wsremote \
+    example/internal/wsreview \
+    example/internal/wstracker \
     example/internal/wstrackerhost \
     example/internal/wswhiteboard
 elif [[ "$1" == env ]]; then
@@ -104,30 +115,22 @@ fi
 		}
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
+
+	wantRest := []string{
+		"example/internal/wsauditstore", "example/internal/wsdoc", "example/internal/wsfuture",
+		"example/internal/wsgit", "example/internal/wsholdergo", "example/internal/wsindex",
+		"example/internal/wsledger/child", "example/internal/wslive", "example/internal/wsremote",
+		"example/internal/wsreview", "example/internal/wstracker", "example/internal/wswhiteboard",
+	}
+	wantAll := append([]string{"example/cmd/ws-mcp", "example/internal/mcp", "example/internal/wsagent", "example/internal/wsdashboard"}, wantRest...)
+	sort.Strings(wantAll)
 	for _, tt := range []struct {
 		args []string
 		want []string
 	}{
-		{
-			[]string{"all"},
-			[]string{
-				"example/cmd/ws-mcp",
-				"example/internal/mcp",
-				"example/internal/wsagent",
-				"example/internal/wsdashboard",
-				"example/internal/wsfuture",
-				"example/internal/wsledger/child",
-				"example/internal/wswhiteboard",
-			},
-		},
-		{
-			[]string{"rest"},
-			[]string{
-				"example/internal/wsfuture",
-				"example/internal/wsledger/child",
-				"example/internal/wswhiteboard",
-			},
-		},
+		{[]string{"all"}, wantAll},
+		{[]string{"rest"}, wantRest},
+		{[]string{"mcp+wsagent+rest"}, append([]string{"./internal/mcp", "./internal/wsagent"}, wantRest...)},
 		{
 			[]string{"long"},
 			[]string{"./internal/wsledger", "./internal/wstrackerhost"},
@@ -152,7 +155,7 @@ fi
 	// Lite composes with package selectors, preserving package membership and
 	// forwarding build/test flags. Bare selectors retain the full argument list.
 	for _, selector := range [][]string{
-		{"all"}, {"rest"}, {"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
+		{"all"}, {"rest"}, {"rest", "0", "2"}, {"rest", "1", "2"}, {"mcp+wsagent+rest"},
 		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
@@ -188,15 +191,15 @@ fi
 		}
 	}
 
-	// 3-way rest shards pin heavy packages to distinct buckets and cover every
+	// 2-way rest shards pin heavy packages to distinct buckets and cover every
 	// remaining (including future) package with zero gaps and zero duplicates.
 	restSeen := map[string]int{}
 	var restUnion []string
-	for i := 0; i < 3; i++ {
-		got := run("rest", string(rune('0'+i)), "3", "-list", ".")
+	for i := 0; i < 2; i++ {
+		got := run("rest", string(rune('0'+i)), "2", "-list", ".")
 		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy -list .
 		if len(pkgs) == 0 {
-			t.Fatalf("rest %d 3 selected no packages", i)
+			t.Fatalf("rest %d 2 selected no packages", i)
 		}
 		for _, pkg := range pkgs {
 			restSeen[pkg]++
@@ -204,13 +207,8 @@ fi
 		}
 	}
 	sort.Strings(restUnion)
-	wantRest := []string{
-		"example/internal/wsfuture",
-		"example/internal/wsledger/child",
-		"example/internal/wswhiteboard",
-	}
 	if !reflect.DeepEqual(restUnion, wantRest) {
-		t.Fatalf("rest 0..2 union = %q, want %q", restUnion, wantRest)
+		t.Fatalf("rest 0..1 union = %q, want %q", restUnion, wantRest)
 	}
 	for pkg, n := range restSeen {
 		if n != 1 {
@@ -243,6 +241,95 @@ fi
 			}
 		}
 	}
+
+	for _, args := range [][]string{
+		{"mcp+unknown"}, {"mcp+mcp"}, {"mcp+"}, {"+mcp"}, {"mcp++rest"}, {"mcp+rest", "0", "2"},
+		{"lite", "mcp+unknown"}, {"lite", "mcp+rest", "0", "2"},
+	} {
+		cmd := exec.Command(bash, append([]string{path}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "selector") {
+			t.Fatalf("%v = %v, %s; want joined selector exit 2", args, err, out)
+		}
+	}
+	// A union is one test invocation so go test can overlap independent packages.
+	run("mcp+wsagent+rest", "-race", "-v")
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(calls), "go <test "); n != 1 {
+		t.Fatalf("joined selector made %d go test calls: %s", n, calls)
+	}
+	for bucket, pins := range [][]string{
+		{"wsauditstore", "wsindex", "wsgit", "wslive"},
+		{"wswhiteboard", "wsremote", "wsreview", "wsholdergo"},
+	} {
+		pkgs := run("rest", string(rune('0'+bucket)), "2", "-list", ".")[7:]
+		for _, pin := range pins {
+			if !strings.Contains("\n"+strings.Join(pkgs, "\n")+"\n", "\nexample/internal/"+pin+"\n") {
+				t.Errorf("rest bucket %d missing pin %s", bucket, pin)
+			}
+		}
+	}
+	// Formerly pinned wsdoc and wstracker now follow the unpinned round robin.
+	for bucket, pkg := range []string{"wsdoc", "wstracker"} {
+		pkgs := run("rest", string(rune('0'+bucket)), "2", "-list", ".")[7:]
+		if !strings.Contains(strings.Join(pkgs, "\n"), "example/internal/"+pkg) {
+			t.Errorf("unpinned %s not in bucket %d", pkg, bucket)
+		}
+	}
+	t.Run("prepared_assets", func(t *testing.T) {
+		t.Setenv("CI_TEST_SHARD_PREPARED_ASSETS", "1")
+		assets := []string{"internal/wspackage/generated/wsflow/runtime.json", "internal/wsdashboard/assets/generated/ws-view.mjs"}
+		for _, asset := range assets {
+			target := filepath.Join(root, filepath.FromSlash(asset))
+			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte("prepared"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(wantOK bool) {
+			t.Helper()
+			if err := os.WriteFile(logPath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(bash, path, "mcp")
+			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			calls, readErr := os.ReadFile(logPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if (err == nil) != wantOK {
+				t.Fatalf("prepared assets success=%t: %v: %s", wantOK, err, out)
+			}
+			if strings.Contains(string(calls), "generate") || !wantOK && strings.Contains(string(calls), "go <") {
+				t.Fatalf("unexpected prepared asset calls: %s", calls)
+			}
+			if wantOK && !strings.Contains(string(calls), "go <test ") {
+				t.Fatalf("prepared assets never reached go test: %s", calls)
+			}
+		}
+		check(true)
+		for _, asset := range assets {
+			target := filepath.Join(root, filepath.FromSlash(asset))
+			if err := os.Remove(target); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+			if err := os.WriteFile(target, nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+			if err := os.WriteFile(target, []byte("prepared"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 
 	// A regex over CI_TEST_SHARD_MAX_RUN_BYTES compiles once and runs the
 	// binary from the package directory in batches that each fit the cap,
@@ -309,22 +396,16 @@ fi
 	if err := json.Unmarshal([]byte(matrixText), &gotMatrix); err != nil {
 		t.Fatalf("ws-mcp-ci.yml full_matrix is not JSON: %v\n%s", err, matrixText)
 	}
+
 	var wantMatrix []matrixEntry
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
-		mcpShards := []string{"mcp"}
+		shards := []string{"mcp+wsagent+rest", "ws-mcp", "wsdashboard 0 2", "wsdashboard 1 2"}
 		if runner == "windows-latest" {
-			mcpShards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4"}
+			shards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 2", "wsagent 1 2", "wsdashboard 0 4", "wsdashboard 1 4", "wsdashboard 2 4", "wsdashboard 3 4", "rest 0 2", "rest 1 2"}
 		}
-		shards := append([]string{}, mcpShards...)
-		if runner == "windows-latest" {
-			shards = append(shards, "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 2", "wsagent 1 2", "wsdashboard 0 4", "wsdashboard 1 4", "wsdashboard 2 4", "wsdashboard 3 4")
-		} else {
-			shards = append(shards, "ws-mcp", "wsagent", "wsdashboard 0 2", "wsdashboard 1 2")
-		}
-		shards = append(shards, "rest 0 3", "rest 1 3", "rest 2 3")
 		for _, args := range shards {
 			f := strings.Fields(args)
-			shard := f[0]
+			shard := strings.ReplaceAll(f[0], "+", "-")
 			if len(f) == 3 {
 				shard += "-" + f[1]
 			}
@@ -335,25 +416,62 @@ fi
 		t.Fatalf("ws-mcp-ci.yml full_matrix = %+v, want %+v", gotMatrix, wantMatrix)
 	}
 
-	_, jobs, _ := strings.Cut(string(workflow), "\n  lite:\n")
-	liteJob, _, ok := strings.Cut(jobs, "\n  desktop-changes:")
-	if !ok || strings.Contains(liteJob, "\n    if:") || strings.Contains(liteJob, "\n    needs:") {
-		t.Fatal("lite must be an unconditional CI job")
+	// Expand whole packages and test-level selections into the same units as all.
+	// Counting units catches duplicated packages and overlapping -run selections;
+	// comparing inventories catches a package or test dropped by either OS.
+	names := []string{"ExampleZ", "FuzzX", "TestA", "TestB", "TestC", "TestD", "TestZZHeavy"}
+	units := func(argv []string) map[string]int {
+		t.Helper()
+		pattern := "."
+		for i, arg := range argv {
+			if arg == "-run" {
+				pattern = argv[i+1]
+			}
+		}
+		re := regexp.MustCompile(pattern)
+		counts := map[string]int{}
+		for _, pkg := range argv {
+			if !strings.HasPrefix(pkg, "example/") && !strings.HasPrefix(pkg, "./") {
+				continue
+			}
+			pkg = strings.Replace(pkg, "./", "example/", 1)
+			for _, name := range names {
+				if re.MatchString(name) {
+					counts[pkg+":"+name]++
+				}
+			}
+		}
+		return counts
+	}
+	allUnits := units(run("all", "-list", "."))
+	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
+		seen := map[string]int{}
+		for _, entry := range gotMatrix {
+			if entry.OS != runner {
+				continue
+			}
+			for unit, n := range units(run(append(strings.Fields(entry.Args), "-list", ".")...)) {
+				seen[unit] += n
+			}
+		}
+		if !reflect.DeepEqual(seen, allUnits) {
+			t.Fatalf("%s coverage = %v, want all exactly once: %v", runner, seen, allUnits)
+		}
+	}
+
+	liteJob := ciWorkflowJobs(t, string(workflow))["lite"]
+	if strings.Contains(liteJob, "\n    if:") || !strings.Contains(liteJob, "\n    needs: prep") {
+		t.Fatal("lite must run unconditionally after prep")
 	}
 	for _, want := range []string{
-		"name: go test (ubuntu-latest, lite)",
-		"runs-on: ubuntu-latest",
-		"WS_TEST_EMBEDDED_PACKAGES:",
-		"WS_REQUIRE_FRONTEND_BUILD:",
-		"node frontend/build.mjs --install",
-		"python scripts/generate-package-assets.py --check",
-		"run: bash scripts/ci-test-shard.sh lite all",
-		"go test -short -race",
+		"name: go test (ubuntu-latest, lite)", "runs-on: ubuntu-latest", "WS_TEST_EMBEDDED_PACKAGES:", "WS_REQUIRE_FRONTEND_BUILD:",
+		"run: bash scripts/ci-test-shard.sh lite all", "go test -short -race",
 	} {
 		if !strings.Contains(liteJob, want) {
 			t.Errorf("lite job is missing %q", want)
 		}
 	}
+
 	if !strings.Contains(string(workflow), "fetch-depth: ${{ startsWith(matrix.shard, 'ws-mcp') && '0' || '1' }}") {
 		t.Error("the heavy cmd/ws-mcp shard needs the pinned Git history")
 	}
@@ -395,6 +513,214 @@ fi
 	}
 }
 
+// Derive the complete job set so new jobs must also be wired into the verdict.
+func ciWorkflowJobs(t *testing.T, workflow string) map[string]string {
+	t.Helper()
+	_, workflow, ok := strings.Cut(workflow, "\njobs:\n")
+	if !ok {
+		t.Fatal("workflow jobs section missing")
+	}
+	re := regexp.MustCompile("(?m)^  ([A-Za-z_][A-Za-z0-9_-]*):\\n")
+	matches := re.FindAllStringSubmatchIndex(workflow, -1)
+	if len(matches) == 0 {
+		t.Fatal("workflow has no job ids")
+	}
+	jobs := map[string]string{}
+	for i, m := range matches {
+		end := len(workflow)
+		if i+1 < len(matches) {
+			end = matches[i+1][0]
+		}
+		jobs[workflow[m[2]:m[3]]] = workflow[m[1]:end]
+	}
+	return jobs
+}
+
+func ciJobNeeds(t *testing.T, job string) []string {
+	t.Helper()
+	_, tail, ok := strings.Cut(job, "\n    needs:")
+	if !ok {
+		t.Fatal("job has no needs")
+	}
+	line, _, _ := strings.Cut(tail, "\n")
+	line = strings.Trim(strings.TrimSpace(line), "[]")
+	var needs []string
+	for _, id := range strings.Split(line, ",") {
+		needs = append(needs, strings.TrimSpace(id))
+	}
+	sort.Strings(needs)
+	return needs
+}
+
+func ciStepScript(t *testing.T, job, step string) string {
+	t.Helper()
+	_, tail, ok := strings.Cut(job, "      - name: "+step+"\n")
+	if !ok {
+		t.Fatalf("step %q missing", step)
+	}
+	tail, _, _ = strings.Cut(tail, "\n      - name:")
+	_, body, ok := strings.Cut(tail, "        run: |\n")
+	if !ok {
+		t.Fatalf("step %q has no literal script", step)
+	}
+	var lines []string
+	for _, line := range strings.Split(body, "\n") {
+		if strings.TrimSpace(line) == "" {
+			lines = append(lines, "")
+			continue
+		}
+		if !strings.HasPrefix(line, "          ") {
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(line, "          "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestCIPrepWiring(t *testing.T) {
+	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := ciWorkflowJobs(t, string(workflow))
+	prep := jobs["prep"]
+	for _, want := range []string{
+		"node frontend/build.mjs --install", "npm run --prefix frontend verify",
+		"python scripts/generate-package-assets.py\n", "python scripts/generate-package-assets.py --check",
+		"python -m unittest discover -s scripts -p test_generate_package_assets.py -v",
+		"uses: actions/upload-artifact@", "name: ws-mcp-ci-generated-assets",
+		"agents-plugin-tool/internal/wsdashboard/assets/generated/",
+		"agents-plugin-tool/internal/wspackage/generated/",
+		"include-hidden-files: true", "if-no-files-found: error",
+	} {
+		if !strings.Contains(prep, want) {
+			t.Errorf("prep missing %q", want)
+		}
+	}
+	var consumers []string
+	for id, job := range jobs {
+		if !strings.Contains(job, "bash scripts/ci-test-shard.sh") {
+			continue
+		}
+		consumers = append(consumers, id)
+		if !strings.Contains(" "+strings.Join(ciJobNeeds(t, job), " ")+" ", " prep ") {
+			t.Errorf("%s must need prep", id)
+		}
+		for _, want := range []string{
+			"uses: actions/download-artifact@", "name: ws-mcp-ci-generated-assets",
+			"path: agents-plugin-tool/internal", "CI_TEST_SHARD_PREPARED_ASSETS: \"1\"",
+			"uses: actions/setup-node@", "node-version: \"24\"",
+		} {
+			if !strings.Contains(job, want) {
+				t.Errorf("%s missing %q", id, want)
+			}
+		}
+		for _, forbidden := range []string{"cache:", "run: npm ", "\n          npm ", "node frontend/build.mjs", "generate-package-assets.py"} {
+			if strings.Contains(job, forbidden) {
+				t.Errorf("%s must consume prep without %q", id, forbidden)
+			}
+		}
+	}
+	sort.Strings(consumers)
+	if want := []string{"lite", "long-ubuntu", "long-windows", "test"}; !reflect.DeepEqual(consumers, want) {
+		t.Fatalf("prep consumers = %v, want %v", consumers, want)
+	}
+}
+
+func TestCIVerdict(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
+	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := ciWorkflowJobs(t, string(workflow))
+	verdict := jobs["verdict"]
+	if !strings.Contains(verdict, "\n    if: always()") {
+		t.Fatal("verdict must always run")
+	}
+	var required []string
+	for id := range jobs {
+		if id != "verdict" {
+			required = append(required, id)
+		}
+	}
+	sort.Strings(required)
+	if got := ciJobNeeds(t, verdict); !reflect.DeepEqual(got, required) {
+		t.Fatalf("verdict needs %v, want all other jobs %v", got, required)
+	}
+	for _, want := range []string{
+		"name: ws-mcp CI verdict", "NEEDS: ${{ toJSON(needs) }}",
+		"FULL_MATRIX: ${{ needs.test-matrix.outputs.full }}",
+		"DESKTOP_REQUESTED: ${{ needs.desktop-changes.outputs.desktop }}",
+		"LONG_REQUESTED: ${{ inputs.long_tests }}",
+	} {
+		if !strings.Contains(verdict, want) {
+			t.Errorf("verdict missing %q", want)
+		}
+	}
+	script := ciStepScript(t, verdict, "Require every job of a full run")
+	success := func() map[string]map[string]string {
+		needs := map[string]map[string]string{}
+		for _, id := range required {
+			needs[id] = map[string]string{"result": "success"}
+		}
+		return needs
+	}
+	check := func(t *testing.T, needs map[string]map[string]string, full, desktop, long string, want bool) {
+		t.Helper()
+		data, err := json.Marshal(needs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", script)
+		cmd.Env = append(os.Environ(), "NEEDS="+string(data), "FULL_MATRIX="+full, "DESKTOP_REQUESTED="+desktop, "LONG_REQUESTED="+long)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != want {
+			t.Fatalf("verdict success=%t, want %t: %v\n%s", err == nil, want, err, out)
+		}
+	}
+	t.Run("full", func(t *testing.T) { check(t, success(), "true", "true", "true", true) })
+	t.Run("partial dispatch", func(t *testing.T) { check(t, success(), "false", "true", "true", false) })
+	t.Run("empty", func(t *testing.T) { check(t, map[string]map[string]string{}, "true", "", "", false) })
+	for _, id := range required {
+		for _, result := range []string{"failure", "cancelled", "skipped"} {
+			t.Run(id+"/"+result, func(t *testing.T) {
+				needs := success()
+				needs[id]["result"] = result
+				check(t, needs, "true", "true", "true", false)
+			})
+		}
+	}
+	for _, id := range []string{"desktop", "long-ubuntu", "long-windows"} {
+		for _, requested := range []string{"", "false", "true"} {
+			t.Run(id+"/skipped/requested="+requested, func(t *testing.T) {
+				needs := success()
+				needs[id]["result"] = "skipped"
+				desktop, long := "true", "true"
+				if id == "desktop" {
+					desktop = requested
+				} else {
+					long = requested
+				}
+				check(t, needs, "true", desktop, long, requested != "true")
+			})
+		}
+	}
+	t.Run("all optional skipped", func(t *testing.T) {
+		needs := success()
+		for _, id := range []string{"desktop", "long-ubuntu", "long-windows"} {
+			needs[id]["result"] = "skipped"
+		}
+		check(t, needs, "true", "false", "false", true)
+	})
+}
+
 func TestCIReleaseLongSkipGate(t *testing.T) {
 	jq, err := exec.LookPath("jq")
 	if err != nil {
@@ -404,7 +730,6 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	_, tail, ok := strings.Cut(string(workflow), "          predicate='\n")
 	if !ok {
 		t.Fatal("release job predicate missing")
@@ -413,28 +738,16 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	if !ok {
 		t.Fatal("release job predicate unterminated")
 	}
+	for _, forbidden := range []string{"matrix", "shard", "ubuntu", "windows", "desktop", "long", "go test"} {
+		if strings.Contains(predicate, forbidden) {
+			t.Errorf("release predicate must not couple to %q", forbidden)
+		}
+	}
 	type job struct {
 		Name       string `json:"name"`
 		Conclusion string `json:"conclusion"`
 	}
-	ci, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, matrixTail, _ := strings.Cut(string(ci), "full_matrix='")
-	matrixJSON, _, _ := strings.Cut(matrixTail, "'")
-	var matrix []struct {
-		OS    string `json:"os"`
-		Shard string `json:"shard"`
-	}
-	if err := json.Unmarshal([]byte(matrixJSON), &matrix); err != nil {
-		t.Fatal(err)
-	}
-	base := []job{{"select test matrix", "success"}, {"desktop change detection", "success"}, {"go test (ubuntu-latest, lite)", "success"}}
-	for _, entry := range matrix {
-		base = append(base, job{"go test (" + entry.OS + ", " + entry.Shard + ")", "success"})
-	}
-	base = append(base, job{"desktop tests (macos-15-intel)", "success"}, job{"desktop tests (windows-latest)", "success"}, job{"desktop tests (ubuntu-latest)", "success"})
+	base := []job{{"ws-mcp CI verdict", "success"}, {"arbitrary shard", "success"}, {"optional leg", "skipped"}}
 	check := func(t *testing.T, jobs []job, want string) {
 		t.Helper()
 		if jobs == nil {
@@ -452,58 +765,30 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 		}
 	}
 	t.Run("empty", func(t *testing.T) { check(t, nil, "false") })
-	t.Run("full", func(t *testing.T) { check(t, base, "true") })
-	t.Run("legacy macOS label", func(t *testing.T) {
+	t.Run("full with optional skip", func(t *testing.T) { check(t, base, "true") })
+	t.Run("missing verdict", func(t *testing.T) { check(t, base[1:], "false") })
+	t.Run("all success", func(t *testing.T) {
 		jobs := append([]job{}, base...)
-		for i := range jobs {
-			if jobs[i].Name == "desktop tests (macos-15-intel)" {
-				jobs[i].Name = "desktop tests (macos-latest)"
-			}
-		}
+		jobs[2].Conclusion = "success"
 		check(t, jobs, "true")
 	})
 	for i, j := range base {
-		t.Run("missing/"+j.Name, func(t *testing.T) {
-			jobs := append([]job{}, base[:i]...)
-			jobs = append(jobs, base[i+1:]...)
-			check(t, jobs, "false")
-		})
-		for _, state := range []string{"failure", "cancelled", "skipped", "timed_out", ""} {
-			t.Run(state+"/"+j.Name, func(t *testing.T) {
+		for _, state := range []string{"failure", "cancelled", "timed_out", ""} {
+			t.Run(j.Name+"/"+state, func(t *testing.T) {
 				jobs := append([]job{}, base...)
 				jobs[i].Conclusion = state
 				check(t, jobs, "false")
 			})
 		}
 	}
-	for _, name := range []string{"desktop tests", "desktop tests (" + "$" + "{{ matrix.os }})"} {
-		t.Run("desktop omitted/"+name, func(t *testing.T) {
-			jobs := append([]job{}, base[:len(base)-3]...)
-			jobs = append(jobs, job{name, "skipped"})
-			check(t, jobs, "true")
-			jobs[1].Conclusion = "failure"
-			check(t, jobs, "false")
-		})
-	}
-	t.Run("all desktop skipped", func(t *testing.T) {
+	t.Run("skipped verdict", func(t *testing.T) {
 		jobs := append([]job{}, base...)
-		for i := len(jobs) - 3; i < len(jobs); i++ {
-			jobs[i].Conclusion = "skipped"
-		}
-		check(t, jobs, "true")
+		jobs[0].Conclusion = "skipped"
+		check(t, jobs, "false")
 	})
-	for _, name := range []string{"go test (ubuntu-latest, long)", "go test (windows-latest, long)", "unknown"} {
-		for _, state := range []string{"success", "skipped", "failure", "cancelled", ""} {
-			t.Run(name+"/"+state, func(t *testing.T) {
-				jobs := append(append([]job{}, base...), job{name, state})
-				want := "false"
-				if state == "success" || (state == "skipped" && name != "unknown") {
-					want = "true"
-				}
-				check(t, jobs, want)
-			})
-		}
-	}
+	t.Run("partial dispatch with successful shards", func(t *testing.T) {
+		check(t, []job{{"ws-mcp CI verdict", "failure"}, {"arbitrary shard", "success"}}, "false")
+	})
 }
 
 func TestCIReleaseElectronVersion(t *testing.T) {
@@ -581,25 +866,43 @@ func TestCIReleasePublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(workflow)
-	_, publication, ok := strings.Cut(text, "      - name: Publish GitHub release assets\n")
-	if !ok {
-		t.Fatal("native publication step missing")
+	jobs := ciWorkflowJobs(t, text)
+	publication := jobs["publish"]
+	if !reflect.DeepEqual(ciJobNeeds(t, publication), []string{"build", "windows-smoke"}) {
+		t.Fatal("native publication must wait for build and windows-smoke")
 	}
-	publication, _, ok = strings.Cut(publication, "\n  windows-smoke:")
-	if !ok || !strings.Contains(publication, "if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (steps.route.outputs.tauri_version == '' || contains(steps.route.outputs.tauri_version, '-canary.'))") {
-		t.Fatal("native publication must handle other prerelease and canary tags outside dry runs")
-	}
-	_, body, ok := strings.Cut(publication, "        run: |\n")
-	if !ok {
-		t.Fatal("native publication shell missing")
-	}
-	var lines []string
-	for _, line := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
-		if !strings.HasPrefix(line, "          ") {
-			t.Fatalf("unexpected native publication indentation: %q", line)
+	for _, want := range []string{
+		"\n    if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (needs.build.outputs.tauri_version == '' || contains(needs.build.outputs.tauri_version, '-canary.'))",
+		"name: ws-mcp-assets", "path: dist", "shasum -a 256 -c SHA256SUMS",
+		"GH_TOKEN: ${{ github.token }}", "GH_REPO: ${{ github.repository }}",
+	} {
+		if !strings.Contains(publication, want) {
+			t.Errorf("native publication missing %q", want)
 		}
-		lines = append(lines, strings.TrimPrefix(line, "          "))
 	}
+	if strings.Contains(jobs["build"], "gh release") {
+		t.Fatal("build must not publish releases")
+	}
+	smoke := jobs["windows-smoke"]
+	if !reflect.DeepEqual(ciJobNeeds(t, smoke), []string{"build"}) {
+		t.Fatal("windows-smoke must consume build")
+	}
+	for _, want := range []string{
+		"uses: actions/download-artifact@", "name: ws-mcp-assets", "path: agents-plugin-tool/dist",
+		"sha256sum -c SHA256SUMS", "dist\\ws-mcp-windows-amd64.exe", "& $exe smoke --root $root",
+	} {
+		if !strings.Contains(smoke, want) {
+			t.Errorf("windows-smoke missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"go build", "setup-go", "setup-node"} {
+		if strings.Contains(smoke, forbidden) {
+			t.Errorf("windows-smoke must use the built artifact without %q", forbidden)
+		}
+	}
+	body := ciStepScript(t, publication, "Publish GitHub release assets")
+	// The extraction already removed YAML indentation.
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "dist"), 0755); err != nil {
 		t.Fatal(err)
@@ -655,7 +958,7 @@ func TestCIReleasePublication(t *testing.T) {
 		t.Fatal("legacy desktop release job ID missing")
 	}
 	for _, required := range []string{
-		"needs: build",
+		"needs: [build, windows-smoke]",
 		"if: needs.build.outputs.tauri_version != ''",
 		"uses: ./.github/workflows/werkschaft-tauri-build.yml",
 		"version: ${{ needs.build.outputs.tauri_version }}",
@@ -766,13 +1069,19 @@ func TestCIRuntimeFeedContract(t *testing.T) {
 		t.Fatal("build-release-assets.sh must merge the DefaultPubkey ldflag into its ldflags")
 	}
 	for name, text := range map[string]string{"ws-mcp-release.yml": release, "ws-canary.yml": canary} {
-		if n := strings.Count(text, "WS_RUNTIME_DEFAULT_PUBKEY: ${{"); n != 2 {
-			t.Fatalf("%s sets WS_RUNTIME_DEFAULT_PUBKEY on %d builds, want 2 (assets, Windows smoke)", name, n)
+		want := 1
+		if name == "ws-canary.yml" {
+			want = 2
 		}
-		if !strings.Contains(text, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$($env:WS_RUNTIME_DEFAULT_PUBKEY)") {
-			t.Fatalf("%s Windows smoke build does not embed DefaultPubkey", name)
+		if n := strings.Count(text, "WS_RUNTIME_DEFAULT_PUBKEY: ${{"); n != want {
+			t.Fatalf("%s sets WS_RUNTIME_DEFAULT_PUBKEY on %d builds, want %d", name, n, want)
+		}
+		hasSmokeLDFlag := strings.Contains(text, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$($env:WS_RUNTIME_DEFAULT_PUBKEY)")
+		if hasSmokeLDFlag != (name == "ws-canary.yml") {
+			t.Fatalf("%s Windows smoke ldflag present=%t; only canary rebuilds smoke", name, hasSmokeLDFlag)
 		}
 	}
+
 }
 
 const electronCutoverWarning = "Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
