@@ -8,6 +8,7 @@ import (
 )
 
 func TestWerkProviderRefusesVoiceOnlyProviders(t *testing.T) {
+	t.Parallel()
 	store := wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
 	if _, err := store.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderOpenRouterVoice, APIKey: wscred.NewSecret("sk-or-v1-fixture-voice-0000")}); err != nil {
 		t.Fatal(err)

@@ -62,6 +62,7 @@ func foldSubmission(id string, settle func(bool, string, EscalationTerminalReaso
 	return EscalationSubmission{Kind: EscalationPendingOperation, Request: ApprovalRequest{ID: id, Input: []byte(`{"x":1}`)}, ChildConvID: "child", RootConvID: "root", Generation: 1, Settle: settle}
 }
 func TestRootEscalationBrokerAnswerAndCopies(t *testing.T) {
+	t.Parallel()
 	clock := &foldFakeClock{now: time.Unix(100, 0)}
 	calls := 0
 	changes := 0
@@ -117,6 +118,7 @@ func TestRootEscalationBrokerAnswerAndCopies(t *testing.T) {
 	}
 }
 func TestRootEscalationBrokerLifecycle(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		reason EscalationTerminalReason
@@ -155,6 +157,7 @@ func TestRootEscalationBrokerLifecycle(t *testing.T) {
 	}
 }
 func TestRootEscalationBrokerExpiryBeforeTimer(t *testing.T) {
+	t.Parallel()
 	c := &foldFakeClock{}
 	b := NewRootEscalationBroker(c, 0, nil, nil)
 	calls := 0
@@ -184,6 +187,7 @@ type foldRetryer struct {
 
 func (r foldRetryer) Retry(req ApprovalRequest, message string) error { return r.retry(req, message) }
 func TestRootEscalationBrokerDeniedAndNotice(t *testing.T) {
+	t.Parallel()
 	c := &foldFakeClock{}
 	notices := 0
 	var b *RootEscalationBroker
@@ -242,6 +246,7 @@ func TestRootEscalationBrokerDeniedAndNotice(t *testing.T) {
 	}
 }
 func TestRootEscalationBrokerValidationGenerationAndOrdering(t *testing.T) {
+	t.Parallel()
 	b := NewRootEscalationBroker(&foldFakeClock{}, 0, nil, nil)
 	base := foldSubmission("a", func(bool, string, EscalationTerminalReason) {})
 	mutations := []func(*EscalationSubmission){
@@ -312,6 +317,7 @@ func TestRootEscalationBrokerValidationGenerationAndOrdering(t *testing.T) {
 	}
 }
 func TestRootEscalationBrokerConcurrentResolve(t *testing.T) {
+	t.Parallel()
 	b := NewRootEscalationBroker(&foldFakeClock{}, 0, nil, nil)
 	calls := 0
 	var mu sync.Mutex
@@ -336,6 +342,7 @@ func TestRootEscalationBrokerConcurrentResolve(t *testing.T) {
 	}
 }
 func TestEscalationAdapterRegistry(t *testing.T) {
+	t.Parallel()
 	r := DefaultEscalationAdapterRegistry()
 	raw, _ := json.Marshal(r.Descriptors())
 	for _, bad := range []string{"261118-", "agents-plugin-tool/", "ai-docs/"} {
@@ -381,6 +388,7 @@ func (c *foldReentrantClock) AfterFunc(d time.Duration, fn func()) EscalationTim
 	return c.foldFakeClock.AfterFunc(d, fn)
 }
 func TestRootEscalationBrokerReentrantTimerArming(t *testing.T) {
+	t.Parallel()
 	for _, timeout := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cancel", true: "immediate-timeout"}[timeout], func(t *testing.T) {
 			c := &foldReentrantClock{}
@@ -427,6 +435,7 @@ func TestRootEscalationBrokerReentrantTimerArming(t *testing.T) {
 }
 
 func TestRootEscalationBrokerDeniedSuccessAndTimeout(t *testing.T) {
+	t.Parallel()
 	for _, allow := range []bool{true, false} {
 		t.Run(map[bool]string{true: "allow", false: "timeout"}[allow], func(t *testing.T) {
 			c := &foldFakeClock{}

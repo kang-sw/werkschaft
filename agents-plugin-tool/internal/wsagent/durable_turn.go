@@ -157,7 +157,9 @@ func (c *conv) compactDurableContinue() bool {
 	}
 	if committed {
 		c.compactCutResume = false
-		c.compactNote = "" // delivery is acknowledged by submitDurableTurn, including retries
+		c.acceptPendingCompactionNote() // the committed journal retains the exact rendered input for retry
+		c.compactNote = ""              // delivery is acknowledged by submitDurableTurn, including retries
+		c.compactNoteStatic = ""
 		c.compactResumeInternal = false
 	}
 	if err != nil {
@@ -167,7 +169,8 @@ func (c *conv) compactDurableContinue() bool {
 		}
 		return committed || c.retryDurableCutContinuation()
 	}
-	c.beginTurn(false)
+	// submitDurableTurn already set c.turn; beginTurn would skip this event.
+	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
 	return true
 }
 

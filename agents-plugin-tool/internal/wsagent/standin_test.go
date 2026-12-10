@@ -14,6 +14,9 @@ import (
 // to. Neither harness environment filter drops it, so it reaches the child.
 const standinOutEnv = "WSAGENT_STANDIN_OUT"
 
+// legacyHarnessHome is owned and removed by TestMain after all tests finish.
+var legacyHarnessHome string
+
 // TestMain turns this test binary into a stand-in harness when standinOutEnv
 // is set: it records its arguments (NUL-separated, so an empty value
 // survives), working directory, and environment, marks itself ready, and
@@ -68,6 +71,7 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("WS_CONFIG_HOME", filepath.Join(home, "config"))
 	_ = os.Setenv("WS_CACHE_HOME", filepath.Join(home, "cache"))
+	legacyHarnessHome = home
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)
@@ -90,6 +94,7 @@ func scrubInheritedWSEnv(exempt ...string) {
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"WS_MCP_PI_TOKEN", "WS_MCP_PI_ENDPOINT"} {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)

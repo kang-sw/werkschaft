@@ -153,6 +153,7 @@ func assertResearchCleaned(t *testing.T, starts ...researchTestStart) {
 }
 
 func TestWebResearchConcurrentBudgetAndScratchCleanup(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	var changed atomic.Int32
 	f.h.runner.SetWebResearchChanged(func() { changed.Add(1) })
@@ -208,6 +209,7 @@ func TestWebResearchConcurrentBudgetAndScratchCleanup(t *testing.T) {
 }
 
 func TestWebResearchFailedAttemptChargedAndNextTurnResets(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	f.backend.fail.Store(true)
 	for i := 0; i < 2; i++ {
@@ -253,6 +255,7 @@ func TestWebResearchFailedAttemptChargedAndNextTurnResets(t *testing.T) {
 }
 
 func TestWebResearchPromotionPublicationAndLeafLiveness(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	drain, publishing, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -372,6 +375,7 @@ func TestWebResearchPromotionPublicationAndLeafLiveness(t *testing.T) {
 }
 
 func TestWebResearchCancellationLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"interrupt", "close", "runner-close", "call-cancel"} {
 		t.Run(action, func(t *testing.T) {
 			f := newResearchTestFixture(t, nil)
@@ -436,6 +440,7 @@ func TestWebResearchCancellationLifecycle(t *testing.T) {
 }
 
 func TestWebResearchPostPromotionCeiling(t *testing.T) {
+	t.Parallel()
 	const ceiling = 17 * time.Second
 	expire, armed := make(chan time.Time, 1), make(chan struct{})
 	f := newResearchTestFixture(t, func(o *Options) {
@@ -476,6 +481,7 @@ func TestWebResearchPostPromotionCeiling(t *testing.T) {
 }
 
 func TestWebResearchSyncTimerAndDrainCancellation(t *testing.T) {
+	t.Parallel()
 	window, armed := make(chan time.Time, 1), make(chan struct{}, 1)
 	const syncWindow = 13 * time.Second
 	f := newResearchTestFixture(t, func(o *Options) {
@@ -517,6 +523,7 @@ func TestWebResearchSyncTimerAndDrainCancellation(t *testing.T) {
 }
 
 func TestWebResearchAdmissionValidationFenceAndConcurrencyCap(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	for _, req := range []WebResearchRequest{{Prompt: "question"}, {Owner: f.owner, Prompt: " \t"}, {Owner: "unknown", Prompt: "question"}} {
 		if _, err := f.h.runner.RunWebResearch(context.Background(), nil, req); err == nil {
@@ -543,6 +550,7 @@ func TestWebResearchAdmissionValidationFenceAndConcurrencyCap(t *testing.T) {
 }
 
 func TestWebResearchReplyFallbackAndFailures(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"partial", "fatal", "model-failure", "turn-error", "channel-close"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newResearchTestFixture(t, nil)
@@ -575,6 +583,7 @@ func TestWebResearchReplyFallbackAndFailures(t *testing.T) {
 }
 
 func TestWebResearchRoutingFailureStaysCharged(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	if _, err := wsconfig.SetAgentTierValue(f.h.config.Config, true, "small", BackendWerk, wsconfig.AgentTier{Backend: BackendWerk, Provider: "local/desk", Model: "local-model"}); err != nil {
 		t.Fatal(err)
@@ -600,6 +609,7 @@ func (nilResearchExecJobs) RunningOwners() map[string]int      { return nil }
 func (nilResearchExecJobs) RunningAgentOwners() map[string]int { return nil }
 
 func TestWebResearchCountsWithEmptyHostedSnapshots(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	f.h.runner.BindExecJobs(nilResearchExecJobs{newFakeExecJobs()})
 	call := startResearchTestCall(f, context.Background(), nil, f.req)
@@ -616,6 +626,7 @@ func TestWebResearchCountsWithEmptyHostedSnapshots(t *testing.T) {
 }
 
 func TestWebResearchBudgetResetsAfterOwnerRehydration(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, func(o *Options) { o.ParkIdleChildren = true })
 	f.backend.fail.Store(true)
 	for i := 0; i < 2; i++ {
@@ -653,6 +664,7 @@ func TestWebResearchBudgetResetsAfterOwnerRehydration(t *testing.T) {
 }
 
 func TestWebResearchInterruptAdmissionFence(t *testing.T) {
+	t.Parallel()
 	for _, admitted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("admitted-before-interrupt=%t", admitted), func(t *testing.T) {
 			f := newResearchTestFixture(t, nil)
@@ -734,6 +746,7 @@ func TestWebResearchInterruptAdmissionFence(t *testing.T) {
 }
 
 func TestWebResearchInterruptUnknownOwnerCleansFence(t *testing.T) {
+	t.Parallel()
 	f := newResearchTestFixture(t, nil)
 	if _, _, err := f.h.runner.Interrupt("unknown-owner"); err == nil {
 		t.Fatal("unknown owner accepted")

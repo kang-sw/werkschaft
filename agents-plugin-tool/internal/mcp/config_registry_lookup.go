@@ -103,6 +103,7 @@ func configKeyEntryForTool(toolName string) (configKeyEntry, bool) {
 func extraDeclaredConfigKeys() []declaredConfigKey {
 	return slices.Concat(
 		[]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey},
+		[]declaredConfigKey{commitProvenanceKey},
 		gitMergeSizeKeys,
 		reviewWatermarkKeys,
 		werkWebSearchKeys,

@@ -106,6 +106,14 @@ type RingEntry struct {
 	// compaction that landed.
 	Trigger       string `json:"trigger,omitempty"`
 	CompactFailed bool   `json:"compactFailed,omitempty"`
+	// CompactionBytes is the ws-built post-compaction carryover resident in
+	// the context window (T0 additive field): on a landed compaction line the
+	// checkpoint's size (0 when ws built none), on a later turn line (or the
+	// confirmed user/wake line that delivered it) the full delivered
+	// <ws-restore cause="compaction"> bundle and its compaction tail, static
+	// launch instructions excluded. The context breakdown replaces, never
+	// adds, the window's figure with each positive value.
+	CompactionBytes int64 `json:"compaction_bytes,omitempty"`
 	// Card is a card line's item reference.
 	Card *CardRef `json:"card,omitempty"`
 	// UI is a ui line's dashboard command.

@@ -40,6 +40,7 @@ func (h *leadHarness) row(id string) wsdashboard.Registration {
 // TestLeadRowSaysWhetherAProcessMayRun: the row a terminal login reads is
 // a stopped one only while the session has no process and none is starting.
 func TestLeadRowSaysWhetherAProcessMayRun(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	alive := func(int) bool { return true }
@@ -76,6 +77,7 @@ func TestLeadRowSaysWhetherAProcessMayRun(t *testing.T) {
 // claimed and not delivered, and does not take the session back when it
 // starts again.
 func TestLeadHandedToATerminalIsLetGo(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	key := h.record(id).WSKey
@@ -151,6 +153,7 @@ func TestLeadHandedToATerminalIsLetGo(t *testing.T) {
 // between the terminal's login and the daemon noticing it must not start a
 // second holder of the conversation.
 func TestLeadRowTakenBeforeASpawnStartsNoProcess(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	// No heartbeat notices the row first: the spawn's own check must.
 	h.opts.heartbeat = 0
@@ -173,6 +176,7 @@ func TestLeadRowTakenBeforeASpawnStartsNoProcess(t *testing.T) {
 // daemon ran, and which a terminal then resumed, is not rejoined, watched,
 // or rewritten by the next daemon.
 func TestLeadRowTakenWhileNoDaemonRan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -225,6 +229,7 @@ func TestLeadRowTakenWhileNoDaemonRan(t *testing.T) {
 // let the session go, which ends the process still running under its
 // holder.
 func TestLeadRowOfAnEarlierDaemonIsNotATerminals(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("s1", "u1", "done")...)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordAccountSlotFieldsT0RoundTrip(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{
 		"schema_version": 1,
 		"reply_id": "reply-1",
@@ -109,6 +110,7 @@ func TestCodexChoicesScopedPerSlotCodexHome(t *testing.T) {
 }
 
 func TestCodexMapperPreservesRPCErrorCodeAndInfo(t *testing.T) {
+	t.Parallel()
 	m := newCodexMapper("thread-1")
 	var gotID string
 	var gotAns controlAnswer

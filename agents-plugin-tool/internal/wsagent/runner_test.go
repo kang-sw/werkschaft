@@ -26,6 +26,7 @@ func requestStatus(err error) int {
 }
 
 func TestCreateWritesRecordRegistrationAndSnapshot(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	st := h.create("chat")
 	if st.Status != StatusIdle || st.Process || st.Model != "haiku" || st.Page != "/s/"+st.ID {
@@ -53,6 +54,7 @@ func TestCreateWritesRecordRegistrationAndSnapshot(t *testing.T) {
 }
 
 func TestCreateRefusesBadLaunch(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"other":   `{"backend":"@other"}`,
 		"noinstr": `{"backend":"claude","instructions":"missing.md"}`,
@@ -72,6 +74,7 @@ func TestCreateRefusesBadLaunch(t *testing.T) {
 // own held message, and the turn end delivers them all as one next turn,
 // joined in queue order: the steered message first, then the follow-ups.
 func TestSendRunsTurnAndHeldSendsGoAsOneTurn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	if _, err := h.runner.Send(id, "first"); err != nil {
@@ -148,6 +151,7 @@ func TestSendRunsTurnAndHeldSendsGoAsOneTurn(t *testing.T) {
 }
 
 func TestIdleTimerEndsProcessAndNextSendResumes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": `{"backend":"claude","idle_timeout_seconds":1}`})
 	id := h.create("chat").ID
 	h.runner.Send(id, "hello")
@@ -169,6 +173,7 @@ func TestIdleTimerEndsProcessAndNextSendResumes(t *testing.T) {
 }
 
 func TestIdleTimeoutZeroNeverExits(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": `{"backend":"claude","idle_timeout_seconds":0}`})
 	id := h.create("chat").ID
 	h.runner.Send(id, "hello")
@@ -183,6 +188,7 @@ func TestIdleTimeoutZeroNeverExits(t *testing.T) {
 }
 
 func TestRecordSurvivesDaemonRestart(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": `{"backend":"claude","ws_tools":["tickets.query"]}`})
 	id := h.create("chat").ID
 	h.runner.Send(id, "hello")
@@ -238,6 +244,7 @@ func TestRecordSurvivesDaemonRestart(t *testing.T) {
 }
 
 func TestHandedOffStatesDoNotCacheSnapshots(t *testing.T) {
+	t.Parallel()
 	reads := 0
 	r := NewRunner(Options{Dir: t.TempDir(), closedSnapshotRead: func(string) { reads++ }})
 	rec := Record{ReplyID: "handedoff", Lead: true, Backend: BackendClaude, Root: t.TempDir(), HandedOffAt: "2026-01-01T00:00:00Z"}
@@ -254,6 +261,7 @@ func TestHandedOffStatesDoNotCacheSnapshots(t *testing.T) {
 }
 
 func TestRunnerForgetClosed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := t.TempDir()
 	r := NewRunner(Options{Dir: dir})
@@ -296,6 +304,7 @@ func TestRunnerForgetClosed(t *testing.T) {
 // the finished subagents of the snapshot the previous one left, and drops
 // the ones it showed running.
 func TestFinishedAgentsSurviveDaemonRestart(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Close()
@@ -329,6 +338,7 @@ func TestFinishedAgentsSurviveDaemonRestart(t *testing.T) {
 }
 
 func TestStopKeepsHeldAndResumes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Send(id, "one")
@@ -362,6 +372,7 @@ func TestStopKeepsHeldAndResumes(t *testing.T) {
 }
 
 func TestCloseEndsConversationForGood(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Send(id, "one")
@@ -404,6 +415,7 @@ func TestCloseEndsConversationForGood(t *testing.T) {
 }
 
 func TestInterruptTakesBackHeldAndStopsTurn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Send(id, "one")
@@ -434,6 +446,7 @@ func TestInterruptTakesBackHeldAndStopsTurn(t *testing.T) {
 }
 
 func TestSettingsApplyAtTurnBoundary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.runner.Send(id, "one")
@@ -476,6 +489,7 @@ func TestSettingsApplyAtTurnBoundary(t *testing.T) {
 }
 
 func TestFailuresSurfaceInState(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.backend.mu.Lock()
@@ -516,6 +530,7 @@ func TestFailuresSurfaceInState(t *testing.T) {
 // TestFailedSendRetriesOnceOnANewProcess: a turn whose send fails stays
 // queued and goes on a new process with no further inbox signal.
 func TestFailedSendRetriesOnceOnANewProcess(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.backend.setFailSends(1)
@@ -543,6 +558,7 @@ func TestFailedSendRetriesOnceOnANewProcess(t *testing.T) {
 // more attempt and no retry; the next send that goes through takes it all
 // and arms the retry again.
 func TestFailingSendRestartsOnceAndStops(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	h.backend.setFailSends(-1)
@@ -585,6 +601,7 @@ func ptr(s string) *string { return &s }
 // no first scan to wait for, so Start marks it done at once, and a second
 // Start does not close it again.
 func TestRunnerWithoutHoldersIsScannedAtStart(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Dir: t.TempDir()})
 	t.Cleanup(r.Close)
 	if r.scanDone() {

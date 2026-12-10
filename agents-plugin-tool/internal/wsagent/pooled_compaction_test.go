@@ -17,6 +17,7 @@ import (
 )
 
 func TestPooledSummaryCeiling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tier, want string }{
 		{"", ""}, {"  ", ""}, {"medium", "medium"}, {"invalid", "small"}, {"large", "large"},
 	} {
@@ -41,6 +42,7 @@ func TestPooledSummaryCeiling(t *testing.T) {
 }
 
 func TestPooledSummaryParseBoundedPaths(t *testing.T) {
+	t.Parallel()
 	prior := &wscompact.LeadSummary{
 		Prose: []string{
 			"Prefer concise diffs.",
@@ -85,6 +87,7 @@ func TestPooledSummaryParseBoundedPaths(t *testing.T) {
 }
 
 func TestPooledSummaryFutureChain(t *testing.T) {
+	t.Parallel()
 	first := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 	second := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 	called := 0
@@ -673,6 +676,7 @@ func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) 
 }
 
 func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"start_failed", "turn_failed"} {
 		for _, tc := range []struct {
 			err    error

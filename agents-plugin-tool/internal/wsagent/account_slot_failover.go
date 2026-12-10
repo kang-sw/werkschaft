@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -313,11 +314,13 @@ func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinu
 	}
 	if err := c.sendStandalonePrompt(!internal, func() error {
 		if c.compactNote != "" {
-			note := strings.TrimSpace(c.renderPendingNote(c.compactNote))
+			note := c.renderPendingNote(c.compactNote)
 			if held := formatHeldMailRestore(c.record().Mail); held != "" {
 				note = insertBeforeRestoreClose(note, held)
 			}
-			prompt = note + "\n\n" + prompt
+			note = new(wscompact.MailProjection).Project(note)
+			c.measurePendingCompactionNote(c.compactNote, note)
+			prompt = strings.TrimSpace(note) + "\n\n" + prompt
 		}
 		if c.rec.Lead {
 			prompt = c.appendAmbient(prompt, c.rec.WhiteboardOnly)

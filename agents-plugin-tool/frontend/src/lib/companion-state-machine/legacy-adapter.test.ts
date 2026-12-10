@@ -4,7 +4,7 @@ import { compileClosure } from "../companion-clip-v2/compile.ts";
 import { loadClipClosure } from "../companion-clip-v2/closure.ts";
 import { createLayeredClipMixer } from "../companion-clip-v2/layered-mixer.ts";
 import { createPlayer } from "../companion-clip-v2/player.ts";
-import { adaptLegacyBeat, beatToMixerState, createLegacyAdapter, liveBeatActionKey } from "./legacy-adapter.ts";
+import { DIRECTED_OVERLAY_ID, adaptLegacyBeat, beatToMixerState, createLegacyAdapter, liveBeatActionKey } from "./legacy-adapter.ts";
 import type { LegacyBeat } from "./legacy-adapter.ts";
 
 const inputs = { anchor: () => undefined };
@@ -144,4 +144,43 @@ test("legacy beat sequence via adaptLegacyBeat + createLayeredClipMixer matches 
   }
   assert.equal(mixer.state(), null);
   assert.equal(old.state(), null);
+});
+
+test("directed section, overlay and sequence map through an explicit live overlay resolver", () => {
+  const calls: string[] = [];
+  const state = adaptLegacyBeat({ clip: "body", section: "peak", overlay: "wave", overlaySeq: 12 }, () => "pack:body", {
+    resolveOverlay(key) { calls.push(key); return "pack:" + key; },
+  });
+  assert.deepEqual(calls, ["wave"]);
+  assert.deepEqual(state, { base: { clip: "pack:body", section: "peak" },
+    overlays: [{ id: DIRECTED_OVERLAY_ID, clip: "pack:wave", seq: 12 }] });
+  assert.equal(DIRECTED_OVERLAY_ID, "directed");
+  assert.deepEqual(adaptLegacyBeat({ overlay: "wave", section: "peak" }, () => null,
+    { resolveOverlay: () => "pack:wave" }), { overlays: [{ id: "directed", clip: "pack:wave" }] });
+});
+
+test("overlay lookup is opt-in, falsy resolutions omit it, and invalid seq is omitted", () => {
+  assert.deepEqual(adaptLegacyBeat({ overlay: "wave" }, () => null), {});
+  for (const resolved of [null, undefined, ""]) {
+    assert.deepEqual(adaptLegacyBeat({ overlay: "wave" }, () => null, { resolveOverlay: () => resolved }), {});
+  }
+  for (const overlaySeq of [undefined, NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(adaptLegacyBeat({ overlay: "wave", overlaySeq }, () => null, { resolveOverlay: () => "wave" }),
+      { overlays: [{ id: "directed", clip: "wave" }] });
+  }
+  for (const overlaySeq of [0, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(adaptLegacyBeat({ overlay: "wave", overlaySeq }, () => null,
+      { resolveOverlay: () => "wave" }).overlays![0]!.seq, overlaySeq);
+  }
+});
+
+test("non-string or empty direction fields are ignored without calling overlay lookup", () => {
+  for (const value of ["", undefined, null, 5, {}, []]) {
+    const beat = { clip: "body", section: value, overlay: value } as unknown as LegacyBeat;
+    const state = adaptLegacyBeat(beat, () => "body", { resolveOverlay() { assert.fail("invalid overlay lookup"); } });
+    assert.deepEqual(state, { base: { clip: "body" } });
+  }
+  const adapter = createLegacyAdapter(() => "body");
+  assert.equal(adapter.adapt({ section: "peak", overlay: "wave", overlaySeq: 3 },
+    { resolveOverlay: () => "wave" }).overlays![0]!.seq, 3);
 });

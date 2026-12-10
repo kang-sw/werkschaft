@@ -7,6 +7,7 @@ import (
 )
 
 func TestHeldWorkerLaunchFailureHasNoDirectFallback(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, backend)
@@ -34,6 +35,7 @@ func TestHeldWorkerLaunchFailureHasNoDirectFallback(t *testing.T) {
 }
 
 func TestHeldWorkerInterruptKeepsHolderAndCloseRevokesIt(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, backend)
@@ -63,6 +65,7 @@ func TestHeldWorkerInterruptKeepsHolderAndCloseRevokesIt(t *testing.T) {
 }
 
 func TestPrunedWorkerHolderIsSwept(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	holder := h.holders.add(holderSession{Kind: holderKindAgentWorker, Backend: BackendCodex, ReplyID: "pruned-child"})
 	h.start()
@@ -73,6 +76,7 @@ func TestPrunedWorkerHolderIsSwept(t *testing.T) {
 }
 
 func TestHeldWorkerMailWaitsForReplacementReconciliation(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, got := workerRecoveryHarness(t, backend)

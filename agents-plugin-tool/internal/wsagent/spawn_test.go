@@ -100,6 +100,7 @@ func (b *fakeBackend) waitProcStart(t *testing.T, i int) StartSpec {
 }
 
 func TestSpawnRefusesBadSpec(t *testing.T) {
+	t.Parallel()
 	h, _ := spawnHarness(t)
 	file := filepath.Join(h.root, "agent.md")
 	for name, spec := range map[string]SpawnSpec{
@@ -122,6 +123,7 @@ func TestSpawnRefusesBadSpec(t *testing.T) {
 }
 
 func TestSpawnReportsSettledTurns(t *testing.T) {
+	t.Parallel()
 	h, got := spawnHarness(t)
 	var seen []State
 	var mu sync.Mutex
@@ -187,6 +189,7 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 var errNoPi = os.ErrNotExist
 
 func TestWaitWaitsForTheTurnAfterTheLastSend(t *testing.T) {
+	t.Parallel()
 	h, _ := spawnHarness(t)
 	id := h.spawn("first", leadParent).ID
 	p := h.backend.waitProc(t, 0)
@@ -245,6 +248,7 @@ func TestWaitWaitsForTheTurnAfterTheLastSend(t *testing.T) {
 }
 
 func TestCloseReportsNothingAndEndsWaits(t *testing.T) {
+	t.Parallel()
 	h, got := spawnHarness(t)
 	id := h.spawn("first", leadParent).ID
 	p := h.backend.waitProc(t, 0)
@@ -277,6 +281,7 @@ func TestCloseReportsNothingAndEndsWaits(t *testing.T) {
 }
 
 func TestDaemonExitReportsTheCutTurnAsInterrupted(t *testing.T) {
+	t.Parallel()
 	h, got := spawnHarness(t)
 	id := h.spawn("first", leadParent).ID
 	h.backend.waitProc(t, 0).nextSent(t)
@@ -308,6 +313,7 @@ func TestDaemonExitReportsTheCutTurnAsInterrupted(t *testing.T) {
 }
 
 func TestChildrenAreScopedToTheParent(t *testing.T) {
+	t.Parallel()
 	h, _ := spawnHarness(t)
 	other := ParentRef{Kind: ParentLead, ReplyID: "otherreplyid"}
 	a := h.spawn("one", leadParent).ID
@@ -327,6 +333,7 @@ func TestChildrenAreScopedToTheParent(t *testing.T) {
 // command drained with a sent message runs as its own turn, which covers
 // none of that message: the wait for it takes the text's turn.
 func TestCommandTurnDoesNotAnswerAWaitForTheTextBehindIt(t *testing.T) {
+	t.Parallel()
 	h, _ := spawnHarness(t)
 	id := h.spawn("first", leadParent).ID
 	p := h.backend.waitProc(t, 0)

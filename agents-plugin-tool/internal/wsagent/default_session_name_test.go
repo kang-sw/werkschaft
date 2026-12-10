@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreateLeadDefaultSessionName(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	seen := map[string]bool{}
 	for _, label := range []string{"", "   ", "  Custom name  "} {
@@ -43,6 +44,7 @@ func TestCreateLeadDefaultSessionName(t *testing.T) {
 }
 
 func TestCreateLeadLabelHTTP(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	for _, label := range []string{"", "  Explicit name  "} {
 		response := h.route(localBrowser, "POST", "/agents/leads", map[string]any{"root": h.root, "harness": BackendClaude, "label": label})
@@ -60,6 +62,7 @@ func TestCreateLeadLabelHTTP(t *testing.T) {
 }
 
 func TestCreateLeadLabelExclusions(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	for _, opts := range []LeadOptions{
 		{CompanionRole: companionRoleWork},
@@ -84,6 +87,7 @@ func TestCreateLeadLabelExclusions(t *testing.T) {
 }
 
 func TestCreateLeadLabelSQLite(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, snap := openCutoverTestMeta(t, h.dir)
 	h.runner = NewRunner(h.opts)
@@ -105,6 +109,7 @@ func TestCreateLeadLabelSQLite(t *testing.T) {
 }
 
 func TestCreateLeadLabelDaemonHTTP(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.runner = NewRunner(h.opts)
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: h.dir, Port: 0, Sessions: hostedPageSessions{}, Agents: h.runner})

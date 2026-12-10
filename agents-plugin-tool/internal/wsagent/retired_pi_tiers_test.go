@@ -24,6 +24,7 @@ func (retiredPiAccountCatalog) OpenAIModels(context.Context, wscred.Request) ([]
 }
 
 func TestRetiredPiTierRedirectsToWerk(t *testing.T) {
+	t.Parallel()
 	models := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":[{"id":"vendor/exact"},{"id":"vendor/bundle"},{"id":"vendor/lowercase"}]}`)
 	}))
@@ -104,6 +105,7 @@ func TestRetiredPiTierRedirectsToWerk(t *testing.T) {
 }
 
 func TestRetiredPiProfileRemainsReadable(t *testing.T) {
+	t.Parallel()
 	cfg := wsconfig.Options{ConfigHome: t.TempDir()}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
 	if err := resolver.SetStructured(ProfilePrefix+"old-pi", json.RawMessage(`{"backend":"pi","model":"vendor/model","tools":["read"]}`), wsconfig.ScopeGlobal); err != nil {
@@ -132,6 +134,7 @@ func TestRetiredPiProfileRemainsReadable(t *testing.T) {
 }
 
 func TestRetiredPiTierListingSharesOpenRouterCatalogSnapshot(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	models := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

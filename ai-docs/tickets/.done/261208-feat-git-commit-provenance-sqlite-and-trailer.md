@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fc09379ee6ddb9a7
 sage-review-completeness-reviewed: fc09379ee6ddb9a7
+completed: 2026-12-10
 ---
 
 # Always-on SQLite commit provenance mapping and optional WS-Agent trailer stamping for ws/git.commit
@@ -367,6 +368,40 @@ provenance row locally, regardless of any config.
 
 Deferred: trailer emission (Phase 2); any read surface (Phase 3).
 
+### Result (196f90600c) - 2026-12-10
+
+- Landed `f104ed602f..196f90600c`: dependency-free `internal/wsprovenance`
+  (`Commit` value, `KindCommit`/`KindMerge`, `Trailer()` renderer used by
+  Phase 2); `wsdostate` additive `commit_provenance` table (no
+  `SchemaVersion` bump), single-attempt `RecordCommitProvenance` on a pinned
+  connection with `CommitProvenanceBusyTimeout` (100 ms) restored to 5000 ms
+  in a deferred Background-context exec, `GetOrOpenBounded`, batched
+  `LookupCommitProvenance`, and the non-creating `ReadCommitProvenance`;
+  `wsstate.WorktreeHash` (memoized `wt`); `playbook.json` sidecar marker for
+  non-sub-lead render mints with memoized `playbookMarkerOf` and
+  `callerPlaybookStem` (record > `playbook.json` > `sublead.json`);
+  `AgentRecordSnapshot.Provider` and `recordFromSnapshot` copying
+  `Provider`/`Playbook`/`Role`; `assembleCommitProvenance` /
+  `recordCommitProvenance` (300 ms deadline, one warning via diag + debug
+  event, result untouched) hooked into `ws/git.commit` (kind `commit`,
+  branch = verified `expected_branch`) and `ws/git.merge` (kind `merge`,
+  branch = target, both `--no-ff` and `linear_docs`; conflict records nothing).
+- Decisions: reused the existing `wsagent.Record.Playbook` (bare stem, T0,
+  set by both `agent.spawn_playbook` and `agent.spawn`) instead of adding
+  `PlaybookStem`; the ticket's resolution order applies with that field
+  first. Skipped a `key.json` harness fallback (would add per-commit file
+  I/O). Review fix `196f90600c`: the do-state registry mutex now covers only
+  map operations with per-project in-flight open coordination, so a slow
+  ordinary cold open can no longer stall the bounded provenance path or other
+  projects.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` over wsdostate/wsprovenance/wsstate/mcp/wsagent/
+  wsdashboard pass; `go test -count=1` wsdostate, wsprovenance, wsstate pass;
+  `go test -count=1 -run 'Provenance|PlaybookMarker|Sublead|PolicyParent|PlaybookRender|GitCommit|GitMerge|ImplMerge|AgentRecord|DoState'`
+  mcp/wsagent/wsdashboard pass; `go test -race -count=1 ./internal/wsdostate/`
+  and `-race -run Provenance ./internal/mcp/` pass (leaf runs). Warnings: 0.
+  Review (lite + performance): one Important (registry mutex) fixed.
+
 ### Phase 2: `git.commit_provenance` config, `WS-Agent:` trailer, and trailer-aware rationale parsing
 
 Depends on Phase 1 (provenance assembly helper).
@@ -393,6 +428,38 @@ Depends on Phase 1 (provenance assembly helper).
 
 Deferred: read/query surfaces (Phase 3).
 
+### Result (3e40de6ecf) - 2026-12-10
+
+- Landed `db4e461814..3e40de6ecf`: config key `git.commit_provenance`
+  (`off` | `commit` | `all`, builtin default `off`, project and global
+  scope, workflow/portable) across `wsconfig`, the registry lookup, tuning
+  catalog, transfer portability and audit test, settings catalog, and all 11
+  `wsi18n` tables, plus `commitProvenanceMode` (invalid or unresolvable ->
+  `off`, never fails a commit); this repository's `.ws-workflow/config.json`
+  overrides it to `commit`. `wsgit.CommitOptions.Trailers` renders
+  caller-supplied trailer lines as one final paragraph after all sections
+  (byte-identical message without trailers; `git interpret-trailers --parse`
+  recognizes the line). `ws/git.commit` stamps `WS-Agent:` under `commit`
+  and `all`; `ws/git.merge` stamps under `all` on both the `--no-ff` and
+  `linear_docs` paths; SQLite rows are recorded in every mode.
+  `wsrationale` strips a trailing trailer paragraph from commit bodies only
+  (`commitRecords`, `commitFollowups`); `collectSections` and ticket parsing
+  are unchanged.
+- Decisions: the strip requires every line of the final paragraph to be a
+  trailer or continuation (prose or list content is never cut); review fix
+  `3e40de6ecf` adopts Git's separator grammar (`Key:value`, tab, whitespace
+  before `:`) and deliberately keeps a final bare-URL paragraph (`token:`
+  followed by `//`) as rationale.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` wsgit/wsrationale/wsconfig/wsconfigservice/wsi18n/mcp/
+  wsdashboard pass; `go test -count=1` wsgit, wsrationale, wsconfig,
+  wsconfigservice, wsi18n, wsprovenance pass; `go test -count=1 -run
+  'Provenance|GitCommit|GitMerge|ImplMerge|Rationale|Followups|Config|Catalog|Settings|Transfer|Tuning'`
+  mcp (120 s) and wsdashboard pass; `go test -race -count=1 -run Provenance
+  ./internal/mcp/` pass (leaf run). Warnings: 0. Review (lite +
+  performance): performance clean; one Important (trailer separator
+  grammar) fixed.
+
 ### Phase 3: Provenance read enrichment (`ws/git.log`, `ws/rationale.query`, dashboard Git drawer)
 
 Depends on Phase 1 (batch lookup).
@@ -405,6 +472,49 @@ Depends on Phase 1 (batch lookup).
 - Dashboard Git drawer (`internal/wsdashboard/gitlog.go`): show a compact
   harness/model badge on a commit row when a provenance row exists for its
   OID, styled per `dashboard-style.md`; one batch lookup per drawer load.
+
+### Result (fa894a221d) - 2026-12-10
+
+- Landed `7fb1daab5d..fa894a221d`: `wsgit.Commit` and `wsrationale.Record`
+  (and the rationale JSON record) carry an additive `provenance` object,
+  filled only in `internal/mcp` by one batch `ReadCommitProvenance` per
+  `ws/git.log` / `ws/rationale.query` request (`wsgit` and `wsrationale`
+  stay SQLite-free); the generated tool catalog keeps its `@returnsGo`
+  bindings (census 62/27 unchanged). The dashboard Git drawer adds
+  `GitLogCommit.Provenance`, an injected `DaemonOptions.CommitProvenance`
+  lookup (wired in `cmd/ws-mcp/dashboard.go` to the daemon's `doStates` +
+  `wsstate.CloneProjectDir`), one batch lookup per cached drawer page, and a
+  borderless tonal `harness · model` chip (`glProv`, `.gl-prov`) whose title
+  lists tier/effort/playbook/wt/kind/branch; no new i18n strings.
+- Decisions: the shared value type is renamed `wsprovenance.Provenance` to
+  avoid a generated-shape collision with `wsgit.Commit`; the classic
+  `dashboard-git.js` asset is edited in place (not migrated, per
+  `frontend-typescript.md`). Review fix `ad3cd2f3b0` bounds every read:
+  callers carry a 300 ms deadline, a cold read uses a context-aware
+  single-attempt read-only open with a 100 ms busy timeout (ordinary
+  `OpenReadOnly` unchanged), and a held-store read pins a `Conn` and
+  restores `busy_timeout=5000`; on timeout results return unenriched. The
+  existing `TestGitPageBrowser` fixture gained the lock and alert-history
+  services it needed to run locally.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` wsprovenance/wsdostate/wsgit/wsrationale/mcp/
+  wsdashboard/cmd/ws-mcp pass; `go build ./...` pass; read-path,
+  contention, payload, and VM badge tests pass; local Playwright capture
+  (`TestGitPageBrowser`, playwright 1.65.2, cached Chromium) shows the chip
+  on the fixture commit in dark/light × wide/narrow and absent elsewhere.
+  Final gate `go test -count=1 ./...`: 89 packages ok; `internal/mcp` and
+  `internal/wsdashboard` hit the default 10 m timeout and six `cmd/ws-mcp`
+  remote-lock tests failed only on `TempDir` cleanup ("directory not
+  empty") under full-repo load; each package rerun alone passes
+  (`internal/mcp` 950 s, `internal/wsdashboard` 742 s, `cmd/ws-mcp` 377 s).
+  Local Mac `-race` (w5090 skipped): wsprovenance, wsdostate, wsstate,
+  wsgit, wsrationale, wsconfig, wsconfigservice, wsi18n full packages pass;
+  targeted `-race -run` on mcp (provenance/commit/merge/log/rationale/
+  playbook/agent-record/do-state/return-shape), wsagent, and wsdashboard
+  (`Git|Provenance|AgentRecord`) pass, with one `TestImplMergeReleaseAcknowledgement`
+  failure caused by a `git rev-parse` subprocess segfault that passed on
+  rerun; 0 race reports. Warnings: 0. Review (lite + performance): lite clean;
+  one performance Important (unbounded read open/query) fixed.
 
 ## Verification
 
@@ -474,3 +584,8 @@ Depends on Phase 1 (batch lookup).
   - `D:/sys_lock.sh remote w5090 parallel-run <who> <min> --sync '<wt>' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && go test -short ./internal/wsdostate/... ./internal/wsgit/... ./internal/wsrationale/... ./internal/wsagent/... ./internal/wsconfig/... ./internal/wsi18n/...'`
   - `... go test -short -run 'Git|Rationale|Followups|Config|Provenance' ./internal/mcp/... ./internal/wsdashboard/...'`
   - Final gate: `... go test ./...` once.
+
+
+## Resolution (2026-12-10)
+
+Provenance is captured into SQLite on every ws/git.commit and ws/git.merge, stamped as an optional WS-Agent: trailer, and surfaced in ws/git.log, ws/rationale.query, and the dashboard Git drawer.

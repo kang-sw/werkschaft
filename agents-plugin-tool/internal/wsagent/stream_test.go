@@ -21,6 +21,7 @@ func (nopMapper) mapLine([]byte, lineReplies) []Event { return nil }
 // running with the child's stderr does not keep the exited child's events
 // open past the wait delay.
 func TestExitedChildIsNotHeldByAGrandchildsStderr(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -130,6 +131,7 @@ func startBlockingStream(t *testing.T, line string) *streamProcess {
 }
 
 func TestStreamBlockingChild(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -174,6 +176,7 @@ func assertStreamKilled(t *testing.T, p *streamProcess) {
 func commandName(p *streamProcess) string { return filepath.Base(p.child.(*execChild).cmd.Path) }
 
 func TestNonZeroExitIsFatalWithStderrTail(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -198,6 +201,7 @@ func TestNonZeroExitIsFatalWithStderrTail(t *testing.T) {
 // A mapper's Fatal (a refused launch) kills the child at once rather than
 // waiting for it to exit.
 func TestFatalKillsTheChild(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

@@ -16,6 +16,7 @@ import (
 // sent (the tool call's input handed back as updatedInput), and the tool
 // call's result settles the prompt. Recorded with Claude 2.1.322.
 func TestClaudeLeadApprovalAllow(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-approval-allow.jsonl")
 	r := newLeadReplay(t)
 	ask := findLine(t, lines, 0, "can_use_tool", isCanUseTool)
@@ -72,6 +73,7 @@ func TestClaudeLeadApprovalAllow(t *testing.T) {
 // sent, the running state after the answer opens no second turn, and the
 // turn ends at its idle state, not at its result.
 func TestClaudeLeadApprovalDenyAndSessionState(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-approval-deny.jsonl")
 	r := newLeadReplay(t)
 	// The first output line is the running state: it alone opens a turn.
@@ -160,6 +162,7 @@ func countLines(lines []leadLine, match func(leadLine) bool) int {
 // The recording's second message was typed after the idle state; here it
 // is held from the middle of the first turn, as the runner holds one.
 func TestClaudeLeadHeldSendFlushesAtIdle(t *testing.T) {
+	t.Parallel()
 	var lines []leadLine
 	sends := 0
 	for _, l := range readLeadFixture(t, "claude-lead-approval-deny.jsonl") {
@@ -200,6 +203,7 @@ func TestClaudeLeadHeldSendFlushesAtIdle(t *testing.T) {
 // send began, an idle state closes one with no result (settling a prompt
 // left open), and a result's error reaches the turn's end at the idle.
 func TestClaudeLeadSessionStateOpensAndCloses(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-session-state.jsonl")
 	running := lines[findLine(t, lines, 0, "running", isState(HarnessRunning))]
 	idle := lines[findLine(t, lines, 0, "idle", isState(HarnessIdle))]
@@ -263,6 +267,7 @@ func TestClaudeLeadSessionStateOpensAndCloses(t *testing.T) {
 // turn like any other, from its running state to its idle state. Recorded
 // with Claude 2.1.322.
 func TestClaudeLeadLocalCommandsWithSessionStates(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-local-commands.jsonl")
 	r := newLeadReplay(t)
 	for _, l := range lines {
@@ -284,6 +289,7 @@ func TestClaudeLeadLocalCommandsWithSessionStates(t *testing.T) {
 // turn at its result: a sent turn's, a slash command's num_turns 0 one,
 // and the unsolicited one of a compaction or a background task's turn.
 func TestClaudeLeadResultEndsTheTurnWithoutSessionStates(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"claude-lead-approval-allow.jsonl", "claude-lead-compaction.jsonl", "claude-lead-background-task.jsonl"} {
 		r := newLeadReplay(t)
 		results := 0
@@ -312,6 +318,7 @@ func TestClaudeLeadResultEndsTheTurnWithoutSessionStates(t *testing.T) {
 // messages open no second turn, and the turn ends once, at the idle state;
 // on a harness that reports no states, at the one result.
 func TestClaudeLeadSteeredMessageJoinsTheTurn(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-steer.jsonl")
 	sends := 0
 	for _, l := range lines {
@@ -363,6 +370,7 @@ func TestClaudeLeadSteeredMessageJoinsTheTurn(t *testing.T) {
 // can_use_tool request replaced by an MCP elicitation request, the answer
 // by the error this mapper sends, and the tool's lines left out.
 func TestClaudeLeadActionWithNoPrompt(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "claude-lead-action-mismatch.jsonl")
 	r := newLeadReplay(t)
 	request := findLine(t, lines, 0, "control request", func(l leadLine) bool { return !l.in && l.field("type") == "control_request" })

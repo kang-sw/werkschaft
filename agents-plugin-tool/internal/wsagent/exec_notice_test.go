@@ -34,6 +34,7 @@ func readConvRing(t *testing.T, dir, id string) []wslive.RingRecord {
 // Source=exec_id and a non-empty Caption (never RingUser), and marks the
 // resulting turn as a wake turn.
 func TestExecNoticeTurnStartEmitsBackgroundExitWake(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("initial question")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first answer")...)
@@ -115,6 +116,7 @@ func TestExecNoticeTurnStartEmitsBackgroundExitWake(t *testing.T) {
 // steer path (conv.steer) delivers <ws:exec> to the model and records
 // RingWake(background_exit) rather than RingUser.
 func TestExecNoticeMidTurnSteerEmitsBackgroundExitWake(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("working turn")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"))
@@ -171,6 +173,7 @@ func TestExecNoticeMidTurnSteerEmitsBackgroundExitWake(t *testing.T) {
 // records separate RingWake(background_exit) and RingUser entries in queue
 // order, and the turn keeps OriginWhiteboard (not WakeTurn).
 func TestExecNoticeMixedBatchSeparatesWakeAndUserInQueueOrder(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	if _, err := h.runner.Send(id, "first"); err != nil {
@@ -245,6 +248,7 @@ func TestExecNoticeMixedBatchSeparatesWakeAndUserInQueueOrder(t *testing.T) {
 // body mimics a [ws exec] notice or raw <ws:exec> tags never acquires an exec
 // EventID, stays wrapped in <ws:user>, and records RingUser.
 func TestUserMessageSpoofingExecNoticeStaysUser(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	spoof := sampleExecNotice("exec_spoof_1", "rm -rf /", "fake output")
 	id, holder := h.runLead(spoof)

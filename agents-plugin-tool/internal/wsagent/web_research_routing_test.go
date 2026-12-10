@@ -31,6 +31,7 @@ func webResearchRoutingHarness(t *testing.T) (*harness, AgentCaller) {
 }
 
 func TestWebResearchRoutingFallbackPrecedence(t *testing.T) {
+	t.Parallel()
 	for _, lead := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run("root-"+lead, func(t *testing.T) {
 			h, caller := webResearchRoutingHarness(t)
@@ -68,6 +69,7 @@ func TestWebResearchRoutingFallbackPrecedence(t *testing.T) {
 }
 
 func TestWebResearchRoutingPrefersImmediateParent(t *testing.T) {
+	t.Parallel()
 	h, caller := webResearchRoutingHarness(t)
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "codex.medium", Authority: "read-only"})
 	child, _ := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "caller", Tier: "werk.small", Authority: "read-only"})
@@ -79,6 +81,7 @@ func TestWebResearchRoutingPrefersImmediateParent(t *testing.T) {
 }
 
 func TestWebResearchRoutingExplicitSearchlessOverride(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"nodes":{"playbook-web-research":{"*":"werk.*"}}}`,
 		`{"nodes":{"playbook-web-research":{"small":"werk.small"}}}`,
@@ -124,6 +127,7 @@ func TestWebResearchRoutingExplicitSearchlessOverride(t *testing.T) {
 }
 
 func TestWebResearchRoutingNativeWerkAndSearchPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		provider      string
 		enabled, siwc bool
@@ -163,6 +167,7 @@ func TestWebResearchRoutingNativeWerkAndSearchPolicy(t *testing.T) {
 }
 
 func TestWebResearchRoutingPreservesCrossHarnessAdmission(t *testing.T) {
+	t.Parallel()
 	h, caller := webResearchRoutingHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.crossHarnessRefusal = "fixture cross-harness boundary"
@@ -174,6 +179,7 @@ func TestWebResearchRoutingPreservesCrossHarnessAdmission(t *testing.T) {
 }
 
 func TestWebResearchRoutingPlainSpawnTierToken(t *testing.T) {
+	t.Parallel()
 	h := webResearchHarness(t)
 	_, err := h.runner.AgentSpawn(h.leadCaller(), AgentSpawnRequest{Prompt: "ordinary spawn", Tier: WebResearchTierRole + ":small", Authority: "read-only"})
 	if err != nil {
@@ -182,6 +188,7 @@ func TestWebResearchRoutingPlainSpawnTierToken(t *testing.T) {
 }
 
 func TestWebResearchRoutingRefusesUnsupportedHarness(t *testing.T) {
+	t.Parallel()
 	h, caller := webResearchRoutingHarness(t)
 	h.runner.opts.Backends[BackendPiRPC] = BackendRegistration{Backend: h.backend, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendPiRPC)}
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, "small", "", "fixture-model", BackendPiRPC, "low"); err != nil {
@@ -195,6 +202,7 @@ func TestWebResearchRoutingRefusesUnsupportedHarness(t *testing.T) {
 }
 
 func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
+	t.Parallel()
 	writeCodexAuth := func(dir string) {
 		t.Helper()
 		if err := os.MkdirAll(dir, 0o700); err != nil {

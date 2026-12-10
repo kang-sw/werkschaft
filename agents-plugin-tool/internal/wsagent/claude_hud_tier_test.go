@@ -6,6 +6,7 @@ import (
 )
 
 func TestDashboardTierRegistration(t *testing.T) {
+	t.Parallel()
 	for _, set := range []wsdashboard.HarnessTraitSet{BuiltinDashboardHarnesses(), policyRunner(BuiltinBackendRegistrations()).DashboardHarnesses()} {
 		match := set[BackendClaude].Tier.ModelsMatch
 		for _, tc := range []struct {

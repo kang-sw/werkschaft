@@ -23,6 +23,7 @@ import (
 )
 
 func TestAgentSpawnWidthCapAtomicUnderConcurrentSpawns(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	const remaining = 5
@@ -98,6 +99,7 @@ func releaseTestWorktree(t *testing.T, root string) string {
 // worktree) is refused while release holds the lock, when the cwd reaches
 // the worktree through a symlink from outside or lies in a nested repo.
 func TestWorktreeReleaseRefusesSpawnsThatResolveIntoIt(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	wt := releaseTestWorktree(t, h.root)
 	sub := filepath.Join(wt, "sub")
@@ -152,6 +154,7 @@ func TestWorktreeReleaseRefusesSpawnsThatResolveIntoIt(t *testing.T) {
 // repo, so State carries no cwd) is bound to the outer worktree after its
 // spawn lets the reservation go.
 func TestWorktreeReleaseCountsAChildRootedInANestedRepo(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	wt := releaseTestWorktree(t, h.root)
 	nested := filepath.Join(wt, "nested")
@@ -175,6 +178,7 @@ func TestWorktreeReleaseCountsAChildRootedInANestedRepo(t *testing.T) {
 // release reservation cannot be taken is refused rather than admitted
 // unreserved, since a release may already hold the lock it failed to reach.
 func TestWorktreeReservationFailureRefusesTheCreate(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	broken := filepath.Join(t.TempDir(), "broken-wt")
 	if err := os.MkdirAll(broken, 0o755); err != nil {
@@ -278,6 +282,7 @@ func TestWorktreeSpawnReservationSpansRegistrationOnly(t *testing.T) {
 // fails with anything but absence refuses the create: the unreadable entry
 // could be a worktree a release holds.
 func TestWorktreeDiscoveryErrorRefusesTheCreate(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory search permission is a POSIX mode bit")
 	}
@@ -337,6 +342,7 @@ func TestWorktreeAliasResolutionErrorRefusesTheCreate(t *testing.T) {
 // token route, and mutual exclusion between AgentSpawn(worktree: ...) and the
 // per-worktree release lock.
 func TestWorktreeActiveChildrenAndSpawnReleaseReservation(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	for _, args := range [][]string{
 		{"init"},

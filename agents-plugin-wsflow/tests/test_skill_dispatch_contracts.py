@@ -199,7 +199,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
 
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
         stems = (
-            "lead-audit-doc", "lead-delegate", "lead-mockup", "lead-review",
+            "lead-audit-doc", "lead-coauthor-paged-document", "lead-delegate", "lead-mockup", "lead-review",
             "lead-run", "lead-ship", "lead-ticket", "review-handler", "ticket-handler",
         )
         paths = [RSRC_DIR / stem / f"{stem}.md" for stem in stems]

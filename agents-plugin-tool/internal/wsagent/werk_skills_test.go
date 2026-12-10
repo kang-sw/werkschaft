@@ -34,6 +34,11 @@ func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
 				werkMessage("first"), werkMessage("second"),
 			}}
 			h, fleet, _ := werkHarness(t, model)
+			// This test explicitly exercises the package environment override.
+			h.opts.environ = nil
+			h.runner.opts.environ = nil
+			previousEnviron := environ
+			t.Cleanup(func() { environ = previousEnviron })
 			environ = func() []string {
 				return []string{"HOME=" + codex, "USERPROFILE=" + codex, "CODEX_HOME=" + codex, "CLAUDE_CONFIG_DIR=" + claude}
 			}
@@ -71,6 +76,7 @@ func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
 }
 
 func TestWerkDiscoverSkillsRootsAndCollisions(t *testing.T) {
+	t.Parallel()
 	spec, home, codex, claude := werkSkillFixture(t)
 	spec.Cwd = filepath.Join(spec.Root, "app")
 	writeWerkSkillFixture(t, filepath.Join(spec.Root, ".git"), "gitdir: fixture")
@@ -110,6 +116,7 @@ func TestWerkDiscoverSkillsRootsAndCollisions(t *testing.T) {
 }
 
 func TestWerkDiscoverSkillsPluginRootsByRole(t *testing.T) {
+	t.Parallel()
 	spec, _, codex, claude := werkSkillFixture(t)
 	profilePlugin := filepath.Join(spec.Root, "profile-plugin")
 	spec.Profile.Plugins = []string{"profile-plugin"}
@@ -202,6 +209,7 @@ enabled = false
 }
 
 func TestWerkDiscoverSkillsLoadsLazilyWithLimits(t *testing.T) {
+	t.Parallel()
 	spec, _, _, _ := werkSkillFixture(t)
 	root := filepath.Join(spec.Root, ".agents", "skills")
 	path := writeWerkSkill(t, filepath.Join(root, "lazy"), "lazy", "a lazy skill", strings.Repeat("x", werkSkillBodyLimit+1))
@@ -232,6 +240,7 @@ func TestWerkDiscoverSkillsLoadsLazilyWithLimits(t *testing.T) {
 }
 
 func TestWerkDiscoverSkillsRejectsSymlinks(t *testing.T) {
+	t.Parallel()
 	spec, _, codex, _ := werkSkillFixture(t)
 	root := filepath.Join(spec.Root, ".agents", "skills")
 	outside := t.TempDir()

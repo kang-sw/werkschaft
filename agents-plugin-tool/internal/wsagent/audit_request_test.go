@@ -76,6 +76,7 @@ func envelopesOf(sets ...[]auditEvent) []wsaudit.Envelope {
 // next request's prev_id names it; a message without usage omits ctx; and
 // long IDs take the shared digest form.
 func TestClaudeAuditRequestChain(t *testing.T) {
+	t.Parallel()
 	long := "msg_" + strings.Repeat("L", 300)
 	evs := mapAll(newClaudeAudit("s1"),
 		claudeAssistant("msg_A", usage(2, 100, 10), `{"type":"thinking","thinking":"plan","signature":"s"}`),
@@ -116,6 +117,7 @@ func TestClaudeAuditRequestChain(t *testing.T) {
 // streamed partial lines carries the request of the message_start that
 // opened it, ctx included, even when no assistant line follows.
 func TestClaudeAuditRequestOnAssembledBlocks(t *testing.T) {
+	t.Parallel()
 	evs := mapAll(newClaudeAudit("s1"),
 		claudeAssistant("msg_P", usage(1, 50, 5), `{"type":"text","text":"before"}`),
 		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_S","usage":`+usage(2, 60, 6)+`}}}`,
@@ -137,6 +139,7 @@ func TestClaudeAuditRequestOnAssembledBlocks(t *testing.T) {
 // lead's next request, whose prev_id is the lead's earlier request and never
 // the interleaved subagent one.
 func TestClaudeAuditRequestChainsPerConversation(t *testing.T) {
+	t.Parallel()
 	const (
 		leadFirst = "msg_011Cgrkj9qGXhKzbYx4DnJnZ"
 		subagent  = "msg_011CgrkjFjEFcQCdokzETNQU"

@@ -105,6 +105,7 @@ func adminDir(t *testing.T, wt string) string {
 // a holder when the release came. Occupancy names the holder and process of
 // the live worker before the release.
 func TestForcedReleaseStopsHeldWorkerAndPersistsClosure(t *testing.T) {
+	t.Parallel()
 	h, wt, leadID := heldReleaseHarness(t)
 	id, holder := idleHeldWorkerIn(t, h, leadID, wt)
 	rec := h.record(id)
@@ -123,6 +124,7 @@ func TestForcedReleaseStopsHeldWorkerAndPersistsClosure(t *testing.T) {
 // directory and left the emptied directory behind (the Windows failure, which
 // the gone-checkout check cannot see: no .git entry remains to compare).
 func TestRestartKeepsReleasedChildClosedAfterAdminDirRemoved(t *testing.T) {
+	t.Parallel()
 	h, wt, leadID := heldReleaseHarness(t)
 	id, holder := idleHeldWorkerIn(t, h, leadID, wt)
 	releaseAndCheckStopped(t, h, wt, id, holder)
@@ -162,6 +164,7 @@ func TestRestartKeepsReleasedChildClosedAfterAdminDirRemoved(t *testing.T) {
 // is closed at the next start with the "no longer exists" refusal and never
 // launches there again.
 func TestStartupClosesSleepingChildWhoseCheckoutIsGone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		remove func(t *testing.T, wt string)
@@ -215,6 +218,7 @@ func TestStartupClosesSleepingChildWhoseCheckoutIsGone(t *testing.T) {
 // subdirectory of a live checkout, or a path whose parent is missing too (an
 // unreachable volume), is not evidence; a lead is never release-bound.
 func TestGoneBindingNeedsEvidenceOfRemoval(t *testing.T) {
+	t.Parallel()
 	wt, err := filepath.EvalSymlinks(releaseTestWorktree(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +260,7 @@ func TestGoneBindingNeedsEvidenceOfRemoval(t *testing.T) {
 // registered checkout, is missing at startup (a branch switch or a clean took
 // it) stays open: the checkout lives, so nothing ended the binding.
 func TestStartupKeepsSleepingChildWhoseCwdSubdirectoryIsMissing(t *testing.T) {
+	t.Parallel()
 	h, wt, leadID := heldReleaseHarness(t)
 	sub := filepath.Join(wt, "build")
 	if err := os.Mkdir(sub, 0o755); err != nil {
@@ -305,6 +310,7 @@ func TestStartupKeepsSleepingChildWhoseCwdSubdirectoryIsMissing(t *testing.T) {
 // rejoin's replayDone). A later message wakes it with the restore bundle
 // before the work.
 func TestFinishedHTTPMCPWorkerSleepsAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"shutdown", "rejoin"} {
 		t.Run(path, func(t *testing.T) {
 			h, got := workerRecoveryHarness(t, BackendCodex, true)

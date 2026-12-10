@@ -17,6 +17,7 @@ import (
 // binding helper from the test. Both an already resolved hello and one restored
 // by a successor daemon must keep following the permission store.
 func TestExternalWorkerMCPGrantsAcrossRejoin(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendCodex, BackendClaude, BackendAgy} {
 		for _, level := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 			t.Run(backend+"/"+string(level), func(t *testing.T) {
@@ -168,6 +169,7 @@ func (b externalGrantStartProbe) Start(ctx context.Context, spec StartSpec) (Pro
 }
 
 func TestExternalWorkerMCPBindingPrecedesReadiness(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint("fail=", fail), func(t *testing.T) {
 			h := newHarness(t, map[string]string{"chat": `{"backend":"claude","ws_tools":["tickets.query"]}`})

@@ -321,6 +321,7 @@ func (e *quotaEnv) putRecord(rec Record) {
 }
 
 func TestQuotaContinuationKnownResetAutoLifecycle(t *testing.T) {
+	t.Parallel()
 	jitter := 15 * time.Second
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".claude": "auto",
@@ -397,6 +398,7 @@ func TestQuotaContinuationKnownResetAutoLifecycle(t *testing.T) {
 }
 
 func TestQuotaContinuationPastResetClampsToBufferAndJitter(t *testing.T) {
+	t.Parallel()
 	jitter := 10 * time.Second
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".all": "auto",
@@ -422,6 +424,7 @@ func TestQuotaContinuationPastResetClampsToBufferAndJitter(t *testing.T) {
 }
 
 func TestQuotaContinuationCodexDuplicateAlertsExhaustSixRetries(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".codex": "auto",
 	}, 0)
@@ -498,6 +501,7 @@ func TestQuotaContinuationCodexDuplicateAlertsExhaustSixRetries(t *testing.T) {
 }
 
 func TestQuotaContinuationDueBeforeTurnEnd(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{wsconfig.ItemAgentQuotaContinuation + ".claude": "auto"}, 0)
 	id := env.createLead(BackendClaude)
 	if _, err := env.runner.Send(id, "work"); err != nil {
@@ -520,6 +524,7 @@ func TestQuotaContinuationDueBeforeTurnEnd(t *testing.T) {
 }
 
 func TestQuotaContinuationDueDuringNativeCompact(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"compaction resume", "operator input"} {
 		t.Run(name, func(t *testing.T) {
 			env := newQuotaEnv(t, map[string]string{wsconfig.ItemAgentQuotaContinuation + ".claude": "auto"}, 0)
@@ -595,6 +600,7 @@ func fireQuotaDuringWork(t *testing.T, env *quotaEnv, id string) {
 }
 
 func TestQuotaContinuationDefaultOffAndWerkPlanPauseRules(t *testing.T) {
+	t.Parallel()
 	// 1. Builtin default is off: NoticeUsageLimit does not auto-schedule.
 	envOff := newQuotaEnv(t, nil, 0)
 	idOff := envOff.createLead(BackendClaude)
@@ -705,6 +711,7 @@ func TestQuotaContinuationDefaultOffAndWerkPlanPauseRules(t *testing.T) {
 }
 
 func TestQuotaContinuationRestartRecoveryAndNonDoubleFire(t *testing.T) {
+	t.Parallel()
 	// Case A: scheduled persists across restart and fires once publication opens.
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".claude": "auto",
@@ -774,6 +781,7 @@ func TestQuotaContinuationRestartRecoveryAndNonDoubleFire(t *testing.T) {
 }
 
 func TestQuotaContinuationReplayAlertPreservesReservationThroughLiveEnd(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{wsconfig.ItemAgentQuotaContinuation + ".claude": "auto"}, 0)
 	id := env.createLead(BackendClaude)
 	if _, err := env.runner.Send(id, "work"); err != nil {
@@ -798,6 +806,7 @@ func TestQuotaContinuationReplayAlertPreservesReservationThroughLiveEnd(t *testi
 }
 
 func TestQuotaContinuationQuietReplayIgnoredAndWorkerNonParticipation(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".all": "auto",
 	}, 0)
@@ -832,6 +841,7 @@ func TestQuotaContinuationQuietReplayIgnoredAndWorkerNonParticipation(t *testing
 }
 
 func TestQuotaContinuationAutoCancelTriggers(t *testing.T) {
+	t.Parallel()
 	setupScheduled := func(t *testing.T) (*quotaEnv, string, *quotaProc) {
 		t.Helper()
 		env := newQuotaEnv(t, map[string]string{
@@ -953,6 +963,7 @@ func TestQuotaContinuationAutoCancelTriggers(t *testing.T) {
 }
 
 func TestQuotaContinuationT0RecordUnknownFieldRoundTrip(t *testing.T) {
+	t.Parallel()
 	scheduledAfter := uint64(3)
 	rec := Record{
 		SchemaVersion: recordSchemaVersion,
@@ -1009,6 +1020,7 @@ func TestQuotaContinuationT0RecordUnknownFieldRoundTrip(t *testing.T) {
 }
 
 func TestQuotaContinuationDowngradeReopenDropsStaleReservation(t *testing.T) {
+	t.Parallel()
 	// simulateOldDaemonSend mirrors a 0.52.0 daemon that preserves unknown
 	// top-level quota_continuation opaquely while incrementing Record.Sends.
 	simulateOldDaemonSend := func(t *testing.T, env *quotaEnv, id string, newSends uint64) {

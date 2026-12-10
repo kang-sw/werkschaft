@@ -8,6 +8,7 @@ import (
 )
 
 func TestSupervisorCallerHarnessFallback(t *testing.T) {
+	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}, closed: map[string]Record{
 		"hosted": {Backend: BackendAgy}, "empty": {},
 	}}

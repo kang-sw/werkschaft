@@ -50,6 +50,7 @@ func brainHead(name string) string {
 }
 
 func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	head := brainHead("Aria")
 	workRec := Record{WSKey: "brain-key", Backend: BackendClaude, Lead: true, CompanionRole: companionRoleWork, CompanionSystemPrompt: head}
@@ -99,6 +100,7 @@ func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
 }
 
 func TestReplySplitGuidanceExcludedFromEmptyBrainAndSubagent(t *testing.T) {
+	t.Parallel()
 	emptyBrain, err := composeLeadInstructions(t.TempDir(), Record{WSKey: "k", Lead: true, CompanionRole: companionRoleWork}, "# Manual", "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +121,7 @@ func TestReplySplitGuidanceExcludedFromEmptyBrainAndSubagent(t *testing.T) {
 }
 
 func TestCompanionBrainPromptRefreshOnLaunch(t *testing.T) {
+	t.Parallel()
 	fresh := brainHead("Aria")
 	src := &fakePromptSource{head: fresh}
 	r := NewRunner(Options{})
@@ -155,6 +158,7 @@ func TestCompanionBrainPromptRefreshOnLaunch(t *testing.T) {
 }
 
 func TestCompanionBrainHandshakeRefreshUsesCachedLangOnly(t *testing.T) {
+	t.Parallel()
 	src := &fakePromptSource{head: brainHead("Aria")}
 	r := NewRunner(Options{})
 	r.SetCompanionPromptSource(src)
@@ -173,6 +177,7 @@ func TestCompanionBrainHandshakeRefreshUsesCachedLangOnly(t *testing.T) {
 }
 
 func TestCompanionBrainTurnOmitsToneReminderFromAmbient(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{})
 	src := &fakePromptSource{head: brainHead("Aria")}
 	r.SetCompanionPromptSource(src)

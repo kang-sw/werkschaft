@@ -45,6 +45,7 @@ func (tc commonContractCase) assertResume(h *leadHarness, id, holder string) {
 }
 
 func TestCommonContractLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range commonContractCases() {
 		t.Run(tc.backend, func(t *testing.T) {
 			now := time.Date(2026, 11, 15, 9, 35, 42, 0, time.UTC)
@@ -129,6 +130,7 @@ func TestCommonContractLifecycle(t *testing.T) {
 }
 
 func TestCommonContractNextBoundarySettings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range commonContractCases() {
 		t.Run(tc.backend, func(t *testing.T) {
 			h := newLeadHarness(t).start()
@@ -203,6 +205,7 @@ func commonSettingWires(h *leadHarness, holder, backend string) []any {
 }
 
 func TestCommonContractJSONCompatibility(t *testing.T) {
+	t.Parallel()
 	// Exact representative encodings also reject newly serialized internal
 	// control/capability metadata. Existing worker capability secrets are not
 	// new control descriptions and are deliberately left outside these leads.

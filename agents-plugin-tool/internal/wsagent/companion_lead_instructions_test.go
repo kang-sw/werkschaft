@@ -12,6 +12,7 @@ import (
 )
 
 func TestCompanionWorkBrainLeadInstructionsAndCompaction(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	workRec := Record{
 		WSKey:                 "brain-ws-key",
@@ -79,6 +80,7 @@ func TestCompanionWorkBrainLeadInstructionsAndCompaction(t *testing.T) {
 }
 
 func TestLeadViewSyntaxInstructions(t *testing.T) {
+	t.Parallel()
 	convention, err := wsdoc.ReadConvention("ws-view")
 	if err != nil {
 		t.Fatal(err)

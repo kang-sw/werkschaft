@@ -112,3 +112,15 @@ test("sequence composites chosen background after transparent sRGB rendering", a
   assert.equal(result.mode, "sequence"); assert.deepEqual(f.gradients[0], background.stops);
   f.restored();
 });
+
+test('range-only front_side cap preserves existing layouts and other view caps', () => {
+  for (let n = 1; n <= 6; n++) assert.deepEqual(computeSequenceLayout('front_side', n, 9), computeSequenceLayout('front_side', n));
+  for (const n of [7, 8, 9]) {
+    assert.throws(() => computeSequenceLayout('front_side', n));
+    assert.deepEqual(computeSequenceLayout('front_side', n, 9), { width: 3072, height: 1488, cols: 3, rows: 3, blockWidth: 1024, blockHeight: 480, tileWidth: 512 });
+  }
+  assert.throws(() => computeSequenceLayout('front_side', 10, 99));
+  assert.throws(() => computeSequenceLayout('quad', 5, 9));
+  assert.throws(() => computeSequenceLayout('current', 13, 9));
+  assert.deepEqual(computeSequenceLayout('current', 12, 9), computeSequenceLayout('current', 12));
+});

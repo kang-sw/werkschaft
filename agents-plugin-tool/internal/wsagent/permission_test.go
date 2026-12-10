@@ -9,6 +9,7 @@ func builtinPermission(backend string) PermissionPolicy {
 }
 
 func TestPermissionLeadMapping(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode  string
 		level PermissionLevel
@@ -73,6 +74,7 @@ func TestPermissionLeadMapping(t *testing.T) {
 }
 
 func TestPermissionLeadAuthority(t *testing.T) {
+	t.Parallel()
 	for _, current := range LeadPermissionLevels() {
 		for _, next := range LeadPermissionLevels() {
 			for _, user := range []bool{false, true} {

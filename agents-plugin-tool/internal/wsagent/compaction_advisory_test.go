@@ -81,6 +81,7 @@ func (p compactSteerTestProc) steerCompaction(text string) (string, error) {
 }
 
 func TestCompactionHardSteerRetriesLongGuidanceAfterNativeRefusal(t *testing.T) {
+	t.Parallel()
 	p := compactSteerTestProc{fakeSteerProc{&fakeProc{}}}
 	c := &conv{
 		r: NewRunner(Options{}), rec: Record{Backend: BackendCodex, Lead: true}, proc: p, turn: true,
@@ -110,6 +111,7 @@ func TestCompactionHardSteerRetriesLongGuidanceAfterNativeRefusal(t *testing.T) 
 }
 
 func TestCompactionHardFallbackContinuesWithRestoreWithoutRequest(t *testing.T) {
+	t.Parallel()
 	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -133,6 +135,7 @@ func TestCompactionHardFallbackContinuesWithRestoreWithoutRequest(t *testing.T) 
 }
 
 func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -150,6 +153,7 @@ func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
 }
 
 func TestCompactionHardNativeCompletionHandlesQueuedCrossing(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -176,6 +180,7 @@ func TestCompactionHardNativeCompletionHandlesQueuedCrossing(t *testing.T) {
 }
 
 func TestCompactionHardSteerWorkerRoles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		backend string
@@ -212,6 +217,7 @@ func TestCompactionHardSteerWorkerRoles(t *testing.T) {
 }
 
 func TestCompactionRatioDefaultsAcrossContextWindows(t *testing.T) {
+	t.Parallel()
 	t.Run("builtin defaults", func(t *testing.T) {
 		leadCases := []struct {
 			window int64
@@ -278,6 +284,7 @@ func TestCompactionRatioDefaultsAcrossContextWindows(t *testing.T) {
 }
 
 func TestAgyHardCompactionSteersOnceAcrossToolBoundaries(t *testing.T) {
+	t.Parallel()
 	p := fakeSteerProc{&fakeProc{}}
 	agyReg := BuiltinBackendRegistrations()[BackendAgy]
 	if !agyReg.Lifecycle.SingleHardCompactionSteer {
@@ -305,6 +312,7 @@ func TestAgyHardCompactionSteersOnceAcrossToolBoundaries(t *testing.T) {
 }
 
 func TestWorkerCompactionBandsGranularSpacing(t *testing.T) {
+	t.Parallel()
 	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: false}}
 	c.loadCompaction()
 
@@ -334,6 +342,7 @@ func TestWorkerCompactionBandsGranularSpacing(t *testing.T) {
 }
 
 func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
+	t.Parallel()
 	agyReg := BuiltinBackendRegistrations()[BackendAgy]
 	p := fakeSteerProc{&fakeProc{}}
 	c := &conv{
@@ -470,6 +479,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 }
 
 func TestWorkerCompactionCodexAsyncSteerAckAndRefusal(t *testing.T) {
+	t.Parallel()
 	p := compactSteerTestProc{fakeSteerProc{&fakeProc{}}}
 	c := &conv{
 		r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
@@ -702,6 +712,7 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 }
 
 func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.T) {
+	t.Parallel()
 	c := &conv{
 		r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
 		rec:  Record{Backend: BackendWerk, Lead: false, WSKey: "k-werk-worker"},
@@ -727,6 +738,7 @@ func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.
 }
 
 func TestStageCompactionNudgePercentageBasis(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		lead                 bool

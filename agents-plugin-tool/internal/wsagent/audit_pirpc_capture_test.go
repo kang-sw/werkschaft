@@ -81,6 +81,7 @@ var piAuditSession = []string{
 // TestPiRPCAuditCapturesASessionEndToEnd runs a whole worker session through
 // the real mapper and the capture tap and checks the stored record.
 func TestPiRPCAuditCapturesASessionEndToEnd(t *testing.T) {
+	t.Parallel()
 	evs := piAuditCapture(t, wsaudit.SessionHostedChild, "", piAuditSession)
 	if len(evs) == 0 {
 		t.Fatal("nothing captured")
@@ -171,6 +172,7 @@ func TestPiRPCAuditCapturesASessionEndToEnd(t *testing.T) {
 
 // A session the daemon does not host is not audited at all.
 func TestPiRPCAuditCapturesNothingForACLISession(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	mapper := newPiRPCMapper("pi-sess", "", true)
 	p := newStreamProcess(mapper, pirpcProtocol{})
@@ -244,6 +246,7 @@ func piAuditAssertClean(t *testing.T, evs []wsaudit.Envelope) {
 // credential, the child's own session token (the one its mapper was given at
 // launch, not the daemon's environment) among them.
 func TestPiRPCAuditMasksCredentialsInEveryBody(t *testing.T) {
+	t.Parallel()
 	mapper := newPiRPCMapper("p", "", false)
 	mapper.sessionToken = piAuditToken
 	_, a := mapper.newAudit("s1")
@@ -268,6 +271,7 @@ func TestPiRPCAuditMasksCredentialsInEveryBody(t *testing.T) {
 // TestPiRPCAuditEndToEndRecordIsFreeOfCredentials is the same check on what
 // reaches the sink through the real mapper and capture.
 func TestPiRPCAuditEndToEndRecordIsFreeOfCredentials(t *testing.T) {
+	t.Parallel()
 	// The daemon's own environment carries no token: the child's is the one
 	// its mapper was given at launch.
 	evs := piAuditCapture(t, wsaudit.SessionHostedLead, piAuditToken, append([]string{`{"type":"agent_start"}`}, piAuditSecretLines()...))
@@ -280,6 +284,7 @@ func TestPiRPCAuditEndToEndRecordIsFreeOfCredentials(t *testing.T) {
 // Without the launch token a bare token matches no credential shape, so the
 // masking really is the mapper's exact-value masking and not a pattern.
 func TestPiRPCAuditBareSessionTokenIsMaskedOnlyByTheMappersToken(t *testing.T) {
+	t.Parallel()
 	bare := `{"type":"extension_ui_request","method":"notify","message":"login with token ` + piAuditToken + `"}`
 	with := piAuditCapture(t, wsaudit.SessionHostedLead, piAuditToken, []string{bare})
 	if len(with) != 1 || strings.Contains(with[0].Out, piAuditToken) {

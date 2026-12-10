@@ -1,3 +1,4 @@
+import { TIMELINE_RANGE_MAX_SPLITS } from "./timeline-range.ts";
 import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
 import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
@@ -19,11 +20,11 @@ export interface SequenceEvaluator {
   evaluate(time: number): void;
   begin(): () => void;
 }
-export function computeSequenceLayout(view: SequenceView, frameCount: number) {
-  const cap = view === "quad" ? 4 : view === "front_side" ? 6 : 12;
+export function computeSequenceLayout(view: SequenceView, frameCount: number, maxFrames?: number) {
+  const cap = view === "quad" ? 4 : view === "front_side" ? Math.min(TIMELINE_RANGE_MAX_SPLITS, Math.max(6, maxFrames ?? 6)) : 12;
   if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > cap) throw new Error("Invalid sequence frame count");
   if (frameCount === 1) return { width: 1024, height: view === "quad" ? 1024 : 528, cols: 1, rows: 1, blockWidth: 1024, blockHeight: 480, tileWidth: view === "front_side" || view === "quad" ? 512 : 1024 };
-  const cols = view === "quad" ? 2 : view === "front_side" ? (frameCount <= 3 ? 1 : 2) : frameCount <= 4 ? 2 : frameCount <= 6 ? 3 : 4;
+  const cols = view === "quad" ? 2 : view === "front_side" ? (frameCount <= 3 ? 1 : frameCount <= 6 ? 2 : 3) : frameCount <= 4 ? 2 : frameCount <= 6 ? 3 : 4;
   const rows = Math.ceil(frameCount / cols), blockWidth = view === "quad" || view === "front_side" ? 1024 : 512;
   const blockHeight = view === "quad" ? 960 : 480;
   return { width: cols * blockWidth, height: 48 + rows * blockHeight, cols, rows, blockWidth, blockHeight, tileWidth: 512 };
@@ -48,7 +49,7 @@ export function resolveSequenceTimes(options: SequenceTiming) {
   return { times, frameTimesS: times.map(t => Math.round(t * 1000) / 1000),
     note: [clamped ? "timestamps clamped to clip duration" : "", adjusted ? "loop-end samples adjusted to pre-wrap pose" : ""].filter(Boolean).join("; ") || undefined };
 }
-export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator }): Promise<SequenceResult> {
+export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator; maxFrames?: number }): Promise<SequenceResult> {
   const requested = options.frames ?? options.timesSec?.length ?? 1;
   const view = options.view ?? (requested > 1 ? "front_side" : "quad");
   const count = requested > 1 && options.evaluator ? requested : 1;
@@ -67,7 +68,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
       typeof traced === "string" ? traced : undefined].filter(Boolean).join("; ") || undefined,
     ...(trace ? { overlay: "skeletal_trace" as const } : {}) };
   if (count === 1 && view === "quad") return { ...await captureQuad(input, options, trace), ...metadata };
-  const layout = computeSequenceLayout(view, count), tile = layout.tileWidth, height = 456;
+  const layout = computeSequenceLayout(view, count, options.maxFrames), tile = layout.tileWidth, height = 456;
   const doc = options.document ?? document;
   const canvas = doc.createElement("canvas"); canvas.width = layout.width; canvas.height = layout.height;
   const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = height;

@@ -468,7 +468,7 @@
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
       const directed = C.directedCommand(payload, S.model, S.runner);
-      const popped = directed?.pop && S.rig?.pop?.(directed.pop);
+      const popped = !!directed?.pop && !S.characterHidden && S.vrmRailVisible && !S.doc.hidden && !!S.rig?.pop?.(directed.pop);
       const spoken = speak(directed?.quip, directed?.ttl);
       const gesture = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
       const visual = (directed?.beats.length || gesture) && S.runner.acceptsDirect();

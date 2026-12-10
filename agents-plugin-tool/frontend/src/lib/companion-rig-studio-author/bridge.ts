@@ -219,6 +219,9 @@ export interface StudioWorkspace {
   time(): void;
   pose(): void;
   timeline(): void;
+  /** Classic playhead readout hook: re-renders the `S` range overlay against the same duration
+   * the playhead uses, and drops marks left over from another clip or pack. */
+  syncTimelineRange?(durationSec: number): void;
   inspector(): void;
   restore(): void;
   flush(scope?: StudioSaveScope): Promise<void>;

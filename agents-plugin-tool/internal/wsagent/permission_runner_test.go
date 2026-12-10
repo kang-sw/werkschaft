@@ -30,6 +30,7 @@ func permissionHarness(t *testing.T) *leadHarness {
 }
 
 func TestPermissionLaunchMatrix(t *testing.T) {
+	t.Parallel()
 	literalModes := map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"}
 	for _, backend := range []string{BackendClaude} {
 		for _, level := range LeadPermissionLevels() {
@@ -82,6 +83,7 @@ func TestPermissionLaunchMatrix(t *testing.T) {
 }
 
 func TestPermissionLegacyNoWriteback(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{})
 	if st.PermissionLevel != PermissionWorkdirWrite || st.PermissionSource != "legacy-derived" || st.PermissionEnforcement != "advisory" {
@@ -98,6 +100,7 @@ func TestPermissionLegacyNoWriteback(t *testing.T) {
 }
 
 func TestPermissionFullUserGate(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	for _, opts := range []LeadOptions{
 		{PermissionLevel: PermissionFull, PermissionFullAck: true},
@@ -125,6 +128,7 @@ func TestPermissionFullUserGate(t *testing.T) {
 }
 
 func TestPermissionWorkerFullUserGate(t *testing.T) {
+	t.Parallel()
 	h, _ := childHarness(t)
 	before := len(h.runner.List())
 	for name, spec := range map[string]SpawnSpec{
@@ -156,6 +160,7 @@ func TestPermissionWorkerFullUserGate(t *testing.T) {
 }
 
 func TestPermissionSelectionLoweringRecovery(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionFull, PermissionFullAck: true, permissionUser: true})
 	h.send(st.ID, "first")
@@ -205,6 +210,7 @@ func TestPermissionSelectionLoweringRecovery(t *testing.T) {
 }
 
 func TestPermissionCorruptLaunchAdmission(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionReadOnly})
 	path := filepath.Join(wsdashboard.SessionDir(h.dir, st.ID), "permission.json")
@@ -235,6 +241,7 @@ func (k *permissionRootKeys) EnsureLead(root, key string) error {
 	return k.fakeLeadKeys.EnsureLead(root, key)
 }
 func TestPermissionRootAdmission(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	keys := &permissionRootKeys{fakeLeadKeys: h.keys, reject: true}
 	h.opts.LeadKeys = keys
@@ -263,6 +270,7 @@ func (b *permissionGateBackend) Start(ctx context.Context, spec StartSpec) (Proc
 	return b.Backend.Start(ctx, spec)
 }
 func TestPermissionConcurrentUpdateStart(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	gate := &permissionGateBackend{Backend: reg.Backend, entered: make(chan struct{}), release: make(chan struct{})}
@@ -362,6 +370,7 @@ func TestPermissionWorkerInputStateAndControl(t *testing.T) {
 // The compact tool the runner adds at launch leaves a read-only loadout
 // read-only, so a read-only parent still admits it with authority omitted.
 func TestPermissionLaunchCompactKeepsReadOnlyLegacyLevel(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	h.globalProfile("ro-custom", `{"backend":"claude","tools":["read"],"ws_tools":["git.status"]}`)
 	for _, name := range []string{"ro-custom"} {
@@ -389,6 +398,7 @@ func TestPermissionLaunchCompactKeepsReadOnlyLegacyLevel(t *testing.T) {
 }
 
 func TestPermissionCurrentParentAdmission(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	h.globalProfile("permission-worker", permissionWorkerProfile)
 	parent := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite})
@@ -420,6 +430,7 @@ func TestPermissionCurrentParentAdmission(t *testing.T) {
 }
 
 func TestPermissionMissingParentAdmission(t *testing.T) {
+	t.Parallel()
 	h, _ := childHarness(t)
 	before := len(h.runner.List())
 	missing := ParentRef{Kind: ParentConversation, ReplyID: "missingparentrecord"}
@@ -474,6 +485,7 @@ func TestPermissionMissingParentAdmission(t *testing.T) {
 }
 
 func TestPermissionConcurrentParentLoweringWorkerStart(t *testing.T) {
+	t.Parallel()
 	h, _ := childHarness(t)
 	parent, err := h.runner.Create("permission-worker", h.root)
 	if err != nil {
@@ -523,6 +535,7 @@ func TestPermissionConcurrentParentLoweringWorkerStart(t *testing.T) {
 }
 
 func TestPermissionNativeParentLoweringWaitsForAdmission(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	parent := h.lead(BackendClaude, LeadOptions{
 		PermissionLevel: PermissionFull, PermissionFullAck: true, permissionUser: true,
@@ -550,6 +563,7 @@ func TestPermissionNativeParentLoweringWaitsForAdmission(t *testing.T) {
 }
 
 func TestPermissionLegacyWorkerMixedLoadouts(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	parent := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite})
 	parentRef := ParentRef{Kind: ParentLead, ReplyID: parent.ID}
@@ -607,6 +621,7 @@ func permissionRejoined(h *leadHarness, id string) {
 }
 
 func TestPermissionNativeModeLiteralDelivery(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite})
 	h.send(st.ID, "native mode")
@@ -643,6 +658,7 @@ func TestPermissionNativeModeLiteralDelivery(t *testing.T) {
 // A crash can persist the common selection before the native Record target.
 // Rejoin must reconstruct the lower target rather than replay the stale mode.
 func TestPermissionInconsistentRecordReattachDelivery(t *testing.T) {
+	t.Parallel()
 	for _, refuse := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delivered", true: "unenforceable"}[refuse], func(t *testing.T) {
 			h := permissionHarness(t).start()
@@ -696,6 +712,7 @@ func TestPermissionInconsistentRecordReattachDelivery(t *testing.T) {
 }
 
 func TestPermissionPendingLoweringReattachDelivery(t *testing.T) {
+	t.Parallel()
 	for _, refuse := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delivered", true: "unenforceable"}[refuse], func(t *testing.T) {
 			h := permissionHarness(t).start()

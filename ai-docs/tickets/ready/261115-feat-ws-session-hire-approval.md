@@ -506,6 +506,11 @@ Omitted: Phase 2 UI and mockup captures, Phase 3 shipped guidance/mirrors,
 independent exploration/review, full dashboard/MCP package runs, and live
 provider/service checks. These were outside Phase 1 or prohibited by the caller.
 
+#### Edition (815c681c7) - 2026-12-10
+
+- Dead commit citation reconciliation: the pre-rebase hashes `6607d16a5` and `b80fa9828` cited above do not resolve in `develop`.
+- Verified `develop` commits that landed Phase 1: `d25dca6e6` (`feat(session): add owner-approved hiring lifecycle and roster tools`), `d9902f3a0` (`fix(session): roll back interrupted unapproved hiring creations`), `815c681c7` (`docs(tickets): record session hiring Phase 1 result`), and merge `5c06ac1ea` (`merge(dashboard): session-hire phase 1 (hiring lifecycle sidecars, request_hire/roster tools)`).
+
 ### Phase 2: Dashboard approval modal, rail cues, and the root toggle
 
 - Build to the mockups ((951)): `ai-docs/tickets/assets/261115-feat-ws-session-hire-approval/approval-modal.html` and

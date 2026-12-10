@@ -277,6 +277,7 @@ func TestSendRacingAFinishIsNeverLost(t *testing.T) {
 }
 
 func TestClosingALeadClosesItsPiChildren(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	spawn := func(parent ParentRef) (State, string) {

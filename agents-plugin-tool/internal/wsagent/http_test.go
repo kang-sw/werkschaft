@@ -103,6 +103,7 @@ func decodeState(t *testing.T, r reply) State {
 }
 
 func TestRESTRoutesEndToEnd(t *testing.T) {
+	t.Parallel()
 	d := newDaemonHarness(t, map[string]string{"chat": chatProfile, "debug": `{"backend":"claude","list_in_index":true}`})
 
 	r := d.post("/agents", map[string]string{"profile": "chat", "root": d.root})
@@ -195,6 +196,7 @@ func TestRESTRoutesEndToEnd(t *testing.T) {
 }
 
 func TestRESTWritesRefuseOtherOrigins(t *testing.T) {
+	t.Parallel()
 	d := newDaemonHarness(t, map[string]string{"chat": chatProfile})
 	body := map[string]string{"profile": "chat", "root": d.root}
 	for name, r := range map[string]reply{

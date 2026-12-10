@@ -54,6 +54,7 @@ func assertRetainedRing(t *testing.T, dir string) {
 }
 
 func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
+	t.Parallel()
 	for _, startup := range []bool{false, true} {
 		t.Run(fmt.Sprintf("startup=%v", startup), func(t *testing.T) {
 			clk := newTestClock()
@@ -126,6 +127,7 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 }
 
 func TestClosedRetentionStartupWriteFailureProtectsAncestors(t *testing.T) {
+	t.Parallel()
 	h, clk := expiryHarness(t)
 	h.runner.Close()
 	write := expiryRecordWriter(h, clk)
@@ -333,6 +335,7 @@ func TestClosedRetentionEvictedBridgeTraversalAndForget(t *testing.T) {
 }
 
 func TestClosedRetentionLazyLeadReopenPreservesPayload(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
@@ -403,6 +406,7 @@ func TestClosedRetentionStartupDrainsAllTransientQueues(t *testing.T) {
 }
 
 func TestClosedRetentionSQLiteEvictionUpsertAndForget(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	dir := t.TempDir()
 	store, snap := openCutoverTestMeta(t, dir)
@@ -497,6 +501,7 @@ func (m retentionParkedMail) WatchParked(root, key string, changed func()) func(
 }
 
 func TestClosedRetentionParkedMailWakeAfterCachePressure(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	mail := retentionParkedMail{fakeMail: newFakeMail(), parked: newFakeMail()}
 	h, _ := agentHarness(t, func(o *Options) {

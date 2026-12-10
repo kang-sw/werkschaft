@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompactionRestoreMailDedupAcrossCheckpointDialog(t *testing.T) {
+	t.Parallel()
 	const body = "single restored mail body 日本語"
 	const stamp = "2026-12-09T00:00:00Z"
 	h := newLeadHarness(t)

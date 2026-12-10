@@ -10,6 +10,7 @@ import (
 // keep their own tool setup, the Claude tracker support profile's only
 // tool included.
 func TestRemovesSubagentsScope(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		rec  Record
 		want bool
@@ -33,6 +34,7 @@ func TestRemovesSubagentsScope(t *testing.T) {
 // agent.spawn child with the native subagent tool removed, at its first
 // start and at the start that wakes it.
 func TestAgentSpawnChildStartsWithoutSubagents(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
 	if spec := h.backend.start(0); !spec.RemoveSubagents || spec.Profile.Backend != BackendClaude {

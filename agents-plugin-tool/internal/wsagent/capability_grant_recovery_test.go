@@ -10,6 +10,7 @@ import (
 )
 
 func TestCapabilityGrantMultihopCrashRecovery(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		t.Run(fmt.Sprint(sqlite), func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -76,6 +77,7 @@ func TestCapabilityGrantMultihopCrashRecovery(t *testing.T) {
 // The same pending native-reset state is consumed by construction, lazy
 // rehydration and holder reattach before a process can use recovered roots.
 func TestCapabilityGrantRecoveryArmsNativeReset(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
 	c := h.runner.conv(id)
@@ -98,6 +100,7 @@ func TestCapabilityGrantRecoveryArmsNativeReset(t *testing.T) {
 }
 
 func TestCapabilityGrantRecoveryMissingGranter(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := ParentRef{Kind: ParentLead, ReplyID: "detached-lead"}
 	rec := Record{ReplyID: "target", Parent: &lead}
@@ -111,6 +114,7 @@ func TestCapabilityGrantRecoveryMissingGranter(t *testing.T) {
 }
 
 func TestCapabilityGrantReattachBeforeGranterPublication(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	child, _ := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})

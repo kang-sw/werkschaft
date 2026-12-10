@@ -16,6 +16,7 @@ import (
 )
 
 func TestDashboardControlRecordT0RoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "dashctrl-t0")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestDashboardControlRecordT0RoundTrip(t *testing.T) {
 }
 
 func TestDashboardControlHTTPRoutes(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.opts.heartbeat = time.Hour
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/fake/ws-mcp"}, nil }
@@ -268,6 +270,7 @@ func TestDashboardControlHTTPRoutes(t *testing.T) {
 }
 
 func TestDashboardControlEffectiveSnapshotAndLiveToggle(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.opts.WSMCP = func(string) (MCPCommand, error) {
 		return MCPCommand{Command: "/fake/ws-mcp", Env: map[string]string{"WS_NS": "ws"}}, nil
@@ -360,6 +363,7 @@ func TestDashboardControlEffectiveSnapshotAndLiveToggle(t *testing.T) {
 }
 
 func TestDaemonGrantRevocationHooksAndAgentRecordLabel(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	var muRevoke sync.Mutex
 	var revokedIDs []string

@@ -20,6 +20,7 @@ func collectTokenUsages(evs []Event) []TokenUsageDelta {
 }
 
 func TestTokenUsageClaudeFixtureAndPureTextAndDedup(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "claude-subagent-turn.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +62,7 @@ func TestTokenUsageClaudeFixtureAndPureTextAndDedup(t *testing.T) {
 }
 
 func TestTokenUsageCodexFixtureDeltaAndInputNormalization(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "codex-0.160.0-subagent-baseline.jsonl")
 	m := newCodexMapper("")
 	var deltas []TokenUsageDelta
@@ -118,6 +120,7 @@ func TestTokenUsageCodexFixtureDeltaAndInputNormalization(t *testing.T) {
 }
 
 func TestTokenUsageAgyFixtureAndModelTracking(t *testing.T) {
+	t.Parallel()
 	lines := readLeadFixture(t, "agy-1.5.9-http-mcp.jsonl")
 	m := newACPMapper("", agyDialect{})
 	var deltas []TokenUsageDelta
@@ -148,6 +151,7 @@ func TestTokenUsageAgyFixtureAndModelTracking(t *testing.T) {
 }
 
 func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "pi-abort-resume.jsonl"))
 	if err != nil {
 		t.Fatal(err)

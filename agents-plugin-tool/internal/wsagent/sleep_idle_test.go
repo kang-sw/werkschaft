@@ -51,6 +51,7 @@ func (h *leadHarness) sleepIdle(v viewer, ids ...string) (int, sleepAnswer) {
 // waiting on an approval and one at work are counted as kept; a viewer
 // without the lead controls sees none offered and the idle one excluded.
 func TestIdleListOffersIdleControllableLeadsOnly(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	idleID, _ := h.settledLead()
 	waitID, _ := h.waitingLead()
@@ -75,6 +76,7 @@ func TestIdleListOffersIdleControllableLeadsOnly(t *testing.T) {
 // one, and an unknown id are skipped and left running, and the stopped one
 // resumes on its next message.
 func TestSleepIdleStopsIdleAndSkipsWhatBecameBusy(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	a, holderA := h.settledLead()
 	b, holderB := h.settledLead()

@@ -84,6 +84,7 @@ func (f *miniFixture) ensure(t *testing.T, lead string) MiniState {
 }
 
 func TestMiniSystemPromptWsViewPreference(t *testing.T) {
+	t.Parallel()
 	prompt := miniSystemPrompt("lead-reply")
 	for _, want := range []string{
 		"<ws:view>",
@@ -109,6 +110,7 @@ func TestMiniSystemPromptWsViewPreference(t *testing.T) {
 }
 
 func TestMiniEnsureRefreshesPersistedPrompt(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	owner := f.lead(t, BackendClaude)
 	state := f.ensure(t, owner)
@@ -181,6 +183,7 @@ func settleMini(t *testing.T, r *Runner, id string, p *wsCompactProc, text strin
 }
 
 func TestMiniConcurrentEnsureAndIndependentLeadState(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
 	const count = 16
@@ -240,6 +243,7 @@ func TestMiniConcurrentEnsureAndIndependentLeadState(t *testing.T) {
 }
 
 func TestMiniHarnessPrecedenceSwitchHistoryAndStop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
@@ -332,6 +336,7 @@ func TestMiniHarnessPrecedenceSwitchHistoryAndStop(t *testing.T) {
 }
 
 func TestMiniRestartRecoveryAndMissingMapping(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
@@ -459,6 +464,7 @@ func TestMiniUnavailableAndStateHasZeroFileOperations(t *testing.T) {
 }
 
 func TestMiniDifferentLeadsDoNotWaitOnResolver(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	a, b := f.lead(t, BackendClaude), f.lead(t, BackendCodex)
@@ -493,6 +499,7 @@ func TestMiniDifferentLeadsDoNotWaitOnResolver(t *testing.T) {
 }
 
 func TestMiniRecordT0JSONAndColdProjection(t *testing.T) {
+	t.Parallel()
 	original := Record{Lead: true, ReplyID: "mini", CompanionRole: CompanionRoleMiniAssistant, MiniOwnerReplyID: "owner"}
 	raw, err := json.Marshal(original)
 	if err != nil {
@@ -571,6 +578,7 @@ type miniCanonicalKeys struct {
 func (k *miniCanonicalKeys) LeadRoot(string) (string, error) { return k.root, nil }
 
 func TestMiniPreservesOwnerCwdAtCanonicalKeyRoot(t *testing.T) {
+	t.Parallel()
 	f := newMiniFixture(t)
 	f.r.opts.LeadKeys = &miniCanonicalKeys{root: f.h.root}
 	lead := f.lead(t, BackendClaude)

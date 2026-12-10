@@ -36,6 +36,7 @@ func agySendSteerEntry(t *testing.T, h *leadHarness, id string, entry wsinbox.En
 // response: the steer is acknowledged directly instead of being skipped or
 // mis-attributed to a later steer.
 func TestAcpMapperReverseOrderSteerResponse(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	replies := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	m.promptSentText("ws-p-e-1", "initial work")
@@ -84,6 +85,7 @@ func TestAcpMapperReverseOrderSteerResponse(t *testing.T) {
 //   - a steer prompt error (-32603) emits an explicit refusal carrying the steer text without ending the running turn;
 //   - a steer prompt error during a reattached/untracked active turn also refuses without ending the turn.
 func TestAcpMapperPromptErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("ordinary prompt error ends turn", func(t *testing.T) {
 		m := newAgyMapper("s")
 		replies := &agyRun{m: m, answers: map[string]controlAnswer{}}
@@ -171,6 +173,7 @@ func TestAcpMapperPromptErrors(t *testing.T) {
 // running, requeues its exact original text for Turn 2, delivers it once on
 // idle, and records a single user chat bubble with zero loss.
 func TestAgyLeadSteerRejected32603RequeuesForNextIdleTurn(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -254,6 +257,7 @@ func TestAgyLeadSteerRejected32603RequeuesForNextIdleTurn(t *testing.T) {
 // stays held in the inbox until the approval is answered, then steers cleanly
 // and acknowledges its claim upon acceptance.
 func TestAgyLeadSteerHeldWhilePermissionPending(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
@@ -311,6 +315,7 @@ func TestAgyLeadSteerHeldWhilePermissionPending(t *testing.T) {
 // requeues the exact user input into Record.Queued, keeps its claim out of
 // drained/, restarts the process, and delivers it once with no duplicate bubble.
 func TestAgyLeadFailedSteerTransportWriteRequeuesCleanly(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -360,6 +365,7 @@ func TestAgyLeadFailedSteerTransportWriteRequeuesCleanly(t *testing.T) {
 // restarted process delivers the exact original message with zero loss and a
 // single chat bubble.
 func TestAgyLeadProcessExitWithUnconfirmedSteerRequeuesCleanly(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -414,6 +420,7 @@ func TestAgyLeadProcessExitWithUnconfirmedSteerRequeuesCleanly(t *testing.T) {
 // outcomes when a dashboard steer and a mailbox steer are both in flight on an
 // active ACP lead turn.
 func TestAgyLeadConsecutiveDashboardAndMailboxSteers(t *testing.T) {
+	t.Parallel()
 	t.Run("dashboard rejected and mail accepted", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
 		h.startAt("http://127.0.0.1:1")
@@ -538,6 +545,7 @@ func TestAgyLeadConsecutiveDashboardAndMailboxSteers(t *testing.T) {
 // transport write error, both steers are requeued in FIFO order [S1, S2]
 // before stopping the broken process.
 func TestAgyLeadFailedSteerWritePreservesFIFOOrder(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -645,6 +653,7 @@ func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
 //  3. the steer was accepted while offline (replayed quiet == true) -> claim
 //     is acknowledged and the deferred user bubble is written to the ring once.
 func TestAgyLeadReattachWithInFlightSteered(t *testing.T) {
+	t.Parallel()
 	t.Run("steer rejected after reattach is requeued cleanly", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
 		h.startAt("http://127.0.0.1:1")
@@ -887,6 +896,7 @@ func TestAgyLeadReattachWithInFlightSteered(t *testing.T) {
 // claim in runner-claims/ is not dropped if kickInput returns early before
 // startProcess/persistence (e.g. while the first holder scan is still pending).
 func TestAgyLeadOrphanClaimSurvivesDeferredStart(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID

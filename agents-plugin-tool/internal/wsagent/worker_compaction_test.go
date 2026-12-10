@@ -42,6 +42,7 @@ func TestWorkerCompactionModeResolution(t *testing.T) {
 }
 
 func TestWerkWorkerCompactionFixedWS(t *testing.T) {
+	t.Parallel()
 	if !WorkerCompactionWSOnly(BackendWerk) {
 		t.Fatal("werk must force ws worker compaction")
 	}
@@ -60,6 +61,7 @@ func TestWerkWorkerCompactionFixedWS(t *testing.T) {
 }
 
 func TestEmptyWorkerSummaryShape(t *testing.T) {
+	t.Parallel()
 	s := emptyWorkerSummary()
 	if s == nil || len(s.Prose) == 0 || len(s.Paths) != 0 {
 		t.Fatalf("empty worker summary = %+v", s)
@@ -350,6 +352,7 @@ func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T
 }
 
 func TestCompactionWindowlessThresholds(t *testing.T) {
+	t.Parallel()
 	for _, window := range []int64{0, -1} {
 		c := &conv{compactLoaded: true, compactAdvisoryEnabled: true,
 			compactAdvisory: wsconfig.Threshold{Percent: 70, Tokens: 200000},
@@ -390,6 +393,7 @@ func TestCompactionWindowlessThresholds(t *testing.T) {
 }
 
 func TestCompactionWindowlessFormatting(t *testing.T) {
+	t.Parallel()
 	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: true}}
 	c.loadCompaction()
 	c.compactTokens = 210000
@@ -407,6 +411,7 @@ func TestCompactionWindowlessFormatting(t *testing.T) {
 }
 
 func TestCompactionWindowlessUsageDrop(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID

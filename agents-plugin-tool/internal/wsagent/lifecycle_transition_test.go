@@ -8,6 +8,7 @@ import (
 )
 
 func TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	var mu sync.Mutex
@@ -76,6 +77,7 @@ func TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd(t *testing.T) {
 // Recovery must preserve the interrupted result while emitting the existing
 // failed lifecycle kind understood by whiteboard append-only history readers.
 func TestInterruptedRecoveryEmitsFailedLifecycle(t *testing.T) {
+	t.Parallel()
 	h, _ := spawnHarness(t)
 	id := h.spawn("first", leadParent).ID
 	h.backend.waitProc(t, 0).nextSent(t)

@@ -49,6 +49,7 @@ func orphanExists(t *testing.T, p string, want bool) {
 }
 
 func TestOrphanNativeArtifactsAllHarnesses(t *testing.T) {
+	t.Parallel()
 	r, root, now := orphanFixture(t)
 	agy := filepath.Join(root, BackendAgy, "slot-a", ".gemini")
 	claude := filepath.Join(root, BackendClaude, "slot-a")
@@ -105,6 +106,7 @@ func TestOrphanNativeArtifactsAllHarnesses(t *testing.T) {
 }
 
 func TestOrphanNativeGroupMaximumAge(t *testing.T) {
+	t.Parallel()
 	for _, fresh := range []string{"wal", "agy-inner", "agy-legacy", "claude-inner", "history", "boundary"} {
 		t.Run(fresh, func(t *testing.T) {
 			r, root, now := orphanFixture(t)
@@ -143,6 +145,7 @@ func TestOrphanNativeGroupMaximumAge(t *testing.T) {
 }
 
 func TestOrphanNativeLinksAndUnmanaged(t *testing.T) {
+	t.Parallel()
 	r, root, now := orphanFixture(t)
 	outside := t.TempDir()
 	victim := filepath.Join(outside, "sessions", "old.jsonl")
@@ -180,6 +183,7 @@ func TestOrphanNativeLinksAndUnmanaged(t *testing.T) {
 }
 
 func TestOrphanNativeCancellationAndTreeAge(t *testing.T) {
+	t.Parallel()
 	r, root, now := orphanFixture(t)
 	slot := filepath.Join(root, BackendCodex, "slot-a")
 	file := filepath.Join(slot, "sessions", "s.jsonl")
@@ -207,6 +211,7 @@ func TestOrphanNativeCancellationAndTreeAge(t *testing.T) {
 }
 
 func TestOrphanNativeCodexAgeAndSuffixProtection(t *testing.T) {
+	t.Parallel()
 	r, root, now := orphanFixture(t)
 	sessions := filepath.Join(root, BackendCodex, "slot-a", "sessions", "2026")
 	for _, name := range []string{"id.jsonl", "rollout-date-id.jsonl", "rollout-date-otherid.jsonl", "fresh.jsonl", "boundary.jsonl"} {
@@ -228,6 +233,7 @@ func TestOrphanNativeCodexAgeAndSuffixProtection(t *testing.T) {
 }
 
 func TestOrphanNativeRejectsManagedRootAlias(t *testing.T) {
+	t.Parallel()
 	r, root, now := orphanFixture(t)
 	outside := t.TempDir()
 	victim := filepath.Join(outside, BackendCodex, "slot-a", "sessions", "old.jsonl")
@@ -258,6 +264,7 @@ func (c *orphanBoundaryContext) Err() error {
 }
 
 func TestOrphanNativeCancellationBeforeMutation(t *testing.T) {
+	t.Parallel()
 	_, root, now := orphanFixture(t)
 	slot := filepath.Join(root, BackendCodex, "slot-a")
 	p := filepath.Join(slot, "sessions", "old.jsonl")

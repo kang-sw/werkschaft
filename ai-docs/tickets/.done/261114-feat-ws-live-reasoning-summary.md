@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7cdd116388c6e855
 sage-review-completeness-reviewed: 7cdd116388c6e855
+completed: 2026-12-10
 ---
 
 # Show provider-exposed reasoning summaries in live dashboard activity
@@ -760,6 +761,12 @@ heavy implementation verification waits for MAIN's assigned slot, without
 waiving any verification above (current owner dispatch instruction supersedes
 the obsolete temporary 649-exclusive capture wording).
 
+### Result (9320cd230) - 2026-12-10
+
+- Implementation merges landed in `develop`: `9320cd230` (`merge(develop): refresh verified live summary before final head`), `58eb9d729` (`merge(dashboard): refresh resolved live summary before re-head`), and `21648b50e` (`fix(pi): align summary model bound with receiver (unverified)`).
+- Pi transport of reasoning summaries was retired with the Pi extension in `.done/261123-chore-ws-retire-pi-harness` (`c7fd8c1a2`).
+- The Claude producer half remains tracked separately in `261115-feat-ws-claude-reasoning-summary-producer`. Closed per owner triage `(3466)=a`.
+
 ## Scoped 967 checkpoint - 2026-11-15
 
 Implementation is complete for the settled RAM/disk boundary. The source-backed
@@ -970,3 +977,8 @@ this status note. No phase Result or ticket-completion claim is added.
 
 omitted: Further probes, diagnostics, repairs, reruns, commits, integration,
 release and authority expansion; none is authorized by this note.
+
+
+## Resolution (2026-12-10)
+
+Implementation merges landed in develop (9320cd230, 58eb9d729, 21648b50e) and Pi transport retired in 261123-chore-ws-retire-pi-harness; closed per owner triage (3466)=a.

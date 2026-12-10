@@ -28,6 +28,7 @@ import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview } from "./preview.ts";
 import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
+import { mountTimelineRange } from "./timeline-range-controller.ts";
 import { openStudioEvents } from "./studio-events.ts";
 import { createStudioLoopMemory } from "./loop-memory.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
@@ -223,6 +224,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const limbs = createWorkspaceLimbs(S, authoring, { begin, end,
     activeCue: () => selectionController.get().kind === "cue" ? selectionController.get().cueKey : null });
   const limbPanel = mountLimbPanel(S, limbs);
+  // Mounted before the viewport shortcuts so a set range consumes Escape before the selection clear.
+  // `captures` is declared below; range() is only reached from a keypress after mount.
+  const timelineRange = mountTimelineRange(S, { range: request => captures.range(request) });
   mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
@@ -692,6 +696,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   return {
     snapTime: wave2.snapTime,
+    syncTimelineRange: timelineRange.sync,
     limbs,
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
     getSelection: selectionController.get,

@@ -6,6 +6,7 @@ import (
 )
 
 func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
+	t.Parallel()
 	inherited := []string{
 		"PATH=/usr/bin", "HOME=/home/user", "USER_SETTING=kept",
 		"WS_MAILBOX=parent@machine", "WS_MAILBOX_AUTO=1", "WS_MCP_ROOT=/parent/root",

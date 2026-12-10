@@ -13,6 +13,7 @@ import (
 )
 
 func TestClosedHydrationStartupLeavesUnrequestedRowsCold(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{5, 60} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			for _, publication := range []bool{false, true} {
@@ -54,6 +55,7 @@ func TestClosedHydrationStartupLeavesUnrequestedRowsCold(t *testing.T) {
 }
 
 func TestClosedHydrationRestartPanelAndExplicitAccess(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.start()
 	lead := h.lead(BackendClaude, LeadOptions{})

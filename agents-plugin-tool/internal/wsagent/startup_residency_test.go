@@ -233,6 +233,7 @@ func TestStartupBindingScanMemoizesMissingPathEvidence(t *testing.T) {
 }
 
 func TestStartupClosesDeadBoundParkableChildDurably(t *testing.T) {
+	t.Parallel()
 	dir, root := t.TempDir(), t.TempDir()
 	store, _ := openCutoverTestMeta(t, dir)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
@@ -323,6 +324,7 @@ func TestRetainedHolderLazyPathFallbackStaysOccupied(t *testing.T) {
 }
 
 func TestParkedSlotRepairWaitsForExplicitConversationWake(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
 	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	p.reply("done")
