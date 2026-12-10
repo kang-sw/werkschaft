@@ -456,8 +456,8 @@ func recordInStems(rec Record, stems map[string]bool) bool {
 	return false
 }
 
-// recordExcluded drops the excluded ticket's own records and commits that name
-// only that stem.
+// recordExcluded drops the excluded ticket's own records, commits naming only
+// that stem, and commits touching only that ticket's document.
 func recordExcluded(rec Record, exclude string) bool {
 	if rec.Kind == "ticket" {
 		return rec.Stem == exclude
@@ -465,25 +465,9 @@ func recordExcluded(rec Record, exclude string) bool {
 	if len(rec.Stems) == 1 && rec.Stems[0] == exclude {
 		return true
 	}
-	// Self-referential ticket-path exclusion: a drafting or move commit whose
-	// body names no other stem and whose every path is the excluded ticket's
-	// own document belongs to that ticket even when the message never spells
-	// out the stem. A commit touching the ticket doc plus any other file, or
-	// naming any other stem, is kept.
-	if mentionsOtherStem(rec.Stems, exclude) {
-		return false
-	}
+	// Drafting and move commits belong to their own ticket even when their
+	// messages cite related stems. Mixed ticket-and-code paths remain eligible.
 	return len(rec.Paths) > 0 && allPathsOwnTicketDoc(rec.Paths, exclude)
-}
-
-// mentionsOtherStem reports whether stems names any stem other than exclude.
-func mentionsOtherStem(stems []string, exclude string) bool {
-	for _, s := range stems {
-		if s != exclude {
-			return true
-		}
-	}
-	return false
 }
 
 // allPathsOwnTicketDoc reports whether every path is a ticket document under

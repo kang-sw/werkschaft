@@ -428,7 +428,7 @@ func TestExcludeStem(t *testing.T) {
 			"internal/foo/bar.go":                       "package foo\n",
 		},
 		"mixed\n\n## AI Context\n- refined the ticket alongside the code\n")
-	// 4. Ticket-only commit whose body names another stem: kept.
+	// 4. Ticket-only commit whose body names another stem: excluded.
 	commitFixture(t, root, "2026-01-07",
 		map[string]string{"ai-docs/tickets/todo/260104-feat-delta.md": "---\ntitle: delta\n---\n\n## Decisions\n\n- cross-ticket note\n"},
 		"cross\n\n## AI Context\n- decided while working 260105-feat-epsilon\n")
@@ -436,6 +436,22 @@ func TestExcludeStem(t *testing.T) {
 	commitFixture(t, root, "2026-01-08",
 		map[string]string{"ai-docs/tickets/todo/260104-feat-delta-extra.md": "---\ntitle: extra\n---\n"},
 		"extra\n\n## AI Context\n- drafted a different ticket\n")
+
+	// 6. Ticket-only drafting commit naming both excluded and related stems.
+	commitFixture(t, root, "2026-01-09",
+		map[string]string{"ai-docs/tickets/todo/260104-feat-delta.md": `---
+title: delta
+---
+
+## Decisions
+
+- related draft
+`},
+		`related draft
+
+## AI Context
+- drafted 260104-feat-delta following 260105-feat-epsilon
+`)
 
 	res = query(t, root, Options{ExcludeStem: "260104-feat-delta"})
 	texts = allRecordTexts(res)
@@ -448,8 +464,21 @@ func TestExcludeStem(t *testing.T) {
 	if !texts["refined the ticket alongside the code"] {
 		t.Fatalf("exclude_stem wrongly dropped a commit mixing the ticket doc with code: %v", texts)
 	}
-	if !texts["decided while working 260105-feat-epsilon"] {
-		t.Fatalf("exclude_stem wrongly dropped a ticket-only commit naming another stem: %v", texts)
+	for _, text := range []string{
+		"decided while working 260105-feat-epsilon",
+		"drafted 260104-feat-delta following 260105-feat-epsilon",
+	} {
+		if texts[text] {
+			t.Fatalf("exclude_stem did not drop a ticket-only commit citing related stems: %q", text)
+		}
+		for _, stem := range []string{"260104-feat-delta", "260105-feat-epsilon"} {
+			th, _ := threadByStem(res, stem)
+			for _, rec := range th.Records {
+				if rec.Text == text {
+					t.Fatalf("excluded ticket-only commit leaked into thread %s: %q", stem, text)
+				}
+			}
+		}
 	}
 	if !texts["drafted a different ticket"] {
 		t.Fatalf("exclude_stem wrongly dropped a prefix-only basename collision: %v", texts)
