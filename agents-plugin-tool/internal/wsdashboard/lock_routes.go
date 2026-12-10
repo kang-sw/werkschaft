@@ -105,11 +105,9 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		includeHistory := r.URL.Query().Get("history") != "0"
 		// The pill omits history-expanded capacities/keys as well as history-only
 		// hosts/lanes. Current-source active/queued metadata and revision stay shared.
-		// Keep observed completions queued until history has opened; afterwards the
-		// pill drains normally to avoid overflowing the projector's bounded queue.
-		if includeHistory || d.lockHistory.Load() != nil {
-			d.drainExternalGone(p)
-		}
+		// An empty drain stays memory-only. A real completion opens history
+		// immediately so the bounded projector queue cannot lose cold records.
+		d.drainExternalGone(p)
 		writeJSON(w, http.StatusOK, d.locksViewWithHistory(state, err, includeHistory))
 		return
 	}
