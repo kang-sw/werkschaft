@@ -592,7 +592,14 @@
       }
     },
     "261210-feat-exec-locks-7d-history-and-retired-slot-fold": {
-      "registered_at": "2026-12-10T06:26:26Z"
+      "registered_at": "2026-12-10T06:26:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T13:05:09Z"
+      }
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
