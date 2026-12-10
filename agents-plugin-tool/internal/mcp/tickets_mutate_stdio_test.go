@@ -139,7 +139,12 @@ func TestServeStdioTicketsCreateEmptyStatesSkeletonCaveat(t *testing.T) {
 	}
 }
 
-// A ready move reports its destination and a next instruction.
+// TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction is the
+// dispatch-level counterpart of the wsdoc ReadySageGateUnresolved flag: a
+// todo/ -> ready/ move that leaves a required sage-review stage in a
+// non-terminal posture reports the sage-gate next instruction (resolve the
+// gate) in the tools/call response text, alongside the ready-sage-posture
+// warning.
 func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()
@@ -148,8 +153,11 @@ func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T)
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-feat-ready-next-instruction"
+	// Both required stages stay in a non-terminal (recommended) posture, so
+	// the ready-landing sage-review gate is unresolved and the instruction
+	// must fire.
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
-		"---\ntitle: Ready move\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\nBody.\n")
+		"---\ntitle: Ready move\nsage-review-design: recommended\nsage-review-completeness: recommended\n---\n\nBody.\n")
 
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902606, root, nil))
@@ -158,8 +166,50 @@ func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T)
 		"stem": stem,
 		"to":   "ready",
 	})
-	if !strings.Contains(moveResp, "next_instruction:") || !strings.Contains(moveResp, "ready/") {
-		t.Fatalf("tickets.move to ready response missing destination or instruction: %s", moveResp)
+	if !strings.Contains(moveResp, "ready/") {
+		t.Fatalf("tickets.move to ready response missing destination: %s", moveResp)
+	}
+	if !strings.Contains(moveResp, "next_instruction:") {
+		t.Fatalf("tickets.move to ready with an unresolved sage gate missing next_instruction: %s", moveResp)
+	}
+	if !strings.Contains(moveResp, "sage-review gate must be resolved") {
+		t.Fatalf("tickets.move next_instruction does not mention resolving the sage-review gate: %s", moveResp)
+	}
+	// The gate reminder rides alongside the posture warning, not instead of it.
+	if !strings.Contains(moveResp, "ready-sage-posture") {
+		t.Fatalf("tickets.move response missing the ready-sage-posture warning alongside the instruction: %s", moveResp)
+	}
+}
+
+// TestServeStdioTicketsMoveToReadySettledSageGateOmitsNextInstruction is the
+// regression pin for the redundant-reminder bug: a todo/ -> ready/ move whose
+// required sage-review stages are all already completed (the ticket-handler
+// post-stamp promotion flow) must NOT re-emit the sage-gate next instruction.
+// The gate is settled, so the reminder would be stale; the destination is
+// still reported.
+func TestServeStdioTicketsMoveToReadySettledSageGateOmitsNextInstruction(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+
+	stem := "260101-feat-ready-settled-gate"
+	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
+		"---\ntitle: Ready move\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\nBody.\n")
+
+	server := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, server, 902604, root, nil))
+
+	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
+		"stem": stem,
+		"to":   "ready",
+	})
+	if !strings.Contains(moveResp, "ready/") {
+		t.Fatalf("tickets.move to ready response missing destination: %s", moveResp)
+	}
+	if strings.Contains(moveResp, "next_instruction:") {
+		t.Fatalf("tickets.move to ready with a settled sage gate must omit next_instruction: %s", moveResp)
 	}
 }
 

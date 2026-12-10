@@ -64,6 +64,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	companionChangedPath:       false,
 	LockWakePath:               false,
 	LockTelemetryPath:          false,
+	LockTransferTunePath:       false,
 	wscred.TokenRoutePath:      false,
 	credentialChangePath:       false,
 	EndpointChangePath:         false,
@@ -152,6 +153,8 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	case lower == strings.ToLower(credentialChangePath) || strings.HasPrefix(lower, strings.ToLower(credentialChangePath)+"/"):
 		return true
 	case lower == strings.ToLower(EndpointChangePath) || strings.HasPrefix(lower, strings.ToLower(EndpointChangePath)+"/"):
+		return true
+	case lower == strings.ToLower(LockTransferTunePath) || strings.HasPrefix(lower, strings.ToLower(LockTransferTunePath)+"/"):
 		return true
 	case lower == strings.ToLower(LockTelemetryPath) || strings.HasPrefix(lower, strings.ToLower(LockTelemetryPath)+"/"):
 		return true

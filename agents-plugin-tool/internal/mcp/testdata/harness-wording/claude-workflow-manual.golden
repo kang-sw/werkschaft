@@ -268,7 +268,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Parallel route (opt-in)
 
-- Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector`, authority: "read-only", and show its batch unless approved (its size is the cap).
+- Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector` (pass `not-assigned` if given), authority: "read-only", and show its batch unless approved (its size is the cap).
 - Per ticket: finish **Spawn 1–3**, call `ws/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch with `worktree: <path>` (`root_override` plus `worktree` on fallback) and `Branch: <branch>`, handling arrivals as they land.
 - Follow any route verdict other than `continue` as reported, integrating per active parallel mode. When no parallel mode section is injected, plan two or more same-target branches with `ws/git.merge_plan(format: "json")` (32-branch batches, landing clean waves serially, replanning after each wave, and parallelizing conflict clusters only when mutually listed in `parallel_safe_with`), or land one branch at a time and compare any moved target against `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>` before `git.merge`, sending any interaction or conflict to Delegate.
 

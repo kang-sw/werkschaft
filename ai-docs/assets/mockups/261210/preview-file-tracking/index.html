@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>미리보기 카드 0.75초 꾹 누르기 · 실시간 파일 트래킹 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="mk-bar" role="toolbar" aria-label="카드 유형 및 폭 제어">
+    <div class="mk-grp">
+      <span class="mk-lbl">카드 유형</span>
+      <div class="mk-seg" id="seg-surface" role="tablist" aria-label="지원 표면 선택">
+        <button type="button" role="tab" data-surface="text" aria-selected="true" aria-pressed="true">텍스트/코드 파일</button>
+        <button type="button" role="tab" data-surface="html" aria-selected="false" aria-pressed="false">HTML 프리뷰</button>
+        <button type="button" role="tab" data-surface="image" aria-selected="false" aria-pressed="false">이미지 카드</button>
+      </div>
+    </div>
+
+    <div class="mk-grp">
+      <span class="mk-lbl">카드 폭</span>
+      <div class="mk-seg" id="seg-width" role="group" aria-label="카드 폭 전환">
+        <button type="button" data-width="narrow" aria-pressed="false">좁은 카드 (360px)</button>
+        <button type="button" data-width="wide" aria-pressed="true">와이드 카드 (680px)</button>
+      </div>
+    </div>
+
+    <div class="mk-readout" id="readout" aria-live="polite"></div>
+  </header>
+
+  <main class="mk-stage" id="stage" data-w="wide">
+    <div class="mk-card-wrap" id="card-host"></div>
+
+    <section class="mk-sim" aria-label="실시간 서버 감시 시뮬레이터">
+      <div class="mk-sim-head">
+        <div class="mk-sim-title">
+          <span>실시간 서버 감시 시뮬레이터</span>
+          <span class="mk-sim-badge" id="sim-badge" data-state="idle">대기 (수동 새로고침)</span>
+        </div>
+        <div class="mk-sim-btns">
+          <button type="button" class="mk-sim-btn ok" id="btn-sim-atomic">
+            <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            <span>외부 수정 발생 (원자 저장)</span>
+          </button>
+          <button type="button" class="mk-sim-btn primary" id="btn-sim-burst">
+            <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+            <span>연속 저장(디바운스)</span>
+          </button>
+          <button type="button" class="mk-sim-btn danger" id="btn-sim-error">
+            <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            <span>감시 오류(파일 삭제/이동)</span>
+          </button>
+          <button type="button" class="mk-sim-btn warn" id="btn-sim-restore" hidden>
+            <svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            <span>삭제된 파일 복원</span>
+          </button>
+        </div>
+      </div>
+      <div class="mk-sim-log" id="sim-log" aria-live="polite">
+        <span class="mk-sim-log-msg" id="sim-log-msg">새로고침 버튼을 0.75초 꾹 눌러 실시간 트래킹을 시작한 뒤 이벤트를 발생시켜 보세요.</span>
+        <span class="mk-sim-log-meta" id="sim-log-meta">수신 쓰기 0 · 병합 새로고침 0</span>
+      </div>
+    </section>
+  </main>
+
+  <aside class="mk-note">
+    <ul>
+      <li><b>짧은 클릭 vs 0.75초 꾹 누르기:</b> 우측 상단 새로고침(<code>↻</code>) 버튼을 짧게 클릭하면 1회 인라인 새로고침이 실행되고, <code>0.75초(750ms)</code> 동안 꾹 누르면 원형 진행 링이 채워지며 <b>실시간 트래킹 모드</b>가 켜지거나 꺼집니다. 중간에 떼면 토글 없이 취소됩니다.</li>
+      <li><b>편집 모드 상호 배제 (텍스트/코드):</b> 트래킹 중 눈(Eye) 버튼을 누르면 트래킹이 자동 중지되고 안내 배너와 함께 편집 모드로 전환됩니다. 반대로 편집 중(깨끗한 상태)에서 새로고침을 0.75초 꾹 누르면 보기 전용으로 잠그며 트래킹을 시작하고, 미저장 편집이 있으면 <code>저장 후 트래킹 / 변경 버리고 트래킹 / 취소</code> 인라인 가드가 열립니다.</li>
+      <li><b>스크롤 유지 &amp; 감시 오류 복귀:</b> 카드 본문을 아래로 스크롤한 뒤 <code>외부 수정 발생</code>이나 <code>연속 저장(디바운스)</code>을 누르면 3건의 연속 쓰기가 1회 새로고침으로 병합되며 스크롤 위치가 유지됩니다. <code>감시 오류</code>를 누르면 수동 새로고침 모드로 안전하게 복귀합니다.</li>
+    </ul>
+  </aside>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

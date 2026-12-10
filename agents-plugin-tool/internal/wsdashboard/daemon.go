@@ -602,6 +602,7 @@ type Daemon struct {
 	lockHistory      atomic.Pointer[wslockhistory.Store]
 	lockHistoryMu    sync.Mutex
 	lockProfiles     atomic.Pointer[[]string]
+	lockTransferTune lockTransferTuneState
 	localLockLanes   localLockLaneCache
 	lockHistoryLanes lockHistoryLaneCache
 	trackerData      atomic.Int64

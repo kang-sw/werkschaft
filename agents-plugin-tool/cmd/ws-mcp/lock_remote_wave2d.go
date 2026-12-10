@@ -9,7 +9,7 @@ import (
 )
 
 func remoteWorkerFeatures(goos string) []string {
-	features := []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter}
+	features := []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash}
 	if goos == "windows" {
 		features = append(features, wslockremote.FeatureMaxCPU)
 	}

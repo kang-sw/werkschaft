@@ -45,6 +45,17 @@ type TicketMutateResult struct {
 	NewPath string
 	Tip     string
 
+	// ReadySageGateUnresolved reports that a tickets.move landed at ready/
+	// with at least one required sage-review stage still in a non-terminal
+	// posture (unreviewed or blocked), so the ready-landing sage-gate reminder
+	// applies. A move whose required stages are already completed or skipped
+	// leaves it false, letting the MCP layer omit the redundant gate reminder.
+	// Only TicketsMove sets it; TicketsClose and every error-path construction
+	// leave it false. It is a plain Go field (the struct carries no JSON tags
+	// and is never marshalled — it is rendered to text by the MCP layer), so
+	// adding it is T0-transparent on the wire.
+	ReadySageGateUnresolved bool
+
 	// PartialMutationNotice is populated on the error paths that reject after
 	// a source write already landed.
 	//
@@ -270,6 +281,7 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	designRequired, completenessRequired := sageReviewStageRequirement(stem)
 	settlesReview := isUpwardMove(curStatus, to) && (to == "ready" || (designRequired && !completenessRequired))
 	var readySageWarning string
+	var readySageGateUnresolved bool
 	var written sageReviewPostures
 	// The only write before the move is the settlement below; see
 	// TicketsClose for why an unscoped move restores it on failure.
@@ -292,7 +304,15 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 			// implementation of "which stage(s) are non-terminal", shared
 			// with tickets_verify.go's hard guardrail.
 			designRequired, completenessRequired := sageReviewStageRequirement(stem)
-			readySageWarning = readySagePostureWarning(readyPostureProblems(designRequired, postures.Design, completenessRequired, postures.Completeness), opts.Env)
+			problems := readyPostureProblems(designRequired, postures.Design, completenessRequired, postures.Completeness)
+			readySageWarning = readySagePostureWarning(problems, opts.Env)
+			// The same problem set drives the MCP layer's ready-landing
+			// next_instruction: a non-empty set means the sage-review gate is
+			// still unresolved, so the reminder applies; an empty set (every
+			// required stage already completed/skipped) leaves the flag false so
+			// the redundant reminder is omitted. Reuses `problems` — no extra
+			// I/O and no second readiness computation.
+			readySageGateUnresolved = len(problems) > 0
 		} else if err := blockedUpwardMoveError(postures); err != nil {
 			// Epic idea -> todo settlement keeps its blocked-design guard.
 			// prepareSageReviewForUpwardMove already wrote the resolved
@@ -322,7 +342,7 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 		return TicketMutateResult{}, err
 	}
 
-	result := TicketMutateResult{OldPath: oldPath, NewPath: newPath}
+	result := TicketMutateResult{OldPath: oldPath, NewPath: newPath, ReadySageGateUnresolved: readySageGateUnresolved}
 	if settlesReview {
 		postures := currentSageReviewPostures(filepath.Join(root, filepath.FromSlash(newPath)), stem)
 		if tip := sageReviewPostureTip(postures); tip != "" {

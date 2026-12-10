@@ -61,7 +61,12 @@
         // A move within the document keeps its observation; a removed tree
         // releases both frame and placeholder targets even without an IO edge.
         if (node.isConnected || node.nodeType !== 1 || !mockupObserver) return;
-        var detach = function (f) { f.wbMockupDetached = true; mockupObserver.unobserve(f); };
+        var detach = function (f) {
+          f.wbMockupDetached = true; mockupObserver.unobserve(f);
+          // A fold transfers this owner to its placeholder; unbinding retains
+          // the reading state for remount without retaining the old iframe.
+          if (f.wbScrollCard && window.WsCards) window.WsCards.frameUnbind(f.wbScrollCard, f);
+        };
         if (isMockupFrame(node)) detach(node);
         q(".mockup-frame, [data-mockup-src]", node).forEach(detach);
       });

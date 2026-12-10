@@ -46,12 +46,13 @@ func TestLockRemoteControllerJobRsyncCapability(t *testing.T) {
 				}
 			} else {
 				a.wait(t, 0)
-				raw, err := os.ReadFile(upload)
-				if err != nil || !strings.HasSuffix(string(raw), "/changes.tar") {
-					t.Fatalf("sftp upload=%q err=%v", raw, err)
+				// A capable peer now uses mux tar even when local rsync cannot
+				// support protected args; auto compression bypasses sftp.
+				if _, err := os.Stat(upload); !os.IsNotExist(err) {
+					t.Fatalf("auto tar unexpectedly invoked sftp: %v", err)
 				}
 				work := filepath.Join(f.remote, "Projects", "my-project", wslockremote.WorktreeKey(f.work)+"__heavy", "tree/input")
-				raw, err = os.ReadFile(work)
+				raw, err := os.ReadFile(work)
 				if err != nil || string(raw) != "fallback contents" {
 					t.Fatalf("remote input=%q err=%v", raw, err)
 				}

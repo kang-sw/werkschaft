@@ -12,15 +12,19 @@
 #                                         I N are given, selects shard I of N
 #                                         (balanced heavy-package pins + sorted
 #                                         mod assignment for all other packages)
+#   ci-test-shard.sh A+B[+C...]          union of whole mcp, wsdashboard, ws-mcp,
+#                                         wsagent, or rest selectors (no I N)
 #   ci-test-shard.sh lite <selector>      run any selector above with -short
 #   ci-test-shard.sh verify               check full and lite partition coverage
 #
 # Bare selectors include heavy-tagged tests. Lite uses the untagged inventory.
 #
-# `mcp` (or `mcp 0..3 4`), `wsdashboard 0..1 2`, and `rest 0..2 3` partition
-# `all` with zero gaps and zero duplicates. Adding `long` covers the entire
-# module. Extra arguments after the shard selector are passed to `go test`
-# (for example -list to preview a shard without running tests). The lane
+# Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
+# `wsdashboard 0..1 2`. Windows uses `mcp 0..3 4`, `ws-mcp 0..1 2`,
+# `wsagent 0..1 2`, `wsdashboard 0..3 4`, and `rest 0..1 2`.
+# Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
+# covers the entire module. Extra arguments after the selector are passed to
+# `go test` (for example -list to preview without running tests). The lane
 # controls build tags for both discovery and execution.
 #
 # A test shard whose -run regex would exceed CI_TEST_SHARD_MAX_RUN_BYTES
@@ -34,17 +38,29 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Synced checkouts can retain stale gitignored assets from earlier runs.
-# Generate on the test host before Go embeds them; unchanged assets write nothing.
-if [[ -z "${PYTHON_BIN:-}" ]]; then
-  if command -v python3 >/dev/null 2>&1; then
-    PYTHON_BIN=python3
-  else
-    PYTHON_BIN=python
+# Synced checkouts can retain stale gitignored assets from earlier runs, so a
+# standalone run generates them on the test host before Go embeds them;
+# unchanged assets write nothing. CI shards that downloaded the assets the
+# workflow's prep job built and checked set CI_TEST_SHARD_PREPARED_ASSETS=1 to
+# skip that refresh; the shard then only confirms the download landed.
+if [[ "${CI_TEST_SHARD_PREPARED_ASSETS:-}" == 1 ]]; then
+  for prepared in internal/wspackage/generated/wsflow/runtime.json internal/wsdashboard/assets/generated/ws-view.mjs; do
+    if [[ ! -s "$prepared" ]]; then
+      echo "CI_TEST_SHARD_PREPARED_ASSETS=1 but prepared asset $prepared is missing" >&2
+      exit 1
+    fi
+  done
+else
+  if [[ -z "${PYTHON_BIN:-}" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+      PYTHON_BIN=python3
+    else
+      PYTHON_BIN=python
+    fi
   fi
+  "$PYTHON_BIN" scripts/generate-package-assets.py
+  "$PYTHON_BIN" scripts/generate-package-assets.py --check
 fi
-"$PYTHON_BIN" scripts/generate-package-assets.py
-"$PYTHON_BIN" scripts/generate-package-assets.py --check
 
 # Keep this script compatible with macOS /bin/bash 3.2 for ship pre-flight
 # (no associative arrays, no mapfile/readarray).
@@ -65,19 +81,21 @@ is_long_pkg() {
   return 1
 }
 
-# Pin heavy packages to distinct rest buckets so both Windows and Ubuntu
-# 3-way rest shards stay balanced (~10m max on Windows, ~4.5m max on Ubuntu).
+# Balance the 2-way Windows rest split using measured heavies: wsauditstore
+# 206-354s, wswhiteboard 284-349s, wsremote 147-269s, wsindex ~200s, wsgit
+# ~100s, wsreview ~90s, wsholdergo ~75s, wslive ~60s. Split the heavy pairs
+# so each bucket carries comparable load; all other packages stay round-robin.
 # cmd/ws-mcp and internal/wsagent have dedicated test-level shard selectors.
 # Returns 0 and prints the preferred bucket index if pinned; returns 1 otherwise.
 rest_pinned_bucket() {
   local pkg="$1"
   case "$pkg" in
-    */internal/wsgit|*/internal/wstracker|*/internal/wslive)
-      echo 1
+    */internal/wsauditstore|*/internal/wsindex|*/internal/wsgit|*/internal/wslive)
+      echo 0
       return 0
       ;;
-    */internal/wswhiteboard|*/internal/wsindex|*/internal/wsauditstore|*/internal/wsdoc)
-      echo 2
+    */internal/wswhiteboard|*/internal/wsremote|*/internal/wsreview|*/internal/wsholdergo)
+      echo 1
       return 0
       ;;
   esac
@@ -140,6 +158,45 @@ select_pkg_list() {
     exit 1
   fi
   printf '%s\n' "${picked[@]}" | LC_ALL=C sort
+}
+
+# Resolve a union of whole selectors. Validate every part before discovery so
+# an empty, repeated, or unknown part cannot produce a partial package list.
+select_whole_pkg_list() {
+  local remaining="$1" part seen="+" parts=()
+  while :; do
+    part="${remaining%%+*}"
+    case "$part" in
+      mcp|wsdashboard|ws-mcp|wsagent|rest) ;;
+      *) echo "invalid joined selector part: '$part'" >&2; return 2 ;;
+    esac
+    if [[ "$seen" == *"+$part+"* ]]; then
+      echo "duplicate joined selector part: $part" >&2
+      return 2
+    fi
+    seen="$seen$part+"
+    parts+=("$part")
+    [[ "$remaining" == *+* ]] || break
+    remaining="${remaining#*+}"
+  done
+  for part in "${parts[@]}"; do
+    case "$part" in
+      mcp|wsdashboard|wsagent) printf './internal/%s\n' "$part" ;;
+      ws-mcp) printf './cmd/ws-mcp\n' ;;
+      rest) select_pkg_list rest 0 1 || return $? ;;
+    esac
+  done
+}
+
+# All whole-package selectors share the same execution flags and argv handling.
+run_packages() {
+  local selected="$1" pkg pkgs=()
+  shift
+  while IFS= read -r pkg; do
+    [[ -z "$pkg" ]] && continue
+    pkgs+=("$pkg")
+  done <<< "$selected"
+  exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
 }
 
 # Print top-level test names for `<pkg> I N` (one per line).
@@ -277,7 +334,7 @@ run_pkg_shard() {
     run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
-  exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "$pkg"
+  run_packages "$pkg" "$@"
 }
 
 verify_shards() {
@@ -308,30 +365,32 @@ verify_shards() {
     exit 1
   fi
 
-  # Verify mcp + wsdashboard + ws-mcp + wsagent + rest 0..2 3 == default_pkgs
-  # with zero gaps/duplicates.
-  local mcp_pkg dash_pkg ws_mcp_pkg wsagent_pkg
-  mcp_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/mcp$' || true)"
-  dash_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/wsdashboard$' || true)"
-  ws_mcp_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/cmd/ws-mcp$' || true)"
-  wsagent_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/wsagent$' || true)"
-  local rest0 rest1 rest2
-  rest0="$(select_pkg_list rest 0 3)"
-  rest1="$(select_pkg_list rest 1 3)"
-  rest2="$(select_pkg_list rest 2 3)"
-
-  local matrix_pkgs
-  matrix_pkgs="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$mcp_pkg" "$dash_pkg" "$ws_mcp_pkg" "$wsagent_pkg" "$rest0" "$rest1" "$rest2" | grep -v '^$' | LC_ALL=C sort)"
-  dupes="$(printf '%s\n' "$matrix_pkgs" | uniq -d)"
-  if [[ -n "$dupes" ]]; then
-    echo "verify failed: duplicate packages across CI shards:" >&2
-    printf '%s\n' "$dupes" >&2
-    exit 1
-  fi
-  if [[ "$matrix_pkgs" != "$default_pkgs" ]]; then
-    echo "verify failed: CI shards do not cover 100% of default packages" >&2
-    exit 1
-  fi
+  # Resolve the same whole-selector union the runner uses to full module paths.
+  local whole_pkgs rest_whole rest0 rest1 joined_pkgs matrix_pkgs module_prefix
+  # Normalize relative names without go list, which would hide duplicates.
+  module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
+  whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
+  matrix_pkgs="$(printf '%s\n' "$whole_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  rest_whole="$(select_pkg_list rest 0 1)"
+  rest0="$(select_pkg_list rest 0 2)"
+  rest1="$(select_pkg_list rest 1 2)"
+  local partition expected label
+  joined_pkgs="$(select_whole_pkg_list mcp+wsagent+rest)"
+  joined_pkgs+=$'\n'"$(select_whole_pkg_list ws-mcp+wsdashboard)"
+  joined_pkgs="$(printf '%s\n' "$joined_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  for label in whole rest linux; do
+    case "$label" in
+      whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
+      rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
+      linux) partition="$joined_pkgs"; expected="$default_pkgs" ;;
+    esac
+    dupes="$(printf '%s\n' "$partition" | uniq -d)"
+    if [[ -n "$dupes" || "$partition" != "$expected" ]]; then
+      echo "verify failed: $label CI partition has gaps or duplicate packages ($lane)" >&2
+      printf '%s\n' "$dupes" >&2
+      exit 1
+    fi
+  done
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
@@ -356,24 +415,23 @@ verify_shards() {
     fi
   done
 
-  local total_count default_count r0_count r1_count r2_count
+  local total_count default_count r0_count r1_count
   total_count="$(printf '%s\n' "$all_pkgs" | grep -c .)"
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  r2_count="$(printf '%s\n' "$rest2" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/2 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/2 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy"
 lite_flag=""
-mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|ws-mcp [I N]|wsagent [I N]|verify [go test args...]}"
+mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|ws-mcp [I N]|wsagent [I N]|A+B[+C...]|verify [go test args...]}"
 shift
 if [[ "$mode" == lite ]]; then
   mode="${1:-}"
   if (( $# > 0 )); then shift; fi
   case "$mode" in
-    all|rest|long|mcp|wsdashboard|ws-mcp|wsagent)
+    all|rest|long|mcp|wsdashboard|ws-mcp|wsagent|*+*)
       lane_tag=""
       lite_flag="-short"
       ;;
@@ -394,14 +452,17 @@ for arg in "$@"; do
 done
 
 case "$mode" in
+  *+*)
+    if (( $# > 0 )) && is_nonneg_int "$1"; then
+      echo "joined selectors do not accept I N: $mode" >&2
+      exit 2
+    fi
+    selected="$(select_whole_pkg_list "$mode")"
+    run_packages "$selected" "$@"
+    ;;
   all)
     selected="$(select_pkg_list all)"
-    pkgs=()
-    while IFS= read -r pkg; do
-      [[ -z "$pkg" ]] && continue
-      pkgs+=("$pkg")
-    done <<< "$selected"
-    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    run_packages "$selected" "$@"
     ;;
   rest)
     index=0
@@ -412,15 +473,10 @@ case "$mode" in
       shift 2
     fi
     selected="$(select_pkg_list rest "$index" "$count")"
-    pkgs=()
-    while IFS= read -r pkg; do
-      [[ -z "$pkg" ]] && continue
-      pkgs+=("$pkg")
-    done <<< "$selected"
-    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    run_packages "$selected" "$@"
     ;;
   long)
-    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
+    run_packages "$(printf '%s\n' "${long_pkgs[@]}")" "$@"
     ;;
   mcp)
     run_pkg_shard ./internal/mcp "$@"

@@ -15,6 +15,13 @@
 // entries, using PAX WSLOCK.metadata=1 and size zero for a matching hash or a
 // mode-only update. After controller EOF, the worker applies deletes absent
 // from the manifest, restores directory metadata, and sends JSON done then EOF.
+// FeatureBulkMuxWindow offers a bulk receive window in the header only after
+// the controller raises its send cap before ControlOpen; the worker grants the
+// extra credit once. FeatureTransferZstd adds exactly one codec message after
+// delta done, selecting raw tar or zstd from needed content, excluding metadata.
+// FeatureTarLazyHash bumps racy regular-file wire mtimes by one second and marks
+// those manifest entries Racy so even equal size/mtime requests a candidate hash.
+// Source re-stat checks still compare the unadjusted local timestamp.
 // Failures reset the channel. tar_pull sends the requested file or directory
 // with its workspace-relative prefix, then EOF; fetch adds/overwrites only.
 //
@@ -29,9 +36,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"sort"
+	"time"
 )
 
 // SyncOptions is the legacy mux push adapter. New controllers use SyncPlan and
@@ -46,6 +53,10 @@ type SyncOptions struct {
 	Rsync           string
 	SymlinkPolicy   string
 	ContentCheck    bool
+	LazyHash        bool
+	Features        []string
+	Tuner           TransferTuner
+	now             func() time.Time // nil uses time.Now
 }
 
 func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
@@ -69,6 +80,10 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 		return err
 	}
 	planned := make([]scannedSyncDir, 0, len(opts.Dirs))
+	now := opts.now
+	if now == nil {
+		now = time.Now
+	}
 	for _, dir := range opts.Dirs {
 		dir, err := ValidateSyncRoot(dir)
 		if err != nil {
@@ -89,18 +104,19 @@ func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
 		if i.Mode().IsRegular() && opts.Transport == "rsync" {
 			return fmt.Errorf("legacy mux rsync does not support sync file %q", dir)
 		}
+		scanStart := now()
 		p, entries, err := scanSyncSource(ctx, p, dir, i, effExcludes, policy)
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
 		}
-		planned = append(planned, scannedSyncDir{source: p, dir: dir, entries: entries, excludes: effExcludes, info: i})
+		planned = append(planned, scannedSyncDir{source: p, dir: dir, entries: entries, excludes: effExcludes, info: i, scanStart: scanStart})
 	}
 	for _, item := range planned {
-		p, dir, entries := item.source, item.dir, item.entries
+		p, dir := item.source, item.dir
 		if opts.Transport == "rsync" && policy == SymlinkPreserve {
 			err = pushRsync(ctx, op, opts, item.excludes, p, dir)
 		} else {
-			err = pushTar(ctx, op, p, dir, entries, item.info, item.excludes, opts.Excludes, policy, opts.ContentCheck)
+			err = pushTar(ctx, op, item, opts, policy)
 		}
 		if err != nil {
 			return fmt.Errorf("sync %q: %w", dir, err)
@@ -114,8 +130,27 @@ func abortOnCancel(ctx context.Context, ch *Channel) func() {
 	return func() { stop() }
 }
 
-func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, info os.FileInfo, excludes, wireExcludes []string, policy string, contentCheck bool) (err error) {
-	ch, err := op.Open(ctx, "tar_push", nil, syncOpenPath(dir, info))
+func pushTar(ctx context.Context, op Opener, item scannedSyncDir, opts SyncOptions, policy string) (err error) {
+	root, dir, info := item.source, item.dir, item.info
+	excludes := item.excludes
+	ro, reply := op.(ReplyOpener)
+	bulk := reply && HasFeature(opts.Features, FeatureBulkMuxWindow)
+	zstd := reply && HasFeature(opts.Features, FeatureTransferZstd)
+	var ch *Channel
+	if bulk || zstd {
+		oo := OpenOptions{}
+		if bulk {
+			oo.SendWindow = clampBulkWindow(DefaultBulkWindow)
+		}
+		var opened *Opened
+		opened, err = ro.OpenControlWithReply(ctx, Control{Kind: "tar_push", Path: syncOpenPath(dir, info)}, oo)
+		if err == nil {
+			ch = opened.Channel
+			defer opened.Release()
+		}
+	} else {
+		ch, err = op.Open(ctx, "tar_push", nil, syncOpenPath(dir, info))
+	}
 	if err != nil {
 		return err
 	}
@@ -126,14 +161,29 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		}
 	}()
 	rootEntry := syncHeader(dir, info)
-	if err = writeMessage(ch, syncMessage{Excludes: wireExcludes, Entry: &rootEntry, ContentCheck: contentCheck}); err != nil {
+	header := syncMessage{Excludes: opts.Excludes, Entry: &rootEntry, ContentCheck: opts.ContentCheck}
+	// The worker grants credit immediately: this is safe only because the
+	// reply opener raised our send cap before sending ControlOpen above.
+	if bulk {
+		header.BulkWindow = DefaultBulkWindow
+	}
+	if zstd {
+		header.Codec = CodecZstd
+	}
+	if err = writeMessage(ch, header); err != nil {
 		return err
 	}
-	local := make(map[string]entry, len(entries))
-	for i := range entries {
-		e := entries[i]
+	local := make(map[string]entry, len(item.entries))
+	bumped := make(map[string]bool)
+	for _, e := range item.entries {
+		if opts.LazyHash && HasFeature(opts.Features, FeatureTarLazyHash) && e.Type == "file" && e.Mtime >= item.scanStart.Unix()-2 {
+			e.Mtime++
+			bumped[e.Path] = true
+		}
+		// Delta entries echo the wire timestamp, so validation and tar headers
+		// must use that same value rather than the original scanned entry.
 		local[e.Path] = e
-		if err = writeMessage(ch, syncMessage{Entry: &e}); err != nil {
+		if err = writeMessage(ch, syncMessage{Entry: &e, Racy: bumped[e.Path]}); err != nil {
 			return err
 		}
 	}
@@ -176,8 +226,38 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		}
 		needed = append(needed, item)
 	}
-	if err = writeTar(ctx, ch, root, needed, metadata, policy); err != nil {
+	var stats TransferStats
+	codec := CodecNone
+	tuner := opts.Tuner
+	if tuner == nil {
+		tuner = TunerFor(CompressionAuto, nil)
+	}
+	var dst io.Writer = ch
+	if zstd {
+		tier := tuner.Tier(DirectionUpload)
+		content, pre := classifyContent(needed, func(e entry) bool { return metadata[e.Path] })
+		codec = chooseCodec(tier, content, pre)
+		m := syncMessage{Codec: codec}
+		if codec == CodecZstd {
+			m.CodecLevel = tier.Level()
+		}
+		if err = writeMessage(ch, m); err != nil {
+			return err
+		}
+		sender, e := newTransferSender(ch, codec, tier, opts.now)
+		if e != nil {
+			return e
+		}
+		defer sender.Abort()
+		dst = sender
+	}
+	if err = writeTarBumped(ctx, dst, root, needed, metadata, bumped, policy); err != nil {
 		return err
+	}
+	if sender, ok := dst.(*transferSender); ok {
+		if stats, err = sender.Finish(); err != nil {
+			return err
+		}
 	}
 	if err = ch.CloseWrite(); err != nil {
 		return err
@@ -190,6 +270,9 @@ func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, 
 		return fmt.Errorf("missing sync acknowledgement")
 	}
 	_, err = io.Copy(io.Discard, ch)
+	if err == nil && zstd {
+		tuner.Observe(DirectionUpload, stats, codec == CodecZstd)
+	}
 	return err
 }
 
@@ -197,6 +280,11 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	header, err := readMessage(ch)
 	if err != nil {
 		return err
+	}
+	if w := clampBulkWindow(header.BulkWindow); w > 0 {
+		if err := ch.grantRecvWindow(w); err != nil {
+			return err
+		}
 	}
 	base, err := syncFileBase(header.Entry, dir)
 	if err != nil {
@@ -207,6 +295,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	}
 	excludes := combineExcludes(workerExcludes, header.Excludes)
 	local := make(map[string]entry)
+	racy := make(map[string]bool)
 	for {
 		m, err := readMessage(ch)
 		if err != nil {
@@ -244,6 +333,9 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			return fmt.Errorf("manifest contains excluded path %q", e.Path)
 		}
 		local[e.Path] = e
+		if m.Racy {
+			racy[e.Path] = true
+		}
 	}
 	if base != "" && len(local) != 1 {
 		return fmt.Errorf("single-file manifest must contain exactly %q", base)
@@ -269,7 +361,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		if ok && e.Type == old.Type {
 			switch e.Type {
 			case "file":
-				if e.Size == old.Size && e.Mtime == old.Mtime && !header.ContentCheck {
+				if e.Size == old.Size && e.Mtime == old.Mtime && !racy[name] && !header.ContentCheck {
 					if e.Mode == old.Mode {
 						continue
 					}
@@ -294,8 +386,26 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
 		return err
 	}
-	if err := applyTar(ctx, root, ch, "", needed, excludes, policy); err != nil {
-		return err
+	if header.Codec == CodecZstd {
+		m, err := readMessage(ch)
+		if err != nil {
+			return err
+		}
+		receiver, err := newTransferReceiver(ch, m.Codec)
+		if err != nil {
+			return err
+		}
+		defer receiver.Release()
+		if err := applyTar(ctx, root, receiver, "", needed, excludes, policy); err != nil {
+			return err
+		}
+		if err := receiver.Finish(); err != nil {
+			return err
+		}
+	} else {
+		if err := applyTar(ctx, root, ch, "", needed, excludes, policy); err != nil {
+			return err
+		}
 	}
 	if _, err := io.Copy(io.Discard, ch); err != nil {
 		return err

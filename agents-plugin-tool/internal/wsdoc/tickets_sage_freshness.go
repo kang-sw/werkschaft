@@ -75,8 +75,6 @@ func sageReviewFreshnessCheck(env []string, root, ticketRel string, stages []str
 		return sageReviewFreshness{}, nil
 	}
 	currentClean := normalizeTicketForSageFreshness(sageNormalizeLineEndings(string(currentRaw)))
-	currentDigest := sageReviewBodyDigest(string(currentRaw))
-	currentFullDigest := sageReviewFullBodyDigest(string(currentRaw))
 	currentFM := frontmatterFromText(string(currentRaw))
 	var affected []string
 	var baselines []string
@@ -84,8 +82,11 @@ func sageReviewFreshnessCheck(env []string, root, ticketRel string, stages []str
 		field := "sage-review-" + stage
 		if recorded, ok := currentFM[field+"-reviewed"].(string); ok && strings.TrimSpace(recorded) != "" {
 			// Primary path: compare the recorded digest against the current body
-			// digest directly. No git walk on this path.
-			if recorded = strings.TrimSpace(recorded); recorded == currentDigest || recorded == currentFullDigest {
+			// digest directly. No git walk on this path. Both the normalized and
+			// the legacy raw-ending digest variants match, so a stamp written by
+			// a pre-a34c6fc55 daemon over this CRLF or mixed-ending file stays
+			// fresh (T0 transparent) while every new write stays normalized.
+			if recorded = strings.TrimSpace(recorded); sageDigestMatchesBody(recorded, string(currentRaw)) || sageFullDigestMatchesBody(recorded, string(currentRaw)) {
 				continue
 			}
 			// Mismatch only: a stamp written by an older daemon digests the
@@ -128,8 +129,11 @@ func sageReviewFreshnessCheck(env []string, root, ticketRel string, stages []str
 // sageLegacyStampOnlyGainedResults reports whether recorded is the full-body
 // digest of a committed revision of the ticket whose Result-stripped body
 // equals currentClean: the only edits since the stamp are Results and
-// Editions. A stamp matching no committed revision, or one whose reviewed
-// content changed, reports false and keeps the stale advisory.
+// Editions. Both the normalized and the legacy raw-ending full-body digest
+// variants match the recorded stamp, so a pre-a34c6fc55 raw-ending stamp
+// resolves against the CRLF blob it was written from. A stamp matching no
+// committed revision, or one whose reviewed content changed, reports false
+// and keeps the stale advisory.
 func sageLegacyStampOnlyGainedResults(env []string, root, ticketRel, recorded, currentClean string) bool {
 	history, err := sageReviewTicketHistory(env, root, ticketRel)
 	if err != nil {
@@ -137,7 +141,7 @@ func sageLegacyStampOnlyGainedResults(env []string, root, ticketRel, recorded, c
 	}
 	for _, entry := range history {
 		raw, err := sageGitOutput(env, root, "show", entry.Commit+":"+entry.Path)
-		if err != nil || sageReviewFullBodyDigest(string(raw)) != recorded {
+		if err != nil || !sageFullDigestMatchesBody(recorded, string(raw)) {
 			continue
 		}
 		if normalizeTicketForSageFreshness(sageNormalizeLineEndings(string(raw))) == currentClean {
@@ -390,6 +394,43 @@ func sageReviewBodyDigest(text string) string {
 // accepts it next to the stripped digest so existing stamps stay fresh.
 func sageReviewFullBodyDigest(text string) string {
 	return sageDigestOf(ticketBodyBelowFrontmatter(sageNormalizeLineEndings(text)))
+}
+
+// sageReviewRawBodyDigest computes the body-only digest over the raw bytes of
+// text WITHOUT line-ending normalization: the exact formula binaries before
+// a34c6fc55 used, so a CRLF or mixed-ending ticket digests over its \r\n
+// bytes. The read and history paths consult it through
+// sageDigestMatchesBody so pre-upgrade stamps keep reading fresh; the write
+// path (sageReviewCurrentBodyDigest) stays on the normalized digest.
+func sageReviewRawBodyDigest(text string) string {
+	return sageDigestOf(normalizeTicketForSageFreshness(text))
+}
+
+// sageReviewRawFullBodyDigest digests the whole body below the frontmatter,
+// Result sections included, over raw bytes without line-ending normalization:
+// the pre-a34c6fc55 formula of the whole-body digest even older binaries
+// wrote. The read and history paths consult it through
+// sageFullDigestMatchesBody.
+func sageReviewRawFullBodyDigest(text string) string {
+	return sageDigestOf(ticketBodyBelowFrontmatter(text))
+}
+
+// sageDigestMatchesBody reports whether stampDigest equals either the
+// LF-normalized body digest or the legacy raw-byte body digest of body.
+// Accepting both variants keeps pre-a34c6fc55 stamps of CRLF or
+// mixed-ending tickets fresh (T0 transparent) while every new write stays
+// normalized. A substantive body edit changes both variants, so staleness
+// cannot be bypassed.
+func sageDigestMatchesBody(stampDigest, body string) bool {
+	return stampDigest == sageReviewBodyDigest(body) || stampDigest == sageReviewRawBodyDigest(body)
+}
+
+// sageFullDigestMatchesBody reports whether stampDigest equals either the
+// LF-normalized full-body digest or the legacy raw-byte full-body digest of
+// body. Same compatibility rule as sageDigestMatchesBody for the whole-body
+// (Result included) digest form older binaries recorded.
+func sageFullDigestMatchesBody(stampDigest, body string) bool {
+	return stampDigest == sageReviewFullBodyDigest(body) || stampDigest == sageReviewRawFullBodyDigest(body)
 }
 
 // sageNormalizeLineEndings converts CRLF line endings to LF so that neither

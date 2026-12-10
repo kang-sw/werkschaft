@@ -659,6 +659,62 @@ func TestTicketsMoveUpwardToReadyFromIdeaWarnsOnUnresolvedSageReviewPosture(t *t
 	}
 }
 
+// TestTicketsMoveToReadySetsReadySageGateUnresolved pins the flag the MCP
+// layer reads to decide whether the ready-landing sage-gate next_instruction
+// applies: TicketsMove must report ReadySageGateUnresolved=true only when a
+// required stage lands at ready/ still non-terminal, and false when every
+// required stage is already completed (the ticket-handler post-stamp
+// promotion flow), so the redundant reminder is not emitted.
+func TestTicketsMoveToReadySetsReadySageGateUnresolved(t *testing.T) {
+	t.Run("unresolved posture sets the flag", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-gate-unresolved"
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
+			"---\ntitle: Gate\nsage-review-design: recommended\nsage-review-completeness: recommended\n---\n\nBody.\n")
+		runner := &mockGitRunner{}
+
+		result, err := TicketsMove(root, runner, TicketMoveOptions{
+			TicketStem: stem,
+			To:         "ready",
+			SageReview: bothStages("off"),
+			Env:        []string{},
+		})
+		if err != nil {
+			t.Fatalf("TicketsMove: %v", err)
+		}
+		if !result.ReadySageGateUnresolved {
+			t.Fatal("ReadySageGateUnresolved = false, want true for a non-terminal posture")
+		}
+		if !strings.Contains(result.Tip, "ready-sage-posture") {
+			t.Fatalf("Tip = %q, want the posture warning alongside the flag", result.Tip)
+		}
+	})
+
+	t.Run("settled posture clears the flag", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-gate-settled"
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
+			"---\ntitle: Gate\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\nBody.\n")
+		runner := &mockGitRunner{}
+
+		result, err := TicketsMove(root, runner, TicketMoveOptions{
+			TicketStem: stem,
+			To:         "ready",
+			SageReview: bothStages("off"),
+			Env:        []string{},
+		})
+		if err != nil {
+			t.Fatalf("TicketsMove: %v", err)
+		}
+		if result.ReadySageGateUnresolved {
+			t.Fatal("ReadySageGateUnresolved = true, want false for completed postures")
+		}
+		if strings.Contains(result.Tip, "ready-sage-posture") {
+			t.Fatalf("Tip = %q, want no posture warning for settled stages", result.Tip)
+		}
+	})
+}
+
 // TestTicketsMoveToReadyBarsNonImplementationCategories pins the hard ready/
 // bar: epic, research, and workset are board artifacts, never execution
 // targets, so a move to ready/ is rejected outright. The rejection is a genuine

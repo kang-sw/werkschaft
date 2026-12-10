@@ -260,6 +260,10 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			return err
 		}
 	}
+	if attach {
+		hash := readInstalledCatalogHash(c.dir)
+		c.setStatus(func() { c.installedCatalogHash = hash })
+	}
 	instructions := ""
 	instrBytes := 0
 	def = playbookProfile(def, c.systemPrompt)

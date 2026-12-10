@@ -12,7 +12,7 @@ import (
 
 const (
 	// DialogBytes bounds the recent-dialog excerpt appended to a checkpoint.
-	DialogBytes = 40 << 10
+	DialogBytes = 16 << 10
 	// RereadBytes bounds the total inlined worktree text files in a checkpoint.
 	RereadBytes = 40 << 10
 	// FallbackRereadBytes bounds total inlined worktree files synthesized

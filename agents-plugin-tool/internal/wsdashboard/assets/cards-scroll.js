@@ -82,8 +82,8 @@
     var p = framePrefix(c);
     c[p + "Pending"] = state ? Object.assign({}, state, { gen: ++scrollGen, cancelled: false }) : null;
   }
-  function frameUnbind(c) {
-    scrollFrames.forEach(function (item, frame) { if (item.card === c) scrollFrames.delete(frame); });
+  function frameUnbind(c, detached) {
+    scrollFrames.forEach(function (item, frame) { if (item.card === c && (!detached || frame === detached)) scrollFrames.delete(frame); });
   }
   function frameBind(c, frame) {
     if (!frame || scrollFrames.has(frame)) return;

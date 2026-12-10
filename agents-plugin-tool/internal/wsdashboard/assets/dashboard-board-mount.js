@@ -409,7 +409,7 @@
   }
   function resetBoardCards() {
     if (!cardBoard) return;
-    window.WsCards.snapshotView();
+    window.WsCards.snapshotView(true);
     ["WsTerm", "WsWeb", "WsPreview"].forEach(function (name) {
       var api = window[name]; if (api && api.unmount) api.unmount();
     });
