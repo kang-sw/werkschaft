@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 1f23ba995fbb2c1f
 sage-review-design-reviewed: 1f23ba995fbb2c1f
+completed: 2026-12-10
 ---
 
 # Rootless Adaptive Elastic Pool, Single-Pool Lane Hiding, and Bundled Setup Doc for exec.locked
@@ -274,3 +275,60 @@ Build on Phase 1's `wslock` types and behavior to hide `lane` on the MCP surface
    - Run `go test -race` across `./internal/mcp/...`, `./internal/wslockremote/...`, `./internal/wsdashboard/...`, `./internal/wsrsrc/...`, and `./cmd/ws-mcp/...` (including `TestShippedManifestUpToDate`, `TestToolCatalog*`, `toolsot` typecheck, and `ws/infra.read("exec-locked-setup")` read test).
    - Run frontend VM tests (`frontend/src/lock-view-wheel.test.ts` plus unit coverage for elastic badge / `base · max` rendering in `dashboard-locks-view.js`).
    - Run `GOOS=windows go vet ./...` and confirm clean build on both Linux and Windows targets.
+
+### Result (aa40855b2) - 2026-12-10
+
+Landed on `impl/develop/cried-panda-blitz` (Phase 2 commits within `f082ad4c4..aa40855b2`):
+
+- `0b7ef9d57` MCP lane hiding (T0):
+  - `lane` is removed from the `exec.locked` toolsot schema; `tools_generated.go`, `tools_golden.json` and the return-shape baseline are regenerated.
+  - The handler ignores any incoming `lane` and routes to `default`. Both the `ws/do` strict-argument allowlist and the direct `tools/call` argument check accept a legacy `lane`.
+  - The `HoldNestingError` hint now says to run nested work unlocked inside the hold, or release the hold first.
+  - A regression test covers `parallel`, `lite`, unknown, and non-string legacy lanes on both paths.
+- `4511b931c` Go projection: optional `tier`/`base_capacity` (omitempty) flow through `wslockremote.Control`, `cmd/ws-mcp` wake/relay (`Capacity()` plus base only when elastic), the `wslock` snapshot, the `wslockview` projector, `wslockhistory`, and the dashboard lock wake, view and slot layout. Static lanes emit neither field.
+- `3a3c35a86` Locks UI:
+  - The capacity chip reads `base N · max M` (`js.lk.slot.cap_elastic`).
+  - A tonal `lk-badge is-elastic` badge appears for `tier: "elastic"` (`js.lk.badge.elastic`; ko `탄력`).
+  - The keys are in all 11 locale tables, and `frontend/src/lock-view-elastic.test.ts` covers them.
+- `5bf87a4d9` bundled `agents-plugin-wsflow/rsrc/exec-locked-setup.md`, readable via `ws/infra.read(name: "exec-locked-setup")`. It is downstream-safe: no repo-private hosts or paths.
+- `4206b3dc2`:
+  - The `exec.lock_profiles` and `exec.lock_sync_excludes` descriptions are shared by the registry and the tuning catalog, name the key nested fields, and point to the setup doc. Translations are updated.
+  - The rsrc manifest is regenerated; only the new entry was added.
+  - A `wsdoc` test checks the infra read.
+  - The full-lead catalog is 29,876 B, under the 30,000 B cap.
+- `bd419e151` and `aa40855b2` are the review fix. `lock_history` keeps `tier`/`base_capacity` in two schema-1 columns that the baseline writer never assigns: it names its columns explicitly at `3ead9f959` `wslockhistory/store.go:125,451`.
+  - The columns are added idempotently on Open, and `user_version` stays 1.
+  - Reopening overlays the column values, so a baseline rewrite of `entry` no longer loses them.
+  - A mixed-version regression covers this, and `ai-docs/manuals/release-compatibility.md` row 45 records it as T0.
+
+Verification (w5090 unless noted):
+- `go test -race -count=1` passed for:
+  - `./internal/wslock/... ./internal/wslockremote/... ./internal/wslockview/... ./internal/wslockhistory/... ./internal/mcp/...` (mcp 770 s)
+  - `./internal/wsrsrc/... ./internal/wsdoc/... ./internal/wsi18n/... ./cmd/ws-mcp/...` (cmd/ws-mcp 1064 s)
+  - `./internal/wsdashboard/` with Browser tests and `TestRefreshTickSkipsUntilAKeyPartChanges` skipped (1992 s)
+  - the locks browser and node tests: `TestFrontendLocksNodeSuite`, `TestLocksTimelineBrowser`, `TestLocksTimelineShortcutBrowser`, `TestLocksTelemetryBrowser`
+- Frontend: `node frontend/build.mjs --install` succeeded; `node --test src/lock-view-elastic.test.ts src/lock-view-wheel.test.ts` passed 11/11; `npm --prefix frontend run typecheck` passed.
+- `generate-package-assets.py --check` passed.
+- Local `GOOS=windows go vet ./...` and native vet of the lock and dashboard packages passed with 0 warnings.
+- Leaf-targeted runs passed for wslockremote, the mcp `ExecLocked|Golden|ReturnShape|ToolCatalog|Config|Infra|Do` tests, and `tsc --noEmit -p internal/mcp/toolsot/tsconfig.json`.
+- Pre-existing failures that this branch does not touch:
+  - Running the whole `wsdashboard` Browser set on w5090 fails across board, chat, companion and conversation tests. 8 sampled failures also fail at base `3ead9f959`. The full run hits its 45 m timeout at `TestDesktopUpdateBrowser`.
+  - `TestRefreshTickSkipsUntilAKeyPartChanges` (`stream_cache_test.go`, untouched) exceeds 10 m without `-short`.
+
+Review (lite):
+- `code-review-lite` raised 1 Important: history tier/base_capacity were lost on baseline rewrites. Fixed in `bd419e151` and `aa40855b2`.
+- `code-review-performance:medium` came back clean.
+
+Decisions:
+- Pool sizing for MCP callers now lives only in each host's `sys_lock_profile.json` `lanes.default`. The terminal CLI `--lane` is unchanged.
+- Registry and tuning-catalog descriptions share one source.
+
+Rollout follow-ups (not in scope):
+- Fold the owner build host's existing `parallel` (2) and `lite` (4) lane capacity into its `default` lane (`max_concurrent` + `elastic.max_slots`).
+- Retire worker notes that prescribe `lane: 'parallel'|'lite'`; those values are now ignored.
+- `ai-docs/manuals/ws-mcp.md` still describes lane selection in its Locked Execution section.
+
+
+## Resolution (2026-12-10)
+
+Adaptive elastic pool engine, single-pool MCP lane hiding, remote/dashboard tier+base_capacity projection, and bundled exec-locked-setup doc landed; both phases have Results.
